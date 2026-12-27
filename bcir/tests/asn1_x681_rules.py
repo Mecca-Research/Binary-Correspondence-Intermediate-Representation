@@ -72,6 +72,8 @@ NAMES = (
 
 _KLT = "KLT ::= CLASS { &T }\n"
 _KLN = "KLN ::= CLASS { &n INTEGER }\n"
+#: One whose objects are written without names, so that braces after a value can be a value set.
+_KLP = "KLP ::= CLASS { &n INTEGER, &Few INTEGER OPTIONAL } WITH SYNTAX { &n [&Few] }\n"
 _TWO = "a KLS ::= {&id 1, &n 1}\nb KLS ::= {&id 1, &n 2}\n"
 
 #: Classes (9).
@@ -176,6 +178,15 @@ CLASSES = (
         "S KLS ::= { {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}} |\n"
         "  {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b ABSENT})}}} }",
         "S: S.1 and S.2 have one value in &id",
+    ),
+    (
+        "9.7",
+        "KLS ::= CLASS { &id INTEGER UNIQUE, &Set Seq }\n"
+        "Rec ::= SEQUENCE { id KLS.&id ({S}), b BOOLEAN OPTIONAL, s Seq OPTIONAL }\n"
+        "Seq ::= SEQUENCE { r Rec OPTIONAL }\nS KLS ::= { a }\nR KLS ::= { a | b }\n"
+        "a KLS ::= {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}}\n"
+        "b KLS ::= {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}}",
+        None,
     ),
     *(
         (
@@ -391,6 +402,20 @@ CLASSES = (
         "KLS ::= CLASS { &o KLT }\nKLT ::= CLASS { &p KLS }",
         "KLT.&p, KLS.&o lead back to it, and none of them is OPTIONAL or given a DEFAULT",
     ),
+    # and a class is as wrong where it is asked for again, having waited for a value that needed it
+    *(
+        (
+            "9.15",
+            "A ::= INTEGER (0..v)\nv U ::= 5\nU ::= INTEGER (0..w)\nw KLS.&id ::= 7\n"
+            f"KLS ::= CLASS {{ &id INTEGER, &o KV OPTIONAL, &s KLS{word} }}\n"
+            "KP {U : x} ::= CLASS { &T OPTIONAL, &u U DEFAULT x }\nKV ::= KP {v}",
+            words,
+        )
+        for word, words in (
+            (" OPTIONAL", None),
+            ("", "class KLS has no finite object: KLS.&s leads back to it"),
+        )
+    ),
     ("9.15", "KLS ::= CLASS { &o KLT }\nKLT ::= CLASS { &p KLS OPTIONAL }", None),
     ("9.15", "KLS ::= CLASS { &o KLT OPTIONAL }\nKLT ::= CLASS { &p KLS }", None),
 )
@@ -575,6 +600,13 @@ SYNTAX = (
 )
 
 _KNM = "KLS ::= CLASS { &n INTEGER, &m INTEGER OPTIONAL, &o KLS OPTIONAL, &O KLS OPTIONAL }\n"
+#: Objects with a value of the type that uses them: %s are the objects, and what a component of the type is.
+_OWN = (
+    "KLV ::= CLASS { &n INTEGER OPTIONAL, &v T OPTIONAL }\n%s\nT ::= SEQUENCE { a INTEGER, b %s }"
+)
+_THEIRS = (
+    "T, the type of the field, needs what the field has for its own definition (X.681 11.2, 12.2)"
+)
 
 #: Objects (11) and object sets (12).
 OBJECTS = (
@@ -606,7 +638,34 @@ OBJECTS = (
         "KLS ::= CLASS { &n INTEGER, &o KLS DEFAULT one }\none KLS ::= {&n 1}",
         "object one is defined in terms of itself (X.681 11.2)",
     ),
+    # by way of a value, of another object, of a set it is in, and of the DEFAULT of a component of its value's type
+    (
+        "11.2",
+        "KLS ::= CLASS { &n INTEGER, &m INTEGER }\na KLS ::= {&n v, &m 5}\nv INTEGER ::= a.&m",
+        "value 'v' is defined in terms of itself (X.680 16.2)",
+    ),
+    (
+        "11.2",
+        "KLS ::= CLASS { &n INTEGER, &m INTEGER }\na KLS ::= {&n b.&m, &m 5}\nb KLS ::= {&n a.&m, &m 6}",
+        "object a is defined in terms of itself (X.681 11.2)",
+    ),
+    (
+        "11.2",
+        _KNM + "S KLS ::= {o}\no KLS ::= {&n 1, &O {S}}",
+        "object o is defined in terms of itself (X.681 11.2)",
+    ),
+    (
+        "11.2",
+        _OWN % ("o KLV ::= {&v {a 1}}", "T DEFAULT o.&v"),
+        "T.b: the DEFAULT is defined in terms of itself (X.680 3.8.61)",
+    ),
     ("11.7", _KNM + "o KLS ::= {&n 1, &o 5}", "expected an information object, found '5'"),
+    # a value of a type is read once that type is there, whichever is written first
+    (
+        "11.7",
+        _OWN % ("o KLV ::= {&v {a 1}}", "T OPTIONAL") + "\nU ::= SEQUENCE { t T DEFAULT o.&v }",
+        None,
+    ),
     # an object is held to its types however it is reached, each of a set's among them
     *(
         ("11.7", f"{_KLT}KLS ::= CLASS {{ &l KLT OPTIONAL, &L KLT OPTIONAL }}\n{body}", words)
@@ -666,6 +725,21 @@ OBJECTS = (
             "S KLS ::= {R}\nR KLS ::= {{&n 1} | S}",
             "S KLS ::= {{&n 1, &O {S}}}",
         )
+    ),
+    # a set of the values of a type, which a table constraint in that type names: its class leads back to it
+    ("12.2", _OWN % ("S KLV ::= {{&v {a 1}}}", "KLV.&v ({S}) OPTIONAL"), f"S.1.&v: {_THEIRS}"),
+    (
+        "12.2",
+        "U ::= SEQUENCE { u KLV.&v ({S}) }\n"
+        + _OWN % ("S KLV ::= {{&v {a 1}}}", "KLV.&v ({S}) OPTIONAL"),
+        "object set S is defined in terms of itself (X.681 12.2)",
+    ),
+    (
+        "12.2",
+        "KLS ::= CLASS { &id INTEGER UNIQUE, &T, &v T }\nS KLS ::= {o | p}\n"
+        "o KLS ::= {&id 1, &T INTEGER, &v {i 1}}\np KLS ::= {&id 2, &T T, &v {i 2, t T : {i 1}}}\n"
+        "T ::= SEQUENCE { i KLS.&id ({S}), t KLS.&T ({S}{@i}) OPTIONAL }",
+        f"o.&v: {_THEIRS}",
     ),
     ("12.3", _KNM + "S KLS ::= {}", "an object set has an object, or `...`"),
     (
@@ -1280,10 +1354,40 @@ TOLERATED = (
         + "o KLT ::= { &T SEQUENCE { next p.&T OPTIONAL } }\np KLT ::= { &T SEQUENCE OF o.&T }",
     ),
     ("11.2", _KLT + "B ::= SEQUENCE { x o.&T OPTIONAL }\no KLT ::= { &T B }"),
+    # So may either from a type that its class gives a field, where that type can be built before what they have is known:
+    # where a table has no value of it, in a DEFAULT and in a constraint, in whatever order they are asked for.
+    ("12.2", _OWN % ("S KLV ::= {...}", "KLV.&v ({S}) OPTIONAL")),
+    ("12.2", _OWN % ("S KLV ::= {{&n 1}, ...}", "KLV.&v ({S}) OPTIONAL")),
+    *(
+        ("11.2", _OWN % (f"o KLV ::= {{&n 5, &v {value}}}", "INTEGER DEFAULT o.&n"))
+        for value in ("{a 1}", "{a 1, b 5}")
+    ),
+    (
+        "11.2",
+        "KLV ::= CLASS { &v L OPTIONAL }\no KLV ::= {&v {}}\nL ::= SEQUENCE OF T\n"
+        "T ::= SEQUENCE { a INTEGER, b L DEFAULT o.&v }",
+    ),
+    (
+        "11.2",
+        "KLS ::= CLASS { &n INTEGER, &T }\no KLS ::= {&n 1, &T SEQUENCE { x INTEGER (0..o.&n) }}\n"
+        "T ::= SEQUENCE { t o.&T }",
+    ),
+    *(
+        (clause, f"{first}\n{_OWN % (objects, back)}")
+        for clause, objects, back in (
+            ("11.2", "o KLV ::= {&n 5, &v {a 1}}", "INTEGER (0..o.&n) OPTIONAL"),
+            ("12.2", "S KLV ::= {{&n 1, &v {a 1}} | {&n 5}}", "INTEGER (S.&n) OPTIONAL"),
+        )
+        for first in ("", f"A ::= {back.removesuffix(' OPTIONAL')}")
+    ),
+    (
+        "11.2",
+        "A ::= INTEGER (o.&p.&n)\nKLP ::= CLASS { &n INTEGER, &p KLP OPTIONAL, &v T OPTIONAL }\n"
+        "o KLP ::= {&n 1, &p q, &v {a 5}}\nq KLP ::= {&n 5}\nT ::= SEQUENCE { a INTEGER (o.&p.&n), b T OPTIONAL }",
+    ),
 )
 
-#: Notation the standard allows and the front end refuses by name: what needs the values of a type inside its definition.
-_OWN = "KLV ::= CLASS { &v T }\n%s\nT ::= SEQUENCE { a INTEGER, b %s }"
+#: Notation the standard allows and the front end refuses by name.
 UNREAD = (
     # the values a SIZE or a FROM takes from the objects of a set
     *(
@@ -1296,23 +1400,6 @@ UNREAD = (
             ("SIZE", "OCTET STRING (SIZE (S.&n))"),
             ("FROM", "IA5String (FROM (S.&s))"),
         )
-    ),
-    (
-        "11.7",
-        _OWN % ("S KLV ::= {{&v {a 1}}}", "KLV.&v ({S}) OPTIONAL"),
-        "S.1.&v: T, the type of the field, is still being built here, and needs what the field has",
-    ),
-    (
-        "15.5",
-        _OWN % ("o KLV ::= {&v {a 1}}", "T DEFAULT o.&v"),
-        "o.&v: T, the type of the field, is still being built here, and needs what the field has",
-    ),
-    # what is not one of its values is read once it is there
-    ("14.2 a", _OWN % ("S KLV ::= {...}", "KLV.&v ({S}) OPTIONAL"), None),
-    (
-        "11.7",
-        _OWN % ("o KLV ::= {&v {a 1}}", "T OPTIONAL") + "\nU ::= SEQUENCE { t T DEFAULT o.&v }",
-        None,
     ),
 )
 
@@ -1516,20 +1603,6 @@ SETS = (
             ("REAL", "WITH COMPONENTS {..., base (2)}"),
         )
     ),
-    # and by its notation, where a part of it waits for the type that is being built here (the order is the one written)
-    (
-        "one object written twice, by its value set",
-        (
-            _module(
-                "Mine",
-                "KLS ::= CLASS { &id INTEGER UNIQUE, &Set Seq }\n"
-                "Rec ::= SEQUENCE { id KLS.&id ({S}), b BOOLEAN OPTIONAL, s Seq OPTIONAL }\n"
-                "Seq ::= SEQUENCE { r Rec OPTIONAL }\nS KLS ::= { a }\nR KLS ::= { a | b }\n"
-                "a KLS ::= {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}}\n"
-                "b KLS ::= {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}}",
-            ),
-        ),
-    ),
     # a component that COMPONENTS OF brings in governs a column as one written there does
     (
         "what is included, and a column it governs",
@@ -1717,6 +1790,48 @@ NO_SETS = (
         {"Their": "S.1.&T: 'a' names two components", "Mine": _WHICH},
     ),
     (
+        "a DEFAULT value of a class wrong for another module's object",
+        (
+            _module("Their", "KLS ::= CLASS { &n INTEGER, &a BOOLEAN DEFAULT 5 }\nQ ::= Z", "Z FROM Mine"),
+            _module("Mine", "Z ::= INTEGER (o.&n)\no KLS ::= {&n 1}", "KLS FROM Their"),
+        ),
+        {"Their": "&a: an INTEGER value is not a value of BOOLEAN", "Mine": _WHICH},
+    ),
+    (  # each comes upon the other's before it comes to its own
+        "two modules that are each wrong",
+        (
+            _module("Their", f"U ::= SEQUENCE {{ t T }}\nW ::= {_TWICE}", "T FROM Mine"),
+            _module("Mine", f"A ::= SEQUENCE {{ w W }}\nT ::= {_TWICE}", "W FROM Their"),
+        ),
+        {"Their": "W: 'a' names two components", "Mine": "T: 'a' names two components"},
+    ),
+    (  # and another comes upon the second thing that is wrong with it before it comes to the first itself
+        "a module that is wrong twice",
+        (
+            _module("Their", f"V ::= {_TWICE}\nW ::= SEQUENCE {{ b NULL, b NULL }}\nX ::= T", "T FROM Mine"),
+            _module("Mine", "T ::= SEQUENCE { w W }", "W FROM Their"),
+        ),
+        {"Their": "V: 'a' names two components", "Mine": _WHICH},
+    ),
+    (  # by the names of the template's module, and for the one that writes the object set
+        "a table too wide in an instance of another module's template",
+        (
+            _module(
+                "Their",
+                f"{_WIDE}TPL {{KLS:Set}} ::= SEQUENCE {{ "
+                + "".join(f"{link.lower()} KLS.&{link}.&id ({{Set}}), " for link in "ABCDE")
+                + "x KLS.&A.&T ({Set}{@a, @b, @c, @d, @e}) }\nX ::= T",
+                "T FROM Mine",
+            ),
+            _module(
+                "Mine",
+                f"S KLS ::= {{{{&id 10{''.join(f', &{link} {{TEN}}' for link in 'ABCDE')}}}}}\nT ::= TPL {{{{S}}}}",
+                "KLS, TEN, TPL {} FROM Their",
+            ),
+        ),
+        {"Mine": _TOO_WIDE, "Their": _WHICH},
+    ),
+    (
         "a wrong object in an instance of a third module's template",
         (
             _module("Base", "KLT ::= CLASS { &T }\nTPL {KLT:Set} ::= SEQUENCE { a KLT.&T ({Set}) }"),
@@ -1768,22 +1883,139 @@ NOT_AT_HAND = tuple(
         ("KLS ::= CLASS { &n INTEGER DEFAULT far }", None),
         ("KLS ::= CLASS { &V INTEGER }\no KLS ::= { &V {0..far} }", None),
         (_KLT + "o KLT ::= { &T SEQUENCE { a [far] INTEGER, b OBJECT IDENTIFIER DEFAULT {far 5} } }", None),
+        # a parameterized one, which only that module says that it is
+        (_KLN + "o KLN ::= { &n far {5} }", None),
+        (_KLT + "o KLT ::= { &T Far {INTEGER} }", None),
+        (_KLP + "o KLP ::= { far {5} }", None),
+        (_KLP + "o KLP ::= { far {1 | 2} }", None),
+        (_KLP + "o KLP ::= { far {5} {1 | 2} }", None),
+        # an object whose type has the object in it, or a table of a set with the object, before what needs that module
+        (_KLT + "o KLT ::= { &T SEQUENCE { v o.&T OPTIONAL, a Far } }", None),
+        (_KLT + "o KLT ::= { &T SEQUENCE { v [5] o.&T OPTIONAL, a Far } }", None),
+        (_KLT + "o KLT ::= { &T SEQUENCE { v SEQUENCE OF o.&T, a Far } }\nS KLT ::= { o }", None),
+        (_KLT + "o KLT ::= { &T SEQUENCE { v KLT.&T ({S}), a Far } }\nS KLT ::= { o }", None),
+        (_KLT + "o KLT ::= { &T SEQUENCE { v KLT.&T ({S}) } }\nS KLT ::= { o | {&T Far} }", None),
+        (
+            _KLT + "P {KLT : X} ::= SEQUENCE { v KLT.&T ({X}) }\no KLT ::= { &T P {S} }\nS KLT ::= { {&T Far} | o }",
+            None,
+        ),
+        (
+            _KLT + "o KLT ::= { &T SEQUENCE { v KLT.&T ({S}) } }\nS KLT ::= { o | {&T Far} }\nU ::= SEQUENCE { u KLT.&T ({S}) }",
+            "type 'Far' is imported from Gone, which is not available",
+        ),
+        # a value nothing uses, and its own type, which waits for another object that has the value
+        (
+            "KLU ::= CLASS { &n INTEGER, &u SEQUENCE { n INTEGER } }\nq KLU ::= {&n 5, &u v}\nw INTEGER ::= q.&n\n"
+            "v SEQUENCE { n INTEGER, p In {NULL} OPTIONAL } ::= {n 1}\nIn {X} ::= SEQUENCE { x X, e ENUMERATED { a (w) }, "
+            "i INTEGER (CONSTRAINED BY {In {NULL} : {x NULL, e a, i far}}) OPTIONAL }",
+            "v.p[In].i.i: DEFAULT 'far' is neither",
+        ),
         # what is wrong in itself is so whatever the other module says
         ("KLS ::= CLASS { &o FAR, &n INTEGER, &n BOOLEAN }", "class KLS has two fields &n"),
         ("KLS ::= CLASS { &o FAR OPTIONAL, &v &x }", "&v takes its type from &x, which is no type"),
         (_KLT + "KLS ::= CLASS { &o FAR OPTIONAL, &n INTEGER DEFAULT TRUE }", "KLS.&n: a BOOLEAN value"),
+        # tags that are the same, over a type whose constraint has to wait and then needs that module
+        *(
+            (
+                _KLT + "KLS ::= CLASS { &s o.&T, &n INTEGER }\np KLS ::= {&s {b 5}, &n far}\n"
+                f"o KLT ::= {{ &T SEQUENCE {{ a [1] INTEGER (0..p.&n) OPTIONAL, b [{tag}] INTEGER }} }}",
+                words,
+            )
+            for tag, words in ((1, "o.&T: 'a' and 'b' share the tag [CONTEXT 1] (X.680 25.6)"), (2, None))
+        ),
         ("U ::= SEQUENCE { a FAR.&T }", "information object class 'FAR' is referenced but never defined"),
         (_KLT + "U ::= SEQUENCE { a KLT.&T ({Fars}) }", "U.a: 'Fars' is not an information object set"),
         (_KLT + "S KLT ::= { {&T Far} }\nU ::= SEQUENCE { a KLT.&T ({S}) }", "type 'Far' is imported from Gone, which is not available"),
         ("U ::= SEQUENCE { a INTEGER DEFAULT far }", "U.a: DEFAULT 'far' is neither an enumeration item of INTEGER"),
+        (_KLN + "o KLN ::= { &n far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is referenced with actual parameters but is not"),
+        (_KLP + "o KLP ::= { far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is referenced with actual parameters but is not"),
+        (
+            _KLP + "o KLP ::= { far {1 | 2} }\nU ::= INTEGER (o.&n)",
+            "o: far is of a module that is not available, which alone says whether the braces after it are its actual parameters",
+        ),
+        # but where nothing else than actual parameters may come after a name, what does not read as one is wrong
+        (_KLN + "o KLN ::= { &n far {5} 7 }", "is not an object: o<actual>:1:16: expected '}', found '7'"),
         # and so what a name in capitals is, a type here and not a class
         ("NUN ::= NUM\nNUM ::= Far\nv NUN ::= {a 1}", "type 'Far' is imported from Gone, which is not available"),
+        ("Num ::= FAR", "type 'FAR' is imported from Gone, which is not available"),
+        # another name for one of that module, by any more in between, is no more at hand than that one is
+        ("KLA ::= KLS\nKLS ::= FAR", None),
+        ("KLA ::= KLS\nKLS ::= Gone.FAR", None),
+        ("KLS ::= FAR\no KLS ::= { &id 1 }\nS KLS ::= { o }", None),
+        ("KLS ::= FAR\nKLB ::= CLASS { &o KLS }\no KLB ::= { &o {&id 1} }", None),
+        ("KLS ::= FAR\nU ::= SEQUENCE { a KLS.&T }", "U.a: KLS is another name for FAR, whose module is not available"),
+        ("KLA ::= KLS\nKLS ::= Gone.FAR\nU ::= SEQUENCE { a KLA }", "module Mine: KLA is another name for Gone.FAR, whose module"),
+        ("KLS ::= FAR\nv KLS ::= 5", "module Mine: KLS is another name for FAR, whose module is not available"),
+        ("Num ::= KLS\nKLS ::= FAR", "module Mine: KLS is another name for FAR, whose module is not available"),
     )
 )  # fmt: skip
 
 
+#: And by a module without IMPORTS, whose references name the one that is not at hand (X.680 13.17).
+NOT_AT_HAND_BY_NAME = (
+    ("KLS ::= Gone.FAR", None),
+    ("KLA ::= KLS\nKLS ::= Gone.FAR", None),
+    ("o Gone.FAR ::= {&id 1}", None),
+    ("KLS ::= Gone.FAR\no KLS ::= {&id 1}\nS KLS ::= {o, ...}", None),
+    (_KLN + "o KLN ::= {&n Gone.far}", None),
+    (_KLN + "o KLN ::= {&n Gone.far {5}}", None),
+    (_KLT + "o KLT ::= {&T Gone.Far {INTEGER}}", None),
+    (_KLP + "o KLP ::= {Gone.far {1 | 2}}", None),
+    ("U ::= SEQUENCE { a Gone.Far }", "U.a: external reference Gone.Far is not available"),
+    (
+        "KLS ::= Gone.FAR\nU ::= SEQUENCE { a KLS.&id }",
+        "KLS is another name for Gone.FAR, whose module is not available",
+    ),
+    ("U ::= INTEGER (0..Gone.far)", "'Gone.far'"),
+    (_KLP + "o KLP ::= {Gone.far {1 | 2}}\nU ::= INTEGER (o.&n)", "o: Gone.far is of a module that is not available"),
+)  # fmt: skip
+
+#: Modules that need one another, read without a third that they import from: what each is refused with.
+NOT_AT_HAND_SETS = (
+    (
+        "a type that needs what is not at hand",
+        (
+            _module("Their", "U ::= SEQUENCE { a Far, t T OPTIONAL }", "T FROM Mine Far FROM Gone"),
+            _module("Mine", "T ::= SEQUENCE { u U OPTIONAL }", "U FROM Their"),
+        ),
+        {"Their": "type 'Far' is imported from Gone, which is not available", "Mine": _WHICH},
+    ),
+    (  # the table of a type of Their is no less Their's need where an object of Mine, which needs none, is what is read
+        "an object that has such a type of another module",
+        (
+            _module(
+                "Their",
+                "KLT ::= CLASS { &id INTEGER UNIQUE, &T }\nS KLT ::= {{&id 1, &T NULL} | {&id 2, &T Far}}\n"
+                "U ::= SEQUENCE { i KLT.&id ({S}), v KLT.&T ({S}{@i}), t T OPTIONAL }",
+                "T FROM Mine Far FROM Gone",
+            ),
+            _module("Mine", "T ::= INTEGER\no KLT ::= {&id 5, &T U}", "KLT, U FROM Their"),
+        ),
+        {"Their": "type 'Far' is imported from Gone, which is not available", "Mine": ""},
+    ),
+    (
+        "an object that only another module's type needs",
+        (
+            _module("Their", f"{_KLT}o KLT ::= {{&T Far}}\nU ::= T", "T FROM Mine Far FROM Gone"),
+            _module("Mine", "T ::= SEQUENCE { a o.&T }", "o FROM Their"),
+        ),
+        {"Mine": "module Their: type 'Far' is imported from Gone, which is not available", "Their": _WHICH},
+    ),
+    (
+        "an object that only another module's object needs",
+        (
+            _module("Their", f"{_KLT}o KLT ::= {{&T Far}}\nU ::= T", "T FROM Mine Far FROM Gone"),
+            _module("Mine", "T ::= INTEGER\np KLT ::= {&T SEQUENCE { a o.&T }}", "KLT, o FROM Their"),
+        ),
+        {},
+    ),
+)  # fmt: skip
+
+
 def not_at_hand() -> list[tuple[str, str | None]]:
-    """The modules of `NOT_AT_HAND`, each with a type that needs nothing, and their refusals."""
+    """The modules of `NOT_AT_HAND` and `NOT_AT_HAND_BY_NAME`, each with a type that needs nothing, and their refusals."""
     return [
-        (_module("Mine", f"T ::= INTEGER\n{body}", _FAR)[1], words) for body, words in NOT_AT_HAND
+        (_module("Mine", f"T ::= INTEGER\n{body}", imports)[1], words)
+        for table, imports in ((NOT_AT_HAND, _FAR), (NOT_AT_HAND_BY_NAME, ""))
+        for body, words in table
     ]

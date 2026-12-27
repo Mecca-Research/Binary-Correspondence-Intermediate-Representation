@@ -20,7 +20,8 @@
   "bcir.tests.test_asn1_x681:test_each_rule_gives_its_verdict",
   "bcir.tests.test_asn1_x681:test_modules_say_one_thing_in_any_order",
   "bcir.tests.test_asn1_x682:test_each_rule_gives_its_verdict",
-  "bcir.tests.test_asn1_x682:test_modules_that_are_none_are_refused_in_any_order"
+  "bcir.tests.test_asn1_x682:test_modules_that_are_none_are_refused_in_any_order",
+  "bcir.tests.test_asn1_x681:test_what_is_not_at_hand_is_missed_where_it_is_needed"
  ],
  "faults": [
   {
@@ -354,7 +355,7 @@
   },
   {
    "label": "SB-62 the tag of a reference waits for the constraints on its type",
-   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/asn1/schema.py",
    "old": "            return kind\n        kind = kind.defined()\n",
    "new": "            return kind\n        kind = kind.resolved()\n"
@@ -377,71 +378,57 @@
    "label": "SB-70 a constraint on a type still being built refused",
    "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if self._shared.waits:\n            raise _Wait(_awaited(reference))\n",
-   "new": ""
+   "old": "        raise waits or Asn1SemanticError(itself)\n",
+   "new": "        raise Asn1SemanticError(itself)\n"
   },
   {
-   "label": "SB-72 what is read within what waits, waits by its own",
+   "label": "SB-72 what has to wait is not read again",
    "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        finally:\n            self._shared.waits = outer\n",
-   "new": "        finally:\n            self._shared.waits = False\n"
+   "old": "        if not unit.done:\n            self._later(read)\n        return unit.done\n",
+   "new": "        return unit.done\n"
   },
   {
    "label": "SB-73 what waits for a type read again only when all the types are there",
    "expects": "test_a_value_is_read_once_the_constraints_on_its_type_are",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if self._shared.entered and not how.needs.ready():\n                return None\n",
-   "new": "            if self._shared.entered:\n                return None\n"
-  },
-  {
-   "label": "SB-74 what waits is laid to the module that comes to it",
-   "expects": "test_modules_that_are_none_are_refused_in_any_order",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "            with self._refusing_its_own():\n                there = isinstance(built, Reference) and built.ready()\n",
-   "new": "            with contextlib.nullcontext():\n                there = isinstance(built, Reference) and built.ready()\n"
+   "old": "        if unit is None or unit.done or unit.refusal is not None or unit.held_up() is not None:\n            return\n",
+   "new": "        if unit is not None:\n            return\n"
   },
   {
    "label": "SB-75 a tag over a type that waits for a constraint loses the constraint",
-   "expects": "test_a_refusal_is_of_the_definition_that_is_wrong",
+   "expects": "test_the_inventory_holds_what_a_constraint_only_names",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if built.narrowed:  # the two name one type, which the other makes\n                forward.narrowed, forward.how = True, built.how\n",
+   "old": "            forward.narrowed = built.narrowed  # the two name one type\n",
    "new": ""
   },
   {
    "label": "SB-76 a type that waits for a constraint asked before it is there",
-   "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
+   "expects": "test_a_refusal_is_of_the_definition_that_is_wrong",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return self.resolved() if self.how is None or super().ready() else self.how.of\n",
+   "old": "        if isinstance(self.unit, _Narrowing) and not super().ready():\n            return self.unit.of\n        return self.resolved()\n",
    "new": "        return self.resolved()\n"
   },
   {
    "label": "SB-77 a reference to a refused type is followed",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if refusal is not None and not super().ready():\n            raise refusal\n",
+   "old": "        if self.unit is not None and self.unit.refusal is not None and not super().ready():\n            raise self.unit.refusal\n",
    "new": ""
   },
   {
-   "label": "SB-79 the copy of a reference forgets whose type it names",
-   "expects": "test_modules_that_are_none_are_refused_in_any_order",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "            forward.building = getattr(built, \"building\", None)\n        else:\n",
-   "new": "        else:\n"
-  },
-  {
    "label": "SB-80 a tagged reference forgets whose type it names",
-   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            forward.building = getattr(built, \"building\", None)\n            if built.narrowed:",
-   "new": "            if built.narrowed:"
+   "old": "                getattr(built, \"definition\", None),\n                getattr(built, \"unit\", None),\n",
+   "new": "                getattr(built, \"definition\", None),\n                None,\n"
   },
   {
    "label": "SB-81 what a type waits for is no refusal of it",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if not isinstance(exc, _Wait):\n                laid = isinstance(exc, (SiblingRefused, _NotAtHand))\n",
-   "new": "            if True:\n                laid = isinstance(exc, (SiblingRefused, _NotAtHand))\n"
+   "old": "                    unit.needs = waiting.unit, waiting.problem\n                    raise\n",
+   "new": "                    unit.needs = waiting.unit, waiting.problem\n                    unit.refusal = SiblingRefused(unit.whose, Asn1SemanticError(waiting.problem))\n                    raise\n"
   },
   {
    "label": "SB-82 a constrained CHOICE refused in the schema's own words",
@@ -482,8 +469,8 @@
    "label": "SB-88 an inner constraint waits for nothing",
    "expects": "test_a_refusal_is_of_the_definition_that_is_wrong",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if isinstance(kind, Reference) or self._tried(\n            lambda: made.complete(*at, self._inner_constraint(text, kind, where, scope))\n        ):\n",
-   "new": "        if isinstance(kind, Reference) or made.complete(\n            *at, self._inner_constraint(text, kind, where, scope)\n        ):\n"
+   "old": "        self._do(complete)\n\n    def _inner_constraint(",
+   "new": "        complete()\n\n    def _inner_constraint("
   },
   {
    "label": "SB-90 a value set on a type with parts compared with the constraints before it",
@@ -711,14 +698,14 @@
   },
   {
    "label": "SB-127 an object with a type in a value set is one by what its type looks like",
-   "expects": "test_modules_say_one_thing_in_any_order",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
    "old": "    typed = (_constraints.OfType, _constraints.WithComponent, _constraints.WithComponents)\n",
    "new": "    typed = ()\n"
   },
   {
    "label": "SB-128 an object with an inner constraint in a value set is one by its content",
-   "expects": "test_modules_say_one_thing_in_any_order",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
    "old": "    typed = (_constraints.OfType, _constraints.WithComponent, _constraints.WithComponents)\n",
    "new": "    typed = (_constraints.OfType,)\n"

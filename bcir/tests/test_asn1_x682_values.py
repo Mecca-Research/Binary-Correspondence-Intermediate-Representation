@@ -439,6 +439,65 @@ N KLM ::= {{&id 1, &Type INTEGER} | {&id 1, &Type BOOLEAN} | {&id 2, &Type BOOLE
         assert [line.split(":")[0] + ": " for line in said] == [wrong] * (wrong is not None), said
 
 
+def test_what_a_default_leaves_out_is_asked_at_each_place_and_told_of_each_value():
+    """A component left out within another's DEFAULT, whose own DEFAULT may be no value of the type that its table has for it
+    there. That is one question for each component at each place in the DEFAULT, however often a value has that."""
+    table = (
+        "E KLT ::= {{&id 1, &Type T} | {&id 2, &Type BOOLEAN}}\nT ::= SEQUENCE { n KLT.&id ({E}), "
+    )
+    one = table + "v KLT.&Type ({E}{@n}) DEFAULT BOOLEAN : TRUE }\n"  # of 2, and no value of 1's
+    two = one.replace(" }\n", ", w KLT.&Type ({E}{@n}) DEFAULT INTEGER : 5 }\n")  # of neither
+    for body, value, wanted in (
+        (one + "R ::= SEQUENCE { t T DEFAULT {n 2} }", {}, []),
+        (one + "R ::= SEQUENCE { t T DEFAULT {n 1} }", {}, [".t.v"]),
+        (two + "R ::= SEQUENCE { t T DEFAULT {n 2} }", {}, [".t.w"]),
+        (two + "R ::= SEQUENCE { t T DEFAULT {n 1} }", {}, [".t.v", ".t.w"]),
+        (one + "R ::= SEQUENCE { l SEQUENCE OF T DEFAULT {{n 2}, {n 1}} }", {}, [".l[1].v"]),
+        (one + "R ::= SEQUENCE { l SEQUENCE OF T DEFAULT {{n 1}, {n 2}} }", {}, [".l[0].v"]),
+        (
+            one + "R ::= SEQUENCE OF SEQUENCE { t T DEFAULT {n 1} }",
+            [{}, {}, {"t": {"n": 2}}, {}],
+            ["[0].t.v", "[1].t.v", "[3].t.v"],
+        ),
+    ):
+        said = violations(_types(body)["R"], value)
+        assert [line.split(": ")[0] for line in said] == wanted, (body, said)
+
+
+def test_a_default_that_leaves_its_own_component_out_has_no_end():
+    """An open type at a DEFAULT that the module gives another type than the table does: of the table's it is a value of T,
+    with the component left out once more. The checker says that it has no end, and does not ask it on each of the n! ways
+    from one of n such components to the next. A string's octets are what it has, whatever they say, and have an end."""
+    table = "E KLT ::= {{&id 1, &Type T} | {&id 2, &Type BOOLEAN}}\nU ::= SEQUENCE { n INTEGER }\n"
+    for names in ("v", "vw", "vwxyz"):
+        open_, held = (
+            _types(
+                f"{table}T ::= SEQUENCE {{ n KLT.&id ({{E}}){''.join(each % name for name in names)} }}"
+            )["T"]
+            for each in (
+                ", %s KLT.&Type ({E}{@n}) DEFAULT U : {n 1}",
+                ", %s OCTET STRING (CONTAINING T) DEFAULT '3003800101'H",
+            )
+        )
+        said = violations(open_, {"n": 1})
+        assert said and all(
+            "left out in turn, and so no end (X.680 3.8.61)" in line for line in said
+        ), said
+        assert len(said) <= len(names) ** 3, len(said)
+        given = {name: C({"n": 2, **{other: C(True) for other in names}}) for name in names}
+        assert violations(open_, {"n": 1, **given}) == [], names
+        said = violations(open_, {"n": 2})
+        assert [line.split(": ")[0] for line in said] == [f".{name}" for name in names], said
+        assert violations(held, {"n": 1}) == [], names
+        octets = bytes.fromhex("3003800101")
+        for kind in (open_, held):
+            assert same_value(kind, {"n": 1}, {"n": 1, "v": octets}), names
+            assert not same_value(kind, {"n": 1}, {"n": 1, "v": octets[:4] + b"\x02"}), names
+            for seed in range(4 if len(names) < 3 else 0):  # and a value of each of five takes long
+                value = random_value(kind, seed)
+                assert violations(kind, value) == [], (names, seed, value)
+
+
 # --- the generator --------------------------------------------------------------------------------------------------------------
 
 #: Types a value has to be found for by going from one component to another, and how many of S's rows a value of each may be of.

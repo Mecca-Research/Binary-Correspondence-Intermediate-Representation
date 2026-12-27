@@ -18,7 +18,7 @@ What holds it here:
 - **The tree.** `bcir_asn1_ast_key` is `lower._key(parse_module(...))` over the same texts: the parse tree the
   lowering reads, field for field.
 - **The depth bound.** Chains of definitions, types, classes, objects and object sets each needing the next, within
-  what the oracle lowers (Python's stack ends one of named types at 197), lowered alike; far past it, the call refused
+  what the oracle lowers (Python's stack ends one of components past 160), lowered alike; far past it, the call refused
   with BCIR_AF_ERR_DEPTH where the oracle's census writes a crash row of RecursionError's -- and any case of the others
   the oracle crashes on so is held to the same refusal.
 - **The facade's contracts** run in `test_asn1_lower` itself: a worked census pinned, every refusal of the ABI's own
@@ -31,11 +31,13 @@ Skips cleanly where no C++23 compiler is visible (the quick tier hides the host'
 from __future__ import annotations
 
 import atexit
+import functools
 import hashlib
 import importlib
 import itertools
 import json
 import os
+import platform
 import random
 import shutil
 import subprocess
@@ -44,8 +46,10 @@ import tempfile
 from bcir.frontends.asn1 import corpus as asn1_corpus
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
+from bcir.frontends.asn1.printer import print_module
 from bcir.tests import asn1_front_fixtures as fx
 from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import asn1_order_gen as og
 from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests import (
     asn1_x680_rules,
@@ -53,6 +57,7 @@ from bcir.tests import (
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
+    test_asn1_order,
     test_asn1_x681,
     test_asn1_x682,
     test_asn1_x683,
@@ -138,7 +143,20 @@ def _hex(text: str) -> str:
     return text.encode("utf-8").hex() or "-"
 
 
-def _run(exe: str, lines: list[str]) -> list[tuple[int, str]]:
+def _on_a_stack_of(octets: int):
+    """What a process does before it is another program, so that this one has no more of a stack; None where the host
+    does not say how much one has."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    _soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if hard != resource.RLIM_INFINITY and hard < octets:
+        return None
+    return functools.partial(resource.setrlimit, resource.RLIMIT_STACK, (octets, hard))
+
+
+def _run(exe: str, lines: list[str], before=None) -> list[tuple[int, str]]:
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "cases.txt")
         with open(
@@ -146,8 +164,10 @@ def _run(exe: str, lines: list[str]) -> list[tuple[int, str]]:
         ) as fh:  # LF on every host: the driver reads octets
             for line in lines:
                 fh.write(line + "\n")
-        run = subprocess.run([exe, path], capture_output=True, text=True, timeout=3600)
-    assert run.returncode == 0, run.stderr[-2000:]
+        run = subprocess.run(
+            [exe, path], capture_output=True, text=True, timeout=3600, preexec_fn=before
+        )
+    assert run.returncode == 0, (run.returncode, run.stderr[-2000:])
     out = []
     for line in run.stdout.splitlines():
         status, length, octets = line.split(" ")
@@ -160,8 +180,9 @@ def _run(exe: str, lines: list[str]) -> list[tuple[int, str]]:
     return out
 
 
-def _census_line(modules: list, order: list[str] | None) -> str:
-    parts = ["census", "1", _hex("\n".join(order or [])), str(len(modules))]
+def _census_line(modules: list, order: list[str] | None, absent: bool = False) -> str:
+    flags = 3 if absent else 1  # BCIR_AL_INVENTORY, and BCIR_AL_ABSENT
+    parts = ["census", str(flags), _hex("\n".join(order or [])), str(len(modules))]
     for m in modules:
         parts += [_hex(m.source), _hex(m.name), _hex(m.text)]
     return " ".join(parts)
@@ -182,7 +203,9 @@ def _parse(text: str) -> tuple[dict, dict]:
     return rows, inventories
 
 
-def _oracle(modules: list, order: list[str] | None) -> tuple[dict, dict[str, list[str]]]:
+def _oracle(
+    modules: list, order: list[str] | None, absent: bool = False
+) -> tuple[dict, dict[str, list[str]]]:
     """`census(modules, order)`, and every compiled module's `type_inventory` by its digest."""
     inventories: dict[str, list[str]] = {}
     digest = asn1_corpus.inventory_digest
@@ -194,7 +217,7 @@ def _oracle(modules: list, order: list[str] | None) -> tuple[dict, dict[str, lis
 
     asn1_corpus.inventory_digest = hook
     try:
-        return asn1_corpus.census(modules, order), inventories
+        return asn1_corpus.census(modules, order, absent=absent), inventories
     finally:
         asn1_corpus.inventory_digest = digest
 
@@ -207,12 +230,14 @@ def _spent(rows: dict) -> bool:
     )
 
 
-def _parity(exe: str, cases: list[tuple[list, list[str] | None]]) -> dict[str, int]:
+def _parity(
+    exe: str, cases: list[tuple[list, list[str] | None]], absent: bool = False
+) -> dict[str, int]:
     """Every row of every case the oracle's; returns how many rows of each status the oracle gave."""
-    got = _run(exe, [_census_line(mods, order) for mods, order in cases])
+    got = _run(exe, [_census_line(mods, order, absent) for mods, order in cases])
     seen: dict[str, int] = {}
     for (mods, order), (status, text) in zip(cases, got):
-        want, inventories = _oracle(mods, order)
+        want, inventories = _oracle(mods, order, absent)
         if status == _DEPTH and _spent(
             want
         ):  # past Python's stack: the ABI's own bound refuses the call whole
@@ -440,6 +465,74 @@ def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():
         drawn = lf.in_other_orders(rules.rules(), seed=16)
         seen = _parity(exe, [_single(f"o{k}", text) for k, (_, text, *_) in enumerate(drawn)])
         assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= 90, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another():
+    """Modules whose assignments lead to one another (`asn1_order_gen`), in three orders each, and definitions that
+    lead back to themselves (`test_asn1_order`) in every one."""
+    exe = _build()
+    if exe is None:
+        return
+    cases = []
+    for k, gen in enumerate(og.link_modules(300, seed=44, strays=0.01, back=0.15)):
+        names, rng = list(gen.lines), random.Random(k)
+        orders = names, names[::-1], rng.sample(names, len(names))
+        cases += [_single(f"l{k}", gen.module(order)) for order in orders]
+    for body, _ in test_asn1_order.CIRCLES:
+        orders = lf.orders(body.split("\n"), 120, random.Random(1))
+        cases += [_single("c", og.wrapped("\n".join(order))) for order in orders]
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 300 and seen.get("refused", 0) >= 300, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_modules_that_need_one_another():
+    """Such a module cut in two that import from each other, or name each other without that, each of the two first."""
+    exe = _build()
+    if exe is None:
+        return
+    cases = []
+    for k, gen in enumerate(og.link_modules(300, seed=45, strays=0.01, back=0.15)):
+        names, rng = list(gen.lines), random.Random(k)
+        first = set(rng.sample(names, len(names) // 2))
+        two = gen.cut(first, rng.sample(names, len(names)), named=k % 2 == 1)
+        given = [asn1_corpus.Module("s", name, text) for name, text in two]
+        cases += [(given, None), (given[::-1], None)]
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 300 and seen.get("refused", 0) >= 300, seen
+
+
+def test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does():
+    """What needs a module that is not at hand (`asn1_x681_rules.NOT_AT_HAND`), its assignments in every order, and
+    sets of modules without one that the others import from or only name: read without it, and refused for it."""
+    exe = _build()
+    if exe is None:
+        return
+    alone = []
+    for text, _ in asn1_x681_rules.not_at_hand():
+        module = parse_module(text, "x681")
+        for order in lf.orders(module.assignments, 120, random.Random(2)):
+            module.assignments = [*order]
+            alone.append(_single("n", print_module(module)))
+    without = [
+        ([module for module in given if module is not gone], None)
+        for given in lf.module_sets(60, seed=6)
+        for gone in given
+    ]
+    without += _in_each_order(modules for _, modules, _ in asn1_x681_rules.NOT_AT_HAND_SETS)
+    cut = []
+    for k, gen in enumerate(og.link_modules(150, seed=46, strays=0.01, back=0.1)):
+        names, rng = list(gen.lines), random.Random(k)
+        gone = rng.sample(names, min(len(names), rng.randint(1, 3)))
+        first = {name for name in names if rng.random() < 0.5}
+        two = gen.cut(first, rng.sample(names, len(names)), named=k % 2 == 1, gone=gone)
+        cut += _in_each_order([two])
+    for cases, least in ((alone, 100), (without, 60), (cut, 60)):
+        seen = _parity(exe, cases, absent=True)
+        assert seen.get("compiled", 0) >= least and seen.get("refused", 0) >= least, seen
+        fewer = _parity(
+            exe, cases
+        )  # and a module is refused for it where nothing is said of reading it without
+        assert fewer.get("compiled", 0) < seen["compiled"] - least // 2, (fewer, seen)
 
 
 def test_the_cpp_census_is_the_oracles_over_generated_modules():
@@ -756,7 +849,10 @@ def test_the_depth_bound_is_declared_where_it_falls():
     far = {form: _single("M", _chain(form, 3000)) for form in _CHAINS}
     for form, depth in (("objects", 500), ("sets", 300), ("groups", 2000)):
         far[form] = _single("M", _written_within(form, depth))
-    for form, (status, _) in zip(far, _run(exe, [_census_line(*each) for each in far.values()])):
+    lines, stack = [_census_line(*each) for each in far.values()], None
+    if platform.machine().lower() in ("x86_64", "amd64"):
+        stack = _on_a_stack_of(2 << 20)  # as bcir_asn1_lower.h declares
+    for form, (status, _) in zip(far, _run(exe, lines, stack)):
         assert status == _DEPTH, form
     for (
         form,

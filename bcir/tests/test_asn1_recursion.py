@@ -246,6 +246,26 @@ def test_the_containment_graph_names_exactly_the_recursive_types():
     assert graph["Leaf"] == ("Node",) and graph["Uses"] == () and graph["IntTree"] == ("Tree",)
 
 
+def test_a_type_that_an_instance_holds_by_an_actual_parameter_is_contained():
+    """An actual that is a name in capitals alone may be a type's, or a class's or an object set's (X.683 9.5): where the
+    module assigns it a type, the instance has that type in it. One that hides behind a dummy's name is not that type."""
+    body = """Box {X} ::= SEQUENCE { x X }
+Two {X, INTEGER : n} ::= SEQUENCE { x X, y INTEGER (0..n) }
+B ::= SEQUENCE { a Box {B} OPTIONAL }
+Bee ::= SEQUENCE { a Box {Bee} OPTIONAL }
+C ::= SEQUENCE { a Two {D, 5} OPTIONAL }
+D ::= SEQUENCE { a Box {C} OPTIONAL }
+E ::= SEQUENCE { a Box {INTEGER} OPTIONAL, b B OPTIONAL }
+Hid {B} ::= SEQUENCE { x Box {B} }"""
+    lowered = compile_module(_module(body), "actuals")
+    assert lowered.recursive == {"B": ("B",), "Bee": ("Bee",), "C": ("C", "D"), "D": ("C", "D")}
+    assert containment_graph(lowered.node)["Hid"] == ("Box",)
+    value = {"a": {"x": {"a": {"x": {}}}}}
+    for name in ("B", "Bee"):
+        kind = lowered.module.types[name]
+        assert oer.decode_oer(kind, oer.encode_oer(kind, value)) == value, name
+
+
 def test_recursion_round_trips_in_every_tagging_environment():
     """The shapes the AUTOMATIC module above does not reach: an untagged recursive component
     under EXPLICIT and IMPLICIT TAGS, a recursive SET, an EXPLICIT and an IMPLICIT tag over the

@@ -289,6 +289,55 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-27 — IF-4, PORT-9: a module means one thing in whatever order its definitions, and the
+  modules beside it, are read** (`bcir/frontends/asn1/`, `bcir/asn1/{schema,admit}.py`,
+  `runtime/cpp/bcir_asn1_{model,parse}.hpp`, `bcir_asn1_lower.cpp`).
+  - **The order decided.** X.680 lets definitions lead back to themselves (3.8.61) and says nothing of
+    their order. The front ends read them in turn, and where one needed something that was not read yet
+    they refused it, or went on with what they knew. Of 6,000 random modules, each in eight orders of its
+    assignments, 39 were read in some orders and refused in others, and 4 compiled to different types.
+  - **One of these wrote wrong octets and said nothing.** With `L ::= SEQUENCE OF R` before
+    `R ::= SEQUENCE { n INTEGER, kids L DEFAULT {} }`, the DEFAULT was read as a record of nothing, and not
+    as an empty list. A list that is empty was then encoded where it is to be left out (DER
+    `3005800101a100` for `3003800101`), and a decoder gave `{}` for one that was left out. None of the
+    3,399 DEFAULTs in the modules collected so far is such a one.
+  - **Another gave a type the bound of its neighbour.** Two references to a template are one type if their
+    actuals mean the same. Of a value set, that was asked of what had been read of it, and what a
+    `WITH COMPONENT` or `WITH COMPONENTS` says of a part may still wait. So `T {{WITH COMPONENT (0..v)}}` and
+    `T {{WITH COMPONENT (0..w)}}` were one type, with the bound of whichever was read first, if `v` and `w`
+    were known only later. Such a set is now told from another by its notation, with its module and what its
+    names stand for there.
+  - **What is built.** Each type, constraint, DEFAULT, value, object and set is read once. If it needs one
+    that is still being read, it is put off, and is read again once that is there. What needs itself is
+    refused by name, wherever the reading began. No reading goes on with less than it needs, so a refusal
+    is final and the verdict is the same in every order. Nor does it take over anything of the question that
+    came to it, such as which tags a type can have. Of several things that are wrong, the first that is come
+    to is told.
+  - **Modules that import from one another** say one thing in any order too. What one module's templates
+    make for another was checked only if the other was read first: tags that collide in an instance passed
+    in one order, and were laid to the wrong module in the other. Each module is told what is wrong in it;
+    one that needs a refused one is told which.
+  - **A DEFAULT without an end.** A component that is left out has its DEFAULT (25.12), so
+    `T ::= SEQUENCE { a T DEFAULT {} }` has no value that can be written down. It compiled, and is refused by
+    name. Where the octets of a DEFAULT hold the type again, decoders, the checker and the generator ran
+    without an end, or ended in a RecursionError. Such a component now stays left out, which says the same.
+    DEFAULTs of open types that are nested in one another are read once each, where n of them took 2^n.
+  - **Also read now**: a module without an IMPORTS clause takes from the modules that its external
+    references name (13.17), in the census and so on the C++ rail. And where a module is read without one
+    that it takes from, what nothing uses is passed over in two more forms: a name in capitals that leads
+    there by way of another, and an object in which braces follow a name from there. **Also held now**: the
+    fields and DEFAULTs of a parameterized class's instance that no object is of.
+  - **Evidence.** 667 of the 829 modules collected from other projects compile, one more than before. None
+    was lost, and none means anything else than it did. The rules of X.680 to X.683 are read in several
+    orders. Random modules, legal and not, are read in several orders, cut in two that import from each
+    other or only name each other, and with a third that is missing; the C++ front end is held to the oracle
+    over all of them. The rules' modules and random ones are also read with readings put off, at random,
+    that nothing has to wait for, and are what they are without that. It was this, and no order, that showed
+    the neighbour's bound. The C++ lowering needs 1.5 MB of stack at its depth bound now, where it needed 1;
+    2 MB are declared, and tested.
+  - **Faults.** `asn1-order.json` (101), a row more for X.683, and 40 for the C++ twin; 90 rows of 13 tables
+    moved with the code, and five went out with it. All RED.
+
 - **2026-12-27 — IF-4, PORT-9: every subtype constraint read by its own grammar, and every value held
   to it, against X.680 (02/2021) 50 and 51** (`bcir/frontends/asn1/`, `bcir/asn1/`,
   `bcir/contract/asn1_bridge.py`, `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`,

@@ -363,8 +363,8 @@
    "label": "X6-50 a value assignment no type uses unread",
    "expects": "test_a_value_belongs_to_the_type_that_governs_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        for name, assignment in self.node.value_assignments().items():\n            self._assigned_value(assignment)",
-   "new": "        for name, assignment in ():\n            self._assigned_value(assignment)"
+   "old": "            for assignment in self.node.value_assignments().values():\n",
+   "new": "            for assignment in ():\n"
   },
   {
    "label": "X6-51 a constraint on a type it does not apply to taken",

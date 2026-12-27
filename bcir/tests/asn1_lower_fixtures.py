@@ -16,11 +16,12 @@ the refusals are reached too.
 from __future__ import annotations
 
 import itertools
+import math
 import random
 import re
 
 from bcir.asn1 import constraints as c
-from bcir.asn1.schema import Asn1Type, resolve
+from bcir.asn1.schema import Asn1Type, Reference
 from bcir.frontends.asn1.corpus import Module
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.lower import Asn1SemanticError, lower
@@ -2123,34 +2124,46 @@ def object_modules(count: int, seed: int, order: int = 0) -> list[tuple[str, str
 
 
 def _said(constraint) -> str:
-    """A constraint by what it says: one taken from objects by its values, not by its text."""
+    """A constraint by what it says: one taken from objects, in a component list too, by its values and not by its
+    text."""
+    if constraint is None:
+        return "None"
+    said = str(constraint)
+    taken = [each for each in c.elements(constraint) if isinstance(each, c.FromObjects)]
+    for each in sorted(taken, key=lambda each: -len(each.text)):  # `M.S.&n` before the `S.&n` in it
+        said = said.replace(each.text, f"{each.column!r}{'...' if each.extensible else ''}")
+    return said
 
-    def column(node):
-        if not isinstance(node, c.FromObjects):
-            return node
-        return c.Unmodelled(f"{node.column!r}{'...' if node.extensible else ''}")
 
-    return str(c.resolve_references(constraint, lambda name, _: name, None, column))
+def _cell(value) -> str:
+    """A cell of a table that is no type."""
+    return _said(value) if isinstance(value, c.Constraint) else repr(value)
 
 
 def meaning(kind, depth: int = 8, over: tuple = ()):
-    """What a lowered type is, `depth` types deep, but for the names its parts were built under and for which of two types
-    a tag was written with: `over` holds those of the component it is."""
+    """What a lowered type is, `depth` types deep, but for the names its parts were built under, for which of two types a
+    tag was written with, and for a tag that an IMPLICIT one stands in place of (X.680 31.2.7): `over` holds those of the
+    component it is."""
     if depth == 0:
         return "..."
-    tags, kind = getattr(kind, "tags", ()), resolve(kind)
-    held = [*over, *(tags or getattr(kind, "tags", ()))]
-    out = [
-        type(kind).__name__,
-        [(int(cls), number, bool(explicit)) for cls, number, explicit in held],
-    ]
+    held = [*over]
+    while isinstance(kind, Reference):  # each with the tags that are written over what it names
+        held += kind.tags
+        kind = kind.resolved()
+    held += getattr(kind, "tags", None) or ()
+    tags = []
+    for cls, number, explicit in reversed(held):
+        layer = explicit or bool(tags and tags.pop(0)[2])
+        tags.insert(0, (int(cls), number, layer))
+    out = [type(kind).__name__, tags]
     out.append(_said(getattr(kind, "constraint", None)))
     for name in (
         "universal", "enumeration", "enum_extension", "enum_extensible", "named_bits", "numbers", "encoded_by",
         "table_values", "table_extensible", "extensible", "trailing", "identifier", "field", "value_field", "governing",
         "governing_fields", "governing_levels",
     ):  # fmt: skip
-        out.append(repr(getattr(kind, name, None)))
+        held = getattr(kind, name, None)
+        out.append([_cell(v) for v in held] if name == "table_values" and held else repr(held))
     relation = getattr(kind, "table_relation", None)
     if relation is not None:
         out.append(
@@ -2161,6 +2174,9 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
                 relation.governing_levels,
             )
         )
+        for row in relation.table.rows:  # of whose types the open types beside it say what they are
+            cells = ((f, "a type" if isinstance(v, Asn1Type) else _cell(v)) for f, v in row.items())
+            out.append(sorted(cells))
     for name in ("contains", "element"):
         inner = getattr(kind, name, None)
         out.append(None if inner is None else meaning(inner, depth - 1))
@@ -2169,7 +2185,7 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
         out.append((table.object_class, table.extensible))
         for row in table.rows:
             cells = (
-                (f, meaning(v, depth - 1) if isinstance(v, Asn1Type) else repr(v))
+                (f, meaning(v, depth - 1) if isinstance(v, Asn1Type) else _cell(v))
                 for f, v in row.items()
             )
             out.append(sorted(cells))
@@ -2181,26 +2197,42 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
     return out
 
 
+def orders(names: list, most: int, rng: random.Random) -> list:
+    """Every order of `names`, or `most` of them: as they are, the other way round, and others."""
+    if math.factorial(len(names)) <= most:
+        return list(itertools.permutations(names))
+    return [names, names[::-1], *(rng.sample(names, len(names)) for _ in range(most - 2))]
+
+
 def in_other_orders(rules, seed: int):
     """Each module of `rules` (clause, text, the words of its refusal or None) that makes two assignments or more, with
-    them the other way round and in an order drawn from `seed`: its clause, the text, whether it is refused, and whether
-    the rule says so."""
+    them the other way round and in an order drawn from `seed`: its clause, the text, what it is, and what it is to be:
+    "refused", or the meaning of each of its types, as the module of the rule has them. One that the rule permits is
+    not refused as it is written either, or there is nothing to hold the other orders to."""
+
+    def means(module):
+        types = lower(module).module.types
+        return {name: meaning(types[name], 5) for name in sorted(types)}
+
+    def what(module):
+        try:
+            return means(module)
+        except Asn1SemanticError:
+            return "refused"
+
     rng = random.Random(seed)
     for clause, text, words in rules:
         try:
             count = len(parse_module(text, "order").assignments)
         except Asn1SyntaxError:
             continue  # refused before there is an order
-        for order in ([*range(count)][::-1], rng.sample(range(count), count)) if count > 1 else ():
+        if count < 2:
+            continue
+        wanted = "refused" if words is not None else means(parse_module(text, "order"))
+        for order in [*range(count)][::-1], rng.sample(range(count), count):
             module = parse_module(text, "order")
             module.assignments = [module.assignments[k] for k in order]
-            shown = print_module(module)
-            try:
-                lower(module)
-            except Asn1SemanticError:
-                yield clause, shown, True, words is not None
-            else:
-                yield clause, shown, False, words is not None
+            yield clause, print_module(module), what(module), wanted
 
 
 def _ring_type(rng: random.Random, names: list[str], depth: int = 0) -> tuple:

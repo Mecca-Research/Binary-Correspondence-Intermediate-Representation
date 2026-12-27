@@ -62,10 +62,8 @@ def doc_map() -> str:
             elif not fenced and re.match(r"^##? ", l):
                 heads.append(l.lstrip("# ").strip())
         heads = heads[:14]
-        out.append(
-            f"- **{rel}** ({len(lines)}L): "
-            + " · ".join(h[:60].rstrip() for h in heads[1:] or heads)
-        )
+        named = " · ".join(h[:60].rstrip() for h in heads[1:] or heads)
+        out.append(f"- **{rel}** ({len(lines)}L)" + (f": {named}" if named else ""))
     return "\n".join(out)
 
 

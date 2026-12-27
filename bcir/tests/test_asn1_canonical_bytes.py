@@ -53,6 +53,7 @@ import random
 import sys
 
 from bcir.asn1 import tool
+from bcir.asn1.admit import canonical, same_value
 from bcir.asn1.codec import Strictness, from_tlv, to_tlv
 from bcir.asn1.der import der_violations, require_der
 from bcir.asn1.ecn_transform import IntToChars
@@ -482,6 +483,64 @@ def test_a_part_is_encoded_once_however_deep_it_stands() -> None:
                 costs[depth] = writing, reading
             for five, ten in zip(costs[5], costs[10]):
                 assert ten < 4 * five, (name, rule, costs)
+
+
+def test_a_default_is_encoded_once_however_many_defaults_it_stands_in() -> None:
+    """Each type has two components of the next one, at DEFAULTs that give both of its own: a value is held against
+    a DEFAULT, whose parts are held against theirs. That too was thirty-two times the work for five levels more."""
+
+    def chain(levels: int):
+        both = "{a {}, b {}}"
+        lines = [
+            f"T{k} ::= SEQUENCE {{ a T{k + 1} DEFAULT {both}, b T{k + 1} DEFAULT {both} }}"
+            for k in range(levels)
+        ]
+        lines.append(f"T{levels} ::= SEQUENCE {{ a E DEFAULT {{n 1}}, b E DEFAULT {{n 1}} }}")
+        lines.append("E ::= SEQUENCE { n INTEGER DEFAULT 0 }")
+        text = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n" + "\n".join(lines) + "\nEND"
+        return compile_module(text, "chain").module.types["T0"]
+
+    value = {"a": {}, "b": {}}
+    for rule in ("der", "coer", "uper", "aper", "cjer", "the canonical form"):
+        costs = {}
+        for levels in (5, 10):
+            kind = chain(levels)  # a new one: a component keeps what its DEFAULT is encoded as
+            if rule == "the canonical form":
+                said, costs[levels] = _calls(same_value, kind, value, {})
+                assert said is False
+            else:
+                data, costs[levels] = _calls(tool.encode, kind, value, rule)
+                assert canonical(kind, tool.decode(kind, data, rule)) == canonical(kind, value)
+        assert costs[10] < 4 * costs[5], (rule, costs)
+
+
+def test_the_octets_of_a_default_that_a_component_tells_are_made_once() -> None:
+    """Each type has an open type at a DEFAULT of the next one, by the component beside it. A decoder that is to give what
+    was left out has to make the octets that its rule has there, out of DER's in the schema, and to read them, with what
+    was left out in them. Each such DEFAULT was made anew for each it stands in, and by each question about it."""
+
+    def chain(levels: int):
+        lines = ["K ::= CLASS { &id INTEGER UNIQUE, &T }"]
+        for k in range(levels):
+            lines.append(f"S{k} K ::= {{{{&id 1, &T T{k + 1}}}}}")
+            told = f"v K.&T ({{S{k}}}{{@id}}) DEFAULT T{k + 1} : {{id 1}}"
+            lines.append(f"T{k} ::= SEQUENCE {{ id K.&id ({{S{k}}}), {told} }}")
+        lines.append(f"T{levels} ::= SEQUENCE {{ id INTEGER (0..1) }}")
+        text = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n" + "\n".join(lines) + "\nEND"
+        return compile_module(text, "chain").module.types["T0"]
+
+    for rule in ("coer", "uper", "aper", "cxer", "xer", "cjer"):
+        costs = {}
+        for levels in (6, 12):
+            kind = chain(levels)
+            data = tool.encode(kind, {"id": 1}, rule)
+            back = tool.decode(kind, data, rule)
+            depth = 0
+            while "v.resolved" in back:
+                back, depth = back["v.resolved"], depth + 1
+            assert depth == levels, (rule, depth)
+            _, costs[levels] = _calls(tool.decode, kind, data, rule)
+        assert costs[12] < 8 * costs[6], (rule, costs)
 
 
 # --- X.691 11.1, 22.1: a SET OF whose elements begin within an octet --------------------------

@@ -120,6 +120,12 @@ SCOPE = (
     ("8.4", "N ::= BOOLEAN\n" + _SEQ % ("N", "a N") + "A ::= T {INTEGER (0..7)}", None),
     ("8.4", "T {T} ::= SEQUENCE { a T }\nA ::= T {INTEGER}", None),
     ("8.4", "X ::= SEQUENCE { t T {INTEGER} }\n" + _SEQ % ("X", "x X"), None),
+    (  # and braces after it are no actual parameters, as they would be of the other
+        "8.4",
+        "KLP ::= CLASS { &n INTEGER, &Few INTEGER OPTIONAL } WITH SYNTAX { &n [&Few] }\nd {INTEGER : x} INTEGER (0..9 | x) ::= 0\n"
+        "o {INTEGER : d} KLP ::= { d {1 | 2} }\np KLP ::= o {5}\nA ::= INTEGER (0..p.&n)\nB ::= INTEGER (p.&Few)",
+        None,
+    ),
     # and is no name of an item, a number, a bit or an arc, which hide it in turn (X.680 19.12, 20.11): not even an object
     *(
         ("8.4", "E ::= ENUMERATED { a, b }\n" + _KLN + body, words)
@@ -675,42 +681,106 @@ GOVERNORS = (
         + "U {INTEGER : n} ::= SEQUENCE { t T {{}} OPTIONAL, m INTEGER DEFAULT n }",
         "needs T itself (X.683 8.11)",
     ),
-    (
-        "8.11",
-        _SEQ % ("B : v", "a B DEFAULT v") + "B ::= SEQUENCE { t T {{}} OPTIONAL }",
-        "B.t[T]: the actual for v is of B, whose own definition needs this instance (X.683 8.11)",
-    ),
-    (
-        "8.11",
-        _SEQ % ("B : Vs", "a Vs") + "B ::= SEQUENCE { t T {{{}}} OPTIONAL }",
-        "B.t[T]: the actual for Vs is of B, whose own definition needs this instance (X.683 8.11)",
-    ),
+    # in a constraint of it too, where that says so by an instance
     *(
-        ("8.11", body, words)
-        for first, second, words in (
+        ("8.11", body, f"{name}: the governor of dummy {dummy} needs {name} itself (X.683 8.11)")
+        for name, dummy, body in (
+            ("T", "v", "T {INTEGER (T {2}) : v} ::= INTEGER (v)"),
+            ("T", "v", "T {INTEGER (T {2}) : v} ::= INTEGER (v)\nA ::= T {1}"),
             (
+                "T",
+                "v",
+                "T {INTEGER (U {2}) : v} ::= INTEGER (v)\nU {INTEGER (T {2}) : v} ::= INTEGER (v)",
+            ),
+            (
+                "T",
+                "v",
+                "T {OCTET STRING (CONTAINING T {'00'H}) : v} ::= SEQUENCE { a OCTET STRING DEFAULT v }",
+            ),
+            (
+                "v",
+                "n",
+                "v {INTEGER (0..v {1}) : n} List ::= {n n}\nList ::= SEQUENCE { n INTEGER }",
+            ),
+        )
+    ),
+    # by whatever way the type that governs it leads back, whichever is written first, used or not
+    *(
+        ("8.11", body, f"T: the governor of dummy {dummy} needs T itself (X.683 8.11)")
+        for dummy, first, second in (
+            ("v", _SEQ % ("B : v", "a B DEFAULT v"), "B ::= SEQUENCE { t T {{}} OPTIONAL }"),
+            ("Vs", _SEQ % ("B : Vs", "a B (Vs)"), "B ::= SEQUENCE { t T {{{}}} OPTIONAL }"),
+            (
+                "v",
                 "L ::= SEQUENCE { a [1] B OPTIONAL }\n" + _SEQ % ("L : v", "c L DEFAULT v"),
                 "B ::= T {{}}",
-                "B[T]: the actual for v is of L, whose own definition needs this instance (X.683 8.11)",
             ),
             (
+                "Vs",
                 "L ::= SEQUENCE { a [1] B OPTIONAL }\n" + _SEQ % ("L : Vs", "c L (Vs)"),
                 "B ::= CHOICE { t T {{{}}}, n NULL }",
-                "B.t[T]: the actual for Vs is of L, whose own definition needs this instance (X.683 8.11)",
             ),
             (
-                "L ::= SEQUENCE { a [1] B OPTIONAL }\n" + _SEQ % ("X, X : v", "c X DEFAULT v"),
-                "B ::= T {L, {}}",
-                "B[T]: the actual for v is of L, whose own definition needs this instance (X.683 8.11)",
-            ),
-            (
+                "v",
                 "L ::= SEQUENCE { a [1] B OPTIONAL }\n"
                 + _SEQ % ("SEQUENCE OF L : v", "c SEQUENCE OF L DEFAULT v"),
                 "B ::= T {{}}",
-                "B[T]: the actual for v is of a type whose own definition needs this instance (X.683 8.11)",
+            ),
+            (
+                "v",
+                _SEQ % ("U {L} : v", "c U {L} DEFAULT v") + "U {Y} ::= SEQUENCE { y Y OPTIONAL }",
+                "L ::= SEQUENCE { a T {{}} OPTIONAL }",
+            ),
+            (
+                "v",
+                _SEQ % ("L : v", "a L DEFAULT v") + "L ::= SEQUENCE { COMPONENTS OF N }",
+                "N ::= SEQUENCE { t T {{}} OPTIONAL }",
+            ),
+            (
+                "v",
+                _SEQ % ("a < L : v", "c INTEGER DEFAULT v"),
+                "L ::= CHOICE { a INTEGER, t T {5} }",
+            ),
+        )
+        for body in (f"{first}\n{second}", f"{second}\n{first}")
+    ),
+    # a dummy hides the type of its name; and what governs it here leads back only by what an instance is of
+    (
+        "8.11",
+        _SEQ % ("X, X : v", "c X DEFAULT v") + "X ::= SEQUENCE { t T {INTEGER, 5} OPTIONAL }",
+        None,
+    ),
+    *(
+        ("8.11", body, None)
+        for first, second in (
+            (
+                "L ::= SEQUENCE { a [1] B OPTIONAL }\n" + _SEQ % ("X, X : v", "c X DEFAULT v"),
+                "B ::= T {L, {}}",
             ),
         )
         for body in (f"{first}{second}", f"{second}\n{first}")
+    ),
+    # nor by what another template has, whose dummy has the name of an instance of this one, or by an actual given to none
+    (
+        "8.11",
+        "S {A : v} ::= SEQUENCE { a A DEFAULT v }\nA ::= T {{}}\n"
+        + _SEQ % ("B : v", "a B DEFAULT v, t T {v} OPTIONAL")
+        + "B ::= SEQUENCE { n INTEGER OPTIONAL }",
+        None,
+    ),
+    (
+        "8.11",
+        _SEQ % ("X, X : v", "a X DEFAULT v, y Y OPTIONAL")
+        + "Y ::= SEQUENCE { x X OPTIONAL }\nX ::= SEQUENCE { t T {INTEGER, 5} OPTIONAL }",
+        None,
+    ),
+    # one whose governor's kind is known by the template alone may be of the type that the instance defines
+    *(
+        ("8.11", body, None)
+        for body in (
+            "P {X, X : d} ::= INTEGER { one (1) } (CONSTRAINED BY {X : d})\nT ::= P {T, 0}",
+            "P {X, X : d} ::= INTEGER (0..d)\nT ::= P {T, 5}",
+        )
     ),
 )
 
@@ -925,6 +995,21 @@ REFERENCES = (
             (_KLN + "o KLN ::= {&n 1}\n", "KLN : S", "KLN.&n ({S})", "{o}", "{{&n 1}}"),
         )
     ),
+    # and one each for sets that only a number tells apart, though that is known only once the types with the instances are
+    *(
+        (
+            "9.7",
+            f"U ::= SEQUENCE {{ a A OPTIONAL, b B OPTIONAL }}\nA ::= T {{{{{first}}}}}\nB ::= T {{{{{second}}}}}\n"
+            f"T {{{what} : V}} ::= SEQUENCE {{ a {what} (V) }}\nL ::= SEQUENCE OF INTEGER\nR ::= SEQUENCE {{ n INTEGER }}\n"
+            "v INTEGER ::= o.&n\nw INTEGER ::= p.&n\nKLS ::= CLASS { &n INTEGER, &u U }\n"
+            "o KLS ::= {&n 5, &u {}}\np KLS ::= {&n 7, &u {}}",
+            None,
+        )
+        for what, first, second in (
+            ("L", "WITH COMPONENT (0..v)", "WITH COMPONENT (0..w)"),
+            ("R", "WITH COMPONENTS {n (v)}", "WITH COMPONENTS {n (w)}"),
+        )
+    ),
     # a name written with braces in IMPORTS is known for what it is without its module
     (
         "9.2",
@@ -1055,6 +1140,34 @@ REFERENCES = (
         + "MINE ::= T {INTEGER}\no MINE ::= {a 5}\nA ::= SEQUENCE { m MINE DEFAULT o }",
         None,
     ),
+    # an instance of a class is one that the module defines, whether an object is of it or not (X.681 9)
+    *(
+        ("9.7", f"KLS {{X}} ::= {made}\nMINE ::= KLS {{{actual}}}\nKLT ::= CLASS {{ &T }}", words)
+        for made, actual, words in (
+            (
+                "CLASS { &a SEQUENCE { a X } DEFAULT {a 5} }",
+                "BOOLEAN",
+                "MINE.&a.a: an INTEGER value is not a value of BOOLEAN",
+            ),
+            ("CLASS { &a SEQUENCE { a X } DEFAULT {a 5} }", "INTEGER", None),
+            (
+                "CLASS { &a SEQUENCE { a X } OPTIONAL }",
+                "KLT.&T",
+                "class MINE: the type of &a holds the open type of a class's field (X.681 14.2 a)",
+            ),
+            (
+                "CLASS { &T DEFAULT SEQUENCE { a X DEFAULT 5 } }",
+                "BOOLEAN",
+                "MINE.&T.a: an INTEGER value is not a value of BOOLEAN",
+            ),
+            (
+                "CLASS { &T DEFAULT X, &v &T DEFAULT 5 }",
+                "BOOLEAN",
+                "MINE.&v: an INTEGER value is not a value of BOOLEAN",
+            ),
+            ("CLASS { &T DEFAULT X, &v &T DEFAULT 5 }", "INTEGER", None),
+        )
+    ),
     # everywhere a value may be written
     ("9.2", "v {INTEGER : n} INTEGER ::= w\nw INTEGER ::= 5", "v: dummy n is not used"),
     (
@@ -1075,6 +1188,18 @@ REFERENCES = (
         "9.3",
         "v INTEGER ::= 5\nA ::= INTEGER (v {INTEGER})",
         "'v' is referenced with actual parameters but is not a parameterized assignment",
+    ),
+    (
+        "9.3",
+        _KLN + "v INTEGER ::= 5\no KLN ::= {&n v {5}}",
+        "o.&n: 'v' is referenced with actual parameters but is not a parameterized assignment",
+    ),
+    # but what comes after a name in the syntax of a class may be braces of the next setting
+    (
+        "9.3",
+        "KLP ::= CLASS { &n INTEGER, &Few INTEGER OPTIONAL } WITH SYNTAX { &n [&Few] }\nv INTEGER ::= 5\n"
+        "o KLP ::= { v {1 | 2} }\nA ::= INTEGER (o.&Few)",
+        None,
     ),
     # as other references are, by an external name only from another module (X.680 14)
     (
@@ -1348,6 +1473,20 @@ TOLERATED = (
         + _SEQ % ("KLS : p", "a INTEGER DEFAULT p.&n")
         + "B ::= T {o}",
     ),
+    # Nor is what a class gives a field followed, where that governs a dummy.
+    (
+        "8.11",
+        "KLS ::= CLASS { &n INTEGER, &v L OPTIONAL }\n"
+        + _SEQ % ("KLS.&v : v", "a L DEFAULT v")
+        + "L ::= SEQUENCE { t T {{}} OPTIONAL }",
+    ),
+    # Nor what a name in a constraint on the governor stands for: what an actual is does not depend on it.
+    ("8.11", "T {INTEGER (0..v) : n} ::= INTEGER (n)\nv T {1} ::= 5"),
+    ("8.11", "T {INTEGER (B) : n} ::= INTEGER (n)\nB ::= T {5}"),
+    (
+        "8.11",
+        "T {OCTET STRING (CONTAINING B) : v} ::= SEQUENCE { a OCTET STRING DEFAULT v }\nB ::= T {'00'H}",
+    ),
     # An abstract syntax's parameter is a parameter, whatever it is used for.
     (
         "10.2",
@@ -1356,7 +1495,21 @@ TOLERATED = (
 )
 
 #: Notation the standard allows and the front end refuses by name.
-UNREAD = ()
+UNREAD = (
+    # an actual value of the very type its instance is to define: what the instance is depends on it, so it is read first
+    *(
+        (
+            "8.11",
+            body,
+            "the actual for d: a value of P{...} is needed for the definition of that type itself",
+        )
+        for body in (
+            "P {X, X : d} ::= INTEGER { one (1) } (CONSTRAINED BY {X : d})\nT ::= P {T, one}",
+            "P {X, X : d} ::= CHOICE { a INTEGER, b X } (CONSTRAINED BY {X : d})\nT ::= P {T, a : 0}",
+            "P {X, X : d} ::= CHOICE { a INTEGER, b SEQUENCE { c X DEFAULT d } }\nT ::= P {T, a : 0}",
+        )
+    ),
+)
 
 
 def _nested(count: int, link: str, last: str) -> str:
@@ -1528,6 +1681,13 @@ SETS = (
             _module("Mine", _USES_OF.replace("~", "Lib."), _ALL_KINDS % ((" {}",) * 6)),
         ),
     ),
+    (  # X.680 13.17
+        "each by its module's name, and no IMPORTS",
+        (
+            _module("Lib", _KINDS_OF),
+            _module("Mine", _USES_OF.replace("~", "Lib.").replace("KLN", "Lib.KLN")),
+        ),
+    ),
     (
         "each exported, and as what it is",
         (
@@ -1653,6 +1813,27 @@ SETS = (
         ),
     ),
     (
+        "sets written alike in two modules, a name of which is another number in each",
+        (
+            _module(
+                "Lib",
+                "P {L : S} ::= SEQUENCE { v L (S) }\nQ {R : S} ::= SEQUENCE { v R (S) }\n"
+                "L ::= SEQUENCE OF INTEGER\nR ::= SEQUENCE { n INTEGER }",
+            ),
+            _module(
+                "Their",
+                "one INTEGER ::= 7\nC ::= P {{WITH COMPONENT (0..one)}}\nD ::= Q {{WITH COMPONENTS {n (one)}}}",
+                "P, Q FROM Lib",
+            ),
+            _module(
+                "Mine",
+                "one INTEGER ::= 1\n"
+                "T ::= SEQUENCE { a P {{WITH COMPONENT (0..one)}}, b Q {{WITH COMPONENTS {n (one)}}}, c C, d D }",
+                "P, Q FROM Lib C, D FROM Their",
+            ),
+        ),
+    ),
+    (
         "a type handed back to the module that writes it",
         (
             _module("Lib", "Back {X} ::= SEQUENCE { f Forth {X} }", "Forth {} FROM Mine"),
@@ -1699,6 +1880,72 @@ SETS = (
         (
             _module("Lib", "Box {X} ::= INTEGER (CONSTRAINED BY {X})"),
             _module("Mine", "T ::= Box {SEQUENCE { a INTEGER }}", "Box FROM Lib"),
+        ),
+    ),
+    (  # of a module that may have been read to its end before
+        "an instance that needs all of the type it is made for",
+        (
+            _module(
+                "Lib",
+                "In {X} ::= SEQUENCE { c SEQUENCE { COMPONENTS OF X } }\nQ ::= SEQUENCE { z Z }",
+                "Z FROM Mine",
+            ),
+            _module(
+                "Mine",
+                "Z ::= INTEGER\nU ::= SEQUENCE { n INTEGER, p In {U} OPTIONAL }",
+                "In FROM Lib",
+            ),
+        ),
+    ),
+    (  # by what is written there, which is another module's
+        "an instance that has a value of the type that it is",
+        (
+            _module("Lib", "P {X, X : d} ::= INTEGER {one (1)} (CONSTRAINED BY {X : d})"),
+            _module("Mine", "T ::= P {T, 0}", "P FROM Lib"),
+        ),
+    ),
+    (
+        "an instance for an object with a value of the type that has it",
+        (
+            _module(
+                "Lib",
+                "P {KLT : x, INTEGER : v} ::= x.&T (CONSTRAINED BY {INTEGER : v})",
+                "KLT FROM Mine",
+            ),
+            _module(
+                "Mine",
+                "KLT ::= CLASS { &T }\nKLN ::= CLASS { &n INTEGER, &u U }\no KLT ::= {&T CHOICE { n NULL }}\n"
+                "q KLN ::= {&n 5, &u {n 1}}\nA ::= P {o, q.&n}\nU ::= SEQUENCE { n INTEGER, a [1] A OPTIONAL }",
+                "P FROM Lib",
+            ),
+        ),
+    ),
+    (
+        "an exception's value of an actual that is not there yet",
+        (
+            _module("Lib", "T {X} ::= SEQUENCE { a INTEGER, ... ! X : 5 }"),
+            _module(
+                "Mine",
+                "U ::= SEQUENCE { n INTEGER, t T {ENUMERATED { a (w) }} OPTIONAL }\nw INTEGER ::= o.&n\n"
+                "o KLS ::= {&n 5, &u {n 1}}\nKLS ::= CLASS { &n INTEGER, &u U }",
+                "T FROM Lib",
+            ),
+        ),
+    ),
+    (
+        "a class with DEFAULTs by the names of its own module",
+        (
+            _module(
+                "Lib",
+                "KP {INTEGER : d} ::= CLASS { &n INTEGER DEFAULT top, &m INTEGER DEFAULT d, &T DEFAULT Local, &v Local DEFAULT TRUE }\n"
+                "top INTEGER ::= 5\nLocal ::= BOOLEAN",
+            ),
+            _module(
+                "Mine",
+                "KV ::= KP {3}\nKW ::= KP {4}\no KV ::= {}\nT ::= SEQUENCE { a INTEGER (o.&n), b o.&T, c INTEGER (o.&m) }\n"
+                "top BOOLEAN ::= TRUE\nLocal ::= SEQUENCE { b NULL }",
+                "KP FROM Lib",
+            ),
         ),
     ),
     # components and alternatives that another module writes (X.680 25.5, 30), with what its names mean there
@@ -1797,6 +2044,8 @@ def recursive() -> list[tuple[tuple[tuple[str, str], ...], bool]]:
 
 
 _WHICH = "which is refused"
+#: What is no type for an X that has b's tag.
+_MEET = "SEQUENCE { a X OPTIONAL, b [1] INTEGER }"
 #: Modules that import from one another and are none of ASN.1, whatever order they are read in: the refusal of each.
 NO_SETS = (
     (
@@ -1855,13 +2104,14 @@ NO_SETS = (
         (
             _module(
                 "Lib",
-                "KLN ::= CLASS { &n INTEGER, &p KLN OPTIONAL }\no {INTEGER : n} KLN ::= {&n n}",
+                "KLR ::= CLASS { &r R } WITH SYNTAX { HAS &r }\nR ::= SEQUENCE { a INTEGER }\n"
+                "v {INTEGER : x} R ::= {a x}",
             ),
-            _module("Other", "o {INTEGER : n} KLN ::= {&n 6, &p {&n n}}", "KLN FROM Lib"),
-            _module("Mine", "S KLN ::= {{&n 1, &p o {5}}}", "KLN, o FROM Lib o FROM Other"),
+            _module("Other", "v {INTEGER : x} R ::= {a x}", "R FROM Lib"),
+            _module("Mine", "S KLR ::= { {HAS v {5}} }", "KLR, v FROM Lib v FROM Other"),
         ),
         {
-            "Mine": "'o' is imported from Lib and from Other; write it with its module, as Lib.o (X.680 13)"
+            "Mine": "'v' is imported from Lib and from Other; write it with its module, as Lib.v (X.680 13)"
         },
     ),
     (
@@ -1940,10 +2190,7 @@ NO_SETS = (
             ),
             _module("Mine", "Held ::= SEQUENCE { b Box {{}} OPTIONAL }", "Box FROM Lib"),
         ),
-        {
-            "Lib": _WHICH,
-            "Mine": "the actual for v is of Held, whose own definition needs this instance (X.683 8.11)",
-        },
+        {"Lib": "Box: the governor of dummy v needs Box itself (X.683 8.11)", "Mine": _WHICH},
     ),
     (
         "instances without an end",
@@ -1960,6 +2207,65 @@ NO_SETS = (
             ),
         ),
         {"Lib": _WHICH, "Mine": "nests 64 templates"},
+    ),
+    # and so it is where that is told only once all types are there, when the module that makes the instance may have been
+    # read to its end
+    *(
+        (
+            f"{what} made wrong by what another module gives it",
+            (
+                _module(
+                    "Lib", f"KLT ::= CLASS {{ &id INTEGER, &T }}\n{made}\nQ ::= Z", "Z FROM Mine"
+                ),
+                _module(
+                    "Mine", f"Z ::= INTEGER\n{use}", "KLT, Made FROM Lib".replace("Made", name)
+                ),
+            ),
+            {"Lib": _WHICH, "Mine": "'a' and 'b' share the tag [CONTEXT 1] (X.680 25.6)"},
+        )
+        for what, name, made, use in (
+            (
+                "a type",
+                "Made",
+                f"Made {{X}} ::= {_MEET}",
+                "U ::= [1] SEQUENCE { n INTEGER, p Made {U} OPTIONAL }",
+            ),
+            (
+                "an object",
+                "made",
+                f"made {{X}} KLT ::= {{&id 1, &T {_MEET}}}",
+                "U ::= [1] SEQUENCE { n INTEGER, p made {U}.&T OPTIONAL }",
+            ),
+            (
+                "an object set",
+                "Made",
+                f"Made {{X}} KLT ::= {{{{&id 1, &T {_MEET}}}}}",
+                "U ::= [1] SEQUENCE { n KLT.&id ({Made {U}}), p KLT.&T ({Made {U}}{@n}) OPTIONAL }",
+            ),
+            (
+                "a class",
+                "MADE",
+                f"MADE {{X}} ::= CLASS {{ &id INTEGER, &v {_MEET} OPTIONAL }}",
+                "KLS ::= MADE {U}\nU ::= [1] SEQUENCE { n INTEGER, p KLS.&v OPTIONAL }",
+            ),
+        )
+    ),
+    (
+        "a type made wrong by what the third module of a ring gives it",
+        (
+            _module("Lib", f"Made {{X}} ::= {_MEET}\nQ ::= SEQUENCE {{ z Z }}", "Z FROM Their"),
+            _module("Their", "Z ::= SEQUENCE { y Y }", "Y FROM Mine"),
+            _module(
+                "Mine",
+                "Y ::= INTEGER\nU ::= [1] SEQUENCE { n INTEGER, p Made {U} OPTIONAL }",
+                "Made FROM Lib",
+            ),
+        ),
+        {
+            "Lib": _WHICH,
+            "Their": _WHICH,
+            "Mine": "'a' and 'b' share the tag [CONTEXT 1] (X.680 25.6)",
+        },
     ),
     # what is inside itself by way of another module, by inclusion (X.680 25.5) and by selection (30)
     (

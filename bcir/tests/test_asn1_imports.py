@@ -10,6 +10,7 @@ one. The forms and refusals are `asn1_lower_fixtures`', which the C++ twin is he
 from __future__ import annotations
 
 import importlib
+import itertools
 
 from bcir.asn1 import per
 from bcir.frontends.asn1 import ast, corpus
@@ -181,6 +182,30 @@ def test_a_module_of_a_file_is_read_as_it_is_alone():
         rows = [row["&id"] for row in together.types["T"].components[1].type.table.rows]
         assert rows == want, ([x.name for x in order], rows)
         assert nodes[order.index(m)].assignments == parse_module(m.text, "M").assignments
+
+
+def test_nothing_that_a_module_says_goes_for_the_next_of_its_file():
+    """What a parser keeps while it reads one module: the encoding reference of a bracket that names none, the
+    instructions passed over, whether the extension additions have version numbers, and which names in capitals are
+    classes, which types and which imported."""
+    texts = (
+        "A DEFINITIONS OWN INSTRUCTIONS AUTOMATIC TAGS ::= BEGIN\n"
+        "T ::= SEQUENCE { a [as text] INTEGER }\nEND\n",
+        "B DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+        "T ::= SEQUENCE { a INTEGER, ..., [[2: b INTEGER]] }\n"
+        "NAME ::= CLASS { &n INTEGER }\nv NAME ::= { &n 5 }\nEND\n",
+        "C DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+        "T ::= SEQUENCE { a [1] INTEGER, ..., [[ b [2] INTEGER ]] }\n"
+        "v NAME ::= 5\nNAME ::= INTEGER\nEND\n",
+        "D DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nNAME ::= INTEGER\nv NAME ::= 5\nEND\n",
+        "E DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS NAME FROM B;\nv NAME ::= { &n 5 }\nEND\n",
+    )
+    alone = [parse_module(text, "alone") for text in texts]
+    assert [len(node.ignored) for node in alone] == [1, 0, 0, 0, 0]
+    for order in itertools.permutations(range(len(texts))):
+        nodes = parse_modules("".join(texts[k] for k in order), "one file")
+        assert nodes == [alone[k] for k in order], order
+        assert [len(node.ignored) for node in nodes] == [int(k == 0) for k in order], order
 
 
 def test_a_module_that_names_others_prints_and_reparses_to_itself():

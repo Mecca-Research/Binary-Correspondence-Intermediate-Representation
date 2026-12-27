@@ -33,7 +33,8 @@
   "bcir.tests.test_asn1_x682_codecs:test_what_is_told_in_a_list_is_read_beside_what_is_not",
   "bcir.tests.test_asn1_x682_codecs:test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types",
   "bcir.tests.test_asn1_x682_codecs:test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads",
-  "bcir.tests.test_asn1_x682_values:test_a_generated_value_leaves_out_a_default_that_nothing_tells_the_type_of"
+  "bcir.tests.test_asn1_x682_values:test_a_generated_value_leaves_out_a_default_that_nothing_tells_the_type_of",
+  "bcir.tests.test_asn1_subtypes:test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is"
  ],
  "faults": [
   {
@@ -52,7 +53,7 @@
   },
   {
    "label": "TV-3 a component left out at its DEFAULT tells nothing",
-   "expects": "test_a_canonical_rule_refuses_a_component_at_its_default_whenever_its_type_is_told",
+   "expects": "test_a_default_with_an_open_type_in_it_is_a_value_and_no_rules_octets",
    "path": "bcir/asn1/schema.py",
    "old": "            elif comp is not None and comp.has_default:\n                value = comp.default\n",
    "new": "            elif False:\n                value = comp.default\n"
@@ -432,8 +433,8 @@
    "label": "TV-57 the checker reads a DEFAULT's octets by the rule around it",
    "expects": "test_a_generated_value_is_one_the_checker_admits_by_every_rule",
    "path": "bcir/asn1/admit.py",
-   "old": "        self.under(_written(self.rule), comp.type, comp.default,",
-   "new": "        self.under(self.rule, comp.type, comp.default,"
+   "old": "        rule = _written(self.rule)\n        try:\n",
+   "new": "        rule = self.rule\n        try:\n"
   },
   {
    "label": "TV-58 the checker holds an open type to an extensible set's rows",
@@ -493,7 +494,7 @@
   },
   {
    "label": "TV-66 the generator counts a relation on what has a DEFAULT as free",
-   "expects": "test_a_generated_value_is_one_the_checker_admits_by_every_rule",
+   "expects": "test_a_generated_value_has_its_defaults_where_its_rows_let_it",
    "path": "bcir/asn1/generate.py",
    "old": "            spare = there is None and may_be_absent(comp) and not comp.has_default\n",
    "new": "            spare = there is None and may_be_absent(comp)\n"
@@ -507,7 +508,7 @@
   },
   {
    "label": "TV-68 the generator chooses a second row over the first",
-   "expects": "test_a_generated_value_has_its_defaults_where_its_rows_let_it",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
    "path": "bcir/asn1/generate.py",
    "old": "            return _c.cell_admits(cell, chosen[path])\n",
    "new": "            return True\n"
@@ -607,8 +608,8 @@
    "label": "TV-82 the checker takes octets that a peer sent for a DEFAULT that nothing tells the type of",
    "expects": "test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out",
    "path": "bcir/asn1/admit.py",
-   "old": "                    made = rule.name, made\n",
-   "new": "                    pass\n"
+   "old": "                if rule.tlv or not has_open_default(kind, comp) or default_told(comp, here):\n                    continue\n",
+   "new": "                continue\n"
   },
   {
    "label": "TV-83 the generator gives a DEFAULT that nothing tells the type of",

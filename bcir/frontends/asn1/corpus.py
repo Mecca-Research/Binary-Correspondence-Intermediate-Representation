@@ -436,19 +436,29 @@ def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
 
 
 def census(
-    modules: list[Module], order: list[str] | None = None, lowered_out: dict | None = None
+    modules: list[Module],
+    order: list[str] | None = None,
+    lowered_out: dict | None = None,
+    absent: bool = False,
 ) -> dict[str, dict]:
     """Each module compiled against the modules it imports: a module whose import resolves to
     no corpus module, or to a refused one, is refused for that. An import resolves to the
     module of that name in the same source first, then in the latest source of `order` (the
-    manifest's order) that has one. Modules that import one another, directly or around a
-    longer cycle, are lowered together (`sibling_lowerers`), as X.680 allows them to be.
+    manifest's order) that has one. A module without an IMPORTS clause takes from those that it
+    names in its external references (X.680 13.17), and the same is said of them. Modules that
+    import one another, directly or around a longer cycle, are lowered together
+    (`sibling_lowerers`), as X.680 allows them to be.
     Returns, per `source/name`: `{"status": "compiled", "types": N, "digest": ...}` or
     `{"status": "refused", "stage": ..., "message": ...}`; every exit is a row (L1).
 
     `lowered_out`, when given, receives every compiled module's `LoweredModule` by the same
     key, so a consumer of the compiled corpus (IF-3's value generator) reads the modules the
-    census compiled rather than compiling them a second, possibly different, way."""
+    census compiled rather than compiling them a second, possibly different, way.
+
+    With `absent`, an import that resolves to no corpus module does not refuse the module: it is
+    read without that one, as `compile_module` reads a module by itself, and refused where a type or
+    a value of it needs what that one has."""
+    from .ast import SymbolsFromModule
     from .lexer import Asn1SyntaxError
     from .lower import (
         Asn1SemanticError,
@@ -490,8 +500,11 @@ def census(
             renamed.setdefault(key, []).append(f"{name} -> {found}")
         return found
 
+    def taken_from(node) -> list:
+        return [*node.imports, *(SymbolsFromModule((), name) for name in node.externals)]
+
     deps = {
-        key: [(item.module, resolve(key, item)) for item in node.imports]
+        key: [(item.module, resolve(key, item)) for item in taken_from(node)]
         for key, node in nodes.items()
     }
 
@@ -538,35 +551,47 @@ def census(
                     out.append(group)
         return out
 
-    def run(key: str, lowerer=None) -> None:
+    #: What is wrong with a module as another came upon it, which imports from it.
+    told: dict[str, dict] = {}
+
+    def attempt(key: str, lowering) -> None:
+        """Do `lowering()` for the module `key`, whose row says why where that is refused."""
         try:
-            lowered[key] = (
-                lowerer.run() if lowerer is not None else lower(nodes[key], imports_of(key))
-            )
-            digest = inventory_digest(lowered[key])
+            lowering()
         except SiblingRefused as exc:  # the refusal is the sibling's: this module imports it
             rows[key] = {
                 "status": "refused",
                 "stage": "import",
                 "message": f"imports {exc.module} ({exc.key}), which is refused",
             }
-            return
+            row = {"status": "refused", "stage": "lower", "message": str(exc.cause)}
+            told.setdefault(exc.key, row)
         except (Asn1SyntaxError, Asn1SemanticError) as exc:
             rows[key] = {"status": "refused", "stage": "lower", "message": str(exc)}
-            return
         except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)
             rows[key] = crash(exc)
-            return
-        rows[key] = {
-            "status": "compiled",
-            "types": len(lowered[key].module.types),
-            "digest": digest,
-        }
+
+    def run(key: str, lowerer=None) -> None:
+        def lowering() -> None:
+            made = lowerer.run() if lowerer is not None else lower(nodes[key], imports_of(key))
+            digest = inventory_digest(made)
+            lowered[key] = made
+            rows[key] = {
+                "status": "compiled",
+                "types": len(made.module.types),
+                "digest": digest,
+            }
+
+        attempt(key, lowering)
 
     def imports_of(key: str, within=()) -> dict:
-        """What the names in the IMPORTS of `key` denote: a module lowered already, or the key of one
-        lowered beside it."""
-        return {name: dep if dep in within else lowered[dep] for name, dep in deps[key]}
+        """What the names of the modules that `key` takes from denote: a module lowered already, or
+        the key of one lowered beside it."""
+        return {
+            name: dep if dep in within else lowered[dep]
+            for name, dep in deps[key]
+            if dep is not None
+        }
 
     def refuse_importers_of_refused(group: list[str], members: set[str]) -> None:
         """A module of the group importing a refused member is refused for it, before the group
@@ -591,6 +616,8 @@ def census(
         members = set(group)
         for key in group:  # an import no corpus module carries, or a refused one outside the group
             for name, dep in deps[key]:
+                if dep is None and absent:
+                    continue
                 if dep is None:
                     rows[key] = {
                         "status": "refused",
@@ -615,7 +642,13 @@ def census(
                 {k: nodes[k] for k in live}, {k: imports_of(k, live) for k in live}
             )
             for key in live:
-                run(key, lowerers[key])
+                attempt(key, lowerers[key].read)
+            for key in live:
+                if key not in rows:
+                    run(key, lowerers[key])
+            for key in live:  # of two that are each wrong, each may come upon the other's first
+                if key in told and rows[key].get("stage", "import") == "import":
+                    rows[key] = told[key]
         refuse_importers_of_refused(group, members)
 
     for key, notes in renamed.items():  # an import whose name is not its module's, recorded

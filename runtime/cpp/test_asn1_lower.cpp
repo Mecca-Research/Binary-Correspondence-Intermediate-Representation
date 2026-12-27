@@ -300,6 +300,13 @@ void test_the_oracles_census() {
   CHECK(run_census(one) ==
         "M \"s/M\" {\"status\": \"refused\", \"stage\": \"import\", \"message\": \"imports Nowhere, which no corpus "
         "source carries\"}\n");
+  one.flags = BCIR_AL_ABSENT;  // read without it: refused where a type needs what it has, and compiled where none does
+  one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= SEQUENCE { x X }\nEND\n"};
+  CHECK(run_census(one) ==
+        "M \"s/M\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"module M: type 'X' is imported "
+        "from Nowhere, which is not available\"}\n");
+  one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= NULL\nEND\n"};
+  CHECK(run_census(one).find("M \"s/M\" {\"status\": \"compiled\", \"types\": 1, ") == 0);
   Case bad;  // a syntax refusal is the parse stage's, at the oracle's position
   bad.sources = {"s"};
   bad.names = {"M"};
@@ -329,7 +336,7 @@ void test_the_refusals_of_its_own() {
   CHECK(bcir_asn1_census(nullptr, 1, nullptr, 0, 0, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);
   CHECK(bcir_asn1_census(&m, 1, nullptr, 3, 0, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);
   CHECK(bcir_asn1_census(&m, 1, nullptr, 0, 0, nullptr, nullptr, 8, &len) == BCIR_AF_ERR_ARG);
-  CHECK(bcir_asn1_census(&m, 1, nullptr, 0, 2u, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);  // a flag unknown
+  CHECK(bcir_asn1_census(&m, 1, nullptr, 0, 4u, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);  // a flag unknown
   bcir_asn1_module holes{nullptr, 1, "M", 1, "x", 1};
   CHECK(bcir_asn1_census(&holes, 1, nullptr, 0, 0, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);
   bcir_host_allocator broken{nullptr, nullptr, nullptr, nullptr};
@@ -383,8 +390,7 @@ void test_depth() {
     run_census(c, &s);
     return s;
   };
-  // the oracle's census lowers a chain of 197 and no more (Python's stack, on 3.11 and 3.15 alike): this ABI lowers
-  // past it
+  // the oracle's census lowers a chain of 160 and few more (Python's stack, on 3.11 to 3.15): this ABI lowers past it
   CHECK(one(chain(248)) == BCIR_AF_OK);
   CHECK(one(chain(2000)) == BCIR_AF_ERR_DEPTH);  // past this ABI's own bound, refused, not a stack overflow
   std::string deep = "M DEFINITIONS ::= BEGIN\nT ::= ";  // past the parser's bound

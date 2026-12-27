@@ -446,6 +446,90 @@ def test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly()
     }  # each has its witness
 
 
+def test_a_module_is_read_without_one_that_is_not_there_only_where_that_is_asked_for():
+    """`census(..., absent=True)`: as `compile_module` reads a module by itself, and so refused only where a type or a
+    value needs what the absent one has. Whatever compiles without that being asked for is what it was."""
+    bodies = {
+        "Fine": "T ::= INTEGER (0..7)",
+        "Idle": "IMPORTS T FROM Fine FAR FROM Gone; U ::= T S FAR ::= {{&id 1}}",
+        "Needs": "IMPORTS Far FROM Gone; U ::= SEQUENCE { a Far }",
+        "Uses": "IMPORTS U FROM Idle; V ::= SEQUENCE { u U }",
+        "Lost": "IMPORTS U FROM Needs; V ::= SEQUENCE { u U }",
+    }
+    given = [
+        C.Module("s", name, f"{name} DEFINITIONS ::= BEGIN {body} END\n")
+        for name, body in bodies.items()
+    ]
+    plain, read = C.census(given), C.census(given, absent=True)
+    said = {
+        name: tuple(rows[f"s/{name}"].get("message", "compiled") for rows in (plain, read))
+        for name in bodies
+    }
+    gone = "imports Gone, which no corpus source carries"
+    assert said == {
+        "Fine": ("compiled", "compiled"),
+        "Idle": (gone, "compiled"),
+        "Needs": (gone, "module Needs: type 'Far' is imported from Gone, which is not available"),
+        "Uses": ("imports Idle (s/Idle), which is refused", "compiled"),
+        "Lost": ("imports Needs (s/Needs), which is refused",) * 2,
+    }
+    assert read["s/Fine"] == plain["s/Fine"] and read["s/Idle"]["types"] == 1
+    assert (plain["s/Needs"]["stage"], read["s/Needs"]["stage"]) == ("import", "lower")
+    # and so where the other of two that import from one another is read first, and asks for it for an object that nothing
+    # of its own uses, which it does without
+    texts = (
+        "Left DEFINITIONS ::= BEGIN IMPORTS Z FROM Right far FROM Gone; Q ::= Z "
+        "T ::= SEQUENCE { n INTEGER (CONSTRAINED BY {T : {n far}}) } END\n",
+        "Right DEFINITIONS ::= BEGIN IMPORTS T FROM Left; Z ::= INTEGER KT ::= CLASS { &T } "
+        "o KT ::= {&T T} END\n",
+    )
+    for order in (texts, texts[::-1]):
+        rows = C.census([C.Module("s", text.split()[0], text) for text in order], absent=True)
+        assert "T.n.n: DEFAULT 'far' is neither" in rows["s/Left"].get("message", ""), rows
+        assert rows["s/Right"]["status"] == "refused", rows
+
+
+def test_a_module_without_imports_takes_from_those_that_it_names():
+    """X.680 13.17: which they are is said by its external references. The census reads it with them as it does a module that
+    imports: after them, or together with one that names it too; refused where one of them is, or where nothing carries one."""
+    bodies = {
+        "User": "T ::= Wrong.A",
+        "Same": "IMPORTS C, KLS FROM Low; T ::= SEQUENCE { c C (0..3), n KLS.&n, m INTEGER (0..v) } v INTEGER ::= 5",
+        "Mid": "T ::= SEQUENCE { c Low.C (0..3), n Low.KLS.&n, m INTEGER (0..v) } v INTEGER ::= 5",
+        "Low": "C ::= INTEGER (0..7) KLS ::= CLASS { &n C }",
+        "Left": "A ::= SEQUENCE { b Right.B OPTIONAL }",
+        "Right": "B ::= SEQUENCE { a Left.A OPTIONAL }",
+        "Wrong": "A ::= SEQUENCE { b NULL, b NULL }",
+        "Idle": "T ::= INTEGER KLS ::= Gone.FAR",
+        "Needs": "T ::= Gone.Ty",
+        "Shut": "EXPORTS ; T ::= INTEGER",
+        "Asks": "T ::= Shut.T",
+    }
+    given = [
+        C.Module("s", name, f"{name} DEFINITIONS ::= BEGIN {body} END\n")
+        for name, body in bodies.items()
+    ]
+    gone = "imports Gone, which no corpus source carries"
+    for modules in (given, given[::-1]):
+        plain, read = C.census(modules), C.census(modules, absent=True)
+        said = {name: plain[f"s/{name}"].get("message", "compiled") for name in bodies}
+        assert said == {
+            **dict.fromkeys(("Same", "Mid", "Low", "Left", "Right", "Shut"), "compiled"),
+            "Wrong": "A: 'b' names two components (X.680 25.14)",
+            "User": "imports Wrong (s/Wrong), which is refused",
+            "Idle": gone,
+            "Needs": gone,
+            "Asks": "T: external reference Shut.T is not available",
+        }
+        assert plain["s/Mid"]["digest"] == plain["s/Same"]["digest"]
+        assert read["s/Idle"]["types"] == 1
+        assert "Gone.Ty is not available" in read["s/Needs"]["message"]
+    named = [parse_module(module.text, module.name).externals for module in given[:4]]
+    assert named == [("Wrong",), (), ("Low",), ()]
+    both = "IMPORTS A FROM N; T ::= N.A"  # one with an IMPORTS clause takes from those that it lists there
+    assert parse_module(f"M DEFINITIONS ::= BEGIN {both} END", "M").externals == ()
+
+
 def test_modules_that_import_one_another_are_lowered_together():
     a = "A DEFINITIONS ::= BEGIN IMPORTS Y FROM B; X ::= SEQUENCE { y Y } END\n"
     b = "B DEFINITIONS ::= BEGIN IMPORTS X FROM C; Y ::= INTEGER END\n"

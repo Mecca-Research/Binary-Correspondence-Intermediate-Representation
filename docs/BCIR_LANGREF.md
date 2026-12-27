@@ -1473,14 +1473,29 @@ same table lists what is declared instead of checked, in two parts.
   and control sections other than tags (§31.3, §54), a constraint on EMBEDDED PDV other than a
   user-defined one (§36.5), a contained subtype of a definition that only reads like the parent type's
   (§51.3.2, Annex C), a string type that is left no character, whose one value is the empty string
-  (§51.7), and a subtype that names itself in its own inner type constraint (§3.8.61).
+  (§51.7), a subtype that names itself in its own inner type constraint, and a DEFAULT that gives the
+  very component it is of a value, though it has an end (§3.8.61).
 - **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
   modules write); the names in a component list on EXTERNAL, DURATION or TIME, which are not looked up
   (§51.8.6); an exception specification without an extension marker (§49.6), and a name in one that is
   defined nowhere (§53.4); a value or DEFAULT outside its type's constraint (§51.2); an enumeration
-  item's number in a constraint that should name the item; and, in a constraint after another, a value
-  with parts, a time, a value of named bits or a character in a FROM that the first one does not leave
-  (§50.10), since each of these has more than one spelling.
+  item's number in a constraint that should name the item; the name of a value with parts, or of an
+  enumeration's item, where a value of another definition of that kind is asked for, though only
+  definitions that read alike have the same values (§C.3, §C.6.1); and, in a constraint after another, a
+  value with parts, a time, a value of named bits or a character in a FROM that the first one does not
+  leave (§50.10), since each of these has more than one spelling.
+
+**The order of a module's assignments says nothing**, and nor does the order in which modules that import
+from one another are given: a module compiles, or is refused, and its types mean the same, in any order.
+The standard gives the order no meaning, and lets definitions lead back to themselves (§3.8.61). So
+whatever the front end reads, a type, a constraint, a DEFAULT, a value, an object or a set, may need
+something that is still being read. It is then put off, and read again once that is there.
+
+- **What needs itself is refused by name**, wherever the reading begins. In `T ::= SEQUENCE { a T DEFAULT
+  {} }` the value `{}` has `a` left out, so it has that DEFAULT in it, and so on without an end.
+- **A refusal is of the module that is wrong.** One that imports from it is refused for that, with the
+  module's name; of several that are wrong, each is told what is wrong in it. An instance of another
+  module's parameterized assignment belongs to the module that writes the reference.
 
 **Subtype constraints.** Each element of a constraint is read by its own grammar (§51) and held to the
 type that the constraint is on.
@@ -1497,10 +1512,6 @@ type that the constraint is on.
   PRESENT, ABSENT or OPTIONAL where the standard has them. The constraint it gives a component is one
   on that component's own type, read the same way, `CONTAINING` included. One with a contents, table or
   user-defined constraint in it stands alone (§51.8.3).
-- **A constraint waits for the types that it needs.** Definitions may be recursive (§3.8.61), so a
-  constraint can need a type that is still being built: its parent's component, an element, the type of
-  a contained subtype. It is read once that type is there. A module therefore says the same in whatever
-  order its assignments stand.
 - **What no encoding rule sees leaves the octets alone.** An inner type constraint on a type with
   components changes no encoding. The generated C has one struct and one codec for a type and all its
   subtypes of that kind, and an encoding instruction given to the type holds for them
@@ -1545,10 +1556,14 @@ Two things are read although X.681 forbids them:
 
 - a set with no objects that is extensible, `{...}`, as an element of a set of another class (§12.10;
   RFC 5958 has one, and no erratum corrects it);
-- an object set reached from the type of one of its own objects (§12.2; RFC 5652).
+- an object, or a set of them, that is reached from itself through a type (§11.2, §12.2), as long as
+  that type can be built before the object or the set is known. The type of an object may hold the set
+  that the object is in, as in RFC 5652, or have a component whose constraint or DEFAULT takes a value
+  from it. What cannot be built so is refused: a type with a table constraint on a field of its own
+  type, over a set that has values of it, would need those values, and they need the type.
 
-One thing is refused by name although X.681 allows it: the definition of a type that needs a value
-of that same type, through an object that has one, or through a table constraint on a field of it.
+One thing is refused by name although X.681 allows it: a SIZE or a FROM that takes its values from the
+objects of a set (§15.8).
 
 Two bounds are BCIR's own, each refused by name: a table takes at most 65,536 rows to make, which
 linked columns multiply (§13.4), and an instance of a parameterized assignment of any kind is at most
@@ -1577,7 +1592,10 @@ linked columns multiply (§13.4), and an instance of a parameterized assignment 
 Beyond the standard, the front end reads a value outside its governor's constraint, as it does
 elsewhere (X.680 §51.2); an object set given by its name alone, without the braces of an ObjectSet
 (X.681 §12.3); a list or an extension addition as the end of a recursion (§8.8), as X.680 §3.8.61 has
-it; and what no instance shows to be wrong. The table's `TOLERATED` rows name each case.
+it; a dummy's governor that leads back to its template by a name in a constraint, or by what a class
+gives a field (§8.11), since what an actual is does not depend on either; and what no instance shows to
+be wrong. The table's `TOLERATED` rows name each case. An actual that is a value of the very type its
+instance defines, `P {T, one}` for `T`, is refused by name although §8.11 allows it.
 
 **Table, contents and user-defined constraints** are held to X.682 (02/2021) the same way, by
 `bcir/tests/asn1_x682_rules.py`.
@@ -1642,6 +1660,12 @@ rules, and the transcoder, leave it out of the value too. What a peer sent there
 own value, even if it is those very octets, and never the DEFAULT. The generated C refuses such a
 DEFAULT by name for COER, UPER and APER.
 
+The octets of a DEFAULT may hold a value of the very type that the component is in, with the component
+left out of that too: `T ::= SEQUENCE { v OCTET STRING (CONTAINING T) DEFAULT '3000'H }`. Filling it in
+would go on without an end, so on every rule a decoder leaves such a component out of the value, which
+says the same. CXER writes every DEFAULT out, and refuses the type's value by name. The checker reports
+an open type whose value has no end; a string has the octets it has, whatever they say.
+
 **What a canonical decoder compares.** A canonical rule sends no component at its DEFAULT, and sorts
 the elements of a SET OF by their encodings. A decoder asks both of the octets that arrived, not of
 the value it read encoded once more. A component of a later version, which differs from its DEFAULT
@@ -1664,11 +1688,19 @@ octets for each element of a set while that set is written, and the set's encodi
 it the answer is `E_SPACE`. A set to be sorted whose encoding has 2^32 - 1 bits or more is refused with
 `E_LIMIT`. DER's encoder sorts within its output and needs no more room than the encoding.
 
-Imports are resolved by the module's object identifier first and then by its name. Three spellings
-real modules use are read although X.680 asks for more: an identifier left out of the
+Imports are resolved by the module's object identifier first and then by its name. A module without an
+IMPORTS clause takes from the modules that its external references name, `Lib.Type` (§13.17). Three
+spellings real modules use are read although X.680 asks for more: an identifier left out of the
 `SymbolsFromModule` (§13.12; 3GPP's S1AP), a listed symbol its module does not have, refused only
 where it is used (RFC 5911), and a symbol no list names that exactly one imported module assigns
 (RFC 6960).
+
+A module read without one that it takes from (`compile_module` alone, `corpus.census(…, absent=True)`,
+`BCIR_AL_ABSENT`) is refused only where a type or a value needs what is missing, with its name. A class
+or an object that nothing uses is passed over, and so is a name in capitals that leads there, by
+whatever other names, for nothing at hand says whether it is a class's or a type's. Nor does anything
+say whether braces after such a name in an object are actual parameters (§9.2); an object that cannot be
+read otherwise needs what is missing.
 
 ### 17.4 X.692 ECN — all three parts
 

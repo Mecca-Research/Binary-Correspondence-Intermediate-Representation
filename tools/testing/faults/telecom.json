@@ -65,8 +65,8 @@
   },
   {
    "label": "TC-8 C++: an imported class without its home",
-   "old": "      cls = asking(made.second, [&] { return made.second->class_named(made.first->s, &here); });\n",
-   "new": "      cls = asking(made.second, [&] { return made.second->class_named(made.first->s, &here); });\n      if (cls) cls->def->home = this;\n",
+   "old": "    if (made.second != this || made.first->s != name)\n      cls = made.second->class_named(made.first->s, &here);\n    else\n",
+   "new": "    if (made.second != this || made.first->s != name) {\n      cls = made.second->class_named(made.first->s, &here);\n      if (cls) cls->def->home = this;\n    } else\n",
    "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
    "path": "runtime/cpp/bcir_asn1_lower.cpp"
   },

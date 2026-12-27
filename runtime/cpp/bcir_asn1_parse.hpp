@@ -931,7 +931,7 @@ constexpr const char *kAlone =
 
 struct Module {
   explicit Module(Mem *m)
-      : name(m), iri(m), tag_default(m), exports(m), exported_templates(m), imports(m), assignments(m) {}
+      : name(m), iri(m), tag_default(m), exports(m), exported_templates(m), externals(m), imports(m), assignments(m) {}
   S name;
   Node *oid = nullptr;
   S iri;  // the OID-IRI after the object identifier (X.680 13.1), empty where there is none
@@ -940,6 +940,7 @@ struct Module {
   bool has_imports = false;  // `IMPORTS;` lists nothing, which is not the same as no such clause (X.680 13.16 NOTE 2)
   V<S> exports;
   V<S> exported_templates;  // those of `exports` written `Name {}`, each of a parameterized assignment (X.683 9.1)
+  V<S> externals;  // the modules its external references name, where it has no IMPORTS clause (X.680 13.17)
   V<Node *> imports;
   V<Node *> assignments;
 };
@@ -1015,7 +1016,7 @@ class Parser {
       if (body->t == T::TypeAssign && !may_name_a_class(body->p)) types_.names.push_back(S(a->a, m_));
       mod.assignments.push_back(a);
     }
-    hold_external_references(from, i_, mod);
+    external_references(from, i_, mod);
     encoding_control_sections();
     expect_word("END");
     return mod;
@@ -1024,8 +1025,8 @@ class Parser {
   const Tok &cur() const { return tk_[i_]; }
   [[noreturn]] void fail(std::string_view words) { fail_at(words, cur()); }
 
-  // `templates`: whether a name is one of a parameterized assignment, for text read again where the module's assignments
-  // are known; without it, every name is taken to be (`takes_actuals`).
+  // `templates`: whether a name is one of a parameterized assignment, for an object in the syntax of its class, read where
+  // the module's assignments are known; without it, every name is taken to be (`takes_actuals`).
   using IsTemplate = bool (*)(void *module, std::string_view name);
   void known_templates(IsTemplate is_one, void *module) {
     is_template_ = is_one;
@@ -1391,9 +1392,10 @@ class Parser {
     } while (accept_punct(","));
     return out;
   }
-  // `_hold_external_references`: X.680 14.6, 14.7, 13.16 c: what tokens [from, to), the module's body, write as
+  // `_external_references`: X.680 14.6, 14.7, 13.16 c: what tokens [from, to), the module's body, write as
   // `Module.name` names another module, and, where the module has an IMPORTS clause, a symbol that clause lists from it.
-  void hold_external_references(std::size_t from, std::size_t to, const Module &mod) {
+  // Where it has none, the modules named, each once, are its `externals` (13.17).
+  void external_references(std::size_t from, std::size_t to, Module &mod) {
     for (std::size_t k = from; k + 2 < to; ++k) {
       const Tok &module = tk_[k], &dot = tk_[k + 1], &symbol = tk_[k + 2];
       if (module.kind != K::TypeRef || dot.kind != K::Punct || dot.text != "." ||
@@ -1402,7 +1404,11 @@ class Parser {
       S named = text_of(m_, {module.text, ".", symbol.text});
       if (module.text == mod.name)
         fail_at(text_of(m_, {named, " names this module, and an external reference names another (X.680 14.6)"}), module);
-      if (!mod.has_imports) continue;
+      if (!mod.has_imports) {
+        if (std::find(mod.externals.begin(), mod.externals.end(), module.text) == mod.externals.end())
+          mod.externals.push_back(S(module.text, m_));
+        continue;
+      }
       bool listed = std::any_of(mod.imports.begin(), mod.imports.end(), [&](const Node *g) {
         return g->a == module.text && std::find(g->ss.begin(), g->ss.end(), symbol.text) != g->ss.end();
       });

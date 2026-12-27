@@ -381,6 +381,24 @@ LISTS = (
         "T ::= SEQUENCE { a SEQUENCE { COMPONENTS OF b < C } }\nC ::= CHOICE { b SEQUENCE { c b < C } }",
         "b < C selects itself (X.680 30)",
     ),
+    # by way of a constraint, whether what is in that can be read at once or only once the type is there
+    (
+        "25.5",
+        "T ::= SEQUENCE { s S (WITH COMPONENTS {o (CONTAINING SEQUENCE { COMPONENTS OF T })}) }\nS ::= SEQUENCE { o OCTET STRING }",
+        "T.s.o CONTAINING.s.o CONTAINING: COMPONENTS OF T includes itself",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { s S (WITH COMPONENTS {n (v), o (CONTAINING SEQUENCE { COMPONENTS OF T })}) }\n"
+        "S ::= SEQUENCE { n INTEGER, o OCTET STRING }\nU ::= SEQUENCE { t T OPTIONAL }\n"
+        "v INTEGER ::= p.&n\nKLS ::= CLASS { &n INTEGER, &u U }\np KLS ::= {&n 5, &u {}}",
+        "T.s.o CONTAINING.s.o CONTAINING: COMPONENTS OF T includes itself",
+    ),
+    (
+        "30.1",
+        "T ::= CHOICE { a S (WITH COMPONENTS {o (CONTAINING a < T)}), n NULL }\nS ::= SEQUENCE { o OCTET STRING }",
+        "a < T selects itself (X.680 30)",
+    ),
     ("30.1", "T ::= CHOICE { a a < T }", "T.a (a < T): a < T selects itself (X.680 30)"),
     (
         "30.1",
@@ -573,6 +591,14 @@ DISTINCT = (
         "K ::= CHOICE { t T, n NULL }",
         None,
     ),
+    # a type that has to wait may first be read where its tags are asked for: of that, nothing is any of its own
+    (
+        "29.3",
+        "A ::= CHOICE { b BOOLEAN, t T, c [1] SEQUENCE { b B } }\nB ::= CHOICE { a A, r REAL }\n"
+        "D ::= CHOICE { b B, n NULL }\nT ::= SEQUENCE { x [v] NULL, f F }\nF ::= CHOICE { b B, o OCTET STRING }\n"
+        "v INTEGER ::= o.&n\nKLS ::= CLASS { &n INTEGER, &a A }\no KLS ::= {&n 5, &a b : TRUE}",
+        None,
+    ),
     # a reference that leads to no type has no tag: what is wrong is the definition, whatever asks for its tag first
     *(
         ("3.8.61", f"T ::= SEQUENCE {{ a A OPTIONAL, b INTEGER }}\nA ::= {a}\nB ::= {b}", _NO_TYPE)
@@ -588,6 +614,82 @@ DISTINCT = (
         "T ::= CHOICE { a [0] IMPLICIT A, b NULL } (WITH COMPONENTS {a})\nA ::= [1] IMPLICIT B (WITH COMPONENTS {c})\n"
         "B ::= [2] IMPLICIT T (WITH COMPONENTS {a})",
         "IMPLICIT cannot tag a CHOICE or an open type",
+    ),
+)
+
+_NO_END = "the DEFAULT is defined in terms of itself (X.680 3.8.61)"
+_KLS = "KLS ::= CLASS { &T }\n"
+
+#: Definitions that lead back to themselves (X.680 3.8.61). They may, as long as the values that are used have an end.
+RECURSIVE = (
+    # a value in the constraint of its own type, and beside a name there
+    ("16.2", "v INTEGER (0..v) ::= 5\nA ::= INTEGER (0..v)", None),
+    ("16.2", "v INTEGER { a (v) } ::= 5\nA ::= INTEGER (0..v)", None),
+    ("16.2", "N ::= INTEGER { a (v) }\nv N ::= 5\nM ::= INTEGER (0..v)", None),
+    ("16.2", "N ::= INTEGER { a (v) }\nv INTEGER ::= w\nw N ::= x\nx INTEGER ::= 5", None),
+    # the number of a name is known by the type alone, and w is a name of N before N has its own
+    (
+        "19.5",
+        "N ::= INTEGER { a (5), b (w) }\nw N ::= a",
+        "w: a value of N is needed for the definition of that type itself (X.680 3.8.61)",
+    ),
+    *(
+        ("16.2", f"T ::= SEQUENCE {{ n INTEGER, m T ({held}) OPTIONAL }}\nv T ::= {value}", None)
+        for held, value in (("{n 1} | {n 2, m v}", "{n 1}"), ("{n 1} | v", "{n 2, m {n 1}}"))
+    ),
+    # what a constraint makes of a type that has a tag beside that type's own has the tag, if the type is still to be read
+    (
+        "51.8",
+        "T ::= SEQUENCE { l SEQUENCE OF U (WITH COMPONENTS {..., l ABSENT}) OPTIONAL }\nU ::= [5] T",
+        None,
+    ),
+    # A component that is left out has its DEFAULT (25.12), so one that is left out of its own DEFAULT has no end: in what
+    # is written there or in a value that is named, under a list, a choice or an open type, or by way of another type.
+    *(
+        ("3.8.61", body, _NO_END)
+        for body in (
+            "T ::= SEQUENCE { a T DEFAULT {} }",
+            "T ::= SEQUENCE { n INTEGER, next T DEFAULT {n 0} }",
+            "T ::= SEQUENCE { n INTEGER, next T DEFAULT v }\nv T ::= {n 0}",
+            "T ::= SEQUENCE { n INTEGER, next T DEFAULT {n 0, next {n 1}} }",
+            "T ::= SEQUENCE { n INTEGER, kids SEQUENCE OF T DEFAULT {{n 0}} }",
+            "T ::= SET { n INTEGER, kids SET OF T DEFAULT {{n 0}} }",
+            "T ::= SEQUENCE { n INTEGER, ..., next T DEFAULT {n 0} }",
+            "T ::= SEQUENCE { n INTEGER, ..., [[ next T DEFAULT {n 0} ]] }",
+            "E ::= CHOICE { leaf INTEGER, node SEQUENCE { l E DEFAULT node : {} } }",
+            _KLS + "T ::= SEQUENCE { a KLS.&T DEFAULT T : {} }",
+            _KLS + "T ::= SEQUENCE { a KLS.&T DEFAULT v }\nv KLS.&T ::= T : {}",
+            _KLS + "T ::= SEQUENCE { a KLS.&T DEFAULT SEQUENCE { b T } : {b {}} }",
+            "A ::= SEQUENCE { b B DEFAULT {} }\nB ::= SEQUENCE { a A DEFAULT {} }",
+            "T ::= SEQUENCE { b B OPTIONAL }\nB ::= SEQUENCE { t T DEFAULT {b {}} }",
+        )
+    ),
+    # one that has no such component in it has an end
+    *(
+        ("3.8.61", body, None)
+        for body in (
+            "T ::= SEQUENCE { n INTEGER, kids SEQUENCE OF T DEFAULT {} }",
+            "L ::= SEQUENCE OF R\nR ::= SEQUENCE { n INTEGER, kids L DEFAULT {} }",
+            "E ::= CHOICE { leaf INTEGER, node SEQUENCE { l E DEFAULT leaf : 0 } }",
+            "E ::= CHOICE { leaf INTEGER, node SEQUENCE { l E DEFAULT v } }\nv E ::= leaf : 0",
+            "T ::= SEQUENCE { b B OPTIONAL }\nB ::= SEQUENCE { t T DEFAULT {} }",
+            # the octets of a string are no component's value, whatever they are said to contain
+            "T ::= SEQUENCE { n INTEGER, v OCTET STRING (CONTAINING T) DEFAULT '3003800100'H }",
+        )
+    ),
+    (
+        "25.5",
+        _KLS + "T ::= SEQUENCE { a KLS.&T DEFAULT SEQUENCE { COMPONENTS OF T } : {} }",
+        "COMPONENTS OF T includes itself",
+    ),
+    # a DEFAULT first read where a value of forty levels is held against another: it has not that value's levels too
+    (
+        "25.15",
+        _KLS
+        + "R ::= SEQUENCE { r R OPTIONAL, s S OPTIONAL }\nS ::= SEQUENCE { x KLS.&T DEFAULT v }\n"
+        "E ::= SEQUENCE { ..., m INTEGER, n R DEFAULT {} }\nA ::= SEQUENCE { e E DEFAULT e }\n"
+        f"e E ::= {{n {'{r ' * 40}{{s {{x R : {{}}}}}}{'}' * 40}}}\nv KLS.&T ::= R : {'{r ' * 40}{{}}{'}' * 40}",
+        "e: E: extension addition 'n' is present without 'm', a mandatory one before it (X.680 25.15)",
     ),
 )
 
@@ -1585,7 +1687,18 @@ UNREAD = (
             "A ::= N (WITH COMPONENTS {..., n (0..9), next (A)})",
             "A ::= N (WITH COMPONENTS {..., next (B)})\nB ::= N (WITH COMPONENTS {..., n (0), next (A)})",
             "A ::= L (WITH COMPONENT (A))\nL ::= SEQUENCE OF L",
+            "A ::= M (WITH COMPONENTS {..., m (WITH COMPONENTS {next (A)})})\n"
+            "M ::= SEQUENCE { m SEQUENCE { next M OPTIONAL } OPTIONAL }",
+            "A ::= SEQUENCE { b B OPTIONAL, n INTEGER } (WITH COMPONENTS {..., b (C)})\n"
+            "B ::= SEQUENCE { a A OPTIONAL, n INTEGER }\nC ::= B (WITH COMPONENTS {..., a (A)})",
         )
+    ),
+    # And a DEFAULT that gives the component it is of, further in: it has an end, but whether a value is a DEFAULT is asked
+    # of the DEFAULT's own encoding, which has that same component in it.
+    (
+        "3.8.61",
+        "E ::= CHOICE { leaf INTEGER, node SEQUENCE { l E DEFAULT node : {l leaf : 0} } }",
+        _NO_END,
     ),
 )
 
@@ -1614,6 +1727,18 @@ TOLERATED = (
     ("50.10", 'T ::= IA5String (FROM ("ab")) (FROM ("abc"))'),
     # A value is held to its type, and not to the constraint on it.
     ("51.2", "T ::= INTEGER (1..5)\nU ::= SEQUENCE { a T DEFAULT 9 }"),
+    # A value of a structured type, named where one of another definition is asked for, is held to the kind of that type
+    # and to no more of it; the last is told by its parts that it is none, and is gone through no further.
+    (
+        "C.6.1",
+        "S ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }\nR ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }\n"
+        "v S ::= {a 1}\nT ::= SEQUENCE { r R DEFAULT v }",
+    ),
+    (
+        "C.6.1",
+        "S ::= CHOICE { p BIT STRING, q R }\nR ::= CHOICE { p R }\nv S ::= p : '1'B\n"
+        "T ::= SEQUENCE { s S DEFAULT q : p : p : v }",
+    ),
 )
 
 
@@ -1631,6 +1756,7 @@ TABLES = (
     (tuple((clause, body, None) for clause, body, _plain in WRITTEN), "AUTOMATIC TAGS"),
     (tuple(row for each in WITHIN for row in _within(*each)), "AUTOMATIC TAGS"),
     (DISTINCT, "EXPLICIT TAGS"),
+    (RECURSIVE, "AUTOMATIC TAGS"),
     (VALUES, "AUTOMATIC TAGS"),
     (CONSTRAINTS, "AUTOMATIC TAGS"),
     (SUBTYPES, "AUTOMATIC TAGS"),

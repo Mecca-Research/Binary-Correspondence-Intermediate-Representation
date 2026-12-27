@@ -85,8 +85,8 @@
       "label": "IF3-A8 a component at its DEFAULT and one left out two values",
       "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
       "path": "bcir/asn1/admit.py",
-      "old": "                if comp.has_default:\n                    out[comp.name] =",
-      "new": "                if comp.has_default and rule.text:\n                    out[comp.name] ="
+      "old": "            if comp.has_default and made == _canonical_default(kind, comp, depth, here, rule):\n",
+      "new": "            if not comp.has_default and made == _canonical_default(kind, comp, depth, here, rule):\n"
     },
     {
       "label": "IF3-A9 the bits of a named bit list compared with the 0 bits after them",

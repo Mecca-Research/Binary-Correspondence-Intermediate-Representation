@@ -50,7 +50,7 @@ What it holds a value to:
 It never raises: a value that cannot be inspected is a violation saying so, and a construct
 this checker has no model for is a violation naming it (laws.md L1). `canonical(kind, value)`
 is the companion comparison form: two values are one abstract value exactly when their
-canonical forms are equal (DEFAULTs filled, a SET OF's order forgotten, a decoder's
+canonical forms are equal (what is at its DEFAULT left out, a SET OF's order forgotten, a decoder's
 `<name>.resolved` enrichment dropped, REAL's signed zero and NaN made comparable, what an open
 type or a string contains compared as that and not as one rule's octets).
 """
@@ -322,6 +322,10 @@ class _Walk:
         #: Whether a value meets an inner type constraint, with the value, which is kept from being
         #: another's place while its place stands for it here (`parts_meet`).
         self.met: dict[tuple, tuple[object, bool | None]] = {}
+        #: The component left out whose DEFAULT the walk is in, with the path to it, and what was found of
+        #: each component left out in there, and at what path: None while it is being asked (`default`).
+        self.within_default: tuple[Component, str] | None = None
+        self.defaults: dict[tuple, tuple[str, list[tuple[str, bool]]] | None] = {}
 
     def fail(self, path: str, message: str, sure: bool = True) -> None:
         self.out.append((f"{path or '<root>'}: {message}", sure))
@@ -769,7 +773,34 @@ class _Walk:
                 self.default(comp, path, here)
 
     def default(self, comp: Component, path: str, around: _Around) -> None:
-        self.under(_written(self.rule), comp.type, comp.default, f"{path}.{comp.name}", around)
+        """What is wrong with the DEFAULT that `comp` has where it is left out. A DEFAULT is the same wherever
+        it stands, and so is what is left out at one place in it. That is asked once, and told again by the
+        first thing found: n of them, each in every other, would be asked n! times. One that is met again
+        while it is being asked has no end."""
+        own, key = f"{path}.{comp.name}", None
+        if self.within_default is not None:
+            owner, start = self.within_default
+            key = id(owner), path.removeprefix(start), id(comp), self.rule
+            if key in self.defaults:
+                asked = self.defaults[key]
+                if asked is None:
+                    self.fail(
+                        own, "its DEFAULT has it left out in turn, and so no end (X.680 3.8.61)"
+                    )
+                    return
+                where, found = asked
+                self.out += [(own + said.removeprefix(where), sure) for said, sure in found[:1]]
+                return
+            self.defaults[key] = None
+        kept, self.within_default = self.within_default, (comp, own)
+        rule = _written(self.rule)
+        try:
+            found = self.found(lambda: self.under(rule, comp.type, comp.default, own, around))
+        finally:
+            self.within_default = kept
+        if key is not None:
+            self.defaults[key] = own, found
+        self.out += found
 
     def collection(self, kind, value, path: str, around: _Around | None) -> None:
         if not isinstance(value, list):
@@ -962,8 +993,8 @@ def default_violations(comp: Component, around: Enclosing, rule: Carrier = DER) 
 
 
 def canonical(kind: Asn1Type, value, rule: Carrier = DER):
-    """`value` in the form two decodings of one abstract value share: every absent DEFAULT
-    filled in (X.680 §25.12 -- a decoder fills it, an encoder may omit it), a SET OF in a fixed
+    """`value` in the form two decodings of one abstract value share: every component at its DEFAULT
+    left out (X.680 §25.12 -- a decoder fills it in, an encoder may omit it), a SET OF in a fixed
     order (X.680 §28: unordered), the `.resolved` enrichment dropped, REAL by its bits, an
     object identifier as a plain tuple, a bit string with its padding masked and, where its type
     has a NamedBitList, without its trailing 0 bits (X.680 22.7), a DURATION in X.690 11.9.1's
@@ -1032,14 +1063,12 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
             pass  # one of them is not told, and the string stays what was given
         for comp in flat_components(kind.components):
             if comp.name not in value:
-                if comp.has_default:
-                    out[comp.name] = _canon(comp.type, comp.default, depth, here, _written(rule))
                 continue
             made = _canon(comp.type, value[comp.name], depth, here, rule)
-            if not rule.tlv and has_open_default(kind, comp) and not default_told(comp, here):
-                # Octets of `rule`: the DEFAULT's may be the same, but they are DER's, and another value.
-                if made == _canon(comp.type, comp.default, depth, here, _written(rule)):
-                    made = rule.name, made
+            if comp.has_default and made == _canonical_default(kind, comp, depth, here, rule):
+                # Octets of `rule` can be the DEFAULT's own, which are DER's, and another value.
+                if rule.tlv or not has_open_default(kind, comp) or default_told(comp, here):
+                    continue
             out[comp.name] = made
         return tuple(sorted(out.items()))
     if isinstance(kind, SequenceOf) and isinstance(value, list):
@@ -1056,6 +1085,22 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
     if isinstance(value, bytearray):
         return bytes(value)
     return value
+
+
+def _canonical_default(kind, comp, depth: int, here: Enclosing, rule: Carrier):
+    """The canonical form of `comp`'s DEFAULT in the value at `here` of the SEQUENCE or SET `kind`. A component
+    that nothing beside it tells a type to keeps it for each rule: for n DEFAULTs, one in another, it would be made
+    2^n times."""
+    rule = _written(rule)
+    if any(one is comp for one in related_defaults(kind)):
+        return _canon(comp.type, comp.default, depth, here, rule)
+    kept = comp.__dict__.get("_canonical_defaults")
+    if kept is None:
+        kept = {}
+        object.__setattr__(comp, "_canonical_defaults", kept)
+    if rule not in kept:
+        kept[rule] = _canon(comp.type, comp.default, 0, None, rule)
+    return kept[rule]
 
 
 def _written(rule: Carrier) -> Carrier:

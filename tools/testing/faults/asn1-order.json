@@ -1,0 +1,738 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_canonical_bytes:test_a_default_is_encoded_once_however_many_defaults_it_stands_in",
+  "bcir.tests.test_asn1_canonical_bytes:test_the_octets_of_a_default_that_a_component_tells_are_made_once",
+  "bcir.tests.test_asn1_corpus:test_a_module_is_read_without_one_that_is_not_there_only_where_that_is_asked_for",
+  "bcir.tests.test_asn1_corpus:test_a_module_without_imports_takes_from_those_that_it_names",
+  "bcir.tests.test_asn1_corpus:test_the_vendored_census_is_the_committed_one",
+  "bcir.tests.test_asn1_order:test_a_circle_is_told_as_one_wherever_it_is_entered",
+  "bcir.tests.test_asn1_order:test_a_module_cut_in_two_is_what_it_is_in_one_piece",
+  "bcir.tests.test_asn1_order:test_no_order_of_the_assignments_shows_in_what_a_module_is",
+  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_x681:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_x681:test_modules_that_are_none_are_refused_in_any_order",
+  "bcir.tests.test_asn1_x681:test_modules_without_a_third_are_read_as_far_as_they_need_none",
+  "bcir.tests.test_asn1_x681:test_what_is_not_at_hand_is_missed_where_it_is_needed",
+  "bcir.tests.test_asn1_x682_codecs:test_a_canonical_rule_refuses_a_component_at_its_default_whenever_its_type_is_told",
+  "bcir.tests.test_asn1_x682_codecs:test_a_default_whose_octets_hold_its_own_type_stays_left_out",
+  "bcir.tests.test_asn1_x682_values:test_a_default_that_leaves_its_own_component_out_has_no_end",
+  "bcir.tests.test_asn1_x682_values:test_a_generated_value_is_one_the_checker_admits_by_every_rule",
+  "bcir.tests.test_asn1_x682_values:test_what_a_default_leaves_out_is_asked_at_each_place_and_told_of_each_value",
+  "bcir.tests.test_asn1_x683:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_x683:test_modules_say_one_thing_in_any_order",
+  "bcir.tests.test_asn1_x683:test_modules_that_are_none_are_refused_in_any_order",
+  "bcir.tests.test_asn1_x680:test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+  "bcir.tests.test_asn1_order:test_what_waits_without_need_is_what_it_is_at_once"
+ ],
+ "faults": [
+  {
+   "label": "OR-3 what has to wait is not told for what",
+   "expects": "test_no_order_of_the_assignments_shows_in_what_a_module_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                unit.needs = waiting.unit, waiting.problem\n",
+   "new": ""
+  },
+  {
+   "label": "OR-4 a type that has to wait is not built later",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        except _Wait:\n            self._later(unit.read)\n",
+   "new": "        except _Wait:\n            pass\n"
+  },
+  {
+   "label": "OR-5 what is read counts as inside of what asked for it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        outer, shared.inside = shared.inside, unit.inside\n",
+   "new": "        outer, (bodies, deep) = shared.inside, unit.inside\n        shared.inside = outer[0] | bodies, deep\n"
+  },
+  {
+   "label": "OR-6 what waits is refused where nothing uses it, for what is not at hand",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._complete_tables(passing)\n        shared, there = self._shared, []\n",
+   "new": "        self._complete_tables()\n        shared, there = self._shared, []\n"
+  },
+  {
+   "label": "OR-7 a check refused where nothing uses it, for what is not at hand",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        absent = (_NotAtHand,) if passing else ()\n        for whose, forward in shared.forwards:\n",
+   "new": "        absent = ()\n        for whose, forward in shared.forwards:\n"
+  },
+  {
+   "label": "OR-8 what is not at hand passed over where something uses it",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        absent = (_NotAtHand,) if passing else ()\n        while self._shared.later:\n",
+   "new": "        absent = (_NotAtHand,)\n        while self._shared.later:\n"
+  },
+  {
+   "label": "OR-9 what a refused module left is gone for the one it is of",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            whose, what = self._shared.later[0]\n            with contextlib.suppress(*absent), self._asking(whose):\n                what()\n            self._shared.later.popleft()\n",
+   "new": "            whose, what = self._shared.later.popleft()\n            with contextlib.suppress(*absent), self._asking(whose):\n                what()\n"
+  },
+  {
+   "label": "OR-10 what is still being read is read once more",
+   "expects": "test_no_order_of_the_assignments_shows_in_what_a_module_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if waits is not None:\n                raise waits\n            unit.read()\n",
+   "new": "            unit.read()\n"
+  },
+  {
+   "label": "OR-11 a need of a type still being built is refused at once",
+   "expects": "test_no_order_of_the_assignments_shows_in_what_a_module_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        raise waits or Asn1SemanticError(itself)\n",
+   "new": "        raise Asn1SemanticError(itself)\n"
+  },
+  {
+   "label": "OR-12 a type that waits for none is waited for",
+   "expects": "test_a_module_cut_in_two_is_what_it_is_in_one_piece",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        raise waits or Asn1SemanticError(itself)\n",
+   "new": "        raise waits or _Wait(unit, itself)\n"
+  },
+  {
+   "label": "OR-13 what is still being built is asked what it is",
+   "expects": "test_no_order_of_the_assignments_shows_in_what_a_module_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(_resolved(built), Reference):\n            self._wait(built, problem)\n",
+   "new": ""
+  },
+  {
+   "label": "OR-20 an actual of a type still being read refuses the instance",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return self._instantiated_later(node, label, waiting)\n",
+   "new": "            raise Asn1SemanticError(waiting.problem) from None\n"
+  },
+  {
+   "label": "OR-21 what cannot be told yet taken for no CHOICE",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                        if told[0] is None:\n                            raise waits[0]\n",
+   "new": ""
+  },
+  {
+   "label": "OR-22 which kind of type an instance is asks for its values",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    bound[dummy] = self._binding(kind, None, actuals[dummy], where, dummy)\n                    out[dummy] = bound[dummy]\n                elif partly is None or kind == _OBJECT:\n",
+   "new": "                    bound[dummy] = self._binding(kind, None, actuals[dummy], where, dummy)\n                    out[dummy] = bound[dummy]\n                else:\n"
+  },
+  {
+   "label": "OR-23 which kind of type an instance is asks for its values over modules",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    bound[dummy] = owner._adopt(kind, out[dummy])\n                elif partly is None or kind == _OBJECT:\n",
+   "new": "                    bound[dummy] = owner._adopt(kind, out[dummy])\n                else:\n"
+  },
+  {
+   "label": "OR-24 which kind of type an instance is asks for none of its objects",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    bound[dummy] = self._binding(kind, None, actuals[dummy], where, dummy)\n                    out[dummy] = bound[dummy]\n                elif partly is None or kind == _OBJECT:\n",
+   "new": "                    bound[dummy] = self._binding(kind, None, actuals[dummy], where, dummy)\n                    out[dummy] = bound[dummy]\n                elif partly is None:\n"
+  },
+  {
+   "label": "OR-25 which kind of type an instance is asks for none of its objects over modules",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    bound[dummy] = owner._adopt(kind, out[dummy])\n                elif partly is None or kind == _OBJECT:\n",
+   "new": "                    bound[dummy] = owner._adopt(kind, out[dummy])\n                elif partly is None:\n"
+  },
+  {
+   "label": "OR-26 an actual that only an exception names is built at once",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    self._do(functools.partial(self._built_actual, binding.actual))\n",
+   "new": "                    self._built_actual(binding.actual)\n"
+  },
+  {
+   "label": "OR-27 a governor that names what a circle needs is in it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if (id(self), name) in around and around.get(step) is around[id(self), name]\n",
+   "new": "            if (id(self), name) in around\n"
+  },
+  {
+   "label": "OR-28 the type that a dummy's name hides, followed from its own governor",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            (each.name, dummy): named(self, governor, each.params)\n",
+   "new": "            (each.name, dummy): named(self, governor, ())\n"
+  },
+  {
+   "label": "OR-29 an actual in capitals names no type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                named = isinstance(actual, str) and actual[:1].isupper()\n",
+   "new": "                named = isinstance(actual, str) and _has_lower(actual)\n"
+  },
+  {
+   "label": "OR-30 what a constraint names is held",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        elif isinstance(item, ast.Constrained):\n            stack.append(item.inner)\n        elif isinstance(item, (tuple, list)):\n",
+   "new": "        elif isinstance(item, (tuple, list)):\n"
+  },
+  {
+   "label": "OR-40 a field that is left out keeps the refusal of its setting",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                del obj.units[where]  # it has another setting now, or none\n",
+   "new": ""
+  },
+  {
+   "label": "OR-41 a value is an instance of what asked for it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            depth = self._shared.inside[1] + 1 if instance else 0\n",
+   "new": "            depth = self._shared.inside[1] + 1\n"
+  },
+  {
+   "label": "OR-42 what an object needs of a type still being read refused in the words for a type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    def _once(self, units: dict, key: str, what: str, clause: str, read, instance: bool = False):\n",
+   "new": "    def _once(self, units: dict, key: str, what: str, clause: str, read, instance: bool = True):\n"
+  },
+  {
+   "label": "OR-50 a DEFAULT that is a part of its own value taken",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                unit.made = self.value(item.default, built, label)\n                self._hold_defaults_in(built, unit.made)\n",
+   "new": "                unit.made = self.value(item.default, built, label)\n"
+  },
+  {
+   "label": "OR-51 a DEFAULT that leaves itself out taken",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    if isinstance(component.default, DefaultToRead):\n                        component.default.value()\n",
+   "new": ""
+  },
+  {
+   "label": "OR-52 a DEFAULT that has itself further in taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    if component.name in value:\n                        parts.append((component.type, value[component.name]))\n",
+   "new": ""
+  },
+  {
+   "label": "OR-53 a DEFAULT that has itself in a list taken",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                parts += [(kind.element, item) for item in value]\n            elif isinstance(kind, Choice):\n                name, inner = value\n",
+   "new": "                pass\n            elif isinstance(kind, Choice):\n                name, inner = value\n"
+  },
+  {
+   "label": "OR-54 a DEFAULT that has itself in an alternative taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                parts += [(alt.type, inner) for alt in alternatives if alt.name == name]\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "OR-55 a DEFAULT that has itself in an open type's value taken",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        value = self.value(node.value, contained, label)\n        self._hold_defaults_in(contained, value)\n",
+   "new": "        value = self.value(node.value, contained, label)\n"
+  },
+  {
+   "label": "OR-56 a DEFAULT that waits stands for itself for good",
+   "expects": "test_no_order_of_the_assignments_shows_in_what_a_module_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return (held.unit.made if held.unit.done else held), True\n",
+   "new": "        return held, True\n"
+  },
+  {
+   "label": "OR-57 a name that an INTEGER gives a number read as a value's",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if all(item.name != called for item in at.named):\n                    return _INTEGER\n",
+   "new": "                return _INTEGER\n"
+  },
+  {
+   "label": "OR-58 a value by the name of another waits for the numbers that its INTEGER names",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if all(item.name != called for item in at.named):\n                    return _INTEGER\n",
+   "new": "                if called is None or not at.named:\n                    return _INTEGER\n"
+  },
+  {
+   "label": "OR-59 a value of a type still being built held to nothing",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if isinstance(kind, Reference):\n                    self._wait(kind, _NEEDED.format(label, kind.name))\n            if not _maps_to",
+   "new": "                if isinstance(kind, Reference):\n                    return\n            if not _maps_to"
+  },
+  {
+   "label": "OR-60 a value is held to the additions it leaves out before their DEFAULTs are there",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._do(hold)\n        return out\n",
+   "new": "        hold()\n        return out\n"
+  },
+  {
+   "label": "OR-61 a value needs all that its type is",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        governor = self._governing(key, assignment.type, label)\n",
+   "new": "        governor = self._there(self._governing(key, assignment.type, label))\n"
+  },
+  {
+   "label": "OR-62 a value is of no type of its own",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if unit.held_up() is None:\n            with self._entering(unit):\n                self._governors[key] = self._type(node, label)\n        return self._governors.get(key) or self._forward(key, self._governors, unit, node)\n",
+   "new": "        self._governors[key] = self._type(node, label)\n        return self._governors[key]\n"
+  },
+  {
+   "label": "OR-64 a DEFAULT is read inside of nothing",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    explicit = self._explicit(mode, kind, inner)\n                    default, has_default = self._default(member, kind, where)\n",
+   "new": "                    explicit = self._explicit(mode, kind, inner)\n                default, has_default = self._default(member, kind, where)\n"
+  },
+  {
+   "label": "OR-70 a component's copy keeps what stands for its DEFAULT",
+   "expects": "test_no_order_of_the_assignments_shows_in_what_a_module_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(self.default, DefaultToRead):\n            self.default.held_by(self)\n",
+   "new": ""
+  },
+  {
+   "label": "OR-72 a value beside what stands for a DEFAULT",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if isinstance(default, DefaultToRead):\n        default = default.value()\n",
+   "new": ""
+  },
+  {
+   "label": "OR-74 a type asked about before its DEFAULTs are read keeps the answer",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(comp.default, DefaultToRead):\n            unready.append(comp)\n        elif comp.has_default",
+   "new": "        if comp.has_default"
+  },
+  {
+   "label": "OR-75 a DEFAULT encoded anew for each one it stands in",
+   "expects": "test_a_default_is_encoded_once_however_many_defaults_it_stands_in",
+   "path": "bcir/asn1/schema.py",
+   "old": "        object.__setattr__(comp, \"_default_der\", want)\n",
+   "new": ""
+  },
+  {
+   "label": "OR-76 a DEFAULT without an end is read",
+   "expects": "test_a_default_whose_octets_hold_its_own_type_stays_left_out",
+   "path": "bcir/asn1/schema.py",
+   "old": "    for comp in _endless(kind) if plan.held else ():\n",
+   "new": "    for comp in ():\n"
+  },
+  {
+   "label": "OR-77 a string that has its own type in it at a DEFAULT is read",
+   "expects": "test_a_default_whose_octets_hold_its_own_type_stays_left_out",
+   "path": "bcir/asn1/schema.py",
+   "old": "            if kind.contains is not None:\n                pending.append((kind.contains, True))\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "OR-78 an open type that has its own type in it at a DEFAULT is read",
+   "expects": "test_a_default_whose_octets_hold_its_own_type_stays_left_out",
+   "path": "bcir/asn1/schema.py",
+   "old": "            pending += [(cell, True) for cell in kind.table.column(kind.field)]\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "OR-79 a DEFAULT of a type that contains itself stays left out",
+   "expects": "test_a_default_whose_octets_hold_its_own_type_stays_left_out",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if inside and kind is wanted:\n",
+   "new": "        if kind is wanted:\n"
+  },
+  {
+   "label": "OR-80 the octets of a DEFAULT made anew for each it stands in",
+   "expects": "test_the_octets_of_a_default_that_a_component_tells_are_made_once",
+   "path": "bcir/asn1/schema.py",
+   "old": "    made.append((of, octets))\n",
+   "new": ""
+  },
+  {
+   "label": "OR-81 the octets of a DEFAULT of one type taken for another's",
+   "expects": "test_a_generated_value_is_one_the_checker_admits_by_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if one is of:\n            return octets\n",
+   "new": "        if one is not None:\n            return octets\n"
+  },
+  {
+   "label": "OR-82 the value read of a DEFAULT's octets written again",
+   "expects": "test_the_octets_of_a_default_that_a_component_tells_are_made_once",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return Unread(read, untold, octets) if _levels(kind).waits else untold(None)\n",
+   "new": "        return Unread(read, untold) if _levels(kind).waits else untold(None)\n"
+  },
+  {
+   "label": "OR-90 the checker follows a DEFAULT that has no end",
+   "expects": "test_a_default_that_leaves_its_own_component_out_has_no_end",
+   "path": "bcir/asn1/admit.py",
+   "old": "            if key in self.defaults:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "OR-91 the checker takes a DEFAULT that has no end",
+   "expects": "test_a_default_that_leaves_its_own_component_out_has_no_end",
+   "path": "bcir/asn1/admit.py",
+   "old": "                    self.fail(\n                        own, \"its DEFAULT has it left out in turn, and so no end (X.680 3.8.61)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "OR-92 the checker tells all that it found of a DEFAULT again",
+   "expects": "test_a_default_that_leaves_its_own_component_out_has_no_end",
+   "path": "bcir/asn1/admit.py",
+   "old": "for said, sure in found[:1]]",
+   "new": "for said, sure in found]"
+  },
+  {
+   "label": "OR-93 the checker tells nothing of a DEFAULT again",
+   "expects": "test_what_a_default_leaves_out_is_asked_at_each_place_and_told_of_each_value",
+   "path": "bcir/asn1/admit.py",
+   "old": "                self.out += [(own + said.removeprefix(where), sure) for said, sure in found[:1]]\n",
+   "new": ""
+  },
+  {
+   "label": "OR-94 the checker asks a DEFAULT again at each path to it",
+   "expects": "test_a_default_that_leaves_its_own_component_out_has_no_end",
+   "path": "bcir/asn1/admit.py",
+   "old": "            key = id(owner), path.removeprefix(start), id(comp), self.rule\n",
+   "new": "            key = id(owner), path, id(comp), self.rule\n"
+  },
+  {
+   "label": "OR-95 the checker takes one component's DEFAULT for another's",
+   "expects": "test_what_a_default_leaves_out_is_asked_at_each_place_and_told_of_each_value",
+   "path": "bcir/asn1/admit.py",
+   "old": "            key = id(owner), path.removeprefix(start), id(comp), self.rule\n",
+   "new": "            key = id(owner), path.removeprefix(start), self.rule\n"
+  },
+  {
+   "label": "OR-96 the checker takes a DEFAULT further in for the same one",
+   "expects": "test_what_a_default_leaves_out_is_asked_at_each_place_and_told_of_each_value",
+   "path": "bcir/asn1/admit.py",
+   "old": "            key = id(owner), path.removeprefix(start), id(comp), self.rule\n",
+   "new": "            key = id(owner), id(comp), self.rule\n"
+  },
+  {
+   "label": "OR-97 the checker stays in a DEFAULT once it was in one",
+   "expects": "test_a_default_that_leaves_its_own_component_out_has_no_end",
+   "path": "bcir/asn1/admit.py",
+   "old": "        finally:\n            self.within_default = kept\n",
+   "new": "        finally:\n            pass\n"
+  },
+  {
+   "label": "OR-98 a DEFAULT that a component beside it tells has one form",
+   "expects": "test_a_canonical_rule_refuses_a_component_at_its_default_whenever_its_type_is_told",
+   "path": "bcir/asn1/admit.py",
+   "old": "    if any(one is comp for one in related_defaults(kind)):\n        return _canon(comp.type, comp.default, depth, here, rule)\n",
+   "new": ""
+  },
+  {
+   "label": "OR-99 the canonical form of a DEFAULT made anew for each it stands in",
+   "expects": "test_a_default_is_encoded_once_however_many_defaults_it_stands_in",
+   "path": "bcir/asn1/admit.py",
+   "old": "    if rule not in kept:\n        kept[rule]",
+   "new": "    if True:\n        kept[rule]"
+  },
+  {
+   "label": "OR-110 a module without one that it imports from refused though that is asked for",
+   "expects": "test_a_module_is_read_without_one_that_is_not_there_only_where_that_is_asked_for",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                if dep is None and absent:\n                    continue\n",
+   "new": ""
+  },
+  {
+   "label": "OR-111 a module without one that it imports from read though that is not asked for",
+   "expects": "test_the_vendored_census_is_the_committed_one",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                if dep is None and absent:\n",
+   "new": "                if dep is None:\n"
+  },
+  {
+   "label": "OR-120 another name for a class that is not at hand is a type's",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                a_class = self._leads_away(named)  # for all that anything at hand says\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "OR-121 another name for a class that is not at hand is unknown",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if away not in (None, name):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OR-122 a name leads away only from a module that has an IMPORTS clause",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if says is None and spelled and at._is_absent(name):\n",
+   "new": "                if says is None and spelled and at.node.imports and at._is_absent(name):\n"
+  },
+  {
+   "label": "OR-123 a type's name leads away as a class's does",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if says is None and spelled and at._is_absent(name):\n",
+   "new": "                if says is None and at._is_absent(name):\n"
+  },
+  {
+   "label": "OR-124 a type under another name for what is not at hand taken for a class",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if a_class is None and named not in (None, *dummies) and not _has_lower(made.name):\n",
+   "new": "            if a_class is None and named not in (None, *dummies):\n"
+  },
+  {
+   "label": "OR-1 what was refused is laid to no module",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            unit.refusal = exc if laid else SiblingRefused(unit.whose, exc)\n",
+   "new": "            unit.refusal = exc\n"
+  },
+  {
+   "label": "OR-130 what is wrong in another module is told as this one's",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            raise SiblingRefused(whose, exc) from exc\n        finally:\n",
+   "new": "            raise\n        finally:\n"
+  },
+  {
+   "label": "OR-131 what is read after another module's is told as that one's",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        finally:\n            shared.whose = outer\n",
+   "new": "        finally:\n            pass\n"
+  },
+  {
+   "label": "OR-132 what is read once is of whichever module asks for it",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        unit.whose = (unit.whose or shared.whose).lowered_for\n",
+   "new": "        unit.whose = shared.whose.lowered_for\n"
+  },
+  {
+   "label": "OR-133 what is put off is of the module whose lowerer reads it",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._shared.later.append((self._shared.whose, what))\n",
+   "new": "        self._shared.later.append((self.lowered_for, what))\n"
+  },
+  {
+   "label": "OR-134 the tags of what one module's templates make for another are gone over by nobody",
+   "expects": "test_a_module_cut_in_two_is_what_it_is_in_one_piece",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for whose, kind in shared.deferred_tags:\n",
+   "new": "        for whose, kind in [each for each in shared.deferred_tags if each[0] is self]:\n"
+  },
+  {
+   "label": "OR-135 what one module's templates make for another is not gone over again",
+   "expects": "test_a_module_cut_in_two_is_what_it_is_in_one_piece",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for whose, kind in shared.deferred_tags:\n            with contextlib",
+   "new": "        for whose, kind in shared.deferred_tags:\n            if whose is not self:\n                continue\n            with contextlib"
+  },
+  {
+   "label": "OR-136 each module is read when it is its turn to be run",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    for lowerer in lowerers.values():\n        lowerer.read()\n",
+   "new": ""
+  },
+  {
+   "label": "OR-137 the census reads each module when it is its turn to be run",
+   "expects": "test_a_module_is_read_without_one_that_is_not_there_only_where_that_is_asked_for",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            for key in live:\n                attempt(key, lowerers[key].read)\n",
+   "new": ""
+  },
+  {
+   "label": "OR-138 the census tells of two wrong modules only that each imports the other",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                if key in told and rows[key].get(\"stage\", \"import\") == \"import\":\n                    rows[key] = told[key]\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "OR-139 the census tells what another came upon in place of a module's own refusal",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                if key in told and rows[key].get(\"stage\", \"import\") == \"import\":\n",
+   "new": "                if key in told:\n"
+  },
+  {
+   "label": "OR-140 a circle of classes is told of the module it is asked for in",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with self._asking(self):\n                raise Asn1SemanticError(\n                    f\"class {name} is defined in terms of itself: {' -> '.join(names)}\"\n                )\n",
+   "new": "            raise Asn1SemanticError(\n                f\"class {name} is defined in terms of itself: {' -> '.join(names)}\"\n            )\n"
+  },
+  {
+   "label": "OR-141 a DEFAULT of a class is told as the object's own setting",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self.cls.whose if self.settings[f.name][0] is f.default else self.whose\n",
+   "new": "        return self.whose\n"
+  },
+  {
+   "label": "OR-142 an object's own setting is told as a DEFAULT of its class",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self.cls.whose if self.settings[f.name][0] is f.default else self.whose\n",
+   "new": "        return self.cls.whose\n"
+  },
+  {
+   "label": "OR-143 what a sibling needs of a module that is not there is told as this one's need",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        except _NotAtHand as exc:  # which its own module is refused for\n            raise SiblingRefused(self._lowerer, exc) from exc\n",
+   "new": "        except _NotAtHand:\n            raise\n"
+  },
+  {
+   "label": "OR-144 a module's own refusal comes back to it as another's",
+   "expects": "test_a_module_cut_in_two_is_what_it_is_in_one_piece",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if exc.key != self.key:\n                raise\n            raise exc.cause from None\n",
+   "new": "            raise\n"
+  },
+  {
+   "label": "OR-145 an instance of a parameterized class is not held to its fields",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for f in cls.fields.values() if instance else made.fields:\n",
+   "new": "        for f in made.fields:\n"
+  },
+  {
+   "label": "OR-146 the fields of an instance of a class are read where the instance is",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        instance, home = isinstance(made.alias, ast.ParameterizedRef), cls.home\n",
+   "new": "        instance, home = isinstance(made.alias, ast.ParameterizedRef), self\n"
+  },
+  {
+   "label": "OR-147 the census takes nothing by external references alone",
+   "expects": "test_a_module_cut_in_two_is_what_it_is_in_one_piece",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return [*node.imports, *(SymbolsFromModule((), name) for name in node.externals)]\n",
+   "new": "        return node.imports\n"
+  },
+  {
+   "label": "OR-148 the parser keeps no module that external references name",
+   "expects": "test_a_module_cut_in_two_is_what_it_is_in_one_piece",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return tuple(dict.fromkeys(named)) if imports is None else ()\n",
+   "new": "        return ()\n"
+  },
+  {
+   "label": "OR-149 the parser keeps the modules that external references name beside IMPORTS",
+   "expects": "test_a_module_without_imports_takes_from_those_that_it_names",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return tuple(dict.fromkeys(named)) if imports is None else ()\n",
+   "new": "        return tuple(dict.fromkeys(named))\n"
+  },
+  {
+   "label": "OR-150 the parser keeps a module once for each external reference to it",
+   "expects": "test_a_module_without_imports_takes_from_those_that_it_names",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return tuple(dict.fromkeys(named)) if imports is None else ()\n",
+   "new": "        return tuple(named) if imports is None else ()\n"
+  },
+  {
+   "label": "OR-151 a finding of a DEFAULT is told at the place it was first found at",
+   "expects": "test_what_a_default_leaves_out_is_asked_at_each_place_and_told_of_each_value",
+   "path": "bcir/asn1/admit.py",
+   "old": "                self.out += [(own + said.removeprefix(where), sure) for said, sure in found[:1]]\n",
+   "new": "                self.out += found[:1]\n"
+  },
+  {
+   "label": "OR-152 a value of another definition is gone through as one of this",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if _misfit(kind, value) is not None:\n                continue  # a value of another definition, named here, whose parts are its own (`_maps_to`)\n",
+   "new": ""
+  },
+  {
+   "label": "OR-153 braces after a name in an object in the default syntax are what the name's module says",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if cls.syntax:\n                    parser.templates = lambda name: (\n",
+   "new": "                if True:\n                    parser.templates = lambda name: (\n"
+  },
+  {
+   "label": "OR-154 braces after a name whose module is not at hand are no actual parameters",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if absent:\n            unsure.append(name)\n        return absent\n",
+   "new": "        return False\n"
+  },
+  {
+   "label": "OR-155 an object that cannot be read without another module is wrong in itself",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if unsure:\n                raise _NotAtHand(\n",
+   "new": "            if unsure:\n                raise Asn1SemanticError(\n"
+  },
+  {
+   "label": "OR-156 an object that cannot be read without another module is told as no object",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if absent:\n            unsure.append(name)\n        return absent\n",
+   "new": "        return absent\n"
+  },
+  {
+   "label": "OR-157 braces after the name of a dummy are taken for actual parameters",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                        name not in (scope or {}) and self._may_be_template(name, unsure)\n",
+   "new": "                        self._may_be_template(name, unsure)\n"
+  },
+  {
+   "label": "OR-158 a type read in the middle of a question about tags goes on with it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "    over, level = _TAGS_IN_PROGRESS.set(frozenset()), ",
+   "new": "    over, level = _TAGS_IN_PROGRESS.set(_TAGS_IN_PROGRESS.get()), "
+  },
+  {
+   "label": "OR-159 a value read in the middle of an encoding is as deep as that has got",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "_RECURSION_LEVEL.set(0)\n    try:\n        yield\n",
+   "new": "_RECURSION_LEVEL.set(\n        _RECURSION_LEVEL.get()\n    )\n    try:\n        yield\n"
+  },
+  {
+   "label": "OR-160 what is put off is read inside of nothing",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "self._tried(_Unit(\"\", inside=self._shared.inside), what)",
+   "new": "self._tried(_Unit(\"\"), what)"
+  },
+  {
+   "label": "OR-161 what a constraint makes of a tagged type that is still to be read has not its tag",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "tags, cycle = (built.tags, built.cycle) if isinstance(built, Reference) else ((), ())",
+   "new": "tags, cycle = ((), built.cycle) if isinstance(built, Reference) else ((), ())"
+  },
+  {
+   "label": "OR-162 what is put off is as deep as what it is read after",
+   "expects": "test_what_waits_without_need_is_what_it_is_at_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        outer, shared.inside = shared.inside, unit.inside\n",
+   "new": "        outer = shared.inside\n        shared.inside = (unit.inside[0], outer[1])\n"
+  }
+ ]
+}

@@ -25,7 +25,7 @@
    "label": "OB-1 a class whose name has a lower-case letter",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if any(c.islower() for c in name):\n            raise Asn1SemanticError(\n                f\"class {name}: a class's",
+   "old": "        if _has_lower(name):\n            raise Asn1SemanticError(\n                f\"class {name}: a class's",
    "new": "        if False:\n            raise Asn1SemanticError(\n                f\"class {name}: a class's"
   },
   {
@@ -109,7 +109,7 @@
    "label": "OB-13 a DEFAULT that is not of the DEFAULT of its type field",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                self._read_as(f, f.default, kind, where)\n",
+   "old": "                home._read_as(f, f.default, kind, where)\n",
    "new": "                pass\n"
   },
   {
@@ -228,15 +228,15 @@
    "label": "OB-30 an object defined by itself",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if step in defining:\n",
-   "new": "        if False:\n"
+   "old": "            waits = unit.held_up(f\"{what} is defined in terms of itself ({clause})\")\n            if waits is not None:\n                raise waits\n            with self._doing(unit):\n                unit.made = read()\n",
+   "new": "            with self._doing(unit):\n                unit.made = read()\n"
   },
   {
    "label": "OB-31 instances without end",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
-   "new": "        if instance and len(defining) >= _MAX_INSTANCE_DEPTH:\n"
+   "old": "            if depth > _MAX_INSTANCE_DEPTH:\n                raise Asn1SemanticError(\n                    f\"{what} is {_MAX_INSTANCE_DEPTH} instances deep;",
+   "new": "            if depth is Ellipsis:\n                raise Asn1SemanticError(\n                    f\"{what} is {_MAX_INSTANCE_DEPTH} instances deep;"
   },
   {
    "label": "OB-32 an object of another class under a class's name",
@@ -277,8 +277,8 @@
    "label": "OB-37 an object without its type where that is another name for a recursive one",
    "expects": "test_an_object_has_a_recursive_type_under_any_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            cell = self._followed(cell)  # a name for a recursive type is a reference to it for good\n",
-   "new": ""
+   "old": "            cell = self._followed(obj.typed[where])\n",
+   "new": "            cell = obj.typed[where]\n"
   },
   {
    "label": "OB-38 a field left out by information that is not alone",
@@ -494,8 +494,8 @@
    "label": "OB-68 a value of a type that is not the field's",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if not _maps_to(governor, built):\n            raise Asn1SemanticError(\n                f\"{label}: {column.text} is a value of",
-   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: {column.text} is a value of"
+   "old": "        self._hold_mapping(column.text, governor, built, label)\n",
+   "new": ""
   },
   {
    "label": "OB-69 a value set from objects that an encoding sees",
@@ -536,8 +536,8 @@
    "label": "OB-74 a class under another name, taken for a type",
    "expects": "test_modules_say_one_thing_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return ast.ClassAssignment(made.name, alias=named) if of(named) else made\n",
-   "new": "            return made\n"
+   "old": "            return ast.ClassAssignment(made.name, alias=named) if a_class else made\n        if isinstance(made, ast.ClassAssignment):\n",
+   "new": "            return made\n        if isinstance(made, ast.ClassAssignment):\n"
   },
   {
    "label": "OB-75 a field whose type is named in capitals, taken for one of objects",
@@ -648,7 +648,7 @@
    "label": "OB-90 a DEFAULT whose type is reached through a link, held to nothing",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                self._read_as(f, f.default, kind, where)\n",
+   "old": "                home._read_as(f, f.default, kind, where)\n",
    "new": "                pass\n"
   },
   {
@@ -662,29 +662,29 @@
    "label": "OB-92 what an absent module would answer, refused as wrong",
    "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        absent = any(each not in self.imported for each in asked)\n",
-   "new": "        absent = False\n"
+   "old": "        return any(each not in self.imported for each in asked)\n",
+   "new": "        return False\n"
   },
   {
    "label": "OB-93 a wrong class kept for the next that asks",
-   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        except Asn1SemanticError:\n            del self._read_classes[known]\n            raise\n",
-   "new": "        except Asn1SemanticError:\n            raise\n"
+   "old": "        except (Asn1SemanticError, _Wait):\n            del self._read_classes[known]\n            raise\n",
+   "new": "        except (Asn1SemanticError, _Wait):\n            raise\n"
   },
   {
    "label": "OB-94 an object whose own type names it, built without end",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if where in obj.building:\n",
-   "new": "        if False:\n"
+   "old": "                elif where not in obj.typed and unit.held_up() is None:\n",
+   "new": "                elif where not in obj.typed:\n"
   },
   {
    "label": "OB-95 a class whose field's type holds it, built without end",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if where in cls.building:\n",
-   "new": "        if False:\n"
+   "old": "            if unit.held_up() is None:\n                with home._entering(unit):\n",
+   "new": "            if True:\n                with home._entering(unit):\n"
   },
   {
    "label": "OB-96 what a link that is not set leads to",
@@ -697,8 +697,8 @@
    "label": "OB-97 a field left out that is asked for there",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                _left_out(obj, f, problem)\n                return self._cell(obj, name)\n",
-   "new": "                _left_out(obj, f, problem)\n                return None\n"
+   "old": "                del obj.units[where]  # it has another setting now, or none\n                return self._cell(obj, name)\n",
+   "new": "                del obj.units[where]  # it has another setting now, or none\n                return None\n"
   },
   {
    "label": "OB-98 a DEFAULT of nothing, taken again and again",
@@ -760,29 +760,29 @@
    "label": "OB-106 one instance fewer than the bound",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
-   "new": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH - 1:\n"
+   "old": "            if depth > _MAX_INSTANCE_DEPTH:\n                raise Asn1SemanticError(\n                    f\"{what} is {_MAX_INSTANCE_DEPTH} instances deep;",
+   "new": "            if depth >= _MAX_INSTANCE_DEPTH:\n                raise Asn1SemanticError(\n                    f\"{what} is {_MAX_INSTANCE_DEPTH} instances deep;"
   },
   {
    "label": "OB-107 one instance more than the bound",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
-   "new": "        if instance and sum(1 for *_, made in defining if made) > _MAX_INSTANCE_DEPTH:\n"
+   "old": "            if depth > _MAX_INSTANCE_DEPTH:\n                raise Asn1SemanticError(\n                    f\"{what} is {_MAX_INSTANCE_DEPTH} instances deep;",
+   "new": "            if depth > _MAX_INSTANCE_DEPTH + 1:\n                raise Asn1SemanticError(\n                    f\"{what} is {_MAX_INSTANCE_DEPTH} instances deep;"
   },
   {
    "label": "OB-108 a set's name counted as an instance",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
-   "new": "        if sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n"
+   "old": "            depth = self._shared.inside[1] + 1 if instance else 0\n",
+   "new": "            depth = self._shared.inside[1] + 1\n"
   },
   {
    "label": "OB-109 a refusal of another module's laid to the one that came to it",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        with owner._refusing_its_own():\n            yield\n",
-   "new": "        yield\n"
+   "old": "            raise SiblingRefused(whose, exc) from exc\n        finally:\n",
+   "new": "            raise\n        finally:\n"
   },
   {
    "label": "OB-110 a module told that it imports itself",
@@ -795,22 +795,15 @@
    "label": "OB-111 a type's refusal laid to each module on the way to it",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return self._lowerer._type_by_name(name)\n        except SiblingRefused:\n            raise\n",
-   "new": "            return self._lowerer._type_by_name(name)\n        except ZeroDivisionError:\n            raise\n"
-  },
-  {
-   "label": "OB-112 a refusal laid to the template's module",
-   "expects": "test_modules_that_are_none_are_refused_in_any_order",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "            child.lowered_for = self.lowered_for\n",
-   "new": "            child.lowered_for = child\n"
+   "old": "        except (SiblingRefused, _NotAtHand):\n            raise\n        except (Asn1SemanticError, Asn1SyntaxError) as exc:\n            if whose is outer:\n",
+   "new": "        except _NotAtHand:\n            raise\n        except (Asn1SemanticError, Asn1SyntaxError) as exc:\n            if whose is outer:\n"
   },
   {
    "label": "OB-113 a field set to nothing kept where another field has its type",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            except _EmptyColumn as problem:\n                _left_out(obj, f, problem)\n                return self._cell(obj, name)\n        if f.kind ==",
-   "new": "            except _EmptyColumn as problem:\n                if f.kind != \"type\":\n                    raise\n                _left_out(obj, f, problem)\n                return self._cell(obj, name)\n        if f.kind =="
+   "old": "                _left_out(obj, f, problem)\n                del obj.units[where]",
+   "new": "                if f.kind != \"type\":\n                    raise\n                _left_out(obj, f, problem)\n                del obj.units[where]"
   },
   {
    "label": "OB-114 a value taken from an object that has none, of a type not set",
@@ -837,8 +830,8 @@
    "label": "OB-117 a value's refusal told under the name of what uses it",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        with self._asking(owner):\n            governor, value = owner._assigned_value(assignment)\n",
-   "new": "        if owner is not None:\n            governor, value = owner._assigned_value(assignment)\n"
+   "old": "            whose = None if instance else self\n",
+   "new": "            whose = None\n"
   },
   {
    "label": "OB-118 an included component governs no column",

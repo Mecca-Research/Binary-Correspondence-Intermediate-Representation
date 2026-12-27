@@ -57,15 +57,15 @@
    "label": "PV-7 a constraint that fixes the identification dropped",
    "expects": "test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if identified in (\"EMBEDDED PDV\", \"CHARACTER STRING\") and any(\n",
-   "new": "        if identified is Ellipsis and any(\n"
+   "old": "    if identified in (\"EMBEDDED PDV\", \"CHARACTER STRING\"):\n        raise Asn1SemanticError(\n            f\"{label}: a constraint on",
+   "new": "    if identified is Ellipsis:\n        raise Asn1SemanticError(\n            f\"{label}: a constraint on"
   },
   {
    "label": "PV-8 a component list on a type still being built lost",
    "expects": "test_a_component_list_on_any_other_type_says_nothing_about_its_encoding",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if needs is None:\n                return made[0]\n            how.needs = needs\n",
-   "new": "            if needs is None:\n                return self._followed(built.resolved()) if there else built\n            how.needs = needs\n"
+   "old": "        if self._tried(unit, made) and not isinstance(built, Reference):\n            return registry[named]\n",
+   "new": "        if self._tried(unit, made) and not isinstance(built, Reference):\n            return registry[named]\n        if isinstance(built, Reference):\n            return built\n"
   },
   {
    "label": "PV-9 an EXTERNAL written in XER as the type of its octets",

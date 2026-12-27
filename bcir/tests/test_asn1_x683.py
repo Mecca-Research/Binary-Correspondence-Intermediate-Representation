@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import itertools
+import random
 
 from bcir.asn1 import constraints as c
 from bcir.asn1.admit import violations
@@ -99,8 +100,8 @@ def test_a_module_of_each_rule_prints_as_it_rereads():
 
 def test_no_order_of_the_assignments_makes_a_module_legal_or_not():
     asked = 0
-    for clause, text, refused, wrong in lf.in_other_orders(x683.rules(), seed=683):
-        assert refused == wrong, (clause, text)
+    for clause, text, said, wanted in lf.in_other_orders(x683.rules(), seed=683):
+        assert said == wanted, (clause, text)
         asked += 1
     assert asked >= 450, asked
 
@@ -191,34 +192,52 @@ def test_an_instance_is_the_type_written_out():
 
 
 def test_instances_of_other_actuals_are_other_types():
-    """9.7: two references to one template are one type where their actuals mean the same, and else are two."""
+    """9.7: two references to one template are one type where their actuals mean the same, and else are two: so they are if
+    the numbers in the actuals are only known once the types that the instances are parts of are, as where those are what
+    an object has beside the number."""
     given = (
-        "KLA ::= CLASS { &x INTEGER }\nKLB ::= CLASS { &x BOOLEAN }\na KLA ::= {&x 1}\nb KLA ::= {&x 2}\n"
-        "one INTEGER ::= 1\n"
+        "KLA ::= CLASS { &x INTEGER }\nKLB ::= CLASS { &x BOOLEAN }\nL ::= SEQUENCE OF INTEGER\n"
+        "R ::= SEQUENCE { n INTEGER }"
+    )
+    numbers = (
+        "one INTEGER ::= 1\ntwo INTEGER ::= 2",
+        "one INTEGER ::= o.&n\ntwo INTEGER ::= t.&n\nKLN ::= CLASS { &n INTEGER, &u U }\n"
+        "o KLN ::= {&n 1, &u {}}\nt KLN ::= {&n 2, &u {}}\n"
+        "U ::= SEQUENCE { a A OPTIONAL, b B OPTIONAL, c C OPTIONAL }",
     )
     for template, first, second, same in (
-        ("{X} ::= SEQUENCE { a X }", "INTEGER (0..1)", "INTEGER (0..2)", "INTEGER (0..one)"),
-        ("{INTEGER : n} ::= INTEGER (0..n)", "1", "2", "one"),
-        ("{INTEGER : V} ::= INTEGER (V)", "{1 | 2}", "{2}", "{one | 2}"),
+        ("{X} ::= SEQUENCE { a X }", "INTEGER (0..one)", "INTEGER (0..two)", "INTEGER (0..1)"),
+        ("{INTEGER : n} ::= INTEGER (0..n)", "one", "two", "1"),
+        ("{INTEGER : V} ::= INTEGER (V)", "{one | 5}", "{two | 5}", "{1 | 5}"),
+        ("{L : V} ::= L (V)", "{SIZE (one)}", "{SIZE (two)}", "{SIZE (1)}"),
+        ("{L : V} ::= SEQUENCE { a L (V) }", "{WITH COMPONENT (0..one)}", "{WITH COMPONENT (0..two)}", "{WITH COMPONENT (0..1)}"),
+        ("{R : V} ::= SEQUENCE { a R (V) }", "{WITH COMPONENTS {n (one)}}", "{WITH COMPONENTS {n (two)}}", "{WITH COMPONENTS {n (1)}}"),
         ("{K} ::= SEQUENCE { a K.&x }", "KLA", "KLB", "KLA"),
-        ("{KLA : o} ::= INTEGER (0..o.&x)", "a", "b", "{&x one}"),
+        ("{KLA : o} ::= INTEGER (0..o.&x)", "a", "b", "{&x 1}"),
         ("{KLA : Set} ::= INTEGER (Set.&x)", "{a}", "{a | b}", "{{&x 1}}"),
-    ):
-        for lib in ("", "Lib."):
+    ):  # fmt: skip
+        # two spellings of a type, or of what has a part that has one, are read as two, and those of anything else as one
+        apart = "X" in template or "WITH" in first
+        for lib, those in itertools.product(("", "Lib."), numbers):
             uses = f"A ::= {lib}T {{{first}}}\nB ::= {lib}T {{{second}}}\nC ::= {lib}T {{{same}}}"
+            uses += f"\na KLA ::= {{&x one}}\nb KLA ::= {{&x two}}\n{those}"
+            texts = []
             if lib:
-                texts = (
-                    x683._module("Lib", given + "T " + template),
-                    x683._module("Mine", uses, "T, KLA, KLB, a, b, one FROM Lib"),
-                )
+                texts.append(x683._module("Lib", f"{given}\nT {template}"))
             else:
-                texts = (x683._module("Mine", f"{given}T {template}\n{uses}"),)
-            lowered = _LOWER.lower_modules({name: parse_module(text, name) for name, text in texts})
-            kinds = lowered["Mine"].module.types
-            means = [lf.meaning(kinds[name]) for name in "ABC"]
-            assert means[0] != means[1] and means[0] == means[2], (template, lib, means)
-            # two spellings of a type are read as two, and those of anything else as one
-            assert (kinds["A"] is kinds["C"]) == ("X" not in template), (template, lib)
+                uses += f"\n{given}\nT {template}"
+            for lines in lf.orders(uses.split("\n"), 5, random.Random(97)):
+                texts.append(
+                    x683._module("Mine", "\n".join(lines), "T, KLA, KLB FROM Lib" if lib else "")
+                )
+                lowered = _LOWER.lower_modules(
+                    {name: parse_module(text, name) for name, text in texts}
+                )
+                kinds = lowered["Mine"].module.types
+                means = [lf.meaning(kinds[name]) for name in "ABC"]
+                assert means[0] != means[1] and means[0] == means[2], (template, lib, lines, means)
+                assert (resolve(kinds["A"]) is resolve(kinds["C"])) != apart, (template, lib, lines)
+                texts.pop()
 
 
 def test_a_generated_instance_is_the_type_written_out():
@@ -323,17 +342,26 @@ def test_what_is_written_in_an_actual_is_tagged_as_its_module_says():
 
 def test_a_name_in_an_actual_is_the_one_of_the_module_that_writes_it():
     """9.8 b where the set is of REALs, whose ends are values of a type: Lib's `half` is another. (The tag Lib writes
-    over a dummy is EXPLICIT.)"""
-    want = _types(
+    over a dummy is EXPLICIT.) And where two modules write one text, in which a name is another number in each."""
+    numbers = (
+        "L ::= SEQUENCE OF INTEGER\nR ::= SEQUENCE { n INTEGER }\n"
+        "T ::= SEQUENCE { a SEQUENCE { v L (WITH COMPONENT (0..1)) }, b SEQUENCE { v R (WITH COMPONENTS {n (1)}) }, "
+        "c SEQUENCE { v L (WITH COMPONENT (0..7)) }, d SEQUENCE { v R (WITH COMPONENTS {n (7)}) } }"
+    )
+    reals = (
         "S ::= SEQUENCE { s REAL (0..0.5) }\nT ::= SEQUENCE { a SEQUENCE { v REAL (0..0.5) }, b SEQUENCE { w SEQUENCE { v REAL (0.125..0.5) } }, "
         "c SEQUENCE { v REAL (0.5) }, d SEQUENCE { v REAL (0 | 0.5) }, e SEQUENCE { v REAL (0..0.5) }, f SEQUENCE { t [0] EXPLICIT REAL (0..0.5) }, "
         "g SEQUENCE { v REAL (WITH COMPONENTS {mantissa (0..7), base (2), exponent (0)}) }, h SEQUENCE { v REAL (0..0.5) } }"
-    )["T"]
-    modules = dict(x683.SETS)["sets of REAL values, by the names of the module that writes them"]
-    for order in itertools.permutations(modules):
-        lowered = _LOWER.lower_modules({name: parse_module(text, name) for name, text in order})
-        for mine, wanted in zip(lowered["Mine"].module.types["T"].components, want.components):
-            assert lf.meaning(mine.type) == lf.meaning(wanted.type), mine.name
+    )
+    for what, plain in (
+        ("sets of REAL values, by the names of the module that writes them", reals),
+        ("sets written alike in two modules, a name of which is another number in each", numbers),
+    ):
+        want = _types(plain)["T"]
+        for order in itertools.permutations(dict(x683.SETS)[what]):
+            lowered = _LOWER.lower_modules({name: parse_module(text, name) for name, text in order})
+            for mine, wanted in zip(lowered["Mine"].module.types["T"].components, want.components):
+                assert lf.meaning(mine.type) == lf.meaning(wanted.type), (what, mine.name)
 
 
 def test_a_value_becomes_the_governors():

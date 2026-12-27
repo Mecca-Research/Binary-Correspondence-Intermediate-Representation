@@ -62,6 +62,7 @@ _BY_TABLE = (
     "test_modules_say_one_thing_in_any_order",
     "test_modules_that_are_none_are_refused_in_any_order",
     "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+    "test_modules_without_a_third_are_read_as_far_as_they_need_none",
     "test_generated_modules_say_one_thing_in_any_order",
 )
 
@@ -105,8 +106,8 @@ def test_a_module_of_each_rule_prints_as_it_rereads():
 
 def test_no_order_of_the_assignments_makes_a_module_legal_or_not():
     asked = 0
-    for clause, text, refused, wrong in lf.in_other_orders(x681.rules(), seed=681):
-        assert refused == wrong, (clause, text)
+    for clause, text, said, wanted in lf.in_other_orders(x681.rules(), seed=681):
+        assert said == wanted, (clause, text)
         asked += 1
     assert asked >= 500, asked
 
@@ -369,25 +370,50 @@ def test_modules_that_are_none_are_refused_in_any_order():
     over every order they are read in."""
     for what, modules, words in x681.NO_SETS:
         for order in itertools.permutations(modules):
-            given = [front_corpus.Module("s", name, text) for name, text in order]
-            found = front_corpus.census(given, ["s"])
-            for name, _ in modules:
-                row = found[f"s/{name}"]
-                assert (row["status"] == "compiled") == (name not in words), (what, name, row)
-                assert words.get(name, "") in row.get("message", ""), (what, name, row)
+            _held_to(what, order, words, front_corpus.census(_given(order), ["s"]))
     assert len(x681.NO_SETS) >= 6
+
+
+def _given(modules) -> list:
+    return [front_corpus.Module("s", name, text) for name, text in modules]
+
+
+def _held_to(what: str, modules, words: dict, found: dict) -> None:
+    """The row of each of the `modules` in what a census `found`: compiled, or refused with its `words`."""
+    for name, _ in modules:
+        row = found[f"s/{name}"]
+        assert (row["status"] == "compiled") == (name not in words), (what, name, row)
+        assert words.get(name, "") in row.get("message", ""), (what, name, row)
+
+
+def test_modules_without_a_third_are_read_as_far_as_they_need_none():
+    """Modules that need each other, without one that they import from too, over every order: whose need it is, if that
+    is one of a type or a value, and none at all if it is one of an object that no type or value needs."""
+    for what, modules, words in x681.NOT_AT_HAND_SETS:
+        for order in itertools.permutations(modules):
+            _held_to(what, order, words, front_corpus.census(_given(order), ["s"], absent=True))
+            nodes = {name: parse_module(text, name) for name, text in order}
+            try:
+                refused = _LOWER.lower_modules(nodes) is None
+            except _LOWER.Asn1SemanticError:
+                refused = True
+            assert refused == bool(words), what
 
 
 def test_what_is_not_at_hand_is_missed_where_it_is_needed():
     """X.680 13: a module may be read without one it imports from. A class, an object or a set that needs that module is
-    then left unread, unless a type of the module needs it; what is wrong without it is wrong still."""
+    then left unread, unless a type of the module needs it; what is wrong without it is wrong still. So it is in every
+    order of the assignments."""
     kept = 0
     for text, words in x681.not_at_hand():
-        refusal = _verdict(text)
-        assert (refusal is None) == (words is None), (text, refusal)
-        assert words is None or words in refusal, (text, refusal)
+        module = parse_module(text, "x681")
+        for order in lf.orders(module.assignments, 120, random.Random(0)):
+            module.assignments = [*order]
+            refusal = _verdict(print_module(module))
+            assert (refusal is None) == (words is None), (text, refusal)
+            assert words is None or words in refusal, (text, refusal)
         kept += words is None
-    assert 10 <= kept < len(x681.NOT_AT_HAND) - 4, kept
+    assert 10 <= kept < len(x681.not_at_hand()) - 4, kept
 
 
 def test_two_sets_that_differ_in_a_marker_make_two_types():

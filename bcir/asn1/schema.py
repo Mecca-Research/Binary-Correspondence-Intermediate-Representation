@@ -24,6 +24,7 @@ a constructed tag.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import reprlib
 from collections.abc import Callable
@@ -137,6 +138,26 @@ class _NoDefault:
 _NO_DEFAULT = _NoDefault()
 
 
+class DefaultToRead:
+    """What stands for a DEFAULT, in each component that has it, until a front end has read it: the value of a
+    type whose definition is not complete yet, as where the type contains itself (X.680 3.8.61). The front end
+    says what it is once it can (`settle`), and to what asks before, if it can by then (`value`)."""
+
+    def __init__(self) -> None:
+        self._holders: list[Component] = []
+
+    def held_by(self, component: "Component") -> None:
+        self._holders.append(component)
+
+    def settle(self, value) -> None:
+        for component in self._holders:
+            object.__setattr__(component, "default", value)
+        self._holders = []
+
+    def value(self):
+        raise NotImplementedError
+
+
 @dataclass(frozen=True)
 class Component:
     """One component of a SEQUENCE, with its X.680 optionality."""
@@ -186,6 +207,8 @@ class Component:
             view = _as_component(self)
             flat = None if view is self else (view,)
         object.__setattr__(self, "flat", flat)
+        if isinstance(self.default, DefaultToRead):
+            self.default.held_by(self)
 
     @property
     def has_default(self) -> bool:
@@ -545,16 +568,21 @@ def holds_default(comp: "Component", value, rule: "Carrier | None" = None) -> bo
 def _beside_default(comp: "Component", value) -> tuple[bool, Tlv | None]:
     """`holds_default`, of a component that has one, and the DER of `value` where that took it: for
     the DER encoder to write and not to encode again, which for n components at a DEFAULT, one in
-    another, would be 2^n times."""
+    another, would be 2^n times. So would the DER of the DEFAULT be, which the component keeps."""
     default = comp.default
+    if isinstance(default, DefaultToRead):
+        default = default.value()
     if type(value) is type(default) and isinstance(value, (bool, int, str, bytes)):
         return value == default, None  # one object for one value, whatever the type
     if isinstance(value, list) and isinstance(default, list) and len(value) != len(default):
         return False, None
-    try:
-        want = encode_tlv(comp.type.encode(default))
-    except (Asn1Error, RecursionError):  # a type the DER rail does not carry
-        return type(value) is type(default) and _plain(value) == _plain(default), None
+    want = comp.__dict__.get("_default_der")
+    if want is None:
+        try:
+            want = encode_tlv(comp.type.encode(default))
+        except (Asn1Error, RecursionError):  # a type the DER rail does not carry
+            return type(value) is type(default) and _plain(value) == _plain(default), None
+        object.__setattr__(comp, "_default_der", want)
     tlv = comp.type.encode(value)
     return encode_tlv(tlv) == want, tlv
 
@@ -818,6 +846,19 @@ class Reference(Asn1Type):
 _TAGS_IN_PROGRESS: contextvars.ContextVar = contextvars.ContextVar(
     "bcir_asn1_tags_in_progress", default=frozenset()
 )
+
+
+@contextlib.contextmanager
+def anew():
+    """While a front end reads a definition that a question about a type came to, its tags or what a value
+    of it is encoded as: which types that has gone through, and how deep, is nothing to what is read, of
+    which the same is asked from its beginning."""
+    over, level = _TAGS_IN_PROGRESS.set(frozenset()), _RECURSION_LEVEL.set(0)
+    try:
+        yield
+    finally:
+        _RECURSION_LEVEL.reset(level)
+        _TAGS_IN_PROGRESS.reset(over)
 
 
 def subtype(kind: Asn1Type, constraint) -> Asn1Type:
@@ -1782,10 +1823,12 @@ class Placed(NamedTuple):
 class Unread(NamedTuple):
     """An open type's value, or what a string contains, that a decoder has found and can read only
     once its type is told: `read` gives the abstract value for a type, and `untold` what is left where
-    none is, or where that failed with the error it is given: the octets, or a refusal."""
+    none is, or where that failed with the error it is given: the octets, or a refusal. Of a DEFAULT,
+    which the schema has in DER, `octets` gives those of the rule first, that the value is read from."""
 
     read: Callable[["Asn1Type"], object]
     untold: Callable[["Asn1Error | None"], object]
+    octets: Callable[["Asn1Type"], bytes] | None = None
 
 
 class Enclosing(NamedTuple):
@@ -2009,7 +2052,9 @@ def _plan(kind, unready: list | None = None) -> _Plan:
         found = _levels(comp.type, unready)
         if found.level is not None or found.deeper:
             held.append(_Held(comp, found.level, found.deeper))
-        if comp.has_default and _has_open_type(comp.type, comp.default):
+        if isinstance(comp.default, DefaultToRead):
+            unready.append(comp)
+        elif comp.has_default and _has_open_type(comp.type, comp.default):
             defaults.append(comp)
         if comp.has_default and found.relates:
             related.append(comp)
@@ -2018,6 +2063,44 @@ def _plan(kind, unready: list | None = None) -> _Plan:
     if len(unready) == before:
         kind._plan = plan
     return plan
+
+
+def _endless(kind) -> tuple[Component, ...]:
+    """The components of the SEQUENCE or SET `kind` whose DEFAULT can hold `kind` again, in the octets of an open
+    type or of a string with contents. What a decoder would read of one can have the same one left out, and would
+    have no end. Asked for by decoders alone, which the front end calls on no type: its tables are full by then."""
+    known = kind.__dict__.get("_endless")
+    if known is None or known[0] is not kind.components:
+        held = (held.component for held in _plan(kind).held)
+        found = tuple(comp for comp in held if comp.has_default and _can_hold(comp.type, kind))
+        known = kind._endless = kind.components, found
+    return known[1]
+
+
+def _can_hold(kind, wanted) -> bool:
+    """Whether a value of the type `kind` can have one of the SEQUENCE or SET `wanted` in the octets of an open
+    type that a table governs, or of a string with contents."""
+    pending, seen = [(kind, False)], set()
+    while pending:
+        kind, inside = pending.pop()
+        if (id(kind), inside) in seen:
+            continue
+        seen.add((id(kind), inside))
+        if inside and kind is wanted:
+            return True
+        if isinstance(kind, Reference):
+            pending.append((kind.resolved(), inside))
+        elif isinstance(kind, (SequenceOf, SetOf)):
+            pending.append((kind.element, inside))
+        elif isinstance(kind, (Sequence, Set, Choice)):
+            parts = kind.alternatives if isinstance(kind, Choice) else kind.components
+            pending += [(part.type, inside) for part in flat_components(parts)]
+        elif isinstance(kind, Primitive):
+            if kind.contains is not None:
+                pending.append((kind.contains, True))
+        elif isinstance(kind, OpenType) and kind.table is not None and kind.field is not None:
+            pending += [(cell, True) for cell in kind.table.column(kind.field)]
+    return False
 
 
 def _has_open_type(kind, value) -> bool:
@@ -2077,10 +2160,14 @@ def opened(
     an object outside of an extensible set, so that is ordinary traffic and no fault. A text rule, which
     has read the value itself (`Unread`), gives its DER in their place.
 
-    A component that was left out has its DEFAULT in `values`, that object itself. `there`, from the
-    decoder of a canonical rule, is as in `_hold_defaults`, and `offset` where the SEQUENCE or SET
-    began, for the refusal."""
+    A component that was left out has its DEFAULT in `values`, that object itself; one whose DEFAULT may
+    have no end stays left out (`_endless`), which says the same (X.680 25.12). `there`, from the decoder
+    of a canonical rule, is as in `_hold_defaults`, and `offset` where the SEQUENCE or SET began, for the
+    refusal."""
     plan = _plan(kind)
+    for comp in _endless(kind) if plan.held else ():
+        if values.get(comp.name) is comp.default:
+            del values[comp.name]
     absent = [comp for comp in plan.defaults if values.get(comp.name) is comp.default]
     for comp in absent:
         if _as_the_schema(rule):
@@ -2296,8 +2383,11 @@ def _open(kind, value, around, rule: Carrier):
         return (value.untold(None) if isinstance(value, Unread) else value), None, _UNTOLD
     if isinstance(value, Unread):
         try:
-            typed = value.read(told)
-            return rule.encode(told, typed), typed, _READ
+            if value.octets is None:
+                typed = value.read(told)
+                return rule.encode(told, typed), typed, _READ
+            octets = value.octets(told)
+            return octets, rule.decode(told, octets), _READ
         except Asn1Error as error:
             return value.untold(error), None, _UNTOLD
     try:
@@ -2358,11 +2448,13 @@ def _as_read(kind, value, rule: Carrier):
         def untold(error):
             raise error or Asn1Error(f"{kind.name}: no table says of which type the DEFAULT is")
 
-        def read(of):
-            inside = as_contained(of, BER.decode(of, value), BER)
-            return rule.decode(of, rule.encode(of, inside))
+        def octets(of):
+            return _default_octets(kind, value, of, rule)
 
-        return Unread(read, untold) if _levels(kind).waits else untold(None)
+        def read(of):
+            return rule.decode(of, octets(of))
+
+        return Unread(read, untold, octets) if _levels(kind).waits else untold(None)
     if isinstance(kind, (SequenceOf, SetOf)):
         return [_as_read(kind.element, item, rule) for item in value]
     if isinstance(kind, Choice):
@@ -2376,6 +2468,19 @@ def _as_read(kind, value, rule: Carrier):
         }
         return opened(kind, out, rule)
     return value
+
+
+def _default_octets(kind: OpenType, value: bytes, of: Asn1Type, rule: Carrier) -> bytes:
+    """What `rule` has for `value`, the DER that a DEFAULT has in its open type `kind`, as a value of the
+    type `of`. That is kept, for it may have such a DEFAULT in it in turn, and n of them, each in the one
+    before, would be made 2^n times."""
+    made = kind.__dict__.setdefault("_made", {}).setdefault((bytes(value), rule.name), [])
+    for one, octets in made:
+        if one is of:
+            return octets
+    octets = rule.encode(of, as_contained(of, BER.decode(of, value), BER))
+    made.append((of, octets))
+    return octets
 
 
 def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosing | None = None):
@@ -2894,6 +2999,7 @@ __all__ = [
     "choice_parts",
     "Component",
     "Contained",
+    "DefaultToRead",
     "IncompleteReference",
     "Module",
     "OpenType",

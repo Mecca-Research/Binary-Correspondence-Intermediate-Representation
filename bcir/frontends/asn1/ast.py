@@ -664,6 +664,9 @@ class ModuleNode:
     ignored: tuple[tuple[int, str], ...] = field(default=(), compare=False)
     #: Those of `exports` written `Name {}`, each of a parameterized assignment (X.683 9.1).
     exported_templates: tuple[str, ...] = ()
+    #: The modules that its external references name, where it has no IMPORTS clause to say which it
+    #: takes from (X.680 13.17). What the assignments say already, so of no comparison.
+    externals: tuple[str, ...] = field(default=(), compare=False)
 
     def type_assignments(self) -> dict[str, object]:
         return {a.name: a.type for a in self.assignments if isinstance(a, TypeAssignment)}

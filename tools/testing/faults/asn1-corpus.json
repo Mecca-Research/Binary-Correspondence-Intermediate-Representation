@@ -192,7 +192,7 @@
    "label": "AC22 the inventory is not taken under the census's guard",
    "expects": "test_a_crash_is_a_row_never_an_exception",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            digest = inventory_digest(lowered[key])\n",
+   "old": "            digest = inventory_digest(made)\n",
    "new": "            digest = None\n"
   },
   {

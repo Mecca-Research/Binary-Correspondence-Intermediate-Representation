@@ -153,8 +153,8 @@ class Parser:
         self.source = source
         #: Whether the inner type constraint being read holds a general constraint (`_holds_general`).
         self._general = False
-        #: Whether a name is one of a parameterized assignment, for text read again where the module's
-        #: assignments are known (`Lowerer._reparse`), else None: `_takes_actuals`.
+        #: Whether a name is one of a parameterized assignment, for an object in the syntax of its class,
+        #: read where the module's assignments are known (`Lowerer._reparse`), else None: `_takes_actuals`.
         self.templates = None
         #: The text of each exception specification read (X.680 53), for the parameterized assignment
         #: it is in.
@@ -293,7 +293,7 @@ class Parser:
             if isinstance(made, ast.TypeAssignment) and not self._may_name_a_class(made.type):
                 self.types_seen.add(assignment.name)
             module.assignments.append(assignment)
-        self._hold_external_references(self.tokens[body : self.index], name, imports)
+        module.externals = self._external_references(self.tokens[body : self.index], name, imports)
         self._encoding_control_sections()
         self.expect("reserved", "END")
         module.ignored = tuple(self.ignored)
@@ -459,10 +459,12 @@ class Parser:
             if not self.accept("punct", ","):
                 return tuple(symbols), tuple(templates)
 
-    def _hold_external_references(self, body: list[Token], name: str, imports) -> None:
+    def _external_references(self, body: list[Token], name: str, imports) -> tuple[str, ...]:
         """X.680 14.6, 14.7, 13.16 c: what the module's `body` writes as `Module.name` names another
-        module, and, where the module has an IMPORTS clause, a symbol that clause lists from there."""
+        module, and, where the module has an IMPORTS clause, a symbol that clause lists from there.
+        Where it has none, the modules named, each once (13.17)."""
         listed = None if imports is None else {item.module: item.symbols for item in imports}
+        named = []
         for module, dot, symbol in zip(body, body[1:], body[2:]):
             if (
                 module.kind != "typereference"
@@ -477,8 +479,10 @@ class Parser:
                     f"refers to what IMPORTS does not list from {module.text} (X.680 13.16 c, 14.7)"
                 )
             else:
+                named.append(module.text)
                 continue
             raise self.error(f"{module.text}.{symbol.text} {problem}", module)
+        return tuple(dict.fromkeys(named)) if imports is None else ()
 
     def parse_assignment(self):
         tok = self.current

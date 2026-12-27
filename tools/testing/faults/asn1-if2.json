@@ -227,8 +227,8 @@
    "label": "I2-27 a dummy governor stays the dummy across modules",
    "expects": "test_mutual_imports_re_exports_and_cross_module_dummy_governors",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                bound[dummy] = owner._adopt(kind, lowered)\n",
-   "new": "                pass\n"
+   "old": "                    bound[dummy] = owner._adopt(kind, out[dummy])\n",
+   "new": "                    pass\n"
   },
   {
    "label": "I2-28 the printer drops an object set field's class",
@@ -402,8 +402,8 @@
    "label": "I2-52 COMPONENTS OF's marks kept across a named type",
    "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            with self._reading(_NOWHERE):\n",
-   "new": "            with self._reading(self._shared.inside):\n"
+   "old": "            unit = self._type_units[name] = _Unit(name, read, whose=self)\n",
+   "new": "            unit = self._type_units[name] = _Unit(name, read, self._shared.inside, whose=self)\n"
   },
   {
    "label": "I2-53 an inclusion keyed by the name, not the body",
@@ -444,7 +444,7 @@
    "label": "I2-58 a value set written for another module's template dropped",
    "expects": "test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            element = self._held_set(actual, owner._governor_type(governor, where), where, dummy)\n            key =",
+   "old": "            element = self._held_set(actual, wanted, where, dummy)\n            key =",
    "new": "            element = _constraints.ValueRange(None, None)\n            key ="
   }
  ]

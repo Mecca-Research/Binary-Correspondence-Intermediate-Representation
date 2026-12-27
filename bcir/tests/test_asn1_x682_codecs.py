@@ -912,6 +912,49 @@ def test_octets_that_no_table_tells_the_type_of_are_not_at_a_default():
     assert encode(ours, {"id": 9, "v": five, "n": NULL}, "der") == short
 
 
+#: Types with a DEFAULT in whose octets the type itself is, each with such a component by the name to be put there: in what a
+#: string contains, and in an open type that the module says is of another type than the table does.
+_ENDLESS = (
+    ("T ::= SEQUENCE {{ n INTEGER{} }}", ", {} OCTET STRING (CONTAINING T) DEFAULT '3003800101'H"),
+    (
+        "T ::= SEQUENCE {{ n KLT.&id ({{E}}){} }}\nU ::= SEQUENCE {{ n INTEGER }}\n"
+        "E KLT ::= {{{{&id 1, &Type T}} | {{&id 2, &Type BOOLEAN}}}}",
+        ", {} KLT.&Type ({{E}}{{@n}}) DEFAULT U : {{n 1}}",
+    ),
+)
+
+
+def test_a_default_whose_octets_hold_its_own_type_stays_left_out():
+    """What a decoder would read of such a DEFAULT has the component left out in turn, and has no end; with two of them it
+    would take 2^n steps to go n levels down. So a component that is left out stays so, which says the same under every rule
+    (X.680 25.12), and one that is there is read. CXER writes every DEFAULT out (X.693 9.5) and has no encoding for this."""
+    for body, component in _ENDLESS:
+        for names in (("v",), ("v", "w")):
+            kind = _types(body.format("".join(component.format(name) for name in names)))["T"]
+            for rule in RULES:
+                if rule == "cxer":
+                    assert "recurses deeper than 64" in _refusal(encode, kind, {"n": 1}, rule)
+                    continue
+                data = encode(kind, {"n": 1}, rule)
+                assert decode(kind, data, rule) == {"n": 1}, (rule, names)
+            assert decode(kind, encode(kind, {"n": 1}, "der"), "ber") == {"n": 1}, names
+            rules = [rule for rule in RULES if rule != "cxer"]
+            _holds(kind, {"n": 1, "v": C({"n": 7})}, {"v.resolved": {"n": 7}}, rules)
+    # that has the type itself in it, and not in octets, has an end, and is read, though what can be there beside it is octets
+    kind = _types(
+        "T ::= SEQUENCE { n KLT.&id ({S}), c CHOICE { t T, v KLT.&Type ({S}{@n}), z NULL } DEFAULT z : NULL }"
+    )["T"]
+    for rule in RULES:
+        assert decode(kind, encode(kind, {"n": 1}, rule), rule) == {"n": 1, "c": ("z", NULL)}, rule
+    kind = _types(
+        """T ::= SEQUENCE { n KLT.&id ({S}), v KLT.&Type ({S}{@n}) OPTIONAL, kids SEQUENCE OF T DEFAULT {} }"""
+    )["T"]
+    for value in ({"n": 1}, {"n": 1, "kids": [{"n": 2}]}):
+        for rule in RULES:
+            wanted = {"n": 1, "kids": [{**kid, "kids": []} for kid in value.get("kids", ())]}
+            assert decode(kind, encode(kind, value, rule), rule) == wanted, rule
+
+
 def test_an_earlier_versions_message_lacks_additions_and_not_their_mandatory_ones():
     """X.680 25.12 has an addition that is left out be at its DEFAULT, and 25.13 and 25.15 have one be there only with the
     mandatory ones: one that a decoder fills in is not there, whatever octets its rule has for the DEFAULT, and with a

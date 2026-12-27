@@ -278,15 +278,15 @@
    "label": "TK-38 a subtype constraint no encoding sees leaves the series",
    "expects": "test_only_a_subtype_constraint_ends_the_extensibility_of_those_before_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        applied = [c for c in applied if not isinstance(c, _GENERAL)]\n",
-   "new": "        applied = [c for c in applied if not isinstance(c, (*_GENERAL, _constraints.Unevaluated))]\n"
+   "old": "        subtypes = [c for c in applied if not isinstance(c, _GENERAL)]\n",
+   "new": "        subtypes = [c for c in applied if not isinstance(c, (*_GENERAL, _constraints.Unevaluated))]\n"
   },
   {
    "label": "TK-72 a user-defined constraint in the series of the subtype constraints",
    "expects": "test_only_a_subtype_constraint_ends_the_extensibility_of_those_before_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        applied = [c for c in applied if not isinstance(c, _GENERAL)]\n",
-   "new": "        noted = _constraints.Unmodelled(\"CONSTRAINED BY {}\")\n        applied = [noted if isinstance(c, ast.UserDefinedConstraintNode) else c for c in applied]\n        applied = [c for c in applied if not isinstance(c, _GENERAL)]\n"
+   "old": "        subtypes = [c for c in applied if not isinstance(c, _GENERAL)]\n",
+   "new": "        noted = _constraints.Unmodelled(\"CONSTRAINED BY {}\")\n        applied = [noted if isinstance(c, ast.UserDefinedConstraintNode) else c for c in applied]\n        subtypes = [c for c in applied if not isinstance(c, _GENERAL)]\n"
   },
   {
    "label": "TK-39 no dot names a component of the innermost structure",

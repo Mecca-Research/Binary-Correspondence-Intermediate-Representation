@@ -2224,25 +2224,37 @@ struct Relation : Obj {
   V<int> levels;
 };
 
-// How a constraint makes a type of another, where a type it needs was still being built (lower.py's `_Narrowing`).
-struct Narrowing : Obj {
-  explicit Narrowing(Mem *m) : applied(m), label(m), cells(m) {}
-  const struct Ty *of = nullptr;     // the type it is on, or a reference to that
-  const struct Ty *needs = nullptr;  // a reference to the type that was not there when this was last tried
-  void *by = nullptr;                // the Lowerer that makes it
-  V<const Con *> applied;            // what is applied to it: these constraints, or
-  S label;
-  bool column = false, extensible = false;  // a column of a table
-  V<Cell> cells;
-  const Relation *related = nullptr;
-  bool busy = false, made = false;
+// Something to be done later, kept with all it needs for that.
+struct Action : Obj {
+  virtual void run() = 0;
 };
-// Why there is no such type as a reference names, once the building of it is refused (lower.py's `_Building.refusal`).
-// What was finished before that may hold the reference, and what follows it is refused for this, not for its own notation.
-struct Refusal : Obj {
-  explicit Refusal(Mem *m) : what{S(m), S(m), S(m)} {}
-  bool given = false, absent = false;  // absent: for a name of a module that is not there (`NotAtHand`)
-  SemErr what;
+// Something that is read once (lower.py's `_Unit`): a type of its own, what a constraint makes of a type (`_Narrowing`), a
+// DEFAULT, a value, an object, a check. What needs one that is still being read is read again after it, so a module is
+// legal, and says what it says, whatever the order of its assignments: X.680 3.8.61 lets one definition lead back to
+// itself, and only what cannot be known without itself is refused, whichever part of it is read first.
+struct Unit : Obj {
+  Unit(std::string_view called, Mem *m) : name(called, m), problem(m), refusal{S(m), S(m), S(m)}, itself(m) {}
+  S name;                        // what a type is called in the containment cycles it closes
+  Action *read = nullptr;        // what reads it, where it is not `done`
+  const Obj *inside = nullptr;   // the bodies it is read inside, and how many instances led to it
+  bool busy = false, done = false;
+  // The unit it had to wait for when it was last tried, one around it, and the words for what it needed it for.
+  Unit *needs = nullptr;
+  S problem;
+  // Why there is no such thing, once it is refused, laid to its module; `absent` for a name of a module that is not there
+  // (`NotAtHand`). What was finished before that may hold a reference to it, and what follows that reference is refused for
+  // this, and for nothing of its own.
+  bool refused = false, absent = false;
+  SemErr refusal;
+  const struct Ty *of = nullptr;    // of what a constraint makes of a type: that type, or a reference to it
+  const struct Ty *type = nullptr;  // what a value is of
+  const Val *value = nullptr;       // what a value, and a DEFAULT, is
+  Obj *held = nullptr;              // what an object, or an object set, is
+  // The module it is part of, by a Lowerer of it: what is wrong with it is that one's refusal. What has no name of its own
+  // there is part of what it is first read for.
+  const void *whose = nullptr;
+  void *lowerer = nullptr;          // of a DEFAULT that was put off: the Lowerer that reads it, and what is wrong with it
+  S itself;                         // where it needs itself
 };
 
 struct Ty : Obj {
@@ -2288,11 +2300,10 @@ struct Ty : Obj {
   V<S> cycle;
   bool cut = false;
   // Whether what it names is `target` under a constraint that this one place puts on it, a type which no other place names
-  // and which only this reference tells of (schema.py's `Reference.narrowed`), and how that type is made
+  // and which only this reference tells of (schema.py's `Reference.narrowed`)
   bool narrowed = false;
-  Narrowing *how = nullptr;
-  Refusal *refusal = nullptr;  // one for all the references to a type while it is being built
-  void *lowerer = nullptr;            // the Lowerer building the target (lower.py's `_Forward.lowerer`)
+  Unit *unit = nullptr;               // the reading of its target (lower.py's `_Forward.unit`)
+  void *lowerer = nullptr;            // the Lowerer building that (`_Forward.lowerer`)
   const LNode *definition = nullptr;  // what it is building, where no name of the module says it
   // OpenType
   const Table *table = nullptr;
@@ -2312,6 +2323,8 @@ struct Comp : Obj {
   bool optional = false;
   bool has_default = false;
   const Val *def = nullptr;
+  // The reading of the DEFAULT, where that had to wait: `def` is not made yet unless it is `done` (`schema.DefaultToRead`).
+  const Unit *unread = nullptr;
   bool extension = false;
   bool has_group = false;
   V<Comp *> group;
@@ -2388,7 +2401,8 @@ inline const char *pk_name(PK k) {
 //   ComponentNode s c1 f1 c2 f2, and included inside around for the IncludedComponent | SelectionType s c1 | ComponentsOf c1 |
 //   ExtensionGroup l1 n?hn | SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
 //   SymbolsFromModule ss s c1, s2?h2 or c2(defined_value) s3?h3 l1(templates) |
-//   ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 l3(exported_templates) | Constraint con | ObjectFieldRef as FieldValue
+//   ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 l3(exported_templates), c2 a list of each of its externals as a
+//   SymbolsFromModule of none | Constraint con | ObjectFieldRef as FieldValue
 // A `number` is n?hn as the notation writes it, or c2: the RefValue or ParameterizedRef of the value that gives it, or the
 // PreLowered one a template's dummy stands for. An object is a Name, a BracedActual, an ObjectFieldRef, a ParameterizedRef
 // or a PreLowered. `bound` is the PreLowered value or object that a template's dummy of that name stands for in an instance.
@@ -2870,6 +2884,11 @@ inline LNode *from_module(const Module &mod, Pool &pool) {
   for (const S &w : mod.exported_templates) {
     n->l3.push_back(lnode(A::Name, pool));
     n->l3.back()->s = w;
+  }
+  n->c2 = lnode(A::Name, pool);
+  for (const S &w : mod.externals) {
+    n->c2->l1.push_back(lnode(A::SymbolsFromModule, pool));
+    n->c2->l1.back()->s = w;
   }
   return n;
 }

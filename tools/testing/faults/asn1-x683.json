@@ -190,10 +190,10 @@
   },
   {
    "label": "PM-24 a governor that needs the template taken",
-   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if back(governor):\n",
-   "new": "            if False:\n"
+   "old": "            if back(governor) or (name, dummy) in self._governed_by_their_own():\n",
+   "new": "            if (name, dummy) in self._governed_by_their_own():\n"
   },
   {
    "label": "PM-25 what a governor names, no way round",
@@ -227,7 +227,7 @@
    "label": "PM-29 a dummy leads where a type of its name does",
    "expects": "test_a_type_that_leads_back_to_itself_is_one_type",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                    and not (ref.module is None and ref.name in hidden)\n",
+   "old": "                    and ref.name not in hidden\n",
    "new": ""
   },
   {
@@ -358,23 +358,23 @@
   },
   {
    "label": "PM-48 a governor that is being built taken",
-   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if not self._is_finished(built):\n",
-   "new": "        if False:\n"
+   "old": "            self._wait(kind, _NEEDED.format(label, kind.name))\n        return kind\n",
+   "new": "            pass\n        return kind\n"
   },
   {
    "label": "PM-49 a governor that holds what is being built taken",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                waiting.extend(_leads_to(node))\n        self._shared.finished",
-   "new": "                pass\n        self._shared.finished"
+   "old": "                waiting.extend(graph[step])\n        around = _cycles(graph)\n",
+   "new": "        around = _cycles(graph)\n"
   },
   {
    "label": "PM-50 a set handed on for one of another type",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                _hold_mapping(\"each value of the set\", passed, governor, where)\n",
+   "old": "                self._hold_mapping(\"each value of the set\", passed, governor, where)\n",
    "new": "                pass\n"
   },
   {
@@ -479,8 +479,8 @@
    "label": "PM-65 a value set of one text in two modules makes one instance",
    "expects": "test_a_name_in_an_actual_is_the_one_of_the_module_that_writes_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            key = actual.key if passed else f\"{here}:{_key(element)}\"\n",
-   "new": "            key = \"\"\n"
+   "old": "return f\"{self._called}:{_key(actual if _told",
+   "new": "return f\"{_key(actual if _told"
   },
   {
    "label": "PM-66 an actual's tag dropped",
@@ -493,22 +493,22 @@
    "label": "PM-67 an actual tagged as the template's module says",
    "expects": "test_what_is_written_in_an_actual_is_tagged_as_its_module_says",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                    tag = (*actual.tag[:2], owner._explicit(mode, built, node))\n",
-   "new": "                    tag = (*actual.tag[:2], self._explicit(mode, built, node))\n"
+   "old": "                tag = (*actual.tag[:2], owner._explicit(mode, built, node))\n",
+   "new": "                tag = (*actual.tag[:2], self._explicit(mode, built, node))\n"
   },
   {
    "label": "PM-68 an actual nothing asks for never built",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                self._built_actual(binding.actual)  # one that perhaps only an exception names\n",
-   "new": "                pass\n"
+   "old": "                    self._do(functools.partial(self._built_actual, binding.actual))\n",
+   "new": "                    pass\n"
   },
   {
    "label": "PM-69 an instance more than the bound taken",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if len(self._instances_in_progress) >= _MAX_INSTANCE_DEPTH:\n",
-   "new": "        if len(self._instances_in_progress) > _MAX_INSTANCE_DEPTH:\n"
+   "old": "            if unit.inside[1] > _MAX_INSTANCE_DEPTH:\n                raise _endless(label, template.name)\n",
+   "new": "            if unit.inside[1] > _MAX_INSTANCE_DEPTH + 1:\n                raise _endless(label, template.name)\n"
   },
   {
    "label": "PM-70 a class's instance more than the bound taken",
@@ -521,22 +521,22 @@
    "label": "PM-71 a value of another type taken from an instance",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        _hold_mapping(ascii(_reference(ref)), made[0], wanted, label)\n",
+   "old": "        self._hold_mapping(ascii(_reference(ref)), governor, wanted, label)\n",
    "new": ""
   },
   {
    "label": "PM-72 two instances of an object are one",
    "expects": "test_an_actual_may_be_what_another_object_has",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        name = self._synthetic(template.name, _instance_key(template, bindings))\n        read = ",
-   "new": "        name = self._synthetic(template.name, template.name)\n        read = "
+   "old": "        name = owner._synthetic(template.name, _instance_key(template, bindings))\n        read = owner._read_objects",
+   "new": "        name = owner._synthetic(template.name, template.name)\n        read = owner._read_objects"
   },
   {
    "label": "PM-73 two instances of a class are one",
    "expects": "test_a_template_of_another_hands_its_dummies_on",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        name = owner._synthetic(template.name, _instance_key(template, bindings))\n",
-   "new": "        name = owner._synthetic(template.name, template.name)\n"
+   "old": "        name = owner._synthetic(template.name, _instance_key(template, bindings))\n        cls = owner._read_classes",
+   "new": "        name = owner._synthetic(template.name, template.name)\n        cls = owner._read_classes"
   },
   {
    "label": "PM-74 two instances of a class have one identity",
@@ -547,10 +547,10 @@
   },
   {
    "label": "PM-75 a name before braces in an object's syntax always a template",
-   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                parser.templates = lambda name: (\n                    name not in (scope or {}) and self._is_template(name)\n                )\n",
-   "new": "                pass\n"
+   "old": "                    parser.templates = lambda name: (\n                        name not in (scope or {}) and self._may_be_template(name, unsure)\n                    )\n",
+   "new": "                    pass\n"
   },
   {
    "label": "PM-76 a dummy hides a number of the type",
@@ -563,7 +563,7 @@
    "label": "PM-77 a dummy's value taken for one of any type",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        _hold_mapping(what, held.governor, wanted, label)\n        return held.payload\n",
+   "old": "        self._hold_mapping(what, held.governor, wanted, label)\n        return held.payload\n",
    "new": "        return held.payload\n"
   },
   {
@@ -647,8 +647,8 @@
    "label": "PM-89 an instance still being built taken for untagged",
    "expects": "test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if id(node) not in self._known_instances:\n                    return end\n                _, template",
-   "new": "                if True:\n                    return end\n                _, template"
+   "old": "                if id(node) in self._known_instances:\n                    _, template, owner, bindings = self._known_instances[id(node)]\n                    written =",
+   "new": "                if True:\n                    return end\n                    written ="
   },
   {
    "label": "PM-90 an actual still being built taken for untagged",
@@ -794,8 +794,15 @@
    "label": "PM-110 a value set another one for each spelling",
    "expects": "test_instances_of_other_actuals_are_other_types",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "key=\"valueset:\" + (actual.key if passed else _key(element)))",
-   "new": "key=\"valueset:\" + (actual.key if passed else _key(actual)))"
+   "old": "_key(actual if _told_by_its_text(element) else element)",
+   "new": "_key(actual)"
+  },
+  {
+   "label": "PM-111 a value set told from another by what has been read of it",
+   "expects": "test_instances_of_other_actuals_are_other_types",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "_key(actual if _told_by_its_text(element) else element)",
+   "new": "_key(element)"
   }
  ]
 }
