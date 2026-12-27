@@ -288,6 +288,35 @@ def test_m1_jacobi_convergence_enforced_on_large_block_diagonal():
     with _raises(SemigroupAnalyticError, "finite"):
         verify_lumer_phillips_contraction([[float("nan"), 1.0], [1.0, -2.0]])
 
+    # Stiff generator with huge negative block + small unstable block (eval +1) must NOT certify
+    stiff_unstable = [[-1e14, 0.0, 0.0], [0.0, -1.0, 2.0], [0.0, 2.0, -1.0]]
+    cert_stiff = verify_lumer_phillips_contraction(stiff_unstable)
+    assert not cert_stiff.strictly_contractive
+    assert abs(cert_stiff.mu2_log_norm - 1.0) < 1e-12
+
+    # Stiff block-diagonal contractive generator must still certify contraction
+    stiff_stable = [[-1e14, 0.0, 0.0], [0.0, -1.0, 0.5], [0.0, 0.5, -1.0]]
+    cert_stiff_ok = verify_lumer_phillips_contraction(stiff_stable)
+    assert cert_stiff_ok.strictly_contractive
+    assert abs(cert_stiff_ok.mu2_log_norm - (-0.5)) < 1e-12
+
+    # Dense rank-deficient matrix with exact 0 eigenvalue must converge and not certify contraction
+    rank_def = [[-1.0, 1.0, 0.0], [1.0, -2.0, 1.0], [0.0, 1.0, -1.0]]
+    cert_rd = verify_lumer_phillips_contraction(rank_def)
+    assert not cert_rd.strictly_contractive
+    assert abs(cert_rd.mu2_log_norm) < 1e-12
+
+    # Rectangular & extreme-scale matrix_op_norm2
+    assert abs(matrix_op_norm2([[3.0, 4.0]]) - 5.0) < 1e-12
+    assert abs(matrix_op_norm2([[3.0], [4.0]]) - 5.0) < 1e-12
+    assert abs(matrix_op_norm2([[3e200, 4e200]]) - 5e200) < 1e188
+
+    # Overflow-safe matrix_expm on huge negative entries (terminates to exact zero) & overflow error
+    assert matrix_expm([[-1e200]]) == [[0.0]]
+    assert matrix_expm([[-1e308]]) == [[0.0]]
+    with _raises(SemigroupAnalyticError, "overflowed"):
+        matrix_expm([[1e200]])
+
 
 def test_m4_cauchy_contour_auto_derives_and_validates_spectrum():
     # Spectrum outside old fixed (0.2, 2.3) ellipse: sqrt(9) = 3.0 -> must auto-enclose and hit 1/3
@@ -295,6 +324,14 @@ def test_m4_cauchy_contour_auto_derives_and_validates_spectrum():
     assert abs(est[0][0] - (1.0 / 3.0)) < 1e-10
     est48 = cauchy_contour_inv_sqrt([[9.0]], m_points=48)
     assert abs(est48[0][0] - (1.0 / 3.0)) < 1e-15
+
+    # Small and extreme scales must preserve scale invariance without false singularity errors
+    est_tiny = cauchy_contour_inv_sqrt([[1e-16]], m_points=64)
+    assert abs(est_tiny[0][0] - 1e8) / 1e8 < 1e-13
+    est_sub = cauchy_contour_inv_sqrt([[1e-200]], m_points=64)
+    assert abs(est_sub[0][0] - 1e100) / 1e100 < 1e-13
+    est_big = cauchy_contour_inv_sqrt([[1e200]], m_points=64)
+    assert abs(est_big[0][0] - 1e-100) / 1e-100 < 1e-13
 
     # Wide SPD spectrum [0.04, 16.0] (kappa=400) -> sqrt in [0.2, 4.0]
     a_wide = [[0.04, 0.0], [0.0, 16.0]]
@@ -334,7 +371,21 @@ def test_m4_nachbin_sparse_meromorphic_and_entire_tails():
     assert b_cosh.appears_entire
     assert abs(b_cosh.tau_estimated - 1.5) < 1e-6
 
-    # Exact polynomial -> entire with exponential type 0
+    # Exact low- and high-degree polynomials (including z^10 + z^14) -> entire with tau = 0
     b_poly = verify_nachbin_exponential_type(lambda z: 1.0 + 2.0 * z + 3.0 * z * z)
     assert b_poly.appears_entire
     assert b_poly.tau_estimated == 0.0
+
+    b_hi_poly = verify_nachbin_exponential_type(lambda z: (z**10) + (z**14))
+    assert b_hi_poly.appears_entire
+    assert b_hi_poly.tau_estimated == 0.0
+    assert b_hi_poly.pole_radius_est >= 1e9
+
+    # Far meromorphic pole 1 / (1 - z/10) must NOT be misclassified as an exact polynomial
+    b_far_pole = verify_nachbin_exponential_type(lambda z: 1.0 / (1.0 - 0.1 * z))
+    assert not b_far_pole.appears_entire
+    assert abs(b_far_pole.pole_radius_est - 10.0) < 1e-3
+
+    # Aliased high power z^64 on m_points=64 must fail interior verification rather than certify
+    b_alias = verify_nachbin_exponential_type(lambda z: z**64, m_points=64)
+    assert not b_alias.appears_entire

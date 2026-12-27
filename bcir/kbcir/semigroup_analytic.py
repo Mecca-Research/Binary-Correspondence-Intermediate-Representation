@@ -54,63 +54,117 @@ def _mat_mul(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> list
 
 
 def _mat_frob(a: Sequence[Sequence[float]]) -> float:
-    return math.sqrt(sum(v * v for row in a for v in row))
+    scale = 0.0
+    for row in a:
+        for v in row:
+            av = abs(v)
+            if not math.isfinite(av):
+                return float("inf")
+            if av > scale:
+                scale = av
+    if scale == 0.0:
+        return 0.0
+    inv = 1.0 / scale
+    acc = 0.0
+    for row in a:
+        for v in row:
+            r = v * inv
+            acc += r * r
+    return scale * math.sqrt(acc)
 
 
 def _mat_frob_diff(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> float:
-    return math.sqrt(sum((a[i][j] - b[i][j]) ** 2 for i in range(len(a)) for j in range(len(a[i]))))
+    scale = 0.0
+    for i in range(len(a)):
+        for j in range(len(a[i])):
+            av = abs(a[i][j] - b[i][j])
+            if not math.isfinite(av):
+                return float("inf")
+            if av > scale:
+                scale = av
+    if scale == 0.0:
+        return 0.0
+    inv = 1.0 / scale
+    acc = 0.0
+    for i in range(len(a)):
+        for j in range(len(a[i])):
+            r = (a[i][j] - b[i][j]) * inv
+            acc += r * r
+    return scale * math.sqrt(acc)
 
 
-def _jacobi_sym_eigenvalues(
+def _jacobi_pair_thresh(app: float, aqq: float, tol: float) -> float:
+    aa, bb = abs(app), abs(aqq)
+    if aa > 0.0 and bb > 0.0:
+        return tol * math.sqrt(aa * bb)
+    return 0.0
+
+
+def _jacobi_sym_eigenvalues_with_bounds(
     sym: Sequence[Sequence[float]],
     max_sweeps: int = 64,
     tol: float = 1e-13,
     max_rotations: int | None = None,
-) -> list[float]:
+) -> tuple[list[float], list[float]]:
     n = len(sym)
     if n == 0:
-        return []
-    a = [[float(v) for v in row] for row in sym]
+        return [], []
+    raw = [[float(v) for v in row] for row in sym]
+    scale = 0.0
     for i in range(n):
-        if len(a[i]) != n:
+        if len(raw[i]) != n:
             raise SemigroupAnalyticError("Symmetric matrix must be square")
         for j in range(n):
-            if not math.isfinite(a[i][j]):
+            val = raw[i][j]
+            if not math.isfinite(val):
                 raise SemigroupAnalyticError(
-                    f"Jacobi eigensolver requires finite entries (found {a[i][j]!r} at ({i}, {j}))"
+                    f"Jacobi eigensolver requires finite entries (found {val!r} at ({i}, {j}))"
                 )
+            av = abs(val)
+            if av > scale:
+                scale = av
+    if scale == 0.0:
+        return [0.0] * n, [0.0] * n
     if n == 1:
-        return [a[0][0]]
+        return [raw[0][0]], [0.0]
+
+    inv_scale = 1.0 / scale
+    a = [[raw[i][j] * inv_scale for j in range(n)] for i in range(n)]
+    eps = 2.220446049250313e-16
+    row_roundoff = [0.0] * n
     rotations = 0
     converged = False
     for _ in range(max_sweeps):
-        max_off = 0.0
-        max_diag = 1.0
-        for i in range(n):
-            d_abs = abs(a[i][i])
-            if d_abs > max_diag:
-                max_diag = d_abs
-            row_i = a[i]
-            for j in range(i + 1, n):
-                v = abs(row_i[j])
-                if v > max_off:
-                    max_off = v
-        thresh = tol * max_diag
-        if max_off <= thresh:
+        needs_rotation = False
+        for p in range(n - 1):
+            row_p = a[p]
+            app = row_p[p]
+            for q in range(p + 1, n):
+                apq = row_p[q]
+                if apq == 0.0:
+                    continue
+                if abs(apq) > _jacobi_pair_thresh(app, a[q][q], tol):
+                    needs_rotation = True
+                    break
+            if needs_rotation:
+                break
+        if not needs_rotation:
             converged = True
             break
         for p in range(n - 1):
             for q in range(p + 1, n):
                 apq = a[p][q]
-                if abs(apq) <= thresh:
+                if apq == 0.0:
+                    continue
+                app, aqq = a[p][p], a[q][q]
+                if abs(apq) <= _jacobi_pair_thresh(app, aqq, tol):
                     continue
                 if max_rotations is not None and rotations >= max_rotations:
                     raise SemigroupAnalyticError(
                         f"Jacobi eigensolver exceeded max_rotations={max_rotations} "
-                        f"(residual off-diagonal={max_off:.3e})"
+                        f"(residual off-diagonal={abs(apq) * scale:.3e})"
                     )
                 rotations += 1
-                app, aqq = a[p][p], a[q][q]
                 tau = (aqq - app) / (2.0 * apq)
                 t = (
                     (1.0 / (tau + math.hypot(1.0, tau)))
@@ -119,47 +173,113 @@ def _jacobi_sym_eigenvalues(
                 )
                 c = 1.0 / math.hypot(1.0, t)
                 s = t * c
+                tau_rot = s / (1.0 + c)
+                diag_mag = max(abs(app), abs(aqq), abs(apq))
+                row_roundoff[p] += 4.0 * eps * diag_mag
+                row_roundoff[q] += 4.0 * eps * diag_mag
                 for k in range(n):
                     if k != p and k != q:
                         akp, akq = a[k][p], a[k][q]
-                        a[k][p] = a[p][k] = c * akp - s * akq
-                        a[k][q] = a[q][k] = s * akp + c * akq
-                a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq
-                a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq
+                        if akp == 0.0 and akq == 0.0:
+                            continue
+                        a[k][p] = a[p][k] = akp - s * (akq + tau_rot * akp)
+                        a[k][q] = a[q][k] = akq + s * (akp - tau_rot * akq)
+                        off_mag = max(abs(akp), abs(akq))
+                        row_roundoff[k] += 2.0 * eps * off_mag
+                        row_roundoff[p] += 2.0 * eps * off_mag
+                        row_roundoff[q] += 2.0 * eps * off_mag
+                a[p][p] = app - t * apq
+                a[q][q] = aqq + t * apq
                 a[p][q] = a[q][p] = 0.0
     if not converged:
-        max_off = 0.0
-        max_diag = 1.0
-        for i in range(n):
-            max_diag = max(max_diag, abs(a[i][i]))
-            for j in range(i + 1, n):
-                max_off = max(max_off, abs(a[i][j]))
-        if max_off > tol * max_diag:
+        max_violation = 0.0
+        for p in range(n - 1):
+            for q in range(p + 1, n):
+                apq = abs(a[p][q])
+                if apq > _jacobi_pair_thresh(a[p][p], a[q][q], tol):
+                    max_violation = max(max_violation, apq)
+        if max_violation > 0.0:
             raise SemigroupAnalyticError(
                 f"Jacobi eigensolver failed to converge in {max_sweeps} sweeps "
-                f"(residual off-diagonal={max_off:.3e}, tol={tol * max_diag:.3e})"
+                f"(residual off-diagonal={max_violation * scale:.3e})"
             )
-    return [a[i][i] for i in range(n)]
+    evals: list[float] = []
+    bounds: list[float] = []
+    for i in range(n):
+        gersh = sum(abs(a[i][j]) for j in range(n) if j != i)
+        evals.append(a[i][i] * scale)
+        bounds.append((gersh + row_roundoff[i]) * scale)
+    return evals, bounds
+
+
+def _jacobi_sym_eigenvalues(
+    sym: Sequence[Sequence[float]],
+    max_sweeps: int = 64,
+    tol: float = 1e-13,
+    max_rotations: int | None = None,
+) -> list[float]:
+    evals, _ = _jacobi_sym_eigenvalues_with_bounds(
+        sym, max_sweeps=max_sweeps, tol=tol, max_rotations=max_rotations
+    )
+    return evals
 
 
 def matrix_op_norm2(m: Sequence[Sequence[float]]) -> float:
-    """Exact spectral 2-norm ||M||_2 = sqrt(lambda_max(M^T M)) via Jacobi eigensolver."""
-    n = len(m)
-    mtm = [[sum(m[k][i] * m[k][j] for k in range(n)) for j in range(n)] for i in range(n)]
-    evals = _jacobi_sym_eigenvalues(mtm)
-    return math.sqrt(max(0.0, max(evals)))
+    """Exact spectral 2-norm ||M||_2 = sqrt(lambda_max(M^T M)) for any non-empty m x n matrix."""
+    rows = len(m)
+    if rows == 0:
+        raise SemigroupAnalyticError("Matrix must be non-empty")
+    cols = len(m[0])
+    if cols == 0 or any(len(row) != cols for row in m):
+        raise SemigroupAnalyticError("Matrix must be non-empty and rectangular")
+    scale = 0.0
+    for row in m:
+        for v in row:
+            fv = float(v)
+            if not math.isfinite(fv):
+                raise SemigroupAnalyticError(f"Matrix entries must be finite (found {v!r})")
+            av = abs(fv)
+            if av > scale:
+                scale = av
+    if scale == 0.0:
+        return 0.0
+    inv = 1.0 / scale
+    scaled = [[float(v) * inv for v in row] for row in m]
+    if rows <= cols:
+        gram = [
+            [sum(scaled[i][k] * scaled[j][k] for k in range(cols)) for j in range(rows)]
+            for i in range(rows)
+        ]
+    else:
+        gram = [
+            [sum(scaled[k][i] * scaled[k][j] for k in range(rows)) for j in range(cols)]
+            for i in range(cols)
+        ]
+    evals = _jacobi_sym_eigenvalues(gram)
+    return scale * math.sqrt(max(0.0, max(evals)))
 
 
 def matrix_expm(a: Sequence[Sequence[float]]) -> list[list[float]]:
     """High-precision scaling-and-squaring FP64 matrix exponential exp(A)."""
     n = len(a)
-    nrm = _mat_frob(a)
-    s = 0
-    while nrm > 0.25:
-        nrm *= 0.5
-        s += 1
-    scale = math.ldexp(1.0, -s)
-    a_s = [[a[i][j] * scale for j in range(n)] for i in range(n)]
+    if n == 0 or any(len(row) != n for row in a):
+        raise SemigroupAnalyticError("matrix_expm requires a non-empty square matrix")
+    max_abs = 0.0
+    for row in a:
+        for v in row:
+            fv = float(v)
+            if not math.isfinite(fv):
+                raise SemigroupAnalyticError(f"matrix_expm requires finite entries (found {v!r})")
+            av = abs(fv)
+            if av > max_abs:
+                max_abs = av
+    if max_abs == 0.0:
+        return _mat_eye(n)
+    inv_max = 1.0 / max_abs
+    unit_frob = math.sqrt(sum((float(v) * inv_max) ** 2 for row in a for v in row))
+    log2_nrm = math.log2(max_abs) + math.log2(unit_frob)
+    s = max(0, math.ceil(log2_nrm) + 2)
+    a_s = [[math.ldexp(float(a[i][j]), -s) for j in range(n)] for i in range(n)]
     total = _mat_eye(n)
     term = _mat_eye(n)
     for k in range(1, 28):
@@ -173,6 +293,15 @@ def matrix_expm(a: Sequence[Sequence[float]]) -> list[list[float]]:
             break
     for _ in range(s):
         total = _mat_mul(total, total)
+        all_zero = True
+        for row in total:
+            for v in row:
+                if not math.isfinite(v):
+                    raise SemigroupAnalyticError("matrix_expm overflowed FP64 range")
+                if v != 0.0:
+                    all_zero = False
+        if all_zero:
+            break
     return total
 
 
@@ -183,9 +312,13 @@ def _solve_real(
     m = len(b_in[0])
     a = [list(row) for row in a_in]
     b = [list(row) for row in b_in]
+    mat_scale = max((abs(a[i][j]) for i in range(n) for j in range(n)), default=0.0)
+    if mat_scale == 0.0 or not math.isfinite(mat_scale):
+        raise SemigroupAnalyticError("Singular or non-finite matrix in real linear solve")
+    piv_tol = 1e-15 * mat_scale
     for col in range(n):
         piv = max(range(col, n), key=lambda r: abs(a[r][col]))
-        if abs(a[piv][col]) < 1e-15:
+        if abs(a[piv][col]) <= piv_tol:
             raise SemigroupAnalyticError("Singular matrix in real linear solve")
         if piv != col:
             a[col], a[piv] = a[piv], a[col]
@@ -211,10 +344,14 @@ def _solve_real(
 def _inv_complex_zI_minus_a(z: complex, a: Sequence[Sequence[float]]) -> list[list[complex]]:
     n = len(a)
     m = [[(z if i == j else 0j) - a[i][j] for j in range(n)] for i in range(n)]
+    mat_scale = max((abs(m[i][j]) for i in range(n) for j in range(n)), default=0.0)
+    if mat_scale == 0.0 or not math.isfinite(mat_scale):
+        raise SemigroupAnalyticError(f"Contour point {z} hits spectrum of A")
+    piv_tol = 1e-15 * mat_scale
     b = [[1.0 + 0j if i == j else 0j for j in range(n)] for i in range(n)]
     for col in range(n):
         piv = max(range(col, n), key=lambda r: abs(m[r][col]))
-        if abs(m[piv][col]) < 1e-15:
+        if abs(m[piv][col]) <= piv_tol:
             raise SemigroupAnalyticError(f"Contour point {z} hits spectrum of A")
         if piv != col:
             m[col], m[piv] = m[piv], m[col]
@@ -257,11 +394,13 @@ def verify_lumer_phillips_contraction(
     if n == 0 or any(len(row) != n for row in generator_a):
         raise SemigroupAnalyticError("Generator A must be a non-empty square matrix")
     sym = [[0.5 * (generator_a[i][j] + generator_a[j][i]) for j in range(n)] for i in range(n)]
-    mu2 = max(_jacobi_sym_eigenvalues(sym))
+    evals, bounds = _jacobi_sym_eigenvalues_with_bounds(sym)
+    mu2 = max(evals)
+    mu2_upper = max(ev + bnd for ev, bnd in zip(evals, bounds, strict=True))
     return LumerPhillipsCertificate(
         mu2_log_norm=mu2,
-        strictly_contractive=(mu2 < 0.0),
-        growth_bound_at_t1=math.exp(mu2),
+        strictly_contractive=(mu2 < 0.0 and mu2_upper < 0.0),
+        growth_bound_at_t1=math.exp(mu2) if mu2 < 709.0 else float("inf"),
     )
 
 
@@ -564,17 +703,21 @@ def cauchy_contour_inv_sqrt(
             f"Contour real span ({w_left:.6g}, {w_right:.6g}) does not strictly enclose "
             f"positive square-root spectrum [{r_min:.6g}, {r_max:.6g}]"
         )
+    inv_lam = 1.0 / lam_max
+    inv_r = 1.0 / r_max
+    a_norm = [[a_spd[i][j] * inv_lam for j in range(n)] for i in range(n)]
+    cw_n, sa_n, sb_n = cw * inv_r, sa * inv_r, sb * inv_r
     acc = [[0.0] * n for _ in range(n)]
     for m in range(m_points):
         th = (2.0 * math.pi * m) / m_points
         cth, sth = math.cos(th), math.sin(th)
-        w = complex(cw + sa * cth, sb * sth)
-        inv_m = _inv_complex_zI_minus_a(w * w, a_spd)
-        coef = complex((2.0 / m_points) * (sb * cth), (2.0 / m_points) * (sa * sth))
+        w = complex(cw_n + sa_n * cth, sb_n * sth)
+        inv_m = _inv_complex_zI_minus_a(w * w, a_norm)
+        coef = complex((2.0 / m_points) * (sb_n * cth), (2.0 / m_points) * (sa_n * sth))
         for i in range(n):
             for j in range(n):
                 acc[i][j] += (coef * inv_m[i][j]).real
-    return acc
+    return [[acc[i][j] * inv_r for j in range(n)] for i in range(n)]
 
 
 @dataclass(frozen=True)
@@ -594,9 +737,9 @@ def verify_nachbin_exponential_type(
 ) -> NachbinGrowthBound:
     """Extract Taylor coefficients c_n via Cauchy's integral formula and certify Nachbin type tau.
 
-    Analyzes the nonzero coefficient tail so sparse (even, odd, or lacunary) meromorphic
-    functions cannot bypass the pole trap, and verifies polynomial truncation before
-    certifying entireness when high-order coefficients vanish.
+    Detects exact finite-degree polynomials up to ``max_order`` via both contour and
+    interior verification, and analyzes the nonzero coefficient tail so sparse (even,
+    odd, or lacunary) meromorphic functions cannot bypass the pole trap.
     """
     if contour_radius <= 0.0 or max_order < 6 or m_points < 2 * max_order:
         raise SemigroupAnalyticError(
@@ -637,18 +780,38 @@ def verify_nachbin_exponential_type(
         if c_mags[n] > floor_n and harms[n] >= 1e-4 * suffix_max[n]:
             nz.append((n, c_mags[n]))
 
-    # Check whether func is already reproduced by its truncated Taylor polynomial on |z| = r.
-    poly_err = 0.0
-    for z, fv in zip(zs, fvals, strict=True):
-        p_val = 0j
-        for cn in reversed(coeffs):
-            p_val = p_val * z + cn
-        poly_err = max(poly_err, abs(fv - p_val))
+    def _eval_poly(cs: Sequence[complex], z: complex) -> complex:
+        val = 0j
+        for cn in reversed(cs):
+            val = val * z + cn
+        return val
+
+    # Detect exact finite-degree polynomials (deg <= max_order) before running the
+    # asymptotic factorial-growth pole test, verifying both contour residual relative
+    # to the leading significant harmonic and an off-grid interior point |z| < r.
+    sig_floor = 1e-11 * max(1.0, max_f)
+    deg = 0
+    for n in range(max_order, 0, -1):
+        if harms[n] > sig_floor:
+            deg = n
+            break
+    poly_cs = coeffs[: deg + 1]
+    poly_err_deg = max(abs(fv - _eval_poly(poly_cs, z)) for z, fv in zip(zs, fvals, strict=True))
+    z_in = contour_radius * 0.83 * complex(math.cos(1.0), math.sin(1.0))
+    interior_err = abs(func(z_in) - _eval_poly(poly_cs, z_in))
+    is_exact_poly = (
+        poly_err_deg <= 1e-10 * max(1.0, max_f)
+        and interior_err <= 1e-10 * max(1.0, max_f)
+        and (deg == 0 or poly_err_deg <= 1e-6 * harms[deg])
+    )
+    if is_exact_poly:
+        return NachbinGrowthBound(tau_estimated=0.0, pole_radius_est=1e9, appears_entire=True)
+
+    poly_err = max(abs(fv - _eval_poly(coeffs, z)) for z, fv in zip(zs, fvals, strict=True))
     high_nz = [pair for pair in nz if pair[0] >= max(4, max_order - 6)]
 
     if not high_nz:
-        if poly_err <= 1e-8 * max(1.0, max_f):
-            # Exact polynomial (or negligible exponential type below FP64 truncation floor).
+        if poly_err <= 1e-8 * max(1.0, max_f) and interior_err <= 1e-8 * max(1.0, max_f):
             return NachbinGrowthBound(tau_estimated=0.0, pole_radius_est=1e9, appears_entire=True)
         # Missing tail evidence without polynomial agreement: refuse to certify entireness.
         return NachbinGrowthBound(
