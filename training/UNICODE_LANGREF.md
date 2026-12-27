@@ -1144,6 +1144,65 @@ The security verifier rejects unsafe identifiers. A literal search of
 captured text preserves script distinctions in the key even where UTS
 #39 skeletons agree.
 
+## 14.2 UC-9 Armenian
+
+| Additional block | Records |
+|---|---:|
+| Armenian | 91 |
+
+Choose `latin-greek-cyrillic-armenian-v1` for the 27-block generation
+`g-f3880c5e664f9ec5`. All 91 additions have primary script Armn.
+The ligatures U+FB13–U+FB17 belong to Alphabetic Presentation Forms and
+remain outside this block profile. The record tokenizer rejects them.
+At U+0587 the simple uppercase field stays unchanged. Full uppercase
+expands to U+0535 U+0552. Full titlecase uses U+0535 U+0582.
+NFC preserves the ligature while NFKC and full case folding yield
+U+0565 U+0582. Make the policy explicit when comparing a record ID,
+a search term and its source bytes.
+
+## 14.3 UC-9 Georgian
+
+| Additional block | Records |
+|---|---:|
+| Georgian | 88 |
+| Georgian Extended | 46 |
+| Georgian Supplement | 40 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-v1` for the 30-block generation
+`g-a8643511088e25a6`. Its three additional blocks contain 173 primary
+Geor records and U+10FB. That paragraph separator has common script
+and script extensions Geor, Glag and Latn. U+0589 still has primary
+script Armn with extensions Armn, Geor and Glag. Use the primary script
+column for equality filters. Mtavruli capitals map to Mkhedruli, while
+Asomtavruli capitals map to Nuskhuri. Mkhedruli titlecase preserves the
+lowercase spelling.
+
+Reproduce the two separate snapshots in order from the repository root.
+The previous generation remains addressable after the second publish.
+
+```sh
+U=training/tools/unicode
+R=build/training/unicode/uc9
+for stage in armenian georgian
+do
+    case "$stage" in
+        armenian) p=latin-greek-cyrillic-armenian-v1 ;;
+        georgian) p=latin-greek-cyrillic-armenian-georgian-v1 ;;
+    esac
+    python3 "$U/generation.py" --publish --root "$R" --profile "$p"
+    python3 "$U/verify_unicode.py" --group "$stage"
+    python3 "$U/native_build.py" --out "build/$stage-native" --profile "$p"
+    python3 "$U/verify_native.py" --built "build/$stage-native"
+done
+python3 "$U/generation.py" --verify g-f3880c5e664f9ec5 --root "$R"
+python3 "$U/generation.py" --verify g-a8643511088e25a6 --root "$R"
+python3 "$U/verify_unicode.py" --group armenian-georgian-notices
+```
+
+The [five-profile comparison](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+records capacities, tokenizer coverage and the frozen transfer experiment.
+
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1211,5 +1270,8 @@ table pins and category projection replay. Use trusted local inputs.
 | greek | UC-9 cumulative Greek and Latin pins, full DER and catalog parity, script joins, scalar features and verified search |
 | cyrillic | Six blocks, both control row pins, DER, case and script joins, supplementary marks, mixed-script security and byte origins |
 | cyrillic-notices | Two Cyrillic notice revisions, script substitutions, contextual ambiguity, denial and byte citations |
+| armenian | Armenian joins and ligature expansion, older pins, case, full stop, lookalikes and verified search |
+| georgian | Three Georgian blocks, case pairs, script extensions, digit boundaries and mixed-script controls |
+| armenian-georgian-notices | Revisions, scoped punctuation, protected citations, clarification and denials |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

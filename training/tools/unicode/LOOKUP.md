@@ -257,14 +257,18 @@ if answer.status == "ambiguous":
   Oversized input, malformed UTF-8, control bytes outside TAB/CR/LF,
   digest differences and empty captures fail publication. The batch
   publishes through one compare-and-swap on the source registry.
-- ASCII sentence punctuation followed by whitespace, blank lines and
-  Markdown headings delimit excerpts. A hard wrap can stay inside a
+- ASCII sentence punctuation, U+0589 (Armenian full stop) and U+10FB
+  (Georgian paragraph separator) followed by whitespace delimit excerpts.
+  Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.
   This is a simple prose splitter. Abbreviations, tables and code blocks
   can break unexpectedly.
 - Unicode 17 NFC, full folding and UAX #29 word segmentation produce
-  search terms. There is a small English and Greek stop list and alias
+  search terms. Between folded Armenian letters, the medial question
+  mark U+055E drops out of the search key. The stored excerpt and byte
+  interval retain the original spelling. Identifier skeletons never
+  replace literal words. There is a small English and Greek stop list and alias
   table, with limited English suffix handling. Quoted phrases and the
   optional qualifier require consecutive folded words in order. For
   example, `"Point Harbor"` and `"Harbor Point"` are different constraints.

@@ -43,43 +43,6 @@ def sample(epoch):
 
 def check(directory):
     from bcir.hosted.training.unicode_profiles import CYRILLIC
-    from db import sources
-    from unicode import document_checks as fixtures, documents
-    from unicode.lookup_checks import require
-    from unicode.rag_checks import ingest
+    from unicode import document_checks
 
-    reg = sources.Registry(directory)
-    now = [1]
-    for epoch in (0, 1):
-        now[0] = epoch + 1
-        caps = sample(epoch)
-        pub = ingest(
-            reg, caps, now[0], CYRILLIC.generation, publish=documents.publish, first=epoch == 0
-        )
-        reader = fixtures.service(reg, pub, lambda: now[0])
-        for query, qualifier, source, anchor in QUESTIONS:
-            result = reader.ask(query, qualifier=qualifier, k=1 if anchor == "ambiguous" else 3)
-            if source is None:
-                require(
-                    result.status == anchor and result.value is None and result.citation is None,
-                    "unsafe Cyrillic release",
-                )
-                continue
-            c = result.citation
-            cap = caps[source]
-            require(
-                result.status == "passage"
-                and c is not None
-                and c.source == cap.source
-                and c.sha256 == rag.digest(cap.raw)
-                and cap.raw[c.begin : c.end] == result.value.encode()
-                and anchor in result.value,
-                "Cyrillic source citation",
-            )
-        other = fixtures.service(reg, pub, lambda: now[0], "other")
-        for query in ("Экспресс Ветер", "Библиотека Орёл"):
-            denied = other.ask(query)
-            require(
-                denied.status == "abstain" and denied.value is None and denied.citation is None,
-                "hidden timetable",
-            )
+    document_checks.check_notices(directory, CYRILLIC.generation, sample, QUESTIONS)

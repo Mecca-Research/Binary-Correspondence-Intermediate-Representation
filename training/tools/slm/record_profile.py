@@ -22,7 +22,15 @@ from bcir.hosted.training.unicode_normalize import nfc_lf, packaged  # noqa: E40
 from bcir.kbcir.byte_latent import decode_raw_bytes, encode_raw_sequence  # noqa: E402
 from bcir.kbcir.sequence_interfaces import canonical_substring_candidate  # noqa: E402
 
-from bcir.hosted.training.unicode_profiles import LATIN, GREEK, CYRILLIC, REPERTOIRES, pinned  # noqa: E402
+from bcir.hosted.training.unicode_profiles import (
+    LATIN,
+    GREEK,
+    CYRILLIC,
+    ARMENIAN,
+    GEORGIAN,
+    REPERTOIRES,
+    pinned,
+)  # noqa: E402
 
 GENERATION = LATIN.generation
 RECORDS = LATIN.records

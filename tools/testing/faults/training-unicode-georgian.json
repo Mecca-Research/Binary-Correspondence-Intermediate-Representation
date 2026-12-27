@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "georgian"
+  ],
+  "faults": [
+    {
+      "expects": "georgian",
+      "label": "mislabel the Georgian Supplement wire ordinal",
+      "new": "(36, 64, 98)",
+      "old": "(36, 64, 99)",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "georgian",
+      "label": "admit unassigned Mtavruli gaps",
+      "new": "\"Georgian Extended\": 48",
+      "old": "\"Georgian Extended\": 46",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "georgian",
+      "label": "infer the paragraph separator script from its block",
+      "new": "script=\"Geor\" if point == 0x10FB else script,",
+      "old": "script=script,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "georgian",
+      "label": "map Mkhedruli title case to uppercase",
+      "new": "case_title=simple_upper if point == 0x10D0 else (int(title, 16) if title else simple_upper),",
+      "old": "case_title=int(title, 16) if title else simple_upper,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "georgian",
+      "label": "confuse Nuskhuri and Mkhedruli",
+      "new": "case_lower=0x10D0 if point == 0x10A0 else (int(lower, 16) if lower else point),",
+      "old": "case_lower=int(lower, 16) if lower else point,",
+      "path": "training/tools/unicode/records.py"
+    }
+  ]
+}

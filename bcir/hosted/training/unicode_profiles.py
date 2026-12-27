@@ -36,7 +36,23 @@ CYRILLIC = Repertoire(
     3308,
 )
 
-REPERTOIRES = (LATIN, GREEK, CYRILLIC)
+ARMENIAN = Repertoire(
+    "latin-greek-cyrillic-armenian-v1",
+    "f3880c5e664f9ec5d890fead7332e5cf8ffe8058ecc4cfe61ddf3cc7036c66b6",
+    "d65422b100f3ad9deb367284e83bf7b0ad69f6bad50d54a83dfc6d3183d99c21",
+    "49af83479ec9fff5813b03a1a80e1c48c671ff25f2ba712a9f89470aa2bde5df",
+    3399,
+)
+
+GEORGIAN = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-v1",
+    "a8643511088e25a6509467dc96690cfc6897a49cb81a2222041be2108c81641f",
+    "8518582e00d27c747638346fe29a2129a04d7ea48845cbbcd54826820d53ca57",
+    "bac1e857e6b226a32227c64ae684f3f975548289cd72eb3171aac76958260345",
+    3573,
+)
+
+REPERTOIRES = (LATIN, GREEK, CYRILLIC, ARMENIAN, GEORGIAN)
 
 
 def pinned(digest: str) -> Repertoire:
