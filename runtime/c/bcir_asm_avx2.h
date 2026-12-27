@@ -52,7 +52,12 @@ typedef enum bcir_asm_kernel_id {
     BCIR_ASM_KERN_MLA_L1PIN_Q8_DECODE   = 10,
     BCIR_ASM_KERN_MPK_KALMAN_STEP_F32   = 11,
     BCIR_ASM_KERN_HASHEVICT_POPCNT64    = 12,
-    BCIR_ASM_KERN_COUNT                 = 13
+    BCIR_ASM_KERN_CE_LOSS_F32_FP64      = 13,
+    BCIR_ASM_KERN_MPK_SCAN_FP64_AVX2    = 14,
+    BCIR_ASM_KERN_WEDGE_GLOBAL_AVX2     = 15,
+    BCIR_ASM_KERN_FLASH_GQA_AVX2        = 16,
+    BCIR_ASM_KERN_Q15_TOPK_AVX2         = 17,
+    BCIR_ASM_KERN_COUNT                 = 18
 } bcir_asm_kernel_id;
 
 typedef struct bcir_asm_kernel_desc {
@@ -228,6 +233,85 @@ BCIR_DT_API void bcir_asm_avx2_mpk_step_f32(
  * Computes scores_out[t] = (uint8_t)(64u - popcnt64(q_sig ^ k_sigs[t])) for t in [0..n_slots). */
 BCIR_DT_API void bcir_asm_avx2_hashevict_popcnt64(
     uint64_t q_sig, const uint64_t *k_sigs, size_t n_slots, uint8_t *scores_out);
+
+/* ============================================================================
+ * Advanced Mixer, Training Loss, Attention & SLM Q15 Kernels (KERN_13 .. 17)
+ * Zero heap allocations, runtime CPUID dispatch, 100% portable C11 fallbacks,
+ * and 0-bit 1T==NT thread determinism via disjoint row/task partitioning.
+ * ============================================================================ */
+
+/* Single-pass AVX2+FMA softmax cross-entropy loss & gradient (KERN_13).
+ * Computes FP32 exp256(logit - max) once into d_logits_out (when non-NULL),
+ * accumulates row normalizers in FP64 (Rule P3), writes (p - onehot) / n_rows
+ * to d_logits_out, and returns deterministic mean FP64 cross-entropy loss.
+ * row_losses_scratch (n_rows doubles) enables parallel 0-bit 1T==NT reduction;
+ * if NULL, runs serially with identical deterministic row-order summation. */
+BCIR_DT_API double bcir_asm_avx2_ce_loss_pool(
+    bcir_tensor_pool *pool, size_t n_rows, size_t vocab,
+    const float *logits, const uint32_t *targets,
+    float *d_logits_out, double *row_losses_scratch);
+
+/* Full-Markov MPK Kalman-slot forward & analytical backward in FP64 AVX2 (KERN_14).
+ * Matches BCIR_MIXER_MPK (ABI 8) & PyTorch FP64 mpk_scan term-for-term.
+ * Shapes: q,k,v,y,dy,dq,dk,dv [B*T, H*dh]; rpre,drpre [B*T, H];
+ *         trans,dtrans [H, S*S]; u,du [H, S*dh]; qn,p0,br,dqn,dp0,dbr [H].
+ * Requires 1 <= S <= 64, 1 <= dh <= 128. Caller supplies zero-heap scratch
+ * sized by bcir_asm_avx2_mpk_scan_ws_doubles(). */
+BCIR_DT_API size_t bcir_asm_avx2_mpk_scan_ws_doubles(
+    size_t B, size_t T, size_t H, size_t S, size_t dh);
+BCIR_DT_API void bcir_asm_avx2_mpk_scan_fwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t S, size_t dh,
+    const float *q, const float *k, const float *v, const float *rpre,
+    const float *trans, const float *u, const float *qn, const float *p0,
+    const float *br, float *y_out, double *ws_doubles);
+BCIR_DT_API void bcir_asm_avx2_mpk_scan_bwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t S, size_t dh,
+    const float *q, const float *k, const float *v, const float *rpre,
+    const float *trans, const float *u, const float *qn, const float *p0,
+    const float *br, const float *dy,
+    float *dq, float *dk, float *dv, float *drpre,
+    float *dtrans, float *du, float *dqn, float *dp0, float *dbr,
+    double *ws_doubles);
+
+/* Global Query-Aware Plucker Wedge head (BCIR_MIXER_WEDGE = 7) fwd & bwd (KERN_15).
+ * z, dz, c_out, dc: [B*T, R]; p_out, dp: [B*T, R*(R-1)/2]; v_cache: [B*T, R].
+ * Exact FP64 prefix sum v_t = sum_{j<t} z_j / sqrt(t) and norms; 1 <= R <= 64. */
+BCIR_DT_API void bcir_asm_avx2_wedge_fwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t R,
+    const float *z, float *v_cache_out, float *p_out, float *c_out);
+BCIR_DT_API void bcir_asm_avx2_wedge_bwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t R,
+    const float *z, const float *v_cache, const float *p_fwd,
+    const float *dp, const float *dc, float *dz_out);
+
+/* L1d-tiled Flash/Online-Softmax causal GQA forward & backward (KERN_16).
+ * Layouts: q, o, do_in, dq [B, T, H, dh]; k, v, dk, dv [B, T, HKV, dh];
+ *          lse [B, H, T] (FP32 logsumexp). Zero O(T^2) memory; 0-bit 1T==NT.
+ * Requires H % HKV == 0, 1 <= dh <= 128. */
+BCIR_DT_API void bcir_asm_avx2_flash_gqa_fwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t HKV, size_t dh,
+    float scale, const float *q, const float *k, const float *v,
+    float *o_out, float *lse_out);
+BCIR_DT_API void bcir_asm_avx2_flash_gqa_bwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t HKV, size_t dh,
+    float scale, const float *q, const float *k, const float *v,
+    const float *o_fwd, const float *lse_fwd, const float *do_in,
+    float *dq_out, float *dk_out, float *dv_out);
+
+/* Exact widening-integer AVX2 pre-masked Q15 squared-L2 top-k (KERN_17).
+ * 0-bit identical to bcir_ai_q15_topk across all int16_t inputs [-32768, 32767],
+ * pre-mask eligible[i] in {0,1}, and deterministic (squared_distance, index) ties. */
+typedef struct bcir_asm_q15_match {
+    uint32_t index;
+    uint64_t squared_distance;
+} bcir_asm_q15_match;
+
+BCIR_DT_API int bcir_asm_avx2_q15_topk(
+    const int16_t *query, const int16_t *patterns,
+    const uint8_t *eligible, size_t pattern_count,
+    size_t dimension, size_t top_k,
+    bcir_asm_q15_match *matches, size_t match_capacity,
+    size_t *match_count);
 
 #ifdef __cplusplus
 }

@@ -743,6 +743,454 @@ static int test_kv_codesign_and_registry(bcir_tensor_pool *pool2) {
     return 1;
 }
 
+static int test_adv_mixer_loss_flash_q15(bcir_tensor_pool *pool2) {
+    uint32_t seed = 0x20261227u;
+    size_t i, j, t, b, h, c;
+
+    /* 1. KERN_13: Single-pass AVX2+FMA CE loss & grad parity + 1T==2T */
+    {
+        size_t N = 37u, V = 263u;
+        float *logits = (float *)malloc(N * V * sizeof(float));
+        uint32_t *targets = (uint32_t *)malloc(N * sizeof(uint32_t));
+        float *dl1 = (float *)malloc(N * V * sizeof(float));
+        float *dl2 = (float *)malloc(N * V * sizeof(float));
+        double *row_ws = (double *)malloc(N * sizeof(double));
+        fill_rand(logits, N * V, &seed, 1.5f);
+        for (i = 0u; i < N; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            targets[i] = (uint32_t)(seed % (uint32_t)V);
+        }
+        double loss1 = bcir_asm_avx2_ce_loss_pool(NULL, N, V, logits, targets, dl1, row_ws);
+        double loss2 = bcir_asm_avx2_ce_loss_pool(pool2, N, V, logits, targets, dl2, row_ws);
+        double loss_eval = bcir_asm_avx2_ce_loss_pool(pool2, N, V, logits, targets, NULL, row_ws);
+        if (memcmp(&loss1, &loss2, sizeof(double)) != 0 ||
+            !assert_bit_exact("ce_loss_1T_vs_2T", dl2, dl1, N * V)) {
+            fprintf(stderr, "FAIL ce_loss 1T vs 2T mismatch: %.17g vs %.17g\n", loss1, loss2);
+            return 0;
+        }
+        if (fabs(loss1 - loss_eval) > 1e-12) {
+            fprintf(stderr, "FAIL ce_loss eval-only mismatch: %.17g vs %.17g\n", loss1, loss_eval);
+            return 0;
+        }
+        /* Exact FP64 reference */
+        double ref_loss = 0.0, g_err2 = 0.0, g_ref2 = 0.0;
+        for (i = 0u; i < N; ++i) {
+            const float *row = logits + i * V;
+            double mx = (double)row[0];
+            for (j = 1u; j < V; ++j) if ((double)row[j] > mx) mx = (double)row[j];
+            double z = 0.0;
+            for (j = 0u; j < V; ++j) z += exp((double)row[j] - mx);
+            ref_loss += (mx + log(z) - (double)row[targets[i]]);
+            for (j = 0u; j < V; ++j) {
+                double p = exp((double)row[j] - mx) / z;
+                double gr = (p - (j == (size_t)targets[i] ? 1.0 : 0.0)) / (double)N;
+                double df = (double)dl1[i * V + j] - gr;
+                g_err2 += df * df;
+                g_ref2 += gr * gr;
+            }
+        }
+        ref_loss /= (double)N;
+        if (fabs(loss1 - ref_loss) / (fabs(ref_loss) + 1e-12) > 1e-6 ||
+            sqrt(g_err2 / (g_ref2 + 1e-30)) > 1e-6) {
+            fprintf(stderr, "FAIL ce_loss FP64 parity: loss=%.10g ref=%.10g grad_rel=%g\n",
+                    loss1, ref_loss, sqrt(g_err2 / (g_ref2 + 1e-30)));
+            return 0;
+        }
+        /* Masked/ignored target (0xFFFF) check: zeroed d_logits + n_valid normalization */
+        targets[0] = 0xFFFFu;
+        targets[5] = 0xFFFFu;
+        for (i = 0u; i < N * V; ++i) dl1[i] = 99.0f;
+        double mloss = bcir_asm_avx2_ce_loss_pool(pool2, N, V, logits, targets, dl1, row_ws);
+        double mref = 0.0;
+        size_t n_val = 0u;
+        for (i = 0u; i < N; ++i) {
+            if (targets[i] >= V) {
+                for (j = 0u; j < V; ++j) {
+                    if (dl1[i * V + j] != 0.0f) {
+                        fprintf(stderr, "FAIL ce_loss masked row %zu not zeroed\n", i);
+                        return 0;
+                    }
+                }
+                continue;
+            }
+            n_val++;
+            const float *row = logits + i * V;
+            double mx = (double)row[0], z = 0.0;
+            for (j = 1u; j < V; ++j) if ((double)row[j] > mx) mx = (double)row[j];
+            for (j = 0u; j < V; ++j) z += exp((double)row[j] - mx);
+            mref += mx + log(z) - (double)row[targets[i]];
+        }
+        mref /= (double)n_val;
+        if (fabs(mloss - mref) / (fabs(mref) + 1e-12) > 1e-6) {
+            fprintf(stderr, "FAIL ce_loss masked loss mismatch: %.10g vs %.10g\n", mloss, mref);
+            return 0;
+        }
+        free(logits); free(targets); free(dl1); free(dl2); free(row_ws);
+    }
+
+    /* 2. KERN_14: Full-Markov MPK FP64 AVX2 fwd + chunked bwd parity, FD gradcheck & 1T==2T */
+    {
+        size_t B = 2u, T = 37u, H = 2u, S = 8u, dh = 12u;
+        size_t BT = B * T, D = H * dh;
+        size_t ws_n = bcir_asm_avx2_mpk_scan_ws_doubles(B, T, H, S, dh);
+        double *ws = (double *)malloc(ws_n * sizeof(double));
+        float *q = (float *)malloc(BT * D * sizeof(float));
+        float *k = (float *)malloc(BT * D * sizeof(float));
+        float *v = (float *)malloc(BT * D * sizeof(float));
+        float *rpre = (float *)malloc(BT * H * sizeof(float));
+        float *trans = (float *)malloc(H * S * S * sizeof(float));
+        float *u = (float *)malloc(H * S * dh * sizeof(float));
+        float *qn = (float *)malloc(H * sizeof(float));
+        float *p0 = (float *)malloc(H * sizeof(float));
+        float *br = (float *)malloc(H * sizeof(float));
+        float *y1 = (float *)malloc(BT * D * sizeof(float));
+        float *y2 = (float *)malloc(BT * D * sizeof(float));
+        float *dy = (float *)malloc(BT * D * sizeof(float));
+        float *dq1 = (float *)malloc(BT * D * sizeof(float));
+        float *dk1 = (float *)malloc(BT * D * sizeof(float));
+        float *dv1 = (float *)malloc(BT * D * sizeof(float));
+        float *dr1 = (float *)malloc(BT * H * sizeof(float));
+        float *dt1 = (float *)calloc(H * S * S, sizeof(float));
+        float *du1 = (float *)calloc(H * S * dh, sizeof(float));
+        float *dqn1 = (float *)calloc(H, sizeof(float));
+        float *dp01 = (float *)calloc(H, sizeof(float));
+        float *dbr1 = (float *)calloc(H, sizeof(float));
+        float *dq2 = (float *)malloc(BT * D * sizeof(float));
+        float *dk2 = (float *)malloc(BT * D * sizeof(float));
+        float *dv2 = (float *)malloc(BT * D * sizeof(float));
+        float *dr2 = (float *)malloc(BT * H * sizeof(float));
+        float *dt2 = (float *)calloc(H * S * S, sizeof(float));
+        float *du2 = (float *)calloc(H * S * dh, sizeof(float));
+        float *dqn2 = (float *)calloc(H, sizeof(float));
+        float *dp02 = (float *)calloc(H, sizeof(float));
+        float *dbr2 = (float *)calloc(H, sizeof(float));
+
+        fill_rand(q, BT * D, &seed, 0.4f);
+        fill_rand(k, BT * D, &seed, 0.4f);
+        fill_rand(v, BT * D, &seed, 0.4f);
+        fill_rand(rpre, BT * H, &seed, 0.3f);
+        fill_rand(trans, H * S * S, &seed, 0.3f);
+        fill_rand(u, H * S * dh, &seed, 0.3f);
+        fill_rand(qn, H, &seed, 0.3f);
+        fill_rand(p0, H, &seed, 0.3f);
+        fill_rand(br, H, &seed, 0.3f);
+        fill_rand(dy, BT * D, &seed, 0.5f);
+
+        bcir_asm_avx2_mpk_scan_fwd_pool(NULL, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, y1, ws);
+        bcir_asm_avx2_mpk_scan_fwd_pool(pool2, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, y2, ws);
+        if (!assert_bit_exact("mpk_scan_fwd_1T_vs_2T", y2, y1, BT * D)) return 0;
+
+        bcir_asm_avx2_mpk_scan_bwd_pool(NULL, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, dy,
+                                        dq1, dk1, dv1, dr1, dt1, du1, dqn1, dp01, dbr1, ws);
+        bcir_asm_avx2_mpk_scan_bwd_pool(pool2, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, dy,
+                                        dq2, dk2, dv2, dr2, dt2, du2, dqn2, dp02, dbr2, ws);
+        if (!assert_bit_exact("mpk_dq_1T2T", dq2, dq1, BT * D) ||
+            !assert_bit_exact("mpk_dk_1T2T", dk2, dk1, BT * D) ||
+            !assert_bit_exact("mpk_dv_1T2T", dv2, dv1, BT * D) ||
+            !assert_bit_exact("mpk_dr_1T2T", dr2, dr1, BT * H) ||
+            !assert_bit_exact("mpk_dt_1T2T", dt2, dt1, H * S * S) ||
+            !assert_bit_exact("mpk_du_1T2T", du2, du1, H * S * dh) ||
+            !assert_bit_exact("mpk_dqn_1T2T", dqn2, dqn1, H) ||
+            !assert_bit_exact("mpk_dp0_1T2T", dp02, dp01, H) ||
+            !assert_bit_exact("mpk_dbr_1T2T", dbr2, dbr1, H)) return 0;
+
+        /* Central finite-difference gradcheck across ALL 9 input/parameter tensors */
+        float *y_p = (float *)malloc(BT * D * sizeof(float));
+        float *y_m = (float *)malloc(BT * D * sizeof(float));
+        struct { const char *name; float *param; const float *grad; size_t len; } checks[9] = {
+            {"q", q, dq1, BT * D}, {"k", k, dk1, BT * D}, {"v", v, dv1, BT * D},
+            {"rpre", rpre, dr1, BT * H}, {"trans", trans, dt1, H * S * S}, {"u", u, du1, H * S * dh},
+            {"qn", qn, dqn1, H}, {"p0", p0, dp01, H}, {"br", br, dbr1, H}
+        };
+        for (i = 0u; i < 9u; ++i) {
+            size_t n_probe = checks[i].len < 8u ? checks[i].len : 8u;
+            double num_err2 = 0.0, num_ref2 = 0.0;
+            for (j = 0u; j < n_probe; ++j) {
+                size_t idx = (j * 131u + 7u) % checks[i].len;
+                float orig = checks[i].param[idx];
+                float eps = 1e-2f;
+                float xp = orig + eps;
+                float xm = orig - eps;
+                double delta = (double)xp - (double)xm;
+                checks[i].param[idx] = xp;
+                bcir_asm_avx2_mpk_scan_fwd_pool(NULL, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, y_p, ws);
+                checks[i].param[idx] = xm;
+                bcir_asm_avx2_mpk_scan_fwd_pool(NULL, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, y_m, ws);
+                checks[i].param[idx] = orig;
+                double lp = 0.0, lm = 0.0;
+                for (c = 0u; c < BT * D; ++c) {
+                    lp += (double)y_p[c] * (double)dy[c];
+                    lm += (double)y_m[c] * (double)dy[c];
+                }
+                double fd = (lp - lm) / delta;
+                double an = (double)checks[i].grad[idx];
+                double df = an - fd;
+                num_err2 += df * df;
+                num_ref2 += fd * fd;
+            }
+            double rel = sqrt(num_err2 / (num_ref2 + 1e-18));
+            if (rel > 5e-3) {
+                fprintf(stderr, "FAIL mpk_scan FD gradcheck[%s]: rel=%g\n", checks[i].name, rel);
+                return 0;
+            }
+        }
+        free(ws); free(q); free(k); free(v); free(rpre); free(trans); free(u);
+        free(qn); free(p0); free(br); free(y1); free(y2); free(dy);
+        free(dq1); free(dk1); free(dv1); free(dr1); free(dt1); free(du1); free(dqn1); free(dp01); free(dbr1);
+        free(dq2); free(dk2); free(dv2); free(dr2); free(dt2); free(du2); free(dqn2); free(dp02); free(dbr2);
+        free(y_p); free(y_m);
+    }
+
+    /* 3. KERN_15: Global Query-Aware Plucker Wedge fwd + bwd parity, FD gradcheck & 1T==2T */
+    {
+        size_t B = 2u, T = 19u, R = 10u;
+        size_t BT = B * T, P = R * (R - 1u) / 2u;
+        float *z = (float *)malloc(BT * R * sizeof(float));
+        float *v1 = (float *)malloc(BT * R * sizeof(float));
+        float *v2 = (float *)malloc(BT * R * sizeof(float));
+        float *p1 = (float *)malloc(BT * P * sizeof(float));
+        float *p2 = (float *)malloc(BT * P * sizeof(float));
+        float *c1 = (float *)malloc(BT * R * sizeof(float));
+        float *c2 = (float *)malloc(BT * R * sizeof(float));
+        float *dp = (float *)malloc(BT * P * sizeof(float));
+        float *dc = (float *)malloc(BT * R * sizeof(float));
+        float *dz1 = (float *)malloc(BT * R * sizeof(float));
+        float *dz2 = (float *)malloc(BT * R * sizeof(float));
+        fill_rand(z, BT * R, &seed, 0.5f);
+        fill_rand(dp, BT * P, &seed, 0.5f);
+        fill_rand(dc, BT * R, &seed, 0.5f);
+
+        bcir_asm_avx2_wedge_fwd_pool(NULL, B, T, R, z, v1, p1, c1);
+        bcir_asm_avx2_wedge_fwd_pool(pool2, B, T, R, z, v2, p2, c2);
+        if (!assert_bit_exact("wedge_v_1T2T", v2, v1, BT * R) ||
+            !assert_bit_exact("wedge_p_1T2T", p2, p1, BT * P) ||
+            !assert_bit_exact("wedge_c_1T2T", c2, c1, BT * R)) return 0;
+
+        bcir_asm_avx2_wedge_bwd_pool(NULL, B, T, R, z, v1, p1, dp, dc, dz1);
+        bcir_asm_avx2_wedge_bwd_pool(pool2, B, T, R, z, v1, p1, dp, dc, dz2);
+        if (!assert_bit_exact("wedge_dz_1T2T", dz2, dz1, BT * R)) return 0;
+
+        /* Central FD gradcheck on dz */
+        float *vp = (float *)malloc(BT * R * sizeof(float));
+        float *pp = (float *)malloc(BT * P * sizeof(float));
+        float *cp = (float *)malloc(BT * R * sizeof(float));
+        float *pm = (float *)malloc(BT * P * sizeof(float));
+        float *cm = (float *)malloc(BT * R * sizeof(float));
+        double err2 = 0.0, ref2 = 0.0;
+        for (j = 0u; j < 12u; ++j) {
+            size_t idx = (j * 29u + 3u) % (BT * R);
+            float orig = z[idx];
+            float xp = orig + 2e-3f, xm = orig - 2e-3f;
+            double delta = (double)xp - (double)xm;
+            z[idx] = xp;
+            bcir_asm_avx2_wedge_fwd_pool(NULL, B, T, R, z, vp, pp, cp);
+            z[idx] = xm;
+            bcir_asm_avx2_wedge_fwd_pool(NULL, B, T, R, z, vp, pm, cm);
+            z[idx] = orig;
+            double lp = 0.0, lm = 0.0;
+            for (c = 0u; c < BT * P; ++c) { lp += (double)pp[c] * (double)dp[c]; lm += (double)pm[c] * (double)dp[c]; }
+            for (c = 0u; c < BT * R; ++c) { lp += (double)cp[c] * (double)dc[c]; lm += (double)cm[c] * (double)dc[c]; }
+            double fd = (lp - lm) / delta;
+            double df = (double)dz1[idx] - fd;
+            err2 += df * df;
+            ref2 += fd * fd;
+        }
+        if (sqrt(err2 / (ref2 + 1e-18)) > 2e-3) {
+            fprintf(stderr, "FAIL wedge FD gradcheck: rel=%g\n", sqrt(err2 / (ref2 + 1e-18)));
+            return 0;
+        }
+        free(z); free(v1); free(v2); free(p1); free(p2); free(c1); free(c2);
+        free(dp); free(dc); free(dz1); free(dz2); free(vp); free(pp); free(cp); free(pm); free(cm);
+    }
+
+    /* 4. KERN_16: L1d-tiled Flash GQA fwd + bwd exact FP64 parity & 1T==2T */
+    {
+        size_t B = 2u, T = 67u, H = 4u, HKV = 2u, dh = 20u;
+        float scale = 1.0f / sqrtf((float)dh);
+        size_t nq = B * T * H * dh, nk = B * T * HKV * dh;
+        float *q = (float *)malloc(nq * sizeof(float));
+        float *k = (float *)malloc(nk * sizeof(float));
+        float *v = (float *)malloc(nk * sizeof(float));
+        float *o1 = (float *)malloc(nq * sizeof(float));
+        float *o2 = (float *)malloc(nq * sizeof(float));
+        float *lse1 = (float *)malloc(B * H * T * sizeof(float));
+        float *lse2 = (float *)malloc(B * H * T * sizeof(float));
+        float *dout = (float *)malloc(nq * sizeof(float));
+        float *dq1 = (float *)malloc(nq * sizeof(float));
+        float *dq2 = (float *)malloc(nq * sizeof(float));
+        float *dk1 = (float *)malloc(nk * sizeof(float));
+        float *dk2 = (float *)malloc(nk * sizeof(float));
+        float *dv1 = (float *)malloc(nk * sizeof(float));
+        float *dv2 = (float *)malloc(nk * sizeof(float));
+        fill_rand(q, nq, &seed, 0.5f);
+        fill_rand(k, nk, &seed, 0.5f);
+        fill_rand(v, nk, &seed, 0.5f);
+        fill_rand(dout, nq, &seed, 0.5f);
+
+        bcir_asm_avx2_flash_gqa_fwd_pool(NULL, B, T, H, HKV, dh, scale, q, k, v, o1, lse1);
+        bcir_asm_avx2_flash_gqa_fwd_pool(pool2, B, T, H, HKV, dh, scale, q, k, v, o2, lse2);
+        if (!assert_bit_exact("flash_gqa_o_1T2T", o2, o1, nq) ||
+            !assert_bit_exact("flash_gqa_lse_1T2T", lse2, lse1, B * H * T)) return 0;
+
+        bcir_asm_avx2_flash_gqa_bwd_pool(NULL, B, T, H, HKV, dh, scale, q, k, v, o1, lse1, dout, dq1, dk1, dv1);
+        bcir_asm_avx2_flash_gqa_bwd_pool(pool2, B, T, H, HKV, dh, scale, q, k, v, o1, lse1, dout, dq2, dk2, dv2);
+        if (!assert_bit_exact("flash_gqa_dq_1T2T", dq2, dq1, nq) ||
+            !assert_bit_exact("flash_gqa_dk_1T2T", dk2, dk1, nk) ||
+            !assert_bit_exact("flash_gqa_dv_1T2T", dv2, dv1, nk)) return 0;
+
+        /* Exact FP64 analytical reference */
+        double *o_ref = (double *)calloc(nq, sizeof(double));
+        double *dq_ref = (double *)calloc(nq, sizeof(double));
+        double *dk_ref = (double *)calloc(nk, sizeof(double));
+        double *dv_ref = (double *)calloc(nk, sizeof(double));
+        size_t groups = H / HKV;
+        for (b = 0u; b < B; ++b) {
+            for (h = 0u; h < H; ++h) {
+                size_t kv_h = h / groups;
+                for (t = 0u; t < T; ++t) {
+                    const float *qt = q + ((b * T + t) * H + h) * dh;
+                    const float *dot = dout + ((b * T + t) * H + h) * dh;
+                    double sc[128], p[128], mx = -1e300, z = 0.0;
+                    for (j = 0u; j <= t; ++j) {
+                        const float *kj = k + ((b * T + j) * HKV + kv_h) * dh;
+                        double s = 0.0;
+                        for (c = 0u; c < dh; ++c) s += (double)qt[c] * (double)kj[c];
+                        sc[j] = s * (double)scale;
+                        if (sc[j] > mx) mx = sc[j];
+                    }
+                    for (j = 0u; j <= t; ++j) { p[j] = exp(sc[j] - mx); z += p[j]; }
+                    for (j = 0u; j <= t; ++j) p[j] /= z;
+                    double *ot = o_ref + ((b * T + t) * H + h) * dh;
+                    for (j = 0u; j <= t; ++j) {
+                        const float *vj = v + ((b * T + j) * HKV + kv_h) * dh;
+                        for (c = 0u; c < dh; ++c) ot[c] += p[j] * (double)vj[c];
+                    }
+                    double Dval = 0.0;
+                    for (c = 0u; c < dh; ++c) Dval += (double)dot[c] * ot[c];
+                    double *dqt = dq_ref + ((b * T + t) * H + h) * dh;
+                    for (j = 0u; j <= t; ++j) {
+                        const float *kj = k + ((b * T + j) * HKV + kv_h) * dh;
+                        const float *vj = v + ((b * T + j) * HKV + kv_h) * dh;
+                        double *dkj = dk_ref + ((b * T + j) * HKV + kv_h) * dh;
+                        double *dvj = dv_ref + ((b * T + j) * HKV + kv_h) * dh;
+                        double dpv = 0.0;
+                        for (c = 0u; c < dh; ++c) {
+                            dpv += (double)dot[c] * (double)vj[c];
+                            dvj[c] += p[j] * (double)dot[c];
+                        }
+                        double ds = p[j] * (dpv - Dval) * (double)scale;
+                        for (c = 0u; c < dh; ++c) {
+                            dqt[c] += ds * (double)kj[c];
+                            dkj[c] += ds * (double)qt[c];
+                        }
+                    }
+                }
+            }
+        }
+        double eo = 0.0, ro = 0.0, edq = 0.0, rdq = 0.0, edk = 0.0, rdk = 0.0, edv = 0.0, rdv = 0.0;
+        for (i = 0u; i < nq; ++i) {
+            double d0 = (double)o1[i] - o_ref[i]; eo += d0 * d0; ro += o_ref[i] * o_ref[i];
+            double d1 = (double)dq1[i] - dq_ref[i]; edq += d1 * d1; rdq += dq_ref[i] * dq_ref[i];
+        }
+        for (i = 0u; i < nk; ++i) {
+            double d2 = (double)dk1[i] - dk_ref[i]; edk += d2 * d2; rdk += dk_ref[i] * dk_ref[i];
+            double d3 = (double)dv1[i] - dv_ref[i]; edv += d3 * d3; rdv += dv_ref[i] * dv_ref[i];
+        }
+        if (sqrt(eo / (ro + 1e-30)) > 1e-5 || sqrt(edq / (rdq + 1e-30)) > 5e-5 ||
+            sqrt(edk / (rdk + 1e-30)) > 5e-5 || sqrt(edv / (rdv + 1e-30)) > 5e-5) {
+            fprintf(stderr, "FAIL flash_gqa FP64 parity: o=%g dq=%g dk=%g dv=%g\n",
+                    sqrt(eo / (ro + 1e-30)), sqrt(edq / (rdq + 1e-30)),
+                    sqrt(edk / (rdk + 1e-30)), sqrt(edv / (rdv + 1e-30)));
+            return 0;
+        }
+        free(q); free(k); free(v); free(o1); free(o2); free(lse1); free(lse2); free(dout);
+        free(dq1); free(dq2); free(dk1); free(dk2); free(dv1); free(dv2);
+        free(o_ref); free(dq_ref); free(dk_ref); free(dv_ref);
+    }
+
+    /* 5. KERN_17: Exact widening-integer AVX2 Q15 squared-L2 top-k */
+    {
+        size_t NP = 129u, DIM = 37u, K = 7u;
+        int16_t *query = (int16_t *)malloc(DIM * sizeof(int16_t));
+        int16_t *pats = (int16_t *)malloc(NP * DIM * sizeof(int16_t));
+        uint8_t *elig = (uint8_t *)malloc(NP);
+        bcir_asm_q15_match got[7], ref[7];
+        size_t got_n = 99u, ref_n = 0u;
+        for (c = 0u; c < DIM; ++c) {
+            seed = seed * 1664525u + 1013904223u;
+            query[c] = (int16_t)(seed >> 16);
+        }
+        for (i = 0u; i < NP; ++i) {
+            elig[i] = (uint8_t)((i % 3u) != 0u ? 1u : 0u);
+            for (c = 0u; c < DIM; ++c) {
+                seed = seed * 1664525u + 1013904223u;
+                pats[i * DIM + c] = (int16_t)(seed >> 16);
+            }
+        }
+        /* Extreme INT16_MIN vs INT16_MAX overflow stress + exact tie stress */
+        for (c = 0u; c < DIM; ++c) {
+            query[c] = -32768;
+            pats[1u * DIM + c] = 32767;
+            pats[2u * DIM + c] = -32768;
+            pats[5u * DIM + c] = -32768;
+        }
+        elig[1] = 1u; elig[2] = 1u; elig[5] = 1u;
+        if (bcir_asm_avx2_q15_topk(query, pats, elig, NP, DIM, K, got, K, &got_n) != 0) {
+            fprintf(stderr, "FAIL q15_topk returned error\n");
+            return 0;
+        }
+        /* Scalar exact int64 reference */
+        for (i = 0u; i < NP; ++i) {
+            if (!elig[i]) continue;
+            uint64_t dist = 0u;
+            for (c = 0u; c < DIM; ++c) {
+                int64_t df = (int64_t)query[c] - (int64_t)pats[i * DIM + c];
+                dist += (uint64_t)(df * df);
+            }
+            size_t pos = ref_n;
+            if (ref_n < K) ref_n++;
+            else if (dist > ref[K - 1u].squared_distance) continue;
+            else pos = K - 1u;
+            while (pos > 0u && dist < ref[pos - 1u].squared_distance) {
+                ref[pos] = ref[pos - 1u];
+                pos--;
+            }
+            ref[pos].index = (uint32_t)i;
+            ref[pos].squared_distance = dist;
+        }
+        if (got_n != ref_n) {
+            fprintf(stderr, "FAIL q15_topk count=%zu want=%zu\n", got_n, ref_n);
+            return 0;
+        }
+        for (i = 0u; i < ref_n; ++i) {
+            if (got[i].index != ref[i].index || got[i].squared_distance != ref[i].squared_distance) {
+                fprintf(stderr, "FAIL q15_topk [%zu]: got=(%u,%llu) want=(%u,%llu)\n", i,
+                        got[i].index, (unsigned long long)got[i].squared_distance,
+                        ref[i].index, (unsigned long long)ref[i].squared_distance);
+                return 0;
+            }
+        }
+        /* Extreme distance check directly on pattern 1 alone */
+        memset(elig, 0, NP);
+        elig[1] = 1u;
+        if (bcir_asm_avx2_q15_topk(query, pats, elig, NP, DIM, 1u, got, K, &got_n) != 0 ||
+            got_n != 1u || got[0].index != 1u ||
+            got[0].squared_distance != (uint64_t)DIM * 65535ULL * 65535ULL) {
+            fprintf(stderr, "FAIL q15_topk extreme INT16_MIN/MAX distance mismatch\n");
+            return 0;
+        }
+        /* Invalid eligible flag (>1) must fail */
+        elig[1] = 2u;
+        if (bcir_asm_avx2_q15_topk(query, pats, elig, NP, DIM, 1u, got, K, &got_n) == 0) {
+            fprintf(stderr, "FAIL q15_topk did not reject eligible==2\n");
+            return 0;
+        }
+        free(query); free(pats); free(elig);
+    }
+
+    return 1;
+}
+
 int main(void) {
     size_t psize = bcir_tensor_pool_size(2u);
     void *pmem = psize ? calloc(1u, psize) : NULL;
@@ -753,6 +1201,7 @@ int main(void) {
     if (!test_decoder_train_end_to_end_parity(pool2)) return 1;
     if (!test_rmsnorm_f16c_adamw_gemv(pool2)) return 1;
     if (!test_kv_codesign_and_registry(pool2)) return 1;
+    if (!test_adv_mixer_loss_flash_q15(pool2)) return 1;
 
     bcir_tensor_pool_stop(pool2);
     free(pmem);
