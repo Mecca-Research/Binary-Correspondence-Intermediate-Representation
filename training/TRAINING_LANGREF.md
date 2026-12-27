@@ -758,6 +758,16 @@ invoked, and each tool used to answer that for itself, differently.
 
 ### Source registry
 
+The [offline reader](tools/unicode/offline_rag.py) indexes only validated,
+digest-matched UTF-8 captures. Each record has exactly three nonempty
+tab-separated fields for subject, relation and value. The reader compares
+the first two after packaged NFC, full case folding and NFC. Citations
+carry logical source and object, current revision, SHA-256 and half-open
+byte offsets into the original capture. The hosted trusted reader replays
+the lookup before release, checks the current source scope and withholds
+unsupported or conflicting answers. See [the trial](tools/slm/SLM67_RESULTS.md)
+for the measured limits.
+
 `db.sources.Registry(root)` is an offline, trusted-publisher interface.
 `root/sources.v1` is separate from corpus generations. Keep it on an
 access-controlled filesystem. The administrator supplies the principal,

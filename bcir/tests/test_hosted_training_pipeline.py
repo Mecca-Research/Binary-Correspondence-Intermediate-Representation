@@ -225,6 +225,28 @@ def test_pipeline_ledger_is_append_only_strict_and_atomic():
         assert read_pipeline_ledger(path).digest == ledger.digest
 
 
+def test_prealign_is_optional_and_always_precedes_pretraining():
+    def stage(name, *parents):
+        digest = hashlib.sha256(name.encode()).hexdigest()
+        return PipelineStageRecord(
+            name, tuple(p.output_sha256 for p in parents), digest, _HASH_A, "fixture"
+        )
+
+    data = stage("data")
+    tokenizer = stage("tokenizer", data)
+    prealign = stage("prealign", tokenizer)
+    pretrain = stage("pretrain", prealign)
+    ledger = TrainingPipelineLedger([data, tokenizer, prealign, pretrain])
+    assert TrainingPipelineLedger.from_json(ledger.to_json()).digest == ledger.digest
+    direct = stage("pretrain", tokenizer)
+    old = TrainingPipelineLedger([data, tokenizer, direct])
+    for parents in ((), (direct,), (data,), (tokenizer, direct)):
+        _must_refuse(
+            lambda parents=parents: old.append(stage("prealign", *parents)), "invalid parent"
+        )
+    assert len(old.records) == 3
+
+
 def test_stage_examples_and_specs_refuse_ambiguous_values():
     spec = StageTrainSpec("dpo", 2, 1e-3)
     assert len(spec.digest) == 64 and json.loads(spec.to_json())["stage"] == "dpo"

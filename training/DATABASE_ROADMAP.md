@@ -32,8 +32,10 @@ rechecks access for ranked queries. [SLM-3](tools/unicode/LOOKUP.md#exact-shard-
 applies the same grants across shards and both fusion passes.
 [SLM-4](tools/unicode/LOOKUP.md#replay) replays DER against current grants.
 [SLM-5](tools/unicode/LOOKUP.md#projection) binds a frozen projection.
-The next step is initial offline RAG. Hold UC-8b fixed before measuring
-what UC-9 Greek changes.
+The [offline trial](tools/slm/SLM67_RESULTS.md) closed the first
+capture, retrieval and transfer checks with UC-8b fixed. UC-9 Greek
+is next. Repeat the same cases against its own generation and compare
+authorized rows, byte citations and answer drift.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
@@ -47,7 +49,7 @@ a page can change a future answer while leaving model weights fixed.
   pricing, exact fusion and the lookup certificate. Apply it before ranking.
   A scorer that can only discard protected rows after scoring cannot serve
   a mixed-access catalog. Recheck the current policy before returning data.
-- **Initial offline RAG** uses pinned captures with citations, freshness,
+- **Initial offline RAG (implemented for structured captures)** uses pinned captures with citations, freshness,
   permission checks and abstention. Compare unchanged model, lexical,
   dense, structured and hybrid retrieval with fixed splits. Include unseen
   entities, held-out paths, reversed relations and order controls. Record

@@ -1,5 +1,9 @@
 # B1 transformer and UC-8b input experiment
 
+For the subsequent hosted builds see [paired GQA and MPK](SLM45_RESULTS.md)
+and [offline transfer, verified reasoning and pre-alignment](SLM67_RESULTS.md).
+The next tracked slice is UC-9 Greek.
+
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when
 the tokenizer, training windows, weights at initialization and arithmetic
