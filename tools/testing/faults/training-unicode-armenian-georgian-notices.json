@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "armenian-georgian-notices"
+  ],
+  "faults": [
+    {
+      "expects": "armenian-georgian-notices",
+      "label": "merge Armenian sentences across the full stop",
+      "new": "(?<=\\xd6\\x88)",
+      "old": "(?<=\\xd6\\x89)",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "armenian-georgian-notices",
+      "label": "ignore the Georgian paragraph separator",
+      "new": "(?<=\\xe1\\x83\\xba)",
+      "old": "(?<=\\xe1\\x83\\xbb)",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "armenian-georgian-notices",
+      "label": "split the medial Armenian question mark",
+      "new": "text",
+      "old": "ARMENIAN_QUESTION.sub(\"\", text)",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "armenian-georgian-notices",
+      "label": "collapse Latin y and Georgian qar",
+      "new": "yield word.replace(\"y\", \"\\u10e7\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "armenian-georgian-notices",
+      "label": "discard Armenian negation",
+      "new": "if t not in STOP and t != \"\\u0579\\u056b\"",
+      "old": "if t not in STOP",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

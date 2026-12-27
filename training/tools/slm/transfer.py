@@ -115,6 +115,31 @@ CYRILLIC = (
 MIXED = ("М\u006fре", "М\u03bfре", "Мо\u0070е", "Мор\u0065")
 
 
+ARMENIAN = (
+    ("Երևան", "ԵՐԵՒԱՆ"),
+    ("Գյումրի", "ԳՅՈՒՄՐԻ"),
+    ("Սևան", "Սեւան"),
+    ("Վանաձոր", "ՎԱՆԱՁՈՐ"),
+    ("Աշտարակ", "ԱՇՏԱՐԱԿ"),
+    ("Իջևան", "Իջեւան"),
+    ("Արարատ", "ԱՐԱՐԱՏ"),
+    ("Գորիս", "ԳՈՐԻՍ"),
+)
+GEORGIAN = (
+    ("თბილისი", "ᲗᲑᲘᲚᲘᲡᲘ"),
+    ("ბათუმი", "ᲑᲐᲗᲣᲛᲘ"),
+    ("ქუთაისი", "ᲥᲣᲗᲐᲘᲡᲘ"),
+    ("ფოთი", "ᲤᲝᲗᲘ"),
+    ("თელავი", "ᲗᲔᲚᲐᲕᲘ"),
+    ("გორი", "ᲒᲝᲠᲘ"),
+    ("ზუგდიდი", "ᲖᲣᲒᲓᲘᲓᲘ"),
+    ("რუსთავი", "ᲠᲣᲡᲗᲐᲕᲘ"),
+)
+# Armenian OH, Georgian LABIAL SIGN and Cyrillic O share a skeleton.
+# Each captured key has a different scalar order, with four keys per suffix.
+LOOKALIKES = ("օჿо", "ჿօо", "оჿօ", "օоჿ")
+
+
 def _fields(language, i):
     suffix = f"{i:02}"
     if language == "Latin":
@@ -127,6 +152,15 @@ def _fields(language, i):
     if language == "Mixed":
         key = MIXED[i // 4] + f"{i % 4:02}"
         return key, key, "порт", "район", ("Свет", "Небо")
+    if language == "Armenian":
+        name, prompt = ARMENIAN[i // 2]
+        return name + suffix, prompt + suffix, "նավահանգիստ", "շրջան", ("Արև", "Երկինք")
+    if language == "Georgian":
+        name, prompt = GEORGIAN[i // 2]
+        return name + suffix, prompt + suffix, "პორტი", "უბანი", ("მზე", "ცა")
+    if language == "Lookalikes":
+        name = LOOKALIKES[i // 4] + f"{i % 4:02}"
+        return name, name, "პორტი", "უბანი", ("მზე", "ცა")
     raise ValueError("unknown transfer panel")
 
 

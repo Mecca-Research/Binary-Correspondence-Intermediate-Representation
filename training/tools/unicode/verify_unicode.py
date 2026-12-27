@@ -47,6 +47,8 @@ from bcir.hosted.training.unicode_idna import (
 from db import analytics, engine, relational, retrieval
 from slm import prealign_data
 from unicode import (
+    armenian_georgian_checks,
+    armenian_georgian_notices,
     cyrillic_checks,
     cyrillic_notices,
     document_checks,
@@ -2968,6 +2970,13 @@ CHECKS = {
         cyrillic_checks.check, differential=check_differential, order=check_uca_order
     ),
     "cyrillic-notices": cyrillic_notices.check,
+    "armenian": partial(
+        armenian_georgian_checks.armenian, differential=check_differential, order=check_uca_order
+    ),
+    "georgian": partial(
+        armenian_georgian_checks.georgian, differential=check_differential, order=check_uca_order
+    ),
+    "armenian-georgian-notices": armenian_georgian_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

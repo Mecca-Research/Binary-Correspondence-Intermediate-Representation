@@ -125,9 +125,6 @@ changed. MKL compatibility mode restored exact comparisons without
 a score tolerance. The reader digest was unchanged before and after
 the run. No training or hardware optimization was performed.
 
-**Next is UC-9 Armenian**, then Georgian. Keep all three generations
-as frozen controls, verify the additional casing and confusable pairs,
-and measure capacity again. The current bounded DER format has 788
-record slots and 620,502 bytes left. Plan partitioning before a larger
-script exceeds either ceiling. Four-layer GQA remains the model
-recall baseline.
+[UC-9 Armenian and Georgian](UC9_ARMENIAN_GEORGIAN.md) keep all three
+generations as frozen controls and remeasure the remaining DER capacity.
+Four-layer GQA remains the model recall baseline.

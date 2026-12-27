@@ -19,9 +19,9 @@ PANELS = (*gt.LANGUAGES, "Cyrillic", "Mixed")
 STAGES = (rp.LATIN, rp.GREEK, rp.CYRILLIC)
 
 
-def check_archive(archive):
+def check_archive(archive, pin=GREEK_MANIFEST):
     manifest = archive / "manifest.json"
-    require(t.rag.digest(manifest.read_bytes()) == GREEK_MANIFEST, "Greek archive pin")
+    require(t.rag.digest(manifest.read_bytes()) == pin, "archive pin: " + archive.name)
     for name, expected in gt.read(manifest)["files"].items():
         raw = (archive / name).read_bytes()
         require(expected == dict(bytes=len(raw), sha256=t.rag.digest(raw)), name)
@@ -88,14 +88,14 @@ def check_control(archive, spec, dest, receipt):
     return gt.compare(prior, dest, control=True)
 
 
-def evaluate(root, out, reader, spec, archive):
+def evaluate(root, out, reader, spec, archive, *, panels=PANELS, scripts=("Grek", "Cyrl")):
     db = root / "uc"
     snap = generation.publish(db, profile=spec.profile)
     require(snap.digest == spec.generation, "wrong generation")
     rows = rp.records(db, spec.generation)
     dest = out / spec.profile / "transfer"
     dest.mkdir(parents=True)
-    receipt = gt.catalog(db, snap, rows, dest, languages=PANELS, scripts=("Grek", "Cyrl"))
+    receipt = gt.catalog(db, snap, rows, dest, languages=panels, scripts=scripts)
     catalog = receipt["catalog"]
     ids = [i for i, r in enumerate(rows.values()) if r["script"] == "Cyrl"]
     payload = snap.catalog.fetch(ids)
@@ -106,16 +106,16 @@ def evaluate(root, out, reader, spec, archive):
         remaining_der_rows=rp.der.MAX_RECORDS - len(rows),
         remaining_der_bytes=rp.der.MAX_BYTES - catalog["der_bytes"],
     )
-    require(len(ids) == (504 if spec == rp.CYRILLIC else 0), "script admission")
-    for lang in PANELS:
+    require(len(ids) == (0 if spec in (rp.LATIN, rp.GREEK) else 504), "script admission")
+    for lang in panels:
         receipt[lang] = t.run(
             root / spec.profile / lang, dest, lang, reader, rows, generation=spec.generation
         )
-    if spec != rp.CYRILLIC:
+    if spec in (rp.LATIN, rp.GREEK):
         receipt["archive_replay"] = check_control(archive, spec, dest, receipt)
     if spec != rp.LATIN:
         receipt["paired_replay"] = gt.compare(
-            out / rp.LATIN.profile / "transfer", dest, control=False, languages=PANELS
+            out / rp.LATIN.profile / "transfer", dest, control=False, languages=panels
         )
     return receipt
 

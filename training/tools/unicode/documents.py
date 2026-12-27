@@ -44,20 +44,28 @@ ALIASES = {
 }
 WORD = {"ALetter", "Numeric", "Hebrew_Letter", "Katakana"}
 # Unrecognized non-ASCII words (including Han) must not silently disappear.
-SEPARATORS = ".,:;?!-+*/_()[]{}<>=|#%&@^~$`'\"\\—–…‘’“”·•«»、，。！？"
+SEPARATORS = ".,:;?!-+*/_()[]{}<>=|#%&@^~$`'\"\\—–…‘’“”·•«»、，。！？։჻"
 # Split the original bytes. A hard line wrap stays inside a sentence. A
 # blank line or Markdown heading ends a passage even without punctuation.
+# U+0589 Armenian full stop and U+10FB Georgian paragraph separator
+# stay attached to the cited UTF-8 bytes, just like an ASCII full stop.
 BREAK = re.compile(
-    rb"(?<![^\r\n])#{1,6}[ \t]+[^\r\n]*|(?<=[.!?;])[ \t\r\n]+|(?:\r\n|\n|\r(?!\n))[ \t]*(?=[\r\n])"
+    rb"(?<![^\r\n])#{1,6}[ \t]+[^\r\n]*|(?:(?<=[.!?;])|(?<=\xd6\x89)|(?<=\xe1\x83\xbb))[ \t\r\n]+|(?:\r\n|\n|\r(?!\n))[ \t]*(?=[\r\n])"
 )
 MAX_DOCUMENT = 1 << 20
 MAX_PASSAGE = 4096
+
+
+# A question mark can occur inside an Armenian word. Apply only to
+# the folded search key, and only when flanked by Armenian letters.
+ARMENIAN_QUESTION = re.compile(r"(?<=[\u0560-\u0588])\u055e(?=[\u0560-\u0588])")
 
 
 def words(text):
     engine = unicode_segment.packaged()
     norm = packaged().engine
     text = norm.normalize("NFC", norm.casefold(norm.normalize("NFC", text)))
+    text = ARMENIAN_QUESTION.sub("", text)
     for a, b in pairwise(engine.boundaries([text], kind="word")):
         word = text[a.scalar : b.scalar]
         if any(engine.lookup(ord(c)).word in WORD for c in word) or word.strip(

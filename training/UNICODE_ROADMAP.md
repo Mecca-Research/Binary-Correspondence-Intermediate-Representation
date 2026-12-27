@@ -19,8 +19,11 @@
 > **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
 > The [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
 > records [UC-9 Greek, paired transfer and natural passages](tools/slm/UC9_RESULTS.md).
-> [UC-9 Cyrillic](tools/slm/UC9_CYRILLIC.md) adds six blocks. The next
-> script is **UC-9 Armenian**. Keep all three controls frozen. Rebind verifiers, record features and query projections for
+> [UC-9 Cyrillic](tools/slm/UC9_CYRILLIC.md) adds six blocks.
+> [UC-9 Armenian and Georgian](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+> add two separate generations. Next is **UC-9 Hebrew and the right-to-left
+> conformance work**. Keep all five controls frozen. Rebind verifiers,
+> record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
@@ -916,10 +919,26 @@ manifest holds 2,940 populated cells of 8,140 possible in 171 joint
 tables. The [transfer study](tools/slm/UC9_CYRILLIC.md) preserves both
 earlier catalogs and repeats the frozen reader, mixed-script and
 source-span checks. With 3,308 rows in 428,074 DER bytes, the remaining
-capacity is 788 records and 620,502 bytes. Check both limits again for
-**UC-9 Armenian**, then Georgian. Keep each generation separately pinned.
+capacity is 788 records and 620,502 bytes.
 
-Greek/Cyrillic/Armenian/Georgian, then the right-to-left scripts (with
+**Armenian complete.** The [Armenian profile](UNICODE_LANGREF.md#142-uc-9-armenian)
+adds 91 records. Its 89,879-byte manifest records 3,038 populated
+cells of 8,499 possible in 171 joint tables. Its 3,399 DER records
+occupy 439,033 bytes. Five Armenian ligatures await Alphabetic
+Presentation Forms. Preserve the distinction between simple casing,
+full expansions and original source bytes.
+
+**Georgian complete.** The [Georgian profile](UNICODE_LANGREF.md#143-uc-9-georgian)
+adds 174 assigned records. Its 94,754-byte manifest records 3,141
+populated cells of 8,974 possible in 171 joint tables. Its 3,573 DER
+records occupy 460,328 bytes. Keep all five generations for the
+[frozen transfer comparison](tools/slm/UC9_ARMENIAN_GEORGIAN.md).
+
+**Next is UC-9 Hebrew** with the right-to-left conformance inputs.
+There are 523 record slots and 588,248 bytes left in the bounded DER
+record set. Recheck both before each admission. Specify partitioned
+record sets and replay bindings before a stage exceeds either limit.
+Continue with the remaining right-to-left scripts (with
 `ArabicShaping.txt` and `BidiCharacterTest.txt` added to the pins), then the
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
