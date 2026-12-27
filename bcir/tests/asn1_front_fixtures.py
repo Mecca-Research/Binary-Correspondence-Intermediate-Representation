@@ -159,9 +159,15 @@ CONSTRUCTS = (
         + 'T ::= IA5String (SIZE (1..4) ^ PATTERN "a*")\nU ::= SEQUENCE OF INTEGER (WITH COMPONENT (1..5))\n'
         'V ::= TIME (SETTINGS "Basic=Date Date=YMD")\nW ::= OBJECT IDENTIFIER ({1 2 3} | { iso 4 })\n'
         "X ::= OCTET STRING ('0F'H | '01'B)\nY ::= CHOICE { a INTEGER } (a : 5)\nZ ::= NULL (NULL)\n"
-        "A ::= INTEGER ({Set})\nB ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\n"
-        "C ::= SEQUENCE OF Ty (WITH COMPONENTS { ... } ^ PATTERN 5)\nEND",
+        "B ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\n"
+        "C ::= SEQUENCE OF B (WITH COMPONENTS { ..., a (1 | 2) } ^ B)\nEND",
     ),
+    ("a table constraint on no field", H + "A ::= INTEGER ({Set})\nEND"),
+    (
+        "a component list that names nothing",
+        H + "T ::= SEQUENCE OF Ty (WITH COMPONENTS { ... })\nEND",
+    ),
+    ("a PATTERN of a number", H + "T ::= IA5String (PATTERN 5)\nEND"),
     ("an unread element in a SIZE", H + "T ::= OCTET STRING (SIZE (1 | '0F'H))\nEND"),
     ("an unread element in a FROM", H + 'T ::= IA5String (FROM (PATTERN "a"))\nEND'),
     ("no element at all", H + "T ::= INTEGER ()\nEND"),
@@ -195,8 +201,13 @@ CONSTRUCTS = (
         "table constraints that are extensible or unions",
         H
         + "ALG ::= CLASS { &id INTEGER UNIQUE }\nAlgs ALG ::= { ... }\nH1 ::= SEQUENCE { id ALG.&id ({ ... }) }\n"
-        "H2 ::= SEQUENCE { id ALG.&id ({Algs | ...}) }\nH3 ::= SEQUENCE { id ALG.&id ({Algs UNION Algs, ...}) }\n"
+        "H3 ::= SEQUENCE { id ALG.&id ({Algs UNION Algs, ...}) }\n"
         "H4 ::= SEQUENCE { id ALG.&id ({Algs}{@.id, @a.b}) }\nEND",
+    ),
+    (
+        "a table constraint with a marker among its sets",
+        H + "ALG ::= CLASS { &id INTEGER UNIQUE }\nAlgs ALG ::= { ... }\n"
+        "H ::= SEQUENCE { id ALG.&id ({Algs | ...}) }\nEND",
     ),
     (
         "selection types where a name may stand",
@@ -232,9 +243,9 @@ CONSTRUCTS = (
     (
         "user-defined constraints",
         H
-        + "T ::= OCTET STRING (CONSTRAINED BY { -- anything -- INTEGER })\nU ::= INTEGER (CONSTRAINED BY {})\n"
-        "V ::= INTEGER (CONSTRAINED)\nEND",
+        + "T ::= OCTET STRING (CONSTRAINED BY { -- anything -- INTEGER })\nU ::= INTEGER (CONSTRAINED BY {})\nEND",
     ),
+    ("CONSTRAINED by nothing", H + "V ::= INTEGER (CONSTRAINED)\nEND"),
     (
         "range endpoints",
         H + "T ::= INTEGER (MIN..MAX)\nU ::= INTEGER (MIN<..<MAX)\nV ::= INTEGER (1<..<5 | 7 ^ 8)\n"
@@ -264,19 +275,28 @@ CONSTRUCTS = (
     ),
     (
         "a CHARACTER STRING's under an implicit tag",
-        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nT ::= [1] CHARACTER STRING (WITH COMPONENTS { ... })\nEND",
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\n"
+        "T ::= [1] CHARACTER STRING (WITH COMPONENTS { ..., string-value })\nEND",
     ),
     (
         "a tagged one's by reference",
         "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nPdv ::= [1] EMBEDDED PDV\nT ::= SEQUENCE OF Pdv "
-        "(WITH COMPONENTS { ..., data-value ABSENT } | WITH COMPONENTS { ... })\nEND",
+        "(WITH COMPONENTS { ..., data-value } | WITH COMPONENTS { ..., identification })\nEND",
+    ),
+    (
+        "the components of a tagged one",
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nPdv ::= [1] EMBEDDED PDV\nT ::= SEQUENCE { COMPONENTS OF Pdv }\nEND",
+    ),
+    (
+        "a value of a tagged one",
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nPdv ::= [1] EXTERNAL\nT ::= SEQUENCE { a Pdv DEFAULT {b 1} }\nEND",
     ),
     (
         "component lists that say nothing about an encoding",
-        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nA ::= [2] EXTERNAL (WITH COMPONENTS { ... })\n"
-        "B Se ::= { WITH COMPONENTS { ... }, ..., WITH COMPONENTS { a (1) } }\nC ::= SEQUENCE { a INTEGER (0..9), "
-        "c C (ALL EXCEPT WITH COMPONENTS { ... }) OPTIONAL }\nSe ::= SEQUENCE { a INTEGER, ... }\n"
-        "D ::= SEQUENCE SIZE (1..4) (WITH COMPONENTS { ... }) OF Se\nE ::= REAL (WITH COMPONENTS { ..., base (2) })\n"
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nA ::= [2] EXTERNAL (WITH COMPONENTS { ..., data-value-descriptor })\n"
+        "B Se ::= { WITH COMPONENTS { ..., a }, ..., WITH COMPONENTS { a (1) } }\nC ::= SEQUENCE { a INTEGER (0..9), "
+        "c C (ALL EXCEPT WITH COMPONENTS { ..., a (1) }) OPTIONAL }\nSe ::= SEQUENCE { a INTEGER, ... }\n"
+        "D ::= SEQUENCE (WITH COMPONENT (WITH COMPONENTS { ..., a })) OF Se\nE ::= REAL (WITH COMPONENTS { ..., base (2) })\n"
         "F ::= [1] EMBEDDED PDV (CONSTRAINED BY { -- a comment -- })\nEND",
     ),
     (
@@ -514,10 +534,11 @@ END
     (
         "parameter lists with governors",
         H + "PT {Type, INTEGER : n} ::= SEQUENCE SIZE (n) OF Type\nT ::= PT { BOOLEAN, 5 }\n"
-        "PV {Type, Type : v} Type ::= v\nCLS ::= CLASS { &id INTEGER }\n"
-        "PC {CLS : objs} ::= SEQUENCE { id CLS.&id ({objs}) }\npo {INTEGER : x} CLS ::= { &id x }\n"
-        "PF {&Kind} ::= SEQUENCE { a INTEGER }\nEND",
+        "pv {Type, Type : v} SEQUENCE OF Type ::= {v}\nCLS ::= CLASS { &id INTEGER }\n"
+        "PC {CLS : Objs} ::= SEQUENCE { id CLS.&id ({Objs}) }\npo {INTEGER : x} CLS ::= { &id x }\nEND",
     ),
+    ("a field for a parameter", H + "PF {&Kind} ::= SEQUENCE { a INTEGER }\nEND"),
+    ("a type template with a value for its body", H + "PV {Type, Type : v} Type ::= v\nEND"),
     ("an identifier where a type belongs", H + "a b c END"),
     (
         "nested and line comments",
@@ -590,6 +611,48 @@ END
     ("minus zero and `<`, and no range", H + "T ::= REAL (-0 <)\nEND"),
     ("minus zero as a size", H + "T ::= IA5String (SIZE (-0..4))\nEND"),
     ("a realnumber as a character", H + "T ::= IA5String (FROM (1.5))\nEND"),
+)
+
+#: The constructs that are no syntax, by name. Every other one is read to its end: one that comes to be refused before
+#: that no longer tests what comes after it.
+NO_SYNTAX = frozenset(
+    " ".join(name.split())
+    for name in """
+    repr escapes in a refusal | a signed zero is no number | a type assigned twice | a value assigned twice | a
+    template and a type of one name | a class and an object set of one name | an exponent with a plus sign | a
+    real zero with a fraction | a real zero with an exponent | a real of two leading zeros | a real with no
+    fraction before its exponent | a control character in a string | a control character in a constraint's
+    string | DEL in a string | a C1 control character in a string | an exception of a type without a value | an
+    exception after a second marker | ALL without EXCEPT | ALL EXCEPT beside another element | ALL EXCEPT after
+    EXCEPT | a marker in parentheses | an exception in parentheses | an exception in a value set | two
+    exclusions in a row | a table constraint on no field | a component list that names nothing | a PATTERN of a
+    number | no element at all | an element of punctuation | MIN alone | MIN for an upper end | an open end
+    without a range | SIZE without its parentheses | WITH after a type | a table constraint with a marker among
+    its sets | CONSTRAINED by nothing | a contents constraint among other elements | one in parentheses |
+    INSTANCE OF with a component relation | an unbraced WITH SYNTAX | unbalanced syntax groups | an EXPORTS that
+    ends in a comma | an IMPORTS that lists nothing from a module | a module that imports from itself | a module
+    imported from twice | a selection of no identifier | an identifier of no arc | an import's identifier of no
+    arc | a module named by a value | a module named by another's value | a module's IRI of no solidus | a
+    module's IRI alone | a type of the module itself by its name | what an IMPORTS clause does not list | an
+    empty IMPORTS clause lists nothing | a universal type misstated | a version number in one bracket alone | a
+    version number beside an addition of no bracket | a version number of 1 | version numbers that do not ascend
+    | a bracket of nothing | a bracket in the root | a bracket after a second marker | three markers | a CHOICE
+    of nothing | a CHOICE of a marker first | a CHOICE with a root after its additions | an enumeration of
+    nothing | an enumeration of a marker first | an enumeration of two markers | named numbers of nothing | a
+    named bit below zero | named bits of nothing | COMPONENTS OF in a CHOICE | COMPONENTS OF in a CHOICE's
+    bracket | an encoding control section | one of XER | two of one reference | one of TAG | one of a reference
+    with a lower-case letter | one that has no end | an assignment after one | one of JER | an XER instruction |
+    a PER instruction | an instruction with no end | one with a bracket inside | one with a version bracket's
+    end | a reference of a lower-case letter | a tag of no number | encoding control as a type | CLASS as a type
+    | a useful class assigned | the other | an object identifier arc of a string | a parameter list with a comma
+    past its last parameter | a field for a parameter | a type template with a value for its body | an
+    identifier where a type belongs | an unterminated block comment | an unterminated string | a bstring of
+    other digits | an hstring of other digits | an hstring of lower-case digits | a suffix of a lower-case
+    letter | the other suffix in lower case | a quoted literal with no suffix | a leading zero | a lone
+    ampersand and a field of no name | no END | white space X.680 does not name | a non-breaking hyphen in a
+    name | an underscore in a name | one at its end | a digit of another script | a letter of another script |
+    an astral character | minus zero and `<`, and no range | the empty text | text after END
+""".split("|")
 )
 
 # A module of the notation's grammar, generated: every construct the printer writes, nested, combined and named in

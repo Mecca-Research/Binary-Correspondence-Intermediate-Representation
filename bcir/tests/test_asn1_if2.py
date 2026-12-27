@@ -687,6 +687,20 @@ def test_the_printed_module_is_a_fixed_point_of_every_case():
     )  # read, not only refused
 
 
+def test_a_construct_is_read_to_its_end_unless_it_is_to_be_refused():
+    """What a construct holds after the first thing the parser refuses tests nothing, on either rail: which ones are
+    refused is written down (`asn1_front_fixtures.NO_SYNTAX`), so that none becomes one of them unnoticed."""
+    from bcir.tests import asn1_front_fixtures as fx
+
+    refused = set()
+    for name, text in fx.CONSTRUCTS:
+        try:
+            parse_module(text, name)
+        except Asn1SyntaxError:
+            refused.add(name)
+    assert refused == fx.NO_SYNTAX, (refused - fx.NO_SYNTAX, fx.NO_SYNTAX - refused)
+
+
 # --- PORT-9's lowering slice: what holding a C++ lowering to the oracle found in the oracle -----------------------------
 
 
