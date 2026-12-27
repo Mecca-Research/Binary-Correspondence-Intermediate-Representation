@@ -501,8 +501,8 @@
    "label": "OB-69 a value set from objects that an encoding sees",
    "expects": "test_a_value_set_from_objects_is_no_constraint_an_encoding_sees",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            parts.append(_constraints.FromObjects(name, None, column, target.table_extensible))\n",
-   "new": "            parts.append(_constraints.Union(tuple(_constraints.SingleValue(cell) if type(cell) is int else cell for cell in column)))\n"
+   "old": "            parts.append(\n                _constraints.FromObjects(name, column=column, extensible=target.table_extensible)\n            )\n",
+   "new": "            parts.append(\n                _constraints.Union(\n                    tuple(c if isinstance(c, _constraints.Constraint) else _constraints.SingleValue(c) for c in column)\n                )\n            )\n"
   },
   {
    "label": "OB-70 a set of no object",
@@ -578,15 +578,15 @@
    "label": "OB-80 a value set as a cell, matched as a value",
    "expects": "test_the_checker_holds_a_value_to_its_column",
    "path": "bcir/asn1/admit.py",
-   "old": "        if isinstance(cell, _c.Constraint):\n            return _admits(cell, value)\n        if _same_single",
-   "new": "        if False:\n            return _admits(cell, value)\n        if _same_single"
+   "old": "            self.admits(cell, value, kind)\n            if isinstance(cell, _c.Constraint)\n            else _same(cell, value, kind, self.rule)\n",
+   "new": "            _same(cell, value, kind, self.rule)\n"
   },
   {
-   "label": "OB-81 two values with parts, told apart by their spelling",
+   "label": "OB-81 a value with parts not told from its column's",
    "expects": "test_the_checker_holds_a_value_to_its_column",
    "path": "bcir/asn1/admit.py",
-   "old": "        if kind is not None:\n            return _one_value(kind, (cell, _written(rule)), (value, rule))\n",
-   "new": ""
+   "old": "    if kind is not None and not isinstance(kind, Primitive):\n        return _one_value(kind, (want, _written(rule)), (value, rule))\n",
+   "new": "    if kind is not None and not isinstance(kind, Primitive):\n        return None\n"
   },
   {
    "label": "OB-82 an open type's value that is not its row's",
@@ -781,8 +781,8 @@
    "label": "OB-109 a refusal of another module's laid to the one that came to it",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if owner.lowered_for is self.lowered_for:\n                raise\n",
-   "new": "            if owner is not None:\n                raise\n"
+   "old": "        with owner._refusing_its_own():\n            yield\n",
+   "new": "        yield\n"
   },
   {
    "label": "OB-110 a module told that it imports itself",

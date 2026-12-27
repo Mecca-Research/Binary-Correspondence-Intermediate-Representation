@@ -1,0 +1,811 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_corpus:test_the_inventory_holds_what_a_constraint_only_names",
+  "bcir.tests.test_asn1_recursion:test_a_type_leads_back_to_itself_only_through_a_reference",
+  "bcir.tests.test_asn1_recursion:test_the_tags_over_a_reference_to_a_reference_are_those_of_x690_8_14",
+  "bcir.tests.test_asn1_subtypes:test_a_constraint_names_only_values_that_the_ones_before_it_leave",
+  "bcir.tests.test_asn1_subtypes:test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
+  "bcir.tests.test_asn1_subtypes:test_a_refusal_is_of_the_definition_that_is_wrong",
+  "bcir.tests.test_asn1_subtypes:test_a_string_has_the_values_that_the_clauses_leave_it",
+  "bcir.tests.test_asn1_subtypes:test_a_value_is_read_once_the_constraints_on_its_type_are",
+  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_x680:test_what_a_permitted_alphabet_and_a_contained_subtype_keep",
+  "bcir.tests.test_asn1_x680_values:test_a_refusal_says_what_is_wrong_and_where",
+  "bcir.tests.test_asn1_x680_values:test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
+  "bcir.tests.test_asn1_x680_values:test_each_value_has_the_verdict_of_its_clause",
+  "bcir.tests.test_asn1_x680_values:test_the_text_of_a_constraint_has_its_values_as_x680_writes_them",
+  "bcir.tests.test_asn1_x681:test_a_field_whose_type_is_a_column_takes_values_in_both",
+  "bcir.tests.test_asn1_x681:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_x681:test_modules_say_one_thing_in_any_order",
+  "bcir.tests.test_asn1_x682:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_x682:test_modules_that_are_none_are_refused_in_any_order"
+ ],
+ "faults": [
+  {
+   "label": "SB-1 a tagged type as a contained subtype unread",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            or self.at_punct(\"[\")\n        ):\n            return self._contained_type()\n",
+   "new": "        ):\n            return self._contained_type()\n"
+  },
+  {
+   "label": "SB-2 an extension marker with no values before it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at_punct(\"...\"):\n            raise self.error(\"a set of values has values before `...` (X.680 50.1)\")\n",
+   "new": "        if self.accept(\"punct\", \"...\"):\n            return constraints.Extensible(constraints.ValueRange(None, None), None)\n"
+  },
+  {
+   "label": "SB-3 a value of an open type taken for a constraint on one",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at_punct(\":\"):  # `Type : Value`, a value of an open type (X.681 14.6)\n",
+   "new": "        if self.accept(\"punct\", \":\") and self.parse_value() is None:\n"
+  },
+  {
+   "label": "SB-4 a general constraint within an inner one beside other elements",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if _holds_general(read) and not isinstance(read, constraints.Unmodelled):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-5 a general constraint within an inner one forgotten",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        self._general = _holds_general(self.parse_inner_constraint()) or self._general\n",
+   "new": "        self.parse_inner_constraint()\n"
+  },
+  {
+   "label": "SB-6 a general constraint of one component forgotten with the next",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        self._general = _holds_general(self.parse_inner_constraint()) or self._general\n",
+   "new": "        self._general = _holds_general(self.parse_inner_constraint())\n"
+  },
+  {
+   "label": "SB-7 PATTERN with a value of any type",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if not (self.at(\"cstring\") or self.at(\"identifier\") or self._external_value()):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-8 a component list of `...` alone",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if partial:\n            self.expect_punct(\",\")\n",
+   "new": "        if partial and not self.accept(\"punct\", \",\"):\n            self.expect_punct(\"}\")\n            return partial, []\n"
+  },
+  {
+   "label": "SB-9 a set of objects told as a value that does not end",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                    raise self.error(_NO_OBJECTS, self.tokens[start]) from None\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "SB-10 an at-notation in an inner constraint told as something else",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        except _UnreadRelation:  # nor is one in a value\n            raise\n",
+   "new": ""
+  },
+  {
+   "label": "SB-11 a CHOICE value is an identifier in a constraint",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if self.at_punct(\":\"):  # `identifier : Value`\n                return self._kept(start, self.parse_value_element)\n",
+   "new": ""
+  },
+  {
+   "label": "SB-12 SETTINGS with anything after it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            self.expect(\"cstring\")\n        elif self.at_word(\"COMPONENT\", 1):\n",
+   "new": "            self.take()\n        elif self.at_word(\"COMPONENT\", 1):\n"
+  },
+  {
+   "label": "SB-13 a value that stands alone with an open end",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if lower_open or low is None:\n                raise self.error(_ONLY_IN_A_RANGE)\n            return constraints.SingleValue(low)\n        upper_open = bool(self.accept(\"punct\", \"<\"))\n        high = None if self.at_word(\"MAX\") else self._element_value()\n",
+   "new": "            return constraints.SingleValue(low)\n        upper_open = bool(self.accept(\"punct\", \"<\"))\n        high = None if self.at_word(\"MAX\") else self._element_value()\n"
+  },
+  {
+   "label": "SB-14 a table constraint in an inner one unread",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            self.index = start\n            table = self._parse_table_constraint()\n            if table is None:\n                raise\n            return table\n",
+   "new": "            raise\n"
+  },
+  {
+   "label": "SB-20 a SIZE counts the octets that hold a bit string",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return value.bit_length\n    if isinstance(value, (str,",
+   "new": "        return len(value.octets)\n    if isinstance(value, (str,"
+  },
+  {
+   "label": "SB-21 a range from MIN to MAX has no string",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if self == ValueRange():\n",
+   "new": "        if self == ValueRange() and not isinstance(value, str):\n"
+  },
+  {
+   "label": "SB-22 what EXCEPT takes away has its additions with it",
+   "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        excluded = without_extension(self.excluded)\n        return not is_modelled(excluded)",
+   "new": "        excluded = self.excluded\n        return not is_modelled(excluded)"
+  },
+  {
+   "label": "SB-23 a marker behind EXCEPT stays when its type is constrained",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return Except(base, without_extension(constraint.excluded))\n",
+   "new": "        return Except(base, constraint.excluded)\n"
+  },
+  {
+   "label": "SB-24 a marker behind EXCEPT unseen",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if not _marked(constraint, behind=True):\n        return constraint\n",
+   "new": "    if not _marked(constraint):\n        return constraint\n"
+  },
+  {
+   "label": "SB-25 a SIZE in a FROM has the characters of strings of one",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return any(most is None or most > 0 for _least, most in _integers(inner.inner, False))\n",
+   "new": "        return bool(_both(_integers(inner.inner, False), ((1, 1),)))\n"
+  },
+  {
+   "label": "SB-26 an extensible SIZE in a FROM has every character",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return any(most is None or most > 0 for _least, most in _integers(inner.inner, False))\n",
+   "new": "        return any(most is None or most > 0 for _least, most in _integers(inner.inner, True))\n"
+  },
+  {
+   "label": "SB-27 what two longer strings share told by their characters",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return None if left and not _characters_told(inner) else left\n",
+   "new": "        return left\n"
+  },
+  {
+   "label": "SB-28 a character that a longer string loses is lost",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if excluded and not _characters_told(inner):\n            excluded = None\n",
+   "new": ""
+  },
+  {
+   "label": "SB-29 the characters of a contained type are not told",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return character_admitted(inner.inner, ch)  # what a contained subtype has\n",
+   "new": "        return None\n"
+  },
+  {
+   "label": "SB-30 a SIZE holds every string of one character",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return bool(_both(_integers(part.inner, False), ((1, 1),)))\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "SB-31 a union in an intersection told by its characters",
+   "expects": "test_a_string_has_the_values_that_the_clauses_leave_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return not isinstance(part, (SingleValue, Union)) and _characters_told(part)\n",
+   "new": "    return not isinstance(part, SingleValue) and _characters_told(part)\n"
+  },
+  {
+   "label": "SB-32 a longer string in an intersection told by its characters",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return not isinstance(part, (SingleValue, Union)) and _characters_told(part)\n",
+   "new": "    return not isinstance(part, Union) and _characters_told(part)\n"
+  },
+  {
+   "label": "SB-33 a string of two characters is one of one",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return isinstance(inner.value, str) and len(inner.value) == 1\n",
+   "new": "        return isinstance(inner.value, str)\n"
+  },
+  {
+   "label": "SB-34 a character nobody can tell keeps a string out",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            character_admitted(self.inner, ch) is not False for ch in set(value)\n",
+   "new": "            character_admitted(self.inner, ch) for ch in set(value)\n"
+  },
+  {
+   "label": "SB-35 a FROM of which not each character is told is evaluated",
+   "expects": "test_a_constraint_names_only_values_that_the_ones_before_it_leave",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return is_modelled(constraint.inner) and _characters_told(constraint.inner)\n",
+   "new": "        return is_modelled(constraint.inner)\n"
+  },
+  {
+   "label": "SB-36 a string that is left no character has no value",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if _no_character(constraint, universal) and not _both(constraint.sizes(), ((0, 0),)):\n",
+   "new": "    if _no_character(constraint, universal):\n"
+  },
+  {
+   "label": "SB-37 a string that is left no character has one whatever its size",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if _no_character(constraint, universal) and not _both(constraint.sizes(), ((0, 0),)):\n        return True\n",
+   "new": ""
+  },
+  {
+   "label": "SB-38 a type of the empty string alone read",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if universal is not None and _no_character(constraint, universal):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "SB-39 a constraint may name the additions of the type it is on",
+   "expects": "test_a_constraint_names_only_values_that_the_ones_before_it_leave",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    root = None if parent is None else without_extension(parent)\n    for value in written(later):\n",
+   "new": "    root = parent\n    for value in written(later):\n"
+  },
+  {
+   "label": "SB-40 a constraint may name an addition of its type's own definition",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if added(value) or not (root is None or root.permits(value)):\n",
+   "new": "        if not (root is None or root.permits(value)):\n"
+  },
+  {
+   "label": "SB-41 a quote in a string's text not doubled",
+   "expects": "test_the_text_of_a_constraint_has_its_values_as_x680_writes_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            parts.append('\"' + run.replace('\"', '\"\"') + '\"')\n",
+   "new": "            parts.append('\"' + run + '\"')\n"
+  },
+  {
+   "label": "SB-42 a control character in a string's text as it is",
+   "expects": "test_the_text_of_a_constraint_has_its_values_as_x680_writes_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if _CONTROL.match(run):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-43 the cells of an IA5String for a character of a wider type",
+   "expects": "test_the_text_of_a_constraint_has_its_values_as_x680_writes_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            cells = (code >> 4, code & 15) if value.isascii() else (0, 0, 0, code)\n",
+   "new": "            cells = (code >> 4, code & 15)\n"
+  },
+  {
+   "label": "SB-44 the text of a string of several parts without its braces",
+   "expects": "test_the_text_of_a_constraint_has_its_values_as_x680_writes_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return f\"{{ {' , '.join(parts)} }}\" if len(parts) > 1 else \"\".join(parts) or '\"\"'\n",
+   "new": "    return \"\".join(parts) or '\"\"'\n"
+  },
+  {
+   "label": "SB-45 a bit string in the text of a constraint by its octets",
+   "expects": "test_the_text_of_a_constraint_has_its_values_as_x680_writes_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return f\"'{''.join(str(value[at]) for at in range(value.bit_length))}'B\"\n",
+   "new": "        return f\"'{value.octets.hex().upper()}'H\"\n"
+  },
+  {
+   "label": "SB-46 a CHOICE value in the text of a constraint as a list",
+   "expects": "test_the_text_of_a_constraint_has_its_values_as_x680_writes_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if value and isinstance(value[0], str):\n            return f\"{value[0]} : {_render(value[1])}\"\n",
+   "new": ""
+  },
+  {
+   "label": "SB-47 a type constraint's text has the name that its type was given",
+   "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return f\"({self.name})\"\n",
+   "new": "        return f\"({self.type.name})\"\n"
+  },
+  {
+   "label": "SB-48 the two of a type constraint one, whichever types they name",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    called: str = \"\"\n    name: str = field(default=\"\", compare=False)\n",
+   "new": "    called: str = field(default=\"\", compare=False)\n    name: str = field(default=\"\", compare=False)\n"
+  },
+  {
+   "label": "SB-49 the parts of a component list no elements of the constraint",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    elif isinstance(constraint, WithComponents):\n        parts = tuple(inner for _name, inner, _word in constraint.components)\n",
+   "new": ""
+  },
+  {
+   "label": "SB-50 what constrains the elements of a list no element of the constraint",
+   "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    elif isinstance(constraint, (Size, PermittedAlphabet, WithComponent)):\n        parts = (constraint.inner,)\n    elif isinstance(constraint, WithComponents):",
+   "new": "    elif isinstance(constraint, (Size, PermittedAlphabet)):\n        parts = (constraint.inner,)\n    elif isinstance(constraint, WithComponents):"
+  },
+  {
+   "label": "SB-60 a type under two constraints is one of its own",
+   "expects": "test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
+   "path": "bcir/asn1/schema.py",
+   "old": "    made.unconstrained = kind.unconstrained or kind\n",
+   "new": "    made.unconstrained = kind\n"
+  },
+  {
+   "label": "SB-61 a tag waits for the constraints on what it is over",
+   "expects": "test_a_refusal_is_of_the_definition_that_is_wrong",
+   "path": "bcir/asn1/schema.py",
+   "old": "        shown, kind = None, self\n        for _ in range(MAX_RECURSION):\n            kind = kind.defined()\n",
+   "new": "        shown, kind = None, self\n        for _ in range(MAX_RECURSION):\n            kind = kind.resolved()\n"
+  },
+  {
+   "label": "SB-62 the tag of a reference waits for the constraints on its type",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "            return kind\n        kind = kind.defined()\n",
+   "new": "            return kind\n        kind = kind.resolved()\n"
+  },
+  {
+   "label": "SB-63 an implicit tag over a reference is constructed",
+   "expects": "test_the_tags_over_a_reference_to_a_reference_are_those_of_x690_8_14",
+   "path": "bcir/asn1/schema.py",
+   "old": "                return below if shown is None else Tag(*shown, below.constructed)\n",
+   "new": "                return below if shown is None else Tag(*shown, True)\n"
+  },
+  {
+   "label": "SB-64 the innermost of several implicit tags shown",
+   "expects": "test_the_tags_over_a_reference_to_a_reference_are_those_of_x690_8_14",
+   "path": "bcir/asn1/schema.py",
+   "old": "            if kind.tags and shown is None:\n",
+   "new": "            if kind.tags:\n"
+  },
+  {
+   "label": "SB-70 a constraint on a type still being built refused",
+   "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if self._shared.waits:\n            raise _Wait(_awaited(reference))\n",
+   "new": ""
+  },
+  {
+   "label": "SB-72 what is read within what waits, waits by its own",
+   "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        finally:\n            self._shared.waits = outer\n",
+   "new": "        finally:\n            self._shared.waits = False\n"
+  },
+  {
+   "label": "SB-73 what waits for a type read again only when all the types are there",
+   "expects": "test_a_value_is_read_once_the_constraints_on_its_type_are",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if self._shared.entered and not how.needs.ready():\n                return None\n",
+   "new": "            if self._shared.entered:\n                return None\n"
+  },
+  {
+   "label": "SB-74 what waits is laid to the module that comes to it",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with self._refusing_its_own():\n                there = isinstance(built, Reference) and built.ready()\n",
+   "new": "            with contextlib.nullcontext():\n                there = isinstance(built, Reference) and built.ready()\n"
+  },
+  {
+   "label": "SB-75 a tag over a type that waits for a constraint loses the constraint",
+   "expects": "test_a_refusal_is_of_the_definition_that_is_wrong",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if built.narrowed:  # the two name one type, which the other makes\n                forward.narrowed, forward.how = True, built.how\n",
+   "new": ""
+  },
+  {
+   "label": "SB-76 a type that waits for a constraint asked before it is there",
+   "expects": "test_a_constraint_says_one_thing_in_every_order_of_the_assignments",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self.resolved() if self.how is None or super().ready() else self.how.of\n",
+   "new": "        return self.resolved()\n"
+  },
+  {
+   "label": "SB-77 a reference to a refused type is followed",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if refusal is not None and not super().ready():\n            raise refusal\n",
+   "new": ""
+  },
+  {
+   "label": "SB-79 the copy of a reference forgets whose type it names",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            forward.building = getattr(built, \"building\", None)\n        else:\n",
+   "new": "        else:\n"
+  },
+  {
+   "label": "SB-80 a tagged reference forgets whose type it names",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            forward.building = getattr(built, \"building\", None)\n            if built.narrowed:",
+   "new": "            if built.narrowed:"
+  },
+  {
+   "label": "SB-81 what a type waits for is no refusal of it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not isinstance(exc, _Wait):\n                laid = isinstance(exc, (SiblingRefused, _NotAtHand))\n",
+   "new": "            if True:\n                laid = isinstance(exc, (SiblingRefused, _NotAtHand))\n"
+  },
+  {
+   "label": "SB-82 a constrained CHOICE refused in the schema's own words",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _refusing(lambda: subtype(built, combined))\n",
+   "new": "        return subtype(built, combined)\n"
+  },
+  {
+   "label": "SB-84 an inner constraint that holds itself taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if held and any(e is made for e in _constraints.elements(constraint) for made in held):\n                raise Asn1SemanticError(itself)\n",
+   "new": ""
+  },
+  {
+   "label": "SB-85 a value read by a type that its constraint is still to be read on",
+   "expects": "test_a_value_is_read_once_the_constraints_on_its_type_are",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(kind, Primitive) and kind.universal in (Universal.BIT_STRING, Universal.REAL):\n            kind = _as_far(built)\n",
+   "new": ""
+  },
+  {
+   "label": "SB-86 a value waits for each constraint on its type",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        kind = _defined(built)\n        if isinstance(kind, Primitive) and kind.universal in (Universal.BIT_STRING, Universal.REAL):\n",
+   "new": "        kind = _as_far(built)\n        if isinstance(kind, Primitive) and kind.universal in (Universal.BIT_STRING, Universal.REAL):\n"
+  },
+  {
+   "label": "SB-87 a user-defined constraint's parameters wait for nothing",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._do(functools.partial(self._hold_parameters, constraint, label))\n",
+   "new": "                self._hold_parameters(constraint, label)\n"
+  },
+  {
+   "label": "SB-88 an inner constraint waits for nothing",
+   "expects": "test_a_refusal_is_of_the_definition_that_is_wrong",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(kind, Reference) or self._tried(\n            lambda: made.complete(*at, self._inner_constraint(text, kind, where, scope))\n        ):\n",
+   "new": "        if isinstance(kind, Reference) or made.complete(\n            *at, self._inner_constraint(text, kind, where, scope)\n        ):\n"
+  },
+  {
+   "label": "SB-90 a value set on a type with parts compared with the constraints before it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not isinstance(kind, Primitive) or (kind.universal == Universal.BIT_STRING and kind.numbers):\n        return False\n",
+   "new": "    if not isinstance(kind, Primitive):\n        return kind is not None\n    if kind.universal == Universal.BIT_STRING and kind.numbers:\n        return False\n"
+  },
+  {
+   "label": "SB-91 a bit string with named bits compared with the constraints before it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not isinstance(kind, Primitive) or (kind.universal == Universal.BIT_STRING and kind.numbers):\n",
+   "new": "    if not isinstance(kind, Primitive):\n"
+  },
+  {
+   "label": "SB-92 the strings of a type not held to the constraints before one",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return kind.universal in _TOLD_APART or is_restricted_string(kind.universal)\n",
+   "new": "    return kind.universal in _TOLD_APART\n"
+  },
+  {
+   "label": "SB-93 an item among an enumeration's additions named in a constraint",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return any(value == number for _, number in kind.enum_extension or ())\n",
+   "new": "        return False\n"
+  },
+  {
+   "label": "SB-94 an alternative among a CHOICE's additions named in a constraint",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return any(part.extension and part.name == value[0] for part in kind.alternatives)\n",
+   "new": "        return False\n"
+  },
+  {
+   "label": "SB-95 a component among a SEQUENCE's additions named in a constraint",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            part.extension and part.name in value for part in flat_components(kind.components)\n",
+   "new": "            part.extension and part.name in value for part in kind.components\n"
+  },
+  {
+   "label": "SB-96 a constraint held to the type alone, not to the constraints before it",
+   "expects": "test_a_constraint_names_only_values_that_the_ones_before_it_leave",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            parent = serial([inner, *resolved[:index]]) if _told_apart(kind) else None\n",
+   "new": "            parent = serial([inner]) if _told_apart(kind) else None\n"
+  },
+  {
+   "label": "SB-100 a component list with a component that is not there",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if part is None:\n                raise Asn1SemanticError(\n                    f\"{said} names {name!a}, and {kind.name} has no such {what} (X.680 51.8.6)\"\n                )\n",
+   "new": "            if part is None:\n                continue\n"
+  },
+  {
+   "label": "SB-101 a component listed twice",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if name in seen:\n                raise Asn1SemanticError(f\"{said} names {name!a} twice (X.680 51.8.6)\")\n",
+   "new": ""
+  },
+  {
+   "label": "SB-102 the components of a SEQUENCE listed in any order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(kind, Sequence) and order[name] < last:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SB-103 the components of a SET listed in its order alone",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(kind, Sequence) and order[name] < last:\n",
+   "new": "            if order[name] < last:\n"
+  },
+  {
+   "label": "SB-104 OPTIONAL said of an alternative",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if chosen and word == \"OPTIONAL\":\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SB-105 two alternatives that are both to be there",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if present is not None:\n                    raise Asn1SemanticError(\n                        f\"{said} has PRESENT for",
+   "new": "                if False:\n                    raise Asn1SemanticError(\n                        f\"{said} has PRESENT for"
+  },
+  {
+   "label": "SB-106 PRESENT said of a component that is always there",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if word and not chosen and not (part.origin or part).optional:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SB-107 PRESENT refused on an OPTIONAL component of a version bracket",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if word and not chosen and not (part.origin or part).optional:\n",
+   "new": "            if word and not chosen and not part.optional:\n"
+  },
+  {
+   "label": "SB-108 a mandatory component of a version bracket taken as OPTIONAL",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if word and not chosen and not (part.origin or part).optional:\n",
+   "new": "            if word and not chosen and not part.optional and not part.origin:\n"
+  },
+  {
+   "label": "SB-109 an inner constraint not held to what its type leaves",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        whole = _constraints.serial([getattr(kind, \"constraint\", None), read])\n",
+   "new": "        whole = read\n"
+  },
+  {
+   "label": "SB-110 a table constraint in an inner one taken for a user-defined one",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(constraint, ast.TableConstraintNode):\n            raise Asn1SemanticError(\n                f\"{where}: a table constraint in an inner type constraint is one this compiler does \"\n",
+   "new": "        if isinstance(constraint, ast.TableConstraintNode):\n            return None\n            raise Asn1SemanticError(\n                f\"{where}: a table constraint in an inner type constraint is one this compiler does \"\n"
+  },
+  {
+   "label": "SB-111 a contents constraint within an inner one beside another constraint",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if holds or (contents and getattr(kind, \"constraint\", None)):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-112 a user-defined constraint within an inner one unread",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._hold_parameters(constraint, where)\n            return None\n",
+   "new": "            return None\n"
+  },
+  {
+   "label": "SB-113 the rules of a contents constraint within an inner one forgotten",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return _constraints.Containing(contained, *called, encoded_by)\n",
+   "new": "            return _constraints.Containing(contained, *called, None)\n"
+  },
+  {
+   "label": "SB-114 a pattern read by the type that it is on",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                expression = _constraints.SingleValue(self.value(written, _A_PATTERN, label))\n",
+   "new": "                expression = _constraints.SingleValue(self.value(written, kind, label))\n"
+  },
+  {
+   "label": "SB-115 NULL on an open type is a value",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if node.text == \"NULL\" and isinstance(kind, OpenType):\n                return _constraints.TypeReference(node.text, node.scope)  # its TypeConstraint\n",
+   "new": ""
+  },
+  {
+   "label": "SB-116 a constraint in a SIZE that only its type can read, unread",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return _constraints.Size(self._kept_constraint(node.inner, _INTEGER, None, label))\n",
+   "new": "                return node\n"
+  },
+  {
+   "label": "SB-117 a single value on an open type",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(kind, OpenType):\n                raise Asn1SemanticError(\n                    f\"{label}: an open type takes a type as its constraint, and no value (X.680 51.1, \"\n                    f\"51.6)\"\n                )\n",
+   "new": ""
+  },
+  {
+   "label": "SB-120 a contained subtype of two definitions taken for one of one",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not isinstance(parent, Reference) and not _of_one_definition(parent, target):\n",
+   "new": "        if not isinstance(parent, Reference) and type(parent) is not type(target):\n"
+  },
+  {
+   "label": "SB-121 enumerations of one shape one type whatever their items",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return one.universal == other.universal and items[0] == items[1]\n",
+   "new": "        return one.universal == other.universal\n"
+  },
+  {
+   "label": "SB-122 a contained subtype on a type that takes none",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if pdv_name(built) is not None:\n            raise Asn1SemanticError(\n                f\"{label}: contained subtype {name} constrains",
+   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: contained subtype {name} constrains"
+  },
+  {
+   "label": "SB-123 a contained subtype held to what the constraint before a FROM leaves",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            governing = None if context == \"alphabet\" else parent\n",
+   "new": "            governing = parent\n"
+  },
+  {
+   "label": "SB-124 the characters of a contained type in a FROM named by a FROM",
+   "expects": "test_what_a_permitted_alphabet_and_a_contained_subtype_keep",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if context == \"alphabet\" and isinstance(one, _constraints.PermittedAlphabet):\n                return one.inner  # its values' characters, as FROM itself reads them\n",
+   "new": ""
+  },
+  {
+   "label": "SB-125 a FROM that takes its values from objects read",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if context != \"value\":\n                raise Asn1SemanticError(\n                    f\"{label}: {name} takes its values",
+   "new": "            if False:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} takes its values"
+  },
+  {
+   "label": "SB-126 a type in a constraint called by what it was built as",
+   "expects": "test_a_refusal_says_what_is_wrong_and_where",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return key, _reference_name(node) or _render_name(_beneath(node))\n",
+   "new": "        return key, \"\"\n"
+  },
+  {
+   "label": "SB-127 an object with a type in a value set is one by what its type looks like",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    typed = (_constraints.OfType, _constraints.WithComponent, _constraints.WithComponents)\n",
+   "new": "    typed = ()\n"
+  },
+  {
+   "label": "SB-128 an object with an inner constraint in a value set is one by its content",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    typed = (_constraints.OfType, _constraints.WithComponent, _constraints.WithComponents)\n",
+   "new": "    typed = (_constraints.OfType,)\n"
+  },
+  {
+   "label": "SB-129 every value set from objects is one by its notation",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    typed = (_constraints.OfType, _constraints.WithComponent, _constraints.WithComponents)\n",
+   "new": "    typed = (_constraints.Unevaluated,)\n"
+  },
+  {
+   "label": "SB-130 the types that a constraint names are not types the module holds",
+   "expects": "test_a_type_leads_back_to_itself_only_through_a_reference",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return [*held, *_constraints.types_in(getattr(node, \"constraint\", None)), *_leads_to(node)]\n",
+   "new": "    return [*held, *_leads_to(node)]\n"
+  },
+  {
+   "label": "SB-131 a range on a type that has no order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                alphabet or universal in (Universal.INTEGER, Universal.REAL),\n",
+   "new": "                True,\n"
+  },
+  {
+   "label": "SB-136 a range in a FROM of a type whose characters have no order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                not alphabet or universal in _constraints.BY_CHARACTERS,\n",
+   "new": "                True,\n"
+  },
+  {
+   "label": "SB-132 a FROM in a FROM",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        elif alphabet and isinstance(\n            node, (_constraints.PermittedAlphabet, _constraints.Unmodelled)\n        ):\n",
+   "new": "        elif False:\n"
+  },
+  {
+   "label": "SB-133 a component list on a type without components",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                (\"WITH COMPONENTS \", fielded, \"a type with components\", \"51.8.5\"),\n",
+   "new": ""
+  },
+  {
+   "label": "SB-134 WITH COMPONENT on a type that is no list",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                (\"WITH COMPONENT \", lists, \"a SEQUENCE OF or a SET OF\", \"51.8.4\"),\n",
+   "new": ""
+  },
+  {
+   "label": "SB-135 PATTERN on a type that is no string",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                (\"PATTERN \", strings, \"a restricted character string\", \"51.9\"),\n",
+   "new": ""
+  },
+  {
+   "label": "SB-203 the types a constraint names not in the inventory",
+   "expects": "test_the_inventory_holds_what_a_constraint_only_names",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            if isinstance(element, _constraints.OfType) and element.type is not None:\n                out += f\"<{sub(element.type)}>\"\n            elif",
+   "new": "            if"
+  },
+  {
+   "label": "SB-204 the values a constraint takes from objects not in the inventory",
+   "expects": "test_the_inventory_holds_what_a_constraint_only_names",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            elif isinstance(element, _constraints.FromObjects):\n                out += among(element.column, element.extensible)\n",
+   "new": ""
+  },
+  {
+   "label": "SB-205 what a value set names not in the inventory",
+   "expects": "test_the_inventory_holds_what_a_constraint_only_names",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return _value(v) + (beyond(v) if isinstance(v, _constraints.Constraint) else \"\")\n",
+   "new": "        return _value(v)\n"
+  },
+  {
+   "label": "SB-206 a constraint on a type that contains it not in the inventory",
+   "expects": "test_the_inventory_holds_what_a_constraint_only_names",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    under = kind.resolved() if isinstance(kind, s.Reference) and kind.narrowed else kind\n",
+   "new": "    under = kind\n"
+  }
+ ]
+}

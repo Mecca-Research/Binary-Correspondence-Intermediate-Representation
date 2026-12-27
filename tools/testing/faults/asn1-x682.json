@@ -10,7 +10,7 @@
   "bcir.tests.test_asn1_x682:test_each_dot_is_one_level_whatever_the_level_is",
   "bcir.tests.test_asn1_x682:test_a_relation_is_with_the_component_its_names_lead_to",
   "bcir.tests.test_asn1_x682:test_a_type_in_the_rows_of_its_own_relation_is_a_type_like_others",
-  "bcir.tests.test_asn1_x682:test_a_constraint_no_encoding_sees_ends_the_extensibility_of_those_before_it",
+  "bcir.tests.test_asn1_x682:test_only_a_subtype_constraint_ends_the_extensibility_of_those_before_it",
   "bcir.tests.test_asn1_x682:test_a_string_of_a_module_that_has_no_notation_has_the_constraint_of_its_type",
   "bcir.tests.test_asn1_x682_values:test_a_value_is_held_to_the_rows_its_related_components_select"
  ],
@@ -159,15 +159,15 @@
    "label": "TK-21 a constraint on a type with a contents constraint",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        held = getattr(built, \"contains\", None) or getattr(built, \"encoded_by\", None)\n",
-   "new": "        held = None\n"
+   "old": "        held = (\n            getattr(built, \"contains\", None)\n            or getattr(built, \"encoded_by\", None)\n            or _contents_among(before)\n        )\n",
+   "new": "        held = _contents_among(before)\n"
   },
   {
    "label": "TK-22 a user-defined constraint's parameters name anything",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if isinstance(constraint, ast.UserDefinedConstraintNode):\n                self._hold_parameters(constraint, label)\n",
-   "new": "            if isinstance(constraint, ast.UserDefinedConstraintNode):\n                pass\n"
+   "old": "                self._do(functools.partial(self._hold_parameters, constraint, label))\n",
+   "new": "                pass\n"
   },
   {
    "label": "TK-23 a value in a user-defined constraint of any type",
@@ -275,11 +275,18 @@
    "new": "        return None\n"
   },
   {
-   "label": "TK-38 a constraint no encoding sees leaves the series",
-   "expects": "test_a_constraint_no_encoding_sees_ends_the_extensibility_of_those_before_it",
+   "label": "TK-38 a subtype constraint no encoding sees leaves the series",
+   "expects": "test_only_a_subtype_constraint_ends_the_extensibility_of_those_before_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        applied = [\n            None if isinstance(c, unseen) else c\n            for c in applied\n            if real or not component_lists_only(c)\n        ]\n",
-   "new": "        applied = [\n            c\n            for c in applied\n            if not isinstance(c, unseen) and (real or not component_lists_only(c))\n        ]\n"
+   "old": "        applied = [c for c in applied if not isinstance(c, _GENERAL)]\n",
+   "new": "        applied = [c for c in applied if not isinstance(c, (*_GENERAL, _constraints.Unevaluated))]\n"
+  },
+  {
+   "label": "TK-72 a user-defined constraint in the series of the subtype constraints",
+   "expects": "test_only_a_subtype_constraint_ends_the_extensibility_of_those_before_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        applied = [c for c in applied if not isinstance(c, _GENERAL)]\n",
+   "new": "        noted = _constraints.Unmodelled(\"CONSTRAINED BY {}\")\n        applied = [noted if isinstance(c, ast.UserDefinedConstraintNode) else c for c in applied]\n        applied = [c for c in applied if not isinstance(c, _GENERAL)]\n"
   },
   {
    "label": "TK-39 no dot names a component of the innermost structure",
@@ -439,8 +446,8 @@
    "label": "TK-61 a value's relation not seen as a way back to its type",
    "expects": "test_a_type_in_the_rows_of_its_own_relation_is_a_type_like_others",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    return _leads_to(node) if relation is None else [relation.table, *_leads_to(node)]\n",
-   "new": "    return _leads_to(node)\n"
+   "old": "    held = [] if relation is None else [relation.table]\n",
+   "new": "    held = []\n"
   },
   {
    "label": "TK-62 INSTANCE OF has a value of any row's type",

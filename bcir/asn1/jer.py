@@ -347,10 +347,11 @@ def _filed_under(target):
     """The object an instruction on `target` is filed under. A version bracket's member as the
     enclosing type sees it may be a copy (`flat_components`); its instructions are filed under
     the member the bracket holds (`Component.origin`), the one a schema names -- otherwise a
-    NAME on a mandatory member would be filed under one object and looked up under another."""
-    if isinstance(target, Component) and target.origin is not None:
-        return target.origin
-    return target
+    NAME on a mandatory member would be filed under one object and looked up under another. One on
+    a type is one on it under each constraint that no encoding shows too (`schema.subtype`)."""
+    if isinstance(target, Component):
+        return target.origin or target
+    return getattr(target, "unconstrained", None) or target
 
 
 def _instruction(opts: "_Opts", target, category: type):

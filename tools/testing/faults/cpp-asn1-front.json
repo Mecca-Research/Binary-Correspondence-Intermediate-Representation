@@ -12,7 +12,8 @@
   "bcir.tests.test_cpp_asn1_front:test_the_depth_bound_is_declared_where_it_falls",
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_contracts_hold",
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
-  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does"
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_subtype_constraints_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -513,11 +514,11 @@
    "new": "      static_cast<void>(templates(names[k]));\n"
   },
   {
-   "label": "AP25 a skipped element runs past its brace",
+   "label": "AP25 an element kept as its text runs past its brace",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      } else if (at_punct(\")\") || at_punct(\"}\")) {",
-   "new": "      } else if (at_punct(\")\")) {"
+   "old": "    n->a = raw_span(start, i_);\n    n->f = general;\n",
+   "new": "    n->a = raw_span(start, i_ + 1);\n    n->f = general;\n"
   },
   {
    "label": "AP26 a name assigned twice taken",
@@ -705,8 +706,8 @@
    "label": "AP52 the actuals of an endpoint lost",
    "expects": "test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      if (instance) out = raw_span(start, i_);\n      return true;\n    }\n    return within_ == Within::Alphabet",
-   "new": "      if (instance && start < i_) out = instance->a;\n      return true;\n    }\n    return within_ == Within::Alphabet"
+   "old": "      if (instance) out = raw_span(start, i_);\n      return true;\n    }\n    return false;\n",
+   "new": "      if (instance && start < i_) out = instance->a;\n      return true;\n    }\n    return false;\n"
   },
   {
    "label": "AP53 a field taken for a value in an exception specification",
@@ -798,6 +799,48 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "        if (accept_punct(\":\")) {\n          Node *v = node(T::VOpen);\n",
    "new": "        if (accept_punct(\":\") && !at_punct(\"}\")) {\n          Node *v = node(T::VOpen);\n"
+  },
+  {
+   "label": "CS-60 a control character written as itself",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (octet < 0x20 || octet == 0x7F)\n",
+   "new": "    if (octet == 0x7F)\n"
+  },
+  {
+   "label": "CS-61 the cells of a character of any string those of an IA5String",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    out += ia5 ? \"{ \" : \"{ 0 , 0 , 0\";\n    if (ia5) put_int(out, code >> 4);\n",
+   "new": "    out += \"{ \";\n    put_int(out, code >> 4);\n"
+  },
+  {
+   "label": "CS-63 a quote written once",
+   "expects": "test_the_cpp_front_end_reads_subtype_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (octet == '\"') out += '\"';\n",
+   "new": ""
+  },
+  {
+   "label": "CS-64 a general constraint within an inner one not seen from outside",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      case T::CUnmod: return c->f;\n",
+   "new": ""
+  },
+  {
+   "label": "CS-65 an inner constraint that holds a general one beside others",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (read->t != T::CUnmod && holds_general(read)) fail_at(kAlone, first);\n",
+   "new": "    if (read->t == T::CContents && holds_general(read)) fail_at(kAlone, first);\n"
+  },
+  {
+   "label": "CS-66 a general constraint of one component forgotten with the next",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (holds_general(parse_inner_constraint())) general_ = true;\n",
+   "new": "    general_ = holds_general(parse_inner_constraint());\n"
   }
  ]
 }

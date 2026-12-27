@@ -21,21 +21,27 @@ from __future__ import annotations
 
 from bcir.asn1.codec import Strictness
 from bcir.asn1.constraints import (
+    Except,
     Extensible,
     Intersection,
     PermittedAlphabet,
     SingleValue,
     Size,
     Union,
+    Unmodelled,
     ValueRange,
+    character_admitted,
     effective_size_constraint,
     effective_value_constraint,
+    is_modelled,
     is_unsatisfiable,
+    size_of,
 )
 from bcir.asn1.oer import decode_oer, encode_oer
 from bcir.asn1.schema import Primitive, SequenceOf
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import encode_tlv
+from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module, parse_module, print_module
 from bcir.frontends.asn1.parser import Parser
 
@@ -93,6 +99,51 @@ def test_a_permitted_alphabet_collects_its_characters():
     digits = PermittedAlphabet(ValueRange("0", "9"))
     assert digits.alphabet() == frozenset("0123456789")
     assert digits.permits("2026") and not digits.permits("20x6")
+
+
+def test_what_a_permitted_alphabet_says_of_each_character():
+    """§51.7: a FROM leaves the characters of the strings that its constraint has. It says nothing of one where that
+    turns on an element kept as text, or on whether a longer string with the character in it is left."""
+    word, letters, text = SingleValue("ABC"), ValueRange("A", "Z"), Unmodelled('PATTERN "A*"')
+    grown = PermittedAlphabet(Extensible(SingleValue("A"), SingleValue("BC")))
+    for inner, admitted in (
+        (word, {"A": True, "C": True, "D": False}),
+        (SingleValue(5), {"5": False}),  # no string, and so no character
+        (letters, {"A": True, "Z": True, "a": False}),
+        (ValueRange("A", "Z", True, True), {"A": False, "B": True, "Z": False}),
+        (ValueRange("AB", "Z"), {"B": False}),  # a range is one between two characters
+        (ValueRange(None, None), {"\x00": True, "z": True}),
+        (Size(ValueRange(0, 0)), {"A": False}),
+        (Size(ValueRange(2, 5)), {"A": True}),
+        (grown, {"A": True, "C": True, "D": False}),
+        (Intersection((grown, Size(SingleValue(1)))), {"A": True, "C": True, "D": False}),
+        (text, {"A": None}),
+        (Union((letters, text)), {"B": True, "b": None}),
+        (Intersection((letters, text)), {"B": None, "b": False}),
+        (Intersection((letters, word)), {"B": None, "D": False}),
+        (Except(letters, SingleValue("Q")), {"P": True, "Q": False, "q": False}),
+        (Except(letters, word), {"D": True, "B": None}),
+        (Except(None, text), {"B": None}),
+    ):
+        got = {ch: character_admitted(inner, ch) for ch in admitted}
+        assert got == admitted, (str(inner), got)
+    assert is_modelled(grown) and not is_modelled(PermittedAlphabet(Union((letters, text))))
+
+
+def test_a_size_counts_what_a_value_is_made_of():
+    """§51.5: characters, octets, bits or items; a value of any other type has no size, and is in no SIZE."""
+    for value, size in (
+        ("abc", 3),
+        (b"abcd", 4),
+        (BitString(b"\xa0", 5), 3),
+        ([1, 2], 2),
+        ("", 0),
+        (5, None),
+        (None, None),
+        (2.5, None),
+    ):
+        assert size_of(value) == size, value
+        assert Size(ValueRange(0, None)).permits(value) is (size is not None), value
 
 
 # --- extensibility removes the bounds ---------------------------------------------------

@@ -38,8 +38,10 @@ from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
 from bcir.tests import asn1_front_fixtures as fx
 from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests import (
     asn1_x680_rules,
+    asn1_x680_values,
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
@@ -174,6 +176,21 @@ def test_the_cpp_front_end_reads_each_construct_as_the_oracle_does():
         cases += [module for _, modules in asn1_x681_rules.SETS for module in modules]
         seen = _parity(exe, tmp, cases)
         assert seen.get(_OK, 0) >= 500 and seen.get(_SYNTAX, 0) >= 190, seen
+
+
+def test_the_cpp_front_end_reads_subtype_constraints_as_the_oracle_does():
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build()
+        if exe is None:
+            return
+        cases = asn1_x680_values.modules()
+        cases += [("s", gen.text) for gen in sg.subtype_modules(500, seed=33)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 570, seen
+        rng = random.Random(34)
+        cases = [m for source, text in cases for m in fx.mutants(source, text, rng, 6)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 2 and seen.get(_OK, 0) >= 120, seen
 
 
 def test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does():

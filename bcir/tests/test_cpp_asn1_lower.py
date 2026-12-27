@@ -46,8 +46,10 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.tests import asn1_front_fixtures as fx
 from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests import (
     asn1_x680_rules,
+    asn1_x680_values,
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
@@ -330,6 +332,41 @@ def _in_each_order(sets) -> list[tuple[list, None]]:
         for modules in sets
         for order in itertools.permutations(modules)
     ]
+
+
+def test_the_cpp_census_is_the_oracles_over_subtypes():
+    """X.680 51: the modules whose types' values are known, each constraint with what it holds; generated ones, whose
+    types lead back to one another through their constraints, in three orders of the assignments; and mutants. And sets
+    of strings within one another, whose characters and sizes say which values a constraint after them may name."""
+    exe = _build()
+    if exe is None:
+        return
+    values = asn1_x680_values.modules()
+    seen = _parity(exe, [_single(f"v{k}", text) for k, (_, text) in enumerate(values)])
+    assert set(seen) == {"compiled"} and seen["compiled"] >= 80, seen
+    drawn, rng = sg.subtype_modules(500, seed=31), random.Random(32)
+    texts = [
+        gen.in_order(order)
+        for gen in drawn
+        for lines in (range(len(gen.lines)),)
+        for order in (lines, lines[::-1], rng.sample(lines, len(lines)))
+    ]
+    seen = _parity(exe, [_single("s", text) for text in texts])
+    assert seen.get("compiled", 0) >= 600 and seen.get("refused", 0) >= 500, seen
+    bodies = [body for body, _ in sg.READ_MEANWHILE] + list(sg.RINGS)
+    lines = [body.split("\n") for body in bodies for _ in range(12)]
+    texts = [asn1_x680_rules.module("\n".join(rng.sample(one, len(one)))) for one in lines]
+    seen = _parity(exe, [_single("s", text) for text in texts])
+    assert set(seen) == {"compiled"}, seen
+    seen = _parity(exe, [_single("s", gen.text) for gen in sg.string_modules(1500, seed=34)])
+    assert seen.get("compiled", 0) >= 800 and seen.get("refused", 0) >= 400, seen
+    cases = [
+        _single("m", mutant)
+        for text in [text for _, text in values] + texts[:450:3]
+        for _, mutant in fx.mutants("m", text, rng, 6)
+    ]
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 25 and seen.get("refused", 0) >= len(cases) // 2, seen
 
 
 def test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints():

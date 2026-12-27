@@ -29,6 +29,7 @@ import collections
 import contextlib
 import dataclasses
 import enum
+import functools
 import hashlib
 import itertools
 import json
@@ -61,6 +62,7 @@ from bcir.asn1.schema import (
     flat_components,
     resolve,
     settled_bits,
+    subtype,
 )
 from bcir.asn1.tags import Asn1Error, TagClass, Universal
 from bcir.asn1.values import (
@@ -149,6 +151,29 @@ class _NotAtHand(Asn1SemanticError):
     something uses it, and otherwise passed over, as the import itself is (`Lowerer._hold_objects`)."""
 
 
+class _Wait(Exception):
+    """What is being read needs the type that `reference` names, which is still being built. It is no refusal: it is
+    raised where a constraint is being read, which is read again once that type is there (`Lowerer._wait`,
+    `Lowerer._tried`)."""
+
+    def __init__(self, reference: Reference):
+        super().__init__()
+        self.reference = reference
+
+
+@dataclass(eq=False)
+class _Narrowing:
+    """How a constraint makes a type of another, where a type it needs was still being built (`Lowerer._once_built`)."""
+
+    #: The type it is on, or a reference to that.
+    of: Asn1Type
+    #: The type that was not there when this was last tried.
+    needs: Reference
+    #: What gives the type made, or None and another type it `needs`.
+    derive: object = None
+    busy: bool = False
+
+
 class _EmptyColumn(Asn1SemanticError):
     """Information from objects none of which has the field it is taken from (X.681 15.13): refused, but
     where it is all there is of the setting of a field that may be left out (`_left_out`)."""
@@ -170,6 +195,52 @@ class _Forward(Reference):
         super().__init__(target_name, registry, name, cycle, tags)
         self.lowerer = lowerer
         self.definition = definition
+        #: The building of its target, which may be refused.
+        self.building: _Building | None = None
+        #: Of what a constraint makes of a type before all it needs is there: how it is made.
+        self.how: _Narrowing | None = None
+
+    def settle(self) -> None:
+        """Make the type this names of the one it is made of, if what that needs is there by now."""
+        how = self.how
+        if how is None or how.busy or super().ready():
+            return
+        how.busy = True
+        try:
+            made = how.derive()
+        finally:
+            how.busy = False
+        if made is not None:
+            self.registry[self.target_name] = made
+
+    def ready(self) -> bool:
+        self.settle()
+        return super().ready()
+
+    def resolved(self) -> Asn1Type:
+        self.settle()
+        refusal = None if self.building is None else self.building.refusal
+        if refusal is not None and not super().ready():
+            raise refusal
+        return super().resolved()
+
+    def defined(self) -> Asn1Type:
+        """Of a type under a constraint that is still to be read, the type constrained: a constraint leaves
+        its tags, and what a value of it is written as, what they are."""
+        return self.resolved() if self.how is None or super().ready() else self.how.of
+
+
+@dataclass(eq=False)
+class _Building:
+    """A type or an instance while it is built, called `name`, by its `key` in the set of those that are
+    (`Lowerer._entering`)."""
+
+    key: str
+    name: str
+    among: set
+    #: Why there is no such type, once it is refused. What was finished before that may hold a reference to
+    #: it, and what follows that reference is refused for this, and for nothing of its own.
+    refusal: Exception | None = None
 
 
 @dataclass(eq=False)
@@ -309,6 +380,12 @@ class _Shared:
         #: What is to be done once the types are built: the lowerer it is for, and it. It stays here
         #: until it is done, so what a refused module leaves is there for the module it belongs to.
         self.later: collections.deque = collections.deque()
+        #: How many types are being built, each for the one before it, and whether what is being read now can
+        #: wait for one of them (`Lowerer._tried`).
+        self.entered = 0
+        self.waits = False
+        #: The inner type constraints that are being completed, from the outermost to the innermost.
+        self.completing: list = []
         #: The rows whose types were read since `_cut_cycles` last saw them, and what each is called.
         self.rows: list[tuple[dict, dict]] = []
         #: The objects and object sets being defined, from the first asked for to the innermost, and
@@ -429,15 +506,16 @@ class Lowerer:
         #: Lowerers of imported modules whose templates this module instantiates, by name.
         self._children: dict[str, Lowerer] = {}
         self._in_progress: set[str] = set()
-        #: The types and instances being built, in the order their definitions were entered,
-        #: as (key, name): the path a recursive reference's containment cycle is read from.
-        self._building: list[tuple[str, str]] = []
+        #: The types and instances being built, in the order their definitions were entered: the path a
+        #: recursive reference's containment cycle is read from.
+        self._building: list[_Building] = []
+        #: Those that were refused, by the set each was in and its key. One that is built after all, as a
+        #: field of an object by its DEFAULT (`_cell`), is what the references to it name.
+        self._unmade: dict[tuple[int, str], _Building] = {}
         #: Every recursive reference this lowerer made, checked once the module is complete.
         self._forwards: list[_Forward] = []
         #: The SEQUENCEs, SETs and CHOICEs whose distinct tags wait for a type still being built.
         self._deferred_tags: list[Sequence | Set | Choice] = []
-        #: The constraints written on a type still being built, each as its refusal.
-        self._unapplied: list[str] = []
         #: Tags decided over a reference before its type was built, with the decision:
         #: confirmed against the built type once the module is complete.
         self._decided_early: list[tuple[_Forward, bool]] = []
@@ -637,7 +715,6 @@ class Lowerer:
 
           * every recursive reference names a type: `A ::= B` with `B ::= A` passes through
             no constructor, so it names no type at all and has no value to encode;
-          * no constraint was written on one of them, whose type was not there to read it on;
           * a tag decided over a reference before its type existed agrees with the type built
             (§31.2.7), so a definition the syntax was misread from is refused, never encoded;
           * the distinct tags of every SEQUENCE, SET and CHOICE that holds one still being built
@@ -660,8 +737,6 @@ class Lowerer:
                     f"through a SEQUENCE, SET, CHOICE, SEQUENCE OF or SET OF, or it names no "
                     f"type"
                 ) from None
-        for message in (m for lowerer in lowerers for m in lowerer._unapplied):
-            raise Asn1SemanticError(message)
         for reference, decided in (d for lowerer in lowerers for d in lowerer._decided_early):
             if _refusing(lambda reference=reference: _needs_explicit_tag(reference)) != decided:
                 raise Asn1SemanticError(
@@ -679,12 +754,36 @@ class Lowerer:
                 kind.tags_checked = True
         for lowerer in lowerers:
             for forward in lowerer._forwards:
-                forward.lowerer = forward.definition = None  # the schema keeps no lowerer alive
+                forward.lowerer = forward.definition = None  # no lowerer is kept alive
+                forward.how = forward.building = None
             lowerer._forwards, lowerer._decided_early, lowerer._deferred_tags = [], [], []
 
     def _later(self, what) -> None:
         """Have `what()` done once the types being built are (`_complete_tables`)."""
         self._shared.later.append((self, what))
+
+    def _wait(self, reference: Reference) -> None:
+        """Put off what is being read, which needs the type that `reference` names, where it can wait: until that
+        one is there, or the one that it waits for itself."""
+        if self._shared.waits:
+            raise _Wait(_awaited(reference))
+
+    def _tried(self, what) -> Reference | None:
+        """Do `what()`. If it is to wait for a type (`_wait`), what it made before it came to that goes unused,
+        and the reference to that type is the answer."""
+        outer, self._shared.waits = self._shared.waits, self._shared.entered > 0
+        try:
+            what()
+        except _Wait as waiting:
+            return waiting.reference
+        finally:
+            self._shared.waits = outer
+        return None
+
+    def _do(self, what) -> None:
+        """Do `what()`, now or, where that is to wait for a type, once the types are there."""
+        if self._tried(what) is not None:
+            self._later(what)
 
     def _complete_tables(self) -> None:
         """Do what waited for the types to be built, and what that makes wait, in order. What is refused
@@ -700,14 +799,21 @@ class Lowerer:
     def _asking(self, owner: "Lowerer"):
         """While `owner` reads what its module says: what it refuses is that module's refusal, whichever
         module's lowering came to it, and stays the first one's it is laid to (`SiblingRefused`)."""
+        if owner.lowered_for is self.lowered_for:
+            yield
+            return
+        with owner._refusing_its_own():
+            yield
+
+    @contextlib.contextmanager
+    def _refusing_its_own(self):
+        """`_asking` of this lowerer, whoever asks."""
         try:
             yield
         except (SiblingRefused, _NotAtHand):
             raise
         except (Asn1SemanticError, Asn1SyntaxError) as exc:
-            if owner.lowered_for is self.lowered_for:
-                raise
-            raise SiblingRefused(owner.lowered_for, exc) from exc
+            raise SiblingRefused(self.lowered_for, exc) from exc
 
     def _held_tags(self, built):
         """`built`, a SEQUENCE or SET, once the tags of its components are known to be distinct."""
@@ -834,12 +940,22 @@ class Lowerer:
         """While the type `key` stands for, called `name`, is built: a type of its own, so its recursion is a
         reference to it (`_forward`), and it is inside no body read in place. (A `with` block, for a call
         that builds it would be one more Python frame at each level of nesting.)"""
+        this = self._unmade.pop((id(building), key), None) or _Building(key, name, building)
+        this.refusal = None
         building.add(key)
-        self._building.append((key, name))
+        self._building.append(this)
+        self._shared.entered += 1
         try:
             with self._reading(_NOWHERE):
                 yield
+        except (Asn1SemanticError, Asn1SyntaxError, _Wait) as exc:
+            if not isinstance(exc, _Wait):
+                laid = isinstance(exc, (SiblingRefused, _NotAtHand))
+                this.refusal = exc if laid else SiblingRefused(self.lowered_for, exc)
+            self._unmade[id(building), key] = this
+            raise
         finally:
+            self._shared.entered -= 1
             building.discard(key)
             self._building.pop()
 
@@ -973,10 +1089,11 @@ class Lowerer:
     def _forward(self, key: str, registry: dict, name: str, definition=None) -> _Forward:
         """A reference to the type or instance `key`, still being built: it closes the
         containment cycle from `key` through everything entered since, back to `key`."""
-        keys = [entry[0] for entry in self._building]
+        keys = [this.key for this in self._building]
         start = keys.index(key) if key in keys else len(keys)
-        cycle = tuple(entry[1] for entry in self._building[start:]) + (name,)
+        cycle = tuple(this.name for this in self._building[start:]) + (name,)
         forward = _Forward(key, registry, name, cycle, self, definition=definition)
+        forward.building = self._building[start] if key in keys else None
         self._forwards.append(forward)
         return forward
 
@@ -1071,18 +1188,21 @@ class Lowerer:
 
     def _hold_contents(self, node: ast.Constrained, built: Asn1Type, label: str) -> None:
         """X.682 11.3: a type with a contents constraint has no other constraint, beside it or by the references
-        it is reached through. A table constraint is one of a class's field, not of the type it has."""
+        it is reached through, which say so of a type that is still being built. A table constraint is one
+        of a class's field, not of the type it has."""
         applied = [c for c in node.constraints if not isinstance(c, ast.TableConstraintNode)]
-        held = getattr(built, "contains", None) or getattr(built, "encoded_by", None)
-        if any(isinstance(c, ast.ContentsConstraintNode) for c in applied):
-            before: list = []
+        contents, before = _contents_among(applied), []
+        if contents or (applied and isinstance(built, Reference)):
             self._reads_as(node.inner, frozenset(), True, before)
+        held = (
+            getattr(built, "contains", None)
+            or getattr(built, "encoded_by", None)
+            or _contents_among(before)
+        )
+        if contents:
             held = held or len(applied) > 1 or before or getattr(built, "constraint", None)
         if applied and held:
-            raise Asn1SemanticError(
-                f"{label}: a type with a contents constraint has no other constraint, written with it "
-                f"or by a reference (X.682 11.3)"
-            )
+            raise Asn1SemanticError(_ONE_CONSTRAINT.format(label))
 
     def _hold_parameters(self, node: ast.UserDefinedConstraintNode, label: str) -> None:
         """X.682 9.3: each parameter of a user-defined constraint is a type, an object set or a class that there
@@ -1155,27 +1275,19 @@ class Lowerer:
     def _apply_constraints(
         self, built: Asn1Type, applied, label: str, around: _Level | None = None
     ) -> Asn1Type:
-        """Attach a constraint to the type it constrains.
+        """`built` under the constraints written after it, each applied after the ones before it.
 
-        Only the types whose ENCODING depends on a constraint carry one: an integer or a
-        string (X.696 §10/§13/§14/§27) and a sequence-of/set-of (its SIZE bounds the
-        occurrence count). A constraint on anything else is dropped, because there is no
-        encoding decision for it to inform -- and it is still checked for satisfiability
-        first, so an empty value set is not silently discarded along with it.
-        """
-        from bcir.asn1.constraints import component_lists_only
-
+        An encoding rule reads those of an integer, a string, a REAL and a list (X.691 10.3, X.696 8.2). Of
+        a SEQUENCE, a SET, a CHOICE and an open type none does, and the checker of values holds values
+        to them (`schema.subtype`). A general constraint (X.682 8.1) is no subtype constraint, and has no
+        place in the series: X.682 11 says what the contents octets ARE, 9 is "a special form of ASN.1
+        comment" (9 NOTE 1), and a table constraint is the field's (`_open_type`). So the extensibility
+        of the constraints before one is what it was (X.680 50.11's NOTE)."""
         built = self._followed(built)
-        # X.682 §11 CONTAINING / ENCODED BY and §9 CONSTRAINED BY are not element set specs
-        # and never reach the value-set machinery: §11 says what the contents octets ARE,
-        # and §9 is explicitly "a special form of ASN.1 comment" (§9 NOTE 1). Nor does a table
-        # constraint, which is the field's (`_open_type`). Each keeps its place in the series as
-        # None, since a constraint no encoding sees still ends the extensibility of the ones
-        # before it (X.691 §10.3.20).
         applied = [self._set_written(c, label) for c in applied]
         for constraint in applied:
             if isinstance(constraint, ast.UserDefinedConstraintNode):
-                self._hold_parameters(constraint, label)
+                self._do(functools.partial(self._hold_parameters, constraint, label))
         contents = [c for c in applied if isinstance(c, ast.ContentsConstraintNode)]
         identified = pdv_name(built)
         if identified in ("EMBEDDED PDV", "CHARACTER STRING") and any(
@@ -1186,65 +1298,75 @@ class Lowerer:
                 f"encodes the data value alone (X.691 10.3.15, 28.1, 31.1); this compiler does "
                 f"not read one"
             )
-        # A component list on any type but REAL says nothing about an encoding, and REAL's are read.
-        real = _universal_of(built) == Universal.REAL
-        for constraint in applied:
-            if component_lists_only(constraint) and not (real or isinstance(built, Reference)):
-                _held_constraint(constraint, built, label)
-        unseen = (
-            ast.ContentsConstraintNode,
-            ast.UserDefinedConstraintNode,
-            ast.TableConstraintNode,
-        )
-        applied = [
-            None if isinstance(c, unseen) else c
-            for c in applied
-            if real or not component_lists_only(c)
-        ]
+        applied = [c for c in applied if not isinstance(c, _GENERAL)]
         if contents:
-            spec = contents[0]
-            if (
-                not isinstance(built, Primitive)
-                or built.universal not in (Universal.OCTET_STRING, Universal.BIT_STRING)
-                or built.named_bits
-            ):
-                raise Asn1SemanticError(
-                    f"{label}: a contents constraint applies only to OCTET STRING and to "
-                    f"BIT STRING without a NamedBitList (X.682 11.3)"
-                )
-            built = replace(
-                built,
-                contains=(
-                    self._type(spec.contained, f"{label} CONTAINING", around)
-                    if spec.contained is not None
-                    else None
-                ),
-                encoded_by=self._encoded_by(spec.encoded_by, label),
-            )
+            _hold_a_string(built, label)
+            contained, encoded_by = self._contents(contents[0], label, around)
+            built = replace(built, contains=contained, encoded_by=encoded_by)
         if not applied:
             return built
-        unread = next((c for c in applied if c is not None), None)
-        if unread is not None and isinstance(built, Reference):
-            # Refused once the module is complete (`_finish`): a type that names only itself is that
-            # before it is a type this constraint cannot be read on.
-            self._unapplied.append(
-                f"{label}: constraint {unread} is applied to {built.name}, a type that contains "
-                f"itself and is still being built here; write it where {built.name} is defined"
-            )
-            return built
+        return self._once_built(built, lambda t: self._under(t, applied, label))
+
+    def _under(self, built: Asn1Type, applied, label: str) -> Asn1Type:
+        """`built` under the subtype constraints `applied`."""
         combined = self._combined(built, applied, label)
         if isinstance(built, (Primitive, SequenceOf, SetOf)):
             return replace(built, constraint=combined)
-        return built
+        return _refusing(lambda: subtype(built, combined))
+
+    def _once_built(self, built: Asn1Type, made_of) -> Asn1Type:
+        """What `made_of` makes of `built` by a constraint, if all that it needs is there. If a type it needs is
+        still being built, `built` itself or one that the constraint has a value or the values of, it is a
+        reference, whose own name for it no other reference has, to what is made when something asks for
+        it: once that type is there, or once all the types are, when it needs what is made."""
+        made: list[Asn1Type] = []
+
+        def tried(of: Asn1Type) -> Reference | None:
+            if isinstance(of, Reference):
+                return _awaited(of)
+            return self._tried(lambda: made.append(made_of(of)))
+
+        needs = tried(built)
+        if needs is None:
+            return made[0]
+        if isinstance(built, Reference):
+            lowerer = getattr(built, "lowerer", None)
+            forward = _Forward(built.target_name, {}, built.name, built.cycle, lowerer, built.tags)
+            forward.building = getattr(built, "building", None)
+        else:
+            forward = _Forward(built.name, {}, built.name, (), self)
+
+        def derive() -> Asn1Type | None:
+            if self._shared.entered and not how.needs.ready():
+                return None
+            with self._refusing_its_own():
+                there = isinstance(built, Reference) and built.ready()
+                needs = tried(self._followed(built.resolved()) if there else built)
+            if needs is None:
+                return made[0]
+            how.needs = needs
+            return None
+
+        how = _Narrowing(built, needs, derive)
+        forward.how, forward.narrowed = how, True
+        self._forwards.append(forward)
+        self._later(forward.settle)
+        return forward
+
+    def _contents(self, node: ast.ContentsConstraintNode, label: str, around: _Level | None):
+        """What a contents constraint says a string holds (X.682 11): the type, and the rules of its
+        encoding, each None where it is not said."""
+        contained = None
+        if node.contained is not None:
+            contained = self._type(node.contained, f"{label} CONTAINING", around)
+        return contained, self._encoded_by(node.encoded_by, label)
 
     def _combined(self, built: Asn1Type, applied, label: str):
         """The one constraint that `applied`, each after the other, and the one `built` has make."""
         from bcir.asn1.constraints import require_satisfiable, serial
 
         inner = getattr(built, "constraint", None)
-        characters = None
-        if isinstance(built, Primitive) and is_restricted_string(built.universal):
-            characters = int(built.universal)
+        characters = _characters_of(built)
         combined = serial(self._read_constraints(built, applied, label))
         if inner is not None:
             # SERIAL APPLICATION (X.680 §50.11, X.691 §10.3.20/§10.3.21). `NameString
@@ -1266,75 +1388,80 @@ class Lowerer:
         return combined
 
     def _read_constraints(self, built: Asn1Type, applied, label: str) -> list:
-        """Each of the constraints `applied` to `built` one after another, None for one that holds no
-        values, with its names and contained subtypes replaced by what they stand for and every value
-        it writes one that the type has."""
+        """Each of the constraints `applied` to `built` one after another, with its names and contained
+        subtypes replaced by what they stand for and every value it writes one that the type has."""
         from bcir.asn1.constraints import closed_ends, outside_root, serial
 
         inner = getattr(built, "constraint", None)
         universal = _universal_of(built)
         ended = universal == Universal.REAL or (universal and is_restricted_string(universal))
-        resolved = []
+        resolved, written = [], []
         for constraint in applied:
-            if constraint is not None:
-                before = serial([inner, *resolved, None])
-                # The parent type holds what the constraint itself writes. A contained subtype may be
-                # wider than its parent, and then contributes the values the two share (X.680 51.3).
-                read = self._written_constraint(constraint, built, before, label)
-                read = self._resolve_constraint(read, built, label, parent=before)
-                constraint = _refusing(
-                    lambda c=read, parent=before: closed_ends(
-                        c, parent, int(universal) if ended else None, label
-                    )
+            before = serial([inner, *resolved, None])
+            # The parent type holds what the constraint itself writes. A contained subtype may be
+            # wider than its parent, and then contributes the values the two share (X.680 51.3).
+            read = self._written_constraint(constraint, built, before, label)
+            written.append(read)
+            read = self._resolve_constraint(read, built, label, parent=before)
+            closed = _refusing(
+                lambda c=read, parent=before: closed_ends(
+                    c, parent, int(universal) if ended else None, label
                 )
-            resolved.append(constraint)
-        if universal == Universal.INTEGER:
-            for index, constraint in enumerate(applied):
-                parent = serial([inner, *resolved[:index], None])
-                if parent is None or constraint is None:
-                    continue
-                written = self._resolve_constraint(constraint, built, label, contained=False)
-                named = outside_root(parent, written)
-                if named:
-                    raise Asn1SemanticError(
-                        f"{label}: constraint {written} names {named[0]}, which the type it is "
-                        f"applied to does not have in its extension root (X.680 50.11; X.691 B.3)"
-                    )
+            )
+            resolved.append(closed)
+        kind = _defined(built)
+        for index, constraint in enumerate(written):
+            parent = serial([inner, *resolved[:index]]) if _told_apart(kind) else None
+            named = outside_root(parent, constraint, lambda value: _is_an_addition(kind, value))
+            if named:
+                value = str(_constraints.SingleValue(named[0]))[1:-1]
+                raise Asn1SemanticError(
+                    f"{label}: constraint {constraint} names {value}, which the type it is applied to does "
+                    f"not have in its extension root (X.680 50.8, 50.10, 50.11)"
+                )
         return resolved
 
     def _written_constraint(self, constraint, built: Asn1Type, before, label: str):
         """`constraint`, applied to `built` after what `before` says of it, with each name of a value in it
         replaced by that value, one of the type's. A contained subtype stays the name it is."""
-        if _universal_of(built) == Universal.REAL:
-            constraint = self._real_constraint(constraint, built, before, label)
-        read = self._resolve_constraint(constraint, built, label, contained=False)
+        read = self._kept_constraint(constraint, built, before, label)
+        read = self._resolve_constraint(read, built, label, contained=False)
         return _held_constraint(read, built, label)
 
-    def _real_constraint(self, constraint, built: Asn1Type, before, label: str):
-        """`constraint` of a REAL with the elements read that the parser kept as text, not knowing the
-        type: its component lists, and the values and ranges only a REAL has. A number is a REAL
-        value here, base 2 where `before`, the constraint so far, leaves no other (X.680 21.8)."""
-        governor = replace(built, constraint=before)
+    def _kept_constraint(self, constraint, built: Asn1Type, before, label: str):
+        """`constraint` on `built` with the elements read that the parser kept as text, not knowing the type:
+        an inner type constraint, a pattern, and a value, or a range, that is written in braces, as a
+        bstring or hstring, as a real number, a NULL or a CHOICE value. What says nothing of this type
+        stays its text, and is refused with it (`_held_constraint`). A number is a REAL's value where
+        the type is one, base 2 where `before`, the constraint so far, leaves no other (X.680 21.8)."""
+        kind, real = _resolved(built), _universal_of(built) == Universal.REAL
+        governor = replace(kind, constraint=before) if real else kind
+        lists = isinstance(kind, (SequenceOf, SetOf))
+        fielded = isinstance(kind, (Sequence, Set, Choice)) and pdv_name(kind) is None
 
         def value(node, scope=None):
-            if isinstance(node, int) and not isinstance(node, bool):
+            if isinstance(kind, OpenType):
+                raise Asn1SemanticError(
+                    f"{label}: an open type takes a type as its constraint, and no value (X.680 51.1, "
+                    f"51.6)"
+                )
+            if real and isinstance(node, int) and not isinstance(node, bool):
                 node = ast.IntValue(node)
             if not isinstance(node, (*ast.VALUES, ast.ParameterizedRef)):
-                return node  # MIN or MAX, a name, or a value of another type
-            return self.value(_substitute(node, scope) if scope else node, governor, label)
+                return node  # MIN or MAX, a name, or a value the parser read
+            return self._value(_substitute(node, scope) if scope else node, governor, label)
 
-        def go(node, scope=None):
-            if isinstance(node, _constraints.Unmodelled):
-                if node.text.startswith("WITH COMPONENTS "):
-                    return self._real_components(node, label)
-                if node.text.startswith(("WITH ", "PATTERN ", "SETTINGS ")):
-                    return node  # no element of a REAL: `_held_constraint` refuses it
-                return go(self._reparse(node.text, "REAL value or range", label), node.scope)
+        def go(node):
+            if type(node) is _constraints.Unmodelled:
+                return kept(node)
             if isinstance(node, _constraints.SingleValue):
-                return _constraints.SingleValue(value(node.value, scope))
+                return _constraints.SingleValue(value(node.value))
             if isinstance(node, _constraints.ValueRange):
-                low, high = value(node.lower, scope), value(node.upper, scope)
-                return replace(node, lower=low, upper=high)
+                return replace(node, lower=value(node.lower), upper=value(node.upper))
+            if isinstance(node, _constraints.Size):
+                return _constraints.Size(self._kept_constraint(node.inner, _INTEGER, None, label))
+            if isinstance(node, _constraints.PermittedAlphabet):
+                return _constraints.PermittedAlphabet(go(node.inner))
             if isinstance(node, (_constraints.Union, _constraints.Intersection)):
                 return type(node)(tuple(map(go, node.parts)))
             if isinstance(node, _constraints.Extensible):
@@ -1347,7 +1474,142 @@ class Lowerer:
                 )
             return node
 
+        def kept(node):
+            word = node.text.partition(" ")[0]
+            if node.text.startswith("WITH COMPONENTS "):
+                if real:
+                    return self._real_components(node, label)
+                return self._component_constraints(node, kind, label) if fielded else node
+            if word == "WITH":
+                if not lists:
+                    return node
+                text = self._reparse(node.text, "constraint on elements", label)
+                made, where = _constraints.WithComponent(), f"{label} element"
+                self._constrain(made, (), text, kind.element, where, node.scope)
+                return made
+            if word == "PATTERN":
+                if not _is_a_string(kind):
+                    return node
+                written = self._reparse(node.text, "pattern", label, node.scope)
+                expression = _constraints.SingleValue(self.value(written, _A_PATTERN, label))
+                return _constraints.Unmodelled(f"PATTERN {str(expression)[1:-1]}")
+            if word == "SETTINGS":
+                return node
+            if node.text == "NULL" and isinstance(kind, OpenType):
+                return _constraints.TypeReference(node.text, node.scope)  # its TypeConstraint
+            read = self._reparse(node.text, "value or range", label)
+            if isinstance(read, _constraints.SingleValue):
+                return _constraints.SingleValue(value(read.value, node.scope))
+            lower, upper = value(read.lower, node.scope), value(read.upper, node.scope)
+            return replace(read, lower=lower, upper=upper)
+
         return go(constraint)
+
+    def _component_constraints(
+        self, node, kind: Asn1Type, label: str
+    ) -> _constraints.WithComponents:
+        """X.680 51.8.5's inner type constraint on `kind`, a SEQUENCE, a SET or a CHOICE, kept as the text of
+        `node`: each component it names is one there is, named once, a SEQUENCE's in their order
+        (51.8.6). PRESENT, ABSENT or OPTIONAL is said of one marked OPTIONAL (51.8.10.1), and of a
+        CHOICE's alternative the first of them at most once, or the second (51.8.10.2)."""
+        partial, written = self._reparse(node.text, "component list", label)
+        chosen, what = isinstance(kind, Choice), "component"
+        if chosen:
+            parts, what = kind.alternatives, "alternative"
+        else:
+            parts = flat_components(kind.components)
+        known = {part.name: part for part in parts}
+        order = {name: at for at, name in enumerate(known)}
+        held, seen, last, present = [], set(), -1, None
+        for name, text, word in written:
+            part = known.get(name)
+            said = f"{label}: WITH COMPONENTS"
+            if part is None:
+                raise Asn1SemanticError(
+                    f"{said} names {name!a}, and {kind.name} has no such {what} (X.680 51.8.6)"
+                )
+            if name in seen:
+                raise Asn1SemanticError(f"{said} names {name!a} twice (X.680 51.8.6)")
+            if isinstance(kind, Sequence) and order[name] < last:
+                raise Asn1SemanticError(
+                    f"{said} names {name!a} out of the order of {kind.name}'s components (X.680 51.8.6)"
+                )
+            seen.add(name)
+            last = order[name]
+            if chosen and word == "OPTIONAL":
+                raise Asn1SemanticError(
+                    f"{label}: an alternative is constrained to be PRESENT or ABSENT (X.680 51.8.10.2), "
+                    f"and {name!a} of {kind.name} is OPTIONAL there"
+                )
+            if chosen and word == "PRESENT":
+                if present is not None:
+                    raise Asn1SemanticError(
+                        f"{said} has PRESENT for {present!a} and for {name!a}, and a value has one "
+                        f"alternative (X.680 51.8.10.2)"
+                    )
+                present = name
+            if word and not chosen and not (part.origin or part).optional:
+                raise Asn1SemanticError(
+                    f"{label}: {word} constrains a component marked OPTIONAL (X.680 51.8.10.1), and "
+                    f"{name!a} of {kind.name} is not"
+                )
+            held.append((name, text, word, part.type))
+        made = _constraints.WithComponents(
+            tuple((name, None, word) for name, _, word, _ in held), partial
+        )
+        for at, (name, text, _word, of) in enumerate(held):
+            if text is not None:
+                self._constrain(made, (at,), text, of, f"{label}.{name}", node.scope)
+        return made
+
+    def _constrain(self, made, at: tuple, text: str, kind: Asn1Type, where: str, scope) -> None:
+        """Complete `made`, an inner type constraint, `at` its component, by the constraint that `text` puts on
+        that or on the elements, a `kind`: now, or once the types it needs are there."""
+        kind = self._followed(kind)
+        if isinstance(kind, Reference) or self._tried(
+            lambda: made.complete(*at, self._inner_constraint(text, kind, where, scope))
+        ):
+            self._later(lambda: self._constrain_built(made, at, text, kind, where, scope))
+
+    def _constrain_built(
+        self, made, at: tuple, text: str, kind: Asn1Type, where: str, scope
+    ) -> None:
+        kind = self._followed(kind)
+        if isinstance(kind, Reference):  # one that names only itself, which `_finish` says
+            return
+        self._shared.completing.append(made)
+        try:
+            made.complete(*at, self._inner_constraint(text, kind, where, scope))
+        finally:
+            self._shared.completing.pop()
+
+    def _inner_constraint(self, text: str, kind: Asn1Type, where: str, scope):
+        """The constraint that an inner type constraint puts on a component or an element, a `kind`, from its
+        `text` (X.680 51.8): as it is written, without what the type itself says, and None for one
+        that no model reads."""
+        constraint = self._reparse(text, "constraint", where, scope)
+        if isinstance(constraint, ast.UserDefinedConstraintNode):
+            self._hold_parameters(constraint, where)
+            return None
+        if isinstance(constraint, ast.TableConstraintNode):
+            raise Asn1SemanticError(
+                f"{where}: a table constraint in an inner type constraint is one this compiler does "
+                f"not read (X.680 51.8.3, X.682 10.1)"
+            )
+        contents = isinstance(constraint, ast.ContentsConstraintNode)
+        holds = getattr(kind, "contains", None) or getattr(kind, "encoded_by", None)
+        if holds or (contents and getattr(kind, "constraint", None)):
+            raise Asn1SemanticError(_ONE_CONSTRAINT.format(where))
+        if contents:
+            _hold_a_string(kind, where)
+            contained, encoded_by = self._contents(constraint, where, None)
+            called = ("", "") if contained is None else self._told(constraint.contained)
+            return _constraints.Containing(contained, *called, encoded_by)
+        read = self._read_constraints(kind, [constraint], where)[0]
+        whole = _constraints.serial([getattr(kind, "constraint", None), read])
+        characters = _characters_of(kind)
+        _refusing(lambda: _constraints.require_satisfiable(whole, where, characters))
+        return read
 
     def _real_components(self, node, label: str) -> _constraints.RealComponents:
         """X.680 51.8's inner type constraint on REAL's associated type (21.5), kept as the text of
@@ -1355,7 +1617,7 @@ class Lowerer:
         constraint one of an INTEGER."""
         partial, written = self._reparse(node.text, "component list", label)
         held, left = [], list(_REAL_PARTS)
-        for name, constraint, present in written:
+        for name, text, present in written:
             if name not in left:
                 known = name in _REAL_PARTS
                 why = "once each, in that order (X.680 51.8.6)" if known else "and no other (21.5)"
@@ -1369,23 +1631,9 @@ class Lowerer:
                     f"{label}: {present} constrains a component marked OPTIONAL (X.680 51.8.10.1), and "
                     f"a REAL's {name} is not"
                 )
-            if isinstance(constraint, ast.ContentsConstraintNode):
-                raise Asn1SemanticError(
-                    f"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING "
-                    f"without a NamedBitList (X.682 11.3), not to a REAL's {name}"
-                )
-            where, kind = f"{label}.{name}", _REAL_PARTS[name]
-            if node.scope:
-                constraint = _substitute_constraint(constraint, node.scope)
-            if isinstance(constraint, ast.UserDefinedConstraintNode):
-                self._hold_parameters(constraint, where)
-                constraint = None
-            if constraint is None:
-                held.append((name, None))
-                continue
-            read = self._read_constraints(kind, [constraint], where)[0]
-            whole = _constraints.serial([kind.constraint, read])
-            _refusing(lambda c=whole, at=where: _constraints.require_satisfiable(c, at))
+            read, where = None, f"{label}.{name}"
+            if text is not None:
+                read = self._inner_constraint(text, _REAL_PARTS[name], where, node.scope)
             held.append((name, read))
         return _constraints.RealComponents(tuple(held), partial)
 
@@ -1409,20 +1657,25 @@ class Lowerer:
         def value_of(reference, context):
             return self._constraint_value(reference, context, built, label)
 
-        characters = None
-        if isinstance(built, Primitive) and is_restricted_string(built.universal):
-            characters = int(built.universal)
+        characters = _characters_of(built)
 
         def subtype_of(reference, context):
-            shared = self._contained_subtype(reference, context, built, label)
-            there = _constraints.PermittedAlphabet(shared) if context == "alphabet" else shared
-            governing = _constraints.ValueRange(0, None) if context == "size" else parent
-            if _constraints.is_unsatisfiable(_constraints.serial([governing, there]), characters):
+            parts = self._contained_subtype(reference, context, built, label)
+            # What a FROM names is a string of the type, whatever a constraint before leaves of that.
+            governing = None if context == "alphabet" else parent
+            if context == "size":
+                governing = _constraints.ValueRange(0, None)
+            if _constraints.is_unsatisfiable(_constraints.serial([governing, *parts]), characters):
                 raise Asn1SemanticError(
                     f"{label}: contained subtype {reference.name} shares no value with the type "
                     f"that governs it (X.680 C.6.2)"
                 )
-            return shared
+            if len(parts) > 1:
+                return _constraints.Intersection(tuple(parts))
+            one = parts[0] if parts else _constraints.ValueRange(None, None)
+            if context == "alphabet" and isinstance(one, _constraints.PermittedAlphabet):
+                return one.inner  # its values' characters, as FROM itself reads them
+            return one
 
         return _constraints.resolve_references(
             constraint, value_of, subtype_of if contained else None
@@ -1439,54 +1692,42 @@ class Lowerer:
             )
         else:
             value = self._named_value(name, governor, label, what="the constraint names")
-        if context == "size":
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise Asn1SemanticError(
-                    f"{label}: SIZE bound {name!a} is {_constraints.shown(value)}, not a non-negative integer "
-                    f"(X.680 51.5)"
-                )
-        elif context == "alphabet":
-            if not isinstance(value, str):
-                raise Asn1SemanticError(
-                    f"{label}: FROM bound {name!a} is not a character string (X.680 51.7)"
-                )
-        elif isinstance(built, Primitive) and built.universal == Universal.INTEGER:
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise Asn1SemanticError(
-                    f"{label}: value bound {name!a} is {_constraints.shown(value)}, not an INTEGER value "
-                    f"(X.680 51.4)"
-                )
+        if context == "size" and value < 0:
+            raise Asn1SemanticError(
+                f"{label}: SIZE bound {name!a} is {value}, not a non-negative integer (X.680 51.5)"
+            )
         return value
 
-    def _contained_subtype(self, reference, context: str, built: Asn1Type, label: str):
+    def _contained_subtype(self, reference, context: str, built: Asn1Type, label: str) -> list:
         """§51.3: the element is every value of the type `name` names or writes that the type
-        constrained has too -- its constraint, or MIN..MAX, and between two string types the
-        characters they share (`constraints.contained_characters`).
+        constrained has too: what is in each of the constraints this answers, which are its own and,
+        between two string types, the characters they share (`constraints.contained_characters`).
 
         Of an extensible type, every value of its extension root: the type being defined inherits
         neither the marker nor the additions (§52.4), and is extensible only by a marker of its
         own. After `A ::= INTEGER (0..10, ..., 12)`, `INTEGER (A)` is `0..10` and takes no
         extension bit, and `INTEGER (A, ...)` takes one. On an open type it is §51.6's
-        TypeConstraint, which says what the octets hold and changes none.
+        TypeConstraint, which says what the octets hold and changes none. A type with components, a list
+        and an enumeration has the values of its own definition (§C.4), and what it contains is a
+        subtype of that one.
 
         A value set taken from objects, `INTEGER (Set.&id)`, is that field's type under a table
         constraint (X.681 15.8), which no encoding rule sees and a checker of values does."""
-        name = reference.name
-        target = self._type(self._contained_type(reference, label), f"{label}.contained")
+        name, node = reference.name, self._contained_type(reference, label)
+        target = self._type(node, f"{label}.contained")
         if isinstance(built, OpenType):
-            return _constraints.ValueRange(None, None)
+            return [_constraints.OfType(target, *self._told(node))]
+        if pdv_name(built) is not None:
+            raise Asn1SemanticError(
+                f"{label}: contained subtype {name} constrains {built.name}, which takes none (X.680 51.1)"
+            )
+        itself = f"{label}: {name} is used as a contained subtype of itself (X.680 51.3)"
+        target = _as_far(target)
         if isinstance(target, Reference):
-            if not target.ready():
-                raise Asn1SemanticError(
-                    f"{label}: {name} is used as a contained subtype of itself (X.680 51.3)"
-                )
-            target = _refusing(lambda: resolve(target))
-        everything = _constraints.ValueRange(None, None)
+            self._wait(target)
+            raise Asn1SemanticError(itself)
         parent, parts = _INTEGER if context == "size" else built, []
-        if not isinstance(parent, Reference) and (
-            type(parent) is not type(target)
-            or (isinstance(parent, Primitive) and parent.universal != target.universal)
-        ):
+        if not isinstance(parent, Reference) and not _of_one_definition(parent, target):
             shared = None
             if all(
                 isinstance(t, Primitive) and is_restricted_string(t.universal)
@@ -1494,20 +1735,24 @@ class Lowerer:
             ):
                 shared = _constraints.contained_characters(parent.universal, target.universal)
             if shared is None:
+                one = type(parent) is type(target) and _universal_of(parent) == _universal_of(
+                    target
+                )
                 raise Asn1SemanticError(
-                    f"{label}: contained subtype {name} is of type {target.name}, not a subtype of "
+                    f"{label}: contained subtype {name} and {parent.name} are two definitions, which "
+                    f"this compiler does not take for one type (X.680 51.3, C.3)"
+                    if one
+                    else f"{label}: contained subtype {name} is of type {target.name}, not a subtype of "
                     f"{parent.name} (X.680 51.3)"
                 )
-            if shared != everything:
-                parts.append(
-                    shared if context == "alphabet" else _constraints.PermittedAlphabet(shared)
-                )
+            if shared != _constraints.ValueRange(None, None):
+                parts.append(_constraints.PermittedAlphabet(shared))
         constraint = getattr(target, "constraint", None)
         if constraint is not None:
-            constraint = _constraints.without_extension(constraint)
-            if context == "alphabet" and isinstance(constraint, _constraints.PermittedAlphabet):
-                constraint = constraint.inner  # its values' characters, as FROM itself reads them
-            parts.append(constraint)
+            held = self._shared.completing
+            if held and any(e is made for e in _constraints.elements(constraint) for made in held):
+                raise Asn1SemanticError(itself)
+            parts.append(_constraints.without_extension(constraint))
         column = getattr(target, "table_values", None)
         if column is not None:
             if context != "value":
@@ -1515,10 +1760,10 @@ class Lowerer:
                     f"{label}: {name} takes its values from objects, and this compiler does not read "
                     f"a {'SIZE' if context == 'size' else 'FROM'} that does"
                 )
-            parts.append(_constraints.FromObjects(name, None, column, target.table_extensible))
-        if not parts:
-            return everything
-        return parts[0] if len(parts) == 1 else _constraints.Intersection(tuple(parts))
+            parts.append(
+                _constraints.FromObjects(name, column=column, extensible=target.table_extensible)
+            )
+        return parts
 
     def _contained_type(self, reference, label: str):
         """The type a contained subtype names or writes, as a node: what its `scope` has for all of it, a
@@ -1527,6 +1772,11 @@ class Lowerer:
         if held is not None:
             return held.as_type(reference.name)
         return self._reparse(reference.name, "type", label, reference.scope)
+
+    def _told(self, node) -> tuple[str, str]:
+        """Which type the notation `node` of this module is, by that notation, and what it is called there."""
+        key = node.key if isinstance(node, ast.PreLowered) else f"{self._called}:{_key(node)}"
+        return key, _reference_name(node) or _render_name(_beneath(node))
 
     # --- information object classes (X.681 9, 10) --------------------------------------------
     #
@@ -1827,12 +2077,12 @@ class Lowerer:
                 obj.cells[f.name] = cell
                 if f.governor is None:
                     obj.row[f.name] = cell
-        content = [cls.identity]
+        content = [cls.identity]  # which object it is, by what it has
         for field_name, (setting, owner) in obj.settings.items():
             cell = obj.cells.get(field_name)
             if isinstance(cell, (_Object, _Objects)):
                 content.append(f"{field_name} {cell.key}")
-            elif cell is not None:
+            elif cell is not None and not _told_by_its_text(cell):
                 content.append(f"{field_name} {_key(cell)}")
             else:
                 content.append(f"{field_name} {owner._called} {_key(setting)}")
@@ -1852,6 +2102,7 @@ class Lowerer:
         the type `kind`."""
         kind = self._followed(kind)
         if isinstance(kind, Reference):
+            self._wait(_as_far(kind))
             raise Asn1SemanticError(
                 f"{where}: {kind.name}, the type of the field, is still being built here, and needs "
                 f"what the field has"
@@ -2052,8 +2303,8 @@ class Lowerer:
         )
         if not _maps_to(governor, built):
             raise Asn1SemanticError(
-                f"{label}: {column.text} is a value of {_resolved(governor).name}, which is none of "
-                f"{_resolved(built).name} (X.680 C.6.1)"
+                f"{label}: {column.text} is a value of {_defined(governor).name}, which is none of "
+                f"{_defined(built).name} (X.680 C.6.1)"
             )
         return cell
 
@@ -2290,11 +2541,9 @@ class Lowerer:
         the field's encoded WIDTH from a constraint the encoder is required not to see."""
         built = self._followed(built)
         if isinstance(built, Reference):
-            self._unapplied.append(
-                f"{label}: a table constraint is applied to {built.name}, a type that contains "
-                f"itself and is still being built here"
+            return self._once_built(
+                built, lambda t: self._with_column(t, cells, extensible, label, relation)
             )
-            return built
         if isinstance(built, OpenType):  # ANY: no value of it is told from another here
             return built
         if built.table_values is not None and not built.table_extensible:
@@ -2303,10 +2552,7 @@ class Lowerer:
             cells = known if extensible else _cells_shared(known, cells)
             extensible = False
         held = {"table_values": tuple(cells), "table_extensible": extensible, **(relation or {})}
-        built = _refusing(lambda: replace(built, **held))
-        if isinstance(built, Choice) and not built.tags_checked:
-            self._deferred_tags.append(built)
-        return built
+        return _refusing(lambda: replace(built, **held))
 
     def _use(self, held: _Objects) -> ObjectSetTable:
         """The associated table of an object set (X.681 13), which a type is now to hold. Its rows are
@@ -2860,8 +3106,8 @@ class Lowerer:
         def contained(reference, context):
             node = self._contained_type(reference, where)
             if not isinstance(node, ast.PreLowered):
-                key = f"{self._called}:{_key(node)}"
-                node = ast.PreLowered(_TYPE, self._type(node, f"{where}.contained"), key=key)
+                built = self._type(node, f"{where}.contained")
+                node = ast.PreLowered(_TYPE, built, key=self._told(node)[0])
             return replace(reference, scope={reference.name: _Binding(_TYPE, node, key=node.key)})
 
         return _constraints.resolve_references(element, lambda name, context: name, contained)
@@ -3057,7 +3303,7 @@ class Lowerer:
         self._instances[key] = built
         for binding in bindings.values():
             if isinstance(binding.actual, ast.PreLowered):
-                self._built_actual(binding.actual)  # one that only a constraint kept as text names
+                self._built_actual(binding.actual)  # one that perhaps only an exception names
         return built
 
     def _instance_body(self, template, bindings: dict):
@@ -3124,7 +3370,8 @@ class Lowerer:
     ):
         """Read a braced actual in the production its dummy names (§9.6), an object in braces in the
         syntax of `cls`, or what a constraint writes in place and only its type can read: another
-        type, or a REAL's value, range or components. `scope` is what the dummies in it stand for."""
+        type, a value or a range, a pattern, or an inner type constraint. `scope` is what the dummies in
+        it stand for."""
         parser = Parser(raw, f"{label}<actual>")
         try:
             if production == "object-set":
@@ -3138,10 +3385,16 @@ class Lowerer:
                 out = parser.parse_value()
             elif production == "type":
                 out = parser.parse_type()
-            elif production == "REAL value or range":
-                out = parser.parse_real_element()
+            elif production == "value or range":
+                out = parser.parse_value_element()
+            elif production == "pattern":
+                out = parser.parse_pattern()
             elif production == "component list":
-                out = parser.parse_real_components()
+                out = parser.parse_component_constraints()
+            elif production == "constraint on elements":
+                out = parser.parse_item_constraint()
+            elif production == "constraint":
+                out = parser.parse_inner_constraint()
             elif production == "parameter list":
                 out = parser.constraint_parameters()
             else:
@@ -3155,7 +3408,8 @@ class Lowerer:
             raise Asn1SemanticError(f"{label}: {raw!a} has text after the {production}")
         if not scope:
             return out
-        return (_substitute_constraint if production == "value-set" else _substitute)(out, scope)
+        constrains = production in ("value-set", "constraint")
+        return (_substitute_constraint if constrains else _substitute)(out, scope)
 
     def _encoded_by(self, node, label: str) -> tuple | None:
         """X.682 11.2: the value after ENCODED BY, which is one of type OBJECT IDENTIFIER, however written."""
@@ -3523,6 +3777,10 @@ class Lowerer:
     def _forward_choice_or_open(self, forward: Reference, seen: frozenset) -> bool:
         """Whether the type or instance this lowerer is still building under `forward`'s name
         is a CHOICE or an open type, read from its definition."""
+        while getattr(forward, "how", None) is not None:
+            forward = forward.how.of  # a constraint leaves its type what it is
+            if not isinstance(forward, Reference):
+                return self._built_choice_or_open(forward, seen)
         definition = forward.definition
         key = (id(self) if definition is None else id(forward.registry), forward.target_name)
         if key in seen:
@@ -3651,12 +3909,12 @@ class Lowerer:
                 tags,
                 getattr(built, "definition", None),
             )
+            forward.building = getattr(built, "building", None)
+            if built.narrowed:  # the two name one type, which the other makes
+                forward.narrowed, forward.how = True, built.how
             self._forwards.append(forward)
             return forward
-        tagged = _refusing(lambda: replace(built, tags=tags))
-        if isinstance(tagged, Choice) and not tagged.tags_checked:
-            self._deferred_tags.append(tagged)
-        return tagged
+        return _refusing(lambda: replace(built, tags=tags))
 
     def _followed(self, built: Asn1Type) -> Asn1Type:
         """The type a recursive reference names, once that is built, under the tags the reference was
@@ -3697,12 +3955,23 @@ class Lowerer:
 
     def value(self, node, built: Asn1Type, label: str):
         """Turn a parsed value into the Python object the encoder model expects, one `built` has."""
-        built = _resolved(built)
+        built = self._written_by(built)
         value = self._value(node, built, label)
         problem = _misfit(built, value)
         if problem:
             raise Asn1SemanticError(f"{label}: {problem}")
         return value
+
+    def _written_by(self, built: Asn1Type) -> Asn1Type:
+        """The type `built` names, for a value to be read by. A constraint on it that is still to be read says
+        nothing of how its values are written, but of a BIT STRING's bits and of a REAL's base (X.680 22.7,
+        21.8)."""
+        kind = _defined(built)
+        if isinstance(kind, Primitive) and kind.universal in (Universal.BIT_STRING, Universal.REAL):
+            kind = _as_far(built)
+        if isinstance(kind, Reference):
+            self._wait(kind)
+        return kind
 
     def _value(self, node, built: Asn1Type, label: str):
         if isinstance(node, ast.PreLowered):
@@ -4429,6 +4698,15 @@ def _of_class(held, cls: _Class, label: str, clause: str):
     return held
 
 
+def _told_by_its_text(cell) -> bool:
+    """Whether a cell is a value set that is told from another by its notation, as a type is: one with a type
+    in it, or with an inner type constraint, whose own parts may still wait for a type (X.680 51.6, 51.8)."""
+    typed = (_constraints.OfType, _constraints.WithComponent, _constraints.WithComponents)
+    return isinstance(cell, _constraints.Constraint) and any(
+        isinstance(element, typed) for element in _constraints.elements(cell)
+    )
+
+
 def _objects_in(cell) -> tuple:
     """The objects a cell holds: an object field's one, an object set field's, and none of any other."""
     if isinstance(cell, _Objects):
@@ -4521,9 +4799,11 @@ def _leads_to(node) -> list:
 
 
 def _reaches(node) -> list:
-    """What `_leads_to` says, and the table of the relation a value is in, which is no part of its type."""
+    """What `_leads_to` says, and what is no part of its type: the table of the relation a value is in, and
+    the types its constraint names."""
     relation = getattr(node, "table_relation", None)
-    return _leads_to(node) if relation is None else [relation.table, *_leads_to(node)]
+    held = [] if relation is None else [relation.table]
+    return [*held, *_constraints.types_in(getattr(node, "constraint", None)), *_leads_to(node)]
 
 
 def _strong_components(roots) -> dict[int, int]:
@@ -4584,7 +4864,7 @@ _SPECIAL_REALS = {
 
 
 def _universal_of(built) -> int | None:
-    built = _resolved(built)
+    built = _defined(built)
     return built.universal if isinstance(built, Primitive) else None
 
 
@@ -4624,7 +4904,7 @@ def _misfit(built: Asn1Type | None, value) -> str | None:
     for one that is absent. Asked of each value where it is read, so a composite is held to its
     kind and what is in it was already held to its own; whether a value meets its type's constraint
     is not asked here."""
-    built = _resolved(built)
+    built = _defined(built)
     if isinstance(built, Primitive):
         wanted = _HOLDS.get(built.universal, str)
     elif isinstance(built, (Sequence, Set)):
@@ -4672,7 +4952,7 @@ def _maps_to(governor: Asn1Type, wanted: Asn1Type | None) -> bool:
     of two types with no components they are the same type under their tags, constraints and named
     numbers, or two strings of C.5.2. What a type with components needs is asked of its values
     (`_misfit`)."""
-    here, there = _resolved(governor), _resolved(wanted)
+    here, there = _defined(governor), _defined(wanted)
     if not (isinstance(here, Primitive) and isinstance(there, Primitive)):
         return True
     return here.universal == there.universal or {here.universal, there.universal} <= _MAPPED_STRINGS
@@ -4682,8 +4962,8 @@ def _hold_mapping(what: str, governor: Asn1Type, wanted: Asn1Type | None, label:
     """X.680 C.6.1: `what`, a value of `governor`, is written where a value of `wanted` is asked for."""
     if not _maps_to(governor, wanted):
         raise Asn1SemanticError(
-            f"{label}: {what} is a value of {_resolved(governor).name}, which is none of "
-            f"{_resolved(wanted).name} (X.680 C.6.1)"
+            f"{label}: {what} is a value of {_defined(governor).name}, which is none of "
+            f"{_defined(wanted).name} (X.680 C.6.1)"
         )
 
 
@@ -4696,8 +4976,8 @@ def _held_constraint(constraint, built: Asn1Type, label: str):
     answers that it does not know what one admits."""
     universal = _universal_of(built)
     kind = _resolved(built)
-    described = universal == Universal.OBJECT_DESCRIPTOR  # a string, of no restricted string type
-    strings = universal is not None and is_restricted_string(universal) and not described
+    described = universal == Universal.OBJECT_DESCRIPTOR
+    strings = _is_a_string(kind)
     lists = isinstance(kind, (SequenceOf, SetOf))
     fielded = isinstance(kind, (Sequence, Set, Choice)) or universal in _FIELDED
 
@@ -4716,22 +4996,24 @@ def _held_constraint(constraint, built: Asn1Type, label: str):
                 f"{label}: constraint {constraint}: {what}, not {kind.name} (X.680 {clause})"
             )
 
-    def go(node):
+    def go(node, alphabet=False):
         if isinstance(node, _constraints.SingleValue):
             held(node.value)
-        elif isinstance(node, _constraints.Size):
+        elif isinstance(node, _constraints.Size):  # a constraint on an INTEGER (51.5.3)
             sized = lists or strings or described or universal in _SIZED
             applies(sized, "SIZE constrains a string, a SEQUENCE OF or a SET OF", "51.5")
-        elif isinstance(node, _constraints.PermittedAlphabet):
-            applies(strings or described, "FROM constrains a restricted character string", "51.7")
-            for value in _constraints.written(node.inner):  # the parent's values too (51.7.3)
-                if isinstance(value, str):
-                    held(value)
-        elif isinstance(node, _constraints.FromObjects):
-            return (
-                node  # what an actual of another module took from objects, held to its type there
+            return _constraints.Size(_held_constraint(node.inner, _INTEGER, label))
+        elif alphabet and isinstance(
+            node, (_constraints.PermittedAlphabet, _constraints.Unmodelled)
+        ):
+            raise Asn1SemanticError(
+                f"{label}: constraint {node}: FROM holds a value, a type, a range or a SIZE, and no other "
+                f"element (X.680 51.7.3)"
             )
-        elif isinstance(node, _constraints.Unmodelled):
+        elif isinstance(node, _constraints.PermittedAlphabet):  # one on its string type (51.7.3)
+            applies(strings or described, "FROM constrains a restricted character string", "51.7")
+            return _constraints.PermittedAlphabet(go(node.inner, True))
+        elif type(node) is _constraints.Unmodelled:
             for word, applicable, what, clause in (
                 ("PATTERN ", strings, "a restricted character string", "51.9"),
                 ("WITH COMPONENT ", lists, "a SEQUENCE OF or a SET OF", "51.8.4"),
@@ -4740,57 +5022,105 @@ def _held_constraint(constraint, built: Asn1Type, label: str):
             ):
                 if node.text.startswith(word):
                     applies(applicable, f"{word}constrains {what}", clause)
-            if _writes_a_real(node.text):
-                applies(False, "a REAL value constrains a REAL", "51.2.2")
-            if isinstance(kind, OpenType) and node.text.startswith("{"):
-                raise Asn1SemanticError(
-                    f"{label}: constraint {constraint}: a value of an open type is written "
-                    f"`Type : Value` (X.681 14.6)"
-                )
             return _constraints.Unmodelled(node.text)
         elif isinstance(node, _constraints.ValueRange) and universal in _ORDERED_TIMES:
             for end in (node.lower, node.upper):
                 if end is not None:
                     held(end)
             return _constraints.Unmodelled(str(node).removeprefix("(").removesuffix(")"))
-        elif isinstance(node, _constraints.ValueRange) and node != _EVERY_VALUE:
-            ranged = universal in (Universal.INTEGER, Universal.REAL)
+        elif isinstance(node, _constraints.ValueRange):
             applies(
-                ranged,
+                not alphabet or universal in _constraints.BY_CHARACTERS,
+                "a range in a FROM is of the characters of a BMPString, IA5String, NumericString, "
+                "PrintableString, UTF8String, UniversalString or VisibleString",
+                "51.1",
+            )
+            applies(
+                alphabet or universal in (Universal.INTEGER, Universal.REAL),
                 "a value range constrains an INTEGER, a REAL or a DATE, TIME-OF-DAY, DATE-TIME or "
                 "DURATION",
                 "51.4.2",
             )
+            for end in (node.lower, node.upper):
+                if end is not None:
+                    held(end)
         elif isinstance(node, (_constraints.Union, _constraints.Intersection)):
-            return type(node)(tuple(map(go, node.parts)))
+            return type(node)(tuple(go(part, alphabet) for part in node.parts))
         elif isinstance(node, _constraints.Extensible):
-            additions = None if node.additions is None else go(node.additions)
-            return _constraints.Extensible(go(node.root), additions)
+            additions = None if node.additions is None else go(node.additions, alphabet)
+            return _constraints.Extensible(go(node.root, alphabet), additions)
         elif isinstance(node, _constraints.Except):
-            base = None if node.base is None else go(node.base)
-            return _constraints.Except(base, go(node.excluded))
+            base = None if node.base is None else go(node.base, alphabet)
+            return _constraints.Except(base, go(node.excluded, alphabet))
         return node
 
     return go(constraint)
 
 
-def _writes_a_real(text: str) -> bool:
-    """Whether a subtype element kept as `text` is a value, or a range with an end, in a notation that
-    only a REAL has (X.680 21.6): a realnumber with a point or an exponent, minus zero, or a special
-    value."""
-    from .lexer import tokenize
+def _contents_among(constraints) -> bool:
+    """Whether one of the `constraints` is a contents constraint (X.682 11)."""
+    return any(isinstance(c, ast.ContentsConstraintNode) for c in constraints)
 
-    depth, starts, negative = 0, True, False
-    for tok in tokenize(text, "<element>"):
-        if starts and tok.text not in ("<", "-"):
-            special = tok.kind == "reserved" and tok.text in _SPECIAL_REALS
-            if tok.kind == "realnumber" or special or (negative and tok.text == "0"):
-                return True
-            starts = False
-        negative = tok.text == "-"
-        depth += (tok.text in ("(", "{")) - (tok.text in (")", "}"))
-        starts = starts or (depth == 0 and tok.text == "..")
+
+def _hold_a_string(built: Asn1Type, label: str) -> None:
+    """X.682 11.3: the types that a contents constraint is one on."""
+    strings = (Universal.OCTET_STRING, Universal.BIT_STRING)
+    if not isinstance(built, Primitive) or built.universal not in strings or built.named_bits:
+        raise Asn1SemanticError(
+            f"{label}: a contents constraint applies only to OCTET STRING and to "
+            f"BIT STRING without a NamedBitList (X.682 11.3)"
+        )
+
+
+def _is_a_string(kind: Asn1Type) -> bool:
+    """Whether `kind` is a restricted character string type, which ObjectDescriptor is not (X.680 41, 48)."""
+    universal = kind.universal if isinstance(kind, Primitive) else None
+    return is_restricted_string(universal) and universal != Universal.OBJECT_DESCRIPTOR
+
+
+def _told_apart(kind) -> bool:
+    """Whether a value of `kind` has one form in the model, so that a constraint which names one is held to
+    the constraints before it (X.680 50.10, 50.11). One with parts may have a component at its DEFAULT or
+    leave it out, a time has several notations, and a bit string with named bits any zeros at its end."""
+    if not isinstance(kind, Primitive) or (kind.universal == Universal.BIT_STRING and kind.numbers):
+        return False
+    return kind.universal in _TOLD_APART or is_restricted_string(kind.universal)
+
+
+def _is_an_addition(kind, value) -> bool:
+    """Whether `value` is one that `kind` has among its extension additions: an item, an alternative or a
+    component that its extension root does not have (X.680 50.8)."""
+    if isinstance(kind, Primitive):
+        return any(value == number for _, number in kind.enum_extension or ())
+    if isinstance(kind, Choice):
+        return any(part.extension and part.name == value[0] for part in kind.alternatives)
+    if isinstance(kind, (Sequence, Set)):
+        return any(
+            part.extension and part.name in value for part in flat_components(kind.components)
+        )
     return False
+
+
+def _characters_of(kind: Asn1Type) -> int | None:
+    """The number of the string type whose characters a constraint on `kind` ranges over, or None."""
+    held = isinstance(kind, Primitive) and is_restricted_string(kind.universal)
+    return int(kind.universal) if held else None
+
+
+def _of_one_definition(one: Asn1Type, other: Asn1Type) -> bool:
+    """Whether two types, no strings, are one under their tags, their constraints and their named numbers or
+    bits (X.680 C.4), so that the values of each map to the other's: an enumeration by its items, and a type
+    with components or a list where it is one definition. Two that read the same are two here (C.3)."""
+    if type(one) is not type(other):
+        return False
+    if isinstance(one, Primitive):
+        items = [(kind.enumeration, kind.enum_extension) for kind in (one, other)]
+        return one.universal == other.universal and items[0] == items[1]
+    if isinstance(one, (SequenceOf, SetOf)):
+        return one.element is other.element
+    if isinstance(one, Choice):
+        return one.alternatives is other.alternatives
+    return one.components is other.components
 
 
 #: X.680's clause on each type whose notation names numbers.
@@ -4909,14 +5239,41 @@ def _exported_type(module, name: str, via: tuple = ()):
     )
 
 
+def _defined(built):
+    """The type `built` names, as far as its references lead by now, but for the constraints that are still to
+    be read (`_Forward.defined`)."""
+    try:
+        for _ in range(MAX_RECURSION):
+            if not isinstance(built, Reference):
+                break
+            built = built.defined()
+    except Asn1Error:
+        pass
+    return built
+
+
+def _as_far(built):
+    """The type `built` names, as far as its references lead by now."""
+    try:
+        for _ in range(MAX_RECURSION):
+            if not isinstance(built, Reference):
+                break
+            built = built.resolved()
+    except Asn1Error:
+        pass
+    return built
+
+
+def _awaited(reference: Reference) -> Reference:
+    """What the type that `reference` names waits for, where it does; `reference` itself where that is being built."""
+    how = getattr(reference, "how", None)
+    return reference if how is None else how.needs
+
+
 def _resolved(built):
     """A recursive reference's target, once the module is complete; any other type itself."""
-    if isinstance(built, Reference):
-        try:
-            return resolve(built)
-        except Asn1Error:
-            return built
-    return built
+    there = _as_far(built)
+    return built if isinstance(there, Reference) else there
 
 
 class SiblingRefused(Asn1SemanticError):
@@ -5075,12 +5432,34 @@ _REAL_PARTS = {
 }
 #: The types whose subtypes X.680 51 also writes as a range of times.
 _ORDERED_TIMES = (Universal.DATE, Universal.TIME_OF_DAY, Universal.DATE_TIME, Universal.DURATION)
+#: The types besides the restricted strings whose values have one form each (`_told_apart`).
+_TOLD_APART = (
+    Universal.BOOLEAN,
+    Universal.INTEGER,
+    Universal.BIT_STRING,
+    Universal.OCTET_STRING,
+    Universal.NULL,
+    Universal.OBJECT_IDENTIFIER,
+    Universal.REAL,
+    Universal.ENUMERATED,
+    Universal.RELATIVE_OID,
+)
 #: The types besides the restricted strings and the lists a SIZE constrains, and the ones besides
 #: SEQUENCE, SET and CHOICE that WITH COMPONENTS does (X.680 Tables 11 and 12).
 _SIZED = (Universal.BIT_STRING, Universal.OCTET_STRING)
-_FIELDED = (Universal.REAL, Universal.TIME)
-#: MIN..MAX: what a contained subtype of any type at all is, where that type has no constraint.
-_EVERY_VALUE = _constraints.ValueRange(None, None)
+_FIELDED = (Universal.REAL, Universal.TIME, Universal.DURATION)
+#: What a PATTERN is a value of (X.680 51.9.2).
+_A_PATTERN = Primitive(Universal.UNIVERSAL_STRING, "UniversalString")
+#: The GeneralConstraints (X.682 8.1), which are no subtype constraints.
+_GENERAL = (
+    ast.ContentsConstraintNode,
+    ast.UserDefinedConstraintNode,
+    ast.TableConstraintNode,
+)
+_ONE_CONSTRAINT = (
+    "{}: a type with a contents constraint has no other constraint, written with it or by a reference "
+    "(X.682 11.3)"
+)
 #: The string types whose characters a Quadruple names; a Tuple is IA5String's (X.680 41.8).
 _QUADRUPLE_STRINGS = (Universal.UTF8_STRING, Universal.UNIVERSAL_STRING, Universal.BMP_STRING)
 
@@ -5220,7 +5599,7 @@ def _instance_key(template, bindings: dict) -> str:
 
 def _value_key(value, governor: Asn1Type) -> str:
     """The structural identity of a value of `governor`: it, and the types it maps to (`_maps_to`)."""
-    kind = _resolved(governor)
+    kind = _defined(governor)
     called = str(int(kind.universal)) if isinstance(kind, Primitive) else type(kind).__name__
     return f"{called} {_key(value)}"
 

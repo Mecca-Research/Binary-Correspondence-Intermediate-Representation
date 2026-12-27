@@ -252,15 +252,15 @@
    "label": "RC-34 a dummy in a component list left a name of the module",
    "expects": "test_a_dummy_in_a_reals_constraint_is_its_actual_parameter",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if node.scope:\n                constraint = _substitute_constraint(constraint, node.scope)\n",
-   "new": ""
+   "old": "        constraint = self._reparse(text, \"constraint\", where, scope)\n",
+   "new": "        constraint = self._reparse(text, \"constraint\", where)\n"
   },
   {
    "label": "RC-35 a dummy in a REAL value left a name of the module",
    "expects": "test_a_dummy_in_a_reals_constraint_is_its_actual_parameter",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return self.value(_substitute(node, scope) if scope else node, governor, label)\n",
-   "new": "            return self.value(node, governor, label)\n"
+   "old": "            return self._value(_substitute(node, scope) if scope else node, governor, label)\n",
+   "new": "            return self._value(node, governor, label)\n"
   },
   {
    "label": "RC-36 a realnumber base 2 where the type has both bases",
@@ -287,8 +287,8 @@
    "label": "RC-39 CONTAINING in a REAL's component list",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if isinstance(constraint, ast.ContentsConstraintNode):\n                raise Asn1SemanticError(\n                    f\"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING \"\n",
-   "new": "            if False:\n                raise Asn1SemanticError(\n                    f\"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING \"\n"
+   "old": "        if contents:\n            _hold_a_string(kind, where)\n",
+   "new": "        if contents:\n"
   },
   {
    "label": "RC-40 a component list with no value taken",
@@ -308,8 +308,8 @@
    "label": "RC-42 a REAL's value on another type",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if _writes_a_real(node.text):\n",
-   "new": "            if False:\n"
+   "old": "    if held != wanted:\n        return f\"{called} is not a value of {built.name}\"\n",
+   "new": "    if held != wanted and held != (float, Decimal):\n        return f\"{called} is not a value of {built.name}\"\n"
   },
   {
    "label": "RC-43 SETTINGS on a REAL",

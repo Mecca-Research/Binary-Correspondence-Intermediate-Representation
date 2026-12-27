@@ -167,6 +167,41 @@ CLASSES = (
             ("INTEGER", 1, 1, ", ...", "S: S.1 and S.2 have one value in &id"),
         )
     ),
+    # and by its notation, where only that tells a value set: one with a type in it, or whose parts may wait for one
+    (
+        "9.7",
+        "KLS ::= CLASS { &id INTEGER UNIQUE, &Set Seq }\n"
+        "Rec ::= SEQUENCE { id KLS.&id ({S}), b BOOLEAN OPTIONAL, s Seq OPTIONAL }\n"
+        "Seq ::= SEQUENCE { r Rec OPTIONAL }\n"
+        "S KLS ::= { {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}} |\n"
+        "  {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b ABSENT})}}} }",
+        "S: S.1 and S.2 have one value in &id",
+    ),
+    *(
+        (
+            "9.7",
+            "KLS ::= CLASS { &id INTEGER UNIQUE, &Set Seq }\n"
+            "Seq ::= SEQUENCE { o OCTET STRING OPTIONAL, r Rec OPTIONAL }\n"
+            "Rec ::= SEQUENCE { b BOOLEAN OPTIONAL }\n"
+            f"S KLS ::= {{ {{&id 1, &Set {{WITH COMPONENTS {{..., {one}}}}}}} |\n"
+            f"  {{&id 1, &Set {{WITH COMPONENTS {{..., {other}}}}}}} }}",
+            words,
+        )
+        for one, other, words in (
+            ("o (CONTAINING Rec)", "o (CONTAINING Rec)", None),
+            ("o (CONTAINING Rec)", "o (CONTAINING Seq)", "S: S.1 and S.2 have one value in &id"),
+            (
+                "r (WITH COMPONENTS {..., b PRESENT})",
+                "r (WITH COMPONENTS {..., b PRESENT})",
+                None,
+            ),
+            (
+                "r (WITH COMPONENTS {..., b PRESENT})",
+                "r (WITH COMPONENTS {..., b ABSENT})",
+                "S: S.1 and S.2 have one value in &id",
+            ),
+        )
+    ),
     ("9.8", "KLS ::= CLASS { &T, &v &T }\no KLS ::= {&T INTEGER, &v 5}", None),
     (
         "9.8",
@@ -774,7 +809,7 @@ FIELDS = (
     (
         "14.3",
         _KLT + "T ::= SEQUENCE { f KLT.&T ({}) }",
-        "a value of an open type is written `Type : Value`",
+        "T.f: an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)",
     ),
     # a table constraint is said of a class's field, and the type a set gives is none (X.682 10.1)
     *(
@@ -922,6 +957,17 @@ FROM_OBJECTS = tuple(
                 ("INTEGER (full.&v)", "INTEGER"),
                 ("REAL (0..full.&v)", "REAL"),
             )
+        ),
+        # a REAL that is a value of an object and another one, which no object has or one has
+        (
+            "15.6",
+            "FEW ::= CLASS { &r REAL }\nF FEW ::= {{&r 0} | {&r 1.5}}\nT ::= REAL (0 ^ F.&r)",
+            None,
+        ),
+        (
+            "15.6",
+            "FEW ::= CLASS { &r REAL }\nF FEW ::= {{&r 0} | {&r 1.5}}\nT ::= REAL (2 ^ F.&r)",
+            "permits no value at all (X.680 49)",
         ),
         ("15.6", "x ALL-KINDS ::= full.&o", "x: full.&o is an object of SMALL, not of ALL-KINDS"),
         (
@@ -1257,15 +1303,12 @@ UNREAD = (
         "S.1.&v: T, the type of the field, is still being built here, and needs what the field has",
     ),
     (
-        "14.2 a",
-        _OWN % ("S KLV ::= {...}", "KLV.&v ({S}) OPTIONAL"),
-        "T.b: a table constraint is applied to T, a type that contains itself and is still being built here",
-    ),
-    (
         "15.5",
         _OWN % ("o KLV ::= {&v {a 1}}", "T DEFAULT o.&v"),
         "o.&v: T, the type of the field, is still being built here, and needs what the field has",
     ),
+    # what is not one of its values is read once it is there
+    ("14.2 a", _OWN % ("S KLV ::= {...}", "KLV.&v ({S}) OPTIONAL"), None),
     (
         "11.7",
         _OWN % ("o KLV ::= {&v {a 1}}", "T OPTIONAL") + "\nU ::= SEQUENCE { t T DEFAULT o.&v }",
@@ -1449,6 +1492,44 @@ SETS = (
             _module("Mine", "T ::= INTEGER (0..7, ... ! Their.ob.&T : 5)", "ob FROM Their"),
         ),
     ),
+    # one object, in two modules, by the value sets it has: values from objects, a pattern, and the parts of a REAL
+    *(
+        (
+            f"one object in two modules, by its value set of {of}",
+            (
+                _module(
+                    "Their",
+                    "KLN ::= CLASS { &n INTEGER }\nN KLN ::= { {&n 1} | {&n 2} }\n"
+                    f"KLS ::= CLASS {{ &id INTEGER UNIQUE, &Set {of} }}\na KLS ::= {{ &id 1, &Set {{{held}}} }}",
+                ),
+                _module(
+                    "Mine",
+                    f"b KLS ::= {{ &id 1, &Set {{{held}}} }}\nBoth KLS ::= {{ a | b }}\n"
+                    "T ::= SEQUENCE { i KLS.&id ({Both}), s KLS.&Set ({Both}{@i}) }",
+                    "KLS, N, a FROM Their",
+                ),
+            ),
+        )
+        for of, held in (
+            ("INTEGER", "N.&n"),
+            ("IA5String", 'PATTERN "a"'),
+            ("REAL", "WITH COMPONENTS {..., base (2)}"),
+        )
+    ),
+    # and by its notation, where a part of it waits for the type that is being built here (the order is the one written)
+    (
+        "one object written twice, by its value set",
+        (
+            _module(
+                "Mine",
+                "KLS ::= CLASS { &id INTEGER UNIQUE, &Set Seq }\n"
+                "Rec ::= SEQUENCE { id KLS.&id ({S}), b BOOLEAN OPTIONAL, s Seq OPTIONAL }\n"
+                "Seq ::= SEQUENCE { r Rec OPTIONAL }\nS KLS ::= { a }\nR KLS ::= { a | b }\n"
+                "a KLS ::= {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}}\n"
+                "b KLS ::= {&id 1, &Set {WITH COMPONENTS {..., r (WITH COMPONENTS {..., b PRESENT})}}}",
+            ),
+        ),
+    ),
     # a component that COMPONENTS OF brings in governs a column as one written there does
     (
         "what is included, and a column it governs",
@@ -1515,6 +1596,7 @@ SETS = (
 )  # fmt: skip
 
 _OBJ = "KLT ::= CLASS { &T }\nS KLT ::= { o }\no KLT ::= { &T %s }"
+_PARTS = "Rec ::= SEQUENCE { a INTEGER OPTIONAL, b BOOLEAN OPTIONAL }\nFew ::= Rec (WITH COMPONENTS {..., b PRESENT})\n"
 #: Modules that import from one another and are none of ASN.1, whatever order they are read in: the refusal of each.
 _TWICE = "SEQUENCE { a INTEGER, a INTEGER }"
 _WHICH = "which is refused"
@@ -1578,6 +1660,29 @@ NO_SETS = (
             _module("Mine", "KLS ::= CLASS { &n INTEGER }\np KLS ::= o", "o FROM Their"),
         ),
         {"Mine": "p: o is an object of Their.KLS, not of Mine.KLS (X.681 11.3)"},
+    ),
+    # An inner type constraint is told from another by its notation and its module, as a type is, for its parts may still
+    # wait for the types they need: an object that has one in a value set, written in two modules, is two.
+    *(
+        (
+            f"an object written in two modules, by its value set of {of}",
+            (
+                _module("Their", f"{_PARTS}KLS ::= CLASS {{ &id INTEGER UNIQUE, &Set {of} }}\na KLS ::= {{ &id 1, &Set {{{held}}} }}"),
+                _module(
+                    "Mine",
+                    f"b KLS ::= {{ &id 1, &Set {{{held}}} }}\nBoth KLS ::= {{ a | b }}\n"
+                    "T ::= SEQUENCE { i KLS.&id ({Both}), s KLS.&Set ({Both}{@i}) }",
+                    "KLS, Few, a FROM Their",
+                ),
+            ),
+            {"Mine": "a and b have one value in &id, which is UNIQUE (X.681 9.7)"},
+        )
+        for of, held in (
+            ("Rec", "WITH COMPONENTS {..., b PRESENT}"),
+            ("Rec", "Few"),
+            ("SEQUENCE OF INTEGER", "WITH COMPONENT (0..5)"),
+            ("SEQUENCE { x OCTET STRING }", "WITH COMPONENTS {x (CONTAINING Few)}"),
+        )
     ),
     # What is wrong with a module is its own refusal, whichever module comes to it first, and others import it.
     *(

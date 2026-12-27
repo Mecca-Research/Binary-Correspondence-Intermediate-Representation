@@ -24,8 +24,9 @@ import os
 import shutil
 import tempfile
 
-from bcir.frontends.asn1 import compile_module
+from bcir.frontends.asn1 import compile_module, lower_modules
 from bcir.frontends.asn1 import corpus as C
+from bcir.frontends.asn1.parser import parse_module
 from bcir.tests import asn1_lower_fixtures as lf
 
 
@@ -563,6 +564,54 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
     )  # nor of an enumeration's root
     digests = [_digest(v) for v in variants]
     assert reference not in digests and len(set(digests)) == len(digests), digests
+
+
+def test_the_inventory_holds_what_a_constraint_only_names():
+    """What no encoding shows, a constraint on a SEQUENCE, a CHOICE or an open type, a type in one, and what one takes
+    from objects; and a constraint on a type that contains itself, which only the reference in it tells of."""
+    base = (
+        "K ::= CLASS { &id INTEGER UNIQUE, &T }\nS K ::= { {&id 1, &T BOOLEAN} | {&id 2, &T NULL} }\n"
+        "A ::= SEQUENCE { a INTEGER OPTIONAL, v K.&T (INTEGER (0..5) | BOOLEAN), o OCTET STRING, i INTEGER (S.&id),"
+        " l SEQUENCE OF INTEGER, c CHOICE { x INTEGER, y NULL } (WITH COMPONENTS {x (1)}) }"
+        " (WITH COMPONENTS {..., a PRESENT, o (CONTAINING SEQUENCE { n INTEGER })})\n"
+        "R ::= SEQUENCE { n INTEGER, r R (WITH COMPONENTS {..., n (1..5)}) OPTIONAL, l L (SIZE (1..3)) OPTIONAL }\n"
+        "L ::= SEQUENCE OF R\nU ::= SEQUENCE { n INTEGER, u [7] W OPTIONAL }\nW ::= [5] U (WITH COMPONENTS {..., u ABSENT})"
+    )
+    variants = [
+        base.replace(old, new)
+        for old, new in (
+            ("a PRESENT", "a ABSENT"),
+            ("{..., a PRESENT", "{a PRESENT"),
+            ("(INTEGER (0..5) | BOOLEAN)", "(INTEGER (0..6) | BOOLEAN)"),
+            ("(INTEGER (0..5) | BOOLEAN)", ""),
+            ("SEQUENCE { n INTEGER })", "SEQUENCE { n BOOLEAN })"),
+            ("n INTEGER })})", "n INTEGER } ENCODED BY {2 1 2 1})})"),
+            ("{&id 2, &T NULL}", "{&id 3, &T NULL}"),
+            ("&T NULL} }", "&T NULL}, ... }"),
+            ("(WITH COMPONENTS {x (1)})", "(x : 1)"),
+            ("l SEQUENCE OF INTEGER", "l SEQUENCE (WITH COMPONENT (0..9)) OF INTEGER"),
+            ("n (1..5)", "n (1..6)"),
+            (" (WITH COMPONENTS {..., n (1..5)})", ""),
+            ("(SIZE (1..3))", "(SIZE (1..4))"),
+            (" (WITH COMPONENTS {..., u ABSENT})", ""),
+        )
+    ]
+    assert base not in variants
+    digests = [_digest(text) for text in [base, *variants]]
+    assert len(set(digests)) == len(digests), digests
+    # A type of another module that one names has no line in this one's inventory.
+    box = "Box ::= SEQUENCE { o OCTET STRING }\nK ::= CLASS { &V Box }"
+    for held in (
+        "T ::= Box (WITH COMPONENTS {o (CONTAINING Inner)})",
+        "T ::= K.&V ({ {&V {Box (WITH COMPONENTS {o (CONTAINING Inner)})}} })",
+    ):
+        digests = []
+        for inner in ("INTEGER", "BOOLEAN"):
+            lib = parse_module(f"N DEFINITIONS ::= BEGIN Inner ::= {inner} END", "N")
+            text = f"M DEFINITIONS ::= BEGIN\nIMPORTS Inner FROM N;\n{box}\n{held}\nEND"
+            lowered = lower_modules({"N": lib, "M": parse_module(text, "M")})
+            digests.append(C.inventory_digest(lowered["M"]))
+        assert digests[0] != digests[1], held
 
 
 def test_a_recursive_type_has_a_finite_inventory():

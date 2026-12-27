@@ -358,6 +358,10 @@ def test_what_a_permitted_alphabet_and_a_contained_subtype_keep():
         assert admits(kind, inside), (body, inside)
         assert per.decode_per(per.encode_per(kind, inside), kind) == inside, (body, inside)
         assert outside is None or not admits(kind, outside), (body, outside)
+    # what a FROM takes from a contained type is written as what one holds (51.7.3), and tells PER's width
+    kind = _module('Ab ::= IA5String (FROM ("ab"))\nT ::= IA5String (FROM (Ab))').types["T"]
+    assert str(kind.constraint) == '(FROM ("ab"))', kind.constraint
+    assert per.encode_per(kind, "abababab").hex() == "0855", kind.constraint
 
 
 #: X.683's templates, one for each kind of dummy, and a class with an object of it.

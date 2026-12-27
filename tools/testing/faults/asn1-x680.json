@@ -398,8 +398,8 @@
    "label": "X6-55 a constraint's value outside the parent type taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if named:",
-   "new": "                if False:"
+   "old": "            if named:\n                value = str(",
+   "new": "            if False:\n                value = str("
   },
   {
    "label": "X6-56 a CHOICE value read as no actual parameter",
@@ -433,8 +433,8 @@
    "label": "X6-60 a contained subtype held to the parent type",
    "expects": "test_what_a_permitted_alphabet_and_a_contained_subtype_keep",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "read = self._resolve_constraint(constraint, built, label, contained=False)",
-   "new": "read = self._resolve_constraint(constraint, built, label)"
+   "old": "        read = self._resolve_constraint(read, built, label, contained=False)\n",
+   "new": "        read = self._resolve_constraint(read, built, label)\n"
   },
   {
    "label": "X6-61 a version number unprinted",
@@ -468,29 +468,29 @@
    "label": "X6-65 a contained subtype that contributes no value taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if _constraints.is_unsatisfiable(_constraints.serial([governing, there]), characters):",
-   "new": "            if False:"
+   "old": "            if _constraints.is_unsatisfiable(_constraints.serial([governing, *parts]), characters):\n",
+   "new": "            if False:\n"
   },
   {
    "label": "X6-66 a contained subtype of negative lengths taken in a SIZE",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            governing = _constraints.ValueRange(0, None) if context == \"size\" else parent\n",
-   "new": "            governing = parent\n"
+   "old": "            if context == \"size\":\n                governing = _constraints.ValueRange(0, None)\n",
+   "new": ""
   },
   {
    "label": "X6-67 a contained subtype held to the type alone, not to the constraints before it",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                read = self._resolve_constraint(read, built, label, parent=before)\n",
-   "new": "                read = self._resolve_constraint(read, built, label, parent=inner)\n"
+   "old": "            read = self._resolve_constraint(read, built, label, parent=before)\n",
+   "new": "            read = self._resolve_constraint(read, built, label, parent=inner)\n"
   },
   {
    "label": "X6-68 a permitted alphabet of another string type's characters",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/asn1/constraints.py",
-   "old": "    if universal is not None and type_alphabet(universal, constraint) == frozenset():\n        return True\n",
-   "new": ""
+   "old": "    letters = constraint.alphabet() if universal is None else type_alphabet(universal, constraint)\n",
+   "new": "    letters = constraint.alphabet()\n"
   },
   {
    "label": "X6-69 a bit named without its braces",

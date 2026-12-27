@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 import itertools
 import random
+from decimal import Decimal
 
 from bcir.asn1 import constraints as c
 from bcir.asn1 import oer, per
@@ -29,6 +30,7 @@ from bcir.frontends.asn1.lower import Asn1SemanticError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
 from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import asn1_x680_values as x680
 from bcir.tests import asn1_x681_rules as x681
 
 _LOWER = importlib.import_module("bcir.frontends.asn1.lower")
@@ -701,3 +703,43 @@ Open NUM ::= {One, ...}
         )["T"]
         held = {n for n in range(12) if violations(kind, {"x": n}) == []}
         assert held == taken, (given, objects, held)
+    # a value that is in a value set by its size: of bits, and not of the octets that hold them. What the root of a set
+    # leaves of another's is there, and so is what only an addition would exclude (X.680 50.5).
+    for sizes, taken in (("SIZE (2)", ["10"]), ("ALL EXCEPT SIZE (1, ..., 3)", ["10", "000"])):
+        kind = _types(
+            f"""BITS ::= CLASS {{ &b BIT STRING, &B BIT STRING OPTIONAL }}
+Two BITS ::= {{{{&b '1'B, &B {{{sizes}}}}}}}
+KLS ::= CLASS {{ &x BITS.&B ({{Two}}) }}
+S KLS ::= {{{{&x '10'B}} | {{&x '1'B}} | {{&x '000'B}}}}
+T ::= SEQUENCE {{ x KLS.&x ({{S}}) }}"""
+        )["T"]
+        held = [b for b in ("10", "1", "000") if not violations(kind, {"x": x680.bits(b)})]
+        assert held == taken, (sizes, held)
+
+
+def test_a_value_set_has_the_values_it_takes_from_objects_beside_its_own():
+    """X.681 15.8 within X.680 50.1: `{Two.&n | 1}` is a value set, whose elements are any; of a set that may gain
+    objects it may have any value."""
+    base = """NUM ::= CLASS { &n INTEGER, &s IA5String, &r REAL, &l SEQUENCE OF NULL }
+One NUM ::= {{&n 1, &s "a", &r 0, &l {}} | {&n 2, &s "b", &r 1.5, &l {NULL}}}
+Two NUM ::= {{&n 2, &s "b", &r 1.5, &l {NULL}} | {&n 3, &s "c", &r 2, &l {NULL, NULL}}%s}
+"""
+    for field, own, values, first in (
+        ("&n", "1", (1, 2), 1),
+        ("&s", '"a"', ("a", "b"), "a"),
+        ("&r", "0", (0.0, Decimal("1.5")), 0.0),
+        ("&l", "{}", ([], [NULL]), []),
+    ):
+        for more, given, taken in (
+            ("", f"Two.{field}", values[1:]),
+            ("", f"Two.{field} | {own}", values),
+            ("", f"{own}", (first,)),
+            ("", f"(Two.{field} | {own}) EXCEPT {own}", values[1:]),
+            (", ...", f"Two.{field}", values),
+        ):
+            kind = _types(
+                f"{base % more}KLS ::= CLASS {{ &X One.{field} }}\nS KLS ::= {{{{&X {{{given}}}}}}}\n"
+                f"T ::= SEQUENCE {{ x KLS.&X ({{S}}) }}"
+            )["T"]
+            held = tuple(value for value in values if not violations(kind, {"x": value}))
+            assert held == taken, (field, more, given, held)

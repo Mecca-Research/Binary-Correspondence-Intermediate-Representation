@@ -67,6 +67,8 @@ struct TooDeep {};
 struct Syntax {
   S message;  // `source:line:col: words`
 };
+// `_UnreadRelation`: an at-notation in text that is kept and read apart from the components it names (`Parser::hold_kept`).
+struct UnreadRelation : Syntax {};
 
 // --- text ----------------------------------------------------------------------------------------------------------
 
@@ -117,23 +119,6 @@ inline void put_utf8(S &s, char32_t c) {
   }
 }
 
-// `values.character_at`: the character X.680 41.8's Tuple `{column, row}` or Quadruple `{group, plane, row, cell}` names.
-inline bool character_at(const long *cells, std::size_t count, char32_t &out) {
-  if (count == 2 && cells[0] >= 0 && cells[0] <= 7 && cells[1] >= 0 && cells[1] <= 15) {
-    out = static_cast<char32_t>(cells[0] << 4 | cells[1]);
-    return true;
-  }
-  if (count != 4) return false;
-  char32_t code = 0;
-  for (std::size_t k = 0; k < 4; ++k) {
-    if (cells[k] < 0 || cells[k] > 255) return false;
-    code = code << 8 | static_cast<char32_t>(cells[k]);
-  }
-  if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return false;
-  out = code;
-  return true;
-}
-
 // A decimal into an arena's string, with no string of the global heap between (std::to_string's is one).
 inline void put_int(S &s, long v) {
   char buf[24];
@@ -142,26 +127,65 @@ inline void put_int(S &s, long v) {
   s.append(buf, end);
 }
 
-// A string value as `constraints._render` writes it: quoted, its quotes doubled (X.680 12.14), but a control character
-// by its cells (X.680 41.8), since a cstring drops a line end and the white space around it.
+// `constraints._string_notation`: a character string as X.680 writes it: a cstring, its quotes doubled (12.14), but a
+// control character by its cells (41.8), since a cstring drops a line's end and the spacing around it. The braces are
+// spaced as the text of a value in braces is kept.
 inline void put_string_value(S &out, std::string_view utf8) {
-  unsigned code = ' ';  // the lone character's when it can be a control one: C0 is one octet, C1 is 0xC2 and itself
-  if (utf8.size() == 1) code = static_cast<unsigned char>(utf8[0]);
-  else if (utf8.size() == 2 && static_cast<unsigned char>(utf8[0]) == 0xC2) code = static_cast<unsigned char>(utf8[1]);
-  if (code < 0x20 || (code >= 0x7F && code < 0xA0)) {
-    out += code < 0x80 ? "{" : "{0, 0, 0";
-    if (code < 0x80) put_int(out, static_cast<long>(code >> 4));
-    out += ", ";
-    put_int(out, static_cast<long>(code < 0x80 ? code & 15 : code));
-    out += '}';
-    return;
+  const std::size_t start = out.size();
+  const bool ia5 = std::none_of(utf8.begin(), utf8.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
+  std::size_t parts = 0;
+  bool open = false;  // whether a cstring is being written
+  for (std::size_t k = 0; k < utf8.size(); ++k) {
+    const unsigned octet = static_cast<unsigned char>(utf8[k]);
+    long code = -1;  // a control character's: C0 and DEL are one octet, C1 is 0xC2 and itself
+    if (octet < 0x20 || octet == 0x7F)
+      code = static_cast<long>(octet);
+    else if (octet == 0xC2 && k + 1 < utf8.size() && static_cast<unsigned char>(utf8[k + 1]) < 0xA0)
+      code = static_cast<unsigned char>(utf8[++k]);
+    if (code < 0) {
+      if (!open) out += parts++ ? " , \"" : "\"";
+      open = true;
+      if (octet == '"') out += '"';
+      out += utf8[k];
+      continue;
+    }
+    if (open) out += '"';
+    open = false;
+    if (parts++) out += " , ";
+    out += ia5 ? "{ " : "{ 0 , 0 , 0";
+    if (ia5) put_int(out, code >> 4);
+    out += " , ";
+    put_int(out, ia5 ? code & 15 : code);
+    out += " }";
   }
-  out += '"';
-  for (char c : utf8) {
-    if (c == '"') out += '"';
-    out += c;
+  if (open) out += '"';
+  if (!parts) out += "\"\"";
+  if (parts > 1) {
+    out.insert(start, "{ ");
+    out += " }";
   }
-  out += '"';
+}
+
+// The characters of a string from what `put_string_value` writes: a cstring's, and the one that each group of cells is.
+inline void read_string_value(std::string_view text, S &out) {
+  for (std::size_t k = 0; k < text.size(); ++k) {
+    if (text[k] == '"') {
+      while (++k < text.size() && (text[k] != '"' || text.substr(k + 1, 1) == "\"")) {
+        out += text[k];
+        k += text[k] == '"';  // a doubled quote
+      }
+    } else if (text[k] >= '0' && text[k] <= '9') {
+      const std::string_view cells = text.substr(k, text.substr(k).find('}'));
+      const bool two = std::count(cells.begin(), cells.end(), ',') == 1;
+      char32_t code = 0, cell = 0;
+      for (char c : cells) {
+        if (c >= '0' && c <= '9') cell = cell * 10 + static_cast<char32_t>(c - '0');
+        if (c == ',') code = (code + cell) * (two ? 16 : 256), cell = 0;
+      }
+      put_utf8(out, code + cell);
+      k += cells.size();
+    }
+  }
 }
 
 inline bool is_ascii_alpha(char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
@@ -587,10 +611,12 @@ enum class T : std::uint8_t {
   Comp, Marker, Group, CompsOf,
   // values: what `parse_value` reads (ast.VALUES), then an item of a braced one
   VInt, VReal, VSpecial, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VContaining, VField, VNamed,
-  // constraints (X.680 49-51, X.682 9 and 11)
+  // constraints (X.680 49-51, X.682 9 and 11); a CUnmod is its text `a`, with `f` where it is an inner type constraint
+  // that holds a general constraint (51.8.3)
   CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CExcept, CUnmod, CTypeRef, CContents, CUser,
-  // a component list's MultipleTypeConstraints (`f`: it begins with `...`), and one component it names: `a`, its
-  // constraint `p` or nullptr, its presence word `b` (`parse_real_components`)
+  // an inner type constraint read: the components `xs` it names (`f`: it begins with `...`), and one of them, its name
+  // `a`, the text of its constraint in `ss` where it has one, and its presence word `b` (`parse_component_constraints`);
+  // a CComp without a name is what constrains every element of a list (`parse_item_constraint`)
   CComps, CComp,
   // the rest; the number of a NamedNum, an Arc and a Tagged is `b`, and with `h` the name of the value that gives it, or
   // where that is an instance of a parameterized one its ParamRef `q`; an Import has its symbols in `ss`, those written
@@ -897,6 +923,11 @@ inline void numbered_items(const V<S *> &root, const V<S *> &additions, Mem *m) 
 }
 
 constexpr const char *kOnlyInARange = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)";
+constexpr const char *kNoObjects =
+    "an object set is no value, and a table constraint is one on a field of a class, written alone (X.682 8.1, 10.1)";
+constexpr const char *kAlone =
+    "an inner type constraint that holds a contents, a table or a user-defined constraint is written alone, without an "
+    "extension marker or another element (X.680 51.8.3)";
 
 struct Module {
   explicit Module(Mem *m)
@@ -1026,11 +1057,10 @@ class Parser {
     }
     expect_punct("}");
   }
-  // `parse_real_element`: one element of a REAL's constraint that `constraint_element` kept as its text, not knowing the
-  // type: a value or a range (X.680 51.2, 51.4) of the values 21.6 writes, as CSingle or CRange, each end the value's
-  // node (`p`, `q`) or nullptr for MIN and MAX.
-  Node *parse_real_element() {
-    Node *low = at_word("MIN") ? nullptr : parse_value();
+  // `parse_value_element`: a value or a range (X.680 51.2, 51.4) that `constraint_element` keeps as its text, the type it
+  // is of being what reads it: a CSingle or a CRange, each end the value's node (`p`, `q`) or nullptr for MIN and MAX.
+  Node *parse_value_element() {
+    Node *low = at_word("MIN") ? nullptr : element_value();
     if (!low) take();
     bool lower_open = accept_punct("<");
     Node *n = node(at_punct("..") ? T::CRange : T::CSingle);
@@ -1042,13 +1072,29 @@ class Parser {
     n->f = lower_open;
     n->g = accept_punct("<");
     if (at_word("MAX")) take();
-    else n->q = parse_value();
+    else n->q = element_value();
     return n;
   }
-  // `parse_real_components`: X.680 51.8.5's MultipleTypeConstraints after `WITH COMPONENTS`, as a CComps node.
-  Node *parse_real_components() {
-    take();  // WITH
-    take();  // COMPONENTS
+  // `parse_pattern`: X.680 51.9's PatternConstraint: its value, a character string or a reference to one.
+  Node *parse_pattern() {
+    expect_word("PATTERN");
+    if (!(at_kind(K::CStr) || at_kind(K::Ident) || external_value()))
+      fail("PATTERN takes a character string, or a reference to one (X.680 51.9.2)");
+    return parse_value();
+  }
+  // `parse_item_constraint`: X.680 51.8.4's constraint on every element of a list, `WITH COMPONENT (...)`: its text, the
+  // list's type being what says how it is read (`parse_inner_constraint`).
+  Node *parse_item_constraint() {
+    expect_word("WITH");
+    expect_word("COMPONENT");
+    Node *all = node(T::CComp);
+    all->ss.push_back(inner_text());
+    return all;
+  }
+  // `parse_component_constraints`: X.680 51.8.5's MultipleTypeConstraints, `WITH COMPONENTS { ... }`, as a CComps.
+  Node *parse_component_constraints() {
+    expect_word("WITH");
+    expect_word("COMPONENTS");
     expect_punct("{");
     Node *all = node(T::CComps);
     all->f = accept_punct("...");
@@ -1056,7 +1102,7 @@ class Parser {
     do {
       Node *one = node(T::CComp);
       one->a = expect(K::Ident).text;
-      if (at_punct("(")) one->p = constraint();
+      if (at_punct("(")) one->ss.push_back(inner_text());
       for (const char *word : {"PRESENT", "ABSENT", "OPTIONAL"})  // X.680 51.8.10's PresenceConstraint
         if (at_word(word)) {
           one->b = take().text;
@@ -1067,11 +1113,26 @@ class Parser {
     expect_punct("}");
     return all;
   }
+  // `parse_inner_constraint`: the one Constraint an inner type constraint puts on a component or an element (X.680 51.8.4,
+  // 51.8.9): any that 49.6 has, a table constraint where it can be no other.
+  Node *parse_inner_constraint() {
+    const std::size_t start = i_;
+    expect_punct("(");
+    i_ = start;
+    try {
+      return constraint();
+    } catch (const Syntax &) {
+      i_ = start;
+      Node *table = table_constraint();
+      if (!table) throw;
+      return table;
+    }
+  }
 
  private:
   // ---- tokens
   const Tok &peek(std::size_t off) const { return tk_[std::min(i_ + off, tk_.size() - 1)]; }
-  [[noreturn]] void fail_at(std::string_view words, const Tok &t) {
+  S located(std::string_view words, const Tok &t) const {
     S m(m_);
     m += src_;
     m += ':';
@@ -1080,8 +1141,9 @@ class Parser {
     put_int(m, t.col);
     m += ": ";
     m += words;
-    throw Syntax{std::move(m)};
+    return m;
   }
+  [[noreturn]] void fail_at(std::string_view words, const Tok &t) { throw Syntax{located(words, t)}; }
   bool at(K k, std::string_view text = {}, std::size_t off = 0, bool any = true) const {
     const Tok &t = peek(off);
     return t.kind == k && (any || t.text == text);
@@ -1986,6 +2048,8 @@ class Parser {
     Node *spec = nullptr;
     try {
       spec = object_set();
+    } catch (const UnreadRelation &) {  // nor is one in a value
+      throw;
     } catch (const Syntax &) {
       spec = nullptr;
     }
@@ -2096,7 +2160,8 @@ class Parser {
     if (around_.empty()) return;
     for (std::size_t k = start; k < i_; ++k)
       if (tk_[k].kind == K::Punct && tk_[k].text == "@")
-        fail_at(text_of(m_, {"an at-notation in ", what, " is not read by this compiler (X.682 10.10)"}), tk_[k]);
+        throw UnreadRelation{
+            {located(text_of(m_, {"an at-notation in ", what, " is not read by this compiler (X.682 10.10)"}), tk_[k])}};
   }
 
   S raw_span(std::size_t start, std::size_t stop) {
@@ -2762,8 +2827,57 @@ class Parser {
     Depth d(depth_);
     if (at_punct("(") && (at_word("CONTAINING", 1) || at_word("ENCODED", 1))) return contents_constraint();
     if (at_punct("(") && at_word("CONSTRAINED", 1)) return user_defined_constraint();
-    if (at_word("SIZE") || at_word("FROM")) return specs_within();
+    if (at_word("SIZE") || at_word("FROM")) return sized();
     return constraint_spec();
+  }
+  // At SIZE or FROM: what constrains the length or the characters, a constraint of its own (X.680 51.5.3, 51.7.3).
+  Node *sized() {
+    Node *n = node(at_word("SIZE") ? T::CSize : T::CFrom);
+    take();
+    n->p = constraint_spec();
+    return n;
+  }
+  // `_element_value`: a Value in a set of values. Braces that hold an object set are none: they are a table constraint out
+  // of its place.
+  Node *element_value() {
+    const std::size_t start = i_;
+    try {
+      return parse_value();
+    } catch (const Syntax &) {
+      const std::size_t stop = i_;
+      i_ = start;
+      if (at_punct("{")) {
+        bool objects = true;
+        try {
+          object_set();
+        } catch (const Syntax &) {
+          objects = false;
+        }
+        if (objects) fail_at(kNoObjects, tk_[start]);
+      }
+      i_ = stop;
+      throw;
+    }
+  }
+  S inner_text() {  // `_inner_text`
+    const std::size_t start = i_;
+    if (holds_general(parse_inner_constraint())) general_ = true;
+    return raw_span(start, i_);
+  }
+  // `_holds_general`: whether a general constraint is `c`, or is in an inner type constraint in it (X.680 51.8.3).
+  static bool holds_general(const Node *c) {
+    if (!c) return false;
+    switch (c->t) {
+      case T::CUnion:
+      case T::CInter: return std::any_of(c->xs.begin(), c->xs.end(), holds_general);
+      case T::CExt:
+      case T::CExcept: return holds_general(c->p) || holds_general(c->q);
+      case T::CContents:
+      case T::CUser:
+      case T::Table: return true;
+      case T::CUnmod: return c->f;
+      default: return false;
+    }
   }
   Node *contents_constraint() {
     expect_punct("(");
@@ -2806,13 +2920,18 @@ class Parser {
   }
   // `_element_set_specs`: X.680 50.1 `RootElementSetSpec [ "," "..." [ "," AdditionalElementSetSpec ] ]`.
   Node *element_set_specs() {
-    Node *root = element_set_spec();
-    if (!accept_punct(",")) return root;
-    expect_punct("...");
-    Node *e = node(T::CExt);
-    e->p = root;
-    if (accept_punct(",")) e->q = element_set_spec();
-    return e;
+    const Tok &first = cur();
+    if (at_punct("...")) fail("a set of values has values before `...` (X.680 50.1)");
+    Node *read = element_set_spec();
+    if (accept_punct(",")) {
+      expect_punct("...");
+      Node *e = node(T::CExt);
+      e->p = read;
+      if (accept_punct(",")) e->q = element_set_spec();
+      read = e;
+    }
+    if (read->t != T::CUnmod && holds_general(read)) fail_at(kAlone, first);
+    return read;
   }
   // `_element_set_spec`: X.680 50.1 `ElementSetSpec ::= Unions | ALL Exclusions`: ALL EXCEPT is a whole set, or one in
   // parentheses, and never one side of another operator.
@@ -2842,19 +2961,6 @@ class Parser {
       parse_value();
     }
     exceptions_.push_back(raw_span(start, i_));
-  }
-  // At SIZE or FROM: the constraint it writes. Every element of its specs decides octets, so one this model does not read
-  // is refused there (`unread`), never kept (`_specs_within`).
-  Node *specs_within() {
-    struct Restore {
-      ~Restore() { *slot = outer; }
-      Within *slot, outer;
-    } restore{&within_, within_};
-    Node *n = node(at_word("SIZE") ? T::CSize : T::CFrom);
-    within_ = n->t == T::CSize ? Within::Size : Within::Alphabet;
-    take();
-    n->p = constraint_spec();
-    return n;
   }
   Node *unions() {  // X.680 50.1 `A | B`
     Node *first = intersections();
@@ -2887,7 +2993,8 @@ class Parser {
     n->q = constraint_element();
     return n;
   }
-  // `_constraint_element`: an element of X.680 51 read, kept as its text (CUnmod), or refused.
+  // `_constraint_element`: an element of X.680 51 read, or read for its notation and kept as its text (CUnmod): what only
+  // the type constrained can read, which the lowering does.
   Node *constraint_element() {
     if (accept_punct("(")) {  // `"(" ElementSetSpec ")"`: no marker of its own (X.680 50.6)
       Node *spec = element_set_spec();
@@ -2898,32 +3005,33 @@ class Parser {
     if (at_word("CONTAINING") || at_word("ENCODED"))
       fail("a contents constraint is a constraint of its own, and no element of a set of values (X.680 22.19, "
            "X.682 11.1)");
-    if (at_word("SIZE") || at_word("FROM")) return specs_within();
-    if (at_word("WITH") || at_word("PATTERN") || at_word("SETTINGS")) return unread(i_);
+    if (at_word("SIZE") || at_word("FROM")) return sized();
+    if (at_word("WITH") || at_word("PATTERN") || at_word("SETTINGS")) return kept(i_, [&] { worded_element(); });
     if (at_word("INCLUDES")) {
       take();  // X.680 51.3 `INCLUDES Type`: the same element as a bare `Type`
       return contained_type();
     }
     const Tok &tok = cur();
     if ((tok.kind == K::TypeRef && !(at_punct(".", 1) && at_kind(K::Ident, 2))) ||
-        (tok.kind == K::Reserved && !is_value_word(tok.text) && !in(tok.text, {"NULL", "MIN", "MAX"})) ||
+        (tok.kind == K::Reserved && !is_value_word(tok.text) && !in(tok.text, {"NULL", "MIN", "MAX"})) || at_punct("[") ||
         (tok.kind == K::Ident && at_punct("<", 1) && !at_punct("..", 2)))  // `identifier < Type`, no open end of a range
       return contained_type();
     if (fields_ahead().count && !from_object_value()) return contained_type();  // `object.&Type` (X.681 15.5)
-    std::size_t start = i_;
+    const std::size_t start = i_;
+    const auto by_its_type = [&] { return kept(start, [&] { parse_value_element(); }); };
     S low(m_), high(m_);
-    if (!endpoint_value(true, low)) return unread(start);
+    if (!endpoint_value(true, low)) return by_its_type();
     bool lower_open = accept_punct("<");
     if (!at_punct("..")) {
       if (lower_open || low == "MIN") fail(kOnlyInARange);
-      if (at_punct(":")) return unread(start);  // `identifier : Value`
+      if (at_punct(":")) return by_its_type();  // `identifier : Value`
       Node *n = node(T::CSingle);
       n->a = std::move(low);
       return n;
     }
     take();
     bool upper_open = accept_punct("<");
-    if (!endpoint_value(false, high)) return unread(start);
+    if (!endpoint_value(false, high)) return by_its_type();
     Node *n = node(T::CRange);
     n->a = std::move(low);
     n->b = std::move(high);
@@ -2938,32 +3046,51 @@ class Parser {
       const Apart apart(*this, "a constraint");
       parse_type();
     }
+    if (at_punct(":"))  // `Type : Value`, a value of an open type (X.681 14.6)
+      fail("an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)");
     Node *n = node(T::CTypeRef);
     n->a = raw_span(start, i_);
     return n;
   }
-  // `_unread`: the element that begins at token `start`, kept as its text.
-  Node *unread(std::size_t start) {
+  // `_kept`: the element that begins at token `start`, read by `read` for its notation and kept as its text (CUnmod): what
+  // it says is the type's to tell, which the lowering has.
+  template <class Read>
+  Node *kept(std::size_t start, Read read) {
     i_ = start;
     const Tok &tok = cur();
-    skip_element();
-    if (i_ == start) {
-      S msg("expected a subtype element, found ", m_);
-      put_repr(msg, tok.text);
-      fail_at(msg, tok);
+    bool general = false;
+    {
+      struct Restore {
+        ~Restore() { slot = outer; }
+        bool &slot, outer;
+      } restore{general_, general_};
+      general_ = false;
+      try {
+        read();
+      } catch (const Syntax &) {
+        if (i_ != start) throw;
+        S msg("expected a subtype element, found ", m_);
+        put_repr(msg, tok.text);
+        fail_at(msg, tok);
+      }
+      general = general_;
     }
     hold_kept(start, "a constraint");
-    if (within_ != Within::None) {
-      S msg(within_ == Within::Size ? "SIZE" : "a permitted alphabet", m_);
-      msg += " holds an element this compiler does not read (X.680 51)";
-      fail_at(msg, tok);
-    }
     Node *n = node(T::CUnmod);
     n->a = raw_span(start, i_);
+    n->f = general;
     return n;
   }
+  // `_worded_element`: an element that a word begins (X.680 51.1): a pattern, the property settings of a TIME (51.10), or
+  // an inner type constraint.
+  void worded_element() {
+    if (at_word("PATTERN")) parse_pattern();
+    else if (accept_word("SETTINGS")) expect(K::CStr);
+    else if (at_word("COMPONENT", 1)) parse_item_constraint();
+    else parse_component_constraints();
+  }
   // `_endpoint_value`: X.680 51.4.4's `Value | MIN` or `Value | MAX` as `constraints._render` writes it, into `out`; false
-  // for a value the constraint model does not read (`_UNREAD`). No name is `MIN` or `MAX`: both are reserved words.
+  // for a value that only its type can read (`_UNREAD`). No name is `MIN` or `MAX`: both are reserved words.
   bool endpoint_value(bool lower, S &out) {
     if (lower ? at_word("MIN") : at_word("MAX")) {
       out = take().text;
@@ -2999,47 +3126,7 @@ class Parser {
       if (instance) out = raw_span(start, i_);
       return true;
     }
-    return within_ == Within::Alphabet && at_punct("{") && cells(out);
-  }
-  // `_cells`: X.680 41.8's Quadruple or Tuple inside FROM, as the character it names; false, with nothing consumed, for
-  // braces holding anything else.
-  bool cells(S &out) {
-    std::size_t start = i_;
-    long cell[4] = {0, 0, 0, 0};
-    int count = 0;
-    take();
-    while (at_kind(K::Number) && count < 4) {
-      const S &digits = take().text;
-      cell[count] = digits.size() > 3 ? 256 : 0;  // past every cell's range
-      if (!cell[count])
-        for (char c : digits) cell[count] = cell[count] * 10 + (c - '0');
-      ++count;
-      if (!accept_punct(",")) break;
-    }
-    char32_t c;
-    if (!accept_punct("}") || !character_at(cell, count, c)) {
-      i_ = start;
-      return false;
-    }
-    S text(m_);
-    put_utf8(text, c);
-    put_string_value(out, text);
-    return true;
-  }
-  void skip_element() {  // to the end of the element, or the `)` or `}` closing the spec around it
-    long depth = 0;
-    while (cur().kind != K::End) {
-      if (at_punct("(") || at_punct("{")) {
-        ++depth;
-      } else if (at_punct(")") || at_punct("}")) {
-        if (depth == 0) return;
-        --depth;
-      } else if (depth == 0 && (at_punct("|") || at_punct("^") || at_punct(",") || at_punct("!") || at_word("UNION") ||
-                                at_word("INTERSECTION") || at_word("EXCEPT"))) {
-        return;
-      }
-      take();
-    }
+    return false;
   }
   void skip_balanced(std::string_view opener, std::string_view closer) {
     long depth = 0;
@@ -3068,9 +3155,7 @@ class Parser {
   V<Level> around_;         // the types the text is inside of here, the outermost first (`Parser._around`)
   std::size_t beyond_ = 0;  // how many of those are around notation the lowering reads apart from them (`Apart`)
   std::string_view apart_;  // and what that is
-  // Which constraint's elements are being read, a SIZE's or a FROM's (`Parser._within`).
-  enum class Within : std::uint8_t { None, Size, Alphabet };
-  Within within_ = Within::None;
+  bool general_ = false;    // whether the inner type constraint being read holds a general constraint (`holds_general`)
   bool bootstrap_;
   IsTemplate is_template_ = nullptr;
   void *templates_of_ = nullptr;

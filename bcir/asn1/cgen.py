@@ -382,9 +382,8 @@ class CModel:
 
     def _named(self, kind) -> str | None:
         name = getattr(kind, "name", None)
-        if name and name in self.types and self.types[name] is kind:
-            return name
-        return None
+        given = self.types.get(name) if name else None
+        return name if given is not None and (given.unconstrained or given) is kind else None
 
     def _fresh(self, hint: str) -> str:
         base = _c_ident(hint)
@@ -411,6 +410,9 @@ class CModel:
         )
 
         kind = resolve(kind) if isinstance(kind, Reference) else kind
+        # No encoding shows a constraint that `schema.subtype` puts on a type, so a type with one has
+        # the C type, and the codec, of the type without.
+        kind = kind.unconstrained or kind
         if id(kind) in self._by_id:
             return self._by_id[id(kind)]
         hint = self._named(kind) or hint

@@ -128,7 +128,7 @@ def test_an_ieee_form_is_chosen_by_what_an_encoding_sees():
         (f"({F32}, ...)", None),
         ("(WITH COMPONENTS { mantissa (-9..9, ...), base (2), exponent (-3..3) })", None),
         ("(0..1) (WITH COMPONENTS { base (2) })", None),
-        (f"({F32}) (0..1)", 4),
+        (f"({F32}) (1..2)", 4),
         # the special values alone have no number, and so no form
         ("(0 | PLUS-INFINITY)", None),
     ):
@@ -182,8 +182,8 @@ def test_a_type_has_the_special_values_it_names_and_each_rule_spells_them():
             assert _octets(none, value)["COER"] == octets[width == 8], (value, width)
         # of two sets, what both have
         for constraint in (f"((0 | PLUS-INFINITY | {listed}) ^ (0 | -0 | {listed}))",
-                           f"(0 | PLUS-INFINITY | {listed}) (0 | -0 | {listed})"):  # fmt: skip
-            both = _type(constraint)
+                           f"(0 | PLUS-INFINITY | {listed}) (Other)"):  # fmt: skip
+            both = _type(constraint, f"Other ::= REAL (0 | -0 | {listed})")
             for name, value, _octet in specials:
                 for rule in RULES[:3]:
                     if name == "0":
@@ -335,8 +335,8 @@ def test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it():
         f"(0 | -0 | PLUS-INFINITY | {ten})",
         f"({ten} EXCEPT 2.5)",  # 7.2.6
         f"(0..5 ^ {ten})",  # 7.2.4
-        f"({ten}) (0..5)",
-        f"({ten}) (0..5, ...)",  # 7.2.3: the last is not visible, and the first still is
+        f"({ten}) (1..5)",
+        f"({ten}) (1..5, ...)",  # 7.2.3: the last is not visible, and the first still is
         "(Ten)",  # 7.2.1 f)
     )
     named = (

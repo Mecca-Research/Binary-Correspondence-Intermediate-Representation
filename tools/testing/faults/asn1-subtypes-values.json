@@ -1,0 +1,583 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_subtypes:test_a_row_and_a_constraint_together_say_which_values_a_type_has",
+  "bcir.tests.test_asn1_subtypes:test_a_search_for_a_value_has_an_end_at_any_depth",
+  "bcir.tests.test_asn1_subtypes:test_a_search_through_constraints_within_one_another_has_an_end",
+  "bcir.tests.test_asn1_subtypes:test_each_row_has_a_turn_until_one_goes_with_every_part",
+  "bcir.tests.test_asn1_subtypes:test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+  "bcir.tests.test_asn1_subtypes:test_the_generator_makes_only_values_that_the_clauses_leave_a_type",
+  "bcir.tests.test_asn1_x680_values:test_a_generated_value_is_one_the_checker_admits",
+  "bcir.tests.test_asn1_x680_values:test_a_refusal_says_what_is_wrong_and_where",
+  "bcir.tests.test_asn1_x680_values:test_a_string_within_strings_is_read_once_for_each_constraint_on_it",
+  "bcir.tests.test_asn1_x680_values:test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
+  "bcir.tests.test_asn1_x680_values:test_each_value_has_the_verdict_of_its_clause",
+  "bcir.tests.test_asn1_x680_values:test_the_generator_finds_every_way_that_a_constraint_leaves_open",
+  "bcir.tests.test_asn1_x680_values:test_the_generator_finds_the_row_of_a_long_table_that_will_do",
+  "bcir.tests.test_asn1_x680_values:test_the_octets_within_a_value_are_those_of_the_rule_that_it_was_read_by",
+  "bcir.tests.test_contract:test_si04_the_contract_is_its_asn1_authored_equivalent"
+ ],
+ "faults": [
+  {
+   "label": "SB-140 a value of a NULL not held to its constraint",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        found = len(self.out)\n        self.within(kind, value, path, f\"{value!r:.80}\")\n",
+   "new": "        found = len(self.out)\n        if u != Universal.NULL:\n            self.within(kind, value, path, f\"{value!r:.80}\")\n"
+  },
+  {
+   "label": "SB-141 a value with parts not held to its constraint",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            if kind.constraint is not None and len(self.out) == found:\n                self.within(kind, value, path, \"the value\")\n",
+   "new": ""
+  },
+  {
+   "label": "SB-142 a component that a full specification leaves out may be there",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            if comp.name not in given and (chosen or optional):\n                there = False\n            elif optional:\n",
+   "new": "            if comp.name in given and optional:\n"
+  },
+  {
+   "label": "SB-143 a component that a full specification names may be left out",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            elif optional:\n                there = True\n",
+   "new": ""
+  },
+  {
+   "label": "SB-144 a mandatory component that a full specification leaves out is to be absent",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            if comp.name not in given and (chosen or optional):\n",
+   "new": "            if comp.name not in given:\n"
+  },
+  {
+   "label": "SB-145 a partial specification says what a full one does",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if word is None and not listed.partial:\n",
+   "new": "        if word is None:\n"
+  },
+  {
+   "label": "SB-146 OPTIONAL in a full specification says that a component is there",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if word is None and not listed.partial:\n",
+   "new": "        if word in (None, \"OPTIONAL\") and not listed.partial:\n"
+  },
+  {
+   "label": "SB-147 ABSENT says nothing",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        there = {\"PRESENT\": True, \"ABSENT\": False}.get(word)\n",
+   "new": "        there = {\"PRESENT\": True}.get(word)\n"
+  },
+  {
+   "label": "SB-148 a component of a version bracket never one marked OPTIONAL",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            optional = not chosen and (comp.origin or comp).optional\n",
+   "new": "            optional = not chosen and not comp.origin and comp.optional\n"
+  },
+  {
+   "label": "SB-149 a mandatory component of a version bracket one marked OPTIONAL",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            optional = not chosen and (comp.origin or comp).optional\n",
+   "new": "            optional = not chosen and comp.optional\n"
+  },
+  {
+   "label": "SB-150 the constraint on a component left out is not one on its DEFAULT",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            elif comp.has_default and inner is not None:\n",
+   "new": "            elif False:\n"
+  },
+  {
+   "label": "SB-151 the constraint on an alternative that is not chosen",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "                if alt.name == chosen:\n                    yield self.part(inner, held, alt.type)\n",
+   "new": "                yield self.part(inner, held, alt.type)\n"
+  },
+  {
+   "label": "SB-152 an inner constraint on what the type has among its additions",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if own is not None and self.admits(_c.without_extension(own), value, kind) is False:\n            return False\n",
+   "new": ""
+  },
+  {
+   "label": "SB-153 every element but the first unread",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "                answer = _all(self.part(constraint.inner, one, kind.element) for one in value)\n",
+   "new": "                answer = _all(self.part(constraint.inner, one, kind.element) for one in value[:1])\n"
+  },
+  {
+   "label": "SB-154 a type constraint on an open type says nothing",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "                answer = self.is_of(constraint.type, value)\n",
+   "new": "                answer = True\n"
+  },
+  {
+   "label": "SB-155 the octets in an open type are DER's whatever the rule",
+   "expects": "test_the_octets_within_a_value_are_those_of_the_rule_that_it_was_read_by",
+   "path": "bcir/asn1/admit.py",
+   "old": "            inner = self.rule.decode(of, bytes(value))\n        except Asn1Error:\n            return False\n",
+   "new": "            inner = DER.decode(of, bytes(value))\n        except Asn1Error:\n            return False\n"
+  },
+  {
+   "label": "SB-156 a contents constraint in an inner one says nothing of the octets",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "                answer = self.is_one(string, value)\n",
+   "new": "                answer = True\n"
+  },
+  {
+   "label": "SB-157 the rules of a contents constraint in an inner one unread",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "                string = replace(kind, constraint=None, contains=of, encoded_by=by)\n",
+   "new": "                string = replace(kind, constraint=None, contains=of, encoded_by=None)\n"
+  },
+  {
+   "label": "SB-158 what is not known of an element is a no",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        return not found or (False if any(sure for _said, sure in found) else None)\n",
+   "new": "        return not found\n"
+  },
+  {
+   "label": "SB-159 a string within strings read again for each constraint",
+   "expects": "test_a_string_within_strings_is_read_once_for_each_constraint_on_it",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if key not in self.met:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "SB-160 one string's answer another's",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        key = (id(constraint), self.rule, whole)\n",
+   "new": "        key = (id(constraint), self.rule)\n"
+  },
+  {
+   "label": "SB-161 one constraint's answer another's",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        key = (id(constraint), self.rule, whole)\n",
+   "new": "        key = (type(constraint), self.rule, whole)\n"
+  },
+  {
+   "label": "SB-162 what EXCEPT takes away taken with its additions alone",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            for each in ((root,) if root is constraint else (root, constraint))\n",
+   "new": "            for each in (constraint,)\n"
+  },
+  {
+   "label": "SB-163 what EXCEPT leaves of the roots alone",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "            for each in ((root,) if root is constraint else (root, constraint))\n",
+   "new": "            for each in (root,)\n"
+  },
+  {
+   "label": "SB-164 a value with parts told by its spelling",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "    if kind is not None and not isinstance(kind, Primitive):\n        return _one_value(kind, (want, _written(rule)), (value, rule))\n",
+   "new": ""
+  },
+  {
+   "label": "SB-165 what no one evaluates is a yes",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if isinstance(constraint, _c.Unmodelled):\n            return None\n",
+   "new": "        if isinstance(constraint, _c.Unmodelled):\n            return True\n"
+  },
+  {
+   "label": "SB-166 a refusal names the whole constraint for the element nobody evaluates",
+   "expects": "test_a_refusal_says_what_is_wrong_and_where",
+   "path": "bcir/asn1/admit.py",
+   "old": "        elif isinstance(node, _c.WithComponents):\n            stack.extend(inner for _, inner, _ in reversed(node.components) if inner is not None)\n",
+   "new": ""
+  },
+  {
+   "label": "SB-167 of a value of another kind, what its constraint says too",
+   "expects": "test_a_refusal_says_what_is_wrong_and_where",
+   "path": "bcir/asn1/admit.py",
+   "old": "            if kind.constraint is not None and len(self.out) == found:\n",
+   "new": "            if kind.constraint is not None:\n"
+  },
+  {
+   "label": "SB-168 a list whose elements decide is none",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if sized is None and len(self.out) == found:  # it turns on the elements, each of its type\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-170 what is given up for want of a part not counted",
+   "expects": "test_a_search_through_constraints_within_one_another_has_an_end",
+   "path": "bcir/asn1/generate.py",
+   "old": "        except GenerationRefused:\n            self.vain += 1\n            raise\n",
+   "new": "        except GenerationRefused:\n            raise\n"
+  },
+  {
+   "label": "SB-171 what a constraint refuses not counted",
+   "expects": "test_a_search_for_a_value_has_an_end_at_any_depth",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if not isinstance(kind, Primitive):\n                self.vain += 1\n",
+   "new": "            if not isinstance(kind, Primitive):\n                self.vain += 0\n"
+  },
+  {
+   "label": "SB-172 a search that never turns to the smallest value",
+   "expects": "test_a_search_for_a_value_has_an_end_at_any_depth",
+   "path": "bcir/asn1/generate.py",
+   "old": "        return self.depth >= self.budget.depth or self.vain >= self.budget.search\n",
+   "new": "        return self.depth >= self.budget.depth\n"
+  },
+  {
+   "label": "SB-173 a search that has no end",
+   "expects": "test_a_search_through_constraints_within_one_another_has_an_end",
+   "path": "bcir/asn1/generate.py",
+   "old": "        if self.vain >= 2 * self.budget.search:\n            raise GenerationRefused(f\"{kind.name}: no value within a search of {self.vain}\")\n",
+   "new": ""
+  },
+  {
+   "label": "SB-174 one arm of a union alone",
+   "expects": "test_the_generator_finds_every_way_that_a_constraint_leaves_open",
+   "path": "bcir/asn1/generate.py",
+   "old": "        return [way for part in constraint.parts for way in _ways(part)][:_MOST_WAYS]\n    if isinstance(constraint, _c.Intersection):",
+   "new": "        return _ways(constraint.parts[0])\n    if isinstance(constraint, _c.Intersection):"
+  },
+  {
+   "label": "SB-175 the additions of a constraint never aimed at",
+   "expects": "test_the_generator_finds_every_way_that_a_constraint_leaves_open",
+   "path": "bcir/asn1/generate.py",
+   "old": "        return [way for part in parts for way in _ways(part)][:_MOST_WAYS]\n",
+   "new": "        return _ways(parts[0])\n"
+  },
+  {
+   "label": "SB-176 the parts of an intersection aimed at one by one",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "            out = [one + more for one in out for more in _ways(part)][:_MOST_WAYS]\n",
+   "new": "            out = _ways(part)\n"
+  },
+  {
+   "label": "SB-177 the ways of a constraint tried in their order",
+   "expects": "test_the_generator_finds_every_way_that_a_constraint_leaves_open",
+   "path": "bcir/asn1/generate.py",
+   "old": "        self.rng.shuffle(ways)\n        last = None\n",
+   "new": "        last = None\n"
+  },
+  {
+   "label": "SB-178 a constraint on a component aimed at by chance",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "                made[comp.name] = self.value(comp.type, here, within.get(comp.name), inner)\n",
+   "new": "                made[comp.name] = self.value(comp.type, here, within.get(comp.name), None)\n"
+  },
+  {
+   "label": "SB-179 a component that is to be absent made",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if there is False:\n                if comp.name in within:\n                    raise _OtherRow(\n",
+   "new": "            if there is False and self.rng.random() < 0:\n                if comp.name in within:\n                    raise _OtherRow(\n"
+  },
+  {
+   "label": "SB-180 a component that is to be there left out",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "            may_go = there is None and may_be_absent(comp)\n",
+   "new": "            may_go = may_be_absent(comp)\n"
+  },
+  {
+   "label": "SB-181 a component left out whose DEFAULT the constraint has not",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "        if inner is not None and comp.has_default:\n            comp = replace(comp, type=_under(resolve(comp.type), inner))\n        elif",
+   "new": "        if"
+  },
+  {
+   "label": "SB-182 a component without a value here takes the whole with it",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "                if not there and may_be_absent(comp):\n                    continue  # no value of it is here, but one without it may be\n",
+   "new": ""
+  },
+  {
+   "label": "SB-183 a constraint on the elements aimed at by chance",
+   "expects": "test_the_generator_finds_every_way_that_a_constraint_leaves_open",
+   "path": "bcir/asn1/generate.py",
+   "old": "                    return [self.value(kind.element, around, inner=inner) for _ in range(n)]\n",
+   "new": "                    return [self.value(kind.element, around) for _ in range(n)]\n"
+  },
+  {
+   "label": "SB-184 no elements where none is a value",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "                    if size_admits(kind.constraint, 0) is False:\n                        raise\n                    return []\n",
+   "new": "                    raise\n"
+  },
+  {
+   "label": "SB-185 a value where its size has none",
+   "expects": "test_the_generator_makes_only_values_that_the_clauses_leave_a_type",
+   "path": "bcir/asn1/generate.py",
+   "old": "                    if size_admits(kind.constraint, 0) is False:\n                        raise\n                    return []\n",
+   "new": "                    return []\n"
+  },
+  {
+   "label": "SB-186 an alternative that is to be absent chosen",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "        alternatives = alternatives or [alt for alt, there in listed if there is None]\n",
+   "new": "        alternatives = alternatives or [alt for alt, _ in listed]\n"
+  },
+  {
+   "label": "SB-187 the alternative that is to be there not chosen",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "        alternatives = [alt for alt, there in listed if there]\n",
+   "new": "        alternatives = []\n"
+  },
+  {
+   "label": "SB-188 a type constraint on an open type aimed at by chance",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "    return [one.type for one in way if isinstance(one, _c.OfType)]\n",
+   "new": "    return []\n"
+  },
+  {
+   "label": "SB-189 a contents constraint in an inner one aimed at by chance",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if isinstance(one, _c.Containing) and one.type is not None:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SB-190 a string that is left no character refused",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "            return \"\"  # the one string there is without a character\n",
+   "new": "            raise GenerationRefused(f\"UNIVERSAL {universal}: the permitted alphabet is empty\")\n"
+  },
+  {
+   "label": "SB-191 a value the module gives, given whatever is chosen in it",
+   "expects": "test_each_row_has_a_turn_until_one_goes_with_every_part",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if there is None or not same_value(there[0], there[1], want, self.rule):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SB-192 a single value of a type with parts never given",
+   "expects": "test_the_generator_makes_only_values_that_the_clauses_leave_a_type",
+   "path": "bcir/asn1/generate.py",
+   "old": "                if isinstance(one, _c.SingleValue):\n                    return self.given(kind, one.value, fixed, around)\n",
+   "new": "                if False:\n                    return self.given(kind, one.value, fixed, around)\n"
+  },
+  {
+   "label": "SB-193 a row chosen for a component that is to be absent",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if there is False:\n                return None, choices\n",
+   "new": ""
+  },
+  {
+   "label": "SB-194 a row chosen that an inner constraint has not",
+   "expects": "test_the_generator_finds_the_row_of_a_long_table_that_will_do",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if inner is not None:\n                kind = _under(resolve(kind), inner)\n        return kind, choices\n",
+   "new": "        return kind, choices\n"
+  },
+  {
+   "label": "SB-195 no other row tried where one will not do",
+   "expects": "test_a_row_and_a_constraint_together_say_which_values_a_type_has",
+   "path": "bcir/asn1/generate.py",
+   "old": "                if rows is None or self.vain >= 2 * self.budget.search:\n                    raise  # it was",
+   "new": "                if True:\n                    raise  # it was"
+  },
+  {
+   "label": "SB-196 a row tried before chosen as soon as another",
+   "expects": "test_the_generator_finds_the_row_of_a_long_table_that_will_do",
+   "path": "bcir/asn1/generate.py",
+   "old": "        rows.sort(key=lambda row: id(row) in tried)\n",
+   "new": ""
+  },
+  {
+   "label": "SB-197 no more rows tried than there are attempts",
+   "expects": "test_the_generator_finds_the_row_of_a_long_table_that_will_do",
+   "path": "bcir/asn1/generate.py",
+   "old": "                left -= again  # each row has a turn, however many there are\n",
+   "new": "                left -= 1\n"
+  },
+  {
+   "label": "SB-198 what a component list further in says not asked for a row",
+   "expects": "test_the_generator_finds_the_row_of_a_long_table_that_will_do",
+   "path": "bcir/asn1/generate.py",
+   "old": "                said = self.said(kind, ways[0]) if len(ways) == 1 else {}\n",
+   "new": "                said = {}\n"
+  },
+  {
+   "label": "SB-199 a row of another type for an open type under a constraint",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "        typed = [row for row in typed if _is_each(row[kind.field], named)]\n",
+   "new": ""
+  },
+  {
+   "label": "SB-216 a constraint on the type of an open type aimed at by chance",
+   "expects": "test_a_row_and_a_constraint_together_say_which_values_a_type_has",
+   "path": "bcir/asn1/generate.py",
+   "old": "            value = self.value(of, None, inner=_c.serial(held))\n",
+   "new": "            value = self.value(of, None)\n"
+  },
+  {
+   "label": "SB-217 a row's value given outside an inner constraint",
+   "expects": "test_each_row_has_a_turn_until_one_goes_with_every_part",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if inner is not None and violations(_under(resolve(kind), inner), fixed[()], self.rule):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SB-218 a relation on a component that is to be there free to go",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "            spare = there is None and may_be_absent(comp) and not comp.has_default\n",
+   "new": "            spare = may_be_absent(comp) and not comp.has_default\n"
+  },
+  {
+   "label": "SB-219 a relation on a component that is to be absent held",
+   "expects": "test_a_row_and_a_constraint_together_say_which_values_a_type_has",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if there is False:\n                continue\n            spare = ",
+   "new": "            spare = "
+  },
+  {
+   "label": "SB-220 a component that a row is chosen for further out not held to its own relation",
+   "expects": "test_a_generated_value_is_one_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "            if reach.own in named or reach.own in chosen:  # another names what this one is on\n",
+   "new": "            if reach.own in named:\n"
+  },
+  {
+   "label": "SB-221 types told apart by the constraints on them",
+   "expects": "test_a_row_and_a_constraint_together_say_which_values_a_type_has",
+   "path": "bcir/asn1/generate.py",
+   "old": "        return replace(one, name=\"\", constraint=None) == replace(other, name=\"\", constraint=None)\n",
+   "new": "        return one == other\n"
+  },
+  {
+   "label": "SB-200 a type under a constraint has a C type of its own",
+   "expects": "test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        kind = kind.unconstrained or kind\n        if id(kind) in self._by_id:\n",
+   "new": "        if id(kind) in self._by_id:\n"
+  },
+  {
+   "label": "SB-201 a type under a constraint has no name in C",
+   "expects": "test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return name if given is not None and (given.unconstrained or given) is kind else None\n",
+   "new": "        return name if given is kind and given is not None else None\n"
+  },
+  {
+   "label": "SB-202 an instruction on a type is none on it under a constraint",
+   "expects": "test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return getattr(target, \"unconstrained\", None) or target\n",
+   "new": "    return target\n"
+  },
+  {
+   "label": "SB-210 a contract of a type that its constraint is lost of",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py",
+   "old": "            if not t.narrowed:\n                return Ref(t.target_name)\n            t = t.resolved()\n",
+   "new": "            return Ref(t.target_name)\n"
+  },
+  {
+   "label": "SB-211 a contract of a type that a table constrains",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py",
+   "old": "        if getattr(t, \"table_values\", None) is not None:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-212 a contract of a string that contains a type",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py",
+   "old": "        if getattr(t, \"contains\", None) is not None or getattr(t, \"encoded_by\", None) is not None:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-213 a contract of a type with a constraint that no contract says",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py",
+   "old": "        if not sized and getattr(t, \"constraint\", None) is not None:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SB-214 a contract with the bounds of the last constraint alone",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py",
+   "old": "        ((lower, upper),) = constraint.sizes() if sized else constraint.values()\n",
+   "new": "        last = constraint.parts[-1] if isinstance(constraint, Intersection) else constraint\n        ((lower, upper),) = last.sizes() if sized else last.values()\n"
+  },
+  {
+   "label": "SB-215 a contract with the bounds of values that have gaps",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py",
+   "old": "    elif plain(constraint, sized):\n        ((lower, upper),) = constraint.sizes() if sized else constraint.values()\n",
+   "new": "    elif constraint is not None:\n        ranges = constraint.sizes() if sized else constraint.values()\n        lower, upper = ranges[0][0], ranges[-1][1]\n"
+  },
+  {
+   "label": "SB-222 a row taken without a look at what a constraint leaves its own field",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "        if constraint is None:\n            return True\n        cell = row[reach.relation.field]\n",
+   "new": "        if constraint is None or constraint:\n            return True\n        cell = row[reach.relation.field]\n"
+  },
+  {
+   "label": "SB-223 a row for an open type whatever its constraint names",
+   "expects": "test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+   "path": "bcir/asn1/generate.py",
+   "old": "            return any(_is_each(cell, _named_types(way)) for way in _ways(constraint))\n",
+   "new": "            return True\n"
+  },
+  {
+   "label": "SB-224 a part that a row leaves without a value takes the search with it",
+   "expects": "test_each_row_has_a_turn_until_one_goes_with_every_part",
+   "path": "bcir/asn1/generate.py",
+   "old": "                if any(_from_here(reach) for reach in self.members((comp,))):\n                    raise _OtherRow(str(why)) from why  # as may be what a row says of a part of it\n",
+   "new": ""
+  },
+  {
+   "label": "SB-225 a row that will not do drawn again before the others",
+   "expects": "test_the_generator_finds_the_row_of_a_long_table_that_will_do",
+   "path": "bcir/asn1/generate.py",
+   "old": "            tried.update(map(id, rows or ()))\n",
+   "new": ""
+  },
+  {
+   "label": "SB-226 a value the module gives held to nothing around it",
+   "expects": "test_each_row_has_a_turn_until_one_goes_with_every_part",
+   "path": "bcir/asn1/generate.py",
+   "old": "        for said in violations(kind, value, self.rule, around):\n",
+   "new": "        for said in violations(kind, value, self.rule):\n"
+  },
+  {
+   "label": "SB-227 a free choice beside a relation made once",
+   "expects": "test_each_row_has_a_turn_until_one_goes_with_every_part",
+   "path": "bcir/asn1/generate.py",
+   "old": "                if rows is None or self.vain >= 2 * self.budget.search:\n",
+   "new": "                if not rows or self.vain >= 2 * self.budget.search:\n"
+  }
+ ]
+}

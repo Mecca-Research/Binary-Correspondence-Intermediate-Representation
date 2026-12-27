@@ -289,6 +289,53 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-27 — IF-4, PORT-9: every subtype constraint read by its own grammar, and every value held
+  to it, against X.680 (02/2021) 50 and 51** (`bcir/frontends/asn1/`, `bcir/asn1/`,
+  `bcir/contract/asn1_bridge.py`, `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`,
+  `bcir_asn1_lower.cpp`).
+  - **Wrong values passed, and right ones did not.** The front ends kept an inner type constraint, a
+    pattern and a value in braces as text, and the checker passed over that text. So
+    `(WITH COMPONENTS {..., a PRESENT})` took a value without `a`, and
+    `CHOICE {x INTEGER, y NULL} (WITH COMPONENTS {x (1)})` took `x : 2`. No constraint on a NULL was
+    ever asked. And a type constrained by itself, `IA5String (IA5String)`, had no value at all. Of 418
+    verdicts on values of 124 types, the code before took 96 values that the type does not have, and
+    refused 8 that it has.
+  - **The table.** `asn1_x680_rules.py` has 302 rows more, for each element of a constraint on each
+    kind of type. The front end took 141 of the 207 modules among them that X.680 forbids, and refused
+    8 of the 95 that it permits. Both front ends answer every row alike now.
+  - **What is read now**: component lists and constraints on elements, with whatever constrains a part
+    further in, CONTAINING included; types as constraints on an open type; patterns, as the strings
+    they are; and single values and ranges of every type, each in its type's notation. A constraint
+    names only values that the ones before it leave in the extension root (50.8, 50.10, 50.11), which
+    was asked of INTEGERs alone.
+  - **A constraint waits for the types that it needs**, and what needs the constraint waits for that.
+    How many bits `{x}` has, or of which base a REAL's DEFAULT is, had depended on the order of the
+    assignments: of the six orders of three lines two compiled and four were refused, or two of them
+    gave the DEFAULT another base.
+  - **A general constraint does not end an extension.** `INTEGER (0..7, ...) (CONSTRAINED BY {})` is as
+    extensible as the type before it (the NOTE of 50.11). UPER wrote 5 as `a0` and writes `50` now, and
+    OER wrote `05` and writes `0105`.
+  - **The checker is exact where it answers**, about EXCEPT with markers behind it, the size of a bit
+    string, and the characters that nested FROMs leave. Where the verdict turns on a PATTERN, a
+    property setting or a range of times it says that it cannot tell.
+  - **The generator aims at what a constraint says.** Its search has an end at any depth, and each row
+    of a table has a turn. Before, it gave values that broke a relation further in (43 of 60 seeds for
+    one small type) and found none for some types that have them.
+  - **A type and its subtypes of this kind are one type to the codecs**: one C struct, one name under
+    XER, the same encoding instructions. The contract bridge refuses by name a constraint that a
+    contract cannot say, where it had dropped it.
+  - **Refused by name, and in LangRef 17.3**: a string type that is left no character; two definitions
+    that read alike as one type (C.3); a subtype whose own inner constraint names it.
+  - **Evidence.** The table on both front ends, in other orders too. Random types that lead to one
+    another under constraints, random sets of strings and random related components, whose values are
+    known as they are drawn: the checker and the generator are held to them, and the C++ front end to
+    the oracle over them, over their other orders and over mutants. The generated C for the corpus is
+    the same, octet for octet. Of 829 modules collected from other projects 666 compile; it was 668.
+    Both that went out are asn1c's own tests: one has a table constraint on an INTEGER, which X.682
+    10.1 does not have, and one says PRESENT of a component with a DEFAULT, which 51.8.10.1 does not.
+  - **Faults.** `asn1-subtypes.json` (112), `asn1-subtypes-values.json` (80), and 52 rows for the C++
+    twin; 49 rows of 12 other tables moved with the code, and one more is in X.682's. All RED.
+
 - **2026-12-26 — IF-4: the generated C orders a SET OF by its elements' own encodings, at a cost that
   the size of the set bounds** (`bcir/asn1/cgen.py`, `cgen_der.py`).
   - **A legal message was refused.** A canonical rule puts the elements of a SET OF in the order of

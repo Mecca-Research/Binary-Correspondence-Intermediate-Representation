@@ -188,6 +188,21 @@ def test_a_generator_that_ignores_a_size_is_caught_by_the_checker():
         assert found and needle in found[0], (text, value, found)
 
 
+def test_a_size_is_aimed_at_wherever_it_lies():
+    """However far the sizes of a type are from those that a value without a SIZE is given, each value has one of them,
+    the least among them: what a constraint leaves is made, and not waited for."""
+    for written in (
+        "OCTET STRING {}",
+        "BIT STRING {}",
+        "IA5String {}",
+        "SEQUENCE {} OF NULL",
+        "SET {} OF NULL",
+    ):
+        kind = _type("T ::= " + written.format("(SIZE (200..300))"))
+        sizes = {C.size_of(random_value(kind, seed)) for seed in range(40)}
+        assert min(sizes) == 200 and max(sizes) <= 300 and len(sizes) > 1, (written, sizes)
+
+
 def test_the_checker_refuses_each_way_a_value_leaves_its_type():
     """Every way out, one witness each, so a checker that stopped looking at one of them fails
     here rather than admitting the values a broken generator makes."""

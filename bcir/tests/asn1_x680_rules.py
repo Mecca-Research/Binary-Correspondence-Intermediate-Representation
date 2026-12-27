@@ -447,6 +447,8 @@ WRITTEN = (
      "T ::= SEQUENCE { a [0] EXPLICIT BOOLEAN, z [1] IMPLICIT INTEGER }"),
 )  # fmt: skip
 
+_NO_TYPE = "is defined only as a reference to itself"
+
 #: Which tags have to differ (X.680 25.6, 27.3, 29.3, 29.7, 52.7), under EXPLICIT TAGS.
 DISTINCT = (
     # both mandatory: their order tells them apart
@@ -524,6 +526,11 @@ DISTINCT = (
         "T ::= CHOICE { a INTEGER, b INTEGER }",
         "'a' and 'b' share the tag INTEGER (X.680 29.3)",
     ),
+    (  # a type whose tags waited for another to be built, and what a constraint makes of it
+        "29.3",
+        "T ::= CHOICE { a BOOLEAN, b Y }  Y ::= CHOICE { c BOOLEAN, d [1] T }  Z ::= T (a : TRUE)",
+        "'a' and 'b' share the tag BOOLEAN (X.680 29.3)",
+    ),
     (
         "29.3",
         "T ::= CHOICE { a INTEGER, b CHOICE { c INTEGER, d NULL } }",
@@ -545,6 +552,43 @@ DISTINCT = (
     ("52.8.1", "T ::= SET { a INTEGER, b CHOICE { c NULL, d BOOLEAN, ... } }", None),
     ("52.8.2", "T ::= SET { a INTEGER, b CHOICE { c NULL, ... }, ..., d BOOLEAN }", _LATER),
     ("52.8.3", "T ::= SET { b CHOICE { c NULL, ... }, d CHOICE { e BOOLEAN, ... } }", _LATER),
+    # the tag of a type under a constraint that still has to be read, for a value of a type being built
+    (
+        "3.8.61",
+        "U ::= SEQUENCE { x A OPTIONAL, y INTEGER }\nA ::= [1] IMPLICIT B (WITH COMPONENTS {..., b (0..9)})\n"
+        "B ::= [2] IMPLICIT T ({b 2} | {u {x {b 2}, y 1}, b 3})\nT ::= SEQUENCE { u U OPTIONAL, b INTEGER }",
+        None,
+    ),
+    (
+        "25.6",
+        "U ::= SEQUENCE { x A OPTIONAL, y [1] INTEGER }\nA ::= [1] IMPLICIT B (WITH COMPONENTS {..., b (0..9)})\n"
+        "B ::= [2] IMPLICIT T ({b 2} | {u {x {b 2}, y 1}, b 3})\nT ::= SEQUENCE { u U OPTIONAL, b INTEGER }",
+        "'x' and 'y' share the tag [CONTEXT 1] (X.680 25.6)",
+    ),
+    # and where such a value waits for one of its parts, which is of the type that the contained one is in
+    (
+        "3.8.61",
+        "A ::= SEQUENCE { s S (WITH COMPONENTS {..., o (CONTAINING T)}), k K OPTIONAL, b BOOLEAN OPTIONAL }\n"
+        "S ::= SEQUENCE { o OCTET STRING }\nT ::= SEQUENCE { k K OPTIONAL, c [5] A DEFAULT {s {o ''H}} }\n"
+        "K ::= CHOICE { t T, n NULL }",
+        None,
+    ),
+    # a reference that leads to no type has no tag: what is wrong is the definition, whatever asks for its tag first
+    *(
+        ("3.8.61", f"T ::= SEQUENCE {{ a A OPTIONAL, b INTEGER }}\nA ::= {a}\nB ::= {b}", _NO_TYPE)
+        for a, b in (
+            ("B (0..5)", "A (0..5)"),
+            ("[1] IMPLICIT B (WITH COMPONENTS {c})", "A (WITH COMPONENTS {c})"),
+            ("[1] IMPLICIT B (0..5)", "[2] IMPLICIT A (0..5)"),
+            ("[1] IMPLICIT B (0..5)", "[2] EXPLICIT A (0..5)"),
+        )
+    ),
+    (
+        "3.8.61",
+        "T ::= CHOICE { a [0] IMPLICIT A, b NULL } (WITH COMPONENTS {a})\nA ::= [1] IMPLICIT B (WITH COMPONENTS {c})\n"
+        "B ::= [2] IMPLICIT T (WITH COMPONENTS {a})",
+        "IMPLICIT cannot tag a CHOICE or an open type",
+    ),
 )
 
 #: Object identifiers, character strings and typed values (X.680 32 to 44).
@@ -622,12 +666,63 @@ VALUES = (
     ),
 )
 
+#: What a constraint names is a value of the type it is applied to, in its extension root (X.680 50.8, 50.10, 50.11): the
+#: type, a constraint that names such values, one that does not, and the value its refusal names.
+WITHIN = (
+    ("50.8", "ENUMERATED { a, b, ..., c }", "a | b", "a | c", "2"),
+    ("50.8", "ENUMERATED { a, b, ..., c }", "a, ..., b", "a, ..., c", "2"),
+    ("50.8", "CHOICE { a NULL, ..., b INTEGER }", "a : NULL", "b : 5", "b : 5"),
+    ("50.8", "CHOICE { a NULL, ..., [[ b INTEGER ]] }", "a : NULL", "a : NULL | b : 5", "b : 5"),
+    (
+        "50.8",
+        "SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, ..., c INTEGER }",
+        "{a 1, c 2}",
+        "{a 1, b 5, c 2}",
+        "{a 1, b 5, c 2}",
+    ),
+    ("50.8", "SET { a INTEGER, ..., [[ b INTEGER ]] }", "{a 1}", "{b 5, a 1}", "{b 5, a 1}"),
+    ("50.10", "BOOLEAN (TRUE)", "TRUE", "TRUE | FALSE", "FALSE"),
+    ("50.10", "ENUMERATED { a, b, c } (a | b)", "b", "b | c", "2"),
+    ("50.10", "REAL (0..5)", "3", "3 | 7", "{mantissa 7, base 10, exponent 0}"),
+    ("50.10", "REAL (0..5)", "1..5", "0..10", "{mantissa 1, base 10, exponent 1}"),
+    ("50.10", "REAL (0<..5)", "MIN..3", "0<..3", "0"),
+    ("50.10", "OCTET STRING (SIZE (2))", "'0000'H", "'0000'H | '00'H", "'00'H"),
+    ("50.10", "BIT STRING (SIZE (2))", "'10'B", "'10'B | '1'B", "'1'B"),
+    ("50.10", "IA5String (SIZE (1..2))", '"a"', '"a" | "abc"', '"abc"'),
+    ("50.10", 'IA5String (FROM ("ab"))', '"ba"', '"a" | "abc"', '"abc"'),
+    ("50.10", 'IA5String (FROM ("a".."d" EXCEPT "b"))', '"ad"', '"ad" | "b"', '"b"'),
+    # what is left has "aa", and so the character "a" (51.7)
+    ("50.10", 'IA5String (FROM (ALL EXCEPT "a") ^ SIZE (1..2))', '"a"', '"a" | "bcd"', '"bcd"'),
+    # 50.5: what is taken away is the root of what stands behind EXCEPT
+    (
+        "50.10",
+        "IA5String (SIZE (1..5) EXCEPT SIZE (1..2, ..., 3))",
+        '"abc"',
+        '"abc" | "ab"',
+        '"ab"',
+    ),
+    ("50.10", 'IA5String (FROM ("a" | SIZE (0, ...)))', '"aa"', '"aa" | "b"', '"b"'),
+    ("50.10", "OBJECT IDENTIFIER ({1 2 3} | {1 2 4})", "{1 2 4}", "{1 2 5}", "{1 2 5}"),
+    ("50.10", "RELATIVE-OID ({3} | {4})", "{4}", "{4} | {5}", "{5}"),
+    ("50.11", 'IA5String ("a", ..., "b")', '"a"', '"a" | "b"', '"b"'),
+    ("50.11", 'IA5String (FROM ("a", ..., "b"))', '"aa"', '"ab"', '"ab"'),
+    ("50.11", "REAL (0..1, ..., 2)", "0.5", "2", "{mantissa 2, base 10, exponent 0}"),
+    ("50.11", "OCTET STRING (SIZE (1, ..., 2))", "'00'H", "'0000'H", "'0000'H"),
+    ("50.11", "ENUMERATED { a, b } (a, ..., b)", "a", "b", "1"),
+)
+
 #: The types of C.6's examples.
 _MAPPED = "V ::= [0] INTEGER (0..30)\nW ::= [1] INTEGER (25..35)\nY ::= [2] INTEGER (31..35)\nx V ::= 29\n"
 
 #: Constraints (X.680 49 to 53).
 CONSTRAINTS = (
     ("49.7", "T ::= INTEGER (1..5 ^ 7..9)", "permits no value at all (X.680 49)"),
+    ("49.7", "T ::= INTEGER ((1..5 ^ 7..9) | 6)", None),  # a set within one may be empty (J.4.4)
+    (
+        "49.7",
+        'T ::= IA5String (FROM ("a") ^ FROM ("b") ^ SIZE (1..2))',
+        "permits no value at all (X.680 49)",
+    ),
     ("50.1", "T ::= INTEGER (1..9 EXCEPT 2 EXCEPT 3)", "expected ')', found 'EXCEPT'"),
     ("50.1", "T ::= INTEGER (ALL EXCEPT 3)", None),
     (
@@ -652,14 +747,57 @@ CONSTRAINTS = (
         _NOTHING_SHARED,
     ),  # what the first constraint left
     ("C.6.2", "N ::= INTEGER (-9..-1)\nT ::= OCTET STRING (SIZE (N | 4))", _NOTHING_SHARED),
+    # a SIZE is of numbers (51.5.3), whatever was said of the string before it
     (
         "C.6.2",
-        'A ::= IA5String (FROM ("a".."f"))\nT ::= NumericString (FROM (A | "1"))',
+        "N ::= INTEGER (-9..-1)\nT ::= OCTET STRING (SIZE (1..4)) (SIZE (N))",
         _NOTHING_SHARED,
     ),
+    (
+        "C.6.2",
+        'A ::= IA5String (FROM ("a".."f") ^ SIZE (1..4))\nT ::= NumericString (FROM (A | "1"))',
+        _NOTHING_SHARED,
+    ),
+    ("C.6.2", "A ::= IA5String (SIZE (1))\nT ::= IA5String (SIZE (4)) (FROM (A))", None),
     ("C.6.2", 'A ::= IA5String (FROM ("1".."f"))\nT ::= NumericString (FROM (A | "1"))', None),
+    # two types that share no character share the empty string, if both have it
+    ("C.6.2", 'B ::= IA5String (FROM ("b"))\nT ::= IA5String (FROM ("a")) (B | "a")', None),
+    (
+        "C.6.2",
+        'B ::= IA5String (FROM ("b"))\nT ::= IA5String (FROM ("a") ^ SIZE (1..3)) (B | "a")',
+        _NOTHING_SHARED,
+    ),
     # X.680's own example
     ("50.11", "A ::= INTEGER (1..6, ..., 73..80)\nT ::= A (73)", _NOT_IN_PARENT),
+    # ... of a value set, of a component of the type, of a value that an object has, and of one that stands for a dummy
+    ("50.8", "E ::= ENUMERATED { a, ..., b }\nb1 E ::= b\nV E ::= {a | b1}", _NOT_IN_PARENT),
+    (
+        "50.8",
+        "E ::= ENUMERATED { a, ..., b }\n"
+        "T ::= SEQUENCE { e E OPTIONAL } (WITH COMPONENTS { ..., e (b) })",
+        "T.e: constraint (1) names 1, " + _NOT_IN_PARENT,
+    ),
+    (
+        "50.10",
+        'KLS ::= CLASS { &v IA5String }\no KLS ::= { &v "ab" }\nT ::= IA5String (SIZE (1)) (o.&v)',
+        _NOT_IN_PARENT,
+    ),
+    (
+        "50.10",
+        'KLS ::= CLASS { &V IA5String (SIZE (1)) }\no KLS ::= { &V {"a" | "ab"} }',
+        "o.&V: constraint",
+    ),
+    (
+        "50.10",
+        'P {IA5String : s} ::= IA5String (SIZE (1)) (s)\nT ::= P {"a"}\nU ::= P {"ab"}',
+        "U[P]: constraint",
+    ),
+    # a size, or a type, may hold more than the parent does (51.5.3, 51.3)
+    (
+        "50.10",
+        'A ::= IA5String (SIZE (1..9))\nT ::= IA5String (SIZE (1..5)) (SIZE (1..6)) (A) ("abcde")',
+        None,
+    ),
     (
         "51.1",
         "T ::= BOOLEAN (SIZE (1))",
@@ -681,7 +819,7 @@ CONSTRAINTS = (
         "T ::= ENUMERATED { a, b } (a..b)",
         "a value range constrains an INTEGER, a REAL or a DATE",
     ),
-    ("51.2", "T ::= ENUMERATED { a, b(4), ..., c } (a | c)", None),
+    ("51.2", "T ::= ENUMERATED { a, b(4), ..., c } (a | b)", None),
     (
         "51.2",
         "T ::= ENUMERATED { a, b(4) } (1)",
@@ -702,7 +840,7 @@ CONSTRAINTS = (
     (
         "51.3",
         "T ::= INTEGER (0..5 | U)\nU ::= INTEGER (T)",
-        "U: T is used as a contained subtype of itself (X.680 51.3)",
+        "T: U is used as a contained subtype of itself (X.680 51.3)",
     ),
     (
         "51.3",
@@ -715,6 +853,11 @@ CONSTRAINTS = (
         "by 'ab', not a string of one character (X.680 51.4.4)",
     ),
     ("51.5.3", "T ::= IA5String (SIZE (-1))", "permits no value at all (X.680 49)"),
+    (
+        "51.5.3",
+        "least INTEGER ::= -1\nT ::= IA5String (SIZE (least..5))",
+        "T: SIZE bound 'least' is -1, not a non-negative integer (X.680 51.5)",
+    ),
     ("51.5.3", "T ::= IA5String (SIZE (5..1))", "permits no value at all (X.680 49)"),
     ("51.7", "T ::= IA5String (FROM (SIZE (1)))", None),
     (
@@ -776,7 +919,452 @@ CONSTRAINTS = (
         'T ::= ObjectDescriptor (PATTERN "a")',
         "PATTERN constrains a restricted character string, not Object",
     ),
+    # which is wrong wherever the pattern comes from
+    (
+        "51.9",
+        "T ::= INTEGER (PATTERN gone)",
+        "PATTERN constrains a restricted character string, not INTEGER",
+    ),
+    # no string is of two characters and in a range of one character each, so EXCEPT takes the empty string alone
+    ("51.7", 'T ::= IA5String (ALL EXCEPT FROM (SIZE (2) ^ ("a".."c"))) ("a")', None),
     ("53.4", "T ::= INTEGER (1..5, ... ! 7)\nU ::= INTEGER (1..5, ... ! BOOLEAN : TRUE)", None),
+)
+
+_NO_ELEMENT = "expected a subtype element, found "
+_NO_BRACES = "a braced value needs a SEQUENCE OF / SET OF or OBJECT IDENTIFIER type, not "
+_A_PATTERN = "PATTERN takes a character string, or a reference to one (X.680 51.9.2)"
+_ALONE = "is written alone, without an extension marker or another element (X.680 51.8.3)"
+_OPEN = "an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)"
+_ONLY_THESE = "FROM holds a value, a type, a range or a SIZE, and no other element (X.680 51.7.3)"
+_ORDERED = "a range in a FROM is of the characters of a BMPString, IA5String, NumericString, "
+_TWO_TYPES = "are two definitions, which this compiler does not take for one type (X.680 51.3, C.3)"
+_OF_ITSELF = "is used as a contained subtype of itself (X.680 51.3)"
+
+#: Types with parts, for what a constraint says of those.
+_S = "S ::= SEQUENCE { a INTEGER (1..5) OPTIONAL, b IA5String OPTIONAL, c NULL, d INTEGER DEFAULT 5 }\n"
+_C = "C ::= CHOICE { a INTEGER, b SEQUENCE { x BOOLEAN OPTIONAL }, c NULL }\n"
+_K = "K ::= CLASS { &T }\n"
+_O = "O ::= SEQUENCE { o OCTET STRING, n INTEGER }\n"
+
+#: What the elements of a constraint are written as (X.680 50.1, 51), and what those of a type with parts say of its
+#: parts.
+SUBTYPES = (
+    *(
+        ("50.1", f"T ::= INTEGER ({written})", words)
+        for written, words in (
+            ("", _NO_ELEMENT + "')'"),
+            ("...", "a set of values has values before `...` (X.680 50.1)"),
+            ("1 | ...", _NO_ELEMENT + "'...'"),
+            ("1, ..., ...", _NO_ELEMENT + "'...'"),
+            ("1, ..., ", _NO_ELEMENT + "')'"),
+            ("1, 2", "expected '...', found '2'"),
+            ("1 2", "expected ')', found '2'"),
+            ("| 5", _NO_ELEMENT + "'|'"),
+            ("5 |", _NO_ELEMENT + "')'"),
+            ("5 ^ ^ 5", _NO_ELEMENT + "'^'"),
+            ("5 EXCEPT", _NO_ELEMENT + "')'"),
+            ("ALL", "expected 'EXCEPT', found ')'"),
+            ("(5)", None),
+            ("((1..9 EXCEPT (2 | 3)) | 11)", None),
+        )
+    ),
+    ("50.1", "V INTEGER ::= {...}", "a set of values has values before `...` (X.680 50.1)"),
+    *(
+        ("51.1", f"T ::= INTEGER ({written})", _NO_ELEMENT + found)
+        for written, found in (
+            ("= 5", "'='"),
+            ("< 5", "'<'"),
+            (": 5", "':'"),
+            (". 5", "'.'"),
+            ("; 5", "';'"),
+            ("] 5", "']'"),
+            ("[[5]]", "'[['"),
+            ("&a", "'&a'"),
+            ("@a", "'@'"),
+        )
+    ),
+    ("51.1", "T ::= INTEGER (5 :)", "expected ')', found ':'"),
+    ("51.1", "T ::= INTEGER ([5])", "expected a type, found ')'"),
+    ("51.1", "T ::= INTEGER ({ ; })", "brace content is neither a value list, a SEQUENCE value"),
+    # a value of the type that the constraint is on
+    ("51.2.2", "T ::= INTEGER ({5})", _NO_BRACES + "INTEGER"),
+    ("51.2.2", "T ::= INTEGER ({})", "a SEQUENCE or SET value is not a value of INTEGER"),
+    ("51.2.2", "T ::= NULL ({})", "a SEQUENCE or SET value is not a value of NULL"),
+    ("51.2.2", "T ::= INTEGER (TRUE)", "a BOOLEAN value is not a value of INTEGER"),
+    ("51.2.2", "V INTEGER ::= {{1}}", _NO_BRACES + "INTEGER"),
+    ("51.2.2", "V INTEGER ::= {{{{1}}}}", _NO_BRACES + "INTEGER"),
+    ("51.2.2", "T ::= INTEGER\nV T ::= {{&a 5}}", "brace content is neither a value list"),
+    ("51.2.2", "T ::= BIT STRING ({} | '01'B)", None),
+    ("51.2.2", "T ::= SEQUENCE ({1, 2} | {}) OF INTEGER", None),
+    (
+        "51.2.2",
+        "T ::= SEQUENCE ({1, TRUE}) OF INTEGER",
+        "a BOOLEAN value is not a value of INTEGER",
+    ),
+    ("51.2.2", _S + 'T ::= S ({a 1, c NULL} | {b "x", c NULL, d 6})', None),
+    ("51.2.2", _S + "T ::= S ({a TRUE, c NULL})", "a BOOLEAN value is not a value of INTEGER"),
+    ("51.2.2", _S + "T ::= S ({a 1})", "T: S value lacks c"),
+    ("51.2.2", _S + "T ::= S ({c NULL, e 1})", "e"),
+    ("51.2.2", _C + "T ::= C (a:5 | b:{x TRUE} | c:NULL)", None),
+    ("51.2.2", _C + "T ::= C (e:5)", "e"),
+    ("51.2.2", _C + "T ::= C ({a})", _NO_BRACES + "C"),
+    ("51.3.1", "T ::= INTEGER (INCLUDES)", "expected a type, found ')'"),
+    ("51.3.1", "T ::= INTEGER (INCLUDES 5)", "expected a type, found '5'"),
+    ("51.3.2", _S + "U ::= S (WITH COMPONENTS {..., a PRESENT})\nT ::= S (U | {c NULL})", None),
+    ("51.3.2", _S + "U ::= SEQUENCE { a INTEGER }\nT ::= S (U)", _TWO_TYPES),
+    ("51.3.2", "T ::= ENUMERATED { a, b } (U)\nU ::= ENUMERATED { a, c }", _TWO_TYPES),
+    ("51.3.2", "T ::= ENUMERATED { a, b } (U)\nU ::= ENUMERATED { a, b }", None),
+    ("51.3.2", _S + "T ::= S (C)\n" + _C, "not a subtype of S (X.680 51.3)"),
+    # a range is one of numbers or of times
+    ("51.4.2", "T ::= BOOLEAN (MIN..MAX)", "a value range constrains an INTEGER, a REAL or a DATE"),
+    ("51.4.2", _S + "T ::= S (MIN..MAX)", "a value range constrains an INTEGER, a REAL or a DATE"),
+    ("51.4.3", "T ::= INTEGER (1..)", "expected a value, found ')'"),
+    ("51.4.3", "T ::= INTEGER (..5)", _NO_ELEMENT + "'..'"),
+    ("51.4.3", "T ::= INTEGER (0..X)\nX ::= INTEGER", "expected a value, found 'X'"),
+    ("51.4.3", "T ::= INTEGER (MAX)", "MIN is a range's lower endpoint and MAX its upper one"),
+    ("51.4.3", "T ::= INTEGER (MIN)", "is a subtype element only in a range (X.680 51.4)"),
+    ("51.5.1", "T ::= IA5String (SIZE)", "expected '(', found ')'"),
+    ("51.5.1", "T ::= IA5String (SIZE 5)", "expected '(', found '5'"),
+    # a constraint on an INTEGER (0..MAX)
+    ("51.5.3", "N ::= INTEGER (2..5)\nT ::= IA5String (SIZE (N ^ (1..3 | 7)))", None),
+    *(
+        ("51.5.3", f"T ::= IA5String (SIZE ({written}))", said)
+        for written, said in (
+            ('"a"', '("a"): a character string is not a value of INTEGER'),
+            ("1..5 | 1.5", "exponent -1}): a REAL value is not a value of INTEGER"),
+            ("NULL", "(NULL): NULL is not a value of INTEGER"),
+            (
+                "SIZE (1)",
+                "(SIZE (1)): SIZE constrains a string, a SEQUENCE OF or a SET OF, not INTEGER",
+            ),
+            (
+                'FROM ("a")',
+                '(FROM ("a")): FROM constrains a restricted character string, not INTEGER',
+            ),
+            (
+                'PATTERN "a"',
+                '(PATTERN "a"): PATTERN constrains a restricted character string, not INT',
+            ),
+            (
+                "WITH COMPONENTS {a}",
+                "(WITH COMPONENTS { a }): WITH COMPONENTS constrains a type with",
+            ),
+        )
+    ),
+    ("51.6.2", _K + "T ::= K.&T (INTEGER)\nU ::= K.&T (NULL)\nV ::= K.&T (INTEGER | T)", None),
+    *(
+        ("51.6.2", _K + f"T ::= K.&T ({written})", _OPEN)
+        for written in ("5", "TRUE", "{}", "{1, 2}", "a:5", "INTEGER : 5", "1..5", "MIN..MAX")
+    ),
+    ("51.6.2", _K + "T ::= K.&T (SIZE (1))", "SIZE constrains a string, a SEQUENCE OF or a SET OF"),
+    ("51.6.2", _K + "T ::= K.&T (WITH COMPONENTS {a})", "constrains a type with components, not"),
+    ("51.7.1", "T ::= IA5String (FROM)", "expected '(', found ')'"),
+    ("51.7.1", 'T ::= IA5String (FROM "a")', "expected '(', found 'a'"),
+    # values of the string type, in each of their notations (41.8)
+    (
+        "51.7.3",
+        'lf IA5String ::= {0, 10}\nT ::= IA5String (FROM ({lf, "abc"} | {0, 9}))\n'
+        'U ::= UTF8String (FROM ({0, 0, 0, 65}..{0, 0, 0, 90} | {"ab", {0, 0, 0, 133}}, ..., "z"))',
+        None,
+    ),
+    ("51.7.3", "T ::= IA5String (FROM ({0, 0, 0, 65}))", _CELLS),
+    ("51.7.3", "T ::= UTF8String (FROM ({4, 1}..{4, 2}))", _CELLS),
+    ("51.7.3", 'T ::= IA5String (FROM ("a" | 5))', "an INTEGER value is not a value of IA5String"),
+    # Table 11: a range is one of characters in an order, which seven of the string types have
+    *(
+        ("51.1", f"T ::= {string} (FROM ({written}))", None)
+        for string in ("BMPString", "IA5String", "PrintableString", "UTF8String", "VisibleString")
+        for written in ('"a".."z"', '"a"..MAX', "MIN..MAX")
+    ),
+    ("51.1", 'T ::= NumericString (FROM ("0".."4" | "8"..MAX))', None),
+    ("51.1", 'T ::= UniversalString (FROM ("a".."z" | MIN.."Z"))', None),
+    *(
+        ("51.1", f"T ::= {string} (FROM ({written}))", _ORDERED)
+        for string in ("TeletexString", "VideotexString", "GraphicString", "GeneralString")
+        for written in ('"a".."z"', '"a" | "b"..MAX', "MIN..MAX")
+    ),
+    ("51.1", 'T ::= ObjectDescriptor (FROM ("a".."z"))', _ORDERED),
+    ("51.1", 'T ::= GeneralString (FROM ("a" | "xyz"))\nU ::= ObjectDescriptor (FROM ("a"))', None),
+    (
+        "51.4.4",
+        'T ::= UniversalString (FROM ("a"..MAX))',
+        "is the last of 2^32 character values (X.691 30.5.3), which no character here has",
+    ),
+    (
+        "51.7.3",
+        "T ::= IA5String (FROM (TRUE..FALSE))",
+        "a BOOLEAN value is not a value of IA5String",
+    ),
+    *(
+        ("51.7.3", f"T ::= IA5String (FROM ({written}))", _ONLY_THESE)
+        for written in ('FROM ("a")', '"a" | PATTERN "b"', "WITH COMPONENT (1)", 'SETTINGS "x"')
+    ),
+    # one with a contents, a table or a user-defined constraint in it has no other element beside it
+    ("51.8.3", _O + "T ::= O (WITH COMPONENTS {o (CONTAINING INTEGER), n (1)})", None),
+    (
+        "51.8.3",
+        _O + "T ::= O ((WITH COMPONENTS {..., o (CONSTRAINED BY {})})) ({o ''H, n 1})",
+        None,
+    ),
+    *(
+        ("51.8.3", _O + f"T ::= O ({written})", _ALONE)
+        for written in (
+            "WITH COMPONENTS {o (CONTAINING INTEGER)} | {o ''H, n 1}",
+            "WITH COMPONENTS {o (CONTAINING INTEGER), n (1)} | {o ''H, n 1}",
+            "{o ''H, n 1} | WITH COMPONENTS {o (CONTAINING INTEGER)}",
+            "WITH COMPONENTS {o (CONTAINING INTEGER)} ^ WITH COMPONENTS {n (1)}",
+            "WITH COMPONENTS {o (CONTAINING INTEGER)}, ...",
+            "WITH COMPONENTS {n (1)}, ..., WITH COMPONENTS {o (CONTAINING INTEGER)}",
+            "ALL EXCEPT WITH COMPONENTS {o (CONSTRAINED BY {})}",
+            "WITH COMPONENTS {n (1)} EXCEPT (WITH COMPONENTS {o (CONSTRAINED BY {})})",
+        )
+    ),
+    (
+        "51.8.3",
+        _O + "P ::= SEQUENCE { o O }\n"
+        "T ::= P (WITH COMPONENTS {o (WITH COMPONENTS {o (CONTAINING INTEGER)})} | {o {o ''H, n 1}})",
+        _ALONE,
+    ),
+    # what it leaves a component or the elements is held to what their own constraints leave
+    *(
+        (
+            "51.8.9",
+            f"T ::= SEQUENCE {{ a IA5String ({own}) }} (WITH COMPONENTS {{a ({inner})}})",
+            words,
+        )
+        for own, inner, words in (
+            ("SIZE (1..2)", "SIZE (2..3)", None),
+            (
+                "SIZE (1..2)",
+                "SIZE (3)",
+                "T.a: constraint (SIZE (1..2) ^ SIZE (3)) permits no value at all",
+            ),
+            ('FROM ("ab")', 'FROM ("bc")', None),
+            ('FROM ("ab")', 'FROM ("cd")', "permits no character of"),
+        )
+    ),
+    ("51.8.4", "T ::= SEQUENCE (WITH COMPONENT) OF INTEGER", "expected '(', found ')'"),
+    ("51.8.4", "T ::= SEQUENCE (WITH COMPONENT 5) OF INTEGER", "expected '(', found '5'"),
+    ("51.8.4", "T ::= SEQUENCE (WITH) OF INTEGER", "expected 'COMPONENTS', found ')'"),
+    ("51.8.4", "T ::= SET (WITH COMPONENT (TRUE)) OF INTEGER", "a BOOLEAN value is not a value of"),
+    ("51.8.4", "T ::= SET (WITH COMPONENT (6..9)) OF INTEGER (1..5)", _NOT_IN_PARENT),
+    ("51.8.4", _S + "T ::= S (WITH COMPONENT (1))", "WITH COMPONENT constrains a SEQUENCE OF"),
+    ("51.8.5", _S + "T ::= S (WITH COMPONENTS)", "expected '{', found ')'"),
+    *(
+        ("51.8.5", _S + f"T ::= S (WITH COMPONENTS {{{written}}})", words)
+        for written, words in (
+            ("", "expected identifier, found '}'"),
+            ("...", "expected ',', found '}'"),
+            ("..., ", "expected identifier, found '}'"),
+            ("a, ...", "expected identifier, found '...'"),
+            ("a PRESENT (1)", "expected '}', found '('"),
+            ("a (1) (2)", "expected '}', found '('"),
+            ("a PRESENT ABSENT", "expected '}', found 'ABSENT'"),
+            ("A PRESENT", "expected identifier, found 'A'"),
+            ("a b", "expected '}', found 'b'"),
+        )
+    ),
+    (
+        "51.8.5",
+        "T ::= SEQUENCE (WITH COMPONENTS {a}) OF INTEGER",
+        "constrains a type with components",
+    ),
+    ("51.8.5", "T ::= DATE (WITH COMPONENTS {years ABSENT})", "constrains a type with components"),
+    (
+        "51.8.5",
+        "T ::= EXTERNAL (WITH COMPONENTS {..., data-value-descriptor ABSENT})\n"
+        "U ::= DURATION (WITH COMPONENTS {..., years ABSENT})",
+        None,
+    ),
+    # which components are listed, in what order
+    ("51.8.6", _S + "T ::= S (WITH COMPONENTS {a, b ABSENT, c, d (5)})", None),
+    ("51.8.6", _S + "T ::= S (WITH COMPONENTS {..., b PRESENT, d})", None),
+    (
+        "51.8.6",
+        _S + "T ::= S (WITH COMPONENTS {b ABSENT, a PRESENT})",
+        "WITH COMPONENTS names 'a' out of the order of S's components (X.680 51.8.6)",
+    ),
+    (
+        "51.8.6",
+        _S + "T ::= S (WITH COMPONENTS {e PRESENT})",
+        "S has no such component (X.680 51.8.6)",
+    ),
+    ("51.8.6", _S + "T ::= S (WITH COMPONENTS {a, a})", "names 'a' twice (X.680 51.8.6)"),
+    ("51.8.6", _C + "T ::= C (WITH COMPONENTS {c, a})", None),
+    ("51.8.6", _C + "T ::= C (WITH COMPONENTS {c, a, c})", "names 'c' twice (X.680 51.8.6)"),
+    (
+        "51.8.6",
+        _C + "T ::= C (WITH COMPONENTS {..., e})",
+        "C has no such alternative (X.680 51.8.6)",
+    ),
+    (
+        "51.8.6",
+        "T ::= SET { a INTEGER OPTIONAL, b INTEGER OPTIONAL } (WITH COMPONENTS {b ABSENT, a PRESENT})",
+        None,
+    ),
+    (
+        "51.8.6",
+        "T ::= SEQUENCE { a INTEGER, ..., [[ b INTEGER ]], c NULL } (WITH COMPONENTS {..., b (1), c})",
+        None,
+    ),
+    # each constraint is one on the component's own type
+    (
+        "51.8.9",
+        _S + "T ::= S (WITH COMPONENTS {..., a (TRUE)})",
+        "a BOOLEAN value is not a value of",
+    ),
+    ("51.8.9", _S + "T ::= S (WITH COMPONENTS {..., a (6)})", _NOT_IN_PARENT),
+    ("51.8.9", _S + 'T ::= S (WITH COMPONENTS {..., b (SIZE (0..5) ^ FROM ("a".."z"))})', None),
+    ("51.8.9", _S + "T ::= S (WITH COMPONENTS {..., a (SIZE (1))})", "SIZE constrains a string"),
+    ("51.8.9", _C + "T ::= C (WITH COMPONENTS {b (WITH COMPONENTS {x PRESENT})})", None),
+    (
+        "51.8.9",
+        _C + "T ::= C (WITH COMPONENTS {b (WITH COMPONENTS {y PRESENT})})",
+        "T.b: WITH COMPONENTS names 'y'",
+    ),
+    # a component's type that is only itself is none, whatever is said of it
+    *(
+        ("51.8.9", f"T ::= {written}", words)
+        for written, words in (
+            (
+                "SEQUENCE { a B OPTIONAL } (WITH COMPONENTS {..., a PRESENT})\nB ::= B",
+                "type 'B' is defined as itself",
+            ),
+            (
+                "SEQUENCE { a B OPTIONAL } (WITH COMPONENTS {..., a (5)})\nB ::= C\nC ::= B",
+                "type 'B' is defined as itself",
+            ),
+            ("SEQUENCE (WITH COMPONENT (5)) OF B\nB ::= B", _NO_TYPE),
+        )
+    ),
+    # presence is a word on a component marked OPTIONAL
+    *(
+        ("51.8.10.1", _S + f"T ::= S (WITH COMPONENTS {{..., {written}}})", words)
+        for written, words in (
+            ("a PRESENT, b ABSENT", None),
+            ("a OPTIONAL", None),
+            (
+                "c PRESENT",
+                "PRESENT constrains a component marked OPTIONAL (X.680 51.8.10.1), and 'c'",
+            ),
+            (
+                "c ABSENT",
+                "ABSENT constrains a component marked OPTIONAL (X.680 51.8.10.1), and 'c'",
+            ),
+            (
+                "c OPTIONAL",
+                "OPTIONAL constrains a component marked OPTIONAL (X.680 51.8.10.1), and",
+            ),
+            (
+                "d PRESENT",
+                "PRESENT constrains a component marked OPTIONAL (X.680 51.8.10.1), and 'd'",
+            ),
+        )
+    ),
+    (
+        "51.8.10.1",
+        "T ::= SEQUENCE { a NULL, ..., b NULL } (WITH COMPONENTS {..., b PRESENT})",
+        "PRESENT constrains a component marked OPTIONAL (X.680 51.8.10.1), and 'b'",
+    ),
+    ("51.8.10.2", _C + "T ::= C (WITH COMPONENTS {..., a PRESENT, b ABSENT})", None),
+    (
+        "51.8.10.2",
+        _C + "T ::= C (WITH COMPONENTS {a PRESENT, b PRESENT})",
+        "WITH COMPONENTS has PRESENT for 'a' and for 'b', and a value has one alternative (X.680 51.8.10.2)",
+    ),
+    (
+        "51.8.10.2",
+        _C + "T ::= C (WITH COMPONENTS {a OPTIONAL})",
+        "is constrained to be PRESENT or ABSENT (X.680 51.8.10.2), and 'a' of C is OPTIONAL there",
+    ),
+    # a type in the parts of itself is there when they are constrained, wherever it is written
+    (
+        "51.8.9",
+        "T ::= SEQUENCE { n INTEGER, t T (WITH COMPONENTS {..., n (1..3)}) OPTIONAL }",
+        None,
+    ),
+    (
+        "51.8.9",
+        "T ::= SEQUENCE { n INTEGER, t T (WITH COMPONENTS {..., n (TRUE)}) OPTIONAL }",
+        "T.t.n: constraint (TRUE): a BOOLEAN value is not a value of INTEGER",
+    ),
+    (
+        "51.8.9",
+        "T ::= SEQUENCE { n INTEGER, t T (WITH COMPONENTS {..., m (1..3)}) OPTIONAL }",
+        "T.t: WITH COMPONENTS names 'm', and T has no such component (X.680 51.8.6)",
+    ),
+    ("51.8.9", "L ::= SEQUENCE OF M\nM ::= CHOICE { l L (SIZE (1..3)), n NULL }", None),
+    ("51.8.9", "L ::= SEQUENCE OF M\nM ::= CHOICE { l L (5), n NULL }", "is not a value of"),
+    (
+        "51.8.9",
+        "T ::= SEQUENCE { u U OPTIONAL, n INTEGER OPTIONAL }\nU ::= T (WITH COMPONENTS {..., n PRESENT})\n"
+        "X ::= U (WITH COMPONENTS {..., n (7)})\nY ::= T (U)",
+        None,
+    ),
+    # A constraint that needs a type still being built, for a value of it or for what the type itself contains, is read
+    # when that type is there: `test_no_order_of_the_assignments_makes_a_module_legal_or_not` writes these in others.
+    (
+        "3.8.61",
+        "A ::= B (WITH COMPONENTS {..., a (0..5)})\nB ::= SEQUENCE { a INTEGER, t C OPTIONAL }\n"
+        "C ::= SEQUENCE ({{a 1}, {a 2, t {}}} | {}) OF A",
+        None,
+    ),
+    (
+        "3.8.61",
+        "A ::= B (WITH COMPONENTS {..., a (0..5)})\nB ::= SEQUENCE { a INTEGER, t C OPTIONAL }\n"
+        "C ::= SEQUENCE ({{a TRUE}}) OF A",
+        "C.a: a BOOLEAN value is not a value of INTEGER",
+    ),
+    (
+        "3.8.61",
+        "A ::= C (B | c : a : 3)\nB ::= C (c : c : a : 0)\nC ::= CHOICE { a INTEGER, b IA5String, c A, d B }",
+        None,
+    ),
+    (
+        "3.8.61",
+        "A ::= CHOICE { a SEQUENCE { a B, b B ({b : NULL, a : {a {}}}) OPTIONAL }, b NULL }\nB ::= SEQUENCE OF A",
+        None,
+    ),
+    (
+        "3.8.61",
+        "A ::= CHOICE { a SEQUENCE { a B, b B ({c : NULL}) OPTIONAL }, b NULL }\nB ::= SEQUENCE OF A",
+        "A.a.b: 'c' is not an alternative of A",
+    ),
+    (
+        "3.8.61",
+        "A ::= SEQUENCE (WITH COMPONENT ({{n 1}} | {})) OF B\nB ::= SEQUENCE OF C\n"
+        "C ::= SEQUENCE { n INTEGER, t A OPTIONAL }",
+        None,
+    ),
+    (
+        "3.8.61",
+        "A ::= SEQUENCE { a INTEGER, b B OPTIONAL } (CONSTRAINED BY {B : {{a 1}}})\nB ::= SEQUENCE OF A",
+        None,
+    ),
+    (
+        "3.8.61",
+        'A ::= SEQUENCE { a INTEGER, b B OPTIONAL } (CONSTRAINED BY {B : {{a "x"}}})\nB ::= SEQUENCE OF A',
+        "A.a: a character string is not a value of INTEGER",
+    ),
+    (
+        "51.8.9",
+        "A ::= SEQUENCE { a B OPTIONAL, b INTEGER } (WITH COMPONENTS {..., a (WITH COMPONENTS {..., x (D)})})\n"
+        "B ::= SEQUENCE { x C, y A OPTIONAL }\nC ::= SEQUENCE { t B OPTIONAL, n INTEGER }\n"
+        "D ::= C (WITH COMPONENTS {..., n (1)})",
+        None,
+    ),
+    ("51.9.1", "T ::= IA5String (PATTERN)", _A_PATTERN),
+    ("51.9.2", "T ::= IA5String (PATTERN 5)", _A_PATTERN),
+    ("51.9.2", 'T ::= IA5String (PATTERN "a" "b")', "expected ')', found 'b'"),
+    ("51.9.2", 'p UTF8String ::= "a*"\nT ::= IA5String (PATTERN p)', None),
+    (
+        "51.9.2",
+        "p INTEGER ::= 5\nT ::= IA5String (PATTERN p)",
+        "'p' is a value of INTEGER, which is none of UniversalString (X.680 C.6.1)",
+    ),
+    ("51.10.1", "T ::= TIME (SETTINGS)", "expected cstring, found ')'"),
+    ("51.10.1", "T ::= TIME (SETTINGS 5)", "expected cstring, found '5'"),
+    ("51.10.2", 'T ::= DATE (SETTINGS "Basic=Date")', "SETTINGS constrains a TIME type, not DATE"),
 )
 
 _THREE = (
@@ -808,8 +1396,8 @@ REALS = (
         "(3) names 3, which the type it is applied to",
     ),
     ("21.8", "T ::= SEQUENCE { a REAL (WITH COMPONENTS {base (2)}) DEFAULT 1.5 }", None),
-    ("51.2.2", "T ::= INTEGER (1.5)", "a REAL value constrains a REAL, not INTEGER (X.680 51.2.2)"),
-    ("51.2.2", "T ::= BOOLEAN (-0)", "a REAL value constrains a REAL, not BOOLEAN (X.680 51.2.2)"),
+    ("51.2.2", "T ::= INTEGER (1.5)", "a REAL value is not a value of INTEGER"),
+    ("51.2.2", "T ::= BOOLEAN (-0)", "a REAL value is not a value of BOOLEAN"),
     ("51.2.2", 'T ::= REAL ("a")', "a character string is not a value of REAL"),
     (
         "51.3",
@@ -822,7 +1410,7 @@ REALS = (
     ("51.4.2", "T ::= REAL (PLUS-INFINITY<..<MAX)", "permits no value at all (X.680 49)"),
     ("51.4.2", "T ::= REAL (NOT-A-NUMBER..0)", "permits no value at all (X.680 49)"),
     ("51.4.2", "T ::= REAL (0..-0)", "permits no value at all (X.680 49)"),
-    ("51.4.2", "T ::= REAL (1..5) (0.5..2)", None),
+    ("51.4.2", "T ::= REAL (1..5) (1.5..2)", None),
     ("51.4.4", "T ::= REAL (-0<)", "`Value <` is a subtype element only in a range (X.680 51.4)"),
     ("51.4.4", "T ::= REAL (1.5<)", "`Value <` is a subtype element only in a range (X.680 51.4)"),
     (
@@ -968,32 +1556,72 @@ UNREAD = (
         "T ::= EMBEDDED PDV (WITH COMPONENTS {..., identification (WITH COMPONENTS {syntaxes PRESENT})})",
         "this compiler does not read one",
     ),
+    (
+        "36.5",
+        "T ::= SEQUENCE { a EMBEDDED PDV } (WITH COMPONENTS {a (U)})\nU ::= EMBEDDED PDV",
+        "T.a: contained subtype U constrains EMBEDDED PDV, which takes none (X.680 51.1)",
+    ),
+    # the values of two definitions that read alike map to one another (C.3)
+    (
+        "51.3.2",
+        "A ::= SEQUENCE OF INTEGER\nB ::= SEQUENCE (SIZE (1)) OF INTEGER\nT ::= A (B)",
+        _TWO_TYPES,
+    ),
+    # a string that is left no character has one value, the empty string
+    *(
+        ("51.7", f"T ::= {body}", "permits no character of")
+        for body in (
+            'IA5String (FROM (""))',
+            'IA5String (FROM ("a") ^ FROM ("b"))',
+            'IA5String (FROM ("a")) (FROM ("b"))',
+            'PrintableString (FROM ("Z"<..<"a"))',
+        )
+    ),
+    # 3.8.61's NOTE: a subtype whose inner type constraint has the subtype itself in it is one of values, each of which
+    # ends; the model holds a constraint whole, with what it contains
+    *(
+        ("3.8.61", f"{body}\nN ::= SEQUENCE {{ n INTEGER, next N OPTIONAL }}", _OF_ITSELF)
+        for body in (
+            "A ::= N (WITH COMPONENTS {..., n (0..9), next (A)})",
+            "A ::= N (WITH COMPONENTS {..., next (B)})\nB ::= N (WITH COMPONENTS {..., n (0), next (A)})",
+            "A ::= L (WITH COMPONENT (A))\nL ::= SEQUENCE OF L",
+        )
+    ),
 )
 
 #: Notation the standard forbids and the front end takes.
 TOLERATED = (
     # RFC 5280's 1988 module restates universal types so; `test_asn1_if2` holds what such a restatement may say.
     ("31.2.5", "T ::= [UNIVERSAL 2] IMPLICIT INTEGER"),
-    # An inner type constraint is no part of any encoding (X.691 10.3), and its names are not looked up.
+    # The components of the types that 37.5 and 38.4.4.2 associate with these are not read, nor a name of one looked up.
     (
         "51.8.6",
-        "U ::= SEQUENCE { a INTEGER OPTIONAL, b INTEGER OPTIONAL }\nT ::= U (WITH COMPONENTS {b ABSENT, a PRESENT})",
-    ),
-    ("51.8.6", "U ::= SEQUENCE { a INTEGER OPTIONAL }\nT ::= U (WITH COMPONENTS {z PRESENT})"),
-    ("51.8.10", "U ::= SEQUENCE { a INTEGER }\nT ::= U (WITH COMPONENTS {a ABSENT})"),
-    (
-        "51.8.10.2",
-        "U ::= CHOICE { a INTEGER, b NULL }\nT ::= U (WITH COMPONENTS {a PRESENT, b PRESENT})",
+        "T ::= EXTERNAL (WITH COMPONENTS {..., z ABSENT})\nU ::= DURATION (WITH COMPONENTS {z PRESENT})",
     ),
     # X.208's ANY, which modules older than X.680 write, and the one value of it that names its type (RFC 3370).
     ("X.208", "T ::= SEQUENCE { a INTEGER, b ANY DEFINED BY a OPTIONAL }\nv ANY ::= NULL"),
     # An exception specification says what a receiver does, and changes no value.
     ("49.6", "T ::= INTEGER (1..5 ! 7)"),
+    # What its names stand for is not looked up in one either (53.4).
+    ("53.4", "T ::= INTEGER (1..5, ... ! Gone : 7)\nU ::= INTEGER (1..5, ... ! gone)"),
     # An item's number where a constraint names the item: the same item to every rail, and in no encoding.
     ("51.2", "T ::= ENUMERATED { a, b(4) } (4)"),
+    # A value with parts, a time and a bit string with named bits have more than one notation each, which is not
+    # compared with the constraints before it; nor are the characters that a FROM names.
+    ("50.10", "S ::= SEQUENCE { a INTEGER }\nT ::= S ({a 1} | {a 2}) ({a 2} | {a 3})"),
+    ("50.10", 'T ::= DATE ("2020-01-01".."2020-12-31") ("2021-06-01")'),
+    ("50.10", "T ::= BIT STRING { x(0) } (SIZE (2)) ('1'B)"),
+    ("50.10", 'T ::= IA5String (FROM ("ab")) (FROM ("abc"))'),
     # A value is held to its type, and not to the constraint on it.
     ("51.2", "T ::= INTEGER (1..5)\nU ::= SEQUENCE { a T DEFAULT 9 }"),
 )
+
+
+def _within(clause: str, kind: str, inside: str, outside: str, said: str):
+    """The two rows of one in `WITHIN`."""
+    yield clause, f"T ::= {kind} ({inside})", None
+    yield clause, f"T ::= {kind} ({outside})", f" names {said}, {_NOT_IN_PARENT}"
+
 
 #: Each table with the tag default its modules are written under.
 TABLES = (
@@ -1001,9 +1629,11 @@ TABLES = (
     (SIMPLE, "EXPLICIT TAGS"),
     (LISTS, "AUTOMATIC TAGS"),
     (tuple((clause, body, None) for clause, body, _plain in WRITTEN), "AUTOMATIC TAGS"),
+    (tuple(row for each in WITHIN for row in _within(*each)), "AUTOMATIC TAGS"),
     (DISTINCT, "EXPLICIT TAGS"),
     (VALUES, "AUTOMATIC TAGS"),
     (CONSTRAINTS, "AUTOMATIC TAGS"),
+    (SUBTYPES, "AUTOMATIC TAGS"),
     (REALS, "AUTOMATIC TAGS"),
     (NAMES, "AUTOMATIC TAGS"),
     (UNREAD, "AUTOMATIC TAGS"),

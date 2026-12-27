@@ -25,6 +25,11 @@ host and every run (no hash-ordered iteration reaches a choice). A type that adm
 generator can reach within its budget -- an unsatisfiable constraint, a recursion with no exit --
 is refused with `GenerationRefused` naming why, never answered with a value outside the type.
 
+**Inner type constraints are aimed at.** What a constraint says of the parts of a value (X.680 §51.8)
+says of each component whether it is there, and which values it has, so each is generated as that: a
+union's parts, and an extensible constraint's root and additions, are ways to meet it that are tried one
+after the other. What cannot be aimed at, an exclusion for one, the checker decides, value by value.
+
 **Relations are generated consistently.** Where a component relation constraint (X.682 §10.7)
 relates an open type or a value to other components, the generator chooses one row of the table for
 those, gives them the row's values, and has the open type hold a value of the row's type: whichever
@@ -44,10 +49,20 @@ import math
 import random
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from functools import partial
 from typing import NamedTuple
 
 from . import constraints as _c
-from .admit import NUMERIC, PRINTABLE, _in_column, _outside, default_violations, violations
+from .admit import (
+    NUMERIC,
+    PRINTABLE,
+    _leads_to,
+    default_violations,
+    said_of,
+    same_value,
+    size_admits,
+    violations,
+)
 from .codec import NULL, Oid, RelativeOid
 from .pdv import reference_violation
 from .schema import (
@@ -78,6 +93,8 @@ from .schema import (
     related_defaults,
     resolve,
     settled_bits,
+    string_octets,
+    subtype,
     told_type,
 )
 from .tags import Asn1Error, Universal
@@ -88,6 +105,10 @@ from .values import DURATION_ELEMENTS, BitString, base10_value, duration_text
 class GenerationRefused(Asn1Error):
     """The generator cannot produce a value of this type within its budget: the type's value set
     is empty, or every value it can reach is refused by a constraint it cannot aim at."""
+
+
+class _OtherRow(GenerationRefused):
+    """What one row of a table gives a component, or an open type, cannot be there. Another row may do."""
 
 
 @dataclass(frozen=True)
@@ -110,6 +131,11 @@ class Budget:
     present: float = 0.5
     #: Attempts at one constrained value before the type is refused.
     attempts: int = 64
+    #: Values of types with parts that are made in vain, at any depth of the one asked for, refused by a
+    #: constraint or given up for want of a part: each attempt at one takes attempts at its parts. Past it
+    #: every choice goes the way that ends a recursion, as past `depth`, and past twice as many the type is
+    #: refused.
+    search: int = 256
 
 
 DEFAULT_BUDGET = Budget()
@@ -132,6 +158,21 @@ _WIDE = (
 )
 
 
+#: The types whose values are a text with a syntax of its own.
+_TIMES_AND_IRIS = frozenset(
+    {
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
+        Universal.DATE,
+        Universal.TIME_OF_DAY,
+        Universal.DATE_TIME,
+        Universal.DURATION,
+        Universal.OID_IRI,
+        Universal.RELATIVE_OID_IRI,
+    }
+)
+
+
 def _repertoire(universal: int) -> list[str]:
     """The characters a string of `universal` may hold, as a sorted list (deterministic)."""
     if universal == Universal.NUMERIC_STRING:
@@ -147,6 +188,11 @@ def _repertoire(universal: int) -> list[str]:
     if universal == Universal.BMP_STRING:
         return [ch for ch in _WIDE if ord(ch) <= 0xFFFD]
     return list(_WIDE)
+
+
+#: What an inner type constraint says of a component that it says nothing of: no constraint on its
+#: value, and not whether it is there.
+_UNSAID = (None, None)
 
 
 class _Reach(NamedTuple):
@@ -170,15 +216,25 @@ class _Gen:
         #: Whose octets an open type has here that no table tells the type of.
         self.rule = rule
         self.depth = 0
+        self.vain = (
+            0  # how many values of types with parts were refused or given up (`Budget.search`)
+        )
         self.reached: dict[int, tuple] = {}  # id(type) -> (type, reaching(type))
 
     # -- entry --
 
-    def value(self, kind: Asn1Type, around: Enclosing | None, fixed: dict | None = None):
+    def value(self, kind: Asn1Type, around: Enclosing | None, fixed=None, inner=None):
         """A value of `kind`, in the SEQUENCE and SET values `around` it. `fixed` has the values of the
-        components that relations name in it, by the names that lead to each."""
+        components that relations name in it, by the names that lead to each, and `inner` is what an
+        inner type constraint has on it besides its own constraint."""
         if fixed and () in fixed:
+            if inner is not None and violations(_under(resolve(kind), inner), fixed[()], self.rule):
+                raise _OtherRow(
+                    f"{kind.name}: a table's row has {fixed[()]!r:.40} here, outside {inner}"
+                )
             return fixed[()]
+        if self.vain >= 2 * self.budget.search:
+            raise GenerationRefused(f"{kind.name}: no value within a search of {self.vain}")
         if isinstance(kind, Reference):
             if self.depth >= self.budget.depth + 8:
                 raise GenerationRefused(
@@ -186,24 +242,76 @@ class _Gen:
                 )
             self.depth += 1
             try:
-                return self.value(kind.resolved(), around, fixed)
+                return self.value(kind.resolved(), around, fixed, inner)
             finally:
                 self.depth -= 1
+        if inner is not None:
+            kind = _under(kind, inner)
         if getattr(kind, "table_values", None) is not None:
             cells = self.cells(kind, around)
             if cells:
                 return self.constrained(kind, lambda: self.from_cell(kind, cells))
         if isinstance(kind, Primitive):
             return self.constrained(kind, lambda: self.primitive(kind, around))
-        if isinstance(kind, (Sequence, Set)):
-            return self.record(kind, around, fixed or {})
-        if isinstance(kind, (SequenceOf, SetOf)):
-            return self.collection(kind, around)
-        if isinstance(kind, Choice):
-            return self.choice(kind, around, fixed or {})
-        if isinstance(kind, OpenType):
-            return self.open_type(kind, around)
-        raise GenerationRefused(f"{type(kind).__name__}: no generator for this type")
+        if not isinstance(kind, (Sequence, Set, SequenceOf, SetOf, Choice, OpenType)):
+            raise GenerationRefused(f"{type(kind).__name__}: no generator for this type")
+        if _of_sizes(kind.constraint):
+            return self.built(kind, around, fixed or {}, ())
+        ways = _ways(kind.constraint)
+        self.rng.shuffle(ways)
+        last = None
+        for way in ways:
+            make = partial(self.built, kind, around, fixed or {}, way)
+            try:
+                return self.constrained(kind, make)
+            except GenerationRefused as exc:
+                last = exc
+        raise last
+
+    def built(self, kind: Asn1Type, around: Enclosing | None, fixed: dict, way: tuple):
+        """A value of `kind`, a type whose values have parts, that is aimed at the elements of `way`, one of
+        the ways to meet its constraint."""
+        try:
+            for one in way:
+                if isinstance(one, _c.SingleValue):
+                    return self.given(kind, one.value, fixed, around)
+            if isinstance(kind, (Sequence, Set)):
+                return self.record(kind, around, fixed, way)
+            if isinstance(kind, (SequenceOf, SetOf)):
+                return self.collection(kind, around, way)
+            if isinstance(kind, Choice):
+                return self.choice(kind, around, fixed, way)
+            return self.open_type(kind, around, way)
+        except GenerationRefused:
+            self.vain += 1
+            raise
+
+    def given(self, kind: Asn1Type, value, fixed: dict, around: Enclosing | None):
+        """`value`, which the module gives, as a value of `kind` here, if it has what is `fixed` in it
+        and is one beside what is `around` it."""
+        value = as_contained(kind, value, DER)
+        for names, want in fixed.items():
+            there = _leads_to(kind, value, names)
+            if there is None or not same_value(there[0], there[1], want, self.rule):
+                raise _OtherRow(f"{kind.name}: {'.'.join(names)} has another value here")
+        for said in violations(kind, value, self.rule, around):
+            raise _OtherRow(f"{kind.name}: a value of its constraint is none here ({said})")
+        return value
+
+    def said(self, kind: Asn1Type, way: tuple) -> dict[str, tuple]:
+        """What the inner type constraints of `way` say together of each component of `kind`: the constraint
+        on its value, and whether it is there, or None for either."""
+        out: dict = {}
+        for listed in way:
+            if not isinstance(listed, _c.WithComponents):
+                continue
+            for name, (inner, there) in said_of(listed, kind).items():
+                held, before = out.get(name, _UNSAID)
+                if before is not None and there is not None and there != before:
+                    raise GenerationRefused(f"{kind.name}: {name} is to be there and to be absent")
+                both = [one for one in (held, inner) if one is not None]
+                out[name] = _c.serial(both), there if before is None else before
+        return out
 
     def cells(self, kind: Asn1Type, around: Enclosing | None) -> tuple:
         """The cells that a value of a value field, of the type `kind`, is of: those of its column of an
@@ -227,7 +335,7 @@ class _Gen:
         return relation.table.select(pairs)
 
     def exhausted(self) -> bool:
-        return self.depth >= self.budget.depth
+        return self.depth >= self.budget.depth or self.vain >= self.budget.search
 
     def from_cell(self, kind: Asn1Type, cells):
         """A value of `kind` that one of `cells`, a column of a table, has: the cell, or a value of the
@@ -235,39 +343,37 @@ class _Gen:
         cell = cells[self.rng.randrange(len(cells))]
         if not isinstance(cell, _c.Constraint):
             return cell if isinstance(resolve(kind), Primitive) else as_contained(kind, cell, DER)
-        kind = replace(
-            resolve(kind), table_values=None, table_extensible=False, table_relation=None
-        )
-        if not isinstance(kind, (Primitive, SequenceOf, SetOf)):
-            for _ in range(self.budget.attempts):
-                value = self.value(kind, None)
-                if _in_column((cell,), value):
-                    return value
-            raise GenerationRefused(
-                f"{kind.name}: no value of {cell} within {self.budget.attempts} attempts"
-            )
-        both = cell if kind.constraint is None else _c.Intersection((kind.constraint, cell))
-        return self.value(replace(kind, constraint=both), None)
+        kind = resolve(kind)
+        kind = replace(kind, table_values=None, table_extensible=False, table_relation=None)
+        return self.value(kind, None, inner=cell)
 
     def constrained(self, kind: Asn1Type, propose):
         """Propose until the checker admits the value: a constraint the proposal does not aim at
         exactly (an intersection, a union with holes) is satisfied by search, and a type none of
         `attempts` proposals satisfy is refused."""
-        last = None
-        for _ in range(self.budget.attempts):
+        made, last = 0, None
+        while made < self.budget.attempts:
             candidate = propose()
             problems = violations(kind, candidate, self.rule)
             if not problems:
                 return candidate
-            last = problems[0]
-        raise GenerationRefused(
-            f"{kind.name}: no value within {self.budget.attempts} attempts ({last})"
-        )
+            made, last = made + 1, problems[0]
+            if not isinstance(kind, Primitive):
+                self.vain += 1
+                if self.vain >= 2 * self.budget.search:
+                    break
+        raise GenerationRefused(f"{kind.name}: no value within {made} attempts ({last})")
 
     # -- primitives --
 
     def primitive(self, kind: Primitive, around: Enclosing | None):
         u = kind.universal
+        for one in _elements(kind.constraint):  # what an inner type constraint has it contain
+            if isinstance(one, _c.Containing) and one.type is not None:
+                string = replace(
+                    kind, constraint=None, contains=one.type, encoded_by=one.encoded_by
+                )
+                return string_octets(string, self.primitive(string, None), self.rule)
         if kind.contains is not None:  # X.682 11.4; what is in it can be related to what is around
             outside, self.rule = self.rule, _contents_rule(kind, self.rule) or self.rule
             try:
@@ -283,14 +389,19 @@ class _Gen:
             numbers = [number for _name, number in kind.enum_items()]
             if not numbers:
                 return self.integer(kind.constraint)
-            return numbers[self.rng.randrange(len(numbers))]
+            single = self.pick_single(kind.constraint, int)
+            return single if single is not None else numbers[self.rng.randrange(len(numbers))]
         if u == Universal.NULL:
             return NULL
         if u == Universal.REAL:
             return self.real(kind.constraint)
         if u == Universal.BIT_STRING:
-            return settled_bits(kind, self.bits(kind.constraint))
+            single = self.pick_single(kind.constraint, BitString)
+            return settled_bits(kind, self.bits(kind.constraint) if single is None else single)
         if u == Universal.OCTET_STRING:
+            single = self.pick_single(kind.constraint, bytes)
+            if single is not None:
+                return single
             return bytes(
                 self.rng.randrange(256)
                 for _ in range(self.size(kind.constraint, self.budget.length))
@@ -300,6 +411,10 @@ class _Gen:
             single = self.pick_single(kind.constraint, tuple)
             arcs = single if single is not None else self.arcs(relative=relative)
             return RelativeOid(arcs) if relative else Oid(arcs)
+        if u in _TIMES_AND_IRIS:
+            single = self.pick_single(kind.constraint, str)
+            if single is not None:
+                return single
         if u == Universal.UTC_TIME:
             return self.instant(utc=True)
         if u == Universal.GENERALIZED_TIME:
@@ -456,7 +571,7 @@ class _Gen:
             )
             alphabet = [ch for ch in alphabet if allowed is None or ch in allowed]
         if not alphabet:
-            raise GenerationRefused(f"UNIVERSAL {universal}: the permitted alphabet is empty")
+            return ""  # the one string there is without a character
         n = self.size(constraint, self.budget.length)
         return "".join(alphabet[self.rng.randrange(len(alphabet))] for _ in range(n))
 
@@ -687,43 +802,22 @@ class _Gen:
 
     # -- constructed --
 
-    def record(self, kind, around: Enclosing | None, fixed: dict) -> dict:
-        components = flat_components(kind.components)
-        for _ in range(self.budget.attempts):
-            chosen = self.choose_rows(kind, around, fixed)
-            within: dict = {}  # component -> what is chosen in it, by the names down from there
-            for path, value in chosen.items():
-                within.setdefault(path[0], {})[path[1:]] = value
-            named = {path[0] for reach in self.here(kind) for path in _from_here(reach)}
-            # What a relation is on needs the values of the components it names, so these are there
-            # first: as far as they are chosen, and then whole.
-            made = {c.name: _part(c.type, within[c.name]) for c in components if c.name in within}
-            here = Enclosing(kind, made, around)
-            present = set()
-            for comp in sorted(
-                components, key=lambda c: (c.name not in within, c.name not in named)
-            ):
-                may_go = may_be_absent(comp) and self.at_default(kind, comp, here) is None
-                if comp.name not in within and may_go:
-                    if self.exhausted() or self.rng.random() >= self.budget.present:
-                        if comp.has_default and self.rng.random() < 0.3:
-                            given = self.default(comp, here)
-                            made.update(given)
-                            present.update(given)
-                        continue
-                    if comp.has_default and self.rng.random() < 0.2:
-                        given = self.default(comp, here)
-                        made.update(given)
-                        present.update(given)
-                        continue
-                try:
-                    made[comp.name] = self.value(comp.type, here, within.get(comp.name))
-                except GenerationRefused:  # no value of it is here, but one without it may be
-                    if comp.name in within or not may_be_absent(comp):
-                        raise
-                    continue
-                present.add(comp.name)
-            out = {c.name: made[c.name] for c in components if c.name in present}
+    def record(self, kind, around: Enclosing | None, fixed: dict, way: tuple = ()) -> dict:
+        said, tried, broken = self.said(kind, way), set(), None
+        left = self.budget.attempts
+        while left:
+            chosen, rows = self.choose_rows(kind, around, fixed, said, tried)
+            again = tried.issuperset(map(id, rows or ()))
+            tried.update(map(id, rows or ()))
+            try:
+                out = self.parts(kind, around, chosen, said)
+            except _OtherRow as why:
+                if rows is None or self.vain >= 2 * self.budget.search:
+                    raise  # it was chosen further out, or there is no end of it
+                self.vain, broken = self.vain + 1, why
+                left -= again  # each row has a turn, however many there are
+                continue
+            left -= 1
             broken = additions_violation(kind, out, rule=self.rule, around=around)
             broken = broken or reference_violation(kind, out)
             for comp in related_defaults(kind):
@@ -732,12 +826,63 @@ class _Gen:
                     broken = broken or self.at_default(kind, comp, here)
             if broken is None:
                 return out
-        raise GenerationRefused(f"{kind.name}: no value found; the last had this fault: {broken}")
+        refusal = _OtherRow if fixed else GenerationRefused
+        raise refusal(f"{kind.name}: no value found; the last had this fault: {broken}")
 
-    def at_default(self, kind, comp: Component, here: Enclosing) -> str | None:
+    def parts(self, kind, around: Enclosing | None, chosen: dict, said: dict) -> dict:
+        """The components of one value of the SEQUENCE or SET `kind`, with what is `chosen` in them and as
+        far as an inner type constraint has `said` what they are."""
+        components = flat_components(kind.components)
+        within: dict = {}  # component -> what is chosen in it, by the names down from there
+        for path, value in chosen.items():
+            within.setdefault(path[0], {})[path[1:]] = value
+        named = {path[0] for reach in self.here(kind, said) for path in _from_here(reach)}
+        # What a relation is on needs the values of the components it names, so these are there
+        # first: as far as they are chosen, and then whole.
+        made = {c.name: _part(c.type, within[c.name]) for c in components if c.name in within}
+        here, present = Enclosing(kind, made, around), set()
+        for comp in sorted(components, key=lambda c: (c.name not in within, c.name not in named)):
+            inner, there = said.get(comp.name, _UNSAID)
+            if there is False:
+                if comp.name in within:
+                    raise _OtherRow(
+                        f"{comp.name} is to be absent, and a table's row gives it a value"
+                    )
+                continue
+            may_go = there is None and may_be_absent(comp)
+            may_go = may_go and self.at_default(kind, comp, here, inner) is None
+            if comp.name not in within and may_go:
+                if self.exhausted() or self.rng.random() >= self.budget.present:
+                    if comp.has_default and self.rng.random() < 0.3:
+                        given = self.default(comp, here)
+                        made.update(given)
+                        present.update(given)
+                    continue
+                if comp.has_default and self.rng.random() < 0.2:
+                    given = self.default(comp, here)
+                    made.update(given)
+                    present.update(given)
+                    continue
+            try:
+                made[comp.name] = self.value(comp.type, here, within.get(comp.name), inner)
+            except GenerationRefused as why:
+                if comp.name in within:  # with what a row has in it, which may be why
+                    raise _OtherRow(str(why)) from why
+                if not there and may_be_absent(comp):
+                    continue  # no value of it is here, but one without it may be
+                if any(_from_here(reach) for reach in self.members((comp,))):
+                    raise _OtherRow(str(why)) from why  # as may be what a row says of a part of it
+                raise
+            present.add(comp.name)
+        return {c.name: made[c.name] for c in components if c.name in present}
+
+    def at_default(self, kind, comp: Component, here: Enclosing, inner=None) -> str | None:
         """Why `comp`, a component of `kind`, cannot be left out of `here` and so be at its DEFAULT there,
-        which a component relation has it be with some values around it and not with others; or None."""
-        if not any(comp is one for one in related_defaults(kind)):
+        which a component relation has it be with some values around it and not with others, and
+        `inner`, an inner type constraint's on its value, with none if the DEFAULT is not in it; or None."""
+        if inner is not None and comp.has_default:
+            comp = replace(comp, type=_under(resolve(comp.type), inner))
+        elif not any(comp is one for one in related_defaults(kind)):
             return None
         return next(iter(default_violations(comp, here, self.rule)), None)
 
@@ -751,30 +896,41 @@ class _Gen:
             return {}
         return {comp.name: as_contained(comp.type, comp.default, DER, around=here)}
 
-    def collection(self, kind, around: Enclosing | None) -> list:
+    def collection(self, kind, around: Enclosing | None, way: tuple = ()) -> list:
         cap = 0 if self.exhausted() else self.budget.items
+        sizes = _c.Intersection(way) if way else kind.constraint
+        on_each = [one.inner for one in way if isinstance(one, _c.WithComponent) and one.inner]
+        inner = _c.serial(on_each)
         for _ in range(self.budget.attempts):
-            n = self.size(kind.constraint, cap)
-            outside = _outside(kind.constraint, [None] * n)
-            if outside is None:
+            n = self.size(sizes, cap)
+            if size_admits(kind.constraint, n) is not False:
                 try:
-                    return [self.value(kind.element, around) for _ in range(n)]
+                    return [self.value(kind.element, around, inner=inner) for _ in range(n)]
                 except GenerationRefused:  # no element is a value here, but no element may be one
-                    if _outside(kind.constraint, []) is not None:
+                    if size_admits(kind.constraint, 0) is False:
                         raise
                     return []
         raise GenerationRefused(
-            f"{kind.name}: no length within {self.budget.attempts} attempts ({n} is {outside})"
+            f"{kind.name}: no length within {self.budget.attempts} attempts ({n} is outside the "
+            f"constraint {kind.constraint})"
         )
 
-    def choice(self, kind: Choice, around: Enclosing | None, fixed: dict):
-        alternatives = list(flat_components(kind.alternatives))
+    def choice(self, kind: Choice, around: Enclosing | None, fixed: dict, way: tuple = ()):
+        said = self.said(kind, way)
+        listed = [
+            (alt, said.get(alt.name, _UNSAID)[1]) for alt in flat_components(kind.alternatives)
+        ]
+        alternatives = [alt for alt, there in listed if there]
+        alternatives = alternatives or [alt for alt, there in listed if there is None]
         if not alternatives:
             raise GenerationRefused(f"{kind.name}: a CHOICE without alternatives has no value")
         if fixed:  # `choose_rows` has them all in one alternative
             name = next(iter(fixed))[0]
-            alt = next(alt for alt in alternatives if alt.name == name)
-            return name, self.value(alt.type, around, {p[1:]: v for p, v in fixed.items()})
+            alt = next((alt for alt in alternatives if alt.name == name), None)
+            if alt is None:
+                raise _OtherRow(f"{kind.name}: {name} is to be absent, and is chosen here")
+            fixed = {path[1:]: value for path, value in fixed.items()}
+            return name, self.value(alt.type, around, fixed, said.get(name, _UNSAID)[0])
         order = list(range(len(alternatives)))
         self.rng.shuffle(order)
         if self.exhausted():  # prefer an alternative that does not recurse
@@ -783,15 +939,19 @@ class _Gen:
         for i in order:
             alt = alternatives[i]
             try:
-                return (alt.name, self.value(alt.type, around))
+                inner = said.get(alt.name, _UNSAID)[0]
+                return (alt.name, self.value(alt.type, around, inner=inner))
             except GenerationRefused as exc:
                 last = exc
         raise GenerationRefused(f"{kind.name}: no alternative has a value ({last})")
 
-    def open_type(self, kind: OpenType, around: Enclosing | None):
+    def open_type(self, kind: OpenType, around: Enclosing | None, way: tuple = ()):
         table = kind.table
+        named = _named_types(way)
         if table is None:
-            return self.anything()
+            if not named:
+                return self.anything()
+            return self.rule.encode(named[0], self.value(named[0], None))
         rows = self.rows(kind, kind.name, around) if kind.governing else table.rows
         typed = [row for row in rows if _types(kind, row)]
         if not typed:
@@ -801,12 +961,17 @@ class _Gen:
                 f"{kind.name}: its table has no row here that sets {kind.value_field or kind.field}, "
                 f"so no value of it exists (X.682 10.6, 10.20)"
             )
+        # Of the types that a constraint names, only one that a row has is of any use here.
+        typed = [row for row in typed if _is_each(row[kind.field], named)]
+        if not typed:
+            raise _OtherRow(f"{kind.name}: no row here has the type that its constraint names")
         row = typed[self.rng.randrange(len(typed))]
         of = row[kind.field]
         if kind.value_field is not None:  # a variable-type value field: the value its object has
             value = self.from_cell(of, (row[kind.value_field],))
         else:
-            value = self.value(of, None)
+            held = [one for one in (resolve(one).constraint for one in named) if one is not None]
+            value = self.value(of, None, inner=_c.serial(held))
         if told_type(kind, around) is not None:
             return Contained(value)
         # A simple table constraint tells no type, nor do rows that differ in it: then it is octets.
@@ -833,7 +998,7 @@ class _Gen:
         if isinstance(kind, Primitive) and kind.contains is not None:
             out += [one._replace(own=None) for one in self.reaching(kind.contains)]
         elif isinstance(kind, (SequenceOf, SetOf)):
-            spare = _outside(kind.constraint, []) is None
+            spare = size_admits(kind.constraint, 0) is not False
             for one in self.reaching(kind.element):
                 out.append(one._replace(own=None, spare=one.spare or spare))
         elif isinstance(kind, Choice):
@@ -854,41 +1019,56 @@ class _Gen:
             for one in self.reaching(comp.type)
         ]
 
-    def here(self, kind) -> list[_Reach]:
+    def here(self, kind, said: dict | None = None) -> list[_Reach]:
         """What is in the SEQUENCE or SET `kind` that a relation relates to components of it, or to
-        ones further out. One with a DEFAULT has a value there also when it is left out."""
-        return [
-            one._replace(spare=one.spare or (may_be_absent(comp) and not comp.has_default))
-            for comp in flat_components(kind.components)
-            for one in self.members((comp,))
-        ]
+        ones further out. One with a DEFAULT has a value there also when it is left out, and one that
+        an inner type constraint has `said` is to be there, or to be absent, is."""
+        out = []
+        for comp in flat_components(kind.components):
+            there = (said or {}).get(comp.name, _UNSAID)[1]
+            if there is False:
+                continue
+            spare = there is None and may_be_absent(comp) and not comp.has_default
+            out += [one._replace(spare=one.spare or spare) for one in self.members((comp,))]
+        return out
 
-    def choose_rows(self, kind, around: Enclosing | None, fixed: dict) -> dict:
+    def choose_rows(
+        self, kind, around: Enclosing | None, fixed: dict, said: dict, tried: set
+    ) -> tuple[dict, list | None]:
         """`fixed`, with the values that components of the SEQUENCE or SET `kind` have, by the names
-        that lead to them, in one row for each relation that names any."""
-        reaching = [reach for reach in self.here(kind) if _from_here(reach)]
+        that lead to them, in one row for each relation that names any, and those rows, or None where no
+        relation does; `said` is what an inner type constraint says of those components, and `tried` has
+        the rows, by identity, that were chosen before, in vain."""
+        reaching = [reach for reach in self.here(kind, said) if _from_here(reach)]
         if not reaching:
-            return fixed
+            return fixed, None
         named = {path for reach in reaching for path in _from_here(reach)}
         for _ in range(self.budget.attempts):
             self.rng.shuffle(reaching)
-            chosen, missed = dict(fixed), None
+            chosen, rows, missed = dict(fixed), [], None
             for reach in sorted(reaching, key=lambda one: one.spare):
                 if reach.spare and self.rng.random() < 0.1:
                     continue  # what it is on may be absent, and then its components are free
-                if not self.choose_row(kind, around, chosen, named, reach) and not reach.spare:
+                row = self.choose_row(kind, around, chosen, named, reach, said, tried)
+                if row:
+                    rows.append(row)
+                elif row is None and not reach.spare:
                     missed = reach.relation
                     break
             if missed is None:
-                return chosen
-        raise GenerationRefused(
+                return chosen, rows
+        refusal = _OtherRow if fixed else GenerationRefused
+        raise refusal(
             f"{kind.name}: no row of a table has values for {', '.join(map('.'.join, missed.governing))} "
             f"and a {missed.field} (X.682 10.20)"
         )
 
-    def choose_row(self, kind, around, chosen: dict, named: set, reach: _Reach) -> bool:
-        """Add to `chosen` what one row gives the components that `reach` relates to. False where no row
-        has all of them, and what the relation is on."""
+    def choose_row(
+        self, kind, around, chosen: dict, named: set, reach: _Reach, said, tried: set
+    ) -> dict | None:
+        """Add to `chosen` what one row gives the components that `reach` relates to, and answer it, one
+        that was not `tried` if there is any. None where no row has all of them, and what the relation
+        is on; an empty one where that may be of an object that this version does not know."""
         relation = reach.relation
         wanted = []  # the components of `kind`, and their columns
         rows = list(relation.table.rows)
@@ -905,35 +1085,67 @@ class _Gen:
                 )
                 pairs = governed(one, around)
                 if pairs is None:
-                    return False
+                    return None
                 rows = [row for row in rows if _c.cell_admits(row[column], pairs[0][1])]
+        own = (None, []) if reach.own is None else self.target(kind, reach.own, said)
         if isinstance(relation, OpenType):
             rows = [row for row in rows if _types(relation, row)]
         else:
             rows = [row for row in rows if relation.field in row]
-            if reach.own in named:  # another relation names what this one is on
+            if reach.own in named or reach.own in chosen:  # another names what this one is on
                 wanted.append((reach.own, relation.field))
+                own = (None, [])
         self.rng.shuffle(rows)
+        rows.sort(key=lambda row: id(row) in tried)
+        targets = [(path, column, *self.target(kind, path, said)) for path, column in wanted]
         for row in rows:
             new = dict(chosen)
-            if all(self.choose_value(kind, new, path, row[column]) for path, column in wanted):
-                chosen.update(new)
-                return True
-        return relation.table.extensible  # an object that this version does not know
+            if all(self.choose_value(new, at, row[column], *of) for at, column, *of in targets):
+                if self.may_do(reach, row, *own):
+                    chosen.update(new)
+                    return row
+        return {} if relation.table.extensible else None
 
-    def choose_value(self, kind, chosen: dict, path: tuple[str, ...], cell) -> bool:
-        """Have the component of `kind` that `path` leads to be of the `cell` of a table."""
-        if path in chosen:
-            return _c.cell_admits(cell, chosen[path])
+    def may_do(self, reach: _Reach, row: dict, kind: Asn1Type | None, choices: list) -> bool:
+        """Whether `row` has a type or a value for what `reach` relates to components, of the type `kind`
+        with all the constraints on it there (`target`). None of it is chosen by this."""
+        constraint = None if kind is None else resolve(kind).constraint
+        if constraint is None:
+            return True
+        cell = row[reach.relation.field]
+        if isinstance(reach.relation, OpenType):
+            return any(_is_each(cell, _named_types(way)) for way in _ways(constraint))
+        return self.choose_value({}, reach.own, cell, kind, choices)
+
+    def target(self, kind, path: tuple[str, ...], said: dict) -> tuple[Asn1Type | None, list]:
+        """The type of the component of `kind` that `path` leads to, under all that the constraints on
+        the way there have on it, or None where one has it absent; and how many names of `path` lead to
+        each CHOICE. `said` is what one says of the components of `kind` itself."""
+        choices = []
         for at, name in enumerate(path):
             kind = resolve(kind)
+            if at:  # a union says one thing or another
+                ways = _ways(kind.constraint)
+                said = self.said(kind, ways[0]) if len(ways) == 1 else {}
             if isinstance(kind, Choice):
-                if any(p[:at] == path[:at] and p[at] != name for p in chosen if len(p) > at):
-                    return False  # another alternative of it is chosen
-                components = kind.alternatives
-            else:
-                components = kind.components
+                choices.append(at)
+            components = kind.alternatives if isinstance(kind, Choice) else kind.components
             kind = next(c.type for c in flat_components(components) if c.name == name)
+            inner, there = said.get(name, _UNSAID)
+            if there is False:
+                return None, choices
+            if inner is not None:
+                kind = _under(resolve(kind), inner)
+        return kind, choices
+
+    def choose_value(self, chosen: dict, path: tuple[str, ...], cell, kind, choices) -> bool:
+        """Have the component that `path` leads to, of the type `kind` and in an alternative of each of
+        `choices` (`target`), be of the `cell` of a table."""
+        if path in chosen:
+            return _c.cell_admits(cell, chosen[path])
+        others = [(p, at) for p in chosen for at in choices if len(p) > at and p[:at] == path[:at]]
+        if kind is None or any(p[at] != path[at] for p, at in others):
+            return False  # it is to be absent, or another alternative is chosen
         try:
             value = self.from_cell(kind, (cell,))
         except GenerationRefused:
@@ -970,6 +1182,63 @@ def _types(kind: OpenType, row: dict) -> bool:
     """Whether `row` gives the open type `kind` a type, and the value it is to have where it is the
     type of a value field."""
     return kind.field in row and (kind.value_field is None or kind.value_field in row)
+
+
+def _named_types(way: tuple) -> list[Asn1Type]:
+    """The types that the elements of `way`, one of the ways to meet a constraint on an open type, name."""
+    return [one.type for one in way if isinstance(one, _c.OfType)]
+
+
+def _is_each(kind: Asn1Type, named: list[Asn1Type]) -> bool:
+    return all(_one_but_for(kind, one) for one in named)
+
+
+def _one_but_for(one: Asn1Type, other: Asn1Type) -> bool:
+    """Whether two types are one but for the constraints on them."""
+    one, other = resolve(one), resolve(other)
+    if isinstance(one, Primitive) and isinstance(other, Primitive):
+        return replace(one, name="", constraint=None) == replace(other, name="", constraint=None)
+    return (one.unconstrained or one) == (other.unconstrained or other)
+
+
+def _under(kind: Asn1Type, inner) -> Asn1Type:
+    """`kind`, not a reference, under the constraint `inner` after its own."""
+    return subtype(kind, _c.serial([kind.constraint, inner]))
+
+
+def _of_sizes(constraint) -> bool:
+    """Whether a constraint says of a list nothing but how many elements it has."""
+    if isinstance(constraint, (_c.Union, _c.Intersection)):
+        return all(_of_sizes(part) for part in constraint.parts)
+    if isinstance(constraint, _c.Extensible):
+        return _of_sizes(constraint.root) and _of_sizes(constraint.additions)
+    if isinstance(constraint, _c.Except):
+        return _of_sizes(constraint.base) and _of_sizes(constraint.excluded)
+    return constraint is None or isinstance(constraint, _c.Size)
+
+
+#: The most ways to meet a constraint that are tried.
+_MOST_WAYS = 64
+
+
+def _ways(constraint) -> list[tuple]:
+    """The ways to meet a constraint, each with the elements that a value would be in: of a union those of
+    one part, of an intersection those of every part."""
+    if constraint is None:
+        return [()]
+    if isinstance(constraint, _c.Except):
+        return _ways(constraint.base)
+    if isinstance(constraint, _c.Extensible):
+        parts = [part for part in (constraint.root, constraint.additions) if part is not None]
+        return [way for part in parts for way in _ways(part)][:_MOST_WAYS]
+    if isinstance(constraint, _c.Union):
+        return [way for part in constraint.parts for way in _ways(part)][:_MOST_WAYS]
+    if isinstance(constraint, _c.Intersection):
+        out: list[tuple] = [()]
+        for part in constraint.parts:
+            out = [one + more for one in out for more in _ways(part)][:_MOST_WAYS]
+        return out
+    return [(constraint,)]
 
 
 def _elements(constraint) -> list:

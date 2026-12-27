@@ -1412,8 +1412,11 @@ everything outside its root, and PER's extension path for it would become unreac
 relay must re-encode the values it decoded from a later version's peer, which is what the
 extension marker exists to carry. This version's value set, the root and the additions
 together, is the question a verifier asks (`Extensible.known`), never an encoder
-(`Extensible.permits` admits every value of the parent type). Serial application drops both
-halves (X.680 §50.11, `without_extension`).
+(`Extensible.permits` admits every value of the parent type). A subtype constraint applied after
+another drops both halves of the one before it (X.680 §50.11, `without_extension`), also where no
+encoding rule sees the later one. A general constraint does not: X.682's three kinds are no subtype
+constraints, so `INTEGER (0..7, ...) (CONSTRAINED BY {})` is extensible still, and has its extension
+bit under PER (§50.11's NOTE; X.696 §8.2.3).
 
 **Which extension additions a value may have.** A value of `SEQUENCE { a INTEGER, ..., b
 INTEGER }` without `b` is a value of the version before `b` was added. X.691 §19.8 and X.696
@@ -1466,13 +1469,52 @@ refusal, and the Python front end and its C++ twin (`runtime/cpp/`) answer every
 same table lists what is declared instead of checked, in two parts.
 
 - **Refused by name, though legal** (`UNREAD`): the XML value notation of a value assignment
-  (§16.2), `CONTAINING` as a value (§22.9, §23.3), encoding instructions and control sections other
-  than tags (§31.3, §54), and an inner constraint on EMBEDDED PDV (§36.5).
+  (§16.2), `CONTAINING` as a value (§22.9, §23.3), a value of EXTERNAL (§37.7), encoding instructions
+  and control sections other than tags (§31.3, §54), a constraint on EMBEDDED PDV other than a
+  user-defined one (§36.5), a contained subtype of a definition that only reads like the parent type's
+  (§51.3.2, Annex C), a string type that is left no character, whose one value is the empty string
+  (§51.7), and a subtype that names itself in its own inner type constraint (§3.8.61).
 - **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
-  modules write); an inner type constraint's component names, their order and their presence words
-  (§51.8), on every type but REAL, where all three are checked; an exception specification without an
-  extension marker (§49.6); a value or DEFAULT outside its type's constraint (§51.2); an enumeration
-  item's number in a constraint that should name the item.
+  modules write); the names in a component list on EXTERNAL, DURATION or TIME, which are not looked up
+  (§51.8.6); an exception specification without an extension marker (§49.6), and a name in one that is
+  defined nowhere (§53.4); a value or DEFAULT outside its type's constraint (§51.2); an enumeration
+  item's number in a constraint that should name the item; and, in a constraint after another, a value
+  with parts, a time, a value of named bits or a character in a FROM that the first one does not leave
+  (§50.10), since each of these has more than one spelling.
+
+**Subtype constraints.** Each element of a constraint is read by its own grammar (§51) and held to the
+type that the constraint is on.
+
+- **What applies to what** is Table 11's: a SIZE to strings and lists; a range to INTEGER, REAL and the
+  times that have an order; a range in a FROM to the seven string types whose characters have one; an
+  inner type constraint to a type with parts. What stands in a SIZE is a constraint on
+  `INTEGER (0..MAX)`, and what stands in a FROM one on the string type.
+- **A value in a constraint** is one of the parent type, in that type's notation, and in the extension
+  root that the constraints before it leave (§50.8, §50.10, §50.11, §51.4.2). `INTEGER (0..5) (9)` is
+  refused, and `INTEGER (0..5) (3..9)` too, for the end of its range. A wider SIZE or contained subtype
+  after a narrower one is legal (§51.3, §51.5.3).
+- **An inner type constraint** (§51.8) names components that its type has, in their order, and has
+  PRESENT, ABSENT or OPTIONAL where the standard has them. The constraint it gives a component is one
+  on that component's own type, read the same way, `CONTAINING` included. One with a contents, table or
+  user-defined constraint in it stands alone (§51.8.3).
+- **A constraint waits for the types that it needs.** Definitions may be recursive (§3.8.61), so a
+  constraint can need a type that is still being built: its parent's component, an element, the type of
+  a contained subtype. It is read once that type is there. A module therefore says the same in whatever
+  order its assignments stand.
+- **What no encoding rule sees leaves the octets alone.** An inner type constraint on a type with
+  components changes no encoding. The generated C has one struct and one codec for a type and all its
+  subtypes of that kind, and an encoding instruction given to the type holds for them
+  (`Asn1Type.unconstrained`). On REAL it is OER's to see (X.696 §12), and chooses the width.
+
+`admit.violations` holds a value to all of it: SIZE, FROM, ranges, single values, contained subtypes,
+the parts that an inner type constraint speaks of, and what it says a string contains. Three kinds of
+element are not evaluated: PATTERN, the property settings of a TIME and a range of times. Where the
+verdict turns on one of them, the checker says that it cannot tell. Where it does not, there is a
+verdict: a value in the other part of a union is admitted, and one outside of the other part of an
+intersection is refused. `generate.random_value` aims at the same constraints, one of the ways to meet
+them at a time, and its search has an end: what has no value within `Budget.search` tries is refused,
+with the type's name. No codec reads what an inner type constraint says that a string contains. The
+string keeps its octets under every rule, and `tool.transcode` hands them on as they are.
 
 **Information objects.** The object layer is held to X.681 (02/2021) the same way, by
 `bcir/tests/asn1_x681_rules.py`: classes and the syntax they give their objects, objects, object
@@ -1481,7 +1523,9 @@ sets and their set arithmetic, the tables a constraint reads, and information ta
 - **A class is its definition**, whatever name a module has for it (X.681 §8.2). Two definitions
   alike in every way are two classes, and an object of the one is none of the other.
 - **An object is itself by its content**: its class and what its fields are set to. Two objects
-  written alike are one element of a set, so they break no rule on a UNIQUE field (§9.7).
+  written alike are one element of a set, so they break no rule on a UNIQUE field (§9.7). A type counts
+  there by its notation and its module, and so does a value set that names a type or has an inner type
+  constraint in it: written alike in two modules, two such objects are two.
 - **A table has all its rows, whichever type is read first.** Its rows are the objects' own, and get
   their types once the module's are built, since the type of an object may hold the set the object is
   in, as RFC 5652's content types do. A field an object leaves out has its DEFAULT there (§9.6).
@@ -1556,10 +1600,9 @@ One thing is read although X.682 forbids it: a relation with a component that is
 the type itself, but in a type that it names (§10.13; RFC 5958 and RFC 5912 have such). Refused by
 name although legal are a second table constraint on one field (§10.21), a relation with a field
 whose type another field holds (§10.19), and an at-notation that names a component outside of the
-actual parameter, the constraint or the COMPONENTS OF that it is written in (§10.10); the table's
-`UNREAD` rows name each case. A table constraint on a type that is no field of a class (§10.1) is not
-told from other constraints yet: it is kept as text, like a subtype element that the front end does
-not know, and no value is held to it.
+actual parameter, the constraint or the COMPONENTS OF that it is written in (§10.10), and a table
+constraint in an inner type constraint (§10.1); the table's `UNREAD` rows name each case. A table
+constraint on a type that is no field of a class is refused too, as X.682 has it (§8.1, §10.1).
 
 **What an open type or a string contains.** An open type has in it the encoding of a value of the
 type its row selects, by the rules that the message is encoded with. A string with a contents
@@ -1586,9 +1629,9 @@ further in or further out, and through the lists and strings that lie between.
   It gives them without a value beside them, and the checker reports them. CANONICAL-JER has the value
   itself in its text, and refuses.
 
-`admit.violations` holds a value to every constraint of this section, and is told the rule whose
-octets the value has in it (`rule`, DER's by default); a component that is left out is held to its
-relations at its DEFAULT. `generate.random_value` draws related components together, from one row, and
+`admit.violations` holds a value to these constraints too, and is told the rule whose octets the
+value has in it (`rule`, DER's by default); a component that is left out is held to its relations at
+its DEFAULT. `generate.random_value` draws related components together, from one row, and
 gives open types as octets of the rule asked for (`octets`), or as `Contained` values.
 
 **A DEFAULT with an open type in it** is a value, and no rule's octets: its octets under each rule are

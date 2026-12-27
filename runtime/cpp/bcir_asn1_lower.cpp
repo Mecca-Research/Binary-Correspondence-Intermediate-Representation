@@ -68,6 +68,10 @@ const char *class_name(const Con *c) {
     case CK::Except: return "Except";
     case CK::Unmod: return c->taken ? "FromObjects" : "Unmodelled";
     case CK::Real: return "RealComponents";
+    case CK::OfType: return "OfType";
+    case CK::Containing: return "Containing";
+    case CK::WithComponent: return "WithComponent";
+    case CK::WithComponents: return "WithComponents";
   }
   return "?";
 }
@@ -104,6 +108,9 @@ Ty *copy_ty(const Ty *a, Pool &pool) {
   b->registry = a->registry;
   for (const S &x : a->cycle) b->cycle.push_back(x);
   b->cut = a->cut;
+  b->narrowed = a->narrowed;
+  b->how = a->how;
+  b->refusal = a->refusal;
   b->lowerer = a->lowerer;
   b->definition = a->definition;
   b->table = a->table;
@@ -145,9 +152,13 @@ void put_tag(S &out, const Tag &t) {
   out.push_back(']');
 }
 
-// `Reference.resolved()`.
+void settle_forward(const Ty *ref);                          // `_Forward.settle`, below
+[[noreturn]] void say_again(const Refusal &why, Mem *m);  // below, with the kinds of refusal
+// `_Forward.resolved()`: the type a reference names. Where the building of that type is refused, that refusal again.
 const Ty *resolved(const Ty *ref, Mem *m) {
+  settle_forward(ref);
   Ty *const *found = ref->registry->find(ref->target);
+  if (ref->refusal && ref->refusal->given && (!found || !*found || *found == ref)) say_again(*ref->refusal, m);
   if (!found || !*found) {
     S msg(ref->target, m);
     msg += " is referenced while it is still being defined, where its tags are needed (an untagged CHOICE "
@@ -164,6 +175,7 @@ const Ty *resolved(const Ty *ref, Mem *m) {
   return *found;
 }
 bool ready(const Ty *ref) {
+  settle_forward(ref);
   Ty *const *found = ref->registry->find(ref->target);
   return found && *found != ref;
 }
@@ -176,15 +188,53 @@ const Ty *resolve(const Ty *kind, Mem *m) {
   throw asn1_error(m, S("a chain of type references never reaches a type -- a reference cycle", m));
 }
 bool is_asn1_error(const Crash &c) { return c.type == "Asn1Error" || c.type == "IncompleteReference"; }
-// `_resolved`: a recursive reference's target once that is built; any other type itself.
-const Ty *known(const Ty *built, Mem *m) {
-  if (!built || built->k != TK::Forward) return built;
+// `_as_far`: the type `built` names, as far as its references lead by now.
+const Ty *as_far(const Ty *built, Mem *m) {
   try {
-    return resolve(built, m);
+    for (int k = 0; k < kMaxRecursion && built && built->k == TK::Forward; ++k) built = resolved(built, m);
   } catch (const Crash &c) {
     if (!is_asn1_error(c)) throw;
-    return built;
   }
+  return built;
+}
+// `_Forward.defined()`: what a reference names, or, of a type under a constraint that is still to be read
+// (`Lowerer::once_built`), the type constrained: a constraint leaves its tags, and what a value of it is written as, what
+// they are.
+const Ty *defined_as(const Ty *ref, Mem *m) {
+  Ty *const *found = ref->registry->find(ref->target);
+  bool there = found && *found != ref;
+  return ref->how && !there ? ref->how->of : resolved(ref, m);
+}
+// `_defined`: the type `built` names, as far as its references lead by now, but for the constraints that are still to be
+// read.
+const Ty *defined(const Ty *built, Mem *m) {
+  try {
+    for (int k = 0; k < kMaxRecursion && built && built->k == TK::Forward; ++k) built = defined_as(built, m);
+  } catch (const Crash &c) {
+    if (!is_asn1_error(c)) throw;
+  }
+  return built;
+}
+// `_resolved`: a recursive reference's target once that is built; any other type itself.
+const Ty *known(const Ty *built, Mem *m) {
+  const Ty *there = as_far(built, m);
+  return there && there->k == TK::Forward ? built : there;
+}
+
+// `_shown_by`: the type whose tag an encoding of `kind` begins with: `kind` itself, or what a reference without a tag of
+// its own names.
+[[noreturn]] void no_end(const Ty *ref, Mem *m) {
+  S msg(ref->name, m);
+  msg += " is defined only as a reference to itself";
+  throw Crash{S("IncompleteReference", m), std::move(msg)};
+}
+const Ty *shown_by(const Ty *kind, Mem *m) {
+  const Ty *first = kind;
+  for (int k = 0; k < kMaxRecursion; ++k) {
+    if (kind->k != TK::Forward || !kind->tags.empty()) return kind;
+    kind = defined_as(kind, m);
+  }
+  no_end(first, m);
 }
 
 Tag base_tag(const Ty *t, Mem *m);
@@ -209,7 +259,22 @@ Tag untagged_tag(const Ty *t, Mem *m) {
       msg += ": an open type has no tag of its own (X.681 14); it shows the tag of whatever value it contains";
       throw asn1_error(m, std::move(msg));
     }
-    case TK::Forward: return base_tag(resolved(t, m), m);
+    case TK::Forward: {
+      // An IMPLICIT tag on the way is constructed where what it is on is, so only a type or an EXPLICIT one ends the way.
+      const OwnTag *shown = nullptr;
+      const Ty *kind = t;
+      for (int k = 0; k < kMaxRecursion; ++k) {
+        kind = defined_as(kind, m);
+        if (kind->k != TK::Forward ||
+            std::any_of(kind->tags.begin(), kind->tags.end(), [](const OwnTag &own) { return own.ex; })) {
+          Tag below = base_tag(kind, m);
+          if (!shown) return below;
+          return Tag{shown->cls, S(shown->number, m), below.constructed};
+        }
+        if (!shown && !kind->tags.empty()) shown = &kind->tags[0];
+      }
+      no_end(t, m);
+    }
   }
   return Tag{};
 }
@@ -222,20 +287,8 @@ Tag own_tag(const Ty *t, std::size_t index, Mem *m) {
 }
 Tag base_tag(const Ty *t, Mem *m) {
   if (!t->tags.empty()) return own_tag(t, 0, m);
-  if (t->k == TK::Forward) return base_tag(resolved(t, m), m);
+  if (t->k == TK::Forward) return base_tag(shown_by(t, m), m);
   return untagged_tag(t, m);
-}
-
-// `_shown_by`: the type whose tag an encoding of `kind` begins with: `kind` itself, or what a reference without a tag of
-// its own names.
-const Ty *shown_by(const Ty *kind, Mem *m) {
-  for (int k = 0; k < kMaxRecursion; ++k) {
-    if (kind->k != TK::Forward || !kind->tags.empty()) return kind;
-    kind = resolved(kind, m);
-  }
-  S msg(kind->name, m);
-  msg += " is defined only as a reference to itself";
-  throw asn1_error(m, std::move(msg));
 }
 
 void alternative_tags(const Ty *t, V<Tag> &out, V<const Ty *> &in_progress, Mem *m);
@@ -272,7 +325,7 @@ void alternative_tags(const Ty *t, V<Tag> &out, V<const Ty *> &in_progress, Mem 
       out.push_back(base_tag(t, m));
       return;
     }
-    const Ty *target = resolved(t, m);
+    const Ty *target = shown_by(t, m);
     for (const Ty *p : in_progress)
       if (p == target) {
         S msg(t->target, m);
@@ -530,29 +583,20 @@ class Inventory {
       out += t->tags[k].ex ? ":E" : ":I";
     }
     out.push_back(']');
-    if ((t->k == TK::Primitive || t->k == TK::SequenceOf || t->k == TK::SetOf) && t->constraint) {
+    // What a constraint makes of a type that contains it is told by the reference to it alone.
+    const Ty *under = t->k == TK::Forward && t->narrowed ? resolved(t, m_) : t;
+    if (under->constraint) {
       out.push_back('(');
-      put_con(out, t->constraint);
+      put_con(out, under->constraint);
       out.push_back(')');
+      beyond(out, under->constraint);
     }
-    if (t->has_table_values) {  // the column its value is to be in (X.682 10.6)
-      V<S> cells(m_);
-      for (const Cell &c : t->table_values) {
-        S text(m_);
-        cell(text, c);
-        cells.push_back(std::move(text));
-      }
-      std::sort(cells.begin(), cells.end());
-      out += t->table_extensible ? "in+{" : "in{";
-      for (std::size_t k = 0; k < cells.size(); ++k) {
-        if (k) out.push_back(',');
-        out += cells[k];
-      }
-      out.push_back('}');
-      if (t->relation) {  // and what selects its rows
+    if (under->has_table_values) {  // the column its value is to be in (X.682 10.6)
+      among(out, under->table_values, under->table_extensible);
+      if (const Relation *of = under->relation) {  // and what selects its rows
         out += "by ";
-        out += t->relation->field;
-        related(out, t->relation, t->relation->table);
+        out += of->field;
+        related(out, of, of->table);
         out.push_back(' ');
       }
     }
@@ -647,7 +691,8 @@ class Inventory {
       out += names[k];
     }
   }
-  // A cell of a table: a type by its shape, a value by its value, and a value set by its class and its text.
+  // A cell of a table: a type by its shape, a value by its value, and a value set by its class, its text and what that
+  // only names.
   void cell(S &out, const Cell &c) {
     if (c.ty) {
       sub(out, c.ty);
@@ -655,8 +700,37 @@ class Inventory {
       out += class_name(c.con);
       out.push_back(':');
       put_con(out, c.con);
+      beyond(out, c.con);
     } else {
       put_inv_value(out, c.val);
+    }
+  }
+  // The cells of a column, as a set, with a `+` where there may be more.
+  void among(S &out, const V<Cell> &column, bool extensible) {
+    V<S> cells(m_);
+    for (const Cell &c : column) {
+      S text(m_);
+      cell(text, c);
+      cells.push_back(std::move(text));
+    }
+    std::sort(cells.begin(), cells.end());
+    out += extensible ? "in+{" : "in{";
+    listed(out, cells);
+    out.push_back('}');
+  }
+  // `beyond`: what the text of a constraint only names: the shape of each type in it (X.680 51.6, X.682 11), and what each
+  // element that takes its values from objects takes (X.681 15.7, 15.8).
+  void beyond(S &out, const Con *constraint) {
+    V<const Con *> all(m_);
+    elements(constraint, all);
+    for (const Con *one : all) {
+      if ((one->k == CK::OfType || one->k == CK::Containing) && one->type) {
+        out.push_back('<');
+        sub(out, one->type);
+        out.push_back('>');
+      } else if (one->k == CK::Unmod && one->taken) {
+        among(out, one->column, one->open_ended);
+      }
     }
   }
   void sub(S &out, const Ty *t) {
@@ -834,6 +908,7 @@ struct Run {
   OMap<const LNode *> predefined;
   Ty *integer = nullptr, *real_base = nullptr;  // real_base: the base of a REAL, INTEGER (2 | 10) (X.680 21.5)
   Ty *object_identifier = nullptr;  // what the value after ENCODED BY is of (X.682 11.2)
+  Ty *a_pattern = nullptr;          // and the one after PATTERN: a UniversalString, any character (X.680 51.9.2)
   Ty *external = nullptr, *embedded_pdv = nullptr, *character_string = nullptr;  // `pdv.py`'s, in its order
   Val *null = nullptr;
   int depth = 0;  // how deeply the lowering nests, over every lowerer of the run
@@ -1154,6 +1229,19 @@ struct NotAtHand : SemErr {};
 // `_EmptyColumn`: information from objects none of which has the field it is taken from (X.681 15.13): refused, but where
 // it is all there is of the setting of a field that may be left out (`left_out`).
 struct EmptyColumn : SemErr {};
+// `_Wait`: what is being read needs the type that `reference` names, which is still being built. It is no refusal: it is
+// raised where a constraint is being read, which is read again once that type is there (`Lowerer::wait`,
+// `Lowerer::tried`).
+struct Wait {
+  const Ty *reference;
+};
+// `_awaited`: what the type that `reference` names waits for, where it does; `reference` itself where that is being built.
+const Ty *awaited(const Ty *reference) { return reference->how ? reference->how->needs : reference; }
+// Of a reference whose type is refused: that refusal, once more.
+[[noreturn]] void say_again(const Refusal &why, Mem *m) {
+  if (why.absent) throw NotAtHand{{S(why.what.message, m), S(why.what.module, m), S(why.what.key, m)}};
+  throw SemErr{S(why.what.message, m), S(why.what.module, m), S(why.what.key, m)};
+}
 
 // --- a value and the type it is written for (lower.py's `_misfit`, `_held_constraint`) ------------------------------
 
@@ -1204,7 +1292,7 @@ const char *called(VK k) {
 // `_misfit`: why the value is none of `built`'s, or the empty string: the one check a DEFAULT, an assigned value, an
 // actual parameter and an object's field are held to.
 S misfit(const Ty *built, const Val *v, Mem *m) {
-  built = known(built, m);
+  built = defined(built, m);
   if (!built || built->k == TK::Forward) return S(m);  // no governor is known, or one that is still being built
   if (v->k != holds(built)) return cat(m, {called(v->k), " is not a value of ", built->name});
   if (v->k != VK::Str) return S(m);
@@ -1224,8 +1312,8 @@ S misfit(const Ty *built, const Val *v, Mem *m) {
 // `_maps_to`: whether a value of `governor` can stand where one of `wanted` is asked for (X.680 C.4-C.6): of two types
 // with no components they are the same type under their tags, constraints and named numbers, or two strings of C.5.2.
 bool maps_to(const Ty *governor, const Ty *wanted, Mem *m) {
-  governor = known(governor, m);
-  wanted = known(wanted, m);
+  governor = defined(governor, m);
+  wanted = defined(wanted, m);
   if (!governor || !wanted || governor->k != TK::Primitive || wanted->k != TK::Primitive) return true;
   auto mapped = [](int n) { return n == 12 || n == 18 || n == 19 || n == 22 || n == 26 || n == 28 || n == 30; };
   return governor->universal == wanted->universal || (mapped(governor->universal) && mapped(wanted->universal));
@@ -1243,41 +1331,72 @@ S oid_violation(const V<S> &arcs, Mem *m) {
   return S(m);
 }
 
-// `_writes_a_real`: whether a subtype element kept as `text` is a value, or a range with an end, in a notation that only a
-// REAL has (X.680 21.6): a realnumber with a point or an exponent, minus zero, or a special value.
-bool writes_a_real(std::string_view text, Mem *m) {
-  V<char32_t> cps(m);
-  decode_utf8(reinterpret_cast<const unsigned char *>(text.data()), text.size(), cps);
-  Lexer lex(cps, "<element>", m);
-  long depth = 0;
-  bool starts = true, negative = false;
-  for (const Tok &tok : lex.tokens()) {
-    auto is = [&](std::string_view word) { return tok.text == word; };
-    if (starts && !is("<") && !is("-")) {
-      bool special = tok.kind == K::Reserved && (is("PLUS-INFINITY") || is("MINUS-INFINITY") || is("NOT-A-NUMBER"));
-      if (tok.kind == K::RealNumber || special || (negative && is("0"))) return true;
-      starts = false;
-    }
-    negative = is("-");
-    depth += (is("(") || is("{")) - (is(")") || is("}"));
-    starts = starts || (depth == 0 && is(".."));
-  }
-  return false;
+// `_is_a_string`: whether the type is a restricted character string type, which ObjectDescriptor is not (X.680 41, 48).
+bool is_a_string(const Ty *t) { return t && t->k == TK::Primitive && is_restricted_string(t->universal) && t->universal != 7; }
+// `_told_apart`: whether a value of the type has one form in the model, so that a constraint which names one is held to the
+// constraints before it (X.680 50.10, 50.11).
+bool told_apart(const Ty *t) {
+  if (!t || t->k != TK::Primitive || (t->universal == 3 && t->numbers.size())) return false;
+  constexpr int kTold[] = {1, 2, 3, 4, 5, 6, 9, 10, 13};
+  return std::find(std::begin(kTold), std::end(kTold), t->universal) != std::end(kTold) || is_restricted_string(t->universal);
+}
+// `_is_an_addition`: whether `v` is one that the type has among its extension additions: an item, an alternative or a
+// component that its extension root does not have (X.680 50.8).
+bool is_an_addition(const Ty *t, const Val *v, Mem *m) {
+  if (!t) return false;
+  if (t->k == TK::Primitive)
+    return std::any_of(t->enum_extension.begin(), t->enum_extension.end(),
+                       [&](const NamedNum &item) { return v->k == VK::Int && v->s == item.number; });
+  if (t->k == TK::Choice)
+    return std::any_of(t->comps.begin(), t->comps.end(),
+                       [&](const Comp *alt) { return alt->extension && alt->name == v->items[0]->s; });
+  if (t->k != TK::Sequence && t->k != TK::Set) return false;
+  V<Flat> parts(m);
+  flat_components(t->comps, parts);
+  return std::any_of(parts.begin(), parts.end(), [&](const Flat &part) {
+    return part.extension && std::find(v->keys.begin(), v->keys.end(), part.c->name) != v->keys.end();
+  });
+}
+// `_characters_of`: the number of the string type whose characters a constraint on `t` ranges over, or -1.
+int characters_of(const Ty *t) { return t->k == TK::Primitive && is_restricted_string(t->universal) ? t->universal : -1; }
+// `_of_one_definition`: whether two types, no strings, are one under their tags, their constraints and their named numbers or
+// bits (X.680 C.4), so that the values of each map to the other's: an enumeration by its items, and a type with components or
+// a list where it is one definition. Two that read the same are two here (C.3).
+bool of_one_definition(const Ty *one, const Ty *other) {
+  if (one->k != other->k) return false;
+  if (one->k == TK::SequenceOf || one->k == TK::SetOf) return one->element == other->element;
+  if (one->k != TK::Primitive) return one->comps == other->comps;  // pointers: that type's own components
+  auto same = [](const V<NamedNum> &a, const V<NamedNum> &b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const NamedNum &x, const NamedNum &y) { return x.name == y.name && x.number == y.number; });
+  };
+  return one->universal == other->universal && one->has_enum == other->has_enum &&
+         one->has_enum_ext == other->has_enum_ext && same(one->enumeration, other->enumeration) &&
+         same(one->enum_extension, other->enum_extension);
+}
+// `_told_by_its_text`: whether a value set is told from another by its notation, as a type is: one with a type in it, or with
+// an inner type constraint, whose own parts may still wait for a type (X.680 51.6, 51.8).
+bool told_by_its_text(const Con *c, Mem *m) {
+  V<const Con *> all(m);
+  elements(c, all);
+  return std::any_of(all.begin(), all.end(), [](const Con *one) {
+    return one->k == CK::OfType || one->k == CK::Containing || one->k == CK::WithComponent || one->k == CK::WithComponents;
+  });
 }
 
 // `_held_constraint`: a constraint once every value it writes is one of `built`'s and each of its elements is one that
 // type has (X.680 51); a range of times, which no rule here orders, is kept by its text alone.
 class HeldConstraint {
  public:
-  HeldConstraint(const Con *whole, const Ty *built, std::string_view label, Pool &pool)
-      : whole_(whole), built_(built), kind_(known(built, pool.mem())), label_(label), pool_(pool), m_(pool.mem()),
-        universal_(kind_ && kind_->k == TK::Primitive ? kind_->universal : -1),
+  // `integer` is the type that a SIZE is a constraint on (51.5.3).
+  HeldConstraint(const Con *whole, const Ty *built, std::string_view label, const Ty *integer, Pool &pool)
+      : whole_(whole), built_(built), kind_(known(built, pool.mem())), integer_(integer), label_(label), pool_(pool),
+        m_(pool.mem()), universal_(kind_ && kind_->k == TK::Primitive ? kind_->universal : -1),
         described_(universal_ == 7),  // an ObjectDescriptor: a string, of no restricted string type
-        strings_(is_restricted_string(universal_) && !described_),
-        lists_(kind_ && (kind_->k == TK::SequenceOf || kind_->k == TK::SetOf)),
+        strings_(is_a_string(kind_)), lists_(kind_ && (kind_->k == TK::SequenceOf || kind_->k == TK::SetOf)),
         fielded_((kind_ && (kind_->k == TK::Sequence || kind_->k == TK::Set || kind_->k == TK::Choice)) ||
-                 universal_ == 9 || universal_ == 14) {}
-  const Con *operator()() { return go(whole_); }
+                 universal_ == 9 || universal_ == 14 || universal_ == 34) {}
+  const Con *operator()() { return go(whole_, false); }
 
  private:
   void held(const Val *v) {
@@ -1301,23 +1420,29 @@ class HeldConstraint {
     msg += words;
     refuse(std::move(msg));
   }
-  const Con *go(const Con *c) {
+  // `alphabet`: inside a FROM, whose constraint is one on its string type (51.7.3).
+  const Con *go(const Con *c, bool alphabet) {
     if (!c) return nullptr;
     Con *n = nullptr;
+    if (alphabet && (c->k == CK::From || c->k == CK::Unmod)) {
+      S msg = cat(m_, {label_, ": constraint "});
+      put_con(msg, c);
+      msg += ": FROM holds a value, a type, a range or a SIZE, and no other element (X.680 51.7.3)";
+      refuse(std::move(msg));
+    }
     switch (c->k) {
       case CK::Single: held(c->value); return c;
       case CK::Size:
         applies(lists_ || strings_ || described_ || universal_ == 3 || universal_ == 4,
                 "SIZE constrains a string, a SEQUENCE OF or a SET OF", "51.5");
-        return c;
-      case CK::From: {
+        n = pool_.make<Con>(CK::Size, m_);
+        n->inner = HeldConstraint(c->inner, integer_, label_, integer_, pool_)();
+        return n;
+      case CK::From:
         applies(strings_ || described_, "FROM constrains a restricted character string", "51.7");
-        V<const Val *> all(m_);
-        written(c->inner, all);  // the parent's values too (51.7.3)
-        for (const Val *v : all)
-          if (v->k == VK::Str) held(v);
-        return c;
-      }
+        n = pool_.make<Con>(CK::From, m_);
+        n->inner = go(c->inner, true);
+        return n;
       case CK::Unmod: {
         if (c->taken) return c;
         struct Applicable {
@@ -1331,10 +1456,9 @@ class HeldConstraint {
                                     Applicable{"SETTINGS ", universal_ == 14, "a TIME type", "51.10"}})
           if (std::string_view(c->name).substr(0, a.word.size()) == a.word)
             applies(a.applicable, cat(m_, {a.word, "constrains ", a.what}), a.clause);
-        if (writes_a_real(c->name, m_)) applies(false, "a REAL value constrains a REAL", "51.2.2");
-        if (kind_ && kind_->k == TK::OpenType && std::string_view(c->name).substr(0, 1) == "{")
-          fail("a value of an open type is written `Type : Value` (X.681 14.6)");
-        return c;
+        n = pool_.make<Con>(CK::Unmod, m_);
+        n->name = c->name;
+        return n;
       }
       case CK::Range:
         if (universal_ >= 31 && universal_ <= 34) {
@@ -1349,31 +1473,36 @@ class HeldConstraint {
           n->name = bare;
           return n;
         }
-        if (!closed_every(c))
-          applies(universal_ == 2 || universal_ == 9,
-                  "a value range constrains an INTEGER, a REAL or a DATE, TIME-OF-DAY, DATE-TIME or DURATION", "51.4.2");
+        applies(!alphabet || by_characters(universal_) < static_cast<int>(std::size(kByCharacters)),
+                "a range in a FROM is of the characters of a BMPString, IA5String, NumericString, PrintableString, "
+                "UTF8String, UniversalString or VisibleString",
+                "51.1");
+        applies(alphabet || universal_ == 2 || universal_ == 9,
+                "a value range constrains an INTEGER, a REAL or a DATE, TIME-OF-DAY, DATE-TIME or DURATION", "51.4.2");
+        for (const Val *end : {c->lo, c->hi})
+          if (end) held(end);
         return c;
       case CK::Union:
       case CK::Inter:
         n = pool_.make<Con>(c->k, m_);
-        for (const Con *p : c->parts) n->parts.push_back(go(p));
+        for (const Con *p : c->parts) n->parts.push_back(go(p, alphabet));
         return n;
       case CK::Ext:
         n = pool_.make<Con>(CK::Ext, m_);
-        n->additions = go(c->additions);
-        n->root = go(c->root);
+        n->additions = go(c->additions, alphabet);
+        n->root = go(c->root, alphabet);
         return n;
       case CK::Except:
         n = pool_.make<Con>(CK::Except, m_);
-        n->base = go(c->base);
-        n->excluded = go(c->excluded);
+        n->base = go(c->base, alphabet);
+        n->excluded = go(c->excluded, alphabet);
         return n;
       default: return c;
     }
   }
 
   const Con *whole_;
-  const Ty *built_, *kind_;
+  const Ty *built_, *kind_, *integer_;
   std::string_view label_;
   Pool &pool_;
   Mem *m_;
@@ -1565,25 +1694,40 @@ bool is_a_list(const LNode *x) { return x->k == A::SequenceOfType || x->k == A::
 // built waits here.
 struct Shared : Obj {
   // What is to be done once the types are built: the objects of `held` completed, or the `object`, or the rows of `wide`
-  // made of those of `held`, with the columns `chains` of the objects they are linked to.
+  // made of those of `held`, with the columns `chains` of the objects they are linked to; or the type that `narrowed` names
+  // made; or the constraint `text`, on a component or an element of the type `kind`, put into `made` as the one at `at`,
+  // where it is written in an inner type constraint (`constrain`); or the parameters of the user-defined constraint `user`
+  // held to their types.
   struct Later : Obj {
-    explicit Later(Mem *m) : chains(m) {}
+    explicit Later(Mem *m) : chains(m), text(m), where(m) {}
     Lowerer *lowerer = nullptr;
     XSet *held = nullptr;
     XObject *object = nullptr;
     Table *wide = nullptr;
     V<S> chains;
+    const Ty *narrowed = nullptr;
+    Con *made = nullptr;
+    std::size_t at = 0;
+    const Ty *kind = nullptr;
+    const Scope *scope = nullptr;
+    const LNode *user = nullptr;
+    S text, where;
   };
   struct Wide {
     const Table *of;
     const V<S> *chains;
     Table *table;
   };
-  explicit Shared(Mem *m) : wide(m), later(m), rows(m), defining(m), finished(m) {}
+  explicit Shared(Mem *m) : wide(m), later(m), completing(m), rows(m), defining(m), finished(m) {}
   V<Wide> wide;  // the tables with columns of linked objects (X.681 13.4 b), by the set's own and the columns
   // It stays here until it is done, so what a refused module leaves is there for the module it belongs to.
   V<Later *> later;
   std::size_t done = 0;
+  // How many types are being built, each for the one before it, and whether what is being read now can wait for one of
+  // them (`tried`).
+  int entered = 0;
+  bool waits = false;
+  V<const Con *> completing;  // the inner type constraints that are being completed, the innermost last
   V<std::pair<Row *, const OMap<S> *>> rows;  // the rows whose types were read since `cut_cycles` last saw them
   struct Defining {
     const Lowerer *owner;
@@ -1623,9 +1767,15 @@ void leads_to(const Holder &at, V<Holder> &out) {
     for (const Comp *comp : at.ty->comps) out.push_back(Holder{comp->type});
   }
 }
-// `_reaches`: what `leads_to` says, and the table of the relation a value is in, which is no part of its type.
+// `_reaches`: what `leads_to` says, and what is no part of its type: the table of the relation a value is in, and the types
+// its constraint names.
 void reaches(const Holder &at, V<Holder> &out) {
   if (at.ty && at.ty->relation && at.ty->relation->table) out.push_back(Holder{nullptr, nullptr, at.ty->relation->table});
+  if (at.ty && at.ty->constraint) {
+    V<const Ty *> named(out.get_allocator());
+    types_in(at.ty->constraint, named);
+    for (const Ty *t : named) out.push_back(Holder{t});
+  }
   leads_to(at, out);
 }
 // `_cut_cycles`: a reference put in each row where a type of it leads back to the row, as a type that contains itself has
@@ -1751,7 +1901,7 @@ class Lowerer : public Obj {
         shared_(shared ? shared : run.pool.make<Shared>(run.mem)), called_(module->s, run.mem), read_classes_(run.pool), class_names_(run.pool),
         read_objects_(run.pool), read_sets_(run.pool), read_values_(run.pool), held_templates_(run.pool),
         cycles_(run.pool), endless_(run.pool), instances_(run.pool), instances_in_progress_(run.pool),
-        instance_bodies_(run.pool), children_(run.pool), in_progress_(run.pool), building_(run.mem),
+        instance_bodies_(run.pool), children_(run.pool), in_progress_(run.pool), building_(run.mem), unmade_(run.mem),
         forwards_(run.mem), deferred_tags_(run.mem), decided_early_(run.mem), values_in_progress_(run.pool) {
     V<S> arcs(m_);
     identifier(module->c1, arcs, m_);
@@ -2113,8 +2263,6 @@ class Lowerer : public Obj {
         }
       }
     for (Lowerer *l : lowerers)
-      for (const S &message : l->unapplied_) refuse(S(message, m_));
-    for (Lowerer *l : lowerers)
       for (auto &d : l->decided_early_)
         if (refusing([&] { return needs_explicit_tag_built(d.first); }) != d.second)
           refuse(cat(m_, {"module ", module, ": a tag over ", d.first->name, " was decided ",
@@ -2131,7 +2279,12 @@ class Lowerer : public Obj {
         kind->tags_checked = true;
       }
     for (Lowerer *l : lowerers) {
-      for (Ty *f : l->forwards_) f->lowerer = nullptr, f->definition = nullptr;  // the schema keeps no lowerer alive
+      for (Ty *f : l->forwards_) {  // the schema keeps no lowerer alive
+        f->lowerer = nullptr;
+        f->definition = nullptr;
+        f->how = nullptr;
+        f->refusal = nullptr;
+      }
       l->forwards_.clear();
       l->decided_early_.clear();
       l->deferred_tags_.clear();
@@ -2144,7 +2297,13 @@ class Lowerer : public Obj {
       const Shared::Later &next = *shared_->later[shared_->done];
       Lowerer *l = next.lowerer;
       asking(l, [&] {
-        if (next.wide) {
+        if (next.narrowed) {
+          settle_forward(next.narrowed);
+        } else if (next.made) {
+          l->constrain_built(next);
+        } else if (next.user) {
+          l->hold_parameters(next.user, next.where);
+        } else if (next.wide) {
           l->fill(next.wide, next.held, next.chains);
         } else if (next.object) {
           l->complete(next.object);
@@ -2157,24 +2316,53 @@ class Lowerer : public Obj {
     }
     cut_cycles(*shared_, run_.pool);
   }
+  // `_wait`: put off what is being read, which needs the type that `reference` names, where it can wait: until that one is
+  // there, or the one that it waits for itself.
+  void wait(const Ty *reference) const {
+    if (shared_->waits) throw Wait{awaited(reference)};
+  }
+  // `_tried`: `what` done, and nullptr. If it is to wait for a type, what it made before it came to that goes unused, and the
+  // reference to that type is the answer.
+  template <class F>
+  const Ty *tried(F what) {
+    struct Waits {
+      explicit Waits(Shared &shared) : s(shared), outer(std::exchange(shared.waits, shared.entered > 0)) {}
+      Waits(const Waits &) = delete;
+      Waits &operator=(const Waits &) = delete;
+      ~Waits() { s.waits = outer; }
+      Shared &s;
+      bool outer;
+    } waits(*shared_);
+    try {
+      what();
+    } catch (const Wait &waiting) {
+      return waiting.reference;
+    }
+    return nullptr;
+  }
   // `_asking`: what `read` makes while `owner` reads what its module says: what it refuses is that module's refusal,
   // whichever module's lowering came to it, and stays the first one's it is laid to.
   template <class F>
   auto asking(const Lowerer *owner, F read) -> decltype(read()) {
+    if (owner->lowered_for == lowered_for) return read();
+    return owner->refusing_its_own(read);
+  }
+  // `_refusing_its_own`: `asking` of this lowerer, whoever asks.
+  template <class F>
+  auto refusing_its_own(F read) const -> decltype(read()) {
     try {
       return read();
     } catch (const NotAtHand &) {
       throw;
     } catch (const SemErr &e) {
-      if (!e.module.empty() || owner->lowered_for == lowered_for) throw;
-      sibling_refused(owner->lowered_for, e.message);
+      if (!e.module.empty()) throw;
+      sibling_refused(lowered_for, e.message);
     } catch (const SynErr &e) {
-      if (owner->lowered_for == lowered_for) throw;
-      sibling_refused(owner->lowered_for, e.message);
+      sibling_refused(lowered_for, e.message);
     }
   }
   // `SiblingRefused`.
-  [[noreturn]] void sibling_refused(const Lowerer *sibling, const S &cause) {
+  [[noreturn]] void sibling_refused(const Lowerer *sibling, const S &cause) const {
     throw SemErr{S(cause, m_), S(sibling->node->s, m_), S(sibling->key, m_)};
   }
   // `_held_tags`: a SEQUENCE or SET once the tags of its components are known to be distinct.
@@ -2304,25 +2492,66 @@ class Lowerer : public Obj {
     return built;
   }
   // `_entering`: what `build` gives, the type `key` stands for, called `name`: a type of its own, so its recursion is a
-  // reference to it (`forward`), and it is inside no body read in place.
+  // reference to it (`forward`), and it is inside no body read in place. Where it is refused, so is every reference to it,
+  // for the same reason.
   template <class Build>
   const Ty *entered(std::string_view key, std::string_view name, NameSet &building, Build &&build) {
+    Refusal *why = nullptr;  // of an attempt before this one: what its references name is what this one makes
+    for (std::size_t k = 0; k < unmade_.size(); ++k)
+      if (unmade_[k].among == &building && unmade_[k].key == key) {
+        why = unmade_[k].refusal;
+        why->given = false;
+        unmade_.erase(unmade_.begin() + static_cast<std::ptrdiff_t>(k));
+        break;
+      }
     struct Entered {
-      Entered(Lowerer &lowerer, NameSet &names, std::string_view k, std::string_view n)
-          : l(lowerer), within(names), at(k, l.m_), nowhere(*l.shared_, nullptr) {
+      Entered(Lowerer &lowerer, NameSet &names, std::string_view k, std::string_view n, Refusal *&refusal)
+          : l(lowerer), within(names), at(k, l.m_), kept(refusal), nowhere(*l.shared_, nullptr) {
         within.add(at);
-        l.building_.push_back(Building{S(k, l.m_), S(n, l.m_)});
+        ++l.shared_->entered;
+        l.building_.push_back(Building{S(k, l.m_), S(n, l.m_), refusal});
       }
       ~Entered() {
+        kept = l.building_.back().refusal;
+        --l.shared_->entered;
         within.discard(at);
         l.building_.pop_back();
       }
       Lowerer &l;
       NameSet &within;
       S at;
+      Refusal *&kept;
       Reading nowhere;
-    } inside(*this, building, key, name);
-    return build();
+    };
+    try {
+      Entered inside(*this, building, key, name, why);
+      return build();
+    } catch (const Wait &) {
+      if (why) unmade_.push_back(Unmade{&building, S(key, m_), why});
+      throw;
+    } catch (const NotAtHand &e) {
+      refused(why, building, key, e.message, e.module, e.key, true);
+      throw;
+    } catch (const SemErr &e) {
+      refused(why, building, key, e.message, e.module, e.key, false);
+      throw;
+    } catch (const SynErr &e) {
+      refused(why, building, key, e.message, {}, {}, false);
+      throw;
+    }
+  }
+  // The references to the type `key`, where there are any, told `why` there is none: as another module would be, laid to
+  // this one (`SiblingRefused`) unless it is laid to one already.
+  void refused(Refusal *why, const NameSet &building, std::string_view key, std::string_view message,
+               std::string_view module, std::string_view module_key, bool absent) {
+    if (!why) return;
+    const bool laid = absent || !module.empty();
+    why->given = true;
+    why->absent = absent;
+    why->what.message = message;
+    why->what.module = laid ? module : std::string_view(lowered_for->node->s);
+    why->what.key = laid ? module_key : std::string_view(lowered_for->key);
+    unmade_.push_back(Unmade{&building, S(key, m_), why});
   }
   // `_reading`: while what is `inside` those bodies is read (`Shared::inside`).
   struct Reading {
@@ -2482,6 +2711,11 @@ class Lowerer : public Obj {
     f->cycle.push_back(S(name, m_));
     f->lowerer = this;
     f->definition = definition;
+    if (start < building_.size()) {
+      Building &at = building_[start];
+      if (!at.refusal) at.refusal = run_.pool.make<Refusal>(m_);
+      f->refusal = at.refusal;
+    }
     forwards_.push_back(f);
     return f;
   }
@@ -2552,14 +2786,21 @@ class Lowerer : public Obj {
       Ty *t = run_.pool.make<Ty>(TK::Choice, m_);
       t->extensible = components(x, label, around, t->comps);
       t->name = label;
-      refusing([&] {
-        choice_post_init(t, m_);
-        return 0;
-      });
-      if (!t->tags_checked) deferred_tags_.push_back(t);  // a recursive alternative: decided once complete
-      return t;
+      return held_choice(t);
     }
     refuse(cat(m_, {label, ": unsupported type node ", py_type_name(x)}));
+  }
+
+  // The type just made, or copied from one, its distinct tags known if it is a CHOICE: now, or once the module is complete,
+  // where an alternative is of a type still being built.
+  const Ty *held_choice(Ty *made) {
+    if (made->k != TK::Choice) return made;
+    refusing([&] {
+      choice_post_init(made, m_);
+      return 0;
+    });
+    if (!made->tags_checked) deferred_tags_.push_back(made);
+    return made;
   }
 
   // `pdv_name`: which of EXTERNAL, EMBEDDED PDV and CHARACTER STRING the type is, under whatever tags; "" for none.
@@ -2572,7 +2813,8 @@ class Lowerer : public Obj {
   }
 
   // `_hold_contents` (X.682 11.3): a type with a contents constraint has no other constraint, beside it or by the
-  // references it is reached through. A table constraint is one of a class's field, not of the type it has.
+  // references it is reached through, which say so of a type that is still being built. A table constraint is one of a
+  // class's field, not of the type it has.
   void hold_contents(const LNode *x, const Ty *built, std::string_view label) {
     std::size_t applied = 0;
     bool contents = false, held = built->contains || built->has_encoded_by;
@@ -2580,14 +2822,28 @@ class Lowerer : public Obj {
       applied += !(c && c->k == A::TableConstraint);
       contents = contents || (c && c->k == A::ContentsConstraint);
     }
-    if (contents) {
-      V<const LNode *> before(m_);
-      reads_as(x->c1, V<SeenKey>(m_), true, &before);
-      held = held || applied > 1 || !before.empty() || built->constraint;
-    }
-    if (applied && held)
-      refuse(cat(m_, {label, ": a type with a contents constraint has no other constraint, written with it or by a "
-                             "reference (X.682 11.3)"}));
+    V<const LNode *> before(m_);
+    if (contents || (applied && built->k == TK::Forward)) reads_as(x->c1, V<SeenKey>(m_), true, &before);
+    for (const LNode *c : before) held = held || (c && c->k == A::ContentsConstraint);
+    if (contents) held = held || applied > 1 || !before.empty() || built->constraint;
+    if (applied && held) refuse(one_constraint(label));
+  }
+  // `_ONE_CONSTRAINT`.
+  S one_constraint(std::string_view label) {
+    return cat(m_, {label, ": a type with a contents constraint has no other constraint, written with it or by a "
+                           "reference (X.682 11.3)"});
+  }
+  // `_hold_a_string` (X.682 11.3): the types that a contents constraint is one on.
+  void hold_a_string(const Ty *built, std::string_view label) {
+    if (built->k != TK::Primitive || (built->universal != 4 && built->universal != 3) || built->named_bits())
+      refuse(cat(m_, {label, ": a contents constraint applies only to OCTET STRING and to BIT STRING without a "
+                             "NamedBitList (X.682 11.3)"}));
+  }
+  // `_contents`: what a contents constraint says a string holds (X.682 11): the type, nullptr where none is said, and
+  // whether it names the rules of its encoding, by their `arcs`.
+  bool contents_of(const LNode *x, std::string_view label, const Level *around, const Ty *&contained, V<S> &arcs) {
+    contained = x->c1 ? type(x->c1, cat(m_, {label, " CONTAINING"}), around) : nullptr;
+    return encoded_by(x->c2, label, arcs);
   }
   // `_hold_parameters` (X.682 9.3): each parameter of a user-defined constraint is a type, an object set or a class that
   // there is, or a value of its governor, a type, or an object of it, a class.
@@ -2676,68 +2932,105 @@ class Lowerer : public Obj {
     return next;
   }
 
-  // `_apply_constraints`: a constraint attached to the type it constrains, checked for satisfiability first.
+  // `_apply_constraints`: `built` under the constraints written after it, each applied after the ones before it. An
+  // encoding rule reads those of an integer, a string, a REAL and a list (X.691 10.3, X.696 8.2). Of a SEQUENCE, a SET, a
+  // CHOICE and an open type none does, and a checker of values holds values to them. A general constraint (X.682 8.1) is no
+  // subtype constraint, and has no place in the series: the extensibility of the ones before it is what it was (X.680
+  // 50.11's NOTE).
   const Ty *apply_constraints(const Ty *built, const V<LNode *> &given, std::string_view label,
                               const Level *around = nullptr) {
     built = followed(built);
-    // Each constraint in its place in the series, nullptr for one that restricts no value set the model reads: it
-    // still ends the extensibility of the ones before it (X.691 10.3.20).
-    V<const Con *> applied(m_), listed(m_);
-    const LNode *contents = nullptr;
-    const Ty *kind = known(built, m_);
     V<const LNode *> written(m_);
     for (const LNode *c : given) written.push_back(set_written(c, label));
     for (const LNode *c : written)
-      if (c && c->k == A::UserConstraint) hold_parameters(c, label);
-    // A component list on any type but REAL says nothing about an encoding, and REAL's are read.
-    bool read = false, real = kind && kind->k == TK::Primitive && kind->universal == 9;
+      if (c && c->k == A::UserConstraint && tried([&] { hold_parameters(c, label); })) {
+        Shared::Later *next = later();
+        next->user = c;
+        next->where = label;
+      }
+    bool read = false;
+    const LNode *contents = nullptr;
+    V<const Con *> applied(m_);
     for (const LNode *c : written) {
-      if (!contents && c && c->k == A::ContentsConstraint) contents = c;
       read = read || !(c && c->k == A::UserConstraint);
-      const Con *con = c && c->k == A::Constraint ? c->con : nullptr;
-      (!real && con && component_lists_only(con) ? listed : applied).push_back(con);
+      if (!contents && c && c->k == A::ContentsConstraint) contents = c;
+      if (c && c->k == A::Constraint) applied.push_back(c->con);
     }
-    std::string_view identified = pdv_name(built);
-    if (read && !identified.empty() && identified != "EXTERNAL")
-      refuse(cat(m_, {label, ": a constraint on ", identified,
-                      " can fix its identification, and PER then encodes the data value alone (X.691 10.3.15, 28.1, "
-                      "31.1); this compiler does not read one"}));
-    if (built->k != TK::Forward)
-      for (const Con *c : listed) HeldConstraint(c, built, label, run_.pool)();
+    if (read) hold_no_pdv(built, label);
     if (contents) {
-      if (built->k != TK::Primitive || (built->universal != 4 && built->universal != 3) || built->named_bits())
-        refuse(cat(m_, {label, ": a contents constraint applies only to OCTET STRING and to BIT STRING without a "
-                               "NamedBitList (X.682 11.3)"}));
-      const Ty *contained = contents->c1 ? type(contents->c1, cat(m_, {label, " CONTAINING"}), around) : nullptr;
-      V<S> arcs(m_);
-      bool has = encoded_by(contents->c2, label, arcs);
+      hold_a_string(built, label);
       Ty *copy = copy_ty(built, run_.pool);
-      copy->contains = contained;
-      copy->has_encoded_by = has;
       copy->encoded_by.clear();
-      for (S &a : arcs) copy->encoded_by.push_back(std::move(a));
+      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, copy->encoded_by);
       built = copy;
     }
     if (applied.empty()) return built;
-    if (built->k == TK::Forward) {
-      // Refused once the module is complete (`finish`): a type that names only itself is that before it is a type
-      // this constraint cannot be read on.
-      auto unread = std::find_if(applied.begin(), applied.end(), [](const Con *c) { return c != nullptr; });
-      if (unread != applied.end()) {
-        S msg = cat(m_, {label, ": constraint "});
-        put_con(msg, *unread);
-        msg += cat(m_, {" is applied to ", built->name, ", a type that contains itself and is still being built here; "
-                                                        "write it where ",
-                        built->name, " is defined"});
-        unapplied_.push_back(std::move(msg));
-        return built;
-      }
-    }
+    const Ty *made = nullptr;
+    const Ty *needs =
+        built->k == TK::Forward ? awaited(built) : tried([&] { made = under(built, applied, label); });
+    if (!needs) return made;
+    Narrowing *how = run_.pool.make<Narrowing>(m_);
+    how->needs = needs;
+    how->applied.assign(applied.begin(), applied.end());
+    how->label = label;
+    return once_built(built, how);
+  }
+  void hold_no_pdv(const Ty *built, std::string_view label) {
+    std::string_view identified = pdv_name(built);
+    if (!identified.empty() && identified != "EXTERNAL")
+      refuse(cat(m_, {label, ": a constraint on ", identified,
+                      " can fix its identification, and PER then encodes the data value alone (X.691 10.3.15, 28.1, "
+                      "31.1); this compiler does not read one"}));
+  }
+  // `_under`: `built` under the subtype constraints `applied`.
+  const Ty *under(const Ty *built, const V<const Con *> &applied, std::string_view label) {
+    hold_no_pdv(built, label);
     const Con *whole = combined(built, applied, label);
-    if (built->k != TK::Primitive && built->k != TK::SequenceOf && built->k != TK::SetOf) return built;
     Ty *copy = copy_ty(built, run_.pool);
     copy->constraint = whole;
-    return copy;
+    return held_choice(copy);
+  }
+  // `_once_built`: what `how` makes of `built` by a constraint, where a type it needs is still being built, `built` itself or
+  // one that the constraint has a value or the values of: a reference, whose own name for it no other reference has, to
+  // what is made when something asks for it: once that type is there, or once all the types are, when it needs what is made.
+  const Ty *once_built(const Ty *built, Narrowing *how) {
+    const bool there = built->k != TK::Forward;
+    Ty *f = run_.pool.make<Ty>(TK::Forward, m_);
+    f->target = there ? built->name : built->target;
+    f->registry = run_.pool.make<Registry>(run_.pool);
+    f->name = built->name;
+    f->lowerer = this;
+    if (!there) {
+      for (const S &c : built->cycle) f->cycle.push_back(S(c, m_));
+      for (const OwnTag &t : built->tags) f->tags.push_back(OwnTag{t.cls, S(t.number, m_), t.ex});
+      f->lowerer = built->lowerer;
+      f->refusal = built->refusal;
+    }
+    f->narrowed = true;
+    f->how = how;
+    how->of = built;
+    how->by = this;
+    forwards_.push_back(f);
+    later()->narrowed = f;
+    return f;
+  }
+  // What it is, nullptr while a type it needs is not there. What is wrong with it is this module's own refusal, whoever
+  // asks for it.
+  const Ty *made_of(Narrowing &how) {
+    if (shared_->entered && !ready(how.needs)) return nullptr;
+    Deep deep(run_.depth);
+    return refusing_its_own([&]() -> const Ty * {
+      const Ty *target = how.of, *made = nullptr;
+      if (target->k == TK::Forward && ready(target)) target = followed(resolved(target, m_));
+      const Ty *needs = target->k == TK::Forward ? awaited(target) : tried([&] {
+        made = how.column ? with_column(target, V<Cell>(how.cells.begin(), how.cells.end(), m_), how.extensible, how.label,
+                                        how.related)
+                          : under(target, how.applied, how.label);
+      });
+      if (!needs) return made;
+      how.needs = needs;
+      return nullptr;
+    });
   }
 
   // `_combined`: the one constraint that `applied`, each after the other, and the one `built` has make.
@@ -2745,47 +3038,39 @@ class Lowerer : public Obj {
     const Con *whole = serial({}, read_constraints(built, applied, label), {}, run_.pool);
     // SERIAL APPLICATION (X.680 50.11): the intersection, the parent's extension marker dropped
     if (built->constraint) whole = serial({built->constraint, whole}, V<const Con *>(m_), {}, run_.pool);
-    int characters = built->k == TK::Primitive && is_restricted_string(built->universal) ? built->universal : -1;
     refusing([&] {
-      require_satisfiable(whole, label, characters, run_.pool);
+      require_satisfiable(whole, label, characters_of(built), run_.pool);
       return 0;
     });
     return whole;
   }
 
-  // `_read_constraints`: each of the constraints `applied` to `built` one after another, nullptr for one that holds no
-  // values, with its names and contained subtypes replaced by what they stand for and every value it writes one that the
-  // type has.
+  // `_read_constraints`: each of the constraints `applied` to `built` one after another, with its names and contained
+  // subtypes replaced by what they stand for and every value it writes one that the type has.
   V<const Con *> read_constraints(const Ty *built, const V<const Con *> &applied, std::string_view label) {
     int universal = built->k == TK::Primitive ? built->universal : -1;
     int ended = universal == 9 || is_restricted_string(universal) ? universal : -1;
-    V<const Con *> resolved(m_);
+    V<const Con *> resolved(m_), written(m_), earlier(m_);
     for (const Con *c : applied) {
-      if (c) {
-        const Con *before = serial({built->constraint}, resolved, {nullptr}, run_.pool);
-        // The parent type holds what the constraint itself writes. A contained subtype may be wider than its parent,
-        // and then contributes the values the two share (X.680 51.3).
-        const Con *whole = resolve_constraint(written_constraint(c, built, before, label), built, label, true, before);
-        c = refusing([&] { return ClosedEnds(before, ended, label, run_.pool)(whole); });
-      }
-      resolved.push_back(c);
+      const Con *before = serial({built->constraint}, resolved, {nullptr}, run_.pool);
+      // The parent type holds what the constraint itself writes. A contained subtype may be wider than its parent, and
+      // then contributes the values the two share (X.680 51.3).
+      written.push_back(written_constraint(c, built, before, label));
+      const Con *whole = resolve_constraint(written.back(), built, label, true, before);
+      resolved.push_back(refusing([&] { return ClosedEnds(before, ended, label, run_.pool)(whole); }));
     }
-    if (universal == 2) {
-      V<const Con *> earlier(m_);
-      for (std::size_t k = 0; k < applied.size(); earlier.push_back(resolved[k++])) {
-        const Con *parent = serial({built->constraint}, earlier, {nullptr}, run_.pool);
-        if (!parent || !applied[k]) continue;
-        // Only the values the constraint itself writes: a contained subtype may be wider than its parent, and then
-        // contributes the values the two share.
-        const Con *written = resolve_constraint(applied[k], built, label, false);
-        if (const S *n = outside_root(parent, written, run_.pool)) {
-          S msg = cat(m_, {label, ": constraint "});
-          put_con(msg, written);
-          msg += cat(m_, {" names ", *n, ", which the type it is applied to does not have in its extension root (X.680 "
-                                         "50.11; X.691 B.3)"});
-          refuse(std::move(msg));
-        }
-      }
+    const Ty *kind = defined(built, m_);
+    for (std::size_t k = 0; k < applied.size(); earlier.push_back(resolved[k++])) {
+      const Con *parent = told_apart(kind) ? serial({built->constraint}, earlier, {}, run_.pool) : nullptr;
+      const Val *named =
+          outside_root(parent, written[k], [&](const Val *v) { return is_an_addition(kind, v, m_); }, run_.pool);
+      if (!named) continue;
+      S msg = cat(m_, {label, ": constraint "});
+      put_con(msg, written[k]);
+      msg += " names ";
+      put_render(msg, named);
+      msg += ", which the type it is applied to does not have in its extension root (X.680 50.8, 50.10, 50.11)";
+      refuse(std::move(msg));
     }
     return resolved;
   }
@@ -2793,78 +3078,254 @@ class Lowerer : public Obj {
   // `_written_constraint`: `c`, applied to `built` after what `before` says of it, with each name of a value in it replaced
   // by that value, one of the type's. A contained subtype stays the name it is.
   const Con *written_constraint(const Con *c, const Ty *built, const Con *before, std::string_view label) {
-    if (built->k == TK::Primitive && built->universal == 9) {
-      Ty *governor = copy_ty(built, run_.pool);
-      governor->constraint = before;
-      c = real_constraint(c, governor, label);
-    }
-    return HeldConstraint(resolve_constraint(c, built, label, false), built, label, run_.pool)();
+    const Con *read = resolve_constraint(kept_constraint(c, built, before, label), built, label, false);
+    return HeldConstraint(read, built, label, run_.integer, run_.pool)();
   }
 
-  // `_real_constraint`: a constraint of the REAL `governor` with the elements read that the parser kept as text, not
-  // knowing the type: its component lists, and the values and ranges only a REAL has. A number is a REAL value here, base
-  // 2 where `governor`, held to the constraint so far, has no other (X.680 21.8).
-  const Con *real_constraint(const Con *c, const Ty *governor, std::string_view label) {
-    auto go = [&](const Con *part) { return part ? real_constraint(part, governor, label) : nullptr; };
-    auto number = [&](const Val *v) -> const Val * {
-      if (!v || v->k != VK::Int) return v;  // MIN or MAX, a name, a dummy's value or one of another type
-      LNode *n = lnode(A::IntValue, run_.pool);
-      n->n = v->s;
-      return value(n, governor, label);
-    };
+  // `_kept_constraint`: `c` on `built` with the elements read that the parser kept as text, not knowing the type: an inner
+  // type constraint, a pattern, and a value, or a range, that is written in braces, as a bstring or hstring, as a real
+  // number, a NULL or a CHOICE value. What says nothing of this type stays its text, and is refused with it
+  // (`HeldConstraint`). A number is a REAL's value where the type is one, base 2 where `before`, the constraint so far,
+  // leaves no other (X.680 21.8).
+  const Con *kept_constraint(const Con *c, const Ty *built, const Con *before, std::string_view label) {
+    const Ty *kind = known(built, m_);
+    OnType on{kind, kind, label};
+    if (on.real()) {
+      Ty *governor = copy_ty(kind, run_.pool);
+      governor->constraint = before;
+      on.governor = governor;
+    }
+    return kept(c, on);
+  }
+  // The type `kind` that a constraint is on, which `label` says; `governor` is that of a value written in it.
+  struct OnType {
+    const Ty *kind, *governor;
+    std::string_view label;
+    bool real() const { return kind->k == TK::Primitive && kind->universal == 9; }
+  };
+  const Con *kept(const Con *c, const OnType &on) {
+    if (!c) return nullptr;
     Con *n = nullptr;
     switch (c->k) {
-      case CK::Unmod: {
-        auto begins = [&](std::string_view word) { return std::string_view(c->name).substr(0, word.size()) == word; };
-        if (begins("WITH COMPONENTS ")) return real_components(c, label);
-        if (begins("WITH ") || begins("PATTERN ") || begins("SETTINGS ")) return c;  // refused by `HeldConstraint`
-        const Node *read = reparse_notation(c->name, label, "REAL value or range", &Parser::parse_real_element);
-        auto end = [&](const Node *x) -> const Val * {
-          if (!x) return nullptr;
-          const LNode *v = from_node(x, run_.pool);
-          return value(c->scope ? substitute(v, dummies(c->scope)) : v, governor, label);
-        };
-        n = run_.pool.make<Con>(read->t == T::CRange ? CK::Range : CK::Single, m_);
-        (n->k == CK::Range ? n->lo : n->value) = end(read->p);
-        n->hi = end(read->q);
-        n->lo_open = read->f;
-        n->hi_open = read->g;
-        return n;
-      }
+      case CK::Unmod: return c->taken ? c : kept_text(c, on);
       case CK::Single:
         n = run_.pool.make<Con>(CK::Single, m_);
-        n->value = number(c->value);
+        n->value = kept_value(c->value, on);
         return n;
       case CK::Range:
         n = run_.pool.make<Con>(CK::Range, m_);
-        n->lo = number(c->lo);
-        n->hi = number(c->hi);
+        n->lo = kept_value(c->lo, on);
+        n->hi = kept_value(c->hi, on);
         n->lo_open = c->lo_open;
         n->hi_open = c->hi_open;
+        return n;
+      case CK::Size:
+        n = run_.pool.make<Con>(CK::Size, m_);
+        n->inner = kept_constraint(c->inner, run_.integer, nullptr, on.label);
+        return n;
+      case CK::From:
+        n = run_.pool.make<Con>(CK::From, m_);
+        n->inner = kept(c->inner, on);
         return n;
       case CK::Union:
       case CK::Inter:
         n = run_.pool.make<Con>(c->k, m_);
-        for (const Con *p : c->parts) n->parts.push_back(go(p));
+        for (const Con *p : c->parts) n->parts.push_back(kept(p, on));
         return n;
       case CK::Ext:
         n = run_.pool.make<Con>(CK::Ext, m_);
-        n->root = go(c->root);
-        n->additions = go(c->additions);
+        n->root = kept(c->root, on);
+        n->additions = kept(c->additions, on);
         return n;
       case CK::Except:
         n = run_.pool.make<Con>(CK::Except, m_);
-        n->base = go(c->base);
-        n->excluded = go(c->excluded);
+        n->base = kept(c->base, on);
+        n->excluded = kept(c->excluded, on);
         return n;
       default: return c;
     }
   }
+  void hold_no_value(const OnType &on) {
+    if (on.kind->k == TK::OpenType)
+      refuse(cat(m_, {on.label, ": an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)"}));
+  }
+  // An end of an element that the parser read: a value, a name, or nullptr for MIN and MAX.
+  const Val *kept_value(const Val *v, const OnType &on) {
+    hold_no_value(on);
+    if (!on.real() || !v || v->k != VK::Int) return v;
+    LNode *number = lnode(A::IntValue, run_.pool);
+    number->n = v->s;
+    return value_as(number, on.governor, on.label);
+  }
+  // And of one it kept as text, whose dummies are of `scope`.
+  const Val *kept_value(const Node *x, const Scope *scope, const OnType &on) {
+    hold_no_value(on);
+    return x ? value_as(scoped(from_node(x, run_.pool), scope), on.governor, on.label) : nullptr;
+  }
+  const Con *kept_text(const Con *c, const OnType &on) {
+    std::string_view text = c->name;
+    auto begins = [&](std::string_view word) { return text.substr(0, word.size()) == word; };
+    const TK k = on.kind->k;
+    Con *made = nullptr;
+    if (begins("WITH COMPONENTS ")) {
+      if (on.real()) return real_components(c, on.label);
+      const bool fielded = (k == TK::Sequence || k == TK::Set || k == TK::Choice) && pdv_name(on.kind).empty();
+      return fielded ? component_constraints(c, on.kind, on.label) : c;
+    }
+    if (begins("WITH ")) {
+      if (k != TK::SequenceOf && k != TK::SetOf) return c;
+      const Node *item = reparse_notation(text, on.label, "constraint on elements", &Parser::parse_item_constraint);
+      made = run_.pool.make<Con>(CK::WithComponent, m_);
+      constrain(made, 0, item->ss[0], on.kind->element, cat(m_, {on.label, " element"}), c->scope);
+      return made;
+    }
+    if (begins("PATTERN ")) {
+      if (!is_a_string(on.kind)) return c;
+      const Node *read = reparse_notation(text, on.label, "pattern", &Parser::parse_pattern);
+      made = run_.pool.make<Con>(CK::Unmod, m_);
+      made->name = std::string_view("PATTERN ");
+      put_render(made->name, value(scoped(from_node(read, run_.pool), c->scope), run_.a_pattern, on.label));
+      return made;
+    }
+    if (begins("SETTINGS ")) return c;
+    if (text == "NULL" && k == TK::OpenType) return named_subtype(text, c->scope);  // its TypeConstraint
+    const Node *read = reparse_notation(text, on.label, "value or range", &Parser::parse_value_element);
+    if (read->t != T::CRange) {
+      made = run_.pool.make<Con>(CK::Single, m_);
+      made->value = kept_value(read->p, c->scope, on);
+      return made;
+    }
+    made = run_.pool.make<Con>(CK::Range, m_);
+    made->lo = kept_value(read->p, c->scope, on);
+    made->hi = kept_value(read->q, c->scope, on);
+    made->lo_open = read->f;
+    made->hi_open = read->g;
+    return made;
+  }
+
+  // `_component_constraints`: X.680 51.8.5's inner type constraint on `kind`, a SEQUENCE, a SET or a CHOICE, kept as the
+  // text of `written`: each component it names is one there is, named once, a SEQUENCE's in their order (51.8.6). PRESENT,
+  // ABSENT or OPTIONAL is said of one marked OPTIONAL (51.8.10.1), and of a CHOICE's alternative the first of them at most
+  // once, or the second (51.8.10.2).
+  const Con *component_constraints(const Con *written, const Ty *kind, std::string_view label) {
+    const Node *all = reparse_notation(written->name, label, "component list", &Parser::parse_component_constraints);
+    const bool chosen = kind->k == TK::Choice;
+    V<const Comp *> parts(m_);
+    if (chosen) {
+      parts.assign(kind->comps.begin(), kind->comps.end());
+    } else {
+      V<Flat> flat(m_);
+      flat_components(kind->comps, flat);
+      for (const Flat &f : flat) parts.push_back(f.c);
+    }
+    OMap<std::size_t> order(run_.pool);
+    for (std::size_t k = 0; k < parts.size(); ++k) order.set(parts[k]->name, k);
+    V<char> seen(parts.size(), '\0', m_);
+    V<const Comp *> held(m_);
+    const S said = cat(m_, {label, ": WITH COMPONENTS"});
+    std::size_t last = 0;
+    const Node *present = nullptr;
+    Con *made = run_.pool.make<Con>(CK::WithComponents, m_);
+    made->partial = all->f;
+    for (const Node *one : all->xs) {
+      const S name = repr_of(one->a, m_);
+      const std::string_view word = one->b;
+      const std::size_t *at = order.find(one->a);
+      if (!at)
+        refuse(cat(m_, {said, " names ", name, ", and ", kind->name, " has no such ",
+                        chosen ? "alternative" : "component", " (X.680 51.8.6)"}));
+      if (seen[*at]) refuse(cat(m_, {said, " names ", name, " twice (X.680 51.8.6)"}));
+      if (kind->k == TK::Sequence && *at < last)
+        refuse(cat(m_, {said, " names ", name, " out of the order of ", kind->name, "'s components (X.680 51.8.6)"}));
+      seen[*at] = 1;
+      last = *at;
+      if (chosen && word == "OPTIONAL")
+        refuse(cat(m_, {label, ": an alternative is constrained to be PRESENT or ABSENT (X.680 51.8.10.2), and ", name,
+                        " of ", kind->name, " is OPTIONAL there"}));
+      if (chosen && word == "PRESENT") {
+        if (present)
+          refuse(cat(m_, {said, " has PRESENT for ", repr_of(present->a, m_), " and for ", name,
+                          ", and a value has one alternative (X.680 51.8.10.2)"}));
+        present = one;
+      }
+      if (!word.empty() && !chosen && !parts[*at]->optional)
+        refuse(cat(m_, {label, ": ", word, " constrains a component marked OPTIONAL (X.680 51.8.10.1), and ", name,
+                        " of ", kind->name, " is not"}));
+      made->listed.push_back(Con::Listed{one->a, one->b, nullptr});
+      held.push_back(parts[*at]);
+    }
+    for (std::size_t k = 0; k < held.size(); ++k)
+      if (const Node *one = all->xs[k]; !one->ss.empty())
+        constrain(made, k, one->ss[0], held[k]->type, cat(m_, {label, ".", one->a}), written->scope);
+    return made;
+  }
+  // What `made`, an inner type constraint, says of an element, or of the component it lists at `at`.
+  static void give(Con *made, std::size_t at, const Con *inner) {
+    (made->k == CK::WithComponent ? made->inner : made->listed[at].inner) = inner;
+  }
+  // `_constrain`: `made` given the constraint that `text` puts on a component or an element, a `kind`: now, or once the types
+  // it needs are there.
+  void constrain(Con *made, std::size_t at, std::string_view text, const Ty *kind, std::string_view where,
+                 const Scope *scope) {
+    kind = followed(kind);
+    if (kind->k != TK::Forward && !tried([&] { give(made, at, inner_constraint(text, kind, where, scope)); })) return;
+    Shared::Later *next = later();
+    next->made = made;
+    next->at = at;
+    next->text = text;
+    next->kind = kind;
+    next->where = where;
+    next->scope = scope;
+  }
+  void constrain_built(const Shared::Later &next) {
+    const Ty *kind = followed(next.kind);
+    if (kind->k == TK::Forward) return;  // one that names only itself, which `finish` says
+    struct Completing {
+      Completing(Shared &shared, const Con *made) : s(shared) { s.completing.push_back(made); }
+      Completing(const Completing &) = delete;
+      Completing &operator=(const Completing &) = delete;
+      ~Completing() { s.completing.pop_back(); }
+      Shared &s;
+    } completing(*shared_, next.made);
+    give(next.made, next.at, inner_constraint(next.text, kind, next.where, next.scope));
+  }
+  // `_inner_constraint`: the constraint that an inner type constraint puts on a component or an element, a `kind`, from its
+  // `text` (X.680 51.8): as it is written, without what the type itself says, and nullptr for one that no model reads.
+  const Con *inner_constraint(std::string_view text, const Ty *kind, std::string_view where, const Scope *scope) {
+    Deep deep(run_.depth);
+    const LNode *x = from_node(reparse_notation(text, where, "constraint", &Parser::parse_inner_constraint), run_.pool);
+    if (scope) x = substitute_constraint(x, dummies(scope));
+    if (x->k == A::UserConstraint) {
+      hold_parameters(x, where);
+      return nullptr;
+    }
+    if (x->k == A::TableConstraint)
+      refuse(cat(m_, {where, ": a table constraint in an inner type constraint is one this compiler does not read (X.680 "
+                             "51.8.3, X.682 10.1)"}));
+    const bool contents = x->k == A::ContentsConstraint;
+    if (kind->contains || kind->has_encoded_by || (contents && kind->constraint)) refuse(one_constraint(where));
+    if (contents) {
+      hold_a_string(kind, where);
+      Con *made = run_.pool.make<Con>(CK::Containing, m_);
+      made->has_encoded_by = contents_of(x, where, nullptr, made->type, made->encoded_by);
+      if (made->type) called_as(made, x->c1);
+      return made;
+    }
+    V<const Con *> applied(m_);
+    applied.push_back(x->con);
+    const Con *read = read_constraints(kind, applied, where)[0];
+    refusing([&] {
+      const Con *whole = serial({kind->constraint, read}, V<const Con *>(m_), {}, run_.pool);
+      require_satisfiable(whole, where, characters_of(kind), run_.pool);
+      return 0;
+    });
+    return read;
+  }
 
   // `_real_components`: X.680 51.8's inner type constraint on REAL's associated type (21.5), kept as the text of
-  // `listed`: its components in order, each at most once, none of them OPTIONAL, and each constraint one of an INTEGER.
-  const Con *real_components(const Con *listed, std::string_view label) {
-    const Node *all = reparse_notation(listed->name, label, "component list", &Parser::parse_real_components);
+  // `written`: its components in order, each at most once, none of them OPTIONAL, and each constraint one of an INTEGER.
+  const Con *real_components(const Con *written, std::string_view label) {
+    const Node *all = reparse_notation(written->name, label, "component list", &Parser::parse_component_constraints);
     Con *out = run_.pool.make<Con>(CK::Real, m_);
     out->partial = all->f;
     int left = 0;  // the first component that is still to come
@@ -2879,27 +3340,10 @@ class Lowerer : public Obj {
       if (!one->b.empty())
         refuse(cat(m_, {label, ": ", one->b, " constrains a component marked OPTIONAL (X.680 51.8.10.1), and a REAL's ",
                         one->a, " is not"}));
-      const LNode *written = one->p ? from_node(one->p, run_.pool) : nullptr;
-      if (written && written->k == A::ContentsConstraint)
-        refuse(cat(m_, {label, ": a contents constraint applies only to OCTET STRING and to BIT STRING without a "
-                               "NamedBitList (X.682 11.3), not to a REAL's ",
-                        one->a}));
       out->names[at] = true;
-      const S where = cat(m_, {label, ".", one->a});
-      if (written && listed->scope) written = substitute_constraint(written, dummies(listed->scope));
-      if (written && written->k == A::UserConstraint) {
-        hold_parameters(written, where);
-      } else if (written) {
-        const Ty *kind = at == 1 ? run_.real_base : run_.integer;
-        V<const Con *> applied(m_);
-        applied.push_back(written->k == A::Constraint ? written->con : nullptr);
-        const Con *read = read_constraints(kind, applied, where)[0];
-        refusing([&] {
-          require_satisfiable(serial({kind->constraint, read}, V<const Con *>(m_), {}, run_.pool), where, -1, run_.pool);
-          return 0;
-        });
-        out->of[at] = read;
-      }
+      if (one->ss.empty()) continue;
+      const Ty *kind = at == 1 ? run_.real_base : run_.integer;
+      out->of[at] = inner_constraint(one->ss[0], kind, cat(m_, {label, ".", one->a}), written->scope);
     }
     return out;
   }
@@ -2968,7 +3412,11 @@ class Lowerer : public Obj {
         return n;
       }
       case CK::Unmod: return unread(c);
-      case CK::Real: return c;  // read already
+      case CK::Real:  // read already, as what they are on is known
+      case CK::OfType:
+      case CK::Containing:
+      case CK::WithComponent:
+      case CK::WithComponents: return c;
     }
     return c;
   }
@@ -2988,23 +3436,26 @@ class Lowerer : public Obj {
     auto unread = [](const Con *text) { return text; };
     auto subtype_of = [&](const Con *ref, std::string_view context) -> const Con * {
       if (!contained) return ref;
-      const Con *shared = contained_subtype(ref, context, built, label), *there = shared, *governing = parent;
-      if (context == "alphabet") {
-        Con *from = run_.pool.make<Con>(CK::From, m_);
-        from->inner = shared;
-        there = from;
-      } else if (context == "size") {
+      const bool alphabet = context == "alphabet";
+      V<const Con *> parts = contained_subtype(ref, context, built, label);
+      // what a FROM names is a string of the type, whatever a constraint before leaves of that
+      const Con *governing = alphabet ? nullptr : parent;
+      if (context == "size") {
         Con *lengths = run_.pool.make<Con>(CK::Range, m_);
         Val *none = mkval(VK::Int);
         none->s = std::string_view("0");
         lengths->lo = none;
         governing = lengths;
       }
-      int characters = built->k == TK::Primitive && is_restricted_string(built->universal) ? built->universal : -1;
-      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, characters))
+      if (unsatisfiable(serial({governing}, parts, {}, run_.pool), run_.pool, characters_of(built)))
         refuse(cat(m_, {label, ": contained subtype ", ref->name, " shares no value with the type that governs it (X.680 "
                                                                   "C.6.2)"}));
-      return shared;
+      if (parts.empty()) return run_.pool.make<Con>(CK::Range, m_);  // every one
+      // the characters of its values, as FROM itself reads them
+      if (parts.size() == 1) return alphabet && parts[0]->k == CK::From ? parts[0]->inner : parts[0];
+      Con *both = run_.pool.make<Con>(CK::Inter, m_);
+      both->parts = std::move(parts);
+      return both;
     };
     return resolve_refs(c, value_of, subtype_of, unread, "value");
   }
@@ -3025,70 +3476,70 @@ class Lowerer : public Obj {
     } else {
       value = named_value(name, governor, label, "the constraint names");
     }
-    if (context == "size") {
-      if (value->k != VK::Int || big_neg(value->s)) {
-        S r(m_);
-        put_shown(r, value);
-        refuse(cat(m_, {label, ": SIZE bound ", repr_of(name, m_), " is ", r,
-                        ", not a non-negative integer (X.680 51.5)"}));
-      }
-    } else if (context == "alphabet") {
-      if (value->k != VK::Str)
-        refuse(cat(m_, {label, ": FROM bound ", repr_of(name, m_), " is not a character string (X.680 51.7)"}));
-    } else if (built && built->k == TK::Primitive && built->universal == 2) {
-      if (value->k != VK::Int) {
-        S r(m_);
-        put_shown(r, value);
-        refuse(cat(m_, {label, ": value bound ", repr_of(name, m_), " is ", r, ", not an INTEGER value (X.680 51.4)"}));
-      }
-    }
+    if (context == "size" && big_neg(value->s))
+      refuse(cat(m_, {label, ": SIZE bound ", repr_of(name, m_), " is ", value->s,
+                      ", not a non-negative integer (X.680 51.5)"}));
     return value;
   }
 
   // `_contained_subtype` (X.680 51.3): every value of the type named or written there that the type constrained has
   // too -- its constraint without its extension (52.4), or MIN..MAX, and between two string types the characters they
-  // share. On an open type it is 51.6's TypeConstraint, which changes no octets. A value set taken from objects,
-  // `INTEGER (Set.&id)`, is that field's type under a table constraint (X.681 15.8), which no encoding rule sees.
-  const Con *contained_subtype(const Con *ref, std::string_view context, const Ty *built, std::string_view label) {
+  // share. On an open type it is 51.6's TypeConstraint, which says what the octets hold and changes none. A type with
+  // components, a list and an enumeration has the values of its own definition (C.4), and what it contains is a subtype of
+  // that one. A value set taken from objects, `INTEGER (Set.&id)`, is that field's type under a table constraint (X.681
+  // 15.8), which no encoding rule sees and a checker of values does.
+  V<const Con *> contained_subtype(const Con *ref, std::string_view context, const Ty *built, std::string_view label) {
     std::string_view name = ref->name;
-    const Ty *target = type(contained_type(ref, label), cat(m_, {label, ".contained"}));
-    const Con *everything = run_.pool.make<Con>(CK::Range, m_);
-    if (built->k == TK::OpenType) return everything;
-    if (target->k == TK::Forward) {
-      if (!ready(target))
-        refuse(cat(m_, {label, ": ", name, " is used as a contained subtype of itself (X.680 51.3)"}));
-      target = refusing([&] { return resolve(target, m_); });
-    }
-    bool alphabet = context == "alphabet";
-    const Ty *parent = context == "size" ? run_.integer : built;
     V<const Con *> parts(m_);
-    auto primitive = [](const Ty *t) { return t->k == TK::Primitive; };
-    if (parent->k != TK::Forward &&
-        (parent->k != target->k || (primitive(parent) && parent->universal != target->universal))) {
+    const LNode *of = contained_type(ref, label);
+    const Ty *target = type(of, cat(m_, {label, ".contained"}));
+    if (built->k == TK::OpenType) {
+      Con *made = run_.pool.make<Con>(CK::OfType, m_);
+      made->type = target;
+      called_as(made, of);
+      parts.push_back(made);
+      return parts;
+    }
+    if (!pdv_name(built).empty())
+      refuse(cat(m_, {label, ": contained subtype ", name, " constrains ", built->name, ", which takes none (X.680 51.1)"}));
+    auto itself = [&] { refuse(cat(m_, {label, ": ", name, " is used as a contained subtype of itself (X.680 51.3)"})); };
+    target = as_far(target, m_);
+    if (target->k == TK::Forward) {
+      wait(target);
+      itself();
+    }
+    const Ty *parent = context == "size" ? run_.integer : built;
+    if (parent->k != TK::Forward && !of_one_definition(parent, target)) {
       const Con *shared = nullptr;
-      if (primitive(parent) && primitive(target) && is_restricted_string(parent->universal) &&
-          is_restricted_string(target->universal))
+      if (characters_of(parent) >= 0 && characters_of(target) >= 0)
         shared = contained_characters(parent->universal, target->universal, run_.pool);
-      if (!shared)
-        refuse(cat(m_, {label, ": contained subtype ", name, " is of type ", target->name, ", not a subtype of ",
-                        parent->name, " (X.680 51.3)"}));
+      if (!shared) {
+        const bool one = parent->k == target->k && (parent->k != TK::Primitive || parent->universal == target->universal);
+        refuse(one ? cat(m_, {label, ": contained subtype ", name, " and ", parent->name,
+                              " are two definitions, which this compiler does not take for one type (X.680 51.3, C.3)"})
+                   : cat(m_, {label, ": contained subtype ", name, " is of type ", target->name, ", not a subtype of ",
+                              parent->name, " (X.680 51.3)"}));
+      }
       if (!closed_every(shared)) {
-        if (!alphabet) {
-          Con *from = run_.pool.make<Con>(CK::From, m_);
-          from->inner = shared;
-          shared = from;
-        }
-        parts.push_back(shared);
+        Con *from = run_.pool.make<Con>(CK::From, m_);
+        from->inner = shared;
+        parts.push_back(from);
       }
     }
     if (target->constraint) {
-      const Con *c = without_extension(target->constraint, run_.pool);
-      parts.push_back(alphabet && c->k == CK::From ? c->inner : c);  // its characters, as FROM itself reads them
+      if (!shared_->completing.empty()) {
+        V<const Con *> held(m_);
+        elements(target->constraint, held);
+        for (const Con *c : held)
+          for (const Con *made : shared_->completing)
+            if (c == made) itself();
+      }
+      parts.push_back(without_extension(target->constraint, run_.pool));
     }
     if (target->has_table_values) {
       if (context != "value")
         refuse(cat(m_, {label, ": ", name, " takes its values from objects, and this compiler does not read a ",
-                        alphabet ? "FROM" : "SIZE", " that does"}));
+                        context == "size" ? "SIZE" : "FROM", " that does"}));
       Con *from = run_.pool.make<Con>(CK::Unmod, m_);
       from->name = name;
       from->taken = true;
@@ -3096,17 +3547,22 @@ class Lowerer : public Obj {
       from->column.assign(target->table_values.begin(), target->table_values.end());
       parts.push_back(from);
     }
-    if (parts.empty()) return everything;
-    if (parts.size() == 1) return parts[0];
-    Con *both = run_.pool.make<Con>(CK::Inter, m_);
-    both->parts = std::move(parts);
-    return both;
+    return parts;
   }
   // `_contained_type`: the type a contained subtype names or writes, as a node: what its `scope` has for all of it, a
   // dummy's or one built where it was written, or its text read here.
   const LNode *contained_type(const Con *ref, std::string_view label) {
     const Binding *held = ref->scope ? dummies(ref->scope)->get(ref->name) : nullptr;
     return held ? as_type(held, ref->name) : reparse_type(ref->name, label, ref->scope);
+  }
+
+  // `_told`: which type the notation `x` of this module is, by that notation; and with it what the type of `made` is
+  // called there.
+  S told(const LNode *x) { return x->k == A::PreLowered ? S(x->s2, m_) : cat(m_, {called_, ":", key_of(x, m_)}); }
+  void called_as(Con *made, const LNode *x) {
+    made->name = told(x);
+    made->said = reference_name(x);
+    if (made->said.empty()) put_render_name(made->said, beneath(x));
   }
 
   // --- information object classes (X.681 9, 10) -------------------------------------------------------------------
@@ -3513,7 +3969,7 @@ class Lowerer : public Obj {
       if (cell && cell->object) content += cell->object->key;
       else if (cell && cell->set) content += cell->set->content(m_);
       else if (cell && cell->cell.val) content += key_of(cell->cell.val, m_);
-      else if (cell && cell->cell.con) content += key_of(cell->cell.con, m_);
+      else if (cell && cell->cell.con && !told_by_its_text(cell->cell.con, m_)) content += key_of(cell->cell.con, m_);
       else content += cat(m_, {held.owner->called_, " ", key_of(held.node, m_)});
     }
     obj->key = sha16(content, m_);
@@ -3530,16 +3986,18 @@ class Lowerer : public Obj {
   // `_read_as`: the value, or for a value set field the constraint its values meet, that `x` writes of the type `kind`.
   Cell read_as(const LNode *f, const LNode *x, const Ty *kind, std::string_view where) {
     kind = followed(kind);
-    if (kind->k == TK::Forward)
+    if (kind->k == TK::Forward) {
+      wait(as_far(kind, m_));
       refuse(cat(m_, {where, ": ", kind->name,
                       ", the type of the field, is still being built here, and needs what the field has"}));
+    }
     Cell out;
     if (f->s2 == "value") {
       out.val = value(x, kind, where);
     } else {
       const LNode *written = set_written(x, where);
       V<const Con *> applied(m_);
-      applied.push_back(written && written->k == A::Constraint ? written->con : nullptr);
+      if (written && written->k == A::Constraint) applied.push_back(written->con);
       out.con = combined(kind, applied, where);
     }
     return out;
@@ -3827,8 +4285,8 @@ class Lowerer : public Obj {
     const LNode *f = column.field;
     const Ty *governor = f->h4 ? linked_cell(column.objects[0], f->s4).cell.ty : fixed_type(column.cls, f);
     if (!maps_to(governor, built, m_))
-      refuse(cat(m_, {label, ": ", column.text, " is a value of ", known(governor, m_)->name, ", which is none of ",
-                      known(built, m_)->name, " (X.680 C.6.1)"}));
+      refuse(cat(m_, {label, ": ", column.text, " is a value of ", defined(governor, m_)->name, ", which is none of ",
+                      defined(built, m_)->name, " (X.680 C.6.1)"}));
     return held;
   }
   // `_taken_value`: the value the object of the column `x` names has there; no object where a link on the way is not set.
@@ -4031,9 +4489,14 @@ class Lowerer : public Obj {
                         const Relation *related = nullptr) {
     built = followed(built);
     if (built->k == TK::Forward) {
-      unapplied_.push_back(cat(m_, {label, ": a table constraint is applied to ", built->name,
-                                    ", a type that contains itself and is still being built here"}));
-      return built;
+      Narrowing *how = run_.pool.make<Narrowing>(m_);
+      how->needs = awaited(built);
+      how->column = true;
+      how->cells = std::move(cells);
+      how->extensible = extensible;
+      how->label = label;
+      how->related = related;
+      return once_built(built, how);
     }
     if (built->k == TK::OpenType) return built;  // ANY: no value of it is told from another here
     if (built->has_table_values && !built->table_extensible) {
@@ -4047,14 +4510,7 @@ class Lowerer : public Obj {
     copy->table_values = std::move(cells);
     copy->table_extensible = extensible;
     if (related) copy->relation = related;
-    if (copy->k == TK::Choice) {
-      refusing([&] {
-        choice_post_init(copy, m_);
-        return 0;
-      });
-      if (!copy->tags_checked) deferred_tags_.push_back(copy);
-    }
-    return copy;
+    return held_choice(copy);
   }
   // `_cells_shared`: what a cell of one column and a cell of another both hold: each is a value, or a value set as the
   // constraint its values meet.
@@ -4940,7 +5396,7 @@ class Lowerer : public Obj {
   // types it maps to (`_value_key`).
   LNode *held_value(const LNode *x, const Ty *governor, std::string_view where) {
     const Val *read = value(x, governor, where);
-    const Ty *kind = known(governor, m_);
+    const Ty *kind = defined(governor, m_);
     LNode *pre = lnode(A::PreLowered, run_.pool);
     pre->pk = PK::Value;
     pre->val = const_cast<Val *>(read);
@@ -4972,7 +5428,7 @@ class Lowerer : public Obj {
       if (of->k != A::PreLowered) {
         LNode *pre = lnode(A::PreLowered, run_.pool);
         pre->pk = PK::Type;
-        pre->s2 = cat(m_, {called_, ":", key_of(of, m_)});
+        pre->s2 = told(of);
         pre->ty = const_cast<Ty *>(type(of, cat(m_, {where, ".contained"})));
         of = pre;
       }
@@ -5307,7 +5763,7 @@ class Lowerer : public Obj {
     instances_.set(key, const_cast<Ty *>(built));
     for (std::size_t k = 0; k < bindings.size(); ++k)
       if (const LNode *actual = bindings.val(k)->node; actual && actual->k == A::PreLowered)
-        built_actual(actual);  // one that only a constraint kept as text names
+        built_actual(actual);  // one that perhaps only an exception names
     return built;
   }
   // `_instance_body`: the type an instance of `tmpl` is, as it is written with the actuals for the dummies: the same
@@ -5892,6 +6348,10 @@ class Lowerer : public Obj {
     return false;
   }
   bool forward_choice_or_open(const Ty *fwd, const V<SeenKey> &seen) {
+    while (fwd->how) {
+      fwd = fwd->how->of;  // a constraint leaves its type what it is
+      if (fwd->k != TK::Forward) return built_choice_or_open(fwd, seen);
+    }
     const LNode *definition = fwd->definition;  // of a type of a class's field, or of an object's (`fixed_type`, `cell_of`)
     const void *owner = definition ? static_cast<const void *>(fwd->registry) : this;
     if (passed(seen, SeenKey{owner, fwd->target})) return false;  // refused when the module completes
@@ -6025,20 +6485,17 @@ class Lowerer : public Obj {
       f->name = built->name;
       for (const S &c : built->cycle) f->cycle.push_back(S(c, m_));
       f->lowerer = built->lowerer;
+      f->definition = built->definition;
+      f->refusal = built->refusal;
+      f->narrowed = built->narrowed;  // the two name one type, which either makes
+      f->how = built->how;
       f->tags = std::move(tags);
       forwards_.push_back(f);
       return f;
     }
     Ty *tagged = copy_ty(built, run_.pool);
     tagged->tags = std::move(tags);
-    if (tagged->k == TK::Choice) {
-      refusing([&] {
-        choice_post_init(tagged, m_);
-        return 0;
-      });
-      if (!tagged->tags_checked) deferred_tags_.push_back(tagged);
-    }
-    return tagged;
+    return held_choice(tagged);
   }
 
   // `_followed`: the type a recursive reference names, once that is built, under the tags the reference was given; any
@@ -6073,13 +6530,21 @@ class Lowerer : public Obj {
   // `value`: a parsed value as the object the encoder model expects, one `built` has.
   const Val *value(const LNode *x, const Ty *built, std::string_view label) {
     Deep deep(run_.depth);
-    built = known(built, m_);
+    built = written_by(built);
     const Val *v = value_as(x, built, label);
     S problem = misfit(built, v, m_);
     if (!problem.empty()) refuse(cat(m_, {label, ": ", problem}));
     return v;
   }
-  // `_value`: `built` is what `known` answers.
+  // `_written_by`: the type `built` names, for a value to be read by. A constraint on it that is still to be read says
+  // nothing of how its values are written, but of a BIT STRING's bits and of a REAL's base (X.680 22.7, 21.8).
+  const Ty *written_by(const Ty *built) {
+    const Ty *kind = defined(built, m_);
+    if (kind && kind->k == TK::Primitive && (kind->universal == 3 || kind->universal == 9)) kind = as_far(built, m_);
+    if (kind && kind->k == TK::Forward) wait(kind);
+    return kind;
+  }
+  // `_value`: `built` is what `written_by` or `known` answers.
   const Val *value_as(const LNode *x, const Ty *built, std::string_view label) {
     if (x && x->k == A::PreLowered) {
       if (x->pk != PK::Value)
@@ -6163,8 +6628,8 @@ class Lowerer : public Obj {
   // `_hold_mapping`: X.680 C.6.1: `what`, a value of `governor`, is written where a value of `wanted` is asked for.
   void hold_mapping(std::string_view what, const Ty *governor, const Ty *wanted, std::string_view label) {
     if (!maps_to(governor, wanted, m_))
-      refuse(cat(m_, {label, ": ", what, " is a value of ", known(governor, m_)->name, ", which is none of ",
-                      known(wanted, m_)->name, " (X.680 C.6.1)"}));
+      refuse(cat(m_, {label, ": ", what, " is a value of ", defined(governor, m_)->name, ", which is none of ",
+                      defined(wanted, m_)->name, " (X.680 C.6.1)"}));
   }
   // What `make` answers, the model's refusal the value's own.
   template <class F>
@@ -6629,6 +7094,7 @@ class Lowerer : public Obj {
     auto unread = [&](const Con *text) -> const Con * {  // read once its type is known, and the dummies it names with it
       Con *n = run_.pool.make<Con>(CK::Unmod, m_);
       n->name = text->name;
+      n->general = text->general;
       n->taken = text->taken;
       n->open_ended = text->open_ended;
       n->column.assign(text->column.begin(), text->column.end());
@@ -6670,8 +7136,17 @@ class Lowerer : public Obj {
   }
   // --- state ---------------------------------------------------------------------------------------------------
 
+  // `_Building`: a type or an instance while it is built, by its `key`; and why there is none, which the references to it
+  // share: made with the first of them.
   struct Building {
     S key, name;
+    Refusal *refusal;
+  };
+  // One that was refused, or left for later, of those whose keys are `among` the names being built.
+  struct Unmade {
+    const NameSet *among;
+    S key;
+    Refusal *refusal;
   };
   Shared *shared_;
   S called_;  // the module as the keys of what is lowered in it say it, `Name{1 3 6}` where it has an identifier
@@ -6700,12 +7175,28 @@ class Lowerer : public Obj {
   OMap<Lowerer *> children_;
   NameSet in_progress_;
   V<Building> building_;
+  V<Unmade> unmade_;
   V<Ty *> forwards_;
   V<Ty *> deferred_tags_;  // the SEQUENCEs, SETs and CHOICEs whose distinct tags wait for a type still being built
-  V<S> unapplied_{m_};  // the constraints written on a type still being built, each as its refusal
   V<std::pair<Ty *, bool>> decided_early_;
   NameSet values_in_progress_;
 };
+
+// `_Forward.settle`: the type a reference names made of the one it is made of, if that is there by now. One asked for while
+// it is being made is not made twice.
+void settle_forward(const Ty *ref) {
+  Narrowing *how = ref->how;
+  if (!how || how->busy || how->made) return;
+  struct Busy {
+    explicit Busy(bool &flag) : at(flag) { at = true; }
+    ~Busy() { at = false; }
+    bool &at;
+  } busy(how->busy);
+  if (const Ty *made = static_cast<Lowerer *>(how->by)->made_of(*how)) {
+    ref->registry->set(ref->target, const_cast<Ty *>(made));
+    how->made = true;
+  }
+}
 
 }  // namespace
 
@@ -7214,6 +7705,9 @@ void prepare(Run &run) {
   run.object_identifier = run.pool.make<Ty>(TK::Primitive, m);
   run.object_identifier->universal = 6;
   run.object_identifier->name = std::string_view("OBJECT IDENTIFIER");
+  run.a_pattern = run.pool.make<Ty>(TK::Primitive, m);
+  run.a_pattern->universal = 28;
+  run.a_pattern->name = std::string_view("UniversalString");
   run.null = run.pool.make<Val>(VK::Null, m);
   prepare_pdvs(run);
 }

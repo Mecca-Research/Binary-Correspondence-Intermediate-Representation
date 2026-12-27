@@ -874,6 +874,30 @@ ACTUALS = (
         + "A ::= T {5}",
         None,
     ),
+    # a value set of lists, or of types with components, by the inner type constraint that says which (X.680 51.8)
+    (
+        "9.6",
+        _SEQ
+        % ("L : V", "a L (V)")
+        + "L ::= SEQUENCE OF INTEGER\nA ::= T {{WITH COMPONENT (1..5)}}\n"
+        "B ::= T {{WITH COMPONENT (CONSTRAINED BY {})}}\nC ::= T {{{1, 2} | {}}}",
+        None,
+    ),
+    (
+        "9.6",
+        _SEQ
+        % ("R : V", "a R (V)")
+        + "R ::= SEQUENCE { a INTEGER OPTIONAL, b OCTET STRING, c REAL }\n"
+        "A ::= T {{WITH COMPONENTS {..., a PRESENT, b (CONTAINING INTEGER ENCODED BY {2 1 2 1})}}}\n"
+        "B ::= T {{WITH COMPONENTS {..., a ABSENT, c (WITH COMPONENTS {..., base (2)})}}}",
+        None,
+    ),
+    (
+        "9.6",
+        _SEQ % ("L : V", "a L (V)")
+        + "L ::= SEQUENCE OF INTEGER\nA ::= T {{WITH COMPONENTS {..., a PRESENT}}}",
+        "WITH COMPONENTS constrains a type with components, not",
+    ),
 )
 
 #: An object with a field for each way an object or a set of them comes out of another.
@@ -1862,6 +1886,14 @@ NO_SETS = (
         "an actual that is nothing, and that only the parameters of a user-defined constraint name",
         (
             _module("Lib", "Box {X} ::= INTEGER (CONSTRAINED BY {X})"),
+            _module("Mine", "T ::= Box {Nosuch}", "Box FROM Lib"),
+        ),
+        {"Mine": "type 'Nosuch' is referenced but never assigned"},
+    ),
+    (
+        "an actual that is nothing, and that only an exception names",
+        (
+            _module("Lib", "Box {X} ::= INTEGER (0..7, ... ! X : 5)"),
             _module("Mine", "T ::= Box {Nosuch}", "Box FROM Lib"),
         ),
         {"Mine": "type 'Nosuch' is referenced but never assigned"},

@@ -127,9 +127,58 @@ def test_si04_the_contract_is_its_asn1_authored_equivalent():
         ("A ::= SEQUENCE { n [1] INTEGER (0..9), ... }", "extension marker"),
         ("A ::= SEQUENCE { s [1] OCTET STRING }", "unbounded size"),
         ("A ::= SEQUENCE { r [1] REAL }", "no contract form"),
+        # of more than its members one by one, or of one by more than its ends
+        (
+            "A ::= SEQUENCE { b [1] BOOLEAN OPTIONAL } (WITH COMPONENTS {b PRESENT})",
+            "A: (WITH COMPONE",
+        ),
+        (
+            "A ::= SEQUENCE { l [1] B (WITH COMPONENTS {b PRESENT}) }\nB ::= SEQUENCE { b [1] BOOLEAN OPTIONAL }",
+            "A.l: (WITH COMPONENTS {b PRESENT}) has no contract form",
+        ),
+        (
+            "A ::= SEQUENCE { b [1] BOOLEAN OPTIONAL, a [2] A (WITH COMPONENTS {..., b PRESENT}) OPTIONAL }",
+            "A.a: (WITH COMPONENTS {..., b PRESENT}) has no contract form",
+        ),
+        (
+            "A ::= CHOICE { b [1] BOOLEAN, c [2] BOOLEAN } (b : TRUE)",
+            "A: (b : TRUE) has no contract form",
+        ),
+        (
+            "A ::= SEQUENCE { l [1] SEQUENCE (WITH COMPONENT (1..5)) OF INTEGER (0..9) }",
+            "A.l: (WITH COMPONENT (1..5)) has no contract form",
+        ),
+        ('A ::= SEQUENCE { s [1] UTF8String (FROM ("a".."z")) }', 'A.s: (FROM ("a".."z")) has no'),
+        ("A ::= SEQUENCE { n [1] INTEGER (0..9, ...) }", "A.n: (0..9, ...) has no contract form"),
+        ("A ::= SEQUENCE { n [1] INTEGER (1 | 5) }", "A.n: (1 | 5) has no contract form"),
+        ("A ::= SEQUENCE { n [1] INTEGER (0..MAX) }", "unbounded INTEGER"),
+        ("A ::= SEQUENCE { b [1] BOOLEAN (TRUE) }", "A.b: (TRUE) has no contract form"),
+        ("A ::= SEQUENCE { e [1] ENUMERATED { x, y } (y) }", "A.e: (1) has no contract form"),
+        (
+            "A ::= SEQUENCE { o [1] OCTET STRING (CONTAINING BOOLEAN) }",
+            "A.o: a contents constraint has no contract form",
+        ),
+        (
+            "K ::= CLASS { &id INTEGER (0..9) }\nA ::= SEQUENCE { n [1] K.&id ({{&id 5}}) }",
+            "A.n: a table constraint has no contract form",
+        ),
     ):
         types = compile_module(f"T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{text}\nEND\n").types
         _refused(lambda t=types: asn1_bridge.from_asn1(t, "t", 1, "A"), fragment)
+    ends = compile_module(
+        "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nA ::= SEQUENCE { n [1] INTEGER (0<..<9), o [2] OCTET STRING (SIZE (5)),"
+        "\n  m [3] INTEGER (0..99) (10..20) (MIN..15), s [4] UTF8String (SIZE (0..9)) (SIZE (MIN..4 ^ 1..8)) }\nEND"
+    ).types
+    read = asn1_bridge.from_asn1(ends, "t", 1, "A").types["A"].fields
+    assert [f.type for f in read] == [M.Int(1, 8), M.Bytes(5, 5), M.Int(10, 15), M.Text(1, 4)]
+    # a size put on a list that is still being built, whose own name says another, and one under a tag there
+    ring = compile_module(
+        "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nL ::= SEQUENCE (SIZE (0..9)) OF A\n"
+        "A ::= SEQUENCE { l [1] L (SIZE (1..3)) OPTIONAL, m [2] M OPTIONAL }\nM ::= [9] L (SIZE (2..5))\nEND"
+    ).types
+    read = asn1_bridge.from_asn1(ring, "t", 1, "A").types
+    sizes = [(kind.min, kind.max) for kind in (read["L"], *(f.type for f in read["A"].fields))]
+    assert sizes == [(0, 9), (1, 3), (2, 5)], read
 
 
 def test_si04_digests_are_deterministic_and_move_with_every_bound():

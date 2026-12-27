@@ -639,6 +639,8 @@ class Asn1Type:
     #: on the wire; PER's and OER's tag-ordered choices and sets read them through `base_tag`,
     #: and the text rules never see them.
     tags: tuple = ()
+    #: The type this one is but for a constraint that no encoding rule sees (`subtype`), or None.
+    unconstrained: "Asn1Type | None" = None
 
     def encode(self, value) -> Tlv:  # pragma: no cover - abstract
         raise NotImplementedError
@@ -660,9 +662,9 @@ class Asn1Type:
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
         """A dataclass's repr, with `tags`, a BIT STRING's `named_bits`, the `trailing` root
-        components of a SEQUENCE, the names of a list's items and what a table constraint says of a
-        constructed type shown only when there are some: a type without them reprs as it did before
-        types carried any, and `certified.py` digests it."""
+        components of a SEQUENCE, the names of a list's items and what a constraint or a table
+        constraint says of a constructed type shown only when there are some: a type without them reprs
+        as it did before types carried any, and `certified.py` digests it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
         if getattr(self, "named_bits", False):
             shown.append("named_bits=True")
@@ -678,6 +680,9 @@ class Asn1Type:
             for name in ("governing_levels", "table_relation")
             if getattr(self, name, None)
         ]
+        shows = isinstance(self, (Primitive, SequenceOf, SetOf))  # which are printed with theirs
+        if not shows and getattr(self, "constraint", None):
+            shown.append(f"constraint={self.constraint!r}")
         if getattr(self, "table_values", None) is not None and not isinstance(self, Primitive):
             shown.append(f"table_values={self.table_values!r}")
         if self.tags:
@@ -728,6 +733,10 @@ class Reference(Asn1Type):
     `cycle` is the containment cycle the reference closes (`Node -> Node`, `A -> B -> A`),
     for the diagnostics of a rail that cannot carry recursion."""
 
+    #: Whether what it names is `target_name` under a constraint that this one place puts on it, a type which
+    #: no other place names and which only this reference tells of.
+    narrowed = False
+
     def __init__(
         self, target_name: str, registry: dict, name: str | None = None, cycle=(), tags=()
     ):
@@ -758,17 +767,31 @@ class Reference(Asn1Type):
             raise Asn1Error(f"type {self.target_name!r} is defined as itself")
         return target
 
+    def defined(self) -> Asn1Type:
+        """What it names, or a type of the same tags and the same kind, where that is all there is of it yet."""
+        return self.resolved()
+
     # The tag-first rails (BER/DER) go through these, so they take the same guard.
     def untagged_tag(self) -> Tag:
-        return self.resolved().base_tag()
+        """The tag that what it names begins with. An IMPLICIT one on the way there is constructed where what
+        it is on is (X.690 8.14.4), so only a type or an EXPLICIT tag ends the way."""
+        shown, kind = None, self
+        for _ in range(MAX_RECURSION):
+            kind = kind.defined()
+            if not isinstance(kind, Reference) or any(explicit for *_, explicit in kind.tags):
+                below = kind.base_tag()
+                return below if shown is None else Tag(*shown, below.constructed)
+            if kind.tags and shown is None:
+                shown = kind.tags[0][:2]
+        raise IncompleteReference(f"{self.name} is defined only as a reference to itself")
 
-    def base_tag(self) -> Tag:  # one call on the untagged path, as before tags were the type's
-        return _own_tag(self, 0) if self.tags else self.resolved().base_tag()
+    def base_tag(self) -> Tag:
+        return _own_tag(self, 0) if self.tags else _shown_by(self).base_tag()
 
     def alternative_tags(self) -> tuple[Tag, ...]:
         if self.tags:
             return (self.base_tag(),)
-        target = self.resolved()
+        target = _shown_by(self)
         if id(target) in _TAGS_IN_PROGRESS.get():
             raise Asn1Error(
                 f"{self.target_name} contains itself as an untagged CHOICE alternative, so "
@@ -797,14 +820,23 @@ _TAGS_IN_PROGRESS: contextvars.ContextVar = contextvars.ContextVar(
 )
 
 
+def subtype(kind: Asn1Type, constraint) -> Asn1Type:
+    """`kind` under `constraint`, which no encoding rule sees: to those it is `kind` still, and what tells
+    types apart by their identity, as the generated C's structs do, asks which (`unconstrained`)."""
+    made = replace(kind, constraint=constraint)
+    made.unconstrained = kind.unconstrained or kind
+    return made
+
+
 def _shown_by(kind: Asn1Type) -> Asn1Type:
     """The type whose tag an encoding of `kind` begins with: `kind` itself, or what a reference
     without a tag of its own names."""
+    first = kind
     for _ in range(MAX_RECURSION):
         if not isinstance(kind, Reference) or kind.tags:
             return kind
-        kind = kind.resolved()
-    raise Asn1Error(f"{kind.name} is defined only as a reference to itself")
+        kind = kind.defined()
+    raise IncompleteReference(f"{first.name} is defined only as a reference to itself")
 
 
 def resolve(kind: Asn1Type) -> Asn1Type:
@@ -1177,6 +1209,8 @@ class OpenType(Asn1Type):
     #: For a variable-type value or value set field (X.681 9.8, 9.10, 14.4), its own column: `field` is
     #: then that of the type field its values are of, and the value one that this column has.
     value_field: str | None = _field(default=None, repr=False)
+    #: As in a `Sequence`: the types it is restricted to values of (X.680 §51.6).
+    constraint: object | None = _field(default=None, repr=False)
 
     def resolve(self, context: dict):
         """The contained type, per §10.19/§10.20, or None when it cannot be determined.
@@ -1297,6 +1331,9 @@ class Sequence(Asn1Type):
     table_values: tuple | None = _field(default=None, repr=False)
     table_extensible: bool = _field(default=False, repr=False)
     table_relation: Relation | None = _field(default=None, repr=False)
+    #: What a subtype constraint says of its values (X.680 §51), which no encoding rule sees: a
+    #: checker of values does (`admit`).
+    constraint: object | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
@@ -1472,6 +1509,9 @@ class Set(Asn1Type):
     table_values: tuple | None = _field(default=None, repr=False)
     table_extensible: bool = _field(default=False, repr=False)
     table_relation: Relation | None = _field(default=None, repr=False)
+    #: What a subtype constraint says of its values (X.680 §51), which no encoding rule sees: a
+    #: checker of values does (`admit`).
+    constraint: object | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
@@ -1585,6 +1625,9 @@ class Choice(Asn1Type):
     table_values: tuple | None = _field(default=None, repr=False)
     table_extensible: bool = _field(default=False, repr=False)
     table_relation: Relation | None = _field(default=None, repr=False)
+    #: What a subtype constraint says of its values (X.680 §51), which no encoding rule sees: a
+    #: checker of values does (`admit`).
+    constraint: object | None = _field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         for alt in self.alternatives:
@@ -2865,6 +2908,7 @@ __all__ = [
     "holds_default",
     "selected_type",
     "settled_bits",
+    "subtype",
     "through",
     "unknown_components",
 ]

@@ -61,11 +61,11 @@
    "new": "        if identified is Ellipsis and any(\n"
   },
   {
-   "label": "PV-8 a component list kept on every type",
+   "label": "PV-8 a component list on a type still being built lost",
    "expects": "test_a_component_list_on_any_other_type_says_nothing_about_its_encoding",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if real or not component_lists_only(c)\n",
-   "new": ""
+   "old": "            if needs is None:\n                return made[0]\n            how.needs = needs\n",
+   "new": "            if needs is None:\n                return self._followed(built.resolved()) if there else built\n            how.needs = needs\n"
   },
   {
    "label": "PV-9 an EXTERNAL written in XER as the type of its octets",

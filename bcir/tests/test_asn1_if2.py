@@ -747,24 +747,21 @@ def test_a_dummy_governed_by_itself_is_refused():
 
 
 def test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet():
-    """X.680 51.4.2: a value range applies to integer and real types, and to a permitted alphabet's characters.
-    A string range outside FROM had no bounds to compute and raised TypeError (a crash row), and a BOOLEAN bound
-    was read as 1."""
+    """X.680 51.4.2: a value range applies to integer and real types, and to a permitted alphabet's characters,
+    and its ends are values of the type it is on. A string range outside FROM had no bounds to compute and
+    raised TypeError (a crash row), and a BOOLEAN bound was read as 1."""
     words = _refusal('T ::= IA5String ("a".."z")')
     assert (
         "a value range constrains an INTEGER" in words and "not IA5String (X.680 51.4.2)" in words
     )
-    for body, bound in (
-        ('T ::= INTEGER ("a".."z")', "'a'"),
-        ("T ::= INTEGER (TRUE..5)", "True"),
-        ('T ::= IA5String (SIZE ("a".."b"))', "'a'"),
-        ('T ::= INTEGER (1..5 | "a".."z")', "'a'"),
+    for body, value in (
+        ('T ::= INTEGER ("a".."z")', 'constraint ("a".."z"): a character string'),
+        ("T ::= INTEGER (TRUE..5)", "constraint (TRUE..5): a BOOLEAN value"),
+        ('T ::= IA5String (SIZE ("a".."b"))', 'constraint ("a".."b"): a character string'),
+        ('T ::= INTEGER (1..5 | "a".."z")', 'constraint (1..5 | "a".."z"): a character string'),
     ):
         words = _refusal(body)
-        assert (
-            f"bounds a value range by {bound}, not an integer" in words
-            and "(X.680 51.4.2)" in words
-        ), words
+        assert f"{value} is not a value of INTEGER" in words, words
     _module(
         'T ::= IA5String (FROM ("a".."z"))\nU ::= INTEGER (1..5)\nV ::= IA5String (FROM ("a".."z") ^ SIZE (1..4))'
     )
@@ -797,7 +794,7 @@ def test_a_schema_refusal_met_while_lowering_is_the_modules():
     for body, words in (
         ("C ::= CHOICE { a INTEGER, b INTEGER }", "'a' and 'b' share the tag INTEGER (X.680 29.3)"),
         ("T ::= INTEGER (10..1)", "permits no value at all"),
-        ('T ::= INTEGER ("a".."z")', "bounds a value range by 'a'"),
+        ("T ::= NumericString (SIZE (1..2) ^ SIZE (3))", "permits no value at all"),
     ):
         row = census([Module("s", "M", f"M DEFINITIONS ::= BEGIN\n{body}\nEND\n")])["s/M"]
         assert row["stage"] == "lower" and words in row["message"], row

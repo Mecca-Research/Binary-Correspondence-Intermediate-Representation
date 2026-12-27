@@ -474,8 +474,8 @@
    "label": "TV-63 the generator chooses no row",
    "expects": "test_a_relation_that_no_object_satisfies_has_no_value",
    "path": "bcir/asn1/generate.py",
-   "old": "            chosen = self.choose_rows(kind, around, fixed)\n",
-   "new": "            chosen = dict(fixed)\n"
+   "old": "            chosen, rows = self.choose_rows(kind, around, fixed, said, tried)\n",
+   "new": "            chosen, rows = dict(fixed), []\n"
   },
   {
    "label": "TV-64 the generator leaves out a component whose DEFAULT is wrong there",
@@ -495,15 +495,15 @@
    "label": "TV-66 the generator counts a relation on what has a DEFAULT as free",
    "expects": "test_a_generated_value_is_one_the_checker_admits_by_every_rule",
    "path": "bcir/asn1/generate.py",
-   "old": "            one._replace(spare=one.spare or (may_be_absent(comp) and not comp.has_default))\n",
-   "new": "            one._replace(spare=one.spare or may_be_absent(comp))\n"
+   "old": "            spare = there is None and may_be_absent(comp) and not comp.has_default\n",
+   "new": "            spare = there is None and may_be_absent(comp)\n"
   },
   {
    "label": "TV-67 the generator finds no value where an extensible set has no row",
    "expects": "test_a_generated_value_is_one_the_checker_admits_by_every_rule",
    "path": "bcir/asn1/generate.py",
-   "old": "        return relation.table.extensible  # an object that this version does not know\n",
-   "new": "        return False\n"
+   "old": "        return {} if relation.table.extensible else None\n",
+   "new": "        return None\n"
   },
   {
    "label": "TV-68 the generator chooses a second row over the first",
@@ -516,8 +516,8 @@
    "label": "TV-69 the generator chooses two alternatives of a CHOICE",
    "expects": "test_generated_relations_bind_the_components_that_they_name",
    "path": "bcir/asn1/generate.py",
-   "old": "                    return False  # another alternative of it is chosen\n",
-   "new": "                    pass\n"
+   "old": "        if kind is None or any(p[at] != path[at] for p, at in others):\n",
+   "new": "        if kind is None:\n"
   },
   {
    "label": "TV-70 the generator chooses a value that its own constraint has not",

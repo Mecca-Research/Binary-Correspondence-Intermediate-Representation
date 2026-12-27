@@ -322,11 +322,11 @@
    "new": "            )\n        ):\n"
   },
   {
-   "label": "I2-41 an absent brace list printed {}",
+   "label": "I2-41 the braces of a user-defined constraint lost",
    "expects": "test_a_user_defined_constraint_of_no_parameters_prints_as_it_rereads",
-   "path": "bcir/frontends/asn1/printer.py",
-   "old": "        return f\"(CONSTRAINED BY {node.raw or '{ }'})\"",
-   "new": "        return f\"(CONSTRAINED BY {node.raw or '{}'})\""
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        raw = self._raw_span(start, self.index)\n        self._exception_spec()\n",
+   "new": "        raw = self._raw_span(start + 1, self.index - 1)\n        self._exception_spec()\n"
   },
   {
    "label": "I2-42 ANY a class",
@@ -357,25 +357,25 @@
    "new": ""
   },
   {
-   "label": "I2-46 a skipped element runs past its brace",
+   "label": "I2-46 an element kept as its text runs past its brace",
    "expects": "test_a_set_spec_element_outside_the_model_ends_at_its_brace",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "            elif self.at_punct(\")\") or self.at_punct(\"}\"):",
-   "new": "            elif self.at_punct(\")\"):"
+   "old": "        return constraints.Unmodelled(self._raw_span(start, self.index), general=general)\n",
+   "new": "        return constraints.Unmodelled(self._raw_span(start, self.index + 1), general=general)\n"
   },
   {
-   "label": "I2-47 a value range bounded by a string outside FROM taken",
+   "label": "I2-47 a value range bounded by a value of another type taken",
    "expects": "test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
-   "path": "bcir/asn1/constraints.py",
-   "old": "            elif isinstance(end, bool) or not isinstance(end, (int, float, Decimal)):\n                return (\n                    f\"bounds a value range by",
-   "new": "            elif False:\n                return (\n                    f\"bounds a value range by"
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                \"DURATION\",\n                \"51.4.2\",\n            )\n            for end in (node.lower, node.upper):\n                if end is not None:\n                    held(end)\n",
+   "new": "                \"DURATION\",\n                \"51.4.2\",\n            )\n"
   },
   {
    "label": "I2-48 a permitted alphabet's character range refused",
    "expects": "test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
-   "path": "bcir/asn1/constraints.py",
-   "old": "            if context == \"alphabet\":\n                if not (isinstance(end, str) and len(end) == 1):\n",
-   "new": "            if False:\n                if not (isinstance(end, str) and len(end) == 1):\n"
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                not alphabet or universal in _constraints.BY_CHARACTERS,\n",
+   "new": "                not alphabet,\n"
   },
   {
    "label": "I2-49 an object identifier component taking any value",

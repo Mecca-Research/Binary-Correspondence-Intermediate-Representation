@@ -18,7 +18,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_objects_whatever_the_order",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_subtypes"
  ],
  "faults": [
   {
@@ -249,7 +250,7 @@
    "label": "AL33 an empty alphabet satisfiable",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_model.hpp",
-   "old": "  if (a.has && a.iv.empty()) return true;\n",
+   "old": "  if (no_character(c, pool, universal) && std::none_of(lengths.begin(), lengths.end(), [](const Span &s) {\n        return (!s.lo || big_cmp(*s.lo, \"0\") <= 0) && (!s.hi || big_cmp(*s.hi, \"0\") >= 0);  // the empty string\n      }))\n    return true;\n",
    "new": ""
   },
   {
@@ -319,8 +320,8 @@
    "label": "AL43 an open type behind CONTAINING left unbound",
    "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "type(contents->c1, cat(m_, {label, \" CONTAINING\"}), around) : nullptr;",
-   "new": "type(contents->c1, cat(m_, {label, \" CONTAINING\"}), around ? nullptr : around) : nullptr;"
+   "old": "    contained = x->c1 ? type(x->c1, cat(m_, {label, \" CONTAINING\"}), around) : nullptr;\n",
+   "new": "    contained = x->c1 ? type(x->c1, cat(m_, {label, \" CONTAINING\"}), around ? nullptr : around) : nullptr;\n"
   },
   {
    "label": "AL44 an open type in a SEQUENCE OF left unbound",
@@ -421,11 +422,11 @@
    "new": "      read = read || !(c && (c->k == A::UserConstraint || (c->k == A::Constraint && component_lists_only(c->con))));\n"
   },
   {
-   "label": "AL58 a component list kept on every type",
+   "label": "AL58 a component list on a type still being built lost",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      (!real && con && component_lists_only(con) ? listed : applied).push_back(con);\n",
-   "new": "      (!real && con && component_lists_only(con) && false ? listed : applied).push_back(con);\n"
+   "old": "                          : under(target, how.applied, how.label);\n",
+   "new": "                          : (under(target, how.applied, how.label), target);\n"
   },
   {
    "label": "AL59 a SEQUENCE's root with its additions taken out not looked at",
@@ -592,22 +593,22 @@
    "label": "AL82 a contained subtype that contributes no value taken",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, characters))\n",
-   "new": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, characters) && label.empty())\n"
+   "old": "      if (unsatisfiable(serial({governing}, parts, {}, run_.pool), run_.pool, characters_of(built)))\n",
+   "new": "      if (unsatisfiable(serial({governing}, parts, {}, run_.pool), run_.pool, characters_of(built)) && label.empty())\n"
   },
   {
    "label": "AL83 a contained subtype of another string type's characters taken",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, characters))\n",
-   "new": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, std::min(characters, -1)))\n"
+   "old": "      if (unsatisfiable(serial({governing}, parts, {}, run_.pool), run_.pool, characters_of(built)))\n",
+   "new": "      if (unsatisfiable(serial({governing}, parts, {}, run_.pool), run_.pool, std::min(characters_of(built), -1)))\n"
   },
   {
    "label": "AL84 a value outside the parent's root taken",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        if (const S *n = outside_root(parent, written, run_.pool)) {",
-   "new": "        if (const S *n = outside_root(parent, written, run_.pool); n && label.empty()) {"
+   "old": "      if (!named) continue;\n      S msg",
+   "new": "      if (!named || !label.empty()) continue;\n      S msg"
   },
   {
    "label": "AL85 EXPORTS of what the module does not have taken",
@@ -858,8 +859,8 @@
    "label": "AL120 a refusal of another module's laid to the one that came to it",
    "expects": "test_the_cpp_census_is_the_oracles_over_objects_whatever_the_order",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (!e.module.empty() || owner->lowered_for == lowered_for) throw;\n",
-   "new": "      if (!e.module.empty() || owner->lowered_for == lowered_for || owner) throw;\n"
+   "old": "    if (owner->lowered_for == lowered_for) return read();\n    return owner->refusing_its_own(read);\n",
+   "new": "    if (owner->lowered_for == lowered_for || owner) return read();\n    return owner->refusing_its_own(read);\n"
   },
   {
    "label": "AL121 a module told that it imports itself",
@@ -1019,7 +1020,7 @@
    "label": "AL143 an actual that nothing asks for never built",
    "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        built_actual(actual);  // one that only a constraint kept as text names\n",
+   "old": "        built_actual(actual);  // one that perhaps only an exception names\n",
    "new": "        static_cast<void>(actual);\n"
   },
   {
@@ -1040,15 +1041,15 @@
    "label": "AL146 a contents constraint beside another constraint",
    "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      held = held || applied > 1 || !before.empty() || built->constraint;\n",
-   "new": "      held = held || !before.empty() || built->constraint;\n"
+   "old": "    if (contents) held = held || applied > 1 || !before.empty() || built->constraint;\n",
+   "new": "    if (contents) held = held || !before.empty() || built->constraint;\n"
   },
   {
    "label": "AL147 a constraint by a reference is none beside a contents constraint",
    "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      held = held || applied > 1 || !before.empty() || built->constraint;\n",
-   "new": "      held = held || applied > 1;\n"
+   "old": "    if (contents) held = held || applied > 1 || !before.empty() || built->constraint;\n",
+   "new": "    if (contents) held = held || applied > 1;\n"
   },
   {
    "label": "AL148 a constraint on a type with a contents constraint",
@@ -1061,8 +1062,8 @@
    "label": "AL149 a user-defined constraint's parameters name anything",
    "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (c && c->k == A::UserConstraint) hold_parameters(c, label);\n",
-   "new": "      if (c && c->k == A::UserConstraint && c->s.empty()) hold_parameters(c, label);\n"
+   "old": "      if (c && c->k == A::UserConstraint && tried([&] { hold_parameters(c, label); })) {\n",
+   "new": "      if (c && c->k == A::UserConstraint && c->s.empty() && tried([&] { hold_parameters(c, label); })) {\n"
   },
   {
    "label": "AL150 a value in a user-defined constraint of any type",
@@ -1110,8 +1111,8 @@
    "label": "AL156 what ENCODED BY says forgotten",
    "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      copy->has_encoded_by = has;\n",
-   "new": "      copy->has_encoded_by = has && arcs.empty();\n"
+   "old": "      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, copy->encoded_by);\n",
+   "new": "      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, copy->encoded_by) && copy->encoded_by.empty();\n"
   },
   {
    "label": "AL157 no dot names a component of the innermost structure",
@@ -1217,6 +1218,328 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "      columns.push_back(built->field);\n",
    "new": "      if (columns.empty()) columns.push_back(built->field);\n"
+  },
+  {
+   "label": "CS-2 a SIZE in a FROM is of one character whatever it says",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "        if (p->k == CK::Size) return has_size_one(p->inner, m);\n",
+   "new": "        if (p->k == CK::Size) return true;\n"
+  },
+  {
+   "label": "CS-4 what EXCEPT takes from a set of longer strings told by its characters",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      if (excluded == 1 && !characters_told(c, m)) excluded = -1;\n",
+   "new": ""
+  },
+  {
+   "label": "CS-5 a SIZE of nothing in a FROM leaves every character",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      return std::any_of(sizes.begin(), sizes.end(), [](const Span &s) { return !s.hi || big_cmp(*s.hi, \"0\") > 0; });\n",
+   "new": "      return std::any_of(sizes.begin(), sizes.end(), [](const Span &) { return true; });\n"
+  },
+  {
+   "label": "CS-6 the bits of a value counted with those unused",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "static_cast<long long>(v->s.size()) * 8 - v->unused;\n",
+   "new": "static_cast<long long>(v->s.size()) * 8;\n"
+  },
+  {
+   "label": "CS-7 what EXCEPT takes away has its additions with it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      const Con *excluded = without_extension(c->excluded, pool);\n",
+   "new": "      const Con *excluded = c->excluded;\n"
+  },
+  {
+   "label": "CS-8 a marker behind EXCEPT kept",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      n->excluded = without_extension(c->excluded, pool);\n",
+   "new": "      n->excluded = c->excluded;\n"
+  },
+  {
+   "label": "CS-9 an addition of a type named in a constraint on it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (added(v) || (root && !permits_value(root, v, pool))) return v;\n",
+   "new": "    if ((added(v) && root) || (root && !permits_value(root, v, pool))) return v;\n"
+  },
+  {
+   "label": "CS-10 a constraint names what only the additions before it have",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  const Con *root = parent ? without_extension(parent, pool) : nullptr;\n  V<const Val *> named(pool.mem());\n",
+   "new": "  const Con *root = parent;\n  V<const Val *> named(pool.mem());\n"
+  },
+  {
+   "label": "CS-11 a string left no character permits no value",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (no_character(c, pool, universal) && std::none_of(lengths.begin(), lengths.end(), [](const Span &s) {\n        return (!s.lo || big_cmp(*s.lo, \"0\") <= 0) && (!s.hi || big_cmp(*s.hi, \"0\") >= 0);  // the empty string\n      }))\n    return true;\n",
+   "new": "  if (no_character(c, pool, universal)) return true;\n"
+  },
+  {
+   "label": "CS-12 a string type left no character taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (universal < 0 || !no_character(c, pool, universal)) return;\n",
+   "new": "  if (universal < 0 || !no_character(c, pool, universal) || c->k != CK::Single) return;\n"
+  },
+  {
+   "label": "CS-13 a range in a FROM from a string of more than one character",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      if (!end || cp_count(end->s) == 1) continue;\n",
+   "new": "      if (!end || cp_count(end->s) >= 1) continue;\n"
+  },
+  {
+   "label": "CS-20 a range in the FROM of any string type",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        applies(!alphabet || by_characters(universal_) < static_cast<int>(std::size(kByCharacters)),\n",
+   "new": "        applies(!alphabet || by_characters(universal_) <= static_cast<int>(std::size(kByCharacters)),\n"
+  },
+  {
+   "label": "CS-21 a FROM within a FROM taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (alphabet && (c->k == CK::From || c->k == CK::Unmod)) {\n",
+   "new": "    if (alphabet && c->k == CK::Unmod) {\n"
+  },
+  {
+   "label": "CS-22 a value set of an enumeration's additions no addition",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (t->k == TK::Primitive)\n    return std::any_of(t->enum_extension.begin(), t->enum_extension.end(),\n                       [&](const NamedNum &item) { return v->k == VK::Int && v->s == item.number; });\n",
+   "new": "  if (t->k == TK::Primitive) return false;\n"
+  },
+  {
+   "label": "CS-23 a component that is an addition no addition",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    return part.extension && std::find(v->keys.begin(), v->keys.end(), part.c->name) != v->keys.end();\n",
+   "new": "    return part.extension && v->keys.empty();\n"
+  },
+  {
+   "label": "CS-24 an alternative that is an addition no addition",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "                       [&](const Comp *alt) { return alt->extension && alt->name == v->items[0]->s; });\n",
+   "new": "                       [&](const Comp *alt) { return alt->extension && alt->name == v->s; });\n"
+  },
+  {
+   "label": "CS-25 a BIT STRING with named bits told apart by its bits",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (!t || t->k != TK::Primitive || (t->universal == 3 && t->numbers.size())) return false;\n",
+   "new": "  if (!t || t->k != TK::Primitive) return false;\n"
+  },
+  {
+   "label": "CS-26 the values of a REAL not held to the constraints before",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  constexpr int kTold[] = {1, 2, 3, 4, 5, 6, 9, 10, 13};\n",
+   "new": "  constexpr int kTold[] = {1, 2, 3, 4, 5, 6, 10, 13};\n"
+  },
+  {
+   "label": "CS-27 a constraint held to the type alone, not to those before it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      const Con *parent = told_apart(kind) ? serial({built->constraint}, earlier, {}, run_.pool) : nullptr;\n",
+   "new": "      const Con *parent = told_apart(kind) ? built->constraint : nullptr;\n"
+  },
+  {
+   "label": "CS-28 two enumerations of one shape one type whatever their items",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "         one->has_enum_ext == other->has_enum_ext && same(one->enumeration, other->enumeration) &&\n",
+   "new": "         one->has_enum_ext == other->has_enum_ext && one->enumeration.size() == other->enumeration.size() &&\n"
+  },
+  {
+   "label": "CS-29 two lists one type",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (one->k == TK::SequenceOf || one->k == TK::SetOf) return one->element == other->element;\n",
+   "new": "  if (one->k == TK::SequenceOf || one->k == TK::SetOf) return true;\n"
+  },
+  {
+   "label": "CS-30 what waits for a type read again only when all the types are there",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (shared_->entered && !ready(how.needs)) return nullptr;\n",
+   "new": "    if (shared_->entered) return nullptr;\n"
+  },
+  {
+   "label": "CS-31 the copy of a reference forgets whose type it names",
+   "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      f->refusal = built->refusal;\n    }\n    f->narrowed = true;\n",
+   "new": "    }\n    f->narrowed = true;\n"
+  },
+  {
+   "label": "CS-32 a tag over a type that waits for a constraint loses the constraint",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      f->narrowed = built->narrowed;  // the two name one type, which either makes\n",
+   "new": "      f->narrowed = false;\n"
+  },
+  {
+   "label": "CS-33 what waits is laid to the module that comes to it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    Deep deep(run_.depth);\n    return refusing_its_own([&]() -> const Ty * {\n      const Ty *target = how.of, *made = nullptr;\n",
+   "new": "    Deep deep(run_.depth);\n    auto as_it_is = [](auto what) { return what(); };\n    return as_it_is([&]() -> const Ty * {\n      const Ty *target = how.of, *made = nullptr;\n"
+  },
+  {
+   "label": "CS-34 a value read by a type that its constraint is still to be read on",
+   "expects": "test_the_cpp_census_is_the_oracles_over_subtypes",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (kind && kind->k == TK::Primitive && (kind->universal == 3 || kind->universal == 9)) kind = as_far(built, m_);\n",
+   "new": ""
+  },
+  {
+   "label": "CS-35 an inner constraint waits for nothing",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (kind->k != TK::Forward && !tried([&] { give(made, at, inner_constraint(text, kind, where, scope)); })) return;\n",
+   "new": "    if (kind->k != TK::Forward) {\n      give(made, at, inner_constraint(text, kind, where, scope));\n      return;\n    }\n"
+  },
+  {
+   "label": "CS-36 an inner constraint not held to what its type leaves",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      const Con *whole = serial({kind->constraint, read}, V<const Con *>(m_), {}, run_.pool);\n",
+   "new": "      const Con *whole = read;\n"
+  },
+  {
+   "label": "CS-37 a contents constraint within an inner one beside another constraint",
+   "expects": "test_the_cpp_census_is_the_oracles_over_subtypes",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (kind->contains || kind->has_encoded_by || (contents && kind->constraint)) refuse(one_constraint(where));\n",
+   "new": ""
+  },
+  {
+   "label": "CS-38 a user-defined constraint within an inner one unread",
+   "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (x->k == A::UserConstraint) {\n      hold_parameters(x, where);\n      return nullptr;\n    }\n",
+   "new": "    if (x->k == A::UserConstraint) return nullptr;\n"
+  },
+  {
+   "label": "CS-39 a table constraint within an inner one taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (x->k == A::TableConstraint)\n      refuse(",
+   "new": "    if (x->k == A::TableConstraint && kind->k == TK::Set)\n      refuse("
+  },
+  {
+   "label": "CS-40 a component listed twice",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (seen[*at]) refuse(cat(m_, {said, \" names \", name, \" twice (X.680 51.8.6)\"}));\n",
+   "new": ""
+  },
+  {
+   "label": "CS-41 the components of a SEQUENCE listed in any order",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (kind->k == TK::Sequence && *at < last)\n",
+   "new": "      if (kind->k == TK::Primitive && *at < last)\n"
+  },
+  {
+   "label": "CS-42 the components of a SET listed in its order alone",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (kind->k == TK::Sequence && *at < last)\n",
+   "new": "      if (*at < last)\n"
+  },
+  {
+   "label": "CS-43 two alternatives PRESENT at once",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (present)\n          refuse(cat(m_, {said, \" has PRESENT for \"",
+   "new": "        if (present && kind->comps.empty())\n          refuse(cat(m_, {said, \" has PRESENT for \""
+  },
+  {
+   "label": "CS-44 PRESENT of a component that is always there",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!word.empty() && !chosen && !parts[*at]->optional)\n",
+   "new": "      if (!word.empty() && !chosen && !parts[*at]->optional && word != \"PRESENT\")\n"
+  },
+  {
+   "label": "CS-45 OPTIONAL of an alternative",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (chosen && word == \"OPTIONAL\")\n",
+   "new": "      if (chosen && word == \"OPTIONAL\" && kind->comps.empty())\n"
+  },
+  {
+   "label": "CS-46 a FROM's contained type held to the constraint before",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      const Con *governing = alphabet ? nullptr : parent;\n",
+   "new": "      const Con *governing = parent;\n"
+  },
+  {
+   "label": "CS-47 a SIZE's contained type held to the string's constraint",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        governing = lengths;\n",
+   "new": "        if (!governing) governing = lengths;\n"
+  },
+  {
+   "label": "CS-48 the characters of a contained type in a FROM named by a FROM",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (parts.size() == 1) return alphabet && parts[0]->k == CK::From ? parts[0]->inner : parts[0];\n",
+   "new": "      if (parts.size() == 1) return parts[0];\n"
+  },
+  {
+   "label": "CS-49 a contained subtype brings its extension",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      parts.push_back(without_extension(target->constraint, run_.pool));\n",
+   "new": "      parts.push_back(target->constraint);\n"
+  },
+  {
+   "label": "CS-50 a type whose own inner constraint names it taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "            if (c == made) itself();\n",
+   "new": "            if (c == made && held.empty()) itself();\n"
+  },
+  {
+   "label": "CS-53 the types that a constraint names are no types the module holds",
+   "expects": "test_the_cpp_census_is_the_oracles_over_subtypes",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    types_in(at.ty->constraint, named);\n",
+   "new": ""
+  },
+  {
+   "label": "CS-54 a pattern on any string of the text",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!is_a_string(on.kind)) return c;\n",
+   "new": ""
+  },
+  {
+   "label": "CS-55 a value on an open type",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (on.kind->k == TK::OpenType)\n      refuse(cat(m_, {on.label, \": an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)\"}));\n",
+   "new": "    if (on.kind->k == TK::OpenType && on.label.empty())\n      refuse(cat(m_, {on.label, \": an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)\"}));\n"
+  },
+  {
+   "label": "CS-62 a doubled quote read as two",
+   "expects": "test_the_cpp_census_is_the_oracles_over_subtypes",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        k += text[k] == '\"';  // a doubled quote\n",
+   "new": ""
   }
  ]
 }

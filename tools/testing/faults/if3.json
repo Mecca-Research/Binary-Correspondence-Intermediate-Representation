@@ -21,12 +21,13 @@
     "bcir.tests.test_asn1_random_values:test_the_plan_rail_writes_the_oracles_octets",
     "bcir.tests.test_asn1_random_values:test_time_types_round_trip_and_a_second_spelling_is_refused",
     "bcir.tests.test_cpp_asn1_lower:test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
-    "bcir.tests.test_asn1_random_values:test_the_comparison_of_two_values_sees_every_difference_and_no_other"
+    "bcir.tests.test_asn1_random_values:test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+    "bcir.tests.test_asn1_random_values:test_a_size_is_aimed_at_wherever_it_lies"
   ],
   "faults": [
     {
       "label": "IF3-G1 the generator ignores a SIZE",
-      "expects": "test_every_corpus_type_generates_values_the_checker_admits",
+      "expects": "test_a_size_is_aimed_at_wherever_it_lies",
       "path": "bcir/asn1/generate.py",
       "old": "        (low, high), _ = _c.root_size_bounds(constraint)\n",
       "new": "        (low, high) = (None, None)\n"
@@ -35,14 +36,14 @@
       "label": "IF3-A1 the checker admits any SIZE",
       "expects": "test_a_generator_that_ignores_a_size_is_caught_by_the_checker",
       "path": "bcir/asn1/admit.py",
-      "old": "        return False if size is None else _admits(constraint.inner, size)\n",
-      "new": "        return size is not None\n"
+      "old": "            return False if size is None else self.admits(constraint.inner, size)\n",
+      "new": "            return size is not None\n"
     },
     {
       "label": "IF3-A2 the checker takes the relay's posture on an extensible constraint",
       "expects": "test_the_checker_admits_this_versions_value_set_and_no_more",
       "path": "bcir/asn1/admit.py",
-      "old": "        return _any(\n            _admits(part, value)\n            for part in (constraint.root, constraint.additions)\n            if part is not None\n        )\n",
+      "old": "        return _any(ask(part) for part in parts if part is not None)\n",
       "new": "        return True\n"
     },
     {
@@ -140,8 +141,8 @@
       "label": "IF3-F1 an open type behind CONTAINING left unbound",
       "expects": "test_an_open_type_behind_containing_is_bound_to_its_sibling",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                    self._type(spec.contained, f\"{label} CONTAINING\", around)\n",
-      "new": "                    self._type(spec.contained, f\"{label} CONTAINING\")\n"
+      "old": "            contained = self._type(node.contained, f\"{label} CONTAINING\", around)\n",
+      "new": "            contained = self._type(node.contained, f\"{label} CONTAINING\")\n"
     },
     {
       "label": "IF3-F2 an external object set reference fails the set's body",

@@ -290,9 +290,10 @@ def test_a_component_list_on_any_other_type_says_nothing_about_its_encoding():
     ):
         kind = compile_module(f"M DEFINITIONS ::= BEGIN {text} END", "x").module.types["T"]
         assert encode_per(kind, {"a": 3}).hex() == "18", text
-    # on a type still being built, where any other constraint is refused
+    # on a type still being built, which it is on once that is there
     kind = compile_module(
         f"M DEFINITIONS ::= BEGIN T ::= SEQUENCE {{ a INTEGER (0..9), t T {listed} OPTIONAL }} END",
         "x",
     ).module.types["T"]
+    assert str(kind.components[1].type.resolved().constraint) == "(WITH COMPONENTS {..., a (1..5)})"
     assert encode_per(kind, {"a": 3, "t": {"a": 4}}).hex() == "9900"  # 1 0011, 0 0100

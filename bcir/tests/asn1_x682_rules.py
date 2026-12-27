@@ -24,6 +24,7 @@ _REL = _SET + "A ::= SEQUENCE { " + _ID + ", n KLT.&id ({S}), v KLT.&Type (%s) }
 _AT = "v KLT.&Type ({S}{%s})"
 
 _ONE_SET = "a component relation constraint names one object set (X.682 10.7)"
+_INNER = "a table constraint in an inner type constraint is one this compiler does not read"
 _OUTSIDE = "an at-notation is for a component within a SEQUENCE or SET (X.682 10.10)"
 
 
@@ -84,7 +85,7 @@ NOTATION = (
     *(
         ("10.7", _REL % table, words)
         for table, words in (
-            ("{}{@id}", "an at-notation in a constraint is not read"),
+            ("{}{@id}", "expected ')', found '{'"),
             ("{S}{}", "expected '@', found '}'"),
             ("{S}{id}", "expected '@', found 'id'"),
             ("{S}{@}", "expected identifier, found '}'"),
@@ -510,12 +511,33 @@ COMPONENTS = (
     ),
 )
 
+_NO_OBJECTS = (
+    "an object set is no value, and a table constraint is one on a field of a class, written alone (X.682 8.1, "
+    "10.1)"
+)
+
 #: What a table constraint is on, and by which class (10.1, 10.4, 10.6).
 COLUMNS = (
     (
         "10.1",
         _SET + "A ::= SEQUENCE { " + _ID + ", n INTEGER ({S}{@id}) }",
-        "an at-notation in a constraint is not read",
+        _NO_OBJECTS,
+    ),
+    *(
+        (clause, _SET + body, _NO_OBJECTS)
+        for clause, body in (
+            ("10.1", "A ::= INTEGER ({S})"),
+            ("10.1", "A ::= SEQUENCE { a INTEGER } ({S})"),
+            ("10.1", "A ::= SEQUENCE ({S}) OF INTEGER"),
+            ("10.1", "A ::= SEQUENCE { a INTEGER ({S}), b NULL }"),
+            ("10.1", "Id ::= KLT.&id\nA ::= Id ({S})"),
+            ("10.1", "V INTEGER ::= {{S}}"),
+            ("8.1", "A ::= KLT.&id ({S} | 5)"),
+            ("8.1", "A ::= KLT.&id (5 | {S})"),
+            ("8.1", "A ::= KLT.&id (({S}))"),
+            ("8.1", "A ::= KLT.&id ({S}, ...)"),
+            ("8.1", "A ::= KLT.&Type ({S} | {S})"),
+        )
     ),
     *(
         ("10.4", _CLASSES + f"A ::= SEQUENCE {{ {body} }}", words)
@@ -644,6 +666,23 @@ USER = (
             (", INTEGER", "expected a type, found ','"),
         )
     ),
+    # and one that an inner type constraint puts on a component or on the elements (X.680 51.8.3) is read as well
+    (
+        "9.1",
+        "T ::= SEQUENCE OF INTEGER (0..5)\nU ::= T (WITH COMPONENT (CONSTRAINED BY {T}))",
+        None,
+    ),
+    *(
+        (
+            "9.3",
+            f"T ::= SEQUENCE {{ a INTEGER }} (WITH COMPONENTS {{a (CONSTRAINED BY {{{parameters}}})}})",
+            words,
+        )
+        for parameters, words in (
+            ("Gone", "type 'Gone' is referenced but never assigned"),
+            ("INTEGER : TRUE", "T.a: a BOOLEAN value is not a value of INTEGER"),
+        )
+    ),
     ("9.1", "A ::= INTEGER (CONSTRAINED)", "expected 'BY', found ')'"),
     ("9.1", "A ::= INTEGER (CONSTRAINED BY)", "expected '{', found ')'"),
     ("9.1", "A ::= INTEGER (BY {})", "'BY' is a reserved word, not a type"),
@@ -734,7 +773,41 @@ CONTENTS = (
             "T {X} ::= X (SIZE (2))\nA ::= T {OCTET STRING (CONTAINING INTEGER)}",
             "T {X} ::= X (CONTAINING INTEGER)\nA ::= T {OCTET STRING (SIZE (2))}",
             "T {INTEGER : n} ::= OCTET STRING (SIZE (n))\nA ::= T {5} (CONTAINING INTEGER)",
+            # a string that contains what it is in, and is still being built where the other constraint is on it
+            "S ::= OCTET STRING (CONTAINING A)\nA ::= SEQUENCE { a S (SIZE (2)) OPTIONAL }",
+            "S ::= OCTET STRING (CONTAINING A)\nA ::= SEQUENCE { a S (CONSTRAINED BY {}) OPTIONAL }",
+            "S ::= OCTET STRING (CONTAINING A)\nA ::= SEQUENCE { a S (CONTAINING A) OPTIONAL }",
+            "S ::= BIT STRING (CONTAINING A)\nR ::= [5] S\nA ::= SEQUENCE { a R (SIZE (2)) OPTIONAL }",
+            "T {X} ::= OCTET STRING (CONTAINING X)\nS ::= T {A}\nA ::= CHOICE { a S (SIZE (2)), n NULL }",
         )
+    ),
+    # nor by way of an inner type constraint (X.680 51.8.3)
+    *(
+        ("11.3", body, f"{where}: a type with a contents constraint has no other constraint")
+        for body, where in (
+            (
+                "T ::= SEQUENCE { a OCTET STRING (CONTAINING INTEGER) } (WITH COMPONENTS {a (SIZE (1..2))})",
+                "T.a",
+            ),
+            (
+                "T ::= SEQUENCE { a OCTET STRING (SIZE (1..2)) } (WITH COMPONENTS {a (CONTAINING INTEGER)})",
+                "T.a",
+            ),
+            (
+                "T ::= SEQUENCE { a OCTET STRING (ENCODED BY {2 1 1}) } (WITH COMPONENTS {a (SIZE (1..2))})",
+                "T.a",
+            ),
+            (
+                "T ::= SEQUENCE OF OCTET STRING (CONTAINING INTEGER)\nU ::= T (WITH COMPONENT (CONTAINING BOOLEAN))",
+                "U element",
+            ),
+        )
+    ),
+    # and one of its own constraint only, however often it is reached while it is built
+    (
+        "11.3",
+        "S ::= OCTET STRING (CONTAINING A)\nR ::= [5] S\nA ::= SEQUENCE { a S OPTIONAL, b [6] R OPTIONAL }",
+        None,
     ),
     *(
         ("8.1", f"A ::= OCTET STRING ({contents})", words)
@@ -866,6 +939,9 @@ UNREAD = (
         _KLI + "A ::= INSTANCE OF KLI ({I}) ({i})",
         "a second table constraint of one type is not read by this compiler",
     ),
+    # one that an inner type constraint puts on a component or an element (X.680 51.8.3)
+    ("10.1", _SET + "A ::= SEQUENCE { a KLT.&id } (WITH COMPONENTS {a ({S})})", _INNER),
+    ("10.1", _SET + "A ::= SEQUENCE (WITH COMPONENT ({S})) OF KLT.&id", _INNER),
     # a referenced component whose own type is what another field holds
     (
         "10.19",
@@ -892,7 +968,7 @@ UNREAD = (
         + ", "
         + _AT % "@.id"
         + " }}}) }",
-        "an at-notation in a constraint is not read by this compiler (X.682 10.10)",
+        "an at-notation in braces is not read by this compiler (X.682 10.10)",
     ),
     (
         "10.10",
@@ -1006,8 +1082,108 @@ SETS = (
     ),
 )
 
+#: What a module does with the types of another that are, or hold, a type a third was refused in the middle of.
+_AFTER_A_REFUSAL = {
+    "nothing": "C ::= Text",
+    "a component of it": "C ::= SEQUENCE { a Alias, t Text }",
+    "an alternative of it": "C ::= CHOICE { a Alias, n NULL }",
+    "a tag over it": "C ::= SEQUENCE { a [0] Alias }",
+    "an IMPLICIT tag over it": "C ::= SEQUENCE { a [0] IMPLICIT Alias }",
+    "a constraint on it": "C ::= SEQUENCE { a Alias (WITH COMPONENTS {..., m PRESENT}) }",
+    "a constraint on a list of it": "C ::= Many (SIZE (3))",
+    "a selection from it": "C ::= m < Pick",
+    "the components of what holds it": "C ::= SEQUENCE { COMPONENTS OF Text }",
+    "a value of what holds it": "C ::= INTEGER\nv Text ::= { b { a { t { b {} }, n 5 } } }",
+    "a value of it": "C ::= INTEGER\nv Alias ::= { t { b {} }, n 5 }",
+    "a DEFAULT of what holds it": "C ::= SEQUENCE { t Text DEFAULT { b { a { t { b {} }, n 5 } } } }",
+    "an instance over it": "T {X} ::= SEQUENCE { x X, y CHOICE { x X, n NULL } }\nC ::= T {Alias}",
+    "a tag of its own on it": "C ::= [0] Alias",
+    "a list of it under a tag": "C ::= SEQUENCE OF [0] Alias",
+    "two tags over it": "C ::= SEQUENCE { a [0] [1] Alias }",
+    "a tag over a constraint on it": "D ::= Alias (WITH COMPONENTS {..., m PRESENT})\nC ::= [0] D",
+    "an object with it": (
+        "KLS ::= CLASS { &id INTEGER UNIQUE, &T, &v &T }\nS KLS ::= {o}\nC ::= KLS.&T ({S})\n"
+        "o KLS ::= {&id 1, &T Alias, &v { t { b {} }, n 5 }}"
+    ),
+}
+
+
+def _after_a_refusal(use: str) -> tuple:
+    """Three modules that import one another, where what `Mine` refuses is a type that `Lib` holds, and `Third`
+    makes `use` of it."""
+    return (
+        _module(
+            "Lib",
+            "Text ::= SEQUENCE { b B }\nB ::= SEQUENCE { a [0] A OPTIONAL }\nAlias ::= A\n"
+            "Many ::= SEQUENCE OF A\nPick ::= CHOICE { m [1] A, k NULL }",
+            "A FROM Mine C FROM Third",
+        ),
+        _module(
+            "Mine",
+            "A ::= SEQUENCE { t Text, m BOOLEAN OPTIONAL, p Pick OPTIONAL, s Many OPTIONAL, l Alias OPTIONAL, "
+            "n INTEGER DEFAULT TRUE }",
+            "Text, Pick, Many, Alias FROM Lib",
+        ),
+        _module("Third", use, "Text, Alias, Many, Pick FROM Lib"),
+    )
+
+
+#: And what one does with such a type within the building of it, which is refused after that.
+_WITHIN_A_REFUSAL = {
+    "a constraint on it": "C ::= SEQUENCE { a [1] Alias (WITH COMPONENTS {..., m PRESENT}) OPTIONAL }",
+    "a constraint alone": "C ::= Alias (WITH COMPONENTS {..., m PRESENT})",
+    "a constraint on the elements of a list": "C ::= SEQUENCE OF Alias (WITH COMPONENTS {..., m PRESENT})",
+    "a tag over a constraint": "C ::= [3] Alias (WITH COMPONENTS {..., m PRESENT})",
+    "two tags over it": "C ::= SEQUENCE { a [1] [2] Alias OPTIONAL }",
+}
+
+
+def _within_a_refusal(use: str, tags: str) -> tuple:
+    """Three modules, where `Mine` refuses a type that holds one of `Third`'s, which makes `use` of it."""
+    return (
+        _module(
+            "Lib",
+            "Text ::= SEQUENCE { b B }\nB ::= SEQUENCE { a [0] A OPTIONAL, c [1] C OPTIONAL }\nAlias ::= A",
+            "A FROM Mine C FROM Third",
+            tags,
+        ),
+        _module(
+            "Mine",
+            "A ::= SEQUENCE { t Text, m BOOLEAN OPTIONAL, n INTEGER DEFAULT TRUE }",
+            "Text FROM Lib",
+            tags,
+        ),
+        _module("Third", use, "Alias FROM Lib", tags),
+    )
+
+
 #: Modules of which one or more is none, with the words that say so, by module.
 NO_SETS = (
+    *(
+        (
+            f"a type refused while a third module held it, with {what}, under {tags}",
+            _within_a_refusal(use, tags),
+            {
+                "Lib": "imports Mine (s/Mine), which is refused",
+                "Mine": "A.n: a BOOLEAN value is not a value of INTEGER",
+                "Third": "imports Mine (s/Mine), which is refused",
+            },
+        )
+        for tags in ("AUTOMATIC TAGS", "EXPLICIT TAGS")
+        for what, use in _WITHIN_A_REFUSAL.items()
+    ),
+    *(
+        (
+            f"a type refused while others held it, and {what}",
+            _after_a_refusal(use),
+            {
+                "Lib": "imports Mine (s/Mine), which is refused",
+                "Mine": "A.n: a BOOLEAN value is not a value of INTEGER",
+                "Third": "which is refused",
+            },
+        )
+        for what, use in _AFTER_A_REFUSAL.items()
+    ),
     (
         "a set of the same name in another module",
         (
@@ -1052,6 +1228,41 @@ NO_SETS = (
             _module("Mine", "A ::= Short (CONTAINING INTEGER)", "Short FROM Lib"),
         ),
         {"Mine": "a type with a contents constraint has no other constraint"},
+    ),
+    (
+        "a second constraint on a string another module is still building",
+        (
+            _module(
+                "Lib",
+                "Text ::= OCTET STRING (CONTAINING B)\nB ::= SEQUENCE { a A OPTIONAL }",
+                "A FROM Mine",
+            ),
+            _module("Mine", "A ::= Text (SIZE (2))", "Text FROM Lib"),
+        ),
+        {
+            "Lib": "imports Mine (s/Mine), which is refused",
+            "Mine": "a type with a contents constraint has no other constraint",
+        },
+    ),
+    (
+        "a constraint that waits for its type, which another module asks for first",
+        (
+            _module(
+                "Lib",
+                "T ::= SEQUENCE { n INTEGER (0..9), b C OPTIONAL }\n"
+                "C ::= T (WITH COMPONENTS {..., n (12)})\nW ::= SEQUENCE { v V }",
+                "V FROM Mine",
+            ),
+            _module(
+                "Mine",
+                "V ::= INTEGER\nU ::= SEQUENCE { t T, c C (WITH COMPONENTS {..., b ABSENT}) }",
+                "T, C FROM Lib",
+            ),
+        ),
+        {
+            "Lib": "C.n: constraint (12) names 12, which the type it is applied to does not have",
+            "Mine": "imports Lib (s/Lib), which is refused",
+        },
     ),
     (
         "a template of another module whose at-notation goes to nothing",

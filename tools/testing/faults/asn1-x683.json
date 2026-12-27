@@ -372,7 +372,7 @@
   },
   {
    "label": "PM-50 a set handed on for one of another type",
-   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
    "old": "                _hold_mapping(\"each value of the set\", passed, governor, where)\n",
    "new": "                pass\n"
@@ -386,7 +386,7 @@
   },
   {
    "label": "PM-52 a set's actual held to nothing",
-   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        self._read_constraints(governor, [element], where)\n\n        def contained",
    "new": "\n        def contained"
@@ -500,7 +500,7 @@
    "label": "PM-68 an actual nothing asks for never built",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                self._built_actual(binding.actual)  # one that only a constraint kept as text names\n",
+   "old": "                self._built_actual(binding.actual)  # one that perhaps only an exception names\n",
    "new": "                pass\n"
   },
   {

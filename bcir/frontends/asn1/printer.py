@@ -138,7 +138,7 @@ def _constraint(node) -> str:
         return "(" + " ".join(parts) + ")"
     if isinstance(node, ast.UserDefinedConstraintNode):  # X.682 9.1, kept as its tokens
         # a node made without them prints the braces it has to have: `{}`'s tokens render `{ }`
-        return f"(CONSTRAINED BY {node.raw or '{ }'})"
+        return f"(CONSTRAINED BY {node.raw})"
     if isinstance(node, ast.TableConstraintNode):  # one after another constraint of its field
         return _table(node).strip()
     return str(node)

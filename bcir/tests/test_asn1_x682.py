@@ -124,7 +124,7 @@ def test_modules_that_are_none_are_refused_in_any_order():
                 row = found[f"s/{name}"]
                 assert (row["status"] == "compiled") == (name not in words), (what, name, row)
                 assert words.get(name, "") in row.get("message", ""), (what, name, row)
-    assert len(x682.NO_SETS) >= 5
+    assert len(x682.NO_SETS) >= 20
 
 
 # --- 10.7 to 10.15: which component a relation is with ---------------------------------------------------------------
@@ -248,25 +248,42 @@ def _uper(kind, value) -> str:
     return encode_per(kind, value, variant=PerVariant.UNALIGNED).hex()
 
 
-def test_a_constraint_no_encoding_sees_ends_the_extensibility_of_those_before_it():
-    """X.691 10.3.20 of the constraints this standard defines: what they allow is not in an encoding, and that they come
-    last is, for the type is then no longer extensible."""
+def test_only_a_subtype_constraint_ends_the_extensibility_of_those_before_it():
+    """X.680 50.11 is a rule of subtype constraints, and its NOTE says that a type a general constraint is applied
+    to stays as extensible as it was. A subtype constraint that no encoding shows ends it all the same (X.691
+    10.3.20). OTP 25's compiler and pycrate 0.8.1 write the octets of the general ones so too."""
     five = {"a": 5}
     for of, octets in (
         ("INTEGER (0..7)", "a0"),
         ("INTEGER (0..7, ...)", "50"),
         ("INTEGER (0..7) (CONSTRAINED BY {})", "a0"),
-        ("INTEGER (0..7, ...) (CONSTRAINED BY {})", "a0"),
+        ("INTEGER (0..7, ...) (CONSTRAINED BY {})", "50"),
         ("INTEGER (CONSTRAINED BY {}) (0..7, ...)", "50"),
-        ("KLF.&id (0..7, ...) ({F})", "a0"),
+        ("INTEGER (0..7, ...) (CONSTRAINED BY {}) (0..7)", "a0"),
+        ("KLF.&id (0..7, ...) ({F})", "50"),
         ("KLF.&id ({F}) (0..7, ...)", "50"),
         ("KLF.&id ({F})", "0105"),
+        # the values of an object set's field: a type under a table constraint (X.681 15.7)
+        ("INTEGER (0..7, ...) (F.&id)", "a0"),
+        ("INTEGER (0..7, ...) (5 | F.&id)", "a0"),
     ):
         kind = _types(
             "KLF ::= CLASS { &id INTEGER }\nF KLF ::= {{&id 5} | {&id 6}}\n"
             f"A ::= SEQUENCE {{ a {of} }}"
         )["A"]
         assert _uper(kind, five) == octets, of
+    for of, value, octets in (
+        # 0, 01, then 1100001 and 1100010; without the 0 where the type is extensible no more
+        ("IA5String (SIZE (1..4, ...))", "ab", "387100"),
+        ("IA5String (SIZE (1..4, ...)) (CONSTRAINED BY {})", "ab", "387100"),
+        ('IA5String (SIZE (1..4, ...)) (PATTERN "[a-z]*")', "ab", "70e2"),
+        ('IA5String (SIZE (1..4, ...)) (FROM ("a".."z"), ...)', "ab", "70e2"),
+        # 0, 01, then 1 and 0; and 00, then 1
+        ("SEQUENCE (SIZE (1..4, ...)) (CONSTRAINED BY {}) OF BOOLEAN", [True, False], "30"),
+        ("SEQUENCE (SIZE (1..4, ...)) (WITH COMPONENT (TRUE | FALSE)) OF BOOLEAN", [True], "20"),
+    ):
+        kind = _types(f"A ::= SEQUENCE {{ a {of} }}")["A"]
+        assert _uper(kind, {"a": value}) == octets, (of, _uper(kind, {"a": value}))
 
 
 def test_a_string_of_a_module_that_has_no_notation_has_the_constraint_of_its_type():

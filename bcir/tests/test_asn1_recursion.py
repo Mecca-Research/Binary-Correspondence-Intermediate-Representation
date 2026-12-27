@@ -22,13 +22,20 @@ Every test here was RED on the parent and states the property, not the repair.
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
+import random
 from unittest import mock
 
 from bcir.asn1 import encode_plan, jer, jer_plan, oer, per, xer
-from bcir.asn1.schema import MAX_RECURSION, SequenceOf, Primitive
-from bcir.asn1.tags import Asn1Error, Universal
+from bcir.asn1.codec import Strictness
+from bcir.asn1.schema import MAX_RECURSION, Primitive, Reference, SequenceOf
+from bcir.asn1.tags import Asn1Error, TagClass, Universal
+from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module
+from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.lower import Lowerer, containment_graph
+from bcir.tests import asn1_subtype_gen as sg
 
 _SOURCE = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
   Node ::= SEQUENCE { label INTEGER (0..255), children SEQUENCE (SIZE (0..4)) OF Node }
@@ -401,6 +408,71 @@ def test_a_recursive_reference_carries_its_types_assigned_tag():
     choice = {"u": ("u", ("a", 3))}
     assert module.encode("HU", choice).hex() == "300766056603020103"
     assert module.decode("HU", module.encode("HU", choice)) == choice
+
+
+def test_the_tags_over_a_reference_to_a_reference_are_those_of_x690_8_14():
+    """X.690 8.14.3 and 8.14.4: an EXPLICIT tag is around the encoding of what it is on, and an IMPLICIT one is in the
+    place of the tag which that begins with, constructed where that is. So it is over any chain of references, whose
+    first tag is told before there is a value."""
+    number = Primitive(Universal.INTEGER, "INTEGER")
+    for kind, value in ((number, 5), (SequenceOf(number, "L"), [5])):
+        for ways in itertools.product((None, "IMPLICIT", "EXPLICIT"), repeat=4):
+            names, octets = {"T0": kind}, encode_tlv(kind.encode(value))
+            for at, way in enumerate(ways):
+                tags = () if way is None else ((TagClass.CONTEXT, at, way == "EXPLICIT"),)
+                names[f"T{at + 1}"] = Reference(f"T{at}", names, tags=tags)
+                if way == "EXPLICIT":
+                    octets = bytes((0xA0 | at, len(octets))) + octets
+                elif way == "IMPLICIT":
+                    octets = bytes((0x80 | octets[0] & 0x20 | at,)) + octets[1:]
+            made = names["T4"]
+            assert encode_tlv(made.encode(value)) == octets, ways
+            assert made.base_tag() == decode_one(octets).tag, ways
+            assert made.decode(decode_one(octets), strictness=Strictness.DER) == value, ways
+
+
+def _ring(node, way: tuple = (), done: set | None = None) -> list | None:
+    """What of `node`, a type, leads back to itself through everything that a type holds, an object set's rows and
+    what a constraint names with it, if no reference is on the way there."""
+    done = set() if done is None else done
+    if isinstance(node, dict):
+        held = node.values()
+    elif isinstance(node, (tuple, list)):
+        held = node
+    elif dataclasses.is_dataclass(node):
+        held = [getattr(node, field.name) for field in dataclasses.fields(node)]
+    else:
+        return None  # a reference, or no part of a type
+    if any(node is one for one in way):
+        return [type(one).__name__ for one in way]
+    if id(node) in done:
+        return None
+    rings = (_ring(one, (*way, node), done) for one in held)
+    found = next((ring for ring in rings if ring is not None), None)
+    done.add(id(node))
+    return found
+
+
+def test_a_type_leads_back_to_itself_only_through_a_reference():
+    """Each rail counts how deep a value nests where it follows a `Reference`, and a tool that walks a type ends there.
+    So one is on every ring: the front end puts it where a type is met while it is being built, or where the type of an
+    object is one that its own set constrains."""
+    rng, asked = random.Random(417), 0
+    for body in sg.RINGS:
+        lines = body.split("\n")
+        for _ in range(8):
+            text = _module("\n".join(rng.sample(lines, len(lines))))
+            for name, kind in compile_module(text, "ring").module.types.items():
+                assert _ring(kind) is None, (text, name, _ring(kind))
+    for gen in sg.subtype_modules(60, 418):
+        try:
+            types = compile_module(gen.text, "drawn").module.types
+        except (Asn1SemanticError, Asn1SyntaxError):
+            continue
+        for name, kind in types.items():
+            assert _ring(kind) is None, (gen.text, name, _ring(kind))
+            asked += 1
+    assert asked > 100, asked
 
 
 def test_a_contained_subtype_naming_an_alias_of_a_recursive_type_is_that_type():

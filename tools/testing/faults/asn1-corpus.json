@@ -115,7 +115,7 @@
    "label": "AC13 a constraint leaves the inventory",
    "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "    head = f\"{cls}[{_tag(getattr(kind, 'tags', ()))}]\" + (\n        \"\" if constraint is None else f\"({constraint})\"\n    )\n",
+   "old": "    head = f\"{cls}[{_tag(getattr(kind, 'tags', ()))}]\" + (\n        \"\" if constraint is None else f\"({constraint}){beyond(constraint)}\"\n    )\n",
    "new": "    head = f\"{cls}[{_tag(getattr(kind, 'tags', ()))}]\"\n"
   },
   {

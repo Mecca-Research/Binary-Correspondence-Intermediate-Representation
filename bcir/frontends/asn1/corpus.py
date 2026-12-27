@@ -33,6 +33,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
+from bcir.asn1 import constraints as _constraints
 from bcir.asn1.values import real_key
 
 __all__ = [
@@ -241,6 +242,26 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
                 active.discard(key)
         return f"{label}#{memo[key]}"
 
+    def cell(v) -> str:
+        """A cell of an object set's table: a type by its shape, a value or a value set by its content."""
+        if isinstance(v, s.Asn1Type):
+            return sub(v)
+        return _value(v) + (beyond(v) if isinstance(v, _constraints.Constraint) else "")
+
+    def among(column, extensible: bool) -> str:
+        return f"in{'+' if extensible else ''}{{{','.join(sorted(map(cell, column)))}}}"
+
+    def beyond(constraint) -> str:
+        """What the text of a constraint only names: the shape of each type in it (X.680 51.6, X.682 11),
+        and what each element that takes its values from objects takes (X.681 15.7, 15.8)."""
+        out = ""
+        for element in _constraints.elements(constraint):
+            if isinstance(element, _constraints.OfType) and element.type is not None:
+                out += f"<{sub(element.type)}>"
+            elif isinstance(element, _constraints.FromObjects):
+                out += among(element.column, element.extensible)
+        return out
+
     def related(of, field: str, table) -> str:
         """What an open type, or the `Relation` of a value field, is related to and by which table
         (X.682 10): the components, each with a `^` for every SEQUENCE or SET that its at-notation goes
@@ -250,11 +271,7 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
         rows = ""
         if table is not None:
             cells = sorted(
-                ";".join(
-                    f"{f}={sub(v) if isinstance(v, s.Asn1Type) else _value(v)}"
-                    for f, v in sorted(row.items())
-                )
-                for row in table.rows
+                ";".join(f"{f}={cell(v)}" for f, v in sorted(row.items())) for row in table.rows
             )
             unique = f"[{','.join(table.identifiers)}]" if table.identifiers else ""
             rows = f"{table.object_class}{unique}{'+' if table.extensible else ''}"
@@ -264,17 +281,18 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
         return f"{field}<{paths}:{','.join(of.governing_fields)}>{rows}"
 
     cls = type(kind).__name__
-    constraint = getattr(kind, "constraint", None)
+    # What a constraint makes of a type that contains it is told by the reference to it alone.
+    under = kind.resolved() if isinstance(kind, s.Reference) and kind.narrowed else kind
+    constraint = getattr(under, "constraint", None)
     head = f"{cls}[{_tag(getattr(kind, 'tags', ()))}]" + (
-        "" if constraint is None else f"({constraint})"
+        "" if constraint is None else f"({constraint}){beyond(constraint)}"
     )
     # A value field under a table constraint: the column its value is to be in (X.682 10.6), and what
     # selects its rows, which no encoding sees, so that a wrong one was invisible here.
-    column = getattr(kind, "table_values", None)
+    column = getattr(under, "table_values", None)
     if column is not None:
-        cells = ",".join(sorted(map(_value, column)))
-        head += f"in{'+' if kind.table_extensible else ''}{{{cells}}}"
-        of = kind.table_relation
+        head += among(column, under.table_extensible)
+        of = under.table_relation
         head += f"by {related(of, of.field, of.table)} " if of is not None else ""
     if isinstance(kind, s.Reference):
         return f"{head}->{kind.target_name}"

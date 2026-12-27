@@ -32,9 +32,10 @@ What it holds a value to:
   selects rows (`table_relation`, §10.19), the value is in the column of those (§10.20), and with an
   extension marker too if a related component is of an identifier field: no two objects of the set
   have one identifier, whoever adds them, so that the row is all there is (`ObjectSetTable.complete`).
-  An element the model does not evaluate (a PATTERN, a WITH COMPONENT) is a violation naming it
-  wherever a value turns on it; `WITH COMPONENTS` on a SEQUENCE, SET or CHOICE is not in the
-  lowered model at all, so the type checked is the one without it;
+  An inner type constraint is asked of the parts of a value, by what it says of each (§51.8), and
+  a type constraint on an open type of what its octets are (§51.6). An element that the model does
+  not evaluate (a PATTERN, a SETTINGS, a range of times) is a violation naming it wherever a value
+  turns on it. A user-defined constraint is a form of comment (X.682 §9 NOTE 1), and says nothing here;
 * each character string type's repertoire (X.680 §41, Table 10) and each time type's syntax
   and calendar (§46-§47, §38's DATE, TIME-OF-DAY and DATE-TIME);
 * an enumeration's root and additions; an object identifier's first two arcs (§32.11, X.690
@@ -57,11 +58,15 @@ type or a string contains compared as that and not as one rule's octets).
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from decimal import Decimal
 from typing import NamedTuple
 
 from . import constraints as _c
 from .codec import NULL, Oid, RelativeOid
+from .constraints import all_of as _all
+from .constraints import any_of as _any
+from .constraints import not_so as _not
 from .pdv import reference_violation
 from .schema import (
     DER,
@@ -88,6 +93,7 @@ from .schema import (
     placed,
     read_contents,
     related_defaults,
+    resolve,
     settled_bits,
     string_octets,
     told_type,
@@ -161,114 +167,77 @@ _STRING_TYPES = frozenset(
 # --- constraints -------------------------------------------------------------------------------
 
 
-def _size_of(value) -> int | None:
-    """X.680 §51.5.3-§51.5.4: a bit string's size is its number of BITS, a string's its number
-    of characters, an octet string's its octets, a collection's its elements."""
-    if isinstance(value, BitString):
-        return value.bit_length
-    if isinstance(value, (str, bytes, bytearray, list, tuple)):
-        return len(value)
-    return None
+def _same(want, value, kind: Asn1Type | None, rule: Carrier) -> bool | None:
+    """Whether `value`, of the type `kind` and with the octets of `rule` in it, is `want`, a value that the
+    module gives. None where it has parts, is not `want` as it stands, and no `kind` says whether
+    two such values are one."""
+    if kind is not None and not isinstance(kind, Primitive):
+        return _one_value(kind, (want, _written(rule)), (value, rule))
+    if _same_single(want, value):
+        return True
+    if kind is not None:
+        return _one_value(kind, (want, _written(rule)), (value, rule))
+    return None if isinstance(value, (dict, list)) else False
 
 
-def _any(answers) -> bool | None:
-    """Whether one of `answers` is yes: None when only an answer nobody has could say so."""
-    found: bool | None = False
-    for answer in answers:
-        if answer:
-            return True
-        if answer is None:
-            found = None
-    return found
+#: What `_by_operands` answers of an element, which is no set operation.
+_ELEMENT = object()
 
 
-def _all(answers) -> bool | None:
-    """Whether every one of `answers` is yes, None as in `_any`."""
-    held: bool | None = True
-    for answer in answers:
-        if answer is None:
-            held = None
-        elif not answer:
-            return False
-    return held
-
-
-def _not(answer: bool | None) -> bool | None:
-    return None if answer is None else not answer
-
-
-def _admits(constraint, value) -> bool | None:
-    """Whether `value` is in THIS version's value set of `constraint`: `Extensible` admits its
-    root and its additions (`known`), never everything (`permits` is the relay's question).
-
-    None when that turns on an element the model does not evaluate (`constraints.Unmodelled`): a
-    value inside `SIZE (1..4)` is a value of `SIZE (1..4) | PATTERN "a*"` whatever the pattern
-    says, one outside it may be, and of `SIZE (1..4) ^ PATTERN "a*"` it is the other way round."""
+def _by_operands(constraint, ask):
+    """Whether a value is in the set that `constraint`, a set operation, makes, by what `ask` says of each
+    of its operands (X.680 50.1): `_ELEMENT` where it is none. `Extensible` admits its root and its
+    additions, THIS version's values, never everything (`permits` is the relay's question)."""
     if constraint is None:
         return True
     if isinstance(constraint, _c.Extensible):
-        return _any(
-            _admits(part, value)
-            for part in (constraint.root, constraint.additions)
-            if part is not None
-        )
+        parts = (constraint.root, constraint.additions)
+        return _any(ask(part) for part in parts if part is not None)
     if isinstance(constraint, _c.Union):
-        return _any(_admits(part, value) for part in constraint.parts)
+        return _any(ask(part) for part in constraint.parts)
     if isinstance(constraint, _c.Intersection):
-        return _all(_admits(part, value) for part in constraint.parts)
+        return _all(ask(part) for part in constraint.parts)
     if isinstance(constraint, _c.Except):
-        base = constraint.base is None or _admits(constraint.base, value)
-        return _all((base, _not(_admits(constraint.excluded, value))))
-    if isinstance(constraint, _c.FromObjects):
-        return constraint.extensible or _in_column(constraint.column, value)
-    if isinstance(constraint, _c.Unmodelled):
-        return None
-    if isinstance(constraint, _c.Size):
-        size = _size_of(value)
-        return False if size is None else _admits(constraint.inner, size)
-    if isinstance(constraint, _c.PermittedAlphabet):
-        if not isinstance(value, str):
-            return False
-        return _all(_char_admits(constraint.inner, ch) for ch in value)
-    if isinstance(constraint, _c.SingleValue):
-        return _same_single(constraint.value, value)
-    if isinstance(constraint, _c.RealComponents):
-        return isinstance(value, (float, Decimal)) and constraint.known(value)
-    if isinstance(constraint, _c.ValueRange):
-        return constraint.permits(value)
-    raise Asn1Error(f"no admission rule for the constraint {type(constraint).__name__}")
-
-
-def _in_column(cells, value, kind: Asn1Type | None = None, rule: Carrier = DER) -> bool | None:
-    """X.682 10.6 b, c: whether `value` is in one of `cells`, a column of an associated table: a value,
-    or a value set as the constraint its values meet. None as in `_admits`, and where `value` has parts,
-    is no cell as it stands, and no `kind` says whether two such values are one. The octets that such a
-    value has in it are those of `rule`."""
-
-    def meets(cell) -> bool | None:
-        if isinstance(cell, _c.Constraint):
-            return _admits(cell, value)
-        if _same_single(cell, value):
-            return True
-        if kind is not None:
-            return _one_value(kind, (cell, _written(rule)), (value, rule))
-        return None if isinstance(value, (dict, list)) else False
-
-    return _any(map(meets, cells))
-
-
-def _outside(constraint, value) -> str | None:
-    """What keeps `value` from being a known value of `constraint`, None when it is one: that it is
-    outside, or that the answer is an element's this checker does not evaluate, named."""
-    answer = _admits(constraint, value)
-    if answer:
-        return None
-    if answer is None:
-        return (
-            f"within {constraint} only if {_unevaluated(constraint)} admits it, which this "
-            f"checker does not evaluate"
+        # what the two extension roots leave, and what they leave with the additions of each (50.5)
+        root = _c.without_extension(constraint)
+        return _any(
+            _all((each.base is None or ask(each.base), _not(ask(each.excluded))))
+            for each in ((root,) if root is constraint else (root, constraint))
         )
-    return f"outside the constraint {constraint}"
+    return _ELEMENT
+
+
+def size_admits(constraint, size: int) -> bool | None:
+    """Whether a list of `size` elements is in the value set of `constraint`, None where that turns on
+    what the elements are."""
+    answer = _by_operands(constraint, lambda part: size_admits(part, size))
+    if answer is not _ELEMENT:
+        return answer
+    return _Walk(DER).admits(constraint.inner, size) if isinstance(constraint, _c.Size) else None
+
+
+def said_of(listed: "_c.WithComponents", kind: Asn1Type) -> dict[str, tuple]:
+    """What an inner type constraint says of each component of `kind`, a SEQUENCE, a SET or a CHOICE, by
+    its name: the constraint on its value, or None, and whether it is to be there, or None.
+
+    PRESENT and ABSENT say that themselves. A list that does not begin with `...` says ABSENT too of
+    each component it leaves out that can be constrained to be, which is one marked OPTIONAL, and
+    every alternative of a CHOICE; and PRESENT of an OPTIONAL one it has without a word (X.680
+    51.8.7, 51.8.10)."""
+    chosen = isinstance(kind, Choice)
+    given = {name: (inner, word) for name, inner, word in listed.components}
+    said = {}
+    for comp in flat_components(kind.alternatives if chosen else kind.components):
+        inner, word = given.get(comp.name, (None, None))
+        there = {"PRESENT": True, "ABSENT": False}.get(word)
+        if word is None and not listed.partial:
+            optional = not chosen and (comp.origin or comp).optional
+            if comp.name not in given and (chosen or optional):
+                there = False
+            elif optional:
+                there = True
+        said[comp.name] = inner, there
+    return said
 
 
 def _unevaluated(constraint) -> str:
@@ -280,6 +249,14 @@ def _unevaluated(constraint) -> str:
             stack.extend(cell for cell in node.column if isinstance(cell, _c.Constraint))
         elif isinstance(node, _c.Unmodelled):
             return node.text
+        elif isinstance(node, _c.WithComponents):
+            stack.extend(inner for _, inner, _ in reversed(node.components) if inner is not None)
+        elif isinstance(node, _c.WithComponent) and node.inner is not None:
+            stack.append(node.inner)
+        elif isinstance(node, _c.OfType):  # an element of what constrains that type
+            within = getattr(resolve(node.type), "constraint", None)
+            if within is not None:
+                stack.append(within)
         elif isinstance(node, (_c.Union, _c.Intersection)):
             stack.extend(reversed(node.parts))
         elif isinstance(node, _c.Extensible):
@@ -299,54 +276,6 @@ def _same_single(want, value) -> bool:
     if isinstance(want, (float, Decimal)) and isinstance(value, (float, Decimal)):
         return _Real(want) == _Real(value)
     return want == value
-
-
-def _char_admits(inner, ch: str) -> bool | None:
-    """X.680 §51.7: FROM's element set is written in the parent string's notation, so a single
-    value names a SET OF characters (`FROM ("ABC")`) and a range runs between two one-character
-    strings (`FROM ("A".."Z")`). None as in `_admits`."""
-    if isinstance(inner, _c.Extensible):
-        return _any(
-            _char_admits(part, ch) for part in (inner.root, inner.additions) if part is not None
-        )
-    if isinstance(inner, _c.Union):
-        return _any(_char_admits(part, ch) for part in inner.parts)
-    if isinstance(inner, _c.Intersection):
-        return _all(_char_admits(part, ch) for part in inner.parts)
-    if isinstance(inner, _c.Except):
-        # The alphabet is the characters of the strings that are left, so excluding "Q" from
-        # "A".."Z" takes the Q away, and from "QR" takes nothing: "QR" still has it. Where a
-        # longer string is written on either side, only the strings could say.
-        base = inner.base is None or _char_admits(inner.base, ch)
-        excluded = _char_admits(inner.excluded, ch)
-        if excluded and not (_one_character(inner.base) and _one_character(inner.excluded)):
-            excluded = None
-        return _all((base, _not(excluded)))
-    if isinstance(inner, _c.Unmodelled):
-        return None
-    if isinstance(inner, _c.SingleValue):
-        return isinstance(inner.value, str) and ch in inner.value
-    if isinstance(inner, _c.ValueRange):
-        low, high = inner.lower, inner.upper
-        if low is None and high is None:
-            return True  # every value of the parent type: a contained subtype with no constraint
-        if not (isinstance(low, str) and isinstance(high, str) and len(low) == len(high) == 1):
-            return False
-        start = ord(low) + (1 if inner.lower_open else 0)
-        stop = ord(high) - (1 if inner.upper_open else 0)
-        return start <= ord(ch) <= stop
-    if isinstance(inner, _c.Size):
-        return True  # a SIZE inside FROM constrains the string, which the outer walk checks
-    raise Asn1Error(f"no alphabet rule for the constraint {type(inner).__name__}")
-
-
-def _one_character(inner) -> bool:
-    """Whether every string `inner` writes has one character, so its strings are its characters."""
-    if isinstance(inner, _c.SingleValue):
-        return isinstance(inner.value, str) and len(inner.value) == 1
-    if isinstance(inner, (_c.Union, _c.Intersection)):
-        return all(_one_character(part) for part in inner.parts)
-    return isinstance(inner, _c.ValueRange) and isinstance(inner.lower, str)
 
 
 # --- the walk ----------------------------------------------------------------------------------
@@ -382,17 +311,22 @@ def _leads_to(kind, value, names: tuple[str, ...]) -> tuple[Asn1Type, object] | 
 
 class _Walk:
     def __init__(self, rule: Carrier) -> None:
-        self.out: list[str] = []
+        #: What is wrong with the value, each with whether that is sure, or turns on an element that
+        #: this checker does not evaluate.
+        self.out: list[tuple[str, bool]] = []
         self.depth = 0
         #: Whose the octets are, of open types and of contents, where the walk now is.
         self.rule = rule
         #: Why octets are a value of none of several types, and where that was asked first (`typed`).
-        self.judged: dict[tuple, tuple[str, str | None]] = {}
+        self.judged: dict[tuple, tuple[str, tuple[str, bool] | None]] = {}
+        #: Whether a value meets an inner type constraint, with the value, which is kept from being
+        #: another's place while its place stands for it here (`parts_meet`).
+        self.met: dict[tuple, tuple[object, bool | None]] = {}
 
-    def fail(self, path: str, message: str) -> None:
-        self.out.append(f"{path or '<root>'}: {message}")
+    def fail(self, path: str, message: str, sure: bool = True) -> None:
+        self.out.append((f"{path or '<root>'}: {message}", sure))
 
-    def found(self, check) -> list[str]:
+    def found(self, check) -> list[tuple[str, bool]]:
         """What `check()` finds, apart."""
         kept, self.out = self.out, []
         try:
@@ -400,6 +334,146 @@ class _Walk:
             return self.out
         finally:
             self.out = kept
+
+    # -- constraints --
+
+    def admits(self, constraint, value, kind: Asn1Type | None = None) -> bool | None:
+        """Whether `value` is in the value set of `constraint` that THIS version has. `kind` is the type
+        of the value, which says when two values with parts are one.
+
+        None when that turns on an element the model does not evaluate (`constraints.Unmodelled`): a
+        value inside `SIZE (1..4)` is a value of `SIZE (1..4) | PATTERN "a*"` whatever the pattern
+        says, one outside it may be, and of `SIZE (1..4) ^ PATTERN "a*"` it is the other way round."""
+        answer = _by_operands(constraint, lambda part: self.admits(part, value, kind))
+        if answer is not _ELEMENT:
+            return answer
+        if isinstance(constraint, _c.FromObjects):
+            return constraint.extensible or self.in_column(constraint.column, value, kind)
+        if isinstance(constraint, _c.Unmodelled):
+            return None
+        if isinstance(constraint, _c.Unevaluated):
+            return self.parts_meet(constraint, value, kind)
+        if isinstance(constraint, _c.Size):
+            size = _c.size_of(value)
+            return False if size is None else self.admits(constraint.inner, size)
+        if isinstance(constraint, _c.PermittedAlphabet):
+            if not isinstance(value, str):
+                return False
+            return _all(_c.character_admitted(constraint.inner, ch) for ch in set(value))
+        if isinstance(constraint, _c.SingleValue):
+            return _same(constraint.value, value, kind, self.rule)
+        if isinstance(constraint, _c.RealComponents):
+            return isinstance(value, (float, Decimal)) and constraint.known(value)
+        if isinstance(constraint, _c.ValueRange):
+            return constraint.permits(value)
+        raise Asn1Error(f"no admission rule for the constraint {type(constraint).__name__}")
+
+    def in_column(self, cells, value, kind: Asn1Type | None = None) -> bool | None:
+        """X.682 10.6 b, c: whether `value`, of the type `kind`, is in one of `cells`, a column of an
+        associated table: a value, or a value set as the constraint its values meet. None as in
+        `admits` and in `_same`."""
+        return _any(
+            self.admits(cell, value, kind)
+            if isinstance(cell, _c.Constraint)
+            else _same(cell, value, kind, self.rule)
+            for cell in cells
+        )
+
+    def parts_meet(self, constraint, value, kind: Asn1Type) -> bool | None:
+        """Whether the parts of `value`, a value of `kind`, or the value that its octets are an encoding of,
+        are what an inner type constraint or a type constraint says of them (X.680 51.6, 51.8), None as
+        in `admits`.
+
+        It is asked once of each value. A string in a string, each under two constraints that say what it
+        contains, would be read 2^n times for n of them."""
+        whole = value if isinstance(value, (bytes, BitString)) else id(value)
+        key = (id(constraint), self.rule, whole)
+        if key not in self.met:
+            if isinstance(constraint, _c.WithComponents):
+                answer = _all(self.listed(constraint, value, kind))
+            elif isinstance(constraint, _c.WithComponent):
+                answer = _all(self.part(constraint.inner, one, kind.element) for one in value)
+            elif isinstance(constraint, _c.Containing):
+                of, by = constraint.type, constraint.encoded_by
+                string = replace(kind, constraint=None, contains=of, encoded_by=by)
+                answer = self.is_one(string, value)
+            else:
+                answer = self.is_of(constraint.type, value)
+            self.met[key] = value, answer
+        return self.met[key][1]
+
+    def listed(self, constraint, value, kind: Asn1Type):
+        """What `constraint`, a `WithComponents`, says of each component of `value` in turn: whether it is as
+        that says. One left out has its DEFAULT as if given (X.680 25.12); of one that is absent the
+        constraint on its value says nothing."""
+        said = said_of(constraint, kind)
+        if isinstance(kind, Choice):
+            chosen, held = value
+            for alt in flat_components(kind.alternatives):
+                inner, there = said[alt.name]
+                yield there is None or there == (alt.name == chosen)
+                if alt.name == chosen:
+                    yield self.part(inner, held, alt.type)
+            return
+        for comp in flat_components(kind.components):
+            inner, there = said[comp.name]
+            yield there is None or there == (comp.name in value)
+            if comp.name in value:
+                yield self.part(inner, value[comp.name], comp.type)
+            elif comp.has_default and inner is not None:
+                kept, self.rule = self.rule, _written(self.rule)
+                try:
+                    yield self.part(inner, comp.default, comp.type)
+                finally:
+                    self.rule = kept
+
+    def part(self, inner, value, kind: Asn1Type) -> bool | None:
+        """Whether `value`, a component or an element of the type `kind`, meets the constraint `inner` that
+        an inner type constraint has for it. It applies to the type's extension root alone (50.11);
+        that the value is one of the type at all is said elsewhere."""
+        if inner is None:
+            return True
+        kind = resolve(kind)
+        own = getattr(kind, "constraint", None)
+        if own is not None and self.admits(_c.without_extension(own), value, kind) is False:
+            return False
+        return self.admits(inner, value, kind)
+
+    def is_one(self, kind: Asn1Type, value) -> bool | None:
+        """Whether `value` is one of `kind`, None as in `admits`."""
+        found = self.found(lambda: self.check(kind, value, "", None))
+        return not found or (False if any(sure for _said, sure in found) else None)
+
+    def is_of(self, of: Asn1Type, value) -> bool | None:
+        """Whether `value`, an open type's, is one of the type `of`."""
+        if isinstance(value, Contained):
+            return self.is_one(of, value.value)
+        try:
+            inner = self.rule.decode(of, bytes(value))
+        except Asn1Error:
+            return False
+        return self.is_one(of, inner)
+
+    def within(self, kind: Asn1Type, value, path: str, said: str) -> None:
+        """X.680 49.7: `value`, `said` in a message, is one that the constraint on its type `kind` has, or
+        what keeps it from being a known one: that it is outside, or that the answer is an element's
+        that this checker does not evaluate, named."""
+        try:
+            answer = self.admits(kind.constraint, value, kind)
+        except Asn1Error as exc:
+            self.fail(path, f"{kind.name}: {exc}")
+            return
+        if answer is None:
+            self.fail(
+                path,
+                f"{kind.name}: {said} is within {kind.constraint} only if "
+                f"{_unevaluated(kind.constraint)} admits it, which this checker does not evaluate",
+                sure=False,
+            )
+        elif not answer:
+            self.fail(path, f"{kind.name}: {said} is outside the constraint {kind.constraint}")
+
+    # -- types --
 
     def under(self, rule: Carrier, kind: Asn1Type, value, path: str, around) -> None:
         """`check`, of a value whose octets are `rule`'s."""
@@ -430,14 +504,17 @@ class _Walk:
         found = len(self.out)
         if isinstance(kind, Primitive):
             self.primitive(kind, value, path, around)
-        elif isinstance(kind, (Sequence, Set)):
-            self.record(kind, value, path, around)
         elif isinstance(kind, (SequenceOf, SetOf)):
             self.collection(kind, value, path, around)
-        elif isinstance(kind, Choice):
-            self.choice(kind, value, path, around)
-        elif isinstance(kind, OpenType):
-            self.open_type(kind, value, path, around)
+        elif isinstance(kind, (Sequence, Set, Choice, OpenType)):
+            if isinstance(kind, Choice):
+                self.choice(kind, value, path, around)
+            elif isinstance(kind, OpenType):
+                self.open_type(kind, value, path, around)
+            else:
+                self.record(kind, value, path, around)
+            if kind.constraint is not None and len(self.out) == found:
+                self.within(kind, value, path, "the value")
         else:
             self.fail(path, f"{type(kind).__name__}: no value model in this checker")
         if getattr(kind, "table_values", None) is not None and len(self.out) == found:
@@ -485,8 +562,7 @@ class _Walk:
             row
             for row in relation.table.rows
             if all(
-                f in row and _in_column((row[f],), v, of, self.rule) is not False
-                for f, of, v in wanted
+                f in row and self.in_column((row[f],), v, of) is not False for f, of, v in wanted
             )
         ]
         if not rows and not relation.table.extensible:
@@ -497,12 +573,13 @@ class _Walk:
 
     def column(self, kind: Asn1Type, cells, value, path: str) -> None:
         """X.682 10.6 b, c: `value`, of the type `kind`, is in one of the `cells` of a column."""
-        answer = _in_column(cells, value, kind, self.rule)
+        answer = self.in_column(cells, value, kind)
         if answer is None:
             self.fail(
                 path,
                 f"{kind.name}: {value!r:.80} is in a value set of its table only if an element that "
                 f"this checker does not evaluate admits it",
+                sure=False,
             )
         elif not answer:
             self.fail(path, f"{kind.name}: {value!r:.80} is in no row of its table (X.682 10.6 b)")
@@ -519,10 +596,9 @@ class _Walk:
                 except Asn1Error as exc:
                     self.fail(path, f"{name}: {exc}")
                     return
-                if _outside(kind.constraint, octets) is not None:
-                    self.fail(
-                        path, f"{name}: {octets!r:.80} is {_outside(kind.constraint, octets)}"
-                    )
+                found = len(self.out)
+                self.within(kind, octets, path, f"{octets!r:.80}")
+                if len(self.out) != found:
                     return
             self.contained(kind, value, path, around)
             return
@@ -549,7 +625,7 @@ class _Walk:
         elif u == Universal.NULL:
             if value is not NULL:
                 self.fail(path, f"{name}: the value of a NULL is codec.NULL, not {value!r}")
-            return
+                return
         elif u == Universal.BIT_STRING:
             if not isinstance(value, BitString):
                 self.fail(
@@ -622,15 +698,9 @@ class _Walk:
         else:
             self.fail(path, f"{name}: UNIVERSAL {u} has no value model in this checker")
             return
-        try:
-            outside = _outside(kind.constraint, value)
-            if outside is not None:
-                self.fail(path, f"{name}: {value!r:.80} is {outside}")
-                return
-        except Asn1Error as exc:
-            self.fail(path, f"{name}: {exc}")
-            return
-        if kind.contains is not None:
+        found = len(self.out)
+        self.within(kind, value, path, f"{value!r:.80}")
+        if kind.contains is not None and len(self.out) == found:
             self.contained(kind, value, path, around)
 
     def contained(self, kind: Primitive, value, path: str, around: _Around | None) -> None:
@@ -709,13 +779,18 @@ class _Walk:
             )
             return
         try:
-            outside = _outside(kind.constraint, value)
-            if outside is not None:
-                self.fail(path, f"{kind.name}: {len(value)} element(s) is {outside}")
+            sized = size_admits(kind.constraint, len(value))
         except Asn1Error as exc:
             self.fail(path, f"{kind.name}: {exc}")
+            sized = True
+        if sized is False:
+            count = f"{len(value)} element(s)"
+            self.fail(path, f"{kind.name}: {count} is outside the constraint {kind.constraint}")
+        found = len(self.out)
         for index, item in enumerate(value):
             self.check(kind.element, item, f"{path}[{index}]", around)
+        if sized is None and len(self.out) == found:  # it turns on the elements, each of its type
+            self.within(kind, value, path, "the list")
 
     def choice(self, kind: Choice, value, path: str, around: _Around | None) -> None:
         if not (isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str)):
@@ -791,19 +866,21 @@ class _Walk:
         # for what every type outside it holds would be k^n times for n of them.
         key = (id(kind), self.rule, bytes(value), *map(id, rows if kind.governing else ()))
         if key not in self.judged:
-            last = None
+            last, sure = None, True
             for of in types:
                 found = self.found(lambda of=of: self.of_type(kind, of, rows, value, path))
-                last = found[0] if found else None
-                if last is None:
+                if not found:
+                    last = None
                     break
-            self.judged[key] = path, last
+                last, sure = found[0][0], sure and any(one for _said, one in found)
+            self.judged[key] = path, None if last is None else (last, sure)
         where, last = self.judged[key]
         if last is not None:
             self.fail(
                 path,
                 f"{kind.name}: a value of none of the types its rows select; the last: "
-                f"{path}{last.removeprefix(where)}",
+                f"{path}{last[0].removeprefix(where)}",
+                sure=last[1],
             )
 
     def of_type(self, kind: OpenType, of: Asn1Type, rows, value, path: str) -> None:
@@ -827,19 +904,22 @@ class _Walk:
             self.column(of, cells, inner, path)
 
 
-def violations(kind: Asn1Type, value, rule: Carrier = DER) -> list[str]:
+def violations(
+    kind: Asn1Type, value, rule: Carrier = DER, around: Enclosing | None = None
+) -> list[str]:
     """Every way `value` is not a value of `kind` in this version, `[]` for none. Total: a value
     or type this checker cannot inspect is a violation naming why, never an exception. `rule` is
     the one that has the octets in the value, of open types and of contents: a value that was read
-    from PER has PER's there."""
+    from PER has PER's there. What a component relation has the value be beside others is asked
+    where the SEQUENCE or SET value `around` it is given."""
     walk = _Walk(rule)
     try:
-        walk.check(kind, value, "", None)
+        walk.check(kind, value, "", around)
     except RecursionError:
         walk.fail("", "the value nests deeper than the checker's stack")
     except Exception as exc:  # noqa: BLE001 -- every exit is a verdict (laws.md L1)
         walk.fail("", f"the checker could not inspect the value: {type(exc).__name__}: {exc}")
-    return walk.out
+    return [said for said, _sure in walk.out]
 
 
 def admits(kind: Asn1Type, value, rule: Carrier = DER) -> bool:
@@ -878,7 +958,7 @@ def default_violations(comp: Component, around: Enclosing, rule: Carrier = DER) 
     and not beside another (X.680 25.12, X.682 10.19)."""
     walk = _Walk(rule)
     walk.default(comp, "", around)
-    return walk.out
+    return [said for said, _sure in walk.out]
 
 
 def canonical(kind: Asn1Type, value, rule: Carrier = DER):

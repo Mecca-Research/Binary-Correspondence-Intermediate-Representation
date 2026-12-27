@@ -12,7 +12,7 @@ difference, and every ASN.1 rule of the oracle (`bcir.asn1.tool`) encodes the re
 `from_asn1(module, ...)` reads the same subset back -- the ASN.1-authored equivalent of a native
 contract (SI-04) -- and refuses, by name, what a contract cannot say: a component without its
 own context tag (no ID), `DEFAULT`, an extension marker, an unbounded INTEGER, string or `SEQUENCE
-OF`, and any other type.
+OF`, any other constraint and any other type.
 
 This module imports the ASN.1 frontend; `document` and `model`, the native path, never do.
 """
@@ -126,9 +126,18 @@ def from_asn1(types: dict, name: str, revision: int, root: str) -> Contract:
 
     def conv(t, where: str, top: bool = False):
         if isinstance(t, schema.Reference):
-            return Ref(t.target_name)
+            if not t.narrowed:
+                return Ref(t.target_name)
+            t = t.resolved()
         if not top and id(t) in named:
             return Ref(named[id(t)])
+        if getattr(t, "table_values", None) is not None:
+            raise ContractError(f"{where}: a table constraint has no contract form")
+        if getattr(t, "contains", None) is not None or getattr(t, "encoded_by", None) is not None:
+            raise ContractError(f"{where}: a contents constraint has no contract form")
+        sized = isinstance(t, schema.SequenceOf) or getattr(t, "universal", None) in (2, 4, 12)
+        if not sized and getattr(t, "constraint", None) is not None:
+            raise ContractError(f"{where}: {t.constraint} has no contract form")
         if isinstance(t, schema.Sequence) or isinstance(t, schema.Choice):
             members = t.components if isinstance(t, schema.Sequence) else t.alternatives
             if getattr(t, "extensible", False):
@@ -146,41 +155,44 @@ def from_asn1(types: dict, name: str, revision: int, root: str) -> Contract:
                 out.append(Field(comp.tag, comp.name, conv(comp.type, cw), bool(comp.optional)))
             return Record(tuple(out)) if isinstance(t, schema.Sequence) else Choice(tuple(out))
         if isinstance(t, schema.SequenceOf):
-            lo, hi = _size(t.constraint, where)
-            return List(conv(t.element, where + "[]"), lo, hi)
+            return List(conv(t.element, where + "[]"), *_ends(t.constraint, where, "size"))
         if isinstance(t, schema.Primitive):
             if t.universal == 1:
                 return Bool()
             if t.universal == 2 and t.enumeration is None:
-                r = t.constraint
-                if (
-                    r is None
-                    or getattr(r, "lower", None) is None
-                    or getattr(r, "upper", None) is None
-                ):
-                    raise ContractError(
-                        f"{where}: an unbounded INTEGER: a contract's integers are bounded"
-                    )
-                return Int(r.lower, r.upper)
+                return Int(*_ends(t.constraint, where, "integer"))
             if t.universal == 10:
                 if t.enum_extensible:
                     raise ContractError(f"{where}: an extensible ENUMERATED has no contract form")
                 return Enum(tuple(t.enumeration))
             if t.universal in (4, 12):
-                lo, hi = _size(t.constraint, where)
-                return Bytes(lo, hi) if t.universal == 4 else Text(lo, hi)
+                return (Bytes if t.universal == 4 else Text)(*_ends(t.constraint, where, "size"))
         raise ContractError(f"{where}: {getattr(t, 'name', type(t).__name__)} has no contract form")
 
     out = {n: conv(t, n, top=True) for n, t in types.items()}
     return validate(Contract(name, revision, root, out))
 
 
-def _size(constraint, where: str) -> tuple:
-    inner = getattr(constraint, "inner", None)
-    if (
-        inner is None
-        or getattr(inner, "lower", None) is None
-        or getattr(inner, "upper", None) is None
-    ):
-        raise ContractError(f"{where}: an unbounded size: a contract's sizes are bounded")
-    return inner.lower, inner.upper
+def _ends(constraint, where: str, what: str) -> tuple:
+    """The least and the greatest of the numbers from one to another that `constraint` leaves an "integer",
+    or the "size" of a string or a list. Of several in a series, each one narrows those before it."""
+    from bcir.asn1.constraints import Intersection, SingleValue, Size, ValueRange
+
+    def plain(node, of_a_size: bool) -> bool:
+        if isinstance(node, Intersection):
+            return all(plain(part, of_a_size) for part in node.parts)
+        if of_a_size:
+            return isinstance(node, Size) and plain(node.inner, False)
+        return isinstance(node, (SingleValue, ValueRange))
+
+    sized = what == "size"
+    if constraint is None:
+        lower = upper = None
+    elif plain(constraint, sized):
+        ((lower, upper),) = constraint.sizes() if sized else constraint.values()
+    else:
+        raise ContractError(f"{where}: {constraint} has no contract form")
+    if lower is None or upper is None:
+        said = what if sized else "INTEGER"
+        raise ContractError(f"{where}: an unbounded {said}: a contract's {what}s are bounded")
+    return lower, upper

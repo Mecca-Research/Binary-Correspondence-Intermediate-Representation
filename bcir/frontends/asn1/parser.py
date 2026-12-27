@@ -17,18 +17,26 @@ import contextlib
 
 from bcir.asn1 import constraints
 from bcir.asn1.tags import Universal
-from bcir.asn1.values import character_at, iri_violation
+from bcir.asn1.values import iri_violation
 
 from . import ast
 from .defined_syntax import NO_LITERAL, after, first, is_field
 from .lexer import Asn1SyntaxError, Token, tokenize
 
-#: Distinguishes "this endpoint is MIN/MAX" (None) from "a value the constraint model
-#: does not read" -- conflating them would silently turn an unread bound into an
-#: unbounded one.
+#: Distinguishes "this endpoint is MIN/MAX" (None) from "a value only its type can read" --
+#: conflating them would silently turn an unread bound into an unbounded one.
 _UNREAD = object()
 _ONLY_IN_A_RANGE = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)"
 _SIMPLE_ONLY = "INSTANCE OF takes a simple table constraint (X.681 C.10)"
+_NO_OBJECTS = (
+    "an object set is no value, and a table constraint is one on a field of a class, written alone "
+    "(X.682 8.1, 10.1)"
+)
+
+_ALONE = (
+    "an inner type constraint that holds a contents, a table or a user-defined constraint is written "
+    "alone, without an extension marker or another element (X.680 51.8.3)"
+)
 
 #: X.680 Table 1 built-in types that need no extra notation to parse.
 _SIMPLE_BUILTINS = {
@@ -127,6 +135,10 @@ def predefined_classes() -> dict:
     return dict(_PREDEFINED)
 
 
+class _UnreadRelation(Asn1SyntaxError):
+    """An at-notation in text that is kept and read apart from the components it names (`Parser._hold_kept`)."""
+
+
 class Parser:
     def __init__(self, text: str, source: str = "<asn1>", _bootstrap: bool = False):
         # X.680 reserves the useful classes' names (12.38); as references to their X.681
@@ -139,8 +151,8 @@ class Parser:
         ]
         self.index = 0
         self.source = source
-        #: "size" or "alphabet" while the elements of a SIZE or a FROM are read, else None.
-        self._within: str | None = None
+        #: Whether the inner type constraint being read holds a general constraint (`_holds_general`).
+        self._general = False
         #: Whether a name is one of a parameterized assignment, for text read again where the module's
         #: assignments are known (`Lowerer._reparse`), else None: `_takes_actuals`.
         self.templates = None
@@ -1111,6 +1123,8 @@ class Parser:
         opening = self.take()
         try:
             spec = self._object_set()
+        except _UnreadRelation:  # nor is one in a value
+            raise
         except Asn1SyntaxError:
             spec = None
         if spec is None or not any(self.at_punct(mark) for mark in "{!)"):
@@ -1216,9 +1230,8 @@ class Parser:
         if self._around:
             for at in self.tokens[start : self.index]:
                 if at.kind == "punct" and at.text == "@":
-                    raise self.error(
-                        f"an at-notation in {what} is not read by this compiler (X.682 10.10)", at
-                    )
+                    words = f"an at-notation in {what} is not read by this compiler (X.682 10.10)"
+                    raise _UnreadRelation(words, at.line, at.column, self.source)
 
     def _raw_span(self, start: int, stop: int) -> str:
         """The tokens in [start, stop) as normalized text.
@@ -1855,14 +1868,12 @@ class Parser:
         the same way regardless. It is NOT sound for OER or PER, which choose the encoding
         FROM the constraint, so they are now built.
 
-        An element whose value set this model does not evaluate (a pattern, `WITH COMPONENTS`, a
-        property setting) is kept as `constraints.Unmodelled`: PER chooses the encoding from what
-        is AROUND it -- `SIZE (1..4) ^ PATTERN "a*"` is a SIZE, a union with one is nothing, and one
-        applied after `(SIZE (1..4), ...)` takes the extension bit away (X.691 10.3.20, 10.3.21) --
-        and a conforming peer reads those rules, whatever this model can evaluate. Whether it says
-        anything at all is a question about the type, which only the lowering can answer. Anything
-        else is read or refused: a form dropped here was a type encoded as an unconstrained one
-        (`_constraint_element`).
+        An element that only the type constrained can read (a pattern, `WITH COMPONENTS`, a value of a
+        type with components) is held to its notation and kept as `constraints.Unmodelled`, its text,
+        for the lowering: PER chooses the encoding from what is AROUND it -- `SIZE (1..4) ^ PATTERN
+        "a*"` is a SIZE, a union with one is nothing, and one applied after `(SIZE (1..4), ...)` takes
+        the extension bit away (X.691 10.3.20, 10.3.21). Anything else is read or refused: a form
+        dropped here was a type encoded as an unconstrained one (`_constraint_element`).
 
         Two X.682 forms are modelled rather than skipped: §11's CONTAINING / ENCODED BY,
         which says what the contents octets ARE and so cannot be dropped, and §9's
@@ -1875,17 +1886,16 @@ class Parser:
             return self._user_defined_constraint()
         if self.at_word("SIZE"):
             self.take()
-            return constraints.Size(self._specs_within("size"))
+            return constraints.Size(self._constraint_spec())
         if self.at_word("FROM"):
             self.take()
-            return constraints.PermittedAlphabet(self._specs_within("alphabet"))
+            return constraints.PermittedAlphabet(self._constraint_spec())
         return self._constraint_spec()
 
-    def parse_real_element(self):
-        """One element of a REAL's constraint that `_constraint_element` kept as its text, not knowing
-        the type: a value or a range (X.680 51.2, 51.4) of the values 21.6 writes. Each end is the
-        value's node, which the lowering reads, or None for MIN and MAX."""
-        low = None if self.at_word("MIN") else self.parse_value()
+    def parse_value_element(self):
+        """A value or a range (X.680 51.2, 51.4) that `_constraint_element` keeps as its text, the type it
+        is of being what reads it. Each end is the value's node, or None for MIN and MAX."""
+        low = None if self.at_word("MIN") else self._element_value()
         if low is None:
             self.take()
         lower_open = bool(self.accept("punct", "<"))
@@ -1894,16 +1904,51 @@ class Parser:
                 raise self.error(_ONLY_IN_A_RANGE)
             return constraints.SingleValue(low)
         upper_open = bool(self.accept("punct", "<"))
-        high = None if self.at_word("MAX") else self.parse_value()
+        high = None if self.at_word("MAX") else self._element_value()
         if high is None:
             self.take()
         return constraints.ValueRange(low, high, lower_open, upper_open)
 
-    def parse_real_components(self) -> tuple[bool, list]:
-        """X.680 51.8.5's MultipleTypeConstraints after `WITH COMPONENTS`: whether it begins with
-        `...`, and (name, constraint or None, presence word or None) for each component it names."""
-        self.take()  # WITH
-        self.take()  # COMPONENTS
+    def _element_value(self):
+        """A Value in a set of values. Braces that hold an object set are none: they are a table constraint
+        out of its place."""
+        start = self.index
+        try:
+            return self.parse_value()
+        except Asn1SyntaxError:
+            stop, self.index = self.index, start
+            if self.at_punct("{"):
+                try:
+                    self._object_set()
+                except Asn1SyntaxError:
+                    pass
+                else:
+                    raise self.error(_NO_OBJECTS, self.tokens[start]) from None
+            self.index = stop
+            raise
+
+    def parse_pattern(self):
+        """X.680 51.9's PatternConstraint: its value, a character string or a reference to one."""
+        self.expect("reserved", "PATTERN")
+        if not (self.at("cstring") or self.at("identifier") or self._external_value()):
+            raise self.error(
+                "PATTERN takes a character string, or a reference to one (X.680 51.9.2)"
+            )
+        return self.parse_value()
+
+    def parse_item_constraint(self) -> str:
+        """X.680 51.8.4's constraint on every element of a list, `WITH COMPONENT (...)`: its text, the
+        list's type being what says how it is read (`parse_inner_constraint`)."""
+        self.expect("reserved", "WITH")
+        self.expect("reserved", "COMPONENT")
+        return self._inner_text()
+
+    def parse_component_constraints(self) -> tuple[bool, list]:
+        """X.680 51.8.5's MultipleTypeConstraints, `WITH COMPONENTS { ... }`: whether it begins with
+        `...`, and for each component it names the name, the text of its constraint or None, and its
+        presence word or None."""
+        self.expect("reserved", "WITH")
+        self.expect("reserved", "COMPONENTS")
         self.expect_punct("{")
         partial = bool(self.accept("punct", "..."))
         if partial:
@@ -1911,13 +1956,33 @@ class Parser:
         found = []
         while True:
             name = self.expect("identifier").text
-            constraint = self._constraint() if self.at_punct("(") else None
+            written = self._inner_text() if self.at_punct("(") else None
             present = next((word for word in _PRESENCE if self.accept("reserved", word)), None)
-            found.append((name, constraint, present))
+            found.append((name, written, present))
             if not self.accept("punct", ","):
                 break
         self.expect_punct("}")
         return partial, found
+
+    def _inner_text(self) -> str:
+        start = self.index
+        self._general = _holds_general(self.parse_inner_constraint()) or self._general
+        return self._raw_span(start, self.index)
+
+    def parse_inner_constraint(self):
+        """The one Constraint an inner type constraint puts on a component or an element (X.680 51.8.4,
+        51.8.9): any that 49.6 has, a table constraint where it can be no other."""
+        start = self.index
+        self.expect_punct("(")
+        self.index = start
+        try:
+            return self._constraint()
+        except Asn1SyntaxError:
+            self.index = start
+            table = self._parse_table_constraint()
+            if table is None:
+                raise
+            return table
 
     def _contents_constraint(self):
         """X.682 §11.1: `( CONTAINING Type [ENCODED BY Value] )` or `( ENCODED BY Value )`."""
@@ -1979,15 +2044,20 @@ class Parser:
 
     def _element_set_specs(self):
         """X.680 50.1 `RootElementSetSpec [ "," "..." [ "," AdditionalElementSetSpec ] ]`."""
-        root = self._element_set_spec()
-        if not self.accept("punct", ","):
-            return root
-        self.expect_punct("...")
-        # The AdditionalElementSetSpec: invisible to every encoding (X.691 §13.1, X.696 §8.2.2 g), and
-        # kept, so the model, the printer and every structural key built from the constraint tell
-        # `(0..7, ..., 8..255)` from `(0..7, ...)`.
-        additions = self._element_set_spec() if self.accept("punct", ",") else None
-        return constraints.Extensible(root, additions)
+        first = self.current
+        if self.at_punct("..."):
+            raise self.error("a set of values has values before `...` (X.680 50.1)")
+        read = self._element_set_spec()
+        if self.accept("punct", ","):
+            self.expect_punct("...")
+            # The AdditionalElementSetSpec: invisible to every encoding (X.691 §13.1, X.696 §8.2.2 g),
+            # and kept, so the model, the printer and every structural key built from the constraint
+            # tell `(0..7, ..., 8..255)` from `(0..7, ...)`.
+            additions = self._element_set_spec() if self.accept("punct", ",") else None
+            read = constraints.Extensible(read, additions)
+        if _holds_general(read) and not isinstance(read, constraints.Unmodelled):
+            raise self.error(_ALONE, first)
+        return read
 
     def _exception_spec(self) -> None:
         """X.680 53 `ExceptionSpec ::= "!" ExceptionIdentification | empty`, which a constraint or
@@ -2010,15 +2080,6 @@ class Parser:
             self.expect_punct(":")
             self.parse_value()
         self.exceptions.append(self._raw_span(start, self.index))
-
-    def _specs_within(self, what: str):
-        """The element set specs of a SIZE ("size") or a FROM ("alphabet"), whose every element
-        decides octets: one this model does not read is refused there, never kept unread."""
-        outer, self._within = self._within, what
-        try:
-            return self._constraint_spec()
-        finally:
-            self._within = outer
 
     def _element_set_spec(self):
         """X.680 50.1 `ElementSetSpec ::= Unions | ALL Exclusions`: ALL EXCEPT is a whole set, or one
@@ -2056,13 +2117,11 @@ class Parser:
         return constraints.Except(base, self._constraint_element())
 
     def _constraint_element(self):
-        """§51 SubtypeElements: read, kept as `Unmodelled`, or refused.
+        """§51 SubtypeElements: read, or read for its notation and kept as `Unmodelled`.
 
-        Kept is what no encoding rule sees whatever it holds: a pattern, an inner type constraint,
-        a property setting, a table (`({Set})`), and a value written in braces, quotes and B or H,
-        or as a real number, a NULL or a CHOICE value, since a single value restricts nothing PER
-        or OER sees outside an INTEGER (X.691 10.3.17). Refused is what would decide octets and is
-        not read: anything unread inside SIZE or FROM."""
+        Kept is what only the type constrained can read, which the lowering does: a pattern, an inner
+        type constraint, a property setting, and a value written in braces, quotes and B or H, or as a
+        real number, a NULL or a CHOICE value."""
         if self.accept("punct", "("):  # `"(" ElementSetSpec ")"`: no marker of its own (50.6)
             spec = self._element_set_spec()
             self.expect_punct(")")
@@ -2078,23 +2137,27 @@ class Parser:
             )
         if self.at_word("SIZE"):
             self.take()
-            return constraints.Size(self._specs_within("size"))
+            return constraints.Size(self._constraint_spec())
         if self.at_word("FROM"):
             self.take()
-            return constraints.PermittedAlphabet(self._specs_within("alphabet"))
+            return constraints.PermittedAlphabet(self._constraint_spec())
         if self.at_word("WITH") or self.at_word("PATTERN") or self.at_word("SETTINGS"):
-            return self._unread(self.index)
+            return self._kept(self.index, self._worded_element)
         if self.at_word("INCLUDES"):
             self.take()  # §51.3 `INCLUDES Type`: the same element as a bare `Type`
             return self._contained_type()
         tok = self.current
         if (
-            tok.kind == "typereference"
-            and not (self.at_punct(".", 1) and self.at("identifier", offset=2))
-        ) or (
-            tok.kind == "reserved"
-            and tok.text not in _VALUE_WORDS
-            and tok.text not in ("NULL", "MIN", "MAX")
+            (
+                tok.kind == "typereference"
+                and not (self.at_punct(".", 1) and self.at("identifier", offset=2))
+            )
+            or (
+                tok.kind == "reserved"
+                and tok.text not in _VALUE_WORDS
+                and tok.text not in ("NULL", "MIN", "MAX")
+            )
+            or self.at_punct("[")
         ):
             return self._contained_type()
         if tok.kind == "identifier" and self.at_punct("<", 1) and not self.at_punct("..", 2):
@@ -2104,19 +2167,19 @@ class Parser:
         start = self.index
         low = self._endpoint_value(lower=True)
         if low is _UNREAD:
-            return self._unread(start)
+            return self._kept(start, self.parse_value_element)
         lower_open = bool(self.accept("punct", "<"))
         if not self.at_punct(".."):
             if lower_open or low is None:
                 raise self.error(_ONLY_IN_A_RANGE)
             if self.at_punct(":"):  # `identifier : Value`
-                return self._unread(start)
+                return self._kept(start, self.parse_value_element)
             return constraints.SingleValue(low)
         self.take()
         upper_open = bool(self.accept("punct", "<"))
         high = self._endpoint_value(lower=False)
         if high is _UNREAD:
-            return self._unread(start)
+            return self._kept(start, self.parse_value_element)
         return constraints.ValueRange(low, high, lower_open, upper_open)
 
     def _contained_type(self):
@@ -2127,20 +2190,40 @@ class Parser:
         start = self.index
         with self._apart("a constraint"):
             self.parse_type()
+        if self.at_punct(":"):  # `Type : Value`, a value of an open type (X.681 14.6)
+            raise self.error(
+                "an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)"
+            )
         return constraints.TypeReference(self._raw_span(start, self.index))
 
-    def _unread(self, start: int):
-        """The element that begins at token `start`, kept as its text (`constraints.Unmodelled`)."""
+    def _kept(self, start: int, read):
+        """The element that begins at token `start`, read by `read` for its notation and kept as its text
+        (`constraints.Unmodelled`): what it says is the type's to tell, which the lowering has."""
         self.index = start
         tok = self.current
-        self._skip_element()
-        if self.index == start:
-            raise self.error(f"expected a subtype element, found {tok.text!a}", tok)
+        outer, self._general = self._general, False
+        try:
+            read()
+        except Asn1SyntaxError:
+            if self.index == start:
+                raise self.error(f"expected a subtype element, found {tok.text!a}", tok) from None
+            raise
+        finally:
+            general, self._general = self._general, outer
         self._hold_kept(start, "a constraint")
-        if self._within:
-            of = "SIZE" if self._within == "size" else "a permitted alphabet"
-            raise self.error(f"{of} holds an element this compiler does not read (X.680 51)", tok)
-        return constraints.Unmodelled(self._raw_span(start, self.index))
+        return constraints.Unmodelled(self._raw_span(start, self.index), general=general)
+
+    def _worded_element(self) -> None:
+        """An element that a word begins (X.680 51.1): a pattern, the property settings of a TIME
+        (51.10), or an inner type constraint."""
+        if self.at_word("PATTERN"):
+            self.parse_pattern()
+        elif self.accept("reserved", "SETTINGS"):
+            self.expect("cstring")
+        elif self.at_word("COMPONENT", 1):
+            self.parse_item_constraint()
+        else:
+            self.parse_component_constraints()
 
     def _endpoint_value(self, lower: bool):
         """§51.4.4 `Value | MIN` / `Value | MAX`; None is the unbounded endpoint."""
@@ -2174,49 +2257,7 @@ class Parser:
             if not isinstance(name, str):  # one with actual parameters, kept as its text
                 name = self._raw_span(start, self.index)
             return constraints.ValueReference(name)
-        if self._within == "alphabet" and self.at_punct("{"):
-            return self._cells()
         return _UNREAD
-
-    def _cells(self):
-        """§41.8 a Quadruple `{group, plane, row, cell}` or Tuple `{column, row}` inside FROM: the
-        character it names, or `_UNREAD` when the braces hold anything else."""
-        start, cells = self.index, []
-        self.take()
-        while self.at("number") and len(cells) < 4:
-            cells.append(int(self.take().text))
-            if not self.accept("punct", ","):
-                break
-        found = character_at(tuple(cells)) if self.accept("punct", "}") else None
-        if found is None:
-            self.index = start
-            return _UNREAD
-        return found
-
-    def _skip_element(self) -> None:
-        """Consume one element of a set spec whose form this model does not represent: to the `|`,
-        `^`, `,`, `!` or operator word that ends it, or the `)` or `}` that closes the spec around
-        it, past whatever nests inside it. A value set's spec is braced (X.680 16.7), and counting
-        parentheses alone ran `{ ALL EXCEPT 1 }` past its brace to the end of the module."""
-        depth = 0
-        while self.current.kind != "end":
-            if self.at_punct("(") or self.at_punct("{"):
-                depth += 1
-            elif self.at_punct(")") or self.at_punct("}"):
-                if depth == 0:
-                    return
-                depth -= 1
-            elif depth == 0 and (
-                self.at_punct("|")
-                or self.at_punct("^")
-                or self.at_punct(",")
-                or self.at_punct("!")
-                or self.at_word("UNION")
-                or self.at_word("INTERSECTION")
-                or self.at_word("EXCEPT")
-            ):
-                return
-            self.take()
 
     def _skip_balanced(self, opener: str, closer: str) -> None:
         depth = 0
@@ -2230,6 +2271,18 @@ class Parser:
                     return
             self.take()
         raise self.error(f"unterminated {opener}")
+
+
+def _holds_general(constraint) -> bool:
+    """Whether a general constraint is `constraint`, or is in an inner type constraint in it (X.680 51.8.3)."""
+    if isinstance(constraint, (constraints.Union, constraints.Intersection)):
+        return any(map(_holds_general, constraint.parts))
+    if isinstance(constraint, constraints.Extensible):
+        return _holds_general(constraint.root) or _holds_general(constraint.additions)
+    if isinstance(constraint, constraints.Except):
+        return _holds_general(constraint.base) or _holds_general(constraint.excluded)
+    general = (ast.ContentsConstraintNode, ast.UserDefinedConstraintNode, ast.TableConstraintNode)
+    return isinstance(constraint, general) or getattr(constraint, "general", False)
 
 
 def _unqualified(name: str) -> str:
