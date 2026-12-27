@@ -326,7 +326,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 ### STATUS.md counts (generated source of truth)
 | Metric | Value |
 |---|---|
-| Static Python `test_*` function inventory | **5952** across 430 files |
+| Static Python `test_*` function inventory | **5962** across 431 files |
 | Static MLIR ODS op-definition inventory (`mlir/include/BCIR/*.td`) | **134** |
 | Static registered-pass inventory | **37** |
 | Static MLIR fixture inventory (`mlir/test/`) | **135** files; 421 `expected-error` markers |
@@ -433,6 +433,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 - **docs/research/BCIR_GEMPLUS_TMSAO_STAGED_PLAN_2026-09-04.md** (346L): 0. Inputs · 1. Executive summary · 2. Disposition of the assessment against `main` at #757 · 3. Measurement today · 4. What the assessment lacks · 5. The three emphases · 6. The re-staged program · 7. The sections, in order · 8. Decision rules and what this plan will not claim · 9. Sources
 - **docs/research/BCIR_GEOMETRIC_HEAD_REVIEW_2026-10-19.md** (2931L): 1. The research, in brief · 2. What the tree confirms, and what it corrects · 3. Method notes · 4. What the tree adopted, and what stays open · 5. GEO-2: the studies rerun from their bundles (2026-10-22) · 6. INFER-ATTN: the inference update the comparison named (20 · 7. ATTN-RATE: the attention's own rate (2026-10-22) · 8. BWD-WIDTH: the training update at long context (2026-10-2 · 9. BWD-LONG: the backward at long context (2026-10-22) · 10. ATT-CONTIG: a head's rows its task's own (2026-10-23) · 11. FWD-STRIP: the stored forward a strip at a time (2026-10 · 12. P-LOWER: the probabilities past the diagonal left unwrit · 13. BWD-KEEP: every probability-adjoint tile evaluated once
 - **docs/research/BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md** (167L): Executive Verdict · 1. Stage 1 (G5) — Graph-Aware Precision, Rounding & Accumula · 2. Stage 2 (N1–N5) — Streaming Feedback, Scientific Stepping · 3. Stage 3 (G1–G4) — Geometric Growth Models for Neural Netw · 4. Stage 4 (N6) — `50.48M` Multi-Seed Exact-AD Precision Swe
+- **docs/research/BCIR_GRASSMANN_SEMIGROUP_FK_ANALYTIC_REPORT_2026-12-25.md** (201L): 1. Executive Summary & Architectural Verdicts · 2. Stage 1 Mandatory Verification Gate (100% PASS) · 3. Track A: Grassmannian Wedge + `A6_MPK32_WideGQA` and Arch · 4. Track B: Mathematical Foundations (`M1`–`M5`) & Novel The · 5. BCIR Python Conformance Oracle (`bcir/kbcir/semigroup_ana · 6. Recommended Next-Phase Engineering Recipe
 - **docs/research/BCIR_HAM_ISA_BENCH_2026-12-24.md** (238L): Bottom line for HAM · The host · Tier envelope (one core unless noted) · The ISA ladder · Data movement · KV-cache access patterns (for K5) · Multi-core · HAM recommendations · Systems engineering approach · Method, files and rerunning
 - **docs/research/BCIR_IF10_COMPILED_JSON_2026-12-20.md** (66L): H1, schemaless: **STOP** · H4, canonical identity: **GO** · Not measured here
 - **docs/research/BCIR_IF10_INFERRED_CONSTRAINTS_2026-12-20.md** (43L): H3, inferred constraints: **STOP** · Not inferred here
