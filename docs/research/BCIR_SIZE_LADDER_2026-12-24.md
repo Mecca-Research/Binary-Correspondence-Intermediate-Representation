@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-26 15:42 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
+Status at 2026-12-27 00:18 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
 answer at 0.8M. A6, the Triad and the Poisson-kernel arms are running at 0.8M and 4.4M, and stage 2 (the
 three-way mix at 13.3M) resumes after them. Tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
@@ -173,6 +173,12 @@ the engine's own accounting. B0 and MH11 rows at 4.4M are stage 1's.
   runs. A finished run repeated bit for bit there, so accuracies compare across the move, but tok/s at
   4.4M is from the new host and is not comparable with stage 1's.
 
+**K1's pick on language (L1, 4.4M, 3 seeds, rate 2e-3 chosen over 1e-3 and 4e-3, 2026-12-27):** dev 1.4455 ± 0.0041
+BPB (test 1.883) at 10,100 tok/s and 6.1 MiB. That is 0.008 above MH11 (1.4372, 12.1 MiB) and 0.022 above B0, so
+halving MH11's cache with narrower heads costs a little on language though nothing on recall. It is the best of the
+6 MiB-or-smaller arms here (A6 1.4508, Triad 1.4513, MWMG 1.4515), and the wedge-beside-attention WG11 (1.4085) is
+still the only 4.4M arm that beats B0 on language.
+
 
 ### R0
 
@@ -277,9 +283,15 @@ So A6 is the cheapest way here to buy MPK's recall, at about 0.03 dev BPB of lan
 | A6 | 0.001 | 101 | 4,418,020 | 1.4690 | 1.8982 | 1.9519 | 1.8921 | 8643 | 6.193 |
 | A6 | 0.002 | 101,202,303 | 4,418,020 | 1.4508 ± 0.0065 | 1.8892 ± 0.0038 | 1.9277 ± 0.0108 | 1.8848 ± 0.0031 | 8125 ± 410 | 6.193 |
 | A6 | 0.004 | 101 | 4,418,020 | 1.4637 | 1.8985 | 1.9378 | 1.8940 | 8659 | 6.193 |
+| A6WP | 0.002 | 101,202,303 | 4,438,944 | 1.4615 ± 0.0034 | 1.9027 ± 0.0074 | 1.9411 ± 0.0061 | 1.8984 ± 0.0080 | 6469 ± 214 | 4.129 |
+| A6WP | 0.004 | 101 | 4,438,944 | 1.4664 | 1.8995 | 1.9459 | 1.8943 | 5546 | 4.129 |
 | A6WT | 0.002 | 101,202,303 | 4,438,936 | 1.4513 ± 0.0033 | 1.8869 ± 0.0175 | 1.9235 ± 0.0075 | 1.8828 ± 0.0187 | 9112 ± 1102 | 4.129 |
 | A6WT | 0.004 | 101 | 4,438,936 | 1.4600 | 1.8880 | 1.9287 | 1.8834 | 7773 | 4.129 |
 | K1mh11h8 | 0.001 | 101 | 4,402,600 | 1.4697 | 1.9057 | 1.9544 | 1.9001 | 9297 | 6.1 |
+| K1mh11h8 | 0.002 | 101,202,303 | 4,402,600 | 1.4455 ± 0.0041 | 1.8828 ± 0.0111 | 1.9235 ± 0.0071 | 1.8782 ± 0.0116 | 10142 ± 66 | 6.1 |
+| K1mh11h8 | 0.004 | 101 | 4,402,600 | 1.4618 | 1.8973 | 1.9423 | 1.8922 | 10237 | 6.1 |
+| MWMG | 0.002 | 101,202,303 | 4,414,436 | 1.4515 ± 0.0041 | 1.8885 ± 0.0004 | 1.9268 ± 0.0029 | 1.8841 ± 0.0004 | 10199 ± 628 | 4.097 |
+| MWMG | 0.004 | 101 | 4,414,436 | 1.4654 | 1.9060 | 1.9371 | 1.9025 | 10911 | 4.097 |
 
 ## The cheapest second lookup (asked for 2026-12-26)
 
@@ -335,6 +347,23 @@ the seed (one seed of three holds it). M31 holds long recall on every seed and c
 but loses half of its value-swap accuracy on one seed. The wedge head seems to buy the harder associative
 tasks and the training speed; the third MPK layer buys length robustness. The language runs (L1, BPB against
 B0) decide between them; until then MWMG is the lead for speed and M31 the safe choice for long context.
+
+**Second lookup on language (L1, 4.4M, BPE-8192, 20M tokens, 3 seeds, 2026-12-26):** the one-attention mix costs
+nothing in BPB against the two-attention A6 and trains a fifth faster, but no mix of MPK, wedge and one-group
+attention closes the gap to all-attention B0 at this size.
+
+| arm (pattern) | dev BPB | test BPB | train tok/s | train s | 4K cache MiB |
+|---|---|---|---|---|---|
+| B0 (GGGGGG) | 1.4231 ± 0.0037 | 1.793 | | | 24.0 |
+| A6 (MGMGMG, 2 attention) | 1.4508 ± 0.0065 | 1.889 | 8,100 | 2,530 | 6.19 |
+| A6WT, Triad (MWGMWG) | 1.4513 ± 0.0033 | 1.887 | 9,100 | 2,280 | 4.13 |
+| MWMG (MWMGMW, 1 attention) | 1.4515 ± 0.0041 | 1.889 | 10,200 | 2,030 | 4.10 |
+| A6WP, Poisson Triad | 1.4615 ± 0.0034 | 1.903 | 6,500 | 3,170 | 4.13 |
+
+All arms use rate 2e-3 (each beat 4e-3 on seed 101). MWMG is the cheapest way to keep A6's language score and
+recall: one attention layer in six, two thirds of A6's cache, 20% less training time, and the best kv2 and kv4 at
+R1. The 0.028 BPB gap to B0 is the price of removing four of six attention layers at 4.4M; whether it narrows with
+size is what the 13.3M mix (stage 2) measures.
 
 
 ### R0
@@ -398,6 +427,12 @@ kv1 by context length (training used 256 tokens), mean of 3 seeds (B0: 2 of its 
 
 Softmax holds kv1 out to twice the training length; Poisson loses half of it there, which fits the bounded
 weight ratio. In the Triad, MPK and the wedge carry the long range, so its Poisson twin keeps it.
+
+**On language at 4.4M (L1, 3 seeds, 2026-12-26):** the Triad scores dev 1.4513 ± 0.0033 BPB, the same as A6
+(1.4508 ± 0.0065) and 0.028 above B0, with a third less cache and 12% less training time. Its Poisson twin scores
+1.4615 ± 0.0034, worse than the Triad on every seed (+0.011, +0.007, +0.013), and trains 39% slower here because
+its kernel has no AMX path while softmax attention does. The other platform's one-seed edge for Poisson attention
+(2.8165 vs 2.8191 at BPE-4096) does not reproduce at this vocabulary and these seeds.
 
 | arm | layers | key-value groups | 4K decode state MiB (FP32) | tok/s, 4K, one thread |
 |---|---|---:|---:|---:|
