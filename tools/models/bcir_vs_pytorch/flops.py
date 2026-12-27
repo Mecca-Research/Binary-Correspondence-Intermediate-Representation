@@ -200,4 +200,4 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) > 1:
-        open(sys.argv[1], "w").write(json.dumps(out, indent=1))
+        open(sys.argv[1], "w", encoding="utf-8", newline="\n").write(json.dumps(out, indent=1))

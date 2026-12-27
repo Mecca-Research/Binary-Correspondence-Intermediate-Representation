@@ -265,7 +265,7 @@ def main():
             "commit_avx512",
         ],
     )
-    Path(a.out).write_text(json.dumps(reg, indent=1, default=str))
+    Path(a.out).write_text(json.dumps(reg, indent=1, default=str), encoding="utf-8", newline="\n")
     print(
         "wrote",
         a.out,

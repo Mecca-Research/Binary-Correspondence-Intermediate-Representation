@@ -150,7 +150,7 @@ def main() -> None:
         key = f"{kind}|{p}|{p.stat().st_mtime_ns}"
         if key not in cache:
             cache[key] = fn()
-            cache_path.write_text(json.dumps(cache) + "\n")
+            cache_path.write_text(json.dumps(cache) + "\n", encoding="utf-8", newline="\n")
         return cache[key]
 
     l1 = []
@@ -227,7 +227,7 @@ def main() -> None:
             }
             for name, _ in sets
         }
-    Path(a.out).write_text(json.dumps(rec, indent=1) + "\n")
+    Path(a.out).write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n")
     print("wrote", a.out)
 
 

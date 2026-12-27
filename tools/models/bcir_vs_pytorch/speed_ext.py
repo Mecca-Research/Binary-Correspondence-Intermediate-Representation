@@ -70,7 +70,7 @@ def main():
         "loss_last": ev[-1]["loss"],
         "mem": ms,
     }
-    Path(a.out).write_text(json.dumps(rec, indent=1))
+    Path(a.out).write_text(json.dumps(rec, indent=1), encoding="utf-8", newline="\n")
     print(
         a.arm, a.policy, round(rec["median_ms"], 1), "ms/step", round(rec["tok_s_median"]), "tok/s"
     )

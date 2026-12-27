@@ -317,7 +317,9 @@ def main():
                     "runs": recs,
                 },
                 default=str,
-            )
+            ),
+            encoding="utf-8",
+            newline="\n",
         )
         (out / f"{tag}.pack").write_bytes(pack)
         (out / f"{tag}.plan").write_bytes(plan)
@@ -402,7 +404,9 @@ def main():
         log["test"] = R.pooled({s: sc[f"test_{s}"] for s in srcs})
     log["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
     (out / f"{tag}.weights").write_bytes(final)
-    (out / f"{tag}.json").write_text(json.dumps(log, indent=1, default=str) + "\n")
+    (out / f"{tag}.json").write_text(
+        json.dumps(log, indent=1, default=str) + "\n", encoding="utf-8", newline="\n"
+    )
     tr.close()
     print(
         f"{tag} loss {log['final_loss_last200']} dev {log['dev']['pooled']} test {log['test']['pooled']} "

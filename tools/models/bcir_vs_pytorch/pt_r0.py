@@ -67,7 +67,7 @@ def main():
     if mark.exists():  # another lane has this run
         print("already started elsewhere, skipping")
         return
-    mark.write_text(str(os.getpid()))
+    mark.write_text(str(os.getpid()), encoding="utf-8", newline="\n")
     ff, ne, _ = R0.matched_ff(LIB, a.arm)
     spec = R0.make_spec(a.arm, ff, batch=1, time_=16, seed=a.seed, threads=4)
     with NativeMixerExt(LIB, spec) as m:
@@ -180,7 +180,9 @@ def main():
         "eval": results,
     }
     tag = f"PT{a.prec}_R0_{a.arm}_s{a.seed}"
-    (out / f"{tag}.json").write_text(json.dumps(rec, indent=1) + "\n")
+    (out / f"{tag}.json").write_text(
+        json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n"
+    )
     (out / f"{tag}.weights").write_bytes(model.to_bcir(n_params).numpy().tobytes())
     print(
         tag,

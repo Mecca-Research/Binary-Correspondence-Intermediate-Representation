@@ -136,7 +136,7 @@ def main():
             for a, c, t in rows[:15]:
                 print(f"   {100 * c / fn[k]:5.1f}%  {a:#x}  {t}")
     if jout:
-        open(jout, "w").write(json.dumps(res, indent=1))
+        open(jout, "w", encoding="utf-8", newline="\n").write(json.dumps(res, indent=1))
 
 
 if __name__ == "__main__":

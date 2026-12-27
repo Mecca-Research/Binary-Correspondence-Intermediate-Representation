@@ -184,7 +184,7 @@ def main():
     if mark.exists() and not a.force:  # another lane has this run
         print(f"{tag} already started elsewhere, skipping")
         return
-    mark.write_text(str(os.getpid()))
+    mark.write_text(str(os.getpid()), encoding="utf-8", newline="\n")
     rec = {
         "stack": "pytorch",
         "torch": torch.__version__,
@@ -261,7 +261,7 @@ def main():
                 tbl = prof.key_averages(group_by_input_shape=(a.arm == "B0")).table(
                     sort_by="self_cpu_time_total", row_limit=80
                 )
-                (out / f"{tag}.profile.txt").write_text(tbl)
+                (out / f"{tag}.profile.txt").write_text(tbl, encoding="utf-8", newline="\n")
                 ka = [
                     {
                         "name": e.key,
@@ -272,9 +272,13 @@ def main():
                     }
                     for e in prof.key_averages(group_by_input_shape=(a.arm == "B0"))
                 ]
-                (out / f"{tag}.profile.json").write_text(json.dumps(ka))
+                (out / f"{tag}.profile.json").write_text(
+                    json.dumps(ka), encoding="utf-8", newline="\n"
+                )
                 rec["profiled_step_ms"] = step_ms[2 : 2 + a.profile_steps]
-                (out / f"{tag}.json").write_text(json.dumps(rec, indent=1))
+                (out / f"{tag}.json").write_text(
+                    json.dumps(rec, indent=1), encoding="utf-8", newline="\n"
+                )
                 print("profile written", flush=True)
                 return
         curve.append({"step": nxt, "loss": round(sum(losses) / len(losses), 5)})
@@ -315,7 +319,9 @@ def main():
     )
     rec["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
     (out / f"{tag}.weights").write_bytes(model.to_bcir(n_params).numpy().tobytes())
-    (out / f"{tag}.json").write_text(json.dumps(rec, indent=1) + "\n")
+    (out / f"{tag}.json").write_text(
+        json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n"
+    )
     print(
         f"{tag} loss {rec['final_loss_last200']} dev {rec['dev']['pooled']} test {rec['test']['pooled']} "
         f"tok/s {rec['train_tok_s']}",
