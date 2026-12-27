@@ -619,6 +619,7 @@ DISTINCT = (
 
 _NO_END = "the DEFAULT is defined in terms of itself (X.680 3.8.61)"
 _KLS = "KLS ::= CLASS { &T }\n"
+_APART = "A ::= SEQUENCE { i INTEGER (0..7) }\nB ::= SEQUENCE { i INTEGER }\na A ::= {i 1}\n"
 
 #: Definitions that lead back to themselves (X.680 3.8.61). They may, as long as the values that are used have an end.
 RECURSIVE = (
@@ -761,10 +762,85 @@ VALUES = (
         'a GeneralString ::= "x"\nb GraphicString ::= a',
         "'a' is a value of GeneralString, which is none of GraphicString (X.680 C.6.1)",
     ),
+    *(
+        (
+            "C.5.1",
+            f'a {group_b} ::= "x"\nb IA5String ::= a',
+            f"'a' is a value of {group_b}, which is none of IA5String (X.680 C.6.1)",
+        )
+        for group_b in ("TeletexString", "VideotexString", "GraphicString", "GeneralString")
+    ),
     (
         "C.5.1",
         'a DATE ::= "2024-02-29"\nb IA5String ::= a',
         "'a' is a value of DATE, which is none of IA5String (X.680 C.6.1)",
+    ),
+    # the two times that are a VisibleString under a tag, and ObjectDescriptor, which is a GraphicString under one
+    (
+        "C.4.2",
+        'a GeneralizedTime ::= "20260101120000Z"\nb IA5String ::= a\nc UTCTime ::= "260101120000Z"\nd VisibleString ::= c',
+        None,
+    ),
+    (
+        "C.6.1",
+        'a IA5String ::= "x"\nb GeneralizedTime ::= a',
+        "'x' is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]",
+    ),
+    ("C.4.2", 'a ObjectDescriptor ::= "x"\nb GraphicString ::= a\nc ObjectDescriptor ::= b', None),
+    (
+        "C.5.3",
+        'a ObjectDescriptor ::= "x"\nb GeneralString ::= a',
+        "'a' is a value of ObjectDescriptor, which is none of GeneralString (X.680 C.6.1)",
+    ),
+    # an open type has the values of its own field, and octets are none of them
+    ("C.6.1", _KLS + "v KLS.&T ::= NULL : NULL\nT ::= SEQUENCE { a KLS.&T DEFAULT v }", None),
+    (
+        "C.6.1",
+        _KLS + "v OCTET STRING ::= '0500'H\nT ::= SEQUENCE { a KLS.&T DEFAULT v }",
+        "'v' is a value of OCTET STRING, which is none of KLS&T (X.680 C.6.1)",
+    ),
+    (
+        "C.6.1",
+        "KLT ::= CLASS { &T, &U }\nv KLT.&U ::= NULL : NULL\nT ::= SEQUENCE { a KLT.&T DEFAULT v }",
+        "'v' is a value of KLT&U, which is none of KLT&T (X.680 C.6.1)",
+    ),
+    # what reads as the type that 36.5 associates with an EMBEDDED PDV is none
+    (
+        "C.6.1",
+        """T ::= SEQUENCE { e EMBEDDED PDV DEFAULT s }
+s S ::= {identification fixed:NULL, data-value '00'H}
+S ::= SEQUENCE { identification [0] CHOICE {
+  syntaxes SEQUENCE { abstract OBJECT IDENTIFIER, transfer OBJECT IDENTIFIER }, syntax OBJECT IDENTIFIER,
+  presentation-context-id INTEGER,
+  context-negotiation SEQUENCE { presentation-context-id INTEGER, transfer-syntax OBJECT IDENTIFIER },
+  transfer-syntax OBJECT IDENTIFIER, fixed NULL }, data-value [2] OCTET STRING }""",
+        "T.e: 's' is a value of S, which is none of EMBEDDED PDV (X.680 C.6.1)",
+    ),
+    # wherever a value of one definition is named, and what it is in
+    *(
+        ("C.6.1", _APART + body, f"{said}, which is none of B: the two definitions are apart at i")
+        for body, said in (
+            ("b B ::= a", "b: 'a' is a value of A"),
+            (
+                "T ::= SEQUENCE { x SEQUENCE OF B DEFAULT {b, a} }\nb B ::= {i 1}",
+                "T.x: 'a' is a value of A",
+            ),
+            (
+                "T ::= SEQUENCE { x C DEFAULT c:a }\nC ::= CHOICE { c B }",
+                "T.x.c: 'a' is a value of A",
+            ),
+            ("T ::= B (a)", "T: 'a' is a value of A"),
+            ("T ::= SEQUENCE (WITH COMPONENT (a)) OF B", "T element: 'a' is a value of A"),
+            (
+                "T ::= SEQUENCE { x B DEFAULT v {1} }\nv {INTEGER : n} A ::= {i n}",
+                "T.x: 'v' is a value of A",
+            ),
+            (
+                "T ::= SEQUENCE { x B DEFAULT o.&a }\nKLA ::= CLASS { &a A }\no KLA ::= {&a {i 1}}",
+                "T.x: o.&a is a value of A",
+            ),
+            ("KLB ::= CLASS { &b B }\no KLB ::= {&b a}", "o.&b: 'a' is a value of A"),
+        )
     ),
 )
 
@@ -1039,7 +1115,6 @@ _ALONE = "is written alone, without an extension marker or another element (X.68
 _OPEN = "an open type takes a type as its constraint, and no value (X.680 51.1, 51.6)"
 _ONLY_THESE = "FROM holds a value, a type, a range or a SIZE, and no other element (X.680 51.7.3)"
 _ORDERED = "a range in a FROM is of the characters of a BMPString, IA5String, NumericString, "
-_TWO_TYPES = "are two definitions, which this compiler does not take for one type (X.680 51.3, C.3)"
 _OF_ITSELF = "is used as a contained subtype of itself (X.680 51.3)"
 
 #: Types with parts, for what a constraint says of those.
@@ -1113,8 +1188,16 @@ SUBTYPES = (
     ("51.3.1", "T ::= INTEGER (INCLUDES)", "expected a type, found ')'"),
     ("51.3.1", "T ::= INTEGER (INCLUDES 5)", "expected a type, found '5'"),
     ("51.3.2", _S + "U ::= S (WITH COMPONENTS {..., a PRESENT})\nT ::= S (U | {c NULL})", None),
-    ("51.3.2", _S + "U ::= SEQUENCE { a INTEGER }\nT ::= S (U)", _TWO_TYPES),
-    ("51.3.2", "T ::= ENUMERATED { a, b } (U)\nU ::= ENUMERATED { a, c }", _TWO_TYPES),
+    (
+        "51.3.2",
+        _S + "U ::= SEQUENCE { a INTEGER }\nT ::= S (U)",
+        "are apart at a (X.680 51.3, C.3)",
+    ),
+    (
+        "51.3.2",
+        "T ::= ENUMERATED { a, b } (U)\nU ::= ENUMERATED { a, c }",
+        "are apart at b (X.680 51.3)",
+    ),
     ("51.3.2", "T ::= ENUMERATED { a, b } (U)\nU ::= ENUMERATED { a, b }", None),
     ("51.3.2", _S + "T ::= S (C)\n" + _C, "not a subtype of S (X.680 51.3)"),
     # a range is one of numbers or of times
@@ -1621,6 +1704,36 @@ NAMES = (
 
 #: Legal notation the front end refuses by name.
 UNREAD = (
+    # GeneralizedTime is a VisibleString under a tag, and so of one built-in type with it
+    (
+        "51.3.2",
+        "T ::= VisibleString (GeneralizedTime)",
+        "not a subtype of VisibleString (X.680 51.3)",
+    ),
+    (
+        "51.3.2",
+        "T ::= GeneralizedTime (VisibleString)",
+        "not a subtype of GeneralizedTime (X.680 51.3)",
+    ),
+    # one time written in two ways, in a DEFAULT with parts or in a constraint within a constraint
+    (
+        "C.3.2.5 f",
+        """S ::= SEQUENCE { t GeneralizedTime }
+A ::= SEQUENCE { s S DEFAULT {t "20260101120000.50Z"} }
+B ::= SEQUENCE { s S DEFAULT {t "20260101120000.5Z"} }
+a A ::= {}
+T ::= SEQUENCE { x B DEFAULT a }""",
+        "T.x: 'a' is a value of A, which is none of B: the two definitions are apart at s (X.680 C.6.1)",
+    ),
+    (
+        "C.3.2.5 f",
+        """S ::= SEQUENCE { t GeneralizedTime }
+A ::= SEQUENCE { s S (WITH COMPONENTS {t ("20260101120000.50Z")}) OPTIONAL }
+B ::= SEQUENCE { s S (WITH COMPONENTS {t ("20260101120000.5Z")}) OPTIONAL }
+a A ::= {}
+T ::= SEQUENCE { x B DEFAULT a }""",
+        "T.x: 'a' is a value of A, which is none of B: the two definitions are apart at s (X.680 C.6.1)",
+    ),
     # as many bits as a named one of a value has before it are written out, to a bound of the front end's own
     (
         "22.15",
@@ -1662,12 +1775,6 @@ UNREAD = (
         "36.5",
         "T ::= SEQUENCE { a EMBEDDED PDV } (WITH COMPONENTS {a (U)})\nU ::= EMBEDDED PDV",
         "T.a: contained subtype U constrains EMBEDDED PDV, which takes none (X.680 51.1)",
-    ),
-    # the values of two definitions that read alike map to one another (C.3)
-    (
-        "51.3.2",
-        "A ::= SEQUENCE OF INTEGER\nB ::= SEQUENCE (SIZE (1)) OF INTEGER\nT ::= A (B)",
-        _TWO_TYPES,
     ),
     # a string that is left no character has one value, the empty string
     *(
@@ -1712,7 +1819,7 @@ TOLERATED = (
         "T ::= EXTERNAL (WITH COMPONENTS {..., z ABSENT})\nU ::= DURATION (WITH COMPONENTS {z PRESENT})",
     ),
     # X.208's ANY, which modules older than X.680 write, and the one value of it that names its type (RFC 3370).
-    ("X.208", "T ::= SEQUENCE { a INTEGER, b ANY DEFINED BY a OPTIONAL }\nv ANY ::= NULL"),
+    ("X.208", "T ::= SEQUENCE { a INTEGER, b ANY DEFINED BY a DEFAULT v }\nv ANY ::= NULL"),
     # An exception specification says what a receiver does, and changes no value.
     ("49.6", "T ::= INTEGER (1..5 ! 7)"),
     # What its names stand for is not looked up in one either (53.4).
@@ -1727,19 +1834,218 @@ TOLERATED = (
     ("50.10", 'T ::= IA5String (FROM ("ab")) (FROM ("abc"))'),
     # A value is held to its type, and not to the constraint on it.
     ("51.2", "T ::= INTEGER (1..5)\nU ::= SEQUENCE { a T DEFAULT 9 }"),
-    # A value of a structured type, named where one of another definition is asked for, is held to the kind of that type
-    # and to no more of it; the last is told by its parts that it is none, and is gone through no further.
-    (
-        "C.6.1",
-        "S ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }\nR ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }\n"
-        "v S ::= {a 1}\nT ::= SEQUENCE { r R DEFAULT v }",
-    ),
-    (
-        "C.6.1",
-        "S ::= CHOICE { p BIT STRING, q R }\nR ::= CHOICE { p R }\nv S ::= p : '1'B\n"
-        "T ::= SEQUENCE { s S DEFAULT q : p : p : v }",
-    ),
 )
+
+
+#: Two definitions, a value of the first, and what the first place is where the two are apart (X.680 C.3, C.4): "" where
+#: the two types themselves are, None where they are identical. After them, what else the module has.
+_AUTO, _EXPL, _IMPL = "AUTOMATIC TAGS", "EXPLICIT TAGS", "IMPLICIT TAGS"
+_TWO = "SEQUENCE { i INTEGER, j NULL }"
+#: Object sets of one class: one, the same written in another way, and five that each differ in something.
+_TABLES = """KLT ::= CLASS { &id INTEGER UNIQUE, &n INTEGER OPTIONAL, &m INTEGER OPTIONAL, &T }
+U KLT ::= {{&id 1, &n 3, &T NULL} | {&id 2, &T INTEGER}}
+V KLT ::= {{&T NULL, &n 3, &id 1} | t}   t KLT ::= {&id 2, &T INTEGER}
+More KLT ::= {{&id 1, &n 3, &T NULL} | {&id 2, &T INTEGER}, ...}
+Fewer KLT ::= {{&id 1, &n 3, &T NULL}}
+Typed KLT ::= {{&id 1, &n 3, &T NULL} | {&id 2, &T BOOLEAN}}
+Tagged KLT ::= {{&id 1, &n 3, &T [1] NULL} | {&id 2, &T INTEGER}}
+Named KLT ::= {{&id 1, &m 3, &T NULL} | {&id 2, &T INTEGER}}
+One KLT ::= {{&id 1, &n 1, &m 1, &T NULL}}
+KLO ::= CLASS { &id INTEGER UNIQUE, &n INTEGER OPTIONAL, &m INTEGER OPTIONAL, &T, &Few INTEGER OPTIONAL }
+W KLO ::= {{&id 1, &n 1, &m 1, &T NULL}}
+Two KLO ::= {{&id 1, &Few {1 | 2}, &T NULL}}
+Three KLO ::= {{&id 1, &Few {1 | 3}, &T NULL}}"""
+
+_RELATED = "i %s ({%s}), j %s ({%s}{@i})"
+_INNER = "SEQUENCE { i INTEGER OPTIONAL, j NULL OPTIONAL } (WITH COMPONENTS {%s})"
+
+DEFINITIONS = (
+    ("C.3.2.1", _AUTO, "SEQUENCE { i INTEGER -- one -- }", "SEQUENCE { i INTEGER /* two */ }", "{i 1}", None),
+    ("C.3.2.2 a", _AUTO, "SEQUENCE { i Few }", "SEQUENCE { i INTEGER (1 | 2) }", "{i 1}", None, "Few INTEGER ::= {1 | 2}"),
+    ("C.3.2.2 b", _AUTO, "SEQUENCE { i INTEGER { x(1), y(2) } }", "SEQUENCE { i INTEGER { y(2), x(1) } }", "{i y}", None),
+    ("C.3.2.2 b", _AUTO, "SEQUENCE { i INTEGER { x(1) } }", "SEQUENCE { i INTEGER { y(1) } }", "{i 1}", "i"),
+    ("C.3.2.2 b", _AUTO, "SEQUENCE { i INTEGER { x(1) } }", "SEQUENCE { i INTEGER { x(2) } }", "{i 1}", "i"),
+    ("C.3.2.2 c", _AUTO, "ENUMERATED { x, y(0), z }", "ENUMERATED { z(2), y(0), x(1) }", "z", None),
+    ("C.3.2.2 c", _AUTO, "ENUMERATED { x, y }", "ENUMERATED { y, x }", "x", "x"),
+    ("C.3.2.2 c", _AUTO, "ENUMERATED { x, ..., y }", "ENUMERATED { x, y, ... }", "x", "y"),
+    ("C.3.2.2 c", _AUTO, "ENUMERATED { x, ..., y, z }", "ENUMERATED { x, ..., y }", "x", "z"),
+    ("C.3.2.2 c", _AUTO, "ENUMERATED { x, ..., y, z }", "ENUMERATED { x, ..., z, y }", "x", "z"),
+    ("C.3.2.2 c", _AUTO, "ENUMERATED { x, ..., y (5) }", "ENUMERATED { x, ..., y (6) }", "x", "y"),
+    ("C.3.2.2 c", _AUTO, "ENUMERATED { x, ... }", "ENUMERATED { x }", "x", "..."),
+    ("C.3.2.2 d", _AUTO, "SEQUENCE { s BIT STRING { p(0), q(1) } }", "SEQUENCE { s BIT STRING { q(1), p(0) } }", "{s {q}}", None),
+    ("C.3.2.2 d", _AUTO, "SEQUENCE { s BIT STRING { p(0) } }", "SEQUENCE { s BIT STRING }", "{s {p}}", "s"),
+    ("C.3.2.2 e", _AUTO, "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {iso standard 8571} }", "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {1 0 8571} }", "{}", None),
+    ("C.3.2.2 f", _AUTO, "SEQUENCE { o RELATIVE-OID DEFAULT {n(4) 5} }", "SEQUENCE { o RELATIVE-OID DEFAULT {4 5} }", "{}", None),
+    ("C.3.2.2 g", _AUTO, "SEQUENCE { i INTEGER, ..., j NULL, ..., k BOOLEAN }", "SEQUENCE { i INTEGER, k BOOLEAN, ..., j NULL }", "{i 1, k TRUE}", None),
+    ("C.3.2.2 g", _AUTO, "SEQUENCE { i INTEGER, ..., ..., k BOOLEAN }", "SEQUENCE { i INTEGER, k BOOLEAN, ... }", "{i 1, k TRUE}", None),
+    ("C.3.2.2 g", _IMPL, "SEQUENCE { i [0] INTEGER }", "SEQUENCE { i [0] IMPLICIT INTEGER }", "{i 1}", None),
+    ("C.3.2.2 g", _AUTO + " EXTENSIBILITY IMPLIED", "SEQUENCE { i INTEGER }", "SEQUENCE { i INTEGER, ... }", "{i 1}", None),
+    ("C.3.2.2 g", _AUTO, "SEQUENCE { i INTEGER }", "SEQUENCE { i INTEGER, ... }", "{i 1}", "..."),
+    ("C.3.2.2 g", _AUTO, "SEQUENCE { s SET { i INTEGER } }", "SEQUENCE { s SET { i INTEGER, ... } }", "{s {i 1}}", "s...."),
+    ("C.3.2.2 h", _EXPL, "CHOICE { p INTEGER, q NULL }", "CHOICE { q NULL, p INTEGER }", "p:1", None),
+    ("C.3.2.2 h", _AUTO, "CHOICE { p INTEGER, q NULL }", "CHOICE { q NULL, p INTEGER }", "p:1", None),
+    ("C.3.2.2 h", _EXPL, "CHOICE { p [0] INTEGER, q [2] NULL }", "CHOICE { p [2] INTEGER, q [0] NULL }", "p:1", "p"),
+    ("C.3.2.2 h", _EXPL, "CHOICE { p [0] INTEGER, q NULL }", "CHOICE { p [0] INTEGER, q [1] NULL }", "p:1", "q"),
+    ("C.3.2.2 h", _EXPL, "CHOICE { p [0] INTEGER, ..., q [1] NULL }", "CHOICE { p [0] INTEGER, ..., q [2] NULL }", "p:1", "q"),
+    ("C.3.2.2 h", _AUTO, "CHOICE { p INTEGER, ..., q NULL, r BOOLEAN }", "CHOICE { p INTEGER, ..., r BOOLEAN, q NULL }", "p:1", "r"),
+    ("C.3.2.3 a", _AUTO, "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {arc 5} }", "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {1 2 5} }", "{}", None, "arc OBJECT IDENTIFIER ::= {1 2}"),
+    ("C.3.2.3 b", _AUTO, "SEQUENCE { o RELATIVE-OID DEFAULT {rel 5} }", "SEQUENCE { o RELATIVE-OID DEFAULT {3 4 5} }", "{}", None, "rel RELATIVE-OID ::= {3 4}"),
+    ("C.3.2.3 c", _AUTO, "SEQUENCE { i INTEGER, COMPONENTS OF S }", _TWO, "{i 1, j NULL}", None, "S ::= SEQUENCE { j NULL }"),
+    ("C.3.2.3 d", _AUTO, _TWO, "SEQUENCE { i [0] INTEGER, j [1] NULL }", "{i 1, j NULL}", None),
+    ("C.3.2.3 d", _EXPL, _TWO, "SEQUENCE { i [0] INTEGER, j [1] NULL }", "{i 1, j NULL}", "i"),
+    ("C.3.2.3 d", _AUTO, _TWO, "SEQUENCE { i [0] INTEGER, j [2] NULL }", "{i 1, j NULL}", "j"),
+    ("C.3.2.3 e", _AUTO, "SEQUENCE { i p < C, j NULL }", _TWO, "{i 1, j NULL}", None, "C ::= CHOICE { p INTEGER, q NULL }"),
+    ("C.3.2.3 f", _AUTO, "SEQUENCE { i N, j NULL }", _TWO, "{i 1, j NULL}", None, "N ::= N1\nN1 ::= INTEGER"),
+    ("C.3.2.3 f", _AUTO, "SEQUENCE { l L (SIZE (1..2)) }", "SEQUENCE { l SEQUENCE (SIZE (1..2)) OF INTEGER }", "{l {1}}", None, "L ::= SEQUENCE OF INTEGER"),
+    ("C.3.2.3 f", _AUTO, "SEQUENCE { b Box {INTEGER} }", "SEQUENCE { b SEQUENCE { x INTEGER } }", "{b {x 1}}", None, "Box {X} ::= SEQUENCE { x X }"),
+    ("C.3.2.3 f", _AUTO, "SEQUENCE { n INTEGER, r A OPTIONAL }", "SEQUENCE { n INTEGER, r B OPTIONAL }", "{n 1}", None),
+    ("C.3.2.3 f", _AUTO, "SEQUENCE { n INTEGER, r A OPTIONAL }", "SEQUENCE { n INTEGER, r B OPTIONAL, m NULL OPTIONAL }", "{n 1}", "m"),
+    ("C.3.2.3 g", _AUTO, "SEQUENCE { i INTEGER (0..top) DEFAULT top }", "SEQUENCE { i INTEGER (0..7) DEFAULT 7 }", "{}", None, "top INTEGER ::= 7"),
+    ("C.3.2.4", _EXPL, "SET { i INTEGER, j NULL }", "SET { j NULL, i INTEGER }", "{i 1, j NULL}", None),
+    ("C.3.2.4", _AUTO, "SET { i INTEGER, j NULL }", "SET { j NULL, i INTEGER }", "{i 1, j NULL}", "i"),
+    ("C.3.2.5 a", _AUTO, "SEQUENCE { i INTEGER { x(1) } DEFAULT x }", "SEQUENCE { i INTEGER { x(1) } DEFAULT 1 }", "{}", None),
+    ("C.3.2.5 b", _AUTO, "SEQUENCE { s BIT STRING { p(0), q(1) } DEFAULT {p} }", "SEQUENCE { s BIT STRING { p(0), q(1) } DEFAULT '1'B }", "{}", None),
+    ("C.3.2.5 c", _AUTO, 'SEQUENCE { s IA5String DEFAULT "a  \n  b" }', 'SEQUENCE { s IA5String DEFAULT "ab" }', "{}", None),
+    ("C.3.2.5 d", _AUTO, "SEQUENCE { s OCTET STRING DEFAULT 'A B'H }", "SEQUENCE { s OCTET STRING DEFAULT 'AB'H }", "{}", None),
+    ("C.3.2.5 e", _AUTO, "SEQUENCE { r REAL DEFAULT {mantissa 4, base 2, exponent 0} }", "SEQUENCE { r REAL DEFAULT {mantissa 1, base 2, exponent 2} }", "{}", None),
+    ("C.3.2.5 f", _AUTO, 'SEQUENCE { t GeneralizedTime DEFAULT "20260101120000.50Z" }', 'SEQUENCE { t GeneralizedTime DEFAULT "20260101120000.5Z" }', "{}", None),
+    ("C.3.2.5 g", _AUTO, "SEQUENCE { s UTF8String DEFAULT {0, 0, 0, 97} }", 'SEQUENCE { s UTF8String DEFAULT "a" }', "{}", None),
+    ("C.3.2.6", _AUTO, "SEQUENCE { r REAL DEFAULT 1.50 }", "SEQUENCE { r REAL DEFAULT {mantissa 15, base 10, exponent -1} }", "{}", None),
+    ("C.3.2.6", _AUTO, "SEQUENCE { r REAL DEFAULT 2 }", "SEQUENCE { r REAL DEFAULT {mantissa 1, base 2, exponent 1} }", "{}", "r"),
+    # two that differ in a name, an order, a word, a value, a marker, a bracket or a type
+    ("C.3.3", _AUTO, _TWO, "SEQUENCE { i INTEGER, k NULL }", "{i 1, j NULL}", "k"),
+    ("C.3.3", _AUTO, _TWO, "SEQUENCE { j NULL, i INTEGER }", "{i 1, j NULL}", "j"),
+    ("C.3.3", _AUTO, _TWO, "SEQUENCE { i INTEGER }", "{i 1, j NULL}", "j"),
+    ("C.3.3", _AUTO, _TWO, "SEQUENCE { i INTEGER, j NULL OPTIONAL }", "{i 1, j NULL}", "j"),
+    ("C.3.3", _AUTO, _TWO, "SEQUENCE { i INTEGER DEFAULT 1, j NULL }", "{i 1, j NULL}", "i"),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER DEFAULT 1 }", "SEQUENCE { i INTEGER DEFAULT 2 }", "{}", "i"),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER, ..., j NULL }", "SEQUENCE { i INTEGER, j NULL, ... }", "{i 1, j NULL}", "j"),
+    ("C.3.3", _AUTO, "SEQUENCE { ..., [[ j NULL, k NULL ]] }", "SEQUENCE { ..., j NULL, k NULL }", "{}", "j"),
+    ("C.3.3", _AUTO, "SEQUENCE { ..., [[ j NULL, k NULL ]] }", "SEQUENCE { ..., [[ j NULL ]], [[ k NULL ]] }", "{}", "k"),
+    ("C.3.3", _AUTO, _TWO, "SET { i INTEGER, j NULL }", "{i 1, j NULL}", ""),
+    ("C.3.3", _AUTO, "SEQUENCE OF INTEGER", "SET OF INTEGER", "{1}", ""),
+    ("C.3.3", _AUTO, "SEQUENCE OF INTEGER", "SEQUENCE OF n INTEGER", "{1}", ""),
+    ("C.3.3", _AUTO, "SEQUENCE OF INTEGER", "SEQUENCE OF REAL", "{1}", "element"),
+    ("C.3.3", _AUTO, "SEQUENCE OF SEQUENCE OF INTEGER", "SEQUENCE OF SEQUENCE OF NULL", "{{1}}", "element element"),
+    ("C.3.3", _AUTO, _TWO, "SEQUENCE { i BOOLEAN, j NULL }", "{i 1, j NULL}", "i"),
+    ("C.3.3", _AUTO, "SEQUENCE { s IA5String }", "SEQUENCE { s VisibleString }", '{s "a"}', "s"),
+    *(
+        ("C.3.3", _AUTO, "SEQUENCE { s INTEGER }", f"SEQUENCE {{ s {kind} }}", "{s 1}", "s")
+        for kind in ("SEQUENCE { i INTEGER }", "CHOICE { i INTEGER }", "SEQUENCE OF INTEGER")
+    ),
+    ("C.3.3", _EXPL, "SEQUENCE { i [0] INTEGER }", "SEQUENCE { i [APPLICATION 0] INTEGER }", "{i 1}", "i"),
+    ("C.3.3", _EXPL, "SEQUENCE OF [0] [1] INTEGER", "SEQUENCE OF [2] [1] INTEGER", "{1}", "element"),
+    ("C.3.3", _EXPL, "SEQUENCE { d G }", 'SEQUENCE { d DATE ("2026-01-01") }', '{d "2026-01-01"}', "d", 'H ::= [5] DATE\nG ::= H (g)\ng G ::= "2026-01-01"'),
+    ("C.3.3", _AUTO, "SEQUENCE { o KLT.&T }", "SEQUENCE { o KLT.&U }", "{o NULL:NULL}", "o", "KLT ::= CLASS { &T, &U }"),
+    ("C.3", _AUTO, "SEQUENCE { i INTEGER, o ANY }", "SEQUENCE { i INTEGER, o ANY DEFINED BY i }", "{i 1, o NULL}", "o"),
+    ("C.3.3", _AUTO, 'SEQUENCE { d DATE ("2026-01-01") }', "SEQUENCE { d DATE }", '{d "2026-01-01"}', "d"),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}) }", "SEQUENCE { i KLT.&id ({Fewer}) }", "{i 1}", "i", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}) }", "SEQUENCE { i KLT.&id ({More}) }", "{i 1}", "i", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}) }", "SEQUENCE { i KLT.&id }", "{i 1}", "i", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}), n KLT.&n ({U}{@i}) }", "SEQUENCE { i KLT.&id ({U}), n KLT.&n ({U}) }", "{i 1, n 3}", "n", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { t KLT.&T ({U}) }", "SEQUENCE { t KLT.&T ({Fewer}) }", "{t NULL:NULL}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { t KLT.&T ({U}) }", "SEQUENCE { t KLT.&T ({More}) }", "{t NULL:NULL}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { t KLT.&T ({U}) }", "SEQUENCE { t KLT.&T ({Typed}) }", "{t NULL:NULL}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { t KLT.&T ({U}) }", "SEQUENCE { t KLT.&T ({Tagged}) }", "{t NULL:NULL}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { t KLT.&T ({U}) }", "SEQUENCE { t KLT.&T ({Named}) }", "{t NULL:NULL}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER (U.&id) }", "SEQUENCE { i INTEGER (Fewer.&id) }", "{i 1}", "i", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER (U.&id) }", "SEQUENCE { i INTEGER (More.&id) }", "{i 1}", "i", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { t KLT.&T (INTEGER) }", "SEQUENCE { t KLT.&T (NULL) }", "{t INTEGER:1}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER ((1..5 ^ 3..9) | 12) }", "SEQUENCE { i INTEGER (1..5 | 3..9 | 12) }", "{i 3}", "i"),
+    ("C.3.2.3 f", _AUTO, "SEQUENCE { s SEQUENCE (WITH COMPONENT (CONTAINING N)) OF OCTET STRING }", "SEQUENCE { s SEQUENCE (WITH COMPONENT (CONTAINING INTEGER)) OF OCTET STRING }", "{s {}}", None, "N ::= INTEGER"),
+    ("C.3.3", _AUTO, "SEQUENCE { s SEQUENCE (WITH COMPONENT (CONTAINING NULL)) OF OCTET STRING }", "SEQUENCE { s SEQUENCE (WITH COMPONENT (CONTAINING INTEGER)) OF OCTET STRING }", "{s {}}", "s"),
+    ("C.3.3", _AUTO, "SEQUENCE { s SEQUENCE (WITH COMPONENT (CONTAINING NULL)) OF OCTET STRING }", "SEQUENCE { s SEQUENCE (WITH COMPONENT (CONTAINING NULL ENCODED BY {2 1 1})) OF OCTET STRING }", "{s {}}", "s"),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}), t KLT.&T ({U}{@i}) }", "SEQUENCE { i KLT.&id ({U}), t KLT.&T ({U}) }", "{i 1, t NULL:NULL}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}), j KLT.&id ({U}), t KLT.&T ({U}{@i}) }", "SEQUENCE { i KLT.&id ({U}), j KLT.&id ({U}), t KLT.&T ({U}{@j}) }", "{i 1, j 1, t NULL:NULL}", "t", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}), s SEQUENCE { i KLT.&id ({U}), t KLT.&T ({U}{@i}) } }", "SEQUENCE { i KLT.&id ({U}), s SEQUENCE { i KLT.&id ({U}), t KLT.&T ({U}{@.i}) } }", "{i 1, s {i 1, t NULL:NULL}}", "s.t", _TABLES),
+    *(
+        ("C.3.3", _AUTO, f"SEQUENCE {{ {_RELATED % one} }}", f"SEQUENCE {{ {_RELATED % other} }}", "{i 1, j 1}", "j", _TABLES)
+        for one, other in (  # the class, the field and the one that tells it, and what is in a value set field
+            (("KLT.&id", "One", "KLT.&n", "One"), ("KLO.&id", "W", "KLO.&n", "W")),
+            (("KLT.&id", "One", "KLT.&n", "One"), ("KLT.&id", "One", "KLT.&m", "One")),
+            (("KLT.&id", "One", "KLT.&n", "One"), ("KLT.&m", "One", "KLT.&n", "One")),
+            (("KLO.&id", "Two", "KLO.&id", "Two"), ("KLO.&id", "Three", "KLO.&id", "Three")),
+        )
+    ),
+    ("C.3.3", _AUTO, "SEQUENCE { s SEQUENCE { e ENUMERATED { x } } }", "SEQUENCE { s SEQUENCE { e ENUMERATED { y } } }", "{s {e x}}", "s.e.y"),
+    ("C.3.3", _AUTO, "SEQUENCE { o OCTET STRING (CONTAINING INTEGER) }", "SEQUENCE { o OCTET STRING }", "{o '00'H}", "o"),
+    ("C.3.3", _AUTO, "SEQUENCE { o OCTET STRING (CONTAINING INTEGER) }", "SEQUENCE { o OCTET STRING (CONTAINING NULL) }", "{o '00'H}", "o"),
+    ("C.3.3", _AUTO, "SEQUENCE { o OCTET STRING (ENCODED BY {2 1 1}) }", "SEQUENCE { o OCTET STRING (ENCODED BY {2 1 2 1}) }", "{o '00'H}", "o"),
+    *(
+        ("C.3.3", _AUTO, f"SEQUENCE {{ x {kind % one} }}", f"SEQUENCE {{ x {kind % other} }}", f"{{x {value}}}", "x")
+        for kind, one, other, value in (
+            ("INTEGER (%s)", "1, ..., 2", "1, ..., 3", "1"),
+            ("INTEGER (%s)", "1, ..., 3", "2, ..., 3", "1"),
+            ("INTEGER (%s)", "1..5 EXCEPT 3", "1..6 EXCEPT 3", "1"),
+            ("INTEGER (%s)", "1..5 EXCEPT 3", "1..5 EXCEPT 4", "1"),
+            ("OCTET STRING (SIZE (%s))", "1", "1 | 2", "'00'H"),
+            ("IA5String (FROM (%s))", '"a"', '"a" | "b"', '"a"'),
+            ("SEQUENCE (WITH COMPONENT (%s)) OF INTEGER", "1", "1 | 2", "{1}"),
+            (_INNER, "i (1)", "i (1 | 2)", "{i 1}"),
+            (_INNER, "i (1)", "..., i (1)", "{i 1}"),
+            (_INNER, "..., i ABSENT", "..., i PRESENT", "{}"),
+            (_INNER, "..., i ABSENT", "..., j ABSENT", "{}"),
+        )
+    ),
+    # a tag and a constraint on the types themselves do not count (C.4.2, C.4.3), and inside them they do (its NOTE)
+    ("C.4.2", _AUTO, "[5] SEQUENCE { i INTEGER, j NULL }", _TWO, "{i 1, j NULL}", None),
+    ("C.4.3", _AUTO, "SEQUENCE (SIZE (1)) OF INTEGER", "SEQUENCE OF INTEGER", "{1}", None),
+    ("C.4.3", _AUTO, "SEQUENCE { i INTEGER (0..7), j NULL }", _TWO, "{i 1, j NULL}", "i"),
+    ("C.4.3", _AUTO, "SEQUENCE { i INTEGER (0..7), j NULL }", "SEQUENCE { i INTEGER (0..6), j NULL }", "{i 1, j NULL}", "i"),
+    ("C.4.3", _AUTO, "SEQUENCE OF INTEGER (0..7)", "SEQUENCE OF INTEGER", "{1}", "element"),
+    ("C.4.3", _AUTO, "SEQUENCE { i INTEGER (0..7, ...) }", "SEQUENCE { i INTEGER (0..7) }", "{i 1}", "i"),
+    ("C.4.3", _AUTO, "SEQUENCE { i Few (MIN..5) }", "SEQUENCE { i Few (0..5) }", "{i 1}", "i", "Few ::= INTEGER (0..7)"),
+)  # fmt: skip
+
+#: Two definitions that are not identical by the letter and are here: what is told apart by a word or a notation that
+#: leaves nothing in the type read, by a tag under another, or by a class, an object or an object set.
+ALIKE_HERE = (
+    ("C.3.2.2 g", _EXPL, "SEQUENCE { i [0] INTEGER }", "SEQUENCE { i [0] IMPLICIT INTEGER }", "{i 1}"),
+    ("C.3.3", _EXPL, "SEQUENCE { i [0] [1] INTEGER }", "SEQUENCE { i [0] INTEGER }", "{i 1}"),
+    ("C.3.2.2 h", _EXPL, "CHOICE { p [0] INTEGER, q [1] NULL }", "CHOICE { p [1] INTEGER, q [0] NULL }", "p:1"),
+    ("C.3.2.2 h", _EXPL, "CHOICE { p [0] INTEGER, q [1] NULL, ..., r [5] NULL }", "CHOICE { p [1] INTEGER, q [0] NULL, ..., r [5] NULL }", "p:1"),
+    ("C.3.3", _AUTO, "SEQUENCE { ..., [[ 2: j NULL ]] }", "SEQUENCE { ..., [[ 3: j NULL ]] }", "{}"),
+    ("C.3.3", _AUTO, "CHOICE { p NULL, ..., [[ q NULL, r NULL ]] }", "CHOICE { p NULL, ..., q NULL, r NULL }", "p:NULL"),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER (Few) }", "SEQUENCE { i INTEGER (0..7) }", "{i 1}", "Few ::= INTEGER (0..7)"),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER (CONSTRAINED BY {}) }", "SEQUENCE { i INTEGER }", "{i 1}"),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER (0..7, ... ! 1) }", "SEQUENCE { i INTEGER (0..7, ...) }", "{i 1}"),
+    ("C.3.2.5", _AUTO, "SEQUENCE { s SET OF INTEGER DEFAULT {1, 2} }", "SEQUENCE { s SET OF INTEGER DEFAULT {2, 1} }", "{}"),
+    ("C.3.3", _AUTO, 'SEQUENCE { d DATE ("2026-01-01") }', 'SEQUENCE { d DATE ("2027-01-01") }', '{d "2026-01-01"}'),
+    ("C.3.3", _AUTO, "SEQUENCE { d D DEFAULT d1 }", "SEQUENCE { d D DEFAULT d2 }", "{}", 'D ::= DATE (d1 | d2)\nd1 D ::= "2026-01-01"\nd2 D ::= "2027-01-01"'),
+    ("C.3.2.3 f", _AUTO, "SEQUENCE { n NULL, r A OPTIONAL }", "SEQUENCE { n NULL, r SEQUENCE { n NULL, r B OPTIONAL } OPTIONAL }", "{n NULL}"),
+    ("C.3.3", _AUTO, "SEQUENCE { i KLT.&id ({U}), t KLT.&T ({U}{@i}) }", "SEQUENCE { i KLT.&id ({V}), t KLT.&T ({V}{@i}) }", "{i 1, t NULL:NULL}", _TABLES),
+    ("C.3.3", _AUTO, "SEQUENCE { t KLT.&T (INTEGER) }", "SEQUENCE { t KLT.&T (N) }", "{t INTEGER:1}", _TABLES + "\nN ::= INTEGER"),
+    ("C.3.3", _AUTO, "SEQUENCE { i INTEGER (U.&id) }", "SEQUENCE { i INTEGER (V.&id) }", "{i 1}", _TABLES),
+    *(
+        ("C.3.3", _AUTO, f"SEQUENCE {{ x {kind % '1 | (2 | (3 | 4))'} }}", f"SEQUENCE {{ x {kind % '1 | 2 | 3 | 4'} }}", f"{{x {value}}}")
+        for kind, value in (
+            ("INTEGER (%s)", "1"),
+            ("INTEGER (%s, ..., 9)", "1"),
+            ("INTEGER (ALL EXCEPT (%s))", "7"),
+            ("OCTET STRING (SIZE (%s))", "'00'H"),
+            ("SEQUENCE (WITH COMPONENT (%s)) OF INTEGER", "{1}"),
+            ("SEQUENCE { i INTEGER } (WITH COMPONENTS {i (%s)})", "{i 1}"),
+        )
+    ),
+    ("C.3.3", _AUTO, 'SEQUENCE { x IA5String (FROM ("a" | ("b" | "c"))) }', 'SEQUENCE { x IA5String (FROM ("a" | "b" | "c")) }', '{x "a"}'),
+    ("C.3.3", _AUTO, "SEQUENCE { x INTEGER (0..9 ^ (1..8 ^ 2..7)) }", "SEQUENCE { x INTEGER (0..9 ^ 1..8 ^ 2..7) }", "{x 3}"),
+    ("C.3.3", _AUTO, "SEQUENCE { e EXTERNAL (WITH COMPONENTS {..., a ABSENT}) OPTIONAL }", "SEQUENCE { e EXTERNAL (WITH COMPONENTS {..., b ABSENT}) OPTIONAL }", "{}"),
+)  # fmt: skip
+
+
+def _definitions(
+    clause: str, tags: str, one: str, other: str, value: str, way: str | None, more=""
+):
+    """The rows of one of `DEFINITIONS`: a value of the first named where one of the second is asked for (C.6.1), and
+    each as a contained subtype of the other (51.3.2)."""
+    both = f"{more}\nA ::= {one}\nB ::= {other}\n"
+    place, somewhere = (
+        ("", "") if not way else (f"at {way} (X.680 ", "the two definitions are apart at ")
+    )
+    words = ("which is none of", "not a subtype of", "not a subtype of")
+    rows = f"a A ::= {value}\nT ::= SEQUENCE {{ x B DEFAULT a }}", "T ::= B (A)", "T ::= A (B)"
+    for said, tail, row in zip(words, (place, place, somewhere), rows, strict=True):
+        yield clause, module(both + row, tags), None if way is None else tail or said
 
 
 def _within(clause: str, kind: str, inside: str, outside: str, said: str):
@@ -1764,6 +2070,8 @@ TABLES = (
     (NAMES, "AUTOMATIC TAGS"),
     (UNREAD, "AUTOMATIC TAGS"),
     (tuple((clause, body, None) for clause, body in TOLERATED), "AUTOMATIC TAGS"),
+    (tuple(row for each in DEFINITIONS for row in _definitions(*each)), None),
+    (tuple(row for each in ALIKE_HERE for row in _definitions(*each[:5], None, *each[5:])), None),
 )
 
 

@@ -289,6 +289,42 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-27 — IF-4, PORT-9: a value of one definition is a value of another only where the two are
+  one, by X.680 (02/2021) Annex C** (`bcir/frontends/asn1/lower.py`, `bcir/asn1/constraints.py`,
+  `runtime/cpp/bcir_asn1_{model,print}.hpp`, `bcir_asn1_lower.cpp`).
+  - **Wrong names passed, and right ones did not.** `DEFAULT v` may name a value of another type, and
+    `T (S)` may contain another type, where the two have the same values. Two types with parts, two lists and
+    two enumerations have them only if their definitions are identical (C.3, C.6.1). The front ends asked only
+    that both had parts. So after `A ::= SEQUENCE { i BOOLEAN }`, `B ::= SEQUENCE { i INTEGER }` and
+    `a A ::= {i TRUE}`, `SEQUENCE { x B DEFAULT a }` compiled, with a DEFAULT that B does not have, and an item
+    of one enumeration was the DEFAULT of another without such an item. A contained type was the other way
+    round: it was refused unless it was the very same object, so a definition written twice was none.
+    Of 3,000 random pairs, 745 are two definitions, and the code before took the value in 719 of them; 1,829
+    are one by the letter, and it refused the contained type in 1,583.
+  - **What is built.** What two types are at once, their kind, an enumeration's items, a list's name for its
+    element, is asked at once. What is in them is compared once all is read, when names, COMPONENTS OF,
+    selections, instances and automatic tags are worked out, which is most of what C.3.2 asks. Pairs that were
+    found to be alike are kept together, so types that lead back to themselves, or that hold others twice at
+    each level, are compared in proportion to their definitions. A refusal says where the two are apart, "at
+    s.e.y". A constraint or a tag on the two types themselves does not count (C.4.2, C.4.3).
+  - **Coarser than the letter in what is declared** (LangRef 17.3): what the front end does not keep, such as a
+    bracket's version number, and types that name a class or an object set, which C.3.3 takes for identical to
+    none. RFC 5911, RFC 5912 and RFC 8018 have named DEFAULTs of such types. Stricter in one thing: a time
+    written in two ways inside a DEFAULT with parts, or inside an inner type constraint.
+  - **A printed union was another union.** `(A | (B | C))` was printed as `(A | B | C)`, and the same for `^`.
+    The values are the same and the tree is not, and the C++ printer did it too. Two pinned digests moved with
+    it: that of SCVP-2009 in the corpus census, whose `CertChecks` is a union of two value sets, and that of a
+    module in the C++ harness, which has a value set with another in it.
+  - **Evidence.** `asn1_x680_rules.py` has a pair of definitions for each transformation of C.3.2, for each thing
+    that keeps two apart, and for each that is taken for one all the same, each asked three times: as a named
+    value, and as a contained type both ways. `asn1_definition_gen.py` makes random definitions, writes them in
+    another way or changes them, and works the standard's normal form out from the notation alone; the front
+    end agrees with it on every pair. Two that are identical by the letter also encode a value alike under
+    every rule that the letter leaves alone. The C++ twin is held to the oracle over all of it. None of the 829
+    modules collected from other projects is read otherwise than before.
+  - **Faults.** `asn1-definitions.json` (105) and `cpp-asn1-definitions.json` (69), and two more for the C++
+    printer. Nine rows of five tables moved with the code, and four are rows of the new tables now. All RED.
+
 - **2026-12-27 — IF-4, PORT-9: a module means one thing in whatever order its definitions, and the
   modules beside it, are read** (`bcir/frontends/asn1/`, `bcir/asn1/{schema,admit}.py`,
   `runtime/cpp/bcir_asn1_{model,parse}.hpp`, `bcir_asn1_lower.cpp`).

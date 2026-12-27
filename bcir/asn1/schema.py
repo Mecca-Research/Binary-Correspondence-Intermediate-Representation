@@ -36,7 +36,7 @@ from .codec import Strictness, from_tlv, require_null, to_tlv
 from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
-from .values import BitString, padding_set, trimmed_bits, widened_bits
+from .values import TIME_TYPES, BitString, padding_set, trimmed_bits, widened_bits
 
 #: How many times one value may pass through a recursive type reference, on every encoding
 #: rule and in both directions. A recursive type admits values of any depth; a codec that
@@ -1002,7 +1002,8 @@ class Primitive(Asn1Type):
             tlv = Tlv(self.untagged_tag(), encode_string(self.universal, value))
             return _with_own_tags(self, tlv) if self.tags else tlv
 
-        if self.universal in _TIME_UNIVERSALS:
+        # The schema-free value mapping sends a `str` to UTF8String, so only the schema can say that one is a time.
+        if self.universal in TIME_TYPES:
             from .codec import encode_time_value
 
             tlv = Tlv(self.untagged_tag(), encode_time_value(self.universal, value))
@@ -1097,22 +1098,6 @@ def settled_bits(kind: "Primitive", value, canonical: str | None = None):
         )
     return settled
 
-
-#: The time types (X.680 §38, §46, §47), each a `str` in its value notation on every rail: the
-#: schema-free value mapping sends a `str` to UTF8String, so only the schema can say a string is
-#: a time, and until it did the typed BER/DER rail refused every UTCTime and GeneralizedTime
-#: value (IF-3's generator found it: X.509 validity and CMS signing times were unencodable).
-_TIME_UNIVERSALS = frozenset(
-    {
-        Universal.UTC_TIME,
-        Universal.GENERALIZED_TIME,
-        Universal.DATE,
-        Universal.TIME_OF_DAY,
-        Universal.DATE_TIME,
-        Universal.TIME,
-        Universal.DURATION,
-    }
-)
 
 #: The two types whose value is the `str` of an IRI's path (X.680 34.3, 35.3), which only the
 #: schema tells from a UTF8String.

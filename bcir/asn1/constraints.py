@@ -366,7 +366,7 @@ class Union(Constraint):
         return any(part.permits(value) for part in self.parts)
 
     def __str__(self) -> str:
-        return "(" + " | ".join(_inner(p, (Extensible,)) for p in self.parts) + ")"
+        return "(" + " | ".join(_inner(p, (Union, Extensible)) for p in self.parts) + ")"
 
 
 @dataclass(frozen=True)
@@ -394,7 +394,9 @@ class Intersection(Constraint):
         return all(part.permits(value) for part in self.parts)
 
     def __str__(self) -> str:
-        return "(" + " ^ ".join(_inner(p, (Union, Extensible)) for p in self.parts) + ")"
+        return (
+            "(" + " ^ ".join(_inner(p, (Union, Intersection, Extensible)) for p in self.parts) + ")"
+        )
 
 
 @dataclass(frozen=True)
@@ -1197,11 +1199,12 @@ def _inner(constraint, keep: tuple = ()) -> str:
     spec. `str.strip("()")` removed every parenthesis at either end, so `(SIZE (1..2))` became
     `SIZE (1..2` and a union of SIZE or FROM parts printed text that did not re-read.
 
-    A part of a kind in `keep` keeps its parentheses: the ones that bind more loosely than the
-    operator they sit under (X.680 46.1: `^` binds tighter than `|`, and an extensible spec is a
+    A part of a kind in `keep` keeps its parentheses: the ones that bind no tighter than the
+    operator they sit under (X.680 50.1: `^` binds tighter than `|`, and an extensible spec is a
     whole ElementSetSpecs, so only parentheses make it a part). Without them `((A | B) ^ C)`
-    printed `(A | B ^ C)`, another tree, and `((A, ...) | B)` printed `(A, ... | B)`, which does
-    not re-read at all: the printed module was not the module."""
+    printed `(A | B ^ C)`, and `(A | (B | C))` printed `(A | B | C)`, each another tree, and
+    `((A, ...) | B)` printed `(A, ... | B)`, which does not re-read at all: the printed module
+    was not the module."""
     text = str(constraint)
     if isinstance(constraint, keep) or (isinstance(constraint, Except) and constraint.base is None):
         return text  # `ALL EXCEPT x` is a whole ElementSetSpec, never a part of one

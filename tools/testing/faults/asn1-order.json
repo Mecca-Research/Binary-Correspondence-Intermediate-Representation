@@ -269,8 +269,8 @@
    "label": "OR-59 a value of a type still being built held to nothing",
    "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if isinstance(kind, Reference):\n                    self._wait(kind, _NEEDED.format(label, kind.name))\n            if not _maps_to",
-   "new": "                if isinstance(kind, Reference):\n                    return\n            if not _maps_to"
+   "old": "                if isinstance(kind, Reference):\n                    self._wait(kind, _NEEDED.format(label, kind.name))\n            self._hold_alike(\n",
+   "new": "                if isinstance(kind, Reference):\n                    return\n            self._hold_alike(\n"
   },
   {
    "label": "OR-60 a value is held to the additions it leaves out before their DEFAULTs are there",
@@ -661,7 +661,7 @@
    "label": "OR-152 a value of another definition is gone through as one of this",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if _misfit(kind, value) is not None:\n                continue  # a value of another definition, named here, whose parts are its own (`_maps_to`)\n",
+   "old": "            if _misfit(kind, value) is not None:\n                continue  # a value of another definition, named here, which `_finish` refuses\n",
    "new": ""
   },
   {

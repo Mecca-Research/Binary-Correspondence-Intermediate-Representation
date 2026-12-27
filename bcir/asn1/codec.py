@@ -22,6 +22,7 @@ from .der import require_der, to_der
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import Tlv, decode_one, encode_tlv
 from .values import (
+    TIME_TYPES,
     BitString,
     decode_bitstring,
     decode_boolean,
@@ -167,19 +168,6 @@ _PRIMITIVE_ONLY = {
     Universal.DURATION: "8.26.5.1",
 }
 
-#: The time types, each a `str` in its value notation; TIME among them to be refused by name.
-_TIME_TYPES = frozenset(
-    {
-        Universal.UTC_TIME,
-        Universal.GENERALIZED_TIME,
-        Universal.TIME,
-        Universal.DATE,
-        Universal.TIME_OF_DAY,
-        Universal.DATE_TIME,
-        Universal.DURATION,
-    }
-)
-
 
 def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
     """Recover a Python value from a `Tlv` tree."""
@@ -224,7 +212,7 @@ def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
         return decode_oid_iri(tlv.content)
     if number == Universal.RELATIVE_OID_IRI:
         return decode_relative_oid_iri(tlv.content)
-    if number in _TIME_TYPES:
+    if number in TIME_TYPES:
         return decode_time_value(number, tlv, der=der)
     if number == Universal.SEQUENCE:
         return [from_tlv(child, strictness=strictness) for child in tlv.children]

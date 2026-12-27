@@ -52,11 +52,13 @@ from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests import asn1_order_gen as og
 from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests import (
+    asn1_definition_gen,
     asn1_x680_rules,
     asn1_x680_values,
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
+    test_asn1_definitions,
     test_asn1_order,
     test_asn1_x681,
     test_asn1_x682,
@@ -392,6 +394,22 @@ def test_the_cpp_census_is_the_oracles_over_subtypes():
     ]
     seen = _parity(exe, cases)
     assert seen.get("compiled", 0) >= 25 and seen.get("refused", 0) >= len(cases) // 2, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_two_definitions_of_a_type():
+    """X.680 Annex C: random pairs of definitions (`asn1_definition_gen`): a value of the one named where the other is
+    asked for, and each a contained subtype of the other."""
+    exe = _build()
+    if exe is None:
+        return
+    uses = "T ::= SEQUENCE { x B DEFAULT one }", "U ::= B (A)", "V ::= A (B)"
+    pairs = asn1_definition_gen.definition_pairs(600, seed=82)
+    seen = _parity(exe, [_single("d", pair.module(use)) for pair in pairs for use in uses])
+    assert seen.get("compiled", 0) >= 900 and seen.get("refused", 0) >= 400, seen
+    two = [
+        asn1_corpus.Module("s", name, text) for name, text, _ in test_asn1_definitions.BOTH_WRONG
+    ]
+    assert _parity(exe, [(two, None), (two[::-1], None)]) == {"refused": 4}
 
 
 def test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints():

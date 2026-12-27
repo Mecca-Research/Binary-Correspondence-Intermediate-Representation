@@ -290,8 +290,8 @@ class Printer {
         out += '(';
         for (std::size_t k = 0; k < c->xs.size(); ++k) {
           if (k) out += c->t == T::CUnion ? " | " : " ^ ";
-          Node *part = c->xs[k];  // X.680 50.1: `^` binds tighter than `|`
-          bool keep = c->t == T::CInter && part->t == T::CUnion;
+          Node *part = c->xs[k];  // X.680 50.1: `^` binds tighter than `|`, and neither than itself
+          bool keep = part->t == T::CUnion || (c->t == T::CInter && part->t == T::CInter);
           out += keep ? cstr(part) : inner(part);
         }
         out += ')';

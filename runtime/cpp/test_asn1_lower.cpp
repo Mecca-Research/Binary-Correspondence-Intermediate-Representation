@@ -228,7 +228,7 @@ const char kTemplatesCensus[] =
     "M \"w/Library-Of-The-Templates\" {\"status\": \"compiled\", \"types\": 1, \"digest\": "
     "\"4f50fa21bf585a62eb4f3b01c6735f1960503a694bb61fcceb2318ccb97816f4\"}\n"
     "M \"w/Users-Of-The-Templates\" {\"status\": \"compiled\", \"types\": 6, \"digest\": "
-    "\"2c2bb425d9c3dae0e5494f9793b181deef16a7c816f43c40aaa80249fe862734\"}\n"
+    "\"c4595eec2c7dfaf3811792da718e3c1223187156a3a20291c016e89009978872\"}\n"
     "M \"w/Misuser-Of-The-Templates\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": "
     "\"A-Pair-Of-The-Misuser[A-Pair-Of-A-Type]: the actual for a-number-for-the-pair must be a value (X.683 9.6)\"}\n";
 

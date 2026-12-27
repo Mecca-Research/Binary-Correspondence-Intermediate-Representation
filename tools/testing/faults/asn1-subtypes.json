@@ -648,20 +648,6 @@
    "new": ""
   },
   {
-   "label": "SB-120 a contained subtype of two definitions taken for one of one",
-   "expects": "test_each_value_has_the_verdict_of_its_clause",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if not isinstance(parent, Reference) and not _of_one_definition(parent, target):\n",
-   "new": "        if not isinstance(parent, Reference) and type(parent) is not type(target):\n"
-  },
-  {
-   "label": "SB-121 enumerations of one shape one type whatever their items",
-   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return one.universal == other.universal and items[0] == items[1]\n",
-   "new": "        return one.universal == other.universal\n"
-  },
-  {
    "label": "SB-122 a contained subtype on a type that takes none",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",

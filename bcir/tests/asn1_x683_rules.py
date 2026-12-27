@@ -790,6 +790,24 @@ _FAR = "FAR ::= [5] INTEGER (0..99)\nfar FAR ::= 7\n"
 _HOLDS = "T {Few : S} ::= OCTET STRING (CONSTRAINED BY {S})\nA ::= T {{%s}}"
 
 ACTUALS = (
+    # two actuals that are equal, of which one is of the governor's definition and the other is not (X.680 C.6.1)
+    *(
+        (
+            "8.12",
+            "A ::= SEQUENCE { i INTEGER (0..7) }\nB ::= SEQUENCE { i INTEGER }\n" + body,
+            f"U[P]: the actual for {said}: the two definitions are apart at i",
+        )
+        for body, said in (
+            (
+                "a A ::= {i 1}\nb B ::= {i 1}\nP {B : v} ::= SEQUENCE { x B DEFAULT v }\nT ::= P {b}\nU ::= P {a}",
+                "v: 'a' is a value of A, which is none of B",
+            ),
+            (
+                "V A ::= {{i 1}}\nW B ::= {{i 1}}\nP {B : V} ::= SEQUENCE { x B (V) }\nT ::= P {W}\nU ::= P {V}",
+                "V: contained subtype V is of type A, not a subtype of B",
+            ),
+        )
+    ),
     (
         "8.12",
         "T {INTEGER : S} ::= OCTET STRING (CONSTRAINED BY {S})\nA ::= T {{SIZE (5)}}",
@@ -1112,7 +1130,7 @@ REFERENCES = (
         "9.2",
         _SEQ % ("X", "a X")
         + "A ::= INTEGER (0..t)\nt INTEGER ::= u {5}\nu {INTEGER : n} T {INTEGER} ::= {a n}",
-        "a SEQUENCE or SET value is not a value of INTEGER",
+        "which is none of INTEGER (X.680 C.6.1)",
     ),
     (
         "9.2",
@@ -1718,6 +1736,38 @@ SETS = (
         for there in ("EXPLICIT", "IMPLICIT", "AUTOMATIC")
         for here in ("EXPLICIT", "IMPLICIT", "AUTOMATIC")
     ),
+    # X.680 C.3: tags are what they are by the module that they are written in, and so are two definitions one or not
+    (
+        "one definition, by the tag defaults of two modules",
+        (
+            _module(
+                "Lib",
+                "A ::= SEQUENCE { i [0] INTEGER, j [1] CHOICE { k [0] NULL } }\na A ::= {i 1, j k:NULL}",
+                "",
+                "IMPLICIT TAGS",
+            ),
+            _module(
+                "Mine",
+                "B ::= SEQUENCE { i INTEGER, j CHOICE { k NULL } }\nP {B : v} ::= SEQUENCE { x B DEFAULT v }\nT ::= P {a}\nU ::= B (A)",
+                "A, a FROM Lib",
+            ),
+        ),
+    ),
+    (
+        "two modules that each name a value of the other's definition",
+        (
+            _module(
+                "Lib",
+                "A ::= SEQUENCE { i INTEGER, a A OPTIONAL }\na A ::= {i 1, a {i 2}}\nT ::= SEQUENCE { x B DEFAULT a, y A DEFAULT b }",
+                "B, b FROM Mine",
+            ),
+            _module(
+                "Mine",
+                "B ::= SEQUENCE { i INTEGER, a B OPTIONAL }\nb B ::= {i 3}\nT ::= SEQUENCE { x A DEFAULT b, y B DEFAULT a }",
+                "A, a FROM Lib",
+            ),
+        ),
+    ),
     # a template that hands on, and one that comes back
     (
         "a type of another module, under the name of a class here",
@@ -2047,7 +2097,69 @@ _WHICH = "which is refused"
 #: What is no type for an X that has b's tag.
 _MEET = "SEQUENCE { a X OPTIONAL, b [1] INTEGER }"
 #: Modules that import from one another and are none of ASN.1, whatever order they are read in: the refusal of each.
+_ONE_AND_ANOTHER = (
+    "A ::= SEQUENCE { i INTEGER (0..7) }\na A ::= {i 1}\nB ::= SEQUENCE { i INTEGER }"
+)
 NO_SETS = (
+    # X.680 C.6.1: of whichever module's definitions, it is wrong where the value is named
+    (
+        "a value of another definition than the template's",
+        (
+            _module(
+                "Lib",
+                _ONE_AND_ANOTHER + "\nP {B : v} ::= SEQUENCE { x B DEFAULT v }\nT ::= P {{i 1}}",
+            ),
+            _module("Mine", "T ::= P {a}", "P {}, a FROM Lib"),
+        ),
+        {"Mine": "'a' is a value of A, which is none of B: the two definitions are apart at i"},
+    ),
+    (
+        "a value of another definition than the component's",
+        (
+            _module("Lib", _ONE_AND_ANOTHER),
+            _module(
+                "Mine",
+                "T ::= SEQUENCE { x B DEFAULT a }\nU ::= SEQUENCE { x A DEFAULT a }",
+                "A, B, a FROM Lib",
+            ),
+        ),
+        {"Mine": "'a' is a value of A, which is none of B: the two definitions are apart at i"},
+    ),
+    (
+        "a value of another definition in a template, which no instance of it changes",
+        (
+            _module("Lib", _ONE_AND_ANOTHER + "\nP {X} ::= SEQUENCE { x X, y B DEFAULT a }"),
+            _module("Mine", "T ::= P {NULL}", "P {} FROM Lib"),
+        ),
+        {"Mine": "'a' is a value of A, which is none of B: the two definitions are apart at i"},
+    ),
+    (
+        "and in one of a module that imports from this one",
+        (
+            _module(
+                "Lib",
+                _ONE_AND_ANOTHER + "\nP {X} ::= SEQUENCE { x X, n N, y B DEFAULT a }",
+                "N FROM Mine",
+            ),
+            _module("Mine", "N ::= NULL\nT ::= P {NULL}", "P {} FROM Lib"),
+        ),
+        {
+            "Mine": "'a' is a value of A, which is none of B: the two definitions are apart at i",
+            "Lib": "imports Mine (s/Mine), which is refused",
+        },
+    ),
+    (
+        "definitions that are one but for the tag defaults of their modules",
+        (
+            _module("Lib", "A ::= SEQUENCE { i INTEGER }\na A ::= {i 1}", "", "EXPLICIT TAGS"),
+            _module(
+                "Mine",
+                "B ::= SEQUENCE { i INTEGER }\nT ::= SEQUENCE { x B DEFAULT a }",
+                "a FROM Lib",
+            ),
+        ),
+        {"Mine": "'a' is a value of A, which is none of B: the two definitions are apart at i"},
+    ),
     (
         "no template, imported as one",
         (_module("Lib", "Box ::= NULL"), _module("Mine", "T ::= Box", "Box {} FROM Lib")),

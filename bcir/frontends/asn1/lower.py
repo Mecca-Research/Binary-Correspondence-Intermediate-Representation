@@ -62,6 +62,7 @@ from bcir.asn1.schema import (
     additions_violation,
     anew,
     flat_components,
+    holds_default,
     resolve,
     settled_bits,
     subtype,
@@ -69,6 +70,7 @@ from bcir.asn1.schema import (
 from bcir.asn1.tags import Asn1Error, TagClass, Universal
 from bcir.asn1.values import (
     MAX_NAMED_BITS,
+    TIME_TYPES,
     BitString,
     base10_value,
     binary64,
@@ -440,10 +442,13 @@ class _Shared:
         self.later: collections.deque = collections.deque()
         #: What is checked once all that is being read is there, each after whose it is (`Lowerer._finish`): every recursive
         #: reference made; the tags decided over a reference before its type was built, with the decision;
-        #: and the SEQUENCEs, SETs and CHOICEs whose distinct tags waited for a type still being built.
+        #: the SEQUENCEs, SETs and CHOICEs whose distinct tags waited for a type still being built; and the two types of
+        #: which one was named where the other was asked for, with the refusal and the clause where they are not alike.
         self.forwards: list[tuple[Lowerer, _Forward]] = []
         self.decided_early: list[tuple[Lowerer, tuple[_Forward, bool]]] = []
         self.deferred_tags: list[tuple[Lowerer, Sequence | Set | Choice]] = []
+        self.to_be_alike: list[tuple[Lowerer, tuple[Asn1Type, Asn1Type, str, str]]] = []
+        self.definitions = _Definitions()
         #: The inner type constraints that are being completed, from the outermost to the innermost.
         self.completing: list = []
         #: The rows whose types were read since `_cut_cycles` last saw them, and what each is called.
@@ -803,7 +808,9 @@ class Lowerer:
           * a tag decided over a reference before its type existed agrees with the type built
             (§31.2.7), so a definition the syntax was misread from is refused, never encoded;
           * the distinct tags of every SEQUENCE, SET and CHOICE that holds one still being built
-            when it was (X.680 §25.6, §27.3, §29.3)."""
+            when it was (X.680 §25.6, §27.3, §29.3);
+          * of a value named, or a type contained, where a value of another type is asked for, that the two are of
+            identical definitions (§C.3): what is in them may be anything that is read."""
         self._complete_tables(passing)
         shared, there = self._shared, []
         absent = (_NotAtHand,) if passing else ()
@@ -831,9 +838,15 @@ class Lowerer:
                     raise Asn1SemanticError(f"module {whose.node.name}: {exc}") from None
                 if isinstance(kind, Choice):
                     kind.tags_checked = True
+        for whose, (one, other, said, clause) in shared.to_be_alike:
+            with contextlib.suppress(*absent), self._asking(whose):
+                way = shared.definitions.apart(one, other)
+                if way is not None:
+                    raise Asn1SemanticError(_two_definitions(said, way, clause))
         for forward in there:  # the schema keeps no lowerer alive
             forward.lowerer = forward.definition = forward.unit = None
         shared.forwards, shared.decided_early, shared.deferred_tags = [], [], []
+        shared.to_be_alike = []
 
     def _later(self, what) -> None:
         """Have `what()` done once the types being built are (`_complete_tables`)."""
@@ -1802,7 +1815,7 @@ class Lowerer:
         extension bit, and `INTEGER (A, ...)` takes one. On an open type it is §51.6's
         TypeConstraint, which says what the octets hold and changes none. A type with components, a list
         and an enumeration has the values of its own definition (§C.4), and what it contains is a
-        subtype of that one.
+        subtype of that one, or of one that is identical to it (§C.3).
 
         A value set taken from objects, `INTEGER (Set.&id)`, is that field's type under a table
         constraint (X.681 15.8), which no encoding rule sees and a checker of values does."""
@@ -1819,7 +1832,10 @@ class Lowerer:
         if isinstance(target, Reference):
             self._wait(target, itself)
         parent, parts = _INTEGER if context == "size" else built, []
-        if not isinstance(parent, Reference) and not _of_one_definition(parent, target):
+        no_subtype = f"{label}: contained subtype {name} is of type {target.name}, not a subtype of {parent.name}"
+        if _one_kind(parent, target):
+            self._hold_alike(target, parent, no_subtype, "51.3, C.3")
+        else:
             shared = None
             if all(
                 isinstance(t, Primitive) and is_restricted_string(t.universal)
@@ -1827,15 +1843,8 @@ class Lowerer:
             ):
                 shared = _constraints.contained_characters(parent.universal, target.universal)
             if shared is None:
-                one = type(parent) is type(target) and _universal_of(parent) == _universal_of(
-                    target
-                )
                 raise Asn1SemanticError(
-                    f"{label}: contained subtype {name} and {parent.name} are two definitions, which "
-                    f"this compiler does not take for one type (X.680 51.3, C.3)"
-                    if one
-                    else f"{label}: contained subtype {name} is of type {target.name}, not a subtype of "
-                    f"{parent.name} (X.680 51.3)"
+                    _two_definitions(no_subtype, _item_apart(target, parent), "51.3")
                 )
             if shared != _constraints.ValueRange(None, None):
                 parts.append(_constraints.PermittedAlphabet(shared))
@@ -4217,7 +4226,7 @@ class Lowerer:
             kind, value = parts.pop()
             kind = self._there(kind)
             if _misfit(kind, value) is not None:
-                continue  # a value of another definition, named here, whose parts are its own (`_maps_to`)
+                continue  # a value of another definition, named here, which `_finish` refuses
             if isinstance(kind, (SequenceOf, SetOf)):
                 parts += [(kind.element, item) for item in value]
             elif isinstance(kind, Choice):
@@ -4352,14 +4361,26 @@ class Lowerer:
             for kind in map(_defined, (governor, wanted)):
                 if isinstance(kind, Reference):
                     self._wait(kind, _NEEDED.format(label, kind.name))
-            if not _maps_to(governor, wanted):
-                raise Asn1SemanticError(
-                    f"{label}: {what} is a value of {_defined(governor).name}, which is none of "
-                    f"{_defined(wanted).name} (X.680 C.6.1)"
-                )
+            self._hold_alike(
+                governor,
+                wanted,
+                f"{label}: {what} is a value of {_defined(governor).name}, which is none of "
+                f"{_defined(wanted).name}",
+                "C.6.1",
+            )
 
         if governor is not None and wanted is not None:
             self._do(hold)
+
+    def _hold_alike(self, one: Asn1Type, other: Asn1Type, said: str, clause: str) -> None:
+        """Hold that the values of the type `one` are values of `other`'s, which `said` denies by `clause`: at once as
+        far as the two are different types, and of two with types in them once those are all read."""
+        if not _maps_to(one, other):
+            raise Asn1SemanticError(
+                _two_definitions(said, _item_apart(_defined(one), _defined(other)), clause)
+            )
+        if not isinstance(_defined(one), Primitive):
+            self._shared.to_be_alike.append((self._shared.whose, (one, other, said, clause)))
 
     @staticmethod
     def _real(text: str, built: Asn1Type, label: str) -> float | Decimal:
@@ -5267,29 +5288,76 @@ def _misfit(built: Asn1Type | None, value) -> str | None:
     return None
 
 
-#: The string types whose values map to one another's (X.680 C.5.2).
-_MAPPED_STRINGS = frozenset(
-    (
-        Universal.UTF8_STRING,
-        Universal.NUMERIC_STRING,
-        Universal.PRINTABLE_STRING,
-        Universal.IA5_STRING,
-        Universal.VISIBLE_STRING,
-        Universal.UNIVERSAL_STRING,
-        Universal.BMP_STRING,
-    )
+#: The types whose values map to one another's though they are of different types: the strings of X.680 C.5.2, with the
+#: two times that are VisibleStrings under a tag (46.3, 47.3), and an ObjectDescriptor, which is a GraphicString under
+#: one (48.3).
+_MAPPED_STRINGS = (
+    frozenset(
+        (
+            Universal.UTF8_STRING,
+            Universal.NUMERIC_STRING,
+            Universal.PRINTABLE_STRING,
+            Universal.IA5_STRING,
+            Universal.VISIBLE_STRING,
+            Universal.UNIVERSAL_STRING,
+            Universal.BMP_STRING,
+            Universal.GENERALIZED_TIME,
+            Universal.UTC_TIME,
+        )
+    ),
+    frozenset((Universal.GRAPHIC_STRING, Universal.OBJECT_DESCRIPTOR)),
 )
 
 
-def _maps_to(governor: Asn1Type, wanted: Asn1Type | None) -> bool:
-    """Whether a value of `governor` can stand where one of `wanted` is asked for (X.680 C.4-C.6):
-    of two types with no components they are the same type under their tags, constraints and named
-    numbers, or two strings of C.5.2. What a type with components needs is asked of its values
-    (`_misfit`)."""
+def _maps_to(governor: Asn1Type, wanted: Asn1Type) -> bool:
+    """Whether a value of `governor` can stand where one of `wanted` is asked for (X.680 C.4-C.6), as far as the types
+    in them do not tell. Which of its values does is asked of each (`_misfit`)."""
     here, there = _defined(governor), _defined(wanted)
-    if not (isinstance(here, Primitive) and isinstance(there, Primitive)):
+    if _one_kind(here, there):
         return True
-    return here.universal == there.universal or {here.universal, there.universal} <= _MAPPED_STRINGS
+    kinds = {getattr(kind, "universal", None) for kind in (here, there)}
+    return any(kinds <= group for group in _MAPPED_STRINGS)
+
+
+def _one_kind(one: Asn1Type, other: Asn1Type) -> bool:
+    """Whether two types are the same but for what is in them, under their tags, their constraints and the names of their
+    numbers or bits (X.680 C.4.2 to C.4.6): an enumeration by its items, and an open type by the field that it is of,
+    `ANY DEFINED BY a` being an ANY. What is in two that have types in them is compared once those are read
+    (`_Definitions`)."""
+    if type(one) is not type(other):
+        return False
+    if isinstance(one, Primitive):
+        return one.universal == other.universal and _item_apart(one, other) is None
+    if isinstance(one, OpenType):
+        return one.name == other.name or one.field is other.field is None
+    if isinstance(one, (SequenceOf, SetOf)):
+        return one.identifier == other.identifier
+    return one.extensible == other.extensible and pdv_name(one) == pdv_name(other)
+
+
+def _two_definitions(said: str, way: str | None, clause: str) -> str:
+    """The words for two types that are not of one definition, which `said` begins: with the way to where they are apart,
+    if that is within them."""
+    return f"{said}{f': the two definitions are apart at {way}' if way else ''} (X.680 {clause})"
+
+
+def _item_apart(one: Asn1Type, other: Asn1Type) -> str | None:
+    """The first item that only one of two enumerations has, or has there: those of the root in the order of their names,
+    each with its number (X.680 C.3.2.2 c), and then the additions as they are written. "..." where only one of two
+    enumerations, SEQUENCEs, SETs or CHOICEs has the marker; None for any other two types."""
+    if type(one) is not type(other):
+        return None
+    if isinstance(one, (Sequence, Set, Choice)):
+        return None if one.extensible == other.extensible else "..."
+    if {getattr(kind, "universal", None) for kind in (one, other)} != {Universal.ENUMERATED}:
+        return None
+    for mine, theirs in itertools.chain(
+        itertools.zip_longest(sorted(one.enumeration or ()), sorted(other.enumeration or ())),
+        itertools.zip_longest(one.enum_extension or (), other.enum_extension or ()),
+    ):
+        if mine != theirs:
+            return (theirs or mine)[0]
+    return None if one.enum_extensible == other.enum_extensible else "..."
 
 
 def _held_constraint(constraint, built: Asn1Type, label: str):
@@ -5443,20 +5511,231 @@ def _characters_of(kind: Asn1Type) -> int | None:
     return int(kind.universal) if held else None
 
 
-def _of_one_definition(one: Asn1Type, other: Asn1Type) -> bool:
-    """Whether two types, no strings, are one under their tags, their constraints and their named numbers or
-    bits (X.680 C.4), so that the values of each map to the other's: an enumeration by its items, and a type
-    with components or a list where it is one definition. Two that read the same are two here (C.3)."""
+class _Definitions:
+    """Which of the types that were compared are of identical definitions (X.680 C.3), whatever tags and constraints each
+    has itself (C.4.2, C.4.3).
+
+    The standard compares two notations once every name in them is replaced by what it stands for. Here it is what they
+    were read as, so nothing is apart that is identical there, but two ways to write one thing are one: MIN and the number
+    that it is, a version bracket with its number and without. Of the tags of a part the outermost counts, by its class and
+    number, since an IMPLICIT one leaves nothing of the next; and none counts of a CHOICE whose root is tagged 0 to n-1, as
+    automatic tagging does: C.3.2.2 h) puts the alternatives in the order of their names before C.3.2.3 d) tags them,
+    and C.7.3 has two orders of them as two definitions. Of a time's DEFAULT, and of a constraint on a time or an
+    EXTERNAL, only that there is one counts, since names and ways to write a time stand in it as they were written. And
+    types that name a class or an object set are compared as others are, where C.3.3 takes no two for identical: RFC 5912
+    has DEFAULTs of such types that are named values."""
+
+    def __init__(self):
+        #: Of what was found to be alike, by identity, each toward the one that stands for all that are alike to it, and
+        #: for how many that one stands: what is alike to one of them is alike to every other.
+        self._toward: dict[int, int] = {}
+        self._many: dict[int, int] = {}
+        self._kept: list = []  # whose identities those are, which are another's once a thing is gone
+
+    def apart(self, one: Asn1Type, other: Asn1Type) -> str | None:
+        """The way to the first place where the definitions of two types are apart, by the names of components: "" for the
+        types themselves, None where they are identical. What leads back to what is being compared is alike there."""
+        alike = False
+        try:
+            found = self._found_apart(one, other)
+            alike = found is None
+        finally:
+            if not alike:  # so what was taken for alike on the way may be none
+                self.__init__()
+        names = []
+        while found:
+            found, name = found
+            names += [name] if name else []
+        path = (f".{name}" if name[0] != " " else name for name in reversed(names))
+        return None if alike else "".join(path)[1:]
+
+    def _found_apart(self, one: Asn1Type, other: Asn1Type) -> tuple | None:
+        """The place that `apart` answers, as the place that it is in and its name there."""
+        defaults, todo = [], [((), one, other)]
+        while todo:
+            way, *pair = todo.pop()
+            mine, theirs = map(_resolved, pair)
+            if mine is theirs:
+                continue
+            if not _one_kind(mine, theirs):
+                item = _item_apart(mine, theirs)
+                return way if item is None else (way, item)
+            types: list[tuple[str, Asn1Type, Asn1Type]] = []  # what is next, each by its name here
+            if way and not _said_alike(mine, theirs, types):
+                return way
+            if not self._known(_inside(mine), _inside(theirs)):
+                parts = _listed(mine), _listed(theirs)
+                by_place = isinstance(mine, Choice) and all(map(_tagged_by_place, parts))
+                for a, b in itertools.zip_longest(*parts):
+                    if a is None or b is None or not a.like(b, by_place and not a.extension):
+                        return way, (b or a).name
+                    if a.held is not None:
+                        defaults.append(((way, a.name), a.held, b.held))
+                    types.append((a.name, a.type, b.type))
+            todo += [((way, name), a, b) for name, a, b in reversed(types)]
+        for at, a, b in defaults:
+            if _key(a.default) != _key(b.default) and not holds_default(b, a.default):
+                return at
+        return None
+
+    def _known(self, one, other) -> bool:
+        """Whether two are known to be alike, as they are from now on, if nothing is found apart."""
+        a, b = id(one), id(other)
+        while a in self._toward:
+            a = self._toward[a]
+        while b in self._toward:
+            b = self._toward[b]
+        if a == b:
+            return True
+        if self._many.get(a, 1) > self._many.get(b, 1):
+            a, b = b, a
+        self._toward[a] = b
+        self._many[b] = self._many.get(b, 1) + self._many.get(a, 1)
+        self._kept += (one, other)
+        return False
+
+
+def _inside(kind: Asn1Type):
+    """What is in a type, which is its own whatever tags and constraints it is under; None of one without parts."""
+    names = ("components", "alternatives", "element")
+    return next((getattr(kind, name) for name in names if hasattr(kind, name)), None)
+
+
+class _Part(NamedTuple):
+    """A component, an alternative or an element, and what a definition says of it beside its type."""
+
+    name: str
+    extension: bool
+    bracket: int | None  # which among those of its definition, if it is in one
+    optional: bool
+    has_default: bool
+    tag: tuple | None  # the outermost
+    type: Asn1Type
+    held: Component | None  # itself, where its DEFAULT is to be compared
+
+    def like(self, other: _Part, whatever_its_tag: bool) -> bool:
+        return self[:5] == other[:5] and (whatever_its_tag or self.tag == other.tag)
+
+
+def _listed(kind: Asn1Type) -> list[_Part]:
+    """The parts of a definition in the order in which two are compared: the additions after the root, and the root of a
+    SET or a CHOICE by its names (X.680 C.3.2.2 g, h; C.3.2.4)."""
+    if isinstance(kind, (SequenceOf, SetOf)):
+        element = kind.element
+        return [_Part(" element", False, None, False, False, _outermost(element), element, None)]
+    root = [comp for comp in _inside(kind) if not comp.extension]
+    if not isinstance(kind, Sequence):
+        root.sort(key=lambda comp: comp.name)
+    out, brackets = [], 0
+    for comp in (*root, *(comp for comp in _inside(kind) if comp.extension)):
+        brackets += comp.group is not None
+        bracket = None if comp.group is None else brackets
+        for each in (comp,) if comp.group is None else comp.group:
+            own = () if each.tag is None else ((each.tag_class, each.tag),)
+            tag, kept = _outermost(each.type, own), each.has_default and not _is_a_time(each.type)
+            out.append(
+                _Part(
+                    each.name,
+                    comp.extension,
+                    bracket,
+                    each.optional,
+                    each.has_default,
+                    tag,
+                    each.type,
+                    each if kept else None,
+                )
+            )
+    return out
+
+
+def _tagged_by_place(parts: list[_Part]) -> bool:
+    """Whether the alternatives of a CHOICE's root have the tags [0], [1] and so on, in some order."""
+    root = [part.tag for part in parts if not part.extension]
+    return set(root) == {(TagClass.CONTEXT, k) for k in range(len(root))}
+
+
+def _is_a_time(kind: Asn1Type) -> bool:
+    return getattr(_resolved(kind), "universal", None) in TIME_TYPES
+
+
+def _outermost(kind: Asn1Type, own: tuple = ()) -> tuple | None:
+    """The class and number of the outermost tag that a part of the type `kind` has, `own` where it is written on the part
+    itself; None of one that has but the tag of its built-in type."""
+    while not own:
+        own = tuple(tag[:2] for tag in kind.tags or ())
+        if not isinstance(kind, Reference):
+            break
+        kind = kind.resolved()
+    return own[0] if own else None
+
+
+def _said_alike(mine: Asn1Type, theirs: Asn1Type, types: list) -> bool:
+    """Whether two definitions say the same of a part of the type `mine` and of one of the type `theirs`, two of one kind
+    (`_one_kind`), beside what is in those types. The types in what they say go to `types`, to be compared after that."""
+    if isinstance(mine, OpenType) and mine.name != theirs.name:  # `KLT.&T`, `ANY DEFINED BY a`
+        return False
+    if {*getattr(mine, "numbers", ())} != {*getattr(theirs, "numbers", ())}:
+        return False
+    a, b = getattr(mine, "constraint", None), getattr(theirs, "constraint", None)
+    if _is_a_time(mine) or pdv_name(mine) is not None:
+        a, b = a is not None, b is not None
+    others = (
+        "contains", "encoded_by", "table_values", "table_extensible", "table_relation", "table", "field", "value_field",
+        "governing", "governing_fields", "governing_levels",
+    )  # fmt: skip
+    return _alike(a, b, types) and all(
+        _alike(getattr(mine, name, None), getattr(theirs, name, None), types) for name in others
+    )
+
+
+def _alike(one, other, types: list) -> bool:
+    """Whether two constraints, two tables or whatever else definitions say come to the same: the parts of a union or an
+    intersection in the order written, however they are put in parentheses."""
+    if one is other:
+        return True
+    if isinstance(one, Asn1Type) and isinstance(other, Asn1Type):
+        types.append(("", one, other))
+        return _outermost(one) == _outermost(other)
     if type(one) is not type(other):
         return False
-    if isinstance(one, Primitive):
-        items = [(kind.enumeration, kind.enum_extension) for kind in (one, other)]
-        return one.universal == other.universal and items[0] == items[1]
-    if isinstance(one, (SequenceOf, SetOf)):
-        return one.element is other.element
-    if isinstance(one, Choice):
-        return one.alternatives is other.alternatives
-    return one.components is other.components
+    if isinstance(one, (_constraints.OfType, _constraints.Containing)):
+        rules = (getattr(each, "encoded_by", None) for each in (one, other))
+        return len({*rules}) == 1 and _alike(one.type, other.type, types)
+    if isinstance(one, _constraints.FromObjects):
+        return one.extensible == other.extensible and _alike(one.column, other.column, types)
+    if isinstance(one, (_constraints.Union, _constraints.Intersection)):
+        one, other = _flattened(one), _flattened(other)
+    elif isinstance(one, dict):  # a row of a table
+        if one.keys() != other.keys():
+            return False
+        one, other = [*one.values()], [other[name] for name in one]
+    elif isinstance(one, _MADE_OF_OTHERS):
+        names = [f.name for f in dataclasses.fields(one)]
+        one, other = ([getattr(each, name) for name in names] for each in (one, other))
+    elif not isinstance(one, (tuple, list)):
+        return _key(one) == _key(other)
+    return len(one) == len(other) and all(map(_alike, one, other, itertools.repeat(types)))
+
+
+def _flattened(held) -> list:
+    """The parts of a union, or of an intersection, those of one in it among them."""
+    out = []
+    for part in held.parts:
+        out += _flattened(part) if type(part) is type(held) else [part]
+    return out
+
+
+#: What a definition says that is made of constraints, of types and of names.
+_MADE_OF_OTHERS = (
+    _constraints.Extensible,
+    _constraints.Except,
+    _constraints.Size,
+    _constraints.PermittedAlphabet,
+    _constraints.WithComponent,
+    _constraints.WithComponents,
+    ObjectSetTable,
+    Relation,
+)
 
 
 #: X.680's clause on each type whose notation names numbers.

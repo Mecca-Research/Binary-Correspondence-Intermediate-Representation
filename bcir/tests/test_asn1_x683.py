@@ -148,7 +148,7 @@ _WRITTEN_OUT = (
      "SEQUENCE { a SEQUENCE { i INTEGER } DEFAULT {i 5}, b [1] SEQUENCE OF SEQUENCE { i INTEGER } DEFAULT {{i 5}, {i 5}} }"),
     # a value set: a type, or a constraint
     ("{INTEGER : V} ::= SEQUENCE { a V, b INTEGER (V), c INTEGER (V | 9), d SEQUENCE OF V, e OCTET STRING (SIZE (V)) }", "{{1 | 3..5}}", "",
-     "SEQUENCE { a INTEGER (1 | 3..5), b INTEGER (1 | 3..5), c INTEGER (1 | 3..5 | 9), d SEQUENCE OF INTEGER (1 | 3..5), e OCTET STRING (SIZE (1 | 3..5)) }"),
+     "SEQUENCE { a INTEGER (1 | 3..5), b INTEGER (1 | 3..5), c INTEGER ((1 | 3..5) | 9), d SEQUENCE OF INTEGER (1 | 3..5), e OCTET STRING (SIZE (1 | 3..5)) }"),
     # with its marker where it is a type, and without where it is in another's constraint (X.680 51.3.2, 52.4)
     ("{INTEGER : V} ::= SEQUENCE { a V, b INTEGER (V), c INTEGER (V, ...) }", "{{1..5, ..., 9}}", "",
      "SEQUENCE { a INTEGER (1..5, ..., 9), b INTEGER (1..5), c INTEGER (1..5, ...) }"),

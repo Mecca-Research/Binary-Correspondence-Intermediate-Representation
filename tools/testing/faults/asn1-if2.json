@@ -283,8 +283,8 @@
    "label": "I2-35 an intersection's union part unparenthesized",
    "expects": "test_a_set_spec_part_keeps_the_parentheses_that_bind_it",
    "path": "bcir/asn1/constraints.py",
-   "old": "        return \"(\" + \" ^ \".join(_inner(p, (Union, Extensible)) for p in self.parts) + \")\"",
-   "new": "        return \"(\" + \" ^ \".join(_inner(p, (Extensible,)) for p in self.parts) + \")\""
+   "old": "_inner(p, (Union, Intersection, Extensible))",
+   "new": "_inner(p, (Intersection, Extensible))"
   },
   {
    "label": "I2-36 an enumeration's additions dropped in print",

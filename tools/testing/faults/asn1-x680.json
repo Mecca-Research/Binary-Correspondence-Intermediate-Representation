@@ -356,8 +356,8 @@
    "label": "X6-49 a value reference of any type taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    if not _maps_to(governor, wanted):\n",
-   "new": "    if False:\n"
+   "old": "        if governor is not None and wanted is not None:\n            self._do(hold)\n",
+   "new": ""
   },
   {
    "label": "X6-50 a value assignment no type uses unread",

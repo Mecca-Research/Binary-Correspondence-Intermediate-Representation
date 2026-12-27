@@ -415,8 +415,8 @@
    "label": "AL56 one of the three PDV types known by its universal tag",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        if (t->comps == pdv->comps) return pdv->name;\n",
-   "new": "        if (t->comps == pdv->comps && t->tags.back().cls == UNIVERSAL) return pdv->name;\n"
+   "old": "      if (t->comps == pdv->comps) return pdv->name;\n",
+   "new": "      if (t->comps == pdv->comps && t->tags.back().cls == UNIVERSAL) return pdv->name;\n"
   },
   {
    "label": "AL57 a component list on one of them dropped before it is asked about",
@@ -548,8 +548,8 @@
    "label": "AL75 a value reference of any type taken",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    if (!maps_to(governor, wanted, m_))\n",
-   "new": "    if (!maps_to(governor, governor, m_))\n"
+   "old": "    if (!governor || !wanted) return;\n    do_([&] { mapping_held",
+   "new": "    if (!governor || !wanted || governor != wanted) return;\n    do_([&] { mapping_held"
   },
   {
    "label": "AL76 arcs that identify no object taken",
@@ -1357,20 +1357,6 @@
    "new": "      const Con *parent = told_apart(kind) ? built->constraint : nullptr;\n"
   },
   {
-   "label": "CS-28 two enumerations of one shape one type whatever their items",
-   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
-   "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "         one->has_enum_ext == other->has_enum_ext && same(one->enumeration, other->enumeration) &&\n",
-   "new": "         one->has_enum_ext == other->has_enum_ext && one->enumeration.size() == other->enumeration.size() &&\n"
-  },
-  {
-   "label": "CS-29 two lists one type",
-   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
-   "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "  if (one->k == TK::SequenceOf || one->k == TK::SetOf) return one->element == other->element;\n",
-   "new": "  if (one->k == TK::SequenceOf || one->k == TK::SetOf) return true;\n"
-  },
-  {
    "label": "CS-30 what waits for a type read again only when all the types are there",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
@@ -1703,7 +1689,7 @@
    "label": "OC-23 a value of another definition is gone through as one of this",
    "expects": "test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (!misfit(kind, has, m_).empty()) continue;  // a value of another definition, named here, whose parts are its own\n",
+   "old": "      if (!misfit(kind, has, m_).empty()) continue;  // a value of another definition, named here, which `finish` refuses\n",
    "new": ""
   },
   {

@@ -1259,6 +1259,20 @@ def _zone_ok(zone: str | None) -> bool:
     return hours <= 23 and minutes <= 59
 
 
+#: The time types (X.680 38, 46, 47), each a `str` in its value notation; TIME among them, whose values no rail has.
+TIME_TYPES = frozenset(
+    {
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
+        Universal.TIME,
+        Universal.DATE,
+        Universal.TIME_OF_DAY,
+        Universal.DATE_TIME,
+        Universal.DURATION,
+    }
+)
+
+
 def time_violation(universal: int, text: str) -> str | None:
     """The one calendar predicate every rail holds a time to (laws.md L14): the codecs' decoders
     and encoders, XER and JER, and the constraint checker. X.680 §46 (GeneralizedTime), §47
@@ -1493,6 +1507,7 @@ __all__ = [
     "DURATION_ELEMENTS",
     "MAX_DECIMAL_DIGITS",
     "MAX_NAMED_BITS",
+    "TIME_TYPES",
     "MAX_REAL_EXPONENT",
     "base2_parts",
     "base10_parts",

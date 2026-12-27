@@ -656,7 +656,7 @@ inline void put_render(S &out, const Val *v) {
   }
 }
 // `_inner`: a part's text without its one enclosing pair of parentheses, unless its kind is in `keep`, the ones that
-// bind more loosely than the operator it is a part of (X.680 46.1). `ALL EXCEPT x` keeps them always.
+// bind no tighter than the operator it is a part of (X.680 50.1). `ALL EXCEPT x` keeps them always.
 constexpr unsigned kUnion = 1, kInter = 2, kExt = 4, kExcept = 8;
 inline void put_con_inner(S &out, const Con *c, unsigned keep) {
   S text(out.get_allocator());
@@ -703,7 +703,7 @@ inline void put_con(S &out, const Con *c) {
       out.push_back('(');
       for (std::size_t k = 0; k < c->parts.size(); ++k) {
         if (k) out += c->k == CK::Union ? " | " : " ^ ";
-        put_con_inner(out, c->parts[k], c->k == CK::Union ? kExt : kUnion | kExt);
+        put_con_inner(out, c->parts[k], c->k == CK::Union ? kUnion | kExt : kUnion | kInter | kExt);
       }
       out.push_back(')');
       return;

@@ -1,0 +1,495 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cpp_asn1_lower:_CXX",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_construct",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_two_definitions_of_a_type"
+ ],
+ "faults": [
+  {
+   "label": "DN-1 enumerations of one kind whatever their items",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return one->universal == other->universal && !item_apart(one, other, run.mem);",
+   "new": "return one->universal == other->universal;"
+  },
+  {
+   "label": "DN-2 open types of two fields of one kind",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return one->name == other->name || !(one->has_field || other->has_field);",
+   "new": "return true;"
+  },
+  {
+   "label": "DN-3 an ANY DEFINED BY no ANY",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return one->name == other->name || !(one->has_field || other->has_field);",
+   "new": "return one->name == other->name;"
+  },
+  {
+   "label": "DN-4 a list of a named element of one kind with one of none",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return one->identifier == other->identifier;\n  return one->extensible",
+   "new": "return true;\n  return one->extensible"
+  },
+  {
+   "label": "DN-5 a marker that counts for nothing",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return one->extensible == other->extensible && pdv_named(one, run) == pdv_named(other, run);",
+   "new": "return pdv_named(one, run) == pdv_named(other, run);"
+  },
+  {
+   "label": "DN-6 an EMBEDDED PDV one with a SEQUENCE that reads like it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return one->extensible == other->extensible && pdv_named(one, run) == pdv_named(other, run);",
+   "new": "return one->extensible == other->extensible;"
+  },
+  {
+   "label": "DN-7 a time no VisibleString",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "constexpr int kStrings[] = {12, 18, 19, 22, 23, 24, 26, 28, 30};",
+   "new": "constexpr int kStrings[] = {12, 18, 19, 22, 26, 28, 30};"
+  },
+  {
+   "label": "DN-8 an ObjectDescriptor no GraphicString",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    return n == 7 || n == 25 ? 2 : 0;",
+   "new": "    return 0;"
+  },
+  {
+   "label": "DN-9 named items in the order written",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  std::sort(out.begin(), out.end(), [](const NamedNum *a, const NamedNum *b) { return a->name < b->name; });\n",
+   "new": ""
+  },
+  {
+   "label": "DN-10 an item's number passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "if (k >= mine.size() || mine[k]->name != theirs[k]->name || mine[k]->number != theirs[k]->number) return theirs[k];",
+   "new": "if (k >= mine.size() || mine[k]->name != theirs[k]->name) return theirs[k];"
+  },
+  {
+   "label": "DN-11 an item that only the first has passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (k >= theirs.size()) return mine[k];\n",
+   "new": "    if (k >= theirs.size()) return nullptr;\n"
+  },
+  {
+   "label": "DN-12 an addition's number passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          one->enum_extension[k].number != item.number)\n",
+   "new": "          false)\n"
+  },
+  {
+   "label": "DN-13 an enumeration's marker passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    marked = one->enum_extensible;\n    theirs = other->enum_extensible;\n",
+   "new": ""
+  },
+  {
+   "label": "DN-14 a constraint on the types themselves counted",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "if (pair.at && !said_alike(mine, theirs, types, run)) return pair.at;",
+   "new": "if (!said_alike(mine, theirs, types, run)) return pair.at;"
+  },
+  {
+   "label": "DN-15 the tags of a CHOICE never told apart",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "const bool by_place = mine->k == TK::Choice && tagged_by_place(a, m) && tagged_by_place(b, m);",
+   "new": "const bool by_place = mine->k == TK::Choice || (tagged_by_place(a, m) && tagged_by_place(b, m));"
+  },
+  {
+   "label": "DN-16 the tags of a CHOICE's additions by its root's",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "!a[k].like(b[k], by_place && !a[k].extension)",
+   "new": "!a[k].like(b[k], by_place)"
+  },
+  {
+   "label": "DN-17 a part's name by the first",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return place(pair.at, k < b.size() ? b[k].name : a[k].name);",
+   "new": "return place(pair.at, k < a.size() ? a[k].name : b[k].name);"
+  },
+  {
+   "label": "DN-18 DEFAULTs not compared",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          if (a[k].held) defaults.push_back(Defaults{place(pair.at, a[k].name), a[k].held, b[k].held});\n",
+   "new": ""
+  },
+  {
+   "label": "DN-19 the last part first",
+   "expects": "test_the_cpp_census_is_the_oracles_over_two_definitions_of_a_type",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      for (std::size_t k = types.size(); k--;)\n        todo.push_back(",
+   "new": "      for (std::size_t k = 0; k < types.size(); ++k)\n        todo.push_back("
+  },
+  {
+   "label": "DN-20 DEFAULTs by their notation",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "if (key_of(mine, m) != key_of(default_there(each.theirs), m) && !holds_default(each.theirs, mine, run)) return each.at;",
+   "new": "if (key_of(mine, m) != key_of(default_there(each.theirs), m) || !holds_default(each.theirs, mine, run)) return each.at;"
+  },
+  {
+   "label": "DN-21 what is alike to one thing alike to all",
+   "expects": "test_the_cpp_census_is_the_oracles_over_two_definitions_of_a_type",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (a == b) return true;\n    const std::size_t both",
+   "new": "    if (a == b || many_.count(a)) return true;\n    const std::size_t both"
+  },
+  {
+   "label": "DN-22 a CHOICE with nothing in it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (has_parts(t)) return t->comps.empty() ? nullptr : t->comps[0];",
+   "new": "    if (has_parts(t)) return t->comps.empty() || t->k == TK::Choice ? nullptr : t->comps[0];"
+  },
+  {
+   "label": "DN-23 an addition as good as a root's part",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return name == other.name && extension == other.extension && bracket == other.bracket &&",
+   "new": "return name == other.name && bracket == other.bracket &&"
+  },
+  {
+   "label": "DN-24 a bracket passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return name == other.name && extension == other.extension && bracket == other.bracket &&",
+   "new": "return name == other.name && extension == other.extension &&"
+  },
+  {
+   "label": "DN-25 a part's tag passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "(whatever_its_tag || tag == other.tag);",
+   "new": "(whatever_its_tag || tag.there == other.tag.there);"
+  },
+  {
+   "label": "DN-26 the root of a SET or a CHOICE in the order written",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (t->k != TK::Sequence)\n      std::sort(order.begin()",
+   "new": "    if (t->k == TK::OpenType)\n      std::sort(order.begin()"
+  },
+  {
+   "label": "DN-27 one bracket as good as two",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      for (const Comp *each : c->group) add(each, brackets);",
+   "new": "      for (const Comp *each : c->group) add(each, brackets ? 1 : 0);"
+  },
+  {
+   "label": "DN-28 a time's DEFAULT compared as it is written",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "const Comp *held = each->has_default && !is_a_time(each->type, m) ? each : nullptr;",
+   "new": "const Comp *held = each->has_default ? each : nullptr;"
+  },
+  {
+   "label": "DN-29 a tag behind a reference not seen",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    while (t->tags.empty() && t->k == TK::Forward) t = resolved(t, m);\n    return t->tags.empty() ? Outer{}",
+   "new": "    if (t->tags.empty() && t->k == TK::Forward) return Outer{};\n    static_cast<void>(m);\n    return t->tags.empty() ? Outer{}"
+  },
+  {
+   "label": "DN-30 the innermost tag",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "Outer{true, t->tags[0].cls, t->tags[0].number};",
+   "new": "Outer{true, t->tags.back().cls, t->tags.back().number};"
+  },
+  {
+   "label": "DN-31 the field of an open type passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (mine->k == TK::OpenType && mine->name != theirs->name) return false;  // `KLT.&T`, `ANY DEFINED BY a`\n",
+   "new": ""
+  },
+  {
+   "label": "DN-32 named numbers passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (named_apart(by_name(mine->numbers, m), by_name(theirs->numbers, m))) return false;\n",
+   "new": ""
+  },
+  {
+   "label": "DN-33 a time's constraint compared as it is written",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "const bool vague = is_a_time(mine, m) || !pdv_named(mine, run).empty();",
+   "new": "const bool vague = !pdv_named(mine, run).empty();"
+  },
+  {
+   "label": "DN-34 the rules of a contents constraint passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "alike(mine->contains, theirs->contains, types, m) && mine->has_encoded_by == theirs->has_encoded_by &&\n           mine->encoded_by == theirs->encoded_by &&",
+   "new": "alike(mine->contains, theirs->contains, types, m) &&"
+  },
+  {
+   "label": "DN-35 the marker of a table passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "           mine->table_extensible == theirs->table_extensible &&",
+   "new": "          "
+  },
+  {
+   "label": "DN-36 the relation of a value passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "alike(mine->relation, theirs->relation, types, m) &&\n           alike(mine->table, theirs->table, types, m)",
+   "new": "alike(mine->table, theirs->table, types, m)"
+  },
+  {
+   "label": "DN-37 a type in a constraint taken for any",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    types.push_back(Next{{}, a, b});\n",
+   "new": "    static_cast<void>(types);\n"
+  },
+  {
+   "label": "DN-38 the tag of a type in a constraint passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    types.push_back(Next{{}, a, b});\n    return outermost(a, m) == outermost(b, m);",
+   "new": "    types.push_back(Next{{}, a, b});\n    static_cast<void>(m);\n    return true;"
+  },
+  {
+   "label": "DN-39 a row by the order of its settings",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        const Cell *there = y->get(x->fields[k]);\n",
+   "new": "        const Cell *there = &y->cells[k];\n"
+  },
+  {
+   "label": "DN-40 the marker of an object set passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "a->object_class != b->object_class || a->extensible != b->extensible ||",
+   "new": "a->object_class != b->object_class ||"
+  },
+  {
+   "label": "DN-41 where an open type's components are passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "a->field == b->field && a->governing == b->governing &&",
+   "new": "a->field == b->field &&"
+  },
+  {
+   "label": "DN-42 how far up an open type's components are passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "           a->fields == b->fields && a->levels == b->levels;",
+   "new": "           a->fields == b->fields;"
+  },
+  {
+   "label": "DN-43 the rules after a CONTAINING passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return a->has_encoded_by == b->has_encoded_by && a->encoded_by == b->encoded_by && alike(a->type, b->type, types, m);",
+   "new": "return alike(a->type, b->type, types, m);"
+  },
+  {
+   "label": "DN-44 the marker of a value set from objects passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return a->open_ended == b->open_ended && alike(a->column, b->column, types, m);",
+   "new": "return alike(a->column, b->column, types, m);"
+  },
+  {
+   "label": "DN-45 the parts within a part of a union as one",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (part->k == held->k) flattened(part, out);",
+   "new": "      if (part->k == held->k) out.insert(out.end(), part->parts.begin(), part->parts.end());"
+  },
+  {
+   "label": "DN-46 an Extensible by its notation",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      case CK::Ext: return alike(a->root, b->root, types, m) && alike(a->additions, b->additions, types, m);\n",
+   "new": ""
+  },
+  {
+   "label": "DN-47 the additions of an Extensible passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return alike(a->root, b->root, types, m) && alike(a->additions, b->additions, types, m);",
+   "new": "return alike(a->root, b->root, types, m);"
+  },
+  {
+   "label": "DN-48 a WITH COMPONENTS by its names and words",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return x.name == y.name && x.word == y.word && alike(x.inner, y.inner, types, m);",
+   "new": "return x.name == y.name && x.word == y.word;"
+  },
+  {
+   "label": "DN-49 definitions never compared",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (std::size_t k = 0; k < shared.to_be_alike.size(); ++k) {",
+   "new": "    for (std::size_t k = shared.to_be_alike.size(); k < shared.to_be_alike.size(); ++k) {"
+  },
+  {
+   "label": "DN-50 the item of the subtype said",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "item_apart(target, parent, m_).value_or(\"\"), \"51.3\", m_)",
+   "new": "item_apart(parent, target, m_).value_or(\"\"), \"51.3\", m_)"
+  },
+  {
+   "label": "DN-51 a contained subtype of another definition taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      hold_alike(target, parent, no_subtype, \"51.3, C.3\");\n",
+   "new": ""
+  },
+  {
+   "label": "DN-52 the type contained passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return alike(mine->contains, theirs->contains, types, m) && mine->has_encoded_by",
+   "new": "return mine->has_encoded_by"
+  },
+  {
+   "label": "DN-53 which rules a string is encoded by passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "           mine->encoded_by == theirs->encoded_by && mine->has_table_values",
+   "new": "           mine->has_table_values"
+  },
+  {
+   "label": "DN-54 the values of a table passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "           alike(mine->table_values, theirs->table_values, types, m) &&\n",
+   "new": ""
+  },
+  {
+   "label": "DN-55 the table of an open type passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "           alike(mine->table, theirs->table, types, m) && mine->has_field",
+   "new": "           mine->has_field"
+  },
+  {
+   "label": "DN-56 what is in a value set field passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (a.con) return alike(a.con, b.con, types, m);\n",
+   "new": "    if (a.con) return true;\n"
+  },
+  {
+   "label": "DN-57 the class of a table passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!a || !b || a->object_class != b->object_class || a->extensible",
+   "new": "    if (!a || !b || a->extensible"
+  },
+  {
+   "label": "DN-58 the field of a relation passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "alike(a->table, b->table, types, m) && a->field == b->field && a->governing",
+   "new": "alike(a->table, b->table, types, m) && a->governing"
+  },
+  {
+   "label": "DN-59 the field of what tells an open type passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "           a->fields == b->fields && a->levels == b->levels;",
+   "new": "           a->levels == b->levels;"
+  },
+  {
+   "label": "DN-60 the constraint on a SIZE, a FROM or an element passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      case CK::WithComponent: return alike(a->inner, b->inner, types, m);",
+   "new": "      case CK::WithComponent: return true;"
+  },
+  {
+   "label": "DN-61 the root of an Extensible passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return alike(a->root, b->root, types, m) && alike(a->additions, b->additions, types, m);",
+   "new": "return alike(a->additions, b->additions, types, m);"
+  },
+  {
+   "label": "DN-62 what an EXCEPT is taken from passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return alike(a->base, b->base, types, m) && alike(a->excluded, b->excluded, types, m);",
+   "new": "return alike(a->excluded, b->excluded, types, m);"
+  },
+  {
+   "label": "DN-63 what an EXCEPT takes away passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return alike(a->base, b->base, types, m) && alike(a->excluded, b->excluded, types, m);",
+   "new": "return alike(a->base, b->base, types, m);"
+  },
+  {
+   "label": "DN-64 a WITH COMPONENTS partial or not",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        return a->partial == b->partial &&\n               std::equal",
+   "new": "        return std::equal"
+  },
+  {
+   "label": "DN-65 the word of a component passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return x.name == y.name && x.word == y.word && alike(x.inner, y.inner, types, m);",
+   "new": "return x.name == y.name && alike(x.inner, y.inner, types, m);"
+  },
+  {
+   "label": "DN-66 the name of a component passed over",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return x.name == y.name && x.word == y.word && alike(x.inner, y.inner, types, m);",
+   "new": "return x.word == y.word && alike(x.inner, y.inner, types, m);"
+  },
+  {
+   "label": "DN-67 a refusal taken for the module's that is run",
+   "expects": "test_the_cpp_census_is_the_oracles_over_two_definitions_of_a_type",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        asking(whose, [&] {\n          if (const std::optional<S> way",
+   "new": "        asking(whose ? this : whose, [&] {\n          if (const std::optional<S> way"
+  },
+  {
+   "label": "DN-68 a union within a union said as its parts",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "c->k == CK::Union ? kUnion | kExt : kUnion | kInter | kExt",
+   "new": "c->k == CK::Union ? kExt : kUnion | kInter | kExt"
+  },
+  {
+   "label": "DN-69 an intersection within an intersection said as its parts",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "c->k == CK::Union ? kUnion | kExt : kUnion | kInter | kExt",
+   "new": "c->k == CK::Union ? kUnion | kExt : kUnion | kExt"
+  }
+ ]
+}

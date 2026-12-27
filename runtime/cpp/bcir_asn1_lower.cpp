@@ -1209,6 +1209,7 @@ S key_of(const Con *c, Mem *m) {
 
 const Val *der_encode_value(const Ty *t, const Val *v, Run &run);  // `encode_tlv(t.encode(v))`, below
 S additions_violation(const Ty *t, const Val *v, Run &run);        // `schema.additions_violation(t, v)`, below
+bool holds_default(const Comp *c, const Val *v, Run &run);         // `schema.holds_default(c, v)`, below
 
 // Text made of parts, in the arena.
 S cat(Mem *m, std::initializer_list<std::string_view> parts) {
@@ -1338,15 +1339,390 @@ S misfit(const Ty *built, const Val *v, Mem *m) {
   return S(m);
 }
 
-// `_maps_to`: whether a value of `governor` can stand where one of `wanted` is asked for (X.680 C.4-C.6): of two types
-// with no components they are the same type under their tags, constraints and named numbers, or two strings of C.5.2.
-bool maps_to(const Ty *governor, const Ty *wanted, Mem *m) {
-  governor = defined(governor, m);
-  wanted = defined(wanted, m);
-  if (!governor || !wanted || governor->k != TK::Primitive || wanted->k != TK::Primitive) return true;
-  auto mapped = [](int n) { return n == 12 || n == 18 || n == 19 || n == 22 || n == 26 || n == 28 || n == 30; };
-  return governor->universal == wanted->universal || (mapped(governor->universal) && mapped(wanted->universal));
+// `pdv_name`: which of EXTERNAL, EMBEDDED PDV and CHARACTER STRING the type is, under whatever tags; "" for none. `comps`
+// holds pointers, so equal lists are that type's own components, not a SEQUENCE's that reads like it.
+std::string_view pdv_named(const Ty *t, const Run &run) {
+  if (t && t->k == TK::Sequence)
+    for (const Ty *pdv : {run.external, run.embedded_pdv, run.character_string})
+      if (t->comps == pdv->comps) return pdv->name;
+  return {};
 }
+bool has_parts(const Ty *t) { return t->k == TK::Sequence || t->k == TK::Set || t->k == TK::Choice; }
+
+V<const NamedNum *> by_name(const V<NamedNum> &items, Mem *m) {
+  V<const NamedNum *> out(m);
+  for (const NamedNum &item : items) out.push_back(&item);
+  std::sort(out.begin(), out.end(), [](const NamedNum *a, const NamedNum *b) { return a->name < b->name; });
+  return out;
+}
+// The first that only one of two lists of named numbers has there, the second's if there is one; nullptr for none.
+const NamedNum *named_apart(const V<const NamedNum *> &mine, const V<const NamedNum *> &theirs) {
+  for (std::size_t k = 0; k < std::max(mine.size(), theirs.size()); ++k) {
+    if (k >= theirs.size()) return mine[k];
+    if (k >= mine.size() || mine[k]->name != theirs[k]->name || mine[k]->number != theirs[k]->number) return theirs[k];
+  }
+  return nullptr;
+}
+// `_item_apart`: the first item that only one of two enumerations has, or has there: those of the root in the order of their
+// names, each with its number (X.680 C.3.2.2 c), and then the additions as they are written. "..." where only one of two
+// enumerations, SEQUENCEs, SETs or CHOICEs has the marker; nothing for any other two types.
+std::optional<std::string_view> item_apart(const Ty *one, const Ty *other, Mem *m) {
+  if (one->k != other->k) return std::nullopt;
+  bool marked = one->extensible, theirs = other->extensible;
+  if (!has_parts(one)) {
+    if (one->k != TK::Primitive || one->universal != 10 || other->universal != 10) return std::nullopt;
+    if (const NamedNum *item = named_apart(by_name(one->enumeration, m), by_name(other->enumeration, m))) return item->name;
+    for (std::size_t k = 0; k < std::max(one->enum_extension.size(), other->enum_extension.size()); ++k) {
+      if (k >= other->enum_extension.size()) return one->enum_extension[k].name;
+      const NamedNum &item = other->enum_extension[k];
+      if (k >= one->enum_extension.size() || one->enum_extension[k].name != item.name ||
+          one->enum_extension[k].number != item.number)
+        return item.name;
+    }
+    marked = one->enum_extensible;
+    theirs = other->enum_extensible;
+  }
+  if (marked == theirs) return std::nullopt;
+  return "...";
+}
+// `_one_kind`: whether two types are the same but for what is in them, under their tags, their constraints and the names of
+// their numbers or bits (X.680 C.4.2 to C.4.6): an enumeration by its items, and an open type by the field that it is of,
+// `ANY DEFINED BY a` being an ANY. What is in two that have types in them is compared once those are read (`Definitions`).
+bool one_kind(const Ty *one, const Ty *other, const Run &run) {
+  if (one->k != other->k) return false;
+  if (one->k == TK::Primitive) return one->universal == other->universal && !item_apart(one, other, run.mem);
+  if (one->k == TK::OpenType) return one->name == other->name || !(one->has_field || other->has_field);
+  if (one->k == TK::SequenceOf || one->k == TK::SetOf) return one->identifier == other->identifier;
+  return one->extensible == other->extensible && pdv_named(one, run) == pdv_named(other, run);
+}
+// `_maps_to`: whether a value of `governor` can stand where one of `wanted` is asked for (X.680 C.4-C.6), as far as the
+// types in them do not tell: of two of one kind, of two strings of C.5.2 or the times that are VisibleStrings under a tag
+// (46.3, 47.3), and of a GraphicString and an ObjectDescriptor, which is one under a tag (48.3). Which of its values does
+// is asked of each (`misfit`).
+bool maps_to(const Ty *governor, const Ty *wanted, const Run &run) {
+  governor = defined(governor, run.mem);
+  wanted = defined(wanted, run.mem);
+  if (one_kind(governor, wanted, run)) return true;
+  if (governor->k != TK::Primitive || wanted->k != TK::Primitive) return false;
+  auto group = [](int n) {
+    constexpr int kStrings[] = {12, 18, 19, 22, 23, 24, 26, 28, 30};
+    if (std::find(std::begin(kStrings), std::end(kStrings), n) != std::end(kStrings)) return 1;
+    return n == 7 || n == 25 ? 2 : 0;
+  };
+  return group(governor->universal) && group(governor->universal) == group(wanted->universal);
+}
+// `_two_definitions`: the words for two types that are not of one definition, which `said` begins: with the way to where
+// they are apart, if that is within them.
+S two_definitions(std::string_view said, std::string_view way, std::string_view clause, Mem *m) {
+  return cat(m, {said, way.empty() ? "" : ": the two definitions are apart at ", way, " (X.680 ", clause, ")"});
+}
+
+// `_Definitions`: which of the types that were compared are of identical definitions (X.680 C.3), whatever tags and
+// constraints each has itself (C.4.2, C.4.3).
+//
+// The standard compares two notations once every name in them is replaced by what it stands for. Here it is what they were
+// read as, so nothing is apart that is identical there, but some ways to write other things are one: `lower.py` says which,
+// and why.
+class Definitions {
+ public:
+  explicit Definitions(Mem *m) : toward_(m), many_(m) {}
+
+  // `apart`: the way to the first place where the definitions of two types are apart, by the names of components: empty for
+  // the types themselves, nothing where they are identical. What leads back to what is being compared is alike there.
+  std::optional<S> apart(const Ty *one, const Ty *other, Run &run) {
+    struct Forget {  // what was taken for alike on the way may be none, if the whole is not
+      Definitions &of;
+      bool alike = false;
+      ~Forget() {
+        if (alike) return;
+        of.toward_.clear();
+        of.many_.clear();
+      }
+    } forget{*this};
+    V<Place> places(run.mem);
+    places.push_back(Place{0, {}});  // that of the types themselves
+    std::size_t at = found_apart(one, other, run, places);
+    forget.alike = at == kNowhere;
+    if (forget.alike) return std::nullopt;
+    V<std::string_view> names(run.mem);
+    for (; at; at = places[at].in)
+      if (!places[at].name.empty()) names.push_back(places[at].name);
+    S way(run.mem);
+    for (std::size_t k = names.size(); k--;) {
+      if (names[k][0] != ' ') way.push_back('.');
+      way += names[k];
+    }
+    return way.empty() ? std::move(way) : S(std::string_view(way).substr(1), run.mem);
+  }
+
+ private:
+  static constexpr std::size_t kNowhere = static_cast<std::size_t>(-1);
+  static constexpr std::string_view kElement = " element";
+  struct Place {
+    std::size_t in;
+    std::string_view name;
+  };
+  // Two types to compare, and what the place of both is called in the one before it.
+  struct Next {
+    std::string_view name;
+    const Ty *mine, *theirs;
+  };
+  using Types = V<Next>;
+  // The class and number of a tag, if there is one.
+  struct Outer {
+    bool there = false;
+    int cls = 0;
+    std::string_view number;
+    bool operator==(const Outer &) const = default;
+  };
+  // `_Part`: a component, an alternative or an element, and what a definition says of it beside its type.
+  struct Part {
+    std::string_view name;
+    bool extension;
+    std::size_t bracket;  // which among those of its definition, or 0 if it is in none
+    bool optional, has_default;
+    Outer tag;  // the outermost
+    const Ty *type;
+    const Comp *held;  // itself, where its DEFAULT is to be compared
+    bool like(const Part &other, bool whatever_its_tag) const {
+      return name == other.name && extension == other.extension && bracket == other.bracket && optional == other.optional &&
+             has_default == other.has_default && (whatever_its_tag || tag == other.tag);
+    }
+  };
+
+  // The place that `apart` answers, among `places`.
+  std::size_t found_apart(const Ty *one, const Ty *other, Run &run, V<Place> &places) {
+    struct Pair {
+      std::size_t at;
+      const Ty *mine, *theirs;
+    };
+    struct Defaults {
+      std::size_t at;
+      const Comp *mine, *theirs;
+    };
+    Mem *m = run.mem;
+    auto place = [&](std::size_t in, std::string_view name) {
+      places.push_back(Place{in, name});
+      return places.size() - 1;
+    };
+    V<Defaults> defaults(m);
+    V<Pair> todo(m);
+    todo.push_back(Pair{0, one, other});
+    while (!todo.empty()) {
+      const Pair pair = todo.back();
+      todo.pop_back();
+      const Ty *mine = known(pair.mine, m), *theirs = known(pair.theirs, m);
+      if (mine == theirs) continue;
+      if (!one_kind(mine, theirs, run)) {
+        const std::optional<std::string_view> item = item_apart(mine, theirs, m);
+        return item ? place(pair.at, *item) : pair.at;
+      }
+      Types types(m);  // what is next
+      if (pair.at && !said_alike(mine, theirs, types, run)) return pair.at;
+      if (!known_alike(inside(mine), inside(theirs))) {
+        const V<Part> a = listed(mine, m), b = listed(theirs, m);
+        const bool by_place = mine->k == TK::Choice && tagged_by_place(a, m) && tagged_by_place(b, m);
+        for (std::size_t k = 0; k < std::max(a.size(), b.size()); ++k) {
+          if (k >= a.size() || k >= b.size() || !a[k].like(b[k], by_place && !a[k].extension))
+            return place(pair.at, k < b.size() ? b[k].name : a[k].name);
+          if (a[k].held) defaults.push_back(Defaults{place(pair.at, a[k].name), a[k].held, b[k].held});
+          types.push_back(Next{a[k].name, a[k].type, b[k].type});
+        }
+      }
+      for (std::size_t k = types.size(); k--;)
+        todo.push_back(Pair{place(pair.at, types[k].name), types[k].mine, types[k].theirs});
+    }
+    for (const Defaults &each : defaults) {
+      const Val *mine = default_there(each.mine);
+      if (key_of(mine, m) != key_of(default_there(each.theirs), m) && !holds_default(each.theirs, mine, run)) return each.at;
+    }
+    return kNowhere;
+  }
+
+  // `_known`: whether two are known to be alike, as they are from now on, if nothing is found apart.
+  bool known_alike(const void *a, const void *b) {
+    auto stands_for = [&](const void *each) {
+      for (auto it = toward_.find(each); it != toward_.end(); it = toward_.find(each)) each = it->second;
+      return each;
+    };
+    auto many = [&](const void *each) {
+      const auto it = many_.find(each);
+      return it == many_.end() ? std::size_t{1} : it->second;
+    };
+    a = stands_for(a);
+    b = stands_for(b);
+    if (a == b) return true;
+    const std::size_t both = many(a) + many(b);
+    if (many(a) > many(b)) std::swap(a, b);
+    toward_[a] = b;
+    many_[b] = both;
+    return false;
+  }
+  // `_inside`: what is in a type, which is its own whatever tags and constraints it is under: its element, or its first
+  // component, which no other definition has; nullptr of one without parts.
+  static const void *inside(const Ty *t) {
+    if (has_parts(t)) return t->comps.empty() ? nullptr : t->comps[0];
+    return t->k == TK::SequenceOf || t->k == TK::SetOf ? t->element : nullptr;
+  }
+
+  // `_listed`: the parts of a definition in the order in which two are compared: the additions after the root, and the root of
+  // a SET or a CHOICE by its names (X.680 C.3.2.2 g, h; C.3.2.4).
+  static V<Part> listed(const Ty *t, Mem *m) {
+    V<Part> out(m);
+    if (!has_parts(t)) {
+      out.push_back(Part{kElement, false, 0, false, false, outermost(t->element, m), t->element, nullptr});
+      return out;
+    }
+    V<const Comp *> order(m);
+    for (const Comp *c : t->comps)
+      if (!c->extension) order.push_back(c);
+    if (t->k != TK::Sequence)
+      std::sort(order.begin(), order.end(), [](const Comp *a, const Comp *b) { return a->name < b->name; });
+    for (const Comp *c : t->comps)
+      if (c->extension) order.push_back(c);
+    std::size_t brackets = 0;
+    for (const Comp *c : order) {
+      auto add = [&](const Comp *each, std::size_t bracket) {
+        const Outer tag = each->has_tag ? Outer{true, each->tag_class, each->tag} : outermost(each->type, m);
+        const Comp *held = each->has_default && !is_a_time(each->type, m) ? each : nullptr;
+        out.push_back(Part{each->name, c->extension, bracket, each->optional, each->has_default, tag, each->type, held});
+      };
+      if (!c->has_group) {
+        add(c, 0);
+        continue;
+      }
+      ++brackets;
+      for (const Comp *each : c->group) add(each, brackets);
+    }
+    return out;
+  }
+  // `_tagged_by_place`: whether the alternatives of a CHOICE's root have the tags [0], [1] and so on, in some order.
+  static bool tagged_by_place(const V<Part> &parts, Mem *m) {
+    std::size_t root = 0;
+    for (const Part &part : parts) root += !part.extension;
+    V<bool> taken(root, false, m);
+    for (const Part &part : parts) {
+      if (part.extension) continue;
+      long long n = -1;
+      if (!part.tag.there || part.tag.cls != CONTEXT || !big_i64(part.tag.number, n)) return false;
+      if (n < 0 || static_cast<std::size_t>(n) >= root || taken[static_cast<std::size_t>(n)]) return false;
+      taken[static_cast<std::size_t>(n)] = true;
+    }
+    return true;
+  }
+  // `_is_a_time` (X.680 38, 46, 47).
+  static bool is_a_time(const Ty *t, Mem *m) {
+    t = known(t, m);
+    const int n = t->k == TK::Primitive ? t->universal : 0;
+    return n == 14 || n == 23 || n == 24 || (n >= 31 && n <= 34);
+  }
+  // `_outermost`: the class and number of the outermost tag that a part of the type `t` has, if it has one but that of its
+  // built-in type.
+  static Outer outermost(const Ty *t, Mem *m) {
+    while (t->tags.empty() && t->k == TK::Forward) t = resolved(t, m);
+    return t->tags.empty() ? Outer{} : Outer{true, t->tags[0].cls, t->tags[0].number};
+  }
+
+  // `_said_alike`: whether two definitions say the same of a part of the type `mine` and of one of the type `theirs`, two of
+  // one kind (`one_kind`), beside what is in those types. The types in what they say go to `types`, to be compared after that.
+  static bool said_alike(const Ty *mine, const Ty *theirs, Types &types, const Run &run) {
+    Mem *m = run.mem;
+    if (mine->k == TK::OpenType && mine->name != theirs->name) return false;  // `KLT.&T`, `ANY DEFINED BY a`
+    if (named_apart(by_name(mine->numbers, m), by_name(theirs->numbers, m))) return false;
+    const bool vague = is_a_time(mine, m) || !pdv_named(mine, run).empty();
+    if (vague ? !mine->constraint != !theirs->constraint : !alike(mine->constraint, theirs->constraint, types, m))
+      return false;
+    return alike(mine->contains, theirs->contains, types, m) && mine->has_encoded_by == theirs->has_encoded_by &&
+           mine->encoded_by == theirs->encoded_by && mine->has_table_values == theirs->has_table_values &&
+           alike(mine->table_values, theirs->table_values, types, m) &&
+           mine->table_extensible == theirs->table_extensible && alike(mine->relation, theirs->relation, types, m) &&
+           alike(mine->table, theirs->table, types, m) && mine->has_field == theirs->has_field &&
+           mine->field == theirs->field && mine->has_value_field == theirs->has_value_field &&
+           mine->value_field == theirs->value_field;
+  }
+  // `_alike`: whether two constraints, two tables or whatever else definitions say come to the same: the parts of a union or an
+  // intersection in the order written, however they are put in parentheses.
+  static bool alike(const Ty *a, const Ty *b, Types &types, Mem *m) {
+    if (a == b) return true;
+    if (!a || !b) return false;
+    types.push_back(Next{{}, a, b});
+    return outermost(a, m) == outermost(b, m);
+  }
+  static bool alike(const Cell &a, const Cell &b, Types &types, Mem *m) {
+    if (!a.ty != !b.ty || !a.con != !b.con) return false;
+    if (a.ty) return alike(a.ty, b.ty, types, m);
+    if (a.con) return alike(a.con, b.con, types, m);
+    return a.val == b.val || (a.val && b.val && a.val->k == b.val->k && key_of(a.val, m) == key_of(b.val, m));
+  }
+  static bool alike(const V<Cell> &a, const V<Cell> &b, Types &types, Mem *m) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [&](const Cell &x, const Cell &y) { return alike(x, y, types, m); });
+  }
+  static bool alike(const Table *a, const Table *b, Types &types, Mem *m) {
+    if (a == b) return true;
+    if (!a || !b || a->object_class != b->object_class || a->extensible != b->extensible || a->identifiers != b->identifiers)
+      return false;
+    return std::equal(a->rows.begin(), a->rows.end(), b->rows.begin(), b->rows.end(), [&](const Row *x, const Row *y) {
+      if (x == y) return true;
+      if (x->fields.size() != y->fields.size()) return false;
+      for (std::size_t k = 0; k < x->fields.size(); ++k) {
+        const Cell *there = y->get(x->fields[k]);
+        if (!there || !alike(x->cells[k], *there, types, m)) return false;
+      }
+      return true;
+    });
+  }
+  static bool alike(const Relation *a, const Relation *b, Types &types, Mem *m) {
+    if (a == b) return true;
+    return a && b && alike(a->table, b->table, types, m) && a->field == b->field && a->governing == b->governing &&
+           a->fields == b->fields && a->levels == b->levels;
+  }
+  static bool alike(const Con *a, const Con *b, Types &types, Mem *m) {
+    if (a == b) return true;
+    if (!a || !b || a->k != b->k || a->taken != b->taken) return false;
+    switch (a->k) {
+      case CK::OfType:
+      case CK::Containing:
+        return a->has_encoded_by == b->has_encoded_by && a->encoded_by == b->encoded_by && alike(a->type, b->type, types, m);
+      case CK::Unmod:
+        if (!a->taken) break;
+        return a->open_ended == b->open_ended && alike(a->column, b->column, types, m);
+      case CK::Union:
+      case CK::Inter: {
+        V<const Con *> mine(m), theirs(m);
+        flattened(a, mine);
+        flattened(b, theirs);
+        return std::equal(mine.begin(), mine.end(), theirs.begin(), theirs.end(),
+                          [&](const Con *x, const Con *y) { return alike(x, y, types, m); });
+      }
+      case CK::Size:
+      case CK::From:
+      case CK::WithComponent: return alike(a->inner, b->inner, types, m);
+      case CK::Ext: return alike(a->root, b->root, types, m) && alike(a->additions, b->additions, types, m);
+      case CK::Except: return alike(a->base, b->base, types, m) && alike(a->excluded, b->excluded, types, m);
+      case CK::WithComponents:
+        return a->partial == b->partial &&
+               std::equal(a->listed.begin(), a->listed.end(), b->listed.begin(), b->listed.end(),
+                          [&](const Con::Listed &x, const Con::Listed &y) {
+                            return x.name == y.name && x.word == y.word && alike(x.inner, y.inner, types, m);
+                          });
+      default: break;
+    }
+    return key_of(a, m) == key_of(b, m);
+  }
+  // `_flattened`: the parts of a union, or of an intersection, those of one in it among them.
+  static void flattened(const Con *held, V<const Con *> &out) {
+    for (const Con *part : held->parts) {
+      if (part->k == held->k) flattened(part, out);
+      else out.push_back(part);
+    }
+  }
+
+  // Of what was found to be alike, by identity, each toward the one that stands for all that are alike to it, and for how many
+  // that one stands: what is alike to one of them is alike to every other.
+  std::pmr::unordered_map<const void *, const void *> toward_;
+  std::pmr::unordered_map<const void *, std::size_t> many_;
+};
 
 // `oid_violation` (X.680 32.11, X.690 8.19.4): why arcs identify no object, or the empty string.
 S oid_violation(const V<S> &arcs, Mem *m) {
@@ -1388,21 +1764,6 @@ bool is_an_addition(const Ty *t, const Val *v, Mem *m) {
 }
 // `_characters_of`: the number of the string type whose characters a constraint on `t` ranges over, or -1.
 int characters_of(const Ty *t) { return t->k == TK::Primitive && is_restricted_string(t->universal) ? t->universal : -1; }
-// `_of_one_definition`: whether two types, no strings, are one under their tags, their constraints and their named numbers or
-// bits (X.680 C.4), so that the values of each map to the other's: an enumeration by its items, and a type with components or
-// a list where it is one definition. Two that read the same are two here (C.3).
-bool of_one_definition(const Ty *one, const Ty *other) {
-  if (one->k != other->k) return false;
-  if (one->k == TK::SequenceOf || one->k == TK::SetOf) return one->element == other->element;
-  if (one->k != TK::Primitive) return one->comps == other->comps;  // pointers: that type's own components
-  auto same = [](const V<NamedNum> &a, const V<NamedNum> &b) {
-    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
-                      [](const NamedNum &x, const NamedNum &y) { return x.name == y.name && x.number == y.number; });
-  };
-  return one->universal == other->universal && one->has_enum == other->has_enum &&
-         one->has_enum_ext == other->has_enum_ext && same(one->enumeration, other->enumeration) &&
-         same(one->enum_extension, other->enum_extension);
-}
 // `_told_by_its_text`: whether a value set is told from another by its notation, as a type is: one with a type in it, or with
 // an inner type constraint, whose own parts may still wait for a type (X.680 51.6, 51.8).
 bool told_by_its_text(const Con *c, Mem *m) {
@@ -1751,7 +2112,8 @@ struct Shared : Obj {
     Table *table;
   };
   explicit Shared(Mem *m)
-      : wide(m), later(m), forwards(m), decided_early(m), deferred_tags(m), completing(m), rows(m) {}
+      : wide(m), later(m), forwards(m), decided_early(m), deferred_tags(m), to_be_alike(m), definitions(m), completing(m),
+        rows(m) {}
   V<Wide> wide;  // the tables with columns of linked objects (X.681 13.4 b), by the set's own and the columns
   // Whose refusal it would be were something wrong with what is being read: the lowerer of the module that it is part of.
   // An instance of a parameterized assignment, a constraint, a check or whatever else is written in place is part of what
@@ -1762,10 +2124,19 @@ struct Shared : Obj {
   V<Last<Action *>> later;
   std::size_t done = 0;
   // What is checked then (`finish`): every recursive reference made; the tags decided over a reference before its type was
-  // built, with the decision; and the SEQUENCEs, SETs and CHOICEs whose distinct tags waited for a type still being built.
+  // built, with the decision; the SEQUENCEs, SETs and CHOICEs whose distinct tags waited for a type still being built; and
+  // the two types of which one was named where the other was asked for, with the refusal and the clause where they are not
+  // alike.
   V<Last<Ty *>> forwards;
   V<Last<std::pair<Ty *, bool>>> decided_early;
   V<Last<Ty *>> deferred_tags;
+  struct Alike {
+    const Ty *one, *other;
+    const S *said;
+    const char *clause;
+  };
+  V<Last<Alike>> to_be_alike;
+  Definitions definitions;
   V<const Con *> completing;  // the inner type constraints that are being completed, the innermost last
   V<std::pair<Row *, const OMap<S> *>> rows;  // the rows whose types were read since `cut_cycles` last saw them
   // The bodies being read since the last type with a name of its own was entered, nullptr inside none (`_NOWHERE`). One
@@ -2337,6 +2708,15 @@ class Lowerer : public Obj {
         kind->tags_checked = true;
       });
     }
+    for (std::size_t k = 0; k < shared.to_be_alike.size(); ++k) {
+      const auto [whose, two] = shared.to_be_alike[k];
+      at_hand(passing, [&, whose = whose, two = two] {
+        asking(whose, [&] {
+          if (const std::optional<S> way = shared.definitions.apart(two.one, two.other, run_))
+            refuse(two_definitions(*two.said, *way, two.clause, m_));
+        });
+      });
+    }
     for (Ty *f : there) {  // the schema keeps no lowerer alive
       f->lowerer = nullptr;
       f->definition = nullptr;
@@ -2345,6 +2725,7 @@ class Lowerer : public Obj {
     shared.forwards.clear();
     shared.decided_early.clear();
     shared.deferred_tags.clear();
+    shared.to_be_alike.clear();
   }
   // `what` done; `passing`, passed over where it needs what is not at hand.
   template <class F>
@@ -2942,14 +3323,7 @@ class Lowerer : public Obj {
     return made;
   }
 
-  // `pdv_name`: which of EXTERNAL, EMBEDDED PDV and CHARACTER STRING the type is, under whatever tags; "" for none.
-  // `comps` holds pointers, so equal lists are that type's own components, not a SEQUENCE's that reads like it.
-  std::string_view pdv_name(const Ty *t) const {
-    if (t && t->k == TK::Sequence)
-      for (const Ty *pdv : {run_.external, run_.embedded_pdv, run_.character_string})
-        if (t->comps == pdv->comps) return pdv->name;
-    return {};
-  }
+  std::string_view pdv_name(const Ty *t) const { return pdv_named(t, run_); }
 
   // `_hold_contents` (X.682 11.3): a type with a contents constraint has no other constraint, beside it or by the
   // references it is reached through, which say so of a type that is still being built. A table constraint is one of a
@@ -3646,17 +4020,15 @@ class Lowerer : public Obj {
     target = as_far(target, m_);
     if (target->k == TK::Forward) wait(target, itself);
     const Ty *parent = context == "size" ? run_.integer : built;
-    if (parent->k != TK::Forward && !of_one_definition(parent, target)) {
+    const S no_subtype = cat(m_, {label, ": contained subtype ", name, " is of type ", target->name, ", not a subtype of ",
+                                  parent->name});
+    if (one_kind(parent, target, run_)) {
+      hold_alike(target, parent, no_subtype, "51.3, C.3");
+    } else {
       const Con *shared = nullptr;
       if (characters_of(parent) >= 0 && characters_of(target) >= 0)
         shared = contained_characters(parent->universal, target->universal, run_.pool);
-      if (!shared) {
-        const bool one = parent->k == target->k && (parent->k != TK::Primitive || parent->universal == target->universal);
-        refuse(one ? cat(m_, {label, ": contained subtype ", name, " and ", parent->name,
-                              " are two definitions, which this compiler does not take for one type (X.680 51.3, C.3)"})
-                   : cat(m_, {label, ": contained subtype ", name, " is of type ", target->name, ", not a subtype of ",
-                              parent->name, " (X.680 51.3)"}));
-      }
+      if (!shared) refuse(two_definitions(no_subtype, item_apart(target, parent, m_).value_or(""), "51.3", m_));
       if (!closed_every(shared)) {
         Con *from = run_.pool.make<Con>(CK::From, m_);
         from->inner = shared;
@@ -6906,7 +7278,7 @@ class Lowerer : public Obj {
       const auto [of, has] = parts.back();
       parts.pop_back();
       const Ty *kind = there(of);
-      if (!misfit(kind, has, m_).empty()) continue;  // a value of another definition, named here, whose parts are its own
+      if (!misfit(kind, has, m_).empty()) continue;  // a value of another definition, named here, which `finish` refuses
       if (kind->k == TK::SequenceOf || kind->k == TK::SetOf) {
         for (const Val *item : has->items) parts.emplace_back(kind->element, item);
       } else if (kind->k == TK::Choice) {
@@ -7043,9 +7415,17 @@ class Lowerer : public Obj {
   void mapping_held(std::string_view what, const Ty *governor, const Ty *wanted, std::string_view label) {
     for (const Ty *each : {governor, wanted})
       if (const Ty *kind = defined(each, m_); kind->k == TK::Forward) wait(kind, needed(label, kind->name));
-    if (!maps_to(governor, wanted, m_))
-      refuse(cat(m_, {label, ": ", what, " is a value of ", defined(governor, m_)->name, ", which is none of ",
-                      defined(wanted, m_)->name, " (X.680 C.6.1)"}));
+    hold_alike(governor, wanted, cat(m_, {label, ": ", what, " is a value of ", defined(governor, m_)->name,
+                                          ", which is none of ", defined(wanted, m_)->name}), "C.6.1");
+  }
+  // `_hold_alike`: hold that the values of the type `one` are values of `other`'s, which `said` denies by `clause`: at once as
+  // far as the two are different types, and of two with types in them once those are all read.
+  void hold_alike(const Ty *one, const Ty *other, std::string_view said, const char *clause) {
+    const Ty *mine = defined(one, m_);
+    if (!maps_to(one, other, run_))
+      refuse(two_definitions(said, item_apart(mine, defined(other, m_), m_).value_or(""), clause, m_));
+    if (mine->k != TK::Primitive)
+      checked_last(shared_->to_be_alike, Shared::Alike{one, other, &run_.pool.make<KeyText>(said, m_)->text, clause});
   }
   // What `make` answers, the model's refusal the value's own.
   template <class F>
@@ -8209,6 +8589,31 @@ class Der {
     return S(m_);
   }
 
+  // `holds_default`: whether the value is the component's DEFAULT (X.690 11.5) -- DER being canonical, whether their
+  // DER is one.
+  bool holds_default(const Comp *c, const Val *v) {
+    if (!c->has_default) return false;
+    const Val *own = default_there(c);
+    if (v->k == own->k) {
+      if (v->k == VK::Bool) return v->b == own->b;
+      if (v->k == VK::Int || v->k == VK::Str || v->k == VK::Bytes) return v->s == own->s;
+      if (v->k == VK::List && v->items.size() != own->items.size()) return false;
+    }
+    S want(m_);
+    try {
+      want = encode(c->type, own);
+    } catch (const Crash &x) {  // a type the DER rail does not carry
+      if (!is_asn1_error(x)) throw;
+      return v->k == own->k && py_eq(v, own);
+    }
+    try {
+      return encode(c->type, v) == want;
+    } catch (const Crash &x) {
+      if (!is_asn1_error(x)) throw;
+      return false;  // a value outside its type, for the encoder to refuse
+    }
+  }
+
  private:
   [[noreturn]] void fail(S msg, long offset = -1) {
     if (offset >= 0) {
@@ -8454,31 +8859,6 @@ class Der {
       if (v->keys[k] == name) return v->items[k];
     return nullptr;
   }
-  // `holds_default`: whether the value is the component's DEFAULT (X.690 11.5) -- DER being canonical, whether their
-  // DER is one.
-  bool holds_default(const Comp *c, const Val *v) {
-    if (!c->has_default) return false;
-    const Val *own = default_there(c);
-    if (v->k == own->k) {
-      if (v->k == VK::Bool) return v->b == own->b;
-      if (v->k == VK::Int || v->k == VK::Str || v->k == VK::Bytes) return v->s == own->s;
-      if (v->k == VK::List && v->items.size() != own->items.size()) return false;
-    }
-    S want(m_);
-    try {
-      want = encode(c->type, own);
-    } catch (const Crash &x) {  // a type the DER rail does not carry
-      if (!is_asn1_error(x)) throw;
-      return v->k == own->k && py_eq(v, own);
-    }
-    try {
-      return encode(c->type, v) == want;
-    } catch (const Crash &x) {
-      if (!is_asn1_error(x)) throw;
-      return false;  // a value outside its type, for the encoder to refuse
-    }
-  }
-
   // Python's `==` between two values, for a DEFAULT DER does not carry.
   bool py_eq(const Val *a, const Val *b) {
     if (a == b) return true;
@@ -8826,6 +9206,7 @@ class Der {
 };
 
 S additions_violation(const Ty *t, const Val *v, Run &run) { return Der(run).additions_violation(t, v); }
+bool holds_default(const Comp *c, const Val *v, Run &run) { return Der(run).holds_default(c, v); }
 const Val *der_encode_value(const Ty *t, const Val *v, Run &run) {
   Der der(run);
   Val *out = run.pool.make<Val>(VK::Bytes, run.mem);

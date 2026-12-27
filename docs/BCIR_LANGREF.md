@@ -1466,24 +1466,47 @@ not allow.
 **What a module is held to.** The front end is held to X.680 (02/2021) clause by clause:
 `bcir/tests/asn1_x680_rules.py` has a module for each rule it checks, with the words of the
 refusal, and the Python front end and its C++ twin (`runtime/cpp/`) answer every one alike. The
-same table lists what is declared instead of checked, in two parts.
+same table lists what is declared instead of checked, in three parts.
 
 - **Refused by name, though legal** (`UNREAD`): the XML value notation of a value assignment
   (§16.2), `CONTAINING` as a value (§22.9, §23.3), a value of EXTERNAL (§37.7), encoding instructions
   and control sections other than tags (§31.3, §54), a constraint on EMBEDDED PDV other than a
-  user-defined one (§36.5), a contained subtype of a definition that only reads like the parent type's
-  (§51.3.2, Annex C), a string type that is left no character, whose one value is the empty string
-  (§51.7), a subtype that names itself in its own inner type constraint, and a DEFAULT that gives the
-  very component it is of a value, though it has an end (§3.8.61).
+  user-defined one (§36.5), GeneralizedTime contained in VisibleString and the other way round
+  (§51.3.2), two definitions that are one but for a time written in two ways, in the DEFAULT of a type
+  with parts or in an inner type constraint (§C.3.2.5 f), a string type that is left no character, whose
+  one value is the empty string (§51.7), a subtype that names itself in its own inner type constraint, and
+  a DEFAULT that gives the very component it is of a value, though it has an end (§3.8.61).
 - **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
   modules write); the names in a component list on EXTERNAL, DURATION or TIME, which are not looked up
   (§51.8.6); an exception specification without an extension marker (§49.6), and a name in one that is
   defined nowhere (§53.4); a value or DEFAULT outside its type's constraint (§51.2); an enumeration
-  item's number in a constraint that should name the item; the name of a value with parts, or of an
-  enumeration's item, where a value of another definition of that kind is asked for, though only
-  definitions that read alike have the same values (§C.3, §C.6.1); and, in a constraint after another, a
-  value with parts, a time, a value of named bits or a character in a FROM that the first one does not
-  leave (§50.10), since each of these has more than one spelling.
+  item's number in a constraint that should name the item; and, in a constraint after another, a value
+  with parts, a time, a value of named bits or a character in a FROM that the first one does not leave
+  (§50.10), since each of these has more than one spelling.
+- **Taken for one definition, though the letter has two** (`ALIKE_HERE`): what the next paragraph lists.
+
+**Two definitions of one type.** `DEFAULT v` may name a value of another type than the component's, and
+`(T)` may contain another type than the one it constrains, where the two have the same values (§C.6.1,
+§51.3). Two enumerations, two lists, and two types with parts have them only if their definitions are
+identical (§C.3, §C.4.1). The front end compares what the two were read as, once everything is read: by
+then names stand for what they name, and COMPONENTS OF, selection types, instances and automatic tags are
+worked out, as §C.3.2 has it. A tag or a constraint on the two types themselves does not count (§C.4.2,
+§C.4.3), and inside them it does. The refusal says where they are apart: "the two definitions are apart at
+s.e.y". But for the times named above nothing is refused that the letter allows, and these are taken for
+one though it has them as two:
+
+- *tags*: of a part tagged more than once only the outermost tag counts, by its class and number; and a
+  CHOICE whose root has the context tags 0 to n-1 is compared without them, as the automatic tags they
+  may be (§C.3.2.2 h, §C.7);
+- *times, EXTERNAL and the two types like it*: only whether there is a constraint on a part of such a type,
+  or a DEFAULT of a time, since names and more than one spelling of a time stand in it as written;
+- *what is not kept*: a user-defined constraint, an exception specification, a bracket's version number,
+  the version brackets of a CHOICE, the parentheses within a union or an intersection, and how a constraint
+  was written that comes to the same elements (`(Few)` for `(0..7)`);
+- *one value written in two ways*: the DEFAULT of a SET OF in another order;
+- *a class or an object set in the definition*: compared by its content, where §C.3.3 takes no two such types
+  for identical. RFC 5911, RFC 5912 and RFC 8018 have DEFAULTs of such types that are named values;
+- *a type that leads back to itself*: alike if nothing on the way is apart, however far each was written out.
 
 **The order of a module's assignments says nothing**, and nor does the order in which modules that import
 from one another are given: a module compiles, or is refused, and its types mean the same, in any order.
