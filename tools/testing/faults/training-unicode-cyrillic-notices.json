@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "cyrillic-notices"
+  ],
+  "faults": [
+    {
+      "expects": "cyrillic-notices",
+      "label": "fold Latin o into Cyrillic o in a passage key",
+      "new": "yield word.replace(\"o\", \"\\u043e\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "cyrillic-notices",
+      "label": "drop Cyrillic negation from support checks",
+      "new": "if t not in STOP and t != \"\\u043d\\u0435\"",
+      "old": "if t not in STOP",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "cyrillic-notices",
+      "label": "use scalar offsets for multibyte Cyrillic quotes",
+      "new": "pos + len(text)",
+      "old": "pos + len(excerpt)",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

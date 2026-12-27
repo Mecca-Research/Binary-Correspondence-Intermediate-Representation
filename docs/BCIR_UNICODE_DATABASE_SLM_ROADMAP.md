@@ -181,8 +181,9 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Greek | complete | [Four additional blocks](../training/UNICODE_LANGREF.md#14-uc-9-greek), 2,802 rows in a separately pinned generation, unchanged Latin rows and native parity. |
 | Repeat transfer | complete | [Paired replay](../training/tools/slm/UC9_RESULTS.md) over 768 cases and 160 denials per generation. All 16 Greek queries now have scalar features. |
 | Natural documents and ambiguity | complete | [Cited passages](../training/tools/unicode/LOOKUP.md#offline-passages) on unmodified technical documents and bilingual notices. Check alternatives below top-k and fresh authority on clarification. |
-| UC-9 Cyrillic | next | Admit the Cyrillic blocks on a fresh generation. Verify Latin and Greek pins, DER headroom, script joins, mixed-script safety, source spans and paired retrieval. |
-| UC-9 remaining scripts | queued | Admit Armenian and Georgian separately, then follow the script stages and repeat drift checks. |
+| UC-9 Cyrillic | complete | [Six additional blocks and paired replay](../training/tools/slm/UC9_CYRILLIC.md) with both prior row pins, 3,308 DER records, script joins, native parity and mixed-script controls. |
+| UC-9 Armenian | next | Admit Armenian separately. Check script membership, ligatures and case folds, preserve all three controls and repeat transfer. |
+| UC-9 remaining scripts | queued | Admit Georgian separately, then follow the script stages and repeat drift checks. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
 | AIS-3 | queued | Compare batches with individual requests. Prevent cache reuse across epochs or eligibility changes. |
@@ -201,8 +202,10 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Cyrillic.** Reuse the [Greek control and prose
-questions](../training/tools/slm/UC9_RESULTS.md). Reissue projection
+**Next build — UC-9 Armenian.** Repeat the [Cyrillic study](../training/tools/slm/UC9_CYRILLIC.md)
+with the three published profiles and the same reader. Add Armenian
+questions and confusable controls. Check both DER limits before admission.
+Reissue projection
 and scalar feature pins. Check every shared row by ID, confusables and
 byte spans, then compare fixed-reader outcomes. Require zero unauthorized
 releases. Defer deeper decoder work until the repertoire checks and an
@@ -230,7 +233,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-the UC-9 Greek generation fixed for Cyrillic comparisons. Driver work
+both UC-9 generations fixed for Armenian comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke

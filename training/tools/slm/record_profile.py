@@ -22,7 +22,7 @@ from bcir.hosted.training.unicode_normalize import nfc_lf, packaged  # noqa: E40
 from bcir.kbcir.byte_latent import decode_raw_bytes, encode_raw_sequence  # noqa: E402
 from bcir.kbcir.sequence_interfaces import canonical_substring_candidate  # noqa: E402
 
-from bcir.hosted.training.unicode_profiles import LATIN, GREEK, pinned  # noqa: E402
+from bcir.hosted.training.unicode_profiles import LATIN, GREEK, CYRILLIC, REPERTOIRES, pinned  # noqa: E402
 
 GENERATION = LATIN.generation
 RECORDS = LATIN.records
@@ -53,7 +53,7 @@ def binding(rows):
         if row["code_point"] != cp:
             raise ValueError("wrong scalar key")
         sha.update((wire.canonical_json(row) + "\n").encode())
-    for spec in (LATIN, GREEK):
+    for spec in REPERTOIRES:
         if sha.hexdigest() == spec.rows:
             return spec
     raise ValueError("unrecognized character rows")

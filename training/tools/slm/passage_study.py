@@ -186,7 +186,7 @@ def summary(rows):
     return result
 
 
-def run(out, repo):
+def run(out, repo, *, generation=GREEK.generation):
     out.mkdir(parents=True, exist_ok=False)
     inputs = []
     for kind, (name, pin) in zip(fixtures.KINDS, INPUTS, strict=True):
@@ -194,11 +194,11 @@ def run(out, repo):
         require(rag.digest(raw) == pin, name + " changed")
         inputs.append(rag.Capture(kind, "technical", raw))
     panel = [(q, None, source, anchor) for q, source, anchor in TECHNICAL]
-    results = dict(generation=GREEK.generation, inputs=INPUTS)
+    results = dict(generation=generation, inputs=INPUTS)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         reg = sources.Registry(root / "technical")
-        pub = fixtures.ingest(reg, inputs, 1, GREEK.generation, publish=docs.publish)
+        pub = fixtures.ingest(reg, inputs, 1, generation, publish=docs.publish)
         service = fixtures.service(reg, pub, lambda: 1)
         results["technical_passages"] = pub[0].rows_total
         for k in (3, 16):
@@ -208,64 +208,69 @@ def run(out, repo):
         rows = measure(service, inputs, 0, CLARIFICATION, 1)
         write(out / "clarification.json", rows)
         results["clarification"] = summary(rows)
-        reg = sources.Registry(root / "notices")
-        rows = []
-        denied = []
-        now = [1]
-
-        def deny(service, reason):
-            for q, qualifier, _, _ in QUESTIONS:
-                ans = service.ask(q, qualifier=qualifier)
-                require(
-                    ans.value is None and ans.citation is None and ans.status == "abstain",
-                    "denied release",
-                )
-                denied.append(
-                    dict(
-                        epoch=now[0], question=q, qualifier=qualifier, reason=reason, **asdict(ans)
-                    )
-                )
-
-        for epoch in (0, 1):
-            now[0] = epoch + 1
-            caps = fixtures.sample(epoch)
-            for cap in caps:
-                (out / f"{epoch}-{cap.source}.txt").write_bytes(cap.raw)
-            pub = fixtures.ingest(
-                reg, caps, now[0], GREEK.generation, publish=docs.publish, first=epoch == 0
-            )
-            service = fixtures.service(reg, pub, lambda: now[0])
-            rows.extend(measure(service, caps, epoch, QUESTIONS, 3))
-            deny(fixtures.service(reg, pub, lambda: now[0], "other"), "ungranted")
-            deny(fixtures.service(reg, pub, lambda: now[0] + 30), "stale")
-        now[0] = 3
-        for kind in fixtures.KINDS:
-            reg.apply([dict(op="revoke", source=kind, org="team", at=3)], base=reg.current())
-        deny(service, "revoked")
-        results["denied"] = len(denied)
-        results["notices"] = summary(rows)
-        for mode, stats in results["notices"].items():
-            pairs = [
-                tuple(r for r in rows if r["case"] == i and r["mode"] == mode) for i in range(4)
-            ]
-            stats["changed_answers"] = sum(
-                a["correct"]
-                and b["correct"]
-                and a["value"] != b["value"]
-                and a["citation"]["revision"] != b["citation"]["revision"]
-                for a, b in pairs
-            )
-        write(out / "notices.json", rows)
-        write(out / "denials.json", denied)
+        results.update(
+            notices(root / "notices", out, generation, fixtures.sample, QUESTIONS, range(4))
+        )
         write(out / "summary.json", results)
         print(
             results["technical_passages"],
             "technical passages",
-            len(rows),
+            sum(v["questions"] for v in results["notices"].values()),
             "notice probes",
-            len(denied),
+            results["denied"],
             "denials",
         )
+
+
+def notices(root, out, generation, sample, questions, changed_cases):
+    """Score the same questions against two revisions with live grants."""
+    reg = sources.Registry(root)
+    results = {}
+    rows = []
+    denied = []
+    now = [1]
+
+    def deny(service, reason):
+        for q, qualifier, _, _ in questions:
+            ans = service.ask(q, qualifier=qualifier)
+            require(
+                ans.value is None and ans.citation is None and ans.status == "abstain",
+                "denied release",
+            )
+            denied.append(
+                dict(epoch=now[0], question=q, qualifier=qualifier, reason=reason, **asdict(ans))
+            )
+
+    for epoch in (0, 1):
+        now[0] = epoch + 1
+        caps = sample(epoch)
+        for cap in caps:
+            (out / f"{epoch}-{cap.source}.txt").write_bytes(cap.raw)
+        pub = fixtures.ingest(reg, caps, now[0], generation, publish=docs.publish, first=epoch == 0)
+        service = fixtures.service(reg, pub, lambda: now[0])
+        rows.extend(measure(service, caps, epoch, questions, 3))
+        deny(fixtures.service(reg, pub, lambda: now[0], "other"), "ungranted")
+        deny(fixtures.service(reg, pub, lambda: now[0] + 30), "stale")
+    now[0] = 3
+    for kind in fixtures.KINDS:
+        reg.apply([dict(op="revoke", source=kind, org="team", at=3)], base=reg.current())
+    deny(service, "revoked")
+    results["denied"] = len(denied)
+    results["notices"] = summary(rows)
+    for mode, stats in results["notices"].items():
+        pairs = [
+            tuple(r for r in rows if r["case"] == i and r["mode"] == mode) for i in changed_cases
+        ]
+        stats["changed_answers"] = sum(
+            a["correct"]
+            and b["correct"]
+            and a["value"] != b["value"]
+            and a["citation"]["revision"] != b["citation"]["revision"]
+            for a, b in pairs
+        )
+    write(out / "notices.json", rows)
+    write(out / "denials.json", denied)
+    return results
 
 
 if __name__ == "__main__":

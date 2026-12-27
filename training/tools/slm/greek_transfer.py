@@ -21,7 +21,7 @@ from bcir.hosted.training.stages import _module_digest
 from bcir.hosted.training.unicode_segment import packaged
 from slm import record_profile as rp, transfer as t
 from slm.prealign_data import PRIMARY, TOKENIZER, primary_digest
-from unicode import envelope, generation, greek_checks, lookup, query_projection as qp
+from unicode import envelope, generation, repertoire_checks, lookup, query_projection as qp
 from unicode.lookup_checks import require, refuse
 
 MANIFEST = "21c9580abd8b27d844da046b0b4b71aebbdf5b2d1e2aa285f306dc58b06d3de4"
@@ -50,7 +50,7 @@ def verified_reader(archive):
     return t.load_reader(archive / "reader.json", WEIGHTS)
 
 
-def projection(snap, rows, out):
+def projection(snap, rows, out, *, scripts=("Grek",)):
     """Rebuild the SLM-5 category space in current ID order, retaining the learned Q8 tensor."""
     control = read(FIXTURES / "categories-query.json")
     raw = (FIXTURES / "categories.q8.json").read_bytes()
@@ -83,31 +83,31 @@ def projection(snap, rows, out):
     require(envelope.replay(der, index, req) == result, "category replay mismatch")
     vector = req.q[0][1].codes
     require(list(vector) == control["q15"], "projection drift")
-    expected = sorted(
-        (sum((a - b) ** 2 for a, b in zip(vector, codes[i * 4 : i * 4 + 4], strict=True)), i)
-        for i in range(len(rows))
-    )[:10]
-    require(list(result.matches) == [(i, d) for d, i in expected], "exhaustive projection mismatch")
-    # Check retrieval over the newly addressable script as well as the global top ten.
-    sub = replace(req, terms=("script=Grek",))
-    greek, der2 = envelope.record(index, sub)
-    require(envelope.replay(der2, index, sub) == greek, "filtered replay mismatch")
-    eligible = [i for i, r in enumerate(rows.values()) if r["script"] == "Grek"]
-    distances = [
-        (sum((a - b) ** 2 for a, b in zip(vector, codes[i * 4 : i * 4 + 4], strict=True)), i)
-        for i in eligible
-    ]
-    require(
-        list(greek.matches) == [(i, d) for d, i in sorted(distances)[:10]], "Greek projection drift"
-    )
-    return dict(
+
+    def exhaustive(eligible):
+        distances = [
+            (sum((a - b) ** 2 for a, b in zip(vector, codes[i * 4 : i * 4 + 4], strict=True)), i)
+            for i in eligible
+        ]
+        return [(i, d) for d, i in sorted(distances)[:10]]
+
+    require(list(result.matches) == exhaustive(range(len(rows))), "exhaustive projection mismatch")
+    report = dict(
         head=head.digest,
-        q15=vector,
+        q15=list(vector),
         der=t.rag.digest(der),
-        greek_der=t.rag.digest(der2),
         top=[space.ids[i] for i, _ in result.matches],
-        greek_top=[space.ids[i] for i, _ in greek.matches],
     )
+    for script in scripts:
+        name = {"Grek": "greek", "Cyrl": "cyrillic"}[script]
+        sub = replace(req, terms=("script=" + script,))
+        selection, encoded = envelope.record(index, sub)
+        require(envelope.replay(encoded, index, sub) == selection, "filtered replay mismatch")
+        eligible = [i for i, r in enumerate(rows.values()) if r["script"] == script]
+        require(list(selection.matches) == exhaustive(eligible), script + " projection drift")
+        report[name + "_der"] = t.rag.digest(encoded)
+        report[name + "_top"] = [space.ids[i] for i, _ in selection.matches]
+    return report
 
 
 def feature_tables(profile, out):
@@ -129,8 +129,9 @@ def feature_tables(profile, out):
         primary_digest(fields) == hashlib.sha256(adapter.primary.numpy().tobytes()).hexdigest(),
         "frozen bit projection differs",
     )
-    other = rp.GENERATION if pin != rp.GENERATION else rp.GREEK.generation
-    refuse(adapter, ids, zeros, generation=other, tokenizer=profile.digest)
+    for other in rp.REPERTOIRES:
+        if pin != other.generation:
+            refuse(adapter, ids, zeros, generation=other.generation, tokenizer=profile.digest)
     save_file(
         {
             "categories": adapter.categories,
@@ -146,13 +147,13 @@ def feature_tables(profile, out):
     )
 
 
-def coverage(rows, out):
+def coverage(rows, out, languages=LANGUAGES):
     prefix, _, _ = rp.alphabet(rows)
     profile = rp.UnicodeRecordInterface(rp.learn([], rows, 260 + len(prefix)), rows)
     (out / "scalar.json").write_text(profile.to_json(), encoding="utf-8", newline="\n")
     results = {}
     tables = feature_tables(profile, out)
-    for lang in LANGUAGES:
+    for lang in languages:
         questions = t.fixture(lang, 0)[1]
         counts = []
         missing = set()
@@ -190,13 +191,13 @@ def coverage(rows, out):
     )
 
 
-def catalog(root, snap, rows, out):
+def catalog(root, snap, rows, out, *, languages=LANGUAGES, scripts=("Grek",)):
     samples = []
     for _ in range(3):
         start = time.perf_counter_ns()
         reopened = generation.open_generation(root, snap.generation_id, expected_digest=snap.digest)
         samples.append(time.perf_counter_ns() - start)
-    stats = greek_checks.statistics(reopened.catalog)
+    stats = repertoire_checks.statistics(reopened.catalog)
     data = root / snap.generation_id / "data"
     # Bytes of JSONL selected by an exact script filter, excluding sidecars.
     ids = tuple(i for i, r in enumerate(rows.values()) if r["script"] == "Grek")
@@ -214,14 +215,16 @@ def catalog(root, snap, rows, out):
         data_bytes=sum(p.stat().st_size for p in data.rglob("*") if p.is_file()),
     )
     return dict(
-        catalog=stats, record_features=coverage(rows, out), projected=projection(snap, rows, out)
+        catalog=stats,
+        record_features=coverage(rows, out, languages),
+        projected=projection(snap, rows, out, scripts=scripts),
     )
 
 
-def compare(archive, out, control):
+def compare(archive, out, control, languages=LANGUAGES):
     """All policy denials and question/answer records must match, including byte provenance."""
     report = {}
-    for lang in LANGUAGES:
+    for lang in languages:
         for kind, n in (("cases", 384), ("denials", 80)):
             name = f"{lang}-{kind}.json"
             old, new = read(archive / name), read(out / name)

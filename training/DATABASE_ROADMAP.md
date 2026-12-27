@@ -39,7 +39,9 @@ the archived reader and adds offline prose retrieval. A question can
 carry a quoted name or a qualifier. Different authorized passages
 satisfying the question require clarification even if only one reaches
 top-k. See the [passage contract](tools/unicode/LOOKUP.md#offline-passages).
-Repeat coverage and citation tests for UC-9 Cyrillic next.
+The [Cyrillic replay](tools/slm/UC9_CYRILLIC.md) adds two revisions of
+Russian and Ukrainian notices. Repeat coverage and citation tests for
+UC-9 Armenian next.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

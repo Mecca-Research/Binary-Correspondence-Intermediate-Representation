@@ -98,18 +98,44 @@ def frozen_reader(path, expected_digest):
     return select
 
 
+# Adjacent subjects have equal UTF-8 lengths for the shuffled control.
+# A decomposed query asks for the composed name in the captured bytes.
+CYRILLIC = (
+    ("Орёл", "Оре\u0308л"),
+    ("Київ", "Киі\u0308в"),
+    ("Йошкар", "И\u0306ошкар"),
+    ("Мінск", "Мінск"),
+    ("Скопје", "Скопје"),
+    ("Љубљана", "Љубљана"),
+    ("Ґданськ", "Ґданськ"),
+    ("София", "София"),
+)
+# Four distinct keys per suffix. Each contains a Latin or Greek lookalike.
+# These are literal fields in captured data, never identifiers or grants.
+MIXED = ("М\u006fре", "М\u03bfре", "Мо\u0070е", "Мор\u0065")
+
+
+def _fields(language, i):
+    suffix = f"{i:02}"
+    if language == "Latin":
+        return "Café" + suffix, "Cafe\u0301" + suffix, "harbor", "district", ("sun", "sky")
+    if language == "Greek":
+        return "Δέλτα" + suffix, "Δε\u0301λτα" + suffix, "λιμάνι", "γειτονιά", ("Φως", "Νεό")
+    if language == "Cyrillic":
+        name, prompt = CYRILLIC[i // 2]
+        return name + suffix, prompt + suffix, "порт", "район", ("Свет", "Небо")
+    if language == "Mixed":
+        key = MIXED[i // 4] + f"{i % 4:02}"
+        return key, key, "порт", "район", ("Свет", "Небо")
+    raise ValueError("unknown transfer panel")
+
+
 def fixture(language, epoch):
-    greek = language == "Greek"
-    name, prompt, relation, alternative = (
-        ("Δέλτα", "Δε\u0301λτα", "λιμάνι", "γειτονιά")
-        if greek
-        else ("Café", "Cafe\u0301", "harbor", "district")
-    )
     fields = [[] for _ in KINDS]
     queries = []
     for i in range(16):
-        entity = f"{name}{i:02}"
-        value = (("Φως", "Νεό") if greek else ("sun", "sky"))[epoch] + f"{i:02}"
+        entity, prompt, relation, alternative, values = _fields(language, i)
+        value = values[epoch] + f"{i:02}"
         # Put the reversed tuple before its bag-of-words twin on purpose.
         facts = [
             (relation, entity, f"rev{i:02}"),
@@ -117,7 +143,7 @@ def fixture(language, epoch):
             (entity, relation, value),
         ]
         fields[i % 3].extend("\t".join(row) for row in facts)
-        queries.append((f"{prompt}{i:02}", relation, value))
+        queries.append((prompt, relation, value))
     return tuple(
         rag.Capture(kind, f"held-out-{j}", ("\r\n".join(lines) + "\r\n").encode())
         for j, (kind, lines) in enumerate(zip(KINDS, fields, strict=True))

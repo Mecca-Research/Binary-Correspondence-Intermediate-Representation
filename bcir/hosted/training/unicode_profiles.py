@@ -28,9 +28,19 @@ GREEK = Repertoire(
     2802,
 )
 
+CYRILLIC = Repertoire(
+    "latin-greek-cyrillic-v1",
+    "e6f863f6a208ef3c6007ffa3f4ef784ff11d874f2eec05847300127a137114ea",
+    "c0b97f52df8ee0b0a80d7d700c3a22b97097eaff80ba9d0d98a6ea924db2f224",
+    "2f31e098638e9da5245ed0a203896e8711915a1a68b877bbed72442315e4aebd",
+    3308,
+)
+
+REPERTOIRES = (LATIN, GREEK, CYRILLIC)
+
 
 def pinned(digest: str) -> Repertoire:
-    for item in (LATIN, GREEK):
+    for item in REPERTOIRES:
         if digest == item.generation:
             return item
     raise ValueError("unsupported Unicode generation")

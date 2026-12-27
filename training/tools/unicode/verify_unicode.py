@@ -47,6 +47,8 @@ from bcir.hosted.training.unicode_idna import (
 from db import analytics, engine, relational, retrieval
 from slm import prealign_data
 from unicode import (
+    cyrillic_checks,
+    cyrillic_notices,
     document_checks,
     envelope_checks,
     fusion_checks,
@@ -1141,7 +1143,7 @@ def _host_ucd():
     return unicodedata
 
 
-def check_differential(rows, *, count=2285, decompositions=2532):
+def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False):
     """Compare the host's single-character answers, never use them to fill a record."""
     unicodedata = _host_ucd()
     host = tuple(map(int, unicodedata.unidata_version.split(".")[:2]))
@@ -1153,7 +1155,14 @@ def check_differential(rows, *, count=2285, decompositions=2532):
     if host < (16, 0):
         expected[0x019B, "upper"] = expected[0x019B, "title"] = ("\ua7dc", "\u019b")
 
-    tags = {"Com": "compat", "Font": "font", "Fra": "fraction", "Nb": "noBreak", "Sup": "super"}
+    tags = {
+        "Com": "compat",
+        "Font": "font",
+        "Fra": "fraction",
+        "Nb": "noBreak",
+        "Sup": "super",
+        "Sub": "sub",
+    }
     compared = normalized = 0
     differences = {}
     for row in rows:
@@ -1198,6 +1207,13 @@ def check_differential(rows, *, count=2285, decompositions=2532):
         ):
             if pinned != actual:
                 differences[row.code_point, field] = (pinned, actual)
+    # Two case partners were assigned in 16.0. Extended-D added 63
+    # characters in 15.0, including 62 compatibility decompositions.
+    if cyrillic and host < (16, 0):
+        count -= 2
+    if cyrillic and host < (15, 0):
+        count -= 63
+        decompositions -= 124
     require(compared == count - int(host < (17, 0)), f"host coverage drift: {compared}")
     require(normalized == decompositions, f"normalization coverage drift: {normalized}")
     require(
@@ -2948,6 +2964,10 @@ CHECKS = {
     "reasoning": verified_search.check,
     "prealign": prealign_data.check,
     "greek": partial(greek_checks.check, differential=check_differential, order=check_uca_order),
+    "cyrillic": partial(
+        cyrillic_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "cyrillic-notices": cyrillic_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }
