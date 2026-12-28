@@ -449,6 +449,17 @@ def test_modules_that_are_not_at_hand_are_named():
     assert "Bay is neither defined nor imported" in _refusal(spec.set, "Yard", "Bay")
 
 
+def test_a_class_and_a_set_are_asked_for_by_their_names():
+    text = "#Beam ::= #INT beam #Beam ::= { ENCODE WITH DER } Bay #ENCODINGS ::= { beam }"
+    spec = link(linked(text), _ports())
+    assert [cls.name for cls in spec.set("Yard", "Bay").objects] == ["#Beam"]
+    assert spec.structure("Yard", "#Beam").name == "#Beam"
+    for name in ("Bay", "beam"):
+        assert f"'{name}' is no name of an encoding class" in _refusal(spec.structure, "Yard", name)
+    for name in ("#Beam", "beam"):
+        assert f"{name} is no set of encoding objects" in _refusal(spec.set, "Yard", name)
+
+
 def test_each_type_generates_the_class_of_table_2():
     for text, name, primitive in TABLE_2:
         node = _implicit(f"A ::= {text}").node()

@@ -167,9 +167,10 @@ class Planner:
         #: The operation for an object at a place, and what the keys are the identities of.
         self._ops: dict[tuple, object] = {}
         self._kept: list = []
-        #: What is left to plan, and to check once all of it is.
+        #: What is left to plan, to look for in the plan once it is whole, and to check once all of that is found.
         self._todo: list = []
         self._last: list = []
+        self._checks: list = []
         self._wants: dict[Frame, Want] = {}
         #: The places that the structure of a frame has been found at.
         self._places: dict[Frame, list[Node]] = {}
@@ -214,9 +215,9 @@ class Planner:
             self._open_beneath()
             if not self._todo:
                 break
-        for check in self._last:
-            check()
-        self._last = []
+        for each in (*self._last, *self._checks):
+            each()
+        self._last, self._checks = [], []
         self.spec.settle()
 
     def _whole(self, op: Op, encodings: Encodings, contained: bool = False) -> Whole:
@@ -628,9 +629,10 @@ class Planner:
         op.members = tuple(members)
         op.root = tuple(numbers[one.name] for one in root)
         op.additions = tuple(self._addition(op, one, members, numbers) for one in later)
+        if isinstance(op, PerParts):
+            self._checks.append(lambda: self._told_apart(op, None))
 
-    @staticmethod
-    def _addition(op: Op, one, members: list[Member], numbers: dict[str, int]) -> Addition:
+    def _addition(self, op: Op, one, members: list[Member], numbers: dict[str, int]) -> Addition:
         """An extension addition, which stands in an open type (X.691 19.9, 23.8)."""
         if one.group is None:
             i = numbers[one.name]
@@ -645,6 +647,7 @@ class Planner:
             root=tuple(range(len(parts))),
             bracket=True,
         )
+        self._checks.append(lambda: self._told_apart(inner, None))
         return Addition(parts, Whole(inner, Outer(), True), True)
 
     def _uniform(self, node: Node, encodings: Encodings) -> bool:
@@ -714,7 +717,7 @@ class Planner:
             if not want.next or (id(op), id(want)) in seen:
                 continue
             seen.add((id(op), id(want)))
-            for leaf in self._leaves(op):
+            for leaf in self._stand(op, Leaf, (Tagged, Held)):
                 if leaf.opened is None:
                     leaf.opened = self._opened(*leaf.place[:3], leaf.name, leaf.place[3], None)
             if self._todo:
@@ -723,14 +726,15 @@ class Planner:
                 waiting += [(one, inner) for one in op.beneath(i)]
 
     @staticmethod
-    def _leaves(op: Op) -> list[Leaf]:
-        """The leaves that an operation is, or has around it a tag or an alignment."""
+    def _stand(op: Op, what: type[Op], around: tuple) -> list:
+        """The operations of the kind `what` that a place may have: behind those `around` it, on both sides of an
+        ENCODE-DECODE and among its options."""
         out, waiting = [], [op]
         while waiting:
             one = waiting.pop()
-            if isinstance(one, Leaf):
+            if isinstance(one, what):
                 out.append(one)
-            elif isinstance(one, (Tagged, Held)):
+            elif isinstance(one, around):
                 waiting.append(one.op)
             elif isinstance(one, Both):
                 waiting += [one.op, one.other]
@@ -1222,7 +1226,7 @@ class Planner:
             )
         self._distinct(op, members)
         op.members = tuple(members)
-        self._last.append(lambda: self._told_apart(op, d))
+        self._checks.append(lambda: self._told_apart(op, d))
 
     @staticmethod
     def _swap_of(d: Defined | None, part: Part) -> Swap | None:
@@ -1406,8 +1410,6 @@ class Planner:
                 if encodings is None and swap.asks:
                     raise EcnError(f"{name}: no set is applied here (X.692 22.1.3.7 c)")
                 op = self._by_object(swap.encoded(cover, encodings, head), place, None, name)
-            if way:
-                self._opened_up(op)
         finally:
             self._deep = deep
         category = node.cls.category()
@@ -1419,13 +1421,6 @@ class Planner:
         made = Replaced(name, op, names, others, place, needs, whole, absent)
         self._last.append(lambda: self._founded(made))
         return made
-
-    def _opened_up(self, op: Op) -> None:
-        """What a set of PER has as one in the place of another structure, part by part: nobody gives the other parts a
-        value, and those of a null or a pad need none."""
-        for leaf in self._leaves(op):
-            if isinstance(leaf, PerLeaf) and leaf.opened is None:
-                leaf.opened = self._opened(*leaf.place[:3], leaf.name, leaf.place[3], None)
 
     @staticmethod
     def _stands(place: Node, cover: Cls, name: str) -> tuple[tuple, int | None]:
@@ -1545,23 +1540,27 @@ class Planner:
             return
         row = [member for _, member in op._sequence()]
         for i, member in enumerate(row):
-            shown = member.optional.shown if member.optional is not None else None
-            ended = self._ended_by_handle(member.op)
-            for one in (shown, ended):
-                if one is None:
-                    continue
+            told = self._ended_by_handle(member.op)
+            if member.optional is not None and member.optional.shown is not None:
+                told.append(member.optional.shown)
+            for one in told:
                 ranges = list(one.ranges)
                 for later in row[i + 1 :]:
                     ranges += self._shown(later.op, one.name, member.op.name).ranges
                     self._apart(ranges, member.op.name)
-                    if later.optional is None:
+                    if later.optional is None and not later.mapped:
                         break
+                else:
+                    if isinstance(op, PerParts) and op.additions:
+                        raise EcnError(
+                            f"{member.op.name}: what PER writes of extension additions may stand behind it, and shows no "
+                            f"handle (X.692 21.5.7, 21.7.10)"
+                        )
 
-    @staticmethod
-    def _ended_by_handle(op: Op) -> Shown | None:
-        while isinstance(op, (Tagged, Held, Mapping)):
-            op = op.op
-        return op.shown if isinstance(op, Repetition) and op.ends == HANDLE else None
+    def _ended_by_handle(self, op: Op) -> list[Shown]:
+        """What tells the end of the lists that a place may be, by a handle."""
+        lists = self._stand(op, Repetition, (Tagged, Held, Mapping))
+        return [one.shown for one in lists if one.ends == HANDLE]
 
 
 def _by_itself(node: Node, component) -> Node:

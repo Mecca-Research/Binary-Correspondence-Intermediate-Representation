@@ -597,6 +597,9 @@ class PerParts(_Opened, Concatenation):
     root: tuple[int, ...] = ()
     additions: tuple[Addition, ...] = ()
 
+    def _sequence(self) -> list[tuple[int, Member]]:
+        return [(i, self.members[i]) for i in self.root]
+
     @property
     def _mapped(self) -> list[int]:
         return [i for i in self.root if self.members[i].mapped]

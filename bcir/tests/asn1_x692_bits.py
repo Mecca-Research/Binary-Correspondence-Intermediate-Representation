@@ -460,6 +460,12 @@ PARTS = (
                          "{< n >}, v item {< s >} } WITH PER-BASIC-UNALIGNED }", "load"),
           unwritten=(({"s": {"b": True}, "v": 1}, "the container that ends it is not around it"),),
           unread=(("0001 1 1", "the end of its container is not known"),)),
+    # 23.8, 22.4.2.3: a null needs no value by a built-in set either, and a structure none but those of its parts
+    Coded("23.8.1.3", row("a #Item, n #NUL", item(f"ENCODING {{ {_FOUR} }}"), "", "a item"), (({"a": 5}, "0101", {"a": 5, "n": NULL}),)),
+    Coded("22.4.2.3", row("h #Head, v #Item", f"#Head ::= #CONCATENATION {{ n #INT (0..7) }} "
+                          f"{item(f'ENCODING {{ ENCODING-SPACE {_VARIES} USING r ENCODING positive-int }}', '#INT', 'r')}", "", "v item {< h.n >}"),
+          (({"v": 5}, "011 101", {"h": {"n": 3}, "v": 5}), ({"h": {"n": 3}, "v": 5}, "011 101")),
+          (({"h": {"n": 4}, "v": 5}, "the value given is 4, and what it tells is 3"), ({"h": {}}, "no value is given"))),
     # 22.5, 23.11: what tells that an optional component is there
     Coded("22.5.3.1", row(f"p #BOOL, v #INT (0..15) {_MAY}, w #BOOL", f"{_THERE} {{ PRESENCE USING r }}", "",
                           "v USE-SET OPTIONAL-ENCODING there {< p >}"),
@@ -682,7 +688,24 @@ _KINDS = (
 )  # fmt: skip
 
 _BY_KIND = '{ PRESENCE DETERMINED BY handle HANDLE "kind" }'
+_MORE = (
+    "more #REPETITION ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant MULTIPLE OF repetitions "
+    'DETERMINED BY handle HANDLE "kind" } }'
+)
 _MIXED = 'mix #CONCATENATION ::= { ENCODING-SPACE CONCATENATION ORDER random HANDLE "kind" }'
+
+#: Two integers and a list, told apart by the first bit of each, and a SEQUENCE whose component `a` is told by that.
+_FIRST = 'EXHIBITS HANDLE "kind" AT { 0 } AS'
+_MANY_A = (
+    f"a #A ::= {{ ENCODING {{ ENCODING-SPACE SIZE 5 ENCODING positive-int {_FIRST} bits:'0'B }} }} b #B ::= {{ ENCODING {{ "
+    f"ENCODING-SPACE SIZE 5 TRANSFORMS {{ {{ INT-TO-INT increment:16 }} }} ENCODING positive-int {_FIRST} bits:'1'B }} }} "
+    f"{_MORE.replace('#REPETITION', '#SEQUENCE-OF')} "
+)
+_MAY_A = (
+    f'{_MANY_A} there #OPTIONAL ::= {{ PRESENCE DETERMINED BY handle HANDLE "kind" }} load #Load ::= {{ ENCODE STRUCTURE {{ '
+    "a USE-SET OPTIONAL-ENCODING there } WITH Dock } "
+)
+_TWO_TYPES = "A ::= INTEGER (0..15) B ::= INTEGER (0..15)"
 
 HANDLES = (
     Coded("22.9.3.1", dock(f"#Load ::= #A {_KINDS}", "a"), ((5, "00000101"), (100, "01100100")),
@@ -782,6 +805,14 @@ HANDLES = (
                          "handle HANDLE \"kind\" }", "line | a | b | there"),
           (({"b": 130}, "10000010", {"a": 5, "b": 130}), ({"a": 5, "b": 130}, "10000010"), ({"a": 9, "b": 130}, "00001001 10000010")),
           types="A ::= INTEGER (0..255) B ::= INTEGER (0..255) Load ::= SEQUENCE { a A DEFAULT 5, b B }"),
+    # what PER's own object for a SEQUENCE has behind a component that a handle tells, or behind a list that one ends
+    Coded("21.5.7", dock(_MAY_A, "load | a | b"), (({"a": 5, "b": 9}, "00101 11001"), ({"b": 9}, "11001")), types=f"{_TWO_TYPES} Load ::= SEQUENCE {{ a A OPTIONAL, b B }}"),
+    Coded("21.5.7", dock(_MAY_A, "load | a | b"), (({"a": 5, "b": 9, "c": 1}, "1 00101 11001 1"), ({"b": 9}, "0 11001"), ({"b": 9, "c": 0}, "1 11001 0")),
+          types=f"{_TWO_TYPES} Load ::= SEQUENCE {{ a A OPTIONAL, b B, c INTEGER (0..1) OPTIONAL }}"),
+    Coded("21.7.10", dock(_MANY_A, "more | a | b"),
+          (({"l": [5, 6], "b": 9}, "00101 00110 11001"), ({"l": [], "b": 9}, "11001")), types=f"{_TWO_TYPES} Load ::= SEQUENCE {{ l SEQUENCE OF A, b B }}"),
+    Coded("21.7.10", dock(_MANY_A, "more | a | b"),
+          (({"x": True, "l": [5, 6], "b": 9}, "1 1 0000000 1 00000010 00101001 10110010"),), types=f"{_TWO_TYPES} Load ::= SEQUENCE {{ x BOOLEAN, ..., [[ l SEQUENCE OF A, b B ]] }}"),
 )  # fmt: skip
 
 _AS = "MULTIPLE OF repetitions"
@@ -1166,6 +1197,7 @@ _MANY = (
     "listed {< REFERENCE:r >} #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
     "MULTIPLE OF repetitions DETERMINED BY field-to-be-used USING r } } "
 )
+_NOT = "flip #BOOLEAN ::= { ENCODING-SPACE SIZE 1 TRUE-PATTERN bits:'0'B FALSE-PATTERN bits:'1'B } "
 TYPES = (
     # 17.3.5: the object that another set has, for a name that leads to a tag and for a tag alone
     Coded("17.3.5", dock("#Load ::= #CONCATENATION { v #Item } #Item ::= [#TAG(5)] #INT (0..7) item #Item ::= { ENCODE WITH Shed } "
@@ -1226,6 +1258,16 @@ TYPES = (
                    (octets("808101ff 810105"), "minimum number of octets"), (octets("8001ff 8102"), "only 0 remain"))),
     tagged("BER", _FLAT, (({"a": True, "b": 5}, octets("8001ff 810105")),),
            read=((octets("800101 810105"), {"a": True, "b": 5}), (octets("808101ff 81810105"), {"a": True, "b": 5}))),
+    # the class of a tag that a type has counts before its number, also where another object encodes what stands behind it
+    Coded("18.2.3", dock(f"#Load ::= #CHOICE {{ b [#TAG(1)] #BOOLEAN, a #Two }} {_NOT}", "flip"), ((("a", True), "0 0"), (("b", False), "1 1")),
+          types="Two ::= [APPLICATION 2] BOOLEAN"),
+    # 11.3.4.1 e: the tags before the name of a type are those of the element or the component, also where that type stands around it
+    Coded("11.3.4.1", dock("list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY container "
+                           "USING OUTER } } load #Load ::= { ENCODE STRUCTURE { STRUCTURED WITH list } WITH DER }", "load"),
+          (([[]], octets("A1 04 A8 02 30 00")), ([[[]], []], octets("A1 0A A8 08 30 06 A1 04 A8 02 30 00 A1 04 A8 02 30 00"))),
+          types="Load ::= SEQUENCE OF [1] EXPLICIT [8] EXPLICIT Load"),
+    tagged("DER", "a BOOLEAN, n [1] EXPLICIT [8] EXPLICIT More } More ::= CHOICE { x [2] EXPLICIT [9] EXPLICIT More, z [3] More, y BOOLEAN",
+           (({"a": True, "n": ("x", ("z", ("y", False)))}, octets("0101ff a10b a809 a207 a905 a303 010100")),)),
     tagged("BER", "a [0] BOOLEAN, c CHOICE { x [1] INTEGER, y [2] BOOLEAN }",
            (({"a": True, "c": ("x", 5)}, octets("8001ff 810105")), ({"a": True, "c": ("y", True)}, octets("8001ff 8201ff")))),
     tagged("CER", "a SEQUENCE { c BOOLEAN }, b INTEGER", (({"a": {"c": True}, "b": 5}, octets("a080 8001ff 0000 810105")),),
@@ -2174,6 +2216,25 @@ UNPLANNED = (
                              "load | a"), "one number of the handle means two elements"),
     Unplanned("21.5.7", row(f"a #A {_MAY}, b #A", f"{_KINDS} #There ::= #OPTIONAL there #There ::= {{ PRESENCE DETERMINED BY "
                             "handle HANDLE \"kind\" }", "a | there"), "one number of the handle means two elements"),
+    Unplanned("21.7.10", dock(f"#Load ::= #CONCATENATION {{ l #REPETITION {{ #A }}, b #BOOL }} {_KINDS} {_MORE} {_LINE}", "a | more | line"), "does not exhibit"),
+    Unplanned("21.7.10", dock(f"#Load ::= #CONCATENATION {{ l #REPETITION {{ #A }}, b #A }} {_KINDS} {_MORE} {_LINE}", "a | more | line"), "means two elements"),
+    Unplanned("21.7.10", dock(f"#Load ::= #CONCATENATION {{ l #Rows, b #BOOL }} #Rows ::= #REPETITION {{ #A }} {_KINDS} {_MORE} {_LINE}", "a | more | line"), "does not exhibit"),
+    Unplanned("21.5.7", dock(_MAY_A, "load | a | b"), "#Load.c does not exhibit", f"{_TWO_TYPES} Load ::= SEQUENCE {{ a A OPTIONAL, c BOOLEAN }}"),
+    Unplanned("21.5.7", dock(_MAY_A, "load | a | b"), "#Load.c does not exhibit", f"{_TWO_TYPES} Load ::= SEQUENCE {{ a A OPTIONAL, b B OPTIONAL, c BOOLEAN }}"),
+    Unplanned("21.5.7", dock(_MAY_A, "load | a | b"), "means two elements", f"{_TWO_TYPES} Load ::= SEQUENCE {{ a A OPTIONAL, c A }}"),
+    Unplanned("21.5.7", dock(_MAY_A, "load | a | b"), "#Load.c does not exhibit", f"{_TWO_TYPES} Load ::= SET {{ c [1] BOOLEAN, a [0] A OPTIONAL }}"),
+    Unplanned("21.5.7", dock(_MAY_A, "load | a | b"), "extension additions may stand behind it", f"{_TWO_TYPES} Load ::= SEQUENCE {{ a A OPTIONAL, b B OPTIONAL, ..., c BOOLEAN }}"),
+    Unplanned("21.7.10", dock(_MANY_A, "more | a | b"), "#Load.b does not exhibit", f"{_TWO_TYPES} Load ::= SEQUENCE {{ l SEQUENCE OF A, b BOOLEAN }}"),
+    Unplanned("21.7.10", dock(_MANY_A, "more | a | b"), "extension additions may stand behind it", f"{_TWO_TYPES} Load ::= SEQUENCE {{ l SEQUENCE OF A, ..., b BOOLEAN }}"),
+    Unplanned("21.7.10", dock(_MANY_A, "more | a | b"), "b does not exhibit", f"{_TWO_TYPES} Load ::= SEQUENCE {{ x BOOLEAN, ..., [[ l SEQUENCE OF A, b BOOLEAN ]] }}"),
+    Unplanned("21.7.10", dock(_MANY_A + "both #SEQUENCE-OF ::= { ENCODE-DECODE more DECODE AS IF { ENCODE WITH PER-BASIC-UNALIGNED } }", "both | a | b"), "#Load.b does not exhibit",
+              f"{_TWO_TYPES} Load ::= SEQUENCE {{ l SEQUENCE OF A, b BOOLEAN }}"),
+    Unplanned("21.7.10", dock(_MANY_A + "few #SEQUENCE-OF ::= { ENCODE WITH PER-BASIC-UNALIGNED } both #SEQUENCE-OF ::= { ENCODE-DECODE few DECODE AS IF more }", "both | a | b"),
+              "#Load.b does not exhibit", f"{_TWO_TYPES} Load ::= SEQUENCE {{ l SEQUENCE OF A, b BOOLEAN }}"),
+    Unplanned("21.7.10", dock(_MANY_A.replace('DETERMINED BY handle HANDLE "kind" } }', 'DETERMINED BY handle HANDLE "kind" EXHIBITS HANDLE "form" AT { 1 } AS bits:\'0\'B } }')
+                              + "many #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE 1 MULTIPLE OF repetitions EXHIBITS HANDLE \"form\" AT { 1 } AS "
+                              "bits:'1'B } } pick #SEQUENCE-OF ::= { OPTIONS { more, many } WITH how } how #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle "
+                              "HANDLE \"form\" }", "pick | a | b"), "#Load.b does not exhibit", f"{_TWO_TYPES} Load ::= SEQUENCE {{ l SEQUENCE OF A, b BOOLEAN }}"),
     Unplanned("22.9.2.1", dock(f"#Load ::= #CONCATENATION {{ a #A, d #D }} {_KINDS} #D ::= #INT (0..255) d #D ::= {{ ENCODING {{ "
                                f"{_BYTE} EXHIBITS HANDLE \"kind\" AT {{ 0..2 }} AS number:1 }} }}", "a | d"), "has other bits"),
     # 22.11, 23.10: what a string contains, and the types that are told for an open type

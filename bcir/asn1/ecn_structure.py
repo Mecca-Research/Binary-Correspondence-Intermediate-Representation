@@ -245,8 +245,8 @@ def _placed(body: Node, use: Node) -> Node:
         )
         out.among, out.source = use.among, use.source
         return out
-    if use.kind is None and use.size is None and use.source is None:
-        return body
+    if use.kind is None and use.source is None:
+        return body  # a name in a text has no size of its own (16.2.6)
     out = Node(
         body.cls, size=use.size or body.size, kind=use.kind or body.kind, parts=body._shared(1)
     )

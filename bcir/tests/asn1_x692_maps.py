@@ -15,6 +15,7 @@ from bcir.tests.asn1_x692_bits import (
     _FORMS,
     _GIVEN,
     _LINE,
+    _MORE,
     _SMALL,
     _T3,
     _TWO,
@@ -24,6 +25,7 @@ from bcir.tests.asn1_x692_bits import (
     Unplanned,
     Way,
     dock,
+    octets,
     options,
 )
 
@@ -298,6 +300,23 @@ def flagged(target: str) -> str:
 
 
 _ONE = "Load ::= SEQUENCE { a BOOLEAN }"
+#: A set whose booleans are the other way round.
+_FLIPS = (
+    "flip #BOOLEAN ::= { ENCODING-SPACE SIZE 1 TRUE-PATTERN bits:'0'B FALSE-PATTERN bits:'1'B } "
+    "Flips #ENCODINGS ::= { flip } COMPLETED BY PER-BASIC-UNALIGNED"
+)
+#: A null in a bit of its own, and a list whose end the first bit of what stands behind it tells.
+_MARKS = (
+    "mark #NULL ::= { ENCODING-SPACE SIZE 1 NULL-PATTERN bits:'0'B } "
+    "Marks #ENCODINGS ::= { mark } COMPLETED BY PER-BASIC-UNALIGNED"
+)
+_ROWS = (
+    "#Rows ::= #REPETITION { #CONCATENATION { a #INTEGER (0..15) } } list #List ::= { USE #Rows MAPPING FIELDS WITH rows } "
+    "rows #Rows ::= { ENCODE STRUCTURE { { ENCODE STRUCTURE { a five STRUCTURED WITH line } } STRUCTURED WITH more } WITH "
+    f"PER-BASIC-UNALIGNED }} {_MORE} five #INTEGER ::= {{ ENCODING {{ ENCODING-SPACE SIZE 5 ENCODING positive-int }} }} "
+    "line #CONCATENATION ::= { ENCODING-SPACE EXHIBITS HANDLE \"kind\" AT { 0 } AS bits:'0'B } "
+)
+_LISTS = "List ::= SEQUENCE OF a INTEGER (0..15) Load ::= SEQUENCE { l List, b BOOLEAN }"
 
 FIELDS = (
 # 19.3.1: with a length or a selector before what it tells of, which has an encoding of its own
@@ -375,6 +394,8 @@ FIELDS = (
     Coded("11.3.4.3", by_fields("#SEQUENCE { a [#TAG] #BOOLEAN, c [#TAG] #Two }", "DER"),
           (({"a": True, "c": False}, "00110000 00001010 10100001 00000011 10000010 00000001 11111111 10100011 00000011 10000100 00000001 00000000"),),
           types="Load ::= SEQUENCE { a [1] EXPLICIT [2] BOOLEAN, c [3] EXPLICIT [4] Two } Two ::= BOOLEAN"),
+    Coded("11.3.4.3", by_fields("#SEQUENCE { a [#TAG(5)] #Flags }", "DER"), (({"a": [True]}, octets("3007 A505 6703 0101FF")),),
+          types="Flags ::= SEQUENCE OF BOOLEAN Load ::= SEQUENCE { a [5] EXPLICIT [APPLICATION 7] Flags }"),
     Coded("11.3.4.3", by_fields("#CONCATENATION { a [#TAG] #BOOLEAN, c [#TAG] #Two }", "DER"),
           (({"a": True, "c": False}, "10100001 00000011 10000010 00000001 11111111 10100011 00000011 10000100 00000001 00000000"),),
           types="Load ::= SEQUENCE { a [1] EXPLICIT [2] BOOLEAN, c [3] EXPLICIT [4] Two } Two ::= BOOLEAN"),
@@ -474,6 +495,21 @@ FIELDS = (
           (({"id": 3, "v": Contained({"id": 2, "v": Contained(False)})}, "011 001010 010 000001 0",
             {"id": 3, "v": b"\x30\x08\x80\x01\x02\xa1\x03\x01\x01\x00"}),), (({"id": 2, "v": Contained(9)}, "BOOLEAN"),),
           types=f"{_TABLE} Load ::= SEQUENCE {{ id CL.&id ({{S}}), v CL.&T ({{S}}{{@id}}) }}"),
+    # the order of a SET is that of the tags of the fields, whose classes the source has
+    Coded("19.3.10", by_fields("#SET { x [#TAG(1)] #BOOLEAN, y [#TAG(2)] #BOOLEAN }", "Flips", _FLIPS),
+          (({"x": True, "y": False}, "1 0"), ({"x": True, "y": True}, "0 0"), ({"x": False, "y": True}, "0 1")),
+          types="Load ::= SET { x [1] BOOLEAN, y [APPLICATION 2] BOOLEAN }"),
+    Coded("19.3.10", by_fields("#SET { x [#TAG(1)] #BOOLEAN, y [#TAG(2)] #BOOLEAN }", "PER-BASIC-UNALIGNED"),
+          (({"x": True, "y": False}, "0 1"),), types="Load ::= SET { x [1] BOOLEAN, y [APPLICATION 2] BOOLEAN }"),
+    Coded("19.3.10", by_fields("#SEQUENCE-OF { #SET { n [#TAG(1)] #NULL, a [#TAG(2)] #BOOLEAN } }", "Marks", _MARKS),
+          (([True], "00000001 1 0"),), types="Load ::= SEQUENCE OF a [APPLICATION 2] BOOLEAN"),
+    # the nulls beside what each element goes to have their only value
+    Coded("19.3.13", by_fields("#SEQUENCE-OF { #SEQUENCE { a #BOOLEAN, n #NULL } }", "DER"),
+          (([True], octets("30073005 0101FF 0500")), ([], octets("3000"))), types="Load ::= SEQUENCE OF a BOOLEAN"),
+    # 21.7.10: a handle tells the end of the list that one of a type is mapped to
+    Coded("17.4.8", dock(f"{_ROWS} last #BOOLEAN ::= {{ ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'11'B FALSE-PATTERN bits:'10'B "
+                         "EXHIBITS HANDLE \"kind\" AT { 0 } AS bits:'1'B }", "list | last"),
+          (({"l": [1, 2], "b": True}, "00001 00010 11"), ({"l": [], "b": False}, "10")), types=_LISTS),
 )  # fmt: skip
 
 _ORDER = "ORDERED VALUES"
@@ -631,6 +667,7 @@ UNPLANNED = (
                              "WITH PER-BASIC-UNALIGNED } there {< REFERENCE:r >} #There ::= { PRESENCE DETERMINED BY field-to-be-set USING r } load "
                              f"#Load ::= {{ ENCODE STRUCTURE {{ h head, v USE-SET OPTIONAL-ENCODING there {{< h.f >}} STRUCTURED WITH line }} WITH "
                              f"PER-BASIC-UNALIGNED }} {_LINE}", "load"), "a reference leads into it, where the values of another structure stand"),
+    Unplanned("21.7.10", dock(_ROWS, "list"), "#Load.b does not exhibit the handle 'kind', which tells it", _LISTS),
 )  # fmt: skip
 
 WAYS = (

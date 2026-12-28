@@ -1242,23 +1242,23 @@ class Specification:
 
     def structure(self, module: str, name: str) -> Cls:
         """The class called `name` in the body of an encoding definition module."""
-        return self._in(module, self._named_here, module, name)
+        if not name.startswith("#"):
+            raise EcnError(f"{name!a} is no name of an encoding class")
+        return self._in(module, self._named_here, module, name, Module.cls)
 
     def set(self, module: str, name: str) -> Encodings:
         """The object set called `name` in the body of an encoding definition module."""
         if name in BUILTIN_SETS:
             return self.standard(name)
-        return self._in(module, self._named_here, module, name)
+        return self._in(module, self._named_here, module, name, Module.encodings)
 
-    def _named_here(self, module: str, name: str):
+    def _named_here(self, module: str, name: str, read):
         home = self.modules.get(module)
         if home is None:
             raise EcnError(
                 f"there is no such module among {', '.join(sorted(self.modules)) or 'none'}"
             )
-        if name.startswith("#"):
-            return home.cls(Ref(name), home.top)
-        return home.encodings(Ref(name), home.top)
+        return read(home, Ref(name), home.top)
 
 
 def link(texts, asn1=(), extensions=frozenset()) -> Specification:
