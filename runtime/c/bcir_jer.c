@@ -576,6 +576,7 @@ bcir_jer_status bcir_jer_scan(const uint8_t *data, size_t len,
       continue;
     }
     if (byte == '{' || byte == '[') {
+      if (depth != 0) stack[depth - 1].state = 1;
       depth++;
       if (depth > limits->depth)
         return fail(diag, BCIR_JER_DEPTH_EXCEEDED, pos, depth);
@@ -592,6 +593,8 @@ bcir_jer_status bcir_jer_scan(const uint8_t *data, size_t len,
       if (depth == 0) return fail(diag, BCIR_JER_MALFORMED, pos, 0);
       if (stack[depth - 1].is_object != (uint8_t)(byte == '}'))
         return fail(diag, BCIR_JER_MALFORMED, pos, 0);
+      st = bcir_jer_level_closed(&stack[depth - 1], stack[depth - 1].state, limits, pos, diag);
+      if (st != BCIR_JER_OK) return st;
       depth--;
       pos++;
       continue;
@@ -613,6 +616,7 @@ bcir_jer_status bcir_jer_scan(const uint8_t *data, size_t len,
       pos++;
       continue;
     }
+    if (depth != 0) stack[depth - 1].state = 1;
     if (byte == '"') {
       size_t end = pos;
       st = scan_string(data, len, pos, &ctx, &end);
@@ -779,6 +783,10 @@ bcir_jer_status bcir_jer_parse(const uint8_t *data, size_t len,
         if (level->state != ST_ARRAY_VALUE && level->state != ST_OBJECT_VALUE &&
             level->state != ST_ARRAY_FIRST && level->state != ST_OBJECT_FIRST)
           return fail(diag, BCIR_JER_MALFORMED, pos, 0);
+        st = bcir_jer_level_closed(
+            level, level->state == ST_ARRAY_VALUE || level->state == ST_OBJECT_VALUE, limits,
+            pos, diag);
+        if (st != BCIR_JER_OK) return st;
         st = emit(&p, level->is_object ? BCIR_JER_EV_OBJECT_END : BCIR_JER_EV_ARRAY_END,
                   pos, 0, 0);
         if (st != BCIR_JER_OK) return st;
