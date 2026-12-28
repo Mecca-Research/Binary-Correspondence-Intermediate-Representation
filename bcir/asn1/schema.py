@@ -938,6 +938,26 @@ class IncompleteReference(Asn1Error):
     """A recursive reference asked about before the type it names was finished."""
 
 
+class Way:
+    """A way along references, from each to what it names. It ends at a type, or comes back to where it has been, for
+    definitions may lead in a circle: that is what is asked here, and never how many steps there were, for a module may have
+    a chain of any length. One place is kept in mind, and after twice as many steps each time a later one (Brent)."""
+
+    __slots__ = ("_mark", "_left", "_stretch")
+
+    def __init__(self) -> None:
+        self._mark, self._left, self._stretch = None, 0, 1
+
+    def on(self, kind) -> bool:
+        """Whether the way goes on at `kind`, which it has come to: not where it is back there."""
+        if kind is self._mark:
+            return False
+        if self._left == 0:
+            self._mark, self._left, self._stretch = kind, self._stretch, 2 * self._stretch
+        self._left -= 1
+        return True
+
+
 class Reference(Asn1Type):
     """A reference to a type that is still being defined: a recursive definition (X.680 §17).
 
@@ -992,8 +1012,8 @@ class Reference(Asn1Type):
     def untagged_tag(self) -> Tag:
         """The tag that what it names begins with. An IMPLICIT one on the way there is constructed where what
         it is on is (X.690 8.14.4), so only a type or an EXPLICIT tag ends the way."""
-        shown, kind = None, self
-        for _ in range(MAX_RECURSION):
+        shown, kind, way = None, self, Way()
+        while way.on(kind):
             kind = kind.defined()
             if not isinstance(kind, Reference) or any(explicit for *_, explicit in kind.tags):
                 below = kind.base_tag()
@@ -1087,8 +1107,8 @@ def instructed(kind: Asn1Type, instructions: dict) -> Asn1Type:
 def _shown_by(kind: Asn1Type) -> Asn1Type:
     """The type whose tag an encoding of `kind` begins with: `kind` itself, or what a reference
     without a tag of its own names."""
-    first = kind
-    for _ in range(MAX_RECURSION):
+    first, way = kind, Way()
+    while way.on(kind):
         if not isinstance(kind, Reference) or kind.tags:
             return kind
         kind = kind.defined()
@@ -1097,10 +1117,13 @@ def _shown_by(kind: Asn1Type) -> Asn1Type:
 
 def resolve(kind: Asn1Type) -> Asn1Type:
     """The type `kind` names, through any chain of references (every rail's one predicate)."""
-    for _ in range(MAX_RECURSION):
+    if not isinstance(kind, Reference):
+        return kind
+    way = Way()
+    while way.on(kind):
+        kind = kind.resolved()
         if not isinstance(kind, Reference):
             return kind
-        kind = kind.resolved()
     raise Asn1Error("a chain of type references never reaches a type -- a reference cycle")
 
 

@@ -289,6 +289,23 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, PORT-9: a chain of definitions is followed to its end, however long it is**
+  (`bcir/asn1/{schema,oer}.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`;
+  `asn1_order_gen.py`, `test_asn1_recursion.py`, `test_asn1_x696.py`).
+  - What follows references has to end where they lead in a circle, and each such loop ended after 64 steps instead. So a
+    type that leads back to itself through 64 constraints in a row was read in one order of the module and refused in
+    another, "a tag over A0 was decided IMPLICIT before A0 was built"; a DEFAULT whose type stands behind as many ended
+    in an AttributeError; and 64 names in front of a template's instance were taken for 64 instances. `schema.Way`, and
+    its twin in C++, ends a way at a type or where it comes back to a place where it has been, in at most three times
+    as many steps as there are places.
+  - OER looked for the tag of an untagged CHOICE 64 deep, so a value in 65 of them, each in the next, was refused, which
+    every other binary rule writes and reads. A value that nests too deep for the interpreter is refused as one, as
+    everywhere.
+  - `asn1_order_gen.LONG_WAYS` has five types of this kind, each with a chain of 2 and of 70 definitions, read in four orders
+    and by both front ends.
+  - **Faults.** `asn1-order.json` (OR-163 to OR-171), `asn1-x696.json` (OQ-1), `cpp-asn1-lower.json` (OC-55 to OC-58),
+    all RED.
+
 - **2026-12-28 — IF-4: the generated C has DURATION, and with it each type of X.680 but TIME**
   (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_cgen_duration.py`).
   - A struct says which elements there are, their numbers, and how many digits a fraction has and which. One value has

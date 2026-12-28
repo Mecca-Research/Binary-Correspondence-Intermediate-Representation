@@ -350,8 +350,8 @@
    "label": "SB-61 a tag waits for the constraints on what it is over",
    "expects": "test_a_refusal_is_of_the_definition_that_is_wrong",
    "path": "bcir/asn1/schema.py",
-   "old": "        shown, kind = None, self\n        for _ in range(MAX_RECURSION):\n            kind = kind.defined()\n",
-   "new": "        shown, kind = None, self\n        for _ in range(MAX_RECURSION):\n            kind = kind.resolved()\n"
+   "old": "        shown, kind, way = None, self, Way()\n        while way.on(kind):\n            kind = kind.defined()\n",
+   "new": "        shown, kind, way = None, self, Way()\n        while way.on(kind):\n            kind = kind.resolved()\n"
   },
   {
    "label": "SB-62 the tag of a reference waits for the constraints on its type",

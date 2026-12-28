@@ -183,9 +183,31 @@ bool ready(const Ty *ref) {
   settle_forward(ref);
   return is_there(ref);
 }
+// `schema.Way`: a way along references, from each to what it names. It ends at a type, or comes back to where it has been, for
+// definitions may lead in a circle: that is what is asked here, and never how many steps there were, for a module may have a
+// chain of any length. One place is kept in mind, and after twice as many steps each time a later one (Brent).
+class Way {
+ public:
+  // Whether the way goes on at `kind`, which it has come to: not where it is back there.
+  bool on(const Ty *kind) {
+    if (kind == mark_) return false;
+    if (left_ == 0) {
+      mark_ = kind;
+      left_ = stretch_;
+      stretch_ *= 2;
+    }
+    --left_;
+    return true;
+  }
+
+ private:
+  const Ty *mark_ = nullptr;
+  std::size_t left_ = 0;
+  std::size_t stretch_ = 1;
+};
 // `schema.resolve`: the type a chain of references names.
 const Ty *resolve(const Ty *kind, Mem *m) {
-  for (int k = 0; k < kMaxRecursion; ++k) {
+  for (Way way; way.on(kind);) {
     if (kind->k != TK::Forward) return kind;
     kind = resolved(kind, m);
   }
@@ -195,7 +217,7 @@ bool is_asn1_error(const Crash &c) { return c.type == "Asn1Error" || c.type == "
 // `_as_far`: the type `built` names, as far as its references lead by now.
 const Ty *as_far(const Ty *built, Mem *m) {
   try {
-    for (int k = 0; k < kMaxRecursion && built && built->k == TK::Forward; ++k) built = resolved(built, m);
+    for (Way way; built && built->k == TK::Forward && way.on(built);) built = resolved(built, m);
   } catch (const Crash &c) {
     if (!is_asn1_error(c)) throw;
   }
@@ -211,7 +233,7 @@ const Ty *defined_as(const Ty *ref, Mem *m) {
 // read.
 const Ty *defined(const Ty *built, Mem *m) {
   try {
-    for (int k = 0; k < kMaxRecursion && built && built->k == TK::Forward; ++k) built = defined_as(built, m);
+    for (Way way; built && built->k == TK::Forward && way.on(built);) built = defined_as(built, m);
   } catch (const Crash &c) {
     if (!is_asn1_error(c)) throw;
   }
@@ -232,7 +254,7 @@ const Ty *known(const Ty *built, Mem *m) {
 }
 const Ty *shown_by(const Ty *kind, Mem *m) {
   const Ty *first = kind;
-  for (int k = 0; k < kMaxRecursion; ++k) {
+  for (Way way; way.on(kind);) {
     if (kind->k != TK::Forward || !kind->tags.empty()) return kind;
     kind = defined_as(kind, m);
   }
@@ -265,7 +287,7 @@ Tag untagged_tag(const Ty *t, Mem *m) {
       // An IMPLICIT tag on the way is constructed where what it is on is, so only a type or an EXPLICIT one ends the way.
       const OwnTag *shown = nullptr;
       const Ty *kind = t;
-      for (int k = 0; k < kMaxRecursion; ++k) {
+      for (Way way; way.on(kind);) {
         kind = defined_as(kind, m);
         if (kind->k != TK::Forward ||
             std::any_of(kind->tags.begin(), kind->tags.end(), [](const OwnTag &own) { return own.ex; })) {
@@ -2694,11 +2716,13 @@ V<std::string_view> links_of(std::string_view chain, Mem *m) {
   }
 }
 
-// What `reads_as` has passed through: a lowerer, and a name of its module or a type as that writes it.
+// What `reads_as` has passed through: a lowerer, and a name of its module, an instance of a template of it (`made`), or a
+// type as that writes it.
 struct SeenKey {
   const void *owner;
   std::string_view name;
   const void *node = nullptr;
+  bool made = false;
 };
 
 // What the uses of a dummy, or its spelling and its governor, let it stand for (X.683 8.3, 8.5).
@@ -7887,7 +7911,7 @@ class Lowerer : public Obj {
   }
   // The module-level `_needs_explicit_tag`, over a type built.
   bool needs_explicit_tag_built(const Ty *built) {
-    for (int k = 0; k < kMaxRecursion; ++k) {
+    for (Way way; way.on(built);) {
       if (!built->tags.empty()) return false;
       if (built->k != TK::Forward) break;
       built = resolved(built, m_);
@@ -7897,7 +7921,7 @@ class Lowerer : public Obj {
   // `_built_choice_or_open`: whether `built` is a CHOICE or an open type, through any chain of references: one still being
   // built is answered by the lowerer building it.
   bool built_choice_or_open(const Ty *built, const V<SeenKey> &seen) {
-    for (int k = 0; k < kMaxRecursion; ++k) {
+    for (Way way; way.on(built);) {
       if (!built->tags.empty()) return false;  // it has a tag that an IMPLICIT one can replace
       if (built->k != TK::Forward) return built->k == TK::Choice || built->k == TK::OpenType;
       if (built->unit && built->unit->of) built = built->unit->of;  // a constraint leaves its type what it is
@@ -7915,7 +7939,7 @@ class Lowerer : public Obj {
   }
   static bool passed(const V<SeenKey> &seen, const SeenKey &key) {
     return std::any_of(seen.begin(), seen.end(), [&](const SeenKey &s) {
-      return s.owner == key.owner && s.name == key.name && s.node == key.node;
+      return s.owner == key.owner && s.name == key.name && s.node == key.node && s.made == key.made;
     });
   }
   // What `reads_as` answers: a type as it is written or as it was built, neither for one that has no end; the lowerer that
@@ -7998,10 +8022,10 @@ class Lowerer : public Obj {
           return leads_to(of.owner->instance_body(of.assignment, *of.bindings), of.owner);
         }
         // Its body is made anew each time, so one that changes its actuals ends by a bound.
-        if (seen.size() >= static_cast<std::size_t>(kMaxRecursion)) return end();
+        if (std::count_if(seen.begin(), seen.end(), [](const SeenKey &key) { return key.made; }) >= kMaxInstanceDepth) return end();
         const Outlined of = partly_bound(x);
         if (!of.type) return end();
-        const SeenKey key{of.owner, run_.pool.make<KeyText>(of.key, m_)->text};
+        const SeenKey key{of.owner, run_.pool.make<KeyText>(of.key, m_)->text, nullptr, true};
         if (passed(seen, key)) return end();
         seen.push_back(key);
         ReadsAs told = of.owner->reads_as(of.type, std::move(seen), body, constraints);

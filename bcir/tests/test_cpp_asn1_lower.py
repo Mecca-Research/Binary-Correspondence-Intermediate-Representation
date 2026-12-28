@@ -587,8 +587,8 @@ def test_the_cpp_census_is_the_oracles_over_each_text_of_a_time():
 
 
 def test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another():
-    """Modules whose assignments lead to one another (`asn1_order_gen`), in three orders each, and definitions that
-    lead back to themselves (`test_asn1_order`) in every one."""
+    """Modules whose assignments lead to one another (`asn1_order_gen`), in three orders each, definitions that lead back to
+    themselves (`test_asn1_order`) in every one, and those that do so along a chain, a long one too."""
     exe = _build()
     if exe is None:
         return
@@ -600,6 +600,10 @@ def test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another():
     for body, _ in test_asn1_order.CIRCLES:
         orders = lf.orders(body.split("\n"), 120, random.Random(1))
         cases += [_single("c", og.wrapped("\n".join(order))) for order in orders]
+    for what, many in itertools.product(og.LONG_WAYS, (2, 70)):
+        lines = og.long_way(what, many)
+        orders = lines, lines[::-1], lines[::2] + lines[1::2]
+        cases += [_single("w", og.wrapped("\n".join(order))) for order in orders]
     seen = _parity(exe, cases)
     assert seen.get("compiled", 0) >= 300 and seen.get("refused", 0) >= 300, seen
 

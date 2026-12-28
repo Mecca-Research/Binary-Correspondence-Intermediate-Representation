@@ -45,7 +45,6 @@ from bcir.asn1.codec import NULL, Asn1Null, Oid, RelativeOid
 from bcir.asn1.jer_instructions import CATEGORIES, Name, NameKeyword, Text
 from bcir.asn1.pdv import associated_type, pdv_name
 from bcir.asn1.schema import (
-    MAX_RECURSION,
     Asn1Type,
     Choice,
     Component,
@@ -62,6 +61,7 @@ from bcir.asn1.schema import (
     SequenceOf,
     Set,
     SetOf,
+    Way,
     additions_violation,
     anew,
     derived,
@@ -4497,7 +4497,8 @@ class Lowerer:
     def _built_choice_or_open(self, built: Asn1Type, seen: frozenset) -> bool:
         """Whether `built` is a CHOICE or an open type, through any chain of references -- one
         still being built is answered by the lowerer building it."""
-        for _ in range(MAX_RECURSION):
+        way = Way()
+        while way.on(built):
             if built.tags:  # a tagged type has a tag an IMPLICIT one can replace
                 return False
             if not isinstance(built, Reference):
@@ -4594,11 +4595,12 @@ class Lowerer:
                     written = owner._instance_body(template, bindings)
                     key = (id(owner), id(written))
                 else:  # its body is made anew each time, so one that changes its actuals ends by a bound
-                    found = self._partly_bound(node) if len(seen) < MAX_RECURSION else None
+                    made = sum(len(key) == 3 for key in seen)
+                    found = self._partly_bound(node) if made < _MAX_INSTANCE_DEPTH else None
                     if found is None:
                         return end
                     written, owner, instance, waits = found
-                    key = (id(owner), instance)
+                    key = (id(owner), instance, "{...}")
                     if waits and key not in seen:
                         told = owner._reads_as(written, seen | {key}, body, passed)
                         if told[0] is None:
@@ -6358,7 +6360,8 @@ def _needs_explicit_tag(built: Asn1Type) -> bool:
     an open type the contained value's -- so an implicit tag would have nothing to
     replace and would erase the only discriminator on the wire.
     """
-    for _ in range(MAX_RECURSION):
+    way = Way()
+    while way.on(built):
         if built.tags:  # a tagged CHOICE has a tag an IMPLICIT one can replace
             return False
         if not isinstance(built, Reference):
@@ -6493,25 +6496,19 @@ def _only_itself(module: str, reference: Reference) -> str:
 def _defined(built):
     """The type `built` names, as far as its references lead by now, but for the constraints that are still to
     be read (`_Forward.defined`)."""
-    try:
-        for _ in range(MAX_RECURSION):
-            if not isinstance(built, Reference):
-                break
+    way = Way()
+    with contextlib.suppress(Asn1Error):
+        while isinstance(built, Reference) and way.on(built):
             built = built.defined()
-    except Asn1Error:
-        pass
     return built
 
 
 def _as_far(built):
     """The type `built` names, as far as its references lead by now."""
-    try:
-        for _ in range(MAX_RECURSION):
-            if not isinstance(built, Reference):
-                break
+    way = Way()
+    with contextlib.suppress(Asn1Error):
+        while isinstance(built, Reference) and way.on(built):
             built = built.resolved()
-    except Asn1Error:
-        pass
     return built
 
 

@@ -603,6 +603,55 @@ def link_modules(count: int, seed: int, strays: float = 0.005, back: float = 0.0
         yield LinkGen(random.Random(f"{seed}.{k}"), strays, back)
 
 
+#: Types that lead back to themselves along a chain, from `A0` to `Z`, of which each is the one before it under a
+#: constraint or by another name. What asks for one of them while they are read goes along the chain, and a module may have
+#: one of any length. Rows of the definitions round the chain, and of what is behind the name in each definition of it.
+LONG_WAYS = {
+    "a tag over a CHOICE that is narrowed": (
+        ("A0 ::= CHOICE { n [1] NULL, x [7] Z }",),
+        " (WITH COMPONENTS {..., n ABSENT})",
+    ),
+    "an automatic tag over one": (
+        ("A0 ::= CHOICE { n [1] NULL, x SEQUENCE { a Z DEFAULT y : 5 }, y [2] INTEGER }",),
+        " (WITH COMPONENTS {..., n ABSENT})",
+    ),
+    "a DEFAULT of a type that is narrowed": (
+        (
+            "A0 ::= SEQUENCE { a SEQUENCE OF Z OPTIONAL, y INTEGER OPTIONAL }",
+            "U ::= SEQUENCE { a A0 DEFAULT u }",
+            "u Z ::= {y 5}",
+        ),
+        " (WITH COMPONENTS {..., a ABSENT})",
+    ),
+    "a tag over an instance with a value of a type that leads back to it": (
+        (
+            "A0 ::= P {Q, v}",
+            "P {X, X : v} ::= CHOICE { n [1] NULL, x SEQUENCE { q X DEFAULT v } }",
+            "Q ::= SEQUENCE { a [5] Z OPTIONAL, z INTEGER OPTIONAL }",
+            "v Q ::= {z 1}",
+        ),
+        "",
+    ),
+    "a tag over an instance with an object of a class that leads back to it": (
+        (
+            "A0 ::= P {{&n 1}}",
+            "P {K : o} ::= CHOICE { n [1] NULL, x INTEGER (o.&n) }",
+            "K ::= CLASS { &n INTEGER, &v Q DEFAULT {z 1} }",
+            "Q ::= SEQUENCE { a [5] Z OPTIONAL, z INTEGER OPTIONAL }",
+        ),
+        "",
+    ),
+}
+
+
+def long_way(what: str, many: int) -> list[str]:
+    """The assignments of `LONG_WAYS[what]` with a chain of so many definitions."""
+    others, step = LONG_WAYS[what]
+    names = ["A0", *(f"A{k}" for k in range(1, many)), "Z"]
+    chain = [f"{name} ::= {before}{step}" for before, name in zip(names, names[1:])]
+    return [*others, *chain]
+
+
 def actual_modules(count: int, seed: int):
     """`count` modules whose actuals lead back (`ActualGen`), of which each is the same whatever `count` is."""
     for k in range(count):

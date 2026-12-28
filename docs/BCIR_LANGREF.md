@@ -1851,7 +1851,8 @@ objects of a set (§15.8).
 - a name has at most 1,024 characters, and a number 4,096;
 - a table takes at most 65,536 rows to make, which linked columns multiply (§13.4);
 - an instance of a parameterized assignment of any kind is at most 64 instances deep, which one that
-  changes its own actual parameters would pass without end (X.683 §9.7);
+  changes its own actual parameters would pass without end (X.683 §9.7); names and constraints between
+  them do not count, and a chain of those alone may have any length;
 - the definitions of a module stand for at most 524,288 types, values and elements of constraints.
 
 The last is there because a line of a module may use the next one twice, so that thirty lines can stand

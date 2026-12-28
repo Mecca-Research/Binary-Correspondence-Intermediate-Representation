@@ -2444,6 +2444,34 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "      if (!is_asn1_error(x)) throw;\n      return cat(m_, {\"k\", key_of(value, m_)});",
    "new": "      if (true) throw;\n      return cat(m_, {\"k\", key_of(value, m_)});"
+  },
+  {
+   "label": "OC-55 what a type still being read is, looked for 64 constraints deep",
+   "expects": "test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (Way way; way.on(built);) {\n      if (!built->tags.empty()) return false;  // it has a tag",
+   "new": "    for (int k = 0; k < kMaxRecursion; ++k) {\n      if (!built->tags.empty()) return false;  // it has a tag"
+  },
+  {
+   "label": "OC-56 the type of a DEFAULT looked for 64 constraints deep",
+   "expects": "test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (Way way; built && built->k == TK::Forward && way.on(built);) built = defined_as(built, m);\n",
+   "new": "    for (int k = 0; k < kMaxRecursion && built && built->k == TK::Forward; ++k) built = defined_as(built, m);\n"
+  },
+  {
+   "label": "OC-57 the names in front of an instance counted as instances",
+   "expects": "test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (std::count_if(seen.begin(), seen.end(), [](const SeenKey &key) { return key.made; }) >= kMaxInstanceDepth) return end();\n",
+   "new": "        if (seen.size() >= static_cast<std::size_t>(kMaxInstanceDepth)) return end();\n"
+  },
+  {
+   "label": "OC-58 a way that is given up after 64 places",
+   "expects": "test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (kind == mark_) return false;\n",
+   "new": "    if (kind == mark_ || stretch_ > 64) return false;\n"
   }
  ]
 }

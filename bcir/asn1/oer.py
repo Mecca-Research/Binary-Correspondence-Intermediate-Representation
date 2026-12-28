@@ -47,7 +47,6 @@ from .constraints import (
 from .oer_time import OER_TIMES
 from .pdv import external_violation
 from .schema import (
-    MAX_RECURSION,
     Asn1Type,
     Carrier,
     Choice,
@@ -974,15 +973,12 @@ def _outermost_tag(alt: Component, value) -> Tag:
     has none of its own: its outermost tag is that of ITS chosen alternative, so the tag is there
     twice (NOTE 3), here and where the inner CHOICE begins."""
     tag = alt.outer_tag()
-    for _ in range(MAX_RECURSION):
-        if tag is not None:
-            return tag
-        kind = resolve(alt.type)
-        if not isinstance(kind, Choice):
-            break
+    if tag is not None:
+        return tag
+    kind = resolve(alt.type)
+    if isinstance(kind, Choice):
         name, value = choice_parts(kind, value)
-        alt = _alternative(kind, name)
-        tag = alt.outer_tag()
+        return _outermost_tag(_alternative(kind, name), value)
     raise Asn1Error(
         f"alternative {alt.name!r} shows no tag for a CHOICE to begin with (X.680 29.3)"
     )

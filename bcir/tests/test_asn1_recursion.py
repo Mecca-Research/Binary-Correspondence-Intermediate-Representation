@@ -29,12 +29,27 @@ from unittest import mock
 
 from bcir.asn1 import encode_plan, jer, jer_plan, oer, per, xer
 from bcir.asn1.codec import Strictness
-from bcir.asn1.schema import MAX_RECURSION, Primitive, Reference, SequenceOf
+from bcir.asn1.schema import (
+    MAX_RECURSION,
+    Choice,
+    Component,
+    Primitive,
+    Reference,
+    SequenceOf,
+    Way,
+    resolve,
+)
 from bcir.asn1.tags import Asn1Error, TagClass, Universal
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
-from bcir.frontends.asn1.lower import Lowerer, containment_graph
+from bcir.frontends.asn1.lower import (
+    Lowerer,
+    _as_far,
+    _defined,
+    _needs_explicit_tag,
+    containment_graph,
+)
 from bcir.tests import asn1_subtype_gen as sg
 
 _SOURCE = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
@@ -390,6 +405,44 @@ def test_a_type_defined_only_as_a_reference_to_itself_is_refused_by_name():
     ):
         _refused(_module(body), f"is defined only as a reference to itself {cycle}")
     _refused(_module("  W {T} ::= W {T}\n  A ::= W {INTEGER}"), "type W leads back to itself")
+
+
+def test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is():
+    """And one that comes back to where it has been names none, wherever on the way that is. The walks along references
+    counted 64 steps and took a longer chain for a circle."""
+    null = Component("n", Primitive(Universal.NULL, "NULL"))
+    for many in (1, 2, 63, 64, 65, 300):
+        for end in (Primitive(Universal.INTEGER, "INTEGER"), Choice((null,), name="A0")):
+            names = {"A0": end}
+            names |= {f"A{k}": Reference(f"A{k - 1}", names) for k in range(1, many)}
+            last = Reference(f"A{many - 1}", names)
+            assert resolve(last) is end and _as_far(last) is end and _defined(last) is end, many
+            assert _needs_explicit_tag(last) == isinstance(end, Choice), many
+            if isinstance(end, Choice):
+                assert last.alternative_tags() == end.alternative_tags(), many
+            else:
+                assert last.untagged_tag() == end.base_tag() == last.base_tag(), many
+    for before, circle in itertools.product(range(6), range(1, 10)):
+        on = [*range(before + circle), before]
+        names = {}
+        names |= {f"A{k}": Reference(f"A{then}", names) for k, then in itertools.pairwise(on)}
+        first = Reference("A0", names)
+        for ask in (
+            resolve,
+            Reference.untagged_tag,
+            Reference.base_tag,
+            Reference.alternative_tags,
+        ):
+            try:
+                ask(first)
+            except Asn1Error:
+                continue
+            raise AssertionError(("a circle has a type", before, circle, ask))
+        assert isinstance(_as_far(first), Reference) and isinstance(_defined(first), Reference)
+        way, steps, places = Way(), 0, [object() for _ in on[1:]]
+        while way.on(places[steps if steps < before else before + (steps - before) % circle]):
+            steps += 1
+        assert steps <= 3 * len(places), (before, circle, steps)
 
 
 def test_a_tag_decided_before_its_type_exists_is_held_to_the_type_built():

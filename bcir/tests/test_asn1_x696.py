@@ -20,10 +20,11 @@ from bcir.asn1.encode_plan import compile_encode_plan
 from bcir.asn1.layout import encoded_bits_fit, layout
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Choice, Component, OpenType
-from bcir.asn1.tags import Asn1Error
+from bcir.asn1.schema import Choice, Component, OpenType, Primitive
+from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_c_codecs import held
 
 CANONICAL, BASIC = OerRules.CANONICAL, OerRules.BASIC
 #: The compiled plan's rules that write a tag.
@@ -282,6 +283,21 @@ def test_an_alternative_that_shows_no_tag_is_refused():
     assert said in _refused(layout, kind, "coer")
     asked = _refused(cgen.generate, {"C": kind}, ["C"], rules=[cgen.COER], prefix="t_")
     assert "shows no tag for a CHOICE to begin with" in asked, asked
+
+
+def test_a_choice_in_any_number_of_choices_shows_its_tag_in_each():
+    """An untagged CHOICE has the tags of its alternatives (X.680 29.3), so each that is round another writes the tag
+    chosen there once more (20.1), however many there are: the oracle looked for it 64 deep."""
+    for many in (2, 64, 100):
+        kind, value = Primitive(Universal.BOOLEAN, "BOOLEAN"), True
+        for k in range(many):
+            kind, value = Choice((Component("a", kind),), name=f"C{k}"), ("a", value)
+        octets = b"\x01" * many + b"\xff"
+        for rules in (CANONICAL, BASIC):
+            assert encode_oer(kind, value, rules=rules) == octets, many
+            assert decode_oer(kind, octets, rules=rules) == value, many
+        assert encoded_bits_fit(layout(kind, "coer"), octets), many
+        held({"T": kind}, ("coer",), {"T": [value]})
 
 
 def test_a_tag_number_no_decoder_reads_is_not_written():
