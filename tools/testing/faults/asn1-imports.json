@@ -205,7 +205,7 @@
    "label": "IM-31 the arcs X.660 names without a number left out",
    "expects": "test_an_object_identifier_says_which_module_is_meant",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            number = _ARC_NAMES.get(tuple(arcs), {}).get(arc.name)\n        if type(number) is not int:\n            return None",
+   "old": "            number = arc_number(arc.name, arcs)\n        if type(number) is not int:\n            return None",
    "new": "            number = None\n        if type(number) is not int:\n            return None"
   },
   {

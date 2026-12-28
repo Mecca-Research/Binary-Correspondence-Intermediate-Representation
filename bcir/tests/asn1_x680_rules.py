@@ -785,9 +785,88 @@ VALUES = (
         "x BOOLEAN ::= TRUE\nv OBJECT IDENTIFIER ::= {1 2 x}",
         "v: object identifier component 'x' is a BOOLEAN value, which has no place there (X.680 32.5, 32.6)",
     ),
+    # X.660 calls 0.5 and 0.9 by a name, and has neither go by it alone (A.3.2): it is that name still, and no value's (32.8).
+    (
+        "32.7",
+        "v OBJECT IDENTIFIER ::= {itu-t r-recommendation 1}",
+        "v: object identifier arc 'r-recommendation' is written with its number, r-recommendation(5) (X.660 A.3.2)",
+    ),
+    (
+        "32.8",
+        "data INTEGER ::= 5\nv OBJECT IDENTIFIER ::= {itu-t data 1}",
+        "v: object identifier arc 'data' is written with its number, data(9) (X.660 A.3.2)",
+    ),
+    (
+        "32.8",
+        "a INTEGER ::= 7\ndata INTEGER ::= 5\nv OBJECT IDENTIFIER ::= {itu-t recommendation a data}\n"
+        "w OBJECT IDENTIFIER ::= {itu-t question a data}\nx OBJECT IDENTIFIER ::= {itu-t data(9) r-recommendation(5)}",
+        None,
+    ),
+    # A name that an arc of the root was given later (A.6.2) is before its number, and then each arc beneath it has its own.
+    (
+        "32.8",
+        "v OBJECT IDENTIFIER ::= {itu-r(0) question 1}",
+        "v: object identifier arc 'question' is written with its number, question(1), beneath 'itu-r', a name that arc of the "
+        "root did not have at first (X.660 A.6.2)",
+    ),
+    (
+        "32.8",
+        "zero INTEGER ::= 0\nv OBJECT IDENTIFIER ::= {itu-r(zero) recommendation(0) a 1}",
+        "v: object identifier arc 'a' is written with its number, a(1), beneath 'itu-r'",
+    ),
+    (
+        "32.8",
+        "v OBJECT IDENTIFIER ::= {iso(0) question 1}",
+        "v: object identifier arc 'question' is written with its number, question(1), beneath 'iso'",
+    ),
+    (
+        "32.8",
+        "v OBJECT IDENTIFIER ::= {itu-r(0) question(1) a(1)}\nw OBJECT IDENTIFIER ::= {ccitt(0) recommendation a 1}\n"
+        "x OBJECT IDENTIFIER ::= {0 recommendation a 1}\ny OBJECT IDENTIFIER ::= {country(2) 5}",
+        None,
+    ),
     ("32.7", "v OBJECT IDENTIFIER ::= {3 1}", "the first object identifier component is 0, 1 or 2"),
     ("32.7", "v OBJECT IDENTIFIER ::= {1 40}", "under arc 1 the second component is 0..39"),
     ("33.3", "r RELATIVE-OID ::= {5 6}\nv RELATIVE-OID ::= {r 7}", None),
+    # A label neither begins nor ends with a hyphen, nor has two as its third and fourth characters (X.660 7.5.4), and
+    # the first arcs of an OID-IRI are arcs of the tree (7.6); where a RELATIVE-OID-IRI begins, nothing says.
+    (
+        "12.27",
+        'v OID-IRI ::= "/a-b/a--b/abc--d/\u00e9--e/2"\nw RELATIVE-OID-IRI ::= "a--b/3/40"',
+        None,
+    ),
+    (
+        "12.27",
+        'v OID-IRI ::= "/ISO/\u00e9\u65e5--x"',
+        "the arc '\\xe9\\u65e5--x' is not a Unicode label: a hyphen begins it or ends it, or two are its third and fourth "
+        "characters (X.660 7.5.4)",
+    ),
+    ("12.27", 'v OID-IRI ::= "/ISO/-a"', "the arc '-a' is not a Unicode label"),
+    ("12.27", 'v RELATIVE-OID-IRI ::= "a/b-"', "the arc 'b-' is not a Unicode label"),
+    ("12.27", 'v RELATIVE-OID-IRI ::= "-"', "the arc '-' is not a Unicode label"),
+    (
+        "34.4",
+        'v OID-IRI ::= "/2/40"\nw OID-IRI ::= "/ISO/39/40"\nx OID-IRI ::= "/Country/40"',
+        None,
+    ),
+    (
+        "34.4",
+        'v OID-IRI ::= "/3/1"',
+        "'/3/1': the arc of the root is 0, 1 or 2, or a label (X.660 7.6)",
+    ),
+    (
+        "34.4",
+        'v OID-IRI ::= "/12"',
+        "'/12': the arc of the root is 0, 1 or 2, or a label (X.660 7.6)",
+    ),
+    ("34.4", 'v OID-IRI ::= "/0/40"', "'/0/40': under arc '0' a number is 0..39 (X.660 7.6)"),
+    ("34.4", 'v OID-IRI ::= "/1/100/2"', "'/1/100/2': under arc '1' a number is 0..39 (X.660 7.6)"),
+    (
+        "34.4",
+        'v OID-IRI ::= "/ITU-T/41"',
+        "'/ITU-T/41': under arc 'ITU-T' a number is 0..39 (X.660 7.6)",
+    ),
+    ("34.4", 'v OID-IRI ::= "/ISO/40"', "'/ISO/40': under arc 'ISO' a number is 0..39 (X.660 7.6)"),
     ("41.8", "v IA5String ::= {1, 15}\nw BMPString ::= {0, 0, 4, 1}", None),
     ("41.8", 'a IA5String ::= "x"\nv IA5String ::= {a, "bc", {1, 2}}', None),
     ("41.8", "v PrintableString ::= {4, 1}", _CELLS),
@@ -1150,6 +1229,19 @@ CONSTRAINTS = (
             ("SIZE (4), ..., SIZE (-1)", -1),
             ("FROM (SIZE (-1..1))", -1),
         )
+    ),
+    (
+        "51.4.4, 51.5.3",
+        "T ::= IA5String (SIZE (MIN..<0))",
+        "(SIZE (0..<0)) permits no value at all",
+    ),
+    ("51.4.4, 51.5.3", "T ::= IA5String (SIZE (3 | MIN..<0, ..., 5))", None),
+    ("51.4.4", "T ::= INTEGER (MIN..<0)", None),
+    # which leaves out no end of the type's, so nothing asks for its least value, known here or not
+    (
+        "51.4.4",
+        "KLV ::= CLASS { &v INTEGER }\nS KLV ::= { {&v -1} | {&v 5}, ... }\nT ::= INTEGER (S.&v) (MIN..<0)",
+        None,
     ),
     (
         "51.5.3",

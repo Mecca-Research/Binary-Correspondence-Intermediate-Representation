@@ -90,7 +90,12 @@ _CONTENTS = (
     (DURATION, "P29MT20S", "1f220732394d54323053"),
     (IRI, "/ISO", "1f23042f49534f"),
     (IRI, "/\xe9/\u65e5\u672c", "1f230a2fc3a92fe697a5e69cac"),
+    (IRI, "/a-b/a--b/abc--d/ab-c-d", "1f23172f612d622f612d2d622f6162632d2d642f61622d632d64"),
+    (IRI, "/2/40/3", "1f23072f322f34302f33"),
+    (IRI, "/ISO/39/40", "1f230a2f49534f2f33392f3430"),
+    (IRI, "/Iso/40", "1f23072f49736f2f3430"),
     (RELATIVE_IRI, "a/b", "1f2403612f62"),
+    (RELATIVE_IRI, "3/0/40", "1f2406332f302f3430"),
 )
 
 #: What names no value of its type.
@@ -103,6 +108,11 @@ _NONE = (
     (DURATION, "P1S", "PT1Y", "p1y", "P1M2Y", "P1Y ", "", "P\u0661Y"),
     (IRI, "ISO", "", "/", "//a", "/a/", "/01", "/a b", "/a\tb", "/(a)", '/"a"', "/\ud800", "/a%20b"),
     (RELATIVE_IRI, "/a", "", "a//b", "a/", "00", "a b", "a\n"),
+    # A label begins and ends with no hyphen and has not two as its third and fourth characters (X.660 7.5.4).
+    (IRI, "/-", "/-a", "/2/a-", "/ab--c", "/xn--a", "/\xe9\u65e5--", "/a---b", "/12--3"),
+    (RELATIVE_IRI, "-1", "1/a-", "ab--"),
+    # Of the root there are the arcs 0 to 2, and 0 to 39 beneath its first two (X.660 7.6).
+    (IRI, "/3", "/10", "/3/a", "/0/40", "/1/100/a", "/ISO/40", "/ITU-T/41/1"),
 )  # fmt: skip
 
 

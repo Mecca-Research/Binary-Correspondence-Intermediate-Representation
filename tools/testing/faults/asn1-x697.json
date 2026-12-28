@@ -194,22 +194,29 @@
    "label": "JR-25 the name of an arc alone in a relative object identifier (X.680 33.3)",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/arcs.py",
-   "old": "        if named and number is None and not relative and len(arcs) < 3:\n",
-   "new": "        if named and number is None and len(arcs) < 3:\n"
+   "old": "        if named and number is None and not relative:\n",
+   "new": "        if named and number is None:\n"
   },
   {
    "label": "JR-26 the name of an arc wherever it stands in the tree",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/arcs.py",
-   "old": "            known = ARC_NAMES.get(tuple(arcs), {}).get(part)\n",
-   "new": "            known = {n: i for names in ARC_NAMES.values() for n, i in names.items()}.get(part)\n"
+   "old": "            known = arc_number(part, arcs)\n",
+   "new": "            known = arc_number(part, ()) or arc_number(part, [0]) or arc_number(part, [1])\n"
   },
   {
    "label": "JR-27 the name of an arc that X.660 A.3.2 has with its number alone",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/arcs.py",
-   "old": "        \"identified-organization\": 4,\n    },\n",
-   "new": "        \"identified-organization\": 4,\n        \"r-recommendation\": 5,\n    },\n"
+   "old": "    if len(above) == 1 and name in (\"r-recommendation\", \"data\"):\n        return \" (X.660 A.3.2)\"\n",
+   "new": ""
+  },
+  {
+   "label": "JR-130 what a text calls the arc of the root before its number not asked about (X.660 A.6.2)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/arcs.py",
+   "old": "                root = named[1]\n",
+   "new": "                root = None\n"
   },
   {
    "label": "JR-28 an arc with a leading zero",

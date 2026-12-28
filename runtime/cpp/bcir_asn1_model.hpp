@@ -2230,7 +2230,8 @@ class ClosedEnds {
     }
   }
   const Con *integers(const Con *c, Place at) {
-    bool below = !c->lo && c->lo_open, above = !c->hi && c->hi_open;
+    const bool ends_at_0 = at == Place::Size && c->hi && c->hi_open && c->hi->s == "0";
+    bool below = !c->lo && (c->lo_open || ends_at_0), above = !c->hi && c->hi_open;
     if (!below && !above) return c;
     const Val *least = nullptr, *greatest = nullptr;
     if (at == Place::Size) least = integer(pooled(S("0", m_), pool_));

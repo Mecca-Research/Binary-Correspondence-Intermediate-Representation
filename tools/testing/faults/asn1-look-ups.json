@@ -612,6 +612,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "                named = sorted(at.keys() & value.keys(), key=lambda name, at=at: at[name][0])\n",
    "new": "                named = [name for name in value if name in at]\n"
+  },
+  {
+   "label": "LU-85 MIN in a SIZE that ends before 0 is every number below it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            below = node.lower is None and (node.lower_open or ends_at_0)\n",
+   "new": "            below = node.lower is None and node.lower_open\n"
+  },
+  {
+   "label": "LU-86 MIN is 0 before any end that is 0 and left out",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            ends_at_0 = inside == \"size\" and node.upper_open and node.upper == 0\n",
+   "new": "            ends_at_0 = node.upper_open and node.upper == 0\n"
   }
  ]
 }
