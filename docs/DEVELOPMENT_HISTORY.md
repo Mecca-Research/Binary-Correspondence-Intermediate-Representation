@@ -305,14 +305,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 - **2026-12-28 — IF-4, PORT-9: an XML document calls a type what the notation calls it, on both front ends**
   (`bcir/asn1/{xer,schema,tool}.py`, `bcir/frontends/asn1/{lower,corpus}.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
   - **Where no identifier names a value its type does**: an item of a list (X.680 26.10), what a string contains (22.11,
-    23.4), the value of an open type (X.681 14.12), a document (X.693 8.3). The name is the reference that the type is
-    written as, under its tags and constraints; the alternative's of a selection (X.680 26.10.3), the one that the class
-    or the object has for a field (X.681 14.10, 15.6), the actual's for a dummy (X.683 9.7), and the reference alone for
-    a type of another module (X.693 8.3.2). A type written in full has the name of Table 4.
-  - **What it was.** The lowering kept a name only where a list had a reference beside it. With `one Foo` in `Ch`, the
-    items of `SEQUENCE OF one < Ch` were `<INTEGER>`, and so were those of `SEQUENCE OF CL.&fix` with `&fix Foo`, and
-    what `OCTET STRING (CONTAINING Foo)` holds, unless the caller gave names. A document from the CLI, `tool.py` or a
-    contract's provider was `<SEQUENCE>` for each SEQUENCE, whatever its name.
+    23.4), the value of an open type (X.681 14.12), a document (X.693 8.3). A type reference has its own name, tags before
+    it or none, the actual's for a dummy (X.683 9.7), and the reference alone for a type of another module (X.693 8.3.2).
+    Any other type has the name of Table 4 for the built-in type that it is in the end: one written in full, a reference
+    under a constraint (X.680 26.10.2), a selection (26.10.3), a field of a class or an object (X.681 14.10, 15.6).
+  - **What it was.** The items of `SEQUENCE OF Foo (1..5)` were each a `<Foo>`, and with an INTEGER `Foo` they are
+    `<INTEGER>`. What `OCTET STRING (CONTAINING Foo)` holds was an `<INTEGER>`, unless the caller gave names, and it is a
+    `<Foo>`. A document from the CLI, `tool.py` or a contract's provider was `<SEQUENCE>` for each SEQUENCE, whatever its
+    name.
   - **Two objects may write one type with two names.** A sender has the first object's, BASIC-XER reads either, and
     CXER, whose texts are one, reads the first alone.
   - **The inventory says the names** of the types in a table and of what a string contains, so the C++ front end is held

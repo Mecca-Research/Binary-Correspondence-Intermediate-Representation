@@ -70,7 +70,7 @@ TABLE_2 = frozenset(
     )
 )
 #: What a type is written as where no text says it: in full, without a tag.
-_IN_FULL = (None, None, None, "", "")
+_IN_FULL = (None, None, None, "")
 
 
 def _limits_of(kind) -> dict:
@@ -137,7 +137,7 @@ class Implicit:
 
     def node(self, module, kind, notation) -> Node:
         """The place of the type `kind`, which the text of `module` or of one that it names writes so."""
-        number, index, qualifier, name, _xml = notation or _IN_FULL
+        number, index, qualifier, name = notation or _IN_FULL
         if name:
             home = _known(module, index)
             cls = None if home is None else self.named(home, name, qualifier)

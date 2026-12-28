@@ -674,7 +674,7 @@ def test_the_inventory_holds_what_a_type_is_written_as():
             text = f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{named}{body.format(way)}\nEND\n"
             lowered = compile_module(text, "M")
             lines[way] = next(line for line in C.type_inventory(lowered) if line.startswith("T = "))
-        assert lines["N"] == lines["n < Ch"], (body, lines)
+        assert lines["INTEGER"] == lines["n < Ch"], (body, lines)
         assert len(set(lines.values())) == 3, (body, lines)
         for way, name in (
             ("INTEGER", ""),

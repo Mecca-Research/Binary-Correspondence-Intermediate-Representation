@@ -1940,10 +1940,10 @@
    "new": "      (second.size() > 2 || (second.size() == 2 && second > \"40\"))) {\n"
   },
   {
-   "label": "AL180 an item of a list called by a reference to its type alone",
+   "label": "AL180 an item of a list called by the reference under its constraint",
    "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      t->reference = written_name(x->c1, label);\n",
+   "old": "      t->reference = reference_itself(x->c1);\n",
    "new": "      t->reference = reference_name(x->c1);\n"
   },
   {
@@ -1954,53 +1954,46 @@
    "new": ""
   },
   {
-   "label": "AL182 the types of an object called by a reference alone",
+   "label": "AL182 the types of an object called by the reference under a constraint",
    "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      cell.cell.reference = owner->written_name(x, where);\n",
+   "old": "      cell.cell.reference = reference_itself(x);\n",
    "new": "      cell.cell.reference = reference_name(x);\n"
   },
   {
-   "label": "AL183 the types of an object read by the module that names it",
+   "label": "AL183 a reference under a tag called by the built-in type",
    "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      cell.cell.reference = owner->written_name(x, where);\n",
-   "new": "      cell.cell.reference = written_name(x, where);\n"
+   "old": "  while (x->k == A::Tagged || x->k == A::DummyType) x = x->c1;\n",
+   "new": "  while (x->k == A::DummyType) x = x->c1;\n"
   },
   {
-   "label": "AL184 a selected type called by the built-in type",
+   "label": "AL184 a dummy called by the built-in type",
    "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      return {found.first->c1, found.second.owner};\n",
-   "new": "      return {nullptr, found.second.owner};\n"
+   "old": "  while (x->k == A::Tagged || x->k == A::DummyType) x = x->c1;\n",
+   "new": "  while (x->k == A::Tagged) x = x->c1;\n"
   },
   {
-   "label": "AL185 a type taken from a class or an object called by the built-in type",
+   "label": "AL185 an instance of a parameterized type called by the name of its definition",
    "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    if (x->k == A::OpenTypeNode || x->k == A::ObjectFieldRef) return written_as(x, label);\n    return {nullptr, this};\n",
-   "new": "    return {nullptr, this};\n"
+   "old": "  return x->k == A::TypeRef ? std::string_view(x->s) : std::string_view();\n",
+   "new": "  return x->k == A::TypeRef || x->k == A::ParameterizedRef ? std::string_view(x->s) : std::string_view();\n"
   },
   {
    "label": "AL186 an actual parameter of another module called by the built-in type",
    "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    if (x->k == A::PreLowered && x->c2) return {x->c2, static_cast<Lowerer *>(x->owner)};\n    if (x->k == A::SelectionType) {\n      std::pair",
-   "new": "    if (x->k == A::SelectionType) {\n      std::pair"
+   "old": "  if (x->k == A::PreLowered && x->c2) return reference_itself(x->c2);\n",
+   "new": ""
   },
   {
-   "label": "AL187 a type followed from another module as if it were written in this one",
+   "label": "AL187 what a string contains called by the reference under its constraint",
    "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        std::tie(x, owner) = owner->written_there(x, label);\n",
-   "new": "        x = owner->written_there(x, label).first;\n"
-  },
-  {
-   "label": "AL188 what a name is looked up in counted",
-   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
-   "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    }, true);\n    for (const LNode *each : passed) names.emplace(each, name);\n",
-   "new": "    });\n    for (const LNode *each : passed) names.emplace(each, name);\n"
+   "old": "    if (contained) written = reference_itself(x->c1);\n",
+   "new": "    if (contained) written = reference_name(x->c1);\n"
   },
   {
    "label": "AL189 an inventory without what the objects of a table call their types",

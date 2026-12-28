@@ -20,6 +20,7 @@ from bcir.asn1.ecn_structure import shown
 from bcir.frontends.asn1 import compile_module, lower_modules, parse_module
 from bcir.tests.asn1_x692_rules import (
     CHANGES,
+    ELSEWHERE,
     HARBOUR,
     LINK,
     NOTATION,
@@ -31,6 +32,7 @@ from bcir.tests.asn1_x692_rules import (
     edm,
     linked,
 )
+from bcir.tests.asn1_x693_rows import APART
 
 
 def _read(text: str, **options):
@@ -460,6 +462,13 @@ def test_types_generate_the_structures_of_clause_11():
             assert row.text in str(refusal) and "#" not in row.text, (row, refusal)
         else:
             assert got == row.text, (row, got)
+
+
+def test_a_type_that_another_module_writes_has_the_structure_generated_there():
+    for order in (("N", "M"), ("M", "N")):
+        lowered = lower_modules({name: parse_module(APART[name], name) for name in order})
+        node = Implicit(lowered[name] for name in order).of(lowered["M"], "T").node()
+        assert {part.name: shown(part.node) for part in node.parts} == ELSEWHERE, order
 
 
 def test_the_structure_of_a_recursive_type_is_a_finite_graph():

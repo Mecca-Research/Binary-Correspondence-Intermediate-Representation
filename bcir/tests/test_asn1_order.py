@@ -186,8 +186,8 @@ def test_what_waits_without_need_is_what_it_is_at_once():
 
 
 def test_a_type_is_called_what_it_is_written_as_in_every_order():
-    """X.680 26.10.3, X.681 14.10, 15.6: the name of a type that is taken from another definition is found there, and that may
-    be read by then or not."""
+    """X.680 26.10, X.681 14.10, 14.12, 15.6: what XML calls an item of a list, what a string contains and what an object
+    tells is said where it is written, whether what that names is read by then or not."""
     names = ["" if name == "INTEGER" else name.lstrip("_") for _, _, name in WRITTEN]
     for at, order in enumerate(lf.orders(written(), 40 * _MANY, random.Random(0))):
         with _put_off((0.0, 0.4, 1.0)[at % 3], at):

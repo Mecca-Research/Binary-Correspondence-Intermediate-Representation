@@ -1487,13 +1487,15 @@ so that many of its rules are clauses of that standard.
   open type or of what a string contains is never digits (§9.3.1, §9.4, §9.12). The decoder compares the document with
   the text of its value, and refuses any other at the first character that differs.
 - **An element that no identifier names has the name of a type** (X.680 §14.2): an item of a list, what a string
-  contains, the value of an open type, and the document. That is the type reference that the type is written as, under
-  its tags and constraints (X.680 §26.10), without the module of an external reference (§8.3.2), and with a LOW LINE
-  before one that begins with `XML`. A type that is taken from another definition is called as it is written there: the
-  alternative of a selection (X.680 §26.10.3), a field of a class (X.681 §14.10), or the type in an object (X.681
-  §14.12, §15.6). A type that is written in full has the name of X.680 Table 4, and so has an instance of a
-  parameterized type, which is no type reference. Both front ends find these names, and the inventory of a module has
-  them. What the document is called is what its caller says, since an encoding does not tell its type.
+  contains, the value of an open type, and the document. A type that is a type reference, or one with tags before it
+  (X.680 §26.10.1), has that name, without the module of an external reference (§8.3.2), and with a LOW LINE before one
+  that begins with `XML`. Any other has the name of X.680 Table 4 for the built-in type that it is in the end
+  (§17.7.4): a type that is written in full, and one with a constraint (X.680 §26.10.2), so that an item of
+  `SEQUENCE OF Foo (1..5)` is an `<INTEGER>`; the alternative of a selection (X.680 §26.10.3); a field of a class or of
+  an object (X.681 §14.10, §15.6); and an instance of a parameterized type. The type that an object gives an open type
+  goes by the same rule (X.681 §14.12), and a dummy by what its actual is (X.683 §9.7). Both front ends find these
+  names, and the inventory of a module has them. What the document is called is what its caller says, since an encoding
+  does not tell its type.
 - **What a later version of a type added** is passed over by both (§8.6): an element with a name that this version does
   not have, where a component of that version can stand, if it could be the encoding of a value of some type. An
   alternative and an enumeration item of a later version are given by their names, and the encoders write neither.

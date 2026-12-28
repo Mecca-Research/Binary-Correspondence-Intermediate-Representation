@@ -533,7 +533,7 @@ def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():
 
 
 def test_the_cpp_census_calls_a_type_what_the_oracle_does():
-    """X.680 26.10.3, X.681 14.10, 15.6: a type that is written in each way there is, in a list, a string and an object, the
+    """X.680 26.10, X.681 14.10, 14.12, 15.6: a type that is written in each way there is, in a list, a string and an object, the
     assignments in several orders, and one of another module in both orders of the two. An inventory has the names."""
     exe = _build()
     if exe is None:

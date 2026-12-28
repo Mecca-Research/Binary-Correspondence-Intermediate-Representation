@@ -90,7 +90,8 @@ _LEAVES = (
     ("has.&V", "{x 5}"),
 )
 #: Types with a name, and what a tag or a constraint makes of them: in JER with the final instructions of the first until
-#: they are given their own (X.697 9.9, 13.1.2), and in XER with the first's name for an item of a list (X.680 26.10).
+#: they are given their own (X.697 9.9, 13.1.2). In XER an item of a list has the name of the first under a tag alone, and
+#: that of the built-in type under a constraint (X.680 26.10).
 _NAMED = """Octets ::= OCTET STRING
 Short ::= [5] Octets (SIZE (1))
 Level ::= ENUMERATED { up, down(4) }
@@ -102,7 +103,7 @@ Half ::= [6] Pair (WITH COMPONENTS {..., y ABSENT})
 Either ::= CHOICE { n INTEGER, s UTF8String }
 Picked ::= CHOICE { p Pair, l [7] Level, n INTEGER }"""
 NAMES = tuple(line.split(" ::= ")[0] for line in _NAMED.splitlines())
-#: What a type is taken from that has no name where it is used, and in XER one all the same (X.681 14.10, 15.6).
+#: What a type is taken from that has no name where it is used (X.681 14.10, 15.6).
 _TAKEN = """HAS ::= CLASS { &fix Top, &V }
 has HAS ::= { &fix up, &V [8] Half }"""
 _KEYS = ("UTF8String", "IA5String", "ENUMERATED { red, green }", "NumericString")

@@ -203,7 +203,7 @@ class Component:
     #: How the type is written, which the structures of X.692 11 show and no encoding rule does: the number of the
     #: first tag there, or None; and of the type reference that it is under its tags and constraints the names of
     #: the module whose text has it (`LoweredModule.index`), the module written before it, or None, and the name,
-    #: which is "" for a type that is written in full; last the name that XML has for a value of it (X.680 26.10).
+    #: which is "" for a type that is written in full.
     notation: tuple | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -1230,8 +1230,8 @@ _STRING_UNIVERSALS = frozenset(
 
 class Row(dict):
     """A row of an `ObjectSetTable`, by the names of its columns. `names` has, for a type among the cells, the
-    type reference that its object writes it as, "" for one that is written in full: it is the name of the
-    element in which XER has a value of that type (X.681 §14.12)."""
+    type reference that it is in its object, its tags aside, "" for one that is written in any other way: it is
+    the name of the element in which XER has a value of that type (X.681 §14.12)."""
 
     __slots__ = ("names",)
 
@@ -1422,8 +1422,8 @@ class SequenceOf(Asn1Type):
     tags: tuple = _field(default=(), repr=False)
     #: What the notation calls an item, in a value and in XER, shown in the repr only when present:
     #: the identifier written before the element's type (X.680 §26.9, §26.12), and the type reference
-    #: that type is written as, under its tags and constraints (§26.10): "" for one that is written in
-    #: full, and None where no notation says how.
+    #: that type is, its tags aside (§26.10): "" for one that is written in any other way, and None where
+    #: no notation says how.
     identifier: str | None = _field(default=None, repr=False)
     reference: str | None = _field(default=None, repr=False)
     #: And how the element's type is written, as in `Component.notation`.
@@ -1603,7 +1603,7 @@ class SetOf(Asn1Type):
     tags: tuple = _field(default=(), repr=False)
     #: What the notation calls an item, in a value and in XER, shown in the repr only when present:
     #: the identifier written before the element's type (X.680 §26.9, §26.12), and the type reference
-    #: that type is written as, under its tags and constraints (§26.10).
+    #: that type is, its tags aside (§26.10).
     identifier: str | None = _field(default=None, repr=False)
     reference: str | None = _field(default=None, repr=False)
     #: And how the element's type is written, as in `Component.notation`.

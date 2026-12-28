@@ -1005,6 +1005,8 @@ STRUCTURES = (
          "#SEQUENCE { type-id #OBJECT-IDENTIFIER, value [#TAG(0)] #OPEN-TYPE }"),
     Made("11.3.4.1 c", "A ::= SEQUENCE { a o.&Of } C ::= CLASS { &Of } o C ::= { &Of INTEGER (0..3) }",
          "#SEQUENCE { a #INTEGER (0..3) }"),
+    Made("11.3.4.1 c", "A ::= SEQUENCE { a o.&Of, b C.&fix, c C.&n } C ::= CLASS { &Of, &fix B OPTIONAL, &n [3] INTEGER OPTIONAL } o C ::= { &Of B } "
+         "B ::= NULL", "#SEQUENCE { a M.#B, b M.#B, c [#TAG(3)] #INTEGER }"),
     Made("11.3.4.1 e", "A ::= [1] [2] [3] INTEGER", "[#TAG(1)] #INTEGER"),
     Made("11.3.4.1 e", "A ::= [1] B B ::= [2] INTEGER", "[#TAG(1)] M.#B"),
     # 11.3.4.2: what is done until nothing is left of it
@@ -1056,6 +1058,24 @@ STRUCTURES = (
     Made("1", "A ::= OID-IRI", "has no encoding class"),
     Made("1", "A ::= SEQUENCE { a RELATIVE-OID-IRI }", "has no encoding class"),
 )  # fmt: skip
+
+
+#: What each alternative of T in M generates, of the two modules `asn1_x693_rows.APART`: a type that is written in the other
+#: module has the structure that is generated there (11.3.4.1 c, 11.3.4.2, 11.4.2 c).
+ELSEWHERE = {
+    "a": "#SEQUENCE-OF { N.#Foo }",
+    "b": "#SEQUENCE-OF { N.#Foo }",
+    "c": "#SEQUENCE-OF { [#TAG(1)] M.#Bar }",
+    "d": "#SEQUENCE-OF { N.#Fob }",
+    "e": "#SEQUENCE-OF { M.#Bar }",
+    "f": "#SEQUENCE-OF { N.#Foo }",
+    "g": "#SEQUENCE-OF { M.#Foo }",
+    "h": "#OCTET-STRING CONTAINING M.#Bar",
+    "i": "#SEQUENCE-OF { N.#Fob }",
+    "j": "#SEQUENCE { i #INTEGER, v #OPEN-TYPE }",
+    "k": "#OCTET-STRING CONTAINING N.#Fob",
+    "l": "#SEQUENCE { i #INTEGER, v #OPEN-TYPE }",
+}
 
 
 class Changed(NamedTuple):

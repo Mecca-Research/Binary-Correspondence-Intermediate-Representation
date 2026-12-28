@@ -2614,7 +2614,7 @@ struct Ty : Obj {
   long trailing = 0;  // Sequence, Set: how many root components come after a second marker (X.680 25.1)
   bool tags_checked = true;
   // SequenceOf, SetOf: the element's type, and what the notation calls an item -- the identifier written before that
-  // type (X.680 26.9, 26.12), and the type reference it is written as (26.10), which a Primitive has of what it
+  // type (X.680 26.9, 26.12), and the type reference that it is, its tags aside (26.10), which a Primitive has of what it
   // `contains`; each empty where there is none
   const Ty *element = nullptr;
   S identifier, reference;

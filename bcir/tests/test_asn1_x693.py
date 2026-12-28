@@ -105,27 +105,28 @@ def test_a_value_that_cxer_has_no_text_of_is_refused_where_it_stands():
 
 
 def test_a_type_of_another_module_has_its_reference_alone_for_a_name():
-    """8.3.2, and X.681 14.12: `N.Foo` is called Foo. What a type of another module is made of has the names that this
-    one gives it, and an actual parameter that a module hands over the one that it has where it is written."""
+    """8.3.2, and X.681 14.12: `N.Foo` is called Foo, and an actual parameter that a module hands over what it is called
+    where it is written. What is taken out of a type, a class or an object of another module has no name (X.680 26.10)."""
     for order in (("N", "M"), ("M", "N")):
         lowered = lower_modules({name: parse_module(APART[name], name) for name in order})
         kind = lowered["M"].module.types["T"]
         for name, value, text in (
             ("a", [5], "<Foo>5</Foo>"),
-            ("b", [5], "<Foo>5</Foo>"),
-            ("c", [5], "<Bar>5</Bar>"),
-            ("d", [5], "<Fob>5</Fob>"),
-            ("e", [5], "<Bar>5</Bar>"),
+            ("b", [5], "<INTEGER>5</INTEGER>"),
+            ("c", [5], "<INTEGER>5</INTEGER>"),
+            ("d", [5], "<INTEGER>5</INTEGER>"),
+            ("e", [5], "<INTEGER>5</INTEGER>"),
             ("f", [5], "<Foo>5</Foo>"),
-            ("g", ["5"], "<Foo>5</Foo>"),
-            ("h", Contained(5), "<Bar>5</Bar>"),
-            ("i", [5], "<Fob>5</Fob>"),
+            ("g", ["5"], "<UTF8String>5</UTF8String>"),
+            ("h", Contained(5), "<INTEGER>5</INTEGER>"),
+            ("i", [5], "<INTEGER>5</INTEGER>"),
             ("j", {"i": 1, "v": Contained(5)}, "<i>1</i><v><Foo>5</Foo></v>"),
             ("j", {"i": 3, "v": Contained("5")}, "<i>3</i><v><Foo>5</Foo></v>"),
-            ("j", {"i": 4, "v": Contained(5)}, "<i>4</i><v><Bar>5</Bar></v>"),
-            ("j", {"i": 5, "v": Contained(5)}, "<i>5</i><v><Bar>5</Bar></v>"),
+            ("j", {"i": 4, "v": Contained(5)}, "<i>4</i><v><INTEGER>5</INTEGER></v>"),
+            ("j", {"i": 5, "v": Contained(5)}, "<i>5</i><v><INTEGER>5</INTEGER></v>"),
+            ("j", {"i": 6, "v": Contained(5)}, "<i>6</i><v><Bar>5</Bar></v>"),
             ("k", Contained(5), "<Fob>5</Fob>"),
-            ("l", {"i": 1, "v": Contained(5)}, "<i>1</i><v><Bar>5</Bar></v>"),
+            ("l", {"i": 1, "v": Contained(5)}, "<i>1</i><v><INTEGER>5</INTEGER></v>"),
         ):
             text = document(f"<{name}>{text}</{name}>")
             assert encode_xer(kind, (name, value), name="T").decode() == text, (order, name)

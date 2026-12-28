@@ -293,7 +293,7 @@ class Peer:
         self.contents = 0  # how many strings are round what is read
 
     def _called(self, kind, reference: str) -> str:
-        """The name of a value that no identifier names: the `reference` that its type is written as (X.680 14.2, 26.10), or
+        """The name of a value that no identifier names: the `reference` that its type is (X.680 14.2, 26.10), or
         that of the built-in type, `kind` (Table 4)."""
         if reference:
             return f"_{reference}" if reference.startswith("XML") else reference

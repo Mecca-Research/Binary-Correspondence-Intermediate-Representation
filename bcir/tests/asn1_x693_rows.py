@@ -546,13 +546,13 @@ _LISTS = (
     Row("X.680 26.5", "T ::= SEQUENCE OF c C\nC ::= CHOICE { a INTEGER, b NULL }", [("a", 1), ("b", NULL)],
         "<a>1</a><b/>", (" <a>1</a> <b></b> ",), (("<c><a>1</a></c>", "<c> is none of its parts"),)),
     *(
-        Row("X.680 26.4", f"T ::= SEQUENCE OF {of}\nN ::= NULL\nC ::= CHOICE {{ n [5] N }}", [NULL, NULL], "<N/><N/>",
-            (" <N /><N/> ",), (
-            ("<N></N>", _PAIR),
-            ("<none/>", "each item is a <N>, and this is <none>"),
-            ("<NULL/>", "each item is a <N>, and this is <NULL>"),
+        Row("X.680 26.4", f"T ::= SEQUENCE OF {of}\nN ::= NULL\nC ::= CHOICE {{ n [5] N }}", [NULL, NULL], f"<{name}/><{name}/>",
+            (f" <{name} /><{name}/> ",), (
+            (f"<{name}></{name}>", _PAIR),
+            ("<none/>", f"each item is a <{name}>, and this is <none>"),
+            (f"<{other}/>", f"each item is a <{name}>, and this is <{other}>"),
         ))
-        for of in ("N", "none N", "n < C")
+        for of, name, other in (("N", "N", "NULL"), ("none N", "N", "NULL"), ("n < C", "NULL", "N"))
     ),
     # 9.7: by the numbers of the characters of the texts, one before each that goes on after it.
     Row("9.7", "T ::= SET OF INTEGER", [10, 2, 9], "<INTEGER>10</INTEGER><INTEGER>2</INTEGER><INTEGER>9</INTEGER>", (
@@ -629,7 +629,8 @@ _WITHIN = (
 )  # fmt: skip
 
 #: Types whose values are INTEGERs, ways to write each where a value has no identifier, and what XML calls it there: the type
-#: reference that it is written as, under its tags and constraints, or the name of the built-in type (X.680 14.2, 26.10).
+#: reference that it is, its tags aside, or the name of the built-in type (X.680 14.2, 26.10, X.693 17.7.4). A reference
+#: under a constraint has the latter, and so has a type that is taken from another definition.
 NUMBERS = """Foo ::= INTEGER
 Fob ::= Foo
 XMLFoo ::= INTEGER
@@ -656,22 +657,23 @@ WRITTEN = (
     ("X.680 14.1", "Small", "Small"),
     ("X.680 14.1", "Upto {5}", "INTEGER"),  # which is no reference to a type of the name Upto
     ("X.680 26.10.1", "[5] [6] Fob", "Fob"),
-    ("X.680 26.10.2", "Foo (1..5)", "Foo"),
+    ("X.680 26.10.2", "Foo (1..5)", "INTEGER"),
+    ("X.680 26.10.2", "[5] Small (1..5)", "INTEGER"),
     ("X.680 26.10.2", "[5] INTEGER (1..5)", "INTEGER"),
-    ("X.680 26.10.3", "one < Ch", "Foo"),
+    ("X.680 26.10.3", "one < Ch", "INTEGER"),
     ("X.680 26.10.3", "two < Ch", "INTEGER"),
-    ("X.680 26.10.3", "[8] three < Ch", "Fob"),
-    ("X.680 26.10.3", "four < Ch", "Foo"),
-    ("X.681 14.10", "CL.&fix", "Foo"),
+    ("X.680 26.10.3", "[8] three < Ch", "INTEGER"),
+    ("X.680 26.10.3", "four < Ch", "INTEGER"),
+    ("X.681 14.10", "CL.&fix", "INTEGER"),
     ("X.681 14.10", "CL.&n", "INTEGER"),
-    ("X.681 14.10", "[9] CL.&Some (5)", "Fob"),
-    ("X.681 15.6", "o1.&V", "Foo"),
-    ("X.681 15.6", "o2.&V", "Fob"),
+    ("X.681 14.10", "[9] CL.&Some (5)", "INTEGER"),
+    ("X.681 15.6", "o1.&V", "INTEGER"),
+    ("X.681 15.6", "o2.&V", "INTEGER"),
     ("X.681 15.6", "o3.&V", "INTEGER"),
-    ("X.681 15.6", "o4.&V", "Fob"),
-    ("X.681 15.6", "o5.&V", "Fob"),
-    ("X.681 15.6", "o6.&V", "Fob"),
-    ("X.681 15.6", "S.&fix", "Foo"),
+    ("X.681 15.6", "o4.&V", "INTEGER"),
+    ("X.681 15.6", "o5.&V", "INTEGER"),
+    ("X.681 15.6", "o6.&V", "INTEGER"),
+    ("X.681 15.6", "S.&fix", "INTEGER"),
 )  # fmt: skip
 
 
@@ -709,7 +711,7 @@ END""",
 Foo ::= UTF8String
 Bar ::= INTEGER
 Pick ::= CHOICE { x Bar, y Foo }
-S N.CL ::= { {ID 1 IS N.Foo} | {ID 3 IS Foo} | {ID 4 IS N.o.&V} | {ID 5 IS x < Pick} }
+S N.CL ::= { {ID 1 IS N.Foo} | {ID 3 IS Foo} | {ID 4 IS N.o.&V} | {ID 5 IS x < Pick} | {ID 6 IS [3] Bar} }
 D N.CLD ::= { {&id 1} }
 T ::= CHOICE {
   a SEQUENCE OF N.Foo, b SEQUENCE OF one < N.Ch, c SEQUENCE OF two < N.Ch, d SEQUENCE OF N.CL.&fix, e SEQUENCE OF N.o.&V,
@@ -741,13 +743,15 @@ CALLED = (
     *(
         Row("X.683 9.7", f"{body}\n{NUMBERS}", [5], f"<{name}>5</{name}>")
         for body, name in (
-            ("T ::= OfIts {CL}", "Foo"),
-            ("T ::= Its {o2}\nIts {CL:o} ::= SEQUENCE OF o.&V", "Fob"),
-            ("T ::= One {Ch}\nOne {Choices} ::= SEQUENCE OF one < Choices", "Foo"),
-            ("T ::= SEQUENCE OF n < Either {[5] three < Ch}\nEither {Item} ::= CHOICE { n Item, m BOOLEAN }", "Fob"),
-            ("T ::= On {Fob}\nOn {Item} ::= SEQUENCE OF n < Either {Item}\nEither {Item} ::= CHOICE { n Item, m BOOLEAN }", "Fob"),
-            ("T ::= SEQUENCE OF has {three < Ch}.&V\nhas {Item} CL ::= {ID 1 FIX 5 IS Item}", "Fob"),
-            ("T ::= SEQUENCE OF ITS.&f\nITS ::= HOLDS {Fob}\nHOLDS {Item} ::= CLASS { &f Item }", "Fob"),
+            ("T ::= OfIts {CL}", "INTEGER"),
+            ("T ::= Its {o2}\nIts {CL:o} ::= SEQUENCE OF o.&V", "INTEGER"),
+            ("T ::= One {Ch}\nOne {Choices} ::= SEQUENCE OF one < Choices", "INTEGER"),
+            ("T ::= On {Fob}\nOn {Item} ::= SEQUENCE OF n < Either {Item}\nEither {Item} ::= CHOICE { n Item, m BOOLEAN }", "INTEGER"),
+            ("T ::= SEQUENCE OF ITS.&f\nITS ::= HOLDS {Fob}\nHOLDS {Item} ::= CLASS { &f Item }", "INTEGER"),
+            ("T ::= Of {[7] Fob}", "Fob"),
+            ("T ::= On {Fob}\nOn {Item} ::= Of {[5] Item}", "Fob"),
+            ("T ::= On {Fob (1..9)}\nOn {Item} ::= Of {[5] Item}", "INTEGER"),
+            ("T ::= On {Fob}\nOn {Item} ::= Of {Item (1..9)}", "INTEGER"),
         )
     ),
     *(

@@ -2038,10 +2038,9 @@ class Lowerer:
     def _notation(self, node, label: str) -> tuple:
         """How `node`, a type read by now, is written, as `Component.notation` has it. The type reference is the one under
         its tags and constraints. It is "" for a type that is written in full, and for one that leads back to itself. A
-        selection has that of the alternative (X.680 26.10.3), the type of a field the one that the class or the object
-        has there (X.681 14.10, 15.6), and an instance of a parameterized type that of its definition. The name that XML
-        has for a value (26.10) stands last: an instance has none."""
-        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, "", "")
+        selection has that of the alternative (X.692 11.3), the type of a field the one that the class or the object has
+        there, and an instance of a parameterized type that of its definition."""
+        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, "")
         with self._counted(again=True):
             while node is not None and id(node) not in passed:
                 if id(node) in names:
@@ -2050,12 +2049,11 @@ class Lowerer:
                 passed[id(node)] = node, owner._first_tag(node, label)
                 node = _beneath(node)
                 if isinstance(node, ast.TypeRef):
-                    found = None, owner.index, node.module, node.name, node.name
+                    found = None, owner.index, node.module, node.name
                     break
                 node, owner = owner._written_there(node, label)
         for at, (kept, tag) in reversed(passed.items()):
-            called = "" if isinstance(_beneath(kept), ast.ParameterizedRef) else found[-1]
-            found = found[0] if tag is None else tag, *found[1:-1], called
+            found = found[0] if tag is None else tag, *found[1:]
             names[at] = found, kept
         return found
 
@@ -2067,8 +2065,7 @@ class Lowerer:
 
     def _called_type(self, node, label: str) -> dict:
         """What a list has of the notation of its element's type `node`, and a string of what it contains."""
-        notation = self._notation(node, label)
-        return {"reference": notation[-1], "notation": notation}
+        return {"reference": _reference_itself(node), "notation": self._notation(node, label)}
 
     def _written_there(self, node, label: str) -> tuple:
         """Where `node`, a type under no tag and no reference by its name, has its type from: that as it is written there
@@ -2472,7 +2469,7 @@ class Lowerer:
             # a name for a type that was being built is a reference to it for good
             made[where] = cell
             obj.called[name] = _reference_name(node) or where
-            obj.row.names[name] = owner._notation(node, where)[-1]
+            obj.row.names[name] = _reference_itself(node)
         obj.cells[name] = obj.row[name] = made[where]
         return made[where]
 
@@ -6109,6 +6106,22 @@ def _reference_name(node) -> str | None:
     if isinstance(node, ast.PreLowered):
         return node.reference
     return node.name if isinstance(node, ast.TypeRef) else None
+
+
+def _reference_itself(node) -> str:
+    """The type reference that `node` is, its prefixes aside: the name that XML has for a value of it (X.680 26.10, X.681
+    14.12). It is "" for any other type, a constrained reference too, which has the name of Table 4 there. A dummy is
+    what its actual is (X.683 9.7)."""
+    while not isinstance(node, ast.TypeRef):
+        if isinstance(node, ast.Tagged):
+            node = node.inner
+        elif isinstance(node, ast.DummyType):
+            node = node.actual
+        elif isinstance(node, ast.PreLowered) and node.written is not None:
+            node = node.written[0]
+        else:
+            return ""
+    return node.name
 
 
 def _render_name(node) -> str:

@@ -503,7 +503,7 @@ class PreLowered:
     payload: object = field(compare=False, hash=False)
     key: str = ""
     tag: tuple | None = None
-    #: The type reference a type actual was written as (X.680 26.10).
+    #: The type reference a type actual was written as, under its tags and constraints.
     reference: str | None = None
     #: The type that governs the dummy of a value, whose values map to the type it is used for (X.680
     #: C.6.1); no part of what the value is.

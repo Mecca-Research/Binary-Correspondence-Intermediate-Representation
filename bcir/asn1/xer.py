@@ -342,8 +342,8 @@ def _builtin_xml_name(kind: Asn1Type) -> str:
 
 def element_name(kind: Asn1Type, reference: str | None, names: XerTypeNames | None = None) -> str:
     """The `NonParameterizedTypeName` (X.680 §14.2) of a value of `kind` where no identifier names it: the type
-    `reference` that it is written as, under its tags and constraints (§26.10, X.681 §14.12), the name of Table 4 for a
-    type that is written in full, "", and what `names` says of one that no notation has, None."""
+    `reference` that it is, its tags aside (§26.10, X.681 §14.12), the name of Table 4 for a type that is written in any
+    other way, "", and what `names` says of one that no notation has, None."""
     if reference is None:
         return xml_type_name(kind, names)
     return _guarded(reference) if reference else xml_type_name(kind)
