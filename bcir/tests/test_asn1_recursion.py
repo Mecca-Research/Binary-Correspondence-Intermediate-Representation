@@ -197,13 +197,11 @@ def test_a_json_text_nested_past_the_parser_is_a_verdict():
 
 def test_a_recursive_type_compiles_to_a_jer_plan_with_a_back_edge():
     """The plan stays finite: the reference compiles to a `ref` node naming the ancestor's
-    path, the plan says it needs a reader that knows one (version 2), and a decode through
-    the plan traces the value's whole depth. A plan with no recursion is version 1 and has no
-    `ref` -- the bytes of every existing descriptor are unchanged."""
+    path, and a decode through the plan traces the value's whole depth. A plan with no recursion
+    has no `ref`."""
     module = _lowered().module
     plan = jer_plan.compile_plan(module.types["Node"], module="M", type_name="Node")
     text = plan.serialize().decode()
-    assert plan.plan_version == jer_plan.PLAN_VERSION_RECURSIVE
     assert "node ./children[] kind=ref" in text and text.rstrip().endswith("ref=.")
     assert " depth=? " in text
     value, trace = jer_plan.decode_with_plan(
@@ -216,7 +214,7 @@ def test_a_recursive_type_compiles_to_a_jer_plan_with_a_back_edge():
     mutual = jer_plan.compile_plan(module.types["B"], module="M", type_name="B")
     assert "ref=./a" in mutual.serialize().decode()
     flat = jer_plan.compile_plan(module.types["Leaf"].components[0].type, module="M", type_name="X")
-    assert flat.plan_version == jer_plan.PLAN_VERSION and "ref=" not in flat.serialize().decode()
+    assert "ref=" not in flat.serialize().decode()
 
 
 def test_the_write_plan_refuses_a_recursive_type_by_naming_its_cycle():

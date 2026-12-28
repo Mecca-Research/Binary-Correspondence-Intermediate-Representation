@@ -322,6 +322,6 @@ def plan_rail(kind) -> int | None:
     from bcir.asn1.jer_plan import _compile_node
 
     try:
-        return _compile_node(kind, _Opts(JerRules.CANONICAL, None), "$", 0).bounded_octets
+        return _compile_node(kind, _Opts(JerRules.CANONICAL, None)).bounded_octets
     except Exception:  # noqa: BLE001 -- a type the plan compiler refuses states no bound
         return None

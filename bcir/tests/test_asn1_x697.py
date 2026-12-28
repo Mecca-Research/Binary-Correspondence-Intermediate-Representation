@@ -25,9 +25,9 @@ from bcir.tests.asn1_x697_rows import (
 )
 
 BASIC, CANONICAL = JerRules.BASIC, JerRules.CANONICAL
-#: What `decode_jer` says of a text that is no JSON; `decode_bounded` finds most in its scan, in words of its own.
-_NO_JSON = ("ECMA-404", "not a JSON token")
+#: What `decode_jer` says of a text that is no JSON, and the codes of `decode_bounded`, which finds most in its scan.
 _NOT_READ = (JerErrorCode.MALFORMED, JerErrorCode.SCHEMA)
+_NO_JSON = {"ECMA-404": _NOT_READ, "not a JSON token": _NOT_READ, "UTF-8": (JerErrorCode.NOT_UTF8,)}
 
 
 def _refusal(read, *args, **options) -> Asn1Error:
@@ -78,7 +78,7 @@ def test_what_is_no_encoding_of_the_type_is_refused_under_both_rules():
                 assert why in str(said), (row.clause, text, said)
                 coded = _refusal(decode_bounded, text.encode(), kind, **options)
                 if why in _NO_JSON:
-                    assert coded.diagnostic.code in _NOT_READ, (row.clause, text, coded)
+                    assert coded.diagnostic.code in _NO_JSON[why], (row.clause, text, coded)
                     continue
                 assert coded.diagnostic.code is JerErrorCode.SCHEMA, (row.clause, text, coded)
                 assert why in coded.diagnostic.detail, (row.clause, text, coded)

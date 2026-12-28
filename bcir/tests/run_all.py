@@ -541,6 +541,7 @@ _MODULES = [
     "bcir.tests.test_asn1_jer_bounded",
     "bcir.tests.test_asn1_jer_plan",
     "bcir.tests.test_asn1_jer_bounds",
+    "bcir.tests.test_asn1_jer_peer",
     "bcir.tests.test_asn1_dialect",
     "bcir.tests.test_asn1_emit",
     "bcir.tests.test_c_emit",

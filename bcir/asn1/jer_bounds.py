@@ -1,14 +1,15 @@
 """ASN1-B: semantic bounds on canonical JER, derived at the point of application.
 
 The 2026-10-06 audit (items 19 and 20) found no schema-derived memory bound for JER: the J2 plan
-compiler bounds only BOOLEAN, NULL, ENUMERATED and a fixed-size BIT STRING (`jer_plan._bounded`),
-because X.697 §7.2.2 makes a value constraint invisible to the ENCODING -- `INTEGER (0..255)` and
-`INTEGER` produce the same JSON for the same value. True, and beside the point for a memory
-guarantee: a value constraint restricts the VALUES, so under BCIR's canonical profile
-(`JerRules.CANONICAL`: shortest spellings, minimal escapes, no whitespace) every VALID value of
-`INTEGER (0..255)` encodes in at most 3 octets, and every valid `OCTET STRING (SIZE (4))` in
-exactly 10. This module derives that bound for a type, and for a parameterized type at the point
-it is applied -- after X.683 substitution, so `Bounded {9}` and `Bounded {99999}` get 1 and 5.
+compiler bounds only BOOLEAN, NULL, ENUMERATED and a fixed-size BIT STRING
+(`jer_plan.PlanNode.bounded_octets`), because X.697 §7.2.2 makes a value constraint invisible to
+the ENCODING -- `INTEGER (0..255)` and `INTEGER` produce the same JSON for the same value. True,
+and beside the point for a memory guarantee: a value constraint restricts the VALUES, so under
+BCIR's canonical profile (`JerRules.CANONICAL`: shortest spellings, minimal escapes, no
+whitespace) every VALID value of `INTEGER (0..255)` encodes in at most 3 octets, and every valid
+`OCTET STRING (SIZE (4))` in exactly 10. This module derives that bound for a type, and for a
+parameterized type at the point it is applied -- after X.683 substitution, so `Bounded {9}` and
+`Bounded {99999}` get 1 and 5.
 
 `max_octets(kind)` is the largest canonical JER encoding, in octets, of any value of `kind` that
 satisfies its constraints, or None where no finite bound follows from the type. `witness(kind)`

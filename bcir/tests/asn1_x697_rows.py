@@ -139,6 +139,13 @@ _NULLABLE_BARE = (("C", Unwrapped()),)
 
 
 ROWS = (
+    # 7.6.2: half of a surrogate pair is no character, in what this version does not name too.
+    Row("7.6.2", "T ::= SEQUENCE { a INTEGER, ... }", {"a": 1}, '{"a":1}', (), (
+        ('{"a":1,"l":"\\ud800"}', "UTF-8"),
+        ('{"a":1,"\\uDC00":1}', "UTF-8"),
+        ('{"a":1,"l":[{"k":["","\\uD83Dx"]}]}', "UTF-8"),
+        ('{"a":1,"l":"\\ude00\\ud83d"}', "UTF-8"),
+    )),
     # 20 to 23 and 26: the scalars, each a JSON value of its own kind.
     Row("20", "T ::= BOOLEAN", True, "true", (), (("1", "true or false (20)"), ('"true"', "true or false (20)"))),
     Row("20", "T ::= BOOLEAN", False, "false", (), (("null", "true or false (20)"), ("False", "ECMA-404"))),
@@ -349,6 +356,7 @@ ROWS = (
             f'{{"identification":{{{text}}},"{data}":"0A"}}', (
             f'{{"{data}":"0a","identification":{{{text}}}}}',
             f'{{"identification":{{{text}}},"data-value-descriptor":null,"{data}":"0A"}}',
+            f'{{"identification":{{{text}}},"{data}":"0A","data-value-descriptor":null}}',
         ), (
             (f'{{"identification":{{{text}}},"data-value-descriptor":"6162","{data}":"0A"}}', "matches no component"),
             (f'{{"identification":{{{text}}},"descriptor":null,"{data}":"0A"}}', "matches no component"),

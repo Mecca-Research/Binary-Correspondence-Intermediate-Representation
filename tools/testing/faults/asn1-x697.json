@@ -766,6 +766,41 @@
    "path": "bcir/asn1/pdv.py",
    "old": "    if not isinstance(encoding[1], BitString) or encoding[1].bit_length % 8:\n",
    "new": "    if not isinstance(encoding[1], BitString) or encoding[1].bit_length % 8 == 0:\n"
+  },
+  {
+   "label": "JR-108 the descriptor that no EMBEDDED PDV has written again as if a later version had sent it",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    there.pop(NEVER_PRESENT.get(pdv_name(kind)), None)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-109 half of a surrogate pair passed over in what only a later version names (7.6.2)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if _HALF.search(text):\n        _hold_characters(node)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-110 half of a surrogate pair looked for in small letters",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "_HALF = re.compile(r\"\\\\u[dD][89a-fA-F]\")\n",
+   "new": "_HALF = re.compile(r\"\\\\ud[89a-f]\")\n"
+  },
+  {
+   "label": "JR-111 half of a surrogate pair looked for in no array",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "        elif isinstance(item, list):\n            todo += item\n        elif isinstance(item, _Object):\n            todo += [part",
+   "new": "        elif isinstance(item, _Object):\n            todo += [part"
+  },
+  {
+   "label": "JR-112 half of a surrogate pair looked for in no name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "            todo += [part for member in item.members for part in member]\n",
+   "new": "            todo += [inner for _name, inner in item.members]\n"
   }
  ]
 }

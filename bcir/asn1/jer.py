@@ -1123,6 +1123,8 @@ def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
     if _instruction(opts, kind, Array) is not None:
         return _encode_array(kind, value, opts, node)  # §27.1 -> §27.2
     there = {} if node is None else dict(node.members)
+    # A member that no value has can be there as `null` alone, which the canonical rule leaves out (§27.3.4).
+    there.pop(NEVER_PRESENT.get(pdv_name(kind)), None)
     members: list[str] = []
     at = 0  # where among the members those of a later version come
     for index, comp in enumerate(components):
@@ -1426,6 +1428,24 @@ def _parse(text: str):
             "JER: the JSON text nests deeper than this decoder follows; "
             "decode_bounded holds a document to an explicit depth limit"
         ) from None
+
+
+#: The escape of one half of a surrogate pair (§7.6.3), whose other half may stand beside it.
+_HALF = re.compile(r"\\u[dD][89a-fA-F]")
+
+
+def _hold_characters(node) -> None:
+    """Refuse half of a surrogate pair that stands alone in a string or in a name: an escape can say it, and it has no
+    UTF-8 encoding (§7.6.2). In what only a later version of a type names, nothing else looks for one."""
+    todo = [node]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, str):
+            _string(item)
+        elif isinstance(item, list):
+            todo += item
+        elif isinstance(item, _Object):
+            todo += [part for member in item.members for part in member]
 
 
 def _decode(node, kind: Asn1Type, opts: "_Opts"):
@@ -2046,6 +2066,8 @@ def read_document(
     except UnicodeError as error:
         raise Asn1Error(f"JER: the encoding is UTF-8 (7.6.2): {error}") from None
     node = _parse(text)
+    if _HALF.search(text):
+        _hold_characters(node)
     opts = _Opts(rules, instructions, _Read() if rules is JerRules.CANONICAL else None)
 
     def hold(value) -> None:
