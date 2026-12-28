@@ -146,11 +146,11 @@
       "new": "    extension = comp.extension\n"
     },
     {
-      "label": "BK19 JER's 19.2.3 reads a bracket's members with their declared optionality",
+      "label": "BK19 a type with an extension marker among the alternatives that JER's 19.2.3 tells apart by a name",
       "expects": "test_a_bracket_member_separates_no_unwrapped_alternatives",
       "path": "bcir/asn1/jer.py",
-      "old": "        for comp in _flatten(kind.components)\n        if not (comp.optional or comp.has_default)\n",
-      "new": "        for comp in (m for c in kind.components for m in (c.group or (c,)))\n        if not (comp.optional or comp.has_default)\n"
+      "old": "        if not _is_a(of, Sequence, Set) or of.extensible:\n",
+      "new": "        if not _is_a(of, Sequence, Set):\n"
     },
     {
       "label": "MA1 a mandatory addition outside a bracket reads as written in the flat view",

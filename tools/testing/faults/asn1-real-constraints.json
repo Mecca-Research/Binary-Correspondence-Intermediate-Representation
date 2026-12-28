@@ -161,8 +161,8 @@
    "label": "RC-21 JER writes a number of the base a type has none of",
    "expects": "test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
    "path": "bcir/asn1/jer.py",
-   "old": "    if not problem and \"*\" in real_key(value) and only == (2 if isinstance(value, Decimal) else 10):\n",
-   "new": "    if False:\n"
+   "old": "        if seen is not None and what not in seen:\n",
+   "new": "        if False:\n"
   },
   {
    "label": "RC-22 the checker takes a value a later version may have for one of this version's",
