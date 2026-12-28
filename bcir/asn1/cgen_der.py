@@ -27,8 +27,9 @@ an insertion sort whose every move is a rotation.
 
 **The decoder reads through runtime/c's walker**, `bcir_asn1.h`, the C twin of `bcir/asn1/tlv.py`
 -- not a fourth copy of X.690's structure (AGENTS.md) -- as views into the input: it copies only
-to join a constructed string's segments, to clear a BIT STRING's padding, or to respell an open
-type's lengths as the oracle's `encode_tlv` does. It accepts what the oracle's BER decode
+to join a constructed string's segments, to clear a BIT STRING's padding, to respell an open
+type's lengths as the oracle's `encode_tlv` does, or to have a UTCTime or a GeneralizedTime as DER
+spells the instant (`values.canonical_time`). It accepts what the oracle's BER decode
 accepts, held to the constraints the C type carries as every cgen decoder is (a value outside
 them is no value of the type: the oracle's DER rail leaves that to `admit.py`).
 """
@@ -451,6 +452,76 @@ static int P_gen_ber_ok(const uint8_t *p, size_t n) {
   if (!P_zone_ok(p + i, n - i)) return 0;
   return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u));
 }
+/* The time that one of the two took, with a year of `y` digits, as DER spells the instant it names
+ * (X.690 11.7, 11.8; values.py's _in_utc): in the arena, where that is another text. A local time that
+ * does not say how far it is from UTC stays what it is, and so does one that is in UTC of a year DER
+ * has no digits for: the encoder refuses them. */
+static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
+  const uint8_t *p = *v;
+  const size_t end = *n;
+  size_t i = y + 6u, k, sign, nf;
+  unsigned unit = 3600u, carry = 0u, year = P_two(p), mo = P_two(p + y), d = P_two(p + y + 2u);
+  long s = (long)P_two(p + y + 4u) * 3600L;
+  uint8_t *out;
+  if (y == 2u ? P_utc_ok(p, end) : P_gen_ok(p, end)) return P_OK;
+  year = y == 2u ? year + (year < 50u ? 2000u : 1900u) : year * 100u + P_two(p + 2);
+  for (; i < end && p[i] >= 48u && p[i] <= 57u; i += 2u) { /* the minute, the second */
+    unit /= 60u;
+    s += (long)(P_two(p + i) * unit);
+  }
+  sign = i; /* of a fraction, whose digits are of the last of these there is */
+  if (i < end && (p[i] == 46u || p[i] == 44u))
+    for (i++; i < end && p[i] >= 48u && p[i] <= 57u; i++) {}
+  nf = i - sign;
+  if (i == end) return P_OK;
+  if (p[i] != 90u) { /* UTC is the local time less what follows it */
+    long ahead = (long)P_two(p + i + 1u) * 3600L;
+    if (end - i == 5u) ahead += (long)P_two(p + i + 3u) * 60L;
+    s += p[i] == 45u ? ahead : -ahead;
+  }
+  out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);
+  if (out == NULL) return P_E_LIMIT;
+  for (k = nf; k > 1u; k--, carry /= 10u) { /* of as many digits as it has */
+    carry += (unsigned)(p[sign + k - 1u] - 48u) * unit;
+    out[y + 9u + k] = (uint8_t)(48u + carry % 10u);
+  }
+  while (nf > 1u && out[y + 9u + nf] == 48u) nf--;
+  if (nf == 1u) nf = 0u; /* a fraction of zero */
+  if (nf != 0u) out[y + 10u] = 46u;
+  s += (long)carry;
+  if (s < 0L) { /* the day before */
+    s += 86400L;
+    if (--d == 0u) {
+      if (--mo == 0u) {
+        if (year == 0u) return P_OK;
+        mo = 12u;
+        year--;
+      }
+      d = P_days_in(year, mo);
+    }
+  } else if (s >= 86400L) { /* the day after */
+    s -= 86400L;
+    if (++d > P_days_in(year, mo)) {
+      d = 1u;
+      if (++mo > 12u) {
+        mo = 1u;
+        if (++year > 9999u) return P_OK;
+      }
+    }
+  }
+  {
+    const unsigned f[7] = {year / 100u, year % 100u, mo, d, (unsigned)(s / 3600L),
+                           (unsigned)(s / 60L % 60L), (unsigned)(s % 60L)};
+    for (k = y == 2u ? 1u : 0u, i = 0u; k < 7u; k++) {
+      out[i++] = (uint8_t)(48u + f[k] / 10u);
+      out[i++] = (uint8_t)(48u + f[k] % 10u);
+    }
+  }
+  out[y + 10u + nf] = 90u;
+  *v = out;
+  *n = y + 11u + nf;
+  return P_OK;
+}
 /* An open type's encoding (X.681 14) spelled as the oracle's encode_tlv spells what decode_one
  * read: definite lengths in the fewest octets throughout, everything else as the sender chose
  * it. Measured -- the respelling's size, and whether it is the input's own octets -- ... */
@@ -591,9 +662,14 @@ def _is_test(var: str, tag: Tag) -> str:
     return f"({var}.cls == {int(tag.cls)}u && {var}.number == {tag.number}u)"
 
 
-def _time_ber_check(k: CType, lv: str, status: str) -> str:
-    fn = "P_utc_ber_ok" if k.asn1.universal == Universal.UTC_TIME else "P_gen_ber_ok"
-    return f"  if (!{fn}({lv}.p, {lv}.n)) return {status};\n"
+def _time_ber_read(k: CType, lv: str) -> str:
+    """X.680 46.3, 47.3: a time in every spelling that BER admits, held as DER has it (X.690 11.7, 11.8)."""
+    utc = k.asn1.universal == Universal.UTC_TIME
+    fn, year = ("P_utc_ber_ok", 2) if utc else ("P_gen_ber_ok", 4)
+    return (
+        f"  if (!{fn}({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
+        f"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\n"
+    )
 
 
 # --- the emitter ------------------------------------------------------------------------------
@@ -1114,8 +1190,8 @@ class DerEmitter(_Emitter):
             return read + self._size_check(k, lv, "P_E_MALFORMED")
         if k.kind == "str":
             return read + _str_check(k, lv, "P_E_MALFORMED")
-        if k.kind == "time":  # X.680 46.3, 47.3: every spelling BER admits
-            return read + _time_ber_check(k, lv, "P_E_MALFORMED")
+        if k.kind == "time":
+            return read + _time_ber_read(k, lv) + done
         raise Asn1Error(f"cgen: no BER decoding for {k.kind}")  # pragma: no cover
 
     def _absent(self, m: CMember) -> str:

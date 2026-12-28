@@ -101,10 +101,10 @@ from .schema import (
 from .tags import Asn1Error, Universal
 from .tlv import decode_one
 from .values import (
+    TIME_TYPES,
     BitString,
     base10_parts,
-    duration_parts,
-    duration_text,
+    canonical_time,
     iri_violation,
     oid_violation,
     padding_set,
@@ -997,7 +997,7 @@ def canonical(kind: Asn1Type, value, rule: Carrier = DER):
     left out (X.680 §25.12 -- a decoder fills it in, an encoder may omit it), a SET OF in a fixed
     order (X.680 §28: unordered), the `.resolved` enrichment dropped, REAL by its bits, an
     object identifier as a plain tuple, a bit string with its padding masked and, where its type
-    has a NamedBitList, without its trailing 0 bits (X.680 22.7), a DURATION in X.690 11.9.1's
+    has a NamedBitList, without its trailing 0 bits (X.680 22.7), a time in X.690 11.7's to 11.9's
     notation; and what an open type or a string holds that its table or its constraint gives a type,
     in this form too, whether as `Contained` or in the octets of `rule` (X.691 11.2, X.682 11.4)."""
     return _canon(kind, value, 0, None, rule)
@@ -1050,9 +1050,11 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
             return (type(value).__name__, tuple(value))
         if isinstance(value, bytearray):
             return bytes(value)
-        if kind.universal == Universal.DURATION and isinstance(value, str):
-            parts = duration_parts(value)  # `P1Y0M3D` is `P1Y3D` (X.690 11.9.1 d)
-            return value if parts is None else duration_text(parts)
+        if kind.universal in TIME_TYPES and isinstance(value, str):
+            try:  # `P1Y0M3D` is `P1Y3D` (X.690 11.9.1 d), and `9207221321Z` is `920722132100Z` (11.8)
+                return canonical_time(kind.universal, value)
+            except Asn1Error:
+                return value  # no time, or a local one, which is but its text
         return value
     if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
         out = {}

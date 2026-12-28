@@ -573,7 +573,10 @@ def _beside_default(comp: "Component", value) -> tuple[bool, Tlv | None]:
     if isinstance(default, DefaultToRead):
         default = default.value()
     if type(value) is type(default) and isinstance(value, (bool, int, str, bytes)):
-        return value == default, None  # one object for one value, whatever the type
+        # One object for one value, but of a time, which more than one text names (X.690 11.7 to 11.9).
+        same, number = value == default, getattr(resolve(comp.type), "universal", 0)
+        if same or not isinstance(value, str) or number not in TIME_TYPES:
+            return same, None
     if isinstance(value, list) and isinstance(default, list) and len(value) != len(default):
         return False, None
     want = comp.__dict__.get("_default_der")

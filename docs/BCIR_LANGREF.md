@@ -1329,6 +1329,13 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
 - A time is the text X.680 §38, §46 and §47 give it. PER and OER send a DATE, TIME-OF-DAY, DATE-TIME
   or DURATION as the numbers of X.691 §32 and X.696 §29. They refuse plain TIME by name, because its
   form follows the property settings of X.680 §38, which BCIR does not model.
+- Several texts name one time: an instant by any clock and to any accuracy (X.680 §46.3, §47.3), and a
+  DURATION with a component of zero or without it, unless it is the last (§38.2.3). They are one value, in a
+  DEFAULT, a SET OF and a constraint too. A canonical rule writes the text that X.690 §11.7, §11.8 and §11.9
+  give it, whichever the value has, and reads no other (`values.canonical_time`). The basic rules and GSER
+  keep the text of a GeneralizedTime and a UTCTime. A GeneralizedTime that does not say how far it is from
+  UTC, or that is in UTC of a year without four digits, has no such text (§11.7.1), and the canonical rules
+  refuse it by name. A component that is absent is read as the DEFAULT's own text.
 - An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
   EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
 - An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, JER
@@ -1445,8 +1452,8 @@ a reading, BCIR has this one:
   (§7.6.2).
 - Refused by name, though legal: a TIME, as on every rule; an open type whose type nothing tells, since JSON has
   no place for octets of an unknown type (§41), and with it a `single-ASN1-type` in an EXTERNAL; an alternative
-  that a later version added to a choice; and in a string that is the text of what it contains, a time in a
-  spelling that DER does not have, because the value has DER's octets there. An encoder cannot know that octets
+  that a later version added to a choice; and in a string that is the text of what it contains, a time that
+  DER has no text of, because the value has DER's octets there. An encoder cannot know that octets
   are the JER of one ASN.1 value, where X.691 §29.6 asks for `single-ASN1-type`, and writes them as they are
   given.
 

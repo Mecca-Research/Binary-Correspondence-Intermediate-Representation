@@ -135,6 +135,7 @@ from .schema import additions_violation
 from .schema import flat_components as _flatten, insertion_point
 from .tags import Asn1Error, Universal
 from .values import (
+    TIME_TYPES,
     BitString,
     base10_parts,
     base10_value,
@@ -142,8 +143,6 @@ from .values import (
     canonical_time,
     decimal_integer,
     dotted_arcs,
-    encode_generalizedtime,
-    encode_utctime,
     integer_text,
     oid_violation,
     padding_set,
@@ -889,21 +888,11 @@ def _held_text(kind: Primitive, value) -> str:
 
 
 def _time_text(kind: Primitive, value, rules: JerRules) -> str:
-    """The notation of a `_TIME_STRINGS` value, held to its type; CANONICAL writes X.690 §11's
-    spelling of a UTCTime or a GeneralizedTime, as CANONICAL-PER does."""
-    universal, text = kind.universal, _held_text(kind, value)
-    if universal == Universal.DURATION:
-        return canonical_time(universal, text)
-    if rules is JerRules.CANONICAL and universal in _X690_SPELT:
-        return _X690_SPELT[universal](text).decode("ascii")
-    return text
-
-
-#: X.690 §11.8 and §11.7: the one spelling of each, and a refusal of any other.
-_X690_SPELT = {
-    Universal.UTC_TIME: encode_utctime,
-    Universal.GENERALIZED_TIME: encode_generalizedtime,
-}
+    """The notation of a `_TIME_STRINGS` value, held to its type: under CANONICAL what X.690 §11 writes of the time that
+    it names (`values.canonical_time`), and under BASIC the text of a UTCTime or a GeneralizedTime as it is."""
+    text, number = _held_text(kind, value), kind.universal
+    kept = rules is JerRules.BASIC and number in (Universal.UTC_TIME, Universal.GENERALIZED_TIME)
+    return text if kept or number not in TIME_TYPES else canonical_time(number, text)
 
 
 def _enumeration_identifier(kind: Primitive, value) -> str:

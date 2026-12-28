@@ -1397,13 +1397,66 @@ def duration_text(parts) -> str:
 
 
 def canonical_time(universal: int, text: str) -> str:
-    """X.690 11.9.1's canonical notation of a DATE, TIME-OF-DAY, DATE-TIME or DURATION, refused
-    where it names none. The first three have one notation each: no fraction, no time difference
-    and no interval for a) to d) to rewrite."""
+    """The one notation that X.690 §11 gives what `text` names, refused where it names nothing: of a
+    GeneralizedTime and a UTCTime §11.7's and §11.8's (`_in_utc`), of a DURATION §11.9.1's. A DATE,
+    a TIME-OF-DAY and a DATE-TIME have one notation each: no fraction, no time difference and no
+    interval for §11.9.1's a) to d) to rewrite."""
     problem = time_violation(universal, text)
     if problem:
         raise Asn1Error(problem)
-    return duration_text(duration_parts(text)) if universal == Universal.DURATION else text
+    if universal == Universal.DURATION:
+        return duration_text(duration_parts(text))
+    return _in_utc(universal, text) if universal in _INSTANTS else text
+
+
+#: The two times that X.690 §11 has in UTC, whatever clock they are written by.
+_INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
+
+
+def _in_utc(universal: int, text: str) -> str:
+    """X.690 §11.7 and §11.8: the instant that `text` names, one that `time_violation` has no fault to
+    find with, by the clock of UTC, with its seconds, and with a fraction of them where that is not zero,
+    without a zero at its end. Midnight begins a day: no hour is the 24th (X.680 46.2, 47.3). A
+    GeneralizedTime that does not say how far its clock is from UTC (X.680 46.3 a) names none."""
+    utc = universal == Universal.UTC_TIME
+    *clock, zone = (_UTC if utc else _GENERALIZED).fullmatch(text).groups()
+    fraction = "" if utc else clock.pop() or ""
+    if zone is None:
+        raise Asn1Error(
+            f"{text!a} is a local time that does not say how far it is from UTC, and the canonical "
+            f"rules have a GeneralizedTime in UTC alone (X.690 11.7.1)"
+        )
+    # The fraction is one of the last element there: of a minute, or of an hour (X.680 46.3 a 3).
+    unit = 1 if clock[5] is not None else 60 if clock[4] is not None else 3600
+    digits, carry = [], 0
+    for digit in reversed(fraction):  # of any number, so never one `int` of them all
+        carry, left = divmod(carry + int(digit) * unit, 10)
+        digits.append(str(left))
+    fraction = "".join(reversed(digits)).rstrip("0")
+    year, month, day, hours, minutes, seconds = (int(field or 0) for field in clock)
+    seconds += hours * 3600 + minutes * 60 + carry
+    if zone != "Z":  # UTC is the local time less what follows it (X.680 46.3 c, 47.3 c)
+        ahead = int(zone[1:3]) * 3600 + int(zone[3:] or 0) * 60
+        seconds += ahead if zone[0] == "-" else -ahead
+    step, seconds = divmod(seconds, 86400)  # to the day before, to none, or to the day after
+    if utc:
+        year += 2000 if year < 50 else 1900
+    year, month, day = _day_beside(year, month, day, step)
+    if not 0 <= year <= 9999:
+        raise Asn1Error(f"{text!a} is in UTC of a year that has not four digits (X.690 11.7.1)")
+    out = f"{year % 100:02d}" if utc else f"{year:04d}"
+    out += f"{month:02d}{day:02d}{seconds // 3600:02d}{seconds // 60 % 60:02d}{seconds % 60:02d}"
+    return out + (f".{fraction}Z" if fraction else "Z")
+
+
+def _day_beside(year: int, month: int, day: int, step: int) -> tuple[int, int, int]:
+    """The day `step` days after this one, by -1, 0 or 1."""
+    if _day_ok(year, month, day + step):
+        return year, month, day + step
+    year, month = year + (month + step - 1) // 12, (month + step - 1) % 12 + 1
+    if step > 0:
+        return year, month, 1
+    return year, month, next(last for last in (31, 30, 29, 28) if _day_ok(year, month, last))
 
 
 def _hold_calendar(universal: int, value: str) -> None:
@@ -1416,14 +1469,10 @@ def _hold_calendar(universal: int, value: str) -> None:
 
 
 def encode_utctime(value: str) -> bytes:
-    """§8.25 + §11.8: YYMMDDHHMMSSZ — seconds always present, always UTC."""
-    if not isinstance(value, str) or not _UTCTIME_DER.fullmatch(value):
-        raise Asn1Error(
-            f"DER UTCTime must be YYMMDDHHMMSSZ with seconds present "
-            f"(X.690 11.8.1-11.8.2), got {value!a}"
-        )
-    _hold_calendar(Universal.UTC_TIME, value)
-    return value.encode("ascii")
+    """§8.25 + §11.8: YYMMDDHHMMSSZ, however the value's text spells the instant (`canonical_time`)."""
+    if not isinstance(value, str):
+        raise Asn1Error(f"UTCTime: expected str, got {type(value).__name__}")
+    return canonical_time(Universal.UTC_TIME, value).encode("ascii")
 
 
 def decode_utctime(content: bytes, *, der: bool = False) -> str:
@@ -1442,18 +1491,10 @@ def decode_utctime(content: bytes, *, der: bool = False) -> str:
 
 
 def encode_generalizedtime(value: str) -> bytes:
-    """§8.25 + §11.7: seconds present, "Z" terminated, no trailing fractional zeros."""
-    if not isinstance(value, str) or not _GENTIME_DER.fullmatch(value):
-        raise Asn1Error(
-            f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7.1-11.7.2), got {value!a}"
-        )
-    if "." in value and (value.rstrip("Z").endswith("0") or value.endswith(".Z")):
-        raise Asn1Error(
-            f"DER GeneralizedTime omits trailing fractional zeros and the bare decimal "
-            f"point (X.690 11.7.3), got {value!a}"
-        )
-    _hold_calendar(Universal.GENERALIZED_TIME, value)
-    return value.encode("ascii")
+    """§8.25 + §11.7: YYYYMMDDHHMMSS[.f]Z, however the value's text spells the instant (`canonical_time`)."""
+    if not isinstance(value, str):
+        raise Asn1Error(f"GeneralizedTime: expected str, got {type(value).__name__}")
+    return canonical_time(Universal.GENERALIZED_TIME, value).encode("ascii")
 
 
 def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:

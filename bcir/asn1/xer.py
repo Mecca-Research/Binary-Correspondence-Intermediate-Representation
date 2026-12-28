@@ -471,42 +471,6 @@ def _hold_notation(kind: Primitive, text: str) -> str:
     return text
 
 
-def _canonical_time(text: str, universal: int) -> str:
-    """§9.10/§9.11 — the canonical spelling of a GeneralizedTime or UTCTime, and §9.13's of a
-    useful time type.
-
-    Nothing here converts a time: an encoding that does not already terminate in "Z" is
-    refused rather than shifted, because shifting is a calendar operation on a value this
-    layer holds as an opaque string, and a wrong shift is a wrong *time* rather than a
-    wrong spelling. Trailing zeros in the fraction, and a comma used as the decimal sign,
-    are pure spelling and are fixed in place.
-    """
-    if universal in _TIME_UNIVERSALS:
-        return canonical_time(universal, text)
-    what = "GeneralizedTime" if universal == Universal.GENERALIZED_TIME else "UTCTime"
-    clause = "9.10" if universal == Universal.GENERALIZED_TIME else "9.11"
-    if not text.endswith("Z"):
-        raise Asn1Error(
-            f'XER: CXER requires a {what} to terminate with "Z" ({clause}.1); '
-            f"{text!r} carries a local time or an offset, and converting it is a "
-            f"calendar operation on a value this layer holds as text"
-        )
-    body = text[:-1].replace(",", ".")  # §9.10.4
-    integer, _, fraction = body.partition(".")
-    wanted = 14 if universal == Universal.GENERALIZED_TIME else 12
-    if len(integer) != wanted or not is_ascii_digits(integer):
-        raise Asn1Error(
-            f"XER: CXER requires the seconds of a {what} to be present ({clause}.2); "
-            f"{text!r} is not the {wanted}-digit form"
-        )
-    if universal == Universal.UTC_TIME:
-        if fraction:
-            raise Asn1Error(f"XER: UTCTime has no fractional seconds ({clause}.2); got {text!r}")
-        return integer + "Z"
-    fraction = fraction.rstrip("0")  # §9.10.3
-    return f"{integer}.{fraction}Z" if fraction else f"{integer}Z"
-
-
 # --- the component list ------------------------------------------------------------------
 
 
@@ -650,7 +614,7 @@ def _primitive_value(kind: Primitive, value, rules: XerRules, names: XerTypeName
             return escape_xmlcstring(value)  # X.680 §41.9
         if universal in _IRIS or (rules is XerRules.BASIC and universal in _INSTANTS):
             return value
-        return _canonical_time(value, universal)
+        return canonical_time(universal, value)  # §9.10, §9.11, §9.13
 
     raise Asn1Error(f"XER: no XMLValue notation for UNIVERSAL {int(universal)} in this rail")
 
@@ -1362,7 +1326,7 @@ def _decode_primitive(
         body = _hold_notation(kind, reader.read_plain_text(name))
         if universal in _IRIS or (rules is XerRules.BASIC and universal in _INSTANTS):
             return body
-        value = _canonical_time(body, universal)
+        value = canonical_time(universal, body)
         reader.hold_spelling(body, value, "9.10 to 9.13")
         return value
 

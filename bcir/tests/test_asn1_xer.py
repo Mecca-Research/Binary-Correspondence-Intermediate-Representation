@@ -355,8 +355,8 @@ def test_bitstring_is_an_xmlbstring_and_never_an_identifier_list():
     _refuses(lambda: decode_xer("<T>1<flagName/>1</T>", kind, name="T"), "an element interrupts")
 
 
-def test_canonical_time_trims_the_fraction_and_demands_zulu_and_seconds():
-    """§9.10.1-§9.10.4 and §9.11.1-§9.11.2, with no time arithmetic anywhere."""
+def test_cxer_writes_a_time_in_utc_with_its_seconds():
+    """§9.10.1-§9.10.4 and §9.11.1-§9.11.2."""
     generalized = Primitive(Universal.GENERALIZED_TIME, "GeneralizedTime")
     assert (
         encode_xer(generalized, "19710917123456.500Z", name="T").decode()
@@ -370,9 +370,11 @@ def test_canonical_time_trims_the_fraction_and_demands_zulu_and_seconds():
         encode_xer(generalized, "19710917123456,5Z", name="T").decode()
         == "<T>19710917123456.5Z</T>"
     )  # §9.10.4
-    _refuses(lambda: encode_xer(generalized, "19710917123456+0100", name="T"), "terminate with")
+    offset = encode_xer(generalized, "19710917123456+0100", name="T").decode()
+    assert offset == "<T>19710917113456Z</T>"  # §9.10.1
+    _refuses(lambda: encode_xer(generalized, "19710917123456", name="T"), "how far it is from UTC")
     utc = Primitive(Universal.UTC_TIME, "UTCTime")
-    _refuses(lambda: encode_xer(utc, "9205211234Z", name="T"), "seconds")
+    assert encode_xer(utc, "9205211234Z", name="T").decode() == "<T>920521123400Z</T>"
     # BASIC-XER states no such rule, so the value notation passes through unchanged.
     assert (
         encode_xer(utc, "9205211234Z", name="T", rules=XerRules.BASIC).decode()

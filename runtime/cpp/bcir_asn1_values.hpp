@@ -390,32 +390,68 @@ inline S real_octets(std::string_view key, Mem *m) {
   out += mag_octets(r.mantissa, m);
   return out;
 }
+// `_in_utc`: the instant that a UTCTime (23) or a GeneralizedTime (24) of no `time_violation` names, by the clock of UTC,
+// with its seconds, and with a fraction of them where that is not zero, without a zero at its end (11.7, 11.8).
+inline S in_utc(int universal, std::string_view text, Mem *m) {
+  S shown(m);
+  put_repr(shown, text);
+  const std::size_t head = universal == 23 ? 2 : 4;
+  Digits d{text};
+  int year = 0, month = 0, day = 0, hours = 0, minutes = 0, seconds = 0, unit = 3600;
+  d.number(static_cast<int>(head), year), d.number(2, month), d.number(2, day), d.number(2, hours);
+  if (d.number(2, minutes)) unit = d.number(2, seconds) ? 1 : 60;  // of the last of them, a fraction is one
+  S fraction(m);
+  if (d.take('.') || d.take(',')) {
+    std::size_t from = d.at;
+    d.fraction();
+    fraction = text.substr(from, d.at - from);
+  }
+  if (d.done())
+    throw asn1_error(m, text_of(m, {shown, " is a local time that does not say how far it is from UTC, and the canonical "
+                                           "rules have a GeneralizedTime in UTC alone (X.690 11.7.1)"}));
+  int carry = 0;
+  for (std::size_t k = fraction.size(); k-- > 0; carry /= 10) {
+    carry += (fraction[k] - '0') * unit;
+    fraction[k] = static_cast<char>('0' + carry % 10);
+  }
+  while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
+  int left = hours * 3600 + minutes * 60 + seconds + carry;
+  if (text[d.at] != 'Z') {  // UTC is the local time less what follows it
+    const bool ahead = text[d.at++] == '+';
+    int far = 0, off = 0;
+    d.number(2, far), d.number(2, off);
+    left += (ahead ? -1 : 1) * (far * 3600 + off * 60);
+  }
+  if (universal == 23) year += year < 50 ? 2000 : 1900;
+  // `_day_beside`: the day before, or after.
+  const int step = left < 0 ? -1 : left >= 86400 ? 1 : 0;
+  left -= step * 86400;
+  if (day_ok(year, month, day + step)) {
+    day += step;
+  } else {
+    month += step;
+    if (month == 0) month = 12, --year;
+    if (month == 13) month = 1, ++year;
+    for (day = step > 0 ? 1 : 31; !day_ok(year, month, day);) --day;
+  }
+  if (year < 0 || year > 9999)
+    throw asn1_error(m, text_of(m, {shown, " is in UTC of a year that has not four digits (X.690 11.7.1)"}));
+  S out(m);
+  if (universal == 24) out = text_of(m, {year / 100 < 10 ? "0" : "", big_of(year / 100, m)});
+  for (int field : {year % 100, month, day, left / 3600, left / 60 % 60, left % 60}) {
+    out.push_back(static_cast<char>('0' + field / 10));
+    out.push_back(static_cast<char>('0' + field % 10));
+  }
+  if (!fraction.empty()) out.push_back('.'), out += fraction;
+  out.push_back('Z');
+  return out;
+}
 // `encode_time_value`: 11.7's and 11.8's one form of a GeneralizedTime and a UTCTime, and 8.26's of the notation 11.9.1
 // makes canonical for the others.
 inline S time_octets(int universal, std::string_view text, Mem *m) {
-  S shown(m);
-  put_repr(shown, text);
-  auto digits = [](std::string_view s) {
-    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
-  };
-  if (universal == 23) {
-    if (text.size() != 13 || text.back() != 'Z' || !digits(text.substr(0, 12)))
-      throw asn1_error(m, text_of(m, {"DER UTCTime must be YYMMDDHHMMSSZ with seconds present (X.690 11.8.1-11.8.2), "
-                                      "got ",
-                                      shown}));
-  } else if (universal == 24) {
-    bool whole = text.size() >= 15 && text.back() == 'Z' && digits(text.substr(0, 14));
-    std::string_view fraction = whole ? text.substr(14, text.size() - 15) : std::string_view();
-    if (!whole || (!fraction.empty() && (fraction[0] != '.' || !digits(fraction.substr(1)))))
-      throw asn1_error(m, text_of(m, {"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7.1-11.7.2), got ",
-                                      shown}));
-    if (!fraction.empty() && fraction.back() == '0')
-      throw asn1_error(m, text_of(m, {"DER GeneralizedTime omits trailing fractional zeros and the bare decimal point "
-                                      "(X.690 11.7.3), got ",
-                                      shown}));
-  }
   S problem = time_violation(universal, text, m);
   if (!problem.empty()) throw asn1_error(m, std::move(problem));
+  if (universal == 23 || universal == 24) return in_utc(universal, text, m);
   S out(m);
   if (universal == 34) {  // `duration_text` without its P: a full stop before a fraction, no zero element but the last
     V<DurationPart> parts = duration_parts(text, m);
@@ -430,10 +466,20 @@ inline S time_octets(int universal, std::string_view text, Mem *m) {
     }
     return out;
   }
-  bool separated = universal != 23 && universal != 24;
   for (char c : text)
-    if (!separated || (c != '-' && c != ':' && c != 'T')) out.push_back(c);
+    if (c != '-' && c != ':' && c != 'T') out.push_back(c);
   return out;
+}
+// Whether two texts are of one time, which more than one text names (11.7 to 11.9): of a type that is none, or where one
+// of them has no such octets, never.
+inline bool one_time(int universal, std::string_view a, std::string_view b, Mem *m) {
+  if (universal != 23 && universal != 24 && (universal < 31 || universal > 34)) return false;
+  try {
+    return time_octets(universal, a, m) == time_octets(universal, b, m);
+  } catch (const Crash &x) {
+    if (x.type != "Asn1Error") throw;
+    return false;
+  }
 }
 
 }  // namespace bcir::asn1_lower

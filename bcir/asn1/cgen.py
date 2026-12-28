@@ -677,7 +677,8 @@ class CModel:
             return CType("bits", kind)
         if u in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
             # X.680 46.1 and 47.1: VisibleString underneath, held to DER's spelling (X.690
-            # 11.7, 11.8) on the canonical rules every codec here writes.
+            # 11.7, 11.8) on the canonical rules every codec here writes: an encoder refuses another
+            # text of the instant, which is its caller's to spell (`values.canonical_time`).
             return CType("time", kind)
         if u == Universal.REAL:
             return self._real(kind, hint)
@@ -909,14 +910,16 @@ static int P_digits(const uint8_t *p, size_t n) {
 static unsigned P_two(const uint8_t *p) {
   return (unsigned)(p[0] - 48u) * 10u + (unsigned)(p[1] - 48u);
 }
+static unsigned P_days_in(unsigned year, unsigned mo) {
+  static const unsigned char days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  return days[mo - 1u] +
+         (mo == 2u && year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u) ? 1u : 0u);
+}
 /* `fields` two-digit fields from the month: month, day, hour (3), minute (4), second (5) --
  * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3). */
 static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields) {
-  static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   unsigned mo = P_two(p), d = P_two(p + 2);
-  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;
-  if (mo == 2u && d == 29u && !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
-    return 0;
+  if (mo < 1u || mo > 12u || d < 1u || d > P_days_in(year, mo)) return 0;
   return P_two(p + 4) <= 23u && (fields < 4u || P_two(p + 6) <= 59u) &&
          (fields < 5u || P_two(p + 8) <= 59u);
 }
@@ -5394,7 +5397,7 @@ def _oid_check(k: CType, lv: str, status: str) -> str:
 
 def _value_octets(k: CType, value) -> bytes:
     """A Python value of a variable-octets kind as the octets its C value holds."""
-    from .values import encode_string
+    from .values import canonical_time, encode_string
 
     if k.kind == "octvar":
         return bytes(value)
@@ -5406,7 +5409,10 @@ def _value_octets(k: CType, value) -> bytes:
         return _oid_octets(k, value)
     if k.kind == "str":
         return encode_string(k.asn1.universal, value)
-    return value.encode("ascii")  # time: the VisibleString's octets
+    try:  # time: the VisibleString's octets, in the one spelling that every rule here has
+        return canonical_time(k.asn1.universal, value).encode("ascii")
+    except Asn1Error:  # one of no such spelling, which the encoder refuses
+        return value.encode("ascii")
 
 
 #: The restricted character string types cgen carries (X.680 41), and their octets per character

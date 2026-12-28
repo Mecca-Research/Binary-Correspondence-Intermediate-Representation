@@ -8,7 +8,7 @@ It shares the conversions of a leaf's text with the rail (`bcir.asn1.values`, `a
 
 A string that contains an encoding (24.4, 25.4) has `Contained` of the value here, and one ENCODED BY some rule its octets.
 One rule is not of the standard but of the rail, whose value of such a string is the octets that X.690 11 gives its
-contents: a UTCTime or a GeneralizedTime in there is written as X.690 11.7 and 11.8 have it, in BASIC-JER too.
+contents: a GeneralizedTime in there that does not say how far it is from UTC has none (11.7.1), and is refused.
 """
 
 from __future__ import annotations
@@ -29,9 +29,7 @@ from bcir.asn1.values import (
     binary64,
     canonical_time,
     decode_string_octets,
-    encode_generalizedtime,
     encode_string,
-    encode_utctime,
     oid_violation,
     text_violation,
 )
@@ -290,10 +288,7 @@ _HEX = re.compile("(?:[0-9A-Fa-f]{2})*")
 _SPECIAL = {"-0": ("-0", -0.0), "INF": ("inf", float("inf")), "-INF": ("-inf", float("-inf")),
             "NaN": ("nan", float("nan"))}  # fmt: skip
 _OCTETS = frozenset((7, 20, 21, 25, 27))  # 38.2: the strings of ISO 2022's characters
-_DER_TIMES = {
-    Universal.UTC_TIME: encode_utctime,
-    Universal.GENERALIZED_TIME: encode_generalizedtime,
-}
+_INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
 
 
 def _later(value: dict) -> list:
@@ -493,8 +488,8 @@ class Peer:
             return decode_string_octets(universal, self._hexed(node, item))
         problem = text_violation(universal, item)
         _refuse_unless(not problem, node, problem)
-        if self.inside and universal in _DER_TIMES:
-            _DER_TIMES[universal](item)
+        if self.inside and universal in _INSTANTS:
+            canonical_time(universal, item)
         return item
 
     def _once(self, node, item) -> None:
@@ -562,8 +557,8 @@ class Peer:
             return False
         try:
             return self.text(member.at, value) == member.default
-        except Asn1Error:  # it has no canonical text, and a DEFAULT has one
-            return False
+        except Asn1Error:  # a time without a canonical text, whose DEFAULT has its own
+            return isinstance(value, str) and string(value) == member.default
 
     def _read_sequence_of(self, node, item):
         return [self._read(f"{node.at}[]", inner) for inner in item]
@@ -701,9 +696,7 @@ class Peer:
         universal = Universal(node.universal)
         if node.universal in _OCTETS:
             return self._hex_text(encode_string(universal, value), rng)
-        if not rng and self.head["profile"] == "bcir_canonical_v1" and universal in _DER_TIMES:
-            _DER_TIMES[universal](value)
-        if universal == Universal.DURATION and not rng:
+        if not rng and (universal in _INSTANTS or universal == Universal.DURATION):
             value = canonical_time(universal, value)
         return string(value)
 

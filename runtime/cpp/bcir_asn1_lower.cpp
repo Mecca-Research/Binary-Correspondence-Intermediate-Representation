@@ -8596,6 +8596,7 @@ class Der {
     const Val *own = default_there(c);
     if (v->k == own->k) {
       if (v->k == VK::Bool) return v->b == own->b;
+      if (v->k == VK::Str && one_time(known(c->type, m_)->universal, v->s, own->s, m_)) return true;
       if (v->k == VK::Int || v->k == VK::Str || v->k == VK::Bytes) return v->s == own->s;
       if (v->k == VK::List && v->items.size() != own->items.size()) return false;
     }

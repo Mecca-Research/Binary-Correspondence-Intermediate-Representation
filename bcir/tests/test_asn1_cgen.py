@@ -545,9 +545,10 @@ def _schema_codec(
     arena's memory is 64-aligned; `decat <rule> <off> <cap> <hex>` starts it `off` octets in.
     With the `der` rule, `der` decodes BER and `der!` reads DER alone; `decx` decodes into a
     struct filled with 0xA5 first, so a field the decoder leaves unset shows. `probe`, a C expression of
-    the decoded value `v` (an unsigned number), is printed after a decode's re-encoding; `encm
-    <rule> <i>` encodes a copy `m` of the i-th value after the C statement `mutate`. `sanitize`
-    builds it under ASan and UBSan with clang when the thorough tier runs the C twins."""
+    the decoded value `v` (an unsigned number), is printed after a decode's re-encoding, or `REENCODE
+    <status>` of a value that its encoder refuses; `encm <rule> <i>` encodes a copy `m` of the i-th
+    value after the C statement `mutate`. `sanitize` builds it under ASan and UBSan with clang when the
+    thorough tier runs the C twins."""
     import subprocess
 
     from bcir.asn1.cgen import CModel, ValueWriter, _rule_name
@@ -660,9 +661,12 @@ int main(void) {{
       if (st == 0) {{
         size_t used = a.used;
         st = enc(rule, &v, out, sizeof out, &len);
-        if (st != 0) {{ printf("REENCODE %d\\n", st); continue; }}
-        printf("OK %zu ", used);
-        for (k = 0; k < len; k++) printf("%02x", out[k]);
+        if (st != 0) {{
+          printf("REENCODE %d", st);
+        }} else {{
+          printf("OK %zu ", used);
+          for (k = 0; k < len; k++) printf("%02x", out[k]);
+        }}
         {probe_c}
         puts("");
         continue;

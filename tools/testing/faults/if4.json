@@ -413,8 +413,8 @@
       "label": "IF4-E5 cgen admitting month 13",
       "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
       "path": "bcir/asn1/cgen.py",
-      "old": "  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;\n",
-      "new": "  if (mo < 1u || mo > 13u || d < 1u || d > days[(mo - 1u) % 12u]) return 0;\n"
+      "old": "  if (mo < 1u || mo > 12u || d < 1u || d > P_days_in(year, mo)) return 0;\n",
+      "new": "  if (mo < 1u || mo > 13u || d < 1u || d > P_days_in(year, (mo - 1u) % 12u + 1u)) return 0;\n"
     },
     {
       "label": "IF4-E6 cgen admitting a trailing fractional zero",

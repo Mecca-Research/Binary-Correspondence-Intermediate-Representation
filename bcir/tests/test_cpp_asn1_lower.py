@@ -60,6 +60,7 @@ from bcir.tests import (
     asn1_x683_rules,
     test_asn1_definitions,
     test_asn1_order,
+    test_asn1_time_types,
     test_asn1_x681,
     test_asn1_x682,
     test_asn1_x683,
@@ -483,6 +484,15 @@ def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():
         drawn = lf.in_other_orders(rules.rules(), seed=16)
         seen = _parity(exe, [_single(f"o{k}", text) for k, (_, text, *_) in enumerate(drawn)])
         assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= 90, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_each_text_of_a_time():
+    """In an open type's value, which is its DER, and beside a DEFAULT, which is a time and no text (X.690 11.7 to 11.9)."""
+    exe = _build()
+    if exe is None:
+        return
+    seen = _parity(exe, [_single("t", text) for text in test_asn1_time_types.modules(800, seed=4)])
+    assert seen.get("compiled", 0) >= 600 and seen.get("refused", 0) >= 200, seen
 
 
 def test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another():

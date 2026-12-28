@@ -184,13 +184,12 @@ def test_generated_values_round_trip_on_every_rule():
 
 def test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s():
     """`9912312359Z` is a UTCTime X.680 §47.3 admits (no seconds), and one DER does not: the
-    canonical rules refuse to write or read it, the basic rules carry it."""
+    canonical rules write the instant with its seconds and read no other text of it, the basic
+    rules carry the text."""
     kind = _types()["UT"]
-    loose = "9912312359Z"
-    assert "11.8" in _refused(lambda: per.encode_per(kind, loose), "CANONICAL-PER, no seconds")
-    assert "11.8" in _refused(
-        lambda: oer.encode_oer(kind, loose, rules=COER), "CANONICAL-OER, no seconds"
-    )
+    loose, settled = "9912312359Z", "991231235900Z"
+    assert per.encode_per(kind, loose) == per.encode_per(kind, settled)
+    assert oer.encode_oer(kind, loose, rules=COER) == oer.encode_oer(kind, settled, rules=COER)
     basic_per = per.encode_per(kind, loose, rules=per.PerRules.BASIC)
     basic_oer = oer.encode_oer(kind, loose, rules=BOER)
     assert per.decode_per(basic_per, kind, rules=per.PerRules.BASIC) == loose

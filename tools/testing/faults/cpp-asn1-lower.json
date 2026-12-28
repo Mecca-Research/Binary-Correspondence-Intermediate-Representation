@@ -23,7 +23,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_modules_that_need_one_another",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_text_of_a_time"
  ],
  "faults": [
   {
@@ -1810,6 +1811,62 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "      for (const OwnTag &t : built->tags) f->tags.push_back(OwnTag{t.cls, S(t.number, m_), t.ex});\n    }\n    f->narrowed = true;\n",
    "new": "    }\n    f->narrowed = true;\n"
+  },
+  {
+   "label": "AL172 a fraction of an hour or a minute taken for one of a second",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "    carry += (fraction[k] - '0') * unit;\n",
+   "new": "    carry += fraction[k] - '0';\n"
+  },
+  {
+   "label": "AL173 a fraction's trailing zeros kept",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "  while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();\n",
+   "new": ""
+  },
+  {
+   "label": "AL174 a clock ahead of UTC taken for one behind it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "    left += (ahead ? -1 : 1) * (far * 3600 + off * 60);\n",
+   "new": "    left += (ahead ? 1 : -1) * (far * 3600 + off * 60);\n"
+  },
+  {
+   "label": "AL175 an instant of UTC on the local day",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "  const int step = left < 0 ? -1 : left >= 86400 ? 1 : 0;\n  left -= step * 86400;\n",
+   "new": "  const int step = 0;\n  left = (left + 86400) % 86400;\n"
+  },
+  {
+   "label": "AL176 the year 00 of a UTCTime without its 29 February",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "  if (universal == 23) year += year < 50 ? 2000 : 1900;\n  // `_day_beside`",
+   "new": "  if (universal == 23) year += 1900;\n  // `_day_beside`"
+  },
+  {
+   "label": "AL177 a year of UTC of more than four digits, or none",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "  if (year < 0 || year > 9999)\n    throw asn1_error(m, text_of(m, {shown, \" is in UTC",
+   "new": "  if (year < -1)\n    throw asn1_error(m, text_of(m, {shown, \" is in UTC"
+  },
+  {
+   "label": "AL178 a DEFAULT that is a time compared by its text",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (v->k == VK::Str && one_time(known(c->type, m_)->universal, v->s, own->s, m_)) return true;\n",
+   "new": ""
+  },
+  {
+   "label": "AL179 two times of no canonical text taken for one",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "    if (x.type != \"Asn1Error\") throw;\n    return false;\n",
+   "new": "    if (x.type != \"Asn1Error\") throw;\n    return true;\n"
   }
  ]
 }

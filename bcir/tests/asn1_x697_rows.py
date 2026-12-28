@@ -486,14 +486,14 @@ ROWS = (
     ), _B64),
     Row("25.2", "T ::= OCTET STRING", b"", '""', ('"\\n"',), (('"="', "is not Base64"),), _B64),
     # 24.1 b), 24.4, 25.1 b) and 25.4: what a string contains, or the octets of its text, which is any text of
-    # it. The value has DER's octets of it, which a time without its seconds has none of (X.690 11.8): BCIR
-    # refuses that one, where X.697 lets it be.
+    # it. The value has DER's octets of it, which a time that does not say how far it is from UTC has none of
+    # (X.690 11.7.1): BCIR refuses that one, where X.697 lets it be.
     Row("25.4", f"T ::= OCTET STRING ({_IN})", Contained({"t": "261228123400Z"}), f'{{"containing":{_INNER}}}', (
         f'{{"containing": {_INNER}}}',
+        '{"containing":{"t":"2612281234Z"}}',
         _hexed(_INNER),
         _hexed(_INNER.replace(":", " : ")),
     ), (
-        ('{"containing":{"t":"2612281234Z"}}', "11.8"),
         (f'{{"containing":{_INNER},"containing":{_INNER}}}', _MANY),
         (f'{{"contents":{_INNER}}}', 'named "containing"'),
         (_INNER, 'named "containing"'),
@@ -534,6 +534,9 @@ ROWS = (
         ("'x'", "ECMA-404"),
         ("5", "a JSON string (38.1)"),
     )),
+    Row("25.4", "T ::= OCTET STRING (CONTAINING GeneralizedTime)", Contained("20261228123400Z"),
+        '{"containing":"20261228123400Z"}', ('{"containing":"202612281434+02"}',),
+        (('{"containing":"20261228123400"}', "11.7.1"),)),
     Row("38.1", "T ::= NumericString", "1 2", '"1 2"', ('"\\u0031 2"',), (('"1-2"', "NumericString"),)),
     Row("38.2", "T ::= GraphicString", "ab", '"6162"', ('"\\u0036162"',), (('"ab c"', "even number"),)),
     Row("38.2", "T ::= ObjectDescriptor", "abc", '"616263"', (), (('"abc"', "even number"),)),  # 7.4.5, X.680 48.3
@@ -547,6 +550,13 @@ ROWS = (
         ("20261228", "a JSON string (40)"),
     )),
     Row("40", "T ::= DURATION", "P1Y3D", '"P1Y3D"', ('"P1Y0M3D"',), (('"1Y3D"', "DURATION"),)),
+    Row("40", "T ::= UTCTime", "261228123400Z", '"261228123400Z"', ('"2612281234Z"', '"2612281434+0200"'),
+        (('"2612281234"', "47.3"),)),
+    Row("40", "T ::= SEQUENCE { a INTEGER, t GeneralizedTime }", {"a": 1, "t": "20261228123400.5Z"},
+        '{"a":1,"t":"20261228123400.5Z"}', ('{"a":1,"t":"20261228123400.50Z"}', '{"a":1,"t":"20261228123400,5+00"}'),
+        (('{"a":1,"t":"20261328123400Z"}', "46.3"),)),
+    Row("40", 'T ::= SEQUENCE { a INTEGER, t GeneralizedTime DEFAULT "2026122812" }', {"a": 1, "t": "2026122812"},
+        '{"a":1}', ('{"a":1,"t":"2026122812"}',)),  # a DEFAULT that is left out needs no text (27.3.4)
     # 36, 39: the sequence of X.680 36.5 and 44.5, whose descriptor is absent from every value (27.3.4).
     *(
         Row(clause, f"T ::= {kind}", {"identification": value, data: b"\x0a"},
@@ -1170,13 +1180,15 @@ SCHEMAS = (
     Schema("6.6", "T ::= SEQUENCE { t T OPTIONAL, l SEQUENCE OF T }", (("T/l/*", Array()),)),
 )  # fmt: skip
 
-_UTC = "2612281234Z"  # which X.690 11.8 has with seconds alone
+_LOCAL = "202612281234"  # it does not say how far it is from UTC, and X.690 11.7.1 has UTC alone
 
 NO_SPELLING = (
-    NoSpelling("40", "T ::= UTCTime", f'"{_UTC}"', _UTC, "11.8"),
-    NoSpelling("40", "T ::= SEQUENCE { a INTEGER, t UTCTime }", f'{{"a":1,"t":"{_UTC}"}}', {"a": 1, "t": _UTC}, "11.8"),
-    NoSpelling("40", "T ::= SET OF GeneralizedTime", '["202612281234Z","20261228123456Z"]',
-               ["202612281234Z", "20261228123456Z"], "11.7"),
+    NoSpelling("40", "T ::= GeneralizedTime", f'"{_LOCAL}"', _LOCAL, "11.7.1"),
+    NoSpelling("40", "T ::= SEQUENCE { a INTEGER, t GeneralizedTime }", f'{{"a":1,"t":"{_LOCAL}"}}',
+               {"a": 1, "t": _LOCAL}, "11.7.1"),
+    NoSpelling("40", "T ::= SET OF GeneralizedTime", f'["{_LOCAL}","20261228123456Z"]',
+               [_LOCAL, "20261228123456Z"], "11.7.1"),
+    NoSpelling("40", "T ::= GeneralizedTime", '"9999123123-01"', "9999123123-01", "11.7.1"),  # in the year 10000
 )  # fmt: skip
 
 __all__ = ["LATER", "NO_SPELLING", "NO_VALUE", "ROWS", "SCHEMAS", "instructed", "types"]
