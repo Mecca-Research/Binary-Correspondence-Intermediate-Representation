@@ -86,15 +86,15 @@
       "label": "BK10 the JER encoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/jer.py",
-      "old": "    violation = additions_violation(kind, value)\n    if violation:\n        raise Asn1Error(violation)\n    if _instruction(opts, kind, Array) is not None:\n",
+      "old": "    _hold_components(kind, value)\n    if _instruction(opts, kind, Array) is not None:\n",
       "new": "    if _instruction(opts, kind, Array) is not None:\n"
     },
     {
       "label": "BK11 the JER decoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/jer.py",
-      "old": "    violation = additions_violation(kind, out, passed)\n",
-      "new": "    violation = None\n"
+      "old": "    _hold_components(kind, out, passed)\n    return out\n",
+      "new": "    return out\n"
     },
     {
       "label": "BK12 the XER encoder skips the bracket check",

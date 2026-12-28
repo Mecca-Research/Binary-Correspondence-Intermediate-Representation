@@ -8,7 +8,9 @@
   "bcir.tests.test_asn1_pdv:test_a_rail_that_would_write_another_type_refuses_each_by_name",
   "bcir.tests.test_asn1_pdv:test_an_external_says_what_its_data_value_is",
   "bcir.tests.test_asn1_pdv:test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused",
-  "bcir.tests.test_asn1_pdv:test_a_component_list_on_any_other_type_says_nothing_about_its_encoding"
+  "bcir.tests.test_asn1_pdv:test_a_component_list_on_any_other_type_says_nothing_about_its_encoding",
+  "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json",
+  "bcir.tests.test_asn1_pdv:test_the_write_plan_has_the_two_that_hold_no_open_type"
  ],
  "faults": [
   {
@@ -82,18 +84,18 @@
    "new": "        return _decode_components("
   },
   {
-   "label": "PV-13 one of the three written in JER unread",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
-   "path": "bcir/asn1/jer.py",
-   "old": "        refuse_pdv(kind, _UNBUILT)\n        return _encode_components(",
-   "new": "        return _encode_components("
+   "label": "PV-13 an EXTERNAL's data that is whole octets written in JSON as bits",
+   "expects": "test_a_value_is_the_same_one_through_json",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    if not isinstance(encoding[1], BitString) or encoding[1].bit_length % 8:\n        return None\n",
+   "new": "    if isinstance(encoding[1], BitString):\n        return None\n"
   },
   {
-   "label": "PV-14 one of the three read in JER unread",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
-   "path": "bcir/asn1/jer.py",
-   "old": "    refuse_pdv(kind, _UNBUILT)\n    if isinstance(kind, Primitive):\n",
-   "new": "    if isinstance(kind, Primitive):\n"
+   "label": "PV-14 the write plan without the two that hold no open type",
+   "expects": "test_the_write_plan_has_the_two_that_hold_no_open_type",
+   "path": "bcir/asn1/encode_plan.py",
+   "old": "    if isinstance(kind, Sequence):\n        return EncodeNode(\n",
+   "new": "    if isinstance(kind, Sequence):\n        if kind.tags:\n            raise Asn1Error(f\"{path}: the write plan has no rule for {kind.name}\")\n        return EncodeNode(\n"
   }
  ]
 }

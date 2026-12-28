@@ -96,8 +96,8 @@
    "label": "EA-11 the JER decoder silent on a later version's addition",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/jer.py",
-   "old": "    violation = additions_violation(kind, out, passed)",
-   "new": "    violation = additions_violation(kind, out)"
+   "old": "    _hold_components(kind, out, passed)\n",
+   "new": "    _hold_components(kind, out)\n"
   },
   {
    "label": "EA-12 the XER decoder silent on a later version's addition",
