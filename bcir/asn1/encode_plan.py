@@ -2,7 +2,7 @@
 
 #682 established, against the oracle's own encoders, that a **schema-free** encode column is
 not the decode column's mirror: `encode_der` takes a value and no type, and every other
-encoder takes the type first, because X.697 §22.2 puts member *identifiers* in a JER document
+encoder takes the type first, because X.697 §27.3.2 puts member *identifiers* in a JER document
 and an identifier exists only in the schema. So a schema-free harness would yield a two-row
 table with JER missing — an unfinished implementation, not the law it is.
 

@@ -178,13 +178,13 @@ def test_an_operation_cannot_carry_another_arms_fields():
     assert carried.op == "encode" and carried.rules == "der"
     # The other arm's fields did not travel: they are not part of what an encode IS.
     assert carried.native is None and not carried.additive and not carried.preserve_value
-    # And the JSON itself shows one alternative, keyed by name (X.697 §23).
+    # And the JSON itself shows one alternative, keyed by name (X.697 §31.3).
     document = json.loads(module_to_jer(module))
     assert list(document["operations"][0]) == ["encode"], document["operations"][0]
 
 
 def test_the_canonical_projection_omits_a_flag_that_is_false():
-    """X.690 §11.5 via X.697 §21.2: a component equal to its DEFAULT is not encoded.
+    """BCIR's canonical JER, as X.690 §11.5: a component equal to its DEFAULT is not encoded.
 
     The flags are DEFAULT FALSE rather than OPTIONAL for exactly this reason — absent and
     `false` are the same fact, and admitting both spellings would give one module two

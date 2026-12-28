@@ -1671,7 +1671,7 @@ static int jer_node(emit_ctx *c, uint32_t root) {
           put(c, 'n'); put(c, 'u'); put(c, 'l'); put(c, 'l');
           break;
         case BCIR_EMIT_OCTETSTRING:
-          /* 21: an OCTET STRING is an upper-case hexadecimal string. */
+          /* 25.3: an OCTET STRING is an upper-case hexadecimal string. */
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
           put(c, '"');
           for (i = 0; i < count; i++) {
@@ -1738,7 +1738,7 @@ static int jer_node(emit_ctx *c, uint32_t root) {
         if (present) {
           if (!t->first) put(c, ',');
           t->first = 0;
-          /* 22.2: the member's IDENTIFIER is what a JER document carries -- the whole reason this emitter
+          /* 27.3.2: the member's IDENTIFIER is what a JER document carries -- the reason this emitter
            * cannot be schema-free. */
           put_json_string(c, (const uint8_t *)m->name, m->name_len);
           put(c, ':');

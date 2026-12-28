@@ -35,7 +35,7 @@ on the principle that an IR should not be able to write down a contradiction: a 
 same argument applies here. A flat operation record with optional `native`, `from`, `to`
 and `rules` fields admits `op = "encode"` carrying a `native` — expressible and meaningless.
 X.680 §29's CHOICE says instead that an operation *is* exactly one of four things, and
-X.697 §23 encodes it as a single-member object, so the JER stays readable too.
+X.697 §31.3 encodes it as a single-member object, so the JER stays readable too.
 
 **What this module does NOT do.** It does not verify R24. The laws live in
 `mlir/lib/passes/BCIRVerifyPass.cpp` and are checked by `bcir-opt -bcir-verify`; a second
@@ -145,7 +145,7 @@ COMPONENT_TYPE = Sequence(
         Component("tag", _INT, optional=True),
         Component("tagging", _UTF8, optional=True),
         # DEFAULT FALSE rather than OPTIONAL: a flag that is absent and a flag that is false
-        # are the same fact, and X.690 §11.5 (with X.697 §21.2 following it) makes the
+        # are the same fact, and X.690 §11.5 (with BCIR's canonical JER following it) makes the
         # canonical encoder omit a component encoded at its default. So the canonical JER for
         # an unset flag carries no member at all, which is both smaller and unambiguous —
         # whereas OPTIONAL would let `false` and absent both appear and mean one thing.
@@ -218,7 +218,7 @@ PROJECTION_TYPE = Sequence(
 #: The context tags are REQUIRED, not decoration. All four arms are SEQUENCE, so in a
 #: binary rail they would all carry universal tag 16 and no decoder could tell them apart —
 #: X.680 §29.3 says a CHOICE's alternatives must have distinct tags, and `schema.py`
-#: refuses the untagged version at construction. JER never sees a tag (X.697 §23 encodes a
+#: refuses the untagged version at construction. JER never sees a tag (X.697 §31.3 encodes a
 #: CHOICE as a single-member object keyed by the alternative's *name*), so the tags cost
 #: nothing here and are what lets the same schema project to DER or COER unchanged.
 OPERATION_TYPE = Choice(

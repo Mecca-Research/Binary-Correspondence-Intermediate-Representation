@@ -448,7 +448,7 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
                 '(`{"containing": ...}`), which the value stream does not carry; the plan rail '
                 "refuses it rather than write the hex of a different JER value"
             )
-        # §21: an OCTET STRING is an upper-case hexadecimal string.
+        # §25.3: an OCTET STRING is an upper-case hexadecimal string.
         return '"' + reader.blob().hex().upper() + '"'
     if kind == "string":
         return _json_string(reader.blob().decode("utf-8"))
@@ -462,7 +462,7 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
             # differ -- the oracle produces `{"a":1,"b":false}` under BASIC.
             if not _present(member, reader, omit_default=True):
                 continue
-            # §22.2: the member's IDENTIFIER is what a JER document carries — the whole
+            # §27.3.2: the member's IDENTIFIER is what a JER document carries — the whole
             # reason this emitter cannot be schema-free.
             parts.append(f"{_json_string(member.name)}:{_emit_jer(member.node, reader)}")
         return "{" + ",".join(parts) + "}"
