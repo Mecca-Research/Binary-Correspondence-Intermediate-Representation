@@ -8,7 +8,7 @@ is the SHA-256 of that text.
 Some of the notation can only be read by someone who knows what its names stand for: which words may stand in
 an object's defined syntax depends on the class that governs it (17.1.3), and what an actual parameter is
 depends on the dummy that it is for (C.4). Such places keep the items as they stand (`Syntax`, the actuals of
-a `Ref`, the values of a mapping) and the link reads them (`ecn_defined`, `ecn_link`). Where each of them ends is
+a `Ref`, the values of a mapping) and the link reads them (`ecn_defined`, `ecn_spec`). Where each of them ends is
 seen without that knowledge (17.1.3 NOTE 2).
 
 Readings, where the text leaves something open or says two things:

@@ -2037,10 +2037,11 @@ class Lowerer:
 
     def _notation(self, node, label: str) -> tuple:
         """How `node`, a type read by now, is written, as `Component.notation` has it. The type reference is the one under
-        its tags and constraints: XML has it for the name of a value (X.680 26.10). It is "" for a type that is
-        written in full, and for one that leads back to itself. A selection has that of the alternative (26.10.3), and
-        the type of a field the one that the class or the object has there (X.681 14.10, 15.6)."""
-        names, passed, owner, found = self._shared.names, {}, self, (None, "", None, "")
+        its tags and constraints. It is "" for a type that is written in full, and for one that leads back to itself. A
+        selection has that of the alternative (X.680 26.10.3), the type of a field the one that the class or the object
+        has there (X.681 14.10, 15.6), and an instance of a parameterized type that of its definition. The name that XML
+        has for a value (26.10) stands last: an instance has none."""
+        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, "", "")
         with self._counted(again=True):
             while node is not None and id(node) not in passed:
                 if id(node) in names:
@@ -2049,12 +2050,12 @@ class Lowerer:
                 passed[id(node)] = node, owner._first_tag(node, label)
                 node = _beneath(node)
                 if isinstance(node, ast.TypeRef):
-                    found = None, owner.node.name, node.module, node.name
+                    found = None, owner.index, node.module, node.name, node.name
                     break
                 node, owner = owner._written_there(node, label)
         for at, (kept, tag) in reversed(passed.items()):
-            if tag is not None:
-                found = (tag, *found[1:])
+            called = "" if isinstance(_beneath(kept), ast.ParameterizedRef) else found[-1]
+            found = found[0] if tag is None else tag, *found[1:-1], called
             names[at] = found, kept
         return found
 
@@ -2077,6 +2078,9 @@ class Lowerer:
         if isinstance(node, ast.SelectionType):
             item, body = self._alternative(node, label, self._shared.inside[1])
             return item.type, body.owner
+        if isinstance(node, ast.ParameterizedRef) and id(node) in self._known_instances:
+            _, template, owner, bindings = self._known_instances[id(node)]
+            return owner._instance_body(template, bindings), owner
         if isinstance(node, (ast.OpenTypeNode, ast.ObjectFieldRef)):
             return self._written_as(node, label)
         return None, self

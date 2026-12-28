@@ -85,6 +85,9 @@ ENCODINGS = "#ENCODINGS"
 BUILTIN = frozenset((*PRIMITIVE, *DERIVED, *ASSOCIATED))
 RESERVED_CLASSES = BUILTIN | {ENCODINGS}
 
+#: BCIR's own classes and their categories (`ecn_bcir`). X.692 has none of them.
+OWN = {"#BCIR-CHECKSUM": "checksum"}
+
 #: The categories of the classes that are fields of an encoding (16.1.7), and those that build structures.
 BITFIELD = frozenset(
     """null boolean integer bitstring octetstring characterstring pad objectidentifier opentype real time
@@ -106,7 +109,7 @@ def primitive(name: str) -> str:
 
 def category(name: str) -> str:
     """The category of a built-in class (16.1.14)."""
-    return PRIMITIVE.get(primitive(name), "structure")
+    return OWN.get(name) or PRIMITIVE.get(primitive(name), "structure")
 
 
 __all__ = [
@@ -117,6 +120,7 @@ __all__ = [
     "CONSTRUCTOR",
     "DERIVED",
     "ENCODINGS",
+    "OWN",
     "PRIMITIVE",
     "RESERVED_CLASSES",
     "SIZED",

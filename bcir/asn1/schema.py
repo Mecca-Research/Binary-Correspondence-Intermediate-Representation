@@ -200,9 +200,10 @@ class Component:
     #: member or the addition itself. That is the one a schema names, so it is the object an
     #: encoding instruction on it is filed under (`jer.JerInstructions` files them by identity).
     origin: "Component | None" = field(default=None, repr=False, compare=False)
-    #: How the type is written, which the structures of X.692 11 show and no encoding rule does: the number of
-    #: the first tag there, or None; the module whose text has the type reference that it is under its tags
-    #: and constraints; the module written before that name, or None; and the name, "" for a type in full.
+    #: How the type is written, which the structures of X.692 11 show and no encoding rule does: the number of the
+    #: first tag there, or None; and of the type reference that it is under its tags and constraints the names of
+    #: the module whose text has it (`LoweredModule.index`), the module written before it, or None, and the name,
+    #: which is "" for a type that is written in full; last the name that XML has for a value of it (X.680 26.10).
     notation: tuple | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

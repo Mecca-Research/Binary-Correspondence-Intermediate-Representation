@@ -5,7 +5,8 @@ Every module, name and value here is our own. A row begins with the clause that 
 either None, for what is taken, or a part of what the refusal says.
 
 `NOTATION` is what the reader decides that knows nothing of what the names stand for: a row's text is the body of an
-encoding definition module, or a whole module where it says so itself.
+encoding definition module, or a whole module where it says so itself. `LINK` is what the names decide (10, 12 to 18 and
+Annex C), `STRUCTURES` and `CHANGES` what types and renames clauses generate (11, 15), and `SETS` what sets hold.
 """
 
 from __future__ import annotations
@@ -214,4 +215,505 @@ NOTATION = (
     Text("17.1.3", "a #A ::= { ( }", "'}' closes nothing"),
     Text("17.1.3", "a #A ::= { ( ", "is not closed"),
     Text("17.1.3", "a #A ::= " + "{" * 101 + "}" * 101, "brackets stand deeper than 100"),
+)  # fmt: skip
+
+
+# --- what the names stand for: clauses 10 to 18 and Annex C ------------------------------------------------------------
+
+#: The ASN.1 modules whose types the rows encode.
+HARBOUR = """Harbour { 2 1 9 1 } DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+  Crane ::= SEQUENCE { reach INTEGER (0..63), load Load, hook BOOLEAN OPTIONAL, parts Parts }
+  Load ::= INTEGER (0..1000)
+  Parts ::= SEQUENCE (SIZE (0..31)) OF Part
+  Part ::= SEQUENCE { number INTEGER (0..255), at SEQUENCE { x INTEGER, y INTEGER } }
+  Lift ::= CHOICE { up BOOLEAN, down [5] Load }
+  Sealed ::= OCTET STRING (CONTAINING Part)
+  INT ::= BOOLEAN
+  Pair {Item} ::= SEQUENCE { one Item, two Item }
+  Twin ::= Pair { Load }
+END"""
+PIER = """Pier { 2 1 9 2 } DEFINITIONS ::= BEGIN IMPORTS Load, Crane, Part FROM Harbour;
+  Berth ::= SEQUENCE { load Load, crane Crane, part Harbour.Part }
+  Part ::= NULL
+END"""
+
+
+def linked(text: str) -> str:
+    """The modules of a row: its text, or the text in a module that imports what Harbour has."""
+    if "-DEFINITIONS" in text:
+        return text
+    if not text.startswith(("IMPORTS", "EXPORTS", "RENAMES")):
+        text = f"IMPORTS #Crane, #Load, #Parts, #Part, #Lift, #Sealed, #Twin FROM Harbour; {text}"
+    return f"Yard ENCODING-DEFINITIONS ::= BEGIN {text} END"
+
+
+def also(body: str, name: str = "Shed") -> str:
+    """A second definition module beside that of a row."""
+    return f" {name} ENCODING-DEFINITIONS ::= BEGIN {body} END"
+
+
+def dock(body: str) -> str:
+    """A link module beside the modules of a row."""
+    return f" Dock LINK-DEFINITIONS ::= BEGIN {body} END"
+
+
+_PER = "{ ENCODE WITH PER-BASIC-UNALIGNED }"
+_SPACE = "{ ENCODING-SPACE SIZE 8 }"
+_THERE = "o {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY field-to-be-used USING r }"
+_YARD = "#Beam ::= #INT (0..9) beam #Beam ::= " + _PER + " Beams #ENCODINGS ::= { beam }"
+
+LINK = (
+    # 10.4: where a name comes from
+    Text("10.4.1", "#Beam ::= #INT beam #Beam ::= " + _SPACE),
+    Text("10.4.1", "beam #Beam ::= " + _SPACE, "#Beam is neither defined nor imported here"),
+    Text("10.4.1", "RENAMES GENERATES FROM Harbour; crane #Crane ::= " + _PER),
+    Text("10.4.2", linked("EXPORTS beam; " + _YARD) + also("IMPORTS #Beam FROM Yard;"), "Yard does not export #Beam"),
+    Text("10.4.2", linked("EXPORTS #Beam; " + _YARD) + also("IMPORTS #Beam FROM Yard; b #Beam ::= " + _PER)),
+    Text("10.4.2", linked(_YARD) + also("IMPORTS #Beam FROM Yard; b #Beam ::= " + _PER)),
+    Text("10.4.2", linked("EXPORTS ALL; " + _YARD) + also("IMPORTS #Beam FROM Yard; b #Beam ::= " + _PER)),
+    Text("10.4.2", linked("EXPORTS ; RENAMES GENERATES FROM Harbour;") + also("IMPORTS #Crane FROM Yard;")),
+    Text("10.4.2", linked("IMPORTS #Crane FROM Harbour;") + also("IMPORTS #Crane FROM Yard;"),
+         "#Crane is imported from Yard, but only Harbour offers it"),
+    Text("10.4.2", linked(_YARD) + also("IMPORTS #Beam FROM Yard;") + also("IMPORTS #Beam FROM Shed;", "Loft")),
+    Text("10.4.3", "IMPORTS #Load FROM Pier;", "Pier has no type that generates #Load"),
+    Text("10.4.4", "EXPORTS #Crane; RENAMES GENERATES FROM Harbour;", "is exported by the renames clause"),
+    Text("10.4.6", linked("EXPORTS #Beam; " + _YARD) + also("IMPORTS beam FROM Yard;"), "Yard does not export beam"),
+    Text("10.4.8", linked("EXPORTS #Beam; " + _YARD) + also("IMPORTS Beams FROM Yard;"), "Yard does not export Beams"),
+    Text("10.4.8", linked("EXPORTS Beams; " + _YARD) + also("IMPORTS Beams FROM Yard; Mine #ENCODINGS ::= Beams")),
+    # 10.6: a name with its module
+    Text("10.6.1", "b Pier.#Berth ::= " + _PER, "Pier.#Berth is not imported from Pier"),
+    Text("10.6.2", "IMPORTS #INT FROM Harbour; b Harbour.#INT ::= " + _PER),
+    Text("10.6.2", "RENAMES GENERATES FROM Harbour; b Yard.#INT ::= " + _PER + " c Harbour.#INT ::= b"),
+    Text("10.6.2", "b Harbour.#INT ::= " + _PER, "Harbour.#INT is not imported from Harbour"),
+    Text("10.6.3", "b Harbour.#Crane ::= " + _PER, "is written without its module, being the only #Crane here"),
+    Text("10.6.3", "IMPORTS #Part FROM Harbour #Part FROM Pier; b #Part ::= " + _PER, "its module is to be named"),
+    Text("10.6.3", "IMPORTS #Part FROM Harbour #Part FROM Pier; b Harbour.#Part ::= " + _PER + " c Pier.#Part ::= " + _PER),
+    Text("10.6.3", linked(_YARD) + also(_YARD) + also("IMPORTS beam FROM Yard beam FROM Shed; A #ENCODINGS ::= { beam }",
+                                                    "Loft"), "its module is to be named"),
+    Text("10.6.3", linked(_YARD) + also(_YARD) + also("IMPORTS beam FROM Yard beam FROM Shed; A #ENCODINGS ::= "
+                                                    "{ Yard.beam | Shed.beam }", "Loft")),
+    Text("10.6.3", linked(_YARD) + also("IMPORTS Beams FROM Yard; A #ENCODINGS ::= Yard.Beams"), "is written without its module"),
+    # 12: the link module
+    Text("12.1.2", dock("IMPORTS #Crane FROM Harbour; ENCODE #Crane WITH DER") + " Quay" + dock(
+        "IMPORTS #Load FROM Harbour; ENCODE #Load WITH DER")[5:], "two link modules are given"),
+    Text("12.1.7", dock("ENCODE #Crane WITH DER"), "#Crane is neither defined nor imported here"),
+    Text("12.1.7", dock("IMPORTS #Crane FROM Harbour; ENCODE #Crane WITH { crane } COMPLETED BY DER"),
+         "crane is neither defined nor imported here"),
+    Text("12.1.8", dock("IMPORTS #Crane FROM Harbour; ENCODE #Crane WITH DER")),
+    Text("12.1.8", linked("RENAMES GENERATES FROM Harbour;") + dock("IMPORTS #Crane FROM Yard; ENCODE #Crane WITH DER")),
+    Text("12.1.8", linked(_YARD) + dock(
+        "IMPORTS #Crane FROM Harbour Beams, beam FROM Yard; ENCODE #Crane WITH Beams COMPLETED BY { beam }")),
+    Text("12.2.2", linked(_YARD) + dock("IMPORTS #Beam FROM Yard; ENCODE #Beam WITH DER"),
+         "Yard.#Beam is no structure that an ASN.1 type generates"),
+    Text("12.2.2", dock("ENCODE #INTEGER WITH DER"), "#INTEGER is no structure that an ASN.1 type generates"),
+    Text("12.2.2", dock("IMPORTS #INT FROM Harbour; ENCODE Harbour.#INT WITH DER")),
+    Text("12.2.5", dock("IMPORTS #Crane, #Load FROM Harbour; ENCODE #Crane, #Load WITH DER ENCODE #Crane WITH BER"),
+         "the type Harbour.Crane is encoded twice"),
+    Text("12.2.5", linked("RENAMES GENERATES FROM Harbour;") + dock(
+        "IMPORTS #Load FROM Yard #Crane FROM Harbour; ENCODE #Crane, #Load WITH DER")),
+    Text("12.2.5", linked("RENAMES GENERATES FROM Harbour;") + dock(
+        "IMPORTS #Load FROM Yard #Load FROM Harbour; ENCODE Yard.#Load, Harbour.#Load WITH DER"),
+         "the type Harbour.Load is encoded twice"),
+    # 14: what a module may name, take and give
+    Text("14.4", linked("") + also("", "Yard"), "two modules are called Yard"),
+    Text("14.4", also("", "Pier"), "two modules are called Pier"),
+    Text("14.4", "Yard { 2 1 9 2 } ENCODING-DEFINITIONS ::= BEGIN END", "Yard has the identifier of another module"),
+    Text("14.7", "EXPORTS #Crane; IMPORTS #Crane FROM Harbour;", "is the structure of an ASN.1 type"),
+    Text("14.7", "EXPORTS #Beam;", "#Beam is exported and neither defined here nor imported once"),
+    Text("14.7", linked(_YARD) + also("EXPORTS beam; IMPORTS beam FROM Yard;")),
+    Text("14.11", "IMPORTS #Barge FROM Harbour;", "Harbour has no type that generates #Barge"),
+    Text("14.11", "IMPORTS #Pair FROM Harbour;", "Harbour has no type that generates #Pair"),
+    Text("14.11", "IMPORTS crane FROM Harbour;", "crane is no class, and an ASN.1 module offers nothing else"),
+    Text("14.11", "IMPORTS #EXTERNAL, #EMBEDDED-PDV FROM Harbour; #Beam ::= Harbour.#EMBEDDED-PDV"),
+    Text("14.12", "#Beam ::= #INT #Beam ::= #BOOL", "#Beam is defined twice"),
+    Text("14.12", "#Crane ::= #INT", "#Crane is imported and defined"),
+    Text("14.12", "RENAMES GENERATES FROM Harbour; #Crane ::= #INT", "is generated by the renames clause and defined"),
+    Text("14.12", "a #INT ::= { ENCODE WITH Beams }", "Beams is neither defined nor imported here"),
+    Text("14.12", "a #INT ::= b", "b is neither defined nor imported here"),
+    Text("14.13", "a #INT ::= b b #INT ::= " + _SPACE),
+    # 15: the renames clause
+    Text("15.1.2", linked(_YARD) + also("RENAMES GENERATES FROM Yard;"), "which is no ASN.1 module at hand"),
+    Text("15.1.5", linked("RENAMES GENERATES FROM Harbour GENERATES FROM Pier;") + also("IMPORTS #Part FROM Yard;"),
+         "Yard generates #Part from Harbour and from Pier, so it offers neither"),
+    Text("15.1.5", linked("RENAMES GENERATES FROM Harbour GENERATES FROM Pier;") + also("IMPORTS #Berth, #Crane FROM Yard;")),
+    Text("15.1.7", "RENAMES GENERATES FROM Harbour; IMPORTS #Crane FROM Harbour;", "the renames clause has made another"),
+    Text("15.1.7", "RENAMES GENERATES FROM Harbour; IMPORTS #Berth FROM Pier; b #Berth ::= " + _PER),
+    Text("15.1.9", "RENAMES GENERATES FROM Harbour GENERATES FROM Pier; b #Part ::= " + _PER, "its module is to be named"),
+    Text("15.1.9", "RENAMES GENERATES FROM Harbour GENERATES FROM Pier; b Yard.#Part ::= " + _PER,
+         "Yard.#Part is more than one structure"),
+    Text("15.1.9", "RENAMES GENERATES FROM Harbour GENERATES FROM Pier; b Pier.#Part ::= " + _PER),
+    Text("15.1.10", "IMPORTS Harbour.#Crane FROM Harbour;", "is imported by its name alone"),
+    Text("15.2.1", "RENAMES GENERATES FROM Harbour GENERATES FROM Harbour;", "generates from Harbour twice"),
+    Text("15.2.2", "RENAMES #INT AS #Mine IN ALL FROM Harbour; #Mine ::= #INT", "is no class of a generated structure"),
+    Text("15.2.2", "RENAMES #Load AS #Mine IN ALL #Load AS #Yours IN #Lift FROM Harbour; #Mine ::= #Load #Yours ::= #Load",
+         "is renamed at one place as #Mine and as #Yours"),
+    Text("15.2.2", "RENAMES #Load AS #Mine IN #Crane, #Twin #Load AS #Yours IN #Lift FROM Harbour; #Mine ::= #Load #Yours ::= #Load"),
+    Text("15.2.3", "RENAMES Harbour.#INT AS #Mine IN ALL FROM Harbour; #Mine ::= Harbour.#INT"),
+    Text("15.2.3", "RENAMES Harbour.#Load AS #Mine IN ALL FROM Harbour; #Mine ::= #Load", "is written without its module here"),
+    Text("15.2.3", "RENAMES #Barge AS #Mine IN ALL FROM Harbour; #Mine ::= #INTEGER", "refers to no type that generates #Barge"),
+    Text("15.2.3", "RENAMES #Load AS #Mine IN #Berth FROM Pier; IMPORTS #Load FROM Harbour; #Mine ::= #Load"),
+    Text("15.2.3", "RENAMES Harbour.#Part AS #Mine IN #Berth FROM Pier; IMPORTS #Part FROM Harbour; #Mine ::= Harbour.#Part"),
+    Text("15.2.5", "RENAMES #Load AS #Mine IN ALL FROM Harbour;", "no assignment here says `#Mine ::=`"),
+    Text("15.2.5", "RENAMES #Load AS #Mine IN ALL FROM Harbour; #Mine ::= #INTEGER", "is assigned as something else than"),
+    Text("15.2.5", "RENAMES #INTEGER AS #Mine IN ALL FROM Harbour; #Mine ::= #INTEGER (0..5)", "is assigned as something else"),
+    Text("15.2.5", "RENAMES #Load AS #Mine IN ALL FROM Harbour; #Mine {< #A >} ::= #Load", "no assignment here says"),
+    Text("15.2.5", "RENAMES #Load AS #Mine IN ALL FROM Harbour; #Mine ::= #Load"),
+    Text("15.3.2", "RENAMES #Load AS #Mine IN #Berth FROM Harbour; #Mine ::= #Load", "names no structure that Harbour generates"),
+    Text("15.3.2", "RENAMES #Load AS #Mine IN Harbour.#Crane FROM Harbour; #Mine ::= #Load", "is written without its module here"),
+    Text("15.3.2", "RENAMES #BOOLEAN AS #Mine IN Harbour.#INT FROM Harbour; #Mine ::= #BOOLEAN"),
+    Text("15.3.2", "RENAMES #BOOLEAN AS #Mine IN #INT FROM Harbour; #Mine ::= #BOOLEAN", "names no structure that Harbour generates"),
+    Text("15.3.4", "RENAMES #Load AS #Mine IN #Crane.lift FROM Harbour; #Mine ::= #Load", "is no component that the structure"),
+    Text("15.3.4", "RENAMES #INTEGER AS #Mine IN #Crane.parts.number FROM Harbour; #Mine ::= #INTEGER",
+         "#Crane.parts.number is no component that the structure"),
+    Text("15.3.4", "RENAMES #INTEGER AS #Mine IN #Part.at.x FROM Harbour; #Mine ::= #INTEGER"),
+    Text("15.3.5", "RENAMES #INTEGER AS #Mine IN #Part.at.x, #Part.at FROM Harbour; #Mine ::= #INTEGER", "in common"),
+    Text("15.3.5", "RENAMES #INTEGER AS #Mine IN #Part.at.x, #Part.number FROM Harbour; #Mine ::= #INTEGER"),
+    Text("15.3.7", "RENAMES #INTEGER AS #Mine IN #Part.at EXCEPT #Part.number FROM Harbour; #Mine ::= #INTEGER",
+         "a region is excluded that"),
+    Text("15.3.7", "RENAMES #INTEGER AS #Mine IN #Part.at EXCEPT #Part.at FROM Harbour; #Mine ::= #INTEGER",
+         "excludes all that it includes"),
+    Text("15.3.7", "RENAMES #INTEGER AS #Mine IN #Part EXCEPT #Part.at.y FROM Harbour; #Mine ::= #INTEGER"),
+    # 16: what may stand where in a structure
+    Text("16.1.1", "#Beam ::= #Bar #Bar ::= #Beam", "is defined by names alone, without an end"),
+    Text("16.1.1", "#Beam ::= #CONCATENATION { left #Beam OPTIONAL-ENCODING #OPTIONAL }"),
+    Text("16.2.2", "#Beam ::= #CONCATENATION { left #INT } #Bar ::= #Beam { right #INT }", "is no constructor"),
+    Text("16.2.3", "#Beam ::= #CONCATENATION #Bar ::= #CONCATENATION { left #Beam }", "is no field of a structure"),
+    Text("16.2.3", "#Beam ::= #OPTIONAL #Bar ::= #Beam", "is no field of a structure"),
+    Text("16.2.3", "#Beam ::= #CONCATENATION { left #Crane, right #INT (0..9) }"),
+    Text("16.2.4", "#Beam ::= #INT #Bar ::= [#Beam] #INT", "is not of the tag category"),
+    Text("16.2.4", "#Beam ::= #TAG #Bar ::= [#Beam(5)] #INT"),
+    Text("16.2.12", "#Row ::= #SEQUENCE-OF #Beam ::= #Row { #INT } (SIZE (0..9))"),
+    Text("16.3.1", "#One ::= #CHOICE #Beam ::= #One { }", "has one alternative or more"),
+    Text("16.4.1", "#Row ::= #REPETITION #Beam ::= #Row { a #INT, b #INT }", "repeats one structure"),
+    Text("16.5.1", "#Row ::= #SEQUENCE #Beam ::= #Row { a #INT } (SIZE (1..5))", "only a repetition has a size"),
+    Text("16.5.2", "#Maybe ::= #INT #Beam ::= #SEQUENCE { a #INT OPTIONAL-ENCODING #Maybe }", "is not of the optionality category"),
+    Text("16.5.2", "#Maybe ::= #OPTIONAL #Beam ::= #SEQUENCE { a #INT OPTIONAL-ENCODING #Maybe }"),
+    # A.1 and X.680 13.13, 13.16: the modules of the lists
+    Text("A.1", "IMPORTS #Crane FROM Quay;", "the module Quay is not at hand"),
+    Text("A.1", "IMPORTS #Crane FROM Quay { 2 1 9 1 };"),
+    Text("A.1", "IMPORTS #Crane FROM Harbour { 2 1 9 7 };"),
+    Text("A.1", "IMPORTS #Crane FROM Harbour { 2 1 9 0 } WITH SUCCESSORS;", "Harbour has no type that generates #Crane"),
+    Text("A.1", "IMPORTS #Berth FROM Quay { 2 1 9 0 } WITH SUCCESSORS;"),
+    Text("A.1", "IMPORTS #Berth FROM Quay { 2 1 } WITH DESCENDANTS;"),
+    Text("A.1", "IMPORTS #Crane FROM Harbour { 2 1 9 7 } WITH SUCCESSORS;", "no module has the identifier that Harbour"),
+    Text("A.1", "IMPORTS #Crane FROM Harbour #Load FROM Harbour;", "two modules here are called Harbour"),
+    Text("A.1", "IMPORTS #Crane FROM Yard;", "two modules here are called Yard"),
+    Text("A.1", "IMPORTS #Crane FROM Harbour { 2 1 9 1 } #Load FROM Quay { 2 1 9 1 };", "two modules here have the identifier of Quay"),
+    Text("A.1", "IMPORTS #Crane, #Load, #Crane FROM Harbour;", "#Crane is imported from Harbour twice"),
+    Text("A.1", "EXPORTS Pier.#Part; IMPORTS #Part FROM Harbour;", "Pier.#Part is no name here"),
+    Text("A.1", linked("IMPORTS #Part FROM Harbour #Part FROM Pier;") + also("IMPORTS #Part FROM Yard;"),
+         "Yard neither defines #Part nor imports it once"),
+    Text("A.1", linked("IMPORTS a FROM Shed;") + also("IMPORTS a FROM Yard;"), "a is imported in a circle: Yard from Shed from Yard"),
+    Text("14.10", linked("IMPORTS a FROM Dock;") + dock("IMPORTS #Crane FROM Harbour; ENCODE #Crane WITH DER"),
+         "Dock is a link module, which nothing is imported from"),
+    # 11.4.3: the types that X.680 associates others with
+    Text("11.4.3", "#Beam ::= #SEQUENCE { a #EXTERNAL, b #EMBEDDED-PDV }"),
+    Text("11.4.3", "a #EMBEDDED-PDV ::= { ENCODE STRUCTURE { } WITH DER }"),
+    Text("11.4.3", "a #EXTERNAL ::= { ENCODE STRUCTURE { } WITH DER }", "BCIR reads no structure beneath it"),
+    # 17: what an object may say
+    Text("17.1.2", "a #Load ::= #INT b", "stands where an encoding object is needed"),
+    Text("17.1.2", "a #Load ::= B B #ENCODINGS ::= { a }", "'B' stands where an encoding object is needed"),
+    Text("17.1.4", "a #Load ::= b b #Load ::= a", "is defined by names alone, without an end"),
+    Text("17.1.4", "a #Crane ::= { ENCODE STRUCTURE { load b } WITH A } b #Load ::= c c #INT ::= " + _SPACE + " A #ENCODINGS ::= { b }"),
+    Text("17.1.6", "a #INTEGER ::= " + _SPACE + " b #Load ::= a"),
+    Text("17.1.6", "a #Load ::= " + _SPACE + " b #INTEGER ::= a", "which #INTEGER does not lead to"),
+    Text("17.1.6", "a #BOOLEAN ::= " + _SPACE + " b #Load ::= a", "which Harbour.#Load does not lead to"),
+    Text("17.1.6", "#Beam ::= #Load a #Beam ::= " + _PER + " b #Load ::= a", "which Harbour.#Load does not lead to"),
+    Text("17.2.2", "a #REAL ::= " + _SPACE, "#REAL has no defined syntax"),
+    Text("17.2.2", "a #OBJECT-IDENTIFIER ::= " + _SPACE, "#OBJECT-IDENTIFIER has no defined syntax"),
+    Text("17.2.2", "a #DATE ::= " + _SPACE, "#DATE has no defined syntax"),
+    Text("17.2.2", "a #Crane ::= " + _SPACE, "Harbour.#Crane has no defined syntax"),
+    Text("17.2.2", "#Beam ::= [#TAG(1)] #Load a #Beam ::= " + _SPACE),
+    Text("17.3.1", "a #Crane ::= { ENCODE WITH { b } COMPLETED BY DER } b #INTEGER ::= " + _SPACE),
+    Text("17.4.2", "a #Load ::= { USE #OPTIONAL MAPPING FIELDS WITH b }", "#OPTIONAL has no values to map"),
+    Text("17.4.2", "a #Load ::= { USE #Beam MAPPING ORDERED VALUES WITH DER } #Beam ::= #INT (0..9)"),
+    Text("17.4.3", "a #TAG ::= { USE #INT MAPPING ORDERED VALUES WITH DER }", "#TAG has no values to map"),
+    Text("17.4.4", "a #Load ::= { USE #INT MAPPING ORDERED VALUES WITH b } b #BOOL ::= " + _SPACE, "which #INT does not lead to"),
+    Text("17.4.4", "a #Load ::= { USE #INT MAPPING ORDERED VALUES WITH b } b #INT ::= " + _SPACE),
+    Text("17.5.2", "a #Load ::= { ENCODE STRUCTURE { } WITH DER }", "is no structure of alternatives, of components"),
+    Text("17.5.2", "a #SEQUENCE ::= { ENCODE STRUCTURE { } WITH DER }", "is no structure of alternatives, of components"),
+    Text("17.5.2", "#Beam ::= [#TAG(1)] #Bar #Bar ::= [#TAG(2)] #CONCATENATION { } a #Beam ::= { ENCODE STRUCTURE { } WITH DER }",
+         "is no structure of alternatives, of components"),
+    Text("17.5.2", "#Beam ::= [#TAG(1)] #Part a #Beam ::= { ENCODE STRUCTURE { STRUCTURED WITH [USE-SET] c } WITH DER } c #SEQUENCE ::= { }"),
+    Text("17.5.3", "a #Part ::= { ENCODE STRUCTURE { number DER-b, at b } }", "stands where an encoding object is needed"),
+    Text("17.5.3", "a #Part ::= { ENCODE STRUCTURE { number n, at b } } n #INT ::= " + _SPACE + " b #SEQUENCE ::= { }",
+         "nothing encodes #SEQUENCE itself"),
+    Text("17.5.3", "a #Part ::= { ENCODE STRUCTURE { number n, at b STRUCTURED WITH b } } n #INT ::= " + _SPACE + " b #SEQUENCE ::= { }"),
+    Text("17.5.3", "#Beam ::= [#TAG(1)] #Part a #Beam ::= { ENCODE STRUCTURE { number n, at b STRUCTURED WITH b } } n #INT ::= "
+         + _SPACE + " b #SEQUENCE ::= { }", "nothing encodes the tag of"),
+    Text("17.5.5", "a #Part ::= { ENCODE STRUCTURE { STRUCTURED WITH b } WITH DER } b #REPETITION ::= { }", "does not lead to"),
+    Text("17.5.6", "a #Part ::= { ENCODE STRUCTURE { number USE-SET, at b STRUCTURED WITH b } } b #SEQUENCE ::= { }",
+         "number has USE-SET, and there is no set"),
+    Text("17.5.8", "a #Part ::= { ENCODE STRUCTURE { at USE-SET, number USE-SET } WITH DER }", "number is no component here, or not in its place"),
+    Text("17.5.8", "a #Part ::= { ENCODE STRUCTURE { at USE-SET, at USE-SET } WITH DER }", "at is no component here, or not in its place"),
+    Text("17.5.9", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET } WITH DER }", "hook has OPTIONAL-ENCODING if, and only if"),
+    Text("17.5.9", "a #Crane ::= { ENCODE STRUCTURE { load USE-SET OPTIONAL-ENCODING USE-SET } WITH DER }", "load has OPTIONAL-ENCODING if"),
+    Text("17.5.9", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING USE-SET } WITH DER }"),
+    Text("17.5.10", "a #Part ::= { ENCODE STRUCTURE { number n } } n #INT ::= " + _SPACE, "at has no encoding, and there is no set"),
+    Text("17.5.11", "a #Parts ::= { ENCODE STRUCTURE { item USE-SET } WITH DER }", "item is no component here"),
+    Text("17.5.11", "a #Parts ::= { ENCODE STRUCTURE { USE-SET } WITH DER }"),
+    Text("17.5.11", "#Row ::= #REPETITION { item #INT } a #Row ::= { ENCODE STRUCTURE { USE-SET } WITH DER }", "an encoding without a name"),
+    Text("17.5.12", "a #Lift ::= { ENCODE STRUCTURE { up [USE-SET] USE-SET } WITH DER }", "up has no tag, and an encoding for one is given"),
+    Text("17.5.12", "a #Lift ::= { ENCODE STRUCTURE { down l } WITH DER } l #Load ::= " + _PER, "down has a tag, which nothing encodes"),
+    Text("17.5.12", "a #Lift ::= { ENCODE STRUCTURE { down [t] l } WITH DER } l #Load ::= " + _PER + " t #TAG ::= " + _SPACE),
+    Text("17.5.12", "a #Lift ::= { ENCODE STRUCTURE { down USE-SET } WITH DER }"),
+    Text("17.5.13", "a #Lift ::= { ENCODE STRUCTURE { down [t] l } WITH DER } l #Load ::= " + _PER + " t #INT ::= " + _SPACE,
+         "which #TAG does not lead to"),
+    Text("17.5.14", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o } WITH DER } o #BOOL ::= " + _SPACE,
+         "which #OPTIONAL does not lead to"),
+    Text("17.5.16", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< reach >} } WITH DER } " + _THERE),
+    Text("17.5.16", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< number >} } WITH DER } " + _THERE,
+         "no component around this text is called number"),
+    Text("17.5.16", "a #Part ::= { ENCODE STRUCTURE { } WITH { o {< x >} } COMPLETED BY DER } " + _THERE),
+    Text("17.5.18", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< parts.number >} } WITH DER } " + _THERE),
+    Text("17.5.18", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< parts.at.x >} } WITH DER } " + _THERE),
+    Text("17.5.18", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< parts.x >} } WITH DER } " + _THERE,
+         "parts.x is no component"),
+    Text("17.5.18", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< load.x >} } WITH DER } " + _THERE,
+         "is no structure of alternatives, of components"),
+    Text("17.5.19", "a #Parts ::= { ENCODE STRUCTURE { } WITH { o {< number >} } COMPLETED BY DER } " + _THERE, "is called number"),
+    Text("17.5.19", "#Row ::= #REPETITION { #CONCATENATION { more #BOOL } } a #Row ::= { ENCODE STRUCTURE { } WITH { o {< more >} } "
+         "COMPLETED BY DER } " + _THERE),
+    Text("17.5.20", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< STRUCTURE >} } WITH DER } " + _THERE),
+    Text("17.5.20", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< OUTER >} } WITH DER } " + _THERE),
+    Text("17.5.20", "a #Lift ::= { ENCODE STRUCTURE { } WITH { o {< STRUCTURE >} } COMPLETED BY DER } " + _THERE,
+         "STRUCTURE names no structure of alternatives"),
+    Text("17.5.20", "a #OPTIONAL ::= o {< STRUCTURE >} " + _THERE, "STRUCTURE stands where no structure is being encoded"),
+    Text("17.6.1", "a #Load ::= { ENCODE-DECODE " + _PER + " DECODE AS IF " + _SPACE + " }"),
+    Text("17.6.1", "a #Load ::= { ENCODE-DECODE " + _PER + " DECODE AS IF b } b #BOOL ::= " + _SPACE, "does not lead to"),
+    Text("17.7.2", "a #Load ::= { OPTIONS { b, " + _PER + " } WITH c } b #INT ::= " + _SPACE + " c #CHOICE ::= { ALTERNATIVE }"),
+    Text("17.7.2", "a #Load ::= { OPTIONS { b } WITH c } b #BOOL ::= " + _SPACE + " c #CHOICE ::= { ALTERNATIVE }", "does not lead to"),
+    Text("17.7.3", "a #Load ::= { OPTIONS { b } WITH b } b #INT ::= " + _SPACE, "is not of the alternatives category"),
+    Text("17.7.3", "a {< REFERENCE:r >} #Load ::= { OPTIONS { b } WITH r } b #INT ::= " + _SPACE, "r is no encoding object"),
+    Text("17.8.1", "a #Load ::= NON-ECN-BEGIN { 2 1 9 } as the crane says NON-ECN-END"),
+    # 18: sets
+    Text("18.1.3", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { b | A } a #INT ::= b b #BOOL ::= b", "contains itself"),
+    Text("18.1.3", "A #ENCODINGS ::= { a } COMPLETED BY A a #INT ::= " + _SPACE, "contains itself"),
+    Text("18.1.3", "A {< REFERENCE:r >} #ENCODINGS ::= { a | A {< r >} } a #INT ::= " + _SPACE, "contains itself"),
+    Text("18.1.5", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { b } a #INT ::= " + _SPACE + " b #BOOL ::= " + _SPACE),
+    Text("18.1.5", "A {< REFERENCE:r >} #ENCODINGS ::= { r }", "r is no encoding object"),
+    Text("18.1.7", "A #ENCODINGS ::= { a | b } a #INT ::= " + _SPACE + " b #INT ::= " + _SPACE, "two objects of the class #INT"),
+    Text("18.1.7", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { a } a #INT ::= " + _SPACE, "two objects of the class #INT"),
+    Text("18.1.7", "A #ENCODINGS ::= { a | b } a #INT ::= " + _SPACE + " b #INTEGER ::= a"),
+    Text("18.1.7", "#Beam ::= #INT A #ENCODINGS ::= { a | b } a #INT ::= " + _SPACE + " b #Beam ::= " + _SPACE),
+    Text("18.1.7", "A #ENCODINGS ::= { a } a #TRANSFORM ::= { INT-TO-INT negate:value }", "which no set has"),
+    Text("18.1.7", "A #ENCODINGS ::= { a } a #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 }", "which no set has"),
+    Text("18.1.7", "A #ENCODINGS ::= { a } a #OUTER ::= { ALIGNMENT reset }"),
+    # C: parameters and what stands for them
+    Text("C.1", "a {< REAL:x >} #Load ::= " + _PER, "a dummy parameter of the type REAL is not read"),
+    Text("C.1", "a {< #Barge:x >} #Load ::= x", "#Barge is neither defined nor imported here"),
+    Text("C.1", "a {< #INT:x >} #Load ::= x b #Load ::= a {< " + _SPACE + " >}"),
+    Text("C.1", "a {< #INT:x >} #Crane ::= x", "which Harbour.#Crane does not lead to"),
+    Text("C.2", "a {< #Load >} #Load ::= " + _PER + " b #BOOL ::= a {< #BOOL >}"),
+    Text("C.2", "a {< #Any >} #Any ::= " + _PER + " b #Load ::= a {< #Load >}"),
+    Text("C.2", "a {< #Any >} #Any ::= " + _PER + " b #Load ::= a {< #BOOL >}", "which Harbour.#Load does not lead to"),
+    Text("C.3", "a {< #X >} #Load ::= " + _PER + " b #Load ::= a", "a takes 1 parameters, and 0 are given"),
+    Text("C.3", "a #Load ::= " + _PER + " b #Load ::= a {< #INT >}", "a takes no parameters, and 1 are given"),
+    Text("C.3", "a {< #X >} #Load ::= " + _PER + " b #Load ::= a {< #INT, #INT >}", "a takes 1 parameters, and 2 are given"),
+    Text("C.3", "a #Load ::= b a {< #X >} #Load ::= b b #Load ::= " + _PER, "a is defined twice"),
+    Text("C.3", "a #Load {< #INT >} ::= " + _PER, "#Load takes no parameters"),
+    Text("C.3", "a {< #X >} #X {< #INT >} ::= " + _PER, "is a dummy parameter and takes none itself"),
+    Text("C.3", linked("EXPORTS a {< >}; a {< #X >} #X ::= " + _PER) + also("IMPORTS a {< >} FROM Yard; b #INT ::= a {< #INT >}")),
+    Text("C.3", linked("a #INT ::= " + _PER) + also("IMPORTS a {< >} FROM Yard; b #INT ::= a"), "where it has no parameters"),
+    Text("C.4", "a {< #INT:x >} #Load ::= x b #Load ::= a {< 5 >}", "stands where an encoding object is needed"),
+    Text("C.4", "a {< #INT:x >} #Load ::= x b #Load ::= a {< c >} c #BOOL ::= " + _SPACE, "which #INT does not lead to"),
+    Text("C.4", "a {< #X >} #X ::= " + _PER + " b #Load ::= a {< b >}", "stands where a class is needed"),
+    Text("C.4", "a {< #ENCODINGS:X >} #Load ::= { ENCODE WITH X } b #Load ::= a {< DER >} c #Load ::= a {< { d } >} d #INT ::= " + _SPACE),
+    Text("C.4", "a {< #ENCODINGS:X >} #Load ::= { ENCODE WITH X } b #Load ::= a {< #INT >}", "stands where an encoding object set is needed"),
+    Text("C.4", "a {< #INT:B >} #Load ::= { ENCODE WITH B }", "B is no set of encoding objects"),
+    Text("C.4", "a {< INTEGER:n >} #Crane ::= { ENCODE STRUCTURE { load b {< { n, n } >} } WITH DER } b {< INTEGER:n >} #Load ::= "
+         "{ USE #INT MAPPING ORDERED VALUES WITH c {< { n, n } >} } c {< INTEGER:n >} #INT ::= " + _SPACE + " d #Crane ::= a {< 1 >}"),
+    Text("C.4", "a {< INTEGER:n >} #INT ::= { USE #INT MAPPING ORDERED VALUES WITH a {< { n, n } >} } b #INT ::= a {< 1 >}",
+         "a value of more than 10000 items"),
+    Text("C.4", "a {< #INT:o >} #INT ::= { USE #INT MAPPING ORDERED VALUES WITH a {< { ENCODE WITH { o } } >} } b #INT ::= a {< c >} "
+         "c #INT ::= " + _SPACE, "a definition without an end"),
+    Text("C.4", "a {< REFERENCE:x >} #OPTIONAL ::= b {< x >} b {< REFERENCE:y >} #OPTIONAL ::= { PRESENCE USING y }"),
+    Text("C.4", "a {< REFERENCE:x >} #OPTIONAL ::= b {< x.y >} b {< REFERENCE:y >} #OPTIONAL ::= { PRESENCE USING y }",
+         "x.y is no reference to a component"),
+    Text("C.4", "a {< #INT:x >} #OPTIONAL ::= b {< x >} b {< REFERENCE:y >} #OPTIONAL ::= { PRESENCE USING y }",
+         "x is no reference to a component"),
+    Text("C.4", "a {< REFERENCE:x >} #INT ::= x", "is a list of objects or a class, where one object stands"),
+    Text("C.4", "a {< REFERENCE:x >} #Load ::= " + _PER + " b #Load ::= a {< OUTER, OUTER >}", "a takes 1 parameters, and 2"),
+    Text("C.4", "a {< #TRANSFORM:t >} #Load ::= " + _PER + " b #Load ::= a {< { { INT-TO-INT negate:value }, u } >} u #TRANSFORM ::= { INT-TO-INT negate:value }"),
+    Text("C.4", "a {< INTEGER:n >} #INT ::= { ENCODING-SPACE SIZE n } b #INT ::= a {< 8 >} c {< INTEGER:m >} #INT ::= a {< m >}"),
+    Text("C.4", "a {< #X >} #X ::= b {< #Wrap {< #X >} >} b {< #X >} #X ::= a {< #X >} #Wrap {< #X >} ::= #SEQUENCE { x #X } c #INT ::= a {< #INT >}",
+         "does not lead to"),
+    Text("C.4", "a {< #X >} #X ::= { ENCODE STRUCTURE { x b {< #Wrap {< #X >} >} } WITH DER } b {< #X >} #X ::= " + _PER + " #Wrap {< #X >} ::= #SEQUENCE { x #X }"),
+    Text("3.2.40", "#Beam {< #X >} ::= #SEQUENCE { x #X, more #Beam {< #Wrap {< #X >} >} OPTIONAL-ENCODING #OPTIONAL } "
+         "#Wrap {< #X >} ::= #SEQUENCE { x #X } #Bar ::= #Beam {< #INT >}", "a definition without an end"),
+)  # fmt: skip
+
+
+# --- the structures that types generate: clauses 11 and 15 --------------------------------------------------------------
+
+
+class Made(NamedTuple):
+    """What a type of an ASN.1 module generates: `types` are its assignments, and `text` is the structure of the first of
+    them, each class with its module before it (`ecn_structure.shown`), or a part of what the refusal says."""
+
+    clause: str
+    types: str
+    text: str
+
+
+#: Table 2 (11.2.2): the notation of each type, its class and the primitive class at the end.
+TABLE_2 = (
+    ("BIT STRING", "#BIT-STRING", "#BITS"),
+    ("BOOLEAN", "#BOOLEAN", "#BOOL"),
+    ("CHOICE { a NULL }", "#CHOICE", "#ALTERNATIVES"),
+    ("ENUMERATED { a }", "#ENUMERATED", "#INT"),
+    ("INTEGER", "#INTEGER", "#INT"),
+    ("NULL", "#NULL", "#NUL"),
+    ("OBJECT IDENTIFIER", "#OBJECT-IDENTIFIER", "#OBJECT-IDENTIFIER"),
+    ("OCTET STRING", "#OCTET-STRING", "#OCTETS"),
+    ("REAL", "#REAL", "#REAL"),
+    ("RELATIVE-OID", "#RELATIVE-OID", "#OBJECT-IDENTIFIER"),
+    ("SEQUENCE { }", "#SEQUENCE", "#CONCATENATION"),
+    ("SEQUENCE OF NULL", "#SEQUENCE-OF", "#REPETITION"),
+    ("SET { }", "#SET", "#CONCATENATION"),
+    ("SET OF NULL", "#SET-OF", "#REPETITION"),
+    ("TIME", "#TIME", "#TIME"),
+    ("DATE", "#DATE", "#TIME"),
+    ("TIME-OF-DAY", "#TIME-OF-DAY", "#TIME"),
+    ("DATE-TIME", "#DATE-TIME", "#TIME"),
+    ("DURATION", "#DURATION", "#TIME"),
+    ("CHARACTER STRING", "#CHARACTER-STRING", "#CONCATENATION"),
+    ("EMBEDDED PDV", "#EMBEDDED-PDV", "#CONCATENATION"),
+    *(
+        (name, f"#{name}", "#CHARS")
+        for name in """GeneralizedTime UTCTime ObjectDescriptor BMPString GeneralString GraphicString IA5String
+        NumericString PrintableString TeletexString UniversalString UTF8String VideotexString VisibleString""".split()
+    ),
+    ("T61String", "#TeletexString", "#CHARS"),
+    ("ISO646String", "#VisibleString", "#CHARS"),
+)
+
+STRUCTURES = (
+    # 11.3.4.1: what is done once
+    Made("11.3.4.1 a", "A INTEGER ::= { 2 | 7 }", "#INTEGER (2..7)"),
+    Made("11.3.4.1 b", "A ::= INSTANCE OF TYPE-IDENTIFIER",
+         "#SEQUENCE { type-id #OBJECT-IDENTIFIER, value [#TAG(0)] #OPEN-TYPE }"),
+    Made("11.3.4.1 c", "A ::= SEQUENCE { a o.&Of } C ::= CLASS { &Of } o C ::= { &Of INTEGER (0..3) }",
+         "#SEQUENCE { a #INTEGER (0..3) }"),
+    Made("11.3.4.1 e", "A ::= [1] [2] [3] INTEGER", "[#TAG(1)] #INTEGER"),
+    Made("11.3.4.1 e", "A ::= [1] B B ::= [2] INTEGER", "[#TAG(1)] M.#B"),
+    # 11.3.4.2: what is done until nothing is left of it
+    Made("11.3.4.2 a", "A ::= SEQUENCE { a P { B } } B ::= NULL P {X} ::= [4] SEQUENCE { x X }",
+         "#SEQUENCE { a [#TAG(4)] #SEQUENCE { x M.#B } }"),
+    Made("11.3.4.2 a", "A ::= SEQUENCE { a [7] P { B }, b P { B }, c P { NULL }, d Q { 5 } } B ::= NULL P {X} ::= [4] X "
+         "Q {INTEGER:n} ::= D (0..n) D ::= INTEGER",
+         "#SEQUENCE { a [#TAG(7)] M.#B, b [#TAG(4)] M.#B, c [#TAG(4)] #NULL, d M.#D (0..5) }"),
+    Made("11.3.4.2 a", "A ::= P { B } B ::= NULL P {X} ::= [4] SEQUENCE { x X }", "[#TAG(4)] #SEQUENCE { x M.#B }"),
+    Made("11.3.4.2 b", "A ::= SEQUENCE { a NULL, COMPONENTS OF B, c NULL } B ::= SEQUENCE { b [2] D, ..., e D } D ::= NULL",
+         "#SEQUENCE { a #NULL, b [#TAG(2)] M.#D, c #NULL }"),
+    Made("11.3.4.2 c", "A ::= SEQUENCE { a b < B } B ::= CHOICE { a NULL, b [2] D } D ::= NULL",
+         "#SEQUENCE { a [#TAG(2)] M.#D }"),
+    # 11.3.4.3: named numbers, constraints, tags, OPTIONAL and DEFAULT
+    Made("11.3.4.3 a", "A ::= INTEGER { one(1), two(2) }", "#INTEGER"),
+    Made("11.3.4.3 b", "A ::= BIT STRING { one(1), two(2) }", "#BIT-STRING"),
+    Made("11.3.4.3 c", "A ::= INTEGER (3..MAX)", "#INTEGER (3..MAX)"),
+    Made("11.3.4.3 c", "A ::= INTEGER (MIN..3)", "#INTEGER (MIN..3)"),
+    Made("11.3.4.3 c", "A ::= INTEGER (0 | 3 | 5) (0 | 3)", "#INTEGER (0..3)"),
+    Made("11.3.4.3 c", "A ::= INTEGER (CONSTRAINED BY { })", "#INTEGER"),
+    Made("11.3.4.3 c", "A ::= B (3..4) B ::= INTEGER (2..9)", "M.#B (3..4)"),
+    Made("11.3.4.3 c", "A ::= OCTET STRING (SIZE (1..5))", "#OCTET-STRING (SIZE (1..5))"),
+    Made("11.3.4.3 c", 'A ::= IA5String (FROM ("a".."f")) (SIZE (4))', "#IA5String (SIZE (4))"),
+    Made("11.3.4.3 c", "A ::= UTF8String (SIZE (4))", "#UTF8String"),
+    Made("11.3.4.3 c", "A ::= SEQUENCE (SIZE (0..4)) OF b B B ::= NULL", "#SEQUENCE-OF { b M.#B } (SIZE (0..4))"),
+    Made("11.3.4.3 c", "A ::= SEQUENCE { a SET OF B (SIZE (2)) } B ::= OCTET STRING",
+         "#SEQUENCE { a #SET-OF { M.#B (SIZE (2)) } }"),
+    Made("11.3.4.3 d", "A ::= OCTET STRING (CONTAINING B) B ::= SEQUENCE { b NULL }", "#OCTET-STRING CONTAINING M.#B"),
+    Made("11.3.4.3 d", "A ::= OCTET STRING (ENCODED BY { 2 1 1 })", "#OCTET-STRING"),
+    Made("11.3.4.3 d", "A ::= C C ::= BIT STRING (CONTAINING SEQUENCE { b [3] NULL })",
+         "M.#C CONTAINING #SEQUENCE { b [#TAG(3)] #NULL }"),
+    Made("11.3.4.3 e", "A ::= SEQUENCE { a NULL, b B } B ::= CHOICE { a NULL, b NULL }", "#SEQUENCE { a #NULL, b M.#B }"),
+    Made("11.3.4.3 f", "A ::= [APPLICATION 9] NULL", "[#TAG(9)] #NULL"),
+    Made("11.3.4.3 g", "A ::= SEQUENCE { a INTEGER DEFAULT 5, b NULL OPTIONAL }",
+         "#SEQUENCE { a #INTEGER OPTIONAL-ENCODING #OPTIONAL, b #NULL OPTIONAL-ENCODING #OPTIONAL }"),
+    # 11.3.4.4: enumerations, open types, extensions
+    Made("11.3.4.4 a", "A ::= ENUMERATED { a, b(7), c, ..., d }", "#ENUMERATED (0..7)"),
+    Made("11.3.4.4 a", "A ::= ENUMERATED { a, b, ..., c(12) }", "#ENUMERATED (0..12)"),
+    Made("11.3.4.4 b", "A ::= SEQUENCE { a C.&id, b C.&Type } C ::= CLASS { &id INTEGER, &Type }",
+         "#SEQUENCE { a #INTEGER, b #OPEN-TYPE }"),
+    Made("11.3.4.4 c", "A ::= SEQUENCE { a NULL, ..., [[ b NULL, c NULL ]], d NULL, ..., e NULL }",
+         "#SEQUENCE { a #NULL, b #NULL, c #NULL, d #NULL, e #NULL }"),
+    Made("11.3.4.4 c", "A ::= CHOICE { a NULL, ..., [[ b NULL ]] }", "#CHOICE { a #NULL, b #NULL }"),
+    Made("11.3.4.4 d", "A ::= INTEGER (0..7, ..., 8..99)", "#INTEGER (0..7)"),
+    # 11.4: names
+    Made("11.4.2 c", "A ::= SEQUENCE { b B, c SEQUENCE OF A } B ::= BOOLEAN", "#SEQUENCE { b M.#B, c #SEQUENCE-OF { M.#A } }"),
+    Made("11.4.3", "A ::= SEQUENCE { a EMBEDDED PDV, b EXTERNAL }", "#SEQUENCE { a #EMBEDDED-PDV, b #EXTERNAL }"),
+    # 1: what the Recommendation does not encode
+    Made("1", "A ::= OID-IRI", "has no encoding class"),
+    Made("1", "A ::= SEQUENCE { a RELATIVE-OID-IRI }", "has no encoding class"),
+)  # fmt: skip
+
+
+class Changed(NamedTuple):
+    """The structure called `name` that the renames clause of `text` generates, or what a name of the module leads to."""
+
+    clause: str
+    text: str
+    name: str
+    shown: str
+
+
+CHANGES = (
+    Changed("15.1.12", "RENAMES GENERATES FROM Harbour;", "#Parts", "#SEQUENCE-OF { Yard(Harbour).#Part } (SIZE (0..31))"),
+    Changed("15.1.14", "RENAMES GENERATES FROM Pier;", "#Berth",
+            "#SEQUENCE { load Harbour.#Load (0..1000), crane Harbour.#Crane, part Harbour.#Part }"),
+    Changed("15.1.14", "RENAMES GENERATES FROM Pier GENERATES FROM Harbour;", "#Berth",
+            "#SEQUENCE { load Yard(Harbour).#Load (0..1000), crane Yard(Harbour).#Crane, part Yard(Harbour).#Part }"),
+    Changed("15.2.2", "RENAMES #Load AS #Mine IN ALL FROM Harbour; #Mine ::= #Load", "#Crane",
+            "#SEQUENCE { reach #INTEGER (0..63), load Yard.#Mine (0..1000), hook #BOOLEAN OPTIONAL-ENCODING #OPTIONAL, "
+            "parts Yard(Harbour).#Parts (SIZE (0..31)) }"),
+    Changed("15.2.2", "RENAMES #Load AS #Mine IN ALL FROM Harbour; #Mine ::= #Load", "#Lift",
+            "#CHOICE { up #BOOLEAN, down [#TAG(5)] Yard.#Mine (0..1000) }"),
+    Changed("15.2.2", "RENAMES #TAG AS #Mark IN ALL FROM Harbour; #Mark ::= #TAG", "#Lift",
+            "#CHOICE { up #BOOLEAN, down [Yard.#Mark(5)] Yard(Harbour).#Load (0..1000) }"),
+    Changed("15.2.2", "RENAMES #OPTIONAL AS #Maybe IN #Crane FROM Harbour; #Maybe ::= #OPTIONAL", "#Crane",
+            "#SEQUENCE { reach #INTEGER (0..63), load Yard(Harbour).#Load (0..1000), hook #BOOLEAN OPTIONAL-ENCODING "
+            "Yard.#Maybe, parts Yard(Harbour).#Parts (SIZE (0..31)) }"),
+    Changed("15.2.2", "RENAMES #Part AS #Mine IN #Sealed FROM Harbour; #Mine ::= #Part", "#Sealed",
+            "#OCTET-STRING CONTAINING Yard.#Mine"),
+    Changed("15.3.2", "RENAMES #Load AS #Mine IN #Twin FROM Harbour; #Mine ::= #Load", "#Lift",
+            "#CHOICE { up #BOOLEAN, down [#TAG(5)] Yard(Harbour).#Load (0..1000) }"),
+    Changed("15.3.2", "RENAMES #Load AS #Mine IN #Twin FROM Harbour; #Mine ::= #Load", "#Twin",
+            "#SEQUENCE { one Yard.#Mine (0..1000), two Yard.#Mine (0..1000) }"),
+    Changed("15.3.3", "RENAMES #INTEGER AS #Mine IN #Part.at FROM Harbour; #Mine ::= #INTEGER", "#Part",
+            "#SEQUENCE { number #INTEGER (0..255), at #SEQUENCE { x Yard.#Mine, y Yard.#Mine } }"),
+    Changed("15.3.3", "RENAMES #OPTIONAL AS #Maybe IN #Crane.hook FROM Harbour; #Maybe ::= #OPTIONAL", "#Crane",
+            "#SEQUENCE { reach #INTEGER (0..63), load Yard(Harbour).#Load (0..1000), hook #BOOLEAN OPTIONAL-ENCODING "
+            "Yard.#Maybe, parts Yard(Harbour).#Parts (SIZE (0..31)) }"),
+    Changed("15.3.7", "RENAMES #INTEGER AS #Mine IN #Part EXCEPT #Part.at.y FROM Harbour; #Mine ::= #INTEGER", "#Part",
+            "#SEQUENCE { number Yard.#Mine (0..255), at #SEQUENCE { x Yard.#Mine, y #INTEGER } }"),
+    Changed("15.3.7", "RENAMES #INTEGER AS #Mine IN ALL EXCEPT #Part FROM Harbour; #Mine ::= #INTEGER", "#Part",
+            "#SEQUENCE { number #INTEGER (0..255), at #SEQUENCE { x #INTEGER, y #INTEGER } }"),
+    Changed("15.3.7", "RENAMES #INTEGER AS #Mine IN ALL EXCEPT #Part FROM Harbour; #Mine ::= #INTEGER", "#Load",
+            "Yard.#Mine (0..1000)"),
+    Changed("16.1.2", "#Beam ::= #CONCATENATION { a [#TAG(3)] #Bar, b #Row OPTIONAL-ENCODING #OPTIONAL } #Bar ::= #INT (0..5) "
+            "#Row ::= #REPETITION { #BITS (SIZE (3)) } (SIZE (1..4))", "#Beam",
+            "#CONCATENATION { a [#TAG(3)] Yard.#Bar, b Yard.#Row OPTIONAL-ENCODING #OPTIONAL }"),
+    Changed("C.2", "#Beam {< #X >} ::= #SEQUENCE { x #X, y #REPETITION { #X } } #Bar ::= #Beam {< #Load >}", "#Bar",
+            "Yard.#Beam {< Harbour.#Load >}"),
+)  # fmt: skip
+
+#: What a set of a module holds: the object of each class that it lists, or the rule whose object it has.
+SETS = (
+    ("13.2.3", "A #ENCODINGS ::= { a } COMPLETED BY { b | c } a #INT ::= " + _SPACE + " b #INT ::= " + _SPACE
+     + " c #BOOL ::= " + _SPACE, {"#INT": "Yard.a", "#BOOL": "Yard.c"}),
+    ("13.2.3", "A #ENCODINGS ::= DER COMPLETED BY { b } b #BOOLEAN ::= " + _SPACE,
+     {"#BOOLEAN": "DER #BOOLEAN", "#INT": "built-in #INT", "#PAD": None}),
+    ("13.2.3", "A #ENCODINGS ::= { b } COMPLETED BY CER b #PAD ::= " + _SPACE, {"#PAD": "Yard.b", "#TAG": "CER #TAG"}),
+    ("18.1.5", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { b } a #INT ::= " + _SPACE + " b #BOOL ::= " + _SPACE,
+     {"#INT": "Yard.a", "#BOOL": "Yard.b"}),
+    ("18.1.7", "#Beam ::= #INT A #ENCODINGS ::= { a | b } a #INT ::= " + _SPACE + " b #Beam ::= " + _SPACE,
+     {"#INT": "Yard.a", "#Beam": "Yard.b"}),
+    ("18.2.4", "A #ENCODINGS ::= PER-BASIC-ALIGNED", {
+        "#INTEGER": "PER-BASIC-ALIGNED #INTEGER", "#INT": "built-in #INT", "#BOOL": "built-in #BOOL",
+        "#NUL": "built-in #NUL", "#CHARS": "built-in #CHARS", "#OCTETS": "built-in #OCTETS", "#BITS": "built-in #BITS",
+        "#CONCATENATION": "built-in #CONCATENATION", "#ALTERNATIVES": None, "#REPETITION": None, "#PAD": None,
+        "#TAG": "PER-BASIC-ALIGNED #TAG", "#OPTIONAL": "PER-BASIC-ALIGNED #OPTIONAL",
+        "#OPEN-TYPE": "PER-BASIC-ALIGNED #OPEN-TYPE", "#EXTERNAL": "PER-BASIC-ALIGNED #EXTERNAL", "#OUTER": None}),
+    ("C.4", "A #ENCODINGS ::= B {< DER, a >} B {< #ENCODINGS:X, #INT:y >} #ENCODINGS ::= { y } COMPLETED BY X a #INT ::= "
+     + _SPACE, {"#INT": "Yard.a", "#BOOL": "built-in #BOOL", "#NULL": "DER #NULL"}),
 )  # fmt: skip

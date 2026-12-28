@@ -1050,8 +1050,8 @@
    "label": "XR-145 what a name is looked up in counted",
    "expects": "test_what_the_definitions_of_a_module_stand_for",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        names, passed, owner, found = self._shared.names, {}, self, (None, \"\", None, \"\")\n        with self._counted(again=True):\n",
-   "new": "        names, passed, owner, found = self._shared.names, {}, self, (None, \"\", None, \"\")\n        with self._counted():\n"
+   "old": "        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, \"\", \"\")\n        with self._counted(again=True):\n",
+   "new": "        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, \"\", \"\")\n        with self._counted():\n"
   },
   {
    "label": "XR-146 an inventory without what the objects of a table call their types",

@@ -2,16 +2,34 @@
 
 `asn1_x692_rules` has the rows. The notation is asked here: what each row of it is, that a module's canonical text reads
 back as the same tree and is its own canonical text, for the rows and for trees made at random, and that a text one item
-away from a module is a module or refused, and nothing else.
+away from a module is a module or refused, and nothing else. Then what the names stand for: the verdict of each row, the
+structures that types and renames clauses generate, and what sets hold.
 """
 
 from __future__ import annotations
 
+import functools
 import random
+from dataclasses import replace
 
 from bcir.asn1 import ecn_notation as notation
 from bcir.asn1.ecn_classes import BOUNDED, BUILTIN, SIZED
-from bcir.tests.asn1_x692_rules import NOTATION, edm
+from bcir.asn1.ecn_generated import Implicit
+from bcir.asn1.ecn_spec import LinkError, link
+from bcir.asn1.ecn_structure import shown
+from bcir.frontends.asn1 import compile_module, lower_modules, parse_module
+from bcir.tests.asn1_x692_rules import (
+    CHANGES,
+    HARBOUR,
+    LINK,
+    NOTATION,
+    PIER,
+    SETS,
+    STRUCTURES,
+    TABLE_2,
+    edm,
+    linked,
+)
 
 
 def _read(text: str, **options):
@@ -358,3 +376,174 @@ def test_a_text_one_item_away_is_a_module_or_refused():
                 taken += 1
                 _is_itself(got)
     assert taken > 100, taken
+
+
+# --- what the names stand for ---------------------------------------------------------------------------------
+
+
+@functools.lru_cache(maxsize=1)
+def _ports() -> tuple:
+    nodes = {node.name: node for node in map(parse_module, (HARBOUR, PIER))}
+    return tuple(lower_modules(nodes).values())
+
+
+def _implicit(types: str):
+    module = compile_module(f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN {types} END")
+    return Implicit([module]).of(module, "A")
+
+
+def test_each_rule_of_the_names_gives_its_verdict():
+    for row in LINK:
+        try:
+            link(linked(row.text), _ports())
+            got = None
+        except notation.EcnError as refusal:
+            got = str(refusal)
+        if row.refused is None:
+            assert got is None, (row, got)
+        else:
+            assert got is not None and row.refused in got, (row, got)
+
+
+def test_an_error_of_a_specification_says_which_assignment_has_it():
+    text = linked("a #Load ::= b b #INT ::= { ENCODE WITH { c } }")
+    try:
+        link(text, _ports())
+    except LinkError as refusal:
+        assert str(refusal).startswith("Yard.b: c is neither defined"), refusal
+    else:
+        raise AssertionError("a name that nothing defines was taken")
+
+
+def _refusal(what, *arguments) -> str:
+    try:
+        what(*arguments)
+    except notation.EcnError as refusal:
+        return str(refusal)
+    raise AssertionError(f"{what} takes {arguments}")
+
+
+def test_modules_that_are_not_at_hand_are_named():
+    harbour, pier = _ports()
+    assert "two ASN.1 modules are called Harbour" in _refusal(Implicit, (harbour, replace(harbour)))
+    lost = lower_modules({"Pier": pier.node}, {"Harbour": harbour.module})["Pier"]
+    berth = Implicit([lost]).of(lost, "Berth").node()
+    assert "assigns the type Load is not at hand" in _refusal(lambda: berth.parts)
+    spec = link(linked("#Beam ::= #INT"), _ports())
+    assert "there is no such module among Yard" in _refusal(spec.structure, "Shed", "#Beam")
+    assert "Bay is neither defined nor imported" in _refusal(spec.set, "Yard", "Bay")
+
+
+def test_each_type_generates_the_class_of_table_2():
+    for text, name, primitive in TABLE_2:
+        node = _implicit(f"A ::= {text}").node()
+        end = node
+        while end.beneath() is not None:
+            end = end.beneath()
+        assert (node.cls.name, end.cls.name) == (name, primitive), text
+
+
+def test_types_generate_the_structures_of_clause_11():
+    for row in STRUCTURES:
+        try:
+            got = shown(_implicit(row.types).node())
+        except notation.EcnError as refusal:
+            assert row.text in str(refusal) and "#" not in row.text, (row, refusal)
+        else:
+            assert got == row.text, (row, got)
+
+
+def test_the_structure_of_a_recursive_type_is_a_finite_graph():
+    """An instance of a parameterized type is written in full (11.3.4.2 a), also one within itself."""
+    for types in (
+        "A ::= SEQUENCE { a P { INTEGER } } P {X} ::= SEQUENCE { x X, p P {X} OPTIONAL }",
+        "A ::= CHOICE { a A, b SEQUENCE OF A, c OCTET STRING (CONTAINING A), d NULL }",
+    ):
+        seen, waiting = {}, [_implicit(types).node()]
+        while waiting:
+            node = waiting.pop()
+            if node is None or id(node) in seen:
+                continue
+            seen[id(node)] = node
+            waiting += [node.element, node.contents, node.beneath()]
+            waiting += [part.node for part in node.parts or ()]
+        assert len(seen) < 60, (types, len(seen))
+
+
+def test_a_renames_clause_generates_the_structures_of_clause_15():
+    for row in CHANGES:
+        spec = link(linked(row.text), _ports())
+        got = shown(spec.structure("Yard", row.name).node())
+        assert got == row.shown, (row, got)
+
+
+def test_a_set_holds_one_object_of_each_class():
+    for clause, text, holds in SETS:
+        objects = link(linked(text), _ports()).set("Yard", "A").objects
+        got = {cls.name: str(one) for cls, one in objects.items()}
+        assert {name: got.get(name) for name in holds} == holds, (clause, text, got)
+        if len(got) < 10:
+            assert set(got) == set(holds), (clause, text, got)
+
+
+def test_the_built_in_sets_share_the_objects_of_the_simple_classes():
+    spec = link("Yard ENCODING-DEFINITIONS ::= BEGIN END")
+    sets = [spec.set("Yard", name).objects for name in sorted(notation.BUILTIN_SETS)]
+    assert len(sets) == 7
+    classes = {cls.name: cls for cls in sets[0]}
+    for name, cls in classes.items():
+        same = len({id(one[cls]) for one in sets}) == 1
+        simple = name in "#INT #BOOL #NUL #CHARS #OCTETS #BITS #CONCATENATION".split()
+        assert same == simple, name
+
+
+def test_actual_parameters_have_bounds():
+    """A definition that has an end is refused where it goes deeper, or makes more of a value, than BCIR's bounds."""
+    for deep, refused in ((60, None), (70, "a definition without an end")):
+        named = "#Same {< #X >} ::= #X #Deep ::= " + "#Same {< " * deep + "#INT" + " >}" * deep
+        _held_to(named, refused)
+    for times, refused in ((10, None), (15, "a value of more than 10000 items")):
+        text = f"a{times} {{< INTEGER:n >}} #INT ::= {{ ENCODING {{ n }} }} "
+        for i in range(times):
+            text += (
+                f"a{i} {{< INTEGER:n >}} #INT ::= {{ USE #INT MAPPING ORDERED VALUES WITH "
+                f"a{i + 1} {{< {{ n, n }} >}} }} "
+            )
+        _held_to(text + "a #INT ::= a0 {< 1 >}", refused)
+
+
+def _held_to(body: str, refused: str | None) -> None:
+    try:
+        link(linked(body), _ports())
+    except LinkError as refusal:
+        assert refused is not None and refused in str(refusal), refusal
+    else:
+        assert refused is None, refused
+
+
+def test_a_reference_of_a_structure_within_itself_means_the_right_one():
+    """An object that hands a component of its structure to itself beneath: each level names the one above it, and the
+    objects are finitely many."""
+    text = linked(
+        "IMPORTS #Chain FROM Chains; "
+        "link {< REFERENCE:above >} #Chain ::= { ENCODE STRUCTURE { "
+        "next link {< here >} OPTIONAL-ENCODING there {< above >} } WITH DER } "
+        "there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY field-to-be-used USING r } "
+        "first #Chain ::= link {< OUTER >}"
+    )
+    chains = compile_module(
+        "Chains DEFINITIONS AUTOMATIC TAGS ::= BEGIN "
+        "Chain ::= SEQUENCE { here BOOLEAN, next Chain OPTIONAL } END"
+    )
+    spec = link(text, [chains])
+    one = spec.modules["Yard"].made(spec.modules["Yard"].assigned["first"], {}).base()
+    objects, outer = [], None
+    for _ in range(6):
+        objects.append(one)
+        body = one.body()
+        _tag, beneath, optional = body.parts[1]
+        above = optional.scope.env["r"]
+        assert above.frame is outer and above.frame is not body.frame
+        assert above.path == (() if outer is None else (0,))
+        one, outer = beneath.base(), body.frame
+    assert len({id(o) for o in objects}) == 3 and objects[1] is objects[3] is objects[5]
