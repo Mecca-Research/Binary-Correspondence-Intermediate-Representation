@@ -257,11 +257,17 @@ if answer.status == "ambiguous":
   Oversized input, malformed UTF-8, control bytes outside TAB/CR/LF,
   digest differences and empty captures fail publication. The batch
   publishes through one compare-and-swap on the source registry.
-- ASCII sentence punctuation, U+0589, U+10FB, Hebrew sof pasuq U+05C3
-  and Arabic U+061B, U+061F and U+06D4 delimit excerpts when followed
-  by whitespace. U+060C separates terms within a passage. Retrieval,
-  quoted order and source spans always use logical text. The display
-  permutation and mirrored glyphs never replace the captured bytes.
+- ASCII sentence punctuation, U+0589, U+10FB, Hebrew sof pasuq U+05C3,
+  Arabic U+061B, U+061F and U+06D4, and Syriac U+0700–U+0702 delimit
+  excerpts when followed by whitespace. U+060C separates terms within
+  a passage. Retrieval, quoted order and source spans always use
+  logical text. The display permutation and mirrored glyphs never
+  replace the captured bytes. [Thaana notices](thaana_notices.py) keep
+  short and long vowels distinct. Omitting sukun changes the search key.
+  [NKo notices](nko_notices.py) match canonically reordered marks while
+  retaining the original byte span. A missing tone, reversed digits or
+  ASCII substitutes change the key. U+07F8 separates terms and U+07F9
+  ends a segment before whitespace.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

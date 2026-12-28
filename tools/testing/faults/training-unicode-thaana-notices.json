@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "thaana-notices"
+  ],
+  "faults": [
+    {
+      "expects": "thaana-notices",
+      "label": "collapse vowel length",
+      "new": "yield word.replace(\"\u07a7\", \"\u07a6\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "thaana-notices",
+      "label": "drop sukun from a source or query",
+      "new": "yield word.replace(\"\u07b0\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "thaana-notices",
+      "label": "ignore negation",
+      "new": "if t not in STOP and t != \"\u0782\u07ab\u0782\u07b0\"",
+      "old": "if t not in STOP",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

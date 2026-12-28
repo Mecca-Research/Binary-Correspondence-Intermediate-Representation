@@ -146,8 +146,27 @@ ARABIC = ("أريحا", "القاهرة", "دِمَشْق", "عمان", "الق�
 BIDIRECTIONAL = ("יפוبابA", "بابיפוA", "Aיפוباب", "Aبابיפו")
 
 
+# Constructed labels. Include two combining classes, Dalath/Rish and Supplement letters.
+SYRIAC = ("ܒ\u0730\u0731ܐ", "ܐܘܪܗܝ", "ܢܨܝܒܝܢ", "ܕܐ", "ܪܐ", "ܫܠܡܐ", "ܒࡨܐ", "ࡠܐ")
+
+
+# Marked Thaana labels. The two vowel lengths and sukun remain distinct in NFC.
+THAANA = ("ދިވެހި", "މާލެ", "އައްޑޫ", "ރާއްޖެ", "ހަ", "ހާ", "ފުވައްމުލައް", "ޱި")
+
+
+# Constructed NKo labels. The first label has a high tone before a lower-CCC
+# nasalization sign. Source order survives even when the query uses NFC.
+NKO = ("ߞ߲߫ߏ", "ߒߞߏ", "ߡߊ߬ߟߌ", "ߓߡߊߞߐ", "ߞߊ߲", "ߞߺߊ", "ߛߎ߬ߞߎ߫", "ߞ߽ߊ")
+NKO_DIGITS = str.maketrans("0123456789", "߀߁߂߃߄߅߆߇߈߉")
+
+
+def _suffix(language, i):
+    label = f"{i:02}"
+    return label.translate(NKO_DIGITS) if language == "NKo" else label
+
+
 def _fields(language, i):
-    suffix = f"{i:02}"
+    suffix = _suffix(language, i)
     if language == "Latin":
         return "Café" + suffix, "Cafe\u0301" + suffix, "harbor", "district", ("sun", "sky")
     if language == "Greek":
@@ -176,6 +195,15 @@ def _fields(language, i):
     if language == "Bidirectional":
         key = BIDIRECTIONAL[i // 4] + f"{i % 4:02}"
         return key, key, "נמל", "حي", ("שמש", "قمر")
+    if language == "Syriac":
+        key = SYRIAC[i // 2] + suffix
+        return key, key.replace("\u0730\u0731", "\u0731\u0730"), "ܠܡܐܢܐ", "ܐܬܪܐ", ("ܫܡܫܐ", "ܣܗܪܐ")
+    if language == "Thaana":
+        key = THAANA[i // 2] + suffix
+        return key, key, "ބަނދަރު", "އަތޮޅު", ("އިރު", "ހަނދު")
+    if language == "NKo":
+        key = NKO[i // 2] + suffix
+        return key, key.replace("߲߫", "߲߫"), "ߓߏߟߏ߲", "ߘߎ߰", ("ߕߟߋ", "ߞߊߙߏ")
     raise ValueError("unknown transfer panel")
 
 
@@ -184,7 +212,7 @@ def fixture(language, epoch):
     queries = []
     for i in range(16):
         entity, prompt, relation, alternative, values = _fields(language, i)
-        value = values[epoch] + f"{i:02}"
+        value = values[epoch] + _suffix(language, i)
         # Put the reversed tuple before its bag-of-words twin on purpose.
         facts = [
             (relation, entity, f"rev{i:02}"),

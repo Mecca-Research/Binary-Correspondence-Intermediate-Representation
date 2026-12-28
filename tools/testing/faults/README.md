@@ -41,6 +41,12 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-hebrew.json` | `verify_unicode.py --group hebrew` | Hebrew coverage, mirrored glyphs and logical byte spans |
 | `training-unicode-arabic.json` | `verify_unicode.py --group arabic` | Extended-C ordinal, transparent marks and duplicate scalars across DER pages |
 | `training-unicode-hebrew-arabic-notices.json` | `verify_unicode.py --group hebrew-arabic-notices` | RTL punctuation, negation and cross-script flight codes |
+| `training-unicode-syriac.json` | `verify_unicode.py --group syriac` | Supplement ordinal, Dalath Rish and word-final Alaph |
+| `training-unicode-syriac-notices.json` | `verify_unicode.py --group syriac-notices` | paragraph boundaries, literal dots and negation |
+| `training-unicode-thaana.json` | `verify_unicode.py --group thaana` | block ordinal, vowel and sukun boundaries, display and mixed digit sets |
+| `training-unicode-thaana-notices.json` | `verify_unicode.py --group thaana-notices` | literal vowel length, missing sukun and negation |
+| `training-unicode-nko.json` | `verify_unicode.py --group nko` | block ordinal, transparent joining, tone display and RTL domain names |
+| `training-unicode-nko-notices.json` | `verify_unicode.py --group nko-notices` | punctuation, tone preservation and literal NKo digits |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |
