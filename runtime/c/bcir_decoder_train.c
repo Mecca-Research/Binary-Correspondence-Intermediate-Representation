@@ -6,6 +6,112 @@
 
 _Static_assert(sizeof(float)==4 && FLT_RADIX==2 && FLT_MANT_DIG==24,
     "native decoder ABI requires IEEE binary32");
+#ifdef BCIR_DT_TRACE_PROBE
+/* PX-1 (TRACE): the harness's record of every launch the step issues -- each call that reaches the
+ * tensor unit, a provider or the pool, in issue order, its operands as (space, byte offset, bytes)
+ * in the state the trace was begun on -- so a witness holds the C step to the launches its step
+ * program states (bcir/hosted/models/native_launch.py; train.plan.executed.mismatch). A build
+ * defines BCIR_DT_TRACE_PROBE to have it (the witness's builds do; the library does not): every
+ * dispatch is then the same call after its record, so the state is the library's bit for bit.
+ * A record is BCIR_DT_TRACE_WORDS words -- kind, launch (the calls of one job share it), flags,
+ * eight dimensions, ten operands -- and records past the lent capacity are counted, never dropped
+ * silently. The spaces: 1-4 the parameter arenas, 5 activations, 6 scratch, 7 the workspace (the bf16
+ * contract's, and the binary32 attention's where the state lends bytes: ATT-CONTIG), 8 outside the
+ * state (the caller's tokens and targets). */
+#define BCIR_DT_TRACE_WORDS BCIR_DT_RECORD_WORDS
+static const bcir_decoder_state *trace_state;
+static uint64_t *trace_words,trace_launch;
+static size_t trace_capacity,trace_count,trace_dropped,trace_mark;
+BCIR_DT_API void bcir_decoder_trace_probe_begin(const bcir_decoder_state *s,uint64_t *words,
+    size_t capacity);
+BCIR_DT_API size_t bcir_decoder_trace_probe_end(size_t *dropped);
+BCIR_DT_API size_t bcir_decoder_trace_probe_words(void);
+static void tr_rope(size_t b,size_t t,size_t h,size_t d,const float *table,const float *x,int inverse);
+static void tr_rope_table(size_t t,size_t d,const float *table);
+static void tr_rms(size_t rows,size_t width,float eps,const float *x,const float *g,const float *y);
+static void tr_add(size_t n,const float *x,const float *y);
+static void tr_mul(size_t n,const float *x,const float *y);
+static void tr_swiglu_vjp(int v2,size_t n,const float *g,const float *u,const float *dy,
+    const float *dg,const float *du);
+static void tr_swiglu_vjp_panels(int v2,size_t r,size_t c,const float *g,const float *u,
+    const float *dy,const void *dga,const void *dgt,const void *dua,const void *dut);
+static void tr_silu_mul(int v2,size_t n,const float *x,const float *u,const float *y);
+static void tr_silu_mul_panels(int v2,size_t r,size_t c,const float *x,const float *u,
+    const void *a,const void *b);
+static void tr_rms_vjp(size_t rows,size_t width,float eps,const float *x,const float *g,
+    const float *dy,const float *dx,const float *dg,const float *inv,unsigned how);
+static void tr_mm(unsigned entry,int ta,int tb,size_t m,size_t n,size_t k,float alpha,
+    const float *a,const float *b,float beta,const float *c,const void *ws,size_t bytes);
+static void tr_mm_group(unsigned entry,int contract,const bcir_tensor_mm_call *chain,size_t nchain,
+    const bcir_tensor_mm_call *y,size_t ny,const bcir_tensor_bf16_panels *pre,const void *ws,
+    size_t bytes);
+static void tr_attention(unsigned kind,unsigned contract,int bf16,size_t b,size_t t,size_t h,
+    size_t kh,size_t d,const float *q,const float *k,const float *v,const float *p,const float *y,
+    const float *dq,const float *dk,const float *dv,const void *ws,size_t bytes);
+static int tr_ran(int ran);
+static void tr_run(bcir_tensor_task_fn fn,const void *ctx);
+static void tr_provider_silu(size_t n,const float *x,const float *y);
+static void tr_embed(size_t n,size_t d,const uint32_t *tokens,const float *table,const float *x);
+#define bcir_tensor_rope_lent_pool(pool,b,t,h,d,table,x,inv) \
+  (tr_rope(b,t,h,d,table,x,inv),bcir_tensor_rope_lent_pool(pool,b,t,h,d,table,x,inv))
+#define bcir_tensor_rope_table_pool(pool,t,d,base,table) \
+  (tr_rope_table(t,d,table),bcir_tensor_rope_table_pool(pool,t,d,base,table))
+#define bcir_tensor_rms_scan_pool(pool,r,w,eps,x,g,y,bad) \
+  (tr_rms(r,w,eps,x,g,y),bcir_tensor_rms_scan_pool(pool,r,w,eps,x,g,y,bad))
+#define bcir_tensor_add_pool(pool,n,x,y) (tr_add(n,x,y),bcir_tensor_add_pool(pool,n,x,y))
+#define bcir_tensor_mul_pool(pool,n,x,y) (tr_mul(n,x,y),bcir_tensor_mul_pool(pool,n,x,y))
+#define bcir_tensor_swiglu_backward_v2_pool(pool,n,g,u,dy,dg,du) \
+  (tr_swiglu_vjp(1,n,g,u,dy,dg,du),bcir_tensor_swiglu_backward_v2_pool(pool,n,g,u,dy,dg,du))
+#define bcir_tensor_swiglu_backward_pool(pool,n,g,u,dy,dg,du) \
+  (tr_swiglu_vjp(0,n,g,u,dy,dg,du),bcir_tensor_swiglu_backward_pool(pool,n,g,u,dy,dg,du))
+#define bcir_tensor_swiglu_backward_panels_pool(pool,v2,r,c,g,u,dy,dga,dgt,dua,dut) \
+  (tr_swiglu_vjp_panels(v2,r,c,g,u,dy,dga,dgt,dua,dut), \
+   bcir_tensor_swiglu_backward_panels_pool(pool,v2,r,c,g,u,dy,dga,dgt,dua,dut))
+#define bcir_tensor_silu_mul_v2_scan_pool(pool,n,x,u,y,bad) \
+  (tr_silu_mul(1,n,x,u,y),bcir_tensor_silu_mul_v2_scan_pool(pool,n,x,u,y,bad))
+#define bcir_tensor_silu_mul_scan_pool(pool,n,x,u,y,bad) \
+  (tr_silu_mul(0,n,x,u,y),bcir_tensor_silu_mul_scan_pool(pool,n,x,u,y,bad))
+#define bcir_tensor_silu_mul_panels_pool(pool,v2,r,c,x,u,a,b,bad) \
+  (tr_silu_mul_panels(v2,r,c,x,u,a,b),bcir_tensor_silu_mul_panels_pool(pool,v2,r,c,x,u,a,b,bad))
+#define bcir_tensor_rms_backward_into_pool(pool,r,w,eps,x,g,dy,dx,dg,inv,how) \
+  (tr_rms_vjp(r,w,eps,x,g,dy,dx,dg,inv,how), \
+   bcir_tensor_rms_backward_into_pool(pool,r,w,eps,x,g,dy,dx,dg,inv,how))
+/* PX-3b (DISPATCH): the GEMM and attention entries the step calls name the instance, and each
+ * returns the one it ran; tr_ran writes it into the launch's records just written (word 41), so a
+ * trace holds the instance that ran, the entry's own answer, never the one asked. */
+#define bcir_tensor_mm_contract_variant_pool(pool,ct,va,ta,tb,m,n,k,al,a,b,be,c,ws,bytes) \
+  (tr_mm((unsigned)(ct),ta,tb,m,n,k,al,a,b,be,c,ws,bytes), \
+   tr_ran(bcir_tensor_mm_contract_variant_pool(pool,ct,va,ta,tb,m,n,k,al,a,b,be,c,ws,bytes)))
+#define bcir_tensor_mm_pair_variant_pool(pool,ct,va,x,y) \
+  (tr_mm_group(4,ct,x,1,y,1,NULL,NULL,0),tr_ran(bcir_tensor_mm_pair_variant_pool(pool,ct,va,x,y)))
+#define bcir_tensor_mm_pair_ws_variant_pool(pool,ct,va,x,y,ws,bytes) \
+  (tr_mm_group(4,ct,x,1,y,1,NULL,ws,bytes),tr_ran(bcir_tensor_mm_pair_ws_variant_pool(pool,ct,va,x,y,ws,bytes)))
+#define bcir_tensor_mm_group_variant_pool(pool,ct,va,chain,nchain,y,ny,pre,ws,bytes) \
+  (tr_mm_group((ct)==3 ? 6u : 5u,ct,chain,nchain,y,ny,pre,ws,bytes), \
+   tr_ran(bcir_tensor_mm_group_variant_pool(pool,ct,va,chain,nchain,y,ny,pre,ws,bytes)))
+#define bcir_tensor_attention_contract_variant_scan_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes) \
+  (tr_attention(7,ct,0,b,t,h,kh,d,q,k,v,p,y,NULL,NULL,NULL,ws,bytes), \
+   tr_ran(bcir_tensor_attention_contract_variant_scan_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes)))
+#define bcir_tensor_attention_bf16_scan_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes) \
+  (tr_attention(7,ct,1,b,t,h,kh,d,q,k,v,p,y,NULL,NULL,NULL,ws,bytes), \
+   tr_ran(bcir_tensor_attention_bf16_scan_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes)))
+#define bcir_tensor_attention_backward_contract_variant_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws, \
+    bytes) \
+  (tr_attention(8,ct,0,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes), \
+   tr_ran(bcir_tensor_attention_backward_contract_variant_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,dy,dq, \
+       dk,dv,ws,bytes)))
+#define bcir_tensor_attention_bf16_backward_pool(pool,va,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes) \
+  (tr_attention(8,0,1,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes), \
+   tr_ran(bcir_tensor_attention_bf16_backward_pool(pool,va,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes)))
+#define bcir_tensor_pool_run(pool,fn,ctx,tasks) (tr_run(fn,ctx),bcir_tensor_pool_run(pool,fn,ctx,tasks))
+#define DT_TRACE_PROVIDER_SILU(n,x,y) tr_provider_silu(n,x,y)
+#define DT_TRACE_PROVIDER_MM(ta,tb,m,n,k,al,a,b,be,c) tr_mm(7,ta,tb,m,n,k,al,a,b,be,c,NULL,0)
+#define DT_TRACE_EMBED(n,d,tokens,table,x) tr_embed(n,d,tokens,table,x)
+#else
+#define DT_TRACE_PROVIDER_SILU(n,x,y) ((void)0)
+#define DT_TRACE_PROVIDER_MM(ta,tb,m,n,k,al,a,b,be,c) ((void)0)
+#define DT_TRACE_EMBED(n,d,tokens,table,x) ((void)0)
+#endif
 /* ===== NATIVE-HYBRID: the MPK slot mixer and the wedge head as kernels of the native trainer =====
  * A hybrid state's programs run these from their MPK, WEDGE and GATE records (bcir_decoder_train.h).
  * The arithmetic is MIXER-EXT's, line for line (bcir_mixer_ext.c: mpk_transition, mpk_read,
@@ -584,112 +690,6 @@ static void bcir_dh_gate_backward(bcir_tensor_pool *pool, size_t n, const float 
   bcir_tensor_pool_run(pool, gate_bwd_task, &j, (n + GATE_EW - 1u) / GATE_EW);
 }
 /* ===== end NATIVE-HYBRID kernels ===== */
-#ifdef BCIR_DT_TRACE_PROBE
-/* PX-1 (TRACE): the harness's record of every launch the step issues -- each call that reaches the
- * tensor unit, a provider or the pool, in issue order, its operands as (space, byte offset, bytes)
- * in the state the trace was begun on -- so a witness holds the C step to the launches its step
- * program states (bcir/hosted/models/native_launch.py; train.plan.executed.mismatch). A build
- * defines BCIR_DT_TRACE_PROBE to have it (the witness's builds do; the library does not): every
- * dispatch is then the same call after its record, so the state is the library's bit for bit.
- * A record is BCIR_DT_TRACE_WORDS words -- kind, launch (the calls of one job share it), flags,
- * eight dimensions, ten operands -- and records past the lent capacity are counted, never dropped
- * silently. The spaces: 1-4 the parameter arenas, 5 activations, 6 scratch, 7 the workspace (the bf16
- * contract's, and the binary32 attention's where the state lends bytes: ATT-CONTIG), 8 outside the
- * state (the caller's tokens and targets). */
-#define BCIR_DT_TRACE_WORDS BCIR_DT_RECORD_WORDS
-static const bcir_decoder_state *trace_state;
-static uint64_t *trace_words,trace_launch;
-static size_t trace_capacity,trace_count,trace_dropped,trace_mark;
-BCIR_DT_API void bcir_decoder_trace_probe_begin(const bcir_decoder_state *s,uint64_t *words,
-    size_t capacity);
-BCIR_DT_API size_t bcir_decoder_trace_probe_end(size_t *dropped);
-BCIR_DT_API size_t bcir_decoder_trace_probe_words(void);
-static void tr_rope(size_t b,size_t t,size_t h,size_t d,const float *table,const float *x,int inverse);
-static void tr_rope_table(size_t t,size_t d,const float *table);
-static void tr_rms(size_t rows,size_t width,float eps,const float *x,const float *g,const float *y);
-static void tr_add(size_t n,const float *x,const float *y);
-static void tr_mul(size_t n,const float *x,const float *y);
-static void tr_swiglu_vjp(int v2,size_t n,const float *g,const float *u,const float *dy,
-    const float *dg,const float *du);
-static void tr_swiglu_vjp_panels(int v2,size_t r,size_t c,const float *g,const float *u,
-    const float *dy,const void *dga,const void *dgt,const void *dua,const void *dut);
-static void tr_silu_mul(int v2,size_t n,const float *x,const float *u,const float *y);
-static void tr_silu_mul_panels(int v2,size_t r,size_t c,const float *x,const float *u,
-    const void *a,const void *b);
-static void tr_rms_vjp(size_t rows,size_t width,float eps,const float *x,const float *g,
-    const float *dy,const float *dx,const float *dg,const float *inv,unsigned how);
-static void tr_mm(unsigned entry,int ta,int tb,size_t m,size_t n,size_t k,float alpha,
-    const float *a,const float *b,float beta,const float *c,const void *ws,size_t bytes);
-static void tr_mm_group(unsigned entry,int contract,const bcir_tensor_mm_call *chain,size_t nchain,
-    const bcir_tensor_mm_call *y,size_t ny,const bcir_tensor_bf16_panels *pre,const void *ws,
-    size_t bytes);
-static void tr_attention(unsigned kind,unsigned contract,int bf16,size_t b,size_t t,size_t h,
-    size_t kh,size_t d,const float *q,const float *k,const float *v,const float *p,const float *y,
-    const float *dq,const float *dk,const float *dv,const void *ws,size_t bytes);
-static int tr_ran(int ran);
-static void tr_run(bcir_tensor_task_fn fn,const void *ctx);
-static void tr_provider_silu(size_t n,const float *x,const float *y);
-static void tr_embed(size_t n,size_t d,const uint32_t *tokens,const float *table,const float *x);
-#define bcir_tensor_rope_lent_pool(pool,b,t,h,d,table,x,inv) \
-  (tr_rope(b,t,h,d,table,x,inv),bcir_tensor_rope_lent_pool(pool,b,t,h,d,table,x,inv))
-#define bcir_tensor_rope_table_pool(pool,t,d,base,table) \
-  (tr_rope_table(t,d,table),bcir_tensor_rope_table_pool(pool,t,d,base,table))
-#define bcir_tensor_rms_scan_pool(pool,r,w,eps,x,g,y,bad) \
-  (tr_rms(r,w,eps,x,g,y),bcir_tensor_rms_scan_pool(pool,r,w,eps,x,g,y,bad))
-#define bcir_tensor_add_pool(pool,n,x,y) (tr_add(n,x,y),bcir_tensor_add_pool(pool,n,x,y))
-#define bcir_tensor_mul_pool(pool,n,x,y) (tr_mul(n,x,y),bcir_tensor_mul_pool(pool,n,x,y))
-#define bcir_tensor_swiglu_backward_v2_pool(pool,n,g,u,dy,dg,du) \
-  (tr_swiglu_vjp(1,n,g,u,dy,dg,du),bcir_tensor_swiglu_backward_v2_pool(pool,n,g,u,dy,dg,du))
-#define bcir_tensor_swiglu_backward_pool(pool,n,g,u,dy,dg,du) \
-  (tr_swiglu_vjp(0,n,g,u,dy,dg,du),bcir_tensor_swiglu_backward_pool(pool,n,g,u,dy,dg,du))
-#define bcir_tensor_swiglu_backward_panels_pool(pool,v2,r,c,g,u,dy,dga,dgt,dua,dut) \
-  (tr_swiglu_vjp_panels(v2,r,c,g,u,dy,dga,dgt,dua,dut), \
-   bcir_tensor_swiglu_backward_panels_pool(pool,v2,r,c,g,u,dy,dga,dgt,dua,dut))
-#define bcir_tensor_silu_mul_v2_scan_pool(pool,n,x,u,y,bad) \
-  (tr_silu_mul(1,n,x,u,y),bcir_tensor_silu_mul_v2_scan_pool(pool,n,x,u,y,bad))
-#define bcir_tensor_silu_mul_scan_pool(pool,n,x,u,y,bad) \
-  (tr_silu_mul(0,n,x,u,y),bcir_tensor_silu_mul_scan_pool(pool,n,x,u,y,bad))
-#define bcir_tensor_silu_mul_panels_pool(pool,v2,r,c,x,u,a,b,bad) \
-  (tr_silu_mul_panels(v2,r,c,x,u,a,b),bcir_tensor_silu_mul_panels_pool(pool,v2,r,c,x,u,a,b,bad))
-#define bcir_tensor_rms_backward_into_pool(pool,r,w,eps,x,g,dy,dx,dg,inv,how) \
-  (tr_rms_vjp(r,w,eps,x,g,dy,dx,dg,inv,how), \
-   bcir_tensor_rms_backward_into_pool(pool,r,w,eps,x,g,dy,dx,dg,inv,how))
-/* PX-3b (DISPATCH): the GEMM and attention entries the step calls name the instance, and each
- * returns the one it ran; tr_ran writes it into the launch's records just written (word 41), so a
- * trace holds the instance that ran, the entry's own answer, never the one asked. */
-#define bcir_tensor_mm_contract_variant_pool(pool,ct,va,ta,tb,m,n,k,al,a,b,be,c,ws,bytes) \
-  (tr_mm((unsigned)(ct),ta,tb,m,n,k,al,a,b,be,c,ws,bytes), \
-   tr_ran(bcir_tensor_mm_contract_variant_pool(pool,ct,va,ta,tb,m,n,k,al,a,b,be,c,ws,bytes)))
-#define bcir_tensor_mm_pair_variant_pool(pool,ct,va,x,y) \
-  (tr_mm_group(4,ct,x,1,y,1,NULL,NULL,0),tr_ran(bcir_tensor_mm_pair_variant_pool(pool,ct,va,x,y)))
-#define bcir_tensor_mm_pair_ws_variant_pool(pool,ct,va,x,y,ws,bytes) \
-  (tr_mm_group(4,ct,x,1,y,1,NULL,ws,bytes),tr_ran(bcir_tensor_mm_pair_ws_variant_pool(pool,ct,va,x,y,ws,bytes)))
-#define bcir_tensor_mm_group_variant_pool(pool,ct,va,chain,nchain,y,ny,pre,ws,bytes) \
-  (tr_mm_group((ct)==3 ? 6u : 5u,ct,chain,nchain,y,ny,pre,ws,bytes), \
-   tr_ran(bcir_tensor_mm_group_variant_pool(pool,ct,va,chain,nchain,y,ny,pre,ws,bytes)))
-#define bcir_tensor_attention_contract_variant_scan_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes) \
-  (tr_attention(7,ct,0,b,t,h,kh,d,q,k,v,p,y,NULL,NULL,NULL,ws,bytes), \
-   tr_ran(bcir_tensor_attention_contract_variant_scan_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes)))
-#define bcir_tensor_attention_bf16_scan_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes) \
-  (tr_attention(7,ct,1,b,t,h,kh,d,q,k,v,p,y,NULL,NULL,NULL,ws,bytes), \
-   tr_ran(bcir_tensor_attention_bf16_scan_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,y,bad,ws,bytes)))
-#define bcir_tensor_attention_backward_contract_variant_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws, \
-    bytes) \
-  (tr_attention(8,ct,0,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes), \
-   tr_ran(bcir_tensor_attention_backward_contract_variant_ws_pool(pool,va,ct,b,t,h,kh,d,q,k,v,p,dy,dq, \
-       dk,dv,ws,bytes)))
-#define bcir_tensor_attention_bf16_backward_pool(pool,va,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes) \
-  (tr_attention(8,0,1,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes), \
-   tr_ran(bcir_tensor_attention_bf16_backward_pool(pool,va,b,t,h,kh,d,q,k,v,p,dy,dq,dk,dv,ws,bytes)))
-#define bcir_tensor_pool_run(pool,fn,ctx,tasks) (tr_run(fn,ctx),bcir_tensor_pool_run(pool,fn,ctx,tasks))
-#define DT_TRACE_PROVIDER_SILU(n,x,y) tr_provider_silu(n,x,y)
-#define DT_TRACE_PROVIDER_MM(ta,tb,m,n,k,al,a,b,be,c) tr_mm(7,ta,tb,m,n,k,al,a,b,be,c,NULL,0)
-#define DT_TRACE_EMBED(n,d,tokens,table,x) tr_embed(n,d,tokens,table,x)
-#else
-#define DT_TRACE_PROVIDER_SILU(n,x,y) ((void)0)
-#define DT_TRACE_PROVIDER_MM(ta,tb,m,n,k,al,a,b,be,c) ((void)0)
-#define DT_TRACE_EMBED(n,d,tokens,table,x) ((void)0)
-#endif
 #ifdef BCIR_DT_TIME_PROBE
 /* PX-3 (CHOOSE): a measurement's record of what each job of a program run takes -- the nanoseconds
  * from its dispatch to its return, added into the word of its first record's index in words the
