@@ -289,6 +289,10 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: no compiler warns of a number that the generated C holds to its type** (`bcir/asn1/cgen.py`;
+  `test_asn1_per_roots.py`). An INTEGER whose root ends where its C type does was compared with that end, which `gcc -Wextra`
+  says is always false and Clang says nothing of. The comparison is left out. All of the generated C's tests pass under
+  both compilers. **Faults.** `per-roots.json` (RO23), RED.
 - **2026-12-28 — IF-4: each version of a type writes named bits in JSON as the others do**
   (`bcir/asn1/{constraints,schema,jer,jer_plan}.py`; `asn1_x697_rows.py`, `test_asn1_x697.py`).
   - CANONICAL-JER had named bits in the sizes that PER has of them. Of a SIZE with a marker those are the additions too,

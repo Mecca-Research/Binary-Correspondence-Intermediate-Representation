@@ -5934,7 +5934,7 @@ class _Emitter:
             out = []
             if ext:  # 13.1: one bit, then the root form inside the root, unconstrained outside
                 beyond = (
-                    self._int_beyond(k, f"(int64_t){lv}", "P_E_VALUE")
+                    self._int_beyond(k, f"(int64_t){lv}", "P_E_VALUE", _ctype_range(k.ctype))
                     + self._outside_bit("enc")
                     + f"  st = P_put_svar(w, (int64_t){lv});\n  if (st != P_OK) return st;\n"
                 )
@@ -6530,13 +6530,14 @@ class _Emitter:
             return ""
         return f"  if ({' || '.join(tests)}) return {status};\n"
 
-    def _int_beyond(self, k: CType, t: str, status: str) -> str:
+    def _int_beyond(self, k: CType, t: str, status: str, has=(-(1 << 63), (1 << 63) - 1)) -> str:
         """An `int64_t` that is not in the root of an extensible INTEGER, held to the type that the constraint with
         the marker is applied to: `INTEGER (0..255) (3, ...)` has no number past 255 in any version (X.680 50.7),
-        and is a `uint8_t`."""
+        and is a `uint8_t`. `has` are the least and the greatest number that `t` can have: one of a `uint8_t` is not
+        compared with 0 or with 255, which gcc's -Wtype-limits calls always false."""
         low, high = k.asn1.constraint.value_bounds()
-        tests = [f"{t} < {_c_int(low)}"] if low is not None and low > -(1 << 63) else []
-        tests += [f"{t} > {_c_int(high)}"] if high is not None and high < (1 << 63) - 1 else []
+        tests = [f"{t} < {_c_int(low)}"] if low is not None and low > has[0] else []
+        tests += [f"{t} > {_c_int(high)}"] if high is not None and high < has[1] else []
         return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
 
     def _int_range_from(self, k: CType, t: str, *, signed: bool, offset: int = 0) -> str:

@@ -233,6 +233,22 @@ def test_the_c_has_no_value_for_what_no_version_of_a_type_has():
         assert got == want, (*ask[:2], at, str(ask[-1])[:60], "C", got[:80], "and not", want[:80])
 
 
+def test_no_compiler_warns_of_a_number_that_is_held_to_its_type():
+    """A `uint8_t` is neither below 0 nor above 255. Of a comparison with either gcc says that it is always false,
+    where Clang says nothing, and every warning is an error."""
+    types, names = _types(_LATER, _LISTS)
+    for cc in compilers():
+        with no_warning():
+            Codecs(
+                types,
+                list(names.values()),
+                (*_RULES, "coer", "der"),
+                basic=True,
+                cc=cc,
+                level="-O0",
+            )
+
+
 def test_a_number_past_the_root_is_carried_in_64_bits():
     """The generated C has an unsigned number for `INTEGER (0..MAX) (3, ...)`, and PER's form for one past the root is a
     signed one: what is past 2^63 - 1 is a limit of this codec, and no other number."""
