@@ -1853,8 +1853,8 @@ DER has no 0 bits at the end, so neither needs this.
 OPTIONAL ones of the extension root. One that any other component tells is there as its octets. A
 DEFAULT is refused by name if an open type in it is told by a component outside of it. A string with a
 contents constraint is there as the string it is: the caller makes what is in it, and reads it, with the
-codec of the type that it contains. For a root that a BIT STRING contains UPER has `encode_bits` and
-`decode_bits`, which give and take a number of bits.
+codec of the type that it contains. For a root that a BIT STRING contains, in what a table has for an
+open type too, UPER has `encode_bits` and `decode_bits`, which give and take a number of bits.
 
 An encoder takes the elements of a SET OF in any order, and allocates nothing to sort them. COER's and
 PER's write a message in one pass if every set in it is given in the canonical order, as a decoder

@@ -702,10 +702,13 @@ class CModel:
     @functools.cached_property
     def in_bit_strings(self) -> set[int]:
         """The C types, by `id`, of the roots that a BIT STRING of the types given contains (X.682 11) in
-        UNALIGNED PER: by the string's own rule, or by that which it names."""
+        UNALIGNED PER: by the string's own rule, or by that which it names. The string may be in what a table or a
+        type constraint has for an open type, and contain the root by an inner type constraint."""
+        from .constraints import types_in
         from .per import BASIC_PER_UNALIGNED_OID, CANONICAL_PER_UNALIGNED_OID
         from .schema import (
             Choice,
+            OpenType,
             Primitive,
             Sequence,
             SequenceOf,
@@ -726,10 +729,14 @@ class CModel:
             if id(kind) in seen:
                 continue
             seen.add(id(kind))
-            if isinstance(kind, Primitive) and kind.contains is not None:
-                todo.append(kind.contains)
-                if kind.universal == Universal.BIT_STRING and kind.encoded_by in rules:
-                    found.add(bare(kind.contains))
+            for string, inside, encoded_by in _contents(kind):
+                todo.append(inside)
+                if string.universal == Universal.BIT_STRING and encoded_by in rules:
+                    found.add(bare(inside))
+            if isinstance(kind, OpenType):
+                todo += types_in(kind.constraint)
+                if kind.table is not None and kind.field is not None:
+                    todo += kind.table.column(kind.field)
             elif isinstance(kind, (SequenceOf, SetOf)):
                 todo.append(kind.element)
             elif isinstance(kind, Choice):
@@ -6576,6 +6583,44 @@ def _eq_contained(model: CModel, m: CMember, octets: str) -> str:
         f"({x}_sel != 0u && {y}_sel != 0u) ? {x}_sel == {y}_sel && ({' || '.join(each)}) : "
         f"({octets})"
     )
+
+
+def _contents(kind):
+    """Each contents constraint that the type `kind` has: the string it is on, the type that this contains and the
+    rules it names. That is `kind` itself, or by an inner type constraint a string in it (X.680 51.8)."""
+    from .constraints import Containing, WithComponent, WithComponents, parts_of
+    from .schema import (
+        Choice,
+        Primitive,
+        Sequence,
+        SequenceOf,
+        Set,
+        SetOf,
+        flat_components,
+        resolve,
+    )
+
+    if isinstance(kind, Primitive) and kind.contains is not None:
+        yield kind, kind.contains, kind.encoded_by
+    todo = [(kind, kind.constraint)] if getattr(kind, "constraint", None) is not None else []
+    while todo:
+        on, held = todo.pop()
+        on = resolve(on)
+        if isinstance(held, Containing):
+            if isinstance(on, Primitive) and held.type is not None:
+                yield on, held.type, held.encoded_by
+        elif isinstance(held, WithComponents) and isinstance(on, (Sequence, Set, Choice)):
+            parts = on.alternatives if isinstance(on, Choice) else on.components
+            types = {part.name: part.type for part in flat_components(parts)}
+            todo += [
+                (types[name], inner)
+                for name, inner, _word in held.components
+                if inner is not None and name in types
+            ]
+        elif isinstance(held, WithComponent) and isinstance(on, (SequenceOf, SetOf)):
+            todo.append((on.element, held.inner))
+        elif held is not None:
+            todo += [(on, part) for part in parts_of(held)]
 
 
 def _member_ctype(model: CModel, m: CMember) -> str:

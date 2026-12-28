@@ -705,6 +705,9 @@ T4 ::= SET OF OCTET STRING
 T5 ::= CHOICE { a NULL, b OCTET STRING, ..., c BOOLEAN }
 T6 ::= BIT STRING { x(0), y(5) }
 T7 ::= SEQUENCE OF BOOLEAN
+T8 ::= SEQUENCE { a INTEGER (0..7) OPTIONAL }
+T9 ::= SEQUENCE { a INTEGER (0..15) }
+T10 ::= SEQUENCE { a INTEGER (0..31) }
 Alone ::= INTEGER (0..7)
 B0 ::= BIT STRING (CONTAINING T0)
 S ::= SEQUENCE { a OCTET STRING (CONTAINING Alone), b BIT STRING (CONTAINING Alone ENCODED BY {2 1 1}),
@@ -712,6 +715,11 @@ S ::= SEQUENCE { a OCTET STRING (CONTAINING Alone), b BIT STRING (CONTAINING Alo
   e OCTET STRING (CONTAINING SET { b BIT STRING (CONTAINING T3) }), ..., [[ f BIT STRING (CONTAINING T4) ]],
   g BIT STRING (CONTAINING SEQUENCE { b BIT STRING (CONTAINING T5) }),
   h BIT STRING (CONTAINING T6 ENCODED BY {2 1 3 0 1}), i BIT STRING (CONTAINING T7 ENCODED BY {2 1 3 1 1}) }
+KIND ::= CLASS { &id INTEGER UNIQUE, &Type }
+Set KIND ::= { {&id 1, &Type SEQUENCE OF BIT STRING (CONTAINING T8)} | {&id 2, &Type OCTET STRING (CONTAINING Alone)} }
+Told ::= SEQUENCE { id KIND.&id ({Set}), v KIND.&Type ({Set}{@id}), w KIND.&Type (BIT STRING (CONTAINING T9)) }
+Within ::= SEQUENCE { a CHOICE { l SEQUENCE OF BIT STRING, n NULL }, b OCTET STRING } (WITH COMPONENTS {
+  a (WITH COMPONENTS { l (WITH COMPONENT (CONTAINING T10)) }), b (CONTAINING Alone) })
 """
 
 
@@ -722,9 +730,10 @@ def _said(bits: BitString) -> str:
 def test_what_a_bit_string_contains_is_made_and_read_as_bits():
     """X.691 11.1.3.2: in a BIT STRING an encoding of UNALIGNED PER has no padding, and is one 0 bit for a value of
     none. `encode` gives octets, so a root that a BIT STRING contains has `encode_bits`, which gives the number of bits
-    too, and `decode_bits` and `decode_basic_bits`, which hold the encoding to end with the last of them."""
+    too, and `decode_bits` and `decode_basic_bits`, which hold the encoding to end with the last of them. The string may
+    be in what a table or a type constraint has for an open type, and contain the root by an inner type constraint."""
     types = _types(_CONTAINED)
-    contained = [f"T{i}" for i in range(8)]
+    contained = [f"T{i}" for i in range(11)]
     roots = [*contained, "Alone", "S"]
     source = cgen.generate(types, roots, prefix="t_", rules=list(_RULES), basic=True)
     assert [name for name in source.entry_points if "bits" in name] == [

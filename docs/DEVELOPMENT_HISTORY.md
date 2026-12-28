@@ -289,6 +289,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the bits of a type that a BIT STRING contains, wherever the string is written** (`bcir/asn1/cgen.py`,
+  `test_asn1_cgen_forms.py`).
+  - A root that a BIT STRING contains has `encode_bits` and `decode_bits` in UPER, for its encoding there has no padding
+    (X.691 11.1.3.2). The generator looked for such strings in components, alternatives and elements alone. A string in
+    what a table or a type constraint has for an open type counts now, as `&Type BIT STRING (CONTAINING Foo)` of an
+    object, and so does one that contains the root by an inner type constraint (X.680 51.8).
+  - **Faults.** `per-contents.json`: four rows more, IB21 to IB24, all RED.
+
 - **2026-12-28 — IF-4: an encoder asks once whether a component is at its DEFAULT** (`bcir/asn1/schema.py`, `oer.py`,
   `per.py`; `test_asn1_canonical_bytes.py`, `test_asn1_per_basic.py`).
   - A string with a contents constraint is compared with its DEFAULT by its octets. OER and PER made those for the

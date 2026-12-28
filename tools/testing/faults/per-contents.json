@@ -126,21 +126,21 @@
    "label": "IB17 a type in a BIT STRING by another rule has the entry points",
    "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
    "path": "bcir/asn1/cgen.py",
-   "old": "                if kind.universal == Universal.BIT_STRING and kind.encoded_by in rules:\n",
-   "new": "                if kind.universal == Universal.BIT_STRING:\n"
+   "old": "                if string.universal == Universal.BIT_STRING and encoded_by in rules:\n",
+   "new": "                if string.universal == Universal.BIT_STRING:\n"
   },
   {
    "label": "IB18 a type in an OCTET STRING has them",
    "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
    "path": "bcir/asn1/cgen.py",
-   "old": "                if kind.universal == Universal.BIT_STRING and kind.encoded_by in rules:\n",
-   "new": "                if kind.encoded_by in rules:\n"
+   "old": "                if string.universal == Universal.BIT_STRING and encoded_by in rules:\n",
+   "new": "                if encoded_by in rules:\n"
   },
   {
    "label": "IB19 a type in what another string contains has none",
    "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
    "path": "bcir/asn1/cgen.py",
-   "old": "                todo.append(kind.contains)\n",
+   "old": "                todo.append(inside)\n",
    "new": ""
   },
   {
@@ -149,6 +149,34 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        rules = (None, BASIC_PER_UNALIGNED_OID, CANONICAL_PER_UNALIGNED_OID)\n",
    "new": "        rules = (None, CANONICAL_PER_UNALIGNED_OID)\n"
+  },
+  {
+   "label": "IB21 a type that a BIT STRING in a row of a table contains has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    todo += kind.table.column(kind.field)\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "IB22 a type that a BIT STRING of a type constraint contains has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                todo += types_in(kind.constraint)\n",
+   "new": ""
+  },
+  {
+   "label": "IB23 a type that a BIT STRING contains by an inner type constraint has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        elif isinstance(held, WithComponents) and isinstance(on, (Sequence, Set, Choice)):\n",
+   "new": "        elif False:\n"
+  },
+  {
+   "label": "IB24 a type that the elements of a list contain by an inner type constraint has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        elif isinstance(held, WithComponent) and isinstance(on, (SequenceOf, SetOf)):\n",
+   "new": "        elif False:\n"
   }
  ]
 }
