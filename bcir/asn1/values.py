@@ -1060,6 +1060,17 @@ def encode_string(tag_number: int, value: str) -> bytes:
         ) from exc
 
 
+def string_violation(number: int, value: str) -> str | None:
+    """Why `value` is no value of the restricted character string type `number`, or None where
+    `encode_string` has octets for it: the one predicate for it (laws.md L14), which a rule of text
+    has to ask, since it could write any character."""
+    try:
+        encode_string(number, value)
+    except Asn1Error as refused:
+        return str(refused)
+    return None
+
+
 def decode_string(tlv: Tlv, *, der: bool = False) -> str:
     """§8.23 with §8.23.6's "receivers are required to handle all permitted forms"."""
     number = tlv.tag.number
@@ -1339,6 +1350,17 @@ def time_violation(universal: int, text: str) -> str | None:
     )
 
 
+def text_violation(universal: int, text: str) -> str | None:
+    """Why `text` is no value of `universal`, a type whose values are `str`: a restricted character
+    string, an IRI or a time. JER, XER and GSER each ask it of what they write and of what they read;
+    the rules of octets have it from the codec of the contents octets that they share."""
+    if is_restricted_string(universal):
+        return string_violation(universal, text)
+    if universal in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
+        return iri_violation(universal, text)
+    return time_violation(universal, text)
+
+
 def duration_parts(text: str) -> tuple[tuple[str, str, str], ...] | None:
     """The elements `text`, a DURATION's notation, writes: (element, digits, fraction digits) each,
     most significant first, or None when it is not one. Only the last may have a fraction, and no
@@ -1523,6 +1545,8 @@ __all__ = [
     "integer_text",
     "iri_violation",
     "oid_violation",
+    "string_violation",
+    "text_violation",
     "time_violation",
     "trimmed_bits",
     "widened_bits",
