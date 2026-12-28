@@ -491,25 +491,18 @@ _LISTS = (
         ("<Item>3</Item>", "each item is a <item>, and this is <Item>"),
         ("<INTEGER>3</INTEGER>", "each item is a <item>, and this is <INTEGER>"),
     )),
-    *(
-        Row("X.680 26.10", f"T ::= SEQUENCE OF {of}\nItem ::= INTEGER\nMore ::= Item\nP {{INTEGER:n}} ::= INTEGER (0..n)", [3],
-            f"<{name}>3</{name}>")
-        for of, name in (
-            ("Item", "Item"),
-            ("More", "More"),
-            ("Item (1..5)", "Item"),
-            ("[5] Item (1..5)", "Item"),
-            ("[5] [6] More", "More"),
-            ("[5] INTEGER (1..5)", "INTEGER"),
-            ("P {5}", "INTEGER"),  # which is no reference to a type of the name P (14.1)
-        )
-    ),
     # X.680 14.2: a name that begins with XML has a LOW LINE before it.
     Row("X.680 14.2", "T ::= SEQUENCE OF XMLNumber\nXMLNumber ::= INTEGER", [3], "<_XMLNumber>3</_XMLNumber>", (), (
         ("<XMLNumber>3</XMLNumber>", "each item is a <_XMLNumber>, and this is <XMLNumber>"),
         ("<_XmlNumber>3</_XmlNumber>", _NO_NAME),
     )),
     Row("X.680 14.2", "T ::= SEQUENCE OF XmlNumber\nXmlNumber ::= INTEGER", [3], "<XmlNumber>3</XmlNumber>"),
+    Row("X.680 26.10", "T ::= SEQUENCE { n INTEGER, l SEQUENCE OF T }", {"n": 1, "l": [{"n": 2, "l": []}]},
+        "<n>1</n><l><T><n>2</n><l/></T></l>"),
+    # X.681 C.9 with X.680 12.36: an INSTANCE OF has no name of its own.
+    Row("X.681 C.9", "T ::= SEQUENCE OF INSTANCE OF HOLDS ({S})\nHOLDS ::= TYPE-IDENTIFIER\nS HOLDS ::= { {Two IDENTIFIED BY {1 2}} }"
+        "\nTwo ::= NULL", [{"type-id": Oid((1, 2)), "value": Contained(NULL)}],
+        "<SEQUENCE><type-id>1.2</type-id><value><Two/></value></SEQUENCE>"),
     *(
         Row("X.680 12.36", f"T ::= SEQUENCE OF {of}", [value], f"<{name}>{text}</{name}>")
         for of, value, name, text in (
@@ -552,11 +545,15 @@ _LISTS = (
     )),
     Row("X.680 26.5", "T ::= SEQUENCE OF c C\nC ::= CHOICE { a INTEGER, b NULL }", [("a", 1), ("b", NULL)],
         "<a>1</a><b/>", (" <a>1</a> <b></b> ",), (("<c><a>1</a></c>", "<c> is none of its parts"),)),
-    Row("X.680 26.4", "T ::= SEQUENCE OF none N\nN ::= NULL", [NULL, NULL], "<N/><N/>", (" <N /><N/> ",), (
-        ("<N></N>", _PAIR),
-        ("<none/>", "each item is a <N>, and this is <none>"),
-        ("<NULL/>", "each item is a <N>, and this is <NULL>"),
-    )),
+    *(
+        Row("X.680 26.4", f"T ::= SEQUENCE OF {of}\nN ::= NULL\nC ::= CHOICE {{ n [5] N }}", [NULL, NULL], "<N/><N/>",
+            (" <N /><N/> ",), (
+            ("<N></N>", _PAIR),
+            ("<none/>", "each item is a <N>, and this is <none>"),
+            ("<NULL/>", "each item is a <N>, and this is <NULL>"),
+        ))
+        for of in ("N", "none N", "n < C")
+    ),
     # 9.7: by the numbers of the characters of the texts, one before each that goes on after it.
     Row("9.7", "T ::= SET OF INTEGER", [10, 2, 9], "<INTEGER>10</INTEGER><INTEGER>2</INTEGER><INTEGER>9</INTEGER>", (
         "<INTEGER>9</INTEGER><INTEGER>10</INTEGER><INTEGER>2</INTEGER>",
@@ -631,6 +628,155 @@ _WITHIN = (
     )),
 )  # fmt: skip
 
+#: Types whose values are INTEGERs, ways to write each where a value has no identifier, and what XML calls it there: the type
+#: reference that it is written as, under its tags and constraints, or the name of the built-in type (X.680 14.2, 26.10).
+NUMBERS = """Foo ::= INTEGER
+Fob ::= Foo
+XMLFoo ::= INTEGER
+Small ::= Upto {5}
+Upto {INTEGER:n} ::= INTEGER (0..n)
+Of {Item} ::= SEQUENCE OF Item
+OfIts {ITS} ::= SEQUENCE OF ITS.&fix
+Ch ::= CHOICE { one Foo, two [1] INTEGER, three [5] Fob, four [2] one < More }
+More ::= CHOICE { one Foo (0..9) }
+CL ::= CLASS { &id INTEGER, &fix Foo, &n [3] INTEGER OPTIONAL, &Some [4] Fob OPTIONAL, &V DEFAULT Fob }
+  WITH SYNTAX { ID &id FIX &fix [N &n] [SOME &Some] [IS &V] }
+o1 CL ::= { ID 1 FIX 5 IS Foo }
+o2 CL ::= { ID 2 FIX 5 IS [7] Fob }
+o3 CL ::= { ID 3 FIX 5 IS INTEGER }
+o4 CL ::= { ID 4 FIX 5 IS o2.&V }
+o5 CL ::= { ID 5 FIX 5 IS three < Ch }
+o6 CL ::= { ID 6 FIX 5 }
+S CL ::= { o1 | o2 }"""
+WRITTEN = (
+    ("X.680 26.10", "INTEGER", "INTEGER"),
+    ("X.680 26.10", "Foo", "Foo"),
+    ("X.680 26.10", "Fob", "Fob"),
+    ("X.680 14.2", "XMLFoo", "_XMLFoo"),
+    ("X.680 14.1", "Small", "Small"),
+    ("X.680 14.1", "Upto {5}", "INTEGER"),  # which is no reference to a type of the name Upto
+    ("X.680 26.10.1", "[5] [6] Fob", "Fob"),
+    ("X.680 26.10.2", "Foo (1..5)", "Foo"),
+    ("X.680 26.10.2", "[5] INTEGER (1..5)", "INTEGER"),
+    ("X.680 26.10.3", "one < Ch", "Foo"),
+    ("X.680 26.10.3", "two < Ch", "INTEGER"),
+    ("X.680 26.10.3", "[8] three < Ch", "Fob"),
+    ("X.680 26.10.3", "four < Ch", "Foo"),
+    ("X.681 14.10", "CL.&fix", "Foo"),
+    ("X.681 14.10", "CL.&n", "INTEGER"),
+    ("X.681 14.10", "[9] CL.&Some (5)", "Fob"),
+    ("X.681 15.6", "o1.&V", "Foo"),
+    ("X.681 15.6", "o2.&V", "Fob"),
+    ("X.681 15.6", "o3.&V", "INTEGER"),
+    ("X.681 15.6", "o4.&V", "Fob"),
+    ("X.681 15.6", "o5.&V", "Fob"),
+    ("X.681 15.6", "o6.&V", "Fob"),
+    ("X.681 15.6", "S.&fix", "Foo"),
+)  # fmt: skip
+
+
+def written() -> list[str]:
+    """The assignments of a module that has a type written in each of these ways in a list and in a string, which are T, and in
+    an object, which U is told."""
+    ways = [way for _, way, _ in WRITTEN]
+    items = (
+        f"l{at} SEQUENCE OF {way}, s{at} OCTET STRING (CONTAINING {way})"
+        for at, way in enumerate(ways)
+    )
+    objects = (f"{{ID {at} FIX 5 IS {way}}}" for at, way in enumerate(ways))
+    return [
+        *NUMBERS.replace("\n  ", " ").split("\n"),
+        f"T ::= CHOICE {{ {', '.join(items)} }}",
+        "U ::= SEQUENCE { i CL.&id ({W}), v CL.&V ({W}{@i}) }",
+        f"W CL ::= {{ {' | '.join(objects)} }}",
+    ]
+
+
+#: Two modules with types in each other: what each of T's in M is called is written in the one or in the other (8.3.2).
+APART = {
+    "N": """N DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Foo ::= INTEGER
+Fob ::= Foo
+Ch ::= CHOICE { one Foo, two [1] M.Bar }
+CL ::= CLASS { &id INTEGER, &fix Fob OPTIONAL, &V } WITH SYNTAX { ID &id [FIX &fix] IS &V }
+o CL ::= { ID 2 IS M.Bar }
+CLD ::= CLASS { &id INTEGER, &V DEFAULT two < Ch }
+Of {Item} ::= SEQUENCE OF Item
+Str {Item} ::= OCTET STRING (CONTAINING Item)
+Beside {CL:S} ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }
+END""",
+    "M": """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Foo ::= UTF8String
+Bar ::= INTEGER
+Pick ::= CHOICE { x Bar, y Foo }
+S N.CL ::= { {ID 1 IS N.Foo} | {ID 3 IS Foo} | {ID 4 IS N.o.&V} | {ID 5 IS x < Pick} }
+D N.CLD ::= { {&id 1} }
+T ::= CHOICE {
+  a SEQUENCE OF N.Foo, b SEQUENCE OF one < N.Ch, c SEQUENCE OF two < N.Ch, d SEQUENCE OF N.CL.&fix, e SEQUENCE OF N.o.&V,
+  f N.Of {N.Foo}, g N.Of {y < Pick}, h N.Str {x < Pick}, i N.Of {N.CL.&fix}, j N.Beside {{S}}, k N.Str {N.Fob},
+  l SEQUENCE { i N.CLD.&id ({D}), v N.CLD.&V ({D}{@.i}) } }
+END""",
+}
+
+_BESIDE = "T ::= SEQUENCE {{ i CL.&id ({{W}}), v CL.&V ({{W}}{{@i}}) }}\nW CL ::= {{ {{ID 1 FIX 5 IS {}}} }}"
+
+CALLED = (
+    # X.680 26.9 to 26.10.3, 22.11, 23.4, X.681 14.12: a value with no identifier, in a list, in a list of a dummy's (X.683 9.7),
+    # in a string and in the place of an open type.
+    *(
+        Row(clause, f"{body.format(of)}\n{NUMBERS}", held(5), text.format(f"<{name}>5</{name}>"), (), (
+            (text.format("<Other>5</Other>"), f"<{name}>, and this is <Other>"),
+            (text.format(f"<{other}>5</{other}>"), f"<{name}>, and this is <{other}>"),
+        ))
+        for body, held, text in (
+            ("T ::= SEQUENCE OF {}", lambda value: [value], "{}"),
+            ("T ::= Of {{{}}}", lambda value: [value], "{}"),
+            ("T ::= OCTET STRING (CONTAINING {})", Contained, "{}"),
+            (_BESIDE, lambda value: {"i": 1, "v": Contained(value)}, "<i>1</i><v>{}</v>"),
+        )
+        for clause, of, name in WRITTEN
+        for other in ("Foo" if name == "INTEGER" else "INTEGER",)
+    ),
+    # X.683 9.7: what is in an instance has the names that are written in the template, and for a dummy those of the actual.
+    *(
+        Row("X.683 9.7", f"{body}\n{NUMBERS}", [5], f"<{name}>5</{name}>")
+        for body, name in (
+            ("T ::= OfIts {CL}", "Foo"),
+            ("T ::= Its {o2}\nIts {CL:o} ::= SEQUENCE OF o.&V", "Fob"),
+            ("T ::= One {Ch}\nOne {Choices} ::= SEQUENCE OF one < Choices", "Foo"),
+            ("T ::= SEQUENCE OF n < Either {[5] three < Ch}\nEither {Item} ::= CHOICE { n Item, m BOOLEAN }", "Fob"),
+            ("T ::= On {Fob}\nOn {Item} ::= SEQUENCE OF n < Either {Item}\nEither {Item} ::= CHOICE { n Item, m BOOLEAN }", "Fob"),
+            ("T ::= SEQUENCE OF has {three < Ch}.&V\nhas {Item} CL ::= {ID 1 FIX 5 IS Item}", "Fob"),
+            ("T ::= SEQUENCE OF ITS.&f\nITS ::= HOLDS {Fob}\nHOLDS {Item} ::= CLASS { &f Item }", "Fob"),
+        )
+    ),
+    *(
+        Row("X.683 9.7", f"T ::= SEQUENCE {{ i CL.&id ({{{sets}}}), v CL.&V ({{{sets}}}{{@i}}) }}\n{body}\n{NUMBERS}",
+            {"i": 1, "v": Contained(5)}, "<i>1</i><v><Fob>5</Fob></v>")
+        for sets, body in (
+            ("Some {Fob}", "Some {Item} CL ::= { {ID 1 FIX 5 IS Item} }"),
+            ("Some", "Some CL ::= { has {Fob} }\nhas {Item} CL ::= {ID 1 FIX 5 IS Item}"),
+        )
+    ),
+    # An object of an object: the type is written in the inner one.
+    Row("X.681 14.12", "T ::= SEQUENCE { i OUT.&id ({S}), v OUT.&in.&V ({S}{@i}) }\nOUT ::= CLASS { &id INTEGER, &in IN }"
+        "\nIN ::= CLASS { &V }\nS OUT ::= { {&id 1, &in {&V [3] Foo}} | {&id 2, &in {&V INTEGER}} }\nFoo ::= INTEGER",
+        {"i": 1, "v": Contained(5)}, "<i>1</i><v><Foo>5</Foo></v>", (), (
+        ("<i>1</i><v><INTEGER>5</INTEGER></v>", "<Foo>, and this is <INTEGER>"),
+        ("<i>2</i><v><Foo>5</Foo></v>", "<INTEGER>, and this is <Foo>"),
+    )),
+    # Two objects that a value selects and that agree on the type and not on its name: BASIC-XER may have either, and CXER the
+    # name in the object that is first in the set.
+    *(
+        Row("X.681 14.12", "T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }\nCL ::= CLASS { &id INTEGER, &V }"
+            f"\nS CL ::= {{ {{&id 1, &V {first}}} | {{&id 1, &V {last}}} }}\nFoo ::= INTEGER\nFob ::= Foo",
+            {"i": 1, "v": Contained(5)}, f"<i>1</i><v><{first}>5</{first}></v>", (f"<i>1</i><v><{last}>5</{last}></v>",), (
+            ("<i>1</i><v><INTEGER>5</INTEGER></v>", f"<{first}>, and this is <INTEGER>"),
+        ))
+        for first, last in (("Foo", "Fob"), ("Fob", "Foo"))
+    ),
+)  # fmt: skip
+
 _EXTERNAL = {
     "direct-reference": Oid((2, 1, 1)),
     "indirect-reference": 3,
@@ -700,7 +846,7 @@ _PDV = (
     ),
 )  # fmt: skip
 
-ROWS = (*_SCALARS, *_STRINGS, *_NAMES, *_TIMES, *_COMPONENTS, *_LISTS, *_WITHIN, *_PDV)
+ROWS = (*_SCALARS, *_STRINGS, *_NAMES, *_TIMES, *_COMPONENTS, *_LISTS, *_WITHIN, *CALLED, *_PDV)
 
 VERSIONS = (
     # 8.6.1, 8.6.2: an element that no component names, where the additions end, which says no more here than that it is
@@ -825,12 +971,17 @@ NO_SPELLING = (
 )  # fmt: skip
 
 __all__ = [
+    "APART",
+    "CALLED",
     "CONTROLS",
     "DOCUMENTS",
     "NO_SPELLING",
     "NO_VALUE",
+    "NUMBERS",
     "ROWS",
     "VERSIONS",
+    "WRITTEN",
     "document",
     "types",
+    "written",
 ]

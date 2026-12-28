@@ -563,6 +563,7 @@ struct Cell {
   const struct Ty *ty = nullptr;
   const Val *val = nullptr;
   const struct Con *con = nullptr;
+  std::string_view reference{};  // the type reference that an object writes the type as (schema.py's `Row.names`)
 };
 
 // A list that a type has in common with its copies. Under another tag, constraint or column a type still has the very
@@ -2613,7 +2614,8 @@ struct Ty : Obj {
   long trailing = 0;  // Sequence, Set: how many root components come after a second marker (X.680 25.1)
   bool tags_checked = true;
   // SequenceOf, SetOf: the element's type, and what the notation calls an item -- the identifier written before that
-  // type (X.680 26.9, 26.12), and the type reference it is written as (26.10); each empty where there is none
+  // type (X.680 26.9, 26.12), and the type reference it is written as (26.10), which a Primitive has of what it
+  // `contains`; each empty where there is none
   const Ty *element = nullptr;
   S identifier, reference;
   // _Forward, or the plain schema.Reference that `cut` says it is

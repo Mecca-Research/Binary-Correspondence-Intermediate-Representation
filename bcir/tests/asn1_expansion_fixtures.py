@@ -234,6 +234,11 @@ SIZES = (
     (8, "a value from an object", f"{_C}\no C ::= {{ 1 NULL }}\nv INTEGER ::= o.&n"),
     (7, "a type from an object", f"{_C}\no C ::= {{ 1 NULL }}\nT ::= o.&T"),
     (
+        8,
+        "a list of it: what an element of it is called is looked up, and no type",
+        f"{_C}\no C ::= {{ 1 NULL }}\nT ::= SET OF o.&T",
+    ),
+    (
         13,
         "an object that another leads to",
         f"{_D}\no D ::= {{ 1 }}\np D ::= {{ 2 TO o }}\nv INTEGER ::= p.&o.&n",

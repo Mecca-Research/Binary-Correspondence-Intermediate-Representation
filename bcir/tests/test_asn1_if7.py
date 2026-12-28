@@ -175,6 +175,31 @@ def test_validate_reports_a_refusal_and_a_value_outside_its_constraints():
     assert tool.validate(kind, bytes.fromhex("3080800" + "12a" + "8101070000"), "ber").valid
 
 
+def test_a_document_of_xer_is_named_as_the_type_is_and_no_other_encoding_moves():
+    """X.693 8.3.1: the element of a document has the name of the type, which nothing but the caller knows. Without it
+    that is the name of the built-in type, and no other rule has a place for it."""
+    kind = compile_module(_SRC, "r.asn1").module.types["Request"]
+    value = {"requestId": 42, "channel": 7}
+    inside = "<requestId>42</requestId><channel>7</channel>"
+    named, bare = (f"<{name}>{inside}</{name}>".encode() for name in ("Request", "SEQUENCE"))
+    der = tool.encode(kind, value, "der")
+    for rule in tool.RULE_NAMES:
+        if rule == "ber":
+            continue
+        text = tool.encode(kind, value, rule, "Request")
+        plain = tool.encode(kind, value, rule)
+        assert (text, plain) == ((named, bare) if rule in ("cxer", "xer") else (plain, plain)), rule
+        assert tool.decode(kind, text, rule, "Request") == value, rule
+        assert tool.transcode(kind, der, "der", rule, "Request") == text, rule
+        assert tool.transcode(kind, text, rule, "der", "Request") == der, rule
+        assert tool.transcode(kind, plain, rule, "der") == der, rule
+        assert tool.validate(kind, text, rule, "Request").valid, rule
+        if text != plain:
+            for data, name, said in ((text, None, "<SEQUENCE>"), (plain, "Request", "<Request>")):
+                verdict = tool.validate(kind, data, rule, name)
+                assert not verdict.valid and f"and not {said}" in verdict.error, verdict
+
+
 def _cli(*args, data: bytes = b"") -> tuple[int, str, str]:
     done = subprocess.run(
         [sys.executable, _CLI, *args], input=data, capture_output=True, timeout=300
@@ -198,6 +223,13 @@ def test_the_cli_answers_each_request_with_a_verdict(tmp_path=None):
         code, out, _err = _cli("transcode", "-m", module, "-t", "Request", "--from", "coer",
                                "--to", "cjer", data=bytes.fromhex("002a07"))  # fmt: skip
         assert code == 0 and json.loads(out) == {"requestId": 42, "channel": 7}, (code, out)
+        document = b"<Request><requestId>42</requestId><channel>7</channel></Request>"
+        code, out, _err = _cli("transcode", "-m", module, "-t", "Request", "--from", "xer",
+                               "--to", "cxer", data=b" " + document)  # fmt: skip
+        assert (code, out.encode()) == (0, document), (code, out)
+        code, out, _err = _cli("validate", "-m", module, "-t", "Request", "--rule", "cxer",
+                               data=document)  # fmt: skip
+        assert code == 0 and json.loads(out)["valid"], out
         code, out, _err = _cli("validate", "-m", module, "-t", "Request", "--rule", "der",
                                "--hex", data=der.encode())  # fmt: skip
         assert code == 0 and json.loads(out)["valid"], out

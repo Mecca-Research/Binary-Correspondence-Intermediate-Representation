@@ -1486,6 +1486,14 @@ so that many of its rules are clauses of that standard.
   §9.6.2). The items of a SET OF are in the order of their own texts (§9.7). Arcs are numbers, and the value of an
   open type or of what a string contains is never digits (§9.3.1, §9.4, §9.12). The decoder compares the document with
   the text of its value, and refuses any other at the first character that differs.
+- **An element that no identifier names has the name of a type** (X.680 §14.2): an item of a list, what a string
+  contains, the value of an open type, and the document. That is the type reference that the type is written as, under
+  its tags and constraints (X.680 §26.10), without the module of an external reference (§8.3.2), and with a LOW LINE
+  before one that begins with `XML`. A type that is taken from another definition is called as it is written there: the
+  alternative of a selection (X.680 §26.10.3), a field of a class (X.681 §14.10), or the type in an object (X.681
+  §14.12, §15.6). A type that is written in full has the name of X.680 Table 4, and so has an instance of a
+  parameterized type, which is no type reference. Both front ends find these names, and the inventory of a module has
+  them. What the document is called is what its caller says, since an encoding does not tell its type.
 - **What a later version of a type added** is passed over by both (§8.6): an element with a name that this version does
   not have, where a component of that version can stand, if it could be the encoding of a value of some type. An
   alternative and an enumeration item of a later version are given by their names, and the encoders write neither.
@@ -1499,6 +1507,8 @@ Where the letter leaves something open, or this rail has less than it, BCIR deci
 
 - BASIC-XER reads a byte order mark before a document, and white-space round the document element, though no sender
   of it writes either without a prolog.
+- Two objects that a value selects may agree on the type and write it with two names. CXER has the name in the one that
+  is first in the set, and BASIC-XER reads either.
 - A CARRIAGE RETURN in a string is read as itself. A general processor of XML has a LINE FEED for it (XML 1.0 §2.11).
 - White-space alone in an element that this version does not name may be a string, and CXER leaves it as it is there.
 - Refused by name, though legal: a TIME, as on every rule, and a value as the `single-ASN1-type` of an EXTERNAL,

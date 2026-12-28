@@ -740,6 +740,7 @@ class Inventory {
         if (t->named_bits()) out += "{bits}";
         if (t->contains) {  // X.682 11: the contents constraint, which `constraint` does not hold
           out.push_back('<');
+          said(out, t->reference);
           sub(out, t->contains);
           out.push_back('>');
         }
@@ -755,11 +756,8 @@ class Inventory {
       case TK::SequenceOf:
       case TK::SetOf:
         out += "of(";
-        for (const S *name : {&t->identifier, &t->reference})  // what an item is called, in a value and in XER
-          if (!name->empty()) {
-            out += *name;
-            out += ' ';
-          }
+        said(out, t->identifier);  // what an item is called, in a value and in XER
+        said(out, t->reference);
         sub(out, t->element);
         out.push_back(')');
         return out;
@@ -844,6 +842,12 @@ class Inventory {
       if (k) out.push_back(',');
       out += names[k];
     }
+  }
+  // `_said`: what something is called, where the notation says that.
+  static void said(S &out, std::string_view name) {
+    if (name.empty()) return;
+    out += name;
+    out += ' ';
   }
   // A cell of a table: a type by its shape, a value by its value, and a value set by its class, its text and what that
   // only names.
@@ -973,6 +977,7 @@ class Inventory {
         if (j) text.push_back(';');
         text += row->fields[order[j]];
         text.push_back('=');
+        said(text, row->cells[order[j]].reference);  // what the type is written as in the object
         cell(text, row->cells[order[j]]);
       }
       cells.push_back(std::move(text));
@@ -1242,8 +1247,7 @@ bool is_dummy(const LNode *x) {
   while (x && x->k == A::Constrained) x = x->c1;
   return x && x->k == A::DummyType;
 }
-// `_reference_name(node)`: the type reference a node is written as under its tags and constraints, which names it in
-// XML (X.680 26.10), or the empty string.
+// `_reference_name(node)`: the type reference a node is written as under its tags and constraints, or the empty string.
 std::string_view reference_name(const LNode *x) {
   x = beneath(x);
   if (x && x->k == A::PreLowered) return x->s3;
@@ -2433,7 +2437,7 @@ struct Shared : Obj {
   };
   Shared(Pool &pool, Mem *m)
       : wide(pool), fields(pool), later(m), forwards(m), decided_early(m), deferred_tags(m), to_be_alike(m), definitions(m),
-        completing(m), rows(m), components(m), all(nullptr, m), count(&all), weighed(m), finite(pool), without_fields(m) {}
+        completing(m), names(m), rows(m), components(m), all(nullptr, m), count(&all), weighed(m), finite(pool), without_fields(m) {}
   // The tables with columns of linked objects (X.681 13.4 b), by the columns and the set's content.
   OMap<Table *> wide;
   // By the field and what the object is: all objects that say the same have the one of the first. None for one that was
@@ -2462,6 +2466,8 @@ struct Shared : Obj {
   V<Last<Alike>> to_be_alike;
   Definitions definitions;
   V<const Con *> completing;  // the inner type constraints that are being completed, the innermost last
+  // The type reference that a type is written as (`written_name`), by its node.
+  std::pmr::unordered_map<const LNode *, std::string_view> names;
   V<std::pair<Row *, const OMap<S> *>> rows;  // the rows whose types were read since `cut_cycles` last saw them
   // Which strongly connected component each thing is in that the rows it saw lead to.
   std::pmr::unordered_map<const void *, const void *> components;
@@ -3729,7 +3735,7 @@ class Lowerer : public Obj {
       t->name = std::string_view(x->k == A::SequenceOfType ? "SEQUENCE OF " : "SET OF ");
       put_render_name(t->name, x->c1);
       if (x->h1) t->identifier = x->s;  // what it calls its items (X.680 26.9, 26.10)
-      t->reference = reference_name(x->c1);
+      t->reference = written_name(x->c1, label);
       return t;
     }
     if (x && (x->k == A::SequenceType || x->k == A::SetType)) {
@@ -3789,10 +3795,12 @@ class Lowerer : public Obj {
       refuse(cat(m_, {label, ": a contents constraint applies only to OCTET STRING and to BIT STRING without a "
                              "NamedBitList (X.682 11.3)"}));
   }
-  // `_contents`: what a contents constraint says a string holds (X.682 11): the type, nullptr where none is said, and
-  // whether it names the rules of its encoding, by their `arcs`.
-  bool contents_of(const LNode *x, std::string_view label, const Level *around, const Ty *&contained, V<S> &arcs) {
+  // `_contents`: what a contents constraint says a string holds (X.682 11): the type and how it is written, nothing where
+  // none is said, and whether it names the rules of its encoding, by their `arcs`.
+  bool contents_of(const LNode *x, std::string_view label, const Level *around, const Ty *&contained,
+                   std::string_view &written, V<S> &arcs) {
     contained = x->c1 ? type(x->c1, cat(m_, {label, " CONTAINING"}), around) : nullptr;
+    if (contained) written = written_name(x->c1, label);
     return encoded_by(x->c2, label, arcs);
   }
   // `_hold_parameters` (X.682 9.3): each parameter of a user-defined constraint is a type, an object set or a class that
@@ -3931,7 +3939,9 @@ class Lowerer : public Obj {
       hold_a_string(of, label);
       Ty *copy = copy_ty(of, run_.pool);
       V<S> arcs(m_);
-      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, arcs);
+      std::string_view written;
+      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, written, arcs);
+      copy->reference = written;
       copy->encoded_by.set(std::move(arcs));
       of = copy;
     }
@@ -4268,7 +4278,8 @@ class Lowerer : public Obj {
     if (contents) {
       hold_a_string(kind, where);
       Con *made = run_.pool.make<Con>(CK::Containing, m_);
-      made->has_encoded_by = contents_of(x, where, nullptr, made->type, made->encoded_by);
+      std::string_view written;
+      made->has_encoded_by = contents_of(x, where, nullptr, made->type, written, made->encoded_by);
       if (made->type) called_as(made, x->c1);
       return made;
     }
@@ -4521,6 +4532,43 @@ class Lowerer : public Obj {
     made->name = told(x);
     made->said = reference_name(x);
     if (made->said.empty()) put_render_name(made->said, beneath(x));
+  }
+  // `_written_name`: the type reference that `x`, a type read by now, is written as under its tags and constraints: XML has
+  // it for the name of a value (X.680 26.10). It is empty for a type that is written in full, and for one that leads back to
+  // itself. A selection has that of the alternative (26.10.3), and the type of a field the one that the class or the object
+  // has there (X.681 14.10, 15.6).
+  std::string_view written_name(const LNode *x, std::string_view label) {
+    auto &names = shared_->names;
+    std::pmr::unordered_set<const LNode *> passed(m_);
+    std::string_view name;
+    counted([&] {
+      for (Lowerer *owner = this; x && !passed.count(x);) {
+        if (const auto known = names.find(x); known != names.end()) {
+          name = known->second;
+          return;
+        }
+        passed.insert(x);
+        x = beneath(x, &run_.pool);
+        if (x->k == A::TypeRef) {
+          name = x->s;
+          return;
+        }
+        std::tie(x, owner) = owner->written_there(x, label);
+      }
+    }, true);
+    for (const LNode *each : passed) names.emplace(each, name);
+    return name;
+  }
+  // `_written_there`: where `x`, a type under no tag and no reference by its name, has its type from: that as it is written
+  // there and the lowerer that reads it, or nullptr.
+  std::pair<const LNode *, Lowerer *> written_there(const LNode *x, std::string_view label) {
+    if (x->k == A::PreLowered && x->c2) return {x->c2, static_cast<Lowerer *>(x->owner)};
+    if (x->k == A::SelectionType) {
+      std::pair<const LNode *, Body> found = alternative(x, label, instances_made(), nullptr);
+      return {found.first->c1, found.second.owner};
+    }
+    if (x->k == A::OpenTypeNode || x->k == A::ObjectFieldRef) return written_as(x, label);
+    return {nullptr, this};
   }
 
   // --- information object classes (X.681 9, 10) -------------------------------------------------------------------
@@ -5042,6 +5090,7 @@ class Lowerer : public Obj {
       field->typed.set(where, const_cast<Ty *>(cell.cell.ty));
       std::string_view said = reference_name(x);
       obj->called.set(name, S(said.empty() ? std::string_view(where) : said, m_));
+      cell.cell.reference = owner->written_name(x, where);
     }
     obj->cells.set(name, cell);
     obj->row.add(name, cell.cell);

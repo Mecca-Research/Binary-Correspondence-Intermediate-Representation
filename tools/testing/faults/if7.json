@@ -26,8 +26,8 @@
     },
     {
       "label": "IF7-A2 a transcode carrying an open type's octets from the source rule",
-      "old": "    return encode(kind, as_contained(kind, value, carrier(source)), target)\n",
-      "new": "    return encode(kind, value, target)\n",
+      "old": "    return encode(kind, as_contained(kind, value, carrier(source)), target, name)\n",
+      "new": "    return encode(kind, value, target, name)\n",
       "expects": "test_the_cli_transcodes_every_built_rule_pair_over_the_corpus",
       "path": "bcir/asn1/tool.py"
     },

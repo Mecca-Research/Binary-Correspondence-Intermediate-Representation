@@ -83,6 +83,11 @@ _LEAVES = (
     ("Half", "{x 5}"),
     ("Either", None),
     ("Either (WITH COMPONENTS {n})", "n:5"),
+    ("p < Picked", "{x 5}"),
+    ("l < Picked", "down"),
+    ("n < Picked", "5"),
+    ("HAS.&fix", "up"),
+    ("has.&V", "{x 5}"),
 )
 #: Types with a name, and what a tag or a constraint makes of them: in JER with the final instructions of the first until
 #: they are given their own (X.697 9.9, 13.1.2), and in XER with the first's name for an item of a list (X.680 26.10).
@@ -94,14 +99,20 @@ Map ::= SET OF SEQUENCE { key UTF8String, held INTEGER }
 Few ::= Map (SIZE (0..1))
 Pair ::= SEQUENCE { x INTEGER, y BOOLEAN OPTIONAL }
 Half ::= [6] Pair (WITH COMPONENTS {..., y ABSENT})
-Either ::= CHOICE { n INTEGER, s UTF8String }"""
+Either ::= CHOICE { n INTEGER, s UTF8String }
+Picked ::= CHOICE { p Pair, l [7] Level, n INTEGER }"""
 NAMES = tuple(line.split(" ::= ")[0] for line in _NAMED.splitlines())
+#: What a type is taken from that has no name where it is used, and in XER one all the same (X.681 14.10, 15.6).
+_TAKEN = """HAS ::= CLASS { &fix Top, &V }
+has HAS ::= { &fix up, &V [8] Half }"""
 _KEYS = ("UTF8String", "IA5String", "ENUMERATED { red, green }", "NumericString")
 #: What a string is encoded by that contains a value: the rule of the string itself, DER, or CANONICAL-JER.
 _WITHIN = ("", "", " ENCODED BY {2 1 1}", " ENCODED BY {2 1 7}")
-#: Open types, of a type that the component beside them tells, before it or after it, and what `{more}` is.
-_TOLD = """CL ::= CLASS {{ &id INTEGER UNIQUE, &V }} WITH SYNTAX {{ ID &id IS &V }}
-S CL ::= {{ {{ID 1 IS Pair}} | {{ID 2 IS {more}}} | {{ID 3 IS Either}} | {{ID 4 IS Level}} | {{ID 5 IS REAL}} }}
+#: Open types, of a type that the component beside them tells, before it or after it, one of them by two names; and what
+#: `{more}` is.
+_TOLD = """CL ::= CLASS {{ &id INTEGER, &V }} WITH SYNTAX {{ ID &id IS &V }}
+S CL ::= {{ {{ID 1 IS Pair}} | {{ID 2 IS {more}}} | {{ID 3 IS Either}} | {{ID 4 IS Level}} | {{ID 5 IS REAL}} | {{ID 4 IS Grade}} }}
+Grade ::= Level
 Told ::= SEQUENCE {{ i CL.&id ({{S}}), v CL.&V ({{S}}{{@i}}) }}
 Asked ::= SET {{ v [2] EXPLICIT CL.&V ({{S}}{{@i}}), i [1] CL.&id ({{S}}) }}
 HOLDS ::= TYPE-IDENTIFIER
@@ -202,16 +213,18 @@ def versions(r, told: bool = False) -> tuple[str, str]:
     return tuple(
         f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {top(v)}\n"
         f"R ::= SEQUENCE {{ v {more(v)} OPTIONAL, next SEQUENCE OF R, last CHOICE {{ r R, n NULL }} OPTIONAL }}\n"
-        f"{_NAMED}\n{_TOLD.format(more=more(v)) if told else ''}END"
+        f"{_NAMED}\n{_TAKEN}\n{_TOLD.format(more=more(v)) if told else ''}END"
         for v in (1, 2)
     )
 
 
 def told_type(kind: OpenType, beside: dict):
-    """The type that the components `beside` an open type tell it (X.682 10.19)."""
+    """The type that the components `beside` an open type tell it (X.682 10.19), and the type reference that each of the
+    selected objects has it by (X.681 14.12)."""
     pairs = [(field, beside[path[0]]) for field, path in zip(kind.governing_fields, kind.governing)]
-    (row,) = kind.table.select(pairs)
-    return row[kind.field]
+    rows = kind.table.select(pairs)
+    (told,) = {id(row[kind.field]): row[kind.field] for row in rows}.values()
+    return told, [row.names[kind.field] for row in rows]
 
 
 def known(kind, value, leaf=lambda _kind, value: value):
@@ -236,7 +249,7 @@ def known(kind, value, leaf=lambda _kind, value: value):
                 continue
             of, inner = resolve(comp.type), value[comp.name]
             if isinstance(of, OpenType) and isinstance(inner, Contained):
-                found[comp.name] = Contained(known(told_type(of, value), inner.value, leaf))
+                found[comp.name] = Contained(known(told_type(of, value)[0], inner.value, leaf))
             else:
                 found[comp.name] = known(of, inner, leaf)
         return found

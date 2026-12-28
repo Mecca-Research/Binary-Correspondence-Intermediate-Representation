@@ -901,8 +901,8 @@
    "label": "JR-127 a string with a contents constraint not told what it is made of",
    "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                of = derived(of, contains=contained, encoded_by=encoded_by)\n",
-   "new": "                of = replace(of, contains=contained, encoded_by=encoded_by)\n"
+   "old": "                of = derived(of, **self._contents(contents[0], label, around))\n",
+   "new": "                of = replace(of, **self._contents(contents[0], label, around))\n"
   },
   {
    "label": "JR-128 a type under a table constraint not told what it is made of",

@@ -59,6 +59,7 @@ from bcir.tests import (
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
+    asn1_x693_rows,
     test_asn1_definitions,
     test_asn1_order,
     test_asn1_time_types,
@@ -529,6 +530,19 @@ def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():
         drawn = lf.in_other_orders(rules.rules(), seed=16)
         seen = _parity(exe, [_single(f"o{k}", text) for k, (_, text, *_) in enumerate(drawn)])
         assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= 90, seen
+
+
+def test_the_cpp_census_calls_a_type_what_the_oracle_does():
+    """X.680 26.10.3, X.681 14.10, 15.6: a type that is written in each way there is, in a list, a string and an object, the
+    assignments in several orders, and one of another module in both orders of the two. An inventory has the names."""
+    exe = _build()
+    if exe is None:
+        return
+    orders = lf.orders(asn1_x693_rows.written(), 16, random.Random(33))
+    cases = [_single("M", og.wrapped("\n".join(order))) for order in orders]
+    cases += _in_each_order([list(asn1_x693_rows.APART.items())])
+    seen = _parity(exe, cases)
+    assert seen == {"compiled": len(orders) + 4}, seen
 
 
 def test_the_cpp_census_is_the_oracles_over_each_text_of_a_time():

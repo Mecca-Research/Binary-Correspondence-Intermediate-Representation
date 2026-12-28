@@ -1042,6 +1042,9 @@ class Primitive(Asn1Type):
     #: The component relation constraint that `table_values` is of (X.682 10.7), if it is of one: which of
     #: those values may be here is what other components' values say.
     table_relation: Relation | None = _field(default=None, repr=False)
+    #: The type reference that `contains` is written as, as a `SequenceOf` has that of its items: the name of
+    #: the element in which XER has what the string contains (X.680 §22.11, §23.4).
+    reference: str | None = _field(default=None, repr=False)
 
     @property
     def named_bits(self) -> bool:
@@ -1216,6 +1219,18 @@ _STRING_UNIVERSALS = frozenset(
         Universal.OBJECT_DESCRIPTOR,
     }
 )
+
+
+class Row(dict):
+    """A row of an `ObjectSetTable`, by the names of its columns. `names` has, for a type among the cells, the
+    type reference that its object writes it as, "" for one that is written in full: it is the name of the
+    element in which XER has a value of that type (X.681 §14.12)."""
+
+    __slots__ = ("names",)
+
+    def __init__(self, cells=(), names: dict[str, str] | None = None):
+        super().__init__(cells)
+        self.names = {} if names is None else names
 
 
 @dataclass(frozen=True)
@@ -1401,7 +1416,8 @@ class SequenceOf(Asn1Type):
     tags: tuple = _field(default=(), repr=False)
     #: What the notation calls an item, in a value and in XER, shown in the repr only when present:
     #: the identifier written before the element's type (X.680 §26.9, §26.12), and the type reference
-    #: that type is written as, under its tags and constraints (§26.10).
+    #: that type is written as, under its tags and constraints (§26.10): "" for one that is written in
+    #: full, and None where no notation says how.
     identifier: str | None = _field(default=None, repr=False)
     reference: str | None = _field(default=None, repr=False)
     #: As in a `Primitive`.
@@ -1868,6 +1884,9 @@ class Carrier(NamedTuple):
     #: once that is read, where it is not the one the rule writes for that value.
     written: "Callable[[Asn1Type, object], bytes] | None" = None
     read: "Callable[[Asn1Type, bytes], tuple[object, Callable[[object], None]]] | None" = None
+    #: Of a rule whose text has the name of its type (X.693 8.3.1): the rule for a type that is written as this
+    #: type reference (`Primitive.reference`).
+    called: "Callable[[str], Carrier] | None" = None
 
 
 def _der_of(kind, value) -> bytes:
@@ -1916,15 +1935,18 @@ class Placed(NamedTuple):
     given: object
     told: "Asn1Type | None"
     rule: Carrier
+    #: The type references that the selected objects have for the type (`Row.names`).
+    references: tuple = (None,)
 
 
 class Unread(NamedTuple):
     """An open type's value, or what a string contains, that a decoder has found and can read only
-    once its type is told: `read` gives the abstract value for a type, and `untold` what is left where
-    none is, or where that failed with the error it is given: the octets, or a refusal. Of a DEFAULT,
-    which the schema has in DER, `octets` gives those of the rule first, that the value is read from."""
+    once its type is told: `read` gives the abstract value for a type and the type references that this is
+    written as (`Placed.references`), and `untold` what is left where none is, or where that failed with the
+    error it is given: the octets, or a refusal. Of a DEFAULT, which the schema has in DER, `octets` gives
+    those of the rule first, that the value is read from."""
 
-    read: Callable[["Asn1Type"], object]
+    read: Callable[["Asn1Type", tuple], object]
     untold: Callable[["Asn1Error | None"], object]
     octets: Callable[["Asn1Type"], bytes] | None = None
 
@@ -2002,10 +2024,18 @@ def told_type(kind: OpenType, around: Enclosing | None) -> Asn1Type | None:
     """The type that `kind`'s table selects in this place (X.682 10.19, 10.20), or None: no table, a
     referenced component that is absent (10.18), a value in no row (X.681 12.9 lets a peer use an
     object outside of an extensible set), or rows that do not agree."""
+    return _told(kind, around)[0]
+
+
+def _told(kind: OpenType, around: Enclosing | None) -> tuple[Asn1Type | None, tuple]:
+    """`told_type`, and the type references that the objects with it have for it (`Row.names`), each once and
+    in the order of the objects: one, but where several agree on the type and not on what they call it."""
     if kind.table is None or not kind.governing:
-        return None
+        return None, ()
     pairs = governed(kind, around)
-    return None if pairs is None else _one_type(kind.table.select(pairs), kind.field)
+    rows = [] if pairs is None else kind.table.select(pairs)
+    names = (getattr(row, "names", {}).get(kind.field) for row in rows if kind.field in row)
+    return _one_type(rows, kind.field), tuple(dict.fromkeys(names))
 
 
 def _one_type(rows, column: str | None) -> Asn1Type | None:
@@ -2235,7 +2265,10 @@ def _contents_rule(kind: Primitive, rule: Carrier) -> Carrier | None:
         return rule.contents or rule
     from .contents import named
 
-    return named(kind.encoded_by)
+    own = named(kind.encoded_by)
+    if own is None or own.called is None or kind.reference is None:
+        return own
+    return own.called(kind.reference)
 
 
 # --- decoding ----------------------------------------------------------------------------------------
@@ -2476,13 +2509,13 @@ def _open(kind, value, around, rule: Carrier):
         return _open_contents(kind, value, around, rule)
     if not isinstance(kind, OpenType) or not _levels(kind).waits:
         return value, value, _NONE
-    told = told_type(kind, around)
+    told, references = _told(kind, around)
     if told is None:
         return (value.untold(None) if isinstance(value, Unread) else value), None, _UNTOLD
     if isinstance(value, Unread):
         try:
             if value.octets is None:
-                typed = value.read(told)
+                typed = value.read(told, references)
                 return rule.encode(told, typed), typed, _READ
             octets = value.octets(told)
             return octets, rule.decode(told, octets), _READ
@@ -2500,7 +2533,8 @@ def _open_contents(kind: Primitive, value, around, rule: Carrier):
     """`_open`, of a string with a contents constraint (X.682 11.4, 11.6)."""
     own = _contents_rule(kind, rule)
     if isinstance(value, Unread):  # a text rule's, which has the value itself
-        inside = _open_beyond(kind.contains, value.read(kind.contains), around, rule)[0]
+        read = value.read(kind.contains, (kind.reference,))
+        inside = _open_beyond(kind.contains, read, around, rule)[0]
         value = _as_string(kind, rule.encode(kind.contains, inside))
     octets = _whole_octets(value)
     if own is None or octets is None:
@@ -2549,7 +2583,7 @@ def _as_read(kind, value, rule: Carrier):
         def octets(of):
             return _default_octets(kind, value, of, rule)
 
-        def read(of):
+        def read(of, _references):
             return rule.decode(of, octets(of))
 
         return Unread(read, untold, octets) if _levels(kind).waits else untold(None)
@@ -2757,13 +2791,13 @@ def _place(kind, value, around, rule: Carrier, name: str):
         return value
     if not _levels(kind).waits:
         return value
-    told = told_type(kind, around)
+    told, references = _told(kind, around)
     if told is None and isinstance(value, Contained):
         raise Asn1Error(
             f"{name}: a Contained value names no type -- the open type's table selects no "
             f"single row for the governing values given (X.682 10.19-10.21)"
         )
-    return Placed(value, told, rule)
+    return Placed(value, told, rule, references)
 
 
 def _beside(kind: Primitive, value, around, own: Carrier, name: str):
@@ -2816,7 +2850,7 @@ def as_octets(kind, value, rule: Carrier):
 def typed_value(kind: OpenType, value) -> tuple[Asn1Type, object] | None:
     """The type of an open type's `value` and the value itself, which a rule encodes that writes it or
     that has other octets than the ones given; None where only octets are there, of a type not told."""
-    given, told, rule = value if isinstance(value, Placed) else (value, None, None)
+    given, told, rule = value[:3] if isinstance(value, Placed) else (value, None, None)
     if isinstance(given, Contained):
         if told is None:
             raise Asn1Error(
@@ -2836,13 +2870,13 @@ def own_contents(kind: Primitive) -> bool:
     return kind.contains is not None and kind.encoded_by is None
 
 
-def from_contents(kind: Primitive, read: Callable[["Asn1Type"], object]):
-    """The value of a string, for a decoder that `read`s what it contains: the octets of that in DER,
-    canonical and so the same for every spelling, or `Unread` where the components around the string
+def from_contents(kind: Primitive, read: Callable[["Asn1Type", tuple], object]):
+    """The value of a string, for a decoder that `read`s what it contains (`Unread.read`): the octets of that
+    in DER, canonical and so the same for every spelling, or `Unread` where the components around the string
     are needed to read it."""
     if waits(kind):
         return Unread(read, lambda _error: None)
-    return string_octets(kind, Contained(read(kind.contains)), BER)
+    return string_octets(kind, Contained(read(kind.contains, (kind.reference,))), BER)
 
 
 def contained_value(kind: Primitive, value):

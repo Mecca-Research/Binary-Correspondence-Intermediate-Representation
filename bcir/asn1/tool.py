@@ -11,6 +11,10 @@ an open type its table resolved travels as the contained value (`schema.as_conta
 rule writes it with its own rules (X.691 11.2, X.696 30); one no table names travels as the
 octets it arrived in.
 
+An encoding does not say of which type it is, but for an XER document, whose element has the name of the
+type (X.693 8.3.1). So each of these takes a `name`: the type reference that its caller knows the type by.
+Without one the element has the name of the built-in type, `<SEQUENCE>` (X.680 14.2, Table 4).
+
 **Validating** is decoding plus the constraint checker (`admit.violations`): the X.690 rules are
 constraint-blind, so a DER value outside its type's constraints decodes and is then reported, as a
 typed reader would refuse it.
@@ -76,10 +80,14 @@ def _rules() -> dict:
             lambda k, b: per.decode_per(b, k, variant=A, rules=per.PerRules.BASIC),
             False,
         ),
-        "cxer": (lambda k, v: xer.encode_xer(k, v), lambda k, b: xer.decode_xer(b, k), True),
+        "cxer": (
+            lambda k, v, name=None: xer.encode_xer(k, v, name=name),
+            lambda k, b, name=None: xer.decode_xer(b, k, name=name),
+            True,
+        ),
         "xer": (
-            lambda k, v: xer.encode_xer(k, v, rules=xer.XerRules.BASIC),
-            lambda k, b: xer.decode_xer(b, k, rules=xer.XerRules.BASIC),
+            lambda k, v, name=None: xer.encode_xer(k, v, name=name, rules=xer.XerRules.BASIC),
+            lambda k, b, name=None: xer.decode_xer(b, k, name=name, rules=xer.XerRules.BASIC),
             False,
         ),
         "cjer": (lambda k, v: jer.encode_jer(k, v), lambda k, b: jer.decode_jer(b, k), True),
@@ -115,16 +123,21 @@ def _rule(name: str):
     return table[name]
 
 
-def encode(kind, value, rule: str) -> bytes:
+def _called(rule: str, name: str | None) -> dict:
+    """The `name` of a type for the rules whose encodings have it."""
+    return {"name": name} if name and rule in ("cxer", "xer") else {}
+
+
+def encode(kind, value, rule: str, name: str | None = None) -> bytes:
     encoder, _decoder, _canonical = _rule(rule)
     if encoder is None:
         raise Asn1Error(f"{rule} is decode-only; its canonical writer is der")
-    return encoder(kind, value)
+    return encoder(kind, value, **_called(rule, name))
 
 
-def decode(kind, data: bytes, rule: str):
+def decode(kind, data: bytes, rule: str, name: str | None = None):
     _encoder, decoder, _canonical = _rule(rule)
-    return decoder(kind, data)
+    return decoder(kind, data, **_called(rule, name))
 
 
 def carrier(rule: str):
@@ -148,12 +161,12 @@ def carrier(rule: str):
     }.get(rule, BER)
 
 
-def transcode(kind, data: bytes, source: str, target: str) -> bytes:
+def transcode(kind, data: bytes, source: str, target: str, name: str | None = None) -> bytes:
     """`data`, an encoding under `source`, as the encoding of the same value under `target`."""
     from .schema import as_contained
 
-    value = decode(kind, data, source)
-    return encode(kind, as_contained(kind, value, carrier(source)), target)
+    value = decode(kind, data, source, name)
+    return encode(kind, as_contained(kind, value, carrier(source)), target, name)
 
 
 @dataclass(frozen=True)
@@ -175,13 +188,13 @@ class Verdict:
         }
 
 
-def validate(kind, data: bytes, rule: str) -> Verdict:
+def validate(kind, data: bytes, rule: str, name: str | None = None) -> Verdict:
     """Whether `data` is an encoding, under `rule`, of a value of `kind`: decoded (strictly,
     under a canonical rule) and held to the type's constraints."""
     from .admit import violations
 
     try:
-        value = decode(kind, data, rule)
+        value = decode(kind, data, rule, name)
     except (Asn1Error, RecursionError, ValueError) as exc:
         return Verdict(rule, False, str(exc) or type(exc).__name__, ())
     found = tuple(violations(kind, value, carrier(rule)))

@@ -1620,7 +1620,7 @@ def _reader(node, kind, opts: "_Opts", inner):
     """What reads `inner`, the encoding of what the string or open type `kind` holds at `node`, as a
     value of the type told it. A CANONICAL decode keeps note of it (`Read.inside`)."""
 
-    def read(of: Asn1Type):
+    def read(of: Asn1Type, _references: tuple):
         value = _decode(inner, of, opts)
         if opts.read:
             opts.read.inside[id(node), id(kind)] = (of, value, inner)

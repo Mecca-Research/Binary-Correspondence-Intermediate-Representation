@@ -24,7 +24,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_modules_that_need_one_another",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_text_of_a_time"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_calls_a_type_what_the_oracle_does"
  ],
  "faults": [
   {
@@ -1109,8 +1110,8 @@
    "label": "AL156 what ENCODED BY says forgotten",
    "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, arcs);\n",
-   "new": "      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, arcs) && arcs.empty();\n"
+   "old": "      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, written, arcs);\n",
+   "new": "      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, written, arcs) && arcs.empty();\n"
   },
   {
    "label": "AL157 no dot names a component of the innermost structure",
@@ -1937,6 +1938,83 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "      (second.size() > 2 || (second.size() == 2 && second[0] > '3'))) {\n",
    "new": "      (second.size() > 2 || (second.size() == 2 && second > \"40\"))) {\n"
+  },
+  {
+   "label": "AL180 an item of a list called by a reference to its type alone",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      t->reference = written_name(x->c1, label);\n",
+   "new": "      t->reference = reference_name(x->c1);\n"
+  },
+  {
+   "label": "AL181 what a string contains without how it is written",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      copy->reference = written;\n",
+   "new": ""
+  },
+  {
+   "label": "AL182 the types of an object called by a reference alone",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      cell.cell.reference = owner->written_name(x, where);\n",
+   "new": "      cell.cell.reference = reference_name(x);\n"
+  },
+  {
+   "label": "AL183 the types of an object read by the module that names it",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      cell.cell.reference = owner->written_name(x, where);\n",
+   "new": "      cell.cell.reference = written_name(x, where);\n"
+  },
+  {
+   "label": "AL184 a selected type called by the built-in type",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return {found.first->c1, found.second.owner};\n",
+   "new": "      return {nullptr, found.second.owner};\n"
+  },
+  {
+   "label": "AL185 a type taken from a class or an object called by the built-in type",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (x->k == A::OpenTypeNode || x->k == A::ObjectFieldRef) return written_as(x, label);\n    return {nullptr, this};\n",
+   "new": "    return {nullptr, this};\n"
+  },
+  {
+   "label": "AL186 an actual parameter of another module called by the built-in type",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (x->k == A::PreLowered && x->c2) return {x->c2, static_cast<Lowerer *>(x->owner)};\n    if (x->k == A::SelectionType) {\n      std::pair",
+   "new": "    if (x->k == A::SelectionType) {\n      std::pair"
+  },
+  {
+   "label": "AL187 a type followed from another module as if it were written in this one",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        std::tie(x, owner) = owner->written_there(x, label);\n",
+   "new": "        x = owner->written_there(x, label).first;\n"
+  },
+  {
+   "label": "AL188 what a name is looked up in counted",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    }, true);\n    for (const LNode *each : passed) names.emplace(each, name);\n",
+   "new": "    });\n    for (const LNode *each : passed) names.emplace(each, name);\n"
+  },
+  {
+   "label": "AL189 an inventory without what the objects of a table call their types",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        said(text, row->cells[order[j]].reference);  // what the type is written as in the object\n",
+   "new": ""
+  },
+  {
+   "label": "AL190 an inventory without what a string's contents are written as",
+   "expects": "test_the_cpp_census_calls_a_type_what_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          said(out, t->reference);\n          sub(out, t->contains);\n",
+   "new": "          sub(out, t->contains);\n"
   }
  ]
 }

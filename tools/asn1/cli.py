@@ -99,14 +99,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"asn1: the input is not hex: {exc}", file=sys.stderr)
         return 2
     if args.command == "validate":
-        verdict = tool.validate(kind, data, args.rule)
+        verdict = tool.validate(kind, data, args.rule, args.type)
         print(json.dumps(verdict.as_dict(), indent=2))
         return 0 if verdict.valid else 1
     if args.target == "ber":
         print("asn1: ber is decode-only; its canonical writer is der", file=sys.stderr)
         return 2
     try:
-        octets = tool.transcode(kind, data, args.source, args.target)
+        octets = tool.transcode(kind, data, args.source, args.target, args.type)
     except (Asn1Error, RecursionError, ValueError) as exc:
         print(f"asn1: {exc}", file=sys.stderr)
         return 1

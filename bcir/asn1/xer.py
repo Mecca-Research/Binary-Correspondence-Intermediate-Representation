@@ -289,21 +289,13 @@ def rules_oid(rules: XerRules) -> tuple[int, ...]:
 
 
 class XerTypeNames:
-    """The `typereference` that names a type in an XML tag (X.680 §14.2, §26.10).
+    """The names of types that no notation gives one: the outermost where a caller says none, and what a list, a
+    string or a table that was built in Python holds. What the front end reads keeps the type reference that each of
+    those is written as (`element_name`).
 
-    A type that is written as a reference has that for its name, and any other the one of Table 4
-    (`xml_type_name`): `<Reading>` for a type of that name, and `<INTEGER>` for an INTEGER with none.
-
-    A list lowered from notation says how it names its items itself (`_item_name`). For a type
-    met outside one -- the outermost, or an element of a list built in Python -- there is no
-    "I am a reference" bit, because a reference and its referent are the same object once
-    lowered. So the mapping is by *identity*: a module's `types` dict
-    already holds one object per assigned name, and the lowerer hands out that same object
-    everywhere the name is used. Registration keeps a strong reference to each type so an
-    `id()` can never be recycled underneath the table.
-
-    When two names alias one type, the first registered wins, which for a `Module` built
-    by the front-end is the one that appears first in the source.
+    A type and a reference to it are one object once lowered, so a name is looked up by *identity*: a module's `types`
+    has one object for each assigned name, and of two names of one object the first counts. The types are kept, so that
+    no `id()` here comes to mean another one.
     """
 
     __slots__ = ("_by_id", "_keep")
@@ -348,9 +340,17 @@ def _builtin_xml_name(kind: Asn1Type) -> str:
     raise Asn1Error(f"XER: {type(kind).__name__} has no XML tag name")
 
 
+def element_name(kind: Asn1Type, reference: str | None, names: XerTypeNames | None = None) -> str:
+    """The `NonParameterizedTypeName` (X.680 §14.2) of a value of `kind` where no identifier names it: the type
+    `reference` that it is written as, under its tags and constraints (§26.10, X.681 §14.12), the name of Table 4 for a
+    type that is written in full, "", and what `names` says of one that no notation has, None."""
+    if reference is None:
+        return xml_type_name(kind, names)
+    return _guarded(reference) if reference else xml_type_name(kind)
+
+
 def xml_type_name(kind: Asn1Type, names: XerTypeNames | None = None) -> str:
-    """X.680 §14.2/§26.10 — the `NonParameterizedTypeName` for a type. A recursive reference
-    is named as the type it names: `SEQUENCE OF Node` inside `Node` writes `<Node>` items."""
+    """The name of `kind` in `names`, or that of Table 4. A recursive reference has that of the type it names."""
     if names is not None:
         reference = names.name_of(kind)
         if reference is not None:
@@ -815,13 +815,16 @@ def _encode_contained(kind: Primitive, value, opts: _Opts, node: Element | None)
     §11.4). CXER writes the value that they are of (§9.3.1, §9.4), and so does this rail under BASIC-XER, which
     leaves a sender the digits of those octets too: of the text of an XML document, and never of the DER that
     the value model has there."""
-    of, inside, at = _known(kind, opts, node) or (kind.contains, contained_value(kind, value), None)
-    return _typed(xml_type_name(of, opts.names), of, inside, opts, at)
+    known = _known(kind, opts, node)
+    if known is None:
+        name = element_name(kind.contains, kind.reference, opts.names)
+        known = name, kind.contains, contained_value(kind, value), None
+    return _typed(*known[:3], opts, known[3])
 
 
 def _known(kind, opts: _Opts, node: Element | None):
-    """The type and the value that a decoder has read at `node`, where `kind` holds another type's encoding, and
-    the element that has them, or None (`Read.inside`)."""
+    """The name, the type and the value of what a decoder has read at `node`, where `kind` holds another type's
+    encoding, and the element that has them, or None (`Read.inside`)."""
     return opts.read.inside.get((id(node), id(kind))) if opts.read else None
 
 
@@ -831,20 +834,20 @@ def _encode_open_type(kind: OpenType, value, opts: _Opts, node: Element | None =
     are of (§8.5, NOTE): of a value that came by another rule, or whose type no table here tells.
 
     An EXTERNAL's `single-ASN1-type` has the value alone under both rules (§8.4.5), and nothing tells its type."""
-    typed = _known(kind, opts, node)
-    if typed is None:
-        try:
-            typed = typed_value(kind, value)
-        except Asn1Error:  # the octets are of another type than the one told (X.681 §12.9)
-            given = value.given if isinstance(value, Placed) else value
-            if opts.rules is XerRules.CANONICAL or isinstance(given, Contained):
-                raise
+    known, typed = _known(kind, opts, node), None
+    if known is not None:
+        return _typed(*known[:3], opts, known[3])
+    try:
+        typed = typed_value(kind, value)
+    except Asn1Error:  # the octets are of another type than the one told (X.681 §12.9)
+        given = value.given if isinstance(value, Placed) else value
+        if opts.rules is XerRules.CANONICAL or isinstance(given, Contained):
+            raise
     if typed is None:
         if opts.rules is XerRules.CANONICAL or kind is SINGLE_ASN1_TYPE:
             raise _no_type(kind)
         return _digits(kind, open_octets(kind, value, BER))
-    of, inside, *at = typed
-    return _typed(xml_type_name(of, opts.names), of, inside, opts, *at)
+    return _typed(element_name(typed[0], value.references[0], opts.names), *typed, opts)
 
 
 def _no_type(kind: OpenType) -> Asn1Error:
@@ -992,13 +995,12 @@ def _stands_alone(kind: Asn1Type) -> bool:
 
 
 def _item_name(kind, names: XerTypeNames | None) -> str:
-    """The tag name of a list's items: the identifier written before the element's type (X.680
-    §26.9), or the type reference that type is written as (§26.10), or the type's own name. A NULL
-    has no delimited item, only `<NonParameterizedTypeName/>`, so an identifier never names it."""
+    """The tag name of a list's items: the identifier written before the element's type (X.680 §26.9), or that of the
+    type (§26.10). A NULL has no delimited item, only `<NonParameterizedTypeName/>`, so an identifier never names it."""
     target = resolve(kind.element)
     if kind.identifier and getattr(target, "universal", None) != Universal.NULL:
         return kind.identifier
-    return _guarded(kind.reference) if kind.reference else xml_type_name(kind.element, names)
+    return element_name(kind.element, kind.reference, names)
 
 
 def _encode_list(kind, value, opts: _Opts, node: Element | None = None) -> str:
@@ -1278,15 +1280,15 @@ def _reader(node: Element, kind, inner: Element, opts: _Opts):
     """What reads `inner`, the element in `node` that has the value which `kind`, a string or an open type,
     holds, as one of the type that it is told. A CXER decode keeps note of it (`Read.inside`)."""
 
-    def read(of: Asn1Type):
-        name = xml_type_name(of, opts.names)
-        if inner.name != name:
+    def read(of: Asn1Type, references: tuple):
+        names = [element_name(of, each, opts.names) for each in references]
+        if inner.name not in names:
             raise _wrong(
-                inner, kind, f"a value of the type here is in <{name}>, and this is {inner.tag}"
+                inner, kind, f"a value of the type here is in <{names[0]}>, and this is {inner.tag}"
             )
         value = _decode(inner, of, opts)
         if opts.read:
-            opts.read.inside[id(node), id(kind)] = (of, value, inner)
+            opts.read.inside[id(node), id(kind)] = (names[0], of, value, inner)
         return value
 
     return read
@@ -1308,9 +1310,10 @@ def _decode_contained(node: Element, kind: Primitive, opts: _Opts):
             raise _wrong(node, kind, "a complete encoding is whole octets (X.682 11.4)")
         octets = bits.octets
 
-    def read(of: Asn1Type):
+    def read(of: Asn1Type, references: tuple):
+        name = element_name(of, *references, opts.names)
         try:
-            return read_document(octets, of, XerRules.BASIC, opts.names)[0]
+            return read_document(octets, of, XerRules.BASIC, opts.names, name)[0]
         except Asn1Error as error:
             why = f"the octets are no BASIC-XER encoding of what the string contains (X.682 11.4): {error}"
             raise _wrong(node, kind, why) from None
@@ -1462,13 +1465,22 @@ def read_document(
     return _decode(node, kind, opts), hold
 
 
-def _as_carrier(rules: XerRules) -> Carrier:
+def _as_carrier(rules: XerRules, reference: str | None = None) -> Carrier:
+    """The rules for what a string contains, whose document is named as the type is written in the constraint."""
+
+    def write(kind: Asn1Type, value) -> bytes:
+        return encode_xer(kind, value, name=element_name(kind, reference), rules=rules)
+
+    def read(kind: Asn1Type, octets: bytes):
+        return read_document(octets, kind, rules, name=element_name(kind, reference))
+
     within = _PLACED[rules]
     return within._replace(
         name=f"{rules.name}-XER",
         contents=within,
-        written=lambda kind, value: encode_xer(kind, value, rules=rules),
-        read=lambda kind, octets: read_document(octets, kind, rules),
+        written=write,
+        read=read,
+        called=lambda reference: _as_carrier(rules, reference),
     )
 
 
@@ -1489,6 +1501,7 @@ __all__ = [
     "XerTypeNames",
     "canonical_realnumber",
     "decode_xer",
+    "element_name",
     "encode_xer",
     "escape_xmlcstring",
     "parse",

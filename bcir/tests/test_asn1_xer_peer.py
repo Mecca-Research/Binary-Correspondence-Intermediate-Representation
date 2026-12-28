@@ -23,7 +23,7 @@ from bcir.asn1.constraints import real_bases
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
 from bcir.asn1.schema import DER, Asn1Type, as_contained
 from bcir.asn1.tags import Asn1Error
-from bcir.asn1.xer import XerRules, XerTypeNames, decode_xer, encode_xer
+from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 from bcir.formats import xml10
 from bcir.frontends.asn1 import compile_module
 from bcir.tests.asn1_random_schemas import known, versions
@@ -53,7 +53,7 @@ class _Kind(NamedTuple):
 
     @classmethod
     def of(cls, types: dict) -> "_Kind":
-        return cls(types["T"], {"name": "T", "names": XerTypeNames(types)}, Peer(types))
+        return cls(types["T"], {"name": "T"}, Peer(types))
 
     def encode(self, value, rules: XerRules = CANONICAL) -> str:
         return encode_xer(self.type, value, rules=rules, **self.named).decode()

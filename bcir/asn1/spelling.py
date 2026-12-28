@@ -26,9 +26,9 @@ class Read:
     def __init__(self) -> None:
         #: The type and the value of what each open type and each string with a contents constraint
         #: holds, and the part of the document that is its encoding, by the part that holds it and the
-        #: type around it (`id`). The value model has DER's octets in both, and those a SET OF's items
-        #: in another order than the document.
-        self.inside: dict[tuple[int, int], tuple[object, object, object]] = {}
+        #: type around it (`id`). XER has the name of the element before them. The value model has DER's
+        #: octets in both, and those a SET OF's items in another order than the document.
+        self.inside: dict[tuple[int, int], tuple] = {}
         #: How many parts were written that a later version of their type names.
         self.later = 0
         #: Why each value of the document is refused that the canonical rule does not write (`or_mark`).

@@ -656,6 +656,34 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
     assert reference not in digests and len(set(digests)) == len(digests), digests
 
 
+def test_the_inventory_holds_what_a_type_is_written_as():
+    """What XML calls an item of a list, what a string contains and what an object tells of an open type (X.680 26.10, X.681
+    14.12) is in no other part of a type, and two modules that differ in that alone have two inventories."""
+    named = "N ::= INTEGER\nO ::= INTEGER\nCh ::= CHOICE { n N, o [1] BOOLEAN }\nK ::= CLASS { &id INTEGER, &V }\n"
+    for body, shown in (
+        ("T ::= SEQUENCE OF {}", "of({}Primitive"),
+        ("T ::= SET OF {}", "of({}Primitive"),
+        ("T ::= OCTET STRING (CONTAINING {})", "<{}Primitive"),
+        (
+            "T ::= SEQUENCE {{ i K.&id ({{S}}), v K.&V ({{S}}{{@i}}) }}\nS K ::= {{ {{&id 1, &V {}}} }}",
+            "",
+        ),
+    ):
+        lines = {}
+        for way in ("INTEGER", "N", "O", "n < Ch"):
+            text = f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{named}{body.format(way)}\nEND\n"
+            lowered = compile_module(text, "M")
+            lines[way] = next(line for line in C.type_inventory(lowered) if line.startswith("T = "))
+        assert lines["N"] == lines["n < Ch"], (body, lines)
+        assert len(set(lines.values())) == 3, (body, lines)
+        for way, name in (
+            ("INTEGER", ""),
+            ("N", "N "),
+            ("O", "O "),
+        ):  # a table is in there by its digest
+            assert shown.format(name) in lines[way], (body, lines)
+
+
 def test_the_inventory_holds_what_a_constraint_only_names():
     """What no encoding shows, a constraint on a SEQUENCE, a CHOICE or an open type, a type in one, and what one takes
     from objects; and a constraint on a type that contains itself, which only the reference in it tells of."""

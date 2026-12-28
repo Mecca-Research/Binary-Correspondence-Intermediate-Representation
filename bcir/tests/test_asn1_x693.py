@@ -10,17 +10,21 @@ from __future__ import annotations
 from decimal import Decimal
 
 from bcir.asn1.admit import same_value
-from bcir.asn1.schema import Component, Primitive, Reference, Sequence
+from bcir.asn1.schema import Component, Contained, Primitive, Reference, Sequence
 from bcir.asn1.tags import Asn1Error, Universal
-from bcir.asn1.xer import XerRules, XerTypeNames, decode_xer, encode_xer
-from bcir.frontends.asn1 import Asn1SyntaxError, compile_module
+from bcir.asn1.xer import XerRules, decode_xer, encode_xer
+from bcir.frontends.asn1 import Asn1SyntaxError, compile_module, lower_modules
+from bcir.frontends.asn1.parser import parse_module
 from bcir.tests.asn1_x693_rows import (
+    APART,
     CONTROLS,
     DOCUMENTS,
     NO_SPELLING,
     NO_VALUE,
+    NUMBERS,
     ROWS,
     VERSIONS,
+    WRITTEN,
     document,
     types,
 )
@@ -31,9 +35,8 @@ _ALL = [*((row, str) for row in DOCUMENTS), *((row, document) for row in ROWS)]
 
 
 def _type(body: str) -> tuple:
-    """T, and what the functions of the rail are told of its name and the others'."""
-    named = types(body)
-    return named["T"], {"name": "T", "names": XerTypeNames(named)}
+    """T, and its name, which its values do not say. Every other name in a document is in the type."""
+    return types(body)["T"], {"name": "T"}
 
 
 def _refusal(does, *args, **options) -> Asn1Error:
@@ -99,6 +102,51 @@ def test_a_value_that_cxer_has_no_text_of_is_refused_where_it_stands():
             assert row.why in str(said), (row, said)
         # Where the value stands there is no other text of it to speak of; a component that is not there has no place.
         assert ("CXER writes this value with" in str(refused)) is (row.clause == "9.5"), refused
+
+
+def test_a_type_of_another_module_has_its_reference_alone_for_a_name():
+    """8.3.2, and X.681 14.12: `N.Foo` is called Foo. What a type of another module is made of has the names that this
+    one gives it, and an actual parameter that a module hands over the one that it has where it is written."""
+    for order in (("N", "M"), ("M", "N")):
+        lowered = lower_modules({name: parse_module(APART[name], name) for name in order})
+        kind = lowered["M"].module.types["T"]
+        for name, value, text in (
+            ("a", [5], "<Foo>5</Foo>"),
+            ("b", [5], "<Foo>5</Foo>"),
+            ("c", [5], "<Bar>5</Bar>"),
+            ("d", [5], "<Fob>5</Fob>"),
+            ("e", [5], "<Bar>5</Bar>"),
+            ("f", [5], "<Foo>5</Foo>"),
+            ("g", ["5"], "<Foo>5</Foo>"),
+            ("h", Contained(5), "<Bar>5</Bar>"),
+            ("i", [5], "<Fob>5</Fob>"),
+            ("j", {"i": 1, "v": Contained(5)}, "<i>1</i><v><Foo>5</Foo></v>"),
+            ("j", {"i": 3, "v": Contained("5")}, "<i>3</i><v><Foo>5</Foo></v>"),
+            ("j", {"i": 4, "v": Contained(5)}, "<i>4</i><v><Bar>5</Bar></v>"),
+            ("j", {"i": 5, "v": Contained(5)}, "<i>5</i><v><Bar>5</Bar></v>"),
+            ("k", Contained(5), "<Fob>5</Fob>"),
+            ("l", {"i": 1, "v": Contained(5)}, "<i>1</i><v><Bar>5</Bar></v>"),
+        ):
+            text = document(f"<{name}>{text}</{name}>")
+            assert encode_xer(kind, (name, value), name="T").decode() == text, (order, name)
+            assert same_value(kind, decode_xer(text, kind, name="T"), (name, value)), (order, name)
+
+
+def test_a_string_that_is_encoded_by_xer_has_a_document_of_its_own():
+    """Clause 40, X.682 11.6: a whole document, and its element has the name that the type is written with there. Octets
+    that are one of another name are no encoding by the rule, and are left as the octets that they are."""
+    for clause, of, name in WRITTEN:
+        for number, rules in (("0", BASIC), ("1", CANONICAL)):
+            body = f"T ::= SEQUENCE {{ s OCTET STRING (CONTAINING {of} ENCODED BY {{2 1 5 {number}}}) }}"
+            kind, named = _type(f"{body}\n{NUMBERS}")
+            inside = f"<{name}>5</{name}>".encode()
+            text = document(f"<s>{inside.hex().upper()}</s>")
+            assert encode_xer(kind, {"s": Contained(5)}, **named).decode() == text, (clause, of)
+            read = decode_xer(text, kind, rules=rules, **named)
+            assert read == {"s": inside, "s.resolved": 5}, (clause, of, read)
+            other = document(f"<s>{b'<Other>5</Other>'.hex().upper()}</s>")
+            read = decode_xer(other, kind, rules=rules, **named)
+            assert read == {"s": b"<Other>5</Other>"}, (clause, of, read)
 
 
 def test_a_later_versions_text_is_read_and_held_to_its_spelling():

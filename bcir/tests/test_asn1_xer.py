@@ -184,6 +184,43 @@ def test_the_name_of_a_type_is_its_reference_or_the_one_of_table_4():
         assert xml_type_name(of) == name
 
 
+def test_a_caller_names_what_no_notation_does():
+    """X.680 26.10, X.681 14.12: what is read from a module has the names that are written there, whatever a caller calls
+    its types. A list, a string and a table that are built in Python have those that the caller gives, or Table 4's."""
+    types = compile_module(
+        "M DEFINITIONS ::= BEGIN N ::= INTEGER L ::= SEQUENCE OF INTEGER S ::= OCTET STRING (CONTAINING N) END",
+        "names",
+    ).module.types
+    number, items, string = (types[name] for name in "NLS")
+    names = XerTypeNames({"Told": items.element}).add("Told", number)
+    given = {"name": "T", "names": names}
+    assert encode_xer(items, [5], **given) == b"<T><INTEGER>5</INTEGER></T>"
+    assert encode_xer(string, Contained(5), **given) == b"<T><N>5</N></T>"
+    row = {"&id": 1, "&V": number}
+    opened = OpenType(
+        "V",
+        table=ObjectSetTable("C", (row,)),
+        field="&V",
+        governing=(("i",),),
+        governing_fields=("&id",),
+    )
+    beside = Sequence((Component("i", _INTEGER), Component("v", opened)))
+    for kind, value, text in (
+        (SequenceOf(number), [5], "<{0}>5</{0}>"),
+        (SetOf(number), [5], "<{0}>5</{0}>"),
+        (Primitive(Universal.OCTET_STRING, "O", contains=number), Contained(5), "<{0}>5</{0}>"),
+        (beside, {"i": 1, "v": Contained(5)}, "<i>1</i><v><{0}>5</{0}></v>"),
+    ):
+        for told, name in ((names, "Told"), (None, "INTEGER")):
+            text_told = f"<T>{text.format(name)}</T>"
+            assert encode_xer(kind, value, name="T", names=told).decode() == text_told
+            decode_xer(text_told, kind, name="T", names=told)
+            other = f"<T>{text.format('Other')}</T>"
+            _refuses(
+                lambda k=kind, o=other, t=told: decode_xer(o, k, name="T", names=t), f"<{name}>"
+            )
+
+
 def test_a_document_is_named_by_the_caller_or_by_its_type():
     """8.3.1, and X.680 14.2: XML keeps the names that begin with its own to itself."""
     thing = Sequence((Component("x", _INTEGER),))

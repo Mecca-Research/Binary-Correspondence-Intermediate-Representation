@@ -567,7 +567,7 @@
    "label": "TV-76 GSER reads a string's text without what is around the string",
    "expects": "test_what_a_type_holds_is_asked_anew_once_a_type_that_it_names_is_there",
    "path": "bcir/asn1/gser.py",
-   "old": "        return schema.from_contents(kind, lambda of: _read(value, of, depth + 1))\n",
+   "old": "        return schema.from_contents(kind, lambda of, _references: _read(value, of, depth + 1))\n",
    "new": "        return value\n"
   },
   {

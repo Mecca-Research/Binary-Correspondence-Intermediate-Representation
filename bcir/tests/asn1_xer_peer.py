@@ -28,7 +28,6 @@ from bcir.asn1.schema import (
     Choice,
     Contained,
     OpenType,
-    Reference,
     Sequence,
     SequenceOf,
     Set,
@@ -288,20 +287,17 @@ class Peer:
     def __init__(self, types: dict, name: str = "T") -> None:
         self.types = types
         self.name = name
-        self.names = {id(kind): name for name, kind in reversed(types.items())}
         self.loose = (
             False  # whether the text that was read last has something that CXER does not write
         )
         self.contents = 0  # how many strings are round what is read
 
-    def _called(self, kind) -> str:
-        """The name of a type that has no other where it stands (X.680 14.2, 26.10, Table 4)."""
-        name = self.names.get(id(kind))
-        if name is None and isinstance(kind, Reference):
-            name = kind.name if kind.name in self.types else None
-            kind = resolve(kind)
-        if name is not None:
-            return f"_{name}" if name.startswith("XML") else name
+    def _called(self, kind, reference: str) -> str:
+        """The name of a value that no identifier names: the `reference` that its type is written as (X.680 14.2, 26.10), or
+        that of the built-in type, `kind` (Table 4)."""
+        if reference:
+            return f"_{reference}" if reference.startswith("XML") else reference
+        kind = resolve(kind)
         for of, name in (
             (Sequence, "SEQUENCE"),
             (Set, "SET"),
@@ -494,21 +490,22 @@ class Peer:
 
     def _containing(self, kind, text: str) -> Contained:
         self.contents += 1
+        name = self._called(kind.contains, kind.reference)
         if "<" in text:
-            value = self._typed(kind.contains, self._one(text))
+            value = self._typed(name, kind.contains, self._one(text))
         else:  # 9.3.1, 9.4, and the octets are a BASIC-XER document (X.682 11.4)
             octets = self._digits(kind, text)
             if isinstance(octets, BitString):
                 _refuse_unless(not octets.unused, "whole octets")
                 octets = octets.octets
-            value = self._document(octets.decode(), kind.contains, self._called(kind.contains))
+            value = self._document(octets.decode(), kind.contains, name)
             self.loose = True
         self.contents -= 1
         return Contained(value)
 
-    def _typed(self, kind, part: Part):
+    def _typed(self, name: str, kind, part: Part):
         """A value in the tags of its own type (X.680 16.2)."""
-        _refuse_unless(part.name == self._called(kind), f"<{part.name}> for a {kind.name}")
+        _refuse_unless(part.name == name, f"<{part.name}> for <{name}>")
         return self._inside(kind, part)
 
     def _open(self, kind: OpenType, part: Part, beside: dict):
@@ -519,14 +516,17 @@ class Peer:
                 raise Unknown(kind.name)
         else:
             try:
-                told = told_type(kind, beside)
+                told, references = told_type(kind, beside)
             except (KeyError, ValueError):  # no such component, or no such row
                 told = None
         self.loose |= part.blank or part.inside == ""
         text = part.inside or ""
         if "<" in text:
             _refuse_unless(told is not None, "an open type of no type")
-            return Contained(self._typed(told, self._one(text)))
+            names, one = [self._called(told, each) for each in references], self._one(text)
+            _refuse_unless(one.name in names, f"<{one.name}> for one of {names}")
+            self.loose |= one.name != names[0]
+            return Contained(self._inside(told, one))
         octets = self._digits(kind, text)
         _refuse_unless(octets, "an open type of nothing")
         self.loose = True  # 9.12
@@ -572,9 +572,7 @@ class Peer:
         """X.680 26.9, 26.10; and 26.4: a NULL's is its type's."""
         if kind.identifier and not _of(resolve(kind.element), Universal.NULL):
             return kind.identifier
-        if kind.reference:
-            return f"_{kind.reference}" if kind.reference.startswith("XML") else kind.reference
-        return self._called(kind.element)
+        return self._called(kind.element, kind.reference)
 
     def _components(self, kind, text: str) -> dict:
         shape, found = _Shape(kind), self._elements(text)
@@ -736,18 +734,19 @@ class Peer:
         return r.sample(texts, len(texts)) if r and not shape.grows else texts
 
     def _open_text(self, kind: OpenType, value, beside: dict, r) -> str:
-        told = told_type(kind, beside)
+        told, references = told_type(kind, beside)
+        reference = r.choice(references) if r else references[0]
         if r and r.random() < 0.3:
             try:
                 return _spread(tool.encode(told, value.value, "der").hex(), r)
             except Asn1Error:  # a time that DER has no text of
                 pass
         inside = self._text(told, value.value, r)
-        return _around(self._tags(self._called(told), inside, r), r)
+        return _around(self._tags(self._called(told, reference), inside, r), r)
 
     def _string_digits(self, kind, value, r) -> str:
         if isinstance(value, Contained):
-            of, name = kind.contains, self._called(kind.contains)
+            of, name = kind.contains, self._called(kind.contains, kind.reference)
             if not (r and r.random() < 0.4):
                 return _around(self._tags(name, self._text(of, value.value, r), r), r)
             octets = self._written(name, of, value.value, r).encode()
