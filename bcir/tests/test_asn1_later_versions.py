@@ -1407,6 +1407,46 @@ def test_a_string_has_one_whose_type_is_told_outside_of_it():
             assert _encode(old[name], want, _writes(rule)) == sent, (rule, name)
 
 
+#: Open types and strings that have a value of `P`, in the component `v` or `s` of each: how the value is written there,
+#: and where a decoder has it.
+_BESIDE = """K ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
+S K ::= { { ID 1 TYPE P }, ... }
+P ::= SEQUENCE { c CHOICE { a INTEGER, ...%s }, z OCTET STRING (CONTAINING INTEGER) }
+A ::= SEQUENCE { i K.&id ({S}), v K.&T ({S}{@i}) }
+B ::= SEQUENCE { i INTEGER, v K.&T (P) }
+C ::= SEQUENCE { i INTEGER, s OCTET STRING (CONTAINING P) }
+D ::= SEQUENCE { i INTEGER, s OCTET STRING (CONTAINING BIT STRING (CONTAINING P)) }
+E ::= SEQUENCE { i K.&id ({S}), s BIT STRING (CONTAINING K.&T ({S}{@i})) }
+F ::= SEQUENCE { i K.&id ({S}), s OCTET STRING (CONTAINING BIT STRING (CONTAINING K.&T ({S}{@i}))) }
+G ::= SEQUENCE { i K.&id ({S}), s OCTET STRING (CONTAINING SEQUENCE { v K.&T ({S}{@i}) }) }"""
+_BESIDE_AT = {
+    "A": (Contained, "v"),
+    "B": (Contained, "v"),
+    "C": (Contained, "s"),
+    "D": (lambda p: Contained(Contained(p)), "s"),
+    "E": (lambda p: Contained(Contained(p)), "s"),
+    "F": (lambda p: Contained(Contained(Contained(p))), "s"),
+    "G": (lambda p: Contained({"v": Contained(p)}), "s", "v"),
+}
+
+
+def test_the_value_beside_an_open_type_or_a_string_is_one_that_a_decoder_gives():
+    """`<name>.resolved` has the strings that are in it as octets, each with what it contains beside it, where a later
+    version added something in the value as where none did. Only what is for an encoder has `Contained` there."""
+    old, new = (_types(_BESIDE % more) for more in ("", ", k INTEGER"))
+    for rule in SYNTAX:
+        for name, (shape, first, *others) in _BESIDE_AT.items():
+            read = []
+            for alternative in (("a", 7), ("k", 7)):
+                value = {"i": 1, first: shape({"c": alternative, "z": Contained(5)})}
+                got = _decode(old[name], _encode(new[name], value, OWN.get(rule, rule)), rule)
+                for part in (first, *others):
+                    got = got[part + RESOLVED_SUFFIX]
+                read.append(got)
+            assert isinstance(read[0]["z"], bytes) and read[0]["z" + RESOLVED_SUFFIX] == 5, read
+            assert read[1] == {**read[0], "c": _k(rule, 7)}, (rule, name, read)
+
+
 def test_a_list_has_one_beside_octets_that_are_no_value_of_the_type_told():
     """X.681 12.9: such octets stay as they came, and what stands beside them is what it is. Of the text rules BASIC-XER
     alone has a form for them, the digits."""

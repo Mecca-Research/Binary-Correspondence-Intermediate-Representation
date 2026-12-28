@@ -32,6 +32,7 @@
   "bcir.tests.test_asn1_later_versions:test_a_string_within_what_a_string_contains_has_one_as_any_other_value",
   "bcir.tests.test_asn1_later_versions:test_an_open_type_whose_constraint_names_its_type_has_one",
   "bcir.tests.test_asn1_later_versions:test_a_string_has_one_whose_type_is_told_outside_of_it",
+  "bcir.tests.test_asn1_later_versions:test_the_value_beside_an_open_type_or_a_string_is_one_that_a_decoder_gives",
   "bcir.tests.test_asn1_later_versions:test_a_list_has_one_beside_octets_that_are_no_value_of_the_type_told",
   "bcir.tests.test_asn1_later_versions:test_a_type_that_no_version_adds_to_has_no_such_part"
  ],
@@ -450,8 +451,8 @@
    "new": "        written = inside\n"
   },
   {
-   "label": "LV60 an open type that is all of what a string has given as it is held",
-   "expects": "test_a_string_has_one_whose_type_is_told_outside_of_it",
+   "label": "LV60 what is all of a string, an open type, given beside it as an encoder takes it",
+   "expects": "test_the_value_beside_an_open_type_or_a_string_is_one_that_a_decoder_gives",
    "path": "bcir/asn1/schema.py",
    "old": "        if isinstance(value, Contained):\n            return _to_write(kind.contains, value, rule, around), typed, max(state, _READ)\n",
    "new": ""
