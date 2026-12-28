@@ -384,8 +384,8 @@
    "label": "X6-53 a number of no enumeration item in a constraint taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if universal == Universal.ENUMERATED and not problem:",
-   "new": "        if False:"
+   "old": "        if items is not None and not problem and value not in items:\n",
+   "new": "        if False:\n"
   },
   {
    "label": "X6-54 a contained subtype of another type taken",
@@ -489,8 +489,8 @@
    "label": "X6-68 a permitted alphabet of another string type's characters",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/asn1/constraints.py",
-   "old": "    letters = constraint.alphabet() if universal is None else type_alphabet(universal, constraint)\n",
-   "new": "    letters = constraint.alphabet()\n"
+   "old": "    if left is not None and universal is not None:\n        left = _both(left, type_characters(universal))\n",
+   "new": ""
   },
   {
    "label": "X6-69 a bit named without its braces",

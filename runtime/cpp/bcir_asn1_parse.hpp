@@ -18,10 +18,15 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
+#include <map>
 #include <memory_resource>
 #include <new>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -340,6 +345,7 @@ constexpr std::string_view kPunct[] = {"::=", "...", "[[", "]]", "..", "{", "}",
                                        "(", ")", "[", "]", "-", ":", "=", ";", "@", "|", "!", "^"};
 
 constexpr std::size_t kMaxNumber = 4096;  // `lexer.MAX_NUMBER`: the most characters one number has
+constexpr std::size_t kMaxName = 1024;    // `lexer.MAX_NAME`: the most characters one name has
 
 class Lexer {
  public:
@@ -399,6 +405,16 @@ class Lexer {
     m += ": ";
     m += words;
     throw Syntax{std::move(m)};
+  }
+  [[noreturn]] void longer(std::string_view what, std::size_t size, std::size_t most, long line, long col) {
+    S msg("a ", m_);
+    msg += what;
+    msg += " of ";
+    put_int(msg, static_cast<long>(size));
+    msg += " characters is longer than the ";
+    put_int(msg, static_cast<long>(most));
+    msg += " this front end reads";
+    fail(msg, line, col);
   }
   bool starts(std::string_view s) const {
     if (t_.size() - pos_ < s.size()) return false;
@@ -470,6 +486,7 @@ class Lexer {
       fail("a name holds letters, digits and hyphens, and no '_' (X.680 12.2, 12.3)", line_, col_);
     S text(m_);
     for (std::size_t i = start; i < pos_; ++i) text.push_back(is_hyphen(t_[i]) ? '-' : static_cast<char>(t_[i]));
+    if (text.size() > kMaxName) longer("name", text.size(), kMaxName, line, col);
     if (is_reserved(text)) return Tok{K::Reserved, std::move(text), line, col};
     K kind = (text[0] >= 'A' && text[0] <= 'Z') ? K::TypeRef : K::Ident;
     return Tok{kind, std::move(text), line, col};
@@ -507,14 +524,7 @@ class Lexer {
     std::size_t tail = real_tail();  // X.680 12.9
     for (std::size_t k = 0; k < tail; ++k) text.push_back(static_cast<char>(t_[pos_ + k]));
     advance(tail);
-    if (text.size() > kMaxNumber) {
-      S msg("a number of ", m_);
-      put_int(msg, static_cast<long>(text.size()));
-      msg += " characters is longer than the ";
-      put_int(msg, static_cast<long>(kMaxNumber));
-      msg += " this front end reads";
-      fail(msg, line, col);
-    }
+    if (text.size() > kMaxNumber) longer("number", text.size(), kMaxNumber, line, col);
     if (tail) {
       if (text[0] == '0' && !zero_real(text)) {
         S msg("realnumber ", m_);
@@ -656,22 +666,45 @@ inline std::string_view field_kind(const Node *field) {
 struct FieldInfo {
   S name, kind;
 };
+using Places = std::pmr::vector<std::size_t>;
+constexpr std::size_t kNowhere = static_cast<std::size_t>(-1);
+inline bool is_field(const S &item) { return !item.empty() && item[0] == '&'; }
 struct ClassInfo {
+  explicit ClassInfo(Mem *m) : fields(m), syntax(m), places(m), goes_with(m) {}
+  // Work out what the look-ups need, once the fields and the syntax are all there.
+  void index() {
+    for (std::size_t k = 0; k < fields.size(); ++k) places.emplace(fields[k].name, k);
+    goes_with.assign(syntax.size(), kNowhere);
+    Places open(goes_with.get_allocator());
+    for (std::size_t k = 0; k < syntax.size(); ++k) {
+      if (syntax[k] == "[") {
+        open.push_back(k);
+      } else if (syntax[k] == "]") {
+        goes_with[k] = open.back();
+        goes_with[open.back()] = k;
+        open.pop_back();
+      } else if (is_field(syntax[k])) {
+        const auto named = places.find(syntax[k]);
+        if (named != places.end()) goes_with[k] = named->second;
+      }
+    }
+  }
+  const FieldInfo *field(std::string_view name) const {
+    const auto named = places.find(name);
+    return named == places.end() ? nullptr : &fields[named->second];
+  }
   V<FieldInfo> fields;
   V<S> syntax;
+  std::pmr::unordered_map<std::string_view, std::size_t> places;  // of each field, among the fields
+  // Of each item of the syntax: for the name of a field, its place among the fields; for a bracket, that of the one it goes
+  // with among the items; for a name of no field, and any other item, none.
+  Places goes_with;
 };
-inline const FieldInfo *field_of(const ClassInfo &cls, std::string_view name) {
-  for (const FieldInfo &field : cls.fields)
-    if (field.name == name) return &field;
-  return nullptr;
-}
 
 // --- the syntax a class gives its objects (defined_syntax.py) --------------------------------------------------------
 //
 // X.681 clause 10's `WITH SYNTAX { ... }` as its items in order: a word, a comma, a field name, `[` and `]`. Items are
 // named by their place in the list, and an optional group by the places its brackets are at.
-
-using Places = std::pmr::vector<std::size_t>;
 
 // `NO_LITERAL`, X.681 10.6: the words a syntax cannot have, since each begins a setting, or ends the module.
 inline bool no_literal(std::string_view word) {
@@ -683,97 +716,147 @@ inline bool no_literal(std::string_view word) {
     if (w == word) return true;
   return false;
 }
-inline bool is_field(const S &item) { return !item.empty() && item[0] == '&'; }
-// The place after the `]` that ends the group whose `[` is at `k`.
-inline std::size_t past_group(const V<S> &syntax, std::size_t k) {
-  for (long depth = 0; k < syntax.size(); ++k) {
-    if (syntax[k] == "[") ++depth;
-    else if (syntax[k] == "]" && --depth == 0) return k + 1;
-  }
-  return k;
-}
 // `first`: what the items from `k` up to `to` can begin with, a group's items among them while everything before is a
-// group; whether all of them can be absent.
-inline bool first_of(const V<S> &syntax, std::size_t k, std::size_t to, Places &out) {
-  while (k < to) {
-    if (syntax[k] != "[") {
+// group.
+inline void first_of(const ClassInfo &cls, std::size_t k, std::size_t to, Places &out) {
+  for (; k < to; k = cls.goes_with[k] + 1) {
+    if (cls.syntax[k] != "[") {
       out.push_back(k);
-      return false;
+      return;
     }
-    const std::size_t past = past_group(syntax, k);
-    first_of(syntax, k + 1, past - 1, out);
-    k = past;
+    first_of(cls, k + 1, cls.goes_with[k], out);
   }
-  return true;
 }
-// `after`: what can come next where the group that ends before `past` is absent, or has ended: what the items up to `to`
-// can begin with, and `follow`, what comes after the list, when all of those can be absent.
-inline Places after(const V<S> &syntax, std::size_t past, std::size_t to, const Places &follow, Mem *m) {
-  Places out(m);
-  if (first_of(syntax, past, to, out)) out.insert(out.end(), follow.begin(), follow.end());
-  return out;
+// `After`: the place after an optional group, the item `past`, in a list whose items end at `to`; and after what holds that
+// list, the place `around`: nullptr for the braces of the whole syntax.
+struct After {
+  std::size_t past, to;
+  const After *around;
+};
+// `After.can_be`: whether `word` can come next where the group at the place is absent, or has ended: what the items after
+// it can begin with, and where all of those can be absent, what comes after them.
+inline bool can_be(const ClassInfo &cls, const After *place, std::string_view word, Mem *m) {
+  for (; place; place = place->around)
+    for (std::size_t k = place->past; k < place->to; k = cls.goes_with[k] + 1) {
+      if (cls.syntax[k] != "[") return cls.syntax[k] == word;
+      Places begin(m);
+      first_of(cls, k + 1, cls.goes_with[k], begin);
+      for (std::size_t j : begin)
+        if (cls.syntax[j] == word) return true;
+    }
+  return false;
 }
-// `_either`: whether one setting could be that of either field. A type is never written as an object or a set is; but
-// `NULL` is a type and a value, and braces hold a value, an object and a set alike.
-inline bool either(const FieldInfo &one, const FieldInfo &other) {
-  const bool a_type = one.kind == "type" || other.kind == "type";
-  return !a_type || ((one.kind == "type" || one.kind == "value") && (other.kind == "type" || other.kind == "value"));
+constexpr std::string_view kFieldKinds[] = {"type", "value", "value-set", "object", "object-set"};
+// `_EITHER`: whether one setting could be that of a field of either kind. A type is never written as an object or a set
+// is; but `NULL` is a type and a value, and braces hold a value, an object and a set alike.
+inline bool either(std::string_view one, std::string_view other) {
+  const bool a_type = one == "type" || other == "type";
+  return !a_type || ((one == "type" || one == "value") && (other == "type" || other == "value"));
 }
-// `_ambiguity`: X.681 10.12 a) to c) for the groups among the items from `from` up to `to`, after which `follow` can
-// come. Empty where they hold.
-inline S ambiguity(const ClassInfo &cls, std::size_t from, std::size_t to, const Places &follow, Mem *m) {
+// `_Next`: what can come next at a place of a syntax: the words, and the first field of each kind, those of the list that
+// the place is in before what can come after that list, `around`.
+class Next {
+ public:
+  Next(const ClassInfo &cls, const Next *around, Mem *m) : cls_(cls), around_(around), words_(m) {}
+  // Have the items at `places` able to come too, before all that could.
+  void before(const Places &places) {
+    for (std::size_t k = places.size(); k-- > 0;) before(places[k]);
+  }
+  void before(std::size_t place) {
+    const S &item = cls_.syntax[place];
+    if (!is_field(item)) {
+      words_.insert(item);
+      return;
+    }
+    const FieldInfo *field = cls_.field(item);
+    for (std::size_t kind = 0; kind < std::size(kFieldKinds); ++kind)
+      if (kFieldKinds[kind] == field->kind) fields_[kind] = place;
+  }
+  bool has(std::string_view word) const { return words_.count(word) || (around_ && around_->has(word)); }
+  // The place of the first field for whose setting one of the kind could be taken, or of any where it is empty.
+  std::size_t field(std::string_view kind) const {
+    std::size_t found = kNowhere;
+    for (std::size_t k = 0; k < std::size(kFieldKinds); ++k)
+      if (kind.empty() || either(kind, kFieldKinds[k])) found = std::min(found, fields_[k]);
+    return found != kNowhere || !around_ ? found : around_->field(kind);
+  }
+
+ private:
+  const ClassInfo &cls_;
+  const Next *around_;
+  std::pmr::unordered_set<std::string_view> words_;
+  std::size_t fields_[std::size(kFieldKinds)] = {kNowhere, kNowhere, kNowhere, kNowhere, kNowhere};
+};
+// `_ambiguous`: why the optional group of the items from `from` up to `to`, which can begin with those at `begin`, is none,
+// where `follow` can come after it. Empty where it is one.
+inline S ambiguous(const ClassInfo &cls, std::size_t from, std::size_t to, const Places &begin, const Next &follow, Mem *m) {
   const V<S> &syntax = cls.syntax;
-  for (std::size_t k = from; k < to; ++k) {
-    if (syntax[k] != "[") continue;
-    const std::size_t past = past_group(syntax, k);
-    S words(m);
-    bool only_words = true;
-    for (std::size_t j = k + 1; j + 1 < past; ++j) {
-      only_words = only_words && !is_field(syntax[j]) && syntax[j] != "[";
-      if (!words.empty()) words += ' ';
-      words += syntax[j];
+  std::size_t words = from;
+  while (words < to && !is_field(syntax[words]) && syntax[words] != "[") ++words;
+  if (words == to) {
+    S said("an optional group of its WITH SYNTAX, [", m);
+    for (std::size_t k = from; k < to; ++k) {
+      if (k > from) said += ' ';
+      said += syntax[k];
     }
-    if (only_words)
-      return text_of(m, {"an optional group of its WITH SYNTAX, [", words, "], has no field (X.681 10.12 a)"});
-    Places begin(m);
-    first_of(syntax, k + 1, past - 1, begin);
-    const Places rest = after(syntax, past, to, follow, m);
-    auto clash = [&](const S &one, const S &other) { return either(*field_of(cls, one), *field_of(cls, other)); };
-    for (std::size_t i : begin)
-      for (std::size_t j : rest)
-        if (is_field(syntax[i]) && is_field(syntax[j]) && clash(syntax[i], syntax[j]))
-          return text_of(m, {"in its WITH SYNTAX a setting could be that of ", syntax[i], " or of ", syntax[j],
-                             " (X.681 10.12 b)"});
-    const S *word = nullptr, *next_field = nullptr, *again = nullptr;
-    for (std::size_t j : begin)
-      if (!word && !is_field(syntax[j])) word = &syntax[j];
-    for (std::size_t j : rest)
-      if (!next_field && is_field(syntax[j])) next_field = &syntax[j];
-    if (word && next_field) {
-      S said("in its WITH SYNTAX the group that begins with ", m);
-      put_repr(said, *word);
-      return text_of(m, {said, " is followed by ", *next_field, ", not by a word (X.681 10.12 c)"});
-    }
-    for (std::size_t j : begin)
-      for (std::size_t i : rest)
-        if (!again && !is_field(syntax[j]) && syntax[i] == syntax[j]) again = &syntax[j];
-    if (again) {
-      S said("in its WITH SYNTAX ", m);
-      put_repr(said, *again);
-      said += " begins an optional group and what follows it (X.681 10.12 c)";
-      return said;
-    }
-    S found = ambiguity(cls, k + 1, past - 1, rest, m);
-    if (!found.empty()) return found;
-    k = past - 1;
+    said += "], has no field (X.681 10.12 a)";
+    return said;
   }
-  return S(m);
+  const S *word = nullptr, *again = nullptr;
+  for (std::size_t k : begin) {
+    if (!is_field(syntax[k])) {
+      if (!word) word = &syntax[k];
+      if (!again && follow.has(syntax[k])) again = &syntax[k];
+      continue;
+    }
+    const std::size_t other = follow.field(cls.field(syntax[k])->kind);
+    if (other != kNowhere)
+      return text_of(m, {"in its WITH SYNTAX a setting could be that of ", syntax[k], " or of ", syntax[other],
+                         " (X.681 10.12 b)"});
+  }
+  const std::size_t setting = word ? follow.field("") : kNowhere;
+  if (setting != kNowhere) {
+    S said("in its WITH SYNTAX the group that begins with ", m);
+    put_repr(said, *word);
+    return text_of(m, {said, " is followed by ", syntax[setting], ", not by a word (X.681 10.12 c)"});
+  }
+  S said(m);
+  if (again) {
+    said += "in its WITH SYNTAX ";
+    put_repr(said, *again);
+    said += " begins an optional group and what follows it (X.681 10.12 c)";
+  }
+  return said;
+}
+// `_ambiguity`: X.681 10.12 a) to c) for the groups among the items from `from` up to `to`, after which what is `around`
+// them can come: why the first group that breaks one does, or an empty text. They are gone through from the last to the
+// first, for what can come after each is known then.
+inline S ambiguity(const ClassInfo &cls, std::size_t from, std::size_t to, const Next *around, Mem *m) {
+  S found(m);
+  std::optional<Next> follow;
+  follow.emplace(cls, around, m);
+  for (std::size_t k = to; k > from; --k) {
+    const std::size_t last = k - 1;
+    if (cls.syntax[last] != "]") {
+      follow.emplace(cls, nullptr, m);
+      follow->before(last);
+      continue;
+    }
+    k = cls.goes_with[last] + 1;  // the `[`, before which the next one ends
+    Places begin(m);
+    first_of(cls, k, last, begin);
+    S problem = ambiguous(cls, k, last, begin, *follow, m);
+    if (problem.empty()) problem = ambiguity(cls, k, last, &*follow, m);
+    if (!problem.empty()) found = std::move(problem);
+    follow->before(begin);
+  }
+  return found;
 }
 // `violation`: why the class's syntax breaks the rules of X.681 10, or an empty text.
 inline S syntax_violation(const ClassInfo &cls, Mem *m) {
   const V<S> &syntax = cls.syntax;
-  V<const S *> named(m);  // the fields it names, those of a group after what is around it
-  Places pending(m);      // the ends of the lists still to be read, a pair each: its first item and past its last
+  Places named(m);    // the items that name a field, those of a group after what is around it
+  Places pending(m);  // the ends of the lists still to be read, a pair each: its first item and past its last
   pending.push_back(0);
   pending.push_back(syntax.size());
   while (!pending.empty()) {
@@ -783,73 +866,40 @@ inline S syntax_violation(const ClassInfo &cls, Mem *m) {
     pending.pop_back();
     while (k < to) {
       if (syntax[k] == "[") {
-        const std::size_t past = past_group(syntax, k);
         pending.push_back(k + 1);
-        pending.push_back(past - 1);
-        k = past;
-        continue;
+        pending.push_back(cls.goes_with[k]);
+        k = cls.goes_with[k];
+      } else if (is_field(syntax[k])) {
+        named.push_back(k);
       }
-      if (is_field(syntax[k])) named.push_back(&syntax[k]);
       ++k;
     }
   }
-  auto times = [&](const S &name) {
-    std::size_t n = 0;
-    for (const S *one : named) n += *one == name;
-    return n;
-  };
-  for (const S *name : named) {
-    if (!field_of(cls, *name))
-      return text_of(m, {"its WITH SYNTAX names ", *name, ", which is no field of the class (X.681 10.9)"});
-    if (times(*name) > 1) return text_of(m, {"its WITH SYNTAX has ", *name, " twice (X.681 10.9)"});
+  Places times(cls.fields.size(), 0, m);  // of each field, how often
+  for (std::size_t k : named)
+    if (cls.goes_with[k] != kNowhere) ++times[cls.goes_with[k]];
+  for (std::size_t k : named) {
+    if (cls.goes_with[k] == kNowhere)
+      return text_of(m, {"its WITH SYNTAX names ", syntax[k], ", which is no field of the class (X.681 10.9)"});
+    if (times[cls.goes_with[k]] > 1) return text_of(m, {"its WITH SYNTAX has ", syntax[k], " twice (X.681 10.9)"});
   }
-  for (const FieldInfo &field : cls.fields)
-    if (!times(field.name)) return text_of(m, {"its WITH SYNTAX leaves out ", field.name, " (X.681 10.9)"});
-  return ambiguity(cls, 0, syntax.size(), Places(m), m);
+  for (std::size_t k = 0; k < times.size(); ++k)
+    if (!times[k]) return text_of(m, {"its WITH SYNTAX leaves out ", cls.fields[k].name, " (X.681 10.9)"});
+  return ambiguity(cls, 0, syntax.size(), nullptr, m);
 }
 
-// A signed decimal of any length, for the one sum the parser does (an enumeration's next implicit number).
-struct Dec {
-  bool neg = false;
-  S digits;
-};
-inline int cmp_mag(const S &a, const S &b) {
+// The digits `a` of a number of any length against `b`, neither with a zero before them: -1 below, 0 the same, 1 above.
+inline int cmp_digits(std::string_view a, std::string_view b) {
   if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
   int r = a.compare(b);
   return r < 0 ? -1 : r > 0 ? 1 : 0;
 }
-inline int cmp(const Dec &x, const Dec &y) {
-  if (x.neg != y.neg) return x.neg ? -1 : 1;
-  int r = cmp_mag(x.digits, y.digits);
-  return x.neg ? -r : r;
-}
-inline Dec dec_of(std::string_view text, Mem *m) {
-  bool neg = !text.empty() && text[0] == '-';
-  return Dec{neg, S(neg ? text.substr(1) : text, m)};
-}
-inline Dec plus_one(const Dec &from) {
-  Dec x{from.neg, S(from.digits, from.digits.get_allocator())};  // a copy constructor would take the global heap
-  if (!x.neg) {
-    int i = static_cast<int>(x.digits.size()) - 1;
-    while (i >= 0 && x.digits[i] == '9') x.digits[i--] = '0';
-    if (i < 0) x.digits.insert(x.digits.begin(), '1');
-    else ++x.digits[i];
-    return x;
-  }
-  int i = static_cast<int>(x.digits.size()) - 1;  // -(m) + 1 = -(m - 1)
-  while (x.digits[i] == '0') x.digits[i--] = '9';
-  --x.digits[i];
-  std::size_t lead = 0;
-  while (lead + 1 < x.digits.size() && x.digits[lead] == '0') ++lead;
-  x.digits.erase(0, lead);
-  if (x.digits == "0") x.neg = false;
-  return x;
-}
-inline S dec_text(const Dec &d, Mem *m) {
-  S s(m);
-  if (d.neg && d.digits != "0") s += '-';
-  s += d.digits;
-  return s;
+// One more, the one sum that the parser does: an enumeration's next number.
+inline void add_one(S &digits) {
+  std::size_t at = digits.size();
+  while (at > 0 && digits[at - 1] == '9') digits[--at] = '0';
+  if (at == 0) digits.insert(digits.begin(), '1');
+  else ++digits[at - 1];
 }
 
 // --- the parser (parser.py) ------------------------------------------------------------------------------------------
@@ -898,21 +948,22 @@ constexpr const char *kAbstractSyntax =
 // that no item of the root names; after the marker (`ascending`) each is the smallest that the root does not have and
 // that is above every addition before it.
 inline void number_items(const V<S *> &items, const V<S *> &root, bool ascending, Mem *m) {
-  V<Dec> taken(m);
-  for (const S *number : root)
-    if (!number->empty()) taken.push_back(dec_of(*number, m));
-  std::sort(taken.begin(), taken.end(), [](const Dec &x, const Dec &y) { return cmp(x, y) < 0; });
+  // those below zero are in the way of none, since the numbers counted off are 0 and up
+  auto counts = [](const S *number) { return !number->empty() && number->front() != '-'; };
+  V<const S *> taken(m);
+  std::copy_if(root.begin(), root.end(), std::back_inserter(taken), counts);
+  std::sort(taken.begin(), taken.end(), [](const S *x, const S *y) { return cmp_digits(*x, *y) < 0; });
   std::size_t at = 0;  // the first taken value at or above `next`, which only grows
-  Dec next{false, S("0", m)};
+  S next("0", m);
   for (S *number : items) {
     if (number->empty()) {
-      for (; at < taken.size() && cmp(taken[at], next) <= 0; ++at)
-        if (cmp(taken[at], next) == 0) next = plus_one(next);
-      *number = dec_text(next, m);
-      next = plus_one(next);
-    } else if (ascending) {
-      Dec above = plus_one(dec_of(*number, m));
-      if (cmp(above, next) > 0) next = std::move(above);
+      for (; at < taken.size() && cmp_digits(*taken[at], next) <= 0; ++at)
+        if (*taken[at] == next) add_one(next);
+      *number = next;
+      add_one(next);
+    } else if (ascending && counts(number) && cmp_digits(*number, next) >= 0) {
+      next = *number;
+      add_one(next);
     }
   }
 }
@@ -949,12 +1000,12 @@ class Parser {
  public:
   Parser(V<Tok> tokens, std::string_view src, Mem *m, bool bootstrap)
       : tk_(std::move(tokens)), src_(src), m_(m), nodes_(m), around_(m), bootstrap_(bootstrap), exceptions_(m), classes_(m),
-        types_(m), imported_(m), default_reference_("TAG", m) {
+        types_(m), imported_(m), default_reference_("TAG", m), hidden_(m), braces_(m) {
     for (auto &t : tk_)  // X.680 12.38 reserves the useful classes' names; as references they are classes
       if (t.kind == K::Reserved && (t.text == "TYPE-IDENTIFIER" || t.text == "ABSTRACT-SYNTAX")) t.kind = K::TypeRef;
     if (bootstrap) return;
-    classes_.names.push_back(S("TYPE-IDENTIFIER", m_));
-    classes_.names.push_back(S("ABSTRACT-SYNTAX", m_));
+    classes_.add("TYPE-IDENTIFIER");
+    classes_.add("ABSTRACT-SYNTAX");
   }
   Parser(const Parser &) = delete;
   Parser &operator=(const Parser &) = delete;
@@ -1013,7 +1064,7 @@ class Parser {
         fail_at(msg, tok);
       }
       Node *body = a->t == T::ParamAssign ? a->p : a;
-      if (body->t == T::TypeAssign && !may_name_a_class(body->p)) types_.names.push_back(S(a->a, m_));
+      if (body->t == T::TypeAssign && !may_name_a_class(body->p)) types_.add(a->a);
       mod.assignments.push_back(a);
     }
     external_references(from, i_, mod);
@@ -1222,29 +1273,27 @@ class Parser {
   };
 
   // ---- the names seen
-  // Names this module has said something of; the first `before` of them it had when the parameterized assignment began
-  // whose `dummies_` are set (`_hiding`).
+  // Names this module has said something of, each with how many it had said before it last; it had said `before` when the
+  // parameterized assignment began whose dummies are `hidden_` (`_hiding`).
   struct Seen {
-    explicit Seen(Mem *m) : names(m) {}
-    V<S> names;
-    std::size_t before = 0;
+    explicit Seen(Mem *mem) : m(mem), names(mem) {}
+    void add(std::string_view name) { names.insert_or_assign(S(name, m), said++); }
+    Mem *m;
+    std::pmr::map<S, std::size_t, std::less<>> names;
+    std::size_t said = 0, before = 0;
   };
-  static bool among(const V<S> &names, std::string_view name, std::size_t from = 0) {
-    for (std::size_t k = from; k < names.size(); ++k)
-      if (names[k] == name) return true;
-    return false;
-  }
   bool seen(const Seen &those, std::string_view name) const {
-    return among(those.names, name, dummies_ && among(*dummies_, name) ? those.before : 0);
+    const auto found = those.names.find(name);
+    return found != those.names.end() && (found->second >= those.before || !hidden_.count(name));
   }
   bool class_seen(std::string_view name) const { return seen(classes_, name); }
   bool type_seen(std::string_view name) const { return seen(types_, name); }
   bool symbol_imported(std::string_view name) const { return seen(imported_, name); }
   // `_hiding`: while the rest of a parameterized assignment is read, its dummies hide what else has their names (X.683
-  // 8.4), so what this module has said of those says nothing here; nullptr when it has been read.
-  void hide(const V<S> *dummies) {
-    dummies_ = dummies;
-    for (Seen *those : {&classes_, &types_, &imported_}) those->before = those->names.size();
+  // 8.4), so what this module has said of those says nothing here; and none once it has been read.
+  void hide(const V<S> &dummies) {
+    hidden_ = std::pmr::unordered_set<std::string_view>(dummies.begin(), dummies.end(), 0, m_);
+    for (Seen *those : {&classes_, &types_, &imported_}) those->before = those->said;
   }
   bool names_a_class(std::string_view name) const {
     if (class_seen(name)) return true;
@@ -1308,16 +1357,16 @@ class Parser {
   }
   // `_encoding_control_sections`: X.680 54.1's, after the assignments, one for each encoding reference.
   void encoding_control_sections() {
-    V<S> read(m_);
+    std::pmr::set<S, std::less<>> read(m_);
     while (at_word("ENCODING-CONTROL")) {
       const Tok &section = take();
       S reference = encoding_reference();
       bool tag = reference == "TAG";
-      if (tag || std::find(read.begin(), read.end(), reference) != read.end())
+      if (tag || read.count(reference))
         fail_at(text_of(m_, {reference, tag ? " has no" : " has one", " encoding control section (X.680 54.2, 54.3)"}),
                 section);
       ignore_instructions(reference, section, true);
-      read.push_back(std::move(reference));
+      read.insert(std::move(reference));
     }
   }
 
@@ -1335,11 +1384,12 @@ class Parser {
     if (at_word("IMPORTS")) {
       take();
       mod.has_imports = true;
+      std::pmr::unordered_set<std::string_view> named(m_);
       while (!at_punct(";")) {
         Node *g = node(T::Import);
         V<S> templates(m_);
         g->ss = symbol_list(templates);
-        for (auto &s : g->ss) imported_.names.push_back(s);
+        for (auto &s : g->ss) imported_.add(s);
         for (auto &s : templates) {
           Node *one = node(T::ActName);
           one->a = s;
@@ -1349,7 +1399,7 @@ class Parser {
         const Tok &from = module_reference();
         g->a = from.text;
         bool itself = g->a == mod.name;
-        if (itself || std::any_of(mod.imports.begin(), mod.imports.end(), [&](Node *o) { return o->a == g->a; }))
+        if (itself || !named.insert(from.text).second)
           fail_at(text_of(m_, {"IMPORTS lists symbols of ", g->a, itself ? " itself" : " twice", " (X.680 13.16 e)"}), from);
         if (at_punct("{")) {
           g->p = module_identifier();
@@ -1396,6 +1446,8 @@ class Parser {
   // `Module.name` names another module, and, where the module has an IMPORTS clause, a symbol that clause lists from it.
   // Where it has none, the modules named, each once, are its `externals` (13.17).
   void external_references(std::size_t from, std::size_t to, Module &mod) {
+    std::pmr::unordered_map<std::string_view, std::pmr::unordered_set<std::string_view>> listed(m_);
+    for (const Node *g : mod.imports) listed[g->a].insert(g->ss.begin(), g->ss.end());
     for (std::size_t k = from; k + 2 < to; ++k) {
       const Tok &module = tk_[k], &dot = tk_[k + 1], &symbol = tk_[k + 2];
       if (module.kind != K::TypeRef || dot.kind != K::Punct || dot.text != "." ||
@@ -1405,14 +1457,11 @@ class Parser {
       if (module.text == mod.name)
         fail_at(text_of(m_, {named, " names this module, and an external reference names another (X.680 14.6)"}), module);
       if (!mod.has_imports) {
-        if (std::find(mod.externals.begin(), mod.externals.end(), module.text) == mod.externals.end())
-          mod.externals.push_back(S(module.text, m_));
+        if (listed.try_emplace(module.text).second) mod.externals.push_back(S(module.text, m_));
         continue;
       }
-      bool listed = std::any_of(mod.imports.begin(), mod.imports.end(), [&](const Node *g) {
-        return g->a == module.text && std::find(g->ss.begin(), g->ss.end(), symbol.text) != g->ss.end();
-      });
-      if (!listed)
+      const auto those = listed.find(module.text);
+      if (those == listed.end() || !those->second.count(symbol.text))
         fail_at(text_of(m_, {named, " refers to what IMPORTS does not list from ", module.text, " (X.680 13.16 c, 14.7)"}),
                 module);
     }
@@ -1436,9 +1485,9 @@ class Parser {
     pa->ss = std::move(params);
     pa->xs = std::move(governors);
     const std::size_t excepted = exceptions_.size();
-    hide(&pa->ss);
+    hide(pa->ss);
     pa->p = assignment_body(name);
-    hide(nullptr);
+    hide(V<S>(m_));
     for (std::size_t k = excepted; k < exceptions_.size(); ++k) {
       Node *exception = node(T::ActBraced);
       exception->a = exceptions_[k];
@@ -1481,7 +1530,7 @@ class Parser {
     ca->a = name;
     ca->b = take().text;
     ca->f = true;  // an alias: printed `NAME ::= OTHER`
-    if (class_seen(ca->b)) classes_.names.push_back(S(name, m_));  // and not only imported: it may be a type's name
+    if (class_seen(ca->b)) classes_.add(name);  // and not only imported: it may be a type's name
     return ca;
   }
 
@@ -1540,7 +1589,7 @@ class Parser {
     }
     take();
     if (at_word("CLASS")) {
-      classes_.names.push_back(S(name, m_));
+      classes_.add(name);
       return parse_class(name);
     }
     if (class_alias_ahead(name)) return class_alias(name);
@@ -1783,7 +1832,7 @@ class Parser {
 
   Node *braced() {  // `_braced`: braces kept as their text
     const std::size_t start = i_;
-    skip_balanced("{", "}");
+    skip_braces();
     hold_kept(start, "braces");
     Node *n = node(T::ActBraced);
     n->a = raw_span(start, i_);
@@ -1936,12 +1985,9 @@ class Parser {
     std::size_t k = at_kind(K::TypeRef) && at_punct(".", 1) && (at_kind(K::TypeRef, 2) || at_kind(K::Ident, 2)) ? 3 : 1;
     FieldsAhead found;
     if (at_punct("{", k)) {
-      long depth = 0;
-      do {
-        const Tok &t = peek(k++);
-        if (t.kind == K::End) return found;
-        if (t.kind == K::Punct) depth += t.text == "{" ? 1 : t.text == "}" ? -1 : 0;
-      } while (depth);
+      const std::size_t closed = brace(i_ + k).closed;
+      if (closed == kNowhere) return found;
+      k = closed + 1 - i_;
     }
     for (; at_punct(".", k) && at_kind(K::FieldRef, k + 1); k += 2) {
       const S &name = peek(k + 1).text;
@@ -1958,14 +2004,15 @@ class Parser {
   void object_settings(const ClassInfo &cls, V<Node *> &settings) {
     expect_punct("{");
     if (!cls.syntax.empty()) {
-      defined_syntax(cls, 0, cls.syntax.size(), Places(m_), settings);
+      defined_syntax(cls, 0, cls.syntax.size(), nullptr, settings);
     } else if (!at_punct("}")) {
+      std::pmr::unordered_set<std::string_view> made(m_);
       do {
         const Tok &token = expect(K::FieldRef);
-        const FieldInfo *field = field_of(cls, token.text);
+        const FieldInfo *field = cls.field(token.text);
         if (!field) fail_at(text_of(m_, {token.text, " is no field of the class (X.681 11.5)"}), token);
-        for (const Node *made : settings)
-          if (made->a == token.text) fail_at(text_of(m_, {token.text, " is set twice (X.681 11.5)"}), token);
+        if (!made.insert(token.text).second)
+          fail_at(text_of(m_, {token.text, " is set twice (X.681 11.5)"}), token);
         set_field(*field, settings);
       } while (accept_punct(","));
     }
@@ -1978,19 +2025,19 @@ class Parser {
     made->p = value;
     settings.push_back(made);
   }
-  // `_defined_syntax`: read what the items of the syntax from `k` up to `to` ask for, where `follow` can come after them
-  // (X.681 11.6).
-  void defined_syntax(const ClassInfo &cls, std::size_t k, std::size_t to, const Places &follow, V<Node *> &settings) {
+  // `_defined_syntax`: read what the items of the syntax from `k` up to `to` ask for, which are a group at the place
+  // `around` (X.681 11.6).
+  void defined_syntax(const ClassInfo &cls, std::size_t k, std::size_t to, const After *around, V<Node *> &settings) {
     Depth d(depth_);
     while (k < to) {
       const S &item = cls.syntax[k];
       if (item == "[") {
-        const std::size_t past = past_group(cls.syntax, k);
-        const Places rest = after(cls.syntax, past, to, follow, m_);
-        if (begins(cls, k + 1, past - 1, rest)) {
+        const std::size_t past = cls.goes_with[k] + 1;
+        const After place{past, to, around};
+        if (begins(cls, k + 1, past - 1, place)) {
           const std::size_t before = settings.size();
           const Tok &token = cur();
-          defined_syntax(cls, k + 1, past - 1, rest, settings);
+          defined_syntax(cls, k + 1, past - 1, &place, settings);
           if (settings.size() == before)
             fail_at(text_of(m_, {token.text, " is written without a setting of its optional group (X.681 10.12 d)"}),
                     token);
@@ -1999,7 +2046,7 @@ class Parser {
         continue;
       }
       if (is_field(item)) {
-        set_field(*field_of(cls, item), settings);
+        set_field(*cls.field(item), settings);
       } else if (const S *word = literal(); word && *word == item) {
         take();
       } else {
@@ -2018,20 +2065,16 @@ class Parser {
   }
   // `_begins`: X.681 10.10: whether the optional group from `k` up to `to` is there, since the next item can be its first.
   // A word the syntax has there is that word, and not a type's name in a setting (10.6 NOTE).
-  bool begins(const ClassInfo &cls, std::size_t k, std::size_t to, const Places &follow) const {
+  bool begins(const ClassInfo &cls, std::size_t k, std::size_t to, const After &place) const {
     Places begin(m_);
-    first_of(cls.syntax, k, to, begin);
+    first_of(cls, k, to, begin);
     const S *word = literal();
-    auto among = [&](const Places &places) {
-      for (std::size_t j : places)
-        if (word && cls.syntax[j] == *word) return true;
-      return false;
-    };
-    if (among(begin)) return true;
-    if (among(follow)) return false;
-    for (std::size_t j : begin)
-      if (is_field(cls.syntax[j]) && starts(field_of(cls, cls.syntax[j])->kind)) return true;
-    return false;
+    bool settings = false;
+    for (std::size_t j : begin) {
+      if (word && cls.syntax[j] == *word) return true;
+      settings = settings || (is_field(cls.syntax[j]) && starts(cls.field(cls.syntax[j])->kind));
+    }
+    return settings && !(word && can_be(cls, &place, *word, m_));
   }
   // `_starts`: whether the next item can be the first of a setting of a field of that kind: a set is in braces, an object
   // in them or a reference, and a type is never in braces.
@@ -2522,7 +2565,7 @@ class Parser {
     if (versioned_ < 0) versioned_ = numbered;
     if (versioned_ != numbered)
       fail_at("a module gives every one of its extension additions a version number, or none of them (X.680 25.16)", from);
-    if (numbered && cmp_mag(S(number, m_), before) <= 0)
+    if (numbered && cmp_digits(number, before) <= 0)
       fail_at(text_of(m_, {"version number ", number, " is not above ", before, ", the version before it (X.680 25.16)"}),
               from);
   }
@@ -2745,7 +2788,7 @@ class Parser {
     if (!v->f && !v->g && !v->h)
       fail_at("brace content is neither a value list, a SEQUENCE value nor an object identifier", tk_[start]);
     i_ = start;
-    skip_balanced("{", "}");
+    skip_braces();
     return v;
   }
   bool try_named_list(std::size_t start, V<Node *> &out) {
@@ -3134,22 +3177,41 @@ class Parser {
     }
     return false;
   }
-  void skip_balanced(std::string_view opener, std::string_view closer) {
-    long depth = 0;
-    while (cur().kind != K::End) {
-      if (at_punct(opener)) {
-        if (++depth > BCIR_AF_MAX_DEPTH) throw TooDeep{};  // what reads the braces goes as deep
-      } else if (at_punct(closer)) {
-        if (--depth == 0) {
-          take();
-          return;
-        }
+  // Of a token that opens a brace: the place of the one that closes it, `kNowhere` where the text ends before; and how many
+  // braces there are within one another from it on.
+  struct Brace {
+    std::size_t closed = kNowhere, height = 0;
+  };
+  // `_closing`: what is in braces is read in each way that it may be meant, so braces within one another are asked for any
+  // number of times: all are matched once.
+  const Brace &brace(std::size_t opened) const {
+    if (braces_.empty()) {
+      braces_.resize(tk_.size());
+      Places within(m_);
+      auto close = [&](std::size_t at) {
+        braces_[within.back()].closed = at;
+        const std::size_t height = ++braces_[within.back()].height;
+        within.pop_back();
+        if (!within.empty()) braces_[within.back()].height = std::max(braces_[within.back()].height, height);
+      };
+      for (std::size_t at = 0; at < tk_.size(); ++at) {
+        if (tk_[at].kind != K::Punct) continue;
+        if (tk_[at].text == "{") within.push_back(at);
+        else if (tk_[at].text == "}" && !within.empty()) close(at);
       }
-      take();
+      while (!within.empty()) close(kNowhere);
     }
-    S msg("unterminated ", m_);
-    msg += opener;
-    fail(msg);
+    return braces_[opened];
+  }
+  // `_skip_braces`: past the braces that open here.
+  void skip_braces() {
+    const Brace &opened = brace(i_);
+    if (opened.height > BCIR_AF_MAX_DEPTH) throw TooDeep{};  // what reads the braces goes as deep
+    if (opened.closed == kNowhere) {
+      i_ = tk_.size() - 1;
+      fail("unterminated {");
+    }
+    i_ = opened.closed + 1;
   }
 
   V<Tok> tk_;
@@ -3166,7 +3228,6 @@ class Parser {
   IsTemplate is_template_ = nullptr;
   void *templates_of_ = nullptr;
   V<S> exceptions_;                // the text of each exception specification read (`Parser.exceptions`)
-  const V<S> *dummies_ = nullptr;  // those of the parameterized assignment being read (`hide`)
   // Whether the module's extension additions so far are all brackets with a version number, or none of them is
   // (X.680 25.16); -1 before the first.
   int versioned_ = -1;
@@ -3174,6 +3235,8 @@ class Parser {
   Seen types_;
   Seen imported_;
   S default_reference_;  // the encoding reference of a `[...]` that names none (X.680 13.5)
+  std::pmr::unordered_set<std::string_view> hidden_;  // the dummies of the parameterized assignment being read (`hide`)
+  mutable V<Brace> braces_;                           // of each token, once one is asked for (`brace`)
 };
 
 // `PREDEFINED_CLASS_DEFINITIONS`: the module that defines the useful classes (X.681 Annex A, B), which a `bootstrap`

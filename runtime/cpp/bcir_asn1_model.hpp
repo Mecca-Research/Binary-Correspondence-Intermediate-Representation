@@ -258,6 +258,9 @@ inline S sha64(std::string_view text, Mem *m) {
   for (int k = 0; k < 32; ++k) put_hex2(out, d[k]);
   return out;
 }
+// `_brief`: `key`, what something is by its structure, as part of another key: a digest where it is long. A template may
+// write each of its actuals twice into one that it hands on, and so may that one's.
+inline S brief(S key, Mem *m) { return key.size() <= 64 ? std::move(key) : sha64(key, m); }
 
 // --- lowered values ----------------------------------------------------------------------------------------------
 
@@ -562,6 +565,37 @@ struct Cell {
   const struct Con *con = nullptr;
 };
 
+// A list that a type has in common with its copies. Under another tag, constraint or column a type still has the very
+// components, items or numbers it had, and one type may be used any number of times: so what was told of the list
+// (`Asn1Type.told`) is told once for all of them.
+template <class T> class Common {
+ public:
+  explicit Common(Mem *m) : own_(m) {}
+  V<T> &own() { return own_; }  // while the type is being made
+  void set(V<T> &&list) {  // of a copy that has a list of its own, before anything is told of that
+    of_ = nullptr;
+    own_ = std::move(list);
+  }
+  void share(const Common &other) { of_ = &other.first(); }
+  const V<T> &all() const { return first().own_; }
+  const Obj *&told() const { return first().told_; }
+  operator const V<T> &() const { return all(); }
+  bool operator==(const Common &other) const { return all() == other.all(); }
+  typename V<T>::const_iterator begin() const { return all().begin(); }
+  typename V<T>::const_iterator end() const { return all().end(); }
+  const T &operator[](std::size_t k) const { return all()[k]; }
+  std::size_t size() const { return all().size(); }
+  bool empty() const { return all().empty(); }
+
+ private:
+  const Common &first() const { return of_ ? *of_ : *this; }  // of the type it was copied from, which lasts as long
+  V<T> own_;
+  const Common *of_ = nullptr;
+  mutable const Obj *told_ = nullptr;
+};
+
+struct AnyOf;
+struct AnyCharacter;
 struct Con : Obj {
   Con(CK kind, Mem *m) : k(kind), name(m), said(m), column(m), parts(m), encoded_by(m), listed(m) {}
   CK k;
@@ -571,7 +605,7 @@ struct Con : Obj {
   // Unmod: whether it is what the objects of a set have in one field (`FromObjects`, X.681 15.7), the cells they have
   // there, and whether the set may gain more
   bool taken = false, open_ended = false;
-  V<Cell> column;
+  Common<Cell> column;
   const Val *value = nullptr;                       // Single
   const Val *lo = nullptr, *hi = nullptr;           // Range: nullptr is MIN / MAX
   bool lo_open = false, hi_open = false;
@@ -595,7 +629,24 @@ struct Con : Obj {
     const Con *inner = nullptr;
   };
   V<Listed> listed;
+  // What was worked out of it, once it was asked for (Python's cached properties): `any_of`, `letters_of`, `left_out`,
+  // `characters_told`, `has_characters` and `real_bases`; -1 where it was not.
+  mutable const AnyOf *any = nullptr;
+  mutable const AnyCharacter *letters = nullptr;
+  mutable const Obj *integers[2] = {nullptr, nullptr}, *alphabet = nullptr;  // `held`, and `alphabet`: each `Kept`
+  mutable const Con *excluding = nullptr;
+  mutable signed char excludes = -1, told = -1, characters = -1, bases = -1;
 };
+// `_kept`: what a constraint made of others leaves a value, by `work`, worked out once. It is asked of the constraint wherever
+// that is a part, as it is of each that is written after it (X.680 50.11), and for each type that has it.
+template <class T> struct Kept : Obj {
+  explicit Kept(T of) : what(std::move(of)) {}
+  T what;
+};
+template <class T, class Work> const T &kept(const Obj *&at, Pool &pool, Work &&work) {
+  if (!at) at = pool.make<Kept<T>>(work());
+  return static_cast<const Kept<T> *>(at)->what;
+}
 // `REAL_COMPONENTS`: the components of REAL's associated type, in order (X.680 21.5).
 constexpr std::string_view kRealParts[3] = {"mantissa", "base", "exponent"};
 inline bool closed_every(const Con *c) {  // `ValueRange(None, None)`: MIN..MAX
@@ -919,32 +970,33 @@ inline void put_con_key(S &out, const Con *c) {
       return;
   }
 }
-// `elements`: every element of the constraint, at any depth, each before those it is made of, in the order written.
-inline void elements(const Con *c, V<const Con *> &out) {
+// `elements`: `use` of every element of the constraint, at any depth, each before those it is made of, in the order written,
+// and as often as it is written out: the inner type constraint of a type is one with that of each type which contains it,
+// twice in `WITH COMPONENTS {a (T), b (T)}`, and the front end bounds how much such a constraint stands for.
+template <class Use> void elements(const Con *c, Use &&use) {
   if (!c) return;
-  out.push_back(c);
+  use(c);
   switch (c->k) {
     case CK::Union:
     case CK::Inter:
-      for (const Con *part : c->parts) elements(part, out);
+      for (const Con *part : c->parts) elements(part, use);
       return;
-    case CK::Ext: elements(c->root, out), elements(c->additions, out); return;
-    case CK::Except: elements(c->base, out), elements(c->excluded, out); return;
+    case CK::Ext: elements(c->root, use), elements(c->additions, use); return;
+    case CK::Except: elements(c->base, use), elements(c->excluded, use); return;
     case CK::Size:
     case CK::From:
-    case CK::WithComponent: elements(c->inner, out); return;
+    case CK::WithComponent: elements(c->inner, use); return;
     case CK::WithComponents:
-      for (const Con::Listed &one : c->listed) elements(one.inner, out);
+      for (const Con::Listed &one : c->listed) elements(one.inner, use);
       return;
     default: return;
   }
 }
 // `types_in`: the types whose values the elements of the constraint hold, by type constraints and contents constraints.
 inline void types_in(const Con *c, V<const struct Ty *> &out) {
-  V<const Con *> all(out.get_allocator());
-  elements(c, all);
-  for (const Con *one : all)
+  elements(c, [&](const Con *one) {
     if ((one->k == CK::OfType || one->k == CK::Containing) && one->type) out.push_back(one->type);
+  });
 }
 
 // `f"{where}: constraint {constraint} {words}"`, as the schema's error.
@@ -1005,6 +1057,22 @@ inline Ranges both(const Ranges &a, const Ranges &b, Mem *m) {
   }
   return out;
 }
+// `_all`: what all of some sets have, by `meet`, half of them and the other half: one after another, a set of many runs
+// would be gone through for each of the others.
+template <class Set, class Meet> Set all_of(V<Set> &sets, std::size_t from, std::size_t to, Meet &&meet) {
+  if (to - from == 1) return std::move(sets[from]);
+  const std::size_t half = from + (to - from) / 2;
+  Set first = all_of(sets, from, half, meet);
+  return meet(std::move(first), all_of(sets, half, to, meet));
+}
+inline Ranges all_of(V<Ranges> &sets, Mem *m) {
+  if (sets.empty()) {
+    Ranges every(m);
+    every.push_back(Span{});
+    return every;
+  }
+  return all_of(sets, 0, sets.size(), [&](const Ranges &a, const Ranges &b) { return both(a, b, m); });
+}
 // `_hull`: the smallest run holding all of `r`; for the empty set 1..0, which holds nothing.
 inline Span hull(const Ranges &r, Pool &pool) {
   if (!r.empty()) return Span{r.front().lo, r.back().hi};
@@ -1035,16 +1103,20 @@ inline Ranges held(const Con *c, bool size, Pool &pool) {
       if (!size) break;
       return held(c->inner, false, pool);
     case CK::Union:
-      for (const Con *p : c->parts) {
-        Ranges one = held(p, size, pool);
-        out.insert(out.end(), one.begin(), one.end());
-      }
-      merge(out, m);
-      return out;
+      return Ranges(kept<Ranges>(c->integers[size], pool, [&] {
+        for (const Con *p : c->parts) {
+          Ranges one = held(p, size, pool);
+          out.insert(out.end(), one.begin(), one.end());
+        }
+        merge(out, m);
+        return std::move(out);
+      }), m);
     case CK::Inter:
-      out.push_back(Span{});
-      for (const Con *p : c->parts) out = both(out, held(p, size, pool), m);
-      return out;
+      return Ranges(kept<Ranges>(c->integers[size], pool, [&] {
+        V<Ranges> sets(m);
+        for (const Con *p : c->parts) sets.push_back(held(p, size, pool));
+        return all_of(sets, m);
+      }), m);
     case CK::Except:
       if (!c->base) break;
       return held(c->base, size, pool);
@@ -1087,10 +1159,11 @@ inline Ranges integers(const Con *c, bool later, Pool &pool) {
       for (const Con *p : c->parts) either(p);
       merge(out, m);
       return out;
-    case CK::Inter:
-      out.push_back(Span{});
-      for (const Con *p : c->parts) out = both(out, integers(p, later, pool), m);
-      return out;
+    case CK::Inter: {
+      V<Ranges> sets(m);
+      for (const Con *p : c->parts) sets.push_back(integers(p, later, pool));
+      return all_of(sets, m);
+    }
     case CK::Except: return without(integers(c->base, later, pool), integers(c->excluded, later, pool), pool);
     case CK::Ext:
       if (later) out.push_back(Span{});
@@ -1247,9 +1320,9 @@ inline Spellings spellings(const Con *c, bool later, Pool &pool) {
     }
   return out;
 }
-// `real_bases`: the bases a number of a REAL of `c` may have, by its value set.
-inline unsigned real_bases(const Con *c, Pool &pool) {
-  if (!c) return 3;
+// `_bases_of` and `real_bases`: the bases a number of a REAL of `c` may have, by its value set.
+inline unsigned real_bases(const Con *c, Pool &pool);
+inline unsigned bases_of(const Con *c, Pool &pool) {
   unsigned bases = c->k == CK::Union ? 0 : 3;
   switch (c->k) {
     case CK::Real: return spellings(c, false, pool).bases;
@@ -1269,10 +1342,16 @@ inline unsigned real_bases(const Con *c, Pool &pool) {
     default: return 3;
   }
 }
+inline unsigned real_bases(const Con *c, Pool &pool) {
+  if (!c) return 3;
+  if (c->bases < 0) c->bases = static_cast<signed char>(bases_of(c, pool));
+  return static_cast<unsigned>(c->bases);
+}
 
 // A set of characters, as sorted disjoint closed intervals (`frozenset[str]`, which may hold a million of them).
 struct Alpha {
   explicit Alpha(Mem *m) : iv(m) {}
+  Alpha(const Alpha &of, Mem *m) : has(of.has), iv(of.iv, m) {}
   bool has = false;  // None when false
   V<std::pair<char32_t, char32_t>> iv;
 };
@@ -1297,32 +1376,31 @@ inline void alpha_and(Alpha &acc, const Alpha &b) {
   acc.iv = std::move(out);
 }
 inline bool alpha_has(const Alpha &a, char32_t c) {
-  for (const auto &[lo, hi] : a.iv)
-    if (lo <= c && c <= hi) return true;
-  return false;
+  const auto after = std::upper_bound(a.iv.begin(), a.iv.end(), c, [](char32_t ch, const auto &run) { return ch < run.first; });
+  return after != a.iv.begin() && c <= std::prev(after)->second;
 }
 // The characters every part of `c` has a set of and is in one of (`Union`), or in every set the parts have (`Inter`).
-using AlphaOf = Alpha (*)(const Con *, Mem *);
-inline Alpha alpha_either(const Con *c, AlphaOf of, Mem *m) {
-  Alpha out(m);
+using AlphaOf = Alpha (*)(const Con *, Pool &);
+inline Alpha alpha_either(const Con *c, AlphaOf of, Pool &pool) {
+  Alpha out(pool.mem());
   out.has = true;
   for (const Con *p : c->parts) {
-    Alpha a = of(p, m);
+    Alpha a = of(p, pool);
     out.has = out.has && a.has;
     out.iv.insert(out.iv.end(), a.iv.begin(), a.iv.end());
   }
   alpha_norm(out);
   return out;
 }
-inline Alpha alpha_both(const Con *c, AlphaOf of, Mem *m) {
-  Alpha out(m);
-  for (const Con *p : c->parts) {
-    Alpha a = of(p, m);
-    if (!a.has) continue;
-    if (out.has) alpha_and(out, a);
-    else out = std::move(a);
-  }
-  return out;
+inline Alpha alpha_both(const Con *c, AlphaOf of, Pool &pool) {
+  V<Alpha> sets(pool.mem());
+  for (const Con *p : c->parts)
+    if (Alpha a = of(p, pool); a.has) sets.push_back(std::move(a));
+  if (sets.empty()) return Alpha(pool.mem());
+  return all_of(sets, 0, sets.size(), [](Alpha a, const Alpha &b) {
+    alpha_and(a, b);
+    return a;
+  });
 }
 // `_marked`: whether an extension marker is anywhere in the constraint but behind an EXCEPT, and there too if `behind` is
 // asked for.
@@ -1342,7 +1420,8 @@ inline bool marked(const Con *c, bool behind = false) {
   }
 }
 // `_alphabet_of`: the characters a constraint admits, when it is written as characters.
-inline Alpha alphabet_of(const Con *c, Mem *m) {
+inline Alpha alphabet_of(const Con *c, Pool &pool) {
+  Mem *m = pool.mem();
   Alpha out(m);
   switch (c->k) {
     case CK::Single: {
@@ -1356,7 +1435,7 @@ inline Alpha alphabet_of(const Con *c, Mem *m) {
       alpha_norm(out);
       return out;
     }
-    case CK::From: return alphabet_of(c->inner, m);
+    case CK::From: return alphabet_of(c->inner, pool);
     case CK::Range: {
       const Val *lo = c->lo, *hi = c->hi;
       if (closed_every(c)) return out;  // every character the parent type has
@@ -1371,29 +1450,34 @@ inline Alpha alphabet_of(const Con *c, Mem *m) {
       if (start <= stop) out.iv.push_back({static_cast<char32_t>(start), static_cast<char32_t>(stop)});
       return out;
     }
-    case CK::Union: return alpha_either(c, alphabet_of, m);
+    case CK::Union: return alpha_either(c, alphabet_of, pool);
     case CK::Inter:
       for (const Con *p : c->parts)
         if (marked(p)) return out;  // an intersection with an extensible part is extensible: not visible
-      return alpha_both(c, alphabet_of, m);
+      return alpha_both(c, alphabet_of, pool);
     case CK::Except:
       if (!c->base) return out;
-      return alphabet_of(c->base, m);
+      return alphabet_of(c->base, pool);
     default: return out;
   }
 }
 // `constraint.alphabet()`.
-inline Alpha alphabet(const Con *c, Mem *m) {
+inline Alpha alphabet(const Con *c, Pool &pool) {
   switch (c->k) {
-    case CK::From: return alphabet_of(c->inner, m);
-    case CK::Union: return alpha_either(c, alphabet, m);
-    case CK::Inter: return alpha_both(c, alphabet, m);
+    case CK::From:
+    case CK::Union:
+    case CK::Inter:
+      return Alpha(kept<Alpha>(c->alphabet, pool, [&] {
+        return c->k == CK::From    ? alphabet_of(c->inner, pool)
+               : c->k == CK::Union ? alpha_either(c, alphabet, pool)
+                                   : alpha_both(c, alphabet, pool);
+      }), pool.mem());
     case CK::Except:
-      if (c->base) return alphabet(c->base, m);
+      if (c->base) return alphabet(c->base, pool);
       break;
     default: break;
   }
-  return Alpha(m);
+  return Alpha(pool.mem());
 }
 
 // --- the restricted character string types (values.py) ---
@@ -1437,9 +1521,9 @@ inline CharEnds first_and_last(int universal) {
   }
 }
 // `type_alphabet`: the characters string type `universal` keeps under a constraint (X.691 10.3.12).
-inline Alpha type_alphabet(int universal, const Con *c, Mem *m) {
-  Alpha a = alphabet(c, m);
-  if (a.has) alpha_and(a, type_characters(universal, m));
+inline Alpha type_alphabet(int universal, const Con *c, Pool &pool) {
+  Alpha a = alphabet(c, pool);
+  if (a.has) alpha_and(a, type_characters(universal, pool.mem()));
   return a;
 }
 inline const Val *char_val(char32_t c, Pool &pool) {
@@ -1481,40 +1565,46 @@ inline const Con *contained_characters(int parent, int contained, Pool &pool) {
 // --- what a constraint is, and what it does to the one before it ---
 
 // `_one_character`: whether every string a FROM's element set writes has one character, so its strings are its characters.
-inline bool characters_told(const Con *c, Mem *m);
-inline bool permits(const Con *c, std::string_view n, Mem *m);
-inline bool one_character(const Con *c, Mem *m) {
+inline bool characters_told(const Con *c, Pool &pool);
+inline bool permits(const Con *c, std::string_view n, Pool &pool);
+inline bool one_character(const Con *c, Pool &pool) {
   if (!c) return false;
   if (c->k == CK::Single) return c->value->k == VK::Str && cp_count(c->value->s) == 1;
   if (c->k == CK::Union || c->k == CK::Inter)
-    return std::all_of(c->parts.begin(), c->parts.end(), [&](const Con *p) { return one_character(p, m); });
-  if (c->k == CK::Except) return characters_told(c, m);
+    return std::all_of(c->parts.begin(), c->parts.end(), [&](const Con *p) { return one_character(p, pool); });
+  if (c->k == CK::Except) return characters_told(c, pool);
   return c->k == CK::Range && c->lo && c->lo->k == VK::Str;
 }
 // Whether a SIZE of `c` has the size 1 in this version of a type, by its root or its additions.
-inline bool has_size_one(const Con *c, Mem *m) {
-  if (c->k != CK::Ext) return permits(c, "1", m);
-  return has_size_one(c->root, m) || (c->additions && has_size_one(c->additions, m));
+inline bool has_size_one(const Con *c, Pool &pool) {
+  if (c->k != CK::Ext) return permits(c, "1", pool);
+  return has_size_one(c->root, pool) || (c->additions && has_size_one(c->additions, pool));
 }
 // `_characters_told`: whether `character_admitted` has an answer for each character.
-inline bool characters_told(const Con *c, Mem *m) {
+inline bool characters_told(const Con *c, Pool &pool) {
   if (!c) return true;
+  auto each = [&](const Con *p) { return characters_told(p, pool); };
+  // each part holds each of its characters as a string of one character too (`_by_characters`)
+  auto by_characters = [&](const Con *p) {
+    if (one_character(p, pool)) return true;
+    if (p->k == CK::Size) return has_size_one(p->inner, pool);
+    return p->k != CK::Single && p->k != CK::Union && each(p);
+  };
   switch (c->k) {
-    case CK::Except: return one_character(c->base, m) && one_character(c->excluded, m);
-    case CK::Inter:  // each part holds each of its characters as a string of one character too (`_by_characters`)
-      return std::all_of(c->parts.begin(), c->parts.end(), [&](const Con *p) {
-        if (one_character(p, m)) return true;
-        if (p->k == CK::Size) return has_size_one(p->inner, m);
-        return p->k != CK::Single && p->k != CK::Union && characters_told(p, m);
-      });
-    case CK::Union: return std::all_of(c->parts.begin(), c->parts.end(), [&](const Con *p) { return characters_told(p, m); });
-    case CK::Ext: return characters_told(c->root, m) && characters_told(c->additions, m);
-    case CK::From: return characters_told(c->inner, m);
+    case CK::Except:
+      if (c->told < 0) c->told = one_character(c->base, pool) && one_character(c->excluded, pool);
+      return c->told;
+    case CK::Inter:
+      if (c->told < 0) c->told = std::all_of(c->parts.begin(), c->parts.end(), by_characters);
+      return c->told;
+    case CK::Union: return std::all_of(c->parts.begin(), c->parts.end(), each);
+    case CK::Ext: return each(c->root) && each(c->additions);
+    case CK::From: return each(c->inner);
     default: return true;
   }
 }
 // `is_modelled`: whether every element of the constraint is one the model evaluates.
-inline bool is_modelled(const Con *c, Mem *m) {
+inline bool is_modelled(const Con *c, Pool &pool) {
   if (!c) return true;
   switch (c->k) {
     case CK::Unmod:
@@ -1522,26 +1612,68 @@ inline bool is_modelled(const Con *c, Mem *m) {
     case CK::Containing:
     case CK::WithComponent:
     case CK::WithComponents: return false;
-    case CK::Size: return is_modelled(c->inner, m);
-    case CK::From: return is_modelled(c->inner, m) && characters_told(c->inner, m);
+    case CK::Size: return is_modelled(c->inner, pool);
+    case CK::From: return is_modelled(c->inner, pool) && characters_told(c->inner, pool);
     case CK::Union:
     case CK::Inter:
       for (const Con *p : c->parts)
-        if (!is_modelled(p, m)) return false;
+        if (!is_modelled(p, pool)) return false;
       return true;
-    case CK::Ext: return is_modelled(c->root, m) && is_modelled(c->additions, m);
-    case CK::Except: return is_modelled(c->base, m) && is_modelled(c->excluded, m);
+    case CK::Ext: return is_modelled(c->root, pool) && is_modelled(c->additions, pool);
+    case CK::Except: return is_modelled(c->base, pool) && is_modelled(c->excluded, pool);
     default: return true;
   }
 }
+// `_AnyCharacter`: the characters that some elements write, whatever union they are in, and those of the elements that are
+// left to be asked, `others`.
+struct AnyCharacter : Obj {
+  AnyCharacter(const Con *c, Mem *m) : written(m), others(m) {
+    V<const Con *> waiting(m);
+    waiting.push_back(c);
+    while (!waiting.empty()) {
+      const Con *part = waiting.back();
+      waiting.pop_back();
+      switch (part->k) {
+        case CK::Union: waiting.insert(waiting.end(), part->parts.begin(), part->parts.end()); break;
+        case CK::Ext:
+          waiting.push_back(part->root);
+          if (part->additions) waiting.push_back(part->additions);
+          break;
+        case CK::From: waiting.push_back(part->inner); break;  // what a contained subtype has
+        case CK::Single:
+          for (std::size_t i = 0; part->value->k == VK::Str && i < part->value->s.size();) {
+            const char32_t ch = next_cp(part->value->s, i);
+            written.iv.push_back({ch, ch});
+          }
+          break;
+        case CK::Range: add(part); break;
+        default: others.push_back(part);
+      }
+    }
+    alpha_norm(written);
+  }
+  void add(const Con *range) {
+    if (!range->lo && !range->hi) {  // every value of the parent type
+      written.iv.push_back({0, 0x10FFFF});
+      return;
+    }
+    for (const Val *end : {range->lo, range->hi})
+      if (!end || end->k != VK::Str || cp_count(end->s) != 1) return;
+    std::size_t i = 0, j = 0;
+    const char32_t low = next_cp(range->lo->s, i) + range->lo_open, high = next_cp(range->hi->s, j);
+    if (high < low || (range->hi_open && high == low)) return;
+    written.iv.push_back({low, high - range->hi_open});
+  }
+  Alpha written;
+  V<const Con *> others;
+};
 // `character_admitted`: whether a FROM of `c` leaves a string the character `ch`: 1, 0, or -1 where that turns on what is not
 // evaluated (X.680 51.7).
 inline int character_admitted(const Con *c, char32_t ch, Pool &pool) {
-  Mem *m = pool.mem();
   // what the parts say: `sure` where one of them does, else -1 where one has no answer, else the other
-  auto of_parts = [&](int sure) {
+  auto of_parts = [&](const V<const Con *> &parts, int sure) {
     int answer = !sure;
-    for (const Con *p : c->parts) {
+    for (const Con *p : parts) {
       int said = character_admitted(p, ch, pool);
       if (said == sure) return sure;
       if (said < 0) answer = -1;
@@ -1549,49 +1681,208 @@ inline int character_admitted(const Con *c, char32_t ch, Pool &pool) {
     return answer;
   };
   switch (c->k) {
-    case CK::Single: {
-      if (c->value->k != VK::Str) return 0;
-      for (std::size_t i = 0; i < c->value->s.size();)
-        if (next_cp(c->value->s, i) == ch) return 1;
-      return 0;
-    }
-    case CK::Range: {
-      if (!c->lo && !c->hi) return 1;  // every value of the parent type
-      for (const Val *end : {c->lo, c->hi})
-        if (!end || end->k != VK::Str || cp_count(end->s) != 1) return 0;
-      std::size_t i = 0, j = 0;
-      char32_t low = next_cp(c->lo->s, i), high = next_cp(c->hi->s, j);
-      return (c->lo_open ? low < ch : low <= ch) && (c->hi_open ? ch < high : ch <= high);
-    }
-    case CK::Union: return of_parts(1);
+    case CK::Single:
+    case CK::Range:
+    case CK::Union:
+    case CK::Ext:
+    case CK::From:
+      if (!c->letters) c->letters = pool.make<AnyCharacter>(c, pool.mem());
+      return alpha_has(c->letters->written, ch) ? 1 : of_parts(c->letters->others, 1);
     case CK::Inter: {
-      int left = of_parts(0);
-      return left == 1 && !characters_told(c, m) ? -1 : left;
-    }
-    case CK::Ext: {
-      int root = character_admitted(c->root, ch, pool), added = c->additions ? character_admitted(c->additions, ch, pool) : 0;
-      return root == 1 || added == 1 ? 1 : root < 0 || added < 0 ? -1 : 0;
+      int left = of_parts(c->parts, 0);
+      return left == 1 && !characters_told(c, pool) ? -1 : left;
     }
     case CK::Except: {
       int base = c->base ? character_admitted(c->base, ch, pool) : 1, excluded = character_admitted(c->excluded, ch, pool);
-      if (excluded == 1 && !characters_told(c, m)) excluded = -1;
+      if (excluded == 1 && !characters_told(c, pool)) excluded = -1;
       if (!base || excluded == 1) return 0;
       return base < 0 || excluded < 0 ? -1 : 1;
     }
-    case CK::Size: {
-      Ranges sizes = integers(c->inner, false, pool);
-      return std::any_of(sizes.begin(), sizes.end(), [](const Span &s) { return !s.hi || big_cmp(*s.hi, "0") > 0; });
-    }
-    case CK::From: return character_admitted(c->inner, ch, pool);  // what a contained subtype has
+    case CK::Size:  // `_has_characters`: whether one of the sizes is that of a string with a character
+      if (c->characters < 0) {
+        const Ranges sizes = integers(c->inner, false, pool);
+        c->characters = std::any_of(sizes.begin(), sizes.end(), [](const Span &s) { return !s.hi || big_cmp(*s.hi, "0") > 0; });
+      }
+      return c->characters;
     default: return -1;
   }
 }
-// `FromObjects.permits`: whether a value is one of the cells, by `one`, or in the value set that a cell is, by `held`; any
-// other element that nothing here evaluates admits every value.
-template <class One, class Held> bool admits(const Con *c, One &&one, Held &&held) {
-  return !c->taken || c->open_ended || std::any_of(c->column.begin(), c->column.end(), [&](const Cell &cell) {
-    return cell.con ? held(cell.con) : one(cell.val);
-  });
+// `without_extension` (X.680 50.11).
+inline const Con *without_extension(const Con *c, Pool &pool) {
+  if (!marked(c, true)) return c;
+  if (c->k == CK::Ext) return without_extension(c->root, pool);
+  Con *n = pool.make<Con>(c->k, pool.mem());
+  switch (c->k) {
+    case CK::Inter:
+    case CK::Union:
+      for (const Con *p : c->parts) n->parts.push_back(without_extension(p, pool));
+      return n;
+    case CK::Size:
+    case CK::From: n->inner = without_extension(c->inner, pool); return n;
+    case CK::Except:
+      n->base = without_extension(c->base, pool);
+      n->excluded = without_extension(c->excluded, pool);
+      return n;
+    default: return c;
+  }
+}
+// `value == n` for the integer `n`: Python's equality, by which a BOOLEAN and a REAL equal the integer they are.
+inline bool equals_integer(const Val *v, std::string_view n, Mem *m) {
+  if (v->k == VK::Int) return v->s == n;
+  if (v->k == VK::Bool) return n == (v->b ? "1" : "0");
+  if (v->k != VK::Real) return false;
+  if (v->s == "0" || v->s == "-0") return n == "0";
+  RealParts r = real_parts(v->s);
+  long long exponent = 0;
+  std::string_view mag = big_mag(n);
+  if (!r.finite || r.neg != big_neg(n) || !big_i64(r.exponent, exponent) || exponent < 0) return false;
+  if (r.base == 10) {
+    if (static_cast<unsigned long long>(exponent) != static_cast<unsigned long long>(mag.size()) - r.mantissa.size() ||
+        mag.substr(0, r.mantissa.size()) != r.mantissa)
+      return false;
+    return mag.find_first_not_of('0', r.mantissa.size()) == std::string_view::npos;
+  }
+  S whole(r.mantissa, m);
+  for (long long k = 0; k < exponent; ++k) mag_double(whole);  // at most 971 doublings: a binary64's exponent
+  return mag == whole;
+}
+// `Except._left_out`: what is excluded, nullptr where the model does not evaluate it.
+inline const Con *left_out(const Con *c, Pool &pool) {
+  if (c->excludes < 0) {
+    c->excluding = without_extension(c->excluded, pool);
+    c->excludes = is_modelled(c->excluding, pool);
+  }
+  return c->excludes ? c->excluding : nullptr;
+}
+// `_AnyOf`: what a union, or a column taken from objects, has to look a value up in: the single values and the ranges, in
+// whatever union or column they are, and the parts that are left to be asked, `others`.
+struct AnyOf : Obj {
+  AnyOf(const Con *c, Pool &pool);
+  // Each has its table once it is asked: the integers of them, the REALs, and the keys of the values of any other type.
+  bool has_integer(std::string_view n, Pool &pool) const {
+    if (!integers_) {
+      integers_.emplace(pool.mem());
+      for (const Val *v : singles)
+        if (v->k == VK::Int) integers_->push_back(Span{&v->s, &v->s});
+        else if (v->k == VK::Bool || v->k == VK::Real) alike_.push_back(v);
+      for (const Con *range : ranges) {
+        const Ranges one = held(range, false, pool);
+        integers_->insert(integers_->end(), one.begin(), one.end());
+      }
+      merge(*integers_, pool.mem());
+    }
+    const auto after = std::upper_bound(integers_->begin(), integers_->end(), n, [](std::string_view value, const Span &run) {
+      return run.lo && big_cmp(value, *run.lo) < 0;
+    });
+    if (after != integers_->begin() && (!std::prev(after)->hi || big_cmp(n, *std::prev(after)->hi) <= 0)) return true;
+    return std::any_of(alike_.begin(), alike_.end(), [&](const Val *v) { return equals_integer(v, n, pool.mem()); });
+  }
+  bool has_real(std::string_view key, Mem *m) const {
+    if (!reals_) {
+      reals_.emplace(m);
+      for (const Val *v : singles)
+        if (v->k == VK::Real) reals_->insert(v->s);
+      V<RealEnds> all(m);
+      for (const Con *range : ranges) {
+        all.push_back(all_reals(m));
+        all.back().hold(range, m);
+      }
+      std::sort(all.begin(), all.end(), [](const RealEnds &a, const RealEnds &b) { return real_place_cmp(a.low, b.low) < 0; });
+      for (RealEnds &run : all) {
+        if (!runs_.empty() && real_place_cmp(run.low, runs_.back().high) <= 0) {
+          if (real_place_cmp(runs_.back().high, run.high) < 0) runs_.back().high = std::move(run.high);
+        } else if (real_place_cmp(run.low, run.high) <= 0) {
+          runs_.push_back(std::move(run));
+        }
+      }
+    }
+    if (reals_->count(key)) return true;
+    const RealPlace at = real_place(key, 0, m);
+    const auto after = std::upper_bound(runs_.begin(), runs_.end(), at,
+                                        [](const RealPlace &p, const RealEnds &run) { return real_place_cmp(p, run.low) < 0; });
+    return after != runs_.begin() && real_place_cmp(at, std::prev(after)->high) <= 0;
+  }
+  bool has_other(const Val *v, Pool &pool) const {
+    Mem *m = pool.mem();
+    if (!keys_) {
+      keys_.emplace(m);
+      for (const Val *one : singles) {
+        S key(m);
+        put_val_key(key, one);
+        keys_->insert(*pooled(std::move(key), pool));
+      }
+    }
+    S key(m);
+    put_val_key(key, v);
+    return keys_->count(key) != 0;
+  }
+  bool every = false;
+  long long look_ups = 1;  // `Constraint.look_ups`
+  V<const Val *> singles;
+  V<const Con *> ranges, others;
+
+ private:
+  mutable std::optional<Ranges> integers_;
+  mutable std::optional<std::pmr::unordered_set<std::string_view>> reals_, keys_;
+  mutable V<RealEnds> runs_;
+  mutable V<const Val *> alike_;  // no integers, of which one may equal an integer all the same
+};
+inline const AnyOf &any_of(const Con *c, Pool &pool) {
+  if (!c->any) c->any = pool.make<AnyOf>(c, pool);
+  return *c->any;
+}
+// `Constraint.look_ups`: how many times something is looked up at most to say whether one value is permitted, or one
+// character: once for all the single values and the ranges of a union, and as often for each of the other parts it has, or
+// that an intersection or an exclusion has.
+inline long long look_ups(const Con *c, Pool &pool) {
+  long long count = 0;
+  switch (c->k) {
+    case CK::Union: return any_of(c, pool).look_ups;
+    case CK::Unmod: return c->taken ? any_of(c, pool).look_ups : 1;
+    case CK::Inter:
+      for (const Con *part : c->parts) count += look_ups(part, pool);
+      return count;
+    case CK::Except: {
+      const Con *excluded = left_out(c, pool);
+      return (c->base ? look_ups(c->base, pool) : 0) + (excluded ? look_ups(excluded, pool) : 0);
+    }
+    case CK::Size:
+    case CK::From: return look_ups(c->inner, pool);
+    default: return 1;
+  }
+}
+inline AnyOf::AnyOf(const Con *c, Pool &pool)
+    : singles(pool.mem()), ranges(pool.mem()), others(pool.mem()), runs_(pool.mem()), alike_(pool.mem()) {
+  V<const Con *> waiting(pool.mem());
+  waiting.push_back(c);
+  while (!waiting.empty()) {
+    const Con *part = waiting.back();
+    waiting.pop_back();
+    if (part->k == CK::Union) {
+      waiting.insert(waiting.end(), part->parts.begin(), part->parts.end());
+    } else if (part->k == CK::Unmod && part->taken && !part->open_ended) {
+      for (const Cell &cell : part->column)
+        if (cell.con) waiting.push_back(cell.con);
+        else singles.push_back(cell.val);
+    } else if (part->k == CK::Ext || (part->k == CK::Unmod && part->taken)) {
+      every = true;  // by `Extensible.permits`; or there may be more objects
+    } else if (part->k == CK::Single) {
+      singles.push_back(part->value);
+    } else if (part->k == CK::Range) {
+      every = every || closed_every(part);
+      ranges.push_back(part);
+    } else {
+      others.push_back(part);
+      look_ups += asn1_lower::look_ups(part, pool);
+    }
+  }
+}
+// Whether a value is permitted by what a union or a column has: `found` among the single values and the ranges, or `one` of
+// the others.
+template <class Found, class One> bool admits(const Con *c, Found &&found, One &&one, Pool &pool) {
+  if (c->k == CK::Unmod && !c->taken) return true;  // any other element that nothing here evaluates admits every value
+  const AnyOf &any = any_of(c, pool);
+  return any.every || found(any) || std::any_of(any.others.begin(), any.others.end(), one);
 }
 // `permits(value)`, for the REAL `key`.
 inline bool permits_real(const Con *c, std::string_view key, Pool &pool) {
@@ -1600,23 +1891,18 @@ inline bool permits_real(const Con *c, std::string_view key, Pool &pool) {
   switch (c->k) {
     case CK::TypeRef: never_resolved(c, m);
     case CK::Single: return c->value->k == VK::Real && c->value->s == key;
-    case CK::Range: {
-      RealEnds ends = all_reals(m);
-      ends.hold(c, m);
-      RealPlace at = real_place(key, 0, m);
-      return real_place_cmp(ends.low, at) <= 0 && real_place_cmp(at, ends.high) <= 0;
-    }
-    case CK::Union: return std::any_of(c->parts.begin(), c->parts.end(), one);
+    case CK::Range: return any_of(c, pool).has_real(key, m);  // its ends are worked out once
     case CK::Inter: return std::all_of(c->parts.begin(), c->parts.end(), one);
-    case CK::Except: return (!c->base || one(c->base)) && (!is_modelled(c->excluded, m) || !one(c->excluded));
+    case CK::Except: return (!c->base || one(c->base)) && (!left_out(c, pool) || !one(left_out(c, pool)));
     case CK::Real: {
       Spellings by = spellings(c, true, pool);
       return spelled_within(key, by.mantissas, by.bases, by.exponents, m);
     }
-    case CK::Ext: return true;
     case CK::Size:
     case CK::From: return false;  // a REAL has no length and no characters
-    default: return admits(c, [&](const Val *v) { return v->k == VK::Real && v->s == key; }, one);
+    case CK::Union:
+    case CK::Unmod: return admits(c, [&](const AnyOf &any) { return any.has_real(key, m); }, one, pool);
+    default: return true;
   }
 }
 // `_no_real`: whether the constraint provably holds no REAL: a range with nothing between its ends, a component list no
@@ -1640,7 +1926,7 @@ inline bool no_real(const Con *c, Pool &pool) {
 }
 // `_no_character`: whether a permitted alphabet leaves a string no character, of the type `universal` where one is given.
 inline bool no_character(const Con *c, Pool &pool, int universal) {
-  Alpha letters = universal < 0 ? alphabet(c, pool.mem()) : type_alphabet(universal, c, pool.mem());
+  Alpha letters = universal < 0 ? alphabet(c, pool) : type_alphabet(universal, c, pool);
   return letters.has && letters.iv.empty();
 }
 // `is_unsatisfiable`: the value set is provably empty.
@@ -1649,7 +1935,6 @@ inline bool unsatisfiable(const Con *c, Pool &pool, int universal = -1) {
   if (held(c, false, pool).empty()) return true;
   Ranges lengths = held(c, true, pool);
   if (lengths.empty() || no_real(c, pool)) return true;
-  if (c->k == CK::Size && lengths.front().lo && big_neg(*lengths.front().lo)) return true;  // a negative length
   if (no_character(c, pool, universal) && std::none_of(lengths.begin(), lengths.end(), [](const Span &s) {
         return (!s.lo || big_cmp(*s.lo, "0") <= 0) && (!s.hi || big_cmp(*s.hi, "0") >= 0);  // the empty string
       }))
@@ -1686,25 +1971,6 @@ inline void references(const Con *c, V<const S *> &out) {
       references(c->excluded, out);
       return;
     default: return;  // text, whatever it names, or read with every name in it resolved
-  }
-}
-// `without_extension` (X.680 50.11).
-inline const Con *without_extension(const Con *c, Pool &pool) {
-  if (!marked(c, true)) return c;
-  if (c->k == CK::Ext) return without_extension(c->root, pool);
-  Con *n = pool.make<Con>(c->k, pool.mem());
-  switch (c->k) {
-    case CK::Inter:
-    case CK::Union:
-      for (const Con *p : c->parts) n->parts.push_back(without_extension(p, pool));
-      return n;
-    case CK::Size:
-    case CK::From: n->inner = without_extension(c->inner, pool); return n;
-    case CK::Except:
-      n->base = without_extension(c->base, pool);
-      n->excluded = without_extension(c->excluded, pool);
-      return n;
-    default: return c;
   }
 }
 // `serial`: the one constraint a type ends with after these are applied to it one after another, of which the last
@@ -1755,69 +2021,39 @@ inline void named_integers(const Con *c, V<const S *> &out) {
   for (const Val *v : all)
     if (v->k == VK::Int) out.push_back(&v->s);
 }
-// `value == n` for the integer `n`: Python's equality, by which a BOOLEAN and a REAL equal the integer they are.
-inline bool equals_integer(const Val *v, std::string_view n, Mem *m) {
-  if (v->k == VK::Int) return v->s == n;
-  if (v->k == VK::Bool) return n == (v->b ? "1" : "0");
-  if (v->k != VK::Real) return false;
-  if (v->s == "0" || v->s == "-0") return n == "0";
-  RealParts r = real_parts(v->s);
-  long long exponent = 0;
-  std::string_view mag = big_mag(n);
-  if (!r.finite || r.neg != big_neg(n) || !big_i64(r.exponent, exponent) || exponent < 0) return false;
-  if (r.base == 10) {
-    if (static_cast<unsigned long long>(exponent) != static_cast<unsigned long long>(mag.size()) - r.mantissa.size() ||
-        mag.substr(0, r.mantissa.size()) != r.mantissa)
-      return false;
-    return mag.find_first_not_of('0', r.mantissa.size()) == std::string_view::npos;
-  }
-  S whole(r.mantissa, m);
-  for (long long k = 0; k < exponent; ++k) mag_double(whole);  // at most 971 doublings: a binary64's exponent
-  return mag == whole;
-}
 // `permits(n)`, for an integer in decimal.
-inline bool permits(const Con *c, std::string_view n, Mem *m) {
+inline bool permits(const Con *c, std::string_view n, Pool &pool) {
+  auto one = [&](const Con *p) { return permits(p, n, pool); };
   switch (c->k) {
-    case CK::TypeRef: never_resolved(c, m);
-    case CK::Single: return equals_integer(c->value, n, m);
+    case CK::TypeRef: never_resolved(c, pool.mem());
+    case CK::Single: return equals_integer(c->value, n, pool.mem());
     case CK::Range: {
       int low = c->lo ? big_cmp(n, c->lo->s) : 1, high = c->hi ? big_cmp(c->hi->s, n) : 1;
       return (c->lo_open ? low > 0 : low >= 0) && (c->hi_open ? high > 0 : high >= 0);
     }
-    case CK::Union:
-      for (const Con *p : c->parts)
-        if (permits(p, n, m)) return true;
-      return false;
-    case CK::Inter:
-      for (const Con *p : c->parts)
-        if (!permits(p, n, m)) return false;
-      return true;
-    case CK::Except:
-      return (!c->base || permits(c->base, n, m)) && (!is_modelled(c->excluded, m) || !permits(c->excluded, n, m));
+    case CK::Inter: return std::all_of(c->parts.begin(), c->parts.end(), one);
+    case CK::Except: return (!c->base || one(c->base)) && (!left_out(c, pool) || !one(left_out(c, pool)));
     case CK::Ext: return true;
     case CK::Size:
     case CK::From:
     case CK::Real: return false;  // an integer has no length, no characters and no mantissa
-    default:
-      return admits(c, [&](const Val *v) { return equals_integer(v, n, m); },
-                    [&](const Con *set) { return permits(set, n, m); });
+    default: return admits(c, [&](const AnyOf &any) { return any.has_integer(n, pool); }, one, pool);
   }
 }
 // `permits(value)`, for a value of any type.
 inline bool permits_value(const Con *c, const Val *v, Pool &pool) {
   Mem *m = pool.mem();
-  if (v->k == VK::Int) return permits(c, v->s, m);
+  if (v->k == VK::Int) return permits(c, v->s, pool);
   if (v->k == VK::Real) return permits_real(c, v->s, pool);
   auto one = [&](const Con *p) { return permits_value(p, v, pool); };
-  auto same = [&](const Val *other) {
-    S mine(m), theirs(m);
-    put_val_key(mine, v);
-    put_val_key(theirs, other);
-    return mine == theirs;
-  };
   switch (c->k) {
     case CK::TypeRef: never_resolved(c, m);
-    case CK::Single: return same(c->value);
+    case CK::Single: {
+      S mine(m), theirs(m);
+      put_val_key(mine, v);
+      put_val_key(theirs, c->value);
+      return mine == theirs;
+    }
     case CK::Size: {  // its characters, octets, bits or items
       long long length = -1;
       if (v->k == VK::Bytes) length = static_cast<long long>(v->s.size());
@@ -1827,7 +2063,7 @@ inline bool permits_value(const Con *c, const Val *v, Pool &pool) {
         length = 0;
         for (std::size_t i = 0; i < v->s.size(); ++length) next_cp(v->s, i);
       }
-      return length >= 0 && permits(c->inner, big_of(length, m), m);
+      return length >= 0 && permits(c->inner, big_of(length, m), pool);
     }
     case CK::From: {
       if (v->k != VK::Str) return false;
@@ -1838,16 +2074,12 @@ inline bool permits_value(const Con *c, const Val *v, Pool &pool) {
       return std::all_of(letters.begin(), letters.end(),
                          [&](char32_t ch) { return character_admitted(c->inner, ch, pool) != 0; });
     }
-    case CK::Union: return std::any_of(c->parts.begin(), c->parts.end(), one);
     case CK::Inter: return std::all_of(c->parts.begin(), c->parts.end(), one);
-    case CK::Except: {
-      const Con *excluded = without_extension(c->excluded, pool);
-      return (!c->base || one(c->base)) && (!is_modelled(excluded, m) || !one(excluded));
-    }
+    case CK::Except: return (!c->base || one(c->base)) && (!left_out(c, pool) || !one(left_out(c, pool)));
     case CK::Ext: return true;
     case CK::Range: return closed_every(c);  // no other holds a value that no order has
     case CK::Real: return false;
-    default: return admits(c, same, one);
+    default: return admits(c, [&](const AnyOf &any) { return any.has_other(v, pool); }, one, pool);
   }
 }
 // `outside_root`: the first value `later` names that is not in the extension root of the type it is applied to, which has the
@@ -1861,31 +2093,53 @@ template <class Added> const Val *outside_root(const Con *parent, const Con *lat
     if (added(v) || (root && !permits_value(root, v, pool))) return v;
   return nullptr;
 }
+// `reaches_below_zero`: whether what is in every one of the integer constraints `parts` begins, or ends, below zero.
+inline bool reaches_below_zero(const V<const Con *> &parts, Pool &pool) {
+  const Con *together = serial({}, parts, {}, pool);
+  if (!together) return false;
+  const Ranges runs = held(together, false, pool);
+  return std::any_of(runs.begin(), runs.end(), [](const Span &run) {
+    return (run.lo && big_neg(*run.lo)) || (run.hi && big_neg(*run.hi));
+  });
+}
+// `size_below_zero`: the first size below zero that `c` writes, or nullptr: what is in a SIZE is a constraint on an INTEGER
+// (0..MAX) (X.680 51.5.3), and names only what that has (50.8). One on a component, or on the elements of a list, is held
+// where the constraint on that is read.
+inline const S *size_below_zero(const Con *c, Mem *m) {
+  if (!c) return nullptr;
+  auto either = [&](const Con *a, const Con *b) {
+    const S *first = size_below_zero(a, m);
+    return first ? first : size_below_zero(b, m);
+  };
+  switch (c->k) {
+    case CK::Size: {
+      V<const Val *> sizes(m);
+      written(c->inner, sizes);
+      auto below = std::find_if(sizes.begin(), sizes.end(), [](const Val *size) { return big_neg(size->s); });
+      return below == sizes.end() ? nullptr : &(*below)->s;
+    }
+    case CK::Union:
+    case CK::Inter:
+      for (const Con *part : c->parts)
+        if (const S *size = size_below_zero(part, m)) return size;
+      return nullptr;
+    case CK::Ext: return either(c->root, c->additions);
+    case CK::Except: return either(c->base, c->excluded);
+    case CK::From: return size_below_zero(c->inner, m);
+    default: return nullptr;
+  }
+}
 // `_least_and_greatest`: the least and the greatest integer in the extension root of `parent`.
 inline Span least_and_greatest(const Con *parent, std::string_view where, Pool &pool) {
-  Mem *m = pool.mem();
   if (!parent) return Span{};
   const Con *root = without_extension(parent, pool);
-  Span bounds = hull(held(root, false, pool), pool);
-  if (every(bounds)) return bounds;
-  if (!is_modelled(root, m)) {
-    S msg(where, m);
+  if (!is_modelled(root, pool)) {
+    S msg(where, pool.mem());
     msg += ": `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the values of (X.680 51.4)";
-    throw asn1_error(m, std::move(msg));
+    throw asn1_error(pool.mem(), std::move(msg));
   }
-  // The root is a union of intervals, each ending at a value it names or beside one it excludes.
-  V<const S *> written(m);
-  named_integers(root, written);
-  Span found;
-  for (const S *end : written)
-    for (int step : {-1, 0, 1}) {
-      S n = step ? big_step(*end, step, m) : S(*end, m);
-      if (!permits(root, n, m)) continue;
-      if (!found.lo || big_cmp(n, *found.lo) < 0) found.lo = pooled(S(n, m), pool);
-      if (!found.hi || big_cmp(n, *found.hi) > 0) found.hi = pooled(S(n, m), pool);
-    }
-  if (!found.lo) return bounds;
-  return Span{bounds.lo ? found.lo : nullptr, bounds.hi ? found.hi : nullptr};
+  const Ranges all = integers(root, false, pool);
+  return all.empty() ? hull(held(root, false, pool), pool) : hull(all, pool);
 }
 
 // `_least_and_greatest_real`: the least and the greatest REAL of the extension root of `parent`, nullptr where a range
@@ -1979,14 +2233,8 @@ class ClosedEnds {
     bool below = !c->lo && c->lo_open, above = !c->hi && c->hi_open;
     if (!below && !above) return c;
     const Val *least = nullptr, *greatest = nullptr;
-    if (universal_ == 9) {
-      std::tie(least, greatest) = least_and_greatest_real(parent_, where_, pool_);
-    } else {
-      Span ends;
-      if (at == Place::Size) ends.lo = pooled(S("0", m_), pool_);
-      else ends = least_and_greatest(parent_, where_, pool_);
-      least = integer(ends.lo), greatest = integer(ends.hi);
-    }
+    if (at == Place::Size) least = integer(pooled(S("0", m_), pool_));
+    else std::tie(least, greatest) = ends();
     Con *n = pool_.make<Con>(CK::Range, m_);
     n->lo = below ? least : c->lo;
     n->hi = above ? greatest : c->hi;
@@ -2003,11 +2251,7 @@ class ClosedEnds {
       refuse_constraint(where_, whole_, words, m_);
     }
     if ((c->lo && c->hi) || closed_every(c)) return c;
-    CharEnds ends = first_and_last(universal_);
-    if (parent_) {
-      Alpha before = type_alphabet(universal_, without_extension(parent_, pool_), m_);
-      if (before.has && !before.iv.empty()) ends = {before.iv.front().first, before.iv.back().second};
-    }
+    const CharEnds ends = first_and_last_before();
     if (!ends.has_last && !c->hi)
       fail("MAX in a UniversalString's permitted alphabet is the last of 2^32 character values (X.691 30.5.3), which "
            "no character here has: write the last one meant");
@@ -2017,6 +2261,23 @@ class ClosedEnds {
     n->lo_open = c->lo_open;
     n->hi_open = c->hi_open;
     return n;
+  }
+  // The least and the greatest value of the parent, and the first and the last character: each is worked out once.
+  std::pair<const Val *, const Val *> ends() {
+    if (!ends_ && universal_ == 9) ends_ = least_and_greatest_real(parent_, where_, pool_);
+    if (!ends_) {
+      const Span both = least_and_greatest(parent_, where_, pool_);
+      ends_.emplace(integer(both.lo), integer(both.hi));
+    }
+    return *ends_;
+  }
+  CharEnds first_and_last_before() {
+    if (characters_) return *characters_;
+    characters_ = first_and_last(universal_);
+    if (!parent_) return *characters_;
+    const Alpha before = type_alphabet(universal_, without_extension(parent_, pool_), pool_);
+    if (before.has && !before.iv.empty()) characters_ = {before.iv.front().first, before.iv.back().second};
+    return *characters_;
   }
   const Val *integer(const S *text) {
     if (!text) return nullptr;
@@ -2032,6 +2293,8 @@ class ClosedEnds {
   }
 
   const Con *parent_, *whole_ = nullptr;
+  std::optional<std::pair<const Val *, const Val *>> ends_;
+  std::optional<CharEnds> characters_;
   int universal_;
   std::string_view where_;
   Pool &pool_;
@@ -2101,6 +2364,7 @@ inline Seen per_seen(const Con *c, bool size, Pool &pool) {
     case CK::Union:
     case CK::Inter: {
       std::size_t visible = 0;
+      V<Ranges> sets(m);
       bool either = c->k == CK::Union;
       if (either) out.set.clear();
       for (const Con *p : c->parts) {
@@ -2110,10 +2374,11 @@ inline Seen per_seen(const Con *c, bool size, Pool &pool) {
         out.extensible = out.extensible || part.extensible;
         out.sized = out.sized || part.sized;
         if (either) out.set.insert(out.set.end(), part.set.begin(), part.set.end());
-        else out.set = both(out.set, part.set, m);
+        else sets.push_back(std::move(part.set));
       }
       if (!visible || (either && visible != c->parts.size())) return invisible();
       if (either) merge(out.set, m);
+      else out.set = all_of(sets, m);
       return out;
     }
     case CK::Single:
@@ -2228,6 +2493,60 @@ struct Relation : Obj {
 struct Action : Obj {
   virtual void run() = 0;
 };
+// `_Count`: what is counted while something is read (`Lowerer::spend`): for good if that is read to its end, and not if it
+// has to wait, since it is then read again. What is kept counts for itself, and what is `part_of` something else with that,
+// whenever it is read. What is only looked at, and is read `again` as what it is, counts then. So a module counts the same
+// in every order of its assignments, and what is counted of it is never more than it is in the end.
+struct Count : Obj {
+  enum class Kept : std::uint8_t { Reading, Yes, No };
+  // The size of a module (`Lowerer::size`), and how much of it is counted here.
+  struct Amount {
+    long long *size = nullptr;
+    long long amount = 0;
+  };
+  Count(Count *of, Mem *m, bool looked_at = false) : part_of(of), again(looked_at), others(m) {}
+  // `amount` more, and how much that is now: of all that was read, or of what is only looked at.
+  long long add(long long *size, long long amount) {
+    Count *count = this;
+    while (count->kept == Kept::Yes && count->part_of) count = count->part_of;
+    if (count->kept == Kept::No) return *size;
+    long long &counted = count->of(size).amount;
+    counted += amount;
+    return count->again ? counted : *size += amount;
+  }
+  // Whether what is counted is there: neither it nor what it is a part of was given up to be read again.
+  bool counts() const {
+    const Count *count = this;
+    while (count && count->kept != Kept::No) count = count->part_of;
+    return !count;
+  }
+  // What is counted was `read` to its end, or given up.
+  void end(bool read) {
+    kept = read && !again ? Kept::Yes : Kept::No;
+    if (again || (read && !part_of)) return;
+    hand_on(first, read);
+    for (const Amount &one : others) hand_on(one, read);
+  }
+  Count *part_of;
+  bool again;
+  Kept kept = Kept::Reading;
+
+ private:
+  Amount &of(long long *size) {
+    if (!first.size) first.size = size;
+    if (first.size == size) return first;
+    for (Amount &one : others)
+      if (one.size == size) return one;
+    return others.emplace_back(Amount{size, 0});
+  }
+  void hand_on(const Amount &one, bool read) {
+    if (!one.size) return;
+    *one.size -= one.amount;
+    if (read) part_of->add(one.size, one.amount);
+  }
+  Amount first;  // of the one module that most of what is read is part of
+  V<Amount> others;
+};
 // Something that is read once (lower.py's `_Unit`): a type of its own, what a constraint makes of a type (`_Narrowing`), a
 // DEFAULT, a value, an object, a check. What needs one that is still being read is read again after it, so a module is
 // legal, and says what it says, whatever the order of its assignments: X.680 3.8.61 lets one definition lead back to
@@ -2253,6 +2572,8 @@ struct Unit : Obj {
   // The module it is part of, by a Lowerer of it: what is wrong with it is that one's refusal. What has no name of its own
   // there is part of what it is first read for.
   const void *whose = nullptr;
+  // What counts it, where it is kept by no name or key: as a part of what it is first read for.
+  Count *part_of = nullptr;
   void *lowerer = nullptr;          // of a DEFAULT that was put off: the Lowerer that reads it, and what is wrong with it
   S itself;                         // where it needs itself
 };
@@ -2272,21 +2593,21 @@ struct Ty : Obj {
   // Every kind but a Forward: the column of a table its value is to be in (X.682 10.6), and whether the set of the table
   // may gain more
   bool has_table_values = false, table_extensible = false;
-  V<Cell> table_values;
+  Common<Cell> table_values;
   const Relation *relation = nullptr;  // schema.py's `table_relation`; of an open type its `governing` columns and levels
   const Ty *contains = nullptr;
   bool has_encoded_by = false;
-  V<S> encoded_by;
+  Common<S> encoded_by;
   bool has_enum = false;
-  V<NamedNum> enumeration;
+  Common<NamedNum> enumeration;
   bool has_enum_ext = false;
-  V<NamedNum> enum_extension;
+  Common<NamedNum> enum_extension;
   bool enum_extensible = false;
-  V<NamedNum> numbers;  // an INTEGER's NamedNumberList or a BIT STRING's NamedBitList (X.680 19, 22)
+  Common<NamedNum> numbers;  // an INTEGER's NamedNumberList or a BIT STRING's NamedBitList (X.680 19, 22)
   // Whether it is a BIT STRING with a NamedBitList, whose trailing 0 bits carry nothing (X.680 22.7).
   bool named_bits() const { return universal == 3 && !numbers.empty(); }
   // Sequence, Set, Choice
-  V<Comp *> comps;
+  Common<Comp *> comps;
   bool extensible = false;
   long trailing = 0;  // Sequence, Set: how many root components come after a second marker (X.680 25.1)
   bool tags_checked = true;
@@ -2332,21 +2653,11 @@ struct Comp : Obj {
 
 struct Row : Obj {
   explicit Row(Mem *m) : fields(m), cells(m) {}
-  V<S> fields;  // a dict: a field set again keeps its place
+  V<S> fields;
   V<Cell> cells;
-  void set(std::string_view f, Cell c) {
-    for (std::size_t k = 0; k < fields.size(); ++k)
-      if (fields[k] == f) {
-        cells[k] = c;
-        return;
-      }
+  void add(std::string_view f, Cell c) {  // a field the row does not have
     fields.push_back(S(f, fields.get_allocator()));
     cells.push_back(c);
-  }
-  const Cell *get(std::string_view f) const {
-    for (std::size_t k = 0; k < fields.size(); ++k)
-      if (fields[k] == f) return &cells[k];
-    return nullptr;
   }
 };
 struct Table : Obj {
@@ -2397,7 +2708,7 @@ inline const char *pk_name(PK k) {
 //   UserConstraint s scope | TableConstraint s ss c1 | BracedActual s scope | SetOperation s l1 |
 //   ObjectSetSpec c1 f1 c2 written | PreLowered pk(kind) s2(key) payload tag s3?h3(reference), and of a type c2 owner(written)
 //   and unbuilt s4 mode, of a value gov, of a value set c1(governor), of an object a dummy names s(its name) |
-//   DummyType c1 | SequenceOfType/SetOfType c1 s?h1 |
+//   DummyType c1 s2?h2(its key, once that is asked for) | SequenceOfType/SetOfType c1 s?h1 |
 //   ComponentNode s c1 f1 c2 f2, and included inside around for the IncludedComponent | SelectionType s c1 | ComponentsOf c1 |
 //   ExtensionGroup l1 n?hn | SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
 //   SymbolsFromModule ss s c1, s2?h2 or c2(defined_value) s3?h3 l1(templates) |
@@ -3016,7 +3327,18 @@ inline void put_key(S &out, const LNode *x) {
       open("Tagged"), key_str(out, "tag_class", x->s), comma(), key_number(out, x), comma(),
           key_node(out, "inner", x->c1), comma(), key_str(out, "mode", x->s2, x->h2);
       break;
-    case A::DummyType: open("DummyType"), key_node(out, "actual", x->c1); break;
+    case A::DummyType: {
+      LNode *dummy = const_cast<LNode *>(x);  // made by the lowering, which keeps the key with it
+      if (!x->h2) {
+        Mem *m = out.get_allocator().resource();
+        S actual(m);
+        put_key(actual, x->c1);
+        dummy->s2 = brief(std::move(actual), m);
+        dummy->h2 = true;
+      }
+      open("DummyType"), out += x->s2;
+      break;
+    }
     case A::Constrained:
       open("Constrained"), key_node(out, "inner", x->c1), comma(), key_list(out, "constraints", x->l1);
       break;

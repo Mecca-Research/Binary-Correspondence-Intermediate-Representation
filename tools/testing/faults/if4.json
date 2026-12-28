@@ -259,8 +259,8 @@
       "label": "IF4-S6 the SET OF order compared unpadded",
       "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
       "path": "bcir/asn1/values.py",
-      "old": "            if octets.ljust(pad, b\"\\x00\") < previous.ljust(pad, b\"\\x00\"):\n                return index\n",
-      "new": "            if octets < previous:\n                return index\n"
+      "old": "        key = set_of_key(octets)\n        if previous is not None and key < previous:\n",
+      "new": "        key = octets\n        if previous is not None and key < previous:\n"
     },
     {
       "label": "IF4-T1 cgen's encoders writing a SET OF in the order it is given in",

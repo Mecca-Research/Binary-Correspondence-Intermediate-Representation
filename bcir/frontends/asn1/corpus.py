@@ -216,53 +216,85 @@ def _value(v) -> str:
     return f"{type(v).__name__}:{v}" if own else type(v).__name__
 
 
-def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
-    """One type's shape: its class, its own tags and constraint, and what it is made of. A
-    component's or an element's type enters by its class, its name and a digest of its own shape,
-    so an inline type is in the inventory in full, a type shared by many components is shaped
-    once (`memo`, by object), and a recursive type -- whose back edge is a `Reference` by name, or
-    an object already being shaped (`active`) -- has a finite inventory. Built from explicit
-    fields, never from a repr (whose set and dict order, and object addresses, are no content
-    address)."""
-    from bcir.asn1 import schema as s
+def _shape(kind) -> str:
+    return _Shapes().shape(kind)
 
-    memo = {} if memo is None else memo
-    active = set() if active is None else active
 
-    def sub(t) -> str:
+#: The octets a part of a type has at most where it stands in the type's shape. A longer one -- a constraint, the items of an
+#: enumeration, the components, a column or a table: what types share that one definition makes of another -- is a line of
+#: its own in the inventory, and each type has the digest of it.
+_LONG_PART = 1024
+
+
+class _Shapes:
+    """The shapes of types: what each compiles to, as text. A type's shape is its class, its own tags and
+    constraint, and what it is made of. A component's or an element's type enters by its class, its name
+    and a digest of its own shape, so an inline type is in the inventory in full, a type shared by many
+    components is shaped once, and a recursive type -- whose back edge is a `Reference` by name, or an
+    object already being shaped -- has a finite inventory. Built from explicit fields, never from a repr
+    (whose set and dict order, and object addresses, are no content address)."""
+
+    def __init__(self):
+        self._digests: dict[int, str] = {}  # of the types, by object
+        self._active: set[int] = set()  # those being shaped
+        self._parts: dict[int, str] = {}  # what stands for a long part, by object
+        self.long: dict[str, str] = {}  # the text of each of them, by its digest
+
+    def part(self, whole, text) -> str:
+        """`text()`, which is all that depends on the object `whole`, or what stands for it."""
+        if id(whole) not in self._parts:
+            written = text()
+            octets = written.encode("utf-8")
+            if len(octets) <= _LONG_PART:
+                return written
+            digest = self._parts[id(whole)] = f"#{hashlib.sha256(octets).hexdigest()[:16]}"
+            self.long[digest] = written
+        return self._parts[id(whole)]
+
+    def _sub(self, t) -> str:
         key = id(t)
         label = f"{type(t).__name__}:{getattr(t, 'name', '?')}"
-        if key in active:
+        if key in self._active:
             return f"{label}#cycle"
-        if key not in memo:
-            active.add(key)
+        if key not in self._digests:
+            self._active.add(key)
             try:
-                memo[key] = hashlib.sha256(_shape(t, memo, active).encode("utf-8")).hexdigest()[:16]
+                shape = self.shape(t)
             finally:
-                active.discard(key)
-        return f"{label}#{memo[key]}"
+                self._active.discard(key)
+            self._digests[key] = hashlib.sha256(shape.encode("utf-8")).hexdigest()[:16]
+        return f"{label}#{self._digests[key]}"
 
-    def cell(v) -> str:
+    def _cell(self, v) -> str:
         """A cell of an object set's table: a type by its shape, a value or a value set by its content."""
-        if isinstance(v, s.Asn1Type):
-            return sub(v)
-        return _value(v) + (beyond(v) if isinstance(v, _constraints.Constraint) else "")
+        from bcir.asn1.schema import Asn1Type
 
-    def among(column, extensible: bool) -> str:
-        return f"in{'+' if extensible else ''}{{{','.join(sorted(map(cell, column)))}}}"
+        if isinstance(v, Asn1Type):
+            return self._sub(v)
+        return _value(v) + (self._beyond(v) if isinstance(v, _constraints.Constraint) else "")
 
-    def beyond(constraint) -> str:
+    def _among(self, column, extensible: bool) -> str:
+        cells = self.part(column, lambda: f"{{{','.join(sorted(map(self._cell, column)))}}}")
+        return f"in{'+' if extensible else ''}{cells}"
+
+    def _beyond(self, constraint) -> str:
         """What the text of a constraint only names: the shape of each type in it (X.680 51.6, X.682 11),
         and what each element that takes its values from objects takes (X.681 15.7, 15.8)."""
         out = ""
         for element in _constraints.elements(constraint):
             if isinstance(element, _constraints.OfType) and element.type is not None:
-                out += f"<{sub(element.type)}>"
+                out += f"<{self._sub(element.type)}>"
             elif isinstance(element, _constraints.FromObjects):
-                out += among(element.column, element.extensible)
+                out += self._among(element.column, element.extensible)
         return out
 
-    def related(of, field: str, table) -> str:
+    def _rows(self, table) -> str:
+        cells = (
+            ";".join(f"{f}={self._cell(v)}" for f, v in sorted(row.items())) for row in table.rows
+        )
+        return f"{{{'|'.join(sorted(cells))}}}"
+
+    def _related(self, of, field: str, table) -> str:
         """What an open type, or the `Relation` of a value field, is related to and by which table
         (X.682 10): the components, each with a `^` for every SEQUENCE or SET that its at-notation goes
         up, and their fields; the class with its identifier fields; and each row's cells (a type cell by
@@ -270,57 +302,21 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
         invisible here."""
         rows = ""
         if table is not None:
-            cells = sorted(
-                ";".join(f"{f}={cell(v)}" for f, v in sorted(row.items())) for row in table.rows
-            )
             unique = f"[{','.join(table.identifiers)}]" if table.identifiers else ""
             rows = f"{table.object_class}{unique}{'+' if table.extensible else ''}"
-            rows += f"{{{'|'.join(cells)}}}"
+            rows += self.part(table, lambda: self._rows(table))
         levels = of.governing_levels or (0,) * len(of.governing)
         paths = ",".join("^" * up + ".".join(p) for p, up in zip(of.governing, levels))
         return f"{field}<{paths}:{','.join(of.governing_fields)}>{rows}"
 
-    cls = type(kind).__name__
-    # What a constraint makes of a type that contains it is told by the reference to it alone.
-    under = kind.resolved() if isinstance(kind, s.Reference) and kind.narrowed else kind
-    constraint = getattr(under, "constraint", None)
-    head = f"{cls}[{_tag(getattr(kind, 'tags', ()))}]" + (
-        "" if constraint is None else f"({constraint}){beyond(constraint)}"
-    )
-    # A value field under a table constraint: the column its value is to be in (X.682 10.6), and what
-    # selects its rows, which no encoding sees, so that a wrong one was invisible here.
-    column = getattr(under, "table_values", None)
-    if column is not None:
-        head += among(column, under.table_extensible)
-        of = under.table_relation
-        head += f"by {related(of, of.field, of.table)} " if of is not None else ""
-    if isinstance(kind, s.Reference):
-        return f"{head}->{kind.target_name}"
-    if isinstance(kind, s.Primitive):
-        enum = ""
-        if (
-            kind.enumeration is not None
-        ):  # the root by value (X.691 14.1 numbers it so), then the additions
-            items = lambda pairs: ",".join(f"{k}={v}" for k, v in pairs or ())  # noqa: E731
-            root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))
-            enum = "{" + items(root) + ("|..." if kind.enum_extensible else "")
-            enum += ("|" + items(kind.enum_extension) if kind.enum_extension else "") + "}"
-        if kind.named_bits:
-            enum = "{bits}"  # a NamedBitList: its trailing 0 bits carry nothing (X.680 22.7)
-        # X.682 11: a contents constraint is the type's, not a subtype's, so it is no part of
-        # `constraint` -- without these two, `OCTET STRING (CONTAINING T)` and a bare `OCTET
-        # STRING` had one inventory, and a CONTAINING type read wrong was invisible here.
-        contains = "" if kind.contains is None else f"<{sub(kind.contains)}>"
-        encoded = "" if kind.encoded_by is None else "/" + ".".join(map(str, kind.encoded_by))
-        return f"{head}U{int(kind.universal)}{enum}{contains}{encoded}"
-    if isinstance(kind, (s.SequenceOf, s.SetOf)):
-        named = "".join(f"{name} " for name in (kind.identifier, kind.reference) if name)
-        return f"{head}of({named}{sub(kind.element)})"
-    if isinstance(kind, s.OpenType):
-        field = (kind.field or "") + (f"={kind.value_field}" if kind.value_field else "")
-        return head + related(kind, field, kind.table)
-    members = getattr(kind, "components", None) or getattr(kind, "alternatives", None)
-    if members is not None:
+    def _items(self, kind) -> str:
+        """The items of an enumeration: its root by value (X.691 14.1 numbers it so), then the additions."""
+        items = lambda pairs: ",".join(f"{k}={v}" for k, v in pairs or ())  # noqa: E731
+        root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))
+        enum = "{" + items(root) + ("|..." if kind.enum_extensible else "")
+        return enum + ("|" + items(kind.enum_extension) if kind.enum_extension else "") + "}"
+
+    def _members(self, members) -> str:
         rows = []
         for c in members:
             flags = ("O" if c.optional else "") + ("X" if c.extension else "")
@@ -331,19 +327,64 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
                 if c.tag is None
                 else f"{getattr(c.tag_class, 'name', c.tag_class)}:{c.tag}:{'E' if c.explicit else 'I'}"
             )
-            rows.append(f"{c.name}:{sub(c.type)}:{tag}:{flags}")
+            rows.append(f"{c.name}:{self._sub(c.type)}:{tag}:{flags}")
+        return f"({'|'.join(rows)})"
+
+    def shape(self, kind) -> str:
+        from bcir.asn1 import schema as s
+
+        # What a constraint makes of a type that contains it is told by the reference to it alone.
+        under = kind.resolved() if isinstance(kind, s.Reference) and kind.narrowed else kind
+        constraint = getattr(under, "constraint", None)
+        head = f"{type(kind).__name__}[{_tag(getattr(kind, 'tags', ()))}]"
+        if constraint is not None:
+            head += self.part(constraint, lambda: f"({constraint}){self._beyond(constraint)}")
+        # A value field under a table constraint: the column its value is to be in (X.682 10.6), and what
+        # selects its rows, which no encoding sees, so that a wrong one was invisible here.
+        column = getattr(under, "table_values", None)
+        if column is not None:
+            head += self._among(column, under.table_extensible)
+            of = under.table_relation
+            head += f"by {self._related(of, of.field, of.table)} " if of is not None else ""
+        if isinstance(kind, s.Reference):
+            return f"{head}->{kind.target_name}"
+        if isinstance(kind, s.Primitive):
+            enum = ""
+            if kind.enumeration is not None:
+                enum = self.part(kind.enumeration, lambda: self._items(kind))
+            if kind.named_bits:
+                enum = "{bits}"  # a NamedBitList: its trailing 0 bits carry nothing (X.680 22.7)
+            # X.682 11: a contents constraint is the type's, not a subtype's, so it is no part of
+            # `constraint` -- without these two, `OCTET STRING (CONTAINING T)` and a bare `OCTET
+            # STRING` had one inventory, and a CONTAINING type read wrong was invisible here.
+            contains = "" if kind.contains is None else f"<{self._sub(kind.contains)}>"
+            arcs = kind.encoded_by
+            encoded = (
+                "" if arcs is None else self.part(arcs, lambda: "/" + ".".join(map(str, arcs)))
+            )
+            return f"{head}U{int(kind.universal)}{enum}{contains}{encoded}"
+        if isinstance(kind, (s.SequenceOf, s.SetOf)):
+            named = "".join(f"{name} " for name in (kind.identifier, kind.reference) if name)
+            return f"{head}of({named}{self._sub(kind.element)})"
+        if isinstance(kind, s.OpenType):
+            field = (kind.field or "") + (f"={kind.value_field}" if kind.value_field else "")
+            return head + self._related(kind, field, kind.table)
+        members = getattr(kind, "components", None) or getattr(kind, "alternatives", None)
+        if members is None:
+            return head
         mark = "+" if getattr(kind, "extensible", False) else ""
         mark += str(getattr(kind, "trailing", 0) or "")  # root components after a second marker
-        return f"{head}{mark}({'|'.join(rows)})"
-    return head
+        return f"{head}{mark}{self.part(members, lambda: self._members(members))}"
 
 
 def type_inventory(lowered) -> tuple[str, ...]:
-    """The module's type assignments, one line each (`name = shape`), in name order."""
-    memo: dict = {}
-    return tuple(
-        f"{name} = {_shape(kind, memo)}" for name, kind in sorted(lowered.module.types.items())
+    """The module's type assignments, one line each (`name = shape`), in name order, and then the long
+    parts of their shapes, one line each, by digest."""
+    shapes = _Shapes()
+    types = tuple(
+        f"{name} = {shapes.shape(kind)}" for name, kind in sorted(lowered.module.types.items())
     )
+    return types + tuple(f"{digest} = {text}" for digest, text in sorted(shapes.long.items()))
 
 
 def inventory_digest(lowered) -> str:
@@ -463,6 +504,7 @@ def census(
     from .lower import (
         Asn1SemanticError,
         SiblingRefused,
+        all_run,
         denoted,
         identifier,
         lower,
@@ -494,8 +536,7 @@ def census(
         name = item.module
         carrying = [key.split("/", 1)[0], *reversed(sources)]
         named = next((f"{s}/{name}" for s in carrying if f"{s}/{name}" in by_key), None)
-        others = {other: arcs for other, arcs in identifiers.items() if other != key}
-        found = denoted(item, others, named)
+        found = denoted(item, identifiers, named, key)
         if found in nodes and nodes[found].name != name:
             renamed.setdefault(key, []).append(f"{name} -> {found}")
         return found
@@ -646,6 +687,7 @@ def census(
             for key in live:
                 if key not in rows:
                     run(key, lowerers[key])
+            all_run(lowerers, {key: lowered[key] for key in live if key in lowered})
             for key in live:  # of two that are each wrong, each may come upon the other's first
                 if key in told and rows[key].get("stage", "import") == "import":
                     rows[key] = told[key]

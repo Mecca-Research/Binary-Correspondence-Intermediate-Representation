@@ -190,8 +190,8 @@
       "label": "IF3-F5 a set's extension marker not inherited by the set that has it as a part",
       "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                extensible = extensible or getattr(held, \"extensible\", False)\n                return {",
-      "new": "                return {"
+      "old": "                extensible = extensible or getattr(held, \"extensible\", False)\n                self._spend(",
+      "new": "                self._spend("
     },
     {
       "label": "IF3-F6 an object set field of an object contributes no row",

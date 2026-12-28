@@ -1,0 +1,230 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_expansion:test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+  "bcir.tests.test_asn1_expansion:test_long_definitions_are_read_in_proportion",
+  "bcir.tests.test_asn1_expansion:test_a_range_of_a_million_characters_is_read_as_one_of_a_few_is",
+  "bcir.tests.test_asn1_expansion:test_chains_of_definitions_are_read_in_proportion",
+  "bcir.tests.test_asn1_expansion:test_sets_of_many_modules_are_read_in_proportion"
+ ],
+ "faults": [
+  {
+   "label": "PR-1 a type's additions gathered for each constraint",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    names = kind.told(\"additions\", tell)\n",
+   "new": "    names = tell()\n"
+  },
+  {
+   "label": "PR-2 the places of a type's components worked out for each value",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                at = kind.told(\"places\", lambda kind=kind: _places(kind))\n",
+   "new": "                at = _places(kind)\n"
+  },
+  {
+   "label": "PR-3 the DEFAULTs of a type's components sought for each value",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                unread = kind.told(\"unread\", lambda kind=kind: _unread(kind))\n",
+   "new": "                unread = _unread(kind)\n"
+  },
+  {
+   "label": "PR-4 the identifier fields of a class sought for each table",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    @functools.cached_property\n    def unique(self)",
+   "new": "    @property\n    def unique(self)"
+  },
+  {
+   "label": "PR-5 a size of zero below zero",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return next((size for size in written(constraint.inner) if size < 0), None)\n",
+   "new": "        return next((size for size in written(constraint.inner) if size <= 0), None)\n"
+  },
+  {
+   "label": "PR-6 a union asked part by part",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return self._any.permits(value)\n\n    @cached_property\n    def _any(self) -> _AnyOf:\n        return _AnyOf(self.parts)\n",
+   "new": "        return any(part.permits(value) for part in self.parts)\n\n    @cached_property\n    def _any(self) -> _AnyOf:\n        return _AnyOf(self.parts)\n"
+  },
+  {
+   "label": "PR-7 a column asked cell by cell",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return self.extensible or self._any.permits(value)\n",
+   "new": "        return self.extensible or any(cell_admits(cell, value) for cell in self.column)\n"
+  },
+  {
+   "label": "PR-8 a character asked of each part of a FROM",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(inner, (SingleValue, ValueRange, Union, Extensible, PermittedAlphabet)):\n        return inner._letters.admitted(ch)\n",
+   "new": "    if isinstance(inner, (Union, Extensible)):\n        return any_of(character_admitted(part, ch) for part in parts_of(inner) if part is not None)\n    if isinstance(inner, (SingleValue, ValueRange, PermittedAlphabet)):\n        return inner._letters.admitted(ch)\n"
+  },
+  {
+   "label": "PR-9 whether a set of strings is told by its characters asked for each character",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    @cached_property\n    def _told(self)",
+   "new": "    @property\n    def _told(self)"
+  },
+  {
+   "label": "PR-10 a constraint's sizes worked out for each character",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    @cached_property\n    def _has_characters(self)",
+   "new": "    @property\n    def _has_characters(self)"
+  },
+  {
+   "label": "PR-11 an intersection's parts one after another",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    half = len(sets) // 2\n",
+   "new": "    half = 1\n"
+  },
+  {
+   "label": "PR-12 what a constraint is held to worked out for each open end",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    @cache\n    def ends() -> tuple:\n",
+   "new": "    def ends() -> tuple:\n"
+  },
+  {
+   "label": "PR-13 the characters before an open end worked out for each",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    @cache\n    def characters() -> tuple:\n",
+   "new": "    def characters() -> tuple:\n"
+  },
+  {
+   "label": "PR-14 what is excluded worked out for each value",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    @cached_property\n    def _left_out(self)",
+   "new": "    @property\n    def _left_out(self)"
+  },
+  {
+   "label": "PR-15 a union's value looked up once whatever is in it",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        self.look_ups = 1 + sum(part.look_ups for part in self.others)\n",
+   "new": "        self.look_ups = 1\n"
+  },
+  {
+   "label": "PR-16 a character looked up in a FROM once",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        )\n\n    @property\n    def look_ups(self) -> int:\n        return self.inner.look_ups\n",
+   "new": "        )\n\n    @property\n    def look_ups(self) -> int:\n        return 1\n"
+  },
+  {
+   "label": "PR-17 an alphabet spelled out to see whether it is empty",
+   "expects": "test_a_range_of_a_million_characters_is_read_as_one_of_a_few_is",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    left = constraint.characters()\n    if left is not None and universal is not None:\n        left = _both(left, type_characters(universal))\n    return left is not None and not left\n",
+   "new": "    left = constraint.alphabet()\n    if left is not None and universal is not None:\n        left = [ch for ch in left if _both(((ord(ch), ord(ch)),), type_characters(universal))]\n    return left is not None and not left\n"
+  },
+  {
+   "label": "PR-18 a copy of a CHOICE held to have distinct tags again",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if isinstance(kind, Choice):\n        made = object.__new__(Choice)\n",
+   "new": "    if isinstance(kind, Choice) and not changes:\n        made = object.__new__(Choice)\n"
+  },
+  {
+   "label": "PR-19 the tags of an untagged CHOICE gathered for each use",
+   "expects": "test_long_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return kind.told(\"shown\", shown) if isinstance(kind, Choice) and not kind.tags else shown()\n",
+   "new": "    return shown()\n"
+  },
+  {
+   "label": "PR-20 the braces of a text matched for each that opens",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self._closed is None:\n            self._closed, within = {}, []\n",
+   "new": "        if True:\n            self._closed, within = {}, []\n"
+  },
+  {
+   "label": "PR-21 what a constraint leaves a value worked out each time it is asked for",
+   "expects": "test_chains_of_definitions_are_read_in_proportion",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if name not in self.__dict__:\n            self.__dict__[name] = method(self)\n",
+   "new": "        self.__dict__[name] = method(self)\n"
+  },
+  {
+   "label": "PR-22 a class known to have a finite object gone through again by each that leads to it",
+   "expects": "test_chains_of_definitions_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if governor.identity in finite:\n                continue\n",
+   "new": ""
+  },
+  {
+   "label": "PR-23 a class that was gone through not known to have a finite object",
+   "expects": "test_chains_of_definitions_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            way.pop()\n            finite.add(needing.identity)\n",
+   "new": "            way.pop()\n"
+  },
+  {
+   "label": "PR-24 what holds no open type of a class's field gone through again for each field",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if id(at) in seen or id(at) in without:\n",
+   "new": "        if id(at) in seen:\n"
+  },
+  {
+   "label": "PR-25 what holds no open type of a class's field not kept",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            pending.extend(_leads_to(at))\n    without.update(seen)\n    return False",
+   "new": "            pending.extend(_leads_to(at))\n    return False"
+  },
+  {
+   "label": "PR-26 whether a template is a class's asked again for each use",
+   "expects": "test_chains_of_definitions_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for each, name in through:\n            each._class_templates[name] = says\n",
+   "new": "        for each, name in through:\n            del each._class_templates[name]\n"
+  },
+  {
+   "label": "PR-27 the components of a type gone through for each copy of it",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return [node.components]\n    return []\n",
+   "new": "        return [each.type for each in node.components]\n    return []\n"
+  },
+  {
+   "label": "PR-28 the alternatives of a type gone through for each copy of it",
+   "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return [node.alternatives]\n",
+   "new": "        return [each.type for each in node.alternatives]\n"
+  },
+  {
+   "label": "PR-29 what a row leads to gone through again for each set that has it",
+   "expects": "test_sets_of_many_modules_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    component = shared.components\n",
+   "new": "    component = {}\n"
+  },
+  {
+   "label": "PR-30 what a module's text says of names read off it for each lowerer",
+   "expects": "test_sets_of_many_modules_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._enter(index or _Index(node))\n",
+   "new": "        self._enter(_Index(node))\n"
+  },
+  {
+   "label": "PR-31 the module that makes a name sought again for each that asks",
+   "expects": "test_sets_of_many_modules_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for index in way:\n            index.makers[name] = module\n        return module\n",
+   "new": "        for index in way:\n            del index.makers[name]\n        return module\n"
+  }
+ ]
+}

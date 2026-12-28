@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import reprlib
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
@@ -36,7 +37,7 @@ from .codec import Strictness, from_tlv, require_null, to_tlv
 from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
-from .values import TIME_TYPES, BitString, padding_set, trimmed_bits, widened_bits
+from .values import TIME_TYPES, BitString, padding_set, set_of_key, trimmed_bits, widened_bits
 
 #: How many times one value may pass through a recursive type reference, on every encoding
 #: rule and in both directions. A recursive type admits values of any depth; a codec that
@@ -439,17 +440,39 @@ _UNNAMED = "a tag this version does not name"
 _ANY = "whatever tag its value has"
 
 
-def _shown_tags(comp: Component) -> list:
-    """The tags an encoding of `comp` can begin with, as X.680 8.6 compares them: class and number,
-    and what stands for those the schema does not name."""
-    return [Tag(tag.cls, tag.number) for tag in comp.expected_tags()] + _marks(comp)
+class _Shown(tuple):
+    """The tags an encoding can begin with, as X.680 8.6 compares them, class and number, and what stands for
+    those the schema does not name: in the order of the alternatives they are of, and looked up."""
+
+    @functools.cached_property
+    def each(self) -> frozenset:
+        return frozenset(self)
+
+    @functools.cached_property
+    def ends(self) -> tuple | None:
+        """The least and the greatest of the tags in the canonical order of X.680 8.6, None where there is none."""
+        ranked = [(int(tag.cls), tag.number) for tag in self if isinstance(tag, Tag)]
+        return (min(ranked), max(ranked)) if ranked else None
+
+
+def _shown_tags(comp: Component) -> _Shown:
+    """What an encoding of `comp` can begin with. An untagged CHOICE has any number of tags, and is told them
+    once."""
+
+    def shown() -> _Shown:
+        return _Shown((*(Tag(tag.cls, tag.number) for tag in comp.expected_tags()), *_marks(comp)))
+
+    kind = _shown_by(comp.type) if comp.tag is None else None
+    return kind.told("shown", shown) if isinstance(kind, Choice) and not kind.tags else shown()
 
 
 def _marks(comp: Component) -> list:
     """`_ANY` for an untagged open type, `_UNNAMED` for what a later version adds to an untagged CHOICE
     (X.680 29.9), and for one of those that is an alternative of an untagged CHOICE, the same."""
+    if comp.tag is not None:  # which is what it begins with, whatever its type may be
+        return []
     kind = _shown_by(comp.type)
-    if comp.tag is not None or kind.tags:
+    if kind.tags:
         return []
     if isinstance(kind, OpenType):
         return [_ANY]
@@ -464,8 +487,10 @@ def _marks(comp: Component) -> list:
 def _hold_distinct(name: str, run, clause: str) -> None:
     """Refuse two members of `run` that show one tag: each is what it is called, and its tags. A tag
     that can be any is no other member's to share."""
+    if len(run) < 2 or _are_distinct([tags for _, tags in run]):
+        return
     open_ones = [called for called, tags in run if _ANY in tags]
-    if open_ones and len(run) > 1:
+    if open_ones:
         other = next((called for called, _ in run if called != open_ones[0]), open_ones[0])
         raise Asn1Error(
             f"{name}: {open_ones[0]} is an open type without a tag, which begins with {_ANY}, so "
@@ -477,7 +502,7 @@ def _hold_distinct(name: str, run, clause: str) -> None:
             first, other = shown.setdefault(tag, (at, called))
             if first == at:
                 continue
-            if tag is _UNNAMED:
+            if tag == _UNNAMED:
                 raise Asn1Error(
                     f"{name}: {other} and {called} can each begin with {tag}, so nothing tells them "
                     f"apart (X.680 52.7)"
@@ -485,20 +510,36 @@ def _hold_distinct(name: str, run, clause: str) -> None:
             raise Asn1Error(f"{name}: {other} and {called} share the tag {tag} (X.680 {clause})")
 
 
+def _are_distinct(run: list[_Shown]) -> bool:
+    """Whether no two of `run` show one tag, nor any of them one that can be any. The widest, which a CHOICE
+    used any number of times can be, is looked up and not gone through."""
+    widest = max(range(len(run)), key=lambda at: len(run[at]))
+    seen: set = {_ANY}
+    if _ANY in run[widest].each:
+        return False
+    for at, tags in enumerate(run):
+        if at == widest:
+            continue
+        if not (seen.isdisjoint(tags) and run[widest].each.isdisjoint(tags)):
+            return False
+        seen.update(tags)
+    return True
+
+
 def _hold_ascending(name: str, additions, clause: str) -> None:
     """Refuse an addition to a SET or CHOICE whose tag does not come after those of the additions
     before it, in the canonical order of X.680 8.6."""
     last = None
     for called, tags in additions:
-        ranked = [(int(tag.cls), tag.number) for tag in tags if isinstance(tag, Tag)]
-        if not ranked:
+        if tags.ends is None:
             continue
-        if last is not None and min(ranked) < last[0]:
+        least, greatest = tags.ends
+        if last is not None and least < last[0]:
             raise Asn1Error(
                 f"{name}: the tag of extension addition {called} is below that of {last[1]}, an "
                 f"addition before it (X.680 {clause})"
             )
-        last = (max(ranked), called)
+        last = (greatest, called)
 
 
 def _listed(kind) -> tuple[list, list]:
@@ -517,7 +558,7 @@ def _listed(kind) -> tuple[list, list]:
     return shown, marks
 
 
-_LATER = ("what a later version adds", (_UNNAMED,))
+_LATER = ("what a later version adds", _Shown((_UNNAMED,)))
 
 
 #: The key a decoder adds beside a component whose octets it resolves -- an open type selected
@@ -669,6 +710,25 @@ class Asn1Type:
     tags: tuple = ()
     #: The type this one is but for a constraint that no encoding rule sees (`subtype`), or None.
     unconstrained: "Asn1Type | None" = None
+
+    @property
+    def _made_of(self) -> tuple:
+        """The lists the type is made of: its items and numbers, its components or its alternatives."""
+        return ()
+
+    def _known(self) -> tuple[tuple, dict]:
+        """What was told of the lists that the type is made of, with those."""
+        made_of, known = self._made_of, self.__dict__.get("_told")
+        if known is None or any(one is not other for one, other in zip(known[0], made_of)):
+            known = self.__dict__["_told"] = made_of, {}
+        return known
+
+    def told(self, what: str, tell):
+        """What `tell` says of what the type is made of: once for the type and every copy of it (`another`)."""
+        _, known = self._known()
+        if what not in known:
+            known[what] = tell()
+        return known[what]
 
     def encode(self, value) -> Tlv:  # pragma: no cover - abstract
         raise NotImplementedError
@@ -864,8 +924,22 @@ def anew():
 def subtype(kind: Asn1Type, constraint) -> Asn1Type:
     """`kind` under `constraint`, which no encoding rule sees: to those it is `kind` still, and what tells
     types apart by their identity, as the generated C's structs do, asks which (`unconstrained`)."""
-    made = replace(kind, constraint=constraint)
+    made = another(kind, constraint=constraint)
     made.unconstrained = kind.unconstrained or kind
+    return made
+
+
+def another(kind: Asn1Type, **changes) -> Asn1Type:
+    """`kind` with `changes`, none of them to what it is made of: what was told of that is told of the copy, and
+    the alternatives of a CHOICE, held to have distinct tags when it was made, are not held to it again. One
+    type may be used under any number of tags and constraints."""
+    if isinstance(kind, Choice):
+        made = object.__new__(Choice)
+        made.__dict__.update({each.name: getattr(kind, each.name) for each in fields(kind)})
+        made.__dict__.update(changes, tags_checked=kind.tags_checked)
+    else:
+        made = replace(kind, **changes)
+    made.__dict__["_told"] = kind._known()
     return made
 
 
@@ -973,6 +1047,15 @@ class Primitive(Asn1Type):
         a rule that writes the identifier, or the value itself, carries."""
         return (self.enumeration or ()) + (self.enum_extension or ())
 
+    @property
+    def _made_of(self) -> tuple:
+        return self.enumeration, self.enum_extension, self.numbers
+
+    def named(self) -> dict[str, int]:
+        """The number that each identifier of the type stands for in value notation: its items', and those
+        that `numbers` holds."""
+        return self.told("named", lambda: dict(self.enum_items() + self.numbers))
+
     def enum_indices(self) -> dict[int, int]:
         """X.691 §14.1: enumeration value -> enumeration index, root sorted ascending."""
         if not self.enumeration:
@@ -980,8 +1063,12 @@ class Primitive(Asn1Type):
                 f"{self.name}: ENUMERATED has no enumeration; PER encodes the enumeration "
                 f"index (X.691 §14.1), which cannot be derived from the value alone"
             )
-        ordered = sorted({number for _name, number in self.enumeration})
-        return {number: index for index, number in enumerate(ordered)}
+
+        def indices() -> dict[int, int]:
+            ordered = sorted({number for _name, number in self.enumeration})
+            return {number: index for index, number in enumerate(ordered)}
+
+        return self.told("indices", indices)
 
     def untagged_tag(self) -> Tag:
         constructed = self.universal in (Universal.SEQUENCE, Universal.SET)
@@ -1072,7 +1159,7 @@ def enumerator_violation(kind: "Primitive", value: int) -> str | None:
     requires an enumerator; a model with none listed names no set to hold the value to.)"""
     if kind.enum_extensible or not kind.enumeration:
         return None
-    if value in {number for _name, number in kind.enumeration}:
+    if value in kind.told("root numbers", lambda: frozenset(n for _name, n in kind.enumeration)):
         return None
     return f"{kind.name}: {value} names none of its enumerators (X.680 20)"
 
@@ -1361,6 +1448,10 @@ class Sequence(Asn1Type):
     #: checker of values does (`admit`).
     constraint: object | None = _field(default=None, repr=False)
 
+    @property
+    def _made_of(self) -> tuple:
+        return (self.components,)
+
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
 
@@ -1539,6 +1630,10 @@ class Set(Asn1Type):
     #: checker of values does (`admit`).
     constraint: object | None = _field(default=None, repr=False)
 
+    @property
+    def _made_of(self) -> tuple:
+        return (self.components,)
+
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
 
@@ -1698,13 +1793,21 @@ class Choice(Asn1Type):
             return (self.base_tag(),)
         return tuple(t for alt in self.alternatives for t in alt.expected_tags())
 
+    @property
+    def _made_of(self) -> tuple:
+        return (self.alternatives,)
+
+    def named(self) -> dict[str, Component]:
+        """The alternatives by their identifiers."""
+        return self.told("named", lambda: {alt.name: alt for alt in self.alternatives})
+
     def encode(self, value) -> Tlv:
         chosen, payload = choice_parts(self, value)
-        for alt in self.alternatives:
-            if alt.name == chosen:
-                tlv = _apply_tag(alt, alt.type.encode(payload))
-                return _with_own_tags(self, tlv) if self.tags else tlv
-        raise Asn1Error(f"{self.name}: {chosen!r} is not an alternative")
+        alt = self.named().get(chosen)
+        if alt is None:
+            raise Asn1Error(f"{self.name}: {chosen!r} is not an alternative")
+        tlv = _apply_tag(alt, alt.type.encode(payload))
+        return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> tuple:
         if self.tags:
@@ -2795,11 +2898,7 @@ def _sorted_set_of(children: list[Tlv]) -> list[Tlv]:
     """
     if len(children) < 2:
         return children
-    encoded = [encode_tlv(c) for c in children]
-    width = max(len(e) for e in encoded)
-    return [
-        c for _, c in sorted(zip(encoded, children), key=lambda pair: pair[0].ljust(width, b"\x00"))
-    ]
+    return sorted(children, key=lambda c: set_of_key(encode_tlv(c)))
 
 
 def _matches(tlv: Tlv, expected: Tag) -> bool:

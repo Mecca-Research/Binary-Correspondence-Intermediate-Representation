@@ -86,6 +86,7 @@ from .values import (
     char_admitted,
     contents_octets,
     contents_value,
+    set_of_key,
     set_of_order_break,
     time_violation,
 )
@@ -1690,9 +1691,8 @@ def _canonical_set_of(items: list, kind, variant: PerVariant, rules: PerRules) -
         one = BitWriter(variant)
         _encode(one, kind.element, item, rules)
         encoded.append((one.to_bytes(), one))
-    width = max((len(raw) for raw, _one in encoded), default=0)
     # `key=` rather than a plain sort: two elements with equal encodings have no order.
-    encoded.sort(key=lambda entry: entry[0].ljust(width, b"\x00"))
+    encoded.sort(key=lambda entry: set_of_key(entry[0]))
     return [one for _raw, one in encoded]
 
 

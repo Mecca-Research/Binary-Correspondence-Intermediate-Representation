@@ -52,8 +52,8 @@
    "label": "OR-6 what waits is refused where nothing uses it, for what is not at hand",
    "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        self._complete_tables(passing)\n        shared, there = self._shared, []\n",
-   "new": "        self._complete_tables()\n        shared, there = self._shared, []\n"
+   "old": "        self._complete_tables(passing)\n        shared, there, known",
+   "new": "        self._complete_tables()\n        shared, there, known"
   },
   {
    "label": "OR-7 a check refused where nothing uses it, for what is not at hand",
@@ -185,7 +185,7 @@
    "label": "OR-40 a field that is left out keeps the refusal of its setting",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                del obj.units[where]  # it has another setting now, or none\n",
+   "old": "                del self._shared.fields[content]  # it has another setting now, or none\n",
    "new": ""
   },
   {
@@ -213,14 +213,14 @@
    "label": "OR-51 a DEFAULT that leaves itself out taken",
    "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                    if isinstance(component.default, DefaultToRead):\n                        component.default.value()\n",
+   "old": "                    if isinstance(unread[-1].default, DefaultToRead):\n                        unread[-1].default.value()\n",
    "new": ""
   },
   {
    "label": "OR-52 a DEFAULT that has itself further in taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                    if component.name in value:\n                        parts.append((component.type, value[component.name]))\n",
+   "old": "                parts += [(at[name][1].type, value[name]) for name in named]\n",
    "new": ""
   },
   {
@@ -234,7 +234,7 @@
    "label": "OR-54 a DEFAULT that has itself in an alternative taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                parts += [(alt.type, inner) for alt in alternatives if alt.name == name]\n",
+   "old": "                if name in kind.named():\n                    parts.append((kind.named()[name].type, inner))\n",
    "new": "                pass\n"
   },
   {

@@ -47,6 +47,7 @@ from .values import (
     encode_string,
     encode_time,
     encode_utctime,
+    set_of_key,
 )
 
 
@@ -142,8 +143,7 @@ def to_tlv(value) -> Tlv:
         return Tlv(_universal(Universal.RELATIVE_OID), encode_relative_oid(value))
     if isinstance(value, SetOf):
         children = [to_tlv(item) for item in value]
-        width = max((len(encode_tlv(c)) for c in children), default=0)
-        children.sort(key=lambda c: encode_tlv(c).ljust(width, b"\x00"))  # §11.6
+        children.sort(key=lambda c: set_of_key(encode_tlv(c)))  # §11.6
         return Tlv(_universal(Universal.SET, True), b"", children)
     if isinstance(value, (list, tuple)):
         return Tlv(_universal(Universal.SEQUENCE, True), b"", [to_tlv(item) for item in value])

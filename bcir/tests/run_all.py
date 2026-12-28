@@ -438,6 +438,8 @@ _MODULES = [
     "bcir.tests.test_asn1_x680_values",
     "bcir.tests.test_asn1_subtypes",
     "bcir.tests.test_asn1_order",
+    "bcir.tests.test_asn1_expansion",
+    "bcir.tests.test_asn1_look_ups",
     "bcir.tests.test_asn1_definitions",
     "bcir.tests.test_asn1_x681",
     "bcir.tests.test_asn1_x682",

@@ -228,7 +228,7 @@ const char kTemplatesCensus[] =
     "M \"w/Library-Of-The-Templates\" {\"status\": \"compiled\", \"types\": 1, \"digest\": "
     "\"4f50fa21bf585a62eb4f3b01c6735f1960503a694bb61fcceb2318ccb97816f4\"}\n"
     "M \"w/Users-Of-The-Templates\" {\"status\": \"compiled\", \"types\": 6, \"digest\": "
-    "\"c4595eec2c7dfaf3811792da718e3c1223187156a3a20291c016e89009978872\"}\n"
+    "\"8ca29b8d33bceb9948bfdf58953e42aa17112812cf4062db2ab7f188473c30e1\"}\n"
     "M \"w/Misuser-Of-The-Templates\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": "
     "\"A-Pair-Of-The-Misuser[A-Pair-Of-A-Type]: the actual for a-number-for-the-pair must be a value (X.683 9.6)\"}\n";
 
@@ -237,6 +237,7 @@ const char kTemplatesCensus[] =
 const char kWorkedCensus[] =
     "M \"w/A\" {\"status\": \"compiled\", \"types\": 3, \"digest\": "
     "\"1d68b1baa21915ce0b67aff7cf764b24c0774719e6726d4abbb11b1e8498c2bf\"}\n"
+    "N 31\n"
     "I Holder = Sequence[-](id:Primitive:OBJECT IDENTIFIER#dc3ffb29b62f5543:CONTEXT:0:I:|val:OpenType:"
     "ALG&Type#d5387402efb63510:CONTEXT:1:E:)\n"
     "I Kind = Primitive[-]U10{a=0,b=5|...|c=1}\n"
@@ -245,6 +246,7 @@ const char kWorkedCensus[] =
     "Pair.group#9c14ed030fba417b:-:OXG=more)\n"
     "M \"w/B\" {\"status\": \"compiled\", \"types\": 3, \"digest\": "
     "\"4ab5b1cbbc020e2e9ded6fcefc19c59f4e6573b4cabeba5c1ff0333d9969e9cd\"}\n"
+    "N 21\n"
     "I Boxed = Sequence[-](item:Sequence:Pair#86ed6d005cd4da6f:CONTEXT:0:E:|tail:SequenceOf:SEQUENCE OF "
     "TYPE#7b4621d977eec98c:CONTEXT:1:I:)\n"
     "I Choice = Choice[-](pair:Sequence:Pair#1b4872c11977ed17:CONTEXT:0:I:|holder:Sequence:Holder#c0506cc5c3613475:"

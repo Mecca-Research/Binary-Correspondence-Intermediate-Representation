@@ -289,6 +289,64 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, PORT-9: what the definitions of a module stand for has a bound, and is counted the same
+  in every order; the work to read a module is in proportion to it** (`bcir/frontends/asn1/`,
+  `bcir/asn1/{constraints,schema,values}.py`, `runtime/cpp/bcir_asn1_{model,parse,print}.hpp`,
+  `bcir_asn1_lower.cpp`).
+  - **Short modules had no end.** A line of a module may use the next one twice. Thirty such lines, of 800 to
+    2,800 octets, stand for more than any machine holds. Of fourteen ways to write them (actual parameters,
+    COMPONENTS OF, contained subtypes, value sets, alphabets, sizes, strings, object identifiers and others),
+    twelve still ran after 12 s on the front end as it was. Whoever may hand a module to a compiler could stop
+    it so.
+  - **What is built.** The front end counts the types, the values and the elements of constraints that it makes,
+    before it makes them. A module whose definitions stand for more than 524,288 of them is refused by name.
+    The largest protocol module that we know, 3GPP's NR RRC, comes to 46,846. The count is a matter of the
+    definitions alone. What is one is counted once, and what has to wait for something else is counted when it
+    has been read to its end. So a module is refused in every order of its assignments, or in none, and both
+    front ends count alike, to the one. LangRef 17.3 says what counts, and for which of several modules.
+  - **Other modules were read, slowly.** Names, tags, characters, enumeration items, ranges, rows and defined
+    syntax were searched for in lists, and what one type says was gone through again for each of its uses. So
+    the time grew with the square of the text. A library of 8,000 types used by 1,000 modules, 200 KB of text in
+    all, took the C++ census 21 s and 3.6 GB; it takes 0.2 s and 98 MB now. What is not counted is looked up and
+    not searched for, on both rails: constraints, components, classes, objects, tables, chains of definitions
+    and sets of modules. Alphabets are asked for each different character of a string, once.
+  - **A SET OF of many short elements beside a long one took their product in memory.** The Python codecs padded
+    every element to the longest one, to compare them as X.690 11.6 says. Reading 112,010 octets of DER took
+    1.3 GB. The octets without the zeros that they end with give the same order, and are the one key for it now
+    on every rail (111 MB, most of it the interpreter).
+  - **Found on the way, and right now.**
+    - A size below zero passed where it was an addition, excluded or cut off: `SIZE (0..5, ..., -1)`,
+      `SIZE (0..5 EXCEPT -1)`. A size is an INTEGER (0..MAX) (X.680 51.5.3). For the same reason `SIZE (N)`,
+      after `N ::= INTEGER (-1..3)`, is a legal one, of the sizes 0 to 3; it was refused.
+    - In `INTEGER (ALL EXCEPT (MIN..5)) (MIN<..10)` MIN is 6, the least value that is left (51.4.4), so 6 is
+      none of the type's. It was taken.
+    - An open end after values that are taken from the objects of an extensible set, as in
+      `INTEGER (S.&v) (MIN<..5)`, was read as if MIN were no bound, and the value that MIN is stayed in. Which value
+      that is cannot be known, since a later version may have more objects. It is refused by name now, as it was
+      for a REAL.
+    - A template, an object template, a value or a class that came to a module through two modules that import
+      from each other ended the Python census in an internal error, or counted for nobody.
+    - A name has at most 1,024 characters, where it could have any number.
+    - The tools that fetch the corpora and the pinned models named this project to each host they asked. They
+      give a neutral name now, and a test holds every download to that.
+  - **The inventory says a long part once.** The text by which one lowering is told from another wrote what types
+    share out for each of them, so it grew with the square of the module, or faster. What is longer than
+    1,024 octets stands in it once, and its digest where it is used. 23 of the 49 digests in the corpus census
+    moved for that alone: with the text as it was, none of them does.
+  - **Evidence.** `asn1_expansion_fixtures.py` has what every kind of definition counts, by hand; both front ends
+    are held to it, in other orders and with readings put off. Modules at the bound are read, and refused one
+    past it, whatever they are made of. For each kind of long part and each way to use it, each kind of chain and
+    each kind of set of modules, the steps of the Python front end are counted at three sizes, and the calls of the
+    C++ one: they may bend no more than the count does. A union of ranges, a defined syntax and the tags of a type
+    are held to what the clause says of them, over random ones. Random modules of links, objects, relations,
+    definitions and constraints are counted alike in every order and on both rails.
+  - **Faults.** 211 defects of the Python front end (`asn1-expansion.json`, `asn1-proportion.json`,
+    `asn1-look-ups.json` and five rows of `asn1-imports.json`) and 215 of the C++ one
+    (`cpp-asn1-expansion.json` and two rows of `cpp-asn1-front.json`) are each caught by the test that is named
+    for it. Lines that no test could tell from their absence had no effect, and are gone. Six older rows
+    of the C++ twin were caught by nothing any more: four have a case now, one points to the line that took the
+    place of its own, and one went with its code.
+
 - **2026-12-27 — IF-4, PORT-9: a value of one definition is a value of another only where the two are
   one, by X.680 (02/2021) Annex C** (`bcir/frontends/asn1/lower.py`, `bcir/asn1/constraints.py`,
   `runtime/cpp/bcir_asn1_{model,print}.hpp`, `bcir_asn1_lower.cpp`).

@@ -108,29 +108,29 @@
    "label": "AC12 an inline component type enters the inventory by name only",
    "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        return f\"{label}#{memo[key]}\"\n",
+   "old": "        return f\"{label}#{self._digests[key]}\"\n",
    "new": "        return label\n"
   },
   {
    "label": "AC13 a constraint leaves the inventory",
    "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "    head = f\"{cls}[{_tag(getattr(kind, 'tags', ()))}]\" + (\n        \"\" if constraint is None else f\"({constraint}){beyond(constraint)}\"\n    )\n",
-   "new": "    head = f\"{cls}[{_tag(getattr(kind, 'tags', ()))}]\"\n"
+   "old": "            head += self.part(constraint, lambda: f\"({constraint}){self._beyond(constraint)}\")\n",
+   "new": "            pass\n"
   },
   {
    "label": "AC14 an enumeration's root enters the inventory in source order",
    "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))\n",
-   "new": "            root = kind.enumeration\n"
+   "old": "        root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))\n",
+   "new": "        root = kind.enumeration\n"
   },
   {
    "label": "AC15 a recursion not broken by a Reference is shaped forever",
    "expects": "test_a_recursive_type_has_a_finite_inventory",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        if key in active:\n            return f\"{label}#cycle\"\n",
-   "new": "        if key in active and False:\n            return f\"{label}#cycle\"\n"
+   "old": "        if key in self._active:\n",
+   "new": "        if False:\n"
   },
   {
    "label": "AC16 a cycle member importing a refused member is lowered anyway",
@@ -213,7 +213,7 @@
    "label": "AC25 an import's object identifier does not find its module",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        found = denoted(item, others, named)\n",
+   "old": "        found = denoted(item, identifiers, named, key)\n",
    "new": "        found = named\n"
   },
   {

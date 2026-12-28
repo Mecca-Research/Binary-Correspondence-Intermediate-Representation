@@ -523,6 +523,8 @@ class DummyType:
     It exists only inside the front end; nothing prints or parses it."""
 
     actual: object
+    #: What `actual` is by its structure, as a digest, once that is asked for (`lower._key`).
+    key: str | None = field(default=None, compare=False, hash=False, repr=False)
 
 
 @dataclass(frozen=True)
