@@ -21,7 +21,8 @@
   "bcir.tests.test_asn1_order:test_an_actual_that_leads_back_is_read_once",
   "bcir.tests.test_asn1_x692:test_each_transform_gives_its_result_and_takes_it_back",
   "bcir.tests.test_asn1_x692:test_a_list_of_transforms_begins_with_what_its_source_is",
-  "bcir.tests.test_asn1_x692:test_each_rule_of_defined_syntax_gives_its_verdict"
+  "bcir.tests.test_asn1_x692:test_each_rule_of_defined_syntax_gives_its_verdict",
+  "bcir.tests.test_asn1_x692:test_an_open_type_has_the_places_of_the_types_that_its_table_tells"
  ],
  "faults": [
   {
@@ -2466,6 +2467,118 @@
    "path": "bcir/asn1/ecn_spec.py",
    "old": "        or inner.sees(\"word\", \"NON-ECN-BEGIN\")\n",
    "new": ""
+  },
+  {
+   "label": "XE-350 a set that was refused, taken for one that is made",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "    finally:\n        for _, whose in going:\n            if whose is not None:\n                home, one, scope = whose\n                del home._made[one.name, scope.key]\n",
+   "new": "    finally:\n        pass\n"
+  },
+  {
+   "label": "XE-351 a number that fills the size of its characters, refused (24.7.12)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if step.size and len(out) > step.size:\n",
+   "new": "    if step.size and len(out) >= step.size:\n"
+  },
+  {
+   "label": "XE-352 a value that no source of a mapping has, whose refusal fails on a long number (24.3.10)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "{value_shown(value)} is in no source of the mapping",
+   "new": "{value} is in no source of the mapping"
+  },
+  {
+   "label": "XE-353 a number neither true nor false, whose refusal fails on a long one (24.6.8)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "{value_shown(value)} is neither true nor false",
+   "new": "{value} is neither true nor false"
+  },
+  {
+   "label": "XE-354 a negative number for a positive-int, whose refusal fails on a long one (24.8.12)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "{value_shown(value)} is negative, and",
+   "new": "{value} is negative, and"
+  },
+  {
+   "label": "XE-355 a number too large for its bits, whose refusal fails on a long one (24.8.17)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "{value_shown(value)} does not fit into {size} bits",
+   "new": "{value} does not fit into {size} bits"
+  },
+  {
+   "label": "XE-356 a value that does not come back, whose refusal fails on a long number (24.2.8)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "{value_shown(value)} does not come back",
+   "new": "{value!a} does not come back"
+  },
+  {
+   "label": "XE-357 what no value gives, whose refusal fails on a long number (24.2.8)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "{value_shown(value)} is no result of the transform",
+   "new": "{value!a} is no result of the transform"
+  },
+  {
+   "label": "XE-358 a number of more digits than Python writes, no refusal of INT-TO-CHARS (24.7.9)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if abs(value) >= 10**MAX_DECIMAL_DIGITS:\n",
+   "new": "    if abs(value) >= 11**MAX_DECIMAL_DIGITS:\n"
+  },
+  {
+   "label": "XE-359 a number of as many digits as Python writes, refused by INT-TO-CHARS (24.7.9)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if abs(value) >= 10**MAX_DECIMAL_DIGITS:\n",
+   "new": "    if abs(value) >= 9**MAX_DECIMAL_DIGITS:\n"
+  },
+  {
+   "label": "XE-360 characters of more digits than Python reads, no refusal (24.7.13)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": " or len(number) > MAX_DECIMAL_DIGITS:\n",
+   "new": ":\n"
+  },
+  {
+   "label": "XE-361 characters of as many digits as Python reads, refused (24.7.13)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": " or len(number) > MAX_DECIMAL_DIGITS:\n",
+   "new": " or len(number) >= MAX_DECIMAL_DIGITS:\n"
+  },
+  {
+   "label": "XE-362 a digit that is none of ASCII's, no refusal (24.7.13)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if not (number.isascii() and number.isdigit())",
+   "new": "    if not number.isdigit()"
+  },
+  {
+   "label": "XE-363 a type in an object set without the constraint that it is written with (X.692 11.4.2)",
+   "expects": "test_an_open_type_has_the_places_of_the_types_that_its_table_tells",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            obj.row.notations[name] = owner._notation(node, where)\n",
+   "new": "            obj.row.notations[name] = None, None, None, _reference_itself(node)\n"
+  },
+  {
+   "label": "XE-364 the name of a type in an object set read in the module of the class",
+   "expects": "test_an_open_type_has_the_places_of_the_types_that_its_table_tells",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            obj.row.notations[name] = owner._notation(node, where)\n",
+   "new": "            obj.row.notations[name] = self._notation(node, where)\n"
+  },
+  {
+   "label": "XE-365 a type in a linked object without the name that it is written with (X.692 11.4.2)",
+   "expects": "test_an_open_type_has_the_places_of_the_types_that_its_table_tells",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            made.append(Row(cells, names, notations))\n",
+   "new": "            made.append(Row(cells, names))\n"
   }
  ]
 }

@@ -998,8 +998,8 @@
    "label": "XR-137 the names that a type has in the objects in no order of theirs",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/schema.py",
-   "old": "    return _one_type(rows, kind.field), tuple(dict.fromkeys(names))\n",
-   "new": "    return _one_type(rows, kind.field), tuple(sorted(dict.fromkeys(names)))\n"
+   "old": "    called = Called(dict.fromkeys(getattr(row, \"names\", {}).get(kind.field) for row in rows))\n",
+   "new": "    called = Called(sorted({getattr(row, \"names\", {}).get(kind.field) for row in rows}))\n"
   },
   {
    "label": "XR-138 a reference under a constraint as the name of a value",
@@ -1047,8 +1047,8 @@
    "label": "XR-143 the types of linked objects without their names",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            called, written = obj.called, obj.row.names\n",
-   "new": "            called, written = obj.called, obj.row.names if links else {}\n"
+   "old": "            said = obj.called, obj.row.names, obj.row.notations\n",
+   "new": "            said = obj.called, obj.row.names if links else {}, obj.row.notations\n"
   },
   {
    "label": "XR-144 what a string contains called by the reference under its constraint",
