@@ -578,8 +578,9 @@ def padding_set(value: BitString) -> bool:
     """Whether a bit past `value`'s last is set. No value has one: X.690 11.2.1, X.696 13 and
     X.697 24 write those bits zero, and a value carrying one is two values to the rails --
     DER and PER cleared it, OER and the constraint checker refused it, and JER wrote it into
-    its hex. Every encoder and the checker refuse it now (one predicate, laws.md L14); every
-    decoder hands back the bits with it clear, or, on a canonical rule, refuses the octets."""
+    its hex. Every encoder and the checker refuse it now (one predicate, laws.md L14). BER lets
+    a sender set one, and its decoder hands back the bits with it clear; every other decoder that
+    has such bits in its octets refuses them."""
     return bool(value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1))
 
 

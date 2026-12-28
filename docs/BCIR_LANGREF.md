@@ -1757,7 +1757,7 @@ an open type whose value has no end; a string has the octets it has, whatever th
 the elements of a SET OF by their encodings. A decoder asks both of the octets that arrived, not of
 the value it read encoded once more. A component of a later version, which differs from its DEFAULT
 only in an addition that this version does not know, is therefore read and not refused, in the
-generated C too. CANONICAL-JER still refuses it. An element of a SET OF is placed by the encoding
+generated C and in CANONICAL-JER too. An element of a SET OF is placed by the encoding
 that it has by itself, which begins at an octet boundary (X.691 11.1, 22.1). Aligned PER can pad an
 element otherwise where it stands in a message, so on no rail are the bits compared as they stand
 there.
