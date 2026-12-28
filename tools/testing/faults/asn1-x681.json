@@ -299,8 +299,8 @@
    "label": "OB-40 an identifier two objects of a set have",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        _hold_identifiers(cls, objects.values(), label)\n",
-   "new": ""
+   "old": "                if other is not obj:\n                    raise Asn1SemanticError(\n                        f\"{label}: {other.name} and {obj.name} have one value",
+   "new": "                if False:\n                    raise Asn1SemanticError(\n                        f\"{label}: {other.name} and {obj.name} have one value"
   },
   {
    "label": "OB-41 an element of another class",
@@ -924,6 +924,27 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "            self._hold_objects()\n            self._finish(passing=True)\n",
    "new": "            self._hold_objects()\n            self._finish()\n"
+  },
+  {
+   "label": "OB-131 a value in two forms taken for two values of an identifier",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            key = _key if _told_apart(kind) else functools.partial(_der_key, kind)\n",
+   "new": "            key = _key\n"
+  },
+  {
+   "label": "OB-132 two local times in an identifier taken for one",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    try:\n        return encode_tlv(kind.encode(value))\n    except Asn1Error:\n        return _key(value)\n",
+   "new": "    try:\n        return encode_tlv(kind.encode(value))\n    except Asn1Error:\n        return \"\"\n"
+  },
+  {
+   "label": "OB-133 a local time in an identifier refused",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    try:\n        return encode_tlv(kind.encode(value))\n    except Asn1Error:\n        return _key(value)\n",
+   "new": "    return encode_tlv(kind.encode(value))\n"
   }
  ]
 }

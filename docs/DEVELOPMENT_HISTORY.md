@@ -289,6 +289,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — PORT-9: a value of a UNIQUE field is one object's in whichever of its forms** (`bcir/frontends/asn1/lower.py`,
+  `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_x681_rules.py`).
+  - Both front ends compared the values of an identifier field as they were written, so an object set could have one object
+    for `"2026122812Z"` and another for `"20261228130000.0+01"` (X.681 9.7). The codecs choose a row by the value, whatever
+    its form, so that a reader of such a set took the first of the two. A value whose type gives it several forms is
+    compared by its DER now. No module of the corpus has such a set.
+  - **Faults.** `asn1-x681.json` (OB-131 to OB-133), `cpp-asn1-lower.json` (OC-52 to OC-54), all RED.
+
 - **2026-12-28 — IF-4: BASIC-JER and GSER write no time that they cannot read** (`bcir/asn1/{jer,gser}.py`; `test_asn1_time_types.py`,
   `asn1_x697_rows.py`).
   - A GeneralizedTime of a local clock, or of a year that has not four digits in UTC, has no DER (X.690 11.7.1). BASIC-JER

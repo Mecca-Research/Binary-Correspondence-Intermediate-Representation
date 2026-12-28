@@ -169,6 +169,40 @@ CLASSES = (
             ("INTEGER", 1, 1, ", ...", "S: S.1 and S.2 have one value in &id"),
         )
     ),
+    # a value has one object in whichever of its forms (X.690 11.2.2, 11.5 to 11.9): of a local time nothing says that it
+    # is another, and what no rule makes one is two
+    *(
+        (
+            "9.7",
+            f"KLS ::= CLASS {{ &id {of} UNIQUE, &n INTEGER }}\n"
+            f"S KLS ::= {{ {{&id {one}, &n 1}} | {{&id {other}, &n 2}} }}",
+            "S: S.1 and S.2 have one value in &id, which is UNIQUE (X.681 9.7)" if same else None,
+        )
+        for of, one, other, same in (
+            ("GeneralizedTime", '"2026122812Z"', '"20261228130000.0+01"', True),
+            ("GeneralizedTime", '"2026122812"', '"202612281200"', False),
+            ("CHOICE { t UTCTime, n INTEGER }", 't:"2612281200Z"', 't:"261228120000Z"', True),
+            ("CHOICE { t UTCTime, n INTEGER }", 't:"2612281200Z"', 't:"261228120001Z"', False),
+            ("DURATION", '"P1Y0M2D"', '"P1Y2D"', True),
+            ("SEQUENCE { a INTEGER, b INTEGER DEFAULT 5 }", "{a 1}", "{a 1, b 5}", True),
+            ("SEQUENCE { a INTEGER, b INTEGER DEFAULT 5 }", "{a 1}", "{a 1, b 6}", False),
+            ("SET OF INTEGER", "{1, 2}", "{2, 1}", True),
+            ("SEQUENCE OF INTEGER", "{1, 2}", "{2, 1}", False),
+            ("BIT STRING {one(0), two(1)}", "'1'B", "'1000'B", True),
+            ("BIT STRING", "'1'B", "'1000'B", False),
+        )
+    ),
+    # which waits for a type that is still being built, and for the DEFAULTs in it
+    *(
+        (
+            "9.7",
+            "Tree ::= SEQUENCE { v INTEGER DEFAULT one, kids SEQUENCE OF Tree DEFAULT {} }\n"
+            "KLS ::= CLASS { &id Tree UNIQUE, &T }\none INTEGER ::= 1\n"
+            f"S KLS ::= {{ {{&id {{v 2, kids {{{{v 1}}}}}}, &T Tree}} | {{&id {{v 2, kids {{{kid}}}}}, &T NULL}} }}",
+            "S: S.1 and S.2 have one value in &id" if same else None,
+        )
+        for kid, same in (("{}", True), ("{v 3}", False))
+    ),
     # and by its notation, where only that tells a value set: one with a type in it, or whose parts may wait for one
     (
         "9.7",

@@ -1807,7 +1807,12 @@ sets and their set arithmetic, the tables a constraint reads, and information ta
 - **An object is itself by its content**: its class and what its fields are set to. Two objects
   written alike are one element of a set, so they break no rule on a UNIQUE field (§9.7). A type counts
   there by its notation and its module, and so does a value set that names a type or has an inner type
-  constraint in it: written alike in two modules, two such objects are two.
+  constraint in it: written alike in two modules, two such objects are two. A value counts there as it is
+  written where it may have several forms, as a time has its texts.
+- **A value of a UNIQUE field is one object's in whichever of its forms two objects have it** (§9.7): one
+  instant in two texts, a SET OF in two orders, a component left out or written at its DEFAULT, named
+  bits with zeros behind them. Their DER tells (X.690 §11). Two local times have none (§11.7.1), and two
+  texts of them are two values.
 - **A table has all its rows, whichever type is read first.** Its rows are the objects' own, and get
   their types once the module's are built, since the type of an object may hold the set the object is
   in, as RFC 5652's content types do. A field an object leaves out has its DEFAULT there (§9.6).

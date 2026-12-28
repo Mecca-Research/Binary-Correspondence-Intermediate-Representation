@@ -5373,7 +5373,7 @@ class Lowerer : public Obj {
     for (std::size_t k = 0; k < found.size(); ++k) out->objects.push_back(found.val(k));
     if (const std::size_t unique = cls->def->unique.size(); unique > 1)
       spend(static_cast<long long>(out->objects.size() * (unique - 1)));
-    hold_identifiers(cls, out->objects, label);
+    hold_identifiers(out, label);
     return out;
   }
   static void united(OMap<XObject *> &found, const OMap<XObject *> &others) {
@@ -5419,20 +5419,36 @@ class Lowerer : public Obj {
       united(found, kept);
     }
   }
-  // `_hold_identifiers` (X.681 9.7): a value of a UNIQUE field is one object's among the objects of a set.
-  void hold_identifiers(const XClass *cls, const V<XObject *> &held, std::string_view label) {
-    for (const LNode *f : cls->def->unique) {
+  // `_hold_identifiers` (X.681 9.7): a value of a UNIQUE field is one object's among the objects of a set. A value that may
+  // have several forms, as a time has its texts, is told by its DER.
+  void hold_identifiers(const XSet *held, std::string_view label) {
+    for (const LNode *f : held->cls->def->unique) {
+      V<XObject *> told(m_);
+      for (XObject *obj : held->objects)
+        if (obj->cells.find(f->s)) told.push_back(obj);
+      if (told.size() < 2) continue;
+      const Ty *kind = fixed_type(held->cls, f);
+      const bool one_form = told_apart(kind);
       OMap<XObject *> first(run_.pool);
-      for (XObject *obj : held) {
-        const XCell *cell = obj->cells.find(f->s);
-        if (!cell) continue;
-        S key = key_of(cell->cell.val, m_);
+      for (XObject *obj : told) {
+        const Val *value = obj->cells.find(f->s)->cell.val;
+        const S key = one_form ? key_of(value, m_) : der_key(kind, value);
         XObject **other = first.find(key);
         if (!other) first.set(key, obj);
         else if (*other != obj)
           refuse(cat(m_, {label, ": ", (*other)->name, " and ", obj->name, " have one value in ", f->s,
                           ", which is UNIQUE (X.681 9.7)"}));
       }
+    }
+  }
+  // `_der_key`: what two values of `kind` have alike in any two forms of one value: their DER, and where there is none, as of
+  // a local time (X.690 11.7.1), what they are in the model. An octet before it says which.
+  S der_key(const Ty *kind, const Val *value) {
+    try {
+      return cat(m_, {"d", der_encode_value(kind, value, run_)->s});
+    } catch (const Crash &x) {
+      if (!is_asn1_error(x)) throw;
+      return cat(m_, {"k", key_of(value, m_)});
     }
   }
 

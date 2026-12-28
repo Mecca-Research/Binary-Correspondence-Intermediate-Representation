@@ -727,8 +727,8 @@
    "label": "AL101 an identifier two objects of a set have",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    hold_identifiers(cls, out->objects, label);\n",
-   "new": ""
+   "old": "        else if (*other != obj)\n          refuse(cat(m_, {label, \": \", (*other)->name, \" and \", obj->name, \" have one value",
+   "new": "        else if (false)\n          refuse(cat(m_, {label, \": \", (*other)->name, \" and \", obj->name, \" have one value"
   },
   {
    "label": "AL102 the additions of an object set lost",
@@ -2404,11 +2404,32 @@
    "new": "    for (std::size_t k = 0; k < index->types.size(); ++k) type_by_name(index->types.key(k));\n    finish();\n    for (const LNode *a : node->l2)\n      if (a->k == A::ValueAssignment) at_hand(true, [&] { assigned_value(a); });\n    finish(true);\n"
   },
   {
+   "label": "OC-52 a value in two forms taken for two values of an identifier",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "const S key = one_form ? key_of(value, m_) : der_key(kind, value);",
+   "new": "const S key = one_form ? key_of(value, m_) : key_of(value, m_);"
+  },
+  {
    "label": "AL194 a leap second taken for the first of the next minute",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
    "path": "runtime/cpp/bcir_asn1_values.hpp",
    "old": "seconds += carry % 60;  //",
    "new": "seconds += carry % 60, minutes += seconds / 60, seconds %= 60;  //"
+  },
+  {
+   "label": "OC-53 two local times in an identifier taken for one",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return cat(m_, {\"k\", key_of(value, m_)});",
+   "new": "return S(\"k\", m_);"
+  },
+  {
+   "label": "OC-54 a local time in an identifier refused",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!is_asn1_error(x)) throw;\n      return cat(m_, {\"k\", key_of(value, m_)});",
+   "new": "      if (true) throw;\n      return cat(m_, {\"k\", key_of(value, m_)});"
   }
  ]
 }

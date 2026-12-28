@@ -73,6 +73,7 @@ from bcir.asn1.schema import (
     subtype,
 )
 from bcir.asn1.tags import Asn1Error, TagClass, Universal
+from bcir.asn1.tlv import encode_tlv
 from bcir.asn1.values import (
     MAX_NAMED_BITS,
     TIME_TYPES,
@@ -2738,8 +2739,27 @@ class Lowerer:
 
         objects = gather(ast.SetOperation("|", (spec.root, spec.additions)))
         self._spend(len(objects) * max(len(cls.unique) - 1, 0))
-        _hold_identifiers(cls, objects.values(), label)
-        return _Objects(cls, name, tuple(objects.values()), extensible)
+        held = _Objects(cls, name, tuple(objects.values()), extensible)
+        self._hold_identifiers(held, label)
+        return held
+
+    def _hold_identifiers(self, held: _Objects, label: str) -> None:
+        """X.681 9.7: a value of a UNIQUE field is one object's among the objects of a set. A value that may have
+        several forms, as a time has its texts, is told by its DER."""
+        for name in held.cls.unique:
+            told = [obj for obj in held.objects if name in obj.cells]
+            if len(told) < 2:
+                continue
+            kind = self._fixed_type(held.cls, held.cls.fields[name])
+            key = _key if _told_apart(kind) else functools.partial(_der_key, kind)
+            first: dict[str | bytes, _Object] = {}
+            for obj in told:
+                other = first.setdefault(key(obj.cells[name]), obj)
+                if other is not obj:
+                    raise Asn1SemanticError(
+                        f"{label}: {other.name} and {obj.name} have one value in {name}, which is "
+                        f"UNIQUE (X.681 9.7)"
+                    )
 
     # --- information from objects (X.681 15) ------------------------------------------------------
 
@@ -4894,8 +4914,6 @@ class Lowerer:
     def _open_type_value(self, node: ast.OpenTypeValue, built: Asn1Type, label: str) -> bytes:
         """X.681 14.6: `Type : Value` -- an open type holds the complete encoding of a value of
         the type written before the colon (`OpenType`), so that is what it lowers to."""
-        from bcir.asn1.tlv import encode_tlv
-
         if built is not None and not isinstance(built, (OpenType, Reference)):
             raise Asn1SemanticError(
                 f"{label}: `Type : Value` is a value of an open type, not of {built.name} "
@@ -5548,18 +5566,13 @@ def _objects_in(cell) -> tuple:
     return (cell,) if isinstance(cell, _Object) else ()
 
 
-def _hold_identifiers(cls: _Class, objects, label: str) -> None:
-    """X.681 9.7: a value of a UNIQUE field is one object's among the objects of a set."""
-    for name in cls.unique:
-        first: dict[str, _Object] = {}
-        for obj in objects:
-            if name in obj.cells:
-                other = first.setdefault(_key(obj.cells[name]), obj)
-                if other is not obj:
-                    raise Asn1SemanticError(
-                        f"{label}: {other.name} and {obj.name} have one value in {name}, which is "
-                        f"UNIQUE (X.681 9.7)"
-                    )
+def _der_key(kind: Asn1Type, value) -> bytes | str:
+    """What two values of `kind` have alike in any two forms of one value: their DER, and where there is none, as of a
+    local time (X.690 11.7.1), what they are in the model."""
+    try:
+        return encode_tlv(kind.encode(value))
+    except Asn1Error:
+        return _key(value)
 
 
 def _takes_values(node) -> bool:
