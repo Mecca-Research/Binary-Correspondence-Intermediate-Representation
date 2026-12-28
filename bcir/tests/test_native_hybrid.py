@@ -38,6 +38,8 @@ from bcir.hosted.models.native_pack import (
 from bcir.toolchain import host_c_compiler
 
 _CC = host_c_compiler()
+#: An installed package ships no C units: then, as without a compiler, every test is a documented skip.
+_UNITS = Path(__file__).resolve().parents[2] / "runtime" / "c"
 _DIR: tempfile.TemporaryDirectory[str] | None = None
 _LIBS: dict[str, Path] = {}
 
@@ -51,7 +53,11 @@ HYBRID = Hybrid(MIXERS, states=4, rank=5, chunk=4)
 
 def _libs() -> dict[str, Path] | None:
     global _DIR
-    if _CC is None:
+    if (
+        _CC is None
+        or not (_UNITS / "bcir_decoder_pack.c").is_file()
+        or not (_UNITS / "bcir_mixer_ext.c").is_file()
+    ):
         return None
     if not _LIBS:
         _DIR = tempfile.TemporaryDirectory(prefix="bcir-native-hybrid-test-")
@@ -105,7 +111,7 @@ def _ext_init(lib, seed=7):
 def test_hybrid_program_computes_mixer_ext_loss_and_gradients():
     libs = _libs()
     if libs is None:
-        return  # no C compiler: a documented skip
+        return  # no C compiler, or no C units: a documented skip
     toks, tgts = _tokens(B * T, 11), _tokens(B * T, 12)
     tr, words = _trainer(libs["native"], HYBRID)
     tr.load_state_dict(_ext_init(libs["ext"]))
@@ -212,9 +218,8 @@ def test_a_hybrid_pack_lowers_to_its_program():
     """The hybrid program through K_BCIR, GEM's StreamPack and its ExecutionPlanV1, lowered by the C
     (`bcir_decoder_lower_pack`): the records the pack's placement states, word for word, every hybrid
     claim among them, and a step from the lowered words trains the placed program's bits."""
-    if _CC is None:
-        return
-    _libs()
+    if _libs() is None:
+        return  # no C compiler, or no C units (an installed package): a documented skip
     lib = NativeDecoder.build(Path(_DIR.name) / "pack", cc=_CC, pack=True)
     probe = NativeDecoder(lib, SPEC, batch_size=B, context_length=T, contract="v1",
                           transient=(16, 16), hybrid=HYBRID)  # fmt: skip
