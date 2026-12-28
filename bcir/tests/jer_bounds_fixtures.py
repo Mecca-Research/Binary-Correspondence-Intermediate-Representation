@@ -144,9 +144,9 @@ def _repertoire_ok(universal: int, text: str) -> bool:
         return all(ord(c) < 0x80 for c in text)
     if universal == Universal.VISIBLE_STRING:
         return all(_VISIBLE[0] <= ord(c) <= _VISIBLE[1] for c in text)
-    if universal == Universal.BMP_STRING:
-        return all(ord(c) <= 0xFFFF for c in text)
-    return all(not 0xD800 <= ord(c) <= 0xDFFF for c in text)
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        return False
+    return universal != Universal.BMP_STRING or all(ord(c) <= 0xFFFD for c in text)
 
 
 def admits(kind, value) -> bool:
@@ -162,10 +162,9 @@ def admits(kind, value) -> bool:
         if isinstance(value, str) and not _repertoire_ok(kind.universal, value):
             return False
         if kind.universal == Universal.ENUMERATED:
-            names = {n for n, _ in (kind.enumeration or ())} | {
-                n for n, _ in (kind.enum_extension or ())
+            return value in {
+                n for _, n in (*(kind.enumeration or ()), *(kind.enum_extension or ()))
             }
-            return value in names
         return kind.constraint is None or kind.constraint.permits(value)
     if isinstance(kind, (Sequence, Set)):
         from bcir.asn1.jer import _flatten
@@ -232,8 +231,8 @@ def _sample_primitive(kind: Primitive, r: random.Random):
     if u == Universal.NULL:
         return NULL
     if u == Universal.ENUMERATED:
-        names = [n for n, _ in (kind.enumeration or ())]
-        return r.choice(names) if names else None
+        numbers = [n for _, n in (kind.enumeration or ())]
+        return r.choice(numbers) if numbers else None
     if u == Universal.INTEGER:
         bounds = kind.constraint.value_bounds() if kind.constraint is not None else (None, None)
         lo, hi = bounds if bounds[0] is not None and bounds[1] is not None else (-(10**6), 10**6)
@@ -322,6 +321,6 @@ def plan_rail(kind) -> int | None:
     from bcir.asn1.jer_plan import _compile_node
 
     try:
-        return _compile_node(kind, _Opts(JerRules.CANONICAL, None), "$", 0).bounded_octets
+        return _compile_node(kind, _Opts(JerRules.CANONICAL, None)).bounded_octets
     except Exception:  # noqa: BLE001 -- a type the plan compiler refuses states no bound
         return None

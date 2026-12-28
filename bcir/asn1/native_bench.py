@@ -168,7 +168,7 @@ class EncodeOp:
 #: - **X.690 is self-describing in both directions.** `encode_der` takes a value and no type;
 #:   a TLV tree carries its own tags and lengths, so a re-emit is the complete operation
 #:   rather than a stand-in for one.
-#: - **Every other candidate needs the type to encode.** X.697 §22.2 puts member
+#: - **Every other candidate needs the type to encode.** X.697 §27.3.2 puts member
 #:   *identifiers* in a JER document, and an identifier exists only in the schema — the value
 #:   has never heard of it. X.693 needs element names for the same reason, and OER and PER
 #:   need the type to fix field widths and presence bits.
@@ -189,13 +189,13 @@ ENCODE_OPS: dict[str, EncodeOp] = {
     "JER": EncodeOp(
         False,
         native_op="jer",
-        reason="X.697 §22.2: a JER document carries member IDENTIFIERS, which exist only in "
+        reason="X.697 §27.3.2: a JER document carries member IDENTIFIERS, which exist only in "
         "the type — the value has never heard of them",
     ),
     "JER-BCIR-CANONICAL": EncodeOp(
         False,
         native_op="jer",
-        reason="X.697 §22.2: member identifiers come from the type (see the JER entry)",
+        reason="X.697 §27.3.2: member identifiers come from the type (see the JER entry)",
     ),
     "COER": EncodeOp(
         False,

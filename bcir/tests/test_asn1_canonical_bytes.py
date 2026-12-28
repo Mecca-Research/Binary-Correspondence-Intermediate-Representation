@@ -28,7 +28,7 @@ bytes.
                holding an INTEGER laundered arbitrary octets into a string type.
   * X.696
     §31.9    — CANONICAL-OER has the same DEFAULT rule as DER, and the same gap.
-  * X.697
+  * the bounded reader of JER (`docs/BCIR_ASN1_JSON_ROADMAP.md`)
     §4.3     — the bounded scanner counted separators, so `elements=0` admitted `[0]`: a
                resource limit that did not hold at its own boundary.
   * X.692
@@ -342,7 +342,7 @@ def test_a_constructed_string_segment_must_be_the_same_type() -> None:
     )
 
 
-# --- X.697 §4.3: a bound that holds at its own boundary ------------------------------------
+# --- the limits of the JER reader: a bound that holds at its own boundary ------------------
 
 
 def test_a_zero_container_limit_admits_nothing() -> None:

@@ -289,6 +289,60 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: BCIR's JER does what X.697 (02/2021) says, clause by clause**
+  (`bcir/asn1/{jer,arcs,pdv,values}.py`, `bcir/asn1/jer_{bounded,plan,bounds}.py`, `runtime/c/bcir_jer.c`,
+  `runtime/cpp/bcir_jer_index.cpp`).
+  - **How it is held.** `asn1_x697_rows.py` has a row for each clause: a type with its instructions, a value, the
+    canonical text, other texts that a sender may write, and texts that are no encoding of the type. `decode_jer`,
+    `decode_bounded` and a reader that has a plan's descriptor and nothing else answer each of them alike.
+  - **What a sender may write was refused**: `null` for a component that is absent (27.3.4), an array with the
+    elements of a later version (27.2.1) or without the `null` of a mandatory NULL at its end (27.2.2), a map with
+    two items of one key (30.3.1), line breaks in Base64 (25.2), and an object identifier with names in it (32).
+  - **What no sender may write was read**: white space among hexadecimal digits, Base64 that ends in bits that are
+    not zero, the object of a variable BIT STRING for one of a fixed size (24.1), a zero as `base10Value` (23.1.2),
+    `-0` as minus zero, and half of a surrogate pair.
+  - **CANONICAL-JER is one comparison.** A document is read as BASIC-JER, and the encoder writes the value again,
+    with what only a later version names in the one place where an encoder has it. If the two are not the same,
+    the document is refused at the first octet that differs. The checks for each option that the profile pins are
+    gone. A component that is at its DEFAULT but for what a later version put into it is read now, as on the
+    other canonical rules.
+  - **BASIC-JER wrote what an earlier version refuses.** `{a 1, c 5}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c
+    INTEGER DEFAULT 5 }` was `{"a":1,"c":5}`. The version that has `b` and no `c` refuses that, since something
+    follows a `b` that is not there (X.680 25.15). An addition at its DEFAULT is left out, as by BASIC-XER, PER
+    and OER.
+  - **EXTERNAL, EMBEDDED PDV and CHARACTER STRING** (36, 37, 39) were refused by name, and have the JSON of their
+    associated SEQUENCEs. An ObjectDescriptor is hexadecimal digits (38.2), and was text.
+  - **What a type may be told.** The restrictions on JER's encoding instructions (14.2 to 19.2) are on a type's
+    final ones (6.6). Most of them were asked where an instruction is given. Those of an UNWRAPPED choice were
+    asked by the decoder alone, of the one value at hand, and that no two members have one name (16.2) by the plan
+    compiler alone. All are asked once now, of the final instructions of a type and of every type in it (13.3.3),
+    before its first value.
+  - **An instruction was lost on what is made of a type.** With BASE64 on `A ::= OCTET STRING`, the text of
+    `SEQUENCE { x A, y A (SIZE (2)) }` was `{"x":"AQI=","y":"0102"}`. So it was under a tag, a contents constraint
+    and a table's column. ARRAY on `B ::= A (WITH COMPONENTS {..., b ABSENT})` made an array of each other A too. A
+    type now tells what a tag or a constraint made it of (`Asn1Type.parent`), and has the final instructions of
+    that until it is given its own (9.9, 13.1.2). What COMPONENTS OF, a selection and another instance of a
+    parameterized type build anew is still given its own, and LangRef says so.
+  - **A string has the characters of its type on the rules of text too.** JER, XER and GSER wrote and read `*` in a
+    NumericString and U+FFFE in a BMPString, and GSER any text for a UTCTime, where every rule of octets refuses.
+    `values.text_violation` is the one predicate.
+  - **A plan's descriptor said too little.** `DEFAULT 1` and `DEFAULT 2` had one descriptor, and so had an
+    IA5String and a NumericString. Version 3 has all that it takes to read a text of the type and to write the
+    canonical one, and `asn1_jer_peer.py` is a reader and a writer over it alone. An open type, an EXTERNAL and an
+    INSTANCE OF are refused when the plan is compiled.
+  - **Two ceilings let one child in.** The C reader and the hosted index asked `members` and `elements` at a comma
+    alone, so `[0]` passed with `elements` 0. They ask where a container closes.
+  - **A bound named a value that is none.** `jer_bounds.witness` gave 99 for `INTEGER (0..99 EXCEPT 50..99)`. It
+    refuses now where a constraint that the derivation does not follow leaves the value out, and `max_octets` is
+    said to be a bound there and not a maximum.
+  - **Evidence.** Of 2,500 random schemas, each in two versions and with random instructions, `decode_jer`,
+    `decode_bounded` and the peer agree on 44,025 texts that a sender may write, and under both rules on 330,045
+    that are one change away from a text. The plan emitter's JSON is `encode_jer`'s wherever it has a plan. The C
+    reader refuses what the bounded decoder refuses before it asks a type, at the same octet, and a minute of
+    fuzzing it under the sanitizers (1.67 million inputs) finds nothing.
+  - **Faults.** `asn1-x697.json` (129), `asn1-x697-plan.json` (40) and `asn1-x697-native.json` (11). Twenty-five
+    rows of nine older tables moved with the code. All RED.
+
 - **2026-12-28 — IF-4, IF-5: the generated C reads BASIC-PER, which is what a peer sends, and writes
   CANONICAL-PER** (`bcir/asn1/{cgen,cgen_der,per}.py`, `tools/asn1/codecs.py`, `bcir/tests/{asn1_per_sender,
   asn1_c_codecs,test_asn1_per_basic}.py`).

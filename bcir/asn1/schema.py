@@ -710,6 +710,8 @@ class Asn1Type:
     tags: tuple = ()
     #: The type this one is but for a constraint that no encoding rule sees (`subtype`), or None.
     unconstrained: "Asn1Type | None" = None
+    #: The type that a tag or a constraint makes this one of (`derived`), or None.
+    parent: "Asn1Type | None" = None
 
     @property
     def _made_of(self) -> tuple:
@@ -724,7 +726,7 @@ class Asn1Type:
         return known
 
     def told(self, what: str, tell):
-        """What `tell` says of what the type is made of: once for the type and every copy of it (`another`)."""
+        """What `tell` says of what the type is made of: once for the type and all that are `derived` from it."""
         _, known = self._known()
         if what not in known:
             known[what] = tell()
@@ -921,25 +923,28 @@ def anew():
         _TAGS_IN_PROGRESS.reset(over)
 
 
-def subtype(kind: Asn1Type, constraint) -> Asn1Type:
-    """`kind` under `constraint`, which no encoding rule sees: to those it is `kind` still, and what tells
-    types apart by their identity, as the generated C's structs do, asks which (`unconstrained`)."""
-    made = another(kind, constraint=constraint)
-    made.unconstrained = kind.unconstrained or kind
-    return made
-
-
-def another(kind: Asn1Type, **changes) -> Asn1Type:
-    """`kind` with `changes`, none of them to what it is made of: what was told of that is told of the copy, and
-    the alternatives of a CHOICE, held to have distinct tags when it was made, are not held to it again. One
-    type may be used under any number of tags and constraints."""
+def derived(kind: Asn1Type, **put_on) -> Asn1Type:
+    """The type that a tag or a constraint `put_on` makes of `kind`: one of its own, which tells what it is
+    made of (`parent`), for it has the encoding instructions of that until it is given others (X.697 9.9,
+    13.1.2). One type may be put under any number of tags and constraints, and none of them changes the lists
+    that it is made of. So what was told of those is told of the new type, and the alternatives of a CHOICE,
+    held to have distinct tags when it was made, are not held to it again."""
     if isinstance(kind, Choice):
         made = object.__new__(Choice)
         made.__dict__.update({each.name: getattr(kind, each.name) for each in fields(kind)})
-        made.__dict__.update(changes, tags_checked=kind.tags_checked)
+        made.__dict__.update(put_on, tags_checked=kind.tags_checked)
     else:
-        made = replace(kind, **changes)
+        made = replace(kind, **put_on)
     made.__dict__["_told"] = kind._known()
+    made.parent = kind
+    return made
+
+
+def subtype(kind: Asn1Type, constraint) -> Asn1Type:
+    """`kind` under `constraint`, which no encoding rule sees: to those it is `kind` still, and what tells
+    types apart by their identity, as the generated C's structs do, asks which (`unconstrained`)."""
+    made = derived(kind, constraint=constraint)
+    made.unconstrained = kind.unconstrained or kind
     return made
 
 
@@ -3084,6 +3089,7 @@ __all__ = [
     "Component",
     "Contained",
     "DefaultToRead",
+    "derived",
     "IncompleteReference",
     "Module",
     "OpenType",

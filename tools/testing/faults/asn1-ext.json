@@ -86,15 +86,15 @@
       "label": "BK10 the JER encoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/jer.py",
-      "old": "    violation = additions_violation(kind, value)\n    if violation:\n        raise Asn1Error(violation)\n    members: list[str] = []\n",
-      "new": "    members: list[str] = []\n"
+      "old": "    _hold_components(kind, value)\n    if _instruction(opts, kind, Array) is not None:\n",
+      "new": "    if _instruction(opts, kind, Array) is not None:\n"
     },
     {
       "label": "BK11 the JER decoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/jer.py",
-      "old": "    violation = additions_violation(kind, out, passed)\n",
-      "new": "    violation = None\n"
+      "old": "    _hold_components(kind, out, passed)\n    return out\n",
+      "new": "    return out\n"
     },
     {
       "label": "BK12 the XER encoder skips the bracket check",
@@ -128,8 +128,8 @@
       "label": "BK16 JER looks an instruction on a bracket member's copy up under the copy",
       "expects": "test_a_jer_instruction_on_a_bracket_member_reaches_it_through_the_flat_view",
       "path": "bcir/asn1/jer.py",
-      "old": "        return self._by_id.get(id(_filed_under(target)), {}).get(category)\n",
-      "new": "        return self._by_id.get(id(target), {}).get(category)\n"
+      "old": "        target = _filed_under(target)\n        while target is not None:\n",
+      "new": "        while target is not None:\n"
     },
     {
       "label": "BK17 the flat view is made afresh on every call",
@@ -146,11 +146,11 @@
       "new": "    extension = comp.extension\n"
     },
     {
-      "label": "BK19 JER's 19.2.3 reads a bracket's members with their declared optionality",
+      "label": "BK19 a type with an extension marker among the alternatives that JER's 19.2.3 tells apart by a name",
       "expects": "test_a_bracket_member_separates_no_unwrapped_alternatives",
       "path": "bcir/asn1/jer.py",
-      "old": "        for comp in _flatten(kind.components)\n        if not (comp.optional or comp.has_default)\n",
-      "new": "        for comp in (m for c in kind.components for m in (c.group or (c,)))\n        if not (comp.optional or comp.has_default)\n"
+      "old": "        if not _is_a(of, Sequence, Set) or of.extensible:\n",
+      "new": "        if not _is_a(of, Sequence, Set):\n"
     },
     {
       "label": "MA1 a mandatory addition outside a bracket reads as written in the flat view",

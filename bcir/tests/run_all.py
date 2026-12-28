@@ -451,6 +451,7 @@ _MODULES = [
     "bcir.tests.test_asn1_x683",
     "bcir.tests.test_asn1_extension_additions",
     "bcir.tests.test_asn1_x696",
+    "bcir.tests.test_asn1_x697",
     "bcir.tests.test_asn1_if2",
     # BCIR-GEN, the lexer and parser generator (docs/languages/BCIR_GENERATOR_ROADMAP.md)
     "bcir.tests.test_gen_regex",
@@ -545,6 +546,7 @@ _MODULES = [
     "bcir.tests.test_asn1_jer_bounded",
     "bcir.tests.test_asn1_jer_plan",
     "bcir.tests.test_asn1_jer_bounds",
+    "bcir.tests.test_asn1_jer_peer",
     "bcir.tests.test_asn1_dialect",
     "bcir.tests.test_asn1_emit",
     "bcir.tests.test_c_emit",

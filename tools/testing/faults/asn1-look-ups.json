@@ -64,14 +64,14 @@
    "label": "LU-6 a type under a tag made anew, its alternatives held to have distinct tags again",
    "expects": "test_the_uses_of_a_type_in_a_module_are_told_of_its_parts_together",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return another(built, tags=tags)\n",
+   "old": "        return derived(built, tags=tags)\n",
    "new": "        return replace(built, tags=tags)\n"
   },
   {
    "label": "LU-7 a type under a constraint made anew, its alternatives held to have distinct tags again",
    "expects": "test_the_uses_of_a_type_in_a_module_are_told_of_its_parts_together",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return another(built, constraint=combined)\n",
+   "old": "            return derived(built, constraint=combined)\n",
    "new": "            return replace(built, constraint=combined)\n"
   },
   {

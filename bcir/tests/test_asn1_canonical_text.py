@@ -22,6 +22,8 @@ from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 from bcir.frontends.asn1 import compile_module
 
 SAME, REFUSED = object(), object()  # what BASIC makes of a second spelling, or the value it reads
+#: What CANONICAL-JER says of one, before its own text and the document's from where they differ.
+AGAIN = "CANONICAL-JER writes this value with"
 
 #: A type and a value; the canonical text of the value in XER, inside `<T>`, and in JER; and other
 #: texts, each with what BASIC makes of it and why the canonical rule refuses it.
@@ -110,63 +112,66 @@ _XER = (
 )  # fmt: skip
 _JER = (
     ("INTEGER", 5, "5", (
-        (" 5", SAME, "white space"),
-        ("5\n", SAME, "white space"),
+        (" 5", SAME, AGAIN),
+        ("5\n", SAME, AGAIN),
         ("5.0", REFUSED, "no fractional part"),
         ("5e0", REFUSED, "no exponent"),
         ('"5"', REFUSED, "a JSON number"),
         ("05", REFUSED, "ECMA-404"),
     )),
-    ("INTEGER", 0, "0", (("-0", SAME, "CANONICAL-JER writes this value with"),)),
+    ("INTEGER", 0, "0", (("-0", SAME, AGAIN),)),
     ("BOOLEAN", True, "true", (("1", REFUSED, "true or false"),)),
     ("REAL", 1.5, "1.5", (
-        ("1.50", SAME, "writes the REAL"),
-        ("15e-1", SAME, "writes the REAL"),
-        ("1.5E0", SAME, "writes the REAL"),
+        ("1.50", SAME, AGAIN),
+        ("15e-1", SAME, AGAIN),
+        ("1.5E0", SAME, AGAIN),
     )),
     ("REAL", Decimal("1.5"), '{"base10Value":1.5}', (
-        ('{"base10Value":1.50}', SAME, "writes the REAL"),
-        ('{"base10Value":15E-1}', SAME, "writes the REAL"),
+        ('{"base10Value":1.50}', SAME, AGAIN),
+        ('{"base10Value":15E-1}', SAME, AGAIN),
     )),
     ("OCTET STRING", b"\x0a\xff", '"0AFF"', (
-        ('"0aff"', SAME, "CANONICAL-JER writes this value with"),
-        ('"\\u0030AFF"', SAME, "escapes only what JSON must"),
+        ('"0aff"', SAME, AGAIN),
+        ('"\\u0030AFF"', SAME, AGAIN),
         ('"0A FF"', REFUSED, "even number"),
     )),
     ("BIT STRING", BitString(b"\x50", 4), '{"value":"50","length":4}', (
-        ('{"length":4,"value":"50"}', SAME, "CANONICAL-JER writes this value with"),
-        ('{"value":"5F","length":4}', SAME, "padding bits zero"),
+        ('{"length":4,"value":"50"}', SAME, AGAIN),
+        ('{"value":"5F","length":4}', REFUSED, "a padding bit is set"),
     )),
     ("BIT STRING { a(0), d(3) }", BitString(b"\x80", 7), '{"value":"80","length":1}', (
-        ('{"value":"80","length":2}', SAME, "NamedBitList"),
-        ('{"value":"80","length":8}', SAME, "NamedBitList"),
+        ('{"value":"80","length":2}', SAME, AGAIN),
+        ('{"value":"80","length":8}', SAME, AGAIN),
     )),
     ("GeneralizedTime", "20241231235959.5Z", '"20241231235959.5Z"', (
         ('"20241231235959.50Z"', "20241231235959.50Z", "11.7.3"),
         ('"20241231235959,5Z"', "20241231235959,5Z", "11.7"),
     )),
     ("UTCTime", "920521123400Z", '"920521123400Z"', (("\"9205211234Z\"", "9205211234Z", "11.8"),)),
-    ("DURATION", "P1Y3D", '"P1Y3D"', (('"P1Y0M3D"', SAME, "11.9.1"),)),
+    ("DURATION", "P1Y3D", '"P1Y3D"', (('"P1Y0M3D"', SAME, AGAIN),)),
     ("UTF8String", "A<\n", '"A<\\n"', (
-        ('"\\u0041<\\n"', SAME, "escapes only what JSON must"),
-        ('"A\\u003c\\n"', SAME, "escapes only what JSON must"),
-        ('"A<\\u000a"', SAME, "escapes only what JSON must"),
+        ('"\\u0041<\\n"', SAME, AGAIN),
+        ('"A\\u003c\\n"', SAME, AGAIN),
+        ('"A<\\u000a"', SAME, AGAIN),
     )),
-    ("OBJECT IDENTIFIER", Oid((1, 2, 3)), '"1.2.3"', (('"1.2.03"', REFUSED, "no leading zero"),)),
+    ("OBJECT IDENTIFIER", Oid((1, 2, 3)), '"1.2.3"', (
+        ('"1.2.03"', REFUSED, "XMLObjectIdentifierValue"),
+        ('"iso.member-body(2).3"', SAME, AGAIN),
+    )),
     ("SEQUENCE { a INTEGER, b BOOLEAN }", {"a": 1, "b": True}, '{"a":1,"b":true}', (
-        ('{"b":true,"a":1}', SAME, "member order"),
-        ('{"a": 1,"b":true}', SAME, "white space"),
+        ('{"b":true,"a":1}', SAME, AGAIN),
+        ('{"a": 1,"b":true}', SAME, AGAIN),
         ('{"a":1,"b":true,"a":1}', REFUSED, "more than once"),
     )),
     ("SEQUENCE { a INTEGER DEFAULT 5 }", {"a": 5}, "{}", (
-        ('{"a":5}', SAME, "CANONICAL-JER writes this value with"),
+        ('{"a":5}', SAME, AGAIN),
     )),
-    ("SET OF INTEGER", [1, 2], "[1,2]", (("[2,1]", SAME, "CANONICAL-JER writes this value with"),)),
+    ("SET OF INTEGER", [1, 2], "[1,2]", (("[2,1]", SAME, AGAIN),)),
     ("ENUMERATED { a, b }", 1, '"b"', (
-        ('"\\u0062"', SAME, "escapes only what JSON must"),
+        ('"\\u0062"', SAME, AGAIN),
         ("1", REFUSED, "a JSON string"),
     )),
-    ("CHOICE { a INTEGER, b NULL }", ("b", NULL), '{"b":null}', (('{"b": null}', SAME, "white space"),)),
+    ("CHOICE { a INTEGER, b NULL }", ("b", NULL), '{"b":null}', (('{"b": null}', SAME, AGAIN),)),
 )  # fmt: skip
 
 
@@ -376,13 +381,14 @@ def test_a_document_of_another_version_is_held_to_the_part_this_one_knows():
     )
     assert _unjer(text, t)["x"] == 3
     for spelled, why in (
-        (text.replace('"s":[1,2]', '"s":[2,1]'), "in the order of their text"),
-        (text.replace("FF", "ff"), "this value with"),
-        (text.replace('"y":4', '"y": 4'), "white space"),
-        (text.replace('"x":3', '"\\u0078":3'), "escapes only what JSON must"),
-        (text.replace('"x":3,"y":4', '"y":4,"x":3'), "member order"),
+        (text.replace('"s":[1,2]', '"s":[2,1]'), "[1,2]"),
+        (text.replace("FF", "ff"), "FF"),
+        (text.replace('"y":4', '"y": 4'), '"y":4'),
+        (text.replace('"x":3', '"\\u0078":3'), '"x":3'),
+        (text.replace('"x":3,"y":4', '"y":4,"x":3'), '"x":3,"y":4'),
     ):
-        assert why in _refused(_unjer, spelled, t), spelled
+        said = _refused(_unjer, spelled, t)
+        assert AGAIN in said and why in said.split("where the document")[0], (spelled, said)
     # A SET OF is in the order of what the sender wrote, not of what this version keeps of it.
     sets = {
         name: _types(f"S ::= SET OF In{body}")["S"] for name, body in (("old", _OLD), ("new", _NEW))
@@ -401,7 +407,8 @@ def test_a_document_of_another_version_is_held_to_the_part_this_one_knows():
         assert kept == [
             {key: v for key, v in one.items() if key == "i"} for one in decode(text, sets["new"])
         ]
-        assert "in the order of their text" in _refused(decode, other, sets["old"])
+        said = _refused(decode, other, sets["old"])
+        assert ("in the order of their text" if decode is _unxer else AGAIN) in said, said
     # An alternative the reader cannot name: XER keeps its text, and JER refuses it.
     assert _unxer("<T><r/></T>", old["Cn"]) == ("r", "<r/>")
     assert "matches no alternative" in _refused(_unjer, '{"r":null}', old["Cn"])

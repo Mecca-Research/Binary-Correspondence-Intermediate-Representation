@@ -1,18 +1,20 @@
 """EXTERNAL, EMBEDDED PDV and CHARACTER STRING (`bcir.asn1.pdv`): the SEQUENCEs that encode them.
 
 The octets below are worked by hand from X.690 8.17, 8.18 and 8.24, X.691 28, 29 and 31 and X.696 25, 26 and 28.
-Erlang/OTP 25's asn1 application agrees on every DER and PER one it can write."""
+Erlang/OTP 25's asn1 application agrees on every DER and PER one it can write. Their JSON is `asn1_x697_rows`'s."""
 
 from __future__ import annotations
 
 import re
 
-from bcir.asn1 import cgen, pdv
+from bcir.asn1 import cgen, pdv, tool
 from bcir.asn1.admit import violations
 from bcir.asn1.codec import NULL, Oid, Strictness
+from bcir.asn1.emit import EmitRules, emit, flatten
 from bcir.asn1.encode_plan import compile_encode_plan
 from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import decode_jer, encode_jer
+from bcir.asn1.jer_plan import compile_plan
 from bcir.asn1.layout import encoded_bits_fit, layout
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
@@ -189,6 +191,45 @@ def test_the_text_rails_write_the_type_their_standard_names():
     assert body in (held if isinstance(held, str) else held.decode()), held
 
 
+def test_a_value_is_the_same_one_through_json():
+    """X.697 36, 37 and 39 write the types modelled too. An EXTERNAL's open type is one that nothing tells here,
+    and JSON has no octets for it (41); and its data is in `arbitrary` only where it is no whole number of octets."""
+    types = _types()
+    for name, value, der, *_ in _WORKED:
+        kind = types[name]
+        if value.get("encoding", ("", b""))[0] == "single-ASN1-type":
+            assert "41 encodes an open type AS" in _refused(encode_jer, kind, value), (name, value)
+            continue
+        text = tool.transcode(kind, bytes.fromhex(der), "der", "jer")
+        assert text == encode_jer(kind, value) and decode_jer(text, kind) == value, (name, value)
+        assert tool.transcode(kind, text, "jer", "der").hex() == der, (name, text)
+    whole = bytes.fromhex(
+        "2807020105820200a0"
+    )  # 8 bits, for which BER lets a sender choose (X.690 8.18.7)
+    read = tool.decode(types["E"], whole, "der")
+    assert read["encoding"] == ("arbitrary", BitString(b"\xa0", 0)), read
+    assert "X.691 29.7" in _refused(tool.transcode, types["E"], whole, "der", "jer")
+
+
+def test_the_write_plan_has_the_two_that_hold_no_open_type():
+    """Every candidate rule of a write plan writes the octets of its rail; C's emitter is held to these in
+    `test_c_emit`, for one under a component's tag."""
+    types = _types()
+    for name, value, der, unaligned, aligned, coer in _WORKED:
+        if name == "E":
+            continue
+        plan = compile_encode_plan(types[name], module="M", type_name=name)
+        stream = flatten(plan, value)
+        for rules, want in (
+            (EmitRules.DER, der),
+            (EmitRules.CANONICAL_PER_UNALIGNED, unaligned),
+            (EmitRules.CANONICAL_PER_ALIGNED, aligned),
+            (EmitRules.COER, coer),
+            (EmitRules.JER, encode_jer(types[name], value).hex()),
+        ):
+            assert emit(plan, stream, rules=rules).hex() == want, (name, value, rules)
+
+
 def test_the_name_is_the_types_under_any_tags():
     """`[1] IMPLICIT EXTERNAL` has no universal tag left, and was read as a SEQUENCE a module wrote: every rail below
     encoded it, and a constraint on an EMBEDDED PDV so tagged was dropped."""
@@ -219,20 +260,24 @@ def test_a_rail_that_would_write_another_type_refuses_each_by_name():
     for name in ("E", "E1", "E2", "E3", "P", "P1", "C", "C1", "S"):
         kind, value = types[name], values[name[0]]
         said = pdv.pdv_name(kind) or "EXTERNAL"
-        rails = [
-            _refused(encode_jer, kind, value),
-            _refused(decode_jer, b'{"e":{}}' if name == "S" else b"{}", kind),
-            _refused(compile_encode_plan, kind, module="M", type_name=name),
-        ]
         cgen.generate({name: kind}, [name], rules=[cgen.COER], prefix="t_")
         assert decode_oer(kind, encode_oer(kind, value)) == value, name
-        if said == "EXTERNAL":
-            one = b"<direct-reference>1.2</direct-reference>"
-            octets = b"<SEQUENCE>%s</SEQUENCE>" % (b"<e>%s</e>" % one if name == "S" else one)
-            rails += [_refused(encode_xer, kind, value), _refused(decode_xer, octets, kind)]
-        for k, refusal in enumerate(rails):
-            unread = f"no .* of {said} here|encodings of {said} are not carried here"
-            assert re.search(unread, refusal), (name, k, refusal)
+        assert decode_jer(encode_jer(kind, value), kind) == value, name
+        if said != "EXTERNAL":
+            compile_encode_plan(kind, module="M", type_name=name)
+            compile_plan(kind, module="M", type_name=name)
+            continue
+        # A plan is data, and it has no type for the data of an EXTERNAL, nor, to write, for its descriptor.
+        for compiled, why in (
+            (compile_encode_plan, "the write plan has no leaf rule for universal tag 7"),
+            (compile_plan, "41 encodes an open type AS its contained type"),
+        ):
+            refusal = _refused(compiled, kind, module="M", type_name=name)
+            assert why in refusal, (name, refusal)
+        one = b"<direct-reference>1.2</direct-reference>"
+        octets = b"<SEQUENCE>%s</SEQUENCE>" % (b"<e>%s</e>" % one if name == "S" else one)
+        for refusal in (_refused(encode_xer, kind, value), _refused(decode_xer, octets, kind)):
+            assert re.search(f"no .* of {said} here", refusal), (name, refusal)
 
 
 def test_an_external_says_what_its_data_value_is():

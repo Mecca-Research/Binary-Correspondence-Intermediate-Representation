@@ -19,7 +19,8 @@ The writer has one spelling per value, the decoder takes the forms RFC 3641 §3 
   `'0101'B` (an hstring is read too);
 * OBJECT IDENTIFIER and RELATIVE-OID as dotted decimal;
 * every character string, UTCTime and GeneralizedTime as a StringValue: UTF-8 between double
-  quotes, a quote doubled;
+  quotes, a quote doubled, and held to its type on both sides, a string to its repertoire and a
+  time to its notation and the calendar (`values.text_violation`);
 * ENUMERATED as its identifier;
 * SEQUENCE and SET as `{ name value, ... }` in definition order (a SET is read in any order,
   RFC 3641 §3.13), with a component equal to its DEFAULT left out; SEQUENCE OF and SET OF as
@@ -63,6 +64,7 @@ from .values import (
     oid_violation,
     padding_set,
     real_violation,
+    text_violation,
 )
 
 CANONICAL = False
@@ -218,7 +220,9 @@ def _write(kind, value, out: list, depth: int) -> None:
     elif u == 10:
         out.append(_enum_name(kind, value))
     elif u in _STRINGS:
-        _string_check(value)
+        problem = text_violation(u, value)
+        if problem:
+            raise Asn1Error(f"{kind.name}: {problem}")
         out.append('"' + value.replace('"', '""') + '"')
     elif u in _X680_2008:
         raise Asn1Error(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
@@ -235,13 +239,6 @@ def _octets(kind, value, depth: int):
     _write(kind.contains, schema.contained_value(kind, value), inner, depth + 1)
     octets = "".join(inner).encode("utf-8")
     return octets if _universal(kind) == 4 else BitString(octets, 0)
-
-
-def _string_check(text: str) -> None:
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        raise Asn1Error("a character string holding a lone surrogate has no UTF-8 form") from None
 
 
 def _enum_name(kind, number: int) -> str:
@@ -472,7 +469,12 @@ class _Reader:
                     return number
             self.fail(f"{name!r} is no identifier of the enumeration")
         if u in _STRINGS:
-            return self.string()
+            start, text = self.i, self.string()
+            problem = text_violation(u, text)
+            if problem:
+                self.i = start
+                self.fail(f"{kind.name}: {problem}")
+            return text
         if u in _X680_2008:
             self.fail(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
         self.fail(f"GSER here has no form for {getattr(kind, 'name', type(kind).__name__)}")
@@ -625,8 +627,8 @@ def grammar_for(kind, root: str = "gser-value") -> str:
     the OPTIONAL and DEFAULT ones optional, recursion through the type's own references. An open
     type is the union of the types its table names: the row a value takes is chosen by a sibling,
     which no context-free grammar sees, so two rows that write alike make a match ambiguous. Nor
-    does it see which extension additions a value may lack together (X.680 25.13, 25.15), which the
-    reader holds."""
+    does it see which extension additions a value may lack together (X.680 25.13, 25.15), or which
+    characters a string's type has and which times a calendar, which the reader holds."""
     rules: dict = {}
     names: dict = {}
 

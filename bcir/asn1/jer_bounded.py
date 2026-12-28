@@ -7,18 +7,17 @@ and the non-JSON `NaN`/`Infinity` literals, but it hands the whole input to `jso
 with no ceiling on depth, node count, string length or digits, and it accepts non-canonical
 bytes under the canonical profile so long as they denote the right value.
 
-Both are fixed here, and the second is the interesting one.
+The ceilings are here. The second is `jer.py`'s, for both decoders alike.
 
 **A canonical decoder must reject non-canonical BYTES.** §3.2: "A canonical decoder must
 reject non-canonical bytes, not merely decode them to the same abstract value. Re-encoding
-and byte comparison is the initial oracle." That is a stronger claim than it first looks.
-`jer.py` already refuses out-of-order members, but member order is one of *six* things the
-BCIR profile pins — whitespace, escape spelling, number spelling, DEFAULT omission and
-SET OF order are the others — and checking them one at a time is a checklist that drifts
-from the encoder. Re-encoding and comparing octets cannot drift: the encoder IS the
-definition, so anything it would not have produced is refused by construction. `_canonical`
-reports the offset of the first differing octet, so the diagnostic points at the byte rather
-than restating the rule.
+and byte comparison is the initial oracle." Member order is one of *six* things the BCIR
+profile pins — whitespace, escape spelling, number spelling, DEFAULT omission and SET OF
+order are the others — and a check for each is a checklist that drifts from the encoder.
+Re-encoding and comparing octets cannot drift: the encoder IS the definition, so anything it
+would not have produced is refused by construction. `jer.read_document` gives the value of a
+document and what holds the document to that, so that this decoder and `decode_jer` refuse the
+same ones; here the refusal has a code and the offset of the first octet that differs.
 
 **Limits are enforced before a value graph exists.** §4.3 requires explicit maxima on input
 bytes, depth, nodes, members, elements, string and number-token bytes, digits and exponent
@@ -51,7 +50,7 @@ import zlib
 from dataclasses import dataclass, replace
 from enum import Enum
 
-from .jer import JerRules, decode_jer, encode_jer
+from .jer import JerRules, encode_jer, whole_document
 from .schema import Asn1Type
 from .tags import Asn1Error
 
@@ -359,12 +358,9 @@ def _scan_u_escape(data: bytes, pos: int, spend) -> tuple[int, int]:
     a JER document UTF-8, and an unpaired surrogate has no UTF-8 encoding at all — which is
     exactly why `jer.py`'s *encoder* refuses to emit one. The decoder had no matching
     refusal: `json.loads` accepts `"\ud800"` and hands back a `str` holding a lone
-    surrogate, so the rail could decode a value it could never re-encode. Under the
-    canonical profile that is worse than a wrong value: `_canonical` re-encodes, the
-    encoder raises its §7.6.2 error, and that error escapes `decode_bounded` *unstructured*
-    — no `JerDiagnostic`, no stable code, no byte offset, in direct contradiction of §4.2.
-    Catching it in the octet pass fixes the contract and the value together, and it is the
-    offset-bearing layer the C twin can reproduce.
+    surrogate, so the rail could decode a value it could never re-encode. Catching it in the
+    octet pass gives the refusal a code and the offset of the escape, as §4.2 asks, and it is
+    the layer that the C twin can reproduce.
 
     The four hex digits are also validated here rather than left to `json.loads`, because
     the surrogate test needs their value anyway.
@@ -532,28 +528,6 @@ def _scan_number(data: bytes, pos: int, limits: JerLimits, spend) -> int:
     return pos
 
 
-def _canonical(data: bytes, kind: Asn1Type, value, instructions) -> None:
-    """§3.2 — re-encode and compare octets, and point at the first that differs.
-
-    Cheaper checks exist for each individual rule the profile pins, and every one of them
-    would be a second definition of canonicality that could drift from the encoder. This
-    cannot drift: `encode_jer` under `CANONICAL` *is* the definition.
-    """
-    again = encode_jer(kind, value, rules=JerRules.CANONICAL, instructions=instructions)
-    if again == data:
-        return
-    offset = next(
-        (at for at in range(min(len(again), len(data))) if again[at] != data[at]),
-        min(len(again), len(data)),
-    )
-    raise _fail(
-        JerErrorCode.NOT_CANONICAL,
-        offset,
-        detail=f"the canonical encoding has {again[offset : offset + 12]!r} here, "
-        f"the input has {data[offset : offset + 12]!r}",
-    )
-
-
 def decode_bounded(
     data: bytes | str,
     kind: Asn1Type,
@@ -579,24 +553,23 @@ def decode_bounded(
             error.start,
             detail=f"7.6.2 makes the encoding UTF-8: {error.reason}",
         ) from None
+    # `whole_document` reads the input for what it *is*, by every alternative a sender has, and `hold`
+    # says on its own whether that was the canonical spelling of it (§3.2). So a document that is no
+    # value of the type is refused as SCHEMA, and every other spelling of one as NOT_CANONICAL.
     try:
-        # Always decode with BASIC, even when CANONICAL was asked for. §6.3 makes BASIC the
-        # decoder that "shall support all JER encoding alternatives", so this reads the
-        # input for what it *is*; the byte comparison below then decides, on its own,
-        # whether that was the canonical spelling of it. Splitting the two means exactly
-        # one mechanism owns canonicality -- ask `decode_jer` to judge it as well and there
-        # are two definitions to keep in step, which is the drift `_canonical` exists to
-        # avoid. It also makes the diagnostic uniform: every non-canonical input reports
-        # NOT_CANONICAL with the offending octet, not a schema message for some rules and
-        # a byte offset for others.
-        value = decode_jer(octets, kind, rules=JerRules.BASIC, instructions=instructions)
-    except JerBoundedError:
-        raise
+        value, hold = whole_document(octets, kind, rules, instructions)
     except Asn1Error as error:
-        raise _fail(JerErrorCode.SCHEMA, getattr(error, "offset", -1), detail=str(error)) from None
-    if rules is JerRules.CANONICAL:
-        _canonical(octets, kind, value, instructions)
+        raise _refused(JerErrorCode.SCHEMA, error) from None
+    try:
+        hold(value)
+    except Asn1Error as error:
+        raise _refused(JerErrorCode.NOT_CANONICAL, error) from None
     return value
+
+
+def _refused(code: JerErrorCode, error: Asn1Error) -> JerBoundedError:
+    said = str(error).removesuffix(f" (at octet {error.offset})")
+    return _fail(code, error.offset, detail=said)
 
 
 # --- §3.3 framing -------------------------------------------------------------------------

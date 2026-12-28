@@ -76,7 +76,7 @@ TIER_TYPE = Sequence(
         #
         # `Tier.capacity` defaults to 0 in the dataclass and `_tier_from_schema` reads it with
         # `.get("capacity", 0)`, which makes "DEFAULT 0" look like the faithful ASN.1 spelling.
-        # It is not, because X.690 §11.5 (via X.697 §21.2) makes a canonical encoder OMIT a
+        # It is not, because BCIR's canonical JER, as X.690 §11.5 does DER, has the encoder OMIT a
         # component equal to its default — and `channel_plugin._parse_manifest_document`
         # requires the key to be present. So the canonical JER for a zero-capacity tier was a
         # document the repository's own loader refused as `missing ['capacity']`.

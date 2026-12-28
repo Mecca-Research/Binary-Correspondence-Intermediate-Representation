@@ -286,8 +286,8 @@
    "label": "TV-36 JER in a string held to BCIR's own profile of it",
    "expects": "test_a_string_keeps_what_its_sender_chose_where_the_named_rule_leaves_a_choice",
    "path": "bcir/asn1/jer.py",
-   "old": "        read=lambda kind, octets: read_document(octets, kind, JerRules.BASIC),\n",
-   "new": "        read=lambda kind, octets: read_document(octets, kind, JerRules.CANONICAL),\n"
+   "old": "        read=lambda kind, octets: read_document(octets, kind, JerRules.BASIC, _IN_FORCE.get()),\n",
+   "new": "        read=lambda kind, octets: read_document(octets, kind, JerRules.CANONICAL, _IN_FORCE.get()),\n"
   },
   {
    "label": "TV-37 a DEFAULT given to the reader with the schema's DER in it",

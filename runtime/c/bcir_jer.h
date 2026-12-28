@@ -164,9 +164,10 @@ bcir_jer_status bcir_jer_limits_tightened(const bcir_jer_limits *base,
  * structural token and an input that hid its nesting inside quotes would otherwise walk
  * straight past the depth ceiling. */
 typedef struct bcir_jer_level {
-  uint64_t count;       /* commas seen in this container (scan) or values placed (parse) */
+  uint64_t count;       /* commas seen in this container */
   uint8_t is_object;    /* 1 for `{`, 0 for `[` */
-  uint8_t state;        /* the parser's position within the container; unused by the scan */
+  uint8_t state;        /* the parser's position within the container; for the scan, whether
+                         * the container holds anything yet */
 } bcir_jer_level;
 
 /* The octets a `limits->depth`-deep document needs for its container stack. */
@@ -234,6 +235,22 @@ static inline bcir_jer_status bcir_jer_scan_charge(bcir_jer_scan_cursor *cursor,
   cursor->work += amount;
   if (cursor->work > cursor->limits->work)
     return bcir_jer_diag_set(cursor->diag, BCIR_JER_WORK_EXCEEDED, offset, cursor->work);
+  return BCIR_JER_OK;
+}
+
+/* 4.3's `members` and `elements` where a container closes; `holds` says whether anything is in
+ * it. A comma is refused where the child after it would be one too many, and a container of one
+ * child has no comma, so that a ceiling of 0 is met here and nowhere else. One definition for the
+ * scan, the hosted index and the parser. */
+static inline bcir_jer_status bcir_jer_level_closed(const bcir_jer_level *level, int holds,
+                                                    const bcir_jer_limits *limits,
+                                                    size_t offset, bcir_jer_diag *diag) {
+  uint64_t cap = level->is_object ? limits->members : limits->elements;
+  if (holds && level->count + 1 > cap)
+    return bcir_jer_diag_set(diag,
+                             level->is_object ? BCIR_JER_MEMBERS_EXCEEDED
+                                              : BCIR_JER_ELEMENTS_EXCEEDED,
+                             offset, level->count + 1);
   return BCIR_JER_OK;
 }
 

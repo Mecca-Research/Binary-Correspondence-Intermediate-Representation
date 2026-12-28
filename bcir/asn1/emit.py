@@ -156,7 +156,14 @@ def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
     elif kind == "octetstring":
         writer.blob(bytes(value))
     elif kind == "string":
-        writer.blob(str(value).encode("utf-8"))
+        from .values import string_violation
+
+        if not isinstance(value, str):
+            raise Asn1Error(f"{path}: expected str, got {type(value).__name__}")
+        problem = string_violation(node.universal, value)  # as with the identifier below
+        if problem:
+            raise Asn1Error(f"{path}: {problem}")
+        writer.blob(value.encode("utf-8"))
     elif kind == "oid":
         from .values import encode_oid
 
@@ -236,11 +243,11 @@ def _present(member, reader: _Reader, *, omit_default: bool) -> bool:
     """Read a component's presence octet and apply the candidate's DEFAULT rule.
 
     X.690 §11.5 forbids DER an encoding for a component whose value equals its default;
-    X.696 §31.9 and X.697's CJER say the same, and X.691 §19.5 says it for CANONICAL-PER and,
-    of a simple type's value, for BASIC-PER. **Plain BER does not**, nor BASIC-PER of a
-    composite type's — they leave it to the sender, which is precisely the implementation
-    freedom the canonical rules exist to remove. So this is not a property of the value and
-    cannot live in the format-neutral stream; every candidate asks it separately, and
+    X.696 §31.9 has the same for CANONICAL-OER, BCIR's canonical profile for JER, and X.691
+    §19.5 for CANONICAL-PER and, of a simple type's value, for BASIC-PER. **Plain BER does not**,
+    nor BASIC-PER of a composite type's — they leave it to the sender, which is precisely the
+    implementation freedom the canonical rules exist to remove. So this is not a property of the
+    value and cannot live in the format-neutral stream; every candidate asks it separately, and
     `omit_default` is which answer this one gives.
 
     When the rule applies and the value matches, the component's octets are *consumed and
@@ -419,7 +426,7 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
     if kind == "integer":
         return str(int.from_bytes(reader.take(reader.u8()), "big", signed=True))
     if kind == "enumerated":
-        # §22.2: the JSON string denotes "the identifier of the chosen enumeration item".
+        # §22.2: the JSON string is the identifier of the item.
         # NOT the number — X.690 §8.4 encodes the number and X.697 deliberately does not,
         # which is why the plan has to carry the identifiers at all. Sharing this branch
         # with `integer` emitted `4` where the standard requires `"red"`: a document a JER
@@ -441,7 +448,7 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
                 '(`{"containing": ...}`), which the value stream does not carry; the plan rail '
                 "refuses it rather than write the hex of a different JER value"
             )
-        # §21: an OCTET STRING is an upper-case hexadecimal string.
+        # §25.3: an OCTET STRING is an upper-case hexadecimal string.
         return '"' + reader.blob().hex().upper() + '"'
     if kind == "string":
         return _json_string(reader.blob().decode("utf-8"))
@@ -455,7 +462,7 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
             # differ -- the oracle produces `{"a":1,"b":false}` under BASIC.
             if not _present(member, reader, omit_default=True):
                 continue
-            # §22.2: the member's IDENTIFIER is what a JER document carries — the whole
+            # §27.3.2: the member's IDENTIFIER is what a JER document carries — the whole
             # reason this emitter cannot be schema-free.
             parts.append(f"{_json_string(member.name)}:{_emit_jer(member.node, reader)}")
         return "{" + ",".join(parts) + "}"

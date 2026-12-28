@@ -175,15 +175,15 @@
    "label": "TT-24 an identifier in XER held to no notation",
    "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
    "path": "bcir/asn1/xer.py",
-   "old": "    problem = (iri_violation if universal in _IRIS else time_violation)(universal, text)\n",
-   "new": "    problem = None\n"
+   "old": "    problem = text_violation(kind.universal, text)\n",
+   "new": "    problem = None if kind.universal in _IRIS else text_violation(kind.universal, text)\n"
   },
   {
    "label": "TT-25 a time in JER held to no calendar",
    "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
    "path": "bcir/asn1/jer.py",
-   "old": "        problem = time_violation(universal, text)\n    if problem:\n",
-   "new": "        problem = None\n    if problem:\n"
+   "old": "    problem = text_violation(kind.universal, value)\n",
+   "new": "    problem = None if kind.universal in _TIME_STRINGS else text_violation(kind.universal, value)\n"
   }
  ]
 }

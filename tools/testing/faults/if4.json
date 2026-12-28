@@ -448,15 +448,15 @@
       "label": "IF4-E10 XER reading a time unchecked",
       "expects": "test_every_rail_holds_a_time_to_one_calendar",
       "path": "bcir/asn1/xer.py",
-      "old": "        body = _hold_notation(kind, universal, reader.read_plain_text(name))\n",
+      "old": "        body = _hold_notation(kind, reader.read_plain_text(name))\n",
       "new": "        body = reader.read_plain_text(name)\n"
     },
     {
       "label": "IF4-E11 JER reading a time unchecked",
       "expects": "test_every_rail_holds_a_time_to_one_calendar",
       "path": "bcir/asn1/jer.py",
-      "old": "        value = _time_text(kind, text, opts.rules)\n",
-      "new": "        value = text\n"
+      "old": "        return _time_text(kind, _want(node, str, kind, \"a JSON string\", \"40\"), JerRules.BASIC)\n",
+      "new": "        return _want(node, str, kind, \"a JSON string\", \"40\")\n"
     },
     {
       "label": "IF4-E12 the constraint checker and the codecs on two calendars",
@@ -536,18 +536,18 @@
       "new": "    return BitString(body, unused)\n"
     },
     {
-      "label": "IF4-B3 CANONICAL-JER clearing a set padding bit rather than refusing it",
+      "label": "IF4-B3 BASIC-JER clearing a set padding bit rather than refusing it",
       "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
       "path": "bcir/asn1/jer.py",
-      "old": "        if opts.rules is JerRules.CANONICAL:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n",
-      "new": "        if False:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n"
+      "old": "    if padding_set(bits):\n        raise Asn1Error(f\"{kind.name}: a padding bit is set (X.697 24.2.1)\")\n    return settled_bits(",
+      "new": "    from .values import clear_padding\n\n    bits = BitString(clear_padding(octets, unused), unused)\n    return settled_bits("
     },
     {
       "label": "IF4-B4 BASIC-JER handing back a set padding bit",
       "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
       "path": "bcir/asn1/jer.py",
-      "old": "        octets = clear_padding(octets, unused)\n    canonical = ",
-      "new": "    canonical = "
+      "old": "    if padding_set(bits):\n        raise Asn1Error(f\"{kind.name}: a padding bit is set (X.697 24.2.1)\")\n    return settled_bits(",
+      "new": "    return settled_bits("
     },
     {
       "label": "IF4-B5 cgen writing a value with a set padding bit",
@@ -867,8 +867,8 @@
     {
       "label": "IF4-I6 JER reading arcs it does not hold to the type",
       "path": "bcir/asn1/jer.py",
-      "old": "        _hold_arcs(kind, arcs)\n        return Oid",
-      "new": "        return Oid",
+      "old": "        _hold_arcs(kind, arcs)\n        # An `Oid`",
+      "new": "        # An `Oid`",
       "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
     },
     {

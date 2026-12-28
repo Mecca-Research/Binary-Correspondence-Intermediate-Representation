@@ -408,11 +408,11 @@ def test_a_type_is_told_of_its_parts_once_and_again_when_they_are_others():
 
     for one in (kind, choice):
         asked.clear()
-        copy = schema.another(one, tags=((TagClass.CONTEXT, 7, True),))
+        copy = schema.derived(one, tags=((TagClass.CONTEXT, 7, True),))
         assert [each.told("anything", tell) for each in (one, copy, one)] == ["told"] * 3
         assert len(asked) == 1, one
     # PER's index of each number is by the numbers' order, and a number that is none is refused (X.691 14.1, X.680 20).
-    closed = schema.another(kind, enum_extensible=False)
+    closed = schema.derived(kind, enum_extensible=False)
     assert kind.enum_indices() == {3: 0, 5: 1} == closed.enum_indices()
     assert schema.enumerator_violation(closed, 5) is None
     assert (
@@ -508,7 +508,7 @@ def test_the_items_of_an_enumeration_are_gone_through_once():
         "PER's index of an item": lambda kind: kind.enum_indices()[5],
     }.items():
         kind, taken = enumeration(), []
-        for each in (kind, kind, schema.another(kind, tags=((TagClass.CONTEXT, 7, True),))):
+        for each in (kind, kind, schema.derived(kind, tags=((TagClass.CONTEXT, 7, True),))):
             before = _Name.gone_through
             ask(each)
             taken.append(_Name.gone_through - before)
