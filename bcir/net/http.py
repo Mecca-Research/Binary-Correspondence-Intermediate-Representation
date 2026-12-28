@@ -1,8 +1,10 @@
 """IF-25: HTTP/1.1 messages (RFC 9112) read and written, sans I/O, on IF-12's grammar.
 
 **The grammar.** The status line, every field line, every chunk's size and extensions are
-recognized by RFC 9112's and RFC 9110's own ABNF (vendored in IF-12's corpus) through IF-12's
-recognizer before a value is believed. The request target is checked here against RFC 9112
+recognized by RFC 9112's and RFC 9110's own ABNF (vendored in IF-12's corpus) before a value is
+believed, through the automata that IF-12 makes of these rules (ABNF-8): RFC 9110's `field-value`
+derives each value in very many ways, and the recognizer that charts them all spends the cube of
+the value's length on it. The request target is checked here against RFC 9112
 §3.2's four forms over RFC 3986's character sets (RFC 3986 predates the IETF Trust's BSD terms,
 so its grammar is not vendored; `tools/net/transports.py` fetches it by pin and holds this check
 to its `request-target`).
@@ -29,6 +31,8 @@ import dataclasses
 import functools
 import re
 
+from bcir.refusals import Refusal, held
+
 CRLF = b"\r\n"
 MAX_LEADING_CRLF = 4
 STATUS = {
@@ -40,10 +44,10 @@ STATUS = {
 }
 
 
-class HttpError(Exception):
+class HttpError(Refusal):
     def __init__(self, status: int, detail: str) -> None:
         super().__init__(f"{status} {STATUS.get(status, '')}: {detail}")
-        self.status, self.detail = status, detail
+        self.status, self.detail = status, held(detail)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -57,12 +61,11 @@ class Limits:
 
 @functools.cache
 def _rules():
-    from bcir.frontends.abnf import corpus
-    from bcir.frontends.abnf.recognize import Compiled
+    from bcir.frontends.abnf import corpus, native
 
     g = corpus.compose(corpus.load_vendored(), corpus.load_manifest(), "rfc9112")
     return {
-        name: Compiled(g, name)
+        name: native.Plan(g, name)
         for name in (
             "status-line",
             "field-line",
@@ -75,7 +78,9 @@ def _rules():
 
 
 def _holds(rule: str, octets: bytes) -> bool:
-    return _rules()[rule].recognize(octets).accepted
+    from bcir.frontends.abnf import native
+
+    return native.recognize_reference(_rules()[rule], octets)[0] == native.Status.COMPLETE
 
 
 # RFC 3986's ABNF (§2, §3, Appendix A), transcribed rule for rule into ASCII-only expressions

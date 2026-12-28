@@ -24,6 +24,7 @@ from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.crypto.policy import CURVES, MLDSA_SIZES
 from bcir.crypto.provider import RsaPublicKey
 from bcir.pkix import modules
+from bcir.refusals import Refusal, held, value_shown
 
 #: Every refusal of this module, and what it means.
 CODES = {
@@ -40,13 +41,13 @@ EXPLICIT, IMPLICIT, ALGS = "PKIX1Explicit-2009", "PKIX1Implicit-2009", "PKIXAlgs
 PSS_MODULE = "PKIX1-PSS-OAEP-Algorithms-2009"
 
 
-class PkixError(Exception):
+class PkixError(Refusal):
     def __init__(self, code: str, detail: str = "") -> None:
         if code not in CODES:
             raise ValueError(f"unknown refusal code {code!r}")
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
-        self.detail = detail
+        self.detail = held(detail)
 
 
 def oid(value) -> str:
@@ -676,7 +677,7 @@ def read_certificate(der: bytes) -> Certificate:
         )
     version = int(tbs.get("version", 0))
     if version not in (0, 1, 2):
-        raise PkixError("profile", f"version {version + 1} is not v1, v2 or v3")
+        raise PkixError("profile", f"version {value_shown(version + 1)} is not v1, v2 or v3")
     notes: list[str] = []
     serial = int(tbs["serialNumber"])
     if serial <= 0 or (serial.bit_length() + 8) // 8 > 20:

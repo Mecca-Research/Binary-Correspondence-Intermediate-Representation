@@ -22,7 +22,9 @@
     "bcir.tests.test_asn1_random_values:test_time_types_round_trip_and_a_second_spelling_is_refused",
     "bcir.tests.test_cpp_asn1_lower:test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
     "bcir.tests.test_asn1_random_values:test_the_comparison_of_two_values_sees_every_difference_and_no_other",
-    "bcir.tests.test_asn1_random_values:test_a_size_is_aimed_at_wherever_it_lies"
+    "bcir.tests.test_asn1_random_values:test_a_size_is_aimed_at_wherever_it_lies",
+    "bcir.tests.test_asn1_random_values:test_what_except_leaves_is_made_and_not_waited_for",
+    "bcir.tests.test_asn1_random_values:test_the_checker_names_what_it_does_not_evaluate_on_either_side_of_except"
   ],
   "faults": [
     {
@@ -213,6 +215,55 @@
       "path": "bcir/frontends/asn1/lower.py",
       "old": "            within = _Level(node, label, {}, None, around)\n",
       "new": "            within = None\n"
+    },
+    {
+      "label": "IF3-X1 the sizes that EXCEPT stands behind, within a SIZE, not aimed at",
+      "expects": "test_what_except_leaves_is_made_and_not_waited_for",
+      "path": "bcir/asn1/generate.py",
+      "old": "                    elif isinstance(item, _c.Except) and item.base is not None:\n                        stack.append(item.base)\n",
+      "new": ""
+    },
+    {
+      "label": "IF3-X2 the sizes that EXCEPT stands behind not aimed at",
+      "expects": "test_what_except_leaves_is_made_and_not_waited_for",
+      "path": "bcir/asn1/generate.py",
+      "old": "            elif isinstance(c, _c.Except) and c.base is not None:\n                collect(c.base)\n\n        collect(constraint)\n        if sizes",
+      "new": "\n        collect(constraint)\n        if sizes"
+    },
+    {
+      "label": "IF3-X3 the characters that EXCEPT stands behind unknown",
+      "expects": "test_what_except_leaves_is_made_and_not_waited_for",
+      "path": "bcir/asn1/generate.py",
+      "old": "            elif isinstance(c, _c.Except) and c.base is not None:\n                collect(c.base)\n\n        collect(constraint)\n        if not found",
+      "new": "\n        collect(constraint)\n        if not found"
+    },
+    {
+      "label": "IF3-X5 the ways to meet what EXCEPT stands behind unknown",
+      "expects": "test_what_except_leaves_is_made_and_not_waited_for",
+      "path": "bcir/asn1/generate.py",
+      "old": "    if isinstance(constraint, _c.Except):\n        return _ways(constraint.base)\n",
+      "new": ""
+    },
+    {
+      "label": "IF3-X6 the elements that EXCEPT stands behind unknown",
+      "expects": "test_what_except_leaves_is_made_and_not_waited_for",
+      "path": "bcir/asn1/generate.py",
+      "old": "        elif isinstance(c, _c.Except):\n            stack.append(c.base)\n",
+      "new": ""
+    },
+    {
+      "label": "IF3-X7 what the checker does not evaluate behind EXCEPT not named",
+      "expects": "test_the_checker_names_what_it_does_not_evaluate_on_either_side_of_except",
+      "path": "bcir/asn1/admit.py",
+      "old": "        elif isinstance(node, _c.Except):\n            stack.extend(part for part in (node.excluded, node.base) if part is not None)\n",
+      "new": ""
+    },
+    {
+      "label": "IF3-X8 what is excluded named before what stands before EXCEPT",
+      "expects": "test_the_checker_names_what_it_does_not_evaluate_on_either_side_of_except",
+      "path": "bcir/asn1/admit.py",
+      "old": "            stack.extend(part for part in (node.excluded, node.base) if part is not None)\n",
+      "new": "            stack.extend(part for part in (node.base, node.excluded) if part is not None)\n"
     }
   ]
 }

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import functools
 import hashlib
 
 from bcir.asn1.codec import Oid, Strictness
@@ -27,6 +28,7 @@ from bcir.cms import modules
 from bcir.crypto.policy import ALGORITHMS, CryptoError
 from bcir.pkix import path as pkix_path
 from bcir.pkix import x509
+from bcir.refusals import Refusal, held
 
 ID_DATA, ID_SIGNED_DATA = "1.2.840.113549.1.7.1", "1.2.840.113549.1.7.2"
 ID_ENVELOPED_DATA, ID_AUTH_ENVELOPED_DATA = "1.2.840.113549.1.7.3", "1.2.840.113549.1.9.16.1.23"
@@ -36,6 +38,9 @@ CONTENT_TYPE, MESSAGE_DIGEST, SIGNING_TIME = (
     "1.2.840.113549.1.9.5",
 )
 MAX_MESSAGE = 64 << 20
+#: The most signers of one message: each may ask for a digest of the whole content (one without signed attributes) and for a
+#: path of its own.
+MAX_SIGNERS = 256
 
 DIGESTS = {
     "2.16.840.1.101.3.4.2.1": "sha256",
@@ -69,13 +74,13 @@ CODES = {
 }
 
 
-class CmsError(Exception):
+class CmsError(Refusal):
     def __init__(self, code: str, detail: str = "") -> None:
         if code not in CODES and code not in ("decrypt", "recipient"):
             raise ValueError(f"unknown CMS code {code!r}")
         super().__init__(f"{code}: {detail}")
         self.code = code
-        self.detail = detail
+        self.detail = held(detail)
 
 
 def oid(value) -> str:
@@ -197,6 +202,8 @@ def read_signed(der: bytes) -> SignedMessage:
         except x509.PkixError as exc:
             problems.append(f"{exc.code}: {exc.detail}")
     signer_nodes = node.children[-1].children
+    if len(signer_nodes) > MAX_SIGNERS:
+        raise CmsError("syntax", f"{len(signer_nodes)} signers is past the bound {MAX_SIGNERS}")
     signers = []
     for i, (si, si_node) in enumerate(zip(sd["signerInfos"], signer_nodes)):
         problem, signed, attrs = None, None, {}
@@ -209,13 +216,9 @@ def read_signed(der: bytes) -> SignedMessage:
             expected_version = 3
         if int(si["version"]) != expected_version:
             problem = f"a SignerInfo with a {kind} is version {expected_version} (§5.3)"
-        attr_node = next(
-            (c for c in si_node.children if c.tag.cls == TagClass.CONTEXT and c.tag.number == 0),
-            None,
-        )
-        if attr_node is not None:
-            try:
-                signed, attrs = _attributes(attr_node)
+        if "signedAttrs" in si:
+            try:  # the fourth of a SignerInfo: a subjectKeyIdentifier, the second, has the tag [0] too
+                signed, attrs = _attributes(si_node.children[3])
             except CmsError as exc:
                 problem = problem or exc.detail
         digest = DIGESTS.get(oid(si["digestAlgorithm"]["algorithm"]))
@@ -243,16 +246,20 @@ def read_signed(der: bytes) -> SignedMessage:
     )
 
 
-def _find_signer(signer: Signer, certs) -> x509.Certificate | None:
-    kind, value = signer.sid
+def _identified(certs) -> dict:
+    """The certificates by the two ways a signer names one (§5.3); of two alike the first."""
+    found: dict = {}
     for cert in certs:
-        if kind == "issuerAndSerialNumber":
-            name, serial = value
-            if cert.issuer.matches(name) and cert.serial == serial:
-                return cert
-        elif cert.subject_key_id == value:
-            return cert
-    return None
+        found.setdefault(("issuerAndSerialNumber", cert.issuer.key, cert.serial), cert)
+        if cert.subject_key_id is not None:
+            found.setdefault(("subjectKeyIdentifier", cert.subject_key_id), cert)
+    return found
+
+
+def _identifier(signer: Signer) -> tuple:
+    """The signer's sid as a key of `_identified`."""
+    kind, value = signer.sid
+    return (kind, value) if kind == "subjectKeyIdentifier" else (kind, value[0].key, value[1])
 
 
 def _algorithm(signer: Signer, key: x509.PublicKey) -> tuple[str, int | None]:
@@ -298,16 +305,18 @@ def verify(
     if data is None:
         raise CmsError("syntax", "a detached signature without its content")
     pool = list(message.certificates) + list(certificates)
-    results = []
-    for signer in message.signers:
-        results.append(
-            _verify_signer(signer, message, data, pool, providers, anchors, when, intermediates)
-        )
+    known = _identified(pool)
+    chains = pkix_path.Pool([*intermediates, *pool])
+    digest = functools.cache(lambda name: hashlib.new(name.replace("-", "_"), data).digest())
+    results = [
+        _verify_signer(signer, message, data, digest, known, providers, anchors, when, chains)
+        for signer in message.signers
+    ]
     return SignedResult(message, results)
 
 
 def _verify_signer(
-    signer, message, data, pool, providers, anchors, when, intermediates
+    signer, message, data, digest, known, providers, anchors, when, chains
 ) -> SignerResult:
     if signer.problem:
         return SignerResult(
@@ -325,7 +334,6 @@ def _verify_signer(
             "syntax",
             "the signer's digest algorithm is not among digestAlgorithms",
         )
-    digest = hashlib.new(signer.digest.replace("-", "_"), data).digest()
     if signer.signed_attributes is not None:
         ct, md = signer.attributes.get(CONTENT_TYPE), signer.attributes.get(MESSAGE_DIGEST)
         if not ct or not md or len(ct) != 1 or len(md) != 1:
@@ -339,7 +347,7 @@ def _verify_signer(
             return SignerResult(
                 signer.index, "ok", "attributes", "the contentType attribute is not eContentType"
             )
-        if bytes(_value("MessageDigest", md[0])) != digest:
+        if bytes(_value("MessageDigest", md[0])) != digest(signer.digest):
             return SignerResult(
                 signer.index, "ok", "digest", "the messageDigest is not the content's digest"
             )
@@ -353,7 +361,7 @@ def _verify_signer(
                 "content other than id-data needs signed attributes",
             )
         signed = data
-    cert = _find_signer(signer, pool)
+    cert = known.get(_identifier(signer))
     if cert is None:
         return SignerResult(
             signer.index, "ok", "unknown-signer", "no certificate identifies the signer"
@@ -385,7 +393,7 @@ def _verify_signer(
         when = when or datetime.datetime.now(datetime.UTC)
         chain = pkix_path.verify(
             cert,
-            list(intermediates) + [c for c in pool if c is not cert],
+            chains,
             anchors,
             pkix_path.Inputs(when),
             providers,

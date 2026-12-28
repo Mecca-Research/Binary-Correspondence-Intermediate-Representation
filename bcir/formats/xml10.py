@@ -42,6 +42,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from bcir.refusals import Refusal
+
 XML_NS = "http://www.w3.org/XML/1998/namespace"
 XMLNS_NS = "http://www.w3.org/2000/xmlns/"
 _PREDEFINED = {"lt": "<", "gt": ">", "amp": "&", "apos": "'", "quot": '"'}
@@ -58,7 +60,7 @@ PROFILE_CODES = (
 )
 
 
-class XmlError(ValueError):
+class XmlError(Refusal, ValueError):
     """A document refused: `kind` is "not-wf" (a fatal error of XML 1.0), "ns" (a constraint of
     Namespaces in XML 1.0), "profile" (outside this profile, `code` one of `PROFILE_CODES`) or
     "limit" (a bound passed)."""
@@ -774,16 +776,14 @@ class _Reader:
             m = re.compile("[0-9a-fA-F]+;").match(self.s, self.i + 3)
             if not m:
                 self.fail("a malformed hexadecimal character reference (§4.1 [66])")
-            n = int(m.group()[:-1], 16)
             self.i = m.end()
-            return self.char_ref(n, start)
+            return self.char_ref(m.group()[:-1], 16, start)
         if self.startswith("&#"):
             m = re.compile("[0-9]+;").match(self.s, self.i + 2)
             if not m:
                 self.fail("a malformed character reference (§4.1 [66])")
-            n = int(m.group()[:-1])
             self.i = m.end()
-            return self.char_ref(n, start)
+            return self.char_ref(m.group()[:-1], 10, start)
         self.i += 1
         name = self.name("an entity reference's name")
         if not self.startswith(";"):
@@ -820,9 +820,13 @@ class _Reader:
             at,
         )
 
-    def char_ref(self, n: int, at: int) -> str:
+    def char_ref(self, digits: str, base: int, at: int) -> str:
+        """Any number of zeros may come first; eight digits after them are past every character."""
+        digits = digits.lstrip("0")
+        n = int(digits or "0", base) if len(digits) < 8 else 0x110000
         if n > 0x10FFFF or not _is_char(chr(n)):
-            self.fail(f"&#{n}; is no XML character (§4.1 WFC: Legal Character)", at)
+            shown = self.s[at : self.i]
+            self.fail(f"{shown:.80} is no XML character (§4.1 WFC: Legal Character)", at)
         return chr(n)
 
     def attvalue(self, decl_type: str | None) -> str:

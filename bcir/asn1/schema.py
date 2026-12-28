@@ -1708,7 +1708,7 @@ class Sequence(Asn1Type):
         components = flat_components(self.components)
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
+            raise Asn1Error(f"{self.name}: unknown component(s) {value_shown(unknown)}")
         value, left_out = placed(self, value, DER), set()
         violation = additions_violation(self, value, left_out=left_out)
         violation = violation or _external_violation(self, value)
@@ -1880,7 +1880,7 @@ class Set(Asn1Type):
         components = flat_components(self.components)
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
+            raise Asn1Error(f"{self.name}: unknown component(s) {value_shown(unknown)}")
         value, left_out = placed(self, value, DER), set()
         violation = additions_violation(self, value, left_out=left_out)
         if violation:
@@ -2032,7 +2032,7 @@ class Choice(Asn1Type):
         chosen, payload = choice_parts(self, value)
         alt = self.named().get(chosen)
         if alt is None:
-            raise Asn1Error(f"{self.name}: {chosen!r} is not an alternative")
+            raise Asn1Error(f"{self.name}: {value_shown(chosen)} is not an alternative")
         tlv = _apply_tag(alt, alt.type.encode(payload))
         return _with_own_tags(self, tlv) if self.tags else tlv
 
@@ -2708,7 +2708,7 @@ def _hold_defaults(
         if same:
             raise Asn1Error(
                 f"{kind.name}: component {comp.name!r} is present and equal to its DEFAULT "
-                f"{comp.default!r}; {rule.omits}",
+                f"{value_shown(comp.default)}; {rule.omits}",
                 offset,
             )
     values.pop(_SENT, None)

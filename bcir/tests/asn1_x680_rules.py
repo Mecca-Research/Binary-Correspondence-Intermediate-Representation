@@ -888,7 +888,39 @@ VALUES = (
     ),
     ("32.7", "v OBJECT IDENTIFIER ::= {3 1}", "the first object identifier component is 0, 1 or 2"),
     ("32.7", "v OBJECT IDENTIFIER ::= {1 40}", "under arc 1 the second component is 0..39"),
+    # The greatest subidentifier that BCIR writes and reads is 2^128, and the first two arcs are one.
+    (
+        "32.7",
+        f"v OBJECT IDENTIFIER ::= {{2 5 {1 << 128}}}\nw OBJECT IDENTIFIER ::= {{2 {(1 << 128) - 80}}}",
+        None,
+    ),
+    ("32.7", f"v OBJECT IDENTIFIER ::= {{2 5 {(1 << 128) + 1}}}", "is at most 2^128 here"),
+    ("32.7", f"v OBJECT IDENTIFIER ::= {{2 {(1 << 128) - 79}}}", "is at most 2^128 here"),
+    ("33.3", f"r RELATIVE-OID ::= {{{1 << 128}}}\nv OBJECT IDENTIFIER ::= {{2 5 r}}", None),
+    ("33.3", f"v RELATIVE-OID ::= {{5 {(1 << 128) + 1}}}", "is at most 2^128 here"),
     ("33.3", "r RELATIVE-OID ::= {5 6}\nv RELATIVE-OID ::= {r 7}", None),
+    # What a value is refused by shows 80 characters of it, on both rails alike.
+    ("32.7", f"v OBJECT IDENTIFIER ::= {{1 {'9' * 200}}}", "NOTE), got " + "9" * 80),
+    ("32.7", f"v OBJECT IDENTIFIER ::= {{{'9' * 200} 1}}", "NOTE), got " + "9" * 80),
+    (
+        "35.3",
+        f'v OID-IRI ::= "/1/-{"a" * 200}"',
+        "'/1/-" + "a" * 75 + ": the arc '-" + "a" * 78 + " is not a",
+    ),
+    (
+        "35.3",
+        f'v OID-IRI ::= "/{"9" * 200}/1"',
+        "'/" + "9" * 78 + ": the arc of the root is 0, 1 or 2",
+    ),
+    (
+        "35.3",
+        f'v OID-IRI ::= "/1/\u00e9 {"a" * 200}"',
+        "the arc '\\xe9 " + "a" * 74 + " is not a Unicode label",
+    ),
+    ("47.3", f'v UTCTime ::= "{"9" * 200}"', "'" + "9" * 79 + " is not YYMMDDhhmm[ss]"),
+    ("46.3", f'v GeneralizedTime ::= "{"9" * 200}"', "'" + "9" * 79 + " is not X.680 46.3's"),
+    ("38.4.1", f'v DATE ::= "{"9" * 200}"', "'" + "9" * 79 + " is not a DATE"),
+    ("38.4.2", f'v TIME-OF-DAY ::= "{"9" * 200}"', "'" + "9" * 79 + " is not a TIME-OF-DAY"),
     # A label neither begins nor ends with a hyphen, nor has two as its third and fourth characters (X.660 7.5.4), and
     # the first arcs of an OID-IRI are arcs of the tree (7.6); where a RELATIVE-OID-IRI begins, nothing says.
     (

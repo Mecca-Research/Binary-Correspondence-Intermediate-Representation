@@ -2054,16 +2054,25 @@ class Definitions {
   std::pmr::unordered_map<const void *, std::size_t> many_;
 };
 
-// `oid_violation` (X.680 32.11, X.690 8.19.4): why arcs identify no object, or the empty string.
-S oid_violation(const V<S> &arcs, Mem *m) {
+// `oid_violation` (X.680 32.11, X.690 8.19.4): why arcs identify no object, or the empty string; of a RELATIVE-OID's, which
+// has some, that one is past what is written and read.
+S oid_violation(const V<S> &arcs, Mem *m, bool relative = false) {
+  constexpr std::string_view kMost = "340282366920938463463374607431768211456";        // 2^128: `values.MAX_SUBIDENTIFIER`
+  constexpr std::string_view kMostUnder2 = "340282366920938463463374607431768211376";  // and 40 * 2 less
+  bool too_great = !relative && arcs.size() > 1 && big_cmp(arcs[1], kMostUnder2) > 0;
+  for (const S &a : arcs) too_great = too_great || big_cmp(a, kMost) > 0;
+  const std::string_view past = "a subidentifier of an object identifier is at most 2^128 here (X.690 8.19.2 has no bound)";
+  if (relative) return too_great ? S(past, m) : S(m);
   if (arcs.size() < 2) return S("an object identifier has at least two components (X.690 8.19.4)", m);
   for (const S &a : arcs)
     if (big_neg(a)) return S("an object identifier component is a number, zero or above (X.680 32.9)", m);
   if (big_cmp(arcs[0], "2") > 0)
-    return cat(m, {"the first object identifier component is 0, 1 or 2 (X.690 8.19.4 NOTE), got ", arcs[0]});
+    return cat(m, {"the first object identifier component is 0, 1 or 2 (X.690 8.19.4 NOTE), got ",
+                   std::string_view(arcs[0]).substr(0, 80)});
   if (big_cmp(arcs[0], "2") < 0 && big_cmp(arcs[1], "40") >= 0)
-    return cat(m, {"under arc ", arcs[0], " the second component is 0..39 (X.690 8.19.4 NOTE), got ", arcs[1]});
-  return S(m);
+    return cat(m, {"under arc ", arcs[0], " the second component is 0..39 (X.690 8.19.4 NOTE), got ",
+                   std::string_view(arcs[1]).substr(0, 80)});
+  return too_great ? S(past, m) : S(m);
 }
 
 // `_is_a_string`: whether the type is a restricted character string type, which ObjectDescriptor is not (X.680 41, 48).
@@ -3542,9 +3551,8 @@ class Lowerer : public Obj {
     }
     if (relative) {
       if (arcs.empty()) refuse(cat(m_, {label, ": a relative object identifier has an arc (X.680 33.3)"}));
-      return;
     }
-    S problem = oid_violation(arcs, m_);
+    S problem = oid_violation(arcs, m_, relative);
     if (!problem.empty()) refuse(cat(m_, {label, ": ", problem}));
   }
   // `_number`: a number as the notation writes it, or the INTEGER value named in its place: the module's value of that

@@ -31,11 +31,13 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from bcir.refusals import Refusal, value_shown
+
 MAX_DEPTH = 256
 MAX_ITEMS = 1 << 20
 
 
-class MsgpackError(ValueError):
+class MsgpackError(Refusal, ValueError):
     """Bytes refused, or a value with no MessagePack form."""
 
 
@@ -163,7 +165,9 @@ def _pack(v, out: bytearray, depth: int) -> None:
                     out += bytes([code]) + v.to_bytes(width, "big", signed=True)
                     break
         else:
-            raise MsgpackError(f"{v} is outside MessagePack's integers (-2**63..2**64-1)")
+            raise MsgpackError(
+                f"{value_shown(v)} is outside MessagePack's integers (-2**63..2**64-1)"
+            )
     elif isinstance(v, float):
         narrow = _narrow(v)
         out += b"\xca" + narrow if narrow is not None else b"\xcb" + struct.pack(">d", v)

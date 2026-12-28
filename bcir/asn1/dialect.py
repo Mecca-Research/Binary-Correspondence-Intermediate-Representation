@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from .jer import JerRules, decode_jer, encode_jer
 from .schema import Choice, Component, Primitive, Sequence, SequenceOf
 from .tags import Asn1Error, Universal
+from .values import value_shown
 
 #: The module OID this projection's schema is published under, in the same
 #: private-enterprise arc as the StreamPack and artifact-bundle modules.
@@ -306,7 +307,7 @@ def operation_to_value(operation: DialectOperation) -> tuple[str, dict]:
         body["native"] = operation.native
         _put(body, "additive", operation.additive)
         return "projection", body
-    raise Asn1Error(f"no bcir.asn1 operation is named {operation.op!r}")
+    raise Asn1Error(f"no bcir.asn1 operation is named {value_shown(operation.op)}")
 
 
 def module_to_value(module: DialectModule) -> dict:
@@ -328,7 +329,7 @@ def value_to_module(value: dict) -> DialectModule:
         # are present would be inferring a version from a shape, which is exactly how a
         # format acquires two incompatible readings of the same document.
         raise Asn1Error(
-            f"projection version {version} is not {PROJECTION_VERSION}; this reader "
+            f"projection version {value_shown(version)} is not {PROJECTION_VERSION}; this reader "
             f"refuses rather than inferring the shape from which members are present"
         )
     types = tuple(
@@ -407,228 +408,331 @@ def jer_to_module(data: bytes, *, rules: JerRules = JerRules.CANONICAL) -> Diale
 
 # --- pivot <-> MLIR textual assembly --------------------------------------------------------
 #
-# A parser for the `bcir.asn1.*` SUBSET of MLIR, and nothing wider. That bound is the reason
+# A reader of the `bcir.asn1.*` SUBSET of MLIR, and nothing wider. That bound is the reason
 # it is safe to hand-write: these seven operations have a flat, regular shape -- a mnemonic,
-# an optional symbol, an attribute dictionary, and an optional region of the same -- with no
+# a symbol, an attribute dictionary, and an optional region of the same -- with no
 # SSA values, no types, no successors and no nesting beyond one level. A general MLIR parser
-# is a different undertaking and this is not a step towards one; anything outside the subset
-# is refused rather than skipped, so a module carrying an operation this cannot read fails
-# loudly instead of silently projecting a smaller module than it was given.
+# is a different undertaking and this is not a step towards one. It goes by position: within
+# a module every character is read or refused, so a module with an operation or an attribute
+# this cannot read fails loudly instead of silently projecting a smaller module than it was
+# given. What stands between the modules and is no operation of `bcir.asn1` is another
+# dialect's, and is passed over.
 
-_MODULE_RE = re.compile(r"bcir\.asn1\.module\s+@([A-Za-z_][\w.$]*)\s+attributes\s*\{")
-_OP_RE = re.compile(
-    r"bcir\.asn1\.(type|component|encode|decode|transcode|projection)"
-    r"(?:\s+@([A-Za-z_][\w.$]*))?\s*(?:attributes\s*)?\{"
-)
-_RULES_RE = re.compile(r"#bcir\.asn1_rules<(\w+)>")
-_TAGGING_RE = re.compile(r"#bcir\.asn1_tagging<(\w+)>")
-_ARRAY_RE = re.compile(r"array<i64:\s*([^>]*)>")
+#: The attributes of each operation, as `mlir/include/BCIR/BCIRAsn1Ops.td` declares them: the
+#: form of each, with `?` behind it where the operation need not have the attribute.
+ATTRIBUTES = {
+    "module": {"oid": "array", "rules": "rules", "default_tagging": "tagging"},
+    "type": {
+        "kind": "string",
+        "universal": "integer?",
+        "element": "symbol?",
+        "constraint_low": "integer?",
+        "constraint_high": "integer?",
+        "size_low": "integer?",
+        "size_high": "integer?",
+    },
+    "component": {
+        "name": "string",
+        "type": "symbol",
+        "tag": "integer?",
+        "tagging": "tagging?",
+        "optional": "unit?",
+        "has_default": "unit?",
+        "default_value": "string?",
+    },
+    "encode": {"type": "symbol", "rules": "rules", "source": "symbol?"},
+    "decode": {
+        "type": "symbol",
+        "rules": "rules",
+        "strict_der": "unit?",
+        "strict_canonical": "unit?",
+    },
+    "transcode": {"type": "symbol", "from": "rules", "to": "rules", "preserve_value": "unit?"},
+    "projection": {"type": "symbol", "native": "string", "additive": "unit?"},
+}
+#: The keywords that the two enumerations of `mlir/include/BCIR/BCIRAttrs.td` have.
+KEYWORDS = {
+    "rules": (
+        "ber",
+        "cer",
+        "der",
+        "basic_per_aligned",
+        "basic_per_unaligned",
+        "canonical_per_aligned",
+        "canonical_per_unaligned",
+        "oer",
+        "coer",
+        "xer",
+        "cxer",
+        "jer",
+        "bcir_canonical_jer",
+    ),
+    "tagging": ("explicit", "implicit"),
+}
+#: The pivot's names for the two attributes whose names are Python's or say too little there.
+_FIELDS = {"from": "from_rules", "to": "to_rules"}
+
+_SPACE = re.compile(r"(?:[ \t\r\n]++|//[^\r\n]*+)*+")
+_STRING = re.compile(r'"((?:[^"\\\n\v\f]|\\(?:["\\nt]|[0-9A-Fa-f]{2}))*+)"')
+_ESCAPED = re.compile(rb'\\(["\\nt]|[0-9A-Fa-f]{2})')
+#: A symbol's name without quotation marks, as MLIR's lexer has it: narrower than its `suffix-id`.
+_BARE = re.compile(r"[A-Za-z_][A-Za-z0-9_$.]*")
+_BLOCK = re.compile(r"\^(?:[0-9]+|[A-Za-z$._-][A-Za-z0-9$._-]*)[ \t\r\n]*:")
+_INTEGER = re.compile(r"-?[0-9]+")
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_OPERATION = re.compile(r"bcir\.asn1\.([A-Za-z0-9_]+)")
+#: What tells, outside the modules, where one of them begins: a string or a comment that names one
+#: does not. A quotation mark alone opens a string that never ends.
+_OUTSIDE = re.compile(rf'{_STRING.pattern}|//[^\r\n]*|"|(?<![\w.$#!@-]){_OPERATION.pattern}')
 
 
-def _balanced(text: str, start: int, opener: str = "{", closer: str = "}") -> int:
-    """Offset just past the `closer` matching the `opener` at `start`.
+class _Reader:
+    """One module of the subset, from `at` on."""
 
-    Quote-aware, because a `}` inside an attribute string is not a delimiter. Without that
-    a `default_value = "}"` would end the dictionary early and the rest of the module would
-    be parsed as something else entirely.
-    """
-    depth = 0
-    at = start
-    in_string = False
-    while at < len(text):
-        ch = text[at]
-        if in_string:
-            if ch == "\\":
-                at += 2
-                continue
-            if ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = True
-        elif ch == opener:
-            depth += 1
-        elif ch == closer:
-            depth -= 1
-            if depth == 0:
-                return at + 1
-        at += 1
-    raise Asn1Error(f"unbalanced {opener!r} at offset {start}")
+    def __init__(self, text: str, at: int) -> None:
+        self.text = text
+        self.at = _SPACE.match(text, at).end()
 
+    def fail(self, wanted: str) -> None:
+        raise Asn1Error(f"expected {wanted} at {self.text[self.at : self.at + 24]!a}", self.at)
 
-def _attributes(body: str) -> dict:
-    """Parse one MLIR attribute dictionary body into Python values.
+    def takes(self, pattern: re.Pattern) -> re.Match | None:
+        match = pattern.match(self.text, self.at)
+        if match:
+            self.at = _SPACE.match(self.text, match.end()).end()
+        return match
 
-    Deliberately narrow: the value forms this dialect uses are a quoted string, a decimal
-    integer with an optional `: i64` suffix, `array<i64: ...>`, the two `#bcir.asn1_*`
-    enum attributes, and a bare name for a unit attribute. Anything else raises, because a
-    silently ignored attribute is an attribute that vanishes from the projection.
-    """
-    out: dict = {}
-    at = 0
-    end = len(body)
-    while at < end:
-        while at < end and body[at] in " \t\r\n,":
-            at += 1
-        if at >= end:
-            break
-        key = re.match(r"([A-Za-z_]\w*)", body[at:])
-        if not key:
-            raise Asn1Error(f"not an attribute name at {body[at : at + 24]!r}")
-        name = key.group(1)
-        at += key.end()
-        while at < end and body[at] in " \t\r\n":
-            at += 1
-        if at >= end or body[at] != "=":
-            out[name] = True  # a unit attribute
-            continue
-        at += 1
-        while at < end and body[at] in " \t\r\n":
-            at += 1
-        rest = body[at:]
-        if rest.startswith('"'):
-            match = re.match(r'"((?:[^"\\]|\\.)*)"', rest)
-            if not match:
-                raise Asn1Error(f"unterminated string at {rest[:24]!r}")
-            out[name] = match.group(1).replace('\\"', '"').replace("\\\\", "\\")
-            at += match.end()
-            continue
-        if rest.startswith("@"):
-            match = re.match(r"@([A-Za-z_][\w.$]*)", rest)
-            out[name] = match.group(1)
-            at += match.end()
-            continue
-        if rest.startswith("#bcir.asn1_rules<"):
-            match = _RULES_RE.match(rest)
-            out[name] = match.group(1)
-            at += match.end()
-            continue
-        if rest.startswith("#bcir.asn1_tagging<"):
-            match = _TAGGING_RE.match(rest)
-            out[name] = match.group(1)
-            at += match.end()
-            continue
-        if rest.startswith("array<i64:"):
-            match = _ARRAY_RE.match(rest)
-            body_text = match.group(1).strip()
-            out[name] = tuple(int(x) for x in body_text.split(",") if x.strip())
-            at += match.end()
-            continue
-        match = re.match(r"(-?\d+)\s*(?::\s*i\d+)?", rest)
+    def token(self, mark: str) -> bool:
+        found = self.text.startswith(mark, self.at)
+        if found:
+            self.at = _SPACE.match(self.text, self.at + len(mark)).end()
+        return found
+
+    def expect(self, mark: str) -> None:
+        if not self.token(mark):
+            self.fail(f"`{mark}`")
+
+    # The forms of an attribute, by their names in `ATTRIBUTES`.
+
+    def string(self) -> str:
+        match = self.takes(_STRING)
         if not match:
-            raise Asn1Error(f"unsupported attribute value at {rest[:24]!r}")
-        out[name] = int(match.group(1))
-        at += match.end()
-    return out
+            self.fail("a string")
+        return _unquoted(match.group(1))
+
+    def symbol(self) -> str:
+        if not self.text.startswith("@", self.at):
+            self.fail("a symbol")
+        self.at += 1
+        at, bare = self.at, self.takes(_BARE)
+        name = bare.group() if bare else self.string()
+        if not name:
+            raise Asn1Error("a symbol without a name", at)  # which MLIR reads, and cannot print
+        return name
+
+    def integer(self) -> int:
+        match = self.takes(_INTEGER)
+        if not match:
+            self.fail("an integer")
+        value = self.number(match.group())
+        if self.token(":"):
+            self.expect("i64")
+        return value
+
+    @staticmethod
+    def number(text: str) -> int:
+        digits = text.lstrip("-").lstrip("0") or "0"
+        value = int(digits) if len(digits) < 20 else 1 << 64
+        value = -value if text[0] == "-" else value
+        if not -(1 << 63) <= value < 1 << 63:
+            raise Asn1Error(f"{text:.80} is no i64")
+        return value
+
+    def array(self) -> tuple[int, ...]:
+        self.expect("array")
+        self.expect("<")
+        self.expect("i64")
+        if self.token(">"):
+            return ()
+        self.expect(":")
+        out: list[int] = []
+        while not out or self.token(","):
+            match = self.takes(_INTEGER)
+            if not match:
+                self.fail("an integer")
+            out.append(self.number(match.group()))
+        self.expect(">")
+        return tuple(out)
+
+    def rules(self) -> str:
+        return self.keyword("rules")
+
+    def tagging(self) -> str:
+        return self.keyword("tagging")
+
+    def keyword(self, which: str) -> str:
+        self.expect(f"#bcir.asn1_{which}<")
+        at, match = self.at, self.takes(_WORD)
+        if not match or match.group() not in KEYWORDS[which]:
+            self.at = at
+            self.fail(f"a keyword of asn1_{which}")
+        self.expect(">")
+        return match.group()
+
+    def attributes(self, what: str) -> dict:
+        """The attribute dictionary of a `bcir.asn1.<what>`: its own attributes alone, each once."""
+        forms = ATTRIBUTES[what]
+        self.expect("{")
+        given: dict = {}
+        while not self.token("}"):
+            if given:
+                self.expect(",")
+            match = self.takes(_WORD)
+            if not match:
+                self.fail("the name of an attribute")
+            name = match.group()
+            if name not in forms:
+                raise Asn1Error(f"bcir.asn1.{what} has no attribute {name:.80}", match.start())
+            if name in given:
+                raise Asn1Error(f"bcir.asn1.{what} has {name} twice", match.start())
+            form = forms[name].rstrip("?")
+            if form == "unit":
+                given[name] = True
+            else:
+                self.expect("=")
+                given[name] = getattr(self, form)()
+        for name, form in forms.items():
+            if name not in given and not form.endswith("?"):
+                raise Asn1Error(f"bcir.asn1.{what} needs the attribute {name}", self.at)
+        return {_FIELDS.get(name, name): value for name, value in given.items()}
+
+    def body(self) -> None:
+        """The beginning of a region: MLIR has no region without operations but as a block with its label."""
+        self.expect("{")
+        self.takes(_BLOCK)
+
+    def operation(self) -> str:
+        match = self.takes(_OPERATION)
+        if not match:
+            self.fail("an operation of bcir.asn1, or `}`")
+        return match.group(1)
+
+    def module(self) -> DialectModule:
+        name = self.symbol()
+        self.expect("attributes")
+        attributes = self.attributes("module")
+        types: list[DialectType] = []
+        operations: list[DialectOperation] = []
+        self.body()
+        while not self.token("}"):
+            what = self.operation()
+            if what == "type":
+                types.append(self.type())
+            elif what in ("encode", "decode", "transcode", "projection"):
+                symbol = self.symbol()
+                operations.append(DialectOperation(what, symbol, **self.attributes(what)))
+            else:
+                raise Asn1Error(f"bcir.asn1.{what:.80} is no operation of a module", self.at)
+        return DialectModule(name, **attributes, types=tuple(types), operations=tuple(operations))
+
+    def type(self) -> DialectType:
+        name = self.symbol()
+        self.expect("attributes")
+        attributes = self.attributes("type")
+        components: list[DialectComponent] = []
+        self.body()
+        while not self.token("}"):
+            what = self.operation()
+            if what != "component":
+                raise Asn1Error(f"bcir.asn1.{what:.80} is no component of a type", self.at)
+            components.append(DialectComponent(**self.attributes("component")))
+        return DialectType(name, **attributes, components=tuple(components))
+
+
+def _unquoted(text: str) -> str:
+    """The string that `text` stands for between its quotation marks, as MLIR's lexer has it."""
+    marks = {b"n": b"\n", b"t": b"\t", b'"': b'"', b"\\": b"\\"}
+    try:
+        octets = _ESCAPED.sub(
+            lambda m: marks.get(m[1]) or bytes([int(m[1], 16)]), text.encode("utf-8")
+        )
+        return octets.decode("utf-8")
+    except UnicodeError:
+        raise Asn1Error(f"a string that is not UTF-8: {text!a:.80}") from None
 
 
 def parse_mlir(text: str) -> tuple[DialectModule, ...]:
-    """Parse every `bcir.asn1.module` in `text`.
+    """Every `bcir.asn1.module` in `text`.
 
-    Comments are stripped first, and `// -----` split markers are simply comment lines, so
-    a `-split-input-file` fixture parses as the sequence of modules it contains.
+    A comment counts as a blank, and `// -----` split markers are simply comment lines, so a
+    `-split-input-file` fixture reads as the sequence of modules it contains.
     """
-    stripped = re.sub(r"//[^\n]*", "", text)
     modules: list[DialectModule] = []
-    for match in _MODULE_RE.finditer(stripped):
-        attr_start = stripped.index("{", match.end() - 1)
-        attr_end = _balanced(stripped, attr_start)
-        attrs = _attributes(stripped[attr_start + 1 : attr_end - 1])
-        body_start = stripped.index("{", attr_end)
-        body_end = _balanced(stripped, body_start)
-        types, operations = _parse_body(stripped[body_start + 1 : body_end - 1])
-        modules.append(
-            DialectModule(
-                name=match.group(1),
-                oid=tuple(attrs.get("oid", ())),
-                rules=attrs.get("rules", ""),
-                default_tagging=attrs.get("default_tagging", ""),
-                types=types,
-                operations=operations,
-            )
-        )
+    at = 0
+    while match := _OUTSIDE.search(text, at):
+        at, found = match.end(), match.group()
+        if found == '"':
+            raise Asn1Error("a string that does not end", match.start())
+        if found.startswith('"bcir.asn1.') and _SPACE.match(text, at).end() < len(text):
+            if text[_SPACE.match(text, at).end()] == "(":
+                raise Asn1Error("MLIR's generic form of an operation is not read", match.start())
+        if match.group(2) is None:
+            continue
+        if match.group(2) != "module":
+            raise Asn1Error(f"{found:.80} outside of a bcir.asn1.module", match.start())
+        reader = _Reader(text, at)
+        modules.append(reader.module())
+        at = reader.at
     return tuple(modules)
 
 
-def _parse_body(body: str) -> tuple[tuple[DialectType, ...], tuple[DialectOperation, ...]]:
-    types: list[DialectType] = []
-    operations: list[DialectOperation] = []
-    at = 0
-    while True:
-        match = _OP_RE.search(body, at)
-        if not match:
-            break
-        mnemonic, symbol = match.group(1), match.group(2)
-        attr_start = body.index("{", match.end() - 1)
-        attr_end = _balanced(body, attr_start)
-        attrs = _attributes(body[attr_start + 1 : attr_end - 1])
-        at = attr_end
-        if mnemonic == "type":
-            region_start = body.index("{", attr_end)
-            region_end = _balanced(body, region_start)
-            components = _parse_components(body[region_start + 1 : region_end - 1])
-            at = region_end
-            types.append(
-                DialectType(
-                    name=symbol,
-                    kind=attrs.get("kind", ""),
-                    universal=attrs.get("universal"),
-                    element=attrs.get("element"),
-                    constraint_low=attrs.get("constraint_low"),
-                    constraint_high=attrs.get("constraint_high"),
-                    size_low=attrs.get("size_low"),
-                    size_high=attrs.get("size_high"),
-                    components=components,
-                )
-            )
-        elif mnemonic == "component":
-            continue  # owned by a type's region, never loose
-        else:
-            operations.append(
-                DialectOperation(
-                    op=mnemonic,
-                    name=symbol,
-                    type=attrs.get("type", ""),
-                    rules=attrs.get("rules"),
-                    strict_der=bool(attrs.get("strict_der", False)),
-                    strict_canonical=bool(attrs.get("strict_canonical", False)),
-                    source=attrs.get("source"),
-                    from_rules=attrs.get("from"),
-                    to_rules=attrs.get("to"),
-                    preserve_value=bool(attrs.get("preserve_value", False)),
-                    native=attrs.get("native"),
-                    additive=bool(attrs.get("additive", False)),
-                )
-            )
-    return tuple(types), tuple(operations)
-
-
-def _parse_components(region: str) -> tuple[DialectComponent, ...]:
-    out: list[DialectComponent] = []
-    at = 0
-    while True:
-        match = re.compile(r"bcir\.asn1\.component\s*\{").search(region, at)
-        if not match:
-            break
-        start = region.index("{", match.end() - 1)
-        stop = _balanced(region, start)
-        attrs = _attributes(region[start + 1 : stop - 1])
-        at = stop
-        out.append(
-            DialectComponent(
-                name=attrs.get("name", ""),
-                type=attrs.get("type", ""),
-                tag=attrs.get("tag"),
-                tagging=attrs.get("tagging"),
-                optional=bool(attrs.get("optional", False)),
-                has_default=bool(attrs.get("has_default", False)),
-                default_value=attrs.get("default_value"),
-            )
-        )
-    return tuple(out)
-
-
 def _quote(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """`text` as a string attribute: an octet that is no graphic character of ASCII as its two
+    hexadecimal digits, as MLIR prints it."""
+    try:
+        octets = text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise Asn1Error(f"a string with a surrogate has no UTF-8: {text!a:.80}") from None
+    return '"' + "".join(_MARKS[octet] for octet in octets) + '"'
+
+
+_MARKS = [
+    f"\\{chr(octet)}"
+    if chr(octet) in '"\\'
+    else chr(octet)
+    if 32 <= octet < 127
+    else f"\\{octet:02X}"
+    for octet in range(256)
+]
+
+
+def _written(form: str, value) -> str:
+    """An attribute's value in its form, or a refusal: the text says what the pivot says, or nothing."""
+    if form in KEYWORDS:
+        if value in KEYWORDS[form]:
+            return f"#bcir.asn1_{form}<{value}>"
+    elif form == "string" and isinstance(value, str):
+        return _quote(value)
+    elif form == "symbol" and isinstance(value, str) and value:
+        return f"@{value if _BARE.fullmatch(value) else _quote(value)}"
+    elif form == "integer" and type(value) is int and -(1 << 63) <= value < 1 << 63:
+        return f"{value} : i64"
+    elif form == "array":
+        arcs = [_written("integer", arc).split()[0] for arc in value]
+        return f"array<i64: {', '.join(arcs)}>" if arcs else "array<i64>"
+    raise Asn1Error(f"{value_shown(value)} has no text as the {form} of a bcir.asn1 attribute")
+
+
+def _attributes_of(what: str, record) -> list[str]:
+    """The attributes that `record` has, in the order of `ATTRIBUTES`."""
+    parts = []
+    for name, form in ATTRIBUTES[what].items():
+        value = getattr(record, _FIELDS.get(name, name))
+        if form == "unit?":
+            parts += [name] if value else []
+        elif value is not None or not form.endswith("?"):
+            parts.append(f"{name} = {_written(form.rstrip('?'), value)}")
+    return parts
 
 
 def emit_mlir(module: DialectModule) -> str:
@@ -638,65 +742,32 @@ def emit_mlir(module: DialectModule) -> str:
     alone. It is *not* a claim that MLIR text is canonical in general — `mlir-opt` may
     reprint it differently and remain correct — which is exactly why the round-trip law in
     this direction is the identity on the dialect rather than on the octets.
+
+    A name, a keyword or a number that the assembly has no text for is refused: a document
+    whose `rules` are `der> }` would otherwise write operations of its own.
     """
+    attributes = ",\n  ".join(_attributes_of("module", module))
     lines = [
-        f"bcir.asn1.module @{module.name} attributes {{",
-        f"  oid = array<i64: {', '.join(str(a) for a in module.oid)}>,",
-        f"  rules = #bcir.asn1_rules<{module.rules}>,",
-        f"  default_tagging = #bcir.asn1_tagging<{module.default_tagging}>",
+        f"bcir.asn1.module {_written('symbol', module.name)} attributes {{",
+        f"  {attributes}",
         "} {",
     ]
+    if not module.types and not module.operations:
+        lines.append("^bb0:")  # the one block that the operation's region has to have
     for kind in module.types:
-        attrs = [f"kind = {_quote(kind.kind)}"]
-        if kind.universal is not None:
-            attrs.append(f"universal = {kind.universal} : i64")
-        if kind.element is not None:
-            attrs.append(f"element = @{kind.element}")
-        for name, value in (
-            ("constraint_low", kind.constraint_low),
-            ("constraint_high", kind.constraint_high),
-            ("size_low", kind.size_low),
-            ("size_high", kind.size_high),
-        ):
-            if value is not None:
-                attrs.append(f"{name} = {value} : i64")
-        lines.append(f"  bcir.asn1.type @{kind.name} attributes {{ {', '.join(attrs)} }} {{")
+        attributes = ", ".join(_attributes_of("type", kind))
+        symbol = _written("symbol", kind.name)
+        lines.append(f"  bcir.asn1.type {symbol} attributes {{ {attributes} }} {{")
         for component in kind.components:
-            parts = [f"name = {_quote(component.name)}", f"type = @{component.type}"]
-            if component.tag is not None:
-                parts.append(f"tag = {component.tag} : i64")
-            if component.tagging is not None:
-                parts.append(f"tagging = #bcir.asn1_tagging<{component.tagging}>")
-            if component.optional:
-                parts.append("optional")
-            if component.has_default:
-                parts.append("has_default")
-            if component.default_value is not None:
-                parts.append(f"default_value = {_quote(component.default_value)}")
-            lines.append(f"    bcir.asn1.component {{ {', '.join(parts)} }}")
+            attributes = ", ".join(_attributes_of("component", component))
+            lines.append(f"    bcir.asn1.component {{ {attributes} }}")
         lines.append("  }")
     for operation in module.operations:
-        parts = [f"type = @{operation.type}"]
-        if operation.op == "encode":
-            parts.append(f"rules = #bcir.asn1_rules<{operation.rules}>")
-            if operation.source is not None:
-                parts.append(f"source = @{operation.source}")
-        elif operation.op == "decode":
-            parts.append(f"rules = #bcir.asn1_rules<{operation.rules}>")
-            if operation.strict_der:
-                parts.append("strict_der")
-            if operation.strict_canonical:
-                parts.append("strict_canonical")
-        elif operation.op == "transcode":
-            parts.append(f"from = #bcir.asn1_rules<{operation.from_rules}>")
-            parts.append(f"to = #bcir.asn1_rules<{operation.to_rules}>")
-            if operation.preserve_value:
-                parts.append("preserve_value")
-        elif operation.op == "projection":
-            parts.append(f"native = {_quote(operation.native)}")
-            if operation.additive:
-                parts.append("additive")
-        lines.append(f"  bcir.asn1.{operation.op} @{operation.name} {{ {', '.join(parts)} }}")
+        if operation.op not in ("encode", "decode", "transcode", "projection"):
+            raise Asn1Error(f"no bcir.asn1 operation is named {value_shown(operation.op)}")
+        attributes = ", ".join(_attributes_of(operation.op, operation))
+        symbol = _written("symbol", operation.name)
+        lines.append(f"  bcir.asn1.{operation.op} {symbol} {{ {attributes} }}")
     lines.append("}")
     return "\n".join(lines) + "\n"
 

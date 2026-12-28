@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from bcir.refusals import Refusal
+
 from . import reader as R
 
 #: RFC 5234 Appendix B.1's core rules, in the RFC's order, as this module spells them: the same
@@ -47,7 +49,7 @@ WSP    = SP / HTAB
 """
 
 
-class AbnfGrammarError(ValueError):
+class AbnfGrammarError(Refusal, ValueError):
     """A grammar refused at resolution or validation; `rules` names what it is about."""
 
     def __init__(self, message: str, rules=()):

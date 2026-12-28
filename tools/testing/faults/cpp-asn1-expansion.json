@@ -14,7 +14,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_a_name_of_at_most_1024_characters",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_subtypes",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_a_number_of_at_most_4096_characters"
  ],
  "faults": [
   {
@@ -1612,6 +1613,27 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "      const auto &ends = field ? led.owner->field_ends_ : led.owner->ends_;\n",
    "new": "      const auto &ends = led.owner->field_ends_.contains(led.body) ? led.owner->field_ends_ : led.owner->ends_;\n"
+  },
+  {
+   "label": "CEX-229 a number of any length read",
+   "expects": "test_the_cpp_census_reads_a_number_of_at_most_4096_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (text.size() > kMaxNumber) longer(\"number\", text.size(), kMaxNumber, line, col);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-230 a number as long as the longest refused",
+   "expects": "test_the_cpp_census_reads_a_number_of_at_most_4096_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (text.size() > kMaxNumber) longer(",
+   "new": "    if (text.size() >= kMaxNumber) longer("
+  },
+  {
+   "label": "CEX-231 a number of 8192 characters read",
+   "expects": "test_the_cpp_census_reads_a_number_of_at_most_4096_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "constexpr std::size_t kMaxNumber = 4096;",
+   "new": "constexpr std::size_t kMaxNumber = 8192;"
   }
  ]
 }

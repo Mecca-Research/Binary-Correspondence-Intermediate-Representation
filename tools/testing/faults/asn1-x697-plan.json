@@ -300,6 +300,13 @@
    "path": "bcir/asn1/jer_plan.py",
    "old": "            constraint.append(f\"named={_ranges(sizes_seen(kind.constraint))}\")\n",
    "new": "            from .constraints import size_ranges\n\n            constraint.append(f\"named={_ranges(size_ranges(kind.constraint))}\")\n"
+  },
+  {
+   "label": "JP-42 a range of sizes left out of the descriptor",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "        constraint.append(\"size=variable\" if low is None else f\"size={_ranges([(low, high)])}\")\n",
+   "new": "        constraint.append(\"size=variable\" if low is None or low != high else f\"size={low}\")\n"
   }
  ]
 }

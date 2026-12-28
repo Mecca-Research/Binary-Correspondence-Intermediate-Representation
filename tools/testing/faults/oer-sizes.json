@@ -6,7 +6,8 @@
   "bcir.tests.test_asn1_oer_sizes:_CC",
   "bcir.tests.test_asn1_oer_sizes:test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
   "bcir.tests.test_asn1_oer_sizes:test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has",
-  "bcir.tests.test_asn1_oer_sizes:test_only_basic_oer_reads_named_bits_with_more_0_bits_behind_them"
+  "bcir.tests.test_asn1_oer_sizes:test_only_basic_oer_reads_named_bits_with_more_0_bits_behind_them",
+  "bcir.tests.test_asn1_oer_sizes:test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read"
  ],
  "faults": [
   {
@@ -62,8 +63,8 @@
    "label": "OS8 a length whose range has two ends that are not the same is left out",
    "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
    "path": "bcir/asn1/oer.py",
-   "old": "    if low is not None and low == high:\n        return low\n    return None\n\n\ndef _string_octets",
-   "new": "    if low is not None and high is not None:\n        return high\n    return None\n\n\ndef _string_octets"
+   "old": "    if low is not None and low == high:\n        return low\n    return None\n\n\ndef _size_held",
+   "new": "    if low is not None and high is not None:\n        return high\n    return None\n\n\ndef _size_held"
   },
   {
    "label": "OS9 the root of a constraint with a marker is seen",
@@ -106,6 +107,62 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "            parts.append(_constraints.without_extension(constraint))\n",
    "new": "            parts.append(constraint)\n"
+  },
+  {
+   "label": "OS15 octets outside of their SIZE written",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "        _size_held(kind, len(value), \"octets\", \"14\")\n",
+   "new": ""
+  },
+  {
+   "label": "OS16 characters outside of their SIZE written",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "            _size_held(kind, len(value), \"characters\", \"27\")\n",
+   "new": ""
+  },
+  {
+   "label": "OS17 bits outside of their SIZE written",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "    _size_held(kind, value.bit_length, \"bits\", \"13\")\n",
+   "new": ""
+  },
+  {
+   "label": "OS18 octets outside of their SIZE read",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "        _size_held(kind, length, \"octets\", \"14\", offset)\n",
+   "new": ""
+  },
+  {
+   "label": "OS19 characters outside of their SIZE read",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "            _size_held(kind, len(text), \"characters\", \"27\", offset)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "OS20 bits outside of their SIZE read",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "    _size_held(kind, value.bit_length, \"bits\", \"13\", offset)\n",
+   "new": ""
+  },
+  {
+   "label": "OS21 a string of characters read by the number of its octets",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "            _size_held(kind, len(text), \"characters\", \"27\", offset)\n",
+   "new": "            _size_held(kind, length, \"characters\", \"27\", offset)\n"
+  },
+  {
+   "label": "OS22 a refusal that does not say where the string stands",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "        raise Asn1Error(f\"{kind.name}: {problem} (X.696 {clause})\", offset)\n",
+   "new": "        raise Asn1Error(f\"{kind.name}: {problem} (X.696 {clause})\")\n"
   }
  ]
 }

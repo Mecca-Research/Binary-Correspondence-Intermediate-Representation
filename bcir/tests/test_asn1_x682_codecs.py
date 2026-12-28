@@ -946,7 +946,9 @@ def test_a_string_in_json_has_the_json_of_what_it_contains():
     # 24.1 a) before b): no module has both constraints (X.682 11.3), and a type built by hand can
     fixed = dataclasses.replace(bits, constraint=Size(SingleValue(8)))
     assert encode_jer(fixed, C(5)) == b'"35"'
-    assert "fixes the length at 8 bits" in _refusal(encode_jer, fixed, C(50))
+    assert "16 bits, and the effective size constraint is SIZE (8)" in _refusal(
+        encode_jer, fixed, C(50)
+    )
     for rules in JerRules:
         assert decode_jer(b'"35"', fixed, rules=rules) == five
         assert "24.3" in _refusal(decode_jer, b'{"containing":5}', fixed, rules=rules)

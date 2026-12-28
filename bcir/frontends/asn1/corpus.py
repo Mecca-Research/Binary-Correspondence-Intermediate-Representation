@@ -137,7 +137,7 @@ def vendored_header(source: dict) -> str:
 
 _FOOTER = re.compile(r"^\S.*\[Page \d+\]\s*$")  # "Hoffman & Schaad    Informational    [Page 24]"
 #: "RFC 5911    New ASN.1 for CMS and S/MIME    June 2010"
-_HEADER = re.compile(r"^RFC \d+\s{2,}.*\S\s*$")
+_HEADER = re.compile(r"^RFC [0-9]+\s{2,}\S")
 _DEFINITIONS = re.compile(r"\bDEFINITIONS\b")
 _HEAD_TAIL = re.compile(r"[\sA-Z]*::=\s*BEGIN\b")  # [tag default] [EXTENSIBILITY IMPLIED] ::= BEGIN
 _END = re.compile(r"^\s*END\s*(--.*)?$")

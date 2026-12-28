@@ -9,11 +9,14 @@ need no package and no compiler. x509-limbo and NIST PKITS run whole in
 from __future__ import annotations
 
 import base64
+import collections
+import dataclasses
 import datetime
 import glob
 import hashlib
 import ipaddress
 import os
+import random
 import re
 
 from bcir.abi import ed25519
@@ -21,7 +24,7 @@ from bcir.asn1.codec import Oid
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.asn1.values import BitString
 from bcir.crypto.intree import InTreePython
-from bcir.pkix import modules, path, suites, x509
+from bcir.pkix import modules, path, pem, suites, x509
 from bcir.pkix.x509 import PkixError
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -187,12 +190,10 @@ def test_the_compiled_backend_reads_every_certificate_the_host_trusts():
         return  # no host trust store
     read = 0
     for p in paths:
-        for block in re.findall(
-            r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
-            open(p, encoding="utf-8", errors="replace").read(),
-            re.S,
-        ):
-            cert = x509.read_certificate(base64.b64decode("".join(block.split())))
+        for label, der in pem.blocks(open(p, encoding="utf-8", errors="replace").read()):
+            if label != "CERTIFICATE":
+                continue
+            cert = x509.read_certificate(der)
             assert cert.tbs == encode_tlv(decode_one(cert.der).children[0])
             read += 1
     assert read > 0
@@ -552,7 +553,11 @@ def test_the_valid_policy_tree_and_its_inhibitors():
         [{"issuerDomainPolicy": _oid(pol_a), "subjectDomainPolicy": _oid(pol_b)}],
     )
     root, ica, leaf = chain(ica_ext=[policies(pol_a), mapping], leaf_ext=[policies(pol_b)])
-    assert _verify(leaf, [ica], [root], initial_explicit_policy=True).valid
+    mapped = _verify(leaf, [ica], [root], initial_explicit_policy=True)
+    assert mapped.valid and mapped.policies == {pol_a}  # as the trust anchor's domain names it
+    for asked, code in ((pol_a, "ok"), (pol_b, "policy")):
+        user = {"user_initial_policy_set": frozenset({asked})}
+        assert _verify(leaf, [ica], [root], initial_explicit_policy=True, **user).code == code
     assert (
         _verify(
             leaf, [ica], [root], initial_explicit_policy=True, initial_policy_mapping_inhibit=True
@@ -571,6 +576,144 @@ def test_the_valid_policy_tree_and_its_inhibitors():
     require = _ext("2.5.29.36", True, "PolicyConstraints", {"requireExplicitPolicy": 0})
     root, ica, leaf = chain(ica_ext=[policies(pol_a), require])
     assert _verify(leaf, [ica], [root]).code == "policy"
+
+
+class _Tree:
+    """RFC 5280's valid-policy tree by the letter of §6.1.3 (d), §6.1.4 (b) and §6.1.5 (g), before RFC 9618 replaced it: a node
+    is [policy, the policies that are expected, children]. It answers as `path._Graph` does."""
+
+    def __init__(self) -> None:
+        self.root, self.depth = [x509.ANY_POLICY, {x509.ANY_POLICY}, []], 0
+
+    def at(self, depth: int) -> list:
+        nodes = [self.root]
+        for _ in range(depth):
+            nodes = [child for node in nodes for child in node[2]]
+        return nodes
+
+    def pruned(self) -> bool:
+        def stays(node, depth):
+            node[2] = [child for child in node[2] if stays(child, depth + 1)]
+            return depth == self.depth or bool(node[2])
+
+        return stays(self.root, 0)
+
+    def certificate(self, policies, any_policy: bool) -> bool:
+        parents, said = self.at(self.depth), {policy for policy, _ in policies}
+        self.depth += 1
+        for policy in sorted(said - {x509.ANY_POLICY}):
+            matched = [node for node in parents if policy in node[1]]
+            for node in matched or [node for node in parents if node[0] == x509.ANY_POLICY]:
+                node[2].append([policy, {policy}, []])
+        if any_policy and x509.ANY_POLICY in said:
+            for node in parents:
+                for policy in sorted(node[1] - {child[0] for child in node[2]}):
+                    node[2].append([policy, {policy}, []])
+        return self.pruned()
+
+    def mapped(self, mappings, allowed: bool) -> bool:
+        above = self.at(self.depth - 1)
+        for policy in sorted({issuer for issuer, _ in mappings}):
+            to = {subject for issuer, subject in mappings if issuer == policy}
+            here = [node for node in self.at(self.depth) if node[0] == policy]
+            for parent in above:
+                if not allowed:
+                    parent[2] = [child for child in parent[2] if child[0] != policy]
+                elif not here and any(child[0] == x509.ANY_POLICY for child in parent[2]):
+                    parent[2].append([policy, to, []])
+            for node in here:
+                node[1] = to
+        return self.pruned()
+
+    def valid(self, user) -> set:
+        tops = [n for d in range(self.depth) for n in self.at(d) if n[0] == x509.ANY_POLICY]
+        named = {child[0] for node in tops for child in node[2]}
+        leaf = any(node[0] == x509.ANY_POLICY for node in self.at(self.depth))
+        if x509.ANY_POLICY in user:
+            return named - {x509.ANY_POLICY} | ({x509.ANY_POLICY} if leaf else set())
+        for node in tops:
+            last = node in self.at(self.depth - 1)
+            if last and any(child[0] == x509.ANY_POLICY for child in node[2]):
+                node[2] += [[policy, {policy}, []] for policy in sorted(user - named)]
+            node[2] = [c for c in node[2] if c[0] in user or c[0] == x509.ANY_POLICY and not last]
+        self.pruned()
+        return {c[0] for n in tops for c in n[2] if c[0] != x509.ANY_POLICY and self._stands(c)}
+
+    def _stands(self, node) -> bool:
+        return any(node is other for d in range(self.depth + 1) for other in self.at(d))
+
+
+def test_the_policies_of_a_path_are_those_of_rfc_5280s_tree():
+    """RFC 9618 §4: the graph "computes the same policies". Random paths of up to five certificates, each with some of three
+    policies and anyPolicy, mappings among them, and the inhibitions: after every step the graph and the tree say alike whether
+    a policy is valid still, and at the end which of them the user's set leaves."""
+    rng = random.Random(9618)
+    policies = ["1.2.3.1", "1.2.3.2", "1.2.3.3"]
+    seen = collections.Counter()
+    for _ in range(1500):
+        graph, tree = path._Graph(), _Tree()
+        for depth in range(rng.randint(1, 5)):
+            if depth:
+                mappings = tuple(
+                    (rng.choice(policies), rng.choice(policies)) for _ in range(rng.randint(0, 4))
+                )
+                allowed = rng.random() < 0.85
+                valid = graph.mapped(mappings, allowed) if mappings else True
+                assert valid is (tree.mapped(mappings, allowed) if mappings else True), mappings
+                if not valid:
+                    break
+            said = [p for p in policies if rng.random() < 0.6]
+            said += [x509.ANY_POLICY] * (rng.random() < 0.4)
+            held = tuple((policy, ()) for policy in said), rng.random() < 0.7
+            valid = graph.certificate(*held)
+            assert valid is tree.certificate(*held), held
+            if not valid:
+                break
+        seen[valid] += 1
+        if valid:
+            user = frozenset(p for p in policies if rng.random() < 0.6) or {x509.ANY_POLICY}
+            left = graph.valid(frozenset(user))
+            assert left == tree.valid(set(user)), (left, user)
+            seen["left" if left else "none left"] += 1
+    assert min(seen[True], seen[False], seen["left"], seen["none left"]) > 50, seen
+
+
+def test_a_policy_is_one_node_whatever_it_stands_under():
+    """RFC 9618 §3.2's path, where every certificate maps each of two policies to both: RFC 5280's tree doubles with each
+    certificate. The graph has two nodes for each, and each is gone through once."""
+    both = ("1.2.3.1", "1.2.3.2")
+    graph, walked = path._Graph(), [0]
+
+    class Counted(list):
+        def __iter__(self):
+            walked[0] += 1
+            return super().__iter__()
+
+    for depth in range(12):
+        assert not depth or graph.mapped(tuple((a, b) for a in both for b in both), True)
+        assert graph.certificate(tuple((policy, ()) for policy in both), True)
+    nodes = [node for depth in graph.depths for node in depth.values()]
+    assert len(nodes) == 1 + 2 * 12
+    for node in nodes:
+        node.parents = Counted(node.parents)
+    assert graph.valid(frozenset({x509.ANY_POLICY})) == set(both)
+    assert walked[0] == len(nodes), walked
+
+
+def test_a_search_looks_at_the_certificates_that_may_have_issued_what_it_has():
+    """A pool of certificates is filed by their subjects once, and one of 300 others costs the search nothing."""
+    root, ica, leaf = chain()
+    other = dataclasses.replace(ica, subject=x509._name(_name("another")))
+    pool = path.Pool([other] * 300 + [ica])
+    asked, matches = [], path._aki_matches
+    path._aki_matches = lambda cert, issuer: asked.append(issuer) or matches(cert, issuer)
+    try:
+        for intermediates in (pool, [other] * 300 + [ica]):
+            asked.clear()
+            assert _verify(leaf, intermediates, [root]).valid
+            assert len(asked) == 2 and other not in asked, len(asked)
+    finally:
+        path._aki_matches = matches
 
 
 def _crl(
@@ -750,6 +893,58 @@ def test_the_suite_verdicts_and_their_declared_subset():
     assert not suites.judge(
         [suites.Verdict("pkits", "40104 dsa", True, False, "unsupported", "", "DSA")]
     )
+
+
+#: Texts and the blocks that RFC 7468 has in them.
+_PEM = [
+    ("", []),
+    ("-----BEGIN A-----\nAAEC\n-----END A-----\n", [("A", b"\0\1\2")]),
+    ("-----BEGIN A-----\r\nAAEC\r\n-----END A-----\r\n", [("A", b"\0\1\2")]),
+    ("-----BEGIN A-----\rAAEC\r-----END A-----", [("A", b"\0\1\2")]),
+    # white space of every kind between the boundaries, and blanks at their ends
+    ("-----BEGIN A----- \t\n\n A\tA\v\f=\n \n=\n-----END A-----\t \n", [("A", b"\0")]),
+    # a label of several words, one with hyphens, and none
+    ("-----BEGIN X.509 A-B, C-----\n-----END X.509 A-B, C-----", [("X.509 A-B, C", b"")]),
+    ("-----BEGIN -----\nAA==\n-----END -----", [("", b"\0")]),
+    # what stands around the blocks and between them says nothing
+    (
+        "Subject: a\n-----BEGIN A-----\nAAEC\n-----END A-----\nand\n"
+        "-----BEGIN B-----\nAw==\n-----END B-----\n--\nend",
+        [("A", b"\0\1\2"), ("B", b"\3")],
+    ),
+    # a boundary is a line of its own, with five hyphens at each end and a label as §3 has one
+    ("see -----BEGIN A-----\n", []),
+    ("-----BEGIN A----- x\n", []),
+    ("------BEGIN A------\n", []),
+    ("-----BEGIN  A-----\n-----BEGIN A--B-----\n-----BEGIN A -----\n-----BEGIN -A-----\n", []),
+]
+_NO_PEM = [
+    ("-----BEGIN A-----\nAAEC\n", "PEM block 1 does not end"),
+    (
+        "-----BEGIN A-----\nAAEC\n-----BEGIN A-----\nAAEC\n-----END A-----\n",
+        "PEM block 1 does not end before another begins",
+    ),
+    ("-----BEGIN A-----\n-----END A-----\n-----END A-----", "PEM block 2 ends and does not begin"),
+    ("-----BEGIN A-----\nAAEC\n-----END B-----", "PEM block 1 begins as A and ends as B"),
+    ("-----BEGIN A-----\nAAE\n-----END A-----", "PEM block 1 holds something that is not base64"),
+    ("-----BEGIN A-----\nAA_C\n-----END A-----", "holds something that is not base64"),
+    ("-----BEGIN A-----\nAA==AA==\n-----END A-----", "holds something that is not base64"),
+    ("-----BEGIN A-----\nAAEC\xa0\n-----END A-----", "holds something that is not base64"),
+    ("-----BEGIN A-----\nV: 4\n\nAAEC\n-----END A-----", "holds something that is not base64"),
+    ("-----BEGIN A-----\nAAEC-----END A-----\n-----END A-----", "something that is not base64"),
+]
+
+
+def test_a_pem_text_is_read_by_rfc_7468():
+    for text, blocks in _PEM:
+        assert pem.blocks(text) == blocks, (text, pem.blocks(text))
+    for text, words in _NO_PEM:
+        try:
+            read = pem.blocks(text)
+        except pem.PemError as exc:
+            assert words in str(exc), (text, str(exc))
+        else:
+            raise AssertionError((text, read))
 
 
 def test_ci_runs_the_suites_with_openssl_required():

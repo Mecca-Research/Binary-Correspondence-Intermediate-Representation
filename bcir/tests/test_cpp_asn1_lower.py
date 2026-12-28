@@ -47,11 +47,6 @@ from bcir.frontends.asn1 import corpus as asn1_corpus
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
-from bcir.tests import asn1_expansion_fixtures as ef
-from bcir.tests import asn1_front_fixtures as fx
-from bcir.tests import asn1_lower_fixtures as lf
-from bcir.tests import asn1_order_gen as og
-from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests import (
     asn1_definition_gen,
     asn1_x680_rules,
@@ -69,6 +64,11 @@ from bcir.tests import (
     test_asn1_x682_values,
     test_asn1_x683,
 )
+from bcir.tests import asn1_expansion_fixtures as ef
+from bcir.tests import asn1_front_fixtures as fx
+from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import asn1_order_gen as og
+from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests.handoff_fixtures import compiler, cxx_compiler
 
 asn1_lower = importlib.import_module(
@@ -1062,6 +1062,15 @@ def test_the_cpp_census_reads_a_name_of_at_most_1024_characters():
     named = [each for length in (1024, 1025) for each in ef.with_a_name_of(length)]
     seen = _parity(exe, [_single(name, text) for _what, name, text, _where in named])
     assert seen == {"compiled": len(named) // 2, "refused": len(named) // 2}, seen
+
+
+def test_the_cpp_census_reads_a_number_of_at_most_4096_characters():
+    exe = _build()
+    if exe is None:
+        return
+    numbered = [each for length in (4096, 4097) for each in ef.with_a_number_of(length)]
+    seen = _parity(exe, [_single("M", text) for _what, text, _where in numbered])
+    assert seen == {"compiled": len(numbered) // 2, "refused": len(numbered) // 2}, seen
 
 
 def test_the_cpp_census_reads_long_definitions_in_proportion():

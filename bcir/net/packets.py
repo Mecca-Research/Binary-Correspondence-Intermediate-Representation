@@ -24,6 +24,7 @@ import ipaddress
 import os
 
 from bcir.asn1 import ecn_bcir
+from bcir.refusals import Refusal, held
 
 CODES = {
     "truncated": "the packet ends before a length it states",
@@ -48,12 +49,12 @@ MAX_EXTENSION_HEADERS = 16
 MAX_VLAN_TAGS = 2
 
 
-class PacketError(Exception):
+class PacketError(Refusal):
     def __init__(self, code: str, layer: str, detail: str = "") -> None:
         if code not in CODES:
             raise ValueError(f"unknown packet refusal {code!r}")
         super().__init__(f"{layer}: {code}: {detail}")
-        self.code, self.layer, self.detail = code, layer, detail
+        self.code, self.layer, self.detail = code, layer, held(detail)
 
 
 # --- the writers: the ECN modules ----------------------------------------------------------------

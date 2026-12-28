@@ -64,7 +64,7 @@
   },
   {
    "label": "SM-8 an unterminated quoted value read",
-   "old": "            if i >= len(rest):\n",
+   "old": "            if at >= end:\n",
    "new": "            if False:\n",
    "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
    "path": "bcir/smime/mime.py"

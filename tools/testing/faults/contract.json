@@ -31,7 +31,7 @@
   },
   {
    "label": "C-3 a record's unknown field admitted",
-   "old": "            if extra:\n                raise ContractError(f\"{path}: {extra[0]!r} is no field of the record\")\n",
+   "old": "            if extra:\n                raise ContractError(f\"{path}: {value_shown(extra[0])} is no field of the record\")\n",
    "new": "",
    "expects": "test_si02_bounds_and_refusals",
    "path": "bcir/contract/model.py"
@@ -101,7 +101,7 @@
   },
   {
    "label": "C-13 an enumeration crossing the bridge by name",
-   "old": "    return _map(c, t, v, lambda e, x: dict(e.items)[x])\n",
+   "old": "    return _map(c, t, v, lambda e, x: e.numbers[x])\n",
    "new": "    return _map(c, t, v, lambda e, x: x)\n",
    "expects": "test_si01_every_provider_gives_back_every_value_it_admits",
    "path": "bcir/contract/asn1_bridge.py"

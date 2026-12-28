@@ -16,6 +16,7 @@ import os
 import random
 
 from bcir.asn1 import tool
+from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 from bcir.tests.asn1_c_codecs import Codecs, by_hand, held, sanitized
@@ -112,6 +113,57 @@ def test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number():
     by_hand(types, rows, **_how())
 
 
+#: Strings outside of the range that OER sees, and the octets of one written without a look at it.
+_OUTSIDE = (
+    ("14", "OCTET STRING (SIZE (2..4))", b"K", "014b"),
+    ("14", "OCTET STRING (SIZE (2..4))", b"KLMNO", "054b4c4d4e4f"),
+    ("14", "OCTET STRING (SIZE (1..MAX))", b"", "00"),
+    ("14", "OCTET STRING (SIZE (0..2)) (SIZE (1, ...))", b"KLM", "034b4c4d"),
+    ("13", "BIT STRING (SIZE (2..4))", bits_of("1"), "020780"),
+    ("13", "BIT STRING (SIZE (2..4))", bits_of("11111"), "0203f8"),
+    ("13", "BIT STRING (SIZE (1..MAX))", bits_of(""), "0100"),
+    ("13", "BIT STRING { a(0), e(4) } (SIZE (2..4))", bits_of("00001"), "020308"),
+    ("27", "IA5String (SIZE (2..4))", "K", "014b"),
+    ("27", "VisibleString (SIZE (2..4))", "KLMNO", "054b4c4d4e4f"),
+    ("27", "PrintableString (SIZE (1..MAX))", "", "00"),
+    ("27", "NumericString (SIZE (2..4))", "12345", "053132333435"),
+    ("27", "BMPString (SIZE (2..4))", "K", "02004b"),  # of characters, not of octets
+    ("27", "BMPString (SIZE (2..4))", "KLMNO", "0a004b004c004d004e004f"),
+    ("27", "UniversalString (SIZE (2..4))", "K", "040000004b"),
+)
+#: Of one size, whose octets have no length: too few of them, or one too many, are damage of another kind.
+_OUTSIDE_ONE = (
+    ("14.1", "OCTET STRING (SIZE (2))", b"KLM"),
+    ("13.2", "BIT STRING (SIZE (2))", bits_of("1")),
+    ("27.2", "IA5String (SIZE (2))", "K"),
+)
+
+
+def test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read():
+    """X.696 8.2.8, 13, 14 and 27, on the oracle and in the C, as an INTEGER outside of its bounds is not. (Of one size
+    a string in the C is an array of it, which has no other.)"""
+    types, names = _types([row[1:] for row in (*_OUTSIDE, *_OUTSIDE_ONE)])
+    rows = [(names[text], value, {"coer": None}) for _, text, value, _ in _OUTSIDE]
+    refused = [(names[text], "coer", bytes.fromhex(octets)) for _, text, _, octets in _OUTSIDE]
+    by_hand(types, rows, refused=refused, **_how())
+    why = "and the effective size constraint is SIZE"
+    for clause, text, value, *_ in (*_OUTSIDE, *_OUTSIDE_ONE):
+        for rule in ("coer", "boer"):
+            told = _told(tool.encode, types[names[text]], value, rule)
+            assert why in told and f"X.696 {clause[:2]}" in told, (text, rule, told)
+    for _, text, _, octets in _OUTSIDE:
+        told = _told(tool.decode, types[names[text]], bytes.fromhex(octets), "boer")
+        assert why in told and "(at octet 0)" in told, (text, octets, told)
+
+
+def _told(action, kind, given, rule: str) -> str:
+    try:
+        action(kind, given, rule)
+    except Asn1Error as refused:
+        return str(refused)
+    return ""
+
+
 #: A SIZE of named bits: the range that OER sees of it, and the sizes of the type, up to 40.
 _NAMED = (
     ("", (0, None), range(41)),
@@ -180,7 +232,13 @@ def test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has():
     rows += [(text, _random_bits(rng, seen[text])) for text in names for _ in range(12)]
     wants = [(text, bits, _sent(bits, seen[text]), _had(bits, sizes[text])) for text, bits in rows]
     for text, bits, octets, had in wants:
-        if octets is None:  # left to `admit` by the oracle's encoder
+        if octets is None:
+            for rule in ("coer", "boer"):
+                assert _told(tool.encode, types[names[text]], bits_of(bits), rule), (
+                    text,
+                    bits,
+                    rule,
+                )
             continue
         for rule in ("coer", "boer"):
             said = tool.encode(types[names[text]], bits_of(bits), rule)

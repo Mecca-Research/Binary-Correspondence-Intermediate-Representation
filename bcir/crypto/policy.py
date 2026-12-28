@@ -15,6 +15,8 @@ import dataclasses
 import hashlib
 import json
 
+from bcir.refusals import Refusal, held
+
 #: Every refusal a provider may give, and what it means.
 CODES = {
     "unknown-algorithm": "the registry names no such algorithm",
@@ -41,7 +43,7 @@ KINDS = (
 )
 
 
-class CryptoError(Exception):
+class CryptoError(Refusal):
     """A refusal: `code` is one of `CODES`, `detail` says what was refused."""
 
     def __init__(self, code: str, detail: str = "") -> None:
@@ -49,7 +51,7 @@ class CryptoError(Exception):
             raise ValueError(f"unknown refusal code {code!r}")
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
-        self.detail = detail
+        self.detail = held(detail)
 
 
 @dataclasses.dataclass(frozen=True)

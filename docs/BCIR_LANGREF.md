@@ -1363,6 +1363,23 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
   none (X.690 §8.23.5), so the canonical rules do not check that a string uses the one sequence
   X.690 §11.4 allows.
 
+**What a rule sees of a constraint, it holds a value to**, when it writes and when it reads. It shapes the
+encodings of the type, so a value outside of it has none: a decoder would refuse what an encoder wrote of it, or
+would read another value.
+
+| Rules | What they see |
+|---|---|
+| PER | the bounds of an INTEGER, sizes and alphabets (X.691 §10.3). BCIR also holds a REAL to its base and its special values there, which X.691 §10.3.14 does not see |
+| OER | the bounds of an INTEGER, and one range of sizes of an OCTET STRING, a BIT STRING and a string of a known-multiplier type (X.696 §8.2); the base and the special values of a REAL |
+| JER | one range of sizes of a BIT STRING (X.697 §7.2.8); the base and the special values of a REAL |
+| XER | the base of a REAL, which its text does not say (X.680 §21.8) |
+| BER, DER, GSER | nothing |
+
+To the rest of a constraint only the checker holds a value (`admit.violations`). A rule that does not see an element
+writes the value as it would without it: OER a list of any number of elements, and DER any value of the unconstrained
+type. The generated C holds more under DER and COER, the bounds and sizes of its types. `test_asn1_seen_constraints.py`
+has values outside of each kind of constraint, and asks every rule of them.
+
 **What a constraint says of a REAL.** X.680 §51.4.2 puts the values of REAL in one order:
 MINUS-INFINITY, the numbers below zero, minus zero, zero, the numbers above it, PLUS-INFINITY and
 NOT-A-NUMBER. A range takes its values from that order. `WITH COMPONENTS` constrains the SEQUENCE of
@@ -1379,7 +1396,7 @@ Two questions are asked of such a constraint, and they have two answers:
 
 - **What an encoding sees** (`constraints.real_seen`). A single number, a range and an extensible
   constraint are not visible, an EXCEPT is ignored, and a union with a part that is not visible is not
-  visible either (X.696 §8.2, X.697 §7.2). Every codec holds a value to that, both ways. OER takes
+  visible either (X.696 §8.2, X.697 §7.2). PER, OER and JER hold a value to that, both ways. OER takes
   from it whether a REAL is a binary32, a binary64 or a length and X.690's contents (X.696 §12), and
   JER whether a base-10 number is a bare JSON number or `{"base10Value": ...}` (X.697 §23.1). PER
   sees no constraint on a REAL (X.691 §10.3.14).
@@ -1403,8 +1420,9 @@ refuse any other:
 
 **What OER sees of a SIZE is one range**, from the shortest length that the constraint leaves to the longest
 (X.696 §8.2.8), and nothing of a SIZE with an extension marker (§8.2.2 g). PER sees a set of sizes, and the
-marker beside it (X.691 §10.3.10). Two things follow from the range:
+marker beside it (X.691 §10.3.10). Three things follow from the range:
 
+- a string whose number of octets, bits or characters is outside of it is neither written nor read;
 - a string has no length determinant where the range is one number (§13.2, §14.1, §27.2);
 - CANONICAL-OER sends a value of named bits in the fewest bits that lie in it (§31.6). With named bits `a`, `b`
   and `c`, the value `{c}` of a type with `SIZE (2 | 5)` is `001` there, `02 05 20`, and PER sends five bits. A
@@ -1559,6 +1577,10 @@ string, UTF-8, and why something else begins at a place. Its header says what it
   characters of an alphabet of one take none either (X.691 §30.5.2), and count with them; in ALIGNED PER each
   takes one bit. What the open types and the strings of the message hold counts with the rest. An open type or a
   string with more than is left stays the octets that came, without the value beside them.
+- An arc of an OBJECT IDENTIFIER or a RELATIVE-OID is at most 2^128 (`values.MAX_SUBIDENTIFIER`), in the notation, on
+  every rule, written and read. X.690 §8.19.2 has no bound. The longest in common use are UUIDs, beneath 2.25 (Rec.
+  ITU-T X.667), of 128 bits.
+- A refusal shows at most 80 characters of a value, a name or a text, in the same words on both front ends.
 - A number that a rule has as text, in XER, JER and GSER, is at most 4,300 decimal digits long
   (`values.MAX_DECIMAL_DIGITS`). The other rules have an INTEGER of any length.
 - A value passes through the references of a recursive type at most 64 times (`schema.MAX_RECURSION`), on every

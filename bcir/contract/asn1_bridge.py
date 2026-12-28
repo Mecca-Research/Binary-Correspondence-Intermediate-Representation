@@ -19,6 +19,8 @@ This module imports the ASN.1 frontend; `document` and `model`, the native path,
 
 from __future__ import annotations
 
+from bcir.refusals import value_shown
+
 from .model import (
     Bool,
     Bytes,
@@ -81,17 +83,16 @@ def _asn1_type(t) -> str:
 
 def to_asn1_value(c: Contract, t, v):
     """A contract value as the ASN.1 oracle holds it: an enumeration item by its number."""
-    return _map(c, t, v, lambda e, x: dict(e.items)[x])
+    return _map(c, t, v, lambda e, x: e.numbers[x])
 
 
 def from_asn1_value(c: Contract, t, v):
     """An ASN.1 oracle value as the contract holds it: an enumeration item by its name."""
 
     def name(e, x):
-        for n, num in e.items:
-            if num == x:
-                return n
-        raise ContractError(f"{x} is no item of the enumeration")
+        if x not in e.names:
+            raise ContractError(f"{value_shown(x)} is no item of the enumeration")
+        return e.names[x]
 
     return _map(c, t, v, name)
 
@@ -105,7 +106,7 @@ def _map(c: Contract, t, v, enum):
     if isinstance(t, Record):
         return {f.name: _map(c, f.type, v[f.name], enum) for f in t.fields if f.name in v}
     if isinstance(t, Choice):
-        alt = next(f for f in t.alternatives if f.name == v[0])
+        alt = t.named(v[0])
         return (v[0], _map(c, alt.type, v[1], enum))
     return v
 

@@ -42,7 +42,8 @@
     "bcir.tests.test_asn1_if4:test_cgen_writes_an_enumerator_past_127_in_the_long_form",
     "bcir.tests.test_asn1_if4:test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
     "bcir.tests.test_asn1_if4:test_an_open_type_is_its_contained_value_under_each_rules_own_encoding",
-    "bcir.tests.test_asn1_if4:test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    "bcir.tests.test_asn1_if4:test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail",
+    "bcir.tests.test_asn1_if4:test_oer_holds_a_string_to_the_sizes_that_shape_it"
   ],
   "faults": [
     {
@@ -905,6 +906,76 @@
       "old": "    arcs = tuple(_decode_subidentifiers(content, \"relative object identifier\"))\n    problem = oid_violation(arcs, relative=True)\n",
       "new": "    arcs = tuple(_decode_subidentifiers(content, \"relative object identifier\"))\n    problem = None\n",
       "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-V14 the plan rail's OER writing octets outside of their SIZE",
+      "expects": "test_oer_holds_a_string_to_the_sizes_that_shape_it",
+      "path": "bcir/asn1/emit.py",
+      "old": "        _oer_hold_size(node, len(data), \"octets\", \"14\")\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-V8 the plan rail's OER writing characters outside of their SIZE",
+      "expects": "test_oer_holds_a_string_to_the_sizes_that_shape_it",
+      "path": "bcir/asn1/emit.py",
+      "old": "            _oer_hold_size(node, len(data), \"characters\", \"27\")\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-V9 the plan rail's OER holding a UTF8String to a SIZE that OER does not see",
+      "expects": "test_oer_holds_a_string_to_the_sizes_that_shape_it",
+      "path": "bcir/asn1/emit.py",
+      "old": "        if node.universal in _OER_KNOWN_MULTIPLIER:\n",
+      "new": "        if True:\n"
+    },
+    {
+      "label": "IF4-V10 the C plan twin's OER writing a string outside of its SIZE",
+      "expects": "test_oer_holds_a_string_to_the_sizes_that_shape_it",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          if (sized && !oer_hold_size(c, node_p, count)) return 0;\n",
+      "new": "          if (sized && node_p->constraint < -1 && !oer_hold_size(c, node_p, count)) return 0;\n"
+    },
+    {
+      "label": "IF4-V11 the C plan twin's OER writing a string shorter than its SIZE",
+      "expects": "test_oer_holds_a_string_to_the_sizes_that_shape_it",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "  if (k->size_low.present && !k->size_low.negative && count < k->size_low.magnitude)\n    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-V12 the C plan twin's OER writing a string longer than its SIZE",
+      "expects": "test_oer_holds_a_string_to_the_sizes_that_shape_it",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "  if (k->size_high.present && (k->size_high.negative || count > k->size_high.magnitude))\n    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-V13 the C plan twin's OER holding a UTF8String to a SIZE that OER does not see",
+      "expects": "test_oer_holds_a_string_to_the_sizes_that_shape_it",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "              node_p->kind == BCIR_EMIT_OCTETSTRING || oer_known_multiplier(node_p->universal);\n",
+      "new": "              node_p->kind == BCIR_EMIT_OCTETSTRING || oer_known_multiplier(node_p->universal) ||\n              node_p->universal == 12u;\n"
+    },
+    {
+      "label": "IF4-V17 a RELATIVE-OID's arc that no decoder reads is written",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail",
+      "path": "bcir/asn1/values.py",
+      "old": "        return _TOO_GREAT if max(arcs) > MAX_SUBIDENTIFIER else None\n",
+      "new": "        return None\n"
+    },
+    {
+      "label": "IF4-V15 a subidentifier that no decoder reads is written",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail",
+      "path": "bcir/asn1/values.py",
+      "old": "    if max((first * 40 + second, *arcs[2:])) > MAX_SUBIDENTIFIER:\n        return _TOO_GREAT\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-V16 the first two arcs held one by one, and not as the subidentifier that they are",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail",
+      "path": "bcir/asn1/values.py",
+      "old": "max((first * 40 + second, *arcs[2:]))",
+      "new": "max((second, *arcs[2:]))"
     }
   ]
 }

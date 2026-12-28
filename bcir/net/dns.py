@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import dataclasses
 
+from bcir.refusals import Refusal, held
+
 CODES = {
     "truncated": "the message ends inside a field",
     "malformed": "a field outside its form (a count, an RDATA length, an OPT record)",
@@ -56,12 +58,12 @@ LAYOUT = {
 COMPRESSIBLE = {NS, MD, MF, CNAME, SOA, MB, MG, MR, PTR, MINFO, MX}
 
 
-class DnsError(Exception):
+class DnsError(Refusal):
     def __init__(self, code: str, detail: str = "") -> None:
         if code not in CODES:
             raise ValueError(f"unknown DNS refusal {code!r}")
         super().__init__(f"{code}: {detail}")
-        self.code, self.detail = code, detail
+        self.code, self.detail = code, held(detail)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -100,6 +102,8 @@ class Name:
 
 def name(text: str) -> Name:
     """A name from ASCII text (no escapes): 'www.example.com.' or 'www.example.com'."""
+    if not text.isascii():
+        raise DnsError("malformed", f"a name in ASCII is expected, not {text!a}")
     text = text.rstrip(".")
     labels = tuple(t.encode("ascii") for t in text.split(".")) if text else ()
     out = Name(labels)

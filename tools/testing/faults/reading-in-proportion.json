@@ -1,0 +1,171 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_reading_in_proportion:test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+  "bcir.tests.test_reading_in_proportion:test_each_message_is_read_as_it_was"
+ ],
+ "faults": [
+  {
+   "label": "RP-1 each member of a JSON object counted among them all",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/asn1/jer.py",
+   "old": "        twice = next(name for name, _item in members if name in seen or seen.add(name))\n",
+   "new": "        names = [name for name, _item in members]\n        twice = next(name for name in named if names.count(name) > 1)\n"
+  },
+  {
+   "label": "RP-2 each field of a class counted among them all",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            twice = next(f.name for f in made.fields if f.name in seen or seen.add(f.name))\n",
+   "new": "            names = [f.name for f in made.fields]\n            twice = next(name for name in names if names.count(name) > 1)\n"
+  },
+  {
+   "label": "RP-3 the rest of a Content-Type cut out behind each parameter",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/smime/mime.py",
+   "old": "        while at < end and text[at] in \" \\t\":\n            at += 1\n",
+   "new": "        text = text[at:].lstrip(\" \\t\")\n        at, end = 0, len(text)\n"
+  },
+  {
+   "label": "RP-4 a folded field joined anew for each of its lines",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/smime/mime.py",
+   "old": "            fields[-1][1].append(line.strip(b\" \\t\"))\n",
+   "new": "            fields[-1][1][:] = [b\" \".join((*fields[-1][1], line.strip(b\" \\t\")))]\n"
+  },
+  {
+   "label": "RP-5 an XDR enumeration searched through for each of its names",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/xdr.py",
+   "old": "            if name in self.items or name in self.s.consts or name in self.s.types:\n",
+   "new": "            if (\n                any(name == x for x, _ in items)\n                or name in self.items\n                or name in self.s.consts\n                or name in self.s.types\n            ):\n"
+  },
+  {
+   "label": "RP-6 an XDR structure searched through for each of its members",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/xdr.py",
+   "old": "            if name in fields:\n",
+   "new": "            if any(name == x for x in fields):\n"
+  },
+  {
+   "label": "RP-7 an XDR union searched through for each of its cases",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/xdr.py",
+   "old": "                if v in cases:\n",
+   "new": "                if any(v == c for c in cases):\n"
+  },
+  {
+   "label": "RP-8 each name of an XDR union counted among them all",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/xdr.py",
+   "old": "        dup = next((n for n in names if n in seen or seen.add(n)), None)\n",
+   "new": "        dup = next((n for n in names if names.count(n) > 1), None)\n"
+  },
+  {
+   "label": "RP-9 a chain of XDR typedefs walked anew from each of its links",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/xdr.py",
+   "old": "            if t.name in self.ends:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "RP-10 each XDR type looked into by each that leads to it",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/xdr.py",
+   "old": "                done.add(way.popitem()[0])\n",
+   "new": "                way.popitem()\n"
+  },
+  {
+   "label": "RP-11 a PEM block numbered by those counted before it",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/pkix/pem.py",
+   "old": "        this = f\"PEM block {len(out) + 1}\"\n",
+   "new": "        this = f\"PEM block {text.count('-----BEGIN ', 0, line.start()) + 1}\"\n"
+  },
+  {
+   "label": "RP-12 an object identifier's octets joined arc by arc",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/asn1/values.py",
+   "old": "    return b\"\".join(map(_encode_subidentifier, (arcs[0] * 40 + arcs[1], *arcs[2:])))\n",
+   "new": "    out = _encode_subidentifier(arcs[0] * 40 + arcs[1])\n    for arc in arcs[2:]:\n        out = out + _encode_subidentifier(arc)\n    return out\n"
+  },
+  {
+   "label": "RP-13 the octets of each arc cut out of those that are left",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/asn1/values.py",
+   "old": "    for i, octet in enumerate(content):\n        if not started and octet == 0x80:\n",
+   "new": "    for i in range(len(content)):\n        octet = content[i:][0]\n        if not started and octet == 0x80:\n"
+  },
+  {
+   "label": "RP-14 a folded line put to its field without a blank",
+   "expects": "test_each_message_is_read_as_it_was",
+   "path": "bcir/smime/mime.py",
+   "old": "b\" \".join(lines).decode(\"ascii\")",
+   "new": "b\"\".join(lines).decode(\"ascii\")"
+  },
+  {
+   "label": "RP-15 a line of HTTP held to its rule by the chart of its derivations",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/net/http.py",
+   "old": "    return native.recognize_reference(_rules()[rule], octets)[0] == native.Status.COMPLETE\n",
+   "new": "    from bcir.frontends.abnf import corpus, recognize\n\n    plan = _rules()[rule]\n    if not hasattr(plan, \"chart\"):\n        plan.chart = recognize.Compiled(corpus.compose(corpus.load_vendored(), corpus.load_manifest(), \"rfc9112\"), rule)\n    return plan.chart.recognize(octets).accepted\n"
+  },
+  {
+   "label": "RP-16 a chunk's line and a trailer's held to their rules by the chart",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/frontends/abnf/framing.py",
+   "old": "    return native.recognize_reference(rule, octets)[0] == Status.COMPLETE\n",
+   "new": "    from . import corpus\n\n    if not hasattr(rule, \"chart\"):\n        rule.chart = RC.Compiled(corpus.compose(corpus.load_vendored(), corpus.load_manifest(), \"rfc9112\"), rule.root)\n    return rule.chart.recognize(octets).accepted\n"
+  },
+  {
+   "label": "RP-17 an escape of a .proto file looked for in a copy of what is left",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/protobuf.py",
+   "old": "            m = _OCTAL.match(body, i + 1)\n",
+   "new": "            m = _OCTAL.match(body[i + 1 :])\n"
+  },
+  {
+   "label": "RP-18 the bits of a CSN.1 description looked for in a copy of what is left",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "            m = _BITS.match(self.s, self.i)\n            self.i = m.end()\n            return",
+   "new": "            m = _BITS.match(self.s[self.i :])\n            self.i += m.end()\n            return"
+  },
+  {
+   "label": "RP-19 the name in val() divided at each of its blanks",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "            name = \" \".join(name.split())\n            if not name:\n",
+   "new": "            re.fullmatch(r\"\\s*(.*?\\S)\\s+([-+])\\s*(\\d+)\\s*\", name)\n            name = \" \".join(name.split())\n            if not name:\n"
+  },
+  {
+   "label": "RP-20 an XDR enumeration's names searched through for each value",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/xdr.py",
+   "old": "            if n in t.names:\n                return t.names[n]\n",
+   "new": "            for name, number in t.items:\n                if number == n:\n                    return name\n"
+  },
+  {
+   "label": "RP-21 a closed enumeration's numbers searched through for each value",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/formats/protobuf.py",
+   "old": "        return not self.closed or number in self.numbers\n",
+   "new": "        return not self.closed or number in self.values.values()\n"
+  },
+  {
+   "label": "RP-22 a contract's enumeration searched through for each value",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/contract/model.py",
+   "old": "            if not isinstance(v, str) or v not in t.numbers:\n",
+   "new": "            if not any(v == n for n, _ in t.items):\n"
+  },
+  {
+   "label": "RP-23 a contract's choice searched through for each value",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/contract/model.py",
+   "old": "        return self._by_name.get(name) if isinstance(name, str) else None\n",
+   "new": "        return next((f for f in self.alternatives if f.name == name), None)\n"
+  }
+ ]
+}

@@ -63,6 +63,7 @@ from .constraints import (
     size_ranges,
 )
 from .pdv import external_violation
+from .per_time import PER_TIMES
 from .schema import (
     Asn1Type,
     Carrier,
@@ -91,13 +92,12 @@ from .schema import (
     require_components,
     require_items,
     resolve,
+    settled_bits,
+    split_root,
     string_octets,
     through,
     unknown_components,
-    settled_bits,
-    split_root,
 )
-from .per_time import PER_TIMES
 from .tags import Tag, Universal
 from .values import (
     CONTENTS_CODECS,
@@ -108,9 +108,9 @@ from .values import (
     padding_set,
     set_of_key,
     set_of_order_break,
-    value_shown,
     time_violation,
     trimmed_bits,
+    value_shown,
 )
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
@@ -1555,7 +1555,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     root, additions = split_root(kind)
     unknown = unknown_components(flat_components(root + additions), require_components(kind, value))
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown components {unknown}")
+        raise Asn1Error(f"{kind.name}: unknown components {value_shown(unknown)}")
     rule = carrier(writer.variant, rules)
     value, left_out = comparable(kind, value, rule), set()
     violation = additions_violation(kind, value, left_out=left_out)
@@ -1871,7 +1871,7 @@ def _encode_choice(writer: BitWriter, kind, value, rules: PerRules) -> None:
             lambda start, stop, _o=octets: (writer.align(), writer.put_octets(_o[start:stop])),
         )
         return
-    raise Asn1Error(f"{kind.name}: {name!r} is not an alternative of this CHOICE")
+    raise Asn1Error(f"{kind.name}: {value_shown(name)} is not an alternative of this CHOICE")
 
 
 def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:

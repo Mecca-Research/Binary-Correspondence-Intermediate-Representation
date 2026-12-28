@@ -134,8 +134,8 @@
    "label": "TT-17 an IRI's arc with a leading zero",
    "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
    "path": "bcir/asn1/values.py",
-   "old": "            if not is_number_form(arc):\n                return f\"{text!a}: the arc",
-   "new": "            if False:\n                return f\"{text!a}: the arc"
+   "old": "            if not is_number_form(arc):\n                return f\"{text!a:.80}: the arc",
+   "new": "            if False:\n                return f\"{text!a:.80}: the arc"
   },
   {
    "label": "TT-18 an IRI's label of any characters",
@@ -148,8 +148,8 @@
    "label": "TT-19 an IRI's empty arc",
    "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
    "path": "bcir/asn1/values.py",
-   "old": "        if not arc:\n            return f\"{text!a}: {name} has an empty arc",
-   "new": "        if False:\n            return f\"{text!a}: {name} has an empty arc"
+   "old": "        if not arc:\n            return f\"{text!a:.80}: {name} has an empty arc",
+   "new": "        if False:\n            return f\"{text!a:.80}: {name} has an empty arc"
   },
   {
    "label": "TT-20 an OID-IRI with no leading solidus",
@@ -302,8 +302,8 @@
    "label": "TT-41 a year of UTC of more than four digits, or none",
    "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
    "path": "bcir/asn1/values.py",
-   "old": "    if not 0 <= year <= 9999:\n        raise Asn1Error(f\"{text!a} is in UTC",
-   "new": "    if False:\n        raise Asn1Error(f\"{text!a} is in UTC"
+   "old": "    if not 0 <= year <= 9999:\n        raise Asn1Error(f\"{text!a:.80} is in UTC",
+   "new": "    if False:\n        raise Asn1Error(f\"{text!a:.80} is in UTC"
   },
   {
    "label": "TT-42 the year 00 of a UTCTime without its 29 February",

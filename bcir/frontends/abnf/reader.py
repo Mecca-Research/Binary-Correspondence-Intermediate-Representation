@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from bcir.refusals import Refusal
+
 #: ABNF's own grammar: RFC 5234 §4 with RFC 7405 §2.2's char-val, over Appendix B's core rules.
 #: The reader is held to it (`read_rules(..., strict=True)` accepts what it derives).
 ABNF_OF_ABNF = """\
@@ -69,7 +71,7 @@ MAX_SOURCE = 1 << 22
 MAX_NUMBER = 0x7FFFFFFF
 
 
-class AbnfSyntaxError(ValueError):
+class AbnfSyntaxError(Refusal, ValueError):
     """A grammar refused: the construct, and where (1-based line and column). `kind` says why:
     `"syntax"` -- RFC 5234 §4's grammar does not derive the text; `"meaning"` -- it does, but the
     construct means nothing (an inverted repeat, an empty range, a number past this reader's

@@ -107,9 +107,12 @@ from .values import (
     integer_text,
     oid_violation,
     padding_set,
+    real_key,
+    real_notation,
     real_violation,
     text_violation,
     trimmed_bits,
+    value_shown,
 )
 
 #: §40.2 — the object identifiers that name these encoding rules.
@@ -450,7 +453,7 @@ def _no_character(text: str, at: int, stop: int) -> str:
     if text[at] == "&":
         end = text.find(";", at, stop)
         return (
-            f"{text[at : end + 1 if end > 0 else at + 12]!r} is none of the escapes of a string: those are "
+            f"{text[at : end + 1 if end > 0 else at + 12]!r:.80} is none of the escapes of a string: those are "
             f"&amp;, &lt;, &gt; and a character's number, and XER has no other entity (X.680 12.15.4, 12.15.8)"
         )
     if text[at] == ">":
@@ -777,7 +780,7 @@ def _encode_primitive(kind: Primitive, value, opts: _Opts, node: Element | None 
         return _encode_enumerated(kind, value, node)
 
     if universal == Universal.REAL:
-        return _encode_real(value)
+        return _encode_real(kind, value)
 
     if universal == Universal.NULL:
         require_null(value, kind.name)
@@ -817,7 +820,7 @@ def _encode_enumerated(kind: Primitive, value, node: Element | None) -> str:
     if isinstance(value, str):
         # A name that this version does not have is in no value that is given, but in a document (§8.6.4).
         if node is None and value not in {name for name, _number in items}:
-            raise Asn1Error(f"{kind.name}: {value!r} is not an enumeration identifier")
+            raise Asn1Error(f"{kind.name}: {value!r:.80} is not an enumeration identifier")
         return f"<{value}/>"
     if isinstance(value, bool) or not isinstance(value, int):
         raise Asn1Error(f"{kind.name}: expected int or str, got {type(value).__name__}")
@@ -825,7 +828,7 @@ def _encode_enumerated(kind: Primitive, value, node: Element | None) -> str:
         if number == value:
             return f"<{name}/>"
     raise Asn1Error(
-        f"{kind.name}: {integer_text(value)} names no enumeration item, and XER has no numeric "
+        f"{kind.name}: {value_shown(value)} names no enumeration item, and XER has no numeric "
         f"spelling to fall back to (X.680 20.8)"
     )
 
@@ -838,11 +841,25 @@ _SPECIAL_REALS: dict[str, float] = {
 }
 
 
-def _encode_real(value) -> str:
+def _held_base(kind: Primitive, value: float | Decimal) -> float | Decimal:
+    """A `realnumber` does not say its base: the type does (X.680 §21.8). A number of a base that no number of the
+    type has would be read as another value, and is refused by the encoder and by the decoder."""
+    bases = real_bases(kind.constraint)
+    base = 10 if isinstance(value, Decimal) else 2
+    if base not in bases and "*" in real_key(value):  # a zero has no base (§21.5 NOTE 2)
+        raise Asn1Error(
+            f"{kind.name}: {real_notation(value)} is a number of base {base}, and "
+            f"{f'those of the type have base {max(bases)}' if bases else 'the type has none'} (X.680 21.8)"
+        )
+    return value
+
+
+def _encode_real(kind: Primitive, value) -> str:
     """§9.2's normalized form is a `realnumber` (X.680 §12.9), and is written under both rules."""
     problem = real_violation(value)
     if problem:
         raise Asn1Error(f"REAL: {problem}")
+    _held_base(kind, value)
     if isinstance(value, Decimal) or math.isfinite(value):
         return canonical_realnumber(value)
     return (
@@ -973,7 +990,7 @@ def _encode_components(kind, value, opts: _Opts, node: Element | None = None) ->
     components = _ordered(kind, opts.rules)
     unknown = unknown_components(components, require_components(kind, value))
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+        raise Asn1Error(f"{kind.name}: unknown component(s) {value_shown(unknown)}")
     value = placed(kind, value, _PLACED[opts.rules])
     _hold_components(kind, value)
     there = None if node is None else {child.name: child for child in node.children}
@@ -1078,7 +1095,7 @@ def _encode_choice(kind: Choice, value, opts: _Opts, node: Element | None = None
     if element is not None:  # an alternative of a later version, in a document (§8.6.3)
         return _written(element)
     raise Asn1Error(
-        f"{kind.name}: {chosen!r} is not an alternative; an unknown extension "
+        f"{kind.name}: {value_shown(chosen)} is not an alternative; an unknown extension "
         f"alternative arrives as raw XML on decode (8.6.3) and is not re-encodable"
     )
 
@@ -1301,7 +1318,8 @@ def _decode_real(node: Element, kind: Primitive) -> float | Decimal:
     text = _text(node, kind)
     if not _REALNUMBER.fullmatch(text):
         raise _wrong(node, kind, f"{text!r:.80} is not a realnumber (X.680 12.9)")
-    return binary64(text) if real_bases(kind.constraint) == {2} else base10_value(text)
+    base2 = real_bases(kind.constraint) == {2}
+    return _held_base(kind, binary64(text) if base2 else base10_value(text))
 
 
 def _bits(node: Element, kind: Asn1Type, text: str) -> BitString:

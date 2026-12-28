@@ -184,6 +184,7 @@ class _XdrPlan:
         self.names = {n: "T_" + _ident(n) for n in c.types}
         self.defs: list = []
         self.enum_ids: dict = {}  # (enum type path) -> {item name: xdr identifier}
+        self.enum_names: dict = {}  # (enum type path) -> {xdr identifier: item name}
         self.counter = 0
 
     def text(self) -> str:
@@ -235,6 +236,7 @@ class _XdrPlan:
     def enum_body(self, t: Enum, path: str, base: str) -> str:
         ids = {n: f"{base}_{_ident(n)}" for n, _ in t.items}
         self.enum_ids[path] = ids
+        self.enum_names[path] = {xdr_name: n for n, xdr_name in ids.items()}
         return "{ " + ", ".join(f"{ids[n]} = {v}" for n, v in t.items) + " }"
 
     def spec(self, t, path: str) -> str:
@@ -317,7 +319,7 @@ class _XdrPlan:
                     out[_ident(f.name)] = None
             return out
         if isinstance(t, Choice):
-            alt = next(f for f in t.alternatives if f.name == v[0])
+            alt = t.named(v[0])
             return (alt.id, self.to_xdr(alt.type, v[1], f"{path}.{alt.name}"))
         return v
 
@@ -332,8 +334,7 @@ class _XdrPlan:
             except UnicodeDecodeError:
                 raise ContractError(f"xdr: {path}: text that is not UTF-8") from None
         if isinstance(t, Enum):
-            back = {x: n for n, x in self.enum_ids[path].items()}
-            return back[v]
+            return self.enum_names[path][v]
         if isinstance(t, List):
             return [self.from_xdr(t.item, x, path + "[]") for x in v]
         if isinstance(t, Record):
@@ -552,7 +553,7 @@ class _ProtoPlan:
         out = P.Value(msg)
         t = self.c.resolve(t)
         if isinstance(t, Choice):
-            alt = next(f for f in t.alternatives if f.name == v[0])
+            alt = t.named(v[0])
             f = msg.by_name[_ident(alt.name)]
             out.set(f, self._field_value(pool, f, alt.type, v[1]))
             return out
@@ -580,7 +581,7 @@ class _ProtoPlan:
         if isinstance(r, List):
             return self._msg(pool, pool.message(f.type_name), self._wrap_record(r), {"value": v})
         if isinstance(r, Enum):
-            return dict(r.items)[v]
+            return r.numbers[v]
         return v
 
     def from_proto(self, name: str, raw):
@@ -629,10 +630,9 @@ class _ProtoPlan:
         if isinstance(r, List):
             return self._unmsg(self._wrap_record(r), x)["value"]
         if isinstance(r, Enum):
-            back = {num: n for n, num in r.items}
-            if x not in back:
+            if x not in r.names:
                 raise ContractError(f"protobuf: {x} is no item of the enumeration")
-            return back[x]
+            return r.names[x]
         return x
 
 

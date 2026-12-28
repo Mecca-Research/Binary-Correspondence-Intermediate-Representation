@@ -9,7 +9,8 @@
   "bcir.tests.test_transport:test_ci_runs_the_transport_gate",
   "bcir.tests.test_transport:test_http_is_served_and_asked_for_over_tcp_and_tls",
   "bcir.tests.test_transport:test_split_io_deadlines_and_resets_are_each_a_structured_ending",
-  "bcir.tests.test_transport:test_udp_and_io_uring_carry_datagrams"
+  "bcir.tests.test_transport:test_udp_and_io_uring_carry_datagrams",
+  "bcir.tests.test_http:test_a_line_is_held_to_the_rfcs_rule_by_an_automaton_as_by_its_chart"
  ],
  "faults": [
   {
@@ -347,6 +348,13 @@
    "new": "        if False:\n",
    "expects": "test_udp_and_io_uring_carry_datagrams",
    "path": "bcir/hosted/net/uring.py"
+  },
+  {
+   "label": "HT-37 a line held to the rule of a trailer's field whatever it is",
+   "old": "        name: native.Plan(g, name)\n",
+   "new": "        name: native.Plan(g, \"field-line\")\n",
+   "expects": "test_a_line_is_held_to_the_rfcs_rule_by_an_automaton_as_by_its_chart",
+   "path": "bcir/net/http.py"
   }
  ]
 }

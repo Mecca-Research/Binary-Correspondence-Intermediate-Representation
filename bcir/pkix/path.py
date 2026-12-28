@@ -2,9 +2,9 @@
 building, and the end-entity checks of a TLS server or client.
 
 `validate()` is §6.1's algorithm over one prospective path: basic certificate processing
-(§6.1.3), preparation for the next certificate (§6.1.4) and wrap-up (§6.1.5), with the
-valid-policy tree, name constraints over every name form, and the inhibit counters as the RFC
-states them. Signatures are verified by an IF-19 provider (`bcir.crypto`), and every
+(§6.1.3), preparation for the next certificate (§6.1.4) and wrap-up (§6.1.5), with name
+constraints over every name form, the inhibit counters as the RFC states them, and the
+valid-policy graph by which RFC 9618 replaces its tree. Signatures are verified by an IF-19 provider (`bcir.crypto`), and every
 verification's `Verified` record is part of the result: a path that validated says which
 implementation checked each signature and under which key policy.
 
@@ -34,6 +34,7 @@ from bcir.pkix.x509 import (
     Name,
     PkixError,
 )
+from bcir.refusals import Refusal, held
 
 #: Every way a path fails, and what it means.
 CODES = {
@@ -45,7 +46,7 @@ CODES = {
     "time": "a certificate is not valid at the validation time",
     "name-chaining": "a certificate's issuer is not the previous certificate's subject",
     "name-constraints": "a name is outside the permitted or inside the excluded subtrees",
-    "policy": "the valid-policy tree is empty where an explicit policy is required",
+    "policy": "no policy is valid where an explicit policy is required",
     "basic-constraints": "a certificate that issues is not a CA",
     "path-length": "the path is longer than a pathLenConstraint allows",
     "key-usage": "a key is used for something its key usage does not assert",
@@ -61,13 +62,13 @@ CODES = {
 SERVER_AUTH, CLIENT_AUTH, ANY_EKU = "1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2", "2.5.29.37.0"
 
 
-class PathError(Exception):
+class PathError(Refusal):
     def __init__(self, code: str, detail: str = "", index: int | None = None) -> None:
         if code not in CODES:
             raise ValueError(f"unknown path code {code!r}")
         super().__init__(f"{code}: {detail}")
         self.code = code
-        self.detail = detail
+        self.detail = held(detail)
         self.index = index
 
 
@@ -101,6 +102,7 @@ class Result:
     path: tuple = ()
     anchor: Certificate | None = None
     verified: tuple = ()
+    #: the user-constrained policies (RFC 9618 §5.6), as the first certificate of the path names them
     policies: frozenset = frozenset()
 
     def __bool__(self) -> bool:
@@ -278,44 +280,78 @@ def _names(cert: Certificate) -> list[GeneralName]:
     return names
 
 
-# --- the valid-policy tree ------------------------------------------------------------------
+# --- the valid-policy graph -----------------------------------------------------------------
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(eq=False)
 class _Node:
+    """A policy that is valid at one depth: what satisfies it in the next certificate, and the nodes that it stands under."""
+
     policy: str
-    qualifiers: tuple
-    expected: set
-    depth: int
-    parent: _Node | None = None
-    children: list = dataclasses.field(default_factory=list)
-
-    def add(self, policy: str, qualifiers: tuple, expected: set) -> _Node:
-        child = _Node(policy, qualifiers, expected, self.depth + 1, self)
-        self.children.append(child)
-        return child
+    expected: tuple
+    parents: list
 
 
-def _at(root: _Node | None, depth: int) -> list[_Node]:
-    if root is None:
-        return []
-    level = [root]
-    for _ in range(depth):
-        level = [c for n in level for c in n.children]
-    return level
+class _Graph:
+    """RFC 9618's graph in the place of RFC 5280's tree. The tree has a node for each way from its root to a policy, so where
+    each of two policies is mapped to both it doubles with every certificate (RFC 9618 §3.2). Here a depth has one node of a
+    policy, whatever it stands under, and the whole is no larger than the policies and the mappings of the path. A node that
+    leads to none of the last depth is passed over at the end, in `valid`, and not deleted at each step: what comes next is
+    decided by the nodes of the last depth alone."""
 
+    def __init__(self) -> None:
+        self.depths = [{ANY_POLICY: _Node(ANY_POLICY, (ANY_POLICY,), [])}]
 
-def _prune(root: _Node | None, depth: int) -> _Node | None:
-    """Delete every node above `depth` without children, repeatedly (§6.1.3 (d)(3))."""
-    if root is None:
-        return None
-    for d in range(depth - 1, -1, -1):
-        for node in _at(root, d):
-            if not node.children and node.parent is not None:
-                node.parent.children.remove(node)
-    if depth > 0 and not root.children:
-        return None
-    return root
+    def certificate(self, policies: tuple, any_policy: bool) -> bool:
+        """§6.1.3 (d): one more depth, of a certificate with `policies`, where anyPolicy counts if `any_policy`. Whether a
+        policy is valid still."""
+        above, here = self.depths[-1], {}
+        under: dict[str, list] = {}
+        for node in above.values():
+            for policy in node.expected:
+                under.setdefault(policy, []).append(node)
+        of_any = [above[ANY_POLICY]] if ANY_POLICY in above else None
+        for policy, _ in policies:
+            parents = under.get(policy) or of_any
+            if policy != ANY_POLICY and parents:
+                here[policy] = _Node(policy, (policy,), parents)
+        if any_policy and any(policy == ANY_POLICY for policy, _ in policies):
+            for policy, parents in under.items():
+                if policy not in here:
+                    here[policy] = _Node(policy, (policy,), parents)
+        self.depths.append(here)
+        return bool(here)
+
+    def mapped(self, mappings: tuple, allowed: bool) -> bool:
+        """§6.1.4 (b): the last depth under a certificate's policy mappings. Whether a policy is valid still."""
+        here = self.depths[-1]
+        said: dict[str, dict] = {}
+        for issuer_policy, subject_policy in mappings:
+            said.setdefault(issuer_policy, {})[subject_policy] = None
+        for policy, expected in said.items():
+            if not allowed:
+                here.pop(policy, None)
+            elif policy in here:
+                here[policy].expected = tuple(expected)
+            elif ANY_POLICY in here:
+                here[policy] = _Node(policy, tuple(expected), here[ANY_POLICY].parents)
+        return bool(here)
+
+    def valid(self, user: frozenset) -> frozenset:
+        """§6.1.5 (g): the user-constrained policies. A policy is named as it is where it stands under anyPolicy: what a later
+        certificate calls it, by a mapping, is that policy still."""
+        nodes = list(self.depths[-1].values())
+        found = {ANY_POLICY} & self.depths[-1].keys()
+        while nodes:
+            found.update(
+                n.policy
+                for n in nodes
+                if n.policy != ANY_POLICY and n.parents[0].policy == ANY_POLICY
+            )
+            nodes = list({id(p): p for n in nodes for p in n.parents}.values())
+        if ANY_POLICY in user:
+            return frozenset(found)
+        return frozenset(user if ANY_POLICY in found else user & found)
 
 
 # --- one path -------------------------------------------------------------------------------
@@ -383,7 +419,7 @@ def _validate(path: tuple, anchor: Certificate, inputs: Inputs, verifier: Verifi
     when = floor_time(inputs.time)
     _anchor_checks(anchor, when)
     # §6.1.2: initialization
-    tree: _Node | None = _Node(ANY_POLICY, (), {ANY_POLICY}, 0)
+    graph: _Graph | None = _Graph()
     constraints = Constraints()
     constraints.add(anchor)  # the anchor's own constraints (RFC 5937 §2): limbo and PKITS agree
     explicit_policy = 0 if inputs.initial_explicit_policy else n + 1
@@ -434,32 +470,16 @@ def _validate(path: tuple, anchor: Certificate, inputs: Inputs, verifier: Verifi
                 problem = constraints.check(name)
                 if problem:
                     raise PathError("name-constraints", f"certificate {i}: {problem}", i)
-        # (d), (e), (f): the valid-policy tree
-        if cert.policies is not None and tree is not None:
-            parents = _at(tree, i - 1)
-            any_qualifiers = None
-            for policy, qualifiers in cert.policies:
-                if policy == ANY_POLICY:
-                    any_qualifiers = qualifiers
-                    continue
-                matched = [p for p in parents if policy in p.expected]
-                if matched:
-                    for p in matched:
-                        p.add(policy, qualifiers, {policy})
-                else:
-                    for p in parents:
-                        if p.policy == ANY_POLICY:
-                            p.add(policy, qualifiers, {policy})
-            if any_qualifiers is not None and (inhibit_any > 0 or (not last and cert.self_issued)):
-                for p in parents:
-                    present = {c.policy for c in p.children}
-                    for expected in sorted(p.expected):
-                        if expected not in present:
-                            p.add(expected, any_qualifiers, {expected})
-            tree = _prune(tree, i)
-        elif cert.policies is None:
-            tree = None
-        if explicit_policy <= 0 and tree is None:
+        # (d), (e), (f): the valid-policy graph
+        if (
+            cert.policies is None
+            or graph is not None
+            and not graph.certificate(
+                cert.policies, inhibit_any > 0 or (not last and cert.self_issued)
+            )
+        ):
+            graph = None
+        if explicit_policy <= 0 and graph is None:
             raise PathError(
                 "policy",
                 f"certificate {i}: no valid policy where an explicit policy is required",
@@ -487,7 +507,8 @@ def _validate(path: tuple, anchor: Certificate, inputs: Inputs, verifier: Verifi
                 for issuer_policy, subject_policy in cert.policy_mappings:
                     if ANY_POLICY in (issuer_policy, subject_policy):
                         raise PathError("policy", f"certificate {i} maps anyPolicy (§6.1.4 (a))", i)
-                tree = _map_policies(tree, cert.policy_mappings, policy_mapping, i)
+                if graph is not None and not graph.mapped(cert.policy_mappings, policy_mapping > 0):
+                    graph = None
             working_issuer, working_key = cert.subject, cert.key
             if working_key is None:
                 raise PathError("unsupported", f"certificate {i}'s key: {cert.key_error}", i)
@@ -553,70 +574,12 @@ def _validate(path: tuple, anchor: Certificate, inputs: Inputs, verifier: Verifi
                 raise PathError(
                     "critical-extension", f"the end entity: {cert.unprocessed_critical}", i
                 )
-            tree = _intersect(tree, inputs.user_initial_policy_set, n)
-            if explicit_policy <= 0 and tree is None:
+            valid = (
+                graph.valid(inputs.user_initial_policy_set) if graph is not None else frozenset()
+            )
+            if explicit_policy <= 0 and not valid:
                 raise PathError("policy", "no valid policy in the user's initial policy set", i)
-    return frozenset(node.policy for node in _at(tree, n)) if tree is not None else frozenset()
-
-
-def _map_policies(tree: _Node | None, mappings: tuple, policy_mapping: int, i: int) -> _Node | None:
-    if tree is None:
-        return None
-    mapped: dict[str, set] = {}
-    for issuer_policy, subject_policy in mappings:
-        mapped.setdefault(issuer_policy, set()).add(subject_policy)
-    level = _at(tree, i)
-    for issuer_policy, targets in mapped.items():
-        nodes = [nd for nd in level if nd.policy == issuer_policy]
-        if policy_mapping > 0:
-            if nodes:
-                for nd in nodes:
-                    nd.expected = set(targets)
-            else:
-                any_nodes = [nd for nd in level if nd.policy == ANY_POLICY]
-                for nd in any_nodes:
-                    nd.parent.add(issuer_policy, nd.qualifiers, set(targets))
-        else:
-            for nd in nodes:
-                nd.parent.children.remove(nd)
-            tree = _prune(tree, i)
-            if tree is None:
-                return None
-            level = _at(tree, i)
-    return tree
-
-
-def _intersect(tree: _Node | None, user: frozenset, n: int) -> _Node | None:
-    """§6.1.5 (g): the valid-policy tree intersected with the user-initial-policy-set."""
-    if tree is None or ANY_POLICY in user:
-        return tree
-    # the valid_policy_node_set: nodes whose parent's valid_policy is anyPolicy
-    node_set = []
-    frontier = [tree]
-    while frontier:
-        nd = frontier.pop()
-        for c in nd.children:
-            if nd.policy == ANY_POLICY:
-                node_set.append(c)
-            if c.policy == ANY_POLICY:
-                frontier.append(c)
-    for nd in node_set:
-        if (
-            nd.policy != ANY_POLICY
-            and nd.policy not in user
-            and nd.parent is not None
-            and nd in nd.parent.children
-        ):
-            nd.parent.children.remove(nd)
-    leaves_any = [nd for nd in _at(tree, n) if nd.policy == ANY_POLICY]
-    if leaves_any:
-        present = {nd.policy for nd in node_set}
-        for leaf in leaves_any:
-            for policy in sorted(user):
-                if policy not in present:
-                    leaf.parent.add(policy, leaf.qualifiers, {policy})
-            leaf.parent.children.remove(leaf)
-    return _prune(tree, n)
+    return valid
 
 
 # --- revocation (§6.3, the subset this implementation processes) -----------------------------
@@ -759,12 +722,9 @@ def _dp_names(value, crl_issuer: Name) -> tuple:
     raise PkixError("unsupported", f"a distribution point name of the form {kind}")
 
 
-def _same_name(a: GeneralName, b: GeneralName) -> bool:
-    if a.kind != b.kind:
-        return False
-    if a.kind == "directoryName":
-        return a.value.matches(b.value)
-    return a.value == b.value
+def _spelled(name: GeneralName) -> tuple:
+    """What two names of a distribution point have alike if they are one."""
+    return name.kind, name.value.key if name.kind == "directoryName" else name.value
 
 
 def _cert_dps(cert: Certificate) -> list:
@@ -787,13 +747,14 @@ def _idp_covers(crl: Crl, cert: Certificate) -> bool:
     distribution point names, or, where the point names none, of its CRL issuers."""
     if crl.idp_names is None:
         return True
+    of_the_crl = set(map(_spelled, crl.idp_names))
     for names, issuers in _cert_dps(cert):
         candidates = (
             names
             if names is not None
             else (issuers or (GeneralName("directoryName", cert.issuer),))
         )
-        if any(_same_name(a, b) for a in crl.idp_names for b in candidates):
+        if not of_the_crl.isdisjoint(map(_spelled, candidates)):
             return True
     return False
 
@@ -977,6 +938,17 @@ def _aki_matches(cert: Certificate, issuer: Certificate) -> bool:
     )
 
 
+class Pool:
+    """Certificates by their subjects, for a search looks at those alone that may have issued what it has. Made once where many
+    certificates are looked up in it."""
+
+    def __init__(self, certificates) -> None:
+        self.certificates = tuple(certificates)
+        self.by_subject: dict[tuple, list] = {}
+        for cert in self.certificates:
+            self.by_subject.setdefault(cert.subject.key, []).append(cert)
+
+
 def verify(
     target: Certificate,
     intermediates,
@@ -986,12 +958,13 @@ def verify(
     role: Role = Role(),
     budget: int = 256,
 ) -> Result:
-    """Build the paths from `target` to one of `anchors` through `intermediates`, validate each in
-    turn, and check the end entity; the first path that holds, or the most telling refusal."""
+    """Build the paths from `target` to one of `anchors` through `intermediates` (certificates, or a `Pool` of them), validate
+    each in turn, and check the end entity; the first path that holds, or the most telling refusal."""
     verifier = Verifier(providers)
-    intermediates = [c for c in intermediates if c.der != target.der]
+    pool = intermediates if isinstance(intermediates, Pool) else Pool(intermediates)
     if inputs.revocation != "none" and not inputs.crl_signers:
-        inputs = dataclasses.replace(inputs, crl_signers=tuple(intermediates))
+        signers = tuple(c for c in pool.certificates if c.der != target.der)
+        inputs = dataclasses.replace(inputs, crl_signers=signers)
     if role.purpose is not None and inputs.purpose is None:
         inputs = dataclasses.replace(inputs, purpose=role.purpose)
     best: Result | None = None
@@ -1044,8 +1017,8 @@ def verify(
         seen = {c.der for c in chain}
         nexts = [
             c
-            for c in intermediates
-            if c.subject.matches(top.issuer) and c.der not in seen and _aki_matches(top, c)
+            for c in pool.by_subject.get(top.issuer.key, ())
+            if c.der not in seen and _aki_matches(top, c)
         ]
         if len(stack) + len(nexts) > 4 * budget:
             return Result(False, "budget", "the pool of intermediates is past the search budget")

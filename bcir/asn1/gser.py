@@ -68,6 +68,7 @@ from .values import (
     padding_set,
     real_violation,
     text_violation,
+    value_shown,
 )
 
 CANONICAL = False
@@ -170,7 +171,7 @@ def _write(kind, value, out: list, depth: int, held: bool = False) -> None:
         components = schema.flat_components(kind.components)
         unknown = schema.unknown_components(components, schema.require_components(kind, value))
         if unknown:
-            raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+            raise Asn1Error(f"{kind.name}: unknown component(s) {value_shown(unknown)}")
         value = schema.placed(kind, value, schema.TEXT)
         violation = schema.additions_violation(kind, value)
         violation = violation or _external_violation(kind, value)
@@ -207,7 +208,7 @@ def _write(kind, value, out: list, depth: int, held: bool = False) -> None:
                 out.append(f"{name}:")
                 _write(alt.type, inner_value, out, depth + 1, held)
                 return
-        raise Asn1Error(f"CHOICE has no alternative {name!r}")
+        raise Asn1Error(f"CHOICE has no alternative {value_shown(name)}")
     u = _universal(kind)
     if u in (3, 4):
         value = _octets(kind, value, depth)
@@ -266,7 +267,7 @@ def _enum_name(kind, number: int) -> str:
     for name, n in kind.enum_items():
         if n == number:
             return name
-    raise Asn1Error(f"{integer_text(number)} is no value of the enumeration")
+    raise Asn1Error(f"{value_shown(number)} is no value of the enumeration")
 
 
 # --- reading --------------------------------------------------------------------------------------
@@ -341,7 +342,7 @@ class _Reader:
             for alt in kind.alternatives:
                 if alt.name == name:
                     return (name, self.value(alt.type, depth + 1))
-            self.fail(f"CHOICE has no alternative {name!r}")
+            self.fail(f"CHOICE has no alternative {name!r:.80}")
         read = self.primitive(kind)
         if _universal(kind) in (3, 4) and schema.own_contents(kind):
             return self.contents(kind, read, depth)
@@ -412,7 +413,7 @@ class _Reader:
             name = self.ident()
             if name not in names:
                 self.i = start
-                self.fail(f"{kind.name} has no component {name!r}")
+                self.fail(f"{kind.name} has no component {name!r:.80}")
             k = names.index(name)
             if name in out:
                 self.i = start
@@ -487,7 +488,7 @@ class _Reader:
             for n, number in kind.enum_items():
                 if n == name:
                     return number
-            self.fail(f"{name!r} is no identifier of the enumeration")
+            self.fail(f"{name!r:.80} is no identifier of the enumeration")
         if u in _STRINGS:
             start, text = self.i, self.string()
             problem = text_violation(u, text)

@@ -34,9 +34,12 @@ this profile's bound -- and the tests hold that those are the only places the tw
 
 from __future__ import annotations
 
+import functools
 import re
 import struct
 from dataclasses import dataclass, field
+
+from bcir.refusals import Refusal, read_number, value_shown
 
 MAX_DEPTH = 64
 #: The bound a `<>` (unbounded) length takes in this profile: a control message is small.
@@ -46,7 +49,10 @@ MAX_ITEMS = 1 << 20
 _U32 = (1 << 32) - 1
 
 
-class XdrError(ValueError):
+MAX_NUMBER = 1024  # the characters of a constant, a bound of BCIR's own
+
+
+class XdrError(Refusal, ValueError):
     """An XDR text, a value or octets refused."""
 
 
@@ -61,6 +67,14 @@ class Base:
 @dataclass(frozen=True)
 class Enum:
     items: tuple  # (identifier, value)
+
+    @functools.cached_property
+    def numbers(self) -> dict:
+        return dict(self.items)
+
+    @functools.cached_property
+    def names(self) -> dict:
+        return {n: name for name, n in reversed(self.items)}  # of two for one value the first
 
 
 @dataclass(frozen=True)
@@ -98,6 +112,14 @@ class Union:
     cases: tuple  # (case value, (name or None, type))
     default: object  # (name or None, type) or None
 
+    @functools.cached_property
+    def _arms(self) -> dict:
+        return dict(self.cases)
+
+    def arm(self, number: int):
+        """The arm that a discriminant of this value selects: (name or None, type), or None."""
+        return self._arms.get(number, self.default)
+
 
 @dataclass(frozen=True)
 class Ref:
@@ -109,15 +131,22 @@ class Schema:
     types: dict = field(default_factory=dict)
     consts: dict = field(default_factory=dict)
 
+    ends: dict = field(default_factory=dict, repr=False, compare=False)  # what `resolve` has found
+
     def resolve(self, t):
-        seen = set()
+        """The type at the end of a chain of typedefs, which is walked once."""
+        way: dict = {}
         while isinstance(t, Ref):
+            if t.name in self.ends:
+                t = self.ends[t.name]
+                break
             if t.name not in self.types:
                 raise XdrError(f"{t.name} is not a defined type")
-            if t.name in seen:
+            if t.name in way:
                 raise XdrError(f"a typedef cycle through {t.name}")
-            seen.add(t.name)
+            way[t.name] = None
             t = self.types[t.name]
+        self.ends.update(dict.fromkeys(way, t))
         return t
 
 
@@ -149,7 +178,8 @@ def _tokens(text: str) -> list:
                 raise XdrError(
                     f"line {line}: {t}{text[m.end()]!r}... is no XDR constant (RFC 4506 §6.2)"
                 )
-            v = int(t[2:], 16) if t.startswith("0x") else int(t, 8) if t.startswith("0") else int(t)
+            base = 16 if t.startswith("0x") else 8 if t.startswith("0") else 10
+            v = read_number(t, XdrError, f"line {line}: ", MAX_NUMBER, base)
             out.append(("num", v, line))
         elif m.group(3):
             out.append(("p", m.group(3), line))
@@ -269,12 +299,7 @@ class _Parser:
             n = self.value()
             if not -(1 << 31) <= n < 1 << 31:
                 raise XdrError(f"{name} = {n} is outside a signed 32-bit enum (RFC 4506 §4.3)")
-            if (
-                any(name == x for x, _ in items)
-                or name in self.items
-                or name in self.s.consts
-                or name in self.s.types
-            ):
+            if name in self.items or name in self.s.consts or name in self.s.types:
                 raise XdrError(f"{name} is defined twice (RFC 4506 §6.4 (3): one name space)")
             items.append((name, n))
             self.items[name] = n
@@ -291,18 +316,18 @@ class _Parser:
     def struct_body(self) -> Struct:
         self.nest()
         self.take("p", "{")
-        fields = []
+        fields: dict = {}
         while True:
             name, t = self.declaration()
             if name is None:
                 self.fail("a named struct member (void is no member)")
             self.take("p", ";")
-            if any(name == x for x, _ in fields):
+            if name in fields:
                 raise XdrError(f"member {name} is declared twice")
-            fields.append((name, t))
+            fields[name] = t
             if self.opt("}"):
                 self.depth -= 1
-                return Struct(tuple(fields))
+                return Struct(tuple(fields.items()))
 
     def union_body(self) -> Union:
         self.nest()
@@ -311,7 +336,7 @@ class _Parser:
         dname, dtype = self.declaration()
         self.take("p", ")")
         self.take("p", "{")
-        cases = []
+        cases: dict = {}
         default = None
         while True:
             if self.opt("default"):
@@ -331,22 +356,23 @@ class _Parser:
             arm = self.declaration()
             self.take("p", ";")
             for v in values:
-                if any(v == c for c, _ in cases):
+                if v in cases:
                     raise XdrError(f"case {v} appears twice in one union")
-                cases.append((v, arm))
+                cases[v] = arm
         if not cases:
             raise XdrError("a union has at least one case (RFC 4506 §6.3)")
-        arms = {id(a): a for _, a in cases}
+        arms = {id(a): a for a in cases.values()}
         names = (
             [dname]
             + [a[0] for a in arms.values() if a[0] is not None]
             + ([default[0]] if default and default[0] else [])
         )
-        dup = next((n for n in names if names.count(n) > 1), None)
+        seen: set = set()
+        dup = next((n for n in names if n in seen or seen.add(n)), None)
         if dup is not None:
             raise XdrError(f"{dup} is declared twice in one union (RFC 4506 §6.4 (4))")
         self.depth -= 1
-        return Union(dname, dtype, tuple(cases), default)
+        return Union(dname, dtype, tuple(cases.items()), default)
 
     def type_spec(self):
         k, v, _ = self.peek()
@@ -412,26 +438,17 @@ def parse(text: str) -> Schema:
     s = _Parser(text).spec()
     for name, t in s.types.items():
         _check(s, t, set())
-    for name, body in s.types.items():
-        _embeds(s, body, name, set())
+    _hold_finite(s)
     return s
 
 
-def _embeds(s: Schema, t, root: str, visited: set) -> None:
-    """Refuse a type that contains itself other than through optional data or a variable-length
-    array: it has no finite value, and the C rpcgen writes for it would not compile. An explicit
-    stack: a chain of typedefs is as long as its text."""
+def _embedded(t):
+    """The names of the types that each value of `t` has a value of within it."""
     stack = [t]
     while stack:
         t = stack.pop()
         if isinstance(t, Ref):
-            if t.name == root:
-                raise XdrError(
-                    f"{root} contains itself other than through optional data or a variable-length array"
-                )
-            if t.name not in visited:
-                visited.add(t.name)
-                stack.append(s.types[t.name])
+            yield t.name
         elif isinstance(t, Array) and t.fixed is not None:
             stack.append(t.item)
         elif isinstance(t, Struct):
@@ -440,6 +457,30 @@ def _embeds(s: Schema, t, root: str, visited: set) -> None:
             stack.extend(a[1] for _, a in t.cases)
             if t.default is not None:
                 stack.append(t.default[1])
+
+
+def _hold_finite(s: Schema) -> None:
+    """Refuse a type that contains itself other than through optional data or a variable-length
+    array: it has no finite value, and the C rpcgen writes for it would not compile. Each type is
+    looked into once, however many lead to it, and by an explicit stack: a chain of typedefs is as
+    long as its text."""
+    done: set = set()
+    for name in s.types:
+        if name in done:
+            continue
+        way, stack = {name: None}, [_embedded(s.types[name])]
+        while stack:
+            inner = next(stack[-1], None)
+            if inner is None:
+                stack.pop()
+                done.add(way.popitem()[0])
+            elif inner in way:
+                raise XdrError(
+                    f"{inner} contains itself other than through optional data or a variable-length array"
+                )
+            elif inner not in done:
+                way[inner] = None
+                stack.append(_embedded(s.types[inner]))
 
 
 def _check(s: Schema, t, seen: set) -> None:
@@ -578,23 +619,22 @@ def _enc(s: Schema, t, v, out: bytearray, p: Profile, depth: int) -> None:
             return
         if t.name in ("float", "double"):
             if not isinstance(v, (int, float)) or isinstance(v, bool):
-                raise XdrError(f"{v!r} is no {t.name}")
+                raise XdrError(f"{value_shown(v)} is no {t.name}")
             try:
                 out += _float_bits(float(v)) if t.name == "float" else struct.pack(">d", float(v))
             except OverflowError:
-                raise XdrError(f"{v!r} is past binary64's range") from None
+                raise XdrError(f"{value_shown(v)} is past binary64's range") from None
             return
         lo, hi, fmt = _RANGES[t.name]
         if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
-            raise XdrError(f"{v!r} is outside {t.name}")
+            raise XdrError(f"{value_shown(v)} is outside {t.name}")
         out += struct.pack(fmt, v)
         return
     if isinstance(t, Enum):
-        for name, n in t.items:
-            if name == v:
-                out += struct.pack(">i", n)
-                return
-        raise XdrError(f"{v!r} is not an identifier of the enum")
+        if not isinstance(v, str) or v not in t.numbers:
+            raise XdrError(f"{value_shown(v)} is not an identifier of the enum")
+        out += struct.pack(">i", t.numbers[v])
+        return
     if isinstance(t, Opaque):
         b = bytes(v) if isinstance(v, (bytes, bytearray)) else None
         if b is None:
@@ -651,9 +691,11 @@ def _enc(s: Schema, t, v, out: bytearray, p: Profile, depth: int) -> None:
         disc = s.resolve(t.disc)
         _enc(s, disc, d, out, p, depth + 1)
         n = _disc_number(disc, d)
-        arm = next((a for c, a in t.cases if c == n), t.default)
+        arm = t.arm(n)
         if arm is None:
-            raise XdrError(f"discriminant {d!r} selects no arm and the union has no default")
+            raise XdrError(
+                f"discriminant {value_shown(d)} selects no arm and the union has no default"
+            )
         _enc(s, arm[1], x, out, p, depth + 1)
         return
     raise XdrError(f"no XDR form for {type(t).__name__}")
@@ -661,7 +703,7 @@ def _enc(s: Schema, t, v, out: bytearray, p: Profile, depth: int) -> None:
 
 def _disc_number(disc, d) -> int:
     if isinstance(disc, Enum):
-        return dict(disc.items)[d]
+        return disc.numbers[d]
     if isinstance(d, bool):
         return int(d)
     return d
@@ -718,9 +760,8 @@ class _Reader:
         if isinstance(t, Enum):
             at = self.i
             n = struct.unpack(">i", self.take(4))[0]
-            for name, m in t.items:
-                if m == n:
-                    return name
+            if n in t.names:
+                return t.names[n]
             self.i = at
             self.fail(f"{n} is no value of the enum (RFC 4506 §4.3)")
         if isinstance(t, Opaque):
@@ -783,7 +824,7 @@ class _Reader:
             at = self.i
             d = self.read(disc, depth + 1)
             n = _disc_number(disc, d)
-            arm = next((a for c, a in t.cases if c == n), t.default)
+            arm = t.arm(n)
             if arm is None:
                 self.i = at
                 self.fail(

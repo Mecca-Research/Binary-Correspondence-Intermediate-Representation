@@ -1064,6 +1064,27 @@ def with_a_name_of(length: int):
         yield what, "M", module(["Q ::= NULL", made]), f"3:{made.index(name) + 1}"
 
 
+#: Where a number stands, and what one begins and ends with: a decimal point and an exponent are characters of a
+#: realnumber (X.680 12.9), and the minus sign before a number is not one of the number's.
+_NUMBERED = {
+    "a bound": ("", "", "T ::= INTEGER (0..{})"),
+    "a bound below 0": ("", "", "T ::= INTEGER (-{}..0)"),
+    "a tag": ("", "", "T ::= [{}] NULL"),
+    "an item's number": ("", "", "T ::= ENUMERATED {{ a({}) }}"),
+    "a value": ("", "", "v INTEGER ::= {}"),
+    "a realnumber with a decimal point": ("1.", "", "T ::= REAL (0..{})"),
+    "a realnumber with an exponent": ("", "E5", "T ::= REAL (0..{})"),
+}
+
+
+def with_a_number_of(length: int):
+    """Modules with a number of so many characters: what it is, the text, and where in it the number is."""
+    for what, (begin, end, line) in _NUMBERED.items():
+        number = begin + "9" * (length - len(begin + end)) + end
+        made = line.format(number)
+        yield what, module(["Q ::= NULL", made]), f"3:{made.index(number) + 1}"
+
+
 def _many(count: int, one, between: str = ", ") -> str:
     """`one` for each of `count` numbers of four digits, so that the text grows by as much for each."""
     return between.join(one(k) for k in range(1000, 1000 + count))

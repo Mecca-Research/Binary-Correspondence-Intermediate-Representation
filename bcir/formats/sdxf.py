@@ -42,6 +42,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+from bcir.refusals import Refusal, value_shown
+
 MAX_DEPTH = 64
 MAX_LENGTH = (1 << 24) - 1
 #: The octets one decode may decompress in all. Each compressed chunk declares at most 2**24-1, but
@@ -53,7 +55,7 @@ _NAMES = ("pending", "structure", "bit string", "numeric", "character", "float",
 COMPRESSED, ENCRYPTED, SHORT, ARRAY, RESERVED = 0x10, 0x08, 0x04, 0x02, 0x01
 
 
-class SdxfError(ValueError):
+class SdxfError(Refusal, ValueError):
     """Octets refused, or a chunk with no SDXF form."""
 
 
@@ -71,8 +73,8 @@ class Chunk:
             object.__setattr__(self, "width", self.width or 8)
             if self.width not in (4, 8):
                 raise SdxfError(f"a float is 4 or 8 octets, not {self.width}")
-        if not 1 <= self.id <= 0xFFFF:
-            raise SdxfError(f"chunk ID {self.id} is outside 1..65535 (RFC 3072 §2.1)")
+        if not isinstance(self.id, int) or not 1 <= self.id <= 0xFFFF:
+            raise SdxfError(f"chunk ID {value_shown(self.id)} is outside 1..65535 (RFC 3072 §2.1)")
         if self.type not in range(7):
             raise SdxfError(f"data type {self.type} is reserved (RFC 3072 §2.5)")
 
@@ -147,7 +149,7 @@ def _int_bytes(v: int) -> bytes:
     for n in (1, 2, 4, 8):
         if -(1 << (8 * n - 1)) <= v < 1 << (8 * n - 1):
             return v.to_bytes(n, "big", signed=True)
-    raise SdxfError(f"numeric {v} does not fit 8 octets")
+    raise SdxfError(f"numeric {value_shown(v)} does not fit 8 octets")
 
 
 def _element(c: Chunk, v) -> bytes:

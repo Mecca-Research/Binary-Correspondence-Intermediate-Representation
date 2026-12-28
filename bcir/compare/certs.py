@@ -29,11 +29,10 @@ pyca/cryptography's verification -- a third reading, so that neither driver is h
 
 from __future__ import annotations
 
-import base64
-import binascii
-import re
 import struct
 import warnings
+
+from bcir.pkix.pem import PemError, blocks
 
 from .schema import FOLD_INIT, _fold_bytes, _mix
 
@@ -51,24 +50,21 @@ CORPUS = {
 AT = 20261220000000
 #: The codecs, by harness name.
 CODECS = ("bcir-der", "openssl-x509")
-_PEM = re.compile(r"-----BEGIN CERTIFICATE-----\r?\n(.*?)-----END CERTIFICATE-----", re.S)
 
 
 class CertError(Exception):
-    """A bundle that holds no certificate, a block that is no base64, or no provider to verify
+    """A bundle that holds no certificate, one whose blocks are not RFC 7468's, or no provider to verify
     the reference's signatures with."""
 
 
 def certificates(pem: bytes) -> list[bytes]:
-    """The DER certificates of a PEM bundle, in its order; a block that is no strict base64 is
-    refused, and so is a bundle with none."""
-    text = pem.decode("ascii")
-    out = []
-    for block in _PEM.findall(text):
-        try:
-            out.append(base64.b64decode("".join(block.split()), validate=True))
-        except binascii.Error as exc:
-            raise CertError(f"certificate {len(out)}: no base64: {exc}") from None
+    """The DER certificates of a PEM bundle, in its order; a text whose blocks are none of RFC 7468's is
+    refused, and so is a bundle without a certificate."""
+    try:
+        found = blocks(pem.decode("ascii"))
+    except PemError as exc:
+        raise CertError(str(exc)) from None
+    out = [octets for label, octets in found if label == "CERTIFICATE"]
     if not out:
         raise CertError("the bundle holds no certificate")
     return out
@@ -421,8 +417,8 @@ def driver_source(codec: str) -> tuple[str, dict]:
         return head + body + main, {"links": ()}
     if codec != "bcir-der":
         raise CertError(f"no certificate codec {codec!r}")
-    from bcir.asn1.cgen_der import DER
     from bcir.asn1.cgen import generate
+    from bcir.asn1.cgen_der import DER
     from bcir.pkix import modules
 
     types = modules.compiled()["PKIX1Explicit-2009"].types

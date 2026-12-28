@@ -1067,6 +1067,21 @@ FIELDS = (
         "v: a bstring or hstring is not a value of KLT&T, which is `Type : Value` (X.681 14.6)",
     ),
     ("14.6", _KLT + "v KLT.&T ::= OBJECT IDENTIFIER : {1 2 3}", None),
+    # a SET's value has its components in the order of their tags, and none that has the value of its DEFAULT
+    (
+        "14.6",
+        _KLT
+        + "T ::= SEQUENCE { a [0] KLT.&T DEFAULT SET { w [APPLICATION 4] NULL, x [2] INTEGER DEFAULT 5, "
+        "y [1] BOOLEAN, z CHOICE { p [5] NULL, q [0] NULL } } : { x 5, y TRUE, w NULL, z q : NULL } }",
+        None,
+    ),
+    (
+        "14.6",
+        _KLT
+        + "T ::= SEQUENCE { a [0] KLT.&T DEFAULT SEQUENCE { l SET OF INTEGER DEFAULT { 2, 1 }, "
+        "m INTEGER DEFAULT 5 } : { l { 1, 2 }, m 7 } }",
+        None,
+    ),
     (
         "14.6",
         _KLN + "T ::= KLN.&n\nv T ::= INTEGER : 5",

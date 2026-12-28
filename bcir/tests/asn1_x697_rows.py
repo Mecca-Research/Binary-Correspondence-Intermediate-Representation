@@ -456,8 +456,12 @@ ROWS = (
         '{"value":"A0","length":4}',
         '{"value":"A000","length":12}',
     )),
+    # A number of bits outside of the effective size constraint, which is one range (7.2.8), no sender writes.
     Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (2 | 5..8))", BitString(b"\xa0", 3), '{"value":"A0","length":5}', (
         '{"value":"A0","length":3}',
+    ), (
+        ('{"value":"A000","length":12}', "12 bits, and the effective size constraint is SIZE (2..8)"),
+        ('{"value":"80","length":1}', "1 bits, and the effective size constraint is SIZE (2..8)"),
     )),
     # A SIZE with a marker is not seen (7.2.2 g), so the text is the one that a version with other additions has.
     Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (4, ...))", BitString(b"\xa0", 4), '{"value":"A0","length":3}', (
@@ -1000,13 +1004,31 @@ NO_VALUE = (
         "24.2",
         "T ::= BIT STRING (SIZE (10))",
         BitString(b"\x55", 0),
-        "fixes the length at 10 bits, got 8",
+        "8 bits, and the effective size constraint is SIZE (10)",
+    ),
+    NoValue(
+        "24.3",
+        "T ::= BIT STRING (SIZE (2..4))",
+        BitString(b"\x80", 7),
+        "is SIZE (2..4) (X.697 24.1)",
+    ),
+    NoValue(
+        "24.3",
+        "T ::= BIT STRING (SIZE (2..4))",
+        BitString(b"\xf8", 3),
+        "is SIZE (2..4) (X.697 24.1)",
+    ),
+    NoValue(
+        "24.3",
+        "T ::= BIT STRING { a(0), e(4) } (SIZE (2..4))",
+        BitString(b"\x08", 3),
+        "is SIZE (2..4)",
     ),
     NoValue(
         "24.2",
         "T ::= BIT STRING (SIZE (4)) (SIZE (4, ...))",
         BitString(b"\xa0", 3),
-        "fixes the length at 4 bits",
+        "5 bits, and the effective size constraint is SIZE (4)",
     ),
     NoValue(
         "37.2",

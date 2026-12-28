@@ -95,6 +95,7 @@ from .constraints import (
     ValueRange,
     effective_size_constraint,
     size_carrying,
+    size_violation,
     sizes_seen,
     types_in,
 )
@@ -169,6 +170,7 @@ from .values import (
     real_violation,
     text_violation,
     trimmed_bits,
+    value_shown,
     widened_bits,
 )
 
@@ -860,7 +862,7 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
         )
     if isinstance(value, str):
         if value not in {name for name, _n in items}:
-            raise Asn1Error(f"{kind.name}: {value!r} is not an enumeration identifier")
+            raise Asn1Error(f"{kind.name}: {value!r:.80} is not an enumeration identifier")
         return value
     if isinstance(value, bool) or not isinstance(value, int):
         raise Asn1Error(f"{kind.name}: expected int or str, got {type(value).__name__}")
@@ -868,7 +870,7 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
         if number == value:
             return name
     raise Asn1Error(
-        f"{kind.name}: {integer_text(value)} names no enumeration item, and 22.1 gives an enumerated "
+        f"{kind.name}: {value_shown(value)} names no enumeration item, and 22.1 gives an enumerated "
         f"value no numeric spelling"
     )
 
@@ -1012,12 +1014,8 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         # seen (§7.2.2 g), so that a version of the type with other additions writes the value as this one does.
         short = trimmed_bits(value)
         value = widened_bits(short, size_carrying(sizes_seen(kind.constraint), short.bit_length))
+    _hold_size(kind, value.bit_length)
     if low is not None and low == high:  # §24.1 a) -> §24.2
-        if value.bit_length != low:
-            raise Asn1Error(
-                f"{kind.name}: the effective size constraint fixes the length at {low} "
-                f"bits, got {value.bit_length} (24.2)"
-            )
         return _string(_hex(bytes(value.octets)))
     # §24.3: a JSON object carrying the octets and the true bit length.
     return (
@@ -1031,6 +1029,14 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         + _integer(value.bit_length, kind.name)
         + "}"
     )
+
+
+def _hold_size(kind: Primitive, bits: int) -> None:
+    """A BIT STRING is held to its effective size constraint (§7.2.8) by the encoder and by the decoder: what no
+    encoder writes no decoder reads. The sizes of the other types are not seen here (§7.2.2 h)."""
+    problem = size_violation(kind.constraint, bits, "bits")
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem} (X.697 24.1)")
 
 
 def _bitstring_size(kind: Primitive) -> tuple[int | None, int | None]:
@@ -1088,7 +1094,7 @@ def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
     components = _flatten(kind.components)
     unknown = unknown_components(components, value)
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+        raise Asn1Error(f"{kind.name}: unknown component(s) {value_shown(unknown)}")
     _hold_components(kind, value)
     if _instruction(opts, kind, Array) is not None:
         return _encode_array(kind, value, opts, node)  # §27.1 -> §27.2
@@ -1220,7 +1226,7 @@ def _encode_object_map(kind: SetOf, value, opts: "_Opts", node=None) -> str:
         item = placed(of, require_components(of, item), TEXT)
         unknown = unknown_components(both, item)
         if unknown:
-            raise Asn1Error(f"{of.name}: unknown component(s) {unknown}")
+            raise Asn1Error(f"{of.name}: unknown component(s) {value_shown(unknown)}")
         for comp in both:
             if comp.name not in item:
                 raise Asn1Error(f"{of.name}: component {comp.name!r} is mandatory")
@@ -1253,7 +1259,7 @@ def _encode_choice(kind: Choice, value, opts: "_Opts", node=None) -> str:
                 + _encode(alt.type, payload, opts, node)
                 + "}"
             )
-    raise Asn1Error(f"{kind.name}: {chosen!r} is not an alternative")
+    raise Asn1Error(f"{kind.name}: {value_shown(chosen)} is not an alternative")
 
 
 def _encode_open_type(kind: OpenType, value, opts: "_Opts", node=None) -> str:
@@ -1386,9 +1392,9 @@ def _members(node, kind, clause: str) -> dict:
     members = _want(node, _Object, kind, "a JSON object", clause).members
     named = dict(members)
     if len(named) != len(members):
-        names = [name for name, _item in members]
-        twice = next(name for name in named if names.count(name) > 1)
-        raise Asn1Error(f"JER: member {twice!r} appears more than once in one object")
+        seen: set = set()
+        twice = next(name for name, _item in members if name in seen or seen.add(name))
+        raise Asn1Error(f"JER: member {twice!r:.80} appears more than once in one object")
     return named
 
 
@@ -1466,7 +1472,7 @@ def _describe(node) -> str:
     if isinstance(node, bool):
         return f"the JSON token {'true' if node else 'false'}"
     if isinstance(node, _Raw):
-        return f"the JSON number {node.text}"
+        return f"the JSON number {node.text:.80}"
     if isinstance(node, str):
         return "a JSON string"
     if isinstance(node, list):
@@ -1480,7 +1486,7 @@ def _decode_integer(node, kind) -> int:
     if "." in text or "e" in text or "E" in text:
         raise Asn1Error(
             f"{kind.name}: 21 requires an integer to be a JSON number with no fractional part "
-            f"and no exponent; got {text}"
+            f"and no exponent; got {text:.80}"
         )
     return decimal_integer(text)
 
@@ -1491,7 +1497,9 @@ def _decode_real(node, kind: Primitive) -> float | Decimal:
     only = _one_base(kind)
     if isinstance(node, str):
         if node not in _SPECIAL_REALS:
-            raise Asn1Error(f"{kind.name}: {node!r} is not one of Table 2's special real values")
+            raise Asn1Error(
+                f"{kind.name}: {node!r:.80} is not one of Table 2's special real values"
+            )
         return _SPECIAL_REALS[node]
     if isinstance(node, _Object):  # §23.4
         if only:
@@ -1503,7 +1511,7 @@ def _decode_real(node, kind: Primitive) -> float | Decimal:
         if list(members) != ["base10Value"]:
             raise Asn1Error(
                 f"{kind.name}: 23.4 gives a real object exactly one member named "
-                f'"base10Value"; got {sorted(members)}'
+                f'"base10Value"; got {value_shown(sorted(members))}'
             )
         written = _want(members["base10Value"], _Raw, kind, "a JSON number", "23.4").text
         value = base10_value(written)
@@ -1531,14 +1539,14 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         name = _want(node, str, kind, "a JSON string", "22.1")
         if not kind.enum_items():
             raise Asn1Error(
-                f"{kind.name}: ENUMERATED has no enumeration, so {name!r} cannot be "
+                f"{kind.name}: ENUMERATED has no enumeration, so {name!r:.80} cannot be "
                 f"mapped to a value (22.2)"
             )
         text = _instruction(opts, kind, Text)  # §22.2
         for item, number in kind.enum_items():
             if (text.applied(item) if text else item) == name:
                 return number
-        raise Asn1Error(f"{kind.name}: {name!r} is not an enumeration identifier")
+        raise Asn1Error(f"{kind.name}: {name!r:.80} is not an enumeration identifier")
 
     if universal == Universal.REAL:  # §23
         return _held_real(kind, _decode_real(node, kind))
@@ -1654,7 +1662,7 @@ def _member_containing(node: _Object, kind: Primitive):
     if list(members) != ["containing"]:
         raise Asn1Error(
             f"{kind.name}: 25.4 gives a contents-constrained value exactly one member "
-            f'named "containing"; got {sorted(members)}'
+            f'named "containing"; got {value_shown(sorted(members))}'
         )
     return members["containing"]
 
@@ -1694,7 +1702,7 @@ def _decode_bits(node, kind: Primitive) -> BitString:
         if sorted(members) != ["length", "value"]:
             raise Asn1Error(
                 f"{kind.name}: 24.3 gives a variable-size bitstring the members "
-                f'"value" and "length"; got {sorted(members)}'
+                f'"value" and "length"; got {value_shown(sorted(members))}'
             )
         if low is not None and low == high:
             raise Asn1Error(
@@ -1708,6 +1716,7 @@ def _decode_bits(node, kind: Primitive) -> BitString:
                 f'{kind.name}: "length" of {bits} bits does not match '
                 f'{len(octets)} octet(s) of "value" (24.3)'
             )
+        _hold_size(kind, bits)
         return _jer_bits(octets, len(octets) * 8 - bits, kind)
     text = _want(node, str, kind, "a JSON string", "24.2")  # §24.2
     if low is None or low != high:
@@ -1749,7 +1758,7 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
                 continue  # §27.3.4: absent, as it is from every value (X.680 36.5, 44.5)
             if not kind.extensible:
                 raise Asn1Error(
-                    f"{kind.name}: member {name!r} matches no component, and the type carries "
+                    f"{kind.name}: member {name!r:.80} matches no component, and the type carries "
                     f"no extension marker"
                 )
             # JSON tells where a member that this version does not name ends. A `null` one may be a
@@ -1964,7 +1973,7 @@ def _decode_choice(node, kind: Choice, opts: "_Opts") -> tuple:
     for alt in _flatten(kind.alternatives):
         if _member_name(opts, alt) == name:
             return (alt.name, _decode(item, alt.type, opts))
-    raise Asn1Error(f"{kind.name}: {name!r} matches no alternative")
+    raise Asn1Error(f"{kind.name}: {name!r:.80} matches no alternative")
 
 
 def _decode_unwrapped(node, kind: Choice, opts: "_Opts") -> tuple:
@@ -1978,7 +1987,7 @@ def _decode_unwrapped(node, kind: Choice, opts: "_Opts") -> tuple:
     what = _describe(node)
     if len(alternatives) > 1:
         there = {name for name, _item in node.members}
-        what += f" with the members {sorted(there)}"
+        what += f" with the members {value_shown(sorted(there))}"
         alternatives = [alt for alt in alternatives if _is_of(there, alt, opts)]
     if not alternatives:
         raise Asn1Error(

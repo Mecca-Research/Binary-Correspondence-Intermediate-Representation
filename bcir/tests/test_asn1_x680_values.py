@@ -264,8 +264,8 @@ K ::= CLASS { &T }"""
     inner = {"a": 5, "l": [1, 9], "s": "a"}
     given = {"s": inner, "c": ("x", 1), "p": inner, "k": bytes.fromhex("0101ff")}
     unknown = (
-        '.p: S: the value is within (WITH COMPONENTS {..., s (PATTERN "a*" ^ SIZE (1..3))}) only if '
-        f'PATTERN "a*" admits it, which {_UNKNOWN}'
+        '.p: S: whether the value is within (WITH COMPONENTS {..., s (PATTERN "a*" ^ SIZE (1..3))}) turns on '
+        f'PATTERN "a*", which {_UNKNOWN}'
     )
     assert violations(kind, given) == [unknown]
     for name, value, words in (

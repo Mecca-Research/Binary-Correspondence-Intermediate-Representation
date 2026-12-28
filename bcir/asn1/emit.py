@@ -33,9 +33,12 @@ from __future__ import annotations
 
 import enum
 
+from .codec import require_null
 from .encode_plan import EncodeNode, EncodePlan
 from .oer import decode_tag, encode_tag
+from .schema import unknown_components
 from .tags import Asn1Error, Tag, TagClass, Universal, tag_groups
+from .values import value_shown
 
 
 class EmitRules(enum.Enum):
@@ -143,12 +146,38 @@ def flatten_value(node: EncodeNode, value, path: str = "") -> bytes:
     return bytes(writer.out)
 
 
+#: What a value of each kind of node is in Python, and what a refusal calls it.
+_GIVEN_AS = {
+    "boolean": (bool, "bool"),
+    "integer": (int, "int"),
+    "enumerated": (int, "int"),
+    "octetstring": ((bytes, bytearray), "bytes"),
+    "string": (str, "str"),
+    "oid": (tuple, "a tuple of arcs"),
+    "sequence": (dict, "a dict"),
+    "sequence-of": ((list, tuple), "a list"),
+}
+
+
+def _hold_kind(node: EncodeNode, value, path: str) -> None:
+    """The stream says nothing of the Python value it was made of, so what no other encoder takes is refused
+    before it is written: `int()` made an INTEGER of 1.7 and of "1", `bytes()` five octets of 5, a BOOLEAN was
+    whether there was anything, and a SEQUENCE without the component that its name was misspelt of."""
+    if node.kind == "null":
+        require_null(value, path)
+    elif node.kind in _GIVEN_AS:
+        given, called = _GIVEN_AS[node.kind]
+        if not isinstance(value, given) or (given is int and isinstance(value, bool)):
+            raise Asn1Error(f"{path}: expected {called}, got {type(value).__name__}")
+
+
 def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
     kind = node.kind
+    _hold_kind(node, value, path)
     if kind == "boolean":
         writer.u8(1 if value else 0)
     elif kind in ("integer", "enumerated"):
-        octets = _int_octets(int(value))
+        octets = _int_octets(value)
         writer.u8(len(octets))
         writer.out += octets
     elif kind == "null":
@@ -158,8 +187,6 @@ def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
     elif kind == "string":
         from .values import string_violation
 
-        if not isinstance(value, str):
-            raise Asn1Error(f"{path}: expected str, got {type(value).__name__}")
         problem = string_violation(node.universal, value)  # as with the identifier below
         if problem:
             raise Asn1Error(f"{path}: {problem}")
@@ -170,8 +197,11 @@ def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
         encode_oid(value)  # the oracle's predicate: a stream never carries an identifier it refuses
         writer.blob(".".join(str(arc) for arc in value).encode("ascii"))
     elif kind == "sequence":
+        unknown = unknown_components(node.members, value)
+        if unknown:
+            raise Asn1Error(f"{path}: unknown component(s) {value_shown(unknown)}")
         for member in node.members:
-            present = member.name in value if isinstance(value, dict) else False
+            present = member.name in value
             if member.optional or member.has_default:
                 writer.u8(1 if present else 0)
                 if not present:
@@ -180,21 +210,20 @@ def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
                 raise Asn1Error(f"{path}/{member.name} is required and absent")
             _flatten_node(member.node, value[member.name], writer, f"{path}/{member.name}")
     elif kind == "sequence-of":
-        items = list(value)
-        writer.u32(len(items))
-        for index, item in enumerate(items):
+        writer.u32(len(value))
+        for index, item in enumerate(value):
             _flatten_node(node.element, item, writer, f"{path}[{index}]")
     elif kind == "choice":
         # The model spells a CHOICE value `(alternative_name, value)`: a bare value would be
         # ambiguous whenever two arms accept the same Python type.
         if not isinstance(value, tuple) or len(value) != 2:
             raise Asn1Error(
-                f"{path}: a CHOICE value is an (alternative, value) pair, got {value!r}"
+                f"{path}: a CHOICE value is an (alternative, value) pair, got {value_shown(value)}"
             )
         name, inner = value
         chosen = [m for m in node.members if m.name == name]
         if not chosen:
-            raise Asn1Error(f"{path}: {name!r} is not an alternative of this CHOICE")
+            raise Asn1Error(f"{path}: {value_shown(name)} is not an alternative of this CHOICE")
         writer.u32(chosen[0].index)
         _flatten_node(chosen[0].node, inner, writer, f"{path}/{name}")
     else:
@@ -306,7 +335,7 @@ def _oid_octets(text: str) -> bytes:
     from .values import encode_oid
 
     if not text or not all(part.isascii() and part.isdigit() for part in text.split(".")):
-        raise Asn1Error(f"{text!r} is not a dotted OBJECT IDENTIFIER")
+        raise Asn1Error(f"{text!r:.80} is not a dotted OBJECT IDENTIFIER")
     return encode_oid([int(part) for part in text.split(".")])
 
 
@@ -542,6 +571,19 @@ def _oer_fixed_size(node: EncodeNode) -> int | None:
     return constraint.size_low if constraint.size_low == constraint.size_high else None
 
 
+def _oer_hold_size(node: EncodeNode, count: int, what: str, clause: str) -> None:
+    """X.696 8.2.8: a string of `count` octets or characters inside the range of sizes that its OER encoding is
+    shaped by -- oer.py's `_size_held`, which the C twin's `oer_hold_size` spells."""
+    constraint = node.constraint
+    low = None if constraint is None else constraint.size_low
+    high = None if constraint is None else constraint.size_high
+    if (low is not None and count < low) or (high is not None and count > high):
+        raise Asn1Error(
+            f"{count} {what} are outside {low or 0}..{'MAX' if high is None else high}, the sizes OER reads "
+            f"(X.696 §{clause})"
+        )
+
+
 def _oer_hold(node: EncodeNode, value: int) -> None:
     """X.696 10 and 11: an INTEGER inside the effective value bounds its OER encoding is
     shaped by, and a non-extensible ENUMERATED one of its enumerators -- oer.py's
@@ -602,12 +644,8 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         return b""  # §15: no octets at all
     if kind == "octetstring":
         data = reader.blob()
-        fixed = _oer_fixed_size(node)
-        if fixed is not None:  # §14.1: no length determinant
-            if len(data) != fixed:
-                raise Asn1Error(
-                    f"SIZE ({fixed}) requires exactly {fixed} octets, got {len(data)} (X.696 §14.1)"
-                )
+        _oer_hold_size(node, len(data), "octets", "14")
+        if _oer_fixed_size(node) is not None:  # §14.1: no length determinant
             return data
         return _oer_length(len(data)) + data  # §14.2
     if kind == "string":
@@ -616,17 +654,13 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         # effective size constraint is a single value: only then does the character count
         # fix the octet count. UTF8String never qualifies (§27.1) — a character costs 1..4
         # octets there, so its length is never implied.
-        fixed = _oer_fixed_size(node)
-        if fixed is not None and node.universal in _OER_KNOWN_MULTIPLIER:
+        if node.universal in _OER_KNOWN_MULTIPLIER:
             # Every repertoire in `_OER_KNOWN_MULTIPLIER` is single-octet, so the stream's
             # UTF-8 octet count IS the character count. A wider known-multiplier type would
             # need the character count instead, and none reaches here.
-            if len(data) != fixed:
-                raise Asn1Error(
-                    f"SIZE ({fixed}) requires exactly {fixed} characters, got {len(data)} "
-                    f"(X.696 §27.2)"
-                )
-            return data
+            _oer_hold_size(node, len(data), "characters", "27")
+            if _oer_fixed_size(node) is not None:
+                return data
         return _oer_length(len(data)) + data  # §27.3
     if kind == "oid":
         body = _oid_octets(reader.blob().decode("ascii"))
@@ -788,11 +822,11 @@ def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
     # imported name with no call site would look like coverage this rail does not have.
     from .per import (
         _64K,
+        _KNOWN_MULTIPLIER,
         _encode_constrained,
-        _encode_normally_small,
         _encode_integer_root,
         _encode_length_and_payload,
-        _KNOWN_MULTIPLIER,
+        _encode_normally_small,
     )
 
     kind = node.kind

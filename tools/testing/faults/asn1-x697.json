@@ -119,8 +119,8 @@
    "label": "JR-14 a member written twice in one object, the last kept",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/jer.py",
-   "old": "    if len(named) != len(members):\n        names = ",
-   "new": "    if False:\n        names = "
+   "old": "    if len(named) != len(members):\n        seen",
+   "new": "    if False:\n        seen"
   },
   {
    "label": "JR-15 an encoder silent on a component name that the type has not",
@@ -966,14 +966,14 @@
    "label": "JR-135 the refusal of an enumeration's number with all of its digits",
    "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
    "path": "bcir/asn1/jer.py",
-   "old": "        f\"{kind.name}: {integer_text(value)} names no enumeration item",
+   "old": "        f\"{kind.name}: {value_shown(value)} names no enumeration item",
    "new": "        f\"{kind.name}: {value} names no enumeration item"
   },
   {
    "label": "JR-136 GSER's refusal of an enumeration's number with all of its digits",
    "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
    "path": "bcir/asn1/gser.py",
-   "old": "f\"{integer_text(number)} is no value of the enumeration\"",
+   "old": "f\"{value_shown(number)} is no value of the enumeration\"",
    "new": "f\"{number} is no value of the enumeration\""
   },
   {
@@ -996,6 +996,20 @@
    "path": "bcir/asn1/constraints.py",
    "old": "    runs = EVERY if constraint is None else constraint.sizes()\n",
    "new": "    runs = EVERY if constraint is None else size_ranges(constraint, additions=False)\n"
+  },
+  {
+   "label": "JR-140 bits outside of their SIZE written (24.1)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    _hold_size(kind, value.bit_length)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-141 bits outside of their SIZE read (24.1)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "        _hold_size(kind, bits)\n",
+   "new": ""
   }
  ]
 }

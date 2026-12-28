@@ -11,10 +11,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import types
 
+from bcir.asn1.codec import Strictness
 from bcir.asn1.tags import TagClass
 from bcir.asn1.tlv import decode_one, encode_tlv
-from bcir.cms import enveloped, keys, signed
+from bcir.cms import enveloped, keys, modules, signed
 from bcir.cms.signed import CmsError
 from bcir.crypto.intree import InTreePython
 from bcir.pkix import x509
@@ -139,7 +141,82 @@ def test_every_change_to_content_attributes_or_parameters_is_detected():
     assert _code(signed.verify, der, PROVIDERS, content=CONTENT) == "syntax"
 
 
-def test_a_signer_found_by_its_key_identifier_and_its_path_checked():
+def _changed(der: bytes, change) -> bytes:
+    """The message with its SignedData as `change` leaves the value: what a signer signs is its own attributes alone."""
+    info = modules.type_(modules.CMS, "ContentInfo").decode(
+        decode_one(der), strictness=Strictness.DER
+    )
+    data = modules.type_(modules.CMS, "SignedData").decode(
+        decode_one(bytes(info["content"])), strictness=Strictness.DER
+    )
+    change(data)
+    body = signed.encode(modules.CMS, "SignedData", data)
+    return signed.encode(modules.CMS, "ContentInfo", {**info, "content": body})
+
+
+def test_a_signer_is_found_by_either_identifier_among_many_certificates():
+    """§5.3: a signer names its certificate by the issuer and the serial number, or by the subject's key identifier (and is
+    then of version 3). Certificates with the same serial number, or the same issuer, are not the signer's."""
+    cert, sk = _signer()
+    others = [
+        _signer("another")[0],
+        x509.read_certificate(make("x", "signer", "x", "signer", serial=8)),
+    ]
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython(), extra_certificates=others)
+
+    def by(identifier):
+        def change(data):
+            data["version"] = 3
+            data["signerInfos"][0] |= {"version": 3, "sid": ("subjectKeyIdentifier", identifier)}
+            data["certificates"].reverse()
+
+        return _changed(der, change)
+
+    for message in (der, _changed(der, lambda data: data["certificates"].reverse())):
+        result = signed.verify(message, PROVIDERS)
+        assert result.verified and result.signers[0].certificate == cert
+    result = signed.verify(by(cert.subject_key_id), PROVIDERS)
+    assert result.verified and result.signers[0].certificate == cert
+    assert _verdict(by(others[0].subject_key_id)) == "signature"  # another's key
+    assert _verdict(by(b"nobody's")) == "unknown-signer"
+
+    def named(issuer, serial):
+        sid = {"issuer": signed._name_value(issuer), "serialNumber": serial}
+        return _changed(der, lambda data: data["signerInfos"][0]["sid"][1].update(sid))
+
+    assert _verdict(named(others[0], 7)) == "signature"  # another issuer's certificate
+    assert _verdict(named(others[1], 8)) == "signature"  # the one that the signer has issued
+    assert _verdict(named(cert, 9)) == "unknown-signer"
+
+
+def test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers():
+    """A signer's work is its own attributes: the content's digest is one for all of a digest algorithm, and each signer's
+    certificate is looked up, not looked for. A message of more than 256 signers is refused before any is verified."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+
+    def of(count):
+        return _changed(der, lambda data: data.update(signerInfos=data["signerInfos"] * count))
+
+    digested, new = [], hashlib.new
+    signed.hashlib = types.SimpleNamespace(
+        new=lambda name, data: digested.append(name) or new(name, data)
+    )
+    try:
+        result = signed.verify(of(3), PROVIDERS)
+    finally:
+        signed.hashlib = hashlib
+    assert result.verified and len(result.signers) == 3 and digested == ["sha512"]
+    assert len(signed.read_signed(of(signed.MAX_SIGNERS)).signers) == signed.MAX_SIGNERS == 256
+    try:
+        signed.read_signed(of(257))
+    except CmsError as exc:
+        assert exc.code == "syntax" and "257 signers is past the bound 256" in str(exc)
+    else:
+        raise AssertionError("257 signers read")
+
+
+def test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused():
     cert, sk = _signer()
     der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
     result = signed.verify(der, PROVIDERS, anchors=[])

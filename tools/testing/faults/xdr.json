@@ -45,8 +45,8 @@
   },
   {
    "label": "XDR-L5 enumeration identifiers outside the one name space",
-   "old": "or name in self.items\n",
-   "new": "\n",
+   "old": "        if name in self.s.types or name in self.s.consts or name in self.items:\n",
+   "new": "        if name in self.s.types or name in self.s.consts:\n",
    "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
    "path": "bcir/formats/xdr.py"
   },
@@ -66,8 +66,8 @@
   },
   {
    "label": "XDR-L8 a type that embeds itself",
-   "old": "            if t.name == root:\n",
-   "new": "            if False:\n",
+   "old": "                raise XdrError(\n                    f\"{inner} contains itself other than through optional data or a variable-length array\"\n                )\n",
+   "new": "                continue\n",
    "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
    "path": "bcir/formats/xdr.py"
   },
@@ -87,8 +87,8 @@
   },
   {
    "label": "XDR-L11 a typedef chain refused by its length",
-   "old": "            if t.name in seen:\n",
-   "new": "            if len(seen) > 256:\n",
+   "old": "            if t.name in way:\n",
+   "new": "            if t.name in way or len(way) > 256:\n",
    "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
    "path": "bcir/formats/xdr.py"
   },
@@ -213,8 +213,8 @@
   },
   {
    "label": "XDR-C18 an enum written by its position",
-   "old": "                out += struct.pack(\">i\", n)\n                return\n",
-   "new": "                out += struct.pack(\">i\", t.items.index((name, n)))\n                return\n",
+   "old": "        out += struct.pack(\">i\", t.numbers[v])\n",
+   "new": "        out += struct.pack(\">i\", list(t.numbers).index(v))\n",
    "expects": "test_libtirpc_reads_what_this_writes_and_this_reads_libtirpcs_both_ways",
    "path": "bcir/formats/xdr.py"
   },

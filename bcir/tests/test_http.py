@@ -3,6 +3,9 @@ http.server are `tools/net/transports.py`'s; these witnesses need nothing outsid
 
 from __future__ import annotations
 
+import random
+
+from bcir.frontends.abnf import corpus, native, recognize, sample
 from bcir.net import http
 from bcir.net.http import HttpError, Limits, Reader
 
@@ -165,6 +168,32 @@ def test_every_refusal_names_the_status_a_server_answers_with():
     }
     for what, (data, status) in responses.items():
         assert _status("response", data, limits, expect="GET") == status, what
+
+
+def test_a_line_is_held_to_the_rfcs_rule_by_an_automaton_as_by_its_chart():
+    """RFC 9110's `field-value` derives one value in very many ways, and a chart of them grows with the cube of it: the
+    lines are held to the RFC's own rules by the automata that ABNF-8 makes of them, which say what the chart says."""
+    g = corpus.compose(corpus.load_vendored(), corpus.load_manifest(), "rfc9112")
+    rng = random.Random(9112)
+    assert set(http._rules()) == set(
+        "status-line field-line chunk-size chunk-ext HTTP-version method".split()
+    )
+    for name in http._rules():
+        chart, verdicts = recognize.Compiled(g, name), []
+        for _ in range(150):
+            line = sample.sample(g, name, rng, longest=48)
+            if line is None:
+                continue
+            for octets in (
+                line,
+                sample.mutate(line, rng, line + b'\r\n\t \0\x7f\x80\xff:;,"\\=a1'),
+            ):
+                verdicts.append(chart.recognize(octets).accepted)
+                assert http._holds(name, octets) is verdicts[-1], (name, octets)
+        assert verdicts.count(True) > 100 and verdicts.count(False) > 50, name
+    assert http._holds("field-line", b"a: " + b"y z" * 3000)
+    assert not http._holds("field-line", b"a: " + b"y z" * 3000 + b"\0")
+    assert native.recognize_reference(http._rules()["method"], b"")[0] != native.Status.COMPLETE
 
 
 def test_the_request_target_is_rfc_3986s():

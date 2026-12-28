@@ -2328,8 +2328,8 @@ class Lowerer:
         known = known or made.name
         fields = {f.name: f for f in made.fields}
         if len(fields) < len(made.fields):
-            names = [f.name for f in made.fields]
-            twice = next(name for name in names if names.count(name) > 1)
+            seen: set = set()
+            twice = next(f.name for f in made.fields if f.name in seen or seen.add(f.name))
             raise Asn1SemanticError(f"class {made.name} has two fields {twice} (X.681 9.13)")
         syntax = grouped(made.with_syntax)
         cls = _Class(made.name, fields, syntax, self, identity, self._shared.whose)

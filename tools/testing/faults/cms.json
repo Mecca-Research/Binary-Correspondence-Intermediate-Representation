@@ -6,12 +6,14 @@
   "bcir.tests.test_cms:_PYCA",
   "bcir.tests.test_cms:test_a_request_proves_possession_of_its_key",
   "bcir.tests.test_cms:test_a_signed_message_verifies_attached_and_detached_and_names_its_provider",
-  "bcir.tests.test_cms:test_a_signer_found_by_its_key_identifier_and_its_path_checked",
+  "bcir.tests.test_cms:test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused",
   "bcir.tests.test_cms:test_ci_runs_the_interop_gate_with_openssl_required",
   "bcir.tests.test_cms:test_envelopes_open_for_each_recipient_and_fail_uniformly",
   "bcir.tests.test_cms:test_every_change_to_content_attributes_or_parameters_is_detected",
   "bcir.tests.test_cms:test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hold",
-  "bcir.tests.test_cms:test_syntax_only_and_verified_results_are_reported_apart"
+  "bcir.tests.test_cms:test_syntax_only_and_verified_results_are_reported_apart",
+  "bcir.tests.test_cms:test_a_signer_is_found_by_either_identifier_among_many_certificates",
+  "bcir.tests.test_cms:test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers"
  ],
  "faults": [
   {
@@ -30,7 +32,7 @@
   },
   {
    "label": "CM-3 the messageDigest unchecked",
-   "old": "if bytes(_value(\"MessageDigest\", md[0])) != digest:",
+   "old": "if bytes(_value(\"MessageDigest\", md[0])) != digest(signer.digest):",
    "new": "if False:",
    "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
    "path": "bcir/cms/signed.py"
@@ -58,8 +60,8 @@
   },
   {
    "label": "CM-7 any certificate taken for the signer",
-   "old": "            if cert.issuer.matches(name) and cert.serial == serial:\n",
-   "new": "            if True:\n",
+   "old": "    cert = known.get(_identifier(signer))\n",
+   "new": "    cert = next(iter(known.values()), None)\n",
    "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
    "path": "bcir/cms/signed.py"
   },
@@ -67,7 +69,7 @@
    "label": "CM-8 the signer's path unchecked",
    "old": "        if not chain.valid:\n",
    "new": "        if False:\n",
-   "expects": "test_a_signer_found_by_its_key_identifier_and_its_path_checked",
+   "expects": "test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused",
    "path": "bcir/cms/signed.py"
   },
   {
@@ -125,6 +127,41 @@
    "new": "    except KeyError as exc:\n        return Request(subject, key, None, attributes, \"signature\"",
    "expects": "test_a_request_proves_possession_of_its_key",
    "path": "bcir/cms/keys.py"
+  },
+  {
+   "label": "CM-12 a subject key identifier read as the signed attributes",
+   "old": "                signed, attrs = _attributes(si_node.children[3])\n",
+   "new": "                signed, attrs = _attributes(next(c for c in si_node.children if c.tag.number == 0))\n",
+   "expects": "test_a_signer_is_found_by_either_identifier_among_many_certificates",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-13 a certificate filed by its subject and not by its issuer",
+   "old": "(\"issuerAndSerialNumber\", cert.issuer.key, cert.serial)",
+   "new": "(\"issuerAndSerialNumber\", cert.subject.key, cert.serial)",
+   "expects": "test_a_signer_is_found_by_either_identifier_among_many_certificates",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-14 a certificate not found by its key identifier",
+   "old": "        if cert.subject_key_id is not None:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_signer_is_found_by_either_identifier_among_many_certificates",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-15 the content digested for every signer again",
+   "old": "functools.cache(lambda name: hashlib.new(name.replace(\"-\", \"_\"), data).digest())",
+   "new": "(lambda name: hashlib.new(name.replace(\"-\", \"_\"), data).digest())",
+   "expects": "test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-16 a message of any number of signers",
+   "old": "    if len(signer_nodes) > MAX_SIGNERS:\n",
+   "new": "    if len(signer_nodes) > MAX_MESSAGE:\n",
+   "expects": "test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers",
+   "path": "bcir/cms/signed.py"
   }
  ]
 }
