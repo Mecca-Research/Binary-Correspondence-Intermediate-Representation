@@ -67,43 +67,43 @@
    "label": "CT-9 CANONICAL-JER's reader without the comparison with its encoder",
    "expects": "test_a_second_spelling_is_read_by_the_basic_rule_alone",
    "path": "bcir/asn1/jer.py",
-   "old": "            require_canonical(kind, value, own, instructions)\n",
-   "new": "            pass\n"
+   "old": "        if opts.read:\n            _hold_spelling(",
+   "new": "        if False:\n            _hold_spelling("
   },
   {
-   "label": "CT-10 a SET OF whose items this version reads in part, in any order",
+   "label": "CT-10 a SET OF of a document held to no order",
    "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
    "path": "bcir/asn1/jer.py",
-   "old": "    if not all([_put_in_order(items) for items in opts.sets]):",
-   "new": "    if all([_put_in_order(items) for items in opts.sets]) is None:"
+   "old": "    if sort:\n        items.sort()",
+   "new": "    if sort and node is None:\n        items.sort()"
   },
   {
-   "label": "CT-11 a later version's members left in the text CANONICAL-JER's reader compares",
+   "label": "CT-11 a later version's members left out of the text CANONICAL-JER's reader compares",
    "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
    "path": "bcir/asn1/jer.py",
-   "old": "    for members, name in opts.unknown:\n        del members[name]\n    _reorder(",
-   "new": "    for members, name in opts.unknown:\n        pass\n    _reorder("
+   "old": "    if there:  # what this version does not name\n",
+   "new": "    if False:\n"
   },
   {
-   "label": "CT-12 a SET OF compared in the order its items had with a later version's members",
+   "label": "CT-12 the items of a SET OF written beside the JSON of other ones",
    "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
    "path": "bcir/asn1/jer.py",
-   "old": "    _reorder(node, {id(items) for items in opts.sets})\n    return _written(node)",
-   "new": "    return _written(node)"
+   "old": "    items = [_encode(kind.element, item, opts, at) for item, at in zip(value, there)]\n",
+   "new": "    there = there if node is None else node[::-1]\n    items = [_encode(kind.element, item, opts, at) for item, at in zip(value, there)]\n"
   },
   {
-   "label": "CT-13 CANONICAL-JER's reader without the JSON options the profile pins",
+   "label": "CT-13 CANONICAL-JER's reader passing over white space",
    "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
    "path": "bcir/asn1/jer.py",
-   "old": "            _hold_canonical(text)\n            own = ",
-   "new": "            own = "
+   "old": "    if again == text:\n",
+   "new": "    if again == \"\".join(text.split()):\n"
   },
   {
-   "label": "CT-14 CANONICAL-JER's reader taking a later version's member among this version's",
+   "label": "CT-14 CANONICAL-JER's reader with a later version's members before this version's",
    "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
    "path": "bcir/asn1/jer.py",
-   "old": "        order = [place.get(name, later) for name in members]\n",
-   "new": "        order = [place[name] for name in members if name in place]\n"
+   "old": "        if index < insertion_point(kind):\n            at = len(members)\n",
+   "new": ""
   }
  ]
 }

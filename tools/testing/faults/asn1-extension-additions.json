@@ -215,8 +215,8 @@
    "label": "EA-28 canonical JER with the unknown members at the end",
    "expects": "test_an_unknown_member_of_a_text_encoding",
    "path": "bcir/asn1/jer.py",
-   "old": "        later = insertion_point(kind) - 0.5 if kind.extensible else None",
-   "new": "        later = len(by_name) if kind.extensible else None"
+   "old": "        if index < insertion_point(kind):\n            at = len(members)\n",
+   "new": "        at = len(members)\n"
   },
   {
    "label": "EA-29 an unknown element of a SEQUENCE at its end",
