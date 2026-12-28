@@ -144,9 +144,9 @@ def _repertoire_ok(universal: int, text: str) -> bool:
         return all(ord(c) < 0x80 for c in text)
     if universal == Universal.VISIBLE_STRING:
         return all(_VISIBLE[0] <= ord(c) <= _VISIBLE[1] for c in text)
-    if universal == Universal.BMP_STRING:
-        return all(ord(c) <= 0xFFFF for c in text)
-    return all(not 0xD800 <= ord(c) <= 0xDFFF for c in text)
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        return False
+    return universal != Universal.BMP_STRING or all(ord(c) <= 0xFFFD for c in text)
 
 
 def admits(kind, value) -> bool:

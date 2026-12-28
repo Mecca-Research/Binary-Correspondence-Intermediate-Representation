@@ -1383,7 +1383,9 @@ def test_the_plan_emitters_hold_a_character_to_the_effective_alphabet():
             assert want == encode_per(types[name], {"s": good}, variant=variant), (name, driver)
             lines.append(f"emit {driver} {flatten(plan, {'s': good}).hex()}")
             expect.append(want)
-            stream = flatten(plan, {"s": bad})
+            # `flatten` refuses a character that is none of the type's; another producer may not.
+            held = good[: len(bad)]
+            stream = flatten(plan, {"s": held}).replace(held.encode(), bad.encode())
             try:
                 emit(plan, stream, rules=rules)
             except Asn1Error as error:

@@ -469,7 +469,7 @@ def test_a_string_carries_only_the_escapes_ecma_404_requires():
     for escaped in (b'"\\u00e9"', b'"a\\/b"', b'"\\u000A"'):
         assert decode_jer(escaped, kind, rules=JerRules.BASIC) in ("é", "a/b", "\n")
         _refuses(lambda e=escaped: decode_jer(e, kind), "escapes only what JSON must")
-    _refuses(lambda: encode_jer(kind, "a\ud800"), "unpaired surrogate")
+    _refuses(lambda: encode_jer(kind, "a\ud800"), "surrogates not allowed")
 
 
 # --- clauses 14-19: the JER encoding instructions -----------------------------------------

@@ -156,7 +156,14 @@ def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
     elif kind == "octetstring":
         writer.blob(bytes(value))
     elif kind == "string":
-        writer.blob(str(value).encode("utf-8"))
+        from .values import string_violation
+
+        if not isinstance(value, str):
+            raise Asn1Error(f"{path}: expected str, got {type(value).__name__}")
+        problem = string_violation(node.universal, value)  # as with the identifier below
+        if problem:
+            raise Asn1Error(f"{path}: {problem}")
+        writer.blob(value.encode("utf-8"))
     elif kind == "oid":
         from .values import encode_oid
 

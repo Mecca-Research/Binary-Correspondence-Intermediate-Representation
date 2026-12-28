@@ -40,8 +40,8 @@ encoding instruction reshapes (instructions are not derived here).
 from __future__ import annotations
 
 from .codec import NULL, BitString
-from .values import clear_padding
 from .constraints import root_size_bounds, root_value_bounds, type_alphabet
+from .jer import _TEXT_STRINGS
 from .schema import (
     Choice,
     OpenType,
@@ -54,19 +54,12 @@ from .schema import (
     holds_default,
 )
 from .tags import Universal
+from .values import char_admitted, clear_padding
 
-#: X.680 §41 Table 8/10: the characters each restricted string type admits (the ranges are the
-#: type's repertoire; PermittedAlphabet narrows it).
-_PRINTABLE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 '()+,-./:=?")
-_NUMERIC = frozenset("0123456789 ")
-_RANGES = {
-    Universal.IA5_STRING: (0x00, 0x7F),
-    Universal.VISIBLE_STRING: (0x20, 0x7E),
-    Universal.BMP_STRING: (0x00, 0xFFFD),
-    Universal.UNIVERSAL_STRING: (0x00, 0x10FFFF),
-    Universal.UTF8_STRING: (0x00, 0x10FFFF),
-}
-_FIXED = {Universal.PRINTABLE_STRING: _PRINTABLE, Universal.NUMERIC_STRING: _NUMERIC}
+#: A character of each length that one has in a JSON string, escaped or in UTF-8. The longest
+#: spelling of a type's characters is that of one of these, of those that the type has
+#: (`values.char_admitted`); every type has SPACE.
+_WIDTHS = ("\x00", '"', " ", "\x80", "\ufffd", "\U0010ffff")
 _JSON_ESCAPES = {'"': 2, "\\": 2, "\b": 2, "\f": 2, "\n": 2, "\r": 2, "\t": 2}
 
 
@@ -80,26 +73,10 @@ def char_octets(character: str) -> int:
     return len(character.encode("utf-8"))
 
 
-def _repertoire_max(universal: int) -> tuple[int, str] | None:
+def _repertoire_max(universal: int) -> tuple[int, str]:
     """(the longest one-character spelling, a character that has it) over the type's whole
-    repertoire, without enumerating a million code points: the extremes are a control
-    character (6), an escaped quote (2), and the widest UTF-8 the range reaches."""
-    if universal in _FIXED:
-        best = max(sorted(_FIXED[universal]), key=char_octets)
-        return char_octets(best), best
-    span = _RANGES.get(universal)
-    if span is None:
-        return None
-    low, high = span
-    candidates = [chr(low), chr(high)]
-    if low <= 0x1F:
-        candidates.append("\x00")
-    if low <= 0x22 <= high:
-        candidates.append('"')
-    for edge in (0x7F, 0x7FF, 0xFFFF, 0x10FFFF):
-        if low <= edge <= high and not 0xD800 <= edge <= 0xDFFF:
-            candidates.append(chr(edge))
-    best = max(candidates, key=lambda c: (char_octets(c), -ord(c)))
+    repertoire, without enumerating a million code points."""
+    best = max((c for c in _WIDTHS if char_admitted(universal, ord(c))), key=char_octets)
     return char_octets(best), best
 
 
@@ -221,7 +198,7 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
             return 2 + 2 * octets, value
         # §24.3: {"value":"…","length":n}, at the upper end
         return len('{"value":"') + 2 * octets + len('","length":') + len(str(high)) + 1, value
-    if u in _FIXED or u in _RANGES:
+    if u in _TEXT_STRINGS:
         _low, high = _root_size(kind)
         if high is None:
             return None

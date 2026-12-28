@@ -448,7 +448,7 @@
       "label": "IF4-E10 XER reading a time unchecked",
       "expects": "test_every_rail_holds_a_time_to_one_calendar",
       "path": "bcir/asn1/xer.py",
-      "old": "        body = _hold_notation(kind, universal, reader.read_plain_text(name))\n",
+      "old": "        body = _hold_notation(kind, reader.read_plain_text(name))\n",
       "new": "        body = reader.read_plain_text(name)\n"
     },
     {

@@ -131,14 +131,13 @@ from .values import (
     encode_generalizedtime,
     encode_utctime,
     integer_text,
-    iri_violation,
     is_number_form,
     oid_violation,
     padding_set,
     real_key,
     real_notation,
     real_violation,
-    time_violation,
+    text_violation,
 )
 
 #: §42.2 — the ONE object identifier X.697 assigns, and its object descriptor.
@@ -662,9 +661,7 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts") -> str:
         return _string(_oid_text(kind, value))  # §32, §33
 
     if universal in _TEXT_STRINGS:  # §38.1
-        if not isinstance(value, str):
-            raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
-        return _string(value)
+        return _string(_held_text(kind, value))
 
     if universal in _OCTET_STRINGS:  # §38.2
         # "the octets specified in Rec. ITU-T X.690, 8.23.5": the octets BER and DER carry for
@@ -678,27 +675,26 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts") -> str:
         return _string(_hex(encode_string(universal, value)))
 
     if universal in _TIME_STRINGS:  # §40 with §7.4.5
-        if not isinstance(value, str):
-            raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
         return _string(_time_text(kind, value, opts.rules))
 
     raise Asn1Error(f"JER: no encoding for UNIVERSAL {int(universal)} in this rail")
 
 
-def _time_text(kind, text: str, rules: JerRules) -> str:
-    """The notation of a `_TIME_STRINGS` value, which this rail writes as the octet rails read it:
-    a time names an instant of the calendar and an IRI is one (one predicate each,
-    `values.time_violation` and `values.iri_violation`), and CANONICAL writes X.690 §11's
-    spelling of a UTCTime or a GeneralizedTime, as CANONICAL-PER does."""
-    universal = kind.universal
-    if universal == Universal.OBJECT_DESCRIPTOR:
-        return text
-    if universal in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
-        problem = iri_violation(universal, text)
-    else:
-        problem = time_violation(universal, text)
+def _held_text(kind: Primitive, value) -> str:
+    """`value`, a string, a time or an IRI, once it is one of the type's (`values.text_violation`):
+    the JSON string could hold any text, and the rules of octets have none of what it refuses."""
+    if not isinstance(value, str):
+        raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+    problem = text_violation(kind.universal, value)
     if problem:
         raise Asn1Error(f"{kind.name}: {problem}")
+    return value
+
+
+def _time_text(kind: Primitive, value, rules: JerRules) -> str:
+    """The notation of a `_TIME_STRINGS` value, held to its type; CANONICAL writes X.690 §11's
+    spelling of a UTCTime or a GeneralizedTime, as CANONICAL-PER does."""
+    universal, text = kind.universal, _held_text(kind, value)
     if universal == Universal.DURATION:
         return canonical_time(universal, text)
     if rules is JerRules.CANONICAL and universal in _X690_SPELT:
@@ -1291,7 +1287,7 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         return Oid(arcs) if universal == Universal.OBJECT_IDENTIFIER else RelativeOid(arcs)
 
     if universal in _TEXT_STRINGS:  # §38.1
-        return _want(node, str, kind, "a JSON string", "38.1")
+        return _held_text(kind, _want(node, str, kind, "a JSON string", "38.1"))
 
     if universal in _OCTET_STRINGS:  # §38.2: the hex of X.690 8.23.5's octets, read as text
         from .values import decode_string_octets

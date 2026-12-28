@@ -132,7 +132,7 @@ def test_the_differential_fires_on_wrong_derivations():
          "        return len(str(best)), best",
          "best = max((low, high), key=lambda v: (len(str(abs(v))), v == low))\n"
          "        return len(str(abs(best))), best", "asn1.jer.bound.loose"),
-        ("visible", "Universal.VISIBLE_STRING: (0x20, 0x7E)", "Universal.VISIBLE_STRING: (0x23, 0x5B)",
+        ("visible", """_WIDTHS = ("\\x00", '"', " ",""", """_WIDTHS = ("\\x00", " ",""",
          "asn1.jer.bound.unsound"),
         ("commas", "return 2 + sum(members) + max(len(members) - 1, 0), value",
          "return 2 + sum(members) + len(members), value", "asn1.jer.bound.loose"),
