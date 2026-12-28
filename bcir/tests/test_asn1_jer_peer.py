@@ -43,6 +43,8 @@ from bcir.tests.asn1_x697_rows import LATER, NO_SPELLING, ROWS, instructed, type
 
 BASIC, CANONICAL = JerRules.BASIC, JerRules.CANONICAL
 _SEEDS = 1500 if os.environ.get("BCIR_THOROUGH") == "1" else 60
+#: In 684 the later version has a type first in a component that the earlier one does not have, and then where both do.
+_DRAWN = sorted({*range(_SEEDS), 684})
 _SMALL = Budget(depth=2, items=2, length=4, bits=12)
 #: The reals of a generated value have more digits than the default lets a number have.
 _WIDE = JerLimits(integer_digits=2000, number_bytes=4000)
@@ -71,7 +73,7 @@ class _Case(NamedTuple):
 @functools.cache
 def _cases() -> tuple[_Case, ...]:
     cases: list[_Case] = []
-    for seed in range(_SEEDS):
+    for seed in _DRAWN:
         r = random.Random(seed)
         one = drawn(r)
         before: tuple = (None, None)
