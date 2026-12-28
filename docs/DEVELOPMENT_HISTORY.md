@@ -320,6 +320,18 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     (X.682 11.6, X.693 8.3.1). It asks `schema.contents_rule` now, as the codecs do.
   - **Faults.** `asn1-one-message.json` (32), all RED.
 
+- **2026-12-28 — IF-4: a peer's count or index of any length is refused as any other**
+  (`bcir/asn1/{per,per_time,oer,schema}.py`; `test_asn1_per_value_model.py`, `test_asn1_time_types.py`,
+  `test_asn1_x696.py`).
+  - Damaged encodings with numbers of thousands of digits in them found three more places where a reader had no Asn1Error
+    for them, or had it late. In PER the index of an enumerator or an alternative that this version does not know was
+    written out, which is a ValueError from 10^4300 on. The number of digits of a DURATION's fraction was an
+    OverflowError below -2^63, as in the 14 octets `810613fefffffffffffffffe0140` of UPER. And OER's reader counted a
+    list of elements that take no octets to the bound on them, 2^20, in steps that take as long as the quantity is: one
+    of 16 KiB was six seconds.
+  - A million such encodings, over every construct and under every binary rule, get an Asn1Error or a value now.
+  - **Faults.** `asn1-value-model.json` VM-26 to VM-32, all RED.
+
 - **2026-12-28 — IF-4, IF-5, PORT-9: a DATE begins with 1582, and a GeneralizedTime has a leap second**
   (`bcir/asn1/values.py`, `generate.py`, `cgen.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`;
   `test_asn1_time_types.py`, `test_asn1_if4.py`, `test_asn1_x696.py`, `asn1_x680_rules.py`).

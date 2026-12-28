@@ -3,7 +3,10 @@
   "@python",
   "tools/testing/check_tests.py",
   "bcir.tests.test_asn1_per_value_model:test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
-  "bcir.tests.test_asn1_per_value_model:test_a_number_of_thousands_of_digits_is_refused_as_any_other"
+  "bcir.tests.test_asn1_per_value_model:test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+  "bcir.tests.test_asn1_per_value_model:test_the_index_of_an_addition_is_refused_whatever_its_length",
+  "bcir.tests.test_asn1_time_types:test_per_component_values_that_no_time_has_are_refused",
+  "bcir.tests.test_asn1_x696:test_a_list_is_counted_no_further_than_its_elements_may_go"
  ],
  "faults": [
   {
@@ -180,6 +183,55 @@
    "path": "bcir/asn1/admit.py",
    "old": "self.within(kind, value, path, value_shown(value))",
    "new": "self.within(kind, value, path, f\"{value!r:.80}\")"
+  },
+  {
+   "label": "VM-26 PER writes out the index of an enumerator it does not know",
+   "expects": "test_the_index_of_an_addition_is_refused_whatever_its_length",
+   "path": "bcir/asn1/per.py",
+   "old": "enumeration addition {value_shown(index)} is",
+   "new": "enumeration addition {index} is"
+  },
+  {
+   "label": "VM-27 PER writes out the index of an alternative it does not know",
+   "expects": "test_the_index_of_an_addition_is_refused_whatever_its_length",
+   "path": "bcir/asn1/per.py",
+   "old": "extension alternative {value_shown(index)} is",
+   "new": "extension alternative {index} is"
+  },
+  {
+   "label": "VM-28 a fraction is filled up to a number of digits below 0",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": ".zfill(max(digits, 0))\n",
+   "new": ".zfill(digits)\n"
+  },
+  {
+   "label": "VM-29 a time's number of digits is written out",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": "is not one of {value_shown(digits)} digits",
+   "new": "is not one of {digits} digits"
+  },
+  {
+   "label": "VM-30 OER counts to the number that a list's sender wrote",
+   "expects": "test_a_list_is_counted_no_further_than_its_elements_may_go",
+   "path": "bcir/asn1/oer.py",
+   "old": "count = elements_to_read(int.from_bytes(data[cursor:end], \"big\"), len(data) - end)\n",
+   "new": "count = int.from_bytes(data[cursor:end], \"big\")\n"
+  },
+  {
+   "label": "VM-31 a list ends where the bound on it does",
+   "expects": "test_a_list_is_counted_no_further_than_its_elements_may_go",
+   "path": "bcir/asn1/schema.py",
+   "old": "return min(count, octets + MAX_EMPTY_ELEMENTS + 1)\n",
+   "new": "return min(count, octets + MAX_EMPTY_ELEMENTS)\n"
+  },
+  {
+   "label": "VM-32 the octets behind a quantity are not counted to its bound",
+   "expects": "test_a_list_is_counted_no_further_than_its_elements_may_go",
+   "path": "bcir/asn1/schema.py",
+   "old": "return min(count, octets + MAX_EMPTY_ELEMENTS + 1)\n",
+   "new": "return min(count, MAX_EMPTY_ELEMENTS + 1)\n"
   }
  ]
 }
