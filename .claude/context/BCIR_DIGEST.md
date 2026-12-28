@@ -57,7 +57,7 @@ The offline **foundation phase** runs alongside #838 under
 | Program | Landed | Before the drivers resume |
 |---|---|---|
 | Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4, source registry, exact Q15 lookup and offline fact and passage retrieval | Follow the joint tracker for generation and service work |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-8b frozen at 2,285 rows. UC-9 Greek, Cyrillic, Armenian and Georgian have 2,802, 3,308, 3,399 and 3,573 rows with native parity | UC-9 Hebrew and right-to-left tests next, UC-10–11 after AIS-4 |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-8b frozen at 2,285 rows. UC-9 through Devanagari has 5,435 rows and eleven frozen controls including UC-8b | UC-9 Bengali next, UC-10–11 after AIS-4 |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | Hosted SLM-1–7, paired reader replay and passage tests | Keep four-layer GQA for recall. SLM-8–13 remain deferred |
 
 **SLM-1 can run independently** with UC-8b frozen after #850. The source
@@ -349,7 +349,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 | `x86_avx512` | cpu |
 
 ### docs/ heading map
-- **docs/BCIR_AI_SYSTEM_ROADMAP.md** (408L): 1. The answer in brief · 2. What already exists, and where the seams are · 3. The unified system · 4. K_BCIR and GEM+ in the system: what changes, and the new · 5. The OS processes, on the kernel's IPC · 6. The slices · 7. Order, relative to everything else · 8. What this roadmap does not claim
+- **docs/BCIR_AI_SYSTEM_ROADMAP.md** (410L): 1. The answer in brief · 2. What already exists, and where the seams are · 3. The unified system · 4. K_BCIR and GEM+ in the system: what changes, and the new · 5. The OS processes, on the kernel's IPC · 6. The slices · 7. Order, relative to everything else · 8. What this roadmap does not claim
 - **docs/BCIR_ASN1_BUILDOUT_ROADMAP.md** (1593L): 0. The thesis: encoding rules are a realization choice · 1. Standards inventory (verified 2026-07-26) · 2. What is built (baseline taken at PR #670; §4 records the · 3. Dependency order · 4. The phases · 5. Sequencing recommendation after PR #670 · 5.1 Access limits on the remaining phases · 6. Stop conditions and decision boundaries · 7. Risk register · 8. What this is not · 9. Encoding-rule coverage, and the rules deliberately not bu · 10. Information objects beyond X.681, and the ASN.1 bindings
 - **docs/BCIR_ASN1_COMPILER_COMPARISON.md** (296L): 1. What each one is · 2. Transfer syntaxes · 3. Schema language coverage · 4. What BCIR has that none of the other three do · 5. What the other three do that BCIR does not · 6. What to import, ranked · 7. What not to import
 - **docs/BCIR_ASN1_JSON_ROADMAP.md** (1286L): 1. Decision · 2. Source-backed baseline (taken at PR #670; §7 tracks what · 3. Standards and terminology · 4. Trust and ownership contract · 5. Compiled schema and lowering contract · 6. K_BCIR selection and artifacts · 7. Delivery phases · 8. Validation and performance method · 9. Driver and kernel boundary · 10. Risk register · 11. References

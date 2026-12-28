@@ -47,6 +47,8 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-thaana-notices.json` | `verify_unicode.py --group thaana-notices` | literal vowel length, missing sukun and negation |
 | `training-unicode-nko.json` | `verify_unicode.py --group nko` | block ordinal, transparent joining, tone display and RTL domain names |
 | `training-unicode-nko-notices.json` | `verify_unicode.py --group nko-notices` | punctuation, tone preservation and literal NKo digits |
+| `training-unicode-devanagari.json` | `verify_unicode.py --group devanagari` | block ordinal, GB9c, canonical exclusions and nukta ordering |
+| `training-unicode-devanagari-notices.json` | `verify_unicode.py --group devanagari-notices` | double danda, literal nukta, virama and digits |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |

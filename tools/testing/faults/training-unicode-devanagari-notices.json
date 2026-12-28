@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "devanagari-notices"
+  ],
+  "faults": [
+    {
+      "expects": "devanagari-notices",
+      "label": "ignore double danda at sentence end",
+      "new": "(?<=\\xe0\\xa5\\xa4)",
+      "old": "(?<=\\xe0\\xa5[\\xa4\\xa5])",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "devanagari-notices",
+      "label": "drop nukta from keys",
+      "new": "yield word.replace(\"\u093c\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "devanagari-notices",
+      "label": "strip the virama from conjuncts",
+      "new": "yield word.replace(\"\u094d\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "devanagari-notices",
+      "label": "collapse native and ASCII digits",
+      "new": "yield word.replace(\"\u0967\", \"1\").replace(\"\u0968\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}
