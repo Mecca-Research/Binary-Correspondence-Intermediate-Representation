@@ -198,6 +198,11 @@ _NAME = "(?:_XML|[A-Za-z])(?:-?[A-Za-z0-9])*" + "".join(
     if "_" in name
 )
 _TAG = re.compile(f"<(/?)({_NAME})[{_WHITE}]*(/?)>")
+#: A `typereference` as a tag has it, unless it is a reserved word (12.2, 14.2), and the names of Table 4.
+_TYPE = re.compile("(?:_XML|[A-Z])(?:-?[A-Za-z0-9])*")
+_TABLE_4 = frozenset(
+    {*_XMLASN1TYPENAME.values(), *_SECOND_NAMES, *(name for _kind, name in _CONSTRUCTED)}
+)
 
 #: The types whose XMLValue is an `xmlcstring`: the restricted character string types (X.680 §41.9) and the
 #: useful types that are one of those with a tag of their own (§46.5, §47.5, §48.5).
@@ -294,8 +299,8 @@ class XerTypeNames:
     those is written as (`element_name`).
 
     A type and a reference to it are one object once lowered, so a name is looked up by *identity*: a module's `types`
-    has one object for each assigned name, and of two names of one object the first counts. The types are kept, so that
-    no `id()` here comes to mean another one.
+    has one object for each assigned name, and of two names of one object the first counts, as a tag has it. The types are
+    kept, so that no `id()` here comes to mean another one.
     """
 
     __slots__ = ("_by_id", "_keep")
@@ -310,7 +315,7 @@ class XerTypeNames:
 
     def add(self, name: str, kind: Asn1Type) -> "XerTypeNames":
         if id(kind) not in self._by_id:
-            self._by_id[id(kind)] = name
+            self._by_id[id(kind)] = _name_given(name)
             self._keep.append(kind)
         return self
 
@@ -322,6 +327,17 @@ def _guarded(name: str) -> str:
     """§14.2: XML keeps every name that begins with those three letters for itself, so a type of such a
     name has a LOW LINE before it in a tag."""
     return "_" + name if name.startswith("XML") else name
+
+
+def _name_given(name: str) -> str:
+    """The `NonParameterizedTypeName` (§14.2) of the type that a caller calls `name`: a typereference, which begins with a
+    capital letter and is no reserved word (§12.2), or a name of Table 4."""
+    from bcir.frontends.asn1.lexer import RESERVED
+
+    called = _guarded(name)
+    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):
+        raise Asn1Error(f"XER: {name!r:.80} is no name of a type (X.680 12.2, 14.2)")
+    return called
 
 
 def _builtin_xml_name(kind: Asn1Type) -> str:
@@ -354,7 +370,7 @@ def xml_type_name(kind: Asn1Type, names: XerTypeNames | None = None) -> str:
     if names is not None:
         reference = names.name_of(kind)
         if reference is not None:
-            return _guarded(reference)
+            return reference
     if isinstance(kind, Reference):
         return xml_type_name(kind.resolved(), names)
     return _guarded(_builtin_xml_name(kind))
@@ -1041,11 +1057,7 @@ def _encode_choice(kind: Choice, value, opts: _Opts, node: Element | None = None
 
 def _document_name(name: str | None, kind: Asn1Type, names: XerTypeNames | None) -> str:
     """The name of the document element (§8.3.1): of the type `name` that a caller gives, or the type's own."""
-    if name is None:
-        return xml_type_name(kind, names)
-    if not re.fullmatch(_NAME, _guarded(name)):
-        raise Asn1Error(f"XER: {name!r:.80} is no name of a type (X.680 12.2, 14.2)")
-    return _guarded(name)
+    return xml_type_name(kind, names) if name is None else _name_given(name)
 
 
 def encode_xer(

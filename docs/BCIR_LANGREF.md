@@ -1494,8 +1494,8 @@ so that many of its rules are clauses of that standard.
   `SEQUENCE OF Foo (1..5)` is an `<INTEGER>`; the alternative of a selection (X.680 §26.10.3); a field of a class or of
   an object (X.681 §14.10, §15.6); and an instance of a parameterized type. The type that an object gives an open type
   goes by the same rule (X.681 §14.12), and a dummy by what its actual is (X.683 §9.7). Both front ends find these
-  names, and the inventory of a module has them. What the document is called is what its caller says, since an encoding
-  does not tell its type.
+  names, and the inventory of a module has them. What the document is called is what its caller says, one of these names
+  too, since an encoding does not tell its type.
 - **What a later version of a type added** is passed over by both (§8.6): an element with a name that this version does
   not have, where a component of that version can stand, if it could be the encoding of a value of some type. An
   alternative and an enumeration item of a later version are given by their names, and the encoders write neither.

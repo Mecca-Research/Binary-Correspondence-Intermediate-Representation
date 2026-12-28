@@ -798,8 +798,8 @@
    "label": "XR-109 a document named by what is no name",
    "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
    "path": "bcir/asn1/xer.py",
-   "old": "    if not re.fullmatch(_NAME, _guarded(name)):\n        raise Asn1Error(",
-   "new": "    if False:\n        raise Asn1Error("
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if False:\n"
   },
   {
    "label": "XR-110 a SET by the name of a SEQUENCE",
@@ -1122,6 +1122,34 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        return {\"reference\": _reference_itself(node), \"notation\": self._notation(node, label)}\n",
    "new": "        return {\"reference\": _reference_name(node) or \"\", \"notation\": self._notation(node, label)}\n"
+  },
+  {
+   "label": "XR-156 a document called by any name that an element may have",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if name not in _TABLE_4 and (name in RESERVED or not re.fullmatch(_NAME, called)):\n"
+  },
+  {
+   "label": "XR-157 a document called by a reserved word",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if name not in _TABLE_4 and (not _TYPE.fullmatch(called)):\n"
+  },
+  {
+   "label": "XR-158 a document that is called by a name of Table 4 refused",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if (name in RESERVED or not _TYPE.fullmatch(called)):\n"
+  },
+  {
+   "label": "XR-159 a type registered by what is no name of one",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "            self._by_id[id(kind)] = _name_given(name)\n",
+   "new": "            self._by_id[id(kind)] = _guarded(name)\n"
   }
  ]
 }

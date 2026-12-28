@@ -231,9 +231,16 @@ def test_a_document_is_named_by_the_caller_or_by_its_type():
         assert text == "<_XMLThing><x>1</x></_XMLThing>"
         assert decode_xer(text, thing, **given) == {"x": 1}
         _refuses(lambda g=given: decode_xer("<XMLThing><x>1</x></XMLThing>", thing, **g), "8.3.1")
-    for name in ("", "a b", "a>", "A--b", "A-", "1a", "é", "A_b", "A.b"):
+    for name in ("Thing", "INTEGER", "BIT_STRING", "OPEN_TYPE", "ISO646String", "_XMLThing"):
+        assert encode_xer(thing, {"x": 1}, name=name).decode() == f"<{name}><x>1</x></{name}>"
+    # A typereference has a capital letter first and is no reserved word (X.680 12.2.1, 12.2.2).
+    for name in (
+        *("", "a b", "a>", "A--b", "A-", "1a", "é", "A_b", "A.b", "_A", "XML-", "thing", "true"),
+        *("TRUE", "BIT", "OID-IRI", "INSTANCE"),
+    ):
         _refuses(lambda n=name: encode_xer(thing, {"x": 1}, name=n), "is no name of a type")
         _refuses(lambda n=name: decode_xer("<A/>", thing, name=n), "is no name of a type")
+        _refuses(lambda n=name: XerTypeNames({n: thing}), "is no name of a type")
 
 
 # --- arguments ---------------------------------------------------------------------------

@@ -623,11 +623,11 @@
    "new": "    pass\n"
   },
   {
-   "label": "XE-87 actual parameters within one another without a bound (17.1.4, 18.1.3)",
+   "label": "XE-87 actual parameters four times as deep as the bound (17.1.4, 18.1.3)",
    "expects": "test_actual_parameters_have_bounds",
    "path": "bcir/asn1/ecn_spec.py",
-   "old": "        raise EcnError(\n            f\"actual parameters stand within one another {MAX_DEPTH} deep: a definition without an end \"\n            f\"(X.692 17.1.4, 18.1.3)\"\n        )\n",
-   "new": "        pass\n"
+   "old": "    if depth > MAX_DEPTH:\n",
+   "new": "    if depth > 4 * MAX_DEPTH:\n"
   },
   {
    "label": "XE-88 an object defined by names in a circle (17.1.4)",
@@ -847,11 +847,11 @@
    "new": "            pass\n"
   },
   {
-   "label": "XE-119 a value doubled without a bound (BCIR's bound)",
+   "label": "XE-119 a value eight times as long as the bound (BCIR's bound)",
    "expects": "test_actual_parameters_have_bounds",
    "path": "bcir/asn1/ecn_spec.py",
-   "old": "            raise EcnError(f\"a value of more than {MAX_ITEMS} items is made of dummy parameters\")\n",
-   "new": "            pass\n"
+   "old": "        if size > MAX_ITEMS:\n",
+   "new": "        if size > 8 * MAX_ITEMS:\n"
   },
   {
    "label": "XE-120 STRUCTURE where no structure is encoded (C.4)",
