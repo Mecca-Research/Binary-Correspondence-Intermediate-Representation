@@ -22,7 +22,17 @@ from .ecn_notation import EcnError, Generation, NameChange, Range, Region
 from .ecn_structure import BUILT, Cls, Node, Part
 from .pdv import associated_type, pdv_name
 from .per import _KNOWN_MULTIPLIER, _alphabet_of, _size_root, _value_bounds
-from .schema import Choice, OpenType, Primitive, Sequence, SequenceOf, Set, SetOf, resolve
+from .schema import (
+    Choice,
+    OpenType,
+    Primitive,
+    Sequence,
+    SequenceOf,
+    Set,
+    SetOf,
+    derived,
+    resolve,
+)
 from .tags import Universal
 
 #: Column 2 of Table 2 for the types that are no strings of characters (11.2.2).
@@ -161,8 +171,54 @@ class Implicit:
                 return self.node(module, contained, kind.notation)
 
         encoded_by = getattr(kind, "encoded_by", None) if contained is not None else None
+        types = (lambda: self._told(module, kind)) if isinstance(kind, OpenType) else None
         return Node(
-            cls, kind=kind, contents=contents, encoded_by=encoded_by, **_limits_of(kind), **more
+            cls,
+            kind=kind,
+            contents=contents,
+            encoded_by=encoded_by,
+            types=types,
+            **_limits_of(kind),
+            **more,
+        )
+
+    def _told(self, module, kind: OpenType) -> tuple[tuple[object, str, Node], ...]:
+        """The types that the components around an open type can tell for it (X.682 10.7), which are those in its column
+        of the table."""
+        if kind.table is None or not kind.governing:
+            return ()
+        out = {}
+        for row in kind.table.rows:
+            if kind.field in row:
+                one, name = row[kind.field], row.names.get(kind.field) or ""
+                if (id(one), name) not in out:
+                    out[id(one), name] = one, name, self._cell(module, one, name)
+        return tuple(out.values())
+
+    def _cell(self, module, kind, name: str) -> Node:
+        """The place of a type that an object has, which calls it `name`, "" for one that is written in full. Only its
+        tags say whether any is written there."""
+        kind = resolve(kind)
+        home, own = (module, None) if not name else self._assigned(module, kind, name)
+        tags = kind.tags if own is None else kind.tags[: len(kind.tags) - len(own.tags)]
+        if own is None:
+            place = self._in_full(home, kind)
+        else:
+            place = self._place(home, self.of(home, name), kind)
+        for _class, number, _explicit in reversed(tags):
+            place = Node(BUILT["#TAG"], number=number, element=place)
+        return place
+
+    def _assigned(self, module, kind, name: str) -> tuple:
+        """The module that assigns the type which an object calls `name`, and that type, without the tags that the
+        object may have written before it."""
+        for home in _reached([module, *self.modules.values()]):
+            if name in home.notations:
+                own = resolve(home.module.types[name])
+                if own is kind or (own.tags != kind.tags and derived(kind, tags=own.tags) == own):
+                    return home, own
+        raise EcnError(
+            f"the module that assigns the type {name} of an open type is not at hand (X.692 11.4.2)"
         )
 
     def _in_full(self, module, kind) -> Node:
@@ -173,7 +229,7 @@ class Implicit:
 
     def _written_out(self, module, kind) -> Node:
         if isinstance(kind, OpenType):
-            return Node(BUILT["#OPEN-TYPE"], kind=kind)
+            return self._place(module, BUILT["#OPEN-TYPE"], kind)
         if isinstance(kind, Primitive):
             name = _CLASS_OF.get(kind.universal)
             if name is None:
@@ -221,18 +277,20 @@ def associated(name: str) -> Node:
     return Node(BUILT["#SEQUENCE"], kind=kind, parts=lambda: Implicit().parts(None, kind))
 
 
-def _known(module, index):
-    """The module whose names `index` has: `module`, or one that it imports from, however far."""
-    seen, waiting = {id(module)}, [module]
+def _reached(modules):
+    """These modules, and those that they import from, however far, each once."""
+    seen, waiting = set(), [one for one in reversed(modules) if one is not None]
     while waiting:
         here = waiting.pop()
-        if here.index is index:
-            return here
-        for other in here.imports.values():
-            if hasattr(other, "notations") and id(other) not in seen:
-                seen.add(id(other))
-                waiting.append(other)
-    return None
+        if id(here) not in seen:
+            seen.add(id(here))
+            yield here
+            waiting += [one for one in here.imports.values() if hasattr(one, "notations")]
+
+
+def _known(module, index):
+    """The module whose names `index` has: `module`, or one that it imports from, however far."""
+    return next((here for here in _reached([module]) if here.index is index), None)
 
 
 def _maker(module, name: str):
@@ -474,6 +532,11 @@ class Renamed:
         def contents():
             return None if node.contents is None else self._view(module, node.contents, state)
 
+        def types():
+            return tuple(
+                (kind, name, self._view(module, one, state)) for kind, name, one in node.types
+            )
+
         def parts():
             if node.parts is None:
                 return None
@@ -497,6 +560,7 @@ class Renamed:
             element=element,
             parts=parts,
             contents=contents,
+            types=types,
         )
         self._views[id(node), id(module), state] = node, made
         return made

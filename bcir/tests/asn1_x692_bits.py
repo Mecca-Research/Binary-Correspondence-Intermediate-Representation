@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from bcir.asn1.codec import NULL
+from bcir.asn1.schema import Contained
 from bcir.asn1.values import BitString
 
 
@@ -637,6 +638,249 @@ OPENED = (
           ((8, "outside the constraint (0..7)"),), (("00000010 00000001 00001000", "outside the constraint (0..7)"),)),
 )  # fmt: skip
 
+# An open type whose type the component `id` tells, and what a set or an object of its own says of it.
+_CARGO = (
+    "CARGO ::= CLASS { &id INTEGER (0..7), &Type } WITH SYNTAX { NUMBER &id HOLDS &Type } Cargo CARGO ::= { { NUMBER 1 HOLDS "
+    "BOOLEAN } | { NUMBER 2 HOLDS Count } | { NUMBER 3 HOLDS SEQUENCE { a BOOLEAN, b Count } } | { NUMBER 5 HOLDS "
+    "INTEGER (0..65535) } } Count ::= INTEGER (0..255) Load ::= "
+)
+_ID, _ANY = "id CARGO.&id ({Cargo})", "CARGO.&Type ({Cargo}{@id})"
+_YES, _NO, _FIVE = b"\x01\x01\xff", b"\x01\x01\x00", b"\x02\x01\x05"
+
+
+def told(
+    types: str,
+    bits: tuple = (),
+    objects: str = "",
+    names: str = "two",
+    clause: str = "23.10.2.1",
+    **rest,
+) -> Coded:
+    """A type whose BOOLEANs have two bits, with an open type that holds one of the types of `Cargo`."""
+    text = dock(f"{_TWO} {objects}", names, rest.pop("more", " COMPLETED BY PER-BASIC-UNALIGNED"))
+    return Coded(clause, text, bits, types=rest.pop("cargo", _CARGO) + types, **rest)
+
+
+def held(*values: tuple) -> tuple:
+    """Rows of (number, value of its type, bits, its octets by BER) for a SEQUENCE of `id` and `v`."""
+    return tuple(
+        ({"id": n, "v": Contained(v)}, bits, {"id": n, "v": octets})
+        for n, v, bits, octets in values
+    )
+
+
+def nested(depth: int) -> str:
+    """A Load in an open type in a Load, and so on, whose every length is right."""
+    bits = "001 00000001 10000000"
+    for _ in range(depth):
+        inside = bits.replace(" ", "")
+        inside += "0" * (-len(inside) % 8)
+        bits = (
+            f"110 {len(inside) // 8:08b} {inside}"
+            if len(inside) < 1024
+            else f"110 10{len(inside) // 8:014b} {inside}"
+        )
+    return bits
+
+
+_SPACE = "open #OPEN-TYPE ::= {{ ENCODING-SPACE {} }}"
+_LEANING = "VALUE-PADDING JUSTIFIED left:0 POST-PADDING one UNUSED BITS DETERMINED BY"
+
+TOLD = (
+    # X.691 11.2: the complete encoding of the type that is told, in octets, after their number
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+         (*held((1, True, "001 00000001 10000000", _YES), (2, 5, "010 00000001 00000101", _FIVE),
+                (3, {"a": False, "b": 255}, "011 00000010 01111111 11000000", b"\x30\x07\x80\x01\x00\x81\x02\x00\xff")),
+          ({"id": 1, "v": _NO}, "001 00000001 01000000"), ({"id": 4, "v": b"\x12\x34"}, "100 00000010 00010010 00110100")),
+         clause="18.2.6",
+         unwritten=(({"id": 4, "v": Contained(5)}, "names no type"), ({"id": 1, "v": Contained(5)}, "a boolean is needed"),
+                    ({"id": 1, "v": _FIVE}, "BOOLEAN")),
+         unread=(("001 00000001 11000000", "what it contains is no encoding of BOOLEAN"),
+                 ("001 00000001 10100000", "its padding has a bit that is no zero"),
+                 ("001 00000010 10000000 00000000", "1 octets stand behind it in its open type"))),
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+         held((6, {"id": 1, "v": Contained(True)}, "110 00000011 00100000 00110000 00000000",
+               b"\x30\x08\x80\x01\x01\xa1\x03" + _YES)), clause="18.2.6",
+         cargo=_CARGO.replace("NUMBER 5 HOLDS INTEGER (0..65535)", "NUMBER 6 HOLDS Load")),
+    told(f"SEQUENCE {{ v {_ANY}, {_ID} }}",
+         (({"id": 1, "v": Contained(True)}, "00000001 10000000 001", {"id": 1, "v": _YES}),
+          ({"id": 4, "v": b"\x12\x34"}, "00000010 00010010 00110100 100")), clause="18.2.6",
+         unread=(("00000001 11000000 001", "what it contains is no encoding of BOOLEAN"),)),
+    # X.682 10.7: from a level further out, in a list and in an alternative
+    told(f"SEQUENCE {{ {_ID}, more SEQUENCE {{ v {_ANY}, many SEQUENCE (SIZE (0..3)) OF {_ANY}, one CHOICE {{ a {_ANY}, b NULL }} }} }}",
+         (({"id": 1, "more": {"v": Contained(True), "many": [Contained(False), Contained(True)], "one": ("a", Contained(False))}},
+           "001 00000001 10000000 10 00000001 01000000 00000001 10000000 0 00000001 01000000",
+           {"id": 1, "more": {"v": _YES, "many": [_NO, _YES], "one": ("a", _NO)}}),), clause="18.2.6"),
+    told(f"SEQUENCE {{ more SEQUENCE {{ v {_ANY}, many SEQUENCE (SIZE (0..3)) OF {_ANY}, one CHOICE {{ a {_ANY}, b NULL }} }}, {_ID} }}",
+         (({"id": 1, "more": {"v": Contained(True), "many": [Contained(False)], "one": ("a", Contained(True))}},
+           "00000001 10000000 01 00000001 01000000 0 00000001 10000000 001",
+           {"id": 1, "more": {"v": _YES, "many": [_NO], "one": ("a", _YES)}}),), clause="18.2.6"),
+    # an addition, and a DEFAULT, which the canonical rules leave out
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} OPTIONAL, ..., w {_ANY} }}",
+         (({"id": 1, "w": Contained(True)}, "1 0 001 0000000 1 00000010 00000001 10000000", {"id": 1, "w": _YES}),
+          ({"id": 1, "v": Contained(False)}, "0 1 001 00000001 01000000", {"id": 1, "v": _NO})), clause="18.2.6"),
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} DEFAULT BOOLEAN : TRUE }}",
+         (({"id": 1}, "0 001", {"id": 1, "v": _YES}), ({"id": 1, "v": Contained(True)}, "0 001", {"id": 1, "v": _YES}),
+          ({"id": 1, "v": Contained(False)}, "1 001 00000001 01000000", {"id": 1, "v": _NO})), clause="18.2.6",
+         more=_CANONICAL, unread=(("1 001 00000001 10000000", "'v' is present and equal to its DEFAULT"),)),
+    told(f"SEQUENCE {{ more SEQUENCE {{ v {_ANY} DEFAULT BOOLEAN : TRUE }}, {_ID} }}",
+         (({"id": 1, "more": {}}, "0 001", {"id": 1, "more": {"v": _YES}}),
+          ({"id": 1, "more": {"v": Contained(False)}}, "1 00000001 01000000 001", {"id": 1, "more": {"v": _NO}})), clause="18.2.6",
+         more=_CANONICAL, unread=(("1 00000001 10000000 001", "'v' is present and equal to its DEFAULT"),)),
+    # 13.2.10.2: an object for the name that a table gives a type, and two names for one
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+         held((2, 5, "010 00000010 00000101 11000000", _FIVE), (3, {"a": True, "b": 5}, "011 00000010 10000001 01110000",
+                                                               b"\x30\x06\x80\x01\xff\x81\x01\x05")),
+         "count #Count ::= { ENCODING { ENCODING-SPACE SIZE 10 TRANSFORMS { { INT-TO-INT multiply:4 }, { INT-TO-INT "
+         "increment:3 } } ENCODING positive-int } }", "two | count", clause="13.2.10.2"),
+    Coded("13.2.10.2", dock("wide #Wide ::= { ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'001'B FALSE-PATTERN bits:'000'B }", "wide"),
+          (({"id": 2, "v": Contained(True)}, "010 00000001 00100000", {"id": 2, "v": _YES}),),
+          (({"id": 1, "v": Contained(True)}, "give its type in full and as Wide, and each has an encoding of its own"),),
+          (("001 00000001 00100000", "give its type in full and as Wide"),),
+          types="CARGO ::= CLASS { &id INTEGER (0..7), &Type } WITH SYNTAX { NUMBER &id HOLDS &Type } Cargo CARGO ::= { { NUMBER 1 "
+                "HOLDS BOOLEAN } | { NUMBER 1 HOLDS Wide } | { NUMBER 2 HOLDS Wide } } Wide ::= BOOLEAN Load ::= SEQUENCE { "
+                f"{_ID}, v {_ANY} }}"),
+    # 23.10: an object of its own. A type that is told ends itself in a space that is longer
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+         held((1, True, "001 10 11111111111111", _YES), (2, 5, "010 00000101 11111111", _FIVE),
+              (3, {"a": False, "b": 5}, "011 01 00000101 111111", b"\x30\x06\x80\x01\x00\x81\x01\x05")),
+         _SPACE.format(f"SIZE 16 {_LEANING} not-needed"), "two | open",
+         unwritten=(({"id": 4, "v": b"\x12\x34"}, "nothing before it tells its type, and nothing where it ends"),)),
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+         (*held((5, 258, "101 00000001 00000010", b"\x02\x02\x01\x02")), ({"id": 4, "v": b"\x12\x34"}, "100 00010010 00110100")),
+         _SPACE.format("SIZE 16"), "two | open", "23.10.5.3",
+         unwritten=(({"id": 1, "v": Contained(True)}, "14 bits of its space are unused"),),
+         unread=(("001 10 00000000000000", "14 bits of its space belong to nothing in it"),)),
+    # 23.10.2.1 d: the structure that tells where a value ends whose type is not told, or not yet
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+         (*held((1, True, "001 10", _YES), (2, 5, "010 00000101", _FIVE)), ({"id": 4, "v": b"\x12"}, "100 00010010")),
+         _SPACE.format("UNKNOWN IS #Eight") + " #Eight ::= #INT (0..255)", "two | open",
+         unwritten=(({"id": 4, "v": b"\x12\x34"}, "does not tell the value"),)),
+    told(f"SEQUENCE {{ v {_ANY}, {_ID} }}",
+         (({"id": 2, "v": Contained(5)}, "00000101 010", {"id": 2, "v": _FIVE}), ({"id": 4, "v": b"\x12"}, "00010010 100")),
+         _SPACE.format("UNKNOWN IS #Eight") + " #Eight ::= #INT (0..255)", "two | open",
+         unwritten=(({"id": 1, "v": Contained(True)}, "does not tell the value"),)),
+    # 23.10.2.1 b, d: sets of its own for the two
+    told(f"SEQUENCE {{ v {_ANY}, {_ID}, w BOOLEAN }}",
+         (({"id": 1, "v": Contained(True), "w": True}, "0111 001 10", {"id": 1, "v": _YES, "w": True}),),
+         _SPACE.format("ENCODED WITH Far UNKNOWN IS #Eight ENCODED WITH Far") + " #Eight ::= #INTEGER Far #ENCODINGS ::= { four | far } "
+         "COMPLETED BY PER-BASIC-UNALIGNED far #INTEGER ::= { ENCODING { ENCODING-SPACE SIZE 4 } } four #BOOLEAN ::= { "
+         "ENCODING-SPACE SIZE 4 TRUE-PATTERN bits:'0111'B FALSE-PATTERN bits:'0000'B }", "two | open"),
+    # an addition and a version bracket, which are encodings of their own in PER's open types
+    told(f"SEQUENCE {{ {_ID}, ..., [[ v {_ANY}, n INTEGER (0..3) ]], w {_ANY} }}",
+         (({"id": 1, "v": Contained(True), "n": 1, "w": Contained(False)}, "1 001 0000001 11 00000001 10 01 0000 00000001 01 000000",
+           {"id": 1, "v": _YES, "n": 1, "w": _NO}),
+          ({"id": 2, "v": Contained(5), "n": 3}, "1 010 0000001 10 00000010 00000101 11 000000", {"id": 2, "v": _FIVE, "n": 3})),
+         _SPACE.format("UNKNOWN IS #Eight") + " #Eight ::= #INT (0..255)", "two | open"),
+    # 22.5.4: a component whose DEFAULT is of a type that is told, and a field that says whether it is there
+    told(f"SEQUENCE {{ f BOOLEAN, {_ID}, v {_ANY} DEFAULT BOOLEAN : TRUE }}",
+         (({"f": False, "id": 1}, "0 001", {"f": False, "id": 1, "v": _YES}),
+          ({"f": True, "id": 1, "v": Contained(False)}, "1 001 00000001 01000000", {"f": True, "id": 1, "v": _NO})),
+         "load #Load ::= { ENCODE STRUCTURE { v USE-SET OPTIONAL-ENCODING there {< f >} } WITH { bit | open } COMPLETED BY "
+         "PER-BASIC-UNALIGNED } bit #BOOLEAN ::= { ENCODING-SPACE } there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED "
+         "BY field-to-be-used USING r } open #OPEN-TYPE ::= { ENCODING-SPACE SIZE 16 ENCODED WITH Far } Far #ENCODINGS ::= { far } "
+         "COMPLETED BY PER-BASIC-UNALIGNED far #BOOLEAN ::= { ENCODING-SPACE SIZE 16 TRUE-PATTERN octets:'0180'H FALSE-PATTERN "
+         "octets:'0140'H }", "load", "22.5.4.2",
+         unwritten=(({"f": True, "id": 1}, "DEFAULT"),)),
+    # 22.4, 22.8: what tells the space and the padding in it, for a type that is told and for one that is not
+    told(f"SEQUENCE {{ s INTEGER (0..31), u INTEGER (0..15), v {_ANY}, {_ID} }}",
+         (({"s": 8, "u": 6, "id": 1, "v": Contained(True)}, "01000 0110 10 111111 001", {"s": 8, "u": 6, "id": 1, "v": _YES}),
+          ({"s": 12, "u": 4, "id": 4, "v": b"\x12"}, "01100 0100 00010010 1111 100")),
+         "open {< REFERENCE:s, REFERENCE:u >} #OPEN-TYPE ::= { ENCODING-SPACE SIZE encoder-option-with-determinant MULTIPLE OF nibble "
+         f"DETERMINED BY field-to-be-used USING s DECODER-TRANSFORMS {{ {{ INT-TO-INT divide:4 }} }} {_LEANING} field-to-be-used "
+         "USING u } load #Load ::= { ENCODE STRUCTURE { v open {< s, u >} } WITH { two } COMPLETED BY PER-BASIC-UNALIGNED }", "load",
+         "22.8.3.3"),
+    # 22.2, 22.12, 22.9
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}", (*held((2, 5, "010 00000 10100000", _FIVE)), ({"id": 4, "v": b"\x05"}, "100 00000 10100000")),
+         "open #OPEN-TYPE ::= { ALIGNED TO octet ENCODING-SPACE SIZE 1 MULTIPLE OF octet BIT-REVERSAL reverse-bits-in-units }",
+         "two | open", "22.12.3"),
+    Coded("22.9.3.1", dock("#Load ::= #ALTERNATIVES { a #OPEN-TYPE, b #INT (0..63) } a #OPEN-TYPE ::= { ENCODING-SPACE SIZE 8 EXHIBITS HANDLE "
+                           "\"kind\" AT { 0..1 } AS number:2 } b #INT ::= { ENCODING { ENCODING-SPACE SIZE 8 ENCODING positive-int EXHIBITS "
+                           "HANDLE \"kind\" AT { 0..1 } AS number:0 } } load #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle HANDLE "
+                           "\"kind\" }", "a | b | load"),
+          ((("a", b"\x9a"), "10 011010"), (("b", 26), "00 011010")), ((("a", b"\x1a"), "handle"),)),
+    # an open type that nothing knows more of
+    Coded("23.10.5.3", one("#OPEN-TYPE", "ENCODING-SPACE SIZE 16"), ((b"\x12\x34", "00010010 00110100"),),
+          ((b"\x12", "8 bits of its space are unused"), (b"\x12\x34\x56", "do not fit"), (Contained(5), "names no type"))),
+    Coded("23.10.5.3", one("#OPEN-TYPE", "ENCODING-SPACE SIZE 12"), unwritten=((b"\x12", "4 bits of its space are unused"),),
+          unread=(("00010010 0011", "its 12 bits are no whole octets"),)),
+)  # fmt: skip
+
+# 22.11, 13.2.10.6, 25.1.3 b: what a string contains is an encoding of its own.
+_HOLD = " Hold ::= SEQUENCE { a INTEGER (0..7), b BOOLEAN }"
+_HELD, _HAS, _PACKED = Contained({"a": 5, "b": True}), b"\x30\x06\x80\x01\x05\x81\x01\xff", b"\xb0"
+_BY_PER = "ENCODED BY {joint-iso-itu-t asn1(1) packed-encoding(3) basic(0) unaligned(1)}"
+
+
+def containing(
+    words: str,
+    bits: tuple,
+    by: str = "",
+    holds: str = "Hold",
+    behind: str = "",
+    before: str = "Load ::= ",
+    **rest,
+) -> Coded:
+    """A string whose octets the component `n` counts, `words` being what its object says of the contents."""
+    text = (
+        f"{_TWO} wide #BOOLEAN ::= {{ ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'111'B FALSE-PATTERN bits:'000'B }} "
+        "string {< REFERENCE:r >} #OCTETS ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant MULTIPLE "
+        f"OF octet DETERMINED BY field-to-be-used USING r }} {words} }} load #Load ::= {{ ENCODE STRUCTURE {{ v string {{< n >}} "
+        "} WITH { two } COMPLETED BY PER-BASIC-UNALIGNED }"
+    )
+    types = f"{before}SEQUENCE {{ n INTEGER (0..7), v OCTET STRING (CONTAINING {holds} {by}){behind} }}{_HOLD}"
+    return Coded("13.2.10.6", dock(text, "load"), bits, types=types, **rest)
+
+
+def _unplanned(clause: str, row: Coded, refused: str) -> Unplanned:
+    return Unplanned(clause, row.text, refused, row.types)
+
+
+_RESET = "o #OUTER ::= { PADDING MULTIPLE OF octet }"
+_WIDE = "CONTENTS-ENCODING { wide } COMPLETED BY PER-BASIC-UNALIGNED"
+
+CONTENTS = (
+    # 13.2.10.6 d: the set that is being applied
+    containing("", (({"n": 1, "v": _HELD}, "001 10110000", {"n": 1, "v": _HAS}), ({"n": 1, "v": _HAS}, "001 10110000")),
+               unwritten=(({"n": 2, "v": _HELD}, "what tells it says 2, and it is 1"),
+                          ({"n": 1, "v": _HAS[:-1]}, "remain"), ({"n": 1, "v": Contained({"a": 5})}, "b")),
+               unread=(("001 10110100", "its padding has a bit that is no zero"),
+                       ("001 10100000", "neither TRUE and FALSE"),
+                       ("010 10110000 00000000", "8 bits stand behind what it contains"))),
+    # c: the set of the object
+    containing(_WIDE, (({"n": 1, "v": _HELD}, "001 10111100", {"n": 1, "v": _HAS}),),
+               unread=(("001 10110000", "neither TRUE and FALSE"),)),
+    # a: what ENCODED BY says, whose octets are the value; b: OVERRIDE has the object's set in their place
+    containing("", (({"n": 1, "v": _HELD}, "001 10110000", {"n": 1, "v": _PACKED}), ({"n": 1, "v": b"\xff"}, "001 11111111")), _BY_PER),
+    containing(_WIDE, (({"n": 1, "v": _PACKED}, "001 10110000"),), _BY_PER),
+    containing(f"{_WIDE} OVERRIDE TRUE", (({"n": 1, "v": _HELD}, "001 10111100", {"n": 1, "v": _PACKED}),
+                                         ({"n": 1, "v": _PACKED}, "001 10111100")), _BY_PER,
+               unwritten=(({"n": 1, "v": b"\xb4"}, "non-zero trailing pad bit"),)),
+    containing(f"{_WIDE} OVERRIDE TRUE", (({"n": 1, "v": _HELD}, "001 10111100", {"n": 1, "v": _HAS}),)),
+    # what waits for a component around the string
+    containing(_WIDE, (({"n": 2, "v": Contained(Contained(True)), "id": 1}, "010 00000001 11100000 001", {"n": 2, "v": _YES, "id": 1}),
+                       ({"n": 2, "v": _FIVE, "id": 2}, "010 00000001 00000101 010")), holds=_ANY, behind=f", {_ID}", before=_CARGO,
+               unwritten=(({"n": 3, "v": Contained(b"\x12\x34"), "id": 4}, "has no octets by BER"),),
+               unread=(("011 00000010 00010010 00110100 100", "has no octets by BER"),)),
+    # 25.1.3 b: complete by itself, as the set says of #OUTER
+    Coded("25.2.3", dock("o #OUTER ::= { PADDING MULTIPLE OF octet POST-PADDING one }", "o"),
+          (({"v": _HELD, "w": True}, "00000001 10111111 1 1111111", {"v": _HAS, "w": True}),),
+          types=f"Load ::= SEQUENCE {{ v OCTET STRING (CONTAINING Hold), w BOOLEAN }}{_HOLD}"),
+    Coded("25.2.3", dock("o #OUTER ::= { PADDING MULTIPLE OF bit }", "o"), ((_HELD, "00000100 1011", BitString(_HAS, 0)),),
+          types=f"Load ::= BIT STRING (CONTAINING Hold){_HOLD}"),
+    Coded("25.2.4", dock("o #OUTER ::= { PADDING MULTIPLE OF bit }", "o"),
+          unwritten=((_HELD, "the 4 bits of what it contains are no whole octets"),),
+          types=f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
+    Coded("25.3.5", dock("o #OUTER ::= { ADDED BITS DECODING silently-ignore }", "o"), ((_HELD, "00000001 10110000", _HAS),),
+          read=(("00000010 10110000 11111111", _HAS),), types=f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
+    # 21.3: OUTER is the end of what the string contains, and not that of the message
+    Coded("22.7.2.8", dock(f"{_TWO} all #SEQUENCE-OF ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE SIZE variable-with-determinant "
+                           "DETERMINED BY container USING OUTER } }", "two | all"),
+          (({"v": Contained({"a": 5, "b": [True, False]}), "w": True}, "00000001 101 1001 0 10",
+            {"v": b"\x30\x0b\x80\x01\x05\xa1\x06" + _YES + _NO, "w": True}),),
+          types="Load ::= SEQUENCE { v OCTET STRING (CONTAINING SEQUENCE { a INTEGER (0..7), b SEQUENCE OF BOOLEAN }), w BOOLEAN }"),
+)  # fmt: skip
+
 # 22.1: what stands in the place of another structure. #Marked has a pad of two bits before that, #Flagged a bit that says
 # whether it is there, and #Counted a number of three bits that its own object sets.
 _SWAPS = (
@@ -907,6 +1151,31 @@ UNPLANNED = (
                             "handle HANDLE \"kind\" }", "a | there"), "one number of the handle means two elements"),
     Unplanned("22.9.2.1", dock(f"#Load ::= #CONCATENATION {{ a #A, d #D }} {_KINDS} #D ::= #INT (0..255) d #D ::= {{ ENCODING {{ "
                                f"{_BYTE} EXHIBITS HANDLE \"kind\" AT {{ 0..2 }} AS number:1 }} }}", "a | d"), "has other bits"),
+    # 22.11, 23.10: what a string contains, and the types that are told for an open type
+    Unplanned("18.2.4", dock(_TWO, "two", " COMPLETED BY DER"), "#Load: BCIR has DER encode #OCTET-STRING only with all that is in it (",
+              f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
+    Unplanned("18.2.4", dock(_RESET, "o", " COMPLETED BY DER"), "#Load: BCIR has DER encode #OCTET-STRING only with all that is in it (",
+              f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
+    Unplanned("18.2.4", dock("line #SEQUENCE ::= { ENCODING-SPACE }", "line", " COMPLETED BY CER"),
+              "#Load.v: BCIR has CER encode #OPEN-TYPE only with all that is in it and tells its types",
+              f"{_CARGO}SEQUENCE {{ {_ID}, v {_ANY} }}"),
+    Unplanned("25.2.1", dock("o #OUTER ::= { ALIGNMENT unchanged }", "o"), "from its own start",
+              f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
+    _unplanned("22.11.2.2", containing(f"{_WIDE} OVERRIDE TRUE", (), _BY_PER, _ANY, f", {_ID}", _CARGO),
+               "nothing around the string tells a type in it"),
+    _unplanned("22.11.2.2", containing(f"{_WIDE} OVERRIDE TRUE", (), "ENCODED BY {2 1 2 0}"), "only where it knows these"),
+    Unplanned("22.4.2.7", dock("load #Load ::= { ENCODE STRUCTURE { v string {< v >} } WITH PER-BASIC-UNALIGNED } string {< REFERENCE:c "
+                               ">} #OCTETS ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY "
+                               "container USING OUTER } CONTENTS-ENCODING { rest {< c >} } COMPLETED BY PER-BASIC-UNALIGNED } rest {< "
+                               "REFERENCE:c >} #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
+                               "DETERMINED BY container USING c } }", "load"), "has the end of that told by OUTER",
+              "Load ::= SEQUENCE { v OCTET STRING (CONTAINING SEQUENCE OF BOOLEAN) }"),
+    Unplanned("21.2.8", one("#OPEN-TYPE", "ENCODING-SPACE SIZE fixed-to-max"), "no value of an open type is the longest one"),
+    Unplanned("22.12.4", one("#OPEN-TYPE", "ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF octet UNKNOWN IS #Eight BIT-REVERSAL "
+                             "reverse-bits-in-units").replace("#OPEN-TYPE", "#OPEN-TYPE #Eight ::= #INT (0..255)", 1),
+              "its end is told by what stands in them"),
+    Unplanned("22.8.4.1", one("#OPEN-TYPE", f"ENCODING-SPACE SIZE 16 VALUE-PADDING JUSTIFIED right:0 {_FREE}"),
+              "its unused bits have to be told"),
     # 23: conditions, tags
     Unplanned("23.6.3", one("#INT (0..5)", "ENCODINGS { { IF test-lower-bound equal-to 1 ENCODING-SPACE SIZE 1 } }"),
               "meet the condition of no encoding of the list"),

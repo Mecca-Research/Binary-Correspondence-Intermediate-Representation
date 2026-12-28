@@ -35,6 +35,7 @@ Readings, where the text leaves something open or says two things:
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 
 from .ecn_defined import CONTAINER, FLAG_USED, HANDLE, POINTER, USED, Align, Handle, Outer, Pattern
@@ -42,15 +43,33 @@ from .ecn_notation import EcnError
 from .ecn_transforms import Chain, bits_of, from_bits, octets_of, sized_bits, to_bits, within
 from .schema import (
     TEXT,
+    Contained,
+    Enclosing,
+    Unread,
+    _contents_rule,
+    _told,
+    _whole_octets,
+    as_contained,
     choice_parts,
+    contained_value,
     empty_element,
+    from_contents,
+    has_open_default,
     holds_default,
     one_message,
+    open_octets,
+    opened,
+    placed,
     require_components,
     require_items,
+    string_octets,
     through,
+    typed_value,
     unknown_components,
+    waits,
 )
+from .schema import _plain as _without_resolved
+from .tags import Universal
 from .tlv import Asn1Error
 from .values import BitString
 
@@ -205,6 +224,17 @@ def forget(way: Way) -> None:
 # --- one message ------------------------------------------------------------------------------------------------------
 
 
+def in_octets(name: str, fn, *args):
+    """What `fn` gives, which has octets of BER for what a value contains: that is how the values of this rail have it.
+    What stands in a string and nothing tells the type of may have none."""
+    try:
+        return fn(*args)
+    except EcnError:
+        raise
+    except Asn1Error as error:
+        raise EcnError(f"{name}: what it contains has no octets by BER: {error}") from None
+
+
 class _Run:
     """What is known in the middle of a message: the elements that references may mean, for each structure around, and
     the operations that are at work. `around` is the run that this one is a complete encoding in."""
@@ -216,6 +246,8 @@ class _Run:
         #: How many encodings were tried in the message, and what is at work in it, the runs around this one counted.
         self.tries: list[int] = [0] if around is None else around.tries
         self._open: set[Op] = set() if around is None else around._open
+        #: The SEQUENCE or SET value at work, whose components may tell the types of others (X.682 10.7).
+        self.enclosing: Enclosing | None = None if around is None else around.enclosing
 
     def note(self, number: int, pos: int, way: Way) -> tuple[Spot, bool]:
         """The element that begins at `pos`, and whether something refers to it."""
@@ -461,6 +493,13 @@ class Reader(_Run):
         """The value of an encoding within this one that is complete by itself, and how many of the bits it takes."""
         return whole.read(bits, 0, self)
 
+    def again(self) -> Reader:
+        """This reader as it is here, for a place that is read once what stands behind it is."""
+        out = Reader(self._bits, self._base, self.unit, self.mirror, self)
+        out.outer, out.env = self.outer, {key: dict(there) for key, there in self.env.items()}
+        out._octets = self._octets
+        return out
+
     def handle(self, shown: Shown, pos: int, end: int) -> int | None:
         """The number that a handle has where an element would start at `pos` (22.9); None behind the last bit."""
         pos += -pos % shown.unit
@@ -511,6 +550,10 @@ class Op:
     def same(self, given, read) -> bool:
         """Whether a value that was read is the one that was given."""
         return type(given) is type(read) and given == read
+
+    def alike(self, other: Op) -> bool:
+        """Whether another operation, for the same type by another name, gives the same encodings."""
+        return self is other
 
     def shows(self) -> Shown | None:
         """The handle that the object exhibits."""
@@ -1117,12 +1160,16 @@ class Member:
 class Concatenation(Around):
     """23.5: `members` in the order of the text; `order` as 22.10 has it; `each` the alignment before each component.
     `heads` stand before them all, each in a structure of its own (22.1.3.6), which `frames` has as well: the key of
-    that, what is wanted of the head, and the head."""
+    that, what is wanted of the head, and the head. `kind` is the SEQUENCE or SET that the value is of, where a component
+    in it `relates` to others, which tell its type (X.682 10.7); those of a version `bracket` are of the one around it."""
 
     members: tuple[Member, ...] = ()
     order: str = "textual"
     each: Align | None = None
     heads: tuple[tuple[object, Want, Member], ...] = ()
+    kind: object = None
+    relates: bool = False
+    bracket: bool = False
 
     carries = False
 
@@ -1135,20 +1182,51 @@ class Concatenation(Around):
 
     # Writing.
 
-    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+    def _given(self, value) -> dict:
+        """The components that are given, each with the type that others tell for it."""
         value = {} if value is MISSING else require_components(self, value)
         extra = unknown_components(self.members, value)
         if extra:
             raise EcnError(f"{self.name} has no component {extra[0]!a}")
+        return placed(self.kind, value, TEXT) if self.relates else value
+
+    @contextlib.contextmanager
+    def _level(self, run: _Run):
+        """The value at work, for what stands in it. What tells a type has to stand before that to tell it at once."""
+        outside = run.enclosing
+        if self.relates:
+            run.enclosing = Enclosing(self.kind, {}, outside, TEXT)
+        try:
+            yield
+        finally:
+            run.enclosing = outside
+
+    def _now(self, run: _Run, member: Member, value) -> None:
+        """What a component has, once it is written, read or known to be absent."""
+        if (self.relates or self.bracket) and run.enclosing is not None:
+            if value is MISSING and member.has_default:
+                value = member.component.default
+            if value is not MISSING:
+                run.enclosing.values[member.name] = value
+
+    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+        value = self._given(value)
+        with self._level(run):
+            return self._all(way, run, value, at)
+
+    def _all(self, way: Way, run: Writer, value: dict, at: int) -> str:
         out = []
         for key, want, member in self.heads:
             bits = self._member(run, member, MISSING, at, ((run.env[key], want),))
             out.append(bits)
             at += len(bits)
         for i, member in self._sequence():
-            bits = self._member(run, member, value.get(member.name, MISSING), at, further(way, i))
+            given = value.get(member.name, MISSING)
+            bits = self._member(run, member, given, at, further(way, i))
             out.append(bits)
             at += len(bits)
+            if self.order != "random":
+                self._now(run, member, given)
         run.doubt |= self.order == "random"
         return "".join(out)
 
@@ -1172,6 +1250,10 @@ class Concatenation(Around):
         """23.11.3: the position after the alignment by the concatenation, and the bits from there on."""
         how = member.optional
         if value is MISSING and member.has_default and how.by.used and run.asked(how.by, how.name):
+            if self.relates and has_open_default(self.kind, member.component):
+                raise EcnError(
+                    f"{how.name}: a field says that it is there, and its DEFAULT, which has an open type, is not given"
+                )
             value = member.component.default  # the field that tells it says that it stands there
         there = value is not MISSING
         if there:
@@ -1204,6 +1286,12 @@ class Concatenation(Around):
     def _parts_of(
         self, way: Way, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
+        with self._level(run):
+            found, at, later = self._members_of(way, run, at, end)
+        return self._finished(self._with_defaults(found), later), at
+
+    def _members_of(self, way: Way, run: Reader, at: int, end: int) -> tuple[dict, int, bool]:
+        """The components that are there, by their numbers, and whether one of a later version is there as well."""
         for key, want, member in self.heads:
             _, at = self._read(run, member, at, end, ((run.env[key], want),))
         found: dict[int, object] = {}
@@ -1212,7 +1300,18 @@ class Concatenation(Around):
         else:
             for i, member in self._sequence():
                 found[i], at = self._read(run, member, at, end, further(way, i))
-        return self._with_defaults(found), at
+                self._now(run, member, found[i])
+        return found, at, False
+
+    def _finished(self, out: dict, later: bool) -> dict:
+        """The value, with those that are read only now that the types of all its components can be told."""
+        if not self.relates:
+            return out
+        return in_octets(self.name, opened, self.kind, out, *self._sent(out))
+
+    def _sent(self, out: dict) -> tuple:
+        """The rule that the values are of, and what of a DEFAULT has to be held against what was sent (`opened`)."""
+        return (TEXT,)
 
     def _with_defaults(self, found: dict) -> dict:
         """The value of the components that were there, by their numbers, with the DEFAULTs of the others."""
@@ -1302,6 +1401,7 @@ class Concatenation(Around):
             if i in found:
                 raise EcnError(f"{self.members[i].op.name} stands twice (X.692 22.10.4.4)")
             found[i], at = self._read(run, self.members[i], at, end, further(way, i))
+            self._now(run, self.members[i], found[i])
         for i, member in enumerate(self.members):
             if i not in found and member.optional is None:
                 raise EcnError(f"{member.op.name}: no handle tells it (X.692 22.10.4.4)")
@@ -1309,6 +1409,8 @@ class Concatenation(Around):
 
     def same(self, given, read) -> bool:
         given = {} if given is MISSING else given
+        if self.relates:
+            given = placed(self.kind, given, TEXT)
         for member in self.members:
             one, other = given.get(member.name, MISSING), read.get(member.name, MISSING)
             if one is MISSING:
@@ -1643,6 +1745,203 @@ class String(Repetition):
         return Op.same(self, given, read)
 
 
+# --- values within values ---------------------------------------------------------------------------------------------
+
+
+@dataclass(eq=False)
+class Containing(Op):
+    """13.2.10.6: a string of the type `kind`, which `op` encodes, and what it contains, of which `whole` is a complete
+    encoding of its own (25.1.3 b). Without that it is an encoding by the rules after ENCODED BY, whose octets the value
+    of the string is."""
+
+    op: Op | None = None
+    kind: object = None
+    whole: Whole | None = None
+
+    @property
+    def complete(self) -> bool:
+        return self.op.complete
+
+    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+        if self.whole is None:
+            string = string_octets(self.kind, value, TEXT)
+        else:
+            if _whole_octets(value) is None:
+                in_octets(self.name, string_octets, self.kind, value, TEXT)
+            string = self._string(run.complete(self.whole, self._within(value)))
+        return self.op.encode(run, string, pos, way, spot)
+
+    def _within(self, value):
+        """What the string contains. The octets of a value are BER's, or those of the rules after ENCODED BY where the
+        object has others in their place."""
+        own = _contents_rule(self.kind, TEXT)
+        octets = _whole_octets(value)
+        if own is TEXT or octets is None:
+            return contained_value(self.kind, value)
+        return as_contained(self.kind.contains, own.decode(self.kind.contains, octets), own)
+
+    def _string(self, bits: str):
+        if self.kind.universal != Universal.OCTET_STRING:
+            return bitstring(bits)
+        if len(bits) % 8:
+            raise EcnError(
+                f"{self.name}: the {len(bits)} bits of what it contains are no whole octets (X.692 25.2.4)"
+            )
+        return octets_of(bits)
+
+    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+        string, after = self.op.decode(run, pos, end, way, spot)
+        if self.whole is None:
+            return string, after
+        bits = bits_text(string) if isinstance(string, BitString) else bits_of(string)
+        later = run.again()
+
+        def read(_kind, _references):
+            value, used = later.complete(self.whole, bits)
+            if used < len(bits) and self.whole.outer.added == "hard-error":
+                raise EcnError(
+                    f"{self.name}: {len(bits) - used} bits stand behind what it contains (X.692 25.3.5 a)"
+                )
+            if self.kind.encoded_by is None:
+                return value
+            return as_contained(self.kind.contains, value, TEXT)
+
+        return from_contents(self.kind, read), after
+
+    def same(self, given, read) -> bool:
+        if self.whole is None:
+            return string_octets(self.kind, given, TEXT) == read
+        inner = self._within(given)
+        if isinstance(read, Unread):
+            return self.whole.op.same(inner, read.read(self.kind.contains, ()))
+        return string_octets(self.kind, Contained(inner), TEXT) == read
+
+    def shows(self) -> Shown | None:
+        return self.op.shows()
+
+
+class OfTold:
+    """What the operations of an open type have in common. `kind` is the type, whose table has the components around it
+    tell the type of a value (X.682 10.7), and `types` has the encoding for each type that they can tell, by the identity
+    of the type and what its object calls it, and with the type itself."""
+
+    kind: object
+    types: dict[tuple[int, str], tuple]
+
+    def _given(self, value) -> tuple:
+        """What encodes a value, and the value; None and its octets where nothing tells its type."""
+        known = typed_value(self.kind, value)
+        if known is None:
+            return None, open_octets(self.kind, value, TEXT)
+        return self._by(value.told, value.references), known[1]
+
+    def _by(self, told, references: tuple):
+        """The encoding for a type that is told, which the selected objects call so."""
+        if len(references) == 1:
+            return self.types[id(told), references[0] or ""][1]
+        names = {name or "" for name in references}
+        found = [
+            by for (_, name), (kind, by) in self.types.items() if name in names and kind == told
+        ]
+        if not all(found[0].alike(other) for other in found):
+            ways = " and ".join(f"as {name}" if name else "in full" for name in sorted(names))
+            raise EcnError(
+                f"{self.name}: the objects that are selected give its type {ways}, and each has an encoding of its own "
+                f"(X.692 13.2.10.2)"
+            )
+        return found[0]
+
+    def _unread(self, read, octets):
+        """The value of an encoding whose type is not told yet: `read` gives it, for what encodes the type, and `octets`
+        what stands there where nothing tells it. What is no encoding of the type that is told is refused."""
+        if not waits(self.kind):
+            return octets()
+
+        def once_told(told, references):
+            by = self._by(told, references)
+            try:  # as `Contained` within it: its octets would be read again on each level
+                return as_contained(told, read(by), TEXT)
+            except Asn1Error as error:
+                raise EcnError(
+                    f"{self.name}: what it contains is no encoding of {told.name}: {error}"
+                ) from None
+
+        def untold(error):
+            if error is not None:
+                raise error
+            return octets()
+
+        return Unread(once_told, untold)
+
+    def same(self, given, read) -> bool:
+        known = typed_value(self.kind, given)
+        if known is None:
+            one = open_octets(self.kind, given, TEXT)
+            return one == (read.untold(None) if isinstance(read, Unread) else read)
+        if isinstance(read, Unread):
+            read = TEXT.encode(known[0], read.read(given.told, given.references))
+        return TEXT.encode(*known) == read
+
+
+@dataclass(eq=False)
+class Open(OfTold, Around):
+    """23.10: the value of an open type in a space of its own. `unknown` is the structure that tells the end of a value
+    whose type nothing has told yet, where the space does not."""
+
+    kind: object = None
+    types: dict[tuple[int, str], tuple] = field(default_factory=dict)
+    unknown: Op | None = None
+
+    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+        op, inner = self._given(value)
+        run.doubt = True  # it may be read once all that stands behind it is
+        return bits_of(inner) if op is None else run.element(op, inner, at)
+
+    def _parts_of(
+        self, way: Way, run: Reader, at: int, end: int, last: int | None
+    ) -> tuple[object, int]:
+        told, references = self._told_by_now(run.enclosing)
+        if told is not None:
+            value, after = run.element(self._by(told, references), at, end)
+            return TEXT.encode(told, value), after
+        if last is None:
+            if self.unknown is None:
+                raise EcnError(
+                    f"{self.name}: nothing before it tells its type, and nothing where it ends (X.692 23.10.2.1)"
+                )
+            _, last = run.element(self.unknown, at, end)
+        bits, later = run.bits(at, last), run.again()
+
+        def read(op: Op):
+            value, after = later.element(op, at, last)
+            if after != last and not later.is_padding(self.told, after, last):
+                raise EcnError(
+                    f"{self.name}: {last - after} bits of its space belong to nothing in it"
+                )
+            return value
+
+        def octets() -> bytes:
+            if len(bits) % 8:
+                raise EcnError(
+                    f"{self.name}: nothing tells its type, and its {len(bits)} bits are no whole octets, which is how "
+                    f"BCIR has the value of an open type"
+                )
+            return octets_of(bits)
+
+        return self._unread(read, octets), last
+
+    def _told_by_now(self, around: Enclosing | None) -> tuple:
+        """The type, and what it is called, where all that tells it stands before the value."""
+        levels = self.kind.governing_levels or (0,) * len(self.kind.governing)
+        for path, level in zip(self.kind.governing, levels):
+            place = around
+            while level and place is not None:
+                place, level = place.outer, level - 1
+            if place is None or path[0] not in place.values:
+                return None, ()
+        return _told(self.kind, around)
+
+
 # --- one operation around another --------------------------------------------------------------------------------------
 
 
@@ -1832,13 +2131,17 @@ class Whole:
 
     def _comes_back(self, value, bits: str, start: int, around: Writer | None) -> None:
         try:
-            read = self._read(bits, start, True, around)[0]
+            same = self.op.same(value, self._read(bits, start, True, around)[0])
         except Asn1Error as error:
             raise EcnError(
                 f"{self.op.name}: the encoding does not tell the value: {error}"
             ) from None
-        if not self.op.same(value, read):
+        if not same:
             raise EcnError(f"{self.op.name}: the encoding does not tell the value from another one")
+
+    def alike(self, other: Whole) -> bool:
+        """`Op.alike`, of two complete encodings."""
+        return self.op.alike(other.op) and self.outer == other.outer and self.strict == other.strict
 
     def read(self, bits: str, start: int = 0, around: Reader | None = None) -> tuple[object, int]:
         """The value that the bits begin with, and how many of them it takes."""
@@ -1881,7 +2184,8 @@ class Codec:
 
     def read(self, bits: str) -> tuple[object, int]:
         """The value that the bits begin with, and how many of them are its encoding (25.3.5 d)."""
-        return one_message(self.whole.read, bits)
+        value, used = one_message(self.whole.read, bits)
+        return _without_resolved(value), used
 
     def decode(self, data: bytes):
         """The value of an encoding. What follows it is an error where the object for #OUTER says so (25.3.5 a)."""

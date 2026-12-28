@@ -28,6 +28,7 @@ from .ecn_builtin import (
     PerChoice,
     PerLeaf,
     PerList,
+    PerOpen,
     PerParts,
     holds_octets,
     primitive_type,
@@ -39,10 +40,12 @@ from .ecn_codec import (
     Both,
     Codec,
     Concatenation,
+    Containing,
     Held,
     Member,
     Number,
     Op,
+    Open,
     Padding,
     Pointer,
     Presence,
@@ -101,7 +104,20 @@ from .ecn_spec import (
 from .ecn_structure import BUILT, MAX_CHAIN, Cls, Node, Part
 from .ecn_transforms import Chain, Kind, Source, chain, overlap, to_bits
 from .per import PerRules
-from .schema import Primitive, SetOf, derived, flat_components, resolve, split_root
+from .schema import (
+    TEXT,
+    Primitive,
+    Sequence,
+    Set,
+    SetOf,
+    _contents_rule,
+    _plan,
+    derived,
+    flat_components,
+    resolve,
+    split_root,
+    waits,
+)
 from .tags import Universal
 from .values import text_violation
 
@@ -202,8 +218,19 @@ class Planner:
         self._last = []
         self.spec.settle()
 
-    def _whole(self, op: Op, encodings: Encodings) -> Whole:
-        """A complete encoding, with what the set says of #OUTER (25)."""
+    def _whole(self, op: Op, encodings: Encodings, contained: bool = False) -> Whole:
+        """A complete encoding, with what the set says of #OUTER (25): of an applied type, or of one that a string
+        contains."""
+        whole = self._outermost(op, encodings)
+        if contained and not whole.outer.reset:
+            raise EcnError(
+                f"{op.name}: BCIR counts the bits of what a string contains from its own start, and not from where they "
+                f"stand in the message (X.692 25.2.1)"
+            )
+        return whole
+
+    @staticmethod
+    def _outermost(op: Op, encodings: Encodings) -> Whole:
         for _ in range(MAX_STEPS):
             found = encodings.objects.get(BUILT["#OUTER"])
             if found is None:
@@ -387,7 +414,7 @@ class Planner:
                 raise EcnError(f"{name}: a built-in set encodes a tag alone (X.692 18.2.4)")
             op = self._by_set(at.element, encodings, name, component)
             return self._beside_standard(at, encodings, op, name)
-        if inside is not None or not self._uniform(at, encodings):
+        if inside is not None or self._late(found, at) or not self._uniform(at, encodings):
             return self._opened(found, at, encodings, name, component, inside)
         key = id(found), id(at), id(encodings), id(component)
         held = self._ops.get(key)
@@ -395,6 +422,11 @@ class Planner:
             self._kept.append((found, at, encodings, component))
             held = self._ops[key] = self._leaf(found, at, encodings, name, component)
         return held
+
+    @staticmethod
+    def _late(found: Standard, at: Node) -> bool:
+        """Whether components around a place tell a type in it. BER and DER have the octets there that a value has."""
+        return found.rule not in ("BER", "DER") and at.kind is not None and waits(at.kind)
 
     def _leaf(self, found: Standard, at: Node, encodings, name: str, component) -> Leaf:
         kind = self._kind(found, at, encodings)
@@ -427,7 +459,7 @@ class Planner:
             if held is not None:
                 return held
             self._kept.append((at, encodings, inside))
-            op = self._ops[key] = Concatenation(name)
+            op = self._ops[key] = Concatenation(name, **self._relates(at))
             self._frame(op, inside)
             self._later(self._members, op, at, encodings, inside, None)
             return op
@@ -452,21 +484,80 @@ class Planner:
         held = self._ops.get(key)
         if held is not None:
             return held
-        category = at.cls.category()
-        if found.rule not in PER or category not in ("concatenation", "alternatives", "repetition"):
+        make = {
+            "alternatives": self._per_constructor,
+            "bitstring": self._per_string,
+            "concatenation": self._per_constructor,
+            "octetstring": self._per_string,
+            "opentype": self._per_open,
+            "repetition": self._per_constructor,
+        }.get(at.cls.category())
+        if found.rule not in PER or make is None:
+            told = " and tells its types" if self._late(found, at) else ""
             raise EcnError(
-                f"{name}: BCIR has {found.rule} encode {at.cls} only with all that is in it (X.692 18.2.4)"
+                f"{name}: BCIR has {found.rule} encode {at.cls} only with all that is in it{told} (X.692 18.2.4)"
             )
         self._kept.append((found, at, encodings, inside, component))
-        kind = resolve(self._types_of(found, encodings).opened(at))
+        op = self._ops[key] = make(found, at, encodings, name, inside)
+        return op
+
+    def _per_constructor(self, found: Standard, at: Node, encodings, name: str, inside) -> Op:
+        category, (variant, rules) = at.cls.category(), PER[found.rule]
         make = {"concatenation": PerParts, "alternatives": PerChoice, "repetition": PerList}
-        variant, rules = PER[found.rule]
+        kind = resolve(self._types_of(found, encodings).opened(at))
         op = make[category](name, kind=kind, variant=variant, rules=rules)
-        self._ops[key] = op
+        if category == "concatenation":
+            op.relates = "relates" in self._relates(at)
         self._frame(op, inside)
         fill = self._per_element if category == "repetition" else self._per_parts
         self._later(fill, op, at, encodings, inside)
         return op
+
+    def _per_string(self, found: Standard, at: Node, encodings, name: str, inside) -> Op:
+        """A string whose contents another object encodes, or the one for #OUTER ends."""
+        kind = resolve(at.kind)
+        place = found, at, encodings, None
+        bare = derived(kind, contains=None, encoded_by=None)
+        op = Containing(
+            name, PerLeaf(name, bare, place, None, False, False, *PER[found.rule]), kind
+        )
+        self._later(self._contents, op, at, None, encodings)
+        return op
+
+    def _per_open(self, found: Standard, at: Node, encodings, name: str, inside) -> Op:
+        op = PerOpen(name, kind=resolve(at.kind), variant=PER[found.rule][0])
+        self._later(self._types_told, op, at, encodings, lambda inner: Whole(inner, Outer(), True))
+        return op
+
+    def _types_told(self, op: Open | PerOpen, at: Node, encodings, encoding) -> None:
+        """The encoding of each type that components around an open type can tell for it."""
+        for told, name, place in at.types:
+            label = f"{op.name}({name or told.name})"
+            op.types[id(told), name] = told, encoding(self._by_set(place, encodings, label))
+
+    @staticmethod
+    def _relates(at: Node) -> dict:
+        """The arguments of a `Concatenation` for a SEQUENCE or SET whose components tell the types of others."""
+        kind = None if at.kind is None else resolve(at.kind)
+        if isinstance(kind, (Sequence, Set)) and _plan(kind).held:
+            return dict(kind=kind, relates=True)
+        return {}
+
+    def _contents(self, op: Containing, end: Node, d: Defined | None, encodings) -> None:
+        """13.2.10.6: what encodes the type that a string contains: the set that its object `d` has for that, or the one
+        that is being applied, unless ENCODED BY says it."""
+        given = None if d is None else d.contents
+        if end.encoded_by is not None:
+            if given is None or not given.override:
+                return
+            if waits(op.kind) or _contents_rule(op.kind, TEXT) is None:
+                raise EcnError(
+                    f"{op.name}: BCIR has other encodings in the place of those by ENCODED BY only where it knows these, "
+                    f"and nothing around the string tells a type in it (X.692 22.11.2.2)"
+                )
+        around = encodings if given is None else given.encodings
+        inner = self._by_set(end.contents, around, f"{op.name}(contents)")
+        op.whole = self._whole(inner, around, True)
 
     def _per_element(self, op: PerList, at: Node, encodings, inside) -> None:
         if isinstance(op.kind, SetOf) and op.rules is PerRules.CANONICAL:
@@ -514,6 +605,7 @@ class Planner:
             variant=op.variant,
             rules=op.rules,
             root=tuple(range(len(parts))),
+            bracket=True,
         )
         return Addition(parts, Whole(inner, Outer(), True), True)
 
@@ -561,16 +653,18 @@ class Planner:
             return None
         if at.element is not None:
             return [at.element]
+        out = []
         if at.cls is BUILT["#OPEN-TYPE"] and not all(
             isinstance(one, Standard) for one in encodings.objects.values()
         ):
-            return None  # the type that is told may have what another object encodes
-        out = []
+            out += [place for _told, _name, place in at.types]
         for part in at.parts or ():
             out.append(part.node)
             if part.optional is not None:
                 out.append(part.optional)
         if at.contents is not None and at.encoded_by is None:
+            if BUILT["#OUTER"] in encodings.objects:
+                return None
             out.append(at.contents)
         return out
 
@@ -709,7 +803,10 @@ class Planner:
             category = constructed(node)[1].cls.category()
         if category not in ("concatenation", "repetition"):
             if category in ("bitstring", "octetstring") and _end(node).contents is not None:
-                return
+                raise EcnError(
+                    f"{name}: within what a string contains, BCIR has the end of that told by OUTER, and not by a "
+                    f"reference to the string (X.692 22.4.2.7)"
+                )
             raise EcnError(
                 f"{name}: {category} is no concatenation, repetition or string with contents that could end it "
                 f"(X.692 22.4.2.7)"
@@ -735,6 +832,7 @@ class Planner:
             "integer": self._integer,
             "null": self._null,
             "octetstring": self._string,
+            "opentype": self._open,
             "pad": self._pad,
             "repetition": self._repetition,
             "tag": self._tag,
@@ -778,6 +876,26 @@ class Planner:
                 unused = self._told(pads.unused, "integer", name)
             out["pads"] = Padding(pads.left, pads.aside, pads.before, pads.behind, unused)
         return out
+
+    def _open(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
+        """23.10: an open type, whose type the components around it tell or nothing does."""
+        end = _end(node)
+        kind = primitive_type("#OPEN-TYPE") if end.kind is None else resolve(end.kind)
+        if d.space.size == FIXED_TO_MAX:
+            raise EcnError(f"{name}: no value of an open type is the longest one (X.692 21.2.8)")
+        box = self._box(d, name)
+        known = "fixed" in box or "told" in box
+        if d.reversal and not known:
+            raise self._turned_over(name)
+        self._leans(d, name, known, False)
+        op = Open(name, **box, kind=kind)
+        self._later(self._types_told, op, end, d.known or encodings, lambda inner: inner)
+        if d.unknown is not None:
+            place, around = self.spec.place(d.unknown), d.unknown_with or encodings
+            self._later(
+                lambda: setattr(op, "unknown", self._by_set(place, around, f"{name}(unknown)"))
+            )
+        return op
 
     def _boolean(self, d: Defined, node, encodings, name: str, inside) -> Op:
         true, false = d.patterns
@@ -868,9 +986,7 @@ class Planner:
             ends = "space"
         known = "fixed" in out or "told" in out
         if d.reversal and not (known and space.unit) and how != CONTAINER:
-            raise EcnError(
-                f"{name}: its bits are turned over, and its end is told by what stands in them (X.692 22.12.4)"
-            )
+            raise self._turned_over(name)
         self._leans(d, name, known, ends == "space")
         return dict(
             out,
@@ -901,6 +1017,12 @@ class Planner:
                 f"{name}: its unused bits have to be told, as its value does not tell how many there are "
                 f"(X.692 21.4, 22.8.4.1)"
             )
+
+    @staticmethod
+    def _turned_over(name: str) -> EcnError:
+        return EcnError(
+            f"{name}: its bits are turned over, and its end is told by what stands in them (X.692 22.12.4)"
+        )
 
     @staticmethod
     def _sizes(end: Node) -> tuple[int, int | None]:
@@ -955,8 +1077,6 @@ class Planner:
         one = self._chosen(d, low, high, name)
         if one.swapped:
             return self._swapped(one, node, encodings, name, inside)
-        if end.contents is not None:
-            raise EcnError(f"{name}: BCIR does not encode what a string contains so (X.692 22.11)")
         made, width = None, {"bitstring": 1, "octetstring": 8}.get(d.category, 0)
         if d.transforms:
             first = {"bitstring": Kind("bit"), "octetstring": Kind("bitstring", size=8)}
@@ -977,9 +1097,13 @@ class Planner:
         op = String(
             name, **told, op=symbol, category=d.category, turned=d.turned, check=_checker(end)
         )
-        if d.align is None and d.start is None and d.handle is None:
+        if d.align is not None or d.start is not None or d.handle is not None:
+            op = Held(name, **self._placed(d, name), op=op)
+        if end.contents is None:
             return op
-        return Held(name, **self._placed(d, name), op=op)
+        op = Containing(name, op, resolve(end.kind))
+        self._later(self._contents, op, end, d, encodings)
+        return op
 
     # Constructors.
 
@@ -1003,11 +1127,9 @@ class Planner:
             self._unlisted(inside, name)
         box = self._box(d, name)
         each = self._before_each(d.align, d.order.aligned)
-        op = Concatenation(name, **box, order=d.order.order, each=each)
+        op = Concatenation(name, **box, order=d.order.order, each=each, **self._relates(at))
         if d.reversal and "told" not in box:
-            raise EcnError(
-                f"{name}: its bits are turned over, and its end is told by what stands in them (X.692 22.12.4)"
-            )
+            raise self._turned_over(name)
         self._leans(d, name, "told" in box, False)
         self._frame(op, inside)
         self._later(self._members, op, at, encodings, inside, d)

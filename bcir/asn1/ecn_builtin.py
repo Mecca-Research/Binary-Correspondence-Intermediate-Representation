@@ -4,8 +4,9 @@ The seven sets say what X.691 and X.690 say of the ASN.1 type that a structure c
 place and all that is beneath it, one operation does so with BCIR's own encoder and decoder of those rules (`per`,
 `schema`, `cer`): `PerLeaf`, `BerLeaf`, `CerLeaf`. Where another object encodes a part of what PER has around it, or a
 reference leads to one, `PerParts`, `PerChoice` and `PerList` write and read what X.691 says of the constructor alone,
-with the same functions, and have the parts from their own operations. BER, CER and DER have a length before all that is
-in a constructor, and are refused there by name.
+with the same functions, and have the parts from their own operations; so do `PerOpen` for an open type and
+`ecn_codec.Containing` for a string, and where components around a place tell a type in it. BER, CER and DER have a length
+before all that is in a constructor, and are refused there by name.
 
 Values are those of the rules of text (`schema.TEXT`): an open type's, and a string's that contains a value, are octets
 of BER whatever rule the message has. Those that are no encoding of the type that is told are refused, to write and to
@@ -19,7 +20,7 @@ whether it is explicit, which only BER, CER and DER ask."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import cer, per
 from .admit import _Walk
@@ -31,6 +32,7 @@ from .ecn_codec import (
     Alternatives,
     Concatenation,
     Member,
+    OfTold,
     Op,
     Reader,
     Repetition,
@@ -41,6 +43,7 @@ from .ecn_codec import (
     _within,
     forget,
     further,
+    in_octets,
 )
 from .ecn_generated import _CLASS_OF, _PDV_UNIVERSAL
 from .ecn_notation import EcnError, Range
@@ -69,10 +72,9 @@ from .schema import (
     as_octets,
     finished,
     flat_components,
-    require_components,
+    has_open_default,
     require_items,
     resolve,
-    unknown_components,
 )
 from .tags import Universal
 from .tlv import Asn1Error, Tlv, decode_tlv, encode_tlv
@@ -257,6 +259,10 @@ class Leaf(Op):
     def beneath(self, i: int) -> tuple[Op, ...]:
         return self.opened.beneath(i)
 
+    def alike(self, other: Op) -> bool:
+        """What a type is called says nothing to a built-in set."""
+        return type(other) is type(self) and self.opened is other.opened is None
+
     def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
         if value is MISSING:
             value = self._empty()
@@ -281,10 +287,16 @@ class Leaf(Op):
             if walk.out:
                 raise EcnError(f"{self.name}: {walk.out[0][0].removeprefix('<root>: ')}")
 
+    def _given(self, value):
+        """A value for an encoder, with what it contains as `Contained`."""
+        value = _contained(self.name, self.kind, value, TEXT)
+        in_octets(self.name, as_octets, self.kind, value, TEXT)
+        return value
+
     def _shown(self, value, rule: Carrier):
         """A value that a decoder of `rule` gave, a whole message, with the octets of BER in it."""
         value = _contained(self.name, self.kind, finished(self.kind, value, rule), rule)
-        return as_octets(self.kind, value, TEXT)
+        return in_octets(self.name, as_octets, self.kind, value, TEXT)
 
     def same(self, given, read) -> bool:
         """Two values are one exactly when their DER is one."""
@@ -358,7 +370,7 @@ class PerLeaf(Leaf):
 
     def _written(self, value, pos: int) -> str:
         if self.holds:
-            value = _contained(self.name, self.kind, value, TEXT)
+            value = self._given(value)
         writer, lead = BitWriter(self.variant), pos % 8
         writer.bits = [0] * lead
         per._encode(writer, self.kind, value, self.rules)
@@ -418,7 +430,7 @@ class BerLeaf(Leaf):
 @dataclass(eq=False)
 class CerLeaf(BerLeaf):
     def _tree(self, value) -> Tlv:
-        return cer.tree(self.kind, _contained(self.name, self.kind, value, TEXT))
+        return cer.tree(self.kind, self._given(value))
 
     def _octets(self, tlv: Tlv) -> bytes:
         return cer.octets(tlv)
@@ -490,6 +502,46 @@ class _Opened:
 
 
 @dataclass(eq=False)
+class PerOpen(_Opened, OfTold, Op):
+    """X.691 11.2: an open type, `types` having the complete encoding of each type that stands in it."""
+
+    kind: object = None
+    types: dict[tuple[int, str], tuple] = field(default_factory=dict)
+    variant: PerVariant = PerVariant.UNALIGNED
+
+    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+        whole, inner = self._given(value)
+        if whole is None:
+            return _coded(self.variant, pos, _enclosed, inner)
+        return self._put_enclosed(run, whole, inner, pos)
+
+    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+        reader = View(run, pos, end, self.variant)
+        bits = _from_enclosed(reader)
+
+        def read(whole: Whole):
+            return self._take_enclosed(run, whole, bits, self.name)
+
+        return self._unread(read, lambda: octets_of(bits)), reader.pos
+
+
+#: The rule of this rail's values where a DEFAULT may not be written.
+_CANONICAL = TEXT._replace(omits="CANONICAL-PER omits it (X.691 19.5)", tlv=False)
+
+
+@dataclass(eq=False)
+class _Sent:
+    """The octets by BER of the component `name` of `values`, taken only when they are compared with others."""
+
+    kind: object
+    values: dict
+    name: str
+
+    def __eq__(self, octets) -> bool:
+        return TEXT.encode(self.kind, self.values[self.name]) == octets
+
+
+@dataclass(eq=False)
 class PerParts(_Opened, Concatenation):
     """X.691 19 and 21: `root` are the parts of the extension root in the order of their encodings. The bitmap has a bit
     for each that is `mapped`."""
@@ -504,46 +556,42 @@ class PerParts(_Opened, Concatenation):
     def _mapped(self) -> list[int]:
         return [i for i in self.root if self.members[i].mapped]
 
-    def _sent(self, i: int, value: dict) -> bool:
+    def _supplied(self, i: int, value: dict) -> bool:
         """X.691 19.5: whether an optional component is written."""
         member = self.members[i]
         if member.component is None:
             return member.name in value
         return per._supplied(member.component, value, self.rules, TEXT)
 
-    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
-        value = {} if value is MISSING else require_components(self, value)
-        extra = unknown_components(self.members, value)
-        if extra:
-            raise EcnError(f"{self.name} has no component {extra[0]!a}")
+    def _all(self, way: Way, run: Writer, value: dict, at: int) -> str:
         violation = additions_violation(self.kind, value, rule=TEXT)
         if violation:
             raise EcnError(f"{self.name}: {violation}")
-        later = [any(self._sent(i, value) for i in one.parts) for one in self.additions]
-        sent = {i: self._sent(i, value) for i in self._mapped}
+        later = [any(self._supplied(i, value) for i in one.parts) for one in self.additions]
+        sent = {i: self._supplied(i, value) for i in self._mapped}
         out = "1" if any(later) else "0" if self.kind.extensible else ""
         out += _coded(self.variant, at + len(out), per._encode_presence, list(sent.values()))
         for i in self.root:
             member, inside = self.members[i], further(way, i)
+            given = value.get(member.name, MISSING)
             if sent.get(i, True):
-                there = value.get(member.name, MISSING)
-                out += self._member(run, member, there, at + len(out), inside)
+                out += self._member(run, member, given, at + len(out), inside)
             else:
                 forget(inside)
+            self._now(run, member, given)
         if any(later):
             out += _coded(self.variant, at + len(out), per._encode_additions_present, later)
         for one, there in zip(self.additions, later):
+            members = [self.members[i] for i in one.parts]
+            part = {member.name: value[member.name] for member in members if member.name in value}
             if there:
-                names = [self.members[i].name for i in one.parts]
-                part = (
-                    {n: value[n] for n in names if n in value} if one.bracket else value[names[0]]
-                )
-                out += self._put_enclosed(run, one.whole, part, at + len(out))
+                given = part if one.bracket else part[members[0].name]
+                out += self._put_enclosed(run, one.whole, given, at + len(out))
+            for member in members:
+                self._now(run, member, part.get(member.name, MISSING))
         return out
 
-    def _parts_of(
-        self, way: Way, run: Reader, at: int, end: int, last: int | None
-    ) -> tuple[object, int]:
+    def _members_of(self, way: Way, run: Reader, at: int, end: int) -> tuple[dict, int, bool]:
         reader = View(run, at, end, self.variant)
         extended = self.kind.extensible and reader.get_bit()
         mapped, found = self._mapped, {}
@@ -556,20 +604,41 @@ class PerParts(_Opened, Concatenation):
                 self._not_default(member, found[i], there.get(i, False))
             else:
                 forget(inside)
+            self._now(run, member, found.get(i, MISSING))
         later = False
         if extended:
             reader.pos = at
             later = self._read_additions(run, reader, found)
             at = reader.pos
-        out = self._with_defaults(found)
+        return found, at, later
+
+    def _finished(self, out: dict, later: bool) -> dict:
+        out = super()._finished(out, later)
         violation = additions_violation(self.kind, out, later, TEXT)
         if violation:
             raise EcnError(f"{self.name}: {violation}")
-        return out, at
+        return out
 
     def _not_default(self, member: Member, value, told: bool) -> None:
-        if told and self.rules is PerRules.CANONICAL and member.is_default(value):
-            raise EcnError(f"{member.op.name}: its DEFAULT is written (X.691 19.5)")
+        if told and self.rules is PerRules.CANONICAL and not self._open_default(member):
+            if member.is_default(value):
+                raise EcnError(f"{member.op.name}: its DEFAULT is written (X.691 19.5)")
+
+    def _open_default(self, member: Member) -> bool:
+        return self.relates and has_open_default(self.kind, member.component)
+
+    def _sent(self, out: dict) -> tuple:
+        """X.691 19.5, of each DEFAULT that has an open type in it: whether it is there can be asked once the type is
+        told."""
+        if self.rules is not PerRules.CANONICAL:
+            return (TEXT,)
+        there = {
+            one.name: _Sent(one.component.type, out, one.name)
+            for one in self.members
+            if self._open_default(one)
+            and out.get(one.name, one.component.default) is not one.component.default
+        }
+        return _CANONICAL, there
 
     def _read_additions(self, run: Reader, reader: View, found: dict) -> bool:
         """X.691 19.7 to 19.9: the additions there are, into `found`; whether one of a later version was there."""
@@ -580,27 +649,31 @@ class PerParts(_Opened, Concatenation):
                 f"{self.name}: the extension bit is set, and no addition is there (X.691 19.6)"
             )
         for number, flag in enumerate(flags):
-            if not flag:
-                continue
-            bits = _from_enclosed(reader)
+            bits = _from_enclosed(reader) if flag else None
             if number >= len(self.additions):
                 continue
             one = self.additions[number]
-            value = self._take_enclosed(run, one.whole, bits, self.name)
-            if not one.bracket:
-                i = one.parts[0]
-                found[i] = value
-                self._not_default(self.members[i], value, True)
-                continue
+            if flag:
+                value = self._take_enclosed(run, one.whole, bits, self.name)
+                self._into(found, one, value)
             for i in one.parts:
-                if self.members[i].name in value:
-                    found[i] = value[self.members[i].name]
-            lacking = all(i not in found or self.members[i].is_default(found[i]) for i in one.parts)
-            if canonical and lacking:
-                raise EcnError(
-                    f"{self.name}: a version bracket without a component is there (X.691 19.5, 19.9)"
-                )
+                self._now(run, self.members[i], found.get(i, MISSING))
         return any(flags[len(self.additions) :])
+
+    def _into(self, found: dict, one: Addition, value) -> None:
+        """What an extension addition has, into the values by the numbers of their components."""
+        if not one.bracket:
+            found[one.parts[0]] = value
+            self._not_default(self.members[one.parts[0]], value, True)
+            return
+        for i in one.parts:
+            if self.members[i].name in value:
+                found[i] = value[self.members[i].name]
+        lacking = all(i not in found or self.members[i].is_default(found[i]) for i in one.parts)
+        if self.rules is PerRules.CANONICAL and lacking:
+            raise EcnError(
+                f"{self.name}: a version bracket without a component is there (X.691 19.5, 19.9)"
+            )
 
 
 @dataclass(eq=False)
@@ -720,6 +793,7 @@ __all__ = [
     "PerChoice",
     "PerLeaf",
     "PerList",
+    "PerOpen",
     "PerParts",
     "holds_octets",
     "primitive_type",

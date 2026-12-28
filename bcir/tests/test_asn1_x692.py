@@ -458,6 +458,31 @@ def test_each_type_generates_the_class_of_table_2():
         assert (node.cls.name, end.cls.name) == (name, primitive), text
 
 
+def test_an_open_type_has_the_places_of_the_types_that_its_table_tells():
+    texts = (
+        "Shed DEFINITIONS AUTOMATIC TAGS ::= BEGIN Crate ::= INTEGER (0..3) END",
+        "Quay DEFINITIONS AUTOMATIC TAGS ::= BEGIN IMPORTS Crate FROM Shed; CARGO ::= CLASS { &id INTEGER, &T } "
+        "WITH SYNTAX { ID &id IS &T } Cargo CARGO ::= { { ID 1 IS Crate } | { ID 2 IS Crate } | { ID 3 IS [7] Crate } | "
+        "{ ID 4 IS NULL } | { ID 5 IS [8] BOOLEAN } } Load ::= SEQUENCE { i CARGO.&id ({Cargo}), v CARGO.&T ({Cargo}{@i}), w "
+        "CARGO.&T ({Cargo}), x CARGO.&T } END",
+    )
+    lowered = lower_modules({node.name: node for node in map(parse_module, texts)})
+    shed, quay = lowered["Shed"], lowered["Quay"]
+    places = [part.node.types for part in Implicit((shed, quay)).of(quay, "Load").node().parts]
+    told = [(name, shown(place)) for _, name, place in places[1]]
+    assert told == [
+        ("Crate", "Shed.#Crate (0..3)"),
+        ("Crate", "[#TAG(7)] Shed.#Crate (0..3)"),
+        ("", "#NULL"),
+        ("", "[#TAG(8)] #BOOLEAN"),
+    ], told
+    assert places[1][0][0] is shed.module.types["Crate"]
+    assert places[0] == places[2] == places[3] == (), "nothing around these tells a type"
+    lost = lower_modules({"Quay": quay.node}, {"Shed": shed.module})["Quay"]
+    place = Implicit((lost,)).of(lost, "Load").node().parts[1].node
+    assert "assigns the type Crate of an open type is not at hand" in _refusal(lambda: place.types)
+
+
 def test_types_generate_the_structures_of_clause_11():
     for row in STRUCTURES:
         try:

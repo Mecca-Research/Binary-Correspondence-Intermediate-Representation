@@ -5,6 +5,7 @@ The rows are in `asn1_x692_bits`; `test_asn1_x692` has the notation, the names a
 from __future__ import annotations
 
 import functools
+import re
 
 from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_plan import Planner
@@ -23,17 +24,21 @@ _TABLES = (
     rows.WHOLES,
     rows.TYPES,
     rows.OPENED,
+    rows.TOLD,
+    rows.CONTENTS,
     rows.SWAPS,
 )
 
 
 @functools.cache
 def _codec(text: str, types: str = "") -> Codec:
-    """The codec for #Load by the set Dock of a module with this body."""
+    """The codec for #Load by the set Dock of a module with this body, which imports what it names of the types."""
     imports, modules = "", ()
     if types:
-        imports = "IMPORTS #Load FROM Harbour;"
-        modules = (compile_module(f"Harbour DEFINITIONS AUTOMATIC TAGS ::= BEGIN {types} END"),)
+        module = compile_module(f"Harbour DEFINITIONS AUTOMATIC TAGS ::= BEGIN {types} END")
+        named = {"Load", *re.findall(r"#([A-Z][A-Za-z]*)", text)} & set(module.module.types)
+        imports = f"IMPORTS {', '.join(f'#{name}' for name in sorted(named))} FROM Harbour;"
+        modules = (module,)
     spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {imports} {text} END", modules)
     return Planner(spec).codec(spec.structure("Yard", "#Load"), spec.set("Yard", "Dock"))
 

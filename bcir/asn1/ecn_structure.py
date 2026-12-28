@@ -90,7 +90,7 @@ class Part:
 
 
 class Node:
-    """A place in a structure. `parts`, `element` and `contents` may be given as functions, asked once."""
+    """A place in a structure. `parts`, `element`, `contents` and `types` may be given as functions, asked once."""
 
     __slots__ = (
         "cls",
@@ -117,6 +117,7 @@ class Node:
         element=None,
         parts=None,
         contents=None,
+        types=None,
     ):
         #: The class; the bounds of an integer; the size of a string or a repetition; the characters of a string
         #: type that a constraint leaves; the number of a tag.
@@ -124,7 +125,7 @@ class Node:
         self.number = number
         #: The ASN.1 type whose values the place has, and the rules that ENCODED BY names for its contents.
         self.kind, self.encoded_by = kind, encoded_by
-        self._lazy = [element, parts, contents]
+        self._lazy = [element, parts, contents, types]
         self._next: Node | None = None
 
     def _asked(self, at: int):
@@ -154,6 +155,11 @@ class Node:
         return self._asked(2)
 
     @property
+    def types(self) -> tuple[tuple[object, str, Node], ...]:
+        """The types that a table tells for an open type, each with what its object calls it and with its place."""
+        return self._asked(3) or ()
+
+    @property
     def built(self) -> bool:
         """Whether more than a class stands here: a tag before a class, or a constructor's components."""
         return self.element is not None or self.parts is not None
@@ -171,6 +177,7 @@ class Node:
             element=self._shared(0),
             parts=self._shared(1),
             contents=self._shared(2),
+            types=self._shared(3),
         )
 
     def typed(self, kind) -> Node:
@@ -215,6 +222,7 @@ def _placed(body: Node, use: Node) -> Node:
             element=use._shared(0),
             parts=use._shared(1),
             contents=use._shared(2) or body._shared(2),
+            types=use._shared(3) or body._shared(3),
         )
     if use.kind is None and use.size is None:
         return body

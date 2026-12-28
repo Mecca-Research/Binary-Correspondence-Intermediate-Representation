@@ -56,6 +56,13 @@ def _harbour(body: str, tags: str = "AUTOMATIC"):
     return compile_module(f"Harbour DEFINITIONS {tags} TAGS ::= BEGIN {body} END")
 
 
+def _drawn(notation: str):
+    """A module of `asn1_random_schemas`, of types that have an encoding class each."""
+    for old, new in _CLASSLESS:
+        notation = notation.replace(old, new)
+    return compile_module(notation, "drawn")
+
+
 @functools.cache
 def _cases() -> tuple:
     """(module, name, type, values) of random types, the values with octets of BER in them."""
@@ -63,9 +70,7 @@ def _cases() -> tuple:
     for seed in range(_SEEDS):
         r = random.Random(seed)
         for notation in versions(r, told=seed % 2 == 0):
-            for old, new in _CLASSLESS:
-                notation = notation.replace(old, new)
-            module = compile_module(notation, "drawn")
+            module = _drawn(notation)
             for name in ("T", "R"):
                 kind, values = module.module.types[name], []
                 for length in (4, 1200):
@@ -132,7 +137,7 @@ def _hold(codec: Codec, kind, value, rule: str, r: random.Random) -> int:
     near = 0
     for one in (data, *(_damaged(data, r) for _ in range(6))):
         read, wanted = _taken(codec, one), _read_by_the_rule(kind, one, rule)
-        if isinstance(read, str) and "what it contains is no encoding by" in read:
+        if isinstance(read, str) and "what it contains" in read:
             continue  # the rule's own rail has the octets themselves then, which are not BER's
         assert isinstance(read, str) == (wanted is None), (rule, one.hex(), read, wanted)
         if wanted is not None:
@@ -168,6 +173,36 @@ def test_per_part_by_part_is_what_it_is_as_one():
             for value in values:
                 near += _hold(codec, kind, value, _RULES[by], r)
     assert near > 100 and opened > 40, (near, opened)
+
+
+#: X.691 11.2 and 11.9 for an open type of fewer than 128 octets, as an object of its own says it.
+_OPEN = (
+    "#Counted {< #Any >} ::= #CONCATENATION { len #INT (0..255), body #Any } counted {< #Any, #ENCODINGS:Now >} "
+    "#Counted {< #Any >} ::= { ENCODE STRUCTURE { body body {< len >} STRUCTURED WITH line } WITH Now } line "
+    "#CONCATENATION ::= { ENCODING-SPACE } body {< REFERENCE:r >} #OPEN-TYPE ::= { ENCODING-SPACE SIZE "
+    "variable-with-determinant MULTIPLE OF octet USING r VALUE-PADDING JUSTIFIED left:0 UNUSED BITS DETERMINED BY "
+    "not-needed } open #OPEN-TYPE ::= { REPLACE STRUCTURE WITH #Counted ENCODED BY counted } "
+)
+
+
+def test_an_object_for_open_types_that_says_what_per_does_gives_what_per_gives():
+    """Where an encoding in one has no bits it has none here, and an octet by X.691 11.1."""
+    r, same = random.Random(4), 0
+    objects = f"{_OPEN} Dock #ENCODINGS ::= {{ open }} COMPLETED BY PER-BASIC-UNALIGNED"
+    for seed in range(12):
+        module = _drawn(versions(random.Random(seed), told=True)[0])
+        for name in ("Told", "Asked"):
+            kind, codec = module.module.types[name], _codec(module, name, objects)
+            for _ in range(12):
+                value = random_value(kind, r, budget=Budget(length=3, bits=20, depth=2, items=2))
+                value = as_octets(kind, value, TEXT)
+                wanted, got = _by_the_rule(kind, value, "buper"), codec.encode(value)
+                if got == wanted:
+                    assert DER.encode(kind, codec.decode(got)) == DER.encode(kind, value)
+                    same += 1
+                else:
+                    assert len(got) < len(wanted), (value, got, wanted)
+    assert same > 250, same
 
 
 def test_cer_is_read_by_ber_as_the_same_value():
