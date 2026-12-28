@@ -15,7 +15,7 @@ from dataclasses import replace
 from bcir.asn1 import ecn_notation as notation
 from bcir.asn1.ecn_classes import BOUNDED, BUILTIN, SIZED
 from bcir.asn1.ecn_generated import Implicit
-from bcir.asn1.ecn_spec import LinkError, link
+from bcir.asn1.ecn_spec import LinkError, Reference, link
 from bcir.asn1.ecn_structure import shown
 from bcir.frontends.asn1 import compile_module, lower_modules, parse_module
 from bcir.tests.asn1_x692_rules import (
@@ -26,6 +26,7 @@ from bcir.tests.asn1_x692_rules import (
     PIER,
     SETS,
     STRUCTURES,
+    SYNTAX,
     TABLE_2,
     edm,
     linked,
@@ -393,7 +394,15 @@ def _implicit(types: str):
 
 
 def test_each_rule_of_the_names_gives_its_verdict():
-    for row in LINK:
+    _hold(LINK)
+
+
+def test_each_rule_of_defined_syntax_gives_its_verdict():
+    _hold(SYNTAX)
+
+
+def _hold(rows) -> None:
+    for row in rows:
         try:
             link(linked(row.text), _ports())
             got = None
@@ -503,7 +512,7 @@ def test_actual_parameters_have_bounds():
         named = "#Same {< #X >} ::= #X #Deep ::= " + "#Same {< " * deep + "#INT" + " >}" * deep
         _held_to(named, refused)
     for times, refused in ((10, None), (15, "a value of more than 10000 items")):
-        text = f"a{times} {{< INTEGER:n >}} #INT ::= {{ ENCODING {{ n }} }} "
+        text = f"a{times} {{< INTEGER:n >}} #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE 8 }} }} "
         for i in range(times):
             text += (
                 f"a{i} {{< INTEGER:n >}} #INT ::= {{ USE #INT MAPPING ORDERED VALUES WITH "
@@ -529,14 +538,15 @@ def test_a_reference_of_a_structure_within_itself_means_the_right_one():
         "link {< REFERENCE:above >} #Chain ::= { ENCODE STRUCTURE { "
         "next link {< here >} OPTIONAL-ENCODING there {< above >} } WITH DER } "
         "there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY field-to-be-used USING r } "
-        "first #Chain ::= link {< OUTER >}"
+        "first {< REFERENCE:far >} #Chain ::= link {< far >}"
     )
     chains = compile_module(
         "Chains DEFINITIONS AUTOMATIC TAGS ::= BEGIN "
         "Chain ::= SEQUENCE { here BOOLEAN, next Chain OPTIONAL } END"
     )
     spec = link(text, [chains])
-    one = spec.modules["Yard"].made(spec.modules["Yard"].assigned["first"], {}).base()
+    yard, far = spec.modules["Yard"], Reference(dummy="far")
+    one = yard.made(yard.assigned["first"], {"far": far}).base()
     objects, outer = [], None
     for _ in range(6):
         objects.append(one)

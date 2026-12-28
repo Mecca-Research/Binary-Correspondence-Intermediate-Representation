@@ -312,13 +312,15 @@ class Obj:
     """An encoding object: the text `tree` where `scope` is, for the place `governor`. A dummy parameter whose actual
     object is not known has no text."""
 
-    __slots__ = ("governor", "tree", "scope", "name", "depth", "uses", "_body")
+    __slots__ = ("governor", "tree", "scope", "name", "depth", "uses", "defined", "_body")
 
     def __init__(self, governor: Node, tree, scope: Scope, name: str = "", depth: int = 0):
         self.governor, self.tree, self.scope = governor, tree, scope
         self.name, self.depth = name, depth
         self.uses = scope.uses
         self._body = None
+        #: What the defined syntax of the text says, once `ecn_defined` has read it.
+        self.defined = None
 
     @property
     def cls(self) -> Cls:
@@ -1069,6 +1071,8 @@ class Specification:
 
     @staticmethod
     def _check(module: Module, one: Assignment, made, scope: Scope) -> None:
+        from .ecn_defined import read
+
         if one.kind == "class":
             module.check_structure(one.body, scope, True)
         todo = []
@@ -1079,8 +1083,11 @@ class Specification:
             except Opaque:
                 pass
         while todo:
+            obj = todo.pop()
             try:
-                body = todo.pop().body()
+                body = obj.body()
+                if isinstance(body, Written):
+                    read(obj)
             except Opaque:
                 continue
             todo.extend(o for o in _objects_of(body) if not o.name)
