@@ -127,6 +127,14 @@ def primitive_type(name: str, bounds: Range | None = None, size: Range | None = 
     return Primitive(int(universal), name[1:].replace("-", " "), constraint=limits)
 
 
+def unknown_tag(tag) -> EcnError:
+    """What BER, CER and DER cannot encode: a tag that only a structure has, with its number and without its class."""
+    return EcnError(
+        f"BER, CER and DER ask for more than the number of the tag {tag.cls}({tag.number}), which no ASN.1 type gave "
+        f"(X.692 18.2.3)"
+    )
+
+
 class Corresponding:
     """The ASN.1 types that structures correspond to which none generated. `found` leads to the place where the set has
     its object; `tags` says whether a textual tag has a meaning for the rules: only the order that its number gives."""
@@ -141,10 +149,7 @@ class Corresponding:
         at, number = self.found(node), None
         while at.element is not None:
             if not self.tags:
-                raise EcnError(
-                    f"BER, CER and DER ask for more than the number of the tag {at.cls}({at.number}), which no ASN.1 "
-                    f"type gave (X.692 18.2.3)"
-                )
+                raise unknown_tag(at)
             number = at.number if number is None else number
             at = self.found(at.element)
         return (at.kind if at.kind is not None else self._of(at, deep)), number

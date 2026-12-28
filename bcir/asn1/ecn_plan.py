@@ -32,6 +32,7 @@ from .ecn_builtin import (
     PerParts,
     holds_octets,
     primitive_type,
+    unknown_tag,
 )
 from .ecn_classes import CONSTRUCTOR
 from .ecn_codec import (
@@ -421,11 +422,16 @@ class Planner:
         return None if encodings is None else encodings.find(node)[1]
 
     def _beside_standard(self, tag: Node, encodings, op: Op, name: str) -> Op:
-        """What stands behind a tag that a built-in set encodes. PER has no tags in its encodings."""
-        if self._found(tag, encodings).rule not in PER and not isinstance(op, BerLeaf):
+        """What stands behind a tag that a built-in set encodes. PER has no tags in its encodings, and the others have
+        those of an ASN.1 type."""
+        if self._found(tag, encodings).rule in PER:
+            return op
+        if not isinstance(op, BerLeaf):
             raise EcnError(
                 f"{name}: BER, CER or DER encodes its tag, and another object what is behind it (X.692 18.2.4)"
             )
+        if op.bounded and (op.component is None or op.component.tag is None):
+            raise unknown_tag(tag)
         return op
 
     # Built-in sets (18.2).

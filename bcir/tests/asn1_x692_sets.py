@@ -226,6 +226,9 @@ UNLIKE = (
     ("#SET { a [#TAG(1)] #BOOLEAN, b [#TAG(1)] #NULL }", "PER-CANONICAL-ALIGNED", "they have not each one of its own"),
     ("#CHOICE { a #CHOICE { c #BOOLEAN }, b #NULL }", "PER-BASIC-ALIGNED", "they have not each one of its own"),
     ("#SEQUENCE { a [#TAG(1)] #BOOLEAN }", "DER", "BER, CER and DER ask for more than the number of the tag"),
+    ("#CONCATENATION { a [#TAG(1)] #BOOLEAN }", "CER", "BER, CER and DER ask for more than the number of the tag #TAG(1)"),
+    ("#CONCATENATION { a #Mid } #Mid ::= [#TAG(1)] #BOOLEAN", "BER", "BER, CER and DER ask for more than the number of the tag #TAG(1)"),
+    ("[#TAG(1)] #BOOLEAN", "DER", "BER, CER and DER ask for more than the number of the tag #TAG(1)"),
     (" ".join(f"#{'Load' if i == 0 else f'L{i}'} ::= #SEQUENCE {{ a #L{i + 1} }}" for i in range(102)).removeprefix("#Load ::= ")
      + " #L102 ::= #BOOLEAN", "DER", "a structure is more than 100 deep"),
 )  # fmt: skip
