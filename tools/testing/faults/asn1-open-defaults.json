@@ -30,15 +30,15 @@
    "label": "OD-3 a decoder fills in another rule's DEFAULT",
    "expects": "test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule",
    "path": "bcir/asn1/cgen.py",
-   "old": "            f\"  }} else {{\\n    v->{m.field} = {_default_sym(m, self.rule)};\\n  }}\\n\"\n",
-   "new": "            f\"  }} else {{\\n    v->{m.field} = {_default_sym(m, COER)};\\n  }}\\n\"\n"
+   "old": "            f\"  }} else {{\\n{_indent(_to_default(m, self.rule))}  }}\\n\"\n",
+   "new": "            f\"  }} else {{\\n{_indent(_to_default(m, COER))}  }}\\n\"\n"
   },
   {
    "label": "OD-4 an absent addition has another rule's DEFAULT",
    "expects": "test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule",
    "path": "bcir/asn1/cgen.py",
-   "old": "                    f\"  v->{m.field} = {_default_sym(m, self.rule)};\\n\"\n",
-   "new": "                    f\"  v->{m.field} = {_default_sym(m, COER)};\\n\"\n"
+   "old": "                    _to_default(m, self.rule) if m.default else f\"  v->has_{m.field} = 0u;\\n\"\n",
+   "new": "                    _to_default(m, COER) if m.default else f\"  v->has_{m.field} = 0u;\\n\"\n"
   },
   {
    "label": "OD-5 a DEFAULT that leaves out one with an open type is one constant",
@@ -62,11 +62,11 @@
    "new": "            writer.resolves = False\n"
   },
   {
-   "label": "OD-8 a DEFAULT whose type a component beside it tells is one constant",
+   "label": "OD-8 a DEFAULT told by a component that C reads no key from is taken",
    "expects": "test_a_default_no_constant_can_hold_is_refused_by_name",
    "path": "bcir/asn1/cgen.py",
-   "old": "        if waits(comp.type):\n            raise Asn1Error(\n                f\"cgen: {where} has a DEFAULT with",
-   "new": "        if False:\n            raise Asn1Error(\n                f\"cgen: {where} has a DEFAULT with"
+   "old": "            if any(len(path) != 1 for path in one.governing) or not all(map(_is_key, by)):\n",
+   "new": "            if False:\n"
   },
   {
    "label": "OD-9 an open type has the first of several types that its rows have",
