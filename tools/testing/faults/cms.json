@@ -92,6 +92,13 @@
    "path": "bcir/cms/signed.py"
   },
   {
+   "label": "CM-12 a key identifier taken for the signed attributes",
+   "old": "        attr_node = si_node.children[3]\n",
+   "new": "        attr_node = next((c for c in si_node.children if c.tag.cls == TagClass.CONTEXT), si_node)\n",
+   "expects": "test_a_signer_found_by_its_key_identifier_and_its_path_checked",
+   "path": "bcir/cms/signed.py"
+  },
+  {
    "label": "CE-1 a failure to open told apart from another",
    "old": "return CmsError(\"decrypt\", \"the message does not open with this recipient's key\")",
    "new": "return CmsError(\"syntax\", \"the message does not open with this recipient's key\")",

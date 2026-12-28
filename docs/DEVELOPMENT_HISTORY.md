@@ -289,6 +289,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-21: a signer named by its key identifier is verified** (`bcir/cms/signed.py`; `test_cms.py`,
+  `tools/cms/interop.py`).
+  - In a SignerInfo a key identifier is a `[0]`, as the signed attributes are (RFC 5652 5.3), and the reader took the first
+    `[0]` for the attributes. So each such signature was refused, "contentType and messageDigest, each with one value",
+    what `openssl cms -sign -keyid` writes among them. They are read behind the digest algorithm now, where they stand.
+  - Neither the tests nor the gate over OpenSSL had such a signer. Both have.
+  - **Faults.** `cms.json` (CM-12), RED.
+
 - **2026-12-28 — IF-4, PORT-9: a chain of definitions is followed to its end, however long it is**
   (`bcir/asn1/{schema,oer}.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`;
   `asn1_order_gen.py`, `test_asn1_recursion.py`, `test_asn1_x696.py`).

@@ -209,11 +209,9 @@ def read_signed(der: bytes) -> SignedMessage:
             expected_version = 3
         if int(si["version"]) != expected_version:
             problem = f"a SignerInfo with a {kind} is version {expected_version} (§5.3)"
-        attr_node = next(
-            (c for c in si_node.children if c.tag.cls == TagClass.CONTEXT and c.tag.number == 0),
-            None,
-        )
-        if attr_node is not None:
+        # Behind version, sid and digestAlgorithm (§5.3): a key identifier in the sid is a [0] as well.
+        attr_node = si_node.children[3]
+        if attr_node.tag.cls == TagClass.CONTEXT and attr_node.tag.number == 0:
             try:
                 signed, attrs = _attributes(attr_node)
             except CmsError as exc:

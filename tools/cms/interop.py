@@ -180,9 +180,10 @@ def _signatures(g: Gate) -> None:
     if not all(certs.values()) or other is None:
         return
     pss = ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:32"]
-    variants = [("rsa", []), ("rsa", pss), ("ec", []), ("ed25519", [])]
+    # `-keyid` names the signer by its key identifier, not by issuer and serial number (§5.3).
+    variants = [("rsa", []), ("rsa", pss), ("ec", []), ("ec", ["-keyid"]), ("ed25519", [])]
     for tag, extra in variants:
-        label = f"openssl cms -sign {tag}{' pss' if extra else ''}"
+        label = f"openssl cms -sign {' '.join([tag, *extra[-1:]])}"
         if tag == "ed25519" and not g.eddsa_cms():
             g.skipped.append(f"{label}: OpenSSL's cms has no EdDSA before 3.2 (RFC 8419)")
             continue

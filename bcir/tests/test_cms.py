@@ -12,8 +12,8 @@ import hashlib
 import importlib.util
 import os
 
-from bcir.asn1.tags import TagClass
-from bcir.asn1.tlv import decode_one, encode_tlv
+from bcir.asn1.tags import Tag, TagClass
+from bcir.asn1.tlv import Tlv, decode_one, encode_tlv
 from bcir.cms import enveloped, keys, signed
 from bcir.cms.signed import CmsError
 from bcir.crypto.intree import InTreePython
@@ -140,8 +140,21 @@ def test_every_change_to_content_attributes_or_parameters_is_detected():
 
 
 def test_a_signer_found_by_its_key_identifier_and_its_path_checked():
+    """RFC 5652 5.3: a key identifier is a [0], as the signed attributes are, and its SignerInfo is of version 3. The
+    signature is over the attributes and holds however the signer is named."""
     cert, sk = _signer()
     der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    for version, named, verdict in (
+        (3, cert.subject_key_id, "ok"),
+        (3, cert.subject_key_id[::-1], "unknown-signer"),
+        (1, cert.subject_key_id, "syntax"),
+    ):
+        info, sd, signer = _signer_node(der)
+        signer.children[0].content = bytes([version])
+        signer.children[1] = Tlv(Tag(TagClass.CONTEXT, 0), named)
+        assert _verdict(encode_tlv(info)) == verdict, (version, named)
+    first = signed.read_signed(encode_tlv(info)).signers[0]
+    assert first.sid == ("subjectKeyIdentifier", cert.subject_key_id) and len(first.attributes) == 2
     result = signed.verify(der, PROVIDERS, anchors=[])
     assert result.signers[0].code == "path" and not result.verified  # no anchor: no path
     other_root = x509.read_certificate(make("root", "root", "root", "root", ca=True))
