@@ -848,11 +848,11 @@
    "new": "            pass\n"
   },
   {
-   "label": "XE-119 a value eight times as long as the bound (BCIR's bound)",
+   "label": "XE-119 a value sixteen times as long as the bound (BCIR's bound)",
    "expects": "test_actual_parameters_have_bounds",
    "path": "bcir/asn1/ecn_spec.py",
    "old": "        if size > MAX_ITEMS:\n",
-   "new": "        if size > 8 * MAX_ITEMS:\n"
+   "new": "        if size > 16 * MAX_ITEMS:\n"
   },
   {
    "label": "XE-120 STRUCTURE where no structure is encoded (C.4)",

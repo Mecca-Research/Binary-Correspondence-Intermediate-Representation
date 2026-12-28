@@ -345,6 +345,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     are TRUNCATED, and `BCIR_XER_EXCL_NUMERIC`, which no function gave, is gone.
   - **The peer has a SET in two versions of its own.** Since the random schemas have more in them, no draw had one with
     components on both sides of its additions, and the row XP-7 was caught by nothing.
+  - **Faults.** XR-156 to XR-174, TV-92 to TV-102, AL191 and AL192, JR-135 and JR-136, XN-35 to XN-40. All RED, and so are
+    the rows that moved with the code.
 
 - **2026-12-28 — IF-4, PORT-9: an XML document calls a type what the notation calls it, on both front ends**
   (`bcir/asn1/{xer,schema,tool}.py`, `bcir/frontends/asn1/{lower,corpus}.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
@@ -362,7 +364,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **The inventory says the names** of the types in a table and of what a string contains, so the C++ front end is held
     to them. The digests of 26 vendored modules and of 59 of 3GPP's moved, each a module that has such a name; with the
     text of the inventory as it was none does. What the definitions of a module stand for is as much as before.
-  - **Faults.** XR-124 to XR-153 and AL180 to AL190. Thirteen rows of eight older tables moved with the code. All RED.
+  - **Faults.** XR-124 to XR-155, AL180 to AL187, AL189 and AL190. Thirteen rows of eight older tables moved with the
+    code. All RED.
 
 - **2026-12-28 — IF-4: BCIR's XER does what X.693 (02/2021) says, clause by clause**
   (`bcir/asn1/{xer,spelling,arcs,pdv}.py`, `runtime/c/bcir_xer.c`).
