@@ -1158,12 +1158,18 @@ TYPES = (
                                          "1 10 0000001 11 00000001 01000000 00000010 00000001 10000000")),
           unwritten=(({"a": True, "c": [False]}, "b"),),
           types="Load ::= SEQUENCE { a BOOLEAN, ..., b BOOLEAN, c SEQUENCE OF BOOLEAN DEFAULT { TRUE } }"),
+    # a part that a built-in set has as one needs a value where it has one
+    Coded("21.3", plain("#CONCATENATION { a #BOOL, c #CHOICE { x #BOOLEAN }, s #SEQUENCE { b #BOOLEAN OPTIONAL-ENCODING #OPTIONAL } }"),
+          (({"a": True, "c": ("x", True)}, "11 0", {"a": True, "c": ("x", True), "s": {}}),),
+          (({"a": True}, "#Load.c: no value is given for it"), ({"c": ("x", True)}, "#Load.a: no value is given for it"))),
     # 18.2.3: what BER, CER and DER write of a component, its tags among it, where another object has the constructor
     tagged("DER", _FLAT, (({"a": True, "b": 5}, octets("8001ff 810105")),),
            unread=((octets("8101ff 810105"), "stands where"), (octets("800101 810105"), "X.690 11.1"),
                    (octets("808101ff 810105"), "minimum number of octets"), (octets("8001ff 8102"), "only 0 remain"))),
     tagged("BER", _FLAT, (({"a": True, "b": 5}, octets("8001ff 810105")),),
            read=((octets("800101 810105"), {"a": True, "b": 5}), (octets("808101ff 81810105"), {"a": True, "b": 5}))),
+    tagged("BER", "a [0] BOOLEAN, c CHOICE { x [1] INTEGER, y [2] BOOLEAN }",
+           (({"a": True, "c": ("x", 5)}, octets("8001ff 810105")), ({"a": True, "c": ("y", True)}, octets("8001ff 8201ff")))),
     tagged("CER", "a SEQUENCE { c BOOLEAN }, b INTEGER", (({"a": {"c": True}, "b": 5}, octets("a080 8001ff 0000 810105")),),
            unread=((octets("a003 8001ff 810105"), "indefinite"), (octets("a180 8001ff 0000 810105"), "stands where"))),
     Coded("22.4.4.3", dock("#Load ::= #CONCATENATION { n #INT (0..255), s #Box } #Box ::= #CONCATENATION { v #INTEGER } box {< "
@@ -1464,6 +1470,10 @@ TOLD = (
          "#Two ::= #INT (0..3) open #OPEN-TYPE ::= { ENCODING-SPACE SIZE self-delimiting-values UNKNOWN IS #Two }", "two | open"),
     told(f"SEQUENCE {{ {_ID}, x BOOLEAN, v {_ANY} }}",
          (({"id": 2, "x": True, "v": Contained(5)}, "010 10 00000101", {"id": 2, "x": True, "v": b"\x02\x01\x05"}),),
+         "#Two ::= #INT (0..3) open #OPEN-TYPE ::= { ENCODING-SPACE SIZE self-delimiting-values UNKNOWN IS #Two }", "two | open"),
+    # an addition that tells the type of another one, each an encoding of its own (X.691 19.9)
+    told(f"SEQUENCE {{ x INTEGER (0..3), ..., {_ID}, v {_ANY} }}",
+         (({"x": 1, "id": 2, "v": Contained(5)}, "1 01 0000001 11 00000001 01000000 00000001 00000101", {"x": 1, "id": 2, "v": _FIVE}),),
          "#Two ::= #INT (0..3) open #OPEN-TYPE ::= { ENCODING-SPACE SIZE self-delimiting-values UNKNOWN IS #Two }", "two | open"),
     # a set that has nothing but PER's objects, where a component outside of what it encodes tells the type
     told(f"SEQUENCE {{ {_ID}, x SEQUENCE {{ b BOOLEAN, v CARGO.&Type ({{Cargo}}{{@id}}) }} }}",

@@ -41,7 +41,6 @@ from .ecn_codec import (
     Whole,
     Writer,
     _within,
-    forget,
     further,
     in_octets,
 )
@@ -51,7 +50,6 @@ from .ecn_transforms import bits_of, octets_of
 from .pdv import _BY_UNIVERSAL
 from .per import BitReader, BitWriter, PerRules, PerVariant
 from .schema import (
-    BER,
     DER,
     TEXT,
     BoundReached,
@@ -73,7 +71,6 @@ from .schema import (
     as_octets,
     finished,
     flat_components,
-    has_open_default,
     require_items,
     resolve,
 )
@@ -166,7 +163,7 @@ class Corresponding:
                     "(X.692 18.2.3, X.691 14)"
                 )
             return primitive_type(name, at.bounds, at.size)
-        if deep > MAX_LEVELS:
+        if deep >= MAX_LEVELS:
             raise EcnError(f"a structure is more than {MAX_LEVELS} deep: a bound of BCIR's own")
         called, registry = f"{at.cls}", {}
         self._made[id(at)] = Reference(called, registry)
@@ -212,7 +209,7 @@ class Corresponding:
                 return Sequence(()), None
             if name in ("#SET", "#SET-OF"):
                 return Set(()), None
-            if name in _UNIVERSAL or name in _PDV_UNIVERSAL or name == "#EXTERNAL":
+            if name in _UNIVERSAL or name == "#EXTERNAL":
                 return primitive_type(name), None
             node = node.beneath() if node.parts is None else None
         return OpenType(), None
@@ -436,8 +433,7 @@ class BerLeaf(Leaf):
         if self.strict:
             require_der(tlv, schema=True)
         strictness = Strictness.DER if self.strict else Strictness.BER
-        value = self.kind.decode(self._bare(tlv), strictness=strictness)
-        return finished(self.kind, value, BER) if self.holds else value
+        return self.kind.decode(self._bare(tlv), strictness=strictness)
 
 
 @dataclass(eq=False)
@@ -604,12 +600,10 @@ class PerParts(_Opened, Concatenation):
         out = "1" if any(later) else "0" if self.kind.extensible else ""
         out += _coded(self.variant, at + len(out), per._encode_presence, list(sent.values()))
         for i in self.root:
-            member, inside = self.members[i], further(way, i)
+            member = self.members[i]
             given = value.get(member.name, MISSING)
             if sent.get(i, True):
-                out += self._member(run, member, given, at + len(out), inside)
-            else:
-                forget(inside)
+                out += self._member(run, member, given, at + len(out), further(way, i))
             self._now(run, member, given)
         if any(later):
             out += _coded(self.variant, at + len(out), per._encode_additions_present, later)
@@ -630,12 +624,10 @@ class PerParts(_Opened, Concatenation):
         there = dict(zip(mapped, per._decode_presence(reader, len(mapped), self.name)))
         at = reader.pos
         for i in self.root:
-            member, inside = self.members[i], further(way, i)
+            member = self.members[i]
             if there.get(i, True):
-                found[i], at = self._read(run, member, at, end, inside)
+                found[i], at = self._read(run, member, at, end, further(way, i))
                 self._not_default(member, found[i], there.get(i, False))
-            else:
-                forget(inside)
             self._now(run, member, found.get(i, MISSING))
         later = False
         if extended:
@@ -652,23 +644,18 @@ class PerParts(_Opened, Concatenation):
         return out
 
     def _not_default(self, member: Member, value, told: bool) -> None:
-        if told and self.rules is PerRules.CANONICAL and not self._open_default(member):
-            if member.is_default(value):
-                raise EcnError(f"{member.op.name}: its DEFAULT is written (X.691 19.5)")
-
-    def _open_default(self, member: Member) -> bool:
-        return self.relates and has_open_default(self.kind, member.component)
+        """X.691 19.5. One with an open type whose type is not told yet is asked once more by `_sent`."""
+        if told and self.rules is PerRules.CANONICAL and member.is_default(value):
+            raise EcnError(f"{member.op.name}: its DEFAULT is written (X.691 19.5)")
 
     def _sent(self, out: dict) -> tuple:
-        """X.691 19.5, of each DEFAULT that has an open type in it: whether it is there can be asked once the type is
-        told."""
+        """X.691 19.5, of what was read where a DEFAULT may stand."""
         if self.rules is not PerRules.CANONICAL:
             return (TEXT,)
         there = {
             one.name: _Sent(one.component.type, out, one.name)
             for one in self.members
-            if self._open_default(one)
-            and out.get(one.name, one.component.default) is not one.component.default
+            if one.has_default and out[one.name] is not one.component.default
         }
         return _CANONICAL, there
 

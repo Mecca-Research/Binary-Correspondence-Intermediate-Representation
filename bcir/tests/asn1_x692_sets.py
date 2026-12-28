@@ -124,7 +124,7 @@ CANONICAL = (
 class Edge(NamedTuple):
     types: str
     values: tuple = ()
-    #: For the sets of PER, each with bits added up to an octet.
+    #: Bits of the UNALIGNED variant that BASIC-PER takes, with zeros up to an octet, and whether CANONICAL-PER does.
     bits: tuple = ()
     tags: str = "AUTOMATIC"
 
@@ -145,11 +145,24 @@ EDGES = (
     Edge("Load ::= SEQUENCE { n INTEGER (0..7), c CHOICE { a BOOLEAN, ..., b OCTET STRING, d BOOLEAN } }",
          ({"n": 5, "c": ("a", True)}, {"n": 5, "c": ("b", b"\x01\x02")}, {"n": 2, "c": ("d", True)})),
     Edge(_EXTENDED, ({"n": 5, "b": 5, "d": True}, {"n": 5, "b": 6, "d": False}, {"n": 5, "b": 5, "c": True, "d": True}),
-         ("1 101 0000001 00", "1 101 0000001 10 00000001 00", "1 101 0000001 01 00000001 10000000",
-          "1 101 0000001 01 00000001 0", "1 101 0000001 10 00000001 01000000")),
+         (("1 101 0000001 00", False), ("1 101 0000001 10 00000001 00000000", False),
+          ("1 101 0000001 01 00000001 10000000", False), ("1 101 0000001 01 00000001 00000000", True),
+          ("1 101 0000001 10 00000001 01000000", True))),
+    # more additions and alternatives than X.691 has short forms for (11.6, 11.5.7.3)
+    Edge(f"Load ::= SEQUENCE {{ b BOOLEAN, ..., {', '.join(f'a{i} BOOLEAN OPTIONAL' for i in range(70))} }}",
+         ({"b": True}, {"b": True, "a0": True, "a69": False})),
+    Edge(f"Load ::= SEQUENCE {{ b BOOLEAN, c CHOICE {{ {', '.join(f'a{i} BOOLEAN' for i in range(300))}, ..., "
+         f"{', '.join(f'b{i} INTEGER (0..7)' for i in range(70))} }} }}",
+         ({"b": True, "c": ("a299", True)}, {"b": True, "c": ("b3", 5)}, {"b": False, "c": ("b69", 5)})),
     # a DEFAULT of a constructor, which BASIC-PER lets be written and CANONICAL-PER does not
     Edge("Load ::= SEQUENCE { b BOOLEAN, l SEQUENCE OF BOOLEAN DEFAULT {TRUE} }",
-         ({"b": True, "l": [True]}, {"b": True, "l": [False]}), ("1 1 00000001 1", "0 1", "1 1 00000001 0")),
+         ({"b": True, "l": [True]}, {"b": True, "l": [False]}), (("1 1 00000001 1", False), ("0 1", True), ("1 1 00000001 0", True))),
+    # one in a version bracket whose mandatory component is not there, as a decoder of an older encoding gives it
+    Edge("Load ::= SEQUENCE { b BOOLEAN, ..., [[ c BOOLEAN, l SEQUENCE OF BOOLEAN DEFAULT {TRUE} ]] }",
+         ({"b": True, "l": [True]}, {"b": True, "c": True, "l": [True]})),
+    # a list that begins within an octet, of elements that ALIGNED PER has at the beginning of one
+    Edge("Load ::= SEQUENCE { b BOOLEAN, l SEQUENCE (SIZE (2)) OF SEQUENCE { i INTEGER (0..1000), b BOOLEAN } }",
+         ({"b": True, "l": [{"i": 7, "b": True}, {"i": 1000, "b": False}]},)),
     # tags of the type itself
     Edge("Load ::= [5] EXPLICIT [6] IMPLICIT OCTET STRING", (b"", b"a" * 1001), tags="IMPLICIT"),
     Edge("Load ::= SET { a [3] BOOLEAN, b [1] CHOICE { c INTEGER, d BOOLEAN }, e [2] EXPLICIT NULL }",

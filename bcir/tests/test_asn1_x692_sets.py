@@ -208,13 +208,24 @@ def test_types_at_the_edges_have_the_encodings_of_the_rules():
                 for value in row.values:
                     assert _by_the_rule(kind, value, rule) is not None, (row.types, rule, value)
                     _hold(codec, kind, value, rule, r)
-                for bits in row.bits if by in PER else ():
-                    _reads_as_the_rule(codec, kind, _octets(bits), rule)
+                for bits, canonical in row.bits if "UNALIGNED" in by else ():
+                    taken = _reads_as_the_rule(codec, kind, _octets(bits), rule)
+                    assert taken is (canonical or "BASIC" in by), (row.types, by, bits)
         codec = _whole(module, "Load", "CER")
         for value in row.values:
             data = codec.encode(value)
             assert codec.whole.op.same(value, codec.decode(data)), (row.types, value)
             assert codec.whole.op.same(value, _read_by_ber(kind, data)), (row.types, value)
+
+
+def test_a_list_in_fragments_is_one_part_by_part():
+    """X.691 11.9.3.8: more elements than one number of them counts."""
+    module = _harbour("Load ::= SEQUENCE { b BOOLEAN, l SEQUENCE OF BOOLEAN }")
+    value = {"b": True, "l": [True, False, False] * 5500}
+    codec = _in_parts(module, "Load", "PER-BASIC-ALIGNED")
+    data = codec.encode(value)
+    assert data == _by_the_rule(module.module.types["Load"], value, "baper")
+    assert codec.decode(data) == value
 
 
 #: X.691 11.2 and 11.9 for an open type of fewer than 128 octets, as an object of its own says it.
@@ -319,3 +330,18 @@ def test_what_a_structure_without_a_type_does_not_say_is_refused():
             assert part in str(refusal), (structure, str(refusal))
             continue
         raise AssertionError((structure, by, "is planned"))
+
+
+def test_a_structure_without_a_type_is_at_most_so_deep():
+    levels = " ".join(f"#L{i} ::= #SEQUENCE {{ a #L{i - 1} }}" for i in range(1, 102))
+    text = f"#L0 ::= #BOOLEAN {levels} Dock #ENCODINGS ::= PER-BASIC-UNALIGNED"
+    spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {text} END")
+    value = functools.reduce(lambda inner, _: {"a": inner}, range(100), True)
+    codec = Planner(spec).codec(spec.structure("Yard", "#L100"), spec.set("Yard", "Dock"))
+    assert codec.encode(value) == b"\x80" and codec.decode(b"\x80") == value
+    try:
+        Planner(spec).codec(spec.structure("Yard", "#L101"), spec.set("Yard", "Dock"))
+    except Asn1Error as refusal:
+        assert "more than 100 deep" in str(refusal), refusal
+        return
+    raise AssertionError("no bound held")

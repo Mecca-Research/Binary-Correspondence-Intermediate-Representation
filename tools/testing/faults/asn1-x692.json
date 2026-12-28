@@ -826,7 +826,7 @@
    "label": "XE-115 a set that contains itself (18.1.3)",
    "expects": "test_each_rule_of_the_names_gives_its_verdict",
    "path": "bcir/asn1/ecn_spec.py",
-   "old": "                raise EcnError(f\"the set {where} contains itself (X.692 18.1.3)\")\n",
+   "old": "                raise EcnError(f\"the set {scope.where} contains itself (X.692 18.1.3)\")\n",
    "new": "                pass\n"
   },
   {
