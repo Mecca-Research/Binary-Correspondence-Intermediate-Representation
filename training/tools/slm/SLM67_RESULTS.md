@@ -1,10 +1,9 @@
 # Offline retrieval, transfer and SLM-6/7
 
-**Next slice — UC-9 Greek.** Preserve the 2,285-row UC-8b control. The
-Greek probe used Unicode 17 normalization and UTF-8 spans with nine Greek
-scalars outside that catalog. It did not build a Greek database or train
-Greek character embeddings. Repeat these exact questions under a separate
-Greek generation before expanding the decoder.
+**Follow-up complete.** See [UC-9 Greek and natural documents](UC9_RESULTS.md)
+for the second generation and replay. The original results below remain
+the frozen UC-8b control. The Greek probe used normalization and raw UTF-8
+spans with nine query scalars outside the original catalog.
 
 ## Retrieval at fixed weights
 

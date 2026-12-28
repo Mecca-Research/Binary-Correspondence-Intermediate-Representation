@@ -13,6 +13,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -39,6 +40,7 @@ LICENSE = "Unicode-3.0"
 UCD = TRAINING / "formats" / "unicode" / "ucd"
 ROOT = UCD / VERSION
 ROOTS = {
+    "rtl": UCD / "rtl" / VERSION,
     "blocks": ROOT,
     "characters": UCD / "characters" / VERSION,
     "aliases": UCD / "aliases" / VERSION,
@@ -60,6 +62,8 @@ SHORT = ("CollationTest_NON_IGNORABLE_SHORT.txt", "CollationTest_SHIFTED_SHORT.t
 ARCHIVE = "CollationTest.zip"
 # Logical filename -> (fixed number of whole-line parts, lines per full part).
 PARTITIONS = {
+    "BidiCharacterTest.txt": (19, 5120),
+    "BidiTest.txt": (21, 24576),
     "UnicodeData.txt": (5, 8192),
     core.NAME: (4, 4096),
     "DerivedNormalizationProps.txt": (4, 4096),
@@ -85,6 +89,24 @@ class Source(NamedTuple):
 NOTICE = Source("https://www.unicode.org/license.txt", "UNICODE LICENSE V3", MAX_BYTES)
 TEST_ARCHIVE = Source(UCA + ARCHIVE, None, 5 * 1024 * 1024)
 PROFILES = {
+    "rtl": {
+        **{
+            name: Source(
+                BASE + ("extracted/" if name == "DerivedBidiClass.txt" else "") + name,
+                f"# {name[:-4]}-{VERSION}.txt",
+                kib * 1024,
+            )
+            for name, kib in (
+                ("DerivedBidiClass.txt", 192),
+                ("BidiBrackets.txt", 12),
+                ("BidiMirroring.txt", 32),
+                ("ArabicShaping.txt", 48),
+                ("BidiCharacterTest.txt", 7168),
+                ("BidiTest.txt", 8192),
+            )
+        },
+        "LICENSE": NOTICE,
+    },
     "blocks": {
         "Blocks.txt": Source(BASE + "Blocks.txt", f"# Blocks-{VERSION}.txt", MAX_BYTES),
         "LICENSE": NOTICE,
@@ -193,12 +215,20 @@ PROFILES = {
 }
 
 
+def _lf(data: bytes, name: str) -> bool:
+    # Upstream BidiTest ends immediately after '# EOF'. Keep the exact release bytes.
+    return b"\r" not in data and (
+        data.endswith(b"\n")
+        or (name in ("BidiTest.txt", parts("BidiTest.txt")[-1]) and data.endswith(b"\n# EOF"))
+    )
+
+
 def read(path: Path, limit: int) -> bytes:
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"{path.name}: expected a regular file")
     with path.open("rb") as stream:
         data = stream.read(limit + 1)
-    if len(data) > limit or b"\r" in data or not data.endswith(b"\n"):
+    if len(data) > limit or not _lf(data, path.name):
         raise ValueError(f"{path.name}: size or LF violation")
     return data
 
@@ -252,7 +282,7 @@ def checked(name: str, data: bytes, pin: dict, source: Source) -> bytes:
         raise ValueError(f"{name}: length or SHA-256 mismatch")
     if name == ARCHIVE:
         return data
-    if b"\r" in data or not data.endswith(b"\n"):
+    if not _lf(data, name):
         raise ValueError(f"{name}: expected LF endings")
     if source.header is not None and not data.decode("utf-8").startswith(source.header + "\n"):
         raise ValueError(f"{name}: wrong header")
@@ -276,7 +306,7 @@ def source_bytes(root: Path, name: str, pin: dict) -> bytes:
     _, limit = PARTITIONS[name]
     for part in names:
         data = read(root / part, PART_BYTES)
-        lines = data.count(b"\n")
+        lines = data.count(b"\n") + int(not data.endswith(b"\n"))
         if lines > limit or (part != names[-1] and lines != limit):
             raise ValueError(f"{part}: wrong line partition")
         buffers.append(data)
@@ -332,20 +362,21 @@ SECURITY_PROFILES = (*COLLATION_PROFILES, "security")
 LATIN_PROFILES = (*SECURITY_PROFILES, "idna")
 
 
-class LatinInput(NamedTuple):
+class CharacterInput(NamedTuple):
     characters: tuple[records.CharacterRecord, ...]
     manifests: tuple[bytes, ...]
     notice: bytes
     collator: collate.Collator
     security: security.Security
     idna: IDNA
+    profile: str
 
 
-def _join(admitted):
+def _join(admitted, profile=records.LATIN_PROFILE):
     sources = {name: files for name, (_, files) in admitted.items()}
     notice = sources["blocks"]["LICENSE"]
     if any(files["LICENSE"] != notice for files in sources.values()):
-        raise ValueError("Latin profiles disagree on the Unicode notice")
+        raise ValueError("Character profiles disagree on the Unicode notice")
     characters = sources["characters"]
     ucd.validate(characters)
     vocabulary = aliases.parse(sources["aliases"])
@@ -361,19 +392,30 @@ def _join(admitted):
         flags,
         props,
         case,
+        profile=profile,
     )
     return rows, props, case, script_index, flags
 
 
-def latin_input() -> LatinInput:
-    """Bind the join and all engines to one read of the same eleven manifests."""
+def latin_input() -> CharacterInput:
+    return character_input(records.LATIN_PROFILE)
+
+
+def sources_for(profile: str) -> tuple[str, ...]:
+    if profile in (records.HEBREW_PROFILE, records.ARABIC_PROFILE):
+        return (*LATIN_PROFILES, "rtl")
+    return LATIN_PROFILES
+
+
+def character_input(profile: str) -> CharacterInput:
+    """Bind the join and all engines to one read of the same profile manifests."""
     import collate
     import idna
     import normalize
     import security
 
-    admitted = {name: _profile(None, name) for name in LATIN_PROFILES}
-    rows, props, case, script_index, flags = _join(admitted)
+    admitted = {name: _profile(None, name) for name in sources_for(profile)}
+    rows, props, case, script_index, flags = _join(admitted, profile)
     characters = admitted["characters"][1]
     normalizer = normalize.from_sources(
         normalize.parse(admitted["normalization"][1]), characters, case
@@ -383,13 +425,19 @@ def latin_input() -> LatinInput:
         admitted["security"][1], normalizer, flags, script_index, characters
     )
     domains = idna.from_sources(admitted["idna"][1], normalizer, characters)
-    return LatinInput(
+    if "rtl" in admitted:
+        import rtl
+
+        display = rtl.parse(admitted["rtl"][1], domains.joining, characters)
+        identifiers = replace(identifiers, display=display)
+    return CharacterInput(
         rows,
         tuple(raw for raw, _ in admitted.values()),
         characters["LICENSE"],
         engine,
         identifiers,
         domains,
+        profile,
     )
 
 

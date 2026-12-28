@@ -7,7 +7,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from rtl import Display
 
 import casing
 import core
@@ -271,13 +274,22 @@ class Security:
     representatives: Mapping[str, int]
     zero: Mapping[int, int]
     ltr: bytes
+    display: Display | None = None
 
     def internal_skeleton(self, text: str) -> str:
         """UTS #39 §4 internalSkeleton, logical order (no display reordering)."""
         return _skeleton(self.profile, self.normalizer, self.flags, text)
 
+    def bidi_skeleton(self, text: str, base: int | None = 0) -> str:
+        """UTS #39 §4. Reorder before prototype substitution, defaulting to LTR."""
+        if self.display is None:
+            raise ValueError("generation has no bidi data")
+        return self.internal_skeleton(self.display.line(text, base).visual)
+
     def skeleton(self, text: str) -> str:
-        """UTS #39 §4 LTR fast path. Fail closed where display order is needed."""
+        """Use the generation's display engine or the bounded UC-6a LTR fast path."""
+        if self.display is not None:
+            return self.bidi_skeleton(text)
         self.normalizer.quick_check("NFC", text)
         if not all(self.ltr[ord(c)] for c in text):
             raise ValueError("outside assigned LTR repertoire; bidi skeleton unavailable")

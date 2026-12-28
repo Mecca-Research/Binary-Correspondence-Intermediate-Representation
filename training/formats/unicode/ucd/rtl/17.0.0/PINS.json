@@ -1,0 +1,44 @@
+{
+  "files": {
+    "ArabicShaping.txt": {
+      "bytes": 41441,
+      "sha256": "39afa01e680e27d0fd10b67a9b27be13fbaa3d0efecfb5be45991de9a0d267d0",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/ArabicShaping.txt"
+    },
+    "BidiBrackets.txt": {
+      "bytes": 8891,
+      "sha256": "dadbaf38a0d0246e5b805bf8725cb81b7c621f93d030595635f5ba2c2f179428",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/BidiBrackets.txt"
+    },
+    "BidiCharacterTest.txt": {
+      "bytes": 6880771,
+      "sha256": "a3e6e905ab5afbe318a96df5401d0372a04cd73ef139ab5e3cf0ae241c255488",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/BidiCharacterTest.txt"
+    },
+    "BidiMirroring.txt": {
+      "bytes": 26827,
+      "sha256": "a2f16fb873ab4fcdf3221cb1a8a85a134ddd6ed03603181823ff5206af3741ce",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/BidiMirroring.txt"
+    },
+    "BidiTest.txt": {
+      "bytes": 7959988,
+      "sha256": "888bdfc8090652272d1f859cdb00ae659e2dc6c26740be61ef1d03998a687620",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/BidiTest.txt"
+    },
+    "DerivedBidiClass.txt": {
+      "bytes": 173433,
+      "sha256": "4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedBidiClass.txt"
+    },
+    "LICENSE": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt"
+    }
+  },
+  "license": "Unicode-3.0",
+  "pinned_on": "2026-12-27",
+  "profile": "rtl",
+  "schema": "bcir-training/unicode-pins/v1",
+  "ucd_version": "17.0.0"
+}

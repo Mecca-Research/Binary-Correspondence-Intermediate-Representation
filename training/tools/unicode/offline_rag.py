@@ -146,22 +146,36 @@ class Catalog:
 
 def publish(registry, org, captures, at, unicode_generation):
     """Index validated revisions in one CAS batch. Never manufacture a grant."""
-    from slm.record_profile import GENERATION
+    return _publish(
+        registry,
+        org,
+        captures,
+        at,
+        unicode_generation,
+        _parse,
+        Catalog,
+        ("lexical", "dense", "structured"),
+    )
 
-    if unicode_generation != GENERATION:
-        raise ValueError("unsupported offline Unicode profile")
+
+def _publish(registry, org, captures, at, unicode_generation, parse, catalog_type, providers):
+    from bcir.hosted.training.unicode_profiles import pinned
+
+    pinned(unicode_generation)
     base = registry.current()
     facts, groups = [], []
     for capture in captures:
         item = dict(org=org, source=capture.source, object=capture.object)
         obj = registry.describe(**item)
         start = len(facts)
-        facts.extend(_parse(capture, obj["revision"], obj["sha256"]))
+        facts.extend(parse(capture, obj["revision"], obj["sha256"]))
+        if len(facts) == start:
+            raise ValueError("empty capture")
         groups.append((item, obj["revision"], start, len(facts)))
-    cat = Catalog(facts, unicode_generation)
+    cat = catalog_type(facts, unicode_generation)
     pin = lookup.SourceSnapshot(cat).digest
     spaces = []
-    for name in ("lexical", "dense", "structured"):
+    for name in providers:
         codes = array("h")
         for fact in cat.facts:
             codes.extend(encode(name, fact.pair))
@@ -183,26 +197,23 @@ def publish(registry, org, captures, at, unicode_generation):
     return cat, tuple(spaces)
 
 
-class Reader:
-    """Trusted service. The reader can propose one row number or abstain."""
+class ProtectedSearch:
+    """Common service boundary for structured and natural offline captures."""
 
-    def __init__(self, published, authority, *, propose=None):
-        if propose is not None and not callable(propose):
-            raise ValueError("expected a trusted row proposer")
-        self._propose = propose
+    def __init__(self, published, authority):
         if authority.purpose != "retrieve":
             raise ValueError("retrieval authority required")
         cat, spaces = published
         self.index = lookup.Index.protected(cat, spaces, authority)
         self.catalog = cat
 
-    def _retrieve(self, pair, mode, k):
+    def _rank(self, pair, providers, k):
         auth = self.index.authority
         receipt = auth.registry.admit(
             self.catalog, org=auth.org, user=auth.user, purpose=auth.purpose, at=auth.clock()
         )
         spaces = {s.name: s.provider for s in self.index.spaces}
-        q = tuple((name, lookup.Vector(spaces[name], encode(name, pair))) for name in MODES[mode])
+        q = tuple((name, lookup.Vector(spaces[name], encode(name, pair))) for name in providers)
         req = lookup.LookupRequest(
             self.index.snapshot.digest,
             q,
@@ -213,6 +224,29 @@ class Reader:
         )
         result, raw = envelope.record(self.index, req)
         return req, result, raw
+
+    def _release(self, value, citation, req, result, pin, status):
+        auth = self.index.authority
+        obj = auth.registry.describe(org=auth.org, source=citation.source, object=citation.object)
+        if (obj["revision"], obj["sha256"]) != (citation.revision, citation.sha256):
+            raise ValueError("stale citation")
+        lookup._current(self.index, req, result.admission.at)
+        return Answer(value, citation, pin, status)
+
+
+class Reader(ProtectedSearch):
+    """Trusted service. The reader can propose one row number or abstain."""
+
+    def __init__(self, published, authority, *, propose=None):
+        super().__init__(published, authority)
+        if self.catalog.manifest["schema"] != "bcir.offline-facts.v1":
+            raise ValueError("expected a structured catalog")
+        if propose is not None and not callable(propose):
+            raise ValueError("expected a trusted row proposer")
+        self._propose = propose
+
+    def _retrieve(self, pair, mode, k):
+        return self._rank(pair, MODES[mode], k)
 
     def _deliver(self, pair, req, raw, selected):
         # Recompute the entire decision after the reader runs, even on abstention.
@@ -230,13 +264,7 @@ class Reader:
             other = self.catalog.facts[i]
             if other.pair == pair and other.value != fact.value:
                 return Answer(None, None, pin, "conflict")
-        citation = fact.citation
-        auth = self.index.authority
-        obj = auth.registry.describe(org=auth.org, source=citation.source, object=citation.object)
-        if (obj["revision"], obj["sha256"]) != (citation.revision, citation.sha256):
-            raise ValueError("stale citation")
-        lookup._current(self.index, req, result.admission.at)
-        return Answer(fact.value, citation, pin, "supported")
+        return self._release(fact.value, fact.citation, req, result, pin, "supported")
 
     def ask(self, subject, relation, *, mode="hybrid", k=3):
         pair = key(subject), key(relation)

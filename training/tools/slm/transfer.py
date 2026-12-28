@@ -76,7 +76,7 @@ def propose(model, pair, choices, facts):
     return (choices[best] if scores[best] >= 0.5 else None), scores.tolist()
 
 
-def frozen_reader(path, expected_digest):
+def load_reader(path, expected_digest):
     """Load local JSON weights with an independent host pin for Reader(propose=...)."""
     weights = json.loads(path.read_bytes())["weights"]
     model = HostedSmallModel(SmallModelSpec("mlp", 4, 16, 2))
@@ -85,6 +85,12 @@ def frozen_reader(path, expected_digest):
         raise ValueError("wrong reader weights")
     model.eval().requires_grad_(False)
 
+    return model
+
+
+def frozen_reader(path, expected_digest):
+    model = load_reader(path, expected_digest)
+
     def select(pair, choices):
         selected, _ = propose(model, pair, list(choices), choices)
         return selected
@@ -92,18 +98,93 @@ def frozen_reader(path, expected_digest):
     return select
 
 
+# Adjacent subjects have equal UTF-8 lengths for the shuffled control.
+# A decomposed query asks for the composed name in the captured bytes.
+CYRILLIC = (
+    ("Орёл", "Оре\u0308л"),
+    ("Київ", "Киі\u0308в"),
+    ("Йошкар", "И\u0306ошкар"),
+    ("Мінск", "Мінск"),
+    ("Скопје", "Скопје"),
+    ("Љубљана", "Љубљана"),
+    ("Ґданськ", "Ґданськ"),
+    ("София", "София"),
+)
+# Four distinct keys per suffix. Each contains a Latin or Greek lookalike.
+# These are literal fields in captured data, never identifiers or grants.
+MIXED = ("М\u006fре", "М\u03bfре", "Мо\u0070е", "Мор\u0065")
+
+
+ARMENIAN = (
+    ("Երևան", "ԵՐԵՒԱՆ"),
+    ("Գյումրի", "ԳՅՈՒՄՐԻ"),
+    ("Սևան", "Սեւան"),
+    ("Վանաձոր", "ՎԱՆԱՁՈՐ"),
+    ("Աշտարակ", "ԱՇՏԱՐԱԿ"),
+    ("Իջևան", "Իջեւան"),
+    ("Արարատ", "ԱՐԱՐԱՏ"),
+    ("Գորիս", "ԳՈՐԻՍ"),
+)
+GEORGIAN = (
+    ("თბილისი", "ᲗᲑᲘᲚᲘᲡᲘ"),
+    ("ბათუმი", "ᲑᲐᲗᲣᲛᲘ"),
+    ("ქუთაისი", "ᲥᲣᲗᲐᲘᲡᲘ"),
+    ("ფოთი", "ᲤᲝᲗᲘ"),
+    ("თელავი", "ᲗᲔᲚᲐᲕᲘ"),
+    ("გორი", "ᲒᲝᲠᲘ"),
+    ("ზუგდიდი", "ᲖᲣᲒᲓᲘᲓᲘ"),
+    ("რუსთავი", "ᲠᲣᲡᲗᲐᲕᲘ"),
+)
+# Armenian OH, Georgian LABIAL SIGN and Cyrillic O share a skeleton.
+# Each captured key has a different scalar order, with four keys per suffix.
+LOOKALIKES = ("օჿо", "ჿօо", "оჿօ", "օоჿ")
+
+
+# Preserve logical order. The first pair in each panel changes only canonical spelling.
+HEBREW = ("ש\u05c1\u05b8לוֹם", "חיפה", "עכו", "ירושלים", "טבריה", "יפו", "אַשְׁדּוֹד", "אילת")
+ARABIC = ("أريحا", "القاهرة", "دِمَشْق", "عمان", "القدس", "تونس", "حلب", "بيروت")
+BIDIRECTIONAL = ("יפוبابA", "بابיפוA", "Aיפוباب", "Aبابיפו")
+
+
+def _fields(language, i):
+    suffix = f"{i:02}"
+    if language == "Latin":
+        return "Café" + suffix, "Cafe\u0301" + suffix, "harbor", "district", ("sun", "sky")
+    if language == "Greek":
+        return "Δέλτα" + suffix, "Δε\u0301λτα" + suffix, "λιμάνι", "γειτονιά", ("Φως", "Νεό")
+    if language == "Cyrillic":
+        name, prompt = CYRILLIC[i // 2]
+        return name + suffix, prompt + suffix, "порт", "район", ("Свет", "Небо")
+    if language == "Mixed":
+        key = MIXED[i // 4] + f"{i % 4:02}"
+        return key, key, "порт", "район", ("Свет", "Небо")
+    if language == "Armenian":
+        name, prompt = ARMENIAN[i // 2]
+        return name + suffix, prompt + suffix, "նավահանգիստ", "շրջան", ("Արև", "Երկինք")
+    if language == "Georgian":
+        name, prompt = GEORGIAN[i // 2]
+        return name + suffix, prompt + suffix, "პორტი", "უბანი", ("მზე", "ცა")
+    if language == "Lookalikes":
+        name = LOOKALIKES[i // 4] + f"{i % 4:02}"
+        return name, name, "პორტი", "უბანი", ("მზე", "ცა")
+    if language == "Hebrew":
+        key = HEBREW[i // 2] + suffix
+        return key, key.replace("\u05c1\u05b8", "\u05b8\u05c1"), "נמל", "מחוז", ("שמש", "ענן")
+    if language == "Arabic":
+        key = ARABIC[i // 2] + suffix
+        return key, key.replace("أ", "ا\u0654"), "ميناء", "حي", ("شمس", "قمر")
+    if language == "Bidirectional":
+        key = BIDIRECTIONAL[i // 4] + f"{i % 4:02}"
+        return key, key, "נמל", "حي", ("שמש", "قمر")
+    raise ValueError("unknown transfer panel")
+
+
 def fixture(language, epoch):
-    greek = language == "Greek"
-    name, prompt, relation, alternative = (
-        ("Δέλτα", "Δε\u0301λτα", "λιμάνι", "γειτονιά")
-        if greek
-        else ("Café", "Cafe\u0301", "harbor", "district")
-    )
     fields = [[] for _ in KINDS]
     queries = []
     for i in range(16):
-        entity = f"{name}{i:02}"
-        value = (("Φως", "Νεό") if greek else ("sun", "sky"))[epoch] + f"{i:02}"
+        entity, prompt, relation, alternative, values = _fields(language, i)
+        value = values[epoch] + f"{i:02}"
         # Put the reversed tuple before its bag-of-words twin on purpose.
         facts = [
             (relation, entity, f"rev{i:02}"),
@@ -111,7 +192,7 @@ def fixture(language, epoch):
             (entity, relation, value),
         ]
         fields[i % 3].extend("\t".join(row) for row in facts)
-        queries.append((f"{prompt}{i:02}", relation, value))
+        queries.append((prompt, relation, value))
     return tuple(
         rag.Capture(kind, f"held-out-{j}", ("\r\n".join(lines) + "\r\n").encode())
         for j, (kind, lines) in enumerate(zip(KINDS, fields, strict=True))
@@ -230,7 +311,7 @@ def summarize(rows):
     return out
 
 
-def run(root, out, language, model, unicode_rows):
+def run(root, out, language, model, unicode_rows, *, generation=rp.GENERATION):
     reg = sources.Registry(root)
     now = [1]
     panel, denies = [], []
@@ -239,7 +320,7 @@ def run(root, out, language, model, unicode_rows):
         caps, queries = fixture(language, epoch)
         for cap in caps:
             (out / f"{language}-{epoch}-{cap.source}.tsv").write_bytes(cap.raw)
-        pub = ingest(reg, caps, now[0], rp.GENERATION, first=epoch == 0)
+        pub = ingest(reg, caps, now[0], generation, first=epoch == 0)
         service = reader(reg, pub, lambda: now[0])
         panel.extend(evaluate(model, service, caps, queries, epoch, language))
         for name, other in (
@@ -259,12 +340,14 @@ def run(root, out, language, model, unicode_rows):
     save(out / f"{language}-cases.json", panel)
     save(out / f"{language}-denials.json", denies)
     chars = set("".join(s + r for s, r, _ in queries))
-    return dict(
+    result = dict(
         arms=summarize(panel),
         denied=len(denies),
         releases=0,
-        outside_uc8b=sorted(ord(c) for c in chars if ord(c) not in unicode_rows),
     )
+    key = "outside_uc8b" if generation == rp.GENERATION else "outside_inventory"
+    result[key] = sorted(ord(c) for c in chars if ord(c) not in unicode_rows)
+    return result
 
 
 def main():

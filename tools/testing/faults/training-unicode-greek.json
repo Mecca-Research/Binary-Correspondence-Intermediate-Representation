@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "greek"
+  ],
+  "faults": [
+    {
+      "expects": "greek",
+      "label": "wrong supplementary musical block ordinal",
+      "new": "(7, 71, 167, 295)",
+      "old": "(7, 71, 167, 294)",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "greek",
+      "label": "include a Coptic hole in the admitted count",
+      "new": "\"Greek and Coptic\": 136",
+      "old": "\"Greek and Coptic\": 135",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "greek",
+      "label": "stamp the old generation on a Greek tokenizer",
+      "new": " + GENERATION,",
+      "old": " + self.spec.generation,",
+      "path": "training/tools/slm/record_profile.py"
+    }
+  ]
+}

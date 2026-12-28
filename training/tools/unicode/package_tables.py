@@ -26,7 +26,7 @@ def _ranges(checks):
         yield points[0], points[-1], checks[points[0]]
 
 
-def render(source: fetch.LatinInput, snapshot: generation.Snapshot) -> dict[str, bytes]:
+def render(source: fetch.CharacterInput, snapshot: generation.Snapshot) -> dict[str, bytes]:
     pins = hashlib.sha256(b"".join(source.manifests)).hexdigest()
     if pins != snapshot.pins_sha256:
         raise ValueError("tables and generation have different source pins")
