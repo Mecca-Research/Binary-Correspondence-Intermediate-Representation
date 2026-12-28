@@ -203,8 +203,8 @@ def test_an_open_type_is_refused_because_a_static_plan_cannot_name_it():
 
 
 def test_two_members_sharing_a_json_name_after_a_rename_are_refused():
-    """§16.2 — the final set of names "shall not contain two identical strings". A dispatch
-    table with a duplicate key is not a dispatch table."""
+    """§16.2 — a type's components have names that differ. A dispatch table with a duplicate key is not a
+    dispatch table."""
     integer = Primitive(Universal.INTEGER, "INTEGER")
     kind = Sequence((Component("a", integer), Component("b", integer, tag=0)))
     instructions = JerInstructions().assign(kind.components[1], Name("a"))
@@ -214,12 +214,8 @@ def test_two_members_sharing_a_json_name_after_a_rename_are_refused():
 
 
 def test_an_unwrapped_choice_that_cannot_be_discriminated_is_refused_when_planned():
-    """§19.2.2, moved forward to compile time.
-
-    `jer.py` reports this at decode, which is right for a decoder — §6.6 makes the *final*
-    instructions decide conformity. A plan is a contract, though, and a contract that can
-    never be decoded is better refused when it is written than when it is used.
-    """
+    """§19.2.2: a plan is a contract, and one that can never be decoded is refused when it is written, by
+    the predicate that the encoder and the decoder ask (`JerInstructions.hold`)."""
     integer = Primitive(Universal.INTEGER, "INTEGER")
     kind = Choice((Component("i", integer, tag=0), Component("j", integer, tag=1)))
     _refuses(

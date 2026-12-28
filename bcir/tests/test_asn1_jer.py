@@ -532,21 +532,29 @@ def test_a_trailing_null_may_be_omitted_and_the_canonical_profile_omits_it():
         }
 
 
+def _refuses_with(kind, needle: str, *instructions) -> None:
+    """The final instructions on `kind` are refused where the type is used, for that is when they are the
+    final ones (§6.6), and before any value of it is looked at."""
+    _refuses(
+        lambda: encode_jer(kind, None, instructions=JerInstructions().assign(kind, *instructions)),
+        needle,
+    )
+
+
 def test_array_forbids_an_optional_component_that_could_itself_be_null():
     """§14.2 — because the array has no names, an absent component and a present NULL
-    would be the same three characters."""
+    would be the same four characters."""
     kind = Sequence(
         (
             Component("a", Primitive(Universal.INTEGER, "INTEGER")),
             Component("n", Primitive(Universal.NULL, "NULL"), tag=0, optional=True),
         )
     )
-    _refuses(lambda: JerInstructions().assign(kind, Array()), "14.2")
-    _refuses(
-        lambda: JerInstructions().assign(
-            Set((Component("a", Primitive(Universal.INTEGER, "INTEGER")),)), Array()
-        ),
+    _refuses_with(kind, "14.2", Array())
+    _refuses_with(
+        Set((Component("a", Primitive(Universal.INTEGER, "INTEGER")),)),
         "14.2 restricts ARRAY to a sequence type",
+        Array(),
     )
 
 
@@ -560,9 +568,7 @@ def test_base64_replaces_the_hexadecimal_octetstring_encoding():
     assert decode_jer(b'"aGVsbG8gd29ybGQ="', kind, instructions=instructions) == b"hello world"
     assert encode_jer(kind, bytes(range(70)), instructions=instructions).count(b"\n") == 0
     _refuses(lambda: decode_jer(b'"not base64!"', kind, instructions=instructions), "RFC 2045")
-    _refuses(
-        lambda: JerInstructions().assign(Primitive(Universal.INTEGER, "INTEGER"), Base64()), "15.2"
-    )
+    _refuses_with(Primitive(Universal.INTEGER, "INTEGER"), "15.2", Base64())
 
 
 def test_name_changes_a_member_name_and_is_keyed_on_the_component():
@@ -625,69 +631,24 @@ def test_object_turns_a_set_of_pairs_into_a_json_map():
 
 def test_object_restrictions_are_all_of_clause_17_2():
     """§17.2 — every clause of it, because a map is only unambiguous if all of them hold."""
-    integer = Primitive(Universal.INTEGER, "INTEGER")
-    pair = Sequence(
+    integer, text = (
+        Primitive(Universal.INTEGER, "INTEGER"),
+        Primitive(Universal.UTF8_STRING, "UTF8String"),
+    )
+    pair = (Component("key", text), Component("val", integer, tag=0))
+    for kind, needle in (
+        (SequenceOf(Sequence(pair)), "17.2 restricts OBJECT to a set-of type"),
+        (SetOf(integer), "to be a sequence type"),
+        (SetOf(Sequence((*pair, Component("c", integer, tag=1)))), "exactly two components"),
+        # The key becomes a JSON member name, which ECMA-404 clause 6 requires to be a string.
+        (SetOf(Sequence((Component("k", integer), pair[1]))), "17.2 restricts the first component"),
         (
-            Component("key", Primitive(Universal.UTF8_STRING, "UTF8String")),
-            Component("val", integer, tag=0),
-        )
-    )
-    _refuses(
-        lambda: JerInstructions().assign(SequenceOf(pair), ObjectAs()),
-        "17.2 restricts OBJECT to a set-of type",
-    )
-    _refuses(lambda: JerInstructions().assign(SetOf(integer), ObjectAs()), "to be a sequence type")
-    _refuses(
-        lambda: JerInstructions().assign(
-            SetOf(
-                Sequence(
-                    (
-                        Component("a", integer),
-                        Component("b", integer, tag=0),
-                        Component("c", integer, tag=1),
-                    )
-                )
-            ),
-            ObjectAs(),
+            SetOf(Sequence((pair[0], Component("v", integer, tag=0, optional=True)))),
+            "OPTIONAL or DEFAULT",
         ),
-        "exactly two components",
-    )
-    # The key becomes a JSON member name, which ECMA-404 clause 6 requires to be a string.
-    _refuses(
-        lambda: JerInstructions().assign(
-            SetOf(Sequence((Component("k", integer), Component("v", integer, tag=0)))), ObjectAs()
-        ),
-        "17.2 restricts the first component",
-    )
-    _refuses(
-        lambda: JerInstructions().assign(
-            SetOf(
-                Sequence(
-                    (
-                        Component("k", Primitive(Universal.UTF8_STRING, "UTF8String")),
-                        Component("v", integer, tag=0, optional=True),
-                    )
-                )
-            ),
-            ObjectAs(),
-        ),
-        "OPTIONAL or DEFAULT",
-    )
-    _refuses(
-        lambda: JerInstructions().assign(
-            SetOf(
-                Sequence(
-                    (
-                        Component("k", Primitive(Universal.UTF8_STRING, "UTF8String")),
-                        Component("v", integer, tag=0),
-                    ),
-                    extensible=True,
-                )
-            ),
-            ObjectAs(),
-        ),
-        "without an extension marker",
-    )
+        (SetOf(Sequence(pair, extensible=True)), "without an extension marker"),
+    ):
+        _refuses_with(kind, needle, ObjectAs())
 
 
 def _colour() -> Primitive:
@@ -718,23 +679,16 @@ def test_text_rewrites_the_enumeration_strings_and_all_covers_the_rest():
 def test_text_restrictions():
     """§18.2.1-§18.2.3."""
     kind = _colour()
-    _refuses(
-        lambda: JerInstructions().assign(
-            Primitive(Universal.INTEGER, "INTEGER"), Text((("a", "b"),))
-        ),
-        "18.2.1",
-    )
-    _refuses(
-        lambda: JerInstructions().assign(kind, Text((("purple", "X"),))),
-        "not an enumeration identifier",
-    )
+    _refuses_with(Primitive(Universal.INTEGER, "INTEGER"), "18.2.1", Text((("a", "b"),)))
+    _refuses_with(kind, "not an enumeration identifier", Text((("purple", "X"),)))
+    # What the instruction itself may not say is refused as it is assigned (§18.2.2).
     _refuses(lambda: JerInstructions().assign(kind, Text((("red", "A"), ("red", "B")))), "18.2.2")
     _refuses(
         lambda: JerInstructions().assign(kind, Text((("ALL", "X"),))),
         "to be a Keyword when the IdentifierOrAll is ALL",
     )
-    # §18.2.3: the final set of strings shall not contain two identical strings.
-    _refuses(lambda: JerInstructions().assign(kind, Text((("red", "green"),))), "18.2.3")
+    # §18.2.3: no two items have one string in the end.
+    _refuses_with(kind, "18.2.3", Text((("red", "green"),)))
 
 
 def test_unwrapped_drops_the_wrapping_object():
@@ -769,14 +723,9 @@ def test_unwrapped_discriminates_two_object_alternatives_by_member_name():
     assert decode_jer(b'{"q":1}', kind, instructions=instructions) == ("y", {"q": 1})
 
 
-def test_a_19_2_violation_surfaces_as_an_ambiguity_rather_than_a_guess():
-    """§19.2.2, enforced where its absence would actually hurt.
-
-    §6.6's NOTE says "It is the final encoding instructions that determine conformity", so
-    a check at assignment time could be wrong in either direction once a later assignment
-    lands. Decoding is the point where the ambiguity becomes real, so that is where it is
-    reported — against the clause, rather than by picking a winner.
-    """
+def test_a_choice_whose_values_cannot_be_told_apart_is_never_unwrapped():
+    """§19.2.2 — with two alternatives that are numbers, no decoder could say which one `1` is of. It is the
+    schema that does not conform (§6.6), so that the encoder, which was told the alternative, refuses too."""
     kind = Choice(
         (
             Component("i", Primitive(Universal.INTEGER, "INTEGER"), tag=0),
@@ -784,10 +733,13 @@ def test_a_19_2_violation_surfaces_as_an_ambiguity_rather_than_a_guess():
         )
     )
     instructions = JerInstructions().assign(kind, Unwrapped())
-    # Encoding is unambiguous -- the caller named the alternative.
-    assert encode_jer(kind, ("i", 1), instructions=instructions) == b"1"
+    _refuses(lambda: encode_jer(kind, ("i", 1), instructions=instructions), "19.2.2")
     _refuses(lambda: decode_jer(b"1", kind, instructions=instructions), "19.2.2")
-    _refuses(lambda: JerInstructions().assign(_abc_sequence(), Unwrapped()), "19.2.1")
+    assert (
+        encode_jer(kind, ("i", 1), instructions=instructions.assign(kind, Not(Unwrapped)))
+        == b'{"i":1}'
+    )
+    _refuses_with(_abc_sequence(), "19.2.1", Unwrapped())
 
 
 def test_no_alternative_of_the_right_shape_is_refused():

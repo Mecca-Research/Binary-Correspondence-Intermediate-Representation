@@ -9,10 +9,20 @@ same words. `decode_jer` and `decode_bounded` answer alike.
 from __future__ import annotations
 
 from bcir.asn1.admit import same_value
-from bcir.asn1.jer import JerRules, decode_jer, encode_jer
+from bcir.asn1.jer import Array, JerInstructions, JerRules, decode_jer, encode_jer
 from bcir.asn1.jer_bounded import JerBoundedError, JerErrorCode, decode_bounded
+from bcir.asn1.jer_plan import compile_plan
+from bcir.asn1.schema import Contained
 from bcir.asn1.tags import Asn1Error
-from bcir.tests.asn1_x697_rows import LATER, NO_SPELLING, NO_VALUE, ROWS, instructed, types
+from bcir.tests.asn1_x697_rows import (
+    LATER,
+    NO_SPELLING,
+    NO_VALUE,
+    ROWS,
+    SCHEMAS,
+    instructed,
+    types,
+)
 
 BASIC, CANONICAL = JerRules.BASIC, JerRules.CANONICAL
 #: What `decode_jer` says of a text that is no JSON; `decode_bounded` finds most in its scan, in words of its own.
@@ -72,6 +82,61 @@ def test_what_is_no_encoding_of_the_type_is_refused_under_both_rules():
                     continue
                 assert coded.diagnostic.code is JerErrorCode.SCHEMA, (row.clause, text, coded)
                 assert why in coded.diagnostic.detail, (row.clause, text, coded)
+
+
+def test_final_instructions_that_x697_restricts_are_refused_with_whatever_value():
+    """X.697 6.6: a schema with them does not conform, so that each function that takes them refuses it, before it looks
+    at a value or a text; and one that conforms is taken by each."""
+    for row in SCHEMAS:
+        named = types(row.body)
+        kind, instructions = named["T"], JerInstructions()
+        instructions.hold(kind)  # those that are assigned later are held too
+        instructed(named, row.at, instructions)
+        plan = {"module": "M", "type_name": "T"}
+        if not row.why:
+            instructions.hold(kind)
+            for asked, given in ((encode_jer, (kind, None)), (decode_jer, ("[", kind))):
+                assert "JER: 1" not in str(_refusal(asked, *given, instructions=instructions)), row
+            if "&V" not in row.body:  # 41: no plan tells what an open type has
+                compile_plan(kind, **plan, instructions=instructions)
+            continue
+        for asked, given in (
+            (encode_jer, (kind, None)),
+            (decode_jer, ("[", kind)),
+            (decode_bounded, ("[]", kind)),
+            (compile_plan, (kind,)),
+        ):
+            more = plan if asked is compile_plan else {}
+            said = _refusal(asked, *given, **more, instructions=instructions)
+            assert row.why in str(said), (row, asked.__name__, said)
+            assert asked in (encode_jer, decode_jer) or said.diagnostic.code is JerErrorCode.SCHEMA
+
+
+def test_a_string_encoded_by_jer_contains_what_the_final_instructions_say():
+    """X.697 13.3.3: they are those of a type that a contents constraint names too, whether the string's own octets
+    are to be its JER by X.682 11.4 or by ENCODED BY. Another rule after that word has no use for them."""
+    named = types("""T ::= SEQUENCE { own OCTET STRING (CONTAINING S), jer OCTET STRING (CONTAINING S ENCODED BY {2 1 7}),
+        der OCTET STRING (CONTAINING U ENCODED BY {2 1 2 1}) }
+      S ::= SEQUENCE { x INTEGER, y BOOLEAN }
+      U ::= SEQUENCE { in OCTET STRING (CONTAINING S ENCODED BY {2 1 7}) }""")
+    kind, inner = named["T"], {"x": 1, "y": True}
+    value = {
+        "own": Contained(inner),
+        "jer": Contained(inner),
+        "der": Contained({"in": Contained(inner)}),
+    }
+    for instructions, own, octets in (
+        (None, '{"x":1,"y":true}', b'{"x":1,"y":true}'),
+        (JerInstructions().assign(named["S"], Array()), "[1,true]", b"[1,true]"),
+    ):
+        der = bytes((0x30, len(octets) + 2, 0x80, len(octets))) + octets
+        text = f'{{"own":{{"containing":{own}}},"jer":"{octets.hex().upper()}","der":"{der.hex().upper()}"}}'
+        assert encode_jer(kind, value, instructions=instructions).decode() == text
+        for read in (decode_jer, decode_bounded):
+            got = read(text, kind, instructions=instructions)
+            assert got["jer"] == octets and got["der"] == der, got
+            assert got["own.resolved"] == got["jer.resolved"] == inner, got
+            assert got["der.resolved"]["in.resolved"] == inner, got
 
 
 def test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has():

@@ -8,6 +8,8 @@
   "bcir.tests.test_asn1_text_rails:test_a_value_stream_holds_the_characters_of_its_string_types",
   "bcir.tests.test_asn1_x697:test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
   "bcir.tests.test_asn1_x697:test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+  "bcir.tests.test_asn1_x697:test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+  "bcir.tests.test_asn1_x697:test_a_string_encoded_by_jer_contains_what_the_final_instructions_say",
   "bcir.tests.test_asn1_x697:test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
   "bcir.tests.test_asn1_x697:test_a_value_that_the_canonical_rule_has_no_spelling_of_is_refused_where_it_stands",
   "bcir.tests.test_asn1_x697:test_what_a_later_version_sent_is_written_again_however_deep_it_nests",
@@ -293,6 +295,398 @@
    "path": "bcir/asn1/jer_bounded.py",
    "old": "        hold(value)\n",
    "new": "        pass\n"
+  },
+  {
+   "label": "JR-41 an encoder that takes any final instructions (6.6)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        instructions.hold(kind)\n    with in_force(instructions):\n",
+   "new": "        pass\n    with in_force(instructions):\n"
+  },
+  {
+   "label": "JR-42 a decoder that takes any final instructions (6.6)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        instructions.hold(kind)\n    try:  # \u00a77.6.2\n",
+   "new": "        pass\n    try:  # \u00a77.6.2\n"
+  },
+  {
+   "label": "JR-43 a plan compiled of any final instructions (6.6)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "            instructions.hold(kind)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "JR-44 a type held to its instructions once, whatever is assigned to it later",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        self._held.clear()\n",
+   "new": ""
+  },
+  {
+   "label": "JR-45 an instruction held to its restriction when it is assigned, whether it is a final one or not",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            current[type(instruction)] = instruction  # \u00a713.3.1/\u00a713.3.2\n",
+   "new": "            current[type(instruction)] = instruction  # \u00a713.3.1/\u00a713.3.2\n            if isinstance(target, Asn1Type) and type(instruction) in _RESTRICTIONS:\n                _RESTRICTIONS[type(instruction)](target, _Opts(instructions=self))\n"
+  },
+  {
+   "label": "JR-46 the type of a component not asked for its instructions",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return [comp.type for comp in _flatten(kind.components)]\n",
+   "new": "        return []\n"
+  },
+  {
+   "label": "JR-47 the element of a list not asked for its instructions",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return [kind.element]\n",
+   "new": "        return []\n"
+  },
+  {
+   "label": "JR-48 what a string contains not asked for its instructions (13.3.3)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return [kind.contains]\n",
+   "new": "        return []\n"
+  },
+  {
+   "label": "JR-49 the types of an open type's table not asked for their instructions (13.3.3)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return list(kind.table.column(kind.field))\n",
+   "new": "        return []\n"
+  },
+  {
+   "label": "JR-50 an instruction on a recursive reference filed apart from the type that it names",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if isinstance(target, Reference):\n        target = resolve(target)\n    return",
+   "new": "    return"
+  },
+  {
+   "label": "JR-51 ARRAY on an EMBEDDED PDV, which is modelled as a SEQUENCE and is none (14.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if not _is_a(kind, Sequence):\n        raise Asn1Error(f\"JER: 14.2",
+   "new": "    if not isinstance(kind, Sequence):\n        raise Asn1Error(f\"JER: 14.2"
+  },
+  {
+   "label": "JR-52 ARRAY with an extension addition that is null (14.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if not (comp.optional or comp.has_default):\n            continue\n        if _untold",
+   "new": "        if not ((comp.origin or comp).optional or (comp.origin or comp).has_default):\n            continue\n        if _untold"
+  },
+  {
+   "label": "JR-53 ARRAY with a mandatory component of the root that is null refused (14.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if not (comp.optional or comp.has_default):\n            continue\n        if _untold",
+   "new": "        if _untold"
+  },
+  {
+   "label": "JR-54 ARRAY with an optional component that a later version makes null (14.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        and kind.extensible\n        and _instruction(opts, kind, Unwrapped) is not None\n",
+   "new": "        and False\n"
+  },
+  {
+   "label": "JR-55 null of an alternative of an UNWRAPPED choice in another one overlooked (14.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            inner = _null_value(alt.type, opts, (*through, id(kind)))\n",
+   "new": "            inner = None if isinstance(resolve(alt.type), Choice) else _null_value(alt.type, opts)\n"
+  },
+  {
+   "label": "JR-56 null taken for a value of a type whose constraint leaves it out (14.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return value is not None and admits(kind, value)\n",
+   "new": "    return value is not None\n"
+  },
+  {
+   "label": "JR-57 BASE64 on a BIT STRING (15.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if not (isinstance(kind, Primitive) and kind.universal == Universal.OCTET_STRING):\n",
+   "new": "    if not (isinstance(kind, Primitive) and kind.universal in (3, 4)):\n"
+  },
+  {
+   "label": "JR-58 two components of one member name (16.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if name in named:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "JR-59 two alternatives of one member name (16.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        parts = kind.alternatives\n    elif",
+   "new": "        parts = ()\n    elif"
+  },
+  {
+   "label": "JR-60 the names of the additions left out of those that differ (16.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    named: dict[str, str] = {}\n    for comp in _flatten(parts):\n",
+   "new": "    named: dict[str, str] = {}\n    for comp in (part for part in _flatten(parts) if not part.extension):\n"
+  },
+  {
+   "label": "JR-61 OBJECT on a SEQUENCE OF (17.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if not isinstance(kind, SetOf):\n        raise Asn1Error(f\"JER: 17.2",
+   "new": "    if not isinstance(kind, (SetOf, SequenceOf)):\n        raise Asn1Error(f\"JER: 17.2"
+  },
+  {
+   "label": "JR-62 OBJECT on a SET OF CHARACTER STRING (17.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if not _is_a(element, Sequence):\n",
+   "new": "    if not isinstance(element, Sequence):\n"
+  },
+  {
+   "label": "JR-63 OBJECT on pairs that a later version may add to (17.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if element.extensible:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "JR-64 OBJECT on more than pairs (17.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if len(components) != 2:\n",
+   "new": "    if len(components) < 2:\n"
+  },
+  {
+   "label": "JR-65 OBJECT on pairs of which one part may be absent (17.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if any(c.optional or c.has_default for c in components):\n",
+   "new": "    if any(c.optional for c in components):\n"
+  },
+  {
+   "label": "JR-66 OBJECT with a key that is written as the digits of its octets (17.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        Universal.UTF8_STRING,\n        Universal.ENUMERATED,\n",
+   "new": "        Universal.UTF8_STRING,\n        Universal.GRAPHIC_STRING,\n        Universal.ENUMERATED,\n"
+  },
+  {
+   "label": "JR-67 OBJECT with a key of BMPString refused (17.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        Universal.PRINTABLE_STRING,\n        Universal.BMP_STRING,\n        Universal.UNIVERSAL_STRING,\n        Universal.UTF8_STRING,\n        Universal.ENUMERATED,\n",
+   "new": "        Universal.PRINTABLE_STRING,\n        Universal.UNIVERSAL_STRING,\n        Universal.UTF8_STRING,\n        Universal.ENUMERATED,\n"
+  },
+  {
+   "label": "JR-68 two items of one string (18.2.3)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if clash:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "JR-69 a TEXT for an item that the type has not (18.1.1)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if unknown:\n        raise Asn1Error(\n            f\"JER: a TEXT",
+   "new": "    if False:\n        raise Asn1Error(\n            f\"JER: a TEXT"
+  },
+  {
+   "label": "JR-70 two alternatives of one kind of JSON value (19.2.2)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            elif shape in of_kind:\n",
+   "new": "            elif False:\n"
+  },
+  {
+   "label": "JR-71 the kinds of a REAL's JSON values asked of no constraint (7.2.1 b)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            seen = _reals(kind)\n            return frozenset(kinds",
+   "new": "            seen = None\n            return frozenset(kinds"
+  },
+  {
+   "label": "JR-72 a union with a part that JER does not see held for what the others leave (7.2.5)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            return frozenset().union(*seen) if len(seen) == len(parts) else None\n",
+   "new": "            return frozenset().union(*seen) if seen else None\n"
+  },
+  {
+   "label": "JR-73 an intersection with a part that JER does not see held for no constraint (7.2.4)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return frozenset.intersection(*seen) if seen else None\n",
+   "new": "        return frozenset.intersection(*seen) if len(seen) == len(parts) else None\n"
+  },
+  {
+   "label": "JR-74 what follows EXCEPT taken for a part that JER does not see (7.2.6)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return _seen(constraint.base, element)\n",
+   "new": "        return None\n"
+  },
+  {
+   "label": "JR-75 an extensible constraint on a REAL held for one that JER sees (7.2.2 g)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if isinstance(constraint, Except):\n        return _seen(",
+   "new": "    if type(constraint).__name__ == \"Extensible\":\n        return _seen(constraint.root, element)\n    if isinstance(constraint, Except):\n        return _seen("
+  },
+  {
+   "label": "JR-76 a number held for a single value that JER sees (7.2.1 b)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            return None if \"*\" in key else frozenset((key,))\n",
+   "new": "            return frozenset((10 if isinstance(constraint.value, Decimal) else 2,) if \"*\" in key else (key,))\n"
+  },
+  {
+   "label": "JR-77 the base of a REAL seen where no inner constraint is on it (7.2.1 c)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            return _seen(constraint.of(\"base\"), base)\n",
+   "new": "            return _seen(constraint.of(\"base\"), base) or frozenset((2, 10))\n"
+  },
+  {
+   "label": "JR-78 an unwrapped choice's REAL and INTEGER told apart though both are numbers (23.1.4)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "2: \"number\", 10: \"number\" if _one_base(kind) else \"object\"}\n",
+   "new": "2: \"number\", 10: \"object\"}\n"
+  },
+  {
+   "label": "JR-79 what a string contains not among the kinds of its JSON values (25.4)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "                return frozenset({\"object\", \"string\"})  # \u00a725.4, \u00a725.3\n",
+   "new": "                return frozenset({\"string\"})  # \u00a725.4, \u00a725.3\n"
+  },
+  {
+   "label": "JR-80 the members of an alternative told apart by an optional one (19.2.3)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        _member_name(opts, comp) for comp in parts if not (comp.optional or comp.has_default)\n",
+   "new": "        _member_name(opts, comp) for comp in parts\n"
+  },
+  {
+   "label": "JR-81 the members of an alternative told apart by their identifiers under NAME (19.2.1)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return {_member_name(opts, comp) for comp in parts}, {\n        _member_name(opts, comp) for",
+   "new": "    return {comp.name for comp in parts}, {\n        comp.name for"
+  },
+  {
+   "label": "JR-82 an alternative that a value of the other is told from refused (19.2.3)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "            if needs <= others and wants <= has:\n",
+   "new": "            if needs <= others or wants <= has:\n"
+  },
+  {
+   "label": "JR-83 a wrapped choice or a REAL beside a SEQUENCE in an unwrapped one (19.2.3)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if not _is_a(of, Sequence, Set) or of.extensible:\n",
+   "new": "        if not _is_a(of, Sequence, Set):\n            objects = []\n            break\n        if of.extensible:\n"
+  },
+  {
+   "label": "JR-84 an unwrapped choice that a later version adds to for an alternative of an unwrapped one (19.2.4)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if _untold(alt.type, opts):\n            raise Asn1Error(\n                f\"JER: 19.2.4",
+   "new": "        if isinstance(resolve(alt.type), OpenType):\n            raise Asn1Error(\n                f\"JER: 19.2.4"
+  },
+  {
+   "label": "JR-85 an unwrapped object read as the alternative that has all its mandatory names (31.2)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return mandatory <= there <= names\n",
+   "new": "    return mandatory <= there\n"
+  },
+  {
+   "label": "JR-86 an unwrapped object read as an alternative that needs a name more (31.2)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return mandatory <= there <= names\n",
+   "new": "    return there <= names\n"
+  },
+  {
+   "label": "JR-87 a REAL outside what JER sees of its constraint read",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return _held_real(kind, _decode_real(node, kind))\n",
+   "new": "        return _decode_real(node, kind)\n"
+  },
+  {
+   "label": "JR-88 a REAL outside what JER sees of its constraint written",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    _held_real(kind, value)\n    only = ",
+   "new": "    only = "
+  },
+  {
+   "label": "JR-89 a null that is no value of the type written for a component that is there",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if text == \"null\" and (comp.optional or comp.has_default) and not _may_be_null(comp.type, opts):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "JR-90 a NAME on a type taken for one on its component (16.1.3)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    instruction = _instruction(opts, comp, Name)\n",
+   "new": "    instruction = _instruction(opts, comp, Name) or _instruction(opts, comp.type, Name)\n"
+  },
+  {
+   "label": "JR-91 CAPITALIZED raising every letter (16.1.5.1)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return identifier[:1].upper() + identifier[1:]\n",
+   "new": "        return identifier.upper()\n"
+  },
+  {
+   "label": "JR-92 LOWERCAMELCASED raising the first letter (16.1.5.5)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    raise_next = keyword is NameKeyword.UPPERCAMELCASED\n",
+   "new": "    raise_next = True\n"
+  },
+  {
+   "label": "JR-93 a string ENCODED BY JER written without the final instructions",
+   "expects": "test_a_string_encoded_by_jer_contains_what_the_final_instructions_say",
+   "path": "bcir/asn1/jer.py",
+   "old": "encode_jer(kind, value, instructions=_IN_FORCE.get()),\n",
+   "new": "encode_jer(kind, value),\n"
+  },
+  {
+   "label": "JR-94 a string ENCODED BY JER read without the final instructions",
+   "expects": "test_a_string_encoded_by_jer_contains_what_the_final_instructions_say",
+   "path": "bcir/asn1/jer.py",
+   "old": "read_document(octets, kind, JerRules.BASIC, _IN_FORCE.get()),\n",
+   "new": "read_document(octets, kind, JerRules.BASIC),\n"
+  },
+  {
+   "label": "JR-95 the final instructions out of force where a document is read",
+   "expects": "test_a_string_encoded_by_jer_contains_what_the_final_instructions_say",
+   "path": "bcir/asn1/jer.py",
+   "old": "    with in_force(instructions):\n        value, hold = ",
+   "new": "    with in_force(None):\n        value, hold = "
+  },
+  {
+   "label": "JR-96 the final instructions out of force where a value is written",
+   "expects": "test_a_string_encoded_by_jer_contains_what_the_final_instructions_say",
+   "path": "bcir/asn1/jer.py",
+   "old": "    with in_force(instructions):\n        return _encode(",
+   "new": "    with in_force(None):\n        return _encode("
   }
  ]
 }

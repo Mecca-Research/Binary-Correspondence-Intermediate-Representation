@@ -50,8 +50,8 @@ import zlib
 from dataclasses import dataclass, replace
 from enum import Enum
 
-from .jer import JerRules, encode_jer, read_document
-from .schema import TEXT, Asn1Type, finished
+from .jer import JerRules, encode_jer, whole_document
+from .schema import Asn1Type
 from .tags import Asn1Error
 
 
@@ -553,12 +553,11 @@ def decode_bounded(
             error.start,
             detail=f"7.6.2 makes the encoding UTF-8: {error.reason}",
         ) from None
-    # `read_document` reads the input for what it *is*, by every alternative a sender has, and `hold`
+    # `whole_document` reads the input for what it *is*, by every alternative a sender has, and `hold`
     # says on its own whether that was the canonical spelling of it (§3.2). So a document that is no
     # value of the type is refused as SCHEMA, and every other spelling of one as NOT_CANONICAL.
     try:
-        value, hold = read_document(octets, kind, rules, instructions)
-        value = finished(kind, value, TEXT)
+        value, hold = whole_document(octets, kind, rules, instructions)
     except Asn1Error as error:
         raise _refused(JerErrorCode.SCHEMA, error) from None
     try:

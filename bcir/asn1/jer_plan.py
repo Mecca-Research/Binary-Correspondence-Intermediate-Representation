@@ -370,12 +370,6 @@ def _compile_node(
             else:
                 total = None
         dispatch = tuple(sorted((m.name, m.index) for m in members))
-        if len({name for name, _i in dispatch}) != len(dispatch):
-            raise _fail(
-                JerErrorCode.SCHEMA,
-                path=path,
-                detail="two members share a JSON name after NAME instructions (16.2)",
-            )
         node_kind = (
             "array" if "ARRAY" in instructions else ("set" if isinstance(kind, Set) else "sequence")
         )
@@ -428,23 +422,6 @@ def _compile_node(
             deepest = _deeper(deepest, child.max_depth)
         dispatch = tuple(sorted((m.name, m.index) for m in members))
         unwrapped = "UNWRAPPED" in instructions
-        if unwrapped:
-            # §19.2.2 at compile time rather than at decode time: a plan is a contract, and
-            # a contract that cannot be decoded is better refused when it is written.
-            seen: dict[str, str] = {}
-            for member in members:
-                for shape in member.node.json_kinds:
-                    if shape == "object":
-                        continue
-                    if shape in seen:
-                        raise _fail(
-                            JerErrorCode.SCHEMA,
-                            path=path,
-                            detail=f"19.2.2 admits at most one alternative producing a "
-                            f"JSON {shape}; {seen[shape]} and {member.identifier} "
-                            f"both do, so this choice cannot carry UNWRAPPED",
-                        )
-                    seen[shape] = member.identifier
         return PlanNode(
             "unwrapped-choice" if unwrapped else "choice",
             kinds,
@@ -481,6 +458,11 @@ def compile_plan(
     """
     octets = source.encode("utf-8") if isinstance(source, str) else bytes(source)
     opts = _Opts(rules, instructions)
+    if instructions is not None:  # a dispatch by names or by kinds has to have one answer
+        try:
+            instructions.hold(kind)
+        except Asn1Error as error:
+            raise _fail(JerErrorCode.SCHEMA, detail=str(error)) from None
     root = _compile_node(kind, opts, "", 0, {id(resolve(kind)): "."})
     return JerSchemaPlan(
         module=module,

@@ -4,6 +4,7 @@ has for the value, the other texts of it that a sender may choose, and texts tha
 BASIC-JER reads each text of a value (X.697 6.3, 6.5) and writes one of them; CANONICAL-JER, BCIR's profile, writes and
 reads the first alone. `ROWS` is what one version of a type has, and `LATER` what a decoder makes of the text of a later
 version. `NO_VALUE` is what an encoder refuses, and `NO_SPELLING` the texts of values that CANONICAL-JER has none for.
+`SCHEMAS` is what the restrictions of clauses 14 to 19 say of a type with its final instructions, whatever the value.
 
 An instruction stands at a place: `T` is the type of that name, `T.a` its component `a`, for a NAME, `T/a` the type of
 that component, and `T/*` the element of a list.
@@ -16,7 +17,17 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from bcir.asn1.codec import NULL, Oid, RelativeOid
-from bcir.asn1.jer import Array, Base64, JerInstructions, NameKeyword, ObjectAs, Text
+from bcir.asn1.jer import (
+    Array,
+    Base64,
+    JerInstructions,
+    Name,
+    NameKeyword,
+    Not,
+    ObjectAs,
+    Text,
+    Unwrapped,
+)
 from bcir.asn1.schema import Contained, resolve
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
@@ -49,6 +60,13 @@ class NoSpelling(NamedTuple):
     at: tuple = ()
 
 
+class Schema(NamedTuple):
+    clause: str
+    body: str
+    at: tuple
+    why: str = ""  # it is refused; empty for one that conforms
+
+
 class Later(NamedTuple):
     clause: str
     body: str
@@ -77,16 +95,19 @@ def at_place(named: dict, place: str):
 def _part(kind, name: str):
     parts = kind.components if hasattr(kind, "components") else kind.alternatives
     for part in parts:
-        for member in getattr(part, "members", None) or (part,):
+        for member in part.group or (part,):
             if member.name == name:
                 return member
     raise KeyError(name)
 
 
-def instructed(named: dict, at: tuple) -> JerInstructions | None:
+def instructed(
+    named: dict, at: tuple, instructions: JerInstructions | None = None
+) -> JerInstructions | None:
+    """The final instructions that are left of those `at` their places, with what `instructions` has."""
     if not at:
-        return None
-    instructions = JerInstructions()
+        return instructions
+    instructions = instructions or JerInstructions()
     for place, instruction in at:
         instructions.assign(at_place(named, place), instruction)
     return instructions
@@ -97,6 +118,7 @@ _MANY = "appears more than once in one object"
 _ARRAY = (("T", Array()),)
 _MAP = (("T", ObjectAs()),)
 _B64 = (("T", Base64()),)
+_BARE = (("T", Unwrapped()),)
 
 _IN, _INNER = "CONTAINING SEQUENCE { t UTCTime }", '{"t":"261228123400Z"}'
 
@@ -107,6 +129,13 @@ def _hexed(text: str) -> str:
 
 def _based(text: str) -> str:
     return f'"{b64encode(text.encode()).decode()}"'
+
+
+_KINDS = """T ::= CHOICE { n INTEGER, s UTF8String, b BOOLEAN, z NULL, l SEQUENCE { e INTEGER },
+    p SEQUENCE { x INTEGER }, q SET { r INTEGER OPTIONAL } }"""
+_NULLABLE = "C ::= CHOICE { i INTEGER, n NULL }"
+_SOME = "C (WITH COMPONENTS {..., n ABSENT})"
+_NULLABLE_BARE = (("C", Unwrapped()),)
 
 
 ROWS = (
@@ -157,6 +186,13 @@ ROWS = (
     )),
     Row("23.1.4", "T ::= REAL (WITH COMPONENTS {..., base (10)})", Decimal("14.5"), "14.5", ("1.45e1",), (
         ('{"base10Value":14.5}', "every number of this type is base 10"),
+        ('"INF"', "PLUS-INFINITY is no value of"),  # a component list has none of these (X.680 21.5)
+        ("0", "0 is no value of"),
+    )),
+    Row("23.1.4", "T ::= REAL (0 | NOT-A-NUMBER | WITH COMPONENTS {..., mantissa (1..9), base (10)})", Decimal(5),
+        "5", ("5.0", "0.5e1"), (('"-0"', "-0 is no value of"), ('"INF"', "PLUS-INFINITY is no value of"))),
+    Row("23.1.5", "T ::= REAL (1.5 | WITH COMPONENTS {..., base (10)})", float("inf"), '"INF"', (), (  # 7.2.5
+        ('{"base10Value":0}', "23.1.2"),
     )),
     Row("23.1.2", "T ::= REAL (WITH COMPONENTS {..., base (2)})", 14.5, "14.5", ("1.45e1",), (
         ('{"base10Value":14.5}', "every number of this type is base 2"),
@@ -287,6 +323,74 @@ ROWS = (
         ('{"c":1}', "matches no alternative"),
         ("null", "a JSON object (31.3.1)"),
     )),
+    # 31.2: the alternative's JSON value and nothing beside it. 19.2.2 has one alternative for each kind of
+    # value, and 19.2.3 tells two that are objects apart by their members' names.
+    *(
+        Row("31.2", _KINDS, value, text, (f" {text} ",), (
+            ('{"y":1}', "no alternative of this unwrapped choice produces a JSON object with the members ['y']"),
+            ('{"n":1}', "produces a JSON object with the members ['n']"),
+            ('{"x":1,"r":2}', "produces a JSON object with the members ['r', 'x']"),
+            ('{"x":1,"x":1}', _MANY),
+        ), (*_BARE, ("T/l", Array())))
+        for value, text in (
+            (("n", 5), "5"),
+            (("s", "5"), '"5"'),
+            (("b", False), "false"),
+            (("z", NULL), "null"),
+            (("l", {"e": 5}), "[5]"),
+            (("p", {"x": 5}), '{"x":5}'),
+            (("q", {"r": 5}), '{"r":5}'),
+            (("q", {}), "{}"),
+        )
+    ),
+    Row("31.2", _KINDS, ("q", {}), "{}", ('{"r":null}',), (), (*_BARE, ("T/l", Array()))),  # 27.3.4
+    Row("31.2", "T ::= CHOICE { b BOOLEAN }", ("b", True), "true", (), (
+        ("1", "produces the JSON number 1 (31.2)"),
+        ('{"b":true}', "produces a JSON object (31.2)"),
+    ), _BARE),
+    Row("31.2", "T ::= CHOICE { u CHOICE { n INTEGER, s UTF8String }, b BOOLEAN }", ("u", ("s", "x")), '"x"', (), (
+        ("null", "produces the JSON token null"),
+    ), (*_BARE, ("T/u", Unwrapped()))),
+    Row("31.2", "T ::= CHOICE { r REAL (MINUS-INFINITY | NOT-A-NUMBER), n INTEGER }", ("r", float("-inf")),
+        '"-INF"', (), (('"INF"', "PLUS-INFINITY is no value of"), ("1.5", "no fractional part")), _BARE),
+    Row("31.2", "T ::= CHOICE { r REAL (WITH COMPONENTS {..., base (10)}), s UTF8String }", ("r", Decimal("1.5")),
+        "1.5", (), (("0", "0 is no value of"),), _BARE),
+    Row("31.2", "T ::= CHOICE { r REAL (WITH COMPONENTS {..., base (10)}), s UTF8String }", ("s", "INF"), '"INF"',
+        (), (), _BARE),
+    # 14.2 and 27.3.4: null is no value of a type whose constraint leaves the alternative out that has it.
+    Row("27.3.4", f"T ::= SEQUENCE {{ c {_SOME} OPTIONAL, d INTEGER }}\n{_NULLABLE}", {"d": 1}, '{"d":1}', (
+        '{"c":null,"d":1}',
+    ), (), _NULLABLE_BARE),
+    Row("27.3.4", f"T ::= SEQUENCE {{ c C OPTIONAL, d INTEGER }}\n{_NULLABLE}", {"c": ("n", NULL), "d": 1},
+        '{"c":null,"d":1}', (), (), _NULLABLE_BARE),
+    Row("27.3.4", f"T ::= SEQUENCE {{ c C OPTIONAL, d INTEGER }}\n{_NULLABLE}", {"c": ("n", NULL), "d": 1},
+        '{"c":{"n":null},"d":1}', (), (('{"c":{"n":null,"i":1},"d":1}', "exactly one member"),)),
+    Row("27.3.4", f"T ::= SEQUENCE {{ c C OPTIONAL, d INTEGER }}\n{_NULLABLE}", {"d": 1}, '{"d":1}', (
+        '{"c":null,"d":1}',
+    )),
+    Row("27.2.1", f"T ::= SEQUENCE {{ c {_SOME} OPTIONAL, d INTEGER }}\n{_NULLABLE}", {"d": 1}, "[null,1]", (), (),
+        (*_NULLABLE_BARE, *_ARRAY)),
+    # 16.1: a new name, or the identifier in another case.
+    Row("16.1.4", "T ::= SEQUENCE { a INTEGER, b BOOLEAN }", {"a": 1, "b": True}, '{"b":1,"a":true}', (
+        '{"a":true,"b":1}',
+    ), (('{"a":1,"b":true}', "true or false (20)"),), (("T.a", Name("b")), ("T.b", Name("a")))),
+    Row("16.1.5", "T ::= SEQUENCE { a-bC1-d INTEGER, b-bC1-d INTEGER, c-bC1-d INTEGER, d-bC1-d INTEGER, e-bC1-d INTEGER }",
+        dict.fromkeys(("a-bC1-d", "b-bC1-d", "c-bC1-d", "d-bC1-d", "e-bC1-d"), 0),
+        '{"A-bC1-d":0,"BBC1D":0,"C-BC1-D":0,"dBC1D":0,"e-bc1-d":0}', (), (), (
+        ("T.a-bC1-d", Name(NameKeyword.CAPITALIZED)),
+        ("T.b-bC1-d", Name(NameKeyword.UPPERCAMELCASED)),
+        ("T.c-bC1-d", Name(NameKeyword.UPPERCASED)),
+        ("T.d-bC1-d", Name(NameKeyword.LOWERCAMELCASED)),
+        ("T.e-bC1-d", Name(NameKeyword.LOWERCASED)),
+    )),
+    Row("16.1.4", "T ::= CHOICE { a INTEGER, ..., [[b BOOLEAN]] }", ("b", True), '{"":true}', (), (
+        ('{"b":true}', "'b' matches no alternative"),
+    ), (("T.b", Name("")),)),
+    # An instruction on a component whose type is the one that it stands in is one on that type.
+    Row("27.2.1", "T ::= SEQUENCE { a INTEGER, t T OPTIONAL }", {"a": 1, "t": {"a": 2}}, "[1,[2]]", (
+        "[1,[2,null]]",
+    ), (('{"a":1,"t":[2]}', "a JSON array (27.2.1)"),), (("T/t", Array()),)),
+    Row("16.1.3", "T ::= SEQUENCE { a N }\nN ::= INTEGER", {"a": 1}, '{"a":1}', (), (), (("N", Name("x")),)),
     # 32 and 33: a name before a number says nothing, and X.660 has the few that stand alone.
     Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8571, 1)), '"1.0.8571.1"', (
         '"iso.standard.8571.application-context(1)"',
@@ -433,6 +537,8 @@ LATER = (
 
 _ON = "T ::= ENUMERATED { off, on }"
 _PAIRS = "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER }"
+_TEN = "T ::= REAL (WITH COMPONENTS {..., base (10)})"
+_LEFT_OUT = f"T ::= SEQUENCE {{ c {_SOME} OPTIONAL }}\n{_NULLABLE}"
 
 NO_VALUE = (
     # An item is its identifier or its number, and nothing that a number compares equal to.
@@ -470,7 +576,187 @@ NO_VALUE = (
         BitString(b"\x55", 0),
         "fixes the length at 10 bits, got 8",
     ),
+    # What JER sees of a REAL's constraint tells its JSON (23.1), and a value that it leaves out has that of another.
+    NoValue("23.1.4", _TEN, 14.5, "is not base 10"),
+    NoValue("23.1.4", _TEN, float("inf"), "PLUS-INFINITY is no value of"),
+    NoValue("23.1.4", _TEN, 0.0, "0 is no value of"),
+    NoValue(
+        "19.2.2",
+        "T ::= CHOICE { r REAL (PLUS-INFINITY), n INTEGER }",
+        ("r", 1.5),
+        "is no value of",
+        _BARE,
+    ),
+    # A null that is no value of the type says that the component is absent.
+    NoValue(
+        "27.3.4", _LEFT_OUT, {"c": ("n", NULL)}, "says that the component is absent", _NULLABLE_BARE
+    ),
+    NoValue(
+        "27.2.1",
+        _LEFT_OUT,
+        {"c": ("n", NULL)},
+        "says that the component is absent",
+        (*_NULLABLE_BARE, *_ARRAY),
+    ),
 )
+
+_OPEN = """CL ::= CLASS { &id INTEGER UNIQUE, &V } WITH SYNTAX { ID &id IS &V }
+s CL ::= { ID 1 IS INTEGER }
+S CL ::= { s }"""
+
+
+def _both(*names: str) -> tuple:
+    return tuple((name, Unwrapped()) for name in ("T", *names))
+
+
+SCHEMAS = (
+    # 6.6 and 13.2: the final instructions alone are held to a restriction.
+    Schema("13.2", "T ::= SEQUENCE { n NULL OPTIONAL }", (*_ARRAY, ("T", Not(Array)))),
+    Schema("13.2", "T ::= INTEGER", (*_MAP, *_B64, *_BARE, *((("T", Not(one))) for one in (ObjectAs, Base64, Unwrapped)))),
+    Schema("13.3.2", "T ::= ENUMERATED { a, b }", (("T", Text((("a", "b"),))), ("T", Text((("a", "c"),))))),
+    # 14.2: a sequence type, whose components that may be absent are never null.
+    Schema("14.2", "T ::= SET { a INTEGER }", _ARRAY, "14.2 restricts ARRAY to a sequence type; got SET"),
+    Schema("14.2", "T ::= SEQUENCE OF INTEGER", _ARRAY, "to a sequence type; got SEQUENCE OF"),
+    Schema("14.2", "T ::= EMBEDDED PDV", _ARRAY, "to a sequence type; got EMBEDDED PDV"),
+    Schema("14.2", "T ::= SEQUENCE { a INTEGER, n NULL, ... }", _ARRAY),
+    Schema("14.2", "T ::= SEQUENCE { n NULL OPTIONAL }", _ARRAY, "14.2 forbids a component that produces the JSON token null"),
+    Schema("14.2", "T ::= SEQUENCE { n NULL DEFAULT NULL }", _ARRAY, "'n' is a NULL"),
+    Schema("14.2", "T ::= SEQUENCE { a INTEGER, ..., n NULL }", _ARRAY, "'n' is a NULL"),
+    Schema("14.2", "T ::= SEQUENCE { a INTEGER, ..., [[b INTEGER, n NULL]] }", _ARRAY, "'n' is a NULL"),
+    Schema("14.2", f"T ::= SEQUENCE {{ c C OPTIONAL }}\n{_NULLABLE}", _ARRAY),
+    Schema("14.2", f"T ::= SEQUENCE {{ c C OPTIONAL }}\n{_NULLABLE}", (*_ARRAY, *_NULLABLE_BARE), "'c' has a NULL in it"),
+    Schema("14.2", f"T ::= SEQUENCE {{ c C }}\n{_NULLABLE}", (*_ARRAY, *_NULLABLE_BARE)),
+    Schema("14.2", f"T ::= SEQUENCE {{ c {_SOME} OPTIONAL }}\n{_NULLABLE}", (*_ARRAY, *_NULLABLE_BARE)),
+    Schema("14.2", f"T ::= SEQUENCE {{ c CHOICE {{ s UTF8String, c C }} OPTIONAL }}\n{_NULLABLE}",
+           (*_ARRAY, *_NULLABLE_BARE, ("T/c", Unwrapped())), "'c' has a NULL in it"),
+    Schema("14.2", "T ::= SEQUENCE { c CHOICE { i INTEGER, ... } OPTIONAL }", _ARRAY),
+    Schema("14.2", "T ::= SEQUENCE { c CHOICE { i INTEGER, ... } OPTIONAL }", (*_ARRAY, ("T/c", Unwrapped())),
+           "an extensible choice that is UNWRAPPED as an optional or extension component"),
+    Schema("14.2", "T ::= SEQUENCE { c CHOICE { i INTEGER, ... } }", (*_ARRAY, ("T/c", Unwrapped()))),
+    Schema("14.2", f"T ::= SEQUENCE {{ i CL.&id ({{S}}), v CL.&V ({{S}}{{@i}}) }}\n{_OPEN}", _ARRAY),
+    Schema("14.2", f"T ::= SEQUENCE {{ i CL.&id ({{S}}), v CL.&V ({{S}}{{@i}}) OPTIONAL }}\n{_OPEN}", _ARRAY,
+           "14.2 forbids an open type"),
+    # 15.2
+    Schema("15.2", "T ::= UTF8String", _B64, "15.2 restricts BASE64 to an octetstring type"),
+    Schema("15.2", "T ::= BIT STRING", _B64, "15.2 restricts BASE64 to an octetstring type"),
+    Schema("15.2", "T ::= OCTET STRING (CONTAINING INTEGER)", _B64),
+    # 16.2: of all the names of a type's components, given or not, in whatever form they are written or not.
+    Schema("16.2", "T ::= SEQUENCE { a INTEGER, b INTEGER }", (("T.b", Name("a")),), "16.2 has no two components"),
+    Schema("16.2", "T ::= SEQUENCE { a INTEGER, b INTEGER }", (("T.b", Name("a")), ("T.a", Name("b")))),
+    Schema("16.2", "T ::= SEQUENCE { a INTEGER, b INTEGER }", (*_ARRAY, ("T.b", Name("a"))), "are both 'a'"),
+    Schema("16.2", "T ::= SET { red-one INTEGER, ..., redOne INTEGER }",
+           (("T.red-one", Name(NameKeyword.LOWERCAMELCASED)),), "'red-one' and 'redOne' of T are both 'redOne'"),
+    Schema("16.2", "T ::= SEQUENCE { a INTEGER, ..., [[b INTEGER, c INTEGER]] }", (("T.c", Name("a")),), "are both 'a'"),
+    Schema("16.2", "T ::= CHOICE { a INTEGER, b INTEGER }", (("T.b", Name("a")),), "'a' and 'b' of T are both 'a'"),
+    Schema("16.2", "T ::= CHOICE { a INTEGER, b BOOLEAN }", (*_BARE, ("T.b", Name("a"))), "are both 'a'"),
+    # 17.2: a set-of of pairs, whose first component is one of the eight types with JSON strings for names.
+    Schema("17.2", "T ::= SEQUENCE OF SEQUENCE { k UTF8String, v INTEGER }", _MAP, "17.2 restricts OBJECT to a set-of type"),
+    Schema("17.2", "T ::= SET OF SET { k UTF8String, v INTEGER }", _MAP, "to be a sequence type; got SET"),
+    Schema("17.2", "T ::= SET OF CHARACTER STRING", _MAP, "to be a sequence type; got CHARACTER STRING"),
+    Schema("17.2", "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER, ... }", _MAP, "without an extension marker"),
+    Schema("17.2", "T ::= SET OF SEQUENCE { k UTF8String }", _MAP, "exactly two components"),
+    Schema("17.2", "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER, w INTEGER }", _MAP, "exactly two components"),
+    Schema("17.2", "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER OPTIONAL }", _MAP, "OPTIONAL or DEFAULT"),
+    Schema("17.2", "T ::= SET OF SEQUENCE { k UTF8String DEFAULT \"\", v INTEGER }", _MAP, "OPTIONAL or DEFAULT"),
+    *(
+        Schema("17.2", f"T ::= SET OF SEQUENCE {{ k {key}, v INTEGER }}", _MAP, why)
+        for of, why in (
+            ((
+                "IA5String", "ISO646String", "VisibleString (SIZE (1))", "NumericString", "PrintableString",
+                "BMPString", "UniversalString", "UTF8String", "ENUMERATED { a, ... }",
+            ), ""),
+            ((
+                "INTEGER", "GraphicString", "TeletexString", "ObjectDescriptor", "UTCTime", "DATE", "OCTET STRING",
+                "OBJECT IDENTIFIER", "OID-IRI",
+            ), "17.2 restricts the first component"),
+        )
+        for key in of
+    ),
+    # A type that a definition has in itself is that type (the element here is a reference to T).
+    Schema("17.2", "T ::= SEQUENCE { k UTF8String, v SET OF T }", (("T/v", ObjectAs()),)),
+    # 18.2: an enumerated type, whose items stay apart.
+    Schema("18.2.1", "T ::= INTEGER { a(0) }", (("T", Text((("a", "b"),))),), "18.2.1 restricts TEXT"),
+    Schema("18.2.3", "T ::= ENUMERATED { a, b }", (("T", Text((("a", "b"),))),), "18.2.3 forbids two identical strings"),
+    Schema("18.2.3", "T ::= ENUMERATED { a, b }", (("T", Text((("a", "b"), ("b", "a")))),)),
+    Schema("18.2.3", "T ::= ENUMERATED { a, ..., aB, ab }", (("T", Text((("ALL", NameKeyword.LOWERCASED),))),), "18.2.3"),
+    Schema("18.1.5", "T ::= ENUMERATED { a, ..., aB, ab }", (("T", Text((("ab", "x"), ("ALL", NameKeyword.LOWERCASED)))),)),
+    Schema("18.1.1", "T ::= ENUMERATED { a, b }", (("T", Text((("c", "d"),))),), "not an enumeration identifier"),
+    # 19.2.1 and 19.2.2: a choice, with one alternative for each kind of JSON value but the object, by the values
+    # that the constraints JER sees leave (7.2).
+    Schema("19.2.1", "T ::= SEQUENCE { a INTEGER }", _BARE, "19.2.1 restricts UNWRAPPED to a choice type"),
+    *(
+        Schema("19.2.2", f"T ::= CHOICE {{ a {a}, b {b} }}", (*_BARE, *more), why)
+        for a, b, more, why in (
+            ("INTEGER", "INTEGER", (), "19.2.2 admits at most one alternative of an UNWRAPPED choice producing a JSON number"),
+            ("BOOLEAN (TRUE)", "BOOLEAN (FALSE)", (), "producing a JSON false"),  # neither is seen
+            ("NULL", "CHOICE { n NULL }", (("T/b", Unwrapped()),), "producing a JSON null"),
+            ("NULL", "CHOICE { n NULL }", (), ""),
+            ("SET OF INTEGER", "SEQUENCE OF INTEGER", (), "producing a JSON array"),
+            ("SET OF SEQUENCE { k UTF8String, v INTEGER }", "SEQUENCE OF INTEGER", (("T/a", ObjectAs()),), ""),
+            ("SEQUENCE { a INTEGER }", "SEQUENCE OF INTEGER", (("T/a", Array()),), "producing a JSON array"),
+            ("OBJECT IDENTIFIER", "DATE", (), "producing a JSON string"),
+            ("BIT STRING (SIZE (8))", "OCTET STRING", (), "producing a JSON string"),
+            ("BIT STRING", "OCTET STRING", (), ""),
+            ("BIT STRING (SIZE (8, ...))", "OCTET STRING", (), ""),
+            ("BIT STRING (SIZE (8))", "SEQUENCE { a INTEGER }", (), ""),
+            ("OCTET STRING (CONTAINING INTEGER)", "SEQUENCE { a INTEGER }", (("T/a", Base64()),), ""),
+            ("REAL", "INTEGER", (), "producing a JSON number"),
+            ("REAL (0)", "INTEGER", (), "producing a JSON number"),
+            ("REAL (-0 | PLUS-INFINITY)", "INTEGER", (), ""),
+            ("REAL (-0 | PLUS-INFINITY)", "UTF8String", (), "producing a JSON string"),
+            ("REAL (0 | 1.5)", "UTF8String", (), "producing a JSON string"),  # 1.5 is not seen (7.2.1 b)
+            ("REAL ((WITH COMPONENTS {..., base (2)}) EXCEPT 1.5)", "UTF8String", (), ""),  # 7.2.6
+            ("REAL (PLUS-INFINITY, ...)", "INTEGER", (), "producing a JSON number"),
+            ("REAL (PLUS-INFINITY | MINUS-INFINITY) (PLUS-INFINITY, ...)", "INTEGER", (), ""),  # 7.2.3
+            ("REAL (WITH COMPONENTS {..., base (2)})", "UTF8String", (), ""),
+            ("REAL (WITH COMPONENTS {..., base (2)})", "INTEGER", (), "producing a JSON number"),
+            ("REAL (WITH COMPONENTS {..., base (2..10)})", "UTF8String", (), ""),
+            ("REAL (WITH COMPONENTS {..., mantissa (1..9)})", "UTF8String", (), "producing a JSON string"),
+            ("REAL (PLUS-INFINITY | WITH COMPONENTS {..., base (2)})", "UTF8String", (), "producing a JSON string"),
+        )
+    ),
+    # 19.2.3: two that are objects are sequence or set types without a marker, one of them with a name to tell it by.
+    *(
+        Schema("19.2.3", f"T ::= CHOICE {{ a {a}, b {b} }}", (*_BARE, *more), why)
+        for a, b, more, why in (
+            ("SEQUENCE { p INTEGER }", "SET { q INTEGER }", (), ""),
+            ("SEQUENCE { p INTEGER }", "SEQUENCE { p INTEGER, q INTEGER }", (), ""),
+            ("SEQUENCE { p INTEGER }", "SEQUENCE { q INTEGER OPTIONAL }", (), ""),
+            ("SEQUENCE { p INTEGER }", "SEQUENCE { p INTEGER, q INTEGER OPTIONAL }", (), "'a' and 'b' of T have no such one"),
+            ("SEQUENCE { p INTEGER OPTIONAL }", "SEQUENCE { q INTEGER DEFAULT 1 }", (), "have no such one"),
+            ("SEQUENCE { p INTEGER }", "SEQUENCE { p INTEGER }", (), "have no such one"),
+            ("SEQUENCE { p INTEGER }", "SEQUENCE { p INTEGER }", (("T/b.p", Name("q")),), ""),
+            ("SEQUENCE { p INTEGER }", "SEQUENCE { q INTEGER }", (("T/b.q", Name("p")),), "have no such one"),
+            ("SEQUENCE { p INTEGER }", "SEQUENCE { p INTEGER }", (("T/b", Array()),), ""),
+            ("SEQUENCE { p INTEGER, ... }", "SEQUENCE { q INTEGER }", (), "'a' of T is of SEQUENCE with an extension marker"),
+            ("SEQUENCE { p INTEGER, ... }", "INTEGER", (), ""),
+            ("SEQUENCE { p INTEGER }", "REAL", (), "'b' of T is of REAL"),
+            ("SEQUENCE { p INTEGER }", "REAL (WITH COMPONENTS {..., base (10)})", (), ""),
+            ("SEQUENCE { p INTEGER }", "BIT STRING", (), "'b' of T is of BIT STRING"),
+            ("SEQUENCE { p INTEGER }", "OCTET STRING (CONTAINING INTEGER)", (), "'b' of T is of OCTET STRING"),
+            ("SEQUENCE { p INTEGER }", "OCTET STRING (CONTAINING INTEGER ENCODED BY {2 1 1})", (), ""),
+            ("SEQUENCE { p INTEGER }", "CHOICE { q INTEGER }", (), "'b' of T is of CHOICE"),
+            ("SEQUENCE { p INTEGER }", "CHOICE { q INTEGER }", (("T/b", Unwrapped()),), ""),
+            ("SEQUENCE { p INTEGER }", "CHOICE { q SET { q INTEGER } }", (("T/b", Unwrapped()),), "'b' of T is of CHOICE"),
+            ("SEQUENCE { p INTEGER }", "SET OF SEQUENCE { k UTF8String, v INTEGER }", (("T/b", ObjectAs()),),
+             "'b' of T is of SET OF"),
+            ("SEQUENCE { p INTEGER }", "EMBEDDED PDV", (), "'b' of T is of EMBEDDED PDV"),
+        )
+    ),
+    # 19.2.4: what this version does not know the JSON of.
+    Schema("19.2.4", f"T ::= CHOICE {{ v CL.&V, n INTEGER }}\n{_OPEN}", _BARE, "19.2.4 forbids an open type"),
+    Schema("19.2.4", "T ::= CHOICE { c CHOICE { i INTEGER, ... }, s UTF8String }", _both("T/c"),
+           "19.2.4 forbids an open type and an extensible choice that is UNWRAPPED"),
+    Schema("19.2.4", "T ::= CHOICE { c CHOICE { i INTEGER, ... }, s UTF8String }", _BARE),
+    Schema("19.2.4", "T ::= CHOICE { c CHOICE { i INTEGER }, s UTF8String, ... }", _both("T/c")),
+    # A type is asked wherever it stands in what is encoded (13.3.3), and each only once.
+    Schema("6.6", "T ::= SEQUENCE { l SEQUENCE OF CHOICE { x SET { y OCTET STRING (CONTAINING Bad) } } OPTIONAL }\nBad ::= NULL",
+           (("Bad", Array()),), "14.2 restricts ARRAY to a sequence type; got NULL"),
+    Schema("6.6", f"T ::= SEQUENCE {{ i CL.&id ({{S}}), v CL.&V ({{S}}{{@i}}) }}\n{_OPEN.replace('INTEGER }', 'Bad }')}\nBad ::= NULL",
+           (("Bad", Array()),), "14.2 restricts ARRAY to a sequence type; got NULL"),
+    Schema("6.6", "T ::= CHOICE { n INTEGER, t T }", _BARE, "producing a JSON number"),  # 5 is n:5, and t:n:5
+    Schema("6.6", "T ::= SEQUENCE { t T OPTIONAL, l SEQUENCE OF T }", (("T/l/*", Array()),)),
+)  # fmt: skip
 
 _UTC = "2612281234Z"  # which X.690 11.8 has with seconds alone
 
@@ -481,4 +767,4 @@ NO_SPELLING = (
                ["202612281234Z", "20261228123456Z"], "11.7"),
 )  # fmt: skip
 
-__all__ = ["LATER", "NO_SPELLING", "NO_VALUE", "ROWS", "instructed", "types"]
+__all__ = ["LATER", "NO_SPELLING", "NO_VALUE", "ROWS", "SCHEMAS", "instructed", "types"]

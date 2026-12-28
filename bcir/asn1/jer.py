@@ -53,10 +53,15 @@ because five rails share `schema.py` and only this one has instructions.
 
 `UNWRAPPED` is the interesting one. §31.2 drops the wrapping object, so nothing in the
 encoding says which alternative was chosen: a decoder has to see that from the JSON value
-alone. §19.2.2-§19.2.4 are precisely the conditions that make that possible — at most one
-alternative per JSON value kind, and object-producing alternatives separated by a mandatory
-member name. So the restrictions and the decoder are two halves of one mechanism, and
+alone. §19.2.2 to §19.2.4 are precisely the conditions that make that possible: at most one
+alternative for each kind of JSON value, and object-producing alternatives told apart by a
+mandatory member name. So the restrictions and the decoder are two halves of one mechanism, and
 `_json_kinds` computes both.
+
+What the final instructions are held to -- the *restrictions* of clauses 14 to 19 -- is asked of a
+type and of every type in it when it is first encoded or decoded with them (`JerInstructions.hold`),
+because the final ones alone decide (§6.6): an instruction that a later assignment takes off again
+is held to nothing.
 
 What is NOT built is the *assignment syntax*: the type prefixes of clause 10 and the JER
 encoding control section of clause 11, which are X.680 surface (§31.3 and clause 54 there).
@@ -68,6 +73,7 @@ semantics are the standard's even where the notation is not.
 from __future__ import annotations
 
 import base64 as _base64
+import contextlib
 import contextvars
 import json
 import os.path
@@ -78,10 +84,18 @@ from decimal import Decimal
 from enum import Enum
 from itertools import repeat
 
+from .admit import admits
 from .arcs import xml_arcs
 from .codec import NULL, Oid, RelativeOid, require_null
-from .constraints import real_seen
-from .pdv import refuse_pdv
+from .constraints import (
+    Except,
+    Intersection,
+    RealComponents,
+    SingleValue,
+    Union,
+    ValueRange,
+)
+from .pdv import pdv_name, refuse_pdv
 from .schema import (
     BER,
     TEXT,
@@ -275,12 +289,9 @@ class Unwrapped:
 
 @dataclass(frozen=True)
 class Not:
-    """§9.1's `NegatingInstruction`.
-
-    §13.2's NOTE 2 is the reason this holds a *category* rather than an instruction: "When
-    an `Instruction` occurs as part of a `NegatingInstruction`, the `Instruction` consists
-    only of a keyword (for example, `NAME` rather than `NAME AS "a"`)."
-    """
+    """§9.1's `NegatingInstruction`, which takes an instruction off a type again (§13.2). It holds a
+    *category* and no instruction, since the notation has the keyword alone there: `NOT NAME`, whatever
+    name was given."""
 
     category: type
 
@@ -303,14 +314,16 @@ class JerInstructions:
     which is what inheritance means. The exception §9.9 carves out is `NAME`, which is *not*
     inherited; that is why `NAME` is assigned against the **`Component`** rather than
     against the component's type, so two components sharing one referenced type can carry
-    different member names.
+    different member names. On a type it has no effect, as on any that is no component's (§16.1.3).
     """
 
-    __slots__ = ("_by_id", "_keep")
+    __slots__ = ("_by_id", "_held", "_keep")
 
     def __init__(self) -> None:
         self._by_id: dict[int, dict[type, object]] = {}
         self._keep: list[object] = []
+        #: The types that `hold` has found nothing wrong with, by identity.
+        self._held: dict[int, Asn1Type] = {}
 
     def assign(self, target, *instructions) -> "JerInstructions":
         """Clause 13 — assign one or more instructions to a type or component.
@@ -319,9 +332,10 @@ class JerInstructions:
         otherwise *replaces* the one already there — which is how §9.8's "never more than
         one associated instruction of a given category" holds however many assignments
         happen. §13.2: a negating instruction removes the instruction of that category and
-        never becomes part of the set itself.
+        never becomes part of the set itself. What a type may carry is `hold`'s to say.
         """
         target = _filed_under(target)
+        self._held.clear()
         current = self._by_id.setdefault(id(target), {})
         if not any(target is kept for kept in self._keep):
             self._keep.append(target)
@@ -329,13 +343,8 @@ class JerInstructions:
             if isinstance(instruction, Not):
                 current.pop(instruction.category, None)  # §13.2
                 continue
-            category = type(instruction)
-            if category not in _CATEGORIES:
-                raise Asn1Error(
-                    f"JER: {category.__name__} is not one of the Table 1 encoding instructions"
-                )
-            _check_restrictions(target, instruction)
-            current[category] = instruction  # §13.3.1/§13.3.2
+            _hold_form(target, instruction)
+            current[type(instruction)] = instruction  # §13.3.1/§13.3.2
         return self
 
     def get(self, target, category: type):
@@ -344,15 +353,38 @@ class JerInstructions:
     def has(self, target, category: type) -> bool:
         return self.get(target, category) is not None
 
+    def hold(self, kind: Asn1Type) -> None:
+        """Refuse `kind` if its final instructions, or those of a type in it, are none that the
+        restrictions of clauses 14 to 19 let a type have: a schema with them does not conform to
+        X.697 (§6.6), whichever of its values is to be encoded."""
+        if id(kind) in self._held:
+            return
+        opts = _Opts(instructions=self)
+        asked, todo = set(), [kind]
+        while todo:
+            of = resolve(todo.pop())
+            if id(of) in asked:
+                continue
+            asked.add(id(of))
+            for category, restriction in _RESTRICTIONS.items():
+                if self.has(of, category):
+                    restriction(of, opts)
+            _hold_names(of, opts)
+            todo += _types_in(of)
+        self._held[id(kind)] = kind
+
 
 def _filed_under(target):
     """The object an instruction on `target` is filed under. A version bracket's member as the
     enclosing type sees it may be a copy (`flat_components`); its instructions are filed under
     the member the bracket holds (`Component.origin`), the one a schema names -- otherwise a
     NAME on a mandatory member would be filed under one object and looked up under another. One on
-    a type is one on it under each constraint that no encoding shows too (`schema.subtype`)."""
+    a type is one on it under each constraint that no encoding shows too (`schema.subtype`), and one
+    on a recursive reference is on the type that it names."""
     if isinstance(target, Component):
         return target.origin or target
+    if isinstance(target, Reference):
+        target = resolve(target)
     return getattr(target, "unconstrained", None) or target
 
 
@@ -363,44 +395,105 @@ def _instruction(opts: "_Opts", target, category: type):
     return opts.instructions.get(target, category)
 
 
-def _check_restrictions(target, instruction) -> None:
-    """§14.2, §15.2, §16.2, §17.2, §18.2 and §19.2 — checked when the instruction is
-    assigned, which is the earliest this rail can.
+def _hold_form(target, instruction) -> None:
+    """What no later assignment changes: that `instruction` is one of Table 1's, on a component only a
+    NAME, and §18.2.2 for a TEXT."""
+    category = type(instruction)
+    if category not in _CATEGORIES:
+        raise Asn1Error(f"JER: {category.__name__} is not one of the Table 1 encoding instructions")
+    if isinstance(target, Component) and category is not Name:
+        raise Asn1Error(
+            f"JER: {category.__name__} is assigned to a type and not to the component {target.name!r}, "
+            f"which only a NAME is (9.9)"
+        )
+    if category is not Text:
+        return
+    names = [name for name, _new in instruction.changes]
+    duplicate = {name for name in names if names.count(name) > 1}
+    if duplicate:
+        raise Asn1Error(
+            f"JER: 18.2.2 admits each enumeration identifier at most once in a TEXT "
+            f"instruction, and ALL at most once; {sorted(duplicate)} repeats"
+        )
+    if any(name == "ALL" and not isinstance(new, NameKeyword) for name, new in instruction.changes):
+        raise Asn1Error(
+            "JER: 18.2.2 requires the NewTextOrKeyword to be a Keyword when the "
+            "IdentifierOrAll is ALL"
+        )
 
-    §6.6 makes a specification that violates these "not in conformity … even if (without
-    the encoding instructions) it would conform to all of the requirements of Rec. ITU-T
-    X.680", so a violation is a defect in the schema rather than in any value.
-    """
-    if isinstance(instruction, Array):  # §14.2
-        if not isinstance(target, Sequence):
+
+def _types_in(kind: Asn1Type) -> list[Asn1Type]:
+    """The types that `kind` is made of and that JER may have to encode in it: a component's, an
+    element's, what a string contains, and what a table has for an open type (§13.3.3)."""
+    if isinstance(kind, (Sequence, Set)):
+        return [comp.type for comp in _flatten(kind.components)]
+    if isinstance(kind, Choice):
+        return [alt.type for alt in _flatten(kind.alternatives)]
+    if isinstance(kind, (SequenceOf, SetOf)):
+        return [kind.element]
+    if isinstance(kind, Primitive) and kind.contains is not None:
+        return [kind.contains]
+    if isinstance(kind, OpenType) and kind.table is not None and kind.field is not None:
+        return list(kind.table.column(kind.field))
+    return []
+
+
+def _notation(kind) -> str:
+    """What a diagnostic calls a type that is not of the kind it should be: its kind of notation, and one of
+    X.680 36, 37 and 44's by its name, for it is modelled as the SEQUENCE that X.690 has for it and is
+    none."""
+    return pdv_name(kind) or (kind if isinstance(kind, Primitive) else type(kind)).name
+
+
+def _is_a(kind, *kinds) -> bool:
+    return isinstance(kind, kinds) and not pdv_name(kind)
+
+
+def _hold_array(kind, opts: "_Opts") -> None:
+    """§14.2. The array has no names, so that `null` is what tells an absent component: one that is marked
+    OPTIONAL or DEFAULT, and an extension addition, which each is here (`flat_components`)."""
+    if not _is_a(kind, Sequence):
+        raise Asn1Error(f"JER: 14.2 restricts ARRAY to a sequence type; got {_notation(kind)}")
+    for comp in _flatten(kind.components):
+        if not (comp.optional or comp.has_default):
+            continue
+        if _untold(comp.type, opts):
             raise Asn1Error(
-                f"JER: 14.2 restricts ARRAY to a sequence type; got {type(target).__name__}"
+                f"JER: 14.2 forbids an open type and an extensible choice that is UNWRAPPED as an "
+                f"optional or extension component of an ARRAY sequence; {comp.name!r} is one"
             )
-        for comp in _flatten(target.components):
-            loose = comp.optional or comp.has_default or comp.extension
-            if loose and isinstance(comp.type, OpenType):
-                raise Asn1Error(
-                    f"JER: 14.2 forbids an open type as an optional or extension "
-                    f"component of an ARRAY sequence; {comp.name!r} is one"
-                )
-            if loose and isinstance(comp.type, Primitive) and comp.type.universal == Universal.NULL:
-                raise Asn1Error(
-                    f"JER: 14.2 forbids a component that produces the JSON token null as "
-                    f"an optional or extension component of an ARRAY sequence; "
-                    f"{comp.name!r} is a NULL"
-                )
-    elif isinstance(instruction, Base64):  # §15.2
-        if not (isinstance(target, Primitive) and target.universal == Universal.OCTET_STRING):
-            raise Asn1Error("JER: 15.2 restricts BASE64 to an octetstring type")
-    elif isinstance(instruction, ObjectAs):  # §17.2
-        _check_object_restriction(target)
-    elif isinstance(instruction, Text):  # §18.2
-        _check_text_restriction(target, instruction)
-    elif isinstance(instruction, Unwrapped):  # §19.2
-        if not isinstance(target, Choice):
+        if _may_be_null(comp.type, opts):
+            null = "is a NULL" if isinstance(resolve(comp.type), Primitive) else "has a NULL in it"
             raise Asn1Error(
-                f"JER: 19.2.1 restricts UNWRAPPED to a choice type; got {type(target).__name__}"
+                f"JER: 14.2 forbids a component that produces the JSON token null as "
+                f"an optional or extension component of an ARRAY sequence; {comp.name!r} {null}"
             )
+
+
+def _hold_base64(kind, opts: "_Opts") -> None:
+    """§15.2."""
+    if not (isinstance(kind, Primitive) and kind.universal == Universal.OCTET_STRING):
+        raise Asn1Error("JER: 15.2 restricts BASE64 to an octetstring type")
+
+
+def _hold_names(kind, opts: "_Opts") -> None:
+    """§16.2, of the names that the components or the alternatives of a type have and are given, those
+    of the additions with them."""
+    if isinstance(kind, Choice):
+        parts = kind.alternatives
+    elif isinstance(kind, (Sequence, Set)):
+        parts = kind.components
+    else:
+        return
+    named: dict[str, str] = {}
+    for comp in _flatten(parts):
+        name = _member_name(opts, comp)
+        if name in named:
+            raise Asn1Error(
+                f"JER: 16.2 has no two components of a type share one name; {named[name]!r} and "
+                f"{comp.name!r} of {kind.name} are both {name!r}"
+            )
+        named[name] = comp.name
 
 
 #: §17.2 — the types the "key" component of an OBJECT map may be.
@@ -418,14 +511,15 @@ _OBJECT_KEY_STRINGS = frozenset(
 )
 
 
-def _check_object_restriction(target) -> None:
+def _hold_object(kind, opts: "_Opts") -> None:
     """§17.2 — every clause of it, because an OBJECT map is only unambiguous if all hold."""
-    if not isinstance(target, SetOf):
-        raise Asn1Error(f"JER: 17.2 restricts OBJECT to a set-of type; got {type(target).__name__}")
-    element = target.element
-    if not isinstance(element, Sequence):
+    if not isinstance(kind, SetOf):
+        raise Asn1Error(f"JER: 17.2 restricts OBJECT to a set-of type; got {_notation(kind)}")
+    element = resolve(kind.element)
+    if not _is_a(element, Sequence):
         raise Asn1Error(
-            "JER: 17.2 requires the component of an OBJECT set-of to be a sequence type"
+            f"JER: 17.2 requires the component of an OBJECT set-of to be a sequence type; got "
+            f"{_notation(element)}"
         )
     if element.extensible:
         raise Asn1Error('JER: 17.2 requires that sequence type to be "without an extension marker"')
@@ -436,7 +530,7 @@ def _check_object_restriction(target) -> None:
         )
     if any(c.optional or c.has_default for c in components):
         raise Asn1Error("JER: 17.2 forbids either component being OPTIONAL or DEFAULT")
-    key = components[0].type
+    key = resolve(components[0].type)
     if not (isinstance(key, Primitive) and key.universal in _OBJECT_KEY_STRINGS):
         raise Asn1Error(
             "JER: 17.2 restricts the first component of an OBJECT map to one of the "
@@ -445,38 +539,88 @@ def _check_object_restriction(target) -> None:
         )
 
 
-def _check_text_restriction(target, instruction: Text) -> None:
-    """§18.2.1-§18.2.3."""
-    if not (isinstance(target, Primitive) and target.universal == Universal.ENUMERATED):
+def _hold_text(kind, opts: "_Opts") -> None:
+    """§18.2.1 and §18.2.3, and that each item the instruction names is one of the type's."""
+    if not (isinstance(kind, Primitive) and kind.universal == Universal.ENUMERATED):
         raise Asn1Error("JER: 18.2.1 restricts TEXT to an enumerated type")
-    names = [name for name, _new in instruction.changes]
-    duplicate = {name for name in names if names.count(name) > 1}
-    if duplicate:  # §18.2.2
-        raise Asn1Error(
-            f"JER: 18.2.2 admits each enumeration identifier at most once in a TEXT "
-            f"instruction, and ALL at most once; {sorted(duplicate)} repeats"
-        )
-    for name, new in instruction.changes:
-        if name == "ALL" and not isinstance(new, NameKeyword):
-            raise Asn1Error(
-                "JER: 18.2.2 requires the NewTextOrKeyword to be a Keyword when the "
-                "IdentifierOrAll is ALL"
-            )
-    known = {name for name, _n in target.enum_items()}
-    unknown = {name for name in names if name != "ALL" and name not in known}
+    instruction = _instruction(opts, kind, Text)
+    items = [name for name, _number in kind.enum_items()]
+    unknown = {name for name, _new in instruction.changes if name != "ALL" and name not in items}
     if unknown:
         raise Asn1Error(
             f"JER: a TEXT instruction names {sorted(unknown)}, which is not an "
-            f"enumeration identifier of {target.name}"
+            f"enumeration identifier of {kind.name}"
         )
-    if known:  # §18.2.3
-        produced = [instruction.applied(name) for name, _n in target.enum_items()]
-        clash = {name for name in produced if produced.count(name) > 1}
-        if clash:
+    produced = [instruction.applied(name) for name in items]
+    clash = {name for name in produced if produced.count(name) > 1}
+    if clash:
+        raise Asn1Error(
+            f"JER: 18.2.3 forbids two identical strings in the final set; "
+            f"{sorted(clash)} appears twice"
+        )
+
+
+def _hold_unwrapped(kind, opts: "_Opts") -> None:
+    """§19.2: what lets a decoder see from a JSON value alone which alternative it is of."""
+    if not isinstance(kind, Choice):
+        raise Asn1Error(f"JER: 19.2.1 restricts UNWRAPPED to a choice type; got {_notation(kind)}")
+    of_kind: dict[str, str] = {}
+    objects: list[Component] = []
+    for alt in _flatten(kind.alternatives):
+        if _untold(alt.type, opts):
             raise Asn1Error(
-                f"JER: 18.2.3 forbids two identical strings in the final set; "
-                f"{sorted(clash)} appears twice"
+                f"JER: 19.2.4 forbids an open type and an extensible choice that is UNWRAPPED as "
+                f"an alternative of an UNWRAPPED choice; {alt.name!r} of {kind.name} is one"
             )
+        for shape in sorted(_json_kinds(alt.type, opts)):
+            if shape == "object":
+                objects.append(alt)
+            elif shape in of_kind:
+                raise Asn1Error(
+                    f"JER: 19.2.2 admits at most one alternative of an UNWRAPPED choice producing a "
+                    f"JSON {shape}; {of_kind[shape]!r} and {alt.name!r} of {kind.name} both do"
+                )
+            else:
+                of_kind[shape] = alt.name
+    if len(objects) < 2:
+        return
+    for alt in objects:
+        of = resolve(alt.type)
+        if not _is_a(of, Sequence, Set) or of.extensible:
+            marked = " with an extension marker" if _is_a(of, Sequence, Set) else ""
+            raise Asn1Error(
+                f"JER: 19.2.3 has two or more alternatives that produce a JSON object be sequence or "
+                f"set types without an extension marker; {alt.name!r} of {kind.name} is of "
+                f"{_notation(of)}{marked}"
+            )
+    names = [(alt.name, *_told_by(resolve(alt.type), opts)) for alt in objects]
+    for at, (one, has, needs) in enumerate(names):
+        for other, others, wants in names[at + 1 :]:
+            if needs <= others and wants <= has:
+                raise Asn1Error(
+                    f"JER: 19.2.3 has one of two alternatives that produce a JSON object have a "
+                    f"mandatory component whose name the other has none of; {one!r} and {other!r} of "
+                    f"{kind.name} have no such one"
+                )
+
+
+def _told_by(kind, opts: "_Opts") -> tuple[set[str], set[str]]:
+    """The member names of a SEQUENCE or SET, and those that a value of it always has (§19.2.3)."""
+    parts = _flatten(kind.components)
+    return {_member_name(opts, comp) for comp in parts}, {
+        _member_name(opts, comp) for comp in parts if not (comp.optional or comp.has_default)
+    }
+
+
+#: What a type with each instruction is held to; `_hold_names` is of every one, for a name that is given
+#: may be one that another component has already.
+_RESTRICTIONS: dict[type, Callable] = {
+    Array: _hold_array,
+    Base64: _hold_base64,
+    ObjectAs: _hold_object,
+    Text: _hold_text,
+    Unwrapped: _hold_unwrapped,
+}
 
 
 @dataclass(frozen=True)
@@ -767,11 +911,69 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
     )
 
 
+def _seen(constraint, element) -> frozenset | None:
+    """What JER sees of a constraint (§7.2.3 to §7.2.6), as the set of what it leaves, or None where it
+    sees nothing: `element` says that of one element. An extensible constraint is not seen, nor a union
+    with a part that is not, and what follows EXCEPT is passed over."""
+    if isinstance(constraint, Except):
+        return _seen(constraint.base, element)
+    if isinstance(constraint, (Union, Intersection)):
+        parts = [_seen(part, element) for part in constraint.parts]
+        seen = [part for part in parts if part is not None]
+        if isinstance(constraint, Union):
+            return frozenset().union(*seen) if len(seen) == len(parts) else None
+        return frozenset.intersection(*seen) if seen else None
+    return element(constraint)
+
+
+#: What `_reals` tells apart: a number by its base, and each other value of a REAL by its `real_key`.
+_REALS = (2, 10, "0", "-0", "inf", "-inf", "nan")
+
+
+def _reals(kind: Primitive) -> frozenset | None:
+    """Which of `_REALS` the constraints that JER sees leave the type (§7.2.1 b) to d)), or None where it
+    sees none."""
+
+    def base(constraint) -> frozenset | None:
+        if not isinstance(constraint, (SingleValue, ValueRange)):
+            return None
+        return frozenset(base for base in (2, 10) if constraint.permits(base))
+
+    def element(constraint) -> frozenset | None:
+        if isinstance(constraint, RealComponents):
+            return _seen(constraint.of("base"), base)
+        if isinstance(constraint, SingleValue) and isinstance(constraint.value, (float, Decimal)):
+            key = real_key(constraint.value)
+            return None if "*" in key else frozenset((key,))
+        return None
+
+    return _seen(kind.constraint, element)
+
+
 def _one_base(kind: Primitive) -> int | None:
-    """The base of every number a REAL has, None where it has numbers of both: what of its
-    constraint JER sees (§7.2.1 b) to d))."""
-    low, high = real_seen(kind.constraint).base
-    return low if low == high else None
+    """The base of every number a REAL has, None where it has numbers of both, or of neither."""
+    bases = {2, 10} & (_reals(kind) or {2, 10})
+    return bases.pop() if len(bases) == 1 else None
+
+
+def _held_real(kind: Primitive, value):
+    """`value`, a REAL, once it is one that the constraints JER sees leave the type: what JSON has for
+    another is that of another value (§23.1.4), or of another alternative (§19.2.2)."""
+    problem = real_violation(value)
+    if not problem:
+        seen, number = _reals(kind), "*" in real_key(value)
+        what = (10 if isinstance(value, Decimal) else 2) if number else real_key(value)
+        if seen is not None and what not in seen:
+            only = _one_base(kind)
+            problem = f"{real_notation(value)} is no value of {kind.constraint}"
+            if number and only:
+                problem = (
+                    f"{real_notation(value)} is not base {only}, which every number of the type is: "
+                    f"its JSON number would be read back as another value"
+                )
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
+    return value
 
 
 def _encode_real(kind: Primitive, value) -> str:
@@ -779,15 +981,8 @@ def _encode_real(kind: Primitive, value) -> str:
     base-10 one, which §23.4's `{"base10Value": …}` object tells from it: §23.1.3-§23.1.5 leave
     the object out where the effective value constraint of the *base* admits base 10 alone.
     """
+    _held_real(kind, value)
     only = _one_base(kind)
-    problem = real_violation(value)
-    if not problem and "*" in real_key(value) and only == (2 if isinstance(value, Decimal) else 10):
-        problem = (
-            f"{real_notation(value)} is not base {only}, which every number of the type is: its "
-            f"JSON number would be read back as another value"
-        )
-    if problem:
-        raise Asn1Error(f"{kind.name}: {problem}")
     if isinstance(value, Decimal):
         negative, digits, exponent = base10_parts(value)
         number = str(Decimal((int(negative), tuple(map(int, digits)), exponent)))
@@ -970,6 +1165,11 @@ def _component_text(kind, comp: Component, value: dict, opts: "_Opts", node) -> 
         return None
     later = opts.read and opts.read.later
     text = _encode(comp.type, item, opts, node)
+    if text == "null" and (comp.optional or comp.has_default) and not _may_be_null(comp.type, opts):
+        raise Asn1Error(
+            f"{kind.name}: the value of {comp.name!r} is none of its type, and JSON's null says that "
+            f"the component is absent (27.2.1, 27.3.4)"
+        )
     return None if left_out and opts.read.later == later else text
 
 
@@ -1118,7 +1318,25 @@ def encode_jer(
     The result is octets, the JSON text in UTF-8: those are the complete encoding of a value
     (§7.6.2), not the character string.
     """
-    return _encode(kind, value, _Opts(rules, instructions)).encode("utf-8")
+    if instructions is not None:
+        instructions.hold(kind)
+    with in_force(instructions):
+        return _encode(kind, value, _Opts(rules, instructions)).encode("utf-8")
+
+
+#: The instructions of the encoding that is being written or read (`in_force`).
+_IN_FORCE: contextvars.ContextVar = contextvars.ContextVar("bcir_jer_instructions", default=None)
+
+
+@contextlib.contextmanager
+def in_force(instructions: "JerInstructions | None"):
+    """While an encoding with `instructions` is written or read: what a string in it contains that is
+    ENCODED BY JER has the final ones of its types too (§13.3.3), and comes by way of `CARRIERS`."""
+    before = _IN_FORCE.set(instructions)
+    try:
+        yield
+    finally:
+        _IN_FORCE.reset(before)
 
 
 # --- decoding ----------------------------------------------------------------------------
@@ -1313,7 +1531,7 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         raise Asn1Error(f"{kind.name}: {name!r} is not an enumeration identifier")
 
     if universal == Universal.REAL:  # §23
-        return _decode_real(node, kind)
+        return _held_real(kind, _decode_real(node, kind))
 
     if universal == Universal.NULL:  # §26
         if node is not None:
@@ -1552,7 +1770,24 @@ def _written_absent(comp: Component, opts: "_Opts") -> bool:
 def _may_be_null(kind: Asn1Type, opts: "_Opts") -> bool:
     """§14.2, §27.3.4: whether `null` can be the encoding of a value of the type, as far as this version
     of it tells (`_untold`)."""
-    return _untold(kind, opts) or "null" in _json_kinds(kind, opts)
+    if _untold(kind, opts):
+        return True
+    value = _null_value(kind, opts)
+    return value is not None and admits(kind, value)
+
+
+def _null_value(kind: Asn1Type, opts: "_Opts", through=()):
+    """The value whose encoding is `null`, or None: NULL's, or that of an alternative of a choice that is
+    UNWRAPPED. Whether a constraint has it is another question, which is not of what JER sees."""
+    kind = resolve(kind)
+    if isinstance(kind, Primitive):
+        return NULL if kind.universal == Universal.NULL else None
+    if isinstance(kind, Choice) and _instruction(opts, kind, Unwrapped) is not None:
+        for alt in () if id(kind) in through else _flatten(kind.alternatives):
+            inner = _null_value(alt.type, opts, (*through, id(kind)))
+            if inner is not None:
+                return alt.name, inner
+    return None
 
 
 def _untold(kind: Asn1Type, opts: "_Opts") -> bool:
@@ -1625,13 +1860,13 @@ def _node_kind(node) -> str:
 
 
 def _json_kinds(kind: Asn1Type, opts: "_Opts") -> frozenset:
-    """Every kind of JSON value a type can produce — §19.2.2's discriminator.
+    """Every kind of JSON value a type can produce, of the values that the constraints JER sees leave it
+    — §19.2.2's discriminator.
 
-    This is what makes the unwrapped encoding decodable at all, and it is why the clause
-    lists exactly six kinds: an unwrapped choice carries no name, so the *shape* of the JSON
-    has to name the alternative. Anything this function gets wrong is a value silently
-    decoded as the wrong alternative, which is why it is derived from the same branches the
-    encoder takes rather than guessed at.
+    This is what makes the unwrapped encoding decodable at all: an unwrapped choice carries no
+    name, so the *shape* of the JSON has to name the alternative. Anything this function gets
+    wrong is a value silently decoded as the wrong alternative, which is why it is derived from
+    the same branches the encoder takes rather than guessed at.
 
     A recursive unwrapped choice asks for its own kinds through its alternatives; the answer
     is the least fixpoint, so a type already being asked contributes nothing new.
@@ -1653,10 +1888,11 @@ def _json_kinds(kind: Asn1Type, opts: "_Opts") -> frozenset:
         if universal == Universal.INTEGER:
             return frozenset({"number"})
         if universal == Universal.REAL:
-            # §23.1.1 sends the four special values to a JSON string, §23.3 a base-2 value to
-            # a JSON number and §23.4 a base-10 one to an object, unless they are all of one base.
-            kinds = frozenset({"number", "string"})
-            return kinds if _one_base(kind) else kinds | {"object"}
+            # §23.1.1 sends the four special values to a JSON string, §23.3 zero and a base-2 value
+            # to a JSON number, and §23.4 a base-10 one to an object, unless every number is one.
+            kinds = {"0": "number", 2: "number", 10: "number" if _one_base(kind) else "object"}
+            seen = _reals(kind)
+            return frozenset(kinds.get(one, "string") for one in (_REALS if seen is None else seen))
         if universal == Universal.NULL:
             return frozenset({"null"})
         if universal == Universal.BIT_STRING:  # §24.4 is an object too
@@ -1700,17 +1936,6 @@ _KINDS_IN_PROGRESS: contextvars.ContextVar = contextvars.ContextVar(
 )
 
 
-def _mandatory_names(kind, opts: "_Opts") -> frozenset:
-    """The member names §19.2.3 discriminates two object-producing alternatives by."""
-    if isinstance(kind, Primitive):  # a REAL's §23.4 object
-        return frozenset({"base10Value"})
-    return frozenset(
-        _member_name(opts, comp)
-        for comp in _flatten(kind.components)
-        if not (comp.optional or comp.has_default)
-    )
-
-
 def _decode_choice(node, kind: Choice, opts: "_Opts") -> tuple:
     """§31.3.1 — a JSON object with one member — or §31.2 when UNWRAPPED."""
     if _instruction(opts, kind, Unwrapped) is not None:
@@ -1728,54 +1953,31 @@ def _decode_choice(node, kind: Choice, opts: "_Opts") -> tuple:
 
 
 def _decode_unwrapped(node, kind: Choice, opts: "_Opts") -> tuple:
-    """§31.2 — identify the alternative from the shape of the JSON, because nothing names it.
-
-    §31.2's NOTE says the form "relies on the decoder's ability to identify the alternative
-    that was encoded by examining the JER encoding of the alternative", and §19.2.2-§19.2.4
-    are the restrictions that make that ability possible. So this function IS the
-    enforcement point for those restrictions: where they hold it succeeds, and where they
-    are violated it reports the ambiguity against the clause rather than picking a winner.
-    That is deliberate -- §6.6's NOTE says "It is the final encoding instructions that
-    determine conformity", so a check at assignment time could be wrong in either direction
-    once a later assignment lands.
-    """
+    """§31.2 — the JSON value is the alternative's own, and nothing there names that one. The
+    restrictions of §19.2 leave one that it can be (`JerInstructions.hold`): for each kind of JSON value
+    but the object there is one, and of two that are objects one has a member that the other has not."""
     shape = _node_kind(node)
-    candidates = [
+    alternatives = [
         alt for alt in _flatten(kind.alternatives) if shape in _json_kinds(alt.type, opts)
     ]
-    if not candidates:
+    what = _describe(node)
+    if len(alternatives) > 1:
+        there = {name for name, _item in node.members}
+        what += f" with the members {sorted(there)}"
+        alternatives = [alt for alt in alternatives if _is_of(there, alt, opts)]
+    if not alternatives:
         raise Asn1Error(
-            f"{kind.name}: no alternative of this unwrapped choice produces "
-            f"{_describe(node)} (31.2)"
+            f"{kind.name}: no alternative of this unwrapped choice produces {what} (31.2)"
         )
-    if len(candidates) > 1:
-        if shape != "object":
-            raise Asn1Error(
-                f"{kind.name}: 19.2.2 admits at most one alternative producing "
-                f"{_describe(node)}, but {[a.name for a in candidates]} all do; this "
-                f"choice cannot carry a final UNWRAPPED encoding instruction"
-            )
-        # §19.2.3: the object-producing alternatives are separated by a mandatory member
-        # name that the others do not have.
-        present = {name for name, _item in node.members}
-        matched = [
-            alt
-            for alt in candidates
-            if (
-                isinstance(resolve(alt.type), (Sequence, Set))
-                or getattr(resolve(alt.type), "universal", None) == Universal.REAL
-            )
-            and _mandatory_names(resolve(alt.type), opts) <= present
-        ]
-        if len(matched) != 1:
-            raise Asn1Error(
-                f"{kind.name}: 19.2.3 requires two object-producing alternatives to be "
-                f"separated by a mandatory member name; {sorted(present)} matches "
-                f"{[a.name for a in matched] or 'none'}"
-            )
-        candidates = matched
-    alt = candidates[0]
+    (alt,) = alternatives
     return (alt.name, _decode(node, alt.type, opts))
+
+
+def _is_of(there: set[str], alt: Component, opts: "_Opts") -> bool:
+    """Whether the names `there` are those of a value of the alternative `alt`, a SEQUENCE or SET with
+    no extension marker (§19.2.3)."""
+    names, mandatory = _told_by(resolve(alt.type), opts)
+    return mandatory <= there <= names
 
 
 def _decode_open_type(node, kind: OpenType, opts: "_Opts") -> Unread:
@@ -1802,10 +2004,21 @@ def decode_jer(
     a sender (§6.3). `CANONICAL` refuses each that the BCIR profile does not emit, so what is
     digested is what BCIR would have produced.
     """
-    value, hold = read_document(data, kind, rules, instructions)
-    value = finished(kind, value, TEXT)
+    value, hold = whole_document(data, kind, rules, instructions)
     hold(value)
     return value
+
+
+def whole_document(
+    data: bytes | str,
+    kind: Asn1Type,
+    rules: JerRules,
+    instructions: "JerInstructions | None" = None,
+) -> tuple[object, Callable[[object], None]]:
+    """`read_document`, of a document that stands alone: nothing around it tells more of its value."""
+    with in_force(instructions):
+        value, hold = read_document(data, kind, rules, instructions)
+        return finished(kind, value, TEXT), hold
 
 
 def read_document(
@@ -1820,6 +2033,8 @@ def read_document(
     A document is read as BASIC-JER, which has every spelling (§6.3), and the encoder alone says which
     is the canonical one: `_encode` writes the value again, with what only a later version of a type
     names where its encoder has it."""
+    if instructions is not None:
+        instructions.hold(kind)
     try:  # §7.6.2
         text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else data
         if not isinstance(text, str):
@@ -1843,8 +2058,8 @@ CARRIERS = {
     JER_OID: TEXT._replace(
         name="JER",
         contents=TEXT,
-        written=lambda kind, value: encode_jer(kind, value),
-        read=lambda kind, octets: read_document(octets, kind, JerRules.BASIC),
+        written=lambda kind, value: encode_jer(kind, value, instructions=_IN_FORCE.get()),
+        read=lambda kind, octets: read_document(octets, kind, JerRules.BASIC, _IN_FORCE.get()),
     )
 }
 
