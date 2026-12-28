@@ -24,12 +24,14 @@ against the clause rather than against this file.
 
 from __future__ import annotations
 
+from bcir.asn1 import schema
 from bcir.asn1.constraints import Size, ValueRange
 from bcir.asn1.per import PerRules, PerVariant, decode_per, encode_per
 from bcir.asn1.schema import Primitive
 from bcir.asn1.tags import Universal
 from bcir.asn1.values import Asn1Error
 from bcir.asn1.codec import NULL
+from bcir.frontends.asn1 import compile_module
 
 _VARIANTS = (PerVariant.UNALIGNED, PerVariant.ALIGNED)
 
@@ -199,6 +201,44 @@ def test_an_empty_field_list_is_exactly_one_zero_octet() -> None:
         assert "11.1.4" in _refused(
             lambda v=variant: decode_per(b"\xff", null, variant=v), "a non-zero octet for NULL"
         )
+
+
+def test_a_message_has_a_bound_on_characters_that_take_no_bits() -> None:
+    """§30.5.2: a character of an alphabet of one takes no bits, so its string is a length and nothing after
+    it, and an octet `c4` stands for 64K characters: a thousand such octets were 65,536,000 of them. They
+    count with the list elements that take no bits, to one bound for the whole message."""
+    types = compile_module(
+        """Alike DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+        One ::= IA5String (FROM ("a"))
+        Fixed ::= SEQUENCE (SIZE (0..200)) OF NumericString (SIZE (40)) (FROM ("7"))
+        Both ::= SEQUENCE { n SEQUENCE OF NULL, s BMPString (FROM ("b")) }
+        Two ::= IA5String (FROM ("ab"))
+        END""",
+        "alike",
+    ).module.types
+    saved, schema.MAX_EMPTY_ELEMENTS = schema.MAX_EMPTY_ELEMENTS, 100
+    try:
+        for variant in _VARIANTS:
+            for name, value, more in (
+                ("One", "a" * 100, "a" * 101),
+                ("Fixed", ["7" * 40] * 2, ["7" * 40] * 3),
+                ("Both", {"n": [NULL] * 60, "s": "b" * 40}, {"n": [NULL] * 60, "s": "b" * 41}),
+            ):
+                kind = types[name]
+                octets = encode_per(kind, value, variant=variant)
+                assert len(octets) <= 2 and decode_per(octets, kind, variant=variant) == value
+                past = encode_per(kind, more, variant=variant)
+                said = _refused(
+                    lambda k=kind, o=past, v=variant: decode_per(o, k, variant=v),
+                    f"{name}, {past.hex()}",
+                )
+                assert "more than 100 list elements that take no bits, or characters" in said, said
+            # One bit each is what the message has room for, and is not counted.
+            text = "ab" * 100
+            octets = encode_per(types["Two"], text, variant=variant)
+            assert decode_per(octets, types["Two"], variant=variant) == text
+    finally:
+        schema.MAX_EMPTY_ELEMENTS = saved
 
 
 def test_the_strictness_did_not_narrow_the_canonical_corpus() -> None:

@@ -1,0 +1,23 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_per_strictness:test_a_message_has_a_bound_on_characters_that_take_no_bits"
+ ],
+ "faults": [
+  {
+   "label": "PC1 PER's characters that take no bits uncounted",
+   "expects": "test_a_message_has_a_bound_on_characters_that_take_no_bits",
+   "path": "bcir/asn1/per.py",
+   "old": "            empty_element(\"PER\", kind, count)\n",
+   "new": "            empty_element(\"PER\", kind, 0)\n"
+  },
+  {
+   "label": "PC2 characters that take a bit each counted with those that take none",
+   "expects": "test_a_message_has_a_bound_on_characters_that_take_no_bits",
+   "path": "bcir/asn1/per.py",
+   "old": "        if not bits:  # an alphabet of one character: the count is all there is of them\n",
+   "new": "        if bits < 2:  # an alphabet of one character: the count is all there is of them\n"
+  }
+ ]
+}

@@ -1058,6 +1058,8 @@ def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
     out: list[str] = []
 
     def consume(count: int) -> None:
+        if not bits:  # an alphabet of one character: the count is all there is of them
+            empty_element("PER", kind, count)
         if characters_aligned(lower, upper, bits):
             reader.align()
         for _ in range(count):

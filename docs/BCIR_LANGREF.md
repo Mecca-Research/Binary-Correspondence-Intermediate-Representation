@@ -1373,7 +1373,8 @@ refuse any other:
 **Two bounds that are BCIR's own.** A tag number is at most 2^32 − 1 on every rule that writes tags,
 encoding and decoding. A PER or OER message has at most 2^20 list elements that take no bits
 (`schema.MAX_EMPTY_ELEMENTS`): seven octets can ask for 2^32 NULLs, and NULLs leave nothing in the
-message to run out of.
+message to run out of. In PER the characters of an alphabet of one take none either (X.691 §30.5.2),
+and count with them.
 
 ### 17.3 The front end and the object layer
 

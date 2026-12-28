@@ -68,11 +68,13 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
         _RECURSION_LEVEL.reset(token)
 
 
-#: How many list elements that take no bits of it one message may have. A NULL, an empty SEQUENCE and,
-#: in PER, any type of one value are encoded as nothing, so nothing a peer sends bounds how many of
-#: them it claims: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, and in PER a `SIZE (60000)`
-#: list of such lists is 3.6 billion elements in no bits at all. One bound for the whole message,
-#: since a bound on each list is multiplied by however many lists the message has.
+#: How many list elements, and in PER characters of strings, that take no bits of it one message may
+#: have. A NULL, an empty SEQUENCE and, in PER, any type of one value and each character of an alphabet
+#: of one are encoded as nothing, so nothing a peer sends bounds how many of them it claims:
+#: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, in PER a `SIZE (60000)` list of such lists is
+#: 3.6 billion elements in no bits at all, and `IA5String (FROM ("a"))` has 64K characters in an octet.
+#: One bound for the whole message, since a bound on each list is multiplied by however many lists the
+#: message has.
 MAX_EMPTY_ELEMENTS = 1 << 20
 
 _EMPTY_ELEMENTS = contextvars.ContextVar("bcir_asn1_empty_elements", default=None)
@@ -95,14 +97,15 @@ def in_message(fn, *args):
     return one_message(fn, *args) if _EMPTY_ELEMENTS.get() is None else fn(*args)
 
 
-def empty_element(rail: str, kind) -> None:
-    """Count one element of the list `kind` that took no bits, refused past MAX_EMPTY_ELEMENTS."""
+def empty_element(rail: str, kind, many: int = 1) -> None:
+    """Count `many` elements of the list, or characters of the string, `kind` that take no bits, refused
+    past MAX_EMPTY_ELEMENTS."""
     count = _EMPTY_ELEMENTS.get()
-    count[0] += 1
+    count[0] += many
     if count[0] > MAX_EMPTY_ELEMENTS:
         raise Asn1Error(
             f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
-            f"that take no bits, the bound this decoder keeps on them"
+            f"that take no bits, or characters that take none, the bound this decoder keeps on them"
         )
 
 
