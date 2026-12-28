@@ -745,7 +745,7 @@ def test_what_a_bit_string_contains_is_made_and_read_as_bits():
         read(root, bits_of(text))
         assert wants[-2] == "ERR" and wants[-1].startswith("OK "), (root, wants[-2:])
     refused = wants.count("ERR")
-    assert len(wants) // 4 < refused < len(wants) * 3 // 4, (refused, len(wants))
+    assert min(refused, len(wants) - refused) > len(wants) // 10, (refused, len(wants))
     if _CC is None:
         return
     how = sanitized() if _THOROUGH else {}

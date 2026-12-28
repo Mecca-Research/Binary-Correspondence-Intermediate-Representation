@@ -1,0 +1,39 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_per_roots:_CC",
+  "bcir.tests.test_asn1_per_roots:test_the_bit_in_front_of_a_value_says_what_is_so"
+ ],
+ "faults": [
+  {
+   "label": "RO1 a number past the root is read behind a bit that says it is within",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/per.py",
+   "old": "    if extensible and high is not None and value > high:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "RO2 the greatest number of the root is taken for one past it",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/per.py",
+   "old": "    if extensible and high is not None and value > high:\n",
+   "new": "    if extensible and high is not None and value >= high:\n"
+  },
+  {
+   "label": "RO3 the C reads a number past the root behind a bit that says it is within",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if low is None and high is not None:\n                    past =",
+   "new": "                if False:\n                    past ="
+  },
+  {
+   "label": "RO4 the C takes the greatest number of the root for one past it",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    past = f\"  if ({lv} > {_c_int(high)}) return P_E_MALFORMED;\\n\"\n",
+   "new": "                    past = f\"  if ({lv} >= {_c_int(high)}) return P_E_MALFORMED;\\n\"\n"
+  }
+ ]
+}

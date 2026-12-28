@@ -954,7 +954,14 @@ def _decode_integer(reader: BitReader, kind: Primitive) -> int:
                 f"a value inside the root takes the root form"
             )
         return value
-    return _decode_integer_root(reader, low, high)
+    value = _decode_integer_root(reader, low, high)
+    # A greatest without a least gives the field no width (13.2.4), so a value past it fits there too; the bit in
+    # front says that it is outside the root. A type without that bit leaves such a value to the checker.
+    if extensible and high is not None and value > high:
+        raise Asn1Error(
+            f"PER 13.1: {value} is outside {kind.name}'s root, yet the extension bit is not set"
+        )
+    return value
 
 
 def _encode_octets(writer: BitWriter, kind, data: bytes) -> None:

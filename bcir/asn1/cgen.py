@@ -5684,11 +5684,15 @@ class _Emitter:
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
             if ext:
-                u = self.t()
+                u, past = self.t(), ""
+                # A greatest without a least gives the root's form no width (13.2.4).
+                if low is None and high is not None:
+                    past = f"  if ({lv} > {_c_int(high)}) return P_E_MALFORMED;\n"
                 return (
                     f"  {{\n    uint64_t {u};\n    st = P_get(r, 1u, &{u});\n"
                     f"    if (st != P_OK) return st;\n    if ({u} == 0u) {{\n"
                     + _indent(_indent(self._per_int_root_dec(k, lv, low, high)))
+                    + _indent(_indent(past))
                     + f"    }} else {{\n      int64_t {t};\n"
                     f"      st = P_get_svar(r, &{t});\n      if (st != P_OK) return st;\n"
                     f"      /* inside the root a value MUST take the root form */\n"

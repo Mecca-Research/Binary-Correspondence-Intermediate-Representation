@@ -17,7 +17,8 @@ and its input in a block of the input's own size, so that a sanitizer sees a rea
 no encoder of its own, and is written again by the canonical one: `buper` and `baper`, BASIC-PER, by `uper` and
 `aper` (`basic`), and `der!`, DER alone, beside `der`, which reads BER.
 
-`held` asks the C and the oracle the same: values, what they are written as, and damaged copies of that.
+`held` asks the C and the oracle the same: values, what they are written as, and damaged copies of that. `by_hand`
+holds both to octets that a test has.
 
 `bcir.tests.test_asn1_cgen._schema_codec` is the same for one root, with arenas, probes and mutated values.
 """
@@ -400,6 +401,53 @@ def held(types, rules, values, *, copies=0, extra=(), holds=True, **how) -> Coun
             )
         seen[_kind(ask, got)] += 1
     return seen
+
+
+def in_octets(fields: str, aligned: bool) -> bytes:
+    """The complete encoding by PER that has `fields`, bits with spaces between them: at a `|` the ALIGNED variant goes
+    on at the start of an octet, and no bits at all are one 0 bit (X.691 11.1)."""
+    bits = ""
+    for field in fields.split():
+        bits += "0" * (-len(bits) % 8 if aligned else 0) if field == "|" else field
+    whole = max(1, -(-len(bits) // 8))
+    return int(bits.ljust(8 * whole, "0"), 2).to_bytes(whole, "big")
+
+
+def by_hand(types, rows, *, refused=(), **how) -> None:
+    """Each of `rows`, (root, value, {rule: octets, or None where the value has none}), is on the oracle and in the C
+    what is written there, and is read back. Of `refused`, (root, rule, octets), neither reads one."""
+    asks, wants = [], []
+    for at, (root, value, each) in enumerate(rows):
+        for rule, want in each.items():
+            where = (rule, str(types[root])[:200], str(value)[:80])
+            asks.append(("enc", rule, at))
+            wants.append("ERR 4" if want is None else f"OK {want.hex()}")
+            try:
+                said = tool.encode(types[root], value, rule)
+            except Asn1Error:
+                said = None
+            assert said == want, (*where, said and said.hex(), "and not", want and want.hex())
+            if want is not None:
+                back = tool.encode(types[root], tool.decode(types[root], want, rule), rule)
+                assert back == want, (*where, want.hex(), "is read as", back.hex())
+                asks.append(("dec", rule, root, want))
+                wants.append(f"OK {want.hex()}")
+    for root, rule, octets in refused:
+        try:
+            read = tool.decode(types[root], octets, rule)
+        except Asn1Error:
+            asks.append(("dec", rule, root, octets))
+            wants.append("ERR 3")
+            continue
+        raise AssertionError((rule, str(types[root])[:200], octets.hex(), str(read)[:80]))
+    if host_c_compiler() is None:
+        return
+    rules = [*dict.fromkeys(READS.get(ask[1], (ask[1],))[0] for ask in asks)]
+    basic = any(ask[1] in ("buper", "baper") for ask in asks)
+    roots = sorted({ask[2] if ask[0] == "dec" else rows[ask[2]][0] for ask in asks})
+    codecs = Codecs(types, roots, rules, [row[:2] for row in rows], basic=basic, **how)
+    for ask, want, got in zip(asks, wants, codecs.ask(asks)):
+        assert got == want, (*ask[:2], str(ask[2:])[:300], "C", got[:300], "and not", want[:300])
 
 
 def _kind(ask, answer: str) -> tuple[str, str]:

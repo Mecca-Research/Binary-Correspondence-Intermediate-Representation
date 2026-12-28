@@ -289,6 +289,15 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: a number past the root of an extensible INTEGER is read behind the extension bit alone, also
+  where the root has no least number** (`bcir/asn1/{per,cgen}.py`, `bcir/tests/{test_asn1_per_roots,
+  asn1_c_codecs}.py`).
+  - A greatest number without a least gives the root's form no width (X.691 13.2.4), so every number fits there. The
+    decoders of the oracle and of the generated C read 256 in `INTEGER (MIN..255, ...)` from UPER's `01008000`, where
+    the bit says that it is in the root, and wrote it as `81008000`: a second spelling of one value. 13.1 leaves the
+    bit to no sender, by BASIC-PER either, and both refuse it now.
+  - **Faults.** `per-roots.json` (4), all RED.
+
 - **2026-12-28 — IF-4: what a BIT STRING contains in UNALIGNED PER is bits, with no padding**
   (`bcir/asn1/{per,schema,admit,cgen}.py`, `bcir/tests/{test_asn1_x682_codecs,test_asn1_cgen_forms}.py`).
   - X.691 pads a complete encoding to whole octets wherever it is put, but for this one place (11.1.1 b, 11.1.3.2):

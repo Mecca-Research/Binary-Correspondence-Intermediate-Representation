@@ -1483,7 +1483,10 @@ their additions are two constraints. No codec reads the additions, and none refu
 the strength of either set:
 
 - PER encodes a value of the additions exactly as one beyond them, with the extension bit set
-  and against no bounds (X.691 §13.1); only the root and the marker are PER-visible.
+  and against no bounds (X.691 §13.1); only the root and the marker are PER-visible. The bit says
+  what is so: a value of the root behind a 1 is no encoding, nor is one past the root behind a 0,
+  though the root's form may have room for it, as that of `INTEGER (MIN..255, ...)` has for 256
+  (§13.2.4). BASIC-PER leaves a sender no choice here either.
 - OER sees no extensible constraint at all (X.696 §8.2.2 g), and BER/DER, XER and JER encode a
   value without consulting its value constraint.
 
