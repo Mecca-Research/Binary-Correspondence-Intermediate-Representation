@@ -65,8 +65,8 @@ def decode_length(data: bytes, pos: int = 0) -> tuple[Length, int]:
     """Decode length octets at `pos`; return (length, next position).
 
     Records rather than rejects a non-minimal long form: BER permits it (§8.1.3.5
-    NOTE 2 — "it is a sender's option whether to use more length octets than the
-    minimum necessary"), and only the DER layer may refuse it. Refusing here would
+    NOTE 2 leaves a sender as many length octets as it likes), and only the DER layer
+    may refuse it. Refusing here would
     make the BER-in half of the contract impossible.
     """
     if pos >= len(data):

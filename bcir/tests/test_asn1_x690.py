@@ -1,9 +1,9 @@
 """X.690 (02/2021) conformance for the ASN.1 codec.
 
-The fixtures are the standard's **own worked examples**, transcribed with the clause
-that produces them. That matters more than a self-consistent round trip: a codec can
-round-trip its own private dialect forever, so the only evidence that these octets are
-*ASN.1* is that ITU-T published them.
+The fixtures are values of our own for what each clause works an example of, with their octets
+**worked out by hand** from the clause named beside them, and another implementation, Erlang/OTP
+25's, writes and reads the same. That matters more than a self-consistent round trip: a codec can
+round-trip its own private dialect forever.
 
 Erratum 1 (09/2021) is covered too — it redraws Figure 4 (the high-tag-number
 identifier octets) and changes no normative rule, so the test asserts the encoding the
@@ -34,17 +34,18 @@ from bcir.asn1.values import (
 # --- 8.1.2 identifier octets -------------------------------------------------------
 
 
-def test_identifier_octets_match_the_standards_examples():
-    """§8.1.2.2 (low tag number) and the §8.14 tagged-type worked example."""
+def test_identifier_octets_of_low_tag_numbers():
+    """§8.1.2.2, and §8.14's tagged types: `T1 ::= VisibleString`, `T2 ::= [APPLICATION 5] IMPLICIT T1`,
+    `T3 ::= [3] T2` with EXPLICIT TAGS, `T4 ::= [APPLICATION 9] IMPLICIT T3` and `T5 ::= [3] IMPLICIT T2`."""
     cases = [
         (Tag(TagClass.UNIVERSAL, 1), "01"),  # BOOLEAN
         (Tag(TagClass.UNIVERSAL, 16, True), "30"),  # SEQUENCE, constructed
         (Tag(TagClass.UNIVERSAL, 17, True), "31"),  # SET, constructed
-        (Tag(TagClass.UNIVERSAL, 26), "1a"),  # VisibleString, §8.14
-        (Tag(TagClass.APPLICATION, 3), "43"),  # §8.14 Type2
-        (Tag(TagClass.CONTEXT, 2, True), "a2"),  # §8.14 Type3
-        (Tag(TagClass.APPLICATION, 7, True), "67"),  # §8.14 Type4
-        (Tag(TagClass.CONTEXT, 2), "82"),  # §8.14 Type5
+        (Tag(TagClass.UNIVERSAL, 26), "1a"),  # T1
+        (Tag(TagClass.APPLICATION, 5), "45"),  # T2
+        (Tag(TagClass.CONTEXT, 3, True), "a3"),  # T3, constructed as what it holds has its own tag
+        (Tag(TagClass.APPLICATION, 9, True), "69"),  # T4
+        (Tag(TagClass.CONTEXT, 3), "83"),  # T5
     ]
     for tag, want in cases:
         assert encode_tag(tag).hex() == want, tag
@@ -60,7 +61,7 @@ def test_high_tag_number_form_round_trips_and_rejects_redundant_groups():
         assert raw[0] & 0x1F == 0x1F, "leading octet must signal the long form"
         assert all(o & 0x80 for o in raw[1:-1]) and not raw[-1] & 0x80
         assert decode_tag(raw)[0] == tag
-    # §8.1.2.4.2 c): bits 7-1 of the first subsequent octet shall not all be zero.
+    # §8.1.2.4.2 c): a tag number has no leading group of seven zeros.
     for bad in (b"\x9f\x80\x01", b"\x9f\x80\x80\x01"):
         try:
             decode_tag(bad)
@@ -100,7 +101,7 @@ def test_length_octet_examples_from_the_standard():
 
 
 def test_integer_is_always_the_smallest_possible_number_of_octets():
-    """§8.3.2 with its NOTE ("the smallest possible number of octets")."""
+    """§8.3.2 with its NOTE: no octet that says nothing."""
     pinned = {
         0: "00",
         127: "7f",
@@ -165,11 +166,11 @@ def test_real_accepts_the_base_8_and_base_16_sender_options():
 # --- 8.6 bitstring, 8.7 octetstring ------------------------------------------------
 
 
-def test_bitstring_worked_example_primitive_and_constructed():
-    """§8.6.4.2: '0A3B5F291CD'H as a primitive and as a constructed encoding."""
-    primitive = bytes.fromhex("0307040a3b5f291cd0")
-    constructed = bytes.fromhex("23800303000a3b0305045f291cd00000")
-    assert decode_one(primitive).content.hex() == "040a3b5f291cd0"
+def test_a_bitstring_primitive_and_constructed():
+    """§8.6.4.2: 'C1A9B27'H as a primitive and as a constructed encoding."""
+    primitive = bytes.fromhex("030504c1a9b270")
+    constructed = bytes.fromhex("2380030300c1a9030304b2700000")
+    assert decode_one(primitive).content.hex() == "04c1a9b270"
     both = decode_one(constructed)
     assert both.indefinite and len(both.children) == 2
     # The abstract value is the same; only the transfer form differs.
@@ -187,14 +188,14 @@ def test_octetstring_constructed_segments_concatenate():
 # --- 8.9 sequence, 8.14 prefixed types ---------------------------------------------
 
 
-def test_sequence_worked_example_is_byte_identical():
-    """§8.9.3: SEQUENCE {name IA5String, ok BOOLEAN} = {"Smith", TRUE}."""
-    want = bytes.fromhex("300a1605536d6974680101ff")
+def test_a_sequence_is_its_components_one_after_the_other():
+    """§8.9.3: SEQUENCE {name IA5String, ok BOOLEAN} = {"Lind", TRUE}."""
+    want = bytes.fromhex("300916044c696e640101ff")
     built = Tlv(
         Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True),
         b"",
         [
-            Tlv(Tag(TagClass.UNIVERSAL, Universal.IA5_STRING), b"Smith"),
+            Tlv(Tag(TagClass.UNIVERSAL, Universal.IA5_STRING), b"Lind"),
             Tlv(Tag(TagClass.UNIVERSAL, Universal.BOOLEAN), b"\xff"),
         ],
     )
@@ -202,17 +203,17 @@ def test_sequence_worked_example_is_byte_identical():
     assert is_der(decode_one(want))
 
 
-def test_visible_string_jones_in_all_three_sender_option_forms():
-    """§8.23.5's example: primitive, constructed-definite, constructed-indefinite.
+def test_a_visible_string_in_all_three_sender_option_forms():
+    """§8.23.5: "Moors" primitive, constructed-definite, constructed-indefinite.
 
     §8.23.6 requires receivers to handle all permitted forms; §10.2 requires DER to
     emit only the first. Both halves of "BER in, DER out" in one fixture.
     """
-    primitive = bytes.fromhex("1a054a6f6e6573")
-    definite = bytes.fromhex("3a0904034a6f6e04026573")
-    indefinite = bytes.fromhex("3a8004034a6f6e040265730000")
+    primitive = bytes.fromhex("1a054d6f6f7273")
+    definite = bytes.fromhex("3a0904034d6f6f04027273")
+    indefinite = bytes.fromhex("3a8004034d6f6f040272730000")
     for raw in (primitive, definite, indefinite):
-        assert decode_one(raw).flatten_content() == b"Jones", raw.hex()
+        assert decode_one(raw).flatten_content() == b"Moors", raw.hex()
         assert encode_tlv(to_der(decode_one(raw))) == primitive, raw.hex()
     assert is_der(decode_one(primitive))
     assert not is_der(decode_one(definite))
@@ -222,12 +223,12 @@ def test_visible_string_jones_in_all_three_sender_option_forms():
 # --- 8.19 / 8.20 object identifiers ------------------------------------------------
 
 
-def test_object_identifier_worked_examples():
-    """§8.19.4's {2 999 3} -> 883703 and §8.20.5's relative {8571 3 2} -> C27B0302."""
-    assert encode_oid((2, 999, 3)).hex() == "883703"
-    assert decode_oid(bytes.fromhex("883703")) == (2, 999, 3)
-    assert encode_relative_oid((8571, 3, 2)).hex() == "c27b0302"
-    assert decode_relative_oid(bytes.fromhex("c27b0302")) == (8571, 3, 2)
+def test_object_identifiers_absolute_and_relative():
+    """§8.19.4: {2 999 1400} has 2 x 40 + 999 for its first two arcs. §8.20: each arc of {4711 5 130}."""
+    assert encode_oid((2, 999, 1400)).hex() == "88378a78"
+    assert decode_oid(bytes.fromhex("88378a78")) == (2, 999, 1400)
+    assert encode_relative_oid((4711, 5, 130)).hex() == "a467058102"
+    assert decode_relative_oid(bytes.fromhex("a467058102")) == (4711, 5, 130)
     # A real-world OID: sha256WithRSAEncryption, as it appears in every X.509 chain.
     assert encode_oid((1, 2, 840, 113549, 1, 1, 11)).hex() == "2a864886f70d01010b"
     # §8.19.2: the fewest possible octets, i.e. no leading 0x80 in a subidentifier.
@@ -236,7 +237,7 @@ def test_object_identifier_worked_examples():
         raise AssertionError("accepted a padded subidentifier")
     except Asn1Error:
         pass
-    # §8.19.4 NOTE: only three values are allocated from the root node.
+    # §8.19.4 NOTE: the root has three arcs, 0, 1 and 2.
     try:
         encode_oid((3, 1))
         raise AssertionError("accepted a first component above 2")
@@ -250,8 +251,8 @@ def test_object_identifier_worked_examples():
 def test_der_rejects_every_ber_sender_option_it_should():
     """One fixture per clause-10/11 rule a schema-free walk can see."""
     cases = {
-        "10.1": bytes.fromhex("3a8004034a6f6e040265730000"),  # indefinite length
-        "10.2": bytes.fromhex("3a0904034a6f6e04026573"),  # constructed string
+        "10.1": bytes.fromhex("3a8004034d6f6f040272730000"),  # indefinite length
+        "10.2": bytes.fromhex("3a0904034d6f6f04027273"),  # constructed string
         "11.1": bytes.fromhex("010101"),  # boolean TRUE != 0xFF
         "11.2.1": bytes.fromhex("030403ffffff"),  # dirty unused bits
         "11.6": bytes.fromhex("3106020102020101"),  # set-of misordered
@@ -277,10 +278,10 @@ def test_der_refuses_the_constructed_form_of_the_two_visiblestring_times():
 
 def test_non_minimal_length_is_ber_only():
     """§8.1.3.5 NOTE 2 permits it; §10.1 forbids it."""
-    raw = bytes.fromhex("1a81054a6f6e6573")
-    assert decode_one(raw).flatten_content() == b"Jones"
+    raw = bytes.fromhex("1a81054d6f6f7273")
+    assert decode_one(raw).flatten_content() == b"Moors"
     assert [v.clause for v in der_violations(decode_one(raw))] == ["10.1"]
-    assert encode_tlv(to_der(decode_one(raw))) == bytes.fromhex("1a054a6f6e6573")
+    assert encode_tlv(to_der(decode_one(raw))) == bytes.fromhex("1a054d6f6f7273")
 
 
 def test_ber_to_der_conversion_is_idempotent():
@@ -288,7 +289,7 @@ def test_ber_to_der_conversion_is_idempotent():
     from bcir.asn1 import reencode_as_der
 
     for raw in (
-        bytes.fromhex("3a8004034a6f6e040265730000"),
+        bytes.fromhex("3a8004034d6f6f040272730000"),
         bytes.fromhex("010101"),
         bytes.fromhex("3106020102020101"),
     ):
@@ -298,8 +299,8 @@ def test_ber_to_der_conversion_is_idempotent():
 
 def test_strict_der_decode_refuses_ber():
     """The trust-boundary posture: a peer must not choose among equivalent spellings."""
-    ber = bytes.fromhex("3a8004034a6f6e040265730000")
-    assert decode_der(ber, strictness=Strictness.BER) == "Jones"
+    ber = bytes.fromhex("3a8004034d6f6f040272730000")
+    assert decode_der(ber, strictness=Strictness.BER) == "Moors"
     try:
         decode_der(ber, strictness=Strictness.DER)
         raise AssertionError("DER strictness accepted a BER-only encoding")
@@ -323,8 +324,8 @@ def test_python_value_round_trip_is_exact_and_canonical():
         "héllo ✓",
         NULL,
         Oid((1, 2, 840, 113549, 1, 1, 11)),
-        RelativeOid((8571, 3, 2)),
-        BitString(bytes.fromhex("0a3b5f291cd0"), 4),
+        RelativeOid((4711, 5, 130)),
+        BitString(bytes.fromhex("c1a9b270"), 4),
         [1, "two", b"\x03"],
     ]
     for value in values:

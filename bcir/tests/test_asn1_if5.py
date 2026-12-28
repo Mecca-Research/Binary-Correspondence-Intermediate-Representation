@@ -525,7 +525,7 @@ def test_a_set_of_under_an_implicit_tag_is_held_to_its_order():
 
 
 def test_a_constructed_null_is_no_null():
-    """X.690 8.8.1: "The encoding of a null value shall be primitive." The oracle read `25 00`
+    """X.690 8.8.1: a NULL has the primitive form and no other. The oracle read `25 00`
     and `a0 00` (`[0] IMPLICIT NULL`) as NULL under DER and BER -- DER's second spelling of the
     one value; it refuses them now, as the C twin's value decoders always did, and as cgen's
     BER decoder does."""

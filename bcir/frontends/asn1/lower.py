@@ -1551,8 +1551,8 @@ class Lowerer:
         An encoding rule reads those of an integer, a string, a REAL and a list (X.691 10.3, X.696 8.2). Of
         a SEQUENCE, a SET, a CHOICE and an open type none does, and the checker of values holds values
         to them (`schema.subtype`). A general constraint (X.682 8.1) is no subtype constraint, and has no
-        place in the series: X.682 11 says what the contents octets ARE, 9 is "a special form of ASN.1
-        comment" (9 NOTE 1), and a table constraint is the field's (`_open_type`). So the extensibility
+        place in the series: X.682 11 says what the contents octets ARE, 9 is a comment of a
+        kind (9 NOTE 1), and a table constraint is the field's (`_open_type`). So the extensibility
         of the constraints before one is what it was (X.680 50.11's NOTE)."""
         built = self._followed(built)
         applied = [self._set_written(c, label) for c in applied]
@@ -1627,9 +1627,8 @@ class Lowerer:
             # is invisible to BER/DER/OER -- they encode the value identically either way --
             # and changes the WIDTH of every character under PER (X.691 §30.5.2).
             #
-            # §50.11 also DROPS the parent's extension marker: the serially applied
-            # constraint behaves "as if the constraint had been applied to the parent type
-            # without its extension marker". So the parent is stripped before intersecting,
+            # §50.11 also DROPS the parent's extension marker: what is written after it
+            # applies to the parent's root alone. So the parent is stripped before intersecting,
             # and the result is extensible only if the OUTER constraint says so. The same holds
             # of two constraints written one after the other on one type, which `serial` applies
             # above: `(SIZE (1..10, ...)) (FROM ("A".."D"))` kept its bit (X.691 B.3, A14).
@@ -2801,8 +2800,8 @@ class Lowerer:
     def _hold_referenced(
         self, item: ast.ComponentNode, name: str, cls: _Class, held: _Objects, said: str
     ) -> str:
-        """X.682 10.15 of a referenced component this module writes: the type of a value or value set field of
-        `cls`, constrained by the object set `held`. That field."""
+        """X.682 10.15 of a referenced component this module writes: its type is that of a field of `cls` that
+        has a value or a value set, constrained by the object set `held`. That field."""
         body = self._written(item.type, said, 0, "a field's", name=name, field=True)
         node, owner, of = body.node, body.owner, None
         if isinstance(node, ast.OpenTypeNode) and node.object_class is not None:
@@ -2859,7 +2858,7 @@ class Lowerer:
     def _with_column(
         self, built: Asn1Type, cells, extensible: bool, label: str, relation: dict | None = None
     ) -> Asn1Type:
-        """`built`, the type of a value or value set field, whose values are to be in a column of an
+        """`built`, the type of a field that has a value or a value set, whose values are to be in a column of an
         associated table (X.682 10.6 b). This rides on `table_values`, NOT `constraint` -- X.691
         10.3.4 makes a table constraint invisible to PER, so narrowing `constraint` here would change
         the field's encoded WIDTH from a constraint the encoder is required not to see."""

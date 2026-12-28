@@ -62,9 +62,9 @@ def encode_integer(value: int) -> bytes:
 def decode_integer(content: bytes) -> int:
     """§8.3: reject the padded forms §8.3.2 rules out on every rail.
 
-    §8.3.2's NOTE calls this out as the rule that "ensure[s] an integer value is
-    always encoded in the smallest possible number of octets" — it is a BER rule, not
-    a DER-only one, so a padded integer is rejected even in permissive mode.
+    By §8.3.2 an integer has as few octets as will hold it, which its NOTE spells out —
+    it is a BER rule, not a DER-only one, so a padded integer is rejected even in
+    permissive mode.
     """
     if not content:
         raise Asn1Error("integer contents must be at least one octet (X.690 8.3.1)")
@@ -91,10 +91,10 @@ REAL_NOT_A_NUMBER = 0x42
 REAL_MINUS_ZERO = 0x43
 
 
-# A REAL's base is part of its value: "non-zero values represented by base 2 and by base 10 are
-# considered to be distinct abstract values" (X.680 21.5, NOTE 1), and §11.3 gives each its own
-# encoding, §11.3.1 for base 2 and §11.3.2 for base 10. So the value model has a type for each: a
-# float is a base-2 value, and a Decimal, finite and other than zero, a base-10 one, exactly. Zero
+# A REAL's base is part of its value: a number other than zero is one value in base 2 and another
+# in base 10 (X.680 21.5, NOTE 1), and §11.3 gives each its own encoding, §11.3.1 for base 2 and
+# §11.3.2 for base 10. So the value model has a type for each: a float is a base-2 value, and a
+# Decimal, finite and other than zero, a base-10 one, exactly. Zero
 # and the special values have no base, and are floats.
 
 
@@ -411,8 +411,8 @@ def _require_der_binary(base_bits: int, scale: int, exp_octets: bytes, man_octet
 
     §8.5.4 makes base 8 and 16 "a sender's option", and a sender's option is precisely what
     DER removes. The mantissa rule is the one with teeth: §11.3.1's NOTE spells out that
-    {M, 2, E} and {M x 2^-n, 2, E + n} are the same real value, so without "M is either 0
-    or is odd" every value has unboundedly many encodings -- `80 01 02` and `80 02 01` are
+    {M, 2, E} and {M x 2^-n, 2, E + n} are the same real value, so if an even M other than
+    zero were taken every value would have unboundedly many encodings -- `80 01 02` and `80 02 01` are
     both 4.0. That is a digest collision on a type BCIR digests.
 
     §8.5.2 gives plus zero NO contents octets, so a binary encoding whose mantissa is zero
@@ -727,7 +727,7 @@ def decode_octetstring(tlv: Tlv, *, der: bool = False) -> bytes:
 
 
 def decode_null(content: bytes) -> None:
-    """§8.8.2: the contents octets shall not contain any octets."""
+    """§8.8.2: a NULL has no contents octets."""
     if content:
         raise Asn1Error(f"null contents must be empty (X.690 8.8.2), got {len(content)} octet(s)")
     return None
@@ -978,8 +978,8 @@ def contents_value(universal: int, content: bytes):
 #
 # Every numeric field in the two TEXT transfer syntaxes -- XER's XMLSignedNumber, realnumber
 # and XMLObjectIdentifierValue, JER's object-identifier string -- is spelled with these and
-# nothing else. X.680 §12.26 says it outright for an arc: "an arbitrarily long sequence of
-# ISO/IEC 10646 characters in the range 0 (DIGIT ZERO) to 9 (DIGIT NINE)".
+# nothing else. X.680 §12.26 says it outright for an arc: as many digits as it takes, each of
+# them one of the ten characters from DIGIT ZERO to DIGIT NINE.
 #
 # That has to be checked with a predicate that means the same thing. Python's `str.isdigit()`
 # and a regex `\d` are both Unicode-aware, so they answer True for ARABIC-INDIC DIGIT EIGHT
@@ -996,9 +996,8 @@ def is_ascii_digits(text: str) -> bool:
 def is_number_form(text: str) -> bool:
     """§12.8's `number`, and §12.26's arc: ASCII digits, no leading zero unless single.
 
-    "A 'number' shall consist of one or more digits. The first digit shall not be zero
-    unless the 'number' is a single digit." Without the second half `1.2.0840` and
-    `1.2.840` are two spellings of one object identifier.
+    Were a zero read before other digits, `1.2.0840` and `1.2.840` would be two spellings
+    of one object identifier.
     """
     return is_ascii_digits(text) and (len(text) == 1 or text[0] != "0")
 
@@ -1101,7 +1100,7 @@ def string_violation(number: int, value: str) -> str | None:
 
 
 def decode_string(tlv: Tlv, *, der: bool = False) -> str:
-    """§8.23 with §8.23.6's "receivers are required to handle all permitted forms"."""
+    """§8.23, and in every form that §8.23.6 leaves to a sender."""
     number = tlv.tag.number
     codec = _STRING_CODECS.get(number)
     if codec is None:
@@ -1110,11 +1109,10 @@ def decode_string(tlv: Tlv, *, der: bool = False) -> str:
         raise Asn1Error(
             "DER forbids the constructed form for character strings (X.690 10.2)", tlv.offset
         )
-    # §8.23.3 encodes every character string "as if it had been declared
-    # [UNIVERSAL x] IMPLICIT OCTET STRING", and §8.14.4's implicit tag replaces only the
-    # OUTERMOST tag -- so §8.7.3.2's recursion runs over an octetstring and its NOTE 2
-    # applies verbatim: the segment tags "are always universal class, number 4". That is
-    # exactly what §8.23.5's own worked example encodes (`3a09 04034a6f6e 04026573`).
+    # §8.23.3 encodes every character string as an OCTET STRING under the implicit tag of
+    # its type, and §8.14.4's implicit tag replaces only the OUTERMOST tag -- so §8.7.3.2's
+    # recursion runs over an octetstring and its NOTE 2 applies: each segment has the tag
+    # universal 4, as §8.23.5 has it.
     octets = tlv.flatten_content(Universal.OCTET_STRING) if tlv.constructed else tlv.content
     return decode_string_octets(number, octets, offset=tlv.offset)
 
@@ -1564,7 +1562,7 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
     return value
 
 
-# --- 8.26 the TIME type and the useful time types ---------------------------------
+# --- 8.26 TIME and the types that are made of it ----------------------------------
 
 #: §8.26.2.2, §8.26.3.2, §8.26.4.2: the contents octets of the three types whose notation has one
 #: width are its digits, so the separators §8.26 removes go back where each stood.

@@ -618,13 +618,13 @@ for name, build in sorted(PROGRAMS.items()):
     module = build()
     open(os.path.join(d, name + ".der"), "wb").write(
         encode_pack(hydrate(module, optimize(module, h, theta))))
-# X.690's own worked examples: the constructed and indefinite forms coverage needs.
+# The values of test_asn1_x690.py: the constructed and indefinite forms coverage needs.
 for name, octets in {
-    "jones_primitive": "1a054a6f6e6573",
-    "jones_indefinite": "3a8004034a6f6e040265730000",
-    "bitstring_constructed": "23800303000a3b0305045f291cd00000",
-    "oid_2_999_3": "0603883703",
-    "sequence_smith": "300a1605536d6974680101ff",
+    "string_primitive": "1a054d6f6f7273",
+    "string_indefinite": "3a8004034d6f6f040272730000",
+    "bitstring_constructed": "2380030300c1a9030304b2700000",
+    "oid_2_999_1400": "060488378a78",
+    "sequence": "300916044c696e640101ff",
 }.items():
     open(os.path.join(d, name + ".bin"), "wb").write(bytes.fromhex(octets))
 ASN1SEED

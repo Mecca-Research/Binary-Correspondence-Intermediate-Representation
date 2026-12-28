@@ -147,10 +147,10 @@ def _spread(text: str) -> str:
 
 _LOAN = TYPES.replace("Loan ::=", "T ::=", 1)
 _LENT_TEXT = (
-    '{"reader":{"given":"Ada","middle":"K","family":"Lind"},"shelf":"Maps","ticket":51,"taken":"20260917",'
+    '{"reader":{"given":"Ada","middle":"K","family":"Lind"},"shelf":"Maps","ticket":83,"taken":"20260917",'
     '"surety":{"given":"Bo","middle":"T","family":"Lind"},"books":['
-    '{"author":{"given":"Cai","middle":"T","family":"Lind"},"printed":"19571111"},'
-    '{"author":{"given":"Dia","middle":"B","family":"Moor"},"printed":"19590717"}]}'
+    '{"author":{"given":"Cai","middle":"T","family":"Lind"},"printed":"18980414"},'
+    '{"author":{"given":"Dia","middle":"B","family":"Moor"},"printed":"19630926"}]}'
 )
 # The same record with each of the six instructions in it.
 _TOLD = """T ::= SET { reader Person, shelf VisibleString, ticket INTEGER, taken Day, surety Person,
@@ -181,9 +181,9 @@ _TOLD_VALUE = {
     "fines": [{"year": "2025", "cents": 40}, {"year": "2026", "cents": 0}],
 }
 _TOLD_TEXT = (
-    '{"reader":["Ada","K","Lind"],"shelf":"Maps","ticket":51,"taken on":"20260917","vouched for by":["Bo","T","Lind"],'
-    '"as":"#","books":[{"author":["Cai","T","Lind"],"printed on":"19571111"},'
-    '{"author":["Dia","B","Moor"],"printed on":"19590717"}],"came by":["12","Quay"],"seal":"AQIDBAX/7oiqzA==",'
+    '{"reader":["Ada","K","Lind"],"shelf":"Maps","ticket":83,"taken on":"20260917","vouched for by":["Bo","T","Lind"],'
+    '"as":"#","books":[{"author":["Cai","T","Lind"],"printed on":"18980414"},'
+    '{"author":["Dia","B","Moor"],"printed on":"19630926"}],"came by":["12","Quay"],"seal":"AQIDBAX/7oiqzA==",'
     '"fines":{"2025":40,"2026":0}}'
 )
 
@@ -248,7 +248,7 @@ _TOLD_ONE = """T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }
 EXAMPLES = (
     Row("A.3", _LOAN, LENT, _LENT_TEXT, (_spread(_LENT_TEXT), _LENT_TEXT.replace(':"M', ':"\\u004d')), (
         (_LENT_TEXT.replace('{"author":{"given":"Dia"', '{author:{"given":"Dia"'), "ECMA-404"),
-        (_LENT_TEXT.replace('"ticket":51', '"ticket":"51"'), "a JSON number (21)"),
+        (_LENT_TEXT.replace('"ticket":83', '"ticket":"83"'), "a JSON number (21)"),
     )),
     Row("A.3", _LOAN, {**LENT, "books": []}, _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + "}", (
         _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + ',"books":[]}',
@@ -742,27 +742,27 @@ ROWS = (
         {"p": {"v": 1}, "q": {"v": True}, "r": {"v": 2}}, '{"p":{"x":1},"q":{"v":true},"r":{"x":2}}', (), (),
         (("T/p.v", Name("x")),)),
     # 32 and 33: a name before a number says nothing, and X.660 has the few that stand alone.
-    Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8571, 1)), '"1.0.8571.1"', (
-        '"iso.standard.8571.application-context(1)"',
-        '"iso(1).standard(0).8571.anything-at-all(1)"',
-        '"iso.0.8571.1"',
-        '"1.standard.8571.1"',
-        '"other(1).name(0).x(8571).y(1)"',
+    Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8601, 1)), '"1.0.8601.1"', (
+        '"iso.standard.8601.calendar-date(1)"',
+        '"iso(1).standard(0).8601.anything-at-all(1)"',
+        '"iso.0.8601.1"',
+        '"1.standard.8601.1"',
+        '"other(1).name(0).x(8601).y(1)"',
     ), (
-        ('"iso.standard.8571.application-context"', "XMLObjectIdentifierValue"),
-        ('"iso.member.8571.1"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.x (1)"', "XMLObjectIdentifierValue"),
-        ('"iso. standard.8571.1"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.X(1)"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.x-(1)"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.x(01)"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.(1)"', "XMLObjectIdentifierValue"),
-        ('"iso standard 8571 1"', "XMLObjectIdentifierValue"),
-        ('"{1 0 8571 1}"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.calendar-date"', "XMLObjectIdentifierValue"),
+        ('"iso.member.8601.1"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.x (1)"', "XMLObjectIdentifierValue"),
+        ('"iso. standard.8601.1"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.X(1)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.x-(1)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.x(01)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.(1)"', "XMLObjectIdentifierValue"),
+        ('"iso standard 8601 1"', "XMLObjectIdentifierValue"),
+        ('"{1 0 8601 1}"', "XMLObjectIdentifierValue"),
         ('"iso.standard..1"', "XMLObjectIdentifierValue"),
         ('""', "XMLObjectIdentifierValue"),
         ('"iso"', "at least two components"),
-        ("[1,0,8571,1]", "a JSON string (32)"),
+        ("[1,0,8601,1]", "a JSON string (32)"),
     )),
     Row("32", "T ::= OBJECT IDENTIFIER", Oid((0, 0, 24, 660)), '"0.0.24.660"', (
         '"itu-t.recommendation.x.660"',

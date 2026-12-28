@@ -604,8 +604,8 @@ FUZZ_RUNS=500000 bash tools/c/fuzz_streampack.sh   # includes the X.690 harness
 bash tools/wsl/check_passes.sh                     # includes the R24 fixture
 ```
 
-Evidence recorded at the time of writing: X.690's own worked examples reproduce
-byte-identically (§8.9 SEQUENCE, §8.14 tagged types, §8.19.4 `{2 999 3}`, §8.20.5
-`{8571 3 2}`, §8.23.5 "Jones" in all three sender's-option forms, §8.6.4.2 BIT STRING
+Evidence recorded at the time of writing: octets worked out by hand clause by clause are
+byte-identical (§8.9 SEQUENCE, §8.14 tagged types, §8.19.4 an OBJECT IDENTIFIER, §8.20.5 a
+RELATIVE-OID, §8.23.5 a character string in all three sender's-option forms, §8.6.4.2 a BIT STRING
 primitive and constructed); the DER projection round-trips all 12 corpus programs; and
 the Python↔C differential agreed on 12 000 mutants across 3 seeds.

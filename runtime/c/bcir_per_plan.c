@@ -129,8 +129,8 @@ bcir_per_status bcir_per_decode_sequence(const uint8_t *data, size_t len,
   if (st != BCIR_PER_OK) return st;
   base_bit = bcir_per_bits_left(&reader);
 
-  /* 18.1: "a single bit shall be added to the field-list in a bit-field of length one" when
-   * the type is extensible. Zero says the value is from the root. */
+  /* 18.1: an extensible type begins with one bit, on its own in the field-list. Zero says
+   * the value is from the root. */
   if (extensible) {
     unsigned bit;
     st = bcir_per_get_bit(&reader, &bit);

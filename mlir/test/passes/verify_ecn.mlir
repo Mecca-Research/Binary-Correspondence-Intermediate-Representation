@@ -223,7 +223,7 @@ bcir.ecn.module @ReplaceAndMore {
 
 // -----
 
-// (14) 23.7.2.4: at most one of IF, IF-ALL and ELSE.
+// (14) 23.7.2.4: IF, IF-ALL and ELSE exclude one another.
 bcir.ecn.module @ConditionAndElse {
   bcir.ecn.class @CInt attributes { base = "#CONDITIONAL-INT" }
   // expected-error@+1 {{R25: ECN object f has both a condition and ELSE}}
@@ -346,9 +346,9 @@ bcir.ecn.module @Constructors {
 
 // -----
 
-// (19) 22.9.2.1: "all identification handles with the same name shall specify the same set of
-// bit positions". Order does not matter -- 22.9.1.6 makes the list a SET, ordered from zero
-// upwards by encoders and decoders alike -- so this trips on the members, not the spelling.
+// (19) 22.9.2.1: a handle's name stands for one set of bit positions in the whole module.
+// Order does not matter -- 22.9.1.6 makes the list a SET, ordered from zero upwards by
+// encoders and decoders alike -- so this trips on the members, not the spelling.
 bcir.ecn.module @HandlePositionsDisagree {
   bcir.ecn.class @A attributes { base = "#INT" }
   bcir.ecn.class @B attributes { base = "#INT" }
@@ -367,9 +367,8 @@ bcir.ecn.module @HandlePositionsDisagree {
 
 // -----
 
-// (20) 22.9.2.3, whose NOTE gives the reason: a decoder "needs to move to the alignment
-// position before looking for the handle", and cannot if two objects disagree about where
-// that is.
+// (20) 22.9.2.3, whose NOTE gives the reason: a decoder goes to the aligned position first
+// and reads the handle there, which it cannot if two objects disagree about where that is.
 bcir.ecn.module @HandleAlignmentDisagrees {
   bcir.ecn.class @A attributes { base = "#INT" }
   bcir.ecn.class @B attributes { base = "#INT" }
@@ -388,11 +387,11 @@ bcir.ecn.module @HandleAlignmentDisagrees {
 
 // -----
 
-// (21) 22.9.1.6: the positions in AT are "a set of integer values", so a repeat puts one bit
+// (21) 22.9.1.6: the positions in AT are a set, so a repeat puts one bit
 // twice into the conceptual handle field.
 bcir.ecn.module @HandleRepeatsAPosition {
   bcir.ecn.class @A attributes { base = "#INT" }
-  // expected-error@+1 {{X.692 22.9.1.6 calls the list in AT "a set of integer values"}}
+  // expected-error@+1 {{R25: ECN object a repeats a handle position}}
   bcir.ecn.object @a attributes {
     encoding_class = @A, space_size = 8 : i64, space_unit = 1 : i64,
     exhibited_handle = "kind", handle_positions = array<i64: 2, 0, 2>,

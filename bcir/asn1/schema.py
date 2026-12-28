@@ -981,12 +981,12 @@ class Primitive(Asn1Type):
     mapping is only consulted for types where it is unambiguous.
 
     Two equivalences make this sound rather than a loose retag:
-      * §8.4 — "the encoding of an enumerated value shall be that of the integer value
-        with which it is associated", so ENUMERATED and INTEGER share contents octets;
-      * §8.23.3 — every restricted character string is encoded "as if it had been
-        declared [UNIVERSAL x] IMPLICIT OCTET STRING", so a `str` can be re-encoded
-        into whichever string type the schema names, with that type's repertoire
-        enforced by `encode_string`.
+      * §8.4 — an enumeration's item is encoded as the integer that it stands for, so
+        ENUMERATED and INTEGER share contents octets;
+      * §8.23.3 — every restricted character string is encoded as an OCTET STRING under
+        the implicit tag of its own type, so a `str` can be re-encoded into whichever
+        string type the schema names, with that type's repertoire enforced by
+        `encode_string`.
     Anything else must map exactly, and a mismatch is an error rather than a coercion.
     """
 
@@ -1237,8 +1237,7 @@ class Row(dict):
 class ObjectSetTable:
     """The ASSOCIATED TABLE of an information object set — X.681 §13.
 
-    §13.1: "Every information object or information object set can be viewed as a table."
-    Columns are the class's fields, rows are its objects. A cell holds a VALUE for a value
+    Columns are the class's fields, rows are the set's objects (§13.1). A cell holds a VALUE for a value
     field and an `Asn1Type` for a type field, which is the whole point: the type-field
     column is a column of types, and selecting a row selects a type.
 
@@ -1330,7 +1329,7 @@ class OpenType(Asn1Type):
     #: The class field this open type IS (`&Type`), i.e. which column of `table` to select.
     field: str | None = None
     #: The referenced components of X.682 10.7's at-notations: the names that lead to each from the
-    #: innermost SEQUENCE or SET with it and this type in it. `("errorCategory",)` for `@errorCategory`.
+    #: innermost SEQUENCE or SET with it and this type in it. `("desk",)` for `@desk`.
     #: Empty for a SimpleTableConstraint, which selects no rows and so cannot resolve to a single type.
     governing: tuple[tuple[str, ...], ...] = ()
     #: The class fields the governing paths correspond to, positionally -- §10.15 requires

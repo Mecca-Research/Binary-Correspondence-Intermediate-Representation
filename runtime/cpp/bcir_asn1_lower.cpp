@@ -5510,8 +5510,8 @@ class Lowerer : public Obj {
     V<const LNode *> nodes = counted([&] { return expanded(x, label, nullptr); }, true);
     return read_items_.emplace(x, run_.pool.make<Items>(nodes, m_)).first->second;
   }
-  // `_hold_referenced`: X.682 10.15 of a referenced component this module writes: the type of a value or value set field of
-  // `cls`, constrained by the object set `held`. That field.
+  // `_hold_referenced`: X.682 10.15 of a referenced component this module writes: its type is that of a field of `cls` that
+  // has a value or a value set, constrained by the object set `held`. That field.
   S hold_referenced(const LNode *item, std::string_view name, const XClass *cls, const XSet *held,
                     std::string_view said) {
     Body body = written_body(item->c1, said, 0, "a field's", nullptr, name, nullptr, true);
@@ -5553,8 +5553,8 @@ class Lowerer : public Obj {
       refuse(cat(m_, {label, ": a table constraint's object set is empty (X.681 12.3, 15.12)"}));
     return held;
   }
-  // `_with_column`: `built`, the type of a value or value set field, whose values are to be in a column of an associated
-  // table (X.682 10.6 b). It rides on `table_values`, never `constraint`: PER does not see it (X.691 10.3.4).
+  // `_with_column`: `built`, the type of a field that has a value or a value set, whose values are to be in a column of an
+  // associated table (X.682 10.6 b). It rides on `table_values`, never `constraint`: PER does not see it (X.691 10.3.4).
   // `related` is what selects the rows of it, where a relation does.
   const Ty *with_column(const Ty *built, const V<Cell> &cells, bool extensible, std::string_view label,
                         const Relation *related = nullptr) {
@@ -9678,9 +9678,7 @@ class Der {
     if (number == 0x1F) {
       if (pos >= data.size()) fail(S("truncated high-tag-number identifier octets", m_), static_cast<long>(start));
       if (static_cast<unsigned char>(data[pos]) == 0x80)
-        fail(S("high-tag-number form has a redundant leading zero group (X.690 8.1.2.4.2 c: bits 7 to 1 of the first "
-               "subsequent octet shall not all be zero)",
-               m_),
+        fail(S("high-tag-number form has a redundant leading zero group (X.690 8.1.2.4.2 c)", m_),
              static_cast<long>(start));
       number = 0;
       for (;;) {

@@ -525,9 +525,9 @@ bcir_asn1_status bcir_asn1_integer(const bcir_asn1_tlv *tlv, int64_t *out) {
   if (!tlv || !out) return BCIR_ASN1_ERR_INVALID;
   if (tlv->constructed) return BCIR_ASN1_ERR_FORM;            /* 8.3.1 */
   if (tlv->content_len == 0u) return BCIR_ASN1_ERR_VALUE;
-  /* 8.3.2: the first octet and bit 8 of the second shall not all be ones nor all
-   * zero -- the rule that makes the encoding minimal, and a BER rule, not a DER
-   * one, so it is enforced on every rail. */
+  /* 8.3.2: a first octet that only repeats the sign of the second is one too many --
+   * the rule that makes the encoding minimal, and a BER rule, not a DER one, so it
+   * is enforced on every rail. */
   if (tlv->content_len > 1u) {
     uint8_t a = tlv->content[0], b = tlv->content[1];
     if (a == 0x00u && (b & 0x80u) == 0u) return BCIR_ASN1_ERR_VALUE;
@@ -568,7 +568,7 @@ bcir_asn1_status bcir_asn1_oid_arcs(const bcir_asn1_tlv *tlv, uint32_t *arcs,
 
   for (i = 0; i < tlv->content_len; ++i) {
     uint8_t octet = tlv->content[i];
-    /* 8.19.2: "the leading octet of the subidentifier shall not have the value 80". */
+    /* 8.19.2: a subidentifier has no leading group of seven zeros. */
     if (!started && octet == 0x80u) return BCIR_ASN1_ERR_VALUE;
     started = 1;
     if (value > (UINT64_MAX >> 7)) return BCIR_ASN1_ERR_VALUE;

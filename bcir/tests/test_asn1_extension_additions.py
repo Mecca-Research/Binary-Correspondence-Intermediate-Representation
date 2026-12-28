@@ -611,9 +611,9 @@ _ORDERED = {
     "N": "SET { a [3] INTEGER (0..255), b CHOICE { x [9] BOOLEAN, y [4] BOOLEAN, ..., z [1] BOOLEAN } }",
     # the root's alternatives are numbered by tag, b before a, and the additions as they are written
     "Q": "CHOICE { a [3] INTEGER (0..255), b [0] BOOLEAN, ..., c [4] BOOLEAN, d [6] BOOLEAN }",
-    # X.691 21's example: e ranks by the tag of j, two CHOICEs down
-    "A": "SET { a [3] INTEGER, b [1] CHOICE { c [2] INTEGER, d [4] INTEGER }, "
-         "e CHOICE { f CHOICE { g [5] INTEGER, h [6] INTEGER }, i CHOICE { j [0] INTEGER } } }",
+    # t ranks by the tag of w, two CHOICEs down, and so before q and p; and y before u, in t
+    "A": "SET { p [7] INTEGER, q [2] CHOICE { r [5] INTEGER, s [6] INTEGER }, "
+         "t CHOICE { u CHOICE { v [4] INTEGER, x [9] INTEGER }, y CHOICE { w [1] INTEGER } } }",
 }  # fmt: skip
 #: A value of each with its COER, unaligned PER and aligned PER.
 _ORDER = (
@@ -625,7 +625,7 @@ _ORDER = (
     ("Q", ("b", True), "80ff", "20", "20"),
     ("Q", ("c", True), "8401ff", "800180", "800180"),
     ("Q", ("d", True), "8601ff", "810180", "810180"),
-    ("A", {"a": 1, "b": ("c", 2), "e": ("i", ("j", 3))}, None, "00818040804040", None),
+    ("A", {"p": 11, "q": ("s", 12), "t": ("y", ("w", 13))}, "8181010d86010c010b", "0086c0430042c0", "00010d80010c010b"),
 )  # fmt: skip
 
 
@@ -634,8 +634,6 @@ def test_the_root_is_sorted_and_the_additions_are_not():
     for name, value, *octets in _ORDER:
         for rule, want in zip(("coer", "uper", "aper"), octets, strict=True):
             encode, decode = _RULES[rule]
-            if want is None:
-                continue
             assert encode(kinds[name], value).hex() == want, (name, rule, value)
             assert decode(kinds[name], bytes.fromhex(want)) == value, (name, rule, value)
     text = encode_xer(kinds["S"], _ORDER[0][1], name="S").decode()

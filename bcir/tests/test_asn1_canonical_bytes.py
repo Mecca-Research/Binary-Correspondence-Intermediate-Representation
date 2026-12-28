@@ -213,7 +213,7 @@ def test_canonical_oer_refuses_a_component_encoded_at_its_default() -> None:
 def test_der_real_is_base_two_with_an_odd_mantissa() -> None:
     """§11.3.1's NOTE says why: {M, 2, E} and {M/2^n, 2, E+n} are the SAME real value.
 
-    Without "M is either 0 or is odd" a value has unboundedly many encodings. `0903800102`
+    If an even M were taken, a value would have unboundedly many encodings. `0903800102`
     and `0903800201` are both 4.0, and both were accepted.
     """
     assert _der("0903800101") == 2.0, "the canonical spelling still decodes"
@@ -309,8 +309,8 @@ def test_a_constructed_string_segment_must_be_the_same_type() -> None:
     """§8.23.3 makes a character string `[UNIVERSAL x] IMPLICIT OCTET STRING`.
 
     §8.14.4's implicit tag replaces only the OUTERMOST tag, so §8.7.3.2's recursion runs
-    over an octetstring and its NOTE 2 holds verbatim: the segment tags "are always
-    universal class, number 4". §8.23.5's own worked example encodes exactly that.
+    over an octetstring and its NOTE 2 holds: each segment has the tag universal 4, as
+    §8.23.5 has it.
 
     The unchecked flatten concatenated any child's contents, so an INTEGER segment's
     contents octet became a character — and `to_der` then re-emitted it as a valid
@@ -318,11 +318,11 @@ def test_a_constructed_string_segment_must_be_the_same_type() -> None:
     whose repertoire forbids them.
     """
     for hexs in (
-        "1a054a6f6e6573",  # primitive
-        "3a0904034a6f6e04026573",  # 8.23.5's constructed-definite
-        "3a8004034a6f6e040265730000",
+        "1a054d6f6f7273",  # primitive
+        "3a0904034d6f6f04027273",  # constructed-definite
+        "3a8004034d6f6f040272730000",
     ):  # ... and indefinite
-        assert decode_string(decode_one(bytes.fromhex(hexs))) == "Jones", hexs
+        assert decode_string(decode_one(bytes.fromhex(hexs))) == "Moors", hexs
 
     for hexs, why in (
         ("3a03020105", "an INTEGER segment"),

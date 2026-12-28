@@ -286,8 +286,8 @@ def measure_one(candidate: Candidate, kind: Asn1Type, value, *, repeats: int = 5
 def _equivalent(decoded, original) -> bool:
     """Round-trip equality, allowing for what an encoding rule is permitted to change.
 
-    Two things are legitimately not preserved. A SET OF is unordered (X.680 §28.3 NOTE 2:
-    "Encoding rules are not required to preserve the order of these values"), so a canonical
+    Two things are legitimately not preserved. A SET OF is unordered, and no encoding rule
+    need keep the order its items were given in (X.680 §28.3 NOTE 2), so a canonical
     rule that sorts has not lost anything. And a decode may add the `<name>.resolved`
     enrichment for an open type, which is information gained rather than a difference.
     """

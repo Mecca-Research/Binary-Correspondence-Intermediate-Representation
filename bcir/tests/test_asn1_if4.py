@@ -379,8 +379,8 @@ def test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback()
 
 
 def _extended_spelling(name: str, value, variant) -> bytes:
-    """The extension bit set, then the unconstrained form of `value` (X.691 §13.1 and the SIZE
-    clauses' "as if there was no effective size constraint"): what an encoder writes for a value
+    """The extension bit set, then the unconstrained form of `value` (X.691 §13.1, and the SIZE
+    clauses, which count such a one as if it had no SIZE): what an encoder writes for a value
     OUTSIDE the root, here spelling one inside it."""
     writer = per.BitWriter(variant)
     writer.put_bit(1)
@@ -448,7 +448,7 @@ def test_a_size_at_or_past_64k_is_held_on_both_sides():
 
 
 def test_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other():
-    """X.696 §13.2.2 and §13.3.3: "all the unused bits shall be set to 0", which is a rule of both:
+    """X.696 §13.2.2 and §13.3.3: the bits left over in the last octet are zeros, under both rules:
     clause 31.6 leaves BASIC-OER a NamedBitList's trailing 0 bits and nothing after the last bit."""
     types = _types()
     for name, clause, octets, bits in (

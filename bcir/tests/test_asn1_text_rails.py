@@ -8,10 +8,9 @@ non-ASCII digit never reaches `int()` there; `decode_utctime` refuses `١٢٣٤�
 the ASCII decode and never consults its `\\d` regex. In a text rail there is no such earlier
 gate, and `str.isdigit()`, `re`'s `\\d` and `int()` are all Unicode-aware.
 
-X.680 does not leave this open to interpretation. §12.26 spells an arc out as "an
-arbitrarily long sequence of ISO/IEC 10646 characters **in the range 0 (DIGIT ZERO) to 9
-(DIGIT NINE)**", and adds that it "shall not commence with a 0 (DIGIT ZERO) character unless
-it has only a single character".
+X.680 does not leave this open to interpretation. §12.26 names the characters of an arc one
+by one, **DIGIT ZERO to DIGIT NINE** of ISO/IEC 10646 and no other, and lets a zero stand
+first only where it stands alone.
 
   * X.680 §19.9  — `<S>٤٢</S>` decoded to the INTEGER 42 (`str.isdigit()`).
   * X.680 §12.9  — the same for a realnumber.

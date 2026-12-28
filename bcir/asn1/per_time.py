@@ -1,11 +1,10 @@
 """X.691 32: the useful time types (X.680 38.4) in PER.
 
-PER encodes a DATE, a TIME-OF-DAY, a DATE-TIME or a DURATION "as if the type ... had been
-replaced by the type specified in" its row of Table 2 (§32.1.2): a SEQUENCE of small integers,
-defined in an environment of AUTOMATIC TAGS (§32.1.4). Those types are written here as the
-schema objects they are, so PER's own encoder and decoder carry them in both variants, and this
-module says only which value each component takes, and which component values no time has
-(`TimeRules`, which OER's rows share: `oer_time`).
+PER encodes a DATE, a TIME-OF-DAY, a DATE-TIME or a DURATION as a value of the type that Table 2
+has in its row (§32.1.2): a SEQUENCE of small integers, whose tags are automatic (§32.1.4). Those
+types are written here as the schema objects they are, so PER's own encoder and decoder carry them
+in both variants, and this module says only which value each component takes, and which component
+values no time has (`TimeRules`, which OER's rows share: `oer_time`).
 
 TIME itself is not here. Its rows are chosen by the property settings of X.680 38, which this
 compiler does not model, and it is refused by name (`values.time_violation`).

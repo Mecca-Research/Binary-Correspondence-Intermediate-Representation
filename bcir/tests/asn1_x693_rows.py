@@ -298,19 +298,19 @@ _STRINGS = (
 _NAMES = (
     # 9.8 with X.680 32.3 to 32.10: a number, a name with its number, which says no more, or alone a name that X.660
     # gives the arc.
-    Row("9.8", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8571, 1)), "1.0.8571.1", (
-        "iso.standard.8571.application-context(1)",
-        "iso(1).standard(0).8571.anything-at-all(1)",
-        "iso.0.8571.1",
-        " 1.0.8571.1\n",
-        "other(1).name(0).x(8571).y(1)",
+    Row("9.8", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8601, 1)), "1.0.8601.1", (
+        "iso.standard.8601.calendar-date(1)",
+        "iso(1).standard(0).8601.anything-at-all(1)",
+        "iso.0.8601.1",
+        " 1.0.8601.1\n",
+        "other(1).name(0).x(8601).y(1)",
     ), (
         *_each(
             "is no component of an XMLObjectIdentifierValue",
-            "iso.standard.8571.application-context", "iso.member.8571.1", "1.0.8571.x (1)", "1. 0.8571.1", "1.0.8571.X(1)",
-            "1.0.8571.01", "1.0.8571.", "1..8571.1", "1 0 8571 1", "1.0.8571.x(01)", "1.0.8571.\u0661", "", "1,0,8571,1",
+            "iso.standard.8601.calendar-date", "iso.member.8601.1", "1.0.8601.x (1)", "1. 0.8601.1", "1.0.8601.X(1)",
+            "1.0.8601.01", "1.0.8601.", "1..8601.1", "1 0 8601 1", "1.0.8601.x(01)", "1.0.8601.\u0661", "", "1,0,8601,1",
         ),
-        ("1.0.8571.<x/>", _TEXT_ALONE),
+        ("1.0.8601.<x/>", _TEXT_ALONE),
         *_each("OBJECT IDENTIFIER", "1", "3.1", "1.40"),
     )),
     # And the arcs that always have their number: two of X.660 A.3.2, and those beneath a later name of the root's (A.6.2).
@@ -324,8 +324,8 @@ _NAMES = (
         ("itu-t.r-recommendation.24.660", "written with its number, r-recommendation(5) (X.660 A.3.2)"),
         ("itu-t.data.24.660", "written with its number, data(9) (X.660 A.3.2)"),
     )),
-    Row("9.9", "T ::= RELATIVE-OID", RelativeOid((8571, 3, 2)), "8571.3.2", ("8571.pci(3).2", " 8571.3.2"), _each(
-        "is no component of an XMLRelativeOIDValue", "iso.3.2", "8571.03.2", "8571. 3.2", "",
+    Row("9.9", "T ::= RELATIVE-OID", RelativeOid((8601, 3, 2)), "8601.3.2", ("8601.pci(3).2", " 8601.3.2"), _each(
+        "is no component of an XMLRelativeOIDValue", "iso.3.2", "8601.03.2", "8601. 3.2", "",
     )),
     # X.680 34.3 and 35.3: solidi and labels, which are items apart and may have white-space between them (12.1.4).
     Row("X.680 34.3", "T ::= OID-IRI", "/ISO/Reg-Auth", "/ISO/Reg-Auth", (

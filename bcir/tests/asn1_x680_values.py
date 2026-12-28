@@ -317,7 +317,7 @@ COMPONENTS = (
         ((("x", 1), YES), (("x", 2), NO), (("y", True), YES), (("y", False), NO)),
     ),
     (
-        "51.8.9: a constraint on the value of an alternative that is not chosen says nothing",
+        "51.8.9: what constrains the value of an alternative says nothing where another is chosen",
         f"A ::= {_XYZ} (WITH COMPONENTS {{..., x (1)}})",
         "A",
         ((("x", 1), YES), (("x", 2), NO), (("y", False), YES)),

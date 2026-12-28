@@ -289,6 +289,19 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the records that the ASN.1 tests write, and the sentences beside the code, are our own**
+  (`bcir/tests/asn1_loan.py`, `bcir/asn1/`, `runtime/`).
+  - **The records.** The tests of PER, OER, XER, JER, DER and the selection had modules, values and octets of the
+    recommendations' annexes. They have a library's record now, in `asn1_loan.py`, with the same structure: unconstrained,
+    constrained, extensible, and with version brackets, IMPLICIT and EXPLICIT tags and a SET in another order than its
+    tags. Where a printed octet count was the witness, there are the octets that two implementations of others write
+    (asn1tools, and Erlang's compiler where it reads the notation), or octets put together clause by clause.
+  - **The sentences.** Comments, docstrings, messages and documents of the ASN.1 rails quoted the recommendations. They
+    say what holds in our own words, with the clause. What functions as notation stays: reserved words, the useful
+    classes and types of X.680 and X.681, object identifiers and titles. The ECN files follow.
+  - **One of them was wrong.** `tlv.py` said that the segments of a constructed character string carry the string's own
+    tag. They carry OCTET STRING's, universal 4 (X.690 8.7.3.2 NOTE 2, 8.23.3), and that is what the code holds them to.
+
 - **2026-12-28 — IF-4, PORT-9: an XML document calls a type what the notation calls it, on both front ends**
   (`bcir/asn1/{xer,schema,tool}.py`, `bcir/frontends/asn1/{lower,corpus}.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
   - **Where no identifier names a value its type does**: an item of a list (X.680 26.10), what a string contains (22.11,

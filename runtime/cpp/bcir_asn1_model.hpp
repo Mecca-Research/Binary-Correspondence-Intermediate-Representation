@@ -2083,7 +2083,7 @@ inline bool permits_value(const Con *c, const Val *v, Pool &pool) {
     default: return admits(c, [&](const AnyOf &any) { return any.has_other(v, pool); }, one, pool);
   }
 }
-// `outside_root`: the first value `later` names that is not in the extension root of the type it is applied to, which has the
+// `outside_root`: the first value `later` names that the root of the type it is applied to does not have, which has the
 // constraint `parent`, if any that says something here, and among its additions only what `added` says (X.680 50.8, 50.10,
 // 50.11).
 template <class Added> const Val *outside_root(const Con *parent, const Con *later, Added &&added, Pool &pool) {

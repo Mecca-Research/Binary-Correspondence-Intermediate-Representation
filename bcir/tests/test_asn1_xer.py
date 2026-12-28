@@ -64,18 +64,18 @@ def _refuses(action, needle: str) -> None:
 _CXER = (
     "<Loan>"
     "<reader><given>Ada</given><middle>K</middle><family>Lind</family></reader>"
-    "<ticket>51</ticket>"
+    "<ticket>83</ticket>"
     "<shelf>Maps</shelf>"
     "<taken>20260917</taken>"
     "<surety><given>Bo</given><middle>T</middle><family>Lind</family></surety>"
     "<books>"
     "<Book>"
     "<author><given>Cai</given><middle>T</middle><family>Lind</family></author>"
-    "<printed>19571111</printed>"
+    "<printed>18980414</printed>"
     "</Book>"
     "<Book>"
     "<author><given>Dia</given><middle>B</middle><family>Moor</family></author>"
-    "<printed>19590717</printed>"
+    "<printed>19630926</printed>"
     "</Book>"
     "</books>"
     "</Loan>"
@@ -89,14 +89,14 @@ _BASIC = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t<family>Lind</family>
 \t</reader>
 \t<shelf>Maps</shelf>
-\t<ticket> 51 </ticket>
+\t<ticket> 83 </ticket>
 \t<taken>20260917</taken\t>
 \t<surety><given>Bo</given><middle>T</middle><family>Lind</family></surety>
 \t<books>
 \t\t<Book> <author>
 \t\t\t<given>Cai</given><middle>T</middle><family>Lind</family>
-\t\t</author> <printed>19571111</printed> </Book>
-\t\t<Book> <printed>19590717</printed> <author>
+\t\t</author> <printed>18980414</printed> </Book>
+\t\t<Book> <printed>19630926</printed> <author>
 \t\t\t<given>Dia</given><middle>B</middle><family>Moor</family>
 \t\t</author> </Book>
 \t</books>
@@ -118,8 +118,8 @@ def test_a_record_is_the_elements_that_its_types_name():
     assert decode_xer(_CXER, kind, **named) == LENT
     # Each element has its name twice and five characters beside it, and the rest is values.
     tags = sum(times * (2 * len(name) + 5) for name, times in _ELEMENTS.items())
-    values = len("Ada K Lind 51 Maps 20260917 Bo T Lind".replace(" ", ""))
-    values += len("Cai T Lind 19571111 Dia B Moor 19590717".replace(" ", ""))
+    values = len("Ada K Lind 83 Maps 20260917 Bo T Lind".replace(" ", ""))
+    values += len("Cai T Lind 18980414 Dia B Moor 19630926".replace(" ", ""))
     assert (tags, values, len(_CXER)) == (403, 61, 464)
 
 
@@ -128,7 +128,7 @@ def test_a_sender_of_basic_xer_has_the_order_of_the_definition_and_white_space()
     rail's encoder has the type's order of the first and the value's of the others, and leaves a DEFAULT out."""
     kind, named = _loan()
     basic = encode_xer(kind, LENT, rules=BASIC, **named).decode()
-    ticket, shelf = "<ticket>51</ticket>", "<shelf>Maps</shelf>"
+    ticket, shelf = "<ticket>83</ticket>", "<shelf>Maps</shelf>"
     assert basic == _CXER.replace(ticket + shelf, shelf + ticket)
     for text in (basic, _BASIC, _CXER):
         assert decode_xer(text, kind, rules=BASIC, **named) == LENT

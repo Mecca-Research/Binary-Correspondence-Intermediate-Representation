@@ -61,12 +61,12 @@ rule.
 | X.682 | 8824-3:2021 | Constraint specification | **built**, and held to the text clause by clause (`bcir/tests/asn1_x682_rules.py`) — table and component relation constraints (cl. 10), on open types and on value fields, with the component each at-notation names; user-defined ones and what their parameters name (cl. 9); contents constraints with the rules that ENCODED BY names (cl. 11). What is read beyond the standard, what is refused by name, and what each codec makes of them are in LangRef §17.3 |
 | X.683 | 8824-4:2021 | Parameterization | **built**, and held to the text clause by clause (`bcir/tests/asn1_x683_rules.py`) — parameterized types, values, value sets, classes, objects and object sets, the rules of cl. 8 on the templates themselves, every kind of dummy (type, value, value set, class, object, object set) substituted lexically, actuals of every form, and §9.8's templates of another module with the actual's names and tagging environment. What is read beyond the standard, and the bound of 64 nested instances, are in LangRef §17.3 |
 | X.690 | 8825-1:2021 | BER / CER / DER | **built** (DER out, BER in; CER by design excluded) |
-| X.691 | 8825-2:2021 | PER | **built** (CANONICAL-PER out, BASIC-PER in; both variants; validated against Annex A.1–A.4) |
+| X.691 | 8825-2:2021 | PER | **built** (CANONICAL-PER out, BASIC-PER in; both variants; held to the octets that other implementations write) |
 | X.692 | 8825-3:2021 | ECN | **parts 1, 2 and 3 built** — class/object/object-set model (cl. 9-18), EDM/ELM, the seven built-in BER/PER object sets; and [`ecn_user.py`](../bcir/asn1/ecn_user.py) for the user-defined half (cl. 19-25): bit-level encoding spaces, justification, `#PAD`, stated transmission order, `INT-TO-INT`/`INT-TO-BITS` `#TRANSFORM`s and `#OUTER`. The §6 gate's reopening condition is **met and executed** — see section G. Part 3 adds [`ecn_syntax.py`](../bcir/asn1/ecn_syntax.py): clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module, with [`BCIR-FrameHeader.ecn`](../bcir/asn1/BCIR-FrameHeader.ecn) reproducing the gate's octets from text, and a canonical serialization so an ECN specification can finally be hashed. §21.3/§22.3/§22.8's determinants, §21.11's range conditions, §22.12's bit reversal and §22.1's replacement semantics are all built, and ECN is on the law rail as **R25** (`bcir.ecn.*`, statically decidable X.692 rules citing 43 distinct subclauses, 27 of them fixture-pinned). Clause 24's nineteen transforms, §22.7's repetition, the string/null/tag categories, and the constructor categories (§23.1 alternatives, §23.11 optionality, §22.9 identification handles, §22.5/§22.6 determination, §22.10 concatenation order) are all built. §22.11's contained types and §21.3.6/§21.5.6/§21.7.8's `container` determination are built too, clause 19's six value mappings are in [`ecn_mapping.py`](../bcir/asn1/ecn_mapping.py), and clause 12's encoding link module with clause 13's application-point algorithm is in [`ecn_link.py`](../bcir/asn1/ecn_link.py) — which retires the `AUXILIARY` and `BOUNDS` stated deviations by deriving both from the link rather than declaring them. Annex C's parameterization — X.683 as ECN rewrites it, `{<`/`>}` delimiters and all — is in [`ecn_param.py`](../bcir/asn1/ecn_param.py), together with §22.1.2's rules on the definitions a `REPLACE` names and §17.5.17's breadth-first `ComponentIdList` scan; C.2's three parameterized assignments now parse from module text and reach the digest. §17.5.1's `EncodeStructure` — the `ENCODE STRUCTURE { <field> <object>, ... } WITH <set>` object body that names an encoding per component — is in [`ecn_encode.py`](../bcir/asn1/ecn_encode.py) and readable from module text. §16.5's `OPTIONAL-ENCODING` marker with its `#OPTIONAL` objects, and §16.3's `AlternativesStructure` with its `#ALTERNATIVES` objects, are both readable. §22.1's `REPLACE` defined syntax reads from module text too, so a replacement is a specification rather than a Python assembly, and `_UNSUPPORTED_KEYWORDS` is down to one row. **A module now declares more than one encoding structure** — `EcnModule.structures` holds a `Structure` each — which made §22.1.2.7's `INSERT AT HEAD` readable from text, and §16.2.1's nested structures parse and reach the digest under their path, and §16.2.1's nested structures parse, reach the digest under their path and **encode at their own level** (§16.5.6). §23.14's `#CONDITIONAL-REPETITION`, §23.2's `#BITS`, §23.9's `#OCTETS`, §18.1's encoding object sets, §22.11's `CONTENTS-ENCODING` and §16.4's `RepetitionStructure` all read from module text, at `SYNTAX_VERSION` 13, and `_UNSUPPORTED_KEYWORDS` holds no unbuilt group at all. Clause 21.7's eight repetition-space determinations are complete with §21.7.6/§21.7.7's per-element continuation flag, and clause 22's five replacement actions with §22.1.1.7 e)'s second group. <!-- claim: ecn-refusal-list-empty --><!-- claim: r25-covers-parameterization -->**No refusal remains.** R25's law-rail coverage of Annex C parameterization landed with `bcir.ecn.parameterized`, the operation that carries a dummy parameter — this row used to say the ECN dialect had `ecn.module`, `.class`, `.structure`, `.field`, `.object` and `.condition` and nothing for a parameter, which stopped being true when that op was added and is corrected here |
 | X.693 | 8825-4:2021 | XER | **built** — BASIC-XER and CXER, each out and in: clauses 8 and 9, with the parts of X.680, X.681 and X.691 that they lean on, held to the standard clause by clause by [`asn1_x693_rows.py`](../bcir/tests/asn1_x693_rows.py); EXTENDED-XER by design excluded (§9.2) |
 | X.694 | 8825-5:2021 | Mapping W3C XML Schema into ASN.1 | out of scope (see §7) |
 | X.695 | 8825-6 | Registration of PER encoding instructions | follows X.691 |
-| X.696 | 8825-7:2021 | OER | **built on both rails** (COER out, BASIC-OER in; validated against Annex A). [`bcir_oer.c`](../runtime/c/bcir_oer.c) is the C twin of the decoding half — schema-directed, because §6.2 leaves no choice — with dual-rail parity, a `#oer` gate at `-O0 == -O3`, and the twelfth fuzz target |
+| X.696 | 8825-7:2021 | OER | **built on both rails** (COER out, BASIC-OER in; held to octets put together by hand). [`bcir_oer.c`](../runtime/c/bcir_oer.c) is the C twin of the decoding half — schema-directed, because §6.2 leaves no choice — with dual-rail parity, a `#oer` gate at `-O0 == -O3`, and the twelfth fuzz target |
 | X.697 | 8825-8:2021 | JER | **built** — clauses 20-41, the §7.2 constraint visibility rules, and the encoding instructions of cl. 14-19 (ARRAY, BASE64, NAME, OBJECT, TEXT, UNWRAPPED) with clause 13 precedence and their restrictions, held to the standard clause by clause by [`asn1_x697_rows.py`](../bcir/tests/asn1_x697_rows.py); X.697 registers NO canonical variant (§42.2), so the canonical profile is BCIR's own and carries no OID; the cl. 10-11 assignment syntax (X.680 surface) excluded. Bounded J1 oracle in `jer_bounded.py`: §4.3 limits, canonical-byte validation, framing and structured diagnostics — see [the JER compilation roadmap](BCIR_ASN1_JSON_ROADMAP.md) |
 
 Sizes, as a rough effort signal (converted spec text, lines): X.681 1 125 · X.682 345 ·
@@ -81,7 +81,7 @@ the suite by a factor of three, and §0 is why it is nevertheless the destinatio
   fuzzed under ASan/UBSan, dual-rail differentialed over 12 000 mutants.
 - The `BCIR-StreamPack` module and its **additive** DER projection, with the A1–A4 laws.
 - X.691 PER on the oracle rail (`bcir/asn1/per.py`), ALIGNED and UNALIGNED, validated
-  byte-identically against all four of the standard's own Annex A vectors in both
+  byte-identically against what other implementations write for whole records in both
   variants, plus a freestanding C twin of clause 11 (`runtime/c/bcir_per.{h,c}`)
   differentialed against it and fuzzed under ASan/UBSan.
 - The `BCIR-ArtifactBundle` module and additive DER/COER/CANONICAL-PER projection. It preserves the
@@ -142,8 +142,8 @@ Two hard dependencies, both from the standards rather than from BCIR:
   fewest bits its constraint permits. Without X.682, PER degenerates to
   worst-case-width encoding and is pointless.
 - **ECN cannot be built before there is more than one encoding to control.** ECN
-  composes encoding objects, and its built-in object sets are "all the variants of BER
-  and PER" (X.692 §9.5.3). With only DER in hand there is nothing to compose.
+  composes encoding objects, and its built-in object sets are those of BER and PER
+  (X.692 §9.5.3). With only DER in hand there is nothing to compose.
 
 ## 4. The phases
 
@@ -214,7 +214,7 @@ encoding *from* a constraint. X.682's own three forms are now built on top:
 * **Table and component relation constraints** (cl. 10) — see phase F above; this is the
   half that resolves open types.
 * **User-defined constraints** (cl. 9) — `CONSTRAINED BY {...}` is recorded and never
-  consulted by an encoder. §9 NOTE 1 calls it "a special form of ASN.1 comment" and X.691
+  consulted by an encoder. §9 NOTE 1 takes it for a comment of a kind, and X.691
   §10.3.3 makes it not PER-visible. What its parameters name has to exist (§9.3).
 * **Contents constraints** (cl. 11) — `CONTAINING Type [ENCODED BY oid]`. Unlike a value-set
   constraint this one says what the contents octets *are*, so it is modelled rather than
@@ -248,9 +248,10 @@ reader skip an addition it does not know) and the *constraint* marker
 (§13.1/§17.3/§20.4/§30.4, where one bit says which side of the extension root a value fell
 on and the root's own bounds supply the width).
 
-**Validated byte-identically against all four Annex A records in both variants** — A.1
-(unconstrained, 94/84 octets), A.2 (subtype constraints, 74/61), A.3 (extension markers,
-83/65) and A.4 (extension addition groups, 8/8). That corpus paid for itself three times:
+**Validated byte-identically against other implementations over whole records in both
+variants** (`bcir/tests/asn1_loan.py`) — one value unconstrained (79/71 octets), with subtype
+constraints (59/48) and with extension markers (67/52), and three of a type with extension
+addition groups. Records like these paid for themselves three times:
 it found that serial constraint application was dropping the inner permitted alphabet, that
 X.680 §50.11 *erases* a parent's extension marker under serial application, and that a
 version bracket inside a CHOICE is presentational only (§23.8 NOTE).
@@ -286,8 +287,8 @@ appendix once PER lands.
 ### D. X.696 OER + DER→native fast path · **BUILT**
 
 > **Status: delivered, both halves.** OER is `bcir/asn1/oer.py` (BASIC-OER +
-> CANONICAL-OER, clauses 8–32), validated **byte-for-byte against the standard's own
-> Annex A worked example** (95 octets). The DER→native fast path is
+> CANONICAL-OER, clauses 8–32), validated **byte-for-byte against a whole record put
+> together by hand** (80 octets). The DER→native fast path is
 > `runtime/c/bcir_asn1_streampack.{h,c}`, wired into `check_runtime.sh` and fuzzed as the
 > eighth trust boundary. Measured on the corpus: OER is **76.4 %** of DER and **41.6 %**
 > of the native format.
@@ -306,15 +307,14 @@ reconstruction twice.
 No dependency on constraints (OER's canonical variant, COER, is well-defined without
 them), so this can run in parallel with B/C.
 
-**How the OER half was validated.** X.696 Annex A carries a complete worked example — a
-personnel record, 95 octets, with a per-field commentary. That fixture is transcribed into
-`bcir/tests/test_asn1_oer.py` and the encoder reproduces it byte for byte. This matters
-more than a round-trip test: a round trip passes just as happily when the encoder and
+**How the OER half was validated.** `bcir/tests/test_asn1_oer.py` has a whole record, 80
+octets, put together by hand field by field, and the encoder writes it byte for byte. This
+matters more than a round-trip test: a round trip passes just as happily when the encoder and
 decoder share the same wrong assumption about the length determinant, the SEQUENCE
 preamble bitmap or the SEQUENCE OF quantity field, which is exactly the failure mode an
-implementation written from recollection produces. Annex A also happens to exercise the
+implementation written from recollection produces. The record also exercises the
 three rules most easily got wrong — SET components in canonical tag order (§18.2, and the
-record's `name` is `[APPLICATION 1]`, sorting ahead of `title`'s `[0]`), the presence
+record's `ticket` is `[APPLICATION 2]`, sorting ahead of `shelf`'s `[0]`), the presence
 bitmap (§16.2.3), and the quantity field, which is a length determinant followed by the
 count rather than a bare count (§17.2).
 
@@ -365,15 +365,15 @@ hardware access rather than on design (§5.1).
 ### F. X.681 information objects + X.683 parameterization · **BUILT**
 
 **Built.** Classes with WITH SYNTAX; objects in both DefaultSyntax (`{&f v, ...}`) and
-DefinedSyntax (`{"A" 1 INTEGER}`, matched against the class's syntax list including its
+DefinedSyntax (`{ "R" 4 INTEGER }`, matched against the class's syntax list including its
 literal words); object sets with union, reference splicing and the §12.3 extension marker;
 and the **associated table** of clause 13 — rows are objects, columns are class fields, and
 a type field's column is a column of *types*.
 
 That last point is what the whole chapter is for. X.682 §10.19/§10.20 select a row from the
 values of sibling components, and a selected row names the type an open type's octets
-actually are. `bcir/tests/test_asn1_objects.py` carries X.682 clause 10's own worked example
-(ERROR-CLASS / ErrorSet / ErrorReturn) plus the X.509-shaped `AttributeTypeAndValue`.
+actually are. `bcir/tests/test_asn1_objects.py` carries a library's notices, each told by its
+desk and its number, plus the X.509-shaped `AttributeTypeAndValue`.
 
 Resolution is an **enrichment, not a replacement**: the octets stay exactly as they arrived
 and the decoded value appears alongside them under `<name>.resolved`. An unmatched row
@@ -1339,7 +1339,7 @@ reproduces today's DER exactly (the degenerate case, pinning that nothing regres
 >
 > **Measurement status (`bcir/asn1/selection.py`).** Two of the three hold today. The
 > no-budget case reproduces DER exactly, and the bandwidth case selects
-> CANONICAL-PER-UNALIGNED at 84 octets against DER's 136 — decided by arithmetic, so it
+> CANONICAL-PER-UNALIGNED at 71 octets against DER's 120 — decided by arithmetic, so it
 > holds on every host. **The decode-latency case does not select OER on the Python
 > oracle**, and the reason is an implementation artifact rather than a property of the
 > rules: JER decodes through `json.loads`, which is C, while COER decodes through pure
@@ -1415,9 +1415,9 @@ ECN work run here unimpeded. The blocked set is exactly *measurement* and *devic
   exactly one object identifier and defines **no canonical variant at all**, so the
   candidate is BCIR's own profile and carries no OID. The measurement now exists
   (`bcir/asn1/selection.py`, recorded by `bcir/tests/test_asn1_selection.py`); on the
-  X.691 Annex A.1 record the five legal encodings span **84 to 385 octets, a 4.6× spread**,
-  and a bandwidth-capped objective selects UNALIGNED PER at **61.8% of DER** with no
-  user-defined encoding class involved. On Annex A.2 the same value falls to 61 octets
+  record of `asn1_loan.py` the five legal encodings span **71 to 318 octets, a 4.5× spread**,
+  and a bandwidth-capped objective selects UNALIGNED PER at **59.2% of DER** with no
+  user-defined encoding class involved. With constrained types the same value falls to 48 octets
   because constraints are PER-visible and, per §7.2.2 l), invisible to JER. That is the
   win the gate asks about. ECN's built-in object sets are sufficient for the current
   thesis; user-defined encoding classes remain closed unless a measured workload proves
@@ -1479,9 +1479,9 @@ sentence in a standard rather than a preference.
 |---|---|---|---|---|
 | **BER** | X.690 | in | complete for the supported type surface | — |
 | **DER** | X.690 | **out** | complete | — |
-| **BASIC-PER** aligned + unaligned | X.691 | in | complete, on the oracle and in the generated C (`cgen.generate(..., basic=True)`); validated against Annex A.1–A.4; `per.py` lists with their clauses the spellings that a reader takes | — |
+| **BASIC-PER** aligned + unaligned | X.691 | in | complete, on the oracle and in the generated C (`cgen.generate(..., basic=True)`); held to what other implementations write for whole records; `per.py` lists with their clauses the spellings that a reader takes | — |
 | **CANONICAL-PER** aligned + unaligned | X.691 | **out** | complete | — |
-| **BASIC-OER** | X.696 | in | complete; validated against Annex A | — |
+| **BASIC-OER** | X.696 | in | complete; held clause by clause to octets worked by hand | — |
 | **CANONICAL-OER** | X.696 | **out** | complete, both rails; `bcir_oer.c` is the schema-directed C twin | — |
 | **BASIC-XER** | X.693 | in | complete: clause 8, and what it takes from X.680, X.681 and X.691 (`asn1_x693_rows.py`), against a peer of its own over random schemas (`test_asn1_xer_peer.py`) | — |
 | **CXER** | X.693 | **out** | complete: clause 9; its decoder reads the one text that the encoder has for a value | — |
@@ -1501,7 +1501,7 @@ new frontend is implemented.
 | **CER** | X.690 | **exclude** | CER and DER are both canonical subsets of BER differing in one axis: CER uses indefinite-length constructed form for large values, DER definite. DER is the one security-critical infrastructure actually uses (X.509, CMS, PKCS). Emitting both canonical forms would give one abstract value two certified spellings with no selection criterion to choose between them — which is the *opposite* of what a digest is for. BER-in already accepts anything a CER encoder produces. |
 | **EXTENDED-XER** | X.693 cl. 8+ | **exclude** | E-XER exists to make ASN.1 emit an author-chosen XML vocabulary — attributes, element renaming, list forms, arbitrary namespaces. It is a *presentation* mapping, and its output is XML whose shape is chosen by encoding instructions rather than derived from the type. BCIR selects encodings by cost against a budget; E-XER's degrees of freedom are aesthetic, so there is nothing to optimize and a great deal to verify. BASIC-XER + CXER already cover the machine-readable case. |
 | **GSER** | IETF RFC 3641 (+ 3642, 4792) | **exclude** | RFC 3641 states GSER "does not necessarily enable the exact octet encoding of certain string types to be reconstructed" and "MUST NOT be used to re-encode values whose original binary encoding must be recoverable". BCIR's *canonical-or-excluded* law forbids selecting an encoding for emission when the encoding is not canonical; a rule that cannot round-trip its own input cannot be a certified artifact. GSER is a human-readable directory-debugging format and BCIR already has one of those in JER. |
-| **RXER** | IETF RFC 4910/4911 | **exclude** | **Experimental** status, published 2007, no deployed base BCIR targets, and its purpose — robustness against unknown XML elements in an XML-enabled directory — is a schema-evolution story that ASN.1 extensibility markers plus X.691 Annex A.3/A.4 already handle on the rails that are built. |
+| **RXER** | IETF RFC 4910/4911 | **exclude** | **Experimental** status, published 2007, no deployed base BCIR targets, and its purpose — robustness against unknown XML elements in an XML-enabled directory — is a schema-evolution story that ASN.1's extension markers and version brackets already handle on the rails that are built. |
 | **BACnet encoding** | ASHRAE 135 | **exclude** (revisit only with a workload) | BACnet's application-layer encoding is ASN.1-*flavoured* — it borrows tag/length/value shape — but it is defined by ASHRAE, not ITU-T, and its tagging is not X.690's. Supporting it is writing a *new* codec against a building-automation standard, not covering more of ASN.1. Reopen only under the same gate ECN's user-defined half had to pass: a written workload, a missing-expressiveness proof, and approval. |
 | **CSN.1** | 3GPP (GSM/GPRS) | **outside ASN.1; peer frontend built (IF-13, `bcir/frontends/csn1/`)** | CSN.1 is a different notation with bit-string semantics, not an ASN.1 encoding rule. ECN remains the built ASN.1 mechanism. The [UDSI-6 program](BCIR_UNIVERSAL_INTERFACE_ROADMAP.md#9-gateable-implementation-order) now proposes a separate CSN.1 frontend with independent bit-exact fixtures and explicit semantic bindings; it is not implemented by this roadmap update. |
 | **"SER"** | *unidentified* | **cannot recommend as stated** | No ASN.1 encoding rule by that abbreviation was found in the ITU-T X.69x series or the IETF RFC corpus. If this means *Signalling*, *Simple*, or *Streaming* Encoding Rules, or a vendor-specific rule, the name needs resolving before a recommendation means anything. Recorded as unresolved rather than guessed at. |
