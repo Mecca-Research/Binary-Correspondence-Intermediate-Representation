@@ -11,10 +11,12 @@ whitespace) every VALID value of `INTEGER (0..255)` encodes in at most 3 octets,
 parameterized type at the point it is applied -- after X.683 substitution, so `Bounded {9}` and
 `Bounded {99999}` get 1 and 5.
 
-`max_octets(kind)` is the largest canonical JER encoding, in octets, of any value of `kind` that
-satisfies its constraints, or None where no finite bound follows from the type. `witness(kind)`
-is a valid value whose encoding is exactly that long: the bound is a maximum, never a guess,
-and a test holds both to the encoder (`test_asn1_jer_bounds.py`).
+No value of `kind` that satisfies its constraints has a longer canonical JER encoding than
+`max_octets(kind)` octets, which is None where no finite bound follows from the type. `witness(kind)`
+is a valid value whose encoding is exactly that long, so that the bound is a maximum and no guess;
+a test holds both to the encoder (`test_asn1_jer_bounds.py`). The derivation follows ranges, sizes
+and alphabets. A value that another constraint leaves out -- an exception, a single value, an inner
+type constraint -- is no witness, and is refused as one: the bound holds there, and may not be reached.
 
 **What bounds a value**, case by case (the encoder's spellings are in `jer.py`):
 
@@ -42,6 +44,7 @@ encoding instruction reshapes (instructions are not derived here).
 
 from __future__ import annotations
 
+from .admit import violations
 from .codec import NULL, BitString
 from .constraints import root_size_bounds, root_value_bounds, type_alphabet
 from .jer import _TEXT_STRINGS, _bitstring_size
@@ -174,11 +177,11 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
     if u == Universal.NULL:
         return 4, NULL
     if u == Universal.ENUMERATED:
-        names = [name for name, _number in kind.enum_items()]
-        if not names:
+        items = kind.enum_items()
+        if not items:
             return None
-        best = max(names, key=len)
-        return len(_quoted(best).encode("utf-8")), best
+        name, number = max(items, key=lambda item: len(item[0]))
+        return len(_quoted(name).encode("utf-8")), number
     if u == Universal.INTEGER:
         (low, high), extensible = root_value_bounds(kind.constraint)
         if extensible or low is None or high is None:
@@ -215,19 +218,26 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
 
 
 def max_octets(kind) -> int | None:
-    """The largest canonical JER encoding, in octets, of any value of `kind` its constraints
-    admit; None where none follows from the type (module docstring)."""
+    """A number of octets that the canonical JER encoding of no value of `kind` exceeds; None where
+    none follows from the type (module docstring)."""
     found = _bound(kind, ())
     return None if found is None else found[0]
 
 
 def witness(kind):
     """A value of `kind` its constraints admit whose canonical JER encoding is `max_octets`
-    long. Raises ValueError where the type is unbounded."""
-    found = _bound(kind, ())
+    long. Raises ValueError where the type is unbounded, and where a constraint that the derivation
+    does not follow leaves out the value that it found."""
+    found, name = _bound(kind, ()), getattr(kind, "name", kind)
     if found is None:
-        raise ValueError(f"{getattr(kind, 'name', kind)!r} has no finite canonical JER bound")
-    return found[1]
+        raise ValueError(f"{name!r} has no finite canonical JER bound")
+    octets, value = found
+    outside = violations(kind, value)
+    if outside:
+        raise ValueError(
+            f"no value of {name!r} is known to reach its {octets} octets: {outside[0]}"
+        )
+    return value
 
 
 __all__ = ["char_octets", "max_octets", "witness"]

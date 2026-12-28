@@ -162,10 +162,9 @@ def admits(kind, value) -> bool:
         if isinstance(value, str) and not _repertoire_ok(kind.universal, value):
             return False
         if kind.universal == Universal.ENUMERATED:
-            names = {n for n, _ in (kind.enumeration or ())} | {
-                n for n, _ in (kind.enum_extension or ())
+            return value in {
+                n for _, n in (*(kind.enumeration or ()), *(kind.enum_extension or ()))
             }
-            return value in names
         return kind.constraint is None or kind.constraint.permits(value)
     if isinstance(kind, (Sequence, Set)):
         from bcir.asn1.jer import _flatten
@@ -232,8 +231,8 @@ def _sample_primitive(kind: Primitive, r: random.Random):
     if u == Universal.NULL:
         return NULL
     if u == Universal.ENUMERATED:
-        names = [n for n, _ in (kind.enumeration or ())]
-        return r.choice(names) if names else None
+        numbers = [n for _, n in (kind.enumeration or ())]
+        return r.choice(numbers) if numbers else None
     if u == Universal.INTEGER:
         bounds = kind.constraint.value_bounds() if kind.constraint is not None else (None, None)
         lo, hi = bounds if bounds[0] is not None and bounds[1] is not None else (-(10**6), 10**6)

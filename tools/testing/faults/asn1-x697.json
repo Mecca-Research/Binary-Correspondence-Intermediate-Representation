@@ -16,6 +16,7 @@
   "bcir.tests.test_asn1_x697:test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
   "bcir.tests.test_asn1_x697:test_an_addition_at_its_default_is_not_there_for_an_earlier_version",
   "bcir.tests.test_asn1_jer_bounds:test_hand_derived_bounds",
+  "bcir.tests.test_asn1_jer_bounds:test_a_bound_holds_where_another_constraint_leaves_its_witness_out",
   "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json"
  ],
  "faults": [
@@ -830,6 +831,13 @@
    "path": "bcir/asn1/jer.py",
    "old": "    typed = typed_value(kind, value)\n    if typed is None:\n        raise _no_type(kind)\n",
    "new": "    typed = typed_value(kind, value)\n    if typed is None:\n        return _string(value.hex().upper())\n"
+  },
+  {
+   "label": "JR-117 a value that a constraint leaves out given as the witness of a bound",
+   "expects": "test_a_bound_holds_where_another_constraint_leaves_its_witness_out",
+   "path": "bcir/asn1/jer_bounds.py",
+   "old": "    outside = violations(kind, value)\n",
+   "new": "    outside = []\n"
   }
  ]
 }
