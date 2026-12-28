@@ -1167,6 +1167,7 @@ def test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_read
     and holds what it reads to the oracle's one repertoire: no overlong or surrogate UTF-8, no
     surrogate or code past U+10FFFF, no character outside the alphabet, no index past it, and a
     time in DER's one spelling (X.690 11.7/11.8: seconds present, no trailing fraction zero, Z)."""
+    from bcir.asn1.admit import violations
     from bcir.asn1.cgen import COER as CGEN_COER
     from bcir.asn1.cgen import UPER as CGEN_UPER
     from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
@@ -1194,7 +1195,8 @@ def test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_read
         "t.asn1",
     ).module.types["W"]
     assert per.encode_per(w_only, "FA").hex() == "a0"
-    # Damaged input, one field at a time: each decoder's verdict is the oracle's.
+    # Damaged input, one field at a time: each decoder's verdict is the oracle's, and the checker's
+    # of an alphabet that COER does not see.
     reached = set()
     for body, contents, uper_hex in _STR_DAMAGE:
         src = f"T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SEQUENCE {{ x {body} }}\nEND\n"
@@ -1207,10 +1209,10 @@ def test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_read
             (got,) = drive([f"dec {rule} {_ARENA} {octets}"])
             try:
                 if rule == "coer":
-                    oer.decode_oer(one, bytes.fromhex(octets), rules=COER)
+                    value = oer.decode_oer(one, bytes.fromhex(octets), rules=COER)
                 else:
-                    per.decode_per(bytes.fromhex(octets), one)
-                oracle = "OK"
+                    value = per.decode_per(bytes.fromhex(octets), one)
+                oracle = "ERR 3" if violations(one, value) else "OK"
             except Asn1Error:
                 oracle = "ERR 3"
             verdict = "OK" if got.startswith("OK") else got

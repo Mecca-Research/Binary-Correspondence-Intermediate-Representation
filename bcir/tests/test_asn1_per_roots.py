@@ -173,6 +173,11 @@ _LATER = (
     (f"BIT STRING {{ a(0), b(1) }} {_SIZES}", _bits, (4, 9), (10, 17)),
     (f"IA5String {_SIZES}", lambda n: "K" * n, (4, 2, 9), (0, 1, 10)),
     (f"BMPString {_SIZES}", lambda n: "K" * n, (4, 2, 9), (0, 1, 10)),
+    # a length that says octets, and characters that no rule but PER sees, of the first type alone
+    (f"UTF8String {_SIZES}", lambda n: "\u20ac" * n, (4, 2, 9), (0, 1, 10)),
+    (f"TeletexString {_SIZES}", lambda n: "\u00e9" * n, (4, 2, 9), (0, 1, 10)),
+    ('IA5String (FROM ("b".."d")) (FROM ("b", ...))', chr, (0x62, 0x64), (0x61, 0x65)),
+    ('UTF8String (FROM ("\u00e8".."\u00ea")) (FROM ("\u00e8", ...))', chr, (0xE8, 0xEA), (0xE7, 0xEB)),
     ("IA5String (SIZE (0..40000)) (SIZE (4, ...))", lambda n: "K" * n, (4, 40_000), (40_001,)),
     ("Truths (SIZE (4..5, ...))", lambda n: [True] * n, (4, 2, 9), (0, 1, 10)),
     ("Threes (SIZE (4..5, ...))", lambda n: [3] * n, (4, 2, 9), (0, 1, 10)),
@@ -186,16 +191,12 @@ _LATER = (
 
 def test_the_c_has_no_value_for_what_no_version_of_a_type_has():
     """Under every rule. The oracle writes and reads such a value where the rule has octets for it, and `admit` objects
-    to it; the C does neither, whether or not its type has room. (COER's codec holds a string of characters to its
-    repertoire alone, whatever SIZE it has.)"""
+    to it; the C does neither, whether or not its type has room, and whether or not the octets show it."""
     types, names = _types(_LATER, _LISTS)
     writer = ValueWriter(CModel(types, list(names.values()), "t_"), "uper")
     values, asks, wants = [], [], []
     for text, make, some, none in _LATER:
-        root, rules = (
-            names[text],
-            (*_RULES, "der") if "String" in text else (*_RULES, "der", "coer"),
-        )
+        root = names[text]
         for n in some + none:
             value = n if make is None else make(n)
             assert n in some or violations(types[root], value), (text, n)
@@ -206,21 +207,18 @@ def test_the_c_has_no_value_for_what_no_version_of_a_type_has():
                 in_c = False
                 assert n in none, (text, n)
             values += [(root, value)] if in_c else []
-            for rule in rules:
+            for rule in (*_RULES, "der", "coer"):
                 try:
                     octets = tool.encode(types[root], value, rule)
-                except Asn1Error:
-                    assert rule == "coer" and n in none, (text, n, rule)
+                except Asn1Error:  # no octets of COER, or no place in PER's alphabet
+                    assert n in none and (rule == "coer" or "FROM" in text), (text, n, rule)
                     octets = None
-                assert rule == "coer" or tool.decode(types[root], octets, rule) == value, (
-                    text,
-                    n,
-                    rule,
-                )
                 if in_c:
                     asks.append(("enc", rule, len(values) - 1))
                     wants.append(f"OK {octets.hex()}" if n in some else "ERR 4")
                 if octets is not None:
+                    back = value if rule == "coer" else tool.decode(types[root], octets, rule)
+                    assert back == value, (text, n, rule)
                     asks.append(("dec", rule, root, octets))
                     wants.append(f"OK {octets.hex()}" if n in some else "ERR 3")
     assert wants.count("ERR 3") > 100 and wants.count("ERR 4") > 100, (

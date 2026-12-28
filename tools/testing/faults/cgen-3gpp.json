@@ -7,7 +7,7 @@
   "bcir.tests.test_asn1_cgen:test_aligned_per_refuses_an_offset_past_a_range_that_its_octets_could_hold",
   "bcir.tests.test_asn1_cgen:test_an_encoding_cut_to_no_octets_is_cut_short",
   "bcir.tests.test_asn1_cgen:test_a_value_is_refused_where_c_has_the_octets_that_contain_it",
-  "bcir.tests.test_asn1_cgen:test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+  "bcir.tests.test_asn1_cgen:test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
   "bcir.tests.test_asn1_cgen:test_an_open_type_from_a_later_version_is_written_anew_and_sent_on_as_it_came",
   "bcir.tests.test_asn1_cgen:test_a_constant_that_c_would_hold_as_another_value_is_refused"
  ],
@@ -42,38 +42,38 @@
   },
   {
    "label": "CG5 a string written by DER whatever its SIZE",
-   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
    "path": "bcir/asn1/cgen_der.py",
    "old": "            check = self._str_held(k, lv, \"P_E_VALUE\")\n",
-   "new": "            check = _str_check(k, lv, \"P_E_VALUE\")\n"
+   "new": "            check = self._str_held(k, lv, \"P_E_VALUE\", True)\n"
   },
   {
    "label": "CG6 a string read by BER whatever its SIZE",
-   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
    "path": "bcir/asn1/cgen_der.py",
    "old": "            return read + self._str_held(k, lv, \"P_E_MALFORMED\")\n",
-   "new": "            return read + _str_check(k, lv, \"P_E_MALFORMED\")\n"
+   "new": "            return read + self._str_held(k, lv, \"P_E_MALFORMED\", True)\n"
   },
   {
    "label": "CG7 a character of UTF-8 past its first octet's bits lost",
-   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
-   "path": "bcir/asn1/cgen_der.py",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
    "old": "cp = (cp << 6) | (p[i] & 0x3Fu);",
    "new": "cp = cp << 6;"
   },
   {
    "label": "CG8 the octets of a string counted for its characters",
-   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
-   "path": "bcir/asn1/cgen_der.py",
-   "old": "  return count >= low && count <= high;\n",
-   "new": "  return n >= low && n <= high;\n"
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "count += (p[i] & 0xC0u) != 0x80u;",
+   "new": "count += p[i] != 0u;"
   },
   {
    "label": "CG9 a string of a later version refused",
-   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
-   "path": "bcir/asn1/cgen_der.py",
-   "old": "        low, high = self._ends(k)\n        letters",
-   "new": "        low, high = self._sizes(k)[:2]\n        letters"
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "ends = (0, None) if sized else self._ends(k)\n",
+   "new": "ends = (0, None) if sized else self._sizes(k)[:2]\n"
   },
   {
    "label": "CG10 a relay's octets of an open type written over",
@@ -95,6 +95,55 @@
    "path": "bcir/asn1/cgen.py",
    "old": "            if not low <= int(value) <= high:  # C keeps the low bits of what its type does not hold\n",
    "new": "            if False:\n"
+  },
+  {
+   "label": "CG13 a string written by COER whatever its SIZE",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "self._str_held(k, lv, \"P_E_VALUE\", fixed is not None)",
+   "new": "self._str_held(k, lv, \"P_E_VALUE\", True)"
+  },
+  {
+   "label": "CG14 a string read by COER whatever its SIZE",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "self._str_held(k, lv, \"P_E_MALFORMED\", fixed is not None)",
+   "new": "self._str_held(k, lv, \"P_E_MALFORMED\", True)"
+  },
+  {
+   "label": "CG15 a string of octets written by PER whatever its SIZE",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return out + self._str_held(k, lv, \"P_E_VALUE\") + self._octets_put(lv)",
+   "new": "return out + self._str_held(k, lv, \"P_E_VALUE\", True) + self._octets_put(lv)"
+  },
+  {
+   "label": "CG16 a string of octets read by PER whatever its SIZE",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return self._octets_get(f\"{lv}.p\", f\"{lv}.n\") + self._str_held(k, lv, \"P_E_MALFORMED\")",
+   "new": "return self._octets_get(f\"{lv}.p\", f\"{lv}.n\") + self._str_held(k, lv, \"P_E_MALFORMED\", True)"
+  },
+  {
+   "label": "CG17 the octets of UTF-8 taken for the fewest characters",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (n / 4u >= low && n <= high) return 1;\n",
+   "new": "  if (n >= low && n <= high) return 1;\n"
+  },
+  {
+   "label": "CG18 the octets of a string of two or four a character held to its SIZE",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"{lv}.n\" if width == 1 else f\"({lv}.n / {width}u)\", status)",
+   "new": "f\"{lv}.n\", status)"
+  },
+  {
+   "label": "CG19 a character that the alphabet has not taken",
+   "expects": "test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (P_alpha_index(t, letters, cp) < 0) return 0;\n",
+   "new": "    if (P_alpha_index(t, letters, cp) < 0 && cp > 0xFFFFu) return 0;\n"
   }
  ]
 }

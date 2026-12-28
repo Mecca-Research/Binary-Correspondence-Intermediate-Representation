@@ -1123,6 +1123,32 @@ static long P_alpha_index(const uint32_t *t, size_t n, uint32_t cp) {
   return -1;
 }
 
+/* A character string, whose octets are its type's, held to an alphabet: `width` octets a character, or UTF-8's
+ * for 0. */
+static int P_str_among(const uint8_t *p, size_t n, unsigned width, const uint32_t *t, size_t letters) {
+  size_t i = 0;
+  while (i < n) {
+    uint32_t cp;
+    if (width) {
+      cp = P_cp_at(p + i, 0u, width);
+      i += width;
+    } else {
+      cp = p[i] < 0x80u ? p[i] : p[i] < 0xE0u ? p[i] & 0x1Fu : p[i] < 0xF0u ? p[i] & 0x0Fu : p[i] & 7u;
+      for (i++; i < n && (p[i] & 0xC0u) == 0x80u; i++) cp = (cp << 6) | (p[i] & 0x3Fu);
+    }
+    if (P_alpha_index(t, letters, cp) < 0) return 0;
+  }
+  return 1;
+}
+
+/* `low` to `high` characters in UTF-8's octets, one to four each: they are counted where `n` does not tell. */
+static int P_utf8_held(const uint8_t *p, size_t n, size_t low, size_t high) {
+  size_t i, count = 0;
+  if (n / 4u >= low && n <= high) return 1;
+  for (i = 0; i < n; i++) count += (p[i] & 0xC0u) != 0x80u;
+  return count >= low && count <= high;
+}
+
 /* The place of `v` among an enumeration's numbers (its table sorted ascending), or -1. */
 static long P_enum_index(const int64_t *t, size_t n, int64_t v) {
   size_t lo = 0, hi = n;
@@ -5030,12 +5056,12 @@ class _Emitter:
                 f"    {self._bits_copy(lv, t)};\n    w->p += {t};\n  }}\n"
             )
         if k.kind in ("str", "time"):  # X.696 27 (and 25 via VisibleString for the times)
+            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             check = (
-                _str_check(k, lv, "P_E_VALUE")
+                self._str_held(k, lv, "P_E_VALUE", fixed is not None)
                 if k.kind == "str"
                 else _time_check(k, lv, "P_E_VALUE")
             )
-            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + check
             if fixed is not None:  # 27.2: a fixed known-multiplier string has no length
                 n = fixed * width
@@ -5163,12 +5189,12 @@ class _Emitter:
                 + self._settled_check(k, lv, _oer_sizes(k))
             )
         if k.kind in ("str", "time"):  # zero copy, checked as the oracle's decode_string reads it
+            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             check = (
-                _str_check(k, lv, "P_E_MALFORMED")
+                self._str_held(k, lv, "P_E_MALFORMED", fixed is not None)
                 if k.kind == "str"
                 else _time_check(k, lv, "P_E_MALFORMED")
             )
-            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             if fixed is not None:
                 n = fixed * width
                 have = f"  P_HAVE(r, {n}u);\n" if n else ""
@@ -5451,11 +5477,10 @@ class _Emitter:
 
         width, _fixed, bits, table, renumbered = _str_shape(k, self.aligned)
         u = int(k.asn1.universal)
-        out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + _str_check(
-            k, lv, "P_E_VALUE"
-        )
+        out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
         if width == 0:
-            return out + self._octets_put(lv)
+            return out + self._str_held(k, lv, "P_E_VALUE") + self._octets_put(lv)
+        out += _str_check(k, lv, "P_E_VALUE")
         both = self._ext_size(k, lv, "enc", self._enc_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
@@ -5550,7 +5575,7 @@ class _Emitter:
         u = int(k.asn1.universal)
         t = self.t()
         if width == 0:  # 30.6: copied, an unaligned field has no octet slice to point at
-            return self._octets_get(f"{lv}.p", f"{lv}.n") + _str_check(k, lv, "P_E_MALFORMED")
+            return self._octets_get(f"{lv}.p", f"{lv}.n") + self._str_held(k, lv, "P_E_MALFORMED")
         both = self._ext_size(k, lv, "dec", self._dec_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
@@ -5912,6 +5937,27 @@ class _Emitter:
         raise Asn1Error(f"cgen: {self.rname} has no decoding for {k.kind}")
 
     # checks -----------------------------------------------------------------------------------
+
+    def _str_held(self, k: CType, lv: str, status: str, sized: bool = False) -> str:
+        """A string's contents octets held to its type (`_str_check`), and to the SIZE and the alphabet of its
+        constraint, as PER holds a known-multiplier string to them: `sized` where the caller holds it to the one
+        size it has."""
+        from .constraints import type_alphabet
+
+        u = int(k.asn1.universal)
+        width = _CGEN_STRINGS[u] or int(u not in _UTF8_STRINGS)  # no other type is UTF-8
+        low, high = ends = (0, None) if sized else self._ends(k)
+        out = _str_check(k, lv, status)
+        if width:
+            out += self._held_to(ends, f"{lv}.n" if width == 1 else f"({lv}.n / {width}u)", status)
+        elif low or high is not None:
+            most = "SIZE_MAX" if high is None else f"{high}u"
+            out += f"  if (!P_utf8_held({lv}.p, {lv}.n, {low}u, {most})) return {status};\n"
+        letters = type_alphabet(u, k.asn1.constraint)
+        if letters is not None:
+            table = f"{self._alpha_sym(tuple(sorted(map(ord, letters))))}, {len(letters)}u"
+            out += f"  if (!P_str_among({lv}.p, {lv}.n, {width}u, {table})) return {status};\n"
+        return out
 
     def _number(self, k: CType, lv: str) -> str:
         """The C call that holds the octets `lv` to X.690 11.3's spelling and to `k`'s constraint."""

@@ -52,7 +52,6 @@ from .cgen import (
     _least_size,
     _oid_check,
     _sizes_of,
-    _str_check,
     _time_check,
     _to_default,
     _to_told,
@@ -122,25 +121,6 @@ static int P_der_bytes(P_bw *w, const uint8_t *tag, unsigned tn, const uint8_t *
   if (n) memcpy(w->p, p, n);
   w->p += n;
   return P_OK;
-}
-/* A character string, whose octets its type has, held to its SIZE and to its alphabet, neither of
- * which X.690's octets show: `width` octets a character, or UTF-8's for 0. */
-static int P_str_held(const uint8_t *p, size_t n, unsigned width, size_t low, size_t high,
-                      const uint32_t *alphabet, size_t letters) {
-  size_t i = 0, count = 0;
-  while (i < n) {
-    uint32_t cp;
-    if (width) {
-      cp = P_cp_at(p + i, 0u, width);
-      i += width;
-    } else {
-      cp = p[i] < 0x80u ? p[i] : p[i] < 0xE0u ? p[i] & 0x1Fu : p[i] < 0xF0u ? p[i] & 0x0Fu : p[i] & 7u;
-      for (i++; i < n && (p[i] & 0xC0u) == 0x80u; i++) cp = (cp << 6) | (p[i] & 0x3Fu);
-    }
-    if (alphabet != NULL && P_alpha_index(alphabet, letters, cp) < 0) return 0;
-    count++;
-  }
-  return count >= low && count <= high;
 }
 /* 8.3: two's complement in the fewest octets. */
 static int P_der_sint(P_bw *w, const uint8_t *tag, unsigned tn, int64_t v) {
@@ -867,26 +847,6 @@ class DerEmitter(_Emitter):
         else:  # pragma: no cover - every kind the model makes is above
             raise Asn1Error(f"cgen: no DER encoding for {k.kind}")
         return nonnull + check + f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.p, {lv}.n);\n" + done
-
-    def _str_held(self, k: CType, lv: str, status: str) -> str:
-        """A string's contents octets held to its type (`_str_check`), and to the SIZE and the
-        alphabet of its constraint, as PER holds them: its octets show both."""
-        from .constraints import type_alphabet
-
-        u = int(k.asn1.universal)
-        width = _CGEN_STRINGS[u] or int(u not in _UTF8_STRINGS)  # no other type is UTF-8
-        low, high = self._ends(k)
-        letters = type_alphabet(u, k.asn1.constraint)
-        check = _str_check(k, lv, status)
-        if not low and high is None and letters is None:
-            return check
-        most = "SIZE_MAX" if high is None else f"{high}u"
-        table = "NULL, 0u"
-        if letters is not None:
-            table = f"{self._alpha_sym(tuple(sorted(map(ord, letters))))}, {len(letters)}u"
-        return check + (
-            f"  if (!P_str_held({lv}.p, {lv}.n, {width}u, {low}u, {most}, {table})) return {status};\n"
-        )
 
     # -- encoding: the constructed types' contents -----------------------------------------------
 

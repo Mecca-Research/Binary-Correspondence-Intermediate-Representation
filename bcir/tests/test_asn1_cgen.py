@@ -821,11 +821,12 @@ def test_a_value_is_refused_where_c_has_the_octets_that_contain_it():
         assert "= {0x05};" in ValueWriter(writer.m).define("v", root, of(octets)), root
 
 
-def test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet():
-    """X.690's octets show neither the SIZE of a character string nor its permitted alphabet
-    (X.680 51.5, 51.7). The codec asks for both, as for the size of an OCTET STRING, and so refuses
-    what `admit` does: characters are counted, not octets, and under an extension marker a later
-    version may have more of them, or others."""
+def test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule():
+    """X.690's octets show neither the SIZE of a character string nor its permitted alphabet (X.680
+    51.5, 51.7), COER's no more than the one size of some (X.696 27.2), and PER's both of a
+    known-multiplier string alone (X.691 30.6). The codec asks for both under each rule, as for the
+    size of an OCTET STRING, and so refuses what `admit` does: characters are counted, not octets, and
+    under an extension marker a later version may have more of them, or others."""
     from bcir.asn1.admit import violations
 
     kinds = (
@@ -834,12 +835,15 @@ def test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet():
         ("PrintableString (SIZE (1..3))", ("A", "ABC"), ("", "ABCD")),
         ("PrintableString (SIZE (2..MAX))", ("AB", "A" * 200), ("", "A")),
         ("UTF8String (SIZE (1..3))", ("abc", "\u00e9\u20ac\U00010348"), ("", "abcd")),
+        ("UTF8String (SIZE (2..MAX))", ("ab", "\u20ac" * 3), ("", "\u00e9", "\U00010348")),
         (
             'UTF8String (FROM ("a".."z" | "\u00e9" | "\u20ac" | "\U00010348"))',
             ("z\u20ac\u00e9\U00010348",),
             ("A", "\u00e8", "\u20ad", "\U00010349"),
         ),
         ("BMPString (SIZE (2))", ("a\u20ac",), ("a", "a\u20acb")),
+        ("BMPString (SIZE (2..3))", ("a\u20ac", "\u20ac" * 3), ("a", "a\u20acbc")),
+        ('UniversalString (FROM ("a" | "\U00010348"))', ("\U00010348a",), ("b", "\u0348")),
         ("TeletexString (SIZE (0..2))", ("", "a\u00e9"), ("a\u00e9b",)),
         ("IA5String (SIZE (2..3, ...))", ("", "ab", "abcd"), ()),
         ('IA5String (FROM ("a".."b", ...))', ("ab", "c"), ()),
@@ -852,15 +856,30 @@ def test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet():
         for at, (body, known, others) in enumerate(kinds)
         for value in known + others
     ]
-    run = _schema_codec(text, "T", ["der"], [value for _body, value, _held in given], sanitize=True)
+    rules = {"der": ["der", "der!"], COER: [COER], UPER: [UPER], APER: [APER]}
+    values = [value for _body, value, _held in given]
+    run = _schema_codec(text, "T", list(rules), values, sanitize=True)
     if run is None:
         return
     for at, (body, value, held) in enumerate(given):
         assert "..." in body or held is not bool(violations(kind, value)), (body, value)
-        octets = tool.encode(kind, value, "der").hex()
-        got = run([f"enc der {at}"] + [f"dec {rule} {_ARENA} {octets}" for rule in ("der", "der!")])
-        want = [f"OK {octets}"] + [f"OK 0 {octets}"] * 2 if held else ["ERR 4", "ERR 3", "ERR 3"]
-        assert got == want, (body, value, got)
+        for rule, readers in rules.items():
+            try:
+                octets = tool.encode(kind, value, rule).hex()
+            except Asn1Error:  # what the rule sees of it has no octets
+                assert not held and rule != "der", (rule, body, value)
+                octets = None
+            got = run([f"enc {rule} {at}"])
+            assert got == ([f"OK {octets}"] if held else ["ERR 4"]), (rule, body, value, got)
+            if octets is not None:
+                for line in run([f"dec {reader} {_ARENA} {octets}" for reader in readers]):
+                    said = line.split()[:1] + line.split()[2:] if held else line.split()
+                    assert said == (["OK", octets] if held else ["ERR", "3"]), (
+                        rule,
+                        body,
+                        value,
+                        line,
+                    )
 
 
 def test_a_preamble_wider_than_one_bit_read_is_written_in_pieces():

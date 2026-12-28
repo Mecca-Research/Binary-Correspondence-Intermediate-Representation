@@ -289,6 +289,16 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C holds a character string to its size and its alphabet under every rule**
+  (`bcir/asn1/cgen.py`, `cgen_der.py`; `test_asn1_cgen.py`, `test_asn1_per_roots.py`).
+  - LangRef 17.3 said that the C writes no value outside of the type under any rule. For character strings only DER did
+    so: `IA5String (SIZE (2..3)) (SIZE (2, ...))` "KKKK" was written `044b4b4b4b` under COER, and read; so was a UTF8String
+    under PER, and a `c` of `FROM ("ab")`. DER's check is every rule's now. It costs a comparison of the length for a
+    string of one, two or four octets a character, a count of characters for UTF-8 where the number of octets does not
+    tell, and a look at each character where the type has an alphabet.
+  - **Faults.** `cgen-3gpp.json`: seven rows more, CG13 to CG19; CG5 to CG9 and `per-roots.json`'s RO17 are of the one check
+    now. All RED.
+
 - **2026-12-28 — IF-4: the bits of a type that a BIT STRING contains, wherever the string is written** (`bcir/asn1/cgen.py`,
   `test_asn1_cgen_forms.py`).
   - A root that a BIT STRING contains has `encode_bits` and `decode_bits` in UPER, for its encoding there has no padding

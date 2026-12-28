@@ -128,11 +128,11 @@
    "new": "            s, high = self.t(), None\n"
   },
   {
-   "label": "RO17 DER's string of characters is of any size there",
+   "label": "RO17 a string of characters is of any size behind a marker",
    "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
-   "path": "bcir/asn1/cgen_der.py",
-   "old": "        low, high = self._ends(k)\n        letters",
-   "new": "        low, high = 0, None\n        letters"
+   "path": "bcir/asn1/cgen.py",
+   "old": "ends = (0, None) if sized else self._ends(k)\n",
+   "new": "ends = (0, None) if sized or self._sizes(k)[2] else self._ends(k)\n"
   },
   {
    "label": "RO18 the bit in front says that a value is in a root that has none",
