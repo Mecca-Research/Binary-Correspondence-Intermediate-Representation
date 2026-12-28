@@ -18,7 +18,7 @@ from bcir.asn1.ecn_plan import Planner
 from bcir.asn1.ecn_spec import constructed, link
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
 from bcir.asn1.schema import BER, DER, TEXT, Sequence, Set, as_contained, as_octets, finished
-from bcir.asn1.tlv import Asn1Error, decode_one
+from bcir.asn1.tlv import Asn1Error, decode_one, encode_tlv
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_sets as rows
 from bcir.tests.asn1_random_schemas import versions
@@ -121,6 +121,19 @@ def _read_by_ber(kind, data: bytes):
     return as_octets(kind, as_contained(kind, value, BER), TEXT)
 
 
+def _definite(value):
+    """The value with the octets in it that are an encoding in the definite form. Those of an open type that nothing
+    tells are the message's own, which CER has in the other form."""
+    if isinstance(value, bytes):
+        try:
+            return encode_tlv(decode_one(value))
+        except Asn1Error:
+            return value
+    if isinstance(value, dict):
+        return {name: _definite(inner) for name, inner in value.items()}
+    return type(value)(map(_definite, value)) if isinstance(value, (list, tuple)) else value
+
+
 def _octets(bits: str) -> bytes:
     """These bits, and zeros up to an octet."""
     bits = bits.replace(" ", "")
@@ -148,9 +161,10 @@ def _taken(codec: Codec, data: bytes):
 def _reads_as_the_rule(codec: Codec, kind, data: bytes, rule: str) -> bool | None:
     """That the codec takes these octets for the value that the rule takes them for, or that both refuse them. Whether
     they were taken, None where that is not to be compared."""
-    read, wanted = _taken(codec, data), _read_by_the_rule(kind, data, rule)
+    read = _taken(codec, data)
     if isinstance(read, str) and "what it contains" in read:
         return None  # the rule's own rail has the octets themselves then, which are not BER's
+    wanted = _read_by_the_rule(kind, data, rule)
     assert isinstance(read, str) == (wanted is None), (rule, data.hex(), read, wanted)
     if wanted is None:
         return False
@@ -287,7 +301,7 @@ def test_cer_is_read_by_ber_as_the_same_value():
                 try:
                     assert DER.encode(kind, read[0]) == DER.encode(kind, peer), one.hex()
                 except Asn1Error:
-                    assert read[0] == peer, one.hex()
+                    assert _definite(read[0]) == _definite(peer), one.hex()
                 near += 1
     assert near > 60, near
 

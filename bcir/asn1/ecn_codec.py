@@ -2080,7 +2080,12 @@ class Containing(Op):
         later = run.again()
 
         def read(_kind, _references):
-            value, used = later.complete(self.whole, bits)
+            try:
+                value, used = later.complete(self.whole, bits)
+            except BoundReached:
+                raise
+            except Asn1Error as error:
+                raise EcnError(f"{self.name}: what it contains is damaged: {error}") from None
             if used < len(bits) and self.whole.outer.added != "silently-ignore":
                 raise EcnError(
                     f"{self.name}: {len(bits) - used} bits stand behind what it contains (X.692 25.3.5)"

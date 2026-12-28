@@ -2857,6 +2857,13 @@
    "path": "bcir/asn1/ecn_transforms.py",
    "old": "raise EcnError(f\"{len(bits)} bits are no whole number of octets\")",
    "new": "pass"
+  },
+  {
+   "label": "XE-908 a refusal of what a string contains does not say that it is what the string contains",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "raise EcnError(f\"{self.name}: what it contains is damaged: {error}\") from None",
+   "new": "raise"
   }
  ]
 }

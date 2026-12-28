@@ -1821,7 +1821,7 @@ CONTENTS = (
                unwritten=(({"n": 2, "v": _HELD}, "what tells it says 2, and it is 1"),
                           ({"n": 1, "v": _HAS[:-1]}, "remain"), ({"n": 1, "v": Contained({"a": 5})}, "b")),
                unread=(("001 10110100", "its padding has a bit that is no zero"),
-                       ("001 10100000", "neither TRUE nor FALSE"),
+                       ("001 10100000", "v: what it contains is damaged: #Load.v(contents).b: its bits are neither"),
                        ("010 10110000 00000000", "8 bits stand behind what it contains"))),
     # c: the set of the object
     containing(_WIDE, (({"n": 1, "v": _HELD}, "001 10111100", {"n": 1, "v": _HAS}),),
