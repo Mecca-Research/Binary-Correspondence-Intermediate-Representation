@@ -1319,6 +1319,10 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
 
 - An OBJECT IDENTIFIER has at least two arcs: the first is 0, 1 or 2, and the second is below 40
   under 0 and 1 (X.690 §8.19.4). A RELATIVE-OID has at least one (X.680 §33.3).
+- An arc of an OID-IRI or a RELATIVE-OID-IRI is an integer or a Unicode label (X.680 §34.3, §35.3). A label
+  has the characters of X.660 §7.5.2. No hyphen begins it or ends it, and no two are its third and fourth
+  characters (§7.5.4). One that Unicode has not assigned yet is let through (§7.5.3 NOTE). The first arc of an
+  OID-IRI is 0, 1, 2 or a label, and beneath `0`, `1`, `ITU-T` and `ISO` an integer is at most 39 (§7.6).
 - The unused bits of a BIT STRING are zero. One with named bits means the same with trailing zero
   bits or without (X.680 §22.7).
 - A REAL of base 2 and one of base 10 are two values, even of one number (X.680 §21). A Python
@@ -1446,7 +1450,8 @@ a reading, BCIR has this one:
 
 **Where the letter leaves something open**, or a text rail has less than it, BCIR decides:
 
-- The name in `name(number)` is not judged. A name alone is one that X.660 has for an arc in its place.
+- The name in `name(number)` is not judged. A name alone is one that X.660 has for an arc in its place, by the
+  rules that the notation has for it too (§17.3).
 - A line break in Base64 is a CR or an LF. Any other character outside the alphabet is refused, a blank too, and
   so are bits after the last octet that are not zero: no sender writes either, though RFC 2045 has its own
   decoders pass over such characters.
@@ -1575,6 +1580,11 @@ same table lists what is declared instead of checked, in three parts.
   with parts, a time, a value of named bits or a character in a FROM that the first one does not leave
   (§50.10), since each of these has more than one spelling.
 - **Taken for one definition, though the letter has two** (`ALIKE_HERE`): what the next paragraph lists.
+
+**A name alone in an object identifier** is one that X.660 Annex A has for an arc in that place, or else a
+defined value (X.680 §32.3, §32.7). Where it is both, it is the arc (§32.8). Some arcs always have their number:
+`r-recommendation(5)` and `data(9)` beneath 0 (X.660 §A.3.2), and every arc beneath one of the root that is
+called by a name it got later, as in `{itu-r(0) question(1)}` (§A.6.2).
 
 **Two definitions of one type.** `DEFAULT v` may name a value of another type than the component's, and
 `(T)` may contain another type than the one it constrains, where the two have the same values (§C.6.1,

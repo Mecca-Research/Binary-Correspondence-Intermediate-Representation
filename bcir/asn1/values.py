@@ -841,7 +841,8 @@ def decode_relative_oid(content: bytes) -> tuple[int, ...]:
 # --- 8.21/8.22 OID internationalized resource identifiers --------------------------
 
 #: RFC 3987 2.2's `ucschar`: beside the letters, the digits and "-", ".", "_" and "~", the
-#: characters an IRI's path holds as themselves, which is what a Unicode label is made of.
+#: characters an IRI's path holds as themselves, which is what a Unicode label is made of (X.660
+#: 7.5.2). Those that ISO/IEC 10646 gives to no character are let stand, as 7.5.3's NOTE allows.
 _UCSCHAR = (
     (0xA0, 0xD7FF),
     (0xF900, 0xFDCF),
@@ -857,17 +858,24 @@ def _label_character(character: str) -> bool:
     return any(low <= ord(character) <= high for low, high in _UCSCHAR)
 
 
+#: The arcs of the root, by number and by label (X.660 A.2.2), beneath which there are forty (7.6).
+_FORTY_BENEATH = frozenset({"0", "ITU-T", "1", "ISO"})
+
+
 def iri_violation(universal: int, text: str) -> str | None:
     """Why `text` is not the notation of an OID-IRI or a RELATIVE-OID-IRI, or None: the one
     predicate every rule's codec and the checker hold one to (laws.md L14). Arcs apart by solidi,
     an OID-IRI's first after one too (X.680 34.3, 35.3); an arc is an integer with no leading zero
-    (X.680 12.26) or a Unicode label (12.27), and holds no white space (X.690 8.21.2)."""
+    (X.680 12.26) or a Unicode label (12.27, X.660 7.5), and holds no white space (X.690 8.21.2). An
+    OID-IRI identifies an arc from the root (X.680 34.4), of which X.660 7.6 bounds the first two, as
+    `oid_violation` does an OBJECT IDENTIFIER's."""
     absolute = universal == Universal.OID_IRI
     name = "an OID-IRI" if absolute else "a RELATIVE-OID-IRI"
     if text.startswith("/") is not absolute:
         rule = "begins with" if absolute else "does not begin with"
         return f"{text!a}: {name} {rule} a solidus (X.680 34.3, 35.3)"
-    for arc in (text[1:] if absolute else text).split("/"):
+    arcs = (text[1:] if absolute else text).split("/")
+    for arc in arcs:
         if not arc:
             return f"{text!a}: {name} has an empty arc (X.680 34.3)"
         if is_ascii_digits(arc):
@@ -875,6 +883,18 @@ def iri_violation(universal: int, text: str) -> str | None:
                 return f"{text!a}: the arc {arc!a} has a leading zero (X.680 12.26)"
         elif not all(map(_label_character, arc)):
             return f"{text!a}: the arc {arc!a} is not a Unicode label (X.680 12.27)"
+        elif arc[0] == "-" or arc[-1] == "-" or arc[2:4] == "--":
+            return (
+                f"{text!a}: the arc {arc!a} is not a Unicode label: a hyphen begins it or ends it, or two "
+                f"are its third and fourth characters (X.660 7.5.4)"
+            )
+    if not absolute:
+        return None
+    if is_ascii_digits(arcs[0]) and arcs[0] not in ("0", "1", "2"):
+        return f"{text!a}: the arc of the root is 0, 1 or 2, or a label (X.660 7.6)"
+    if arcs[0] in _FORTY_BENEATH and len(arcs) > 1 and is_ascii_digits(arcs[1]):
+        if len(arcs[1]) > 2 or int(arcs[1]) > 39:
+            return f"{text!a}: under arc {arcs[0]!a} a number is 0..39 (X.660 7.6)"
     return None
 
 

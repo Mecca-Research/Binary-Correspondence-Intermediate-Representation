@@ -289,6 +289,20 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, PORT-9: the arcs and labels of X.660 (07/2011), and MIN in a SIZE, on both front ends**
+  (`bcir/asn1/{arcs,values,constraints,generate}.py`, `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp,parse.hpp}`).
+  - **One table of arcs.** The front end had its own beside that of the text rules, and neither had
+    `r-recommendation(5)` and `data(9)` beneath 0. Both are read with their numbers and refused alone (A.3.2), and
+    so is every name beneath an arc of the root that is called by a name it got later: `{itu-r(0) question 1}` was
+    read, and `{itu-r(0) question(1) 1}` is what the standard asks for (A.6.2).
+  - **Labels.** `/ISO/-x`, `/ISO/x-` and `/ISO/xn--e` were read as OID-IRIs, and are none (7.5.4). So were `/3/1`
+    and `/ISO/40`, arcs that the tree does not have (7.6). Every codec, the checker and the generator ask one
+    predicate, and a module's own IRI is held to it too.
+  - **MIN in a SIZE is 0** (X.680 51.4.4, 51.5.3). `SIZE (3..18 | MIN..<0)` had the sizes 0 to 18, so PER gave the
+    length five bits where a peer reads four, and `SIZE (MIN..<0)` was taken though no string has such a size.
+  - **Faults.** TT-26 to TT-33 and TT-18, X6-70 to X6-73, IM-31, JR-130, LU-85 and LU-86, OI-1 to OI-11, CEX-214
+    and CEX-215.
+
 - **2026-12-28 — IF-4: BCIR's JER does what X.697 (02/2021) says, clause by clause**
   (`bcir/asn1/{jer,arcs,pdv,values}.py`, `bcir/asn1/jer_{bounded,plan,bounds}.py`, `runtime/c/bcir_jer.c`,
   `runtime/cpp/bcir_jer_index.cpp`).

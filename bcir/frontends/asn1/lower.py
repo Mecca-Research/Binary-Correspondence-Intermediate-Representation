@@ -40,6 +40,7 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from bcir.asn1 import constraints as _constraints
+from bcir.asn1.arcs import arc_number, number_needed
 from bcir.asn1.codec import NULL, Asn1Null, Oid, RelativeOid
 from bcir.asn1.pdv import associated_type, pdv_name
 from bcir.asn1.schema import (
@@ -1070,16 +1071,23 @@ class Lowerer:
         (32.5) and of a RELATIVE-OID value's from the second arc on (32.6). A module's own object
         identifier (`definitive`) names no defined value (13.8)."""
         arcs: list[int] = []
+        root = None  # what the first arc is called before its number
         for at, arc in enumerate(value.arcs):
             name, instance = arc.name, None
             if name is None and isinstance(arc.number, ast.ParameterizedRef):
                 instance = arc.number  # of any of the three types a component may be a value of
                 name = _reference(instance)
             elif arc.number is not None:
+                root = root if at else name
                 arcs.append(self._number(arc.number, label, "32.4"))
                 continue
-            known = None if relative else _ARC_NAMES.get(tuple(arcs), {}).get(name)
-            if known is not None and instance is None:
+            known = None if relative or instance is not None else arc_number(name, arcs)
+            if known is not None:
+                why = number_needed(name, arcs, root)
+                if why:
+                    raise Asn1SemanticError(
+                        f"{label}: object identifier arc {name!a} is written with its number, {name}({known}){why}"
+                    )
                 arcs.append(known)
                 continue
             if instance is not None:
@@ -4864,28 +4872,6 @@ def _item_value(name: str, built) -> int | None:
     return built.named().get(name)
 
 
-#: The names X.660 gives arcs, by the arcs that lead to them: what an object identifier value may write
-#: with no number (X.680 32.7), so that `{ iso standard 8571 1 }` is 1.0.8571.1.
-_ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
-    (): {"itu-t": 0, "ccitt": 0, "iso": 1, "joint-iso-itu-t": 2, "joint-iso-ccitt": 2},
-    (0,): {
-        "recommendation": 0,
-        "question": 1,
-        "administration": 2,
-        "network-operator": 3,
-        "identified-organization": 4,
-        "r-recommendation": 5,
-    },
-    (0, 0): {letter: number for number, letter in enumerate("abcdefghijklmnopqrstuvwxyz", 1)},
-    (1,): {
-        "standard": 0,
-        "registration-authority": 1,
-        "member-body": 2,
-        "identified-organization": 3,
-    },
-}
-
-
 #: X.680 §8.1 tag classes, as spelled in the notation. An empty class name is the default
 #: context-specific case (`[0]`), which is why it maps to CONTEXT rather than UNIVERSAL.
 _TAG_CLASSES = {
@@ -6302,7 +6288,7 @@ def identifier(oid: ast.OidValue | None) -> tuple[int, ...] | None:
     for arc in oid.arcs if oid is not None else ():
         number = arc.number
         if number is None:
-            number = _ARC_NAMES.get(tuple(arcs), {}).get(arc.name)
+            number = arc_number(arc.name, arcs)
         if type(number) is not int:
             return None
         arcs.append(number)

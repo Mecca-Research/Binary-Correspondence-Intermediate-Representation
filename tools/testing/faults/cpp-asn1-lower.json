@@ -1860,6 +1860,83 @@
    "path": "runtime/cpp/bcir_asn1_values.hpp",
    "old": "    if (x.type != \"Asn1Error\") throw;\n    return false;\n",
    "new": "    if (x.type != \"Asn1Error\") throw;\n    return true;\n"
+  },
+  {
+   "label": "OI-1 an arc that never goes by its name alone taken by it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (above.size() == 1 && (name == \"r-recommendation\" || name == \"data\")) return S(\" (X.660 A.3.2)\", m);\n",
+   "new": ""
+  },
+  {
+   "label": "OI-2 a name given to an arc of the root later taken for its first",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (!root || arc_number(V<S>(m), *root, m) == above[0]) return S(m);\n",
+   "new": "  if (!root || !above.empty()) return S(m);\n"
+  },
+  {
+   "label": "OI-3 a name of the root's for whichever of its arcs",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (!root || arc_number(V<S>(m), *root, m) == above[0]) return S(m);\n",
+   "new": "  if (!root || !arc_number(V<S>(m), *root, m).empty()) return S(m);\n"
+  },
+  {
+   "label": "OI-4 the last arc's name taken for the root's",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (at_start && arc->h1) root = arc->s;\n",
+   "new": "        if (arc->h1) root = arc->s;\n"
+  },
+  {
+   "label": "OI-5 a label that begins with a hyphen",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (arc.front() == '-' || arc.back() == '-' || hyphens == 2)\n",
+   "new": "    if (arc.back() == '-' || hyphens == 2)\n"
+  },
+  {
+   "label": "OI-6 a label that ends with a hyphen",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (arc.front() == '-' || arc.back() == '-' || hyphens == 2)\n",
+   "new": "    if (arc.front() == '-' || hyphens == 2)\n"
+  },
+  {
+   "label": "OI-7 a label with hyphens as its third and fourth characters",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (arc.front() == '-' || arc.back() == '-' || hyphens == 2)\n",
+   "new": "    if (arc.front() == '-' || arc.back() == '-' || hyphens == 3)\n"
+  },
+  {
+   "label": "OI-8 the third and fourth octets of a label taken for its characters",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      char32_t c = next_cp(arc, i);\n      label = label_character(c) && label;\n",
+   "new": "      k = i;\n      char32_t c = next_cp(arc, i);\n      label = label_character(c) && label;\n"
+  },
+  {
+   "label": "OI-9 a fourth arc of the root",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  if (all_digits(first) && first != \"0\" && first != \"1\" && first != \"2\")\n",
+   "new": "  if (all_digits(first) && first != \"0\" && first != \"1\" && first != \"2\" && first != \"3\")\n"
+  },
+  {
+   "label": "OI-10 the arcs of the root known by their numbers alone",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  if ((first == \"0\" || first == \"ITU-T\" || first == \"1\" || first == \"ISO\") && all_digits(second) &&\n",
+   "new": "  if ((first == \"0\" || first == \"1\") && all_digits(second) &&\n"
+  },
+  {
+   "label": "OI-11 forty-one arcs beneath the first two of the root",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      (second.size() > 2 || (second.size() == 2 && second[0] > '3'))) {\n",
+   "new": "      (second.size() > 2 || (second.size() == 2 && second > \"40\"))) {\n"
   }
  ]
 }

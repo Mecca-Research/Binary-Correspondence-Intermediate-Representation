@@ -1506,6 +1506,20 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "          mr->lowered->size = row_of(k)->size = mr->sibling->size;\n",
    "new": ""
+  },
+  {
+   "label": "CEX-214 MIN in a SIZE that ends before 0 is every number below it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    bool below = !c->lo && (c->lo_open || ends_at_0), above = !c->hi && c->hi_open;\n",
+   "new": "    bool below = !c->lo && (c->lo_open || (ends_at_0 && false)), above = !c->hi && c->hi_open;\n"
+  },
+  {
+   "label": "CEX-215 MIN is 0 before any end that is 0 and left out",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    const bool ends_at_0 = at == Place::Size && c->hi && c->hi_open && c->hi->s == \"0\";\n",
+   "new": "    const bool ends_at_0 = c->hi && c->hi_open && c->hi->s == \"0\";\n"
   }
  ]
 }

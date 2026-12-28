@@ -204,7 +204,7 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
     far = rails.encode(_types(one)["N"], 1 << 70, "aper").hex()
     later = "30 06 80 01 AA 89 01 FF"  # an Arg with a component [9]
     hour = "18 0D" + b"2026122819,5Z".hex()  # a comma, and half an hour, which DER has in seconds
-    local = "18 0C" + b"2026122819,5".hex()  # how far from UTC it does not say, and DER writes none such
+    local = "18 0C" + b"2026122819,5".hex()  # not saying how far from UTC: DER writes none
     for text, rule, root, octets, says, strict in (
         (_SERVICE, "ber", "Count", "02 01 06", "ERR", "ERR"),
         (_SERVICE, "ber", "Digits", "04 00", "ERR", "ERR"),

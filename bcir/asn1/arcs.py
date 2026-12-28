@@ -4,7 +4,8 @@ may use them.
 A rule of text writes an OBJECT IDENTIFIER as X.680's `XMLObjectIdentifierValue` (32.3; X.697 32), whose
 components are apart by full stops: a number, `name(number)`, or a name alone. The last is for the arcs
 that X.660 names itself, in its Annex A and nowhere else (X.680 32.7), so a reader needs no more than
-that table. A RELATIVE-OID has the first two (33.3): nothing says there where in the tree it begins."""
+that table. A RELATIVE-OID has the first two (33.3): nothing says there where in the tree it begins.
+The value notation has the same table (32.3)."""
 
 from __future__ import annotations
 
@@ -14,9 +15,7 @@ from string import ascii_lowercase
 from .tags import Asn1Error
 from .values import decimal_integer, is_number_form
 
-#: The arcs whose names stand alone, by the arcs before them (X.660 A.2.3, A.2.4, A.3.2, A.3.3.1 and
-#: A.4.2). It names two more under 0, `r-recommendation` and `data`, and lets neither stand without its
-#: number, and no more a name that was given to an arc of the root later, as `itu-r` was (A.6.2).
+#: The names of arcs, by the arcs before them (X.660 A.2.3, A.2.4, A.3.2, A.3.3.1 and A.4.2).
 ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
     (): {"itu-t": 0, "ccitt": 0, "iso": 1, "joint-iso-itu-t": 2, "joint-iso-ccitt": 2},
     (0,): {
@@ -25,6 +24,8 @@ ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
         "administration": 2,
         "network-operator": 3,
         "identified-organization": 4,
+        "r-recommendation": 5,
+        "data": 9,
     },
     (0, 0): {letter: number for number, letter in enumerate(ascii_lowercase, 1)},
     (1,): {
@@ -39,20 +40,43 @@ ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
 _NAMED = re.compile(r"([a-z](?:-?[A-Za-z0-9])*)(?:\(([0-9]+)\))?")
 
 
+def arc_number(name: str, above) -> int | None:
+    """The number of the arc that X.660 calls `name` beneath the arcs `above`, or None."""
+    return ARC_NAMES.get(tuple(above), {}).get(name) if len(above) < 3 else None
+
+
+def number_needed(name: str, above, root: str | None) -> str | None:
+    """Why the arc that X.660 calls `name` beneath the arcs `above` does not go by that alone, or None where it
+    does. `root` is what the first of those was called before its number, if it was: a name of the root's arcs
+    that X.660 did not give them at first, as `itu-r` for 0, lets no name beneath it stand alone."""
+    if len(above) == 1 and name in ("r-recommendation", "data"):
+        return " (X.660 A.3.2)"
+    if root is not None and ARC_NAMES[()].get(root) != above[0]:
+        return (
+            f", beneath {root!a}, a name that arc of the root did not have at first (X.660 A.6.2)"
+        )
+    return None
+
+
 def xml_arcs(where: str, text: str, *, relative: bool = False) -> tuple[int, ...]:
     """The arcs of an `XMLObjectIdentifierValue`, or with `relative` of an `XMLRelativeOIDValue`. The
     name before a number says nothing of the value and may be any (X.680 32.10). What the arcs are
     together is `values.oid_violation`'s to judge."""
     arcs: list[int] = []
+    root = None
     for part in text.split("."):
         named = _NAMED.fullmatch(part)
         number = named[2] if named else part
         if number is not None and is_number_form(number):
+            if named and not arcs:
+                root = named[1]
             arcs.append(decimal_integer(number))
             continue
         known = None
-        if named and number is None and not relative and len(arcs) < 3:
-            known = ARC_NAMES.get(tuple(arcs), {}).get(part)
+        if named and number is None and not relative:
+            known = arc_number(part, arcs)
+        if known is not None and (why := number_needed(part, arcs, root)):
+            raise Asn1Error(f"{where}: {part!a} is written with its number, {part}({known}){why}")
         if known is None:
             what = "XMLRelativeOIDValue" if relative else "XMLObjectIdentifierValue"
             raise Asn1Error(
@@ -67,4 +91,4 @@ def xml_arcs(where: str, text: str, *, relative: bool = False) -> tuple[int, ...
     return tuple(arcs)
 
 
-__all__ = ["ARC_NAMES", "xml_arcs"]
+__all__ = ["arc_number", "number_needed", "xml_arcs"]
