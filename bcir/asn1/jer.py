@@ -36,7 +36,8 @@ reach the encoder:
 * §7.2.1 a) — a non-extensible SIZE on a **bitstring** type, which chooses between the
   fixed-size string of §24.2 and the `{"value", "length"}` object of §24.3;
 * §7.2.1 b)-d) — constraints on a real type's base, which choose between §23.3's JSON
-  number and §23.4's `{"base10Value": …}` object for a base-10 value;
+  number and §23.4's `{"base10Value": …}` object for a base-10 value, and single values of
+  the reals that no number's spelling has, zero and Table 2's;
 * §7.2.1 e) — a contents constraint that has CONTAINING and no ENCODED BY, which unlocks
   the `{"containing": …}` form of §24.4 and §25.4;
 * §7.2.1 f) — a contained subtype constraint whose constraining type carries one of those.
@@ -1437,8 +1438,8 @@ _HALF = re.compile(r"\\u[dD][89a-fA-F]")
 
 
 def _hold_characters(node) -> None:
-    """Refuse half of a surrogate pair that stands alone in a string or in a name: an escape can say it, and it has no
-    UTF-8 encoding (§7.6.2). In what only a later version of a type names, nothing else looks for one."""
+    """Refuse half of a surrogate pair that stands alone in a string or in a name: an escape can say it, and it
+    has no UTF-8 encoding (§7.6.2). In what only a later version of a type names, nothing else looks for one."""
     todo = [node]
     while todo:
         item = todo.pop()
@@ -1610,9 +1611,9 @@ def _unhex(text: str, kind) -> bytes:
 
 def _unbase64(text: str, kind) -> bytes:
     """§25.2: RFC 2045 §6.8's encoding, whose lines may be of any length here, so that a sender may
-    break them anywhere: a carriage return and a line feed are passed over. That RFC lets a decoder
-    refuse any other character that is none of its 65, and this one does. The bits after the last
-    octet are zero."""
+    break them anywhere: a carriage return and a line feed are passed over. Any other character that
+    is none of its 65 is refused, and so are bits after the last octet that are not zero. No sender
+    writes either, though that RFC has its own decoders pass over such characters."""
     whole = text.replace("\r", "").replace("\n", "")
     try:
         octets = _base64.b64decode(whole)

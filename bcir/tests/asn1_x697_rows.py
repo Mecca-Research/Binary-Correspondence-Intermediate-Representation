@@ -435,8 +435,9 @@ ROWS = (
         '{"value":"A0","length":4}',
         '{"value":"A000","length":12}',
     )),
-    # 25.2: Base64 with lines of any length. A decoder may refuse what is none of its characters (RFC 2045
-    # 6.8), and the bits after the last octet are zero.
+    # 25.2: Base64 with lines of any length. What no sender writes is refused: a character that is neither in the
+    # alphabet nor a line break, though RFC 2045 has its own decoders pass over it, and bits after the last octet
+    # that are not zero.
     Row("25.2", "T ::= OCTET STRING", b"\x01\x02\x03\x04", '"AQIDBA=="', (
         '"AQID\\r\\nBA=="',
         '"A\\nQ\\nIDBA=\\n=\\r"',
