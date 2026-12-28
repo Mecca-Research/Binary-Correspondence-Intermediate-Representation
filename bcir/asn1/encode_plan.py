@@ -228,8 +228,7 @@ class EncodeNode:
     #: The enumeration ROOT as `(identifier, number)` pairs, in source order. **Both halves
     #: are load-bearing and to different rules.** X.690 §8.4 and X.696 §11 encode the
     #: *number*, which the value stream already carries. X.697 §22.2 encodes the
-    #: *identifier* — "the identifier of the chosen enumeration item" — and says so
-    #: explicitly because it cannot be derived from the number. X.691 §14.1 encodes neither:
+    #: *identifier*, which cannot be derived from the number. X.691 §14.1 encodes neither:
     #: it encodes the value's INDEX into the root sorted ascending. One field, three
     #: readings, and a plan that carried only names could not serve the third.
     enumeration: tuple[tuple[str, int], ...] = ()
@@ -541,10 +540,10 @@ def _record_enumeration(kind: Primitive, path: str) -> tuple[tuple[str, int], ..
     """The enumeration root, refusing an ENUMERATED that has none.
 
     A bare ENUMERATED is encodable under X.690 and X.696, which read the *number* the value
-    already carries. It is NOT encodable under X.697 — §22.2 spells an enumerated value as
-    "the identifier of the chosen enumeration item", and no identifier can be derived from a
-    number — nor under X.691, whose §14.1 needs the whole root to compute an index. The
-    oracle's `encode_jer` refuses it for exactly that reason.
+    already carries. It is NOT encodable under X.697 — §22.2 spells an enumerated value as the
+    identifier of its item, and no identifier can be derived from a number — nor under X.691,
+    whose §14.1 needs the whole root to compute an index. The oracle's `encode_jer` refuses it
+    for exactly that reason.
 
     Version 3 compiled such a type happily and the JER emitter wrote the bare number: a
     document the oracle would not have produced and a JER decoder cannot map back. Refusing

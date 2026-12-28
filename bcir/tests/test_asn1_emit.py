@@ -542,10 +542,10 @@ def test_an_enumerated_is_not_an_integer_under_oer():
 def test_a_jer_enumerated_is_its_identifier_and_never_its_number():
     """The third defect of the same family: JER shared a branch with INTEGER too.
 
-    X.697 §22.2 spells an enumerated value as "the identifier of the chosen enumeration
-    item", and §22.1 gives it **no numeric spelling at all**. X.690 §8.4 encodes the number,
-    so the two rules disagree by design — and the plan-driven JER emitter wrote the number,
-    producing a document no JER decoder can map back to an enumeration item.
+    X.697 §22.2 spells an enumerated value as the identifier of its item, and §22.1 gives it
+    **no numeric spelling at all**. X.690 §8.4 encodes the number, so the two rules disagree by
+    design — and the plan-driven JER emitter wrote the number, producing a document no JER
+    decoder can map back to an enumeration item.
 
     This is also the reason the plan carries the enumeration: the identifier is not derivable
     from the number, so no amount of care in the emitter could have covered for a plan that

@@ -426,7 +426,7 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
     if kind == "integer":
         return str(int.from_bytes(reader.take(reader.u8()), "big", signed=True))
     if kind == "enumerated":
-        # §22.2: the JSON string denotes "the identifier of the chosen enumeration item".
+        # §22.2: the JSON string is the identifier of the item.
         # NOT the number — X.690 §8.4 encodes the number and X.697 deliberately does not,
         # which is why the plan has to carry the identifiers at all. Sharing this branch
         # with `integer` emitted `4` where the standard requires `"red"`: a document a JER

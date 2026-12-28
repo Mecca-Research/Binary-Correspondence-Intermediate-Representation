@@ -1646,7 +1646,7 @@ static int jer_node(emit_ctx *c, uint32_t root) {
           if (!put_int_decimal(c, data, byte)) return 0;
           break;
         case BCIR_EMIT_ENUMERATED: {
-          /* 22.2: the JSON string denotes "the identifier of the chosen enumeration item".
+          /* 22.2: the JSON string is the identifier of the item.
            * NOT the number -- X.690 8.4 encodes the number and X.697 deliberately does not,
            * which is why the plan carries the identifiers at all. Sharing this branch with
            * INTEGER emitted `4` where the standard requires `"red"`. */

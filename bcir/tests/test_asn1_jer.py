@@ -1,18 +1,14 @@
-"""X.697 JER conformance.
+"""X.697 JER: the instructions and the shapes of the encoding, one behaviour to a test.
 
-Annex A.3 is deliberately titled "**A possible** representation of this record value", not
-"the" — JER has real encoder's options (§27.3.3 member order, §7.6.3 escapes, white-space),
-so unlike X.691 Annex A there is no octet string to compare against. What A.3 CAN pin is
-semantics: the annex's own text, indentation and all, must decode to the A.2 value, and the
-members and values this rail emits must be exactly the ones A.3 shows.
+JER has real encoder's options (§27.3.3 member order, §7.6.3 escapes, white-space), so that a
+document of a value is not the document of it. `test_asn1_x697` has them clause by clause, with the
+one text that BCIR's canonical profile gives a value, the others that a sender may choose, and the
+examples of the two annexes under names of our own.
 
-So the load-bearing checks here are of two other kinds. First, the §7.2 constraint
-visibility rules — the place JER differs most sharply from PER, and the only place a
-constraint reaches a JER encoder at all. Second, the refusals: `json` accepts several things
-that are not JSON and several more that are not conforming JER, and each is pinned.
-
-A.1's PersonnelRecord is the same type X.690, X.691 and X.693 Annex A all use, so this file
-completes the set: one abstract value now has a checked encoding under five rule families.
+Two kinds of checks carry the weight here. First, the §7.2 constraint visibility rules -- the place
+JER differs most sharply from PER, and the only place a constraint reaches a JER encoder at all.
+Second, the refusals: `json` accepts several things that are not JSON and several more that are not
+conforming JER, and each is pinned.
 """
 
 from __future__ import annotations
@@ -50,82 +46,6 @@ from bcir.asn1.schema import (
 from bcir.asn1.tags import Universal
 from bcir.asn1.tlv import encode_tlv
 from bcir.asn1.values import BitString
-from bcir.frontends.asn1.lower import compile_module
-
-_ANNEX_A_MODULE = """
-AnnexA DEFINITIONS ::= BEGIN
-  PersonnelRecord ::= [APPLICATION 0] IMPLICIT SET {
-      name Name, title [0] VisibleString, number EmployeeNumber,
-      dateOfHire [1] Date, nameOfSpouse [2] Name,
-      children [3] IMPLICIT SEQUENCE OF ChildInformation DEFAULT {} }
-  ChildInformation ::= SET { name Name, dateOfBirth [0] Date }
-  Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {
-      givenName VisibleString, initial VisibleString, familyName VisibleString }
-  EmployeeNumber ::= [APPLICATION 2] IMPLICIT INTEGER
-  Date ::= [APPLICATION 3] IMPLICIT VisibleString
-END
-"""
-
-_PERSONNEL_RECORD = {
-    "name": {"givenName": "John", "initial": "P", "familyName": "Smith"},
-    "title": "Director",
-    "number": 51,
-    "dateOfHire": "19710917",
-    "nameOfSpouse": {"givenName": "Mary", "initial": "T", "familyName": "Smith"},
-    "children": [
-        {
-            "name": {"givenName": "Ralph", "initial": "T", "familyName": "Smith"},
-            "dateOfBirth": "19571111",
-        },
-        {
-            "name": {"givenName": "Susan", "initial": "B", "familyName": "Jones"},
-            "dateOfBirth": "19590717",
-        },
-    ],
-}
-
-#: A.3 as printed, with its white-space. The annex's second child spells `name` without
-#: quotation marks, which §27.3.3's NOTE forbids ("The use of quotation marks around each
-#: component identifier is required") and ECMA-404 does not admit; that is a defect in the
-#: printed annex, so the quotation marks are restored here and the unquoted form is pinned
-#: as a refusal in `test_an_unquoted_member_name_is_refused`.
-_ANNEX_A3 = """{
-    "name" : {
-        "givenName" : "John",
-        "initial" : "P",
-        "familyName" : "Smith"
-    },
-    "title" : "Director",
-    "number" : 51,
-    "dateOfHire" : "19710917",
-    "nameOfSpouse" : {
-        "givenName" : "Mary",
-        "initial" : "T",
-        "familyName" : "Smith"
-    },
-    "children" : [
-        {
-            "name" : {
-                "givenName" : "Ralph",
-                "initial" : "T",
-                "familyName" : "Smith"
-            },
-            "dateOfBirth": "19571111"
-        },
-        {
-            "name" : {
-                "givenName" : "Susan",
-                "initial" : "B",
-                "familyName" : "Jones"
-            },
-            "dateOfBirth" : "19590717"
-        }
-    ]
-}"""
-
-
-def _annex_a():
-    return compile_module(_ANNEX_A_MODULE, "<annex>").module.types["PersonnelRecord"]
 
 
 def _refuses(action, needle: str) -> None:
@@ -135,44 +55,6 @@ def _refuses(action, needle: str) -> None:
         assert needle in str(error), f"expected {needle!r} in {error}"
         return
     raise AssertionError(f"expected a refusal mentioning {needle!r}")
-
-
-# --- Annex A -----------------------------------------------------------------------------
-
-
-def test_annex_a3_as_printed_decodes_to_the_annex_a2_value():
-    """A.3 is "a possible representation", so what it pins is meaning, not octets."""
-    assert decode_jer(_ANNEX_A3, _annex_a(), rules=JerRules.BASIC) == _PERSONNEL_RECORD
-
-
-def test_the_canonical_encoding_carries_exactly_the_members_annex_a3_shows():
-    """Same members, same values, one spelling — A.3's own content with the options pinned."""
-    got = encode_jer(_annex_a(), _PERSONNEL_RECORD).decode("utf-8")
-    assert got == (
-        '{"name":{"givenName":"John","initial":"P","familyName":"Smith"},'
-        '"title":"Director","number":51,"dateOfHire":"19710917",'
-        '"nameOfSpouse":{"givenName":"Mary","initial":"T","familyName":"Smith"},'
-        '"children":[{"name":{"givenName":"Ralph","initial":"T","familyName":"Smith"},'
-        '"dateOfBirth":"19571111"},'
-        '{"name":{"givenName":"Susan","initial":"B","familyName":"Jones"},'
-        '"dateOfBirth":"19590717"}]}'
-    ), got
-
-
-def test_the_annex_a_record_round_trips_under_both_profiles():
-    kind = _annex_a()
-    for rules in (JerRules.BASIC, JerRules.CANONICAL):
-        data = encode_jer(kind, _PERSONNEL_RECORD, rules=rules)
-        assert decode_jer(data, kind, rules=rules) == _PERSONNEL_RECORD
-
-
-def test_a_canonical_encoding_is_also_a_basic_one():
-    """§6.3 — a JER decoder "shall support all JER encoding alternatives", and the
-    canonical profile emits a subset of them, so the strict encoder's output must satisfy
-    the lenient decoder."""
-    kind = _annex_a()
-    canonical = encode_jer(kind, _PERSONNEL_RECORD)
-    assert decode_jer(canonical, kind, rules=JerRules.BASIC) == _PERSONNEL_RECORD
 
 
 # --- clause 42: what X.697 actually registers --------------------------------------------
@@ -201,7 +83,7 @@ def test_x697_registers_one_object_identifier_and_no_canonical_variant():
 
 
 def test_an_integer_constraint_is_not_jer_visible():
-    """§7.2.2 l) — "value and value range constraints on integer types" are NOT visible.
+    """§7.2.2 l) — JER does not see what a constraint says of an INTEGER's values.
 
     The sharpest contrast with PER in the whole suite: the constraint that shrinks a PER
     field from 32 bits to 8 changes nothing at all here.
@@ -212,14 +94,14 @@ def test_an_integer_constraint_is_not_jer_visible():
 
 
 def test_a_size_constraint_on_an_octetstring_is_not_jer_visible():
-    """§7.2.2 h) — "size constraints applied to a character string or octet string type"."""
+    """§7.2.2 h) — nor the size of an OCTET STRING, or of a character string."""
     plain = Primitive(Universal.OCTET_STRING, "OCTET STRING")
     sized = Primitive(Universal.OCTET_STRING, "OCTET STRING", Size(ValueRange(2, 2)))
     assert encode_jer(plain, b"\xde\xad") == encode_jer(sized, b"\xde\xad") == b'"DEAD"'
 
 
 def test_a_bitstring_size_is_the_one_constraint_that_chooses_a_form():
-    """§7.2.1 a) with §24.1 — and Annex A.4's `MyBitString1` versus `MyBitString2`.
+    """§7.2.1 a) with §24.1 — a size of one number, with and without a marker after it.
 
     `BIT STRING (SIZE (10))` is a fixed-size bitstring and encodes as a bare hexadecimal
     JSON string. `BIT STRING (SIZE (10), ...)` looks identical at the root, but §7.2.2 g)
@@ -304,8 +186,8 @@ def test_the_special_real_values_are_json_strings():
 
 
 def test_a_set_is_encoded_as_if_it_were_a_sequence():
-    """§29 — "A value of a set type shall be encoded as if the type had been declared a
-    sequence type", so there is no tag-order rule the way CXER §9.6.1 has one."""
+    """§29 gives a SET the encoding of the SEQUENCE that is written like it, so there is no
+    tag-order rule the way CXER §9.6.1 has one."""
     components = (
         Component("b", Primitive(Universal.INTEGER, "INTEGER"), tag=1),
         Component("a", Primitive(Universal.INTEGER, "INTEGER"), tag=0),
@@ -357,7 +239,7 @@ def test_the_two_families_of_restricted_character_string():
 
 
 def test_an_open_type_has_no_hexadecimal_fallback():
-    """§41 — "the encoding of the value of the contained type", and nothing else.
+    """§41 — an open type has the JSON of the type in it, and nothing else.
 
     XER's §8.5 offers an `xmlhstring` alternative for octets whose type is unknown; JER
     offers none, so an unresolvable open type is not encodable rather than encodable badly.
@@ -453,8 +335,7 @@ def test_the_things_json_accepts_that_jer_does_not():
 
 
 def test_an_unquoted_member_name_is_refused():
-    """§27.3.3's NOTE — "The use of quotation marks around each component identifier is
-    required", which the printed Annex A.3 violates in its second child element."""
+    """§27.3.3's NOTE and ECMA-404 clause 6: a member's name is a JSON string."""
     kind = Sequence((Component("x", Primitive(Universal.INTEGER, "INTEGER")),))
     _refuses(lambda: decode_jer(b"{x:1}", kind), "not a JSON text")
 
@@ -478,8 +359,8 @@ def test_a_string_carries_only_the_escapes_ecma_404_requires():
 def test_the_five_name_keyword_case_operations():
     """§16.1.5.1-§16.1.5.5 — each is narrower than its name suggests.
 
-    `UPPERCASED` changes "all characters of the identifier that are lower-case letters …
-    Other characters are unchanged", so hyphens survive; `UPPERCAMELCASED` removes them.
+    `UPPERCASED` changes the lower-case letters and nothing else, so hyphens survive;
+    `UPPERCAMELCASED` removes them.
     `CAPITALIZED` changes exactly one character. `LOWERCASED` on an all-lower-case
     identifier is a no-op, which is the case a looser implementation gets wrong by also
     stripping hyphens.
@@ -616,8 +497,8 @@ def _map_setof() -> SetOf:
 
 
 def test_object_turns_a_set_of_pairs_into_a_json_map():
-    """§17.1.2 with §30.3 — "A typical use … is to produce a JSON object that represents an
-    unordered set of associations … Such a set is often called a map"."""
+    """§17.1.2 with §30.3 — a set of pairs of a key and a value is a JSON object, which has the
+    keys for names."""
     kind = _map_setof()
     instructions = JerInstructions().assign(kind, ObjectAs())
     items = [{"key": "b", "val": 2}, {"key": "a", "val": 1}]
@@ -660,8 +541,8 @@ def _colour() -> Primitive:
 
 
 def test_text_rewrites_the_enumeration_strings_and_all_covers_the_rest():
-    """§18.1.4 with §18.1.5 — a named identifier wins, and ALL "applies to all the
-    enumeration items whose identifiers do not appear in this TEXT encoding instruction"."""
+    """§18.1.4 with §18.1.5 — an identifier that the instruction names has the string it gives,
+    and ALL is for the rest of them."""
     kind = _colour()
     instructions = JerInstructions().assign(
         kind, Text((("red", "ROT"), ("ALL", NameKeyword.UPPERCAMELCASED)))
@@ -692,7 +573,7 @@ def test_text_restrictions():
 
 
 def test_unwrapped_drops_the_wrapping_object():
-    """§19.1.2 with §31.2 — "the encoding of the chosen alternative", and nothing else."""
+    """§19.1.2 with §31.2 — the chosen alternative's own JSON, and nothing around it."""
     kind = Choice(
         (
             Component("n", Primitive(Universal.INTEGER, "INTEGER"), tag=0),
@@ -751,9 +632,8 @@ def test_no_alternative_of_the_right_shape_is_refused():
 def test_clause_13_precedence_negating_and_replacement():
     """§13.2 and §13.3 — the two ways an assignment changes the associated set.
 
-    §9.8 is the invariant these maintain: "An ASN.1 type can never have more than one
-    associated JER encoding instruction of a given category, no matter how they are
-    assigned."
+    §9.8 is the invariant these maintain: a type has at most one instruction of each category,
+    whichever way it came by them.
     """
     octets = Primitive(Universal.OCTET_STRING, "OCTET STRING")
     # §13.2: a negating instruction removes the one of that category, and never joins the
@@ -796,8 +676,7 @@ def test_instructions_compose_across_a_whole_value():
         == b'{"head":["AQI=","LIGHT-BLUE"],"labels":{"a":1,"b":2}}'
     )
     # The set-of comes back in canonical order rather than the caller's, which is what
-    # §30.3.3 leaves free and X.680 §28.3's NOTE 2 says outright: "Encoding rules are not
-    # required to preserve the order of these values."
+    # §30.3.3 leaves free: the order of a set-of is no part of its value (X.680 §28.3).
     sorted_value = dict(value, tags=[{"key": "a", "val": 1}, {"key": "b", "val": 2}])
     assert (
         decode_jer(
