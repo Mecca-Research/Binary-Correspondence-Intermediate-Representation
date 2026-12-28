@@ -107,7 +107,11 @@ character records. The [wire contract](../training/UNICODE_LANGREF.md#12-der-cha
 defines its limits and checks. The [R24 fixture](../mlir/test/passes/unicode_records.mlir)
 declares an additive projection and distinguishes DER output from BER input.
 The C oracle compares X.690 structure and verdicts. Semantic character checks
-run in the typed Python reader and the catalog gate.
+run in the typed Python reader and the catalog gate. UC-9 Arabic adds
+`UnicodeRecordPages` on arc 5. The outer DER sequence has exactly two
+tables under the original byte budget. A full first page and increasing
+scalar order across both pages make the split unique. One digest binds
+the entire file. The original record and lookup tags remain fixed.
 
 SLM-4 adds `LookupInputs` and `LookupEnvelope` on that same arc (5).
 Existing tags and `UnicodeRecords` bytes stay fixed. The

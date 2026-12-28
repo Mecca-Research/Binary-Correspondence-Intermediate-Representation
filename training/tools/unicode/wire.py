@@ -16,14 +16,7 @@ FILE = "records.der"
 SCRIPTS = schema.SCRIPTS.split()
 PROPERTIES = sorted(schema.PROPERTIES)
 TYPES = sorted(schema.TYPE_NAMES)
-# Zero-based indices in the complete 17.0.0 Blocks.txt, not the stage-local indices.
-BLOCKS = dict(
-    zip(
-        (0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88),
-        records.LATIN_BLOCKS,
-        strict=True,
-    )
-)
+BLOCKS = records.BLOCKS
 BLOCK_INDEX = {name: i for i, name in BLOCKS.items()}
 
 
@@ -39,7 +32,7 @@ def _names(vocabulary, bits):
     return [name for i, name in enumerate(vocabulary) if bits[i]]
 
 
-def value_of(source: fetch.LatinInput, r: records.CharacterRecord) -> dict:
+def value_of(source: fetch.CharacterInput, r: records.CharacterRecord) -> dict:
     """Map from the join and its three engines, independently of JSON serialization."""
     cp = r.code_point
     fields = source.security.fields(cp)
@@ -76,15 +69,15 @@ def value_of(source: fetch.LatinInput, r: records.CharacterRecord) -> dict:
     return value
 
 
-def encode(source: fetch.LatinInput) -> bytes:
-    return der.encode_records([value_of(source, r) for r in source.characters])
+def encode(source: fetch.CharacterInput) -> bytes:
+    return der.encode_catalog([value_of(source, r) for r in source.characters])
 
 
 def row_of(value: dict) -> dict:
     """Reconstruct every JSON column without a catalog, host UCD or live source."""
     cp = value["codePoint"]
     if value["block"] not in BLOCKS:
-        raise ValueError("block outside Latin profile")
+        raise ValueError("block outside admitted profiles")
     block = BLOCKS[value["block"]].replace(" ", "-").lower()
     props = _names(PROPERTIES, value["properties"])
     numeric = value.get("numeric", {})
@@ -130,9 +123,9 @@ def row_of(value: dict) -> dict:
 
 
 @lru_cache(maxsize=2)
-def projected_digest(raw: bytes) -> str:
+def projected_digest(raw: bytes, paged: bool = False) -> str:
     """Cache only successful projections by exact bytes, never by path or claimed digest."""
     digest = hashlib.sha256()
-    for value in der.decode_records(raw):
+    for value in der.decode_catalog(raw, paged=paged):
         digest.update((canonical_json(row_of(value)) + "\n").encode())
     return digest.hexdigest()

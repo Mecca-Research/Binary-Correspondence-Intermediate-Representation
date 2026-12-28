@@ -30,6 +30,21 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-lookup-fusion.json` | `training/tools/unicode/verify_unicode.py --group fusion` | SLM-3 masks, base offsets, ties, fanout, sum identity, independent parity and live revocation |
 | `training-lookup-envelope.json` | `training/tools/unicode/verify_unicode.py --group envelope` | SLM-4 input pins, candidate legality, ranking and typed BER replay |
 | `training-lookup-projection.json` | `training/tools/unicode/verify_unicode.py --group projection` | SLM-5 frozen head identity, runtime file inventory and model-free lookup |
+| `training-unicode-greek.json` | `verify_unicode.py --group greek` | Greek count, ordinal and tokenizer generation |
+| `training-unicode-documents.json` | `verify_unicode.py --group documents` | passage support, ambiguity, quoted terms, grants and byte spans |
+| `training-unicode-cyrillic.json` | `verify_unicode.py --group cyrillic` | block ordinal, gap, inherited mark, tokenizer pin and compatibility type |
+| `training-unicode-cyrillic-notices.json` | `verify_unicode.py --group cyrillic-notices` | literal script identity, negation and byte offsets |
+| `training-unicode-armenian.json` | `verify_unicode.py --group armenian` | wire ordinal, assigned count, full ligature casing and script extensions |
+| `training-unicode-georgian.json` | `verify_unicode.py --group georgian` | wire ordinal, gaps, shared punctuation, title and historic case partners |
+| `training-unicode-armenian-georgian-notices.json` | `verify_unicode.py --group armenian-georgian-notices` | passage boundaries, question marks, literal script identity and negation |
+| `training-unicode-bidi.json` | `verify_unicode.py --group bidi` | isolates, Arabic letters, canonical brackets and overflow |
+| `training-unicode-hebrew.json` | `verify_unicode.py --group hebrew` | Hebrew coverage, mirrored glyphs and logical byte spans |
+| `training-unicode-arabic.json` | `verify_unicode.py --group arabic` | Extended-C ordinal, transparent marks and duplicate scalars across DER pages |
+| `training-unicode-hebrew-arabic-notices.json` | `verify_unicode.py --group hebrew-arabic-notices` | RTL punctuation, negation and cross-script flight codes |
+| `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
+| `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
+| `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |
+| `training-slm-router.json` | `verify_ml_components.py --require-torch` | self-labeled router |
 | `training-slm.json` | `training/tools/unicode/verify_unicode.py --group slm-1` | scalar alignment, normalization spans, receipt checks and feature reduction |
 | `training-langref.json` | `training/tools/verify_langref.py` | the document drifting from the code, and the code from the document |
 | `database-sources.json` | `training/tools/verify_database.py --sources-only` | source identity, expiry, revocation, receipt integrity, admission and the next build |

@@ -56,9 +56,9 @@ The offline **foundation phase** runs alongside #838 under
 
 | Program | Landed | Before the drivers resume |
 |---|---|---|
-| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4, UC-3b and offline source registry | SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846, plus the opt-in C/C++ backend | UC-9 after offline RAG, UC-10–11 after AIS-4 |
-| SLM laboratory (`training/SLM_ROADMAP.md`) | none of its slices; the native decoder trainer and the train rail it builds on have | SLM-1, SLM-6, SLM-7; SLM-8–SLM-13 deferred |
+| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4, source registry, exact Q15 lookup and offline fact and passage retrieval | Follow the joint tracker for generation and service work |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-8b frozen at 2,285 rows. UC-9 Greek, Cyrillic, Armenian and Georgian have 2,802, 3,308, 3,399 and 3,573 rows with native parity | UC-9 Hebrew and right-to-left tests next, UC-10–11 after AIS-4 |
+| SLM laboratory (`training/SLM_ROADMAP.md`) | Hosted SLM-1–7, paired reader replay and passage tests | Keep four-layer GQA for recall. SLM-8–13 remain deferred |
 
 **SLM-1 can run independently** with UC-8b frozen after #850. The source
 registry precedes SLM-2. Update the delivery tracker on every database build. See `docs/research/BCIR_UNICODE_NATIVE_UC8.md`

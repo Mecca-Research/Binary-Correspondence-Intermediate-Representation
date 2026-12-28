@@ -1046,6 +1046,14 @@ def main(argv: list[str] | None = None) -> int:
     check_reach_partition(report)
     check_torch_classification(report, args.require_torch)
     check_declared_only(report)
+    if args.require_torch and torch_available():
+        from slm.prealign import hosted_check
+
+        try:
+            hosted_check()
+            print("SLM-7 prealign checkpoint and generation checks passed")
+        except ValueError as exc:
+            report.require(False, f"prealign: {exc}")
 
     if report.failures:
         print("ml component gate: FAILED", file=sys.stderr)

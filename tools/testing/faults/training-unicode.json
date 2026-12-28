@@ -1156,7 +1156,7 @@
       "expects": "records-der",
       "label": "accept swapped DER after recomputing receipts",
       "new": "if False:",
-      "old": "if wire.projected_digest(raw) != rows.hexdigest():",
+      "old": "if wire.projected_digest(raw, db.rows_total > wire.der.MAX_RECORDS) != rows.hexdigest():",
       "path": "training/tools/unicode/generation.py"
     },
     {

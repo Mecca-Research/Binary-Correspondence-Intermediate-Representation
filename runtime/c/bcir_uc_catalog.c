@@ -4,6 +4,37 @@
 #include "bcir_sha256.h"
 #include "bcir_unicode_internal.h"
 
+static int index_page(const uint8_t *der, size_t bytes, const bcir_asn1_tlv *table,
+                      bcir_uc_record *rows, size_t cap, size_t *used) {
+  if (table->cls != BCIR_ASN1_UNIVERSAL || table->number != 16 || !table->constructed)
+    return BCIR_UC_INVALID;
+  bcir_asn1_tlv r, point;
+  size_t start = *used, n = start;
+  bcir_asn1_status st = bcir_asn1_first_child(der, bytes, table, &r);
+  while (st == BCIR_ASN1_OK) {
+    if (n >= cap)
+      return BCIR_UC_SPACE;
+    if (n - start >= 4096 || r.cls != BCIR_ASN1_UNIVERSAL || r.number != 16 || !r.constructed ||
+        bcir_asn1_first_child(der, bytes, &r, &point) || point.cls != BCIR_ASN1_CONTEXT ||
+        point.number || point.constructed || !point.content_len || point.content_len > 3 ||
+        point.content[0] >= 128)
+      return BCIR_UC_INVALID;
+    uint32_t cp = 0;
+    for (size_t j = 0; j < point.content_len; j++)
+      cp = cp * 256 + point.content[j];
+    if (!uc_scalar(cp) || (n && rows[n - 1].point >= cp))
+      return BCIR_UC_INVALID;
+    rows[n].point = cp;
+    rows[n].offset = (uint32_t)r.offset;
+    rows[n++].length = (uint32_t)r.total_len;
+    st = bcir_asn1_next(der, bytes, table, &r);
+  }
+  if (n == start || st != BCIR_ASN1_END)
+    return BCIR_UC_INVALID;
+  *used = n;
+  return 0;
+}
+
 int bcir_uc_records(const bcir_uc_view *v, const uint8_t *der, size_t bytes, bcir_uc_record *rows,
                     size_t cap, size_t *count) {
   if (!v || !der || !count || !rows || !bytes || bytes > 1048576)
@@ -17,34 +48,27 @@ int bcir_uc_records(const bcir_uc_view *v, const uint8_t *der, size_t bytes, bci
   if (bcir_asn1_validate_der(der, bytes, 16) || bcir_asn1_decode_exact(der, bytes, &root) ||
       root.cls != BCIR_ASN1_UNIVERSAL || root.number != 16 || !root.constructed)
     return BCIR_UC_INVALID;
-  size_t n = 0;
-  bcir_asn1_status st = bcir_asn1_first_child(der, bytes, &root, &r);
-  while (st == BCIR_ASN1_OK) {
-    if (n >= cap)
-      return BCIR_UC_SPACE;
-    if (n >= 4096 || r.cls != BCIR_ASN1_UNIVERSAL || r.number != 16 || !r.constructed ||
-        bcir_asn1_first_child(der, bytes, &r, &point) || point.cls != BCIR_ASN1_CONTEXT ||
-        point.number || point.constructed || !point.content_len || point.content_len > 3 ||
-        point.content[0] >= 128)
-      return BCIR_UC_INVALID;
-    uint32_t cp = 0;
-    for (size_t j = 0; j < point.content_len; j++)
-      cp = cp * 256 + point.content[j];
-    if (!uc_scalar(cp) || (n && rows[n - 1].point >= cp))
-      return BCIR_UC_INVALID;
-    rows[n].point = cp;
-    rows[n].offset = (uint32_t)r.offset;
-    rows[n++].length = (uint32_t)r.total_len;
-    st = bcir_asn1_next(der, bytes, &root, &r);
-  }
-  if (!n || st != BCIR_ASN1_END)
+  /* The pinned digest selects a unique image. Both layouts keep absolute offsets
+   * into that image and a single increasing scalar index across table boundaries. */
+  size_t used = 0;
+  if (bcir_asn1_first_child(der, bytes, &root, &r) || bcir_asn1_first_child(der, bytes, &r, &point))
     return BCIR_UC_INVALID;
-  *count = n;
+  if (point.cls == BCIR_ASN1_CONTEXT) {
+    UC_TRY(index_page(der, bytes, &root, rows, cap, &used));
+  } else {
+    UC_TRY(index_page(der, bytes, &r, rows, cap, &used));
+    if (used != 4096 || bcir_asn1_next(der, bytes, &root, &r) != BCIR_ASN1_OK)
+      return BCIR_UC_INVALID;
+    UC_TRY(index_page(der, bytes, &r, rows, cap, &used));
+    if (bcir_asn1_next(der, bytes, &root, &r) != BCIR_ASN1_END)
+      return BCIR_UC_INVALID;
+  }
+  *count = used;
   return 0;
 }
 int bcir_uc_field(const uint8_t *der, size_t bytes, const bcir_uc_record *rows, size_t count,
                   uint32_t point, unsigned tag, const uint8_t **data, size_t *length) {
-  if (!der || !rows || !data || !length || count > 4096 || !uc_scalar(point) || tag > 18 ||
+  if (!der || !rows || !data || !length || count > 8192 || !uc_scalar(point) || tag > 18 ||
       tag == 13)
     return BCIR_UC_INVALID;
   size_t lo = 0, hi = count;

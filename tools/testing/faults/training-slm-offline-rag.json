@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "offline-rag"
+  ],
+  "faults": [
+    {
+      "label": "counting code points breaks raw byte citations",
+      "old": "offset + len(fields[0]) + len(fields[1]) + 2",
+      "new": "offset + len(fields[0].decode()) + len(fields[1]) + 2",
+      "path": "training/tools/unicode/offline_rag.py",
+      "expects": "offline-rag"
+    },
+    {
+      "label": "a verified proposal must match both fields",
+      "old": "if fact.pair != pair:",
+      "new": "if False:",
+      "path": "training/tools/unicode/offline_rag.py",
+      "expects": "offline-rag"
+    },
+    {
+      "label": "conflicting authorized claims below k must block release",
+      "old": "if other.pair == pair and other.value != fact.value:",
+      "new": "if False:",
+      "path": "training/tools/unicode/offline_rag.py",
+      "expects": "offline-rag"
+    }
+  ]
+}

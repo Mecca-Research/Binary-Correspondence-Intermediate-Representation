@@ -1,0 +1,17 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "reasoning"
+  ],
+  "faults": [
+    {
+      "label": "model confidence cannot override the engine",
+      "old": "accepted = accepts(text)",
+      "new": "accepted = score > 0.5",
+      "path": "training/tools/unicode/verified_search.py",
+      "expects": "reasoning"
+    }
+  ]
+}

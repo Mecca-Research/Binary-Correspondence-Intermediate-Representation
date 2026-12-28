@@ -43,7 +43,7 @@
     },
     {
       "label": "both mandatory receipt pins are checked independently of JSON formatting",
-      "old": "if obj.pop(\"records\", None) != RECORDS or obj.get(\"normalization\") != NORMALIZATION:",
+      "old": "if (\n            obj.pop(\"records\", None) != spec.records\n            or obj.get(\"normalization\") != \"NFC+LF@17.0.0:\" + spec.generation\n        ):",
       "new": "if not obj.pop(\"records\", None):",
       "path": "training/tools/slm/record_profile.py",
       "expects": "slm-1"

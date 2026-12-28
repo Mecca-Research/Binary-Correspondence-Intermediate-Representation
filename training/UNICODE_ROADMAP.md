@@ -18,10 +18,14 @@
 >
 > **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
 > The [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-> puts UC-9 after the initial offline RAG trial. Freeze UC-8b as a
-> control. Begin with Greek and measure coverage, joins, segmentation,
-> confusables, projected retrieval and answer drift on a separate generation.
-> Revisit SLM-6 at that point. UC-10 and UC-11 still follow AIS-1–4.
+> records [UC-9 Greek, paired transfer and natural passages](tools/slm/UC9_RESULTS.md).
+> [UC-9 Cyrillic](tools/slm/UC9_CYRILLIC.md) adds six blocks.
+> [UC-9 Armenian and Georgian](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+> add two separate generations. [UC-9 Hebrew and Arabic](tools/slm/UC9_HEBREW_ARABIC.md)
+> add bidi conformance, Arabic joining contexts and bounded record pages.
+> Next is **UC-9 Syriac**. Keep all seven controls frozen. Rebind verifiers,
+> record features and query projections for
+> each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
@@ -179,7 +183,8 @@ below are planning estimates, never trusted fetch rules or coverage evidence.
 | `CaseFolding.txt`, `SpecialCasing.txt` | `ucd/` | full case folding and context-sensitive case mappings | casefold for the lexical provider; UTS #46 | — | 0.2 MB |
 | `CompositionExclusions.txt`, `DerivedNormalizationProps.txt` | `ucd/` | composition exclusions; NFC/NFD/NFKC/NFKD quick-check; Full_Composition_Exclusion; NFKC_Casefold | UAX #15 engine | `NormalizationTest.txt` (2.3 MB) | 0.8 MB |
 | `auxiliary/GraphemeBreakProperty.txt`, `WordBreakProperty.txt`, `SentenceBreakProperty.txt`, `emoji/emoji-data.txt` | `ucd/` | UAX #29 break properties; Extended_Pictographic | grapheme/word segmentation (the SLM's boundary-aware patching) | `auxiliary/*BreakTest.txt` | 0.6 MB |
-| `BidiBrackets.txt`, `BidiMirroring.txt`, `LineBreak.txt`, `EastAsianWidth.txt` | `ucd/` | bracket pairs, mirroring, UAX #14 and UAX #11 classes | punctuation/bracket facets; later stages | `BidiCharacterTest.txt` (later) | 0.6 MB |
+| `extracted/DerivedBidiClass.txt`, `BidiBrackets.txt`, `BidiMirroring.txt`, `ArabicShaping.txt` | `ucd/` | Direction, bracket pairs, mirrors and joining | UC-9 Hebrew and Arabic | `BidiCharacterTest.txt`, `BidiTest.txt` | 0.25 MB plus tests |
+| `LineBreak.txt`, `EastAsianWidth.txt` | `ucd/` | UAX #14 and UAX #11 classes | Later line layout | Deferred | 0.6 MB |
 | `allkeys.txt` | `17.0.0/uca/` | the Default Unicode Collation Element Table (DUCET) | UTS #10 engine | `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt` (2,263,480 and 2,503,412 bytes), published inside `CollationTest.zip`: the zip is the fetched, digest-pinned artifact and the two extracted members are the committed, separately pinned files — the rule §3.4 states for `Unihan.zip`. The SHORT files sample the implicit ranges. For comprehensive coverage the Han stage (UC-10) pins the full `CollationTest_NON_IGNORABLE.txt` and `CollationTest_SHIFTED.txt` from the same zip and refuses a Han line count of zero | 2.1 MB |
 | `confusables.txt`, `confusablesSummary.txt`, `IdentifierStatus.txt`, `IdentifierType.txt`, `intentional.txt` | `17.0.0/security/` | UTS #39 confusable mappings, identifier status and types, intentional confusables | skeleton engine; identifier restriction levels | compare summary classes on all raw mapping endpoints | 2.18 MB |
 | `IdnaMappingTable.txt` | `17.0.0/idna/` | UTS #46 status: valid / ignored / mapped / deviation / disallowed; STD3 is a validity criterion | IDNA engine and catalog | `IdnaTestV2.txt` (775,973 bytes) | 787,378 bytes |
@@ -541,9 +546,9 @@ weights in the key; the shifted test fails on the first accented pair.
 [UC-6a](UNICODE_LANGREF.md#9-confusables-and-identifiers) follows
 [UTS #39 revision 32](https://www.unicode.org/reports/tr39/tr39-32.html).
 Compute internal skeletons in logical order: NFD, drop default ignorables,
-substitute prototypes once, then NFD. For display comparison use only the
-specified LTR fast path on admitted input. The later Hebrew/Arabic stage
-owns general UAX #9 reordering and mirroring. Keep original record IDs:
+substitute prototypes once, then NFD. Earlier profiles keep the LTR fast path.
+Hebrew and Arabic add single-line UAX #9 reordering and mirroring
+before computing display skeletons. Keep original record IDs because
 a matching key is a retrieval candidate, not a policy decision.
 
 Rebuild the raw source classes and compare them with the summary on their
@@ -904,8 +909,48 @@ components; drop rule GB9. *Depends on:* UC-3 (rows), UC-5, UC-6 (fields).
 
 ### UC-9 — the script stages
 
-Greek/Cyrillic/Armenian/Georgian, then the right-to-left scripts (with
-`ArabicShaping.txt` and `BidiCharacterTest.txt` added to the pins), then the
+**Greek complete.** The [named profile](UNICODE_LANGREF.md#14-uc-9-greek)
+adds 517 assigned records from four Greek blocks. Its 75,052-byte manifest
+has 2,623 populated cells across 171 column pairs out of a 6,809-cell
+cross product. The [study](tools/slm/UC9_RESULTS.md) compares the frozen
+catalog and documents the Grek records in other blocks left for UC-11.
+
+**Cyrillic complete.** The [Cyrillic profile](UNICODE_LANGREF.md#141-uc-9-cyrillic)
+adds 506 records, including two inherited marks. Its 87,648-byte
+manifest holds 2,940 populated cells of 8,140 possible in 171 joint
+tables. The [transfer study](tools/slm/UC9_CYRILLIC.md) preserves both
+earlier catalogs and repeats the frozen reader, mixed-script and
+source-span checks. With 3,308 rows in 428,074 DER bytes, the remaining
+capacity is 788 records and 620,502 bytes.
+
+**Armenian complete.** The [Armenian profile](UNICODE_LANGREF.md#142-uc-9-armenian)
+adds 91 records. Its 89,879-byte manifest records 3,038 populated
+cells of 8,499 possible in 171 joint tables. Its 3,399 DER records
+occupy 439,033 bytes. Five Armenian ligatures await Alphabetic
+Presentation Forms. Preserve the distinction between simple casing,
+full expansions and original source bytes.
+
+**Georgian complete.** The [Georgian profile](UNICODE_LANGREF.md#143-uc-9-georgian)
+adds 174 assigned records. Its 94,754-byte manifest records 3,141
+populated cells of 8,974 possible in 171 joint tables. Its 3,573 DER
+records occupy 460,328 bytes. Keep all five generations for the
+[frozen transfer comparison](tools/slm/UC9_ARMENIAN_GEORGIAN.md).
+
+**Hebrew complete.** The [Hebrew profile](UNICODE_LANGREF.md#144-uc-9-hebrew)
+adds 88 rows. Its 96,638-byte catalog manifest records 3,220 of 9,225
+possible joint cells. The 3,661 records occupy 470,277 DER bytes. Test
+display order with both Unicode 17 bidi suites. Preserve UTF-8 positions
+when the visual permutation moves combining marks or mirrors glyphs.
+
+**Arabic complete.** The [Arabic profile](UNICODE_LANGREF.md#145-uc-9-arabic)
+adds 1,404 records in eight blocks. Its 120,892-byte manifest records
+3,772 of 11,291 possible joint cells. The 5,065 records occupy 676,448
+DER bytes in two tables under one digest. The [frozen replay](tools/slm/UC9_HEBREW_ARABIC.md)
+checks both stages against all five previous controls.
+
+**Next is UC-9 Syriac** with Syriac Supplement and script-specific
+joining groups. Check 3,127 remaining slots and 372,128 remaining
+bytes before admission. Continue with Thaana and NKo, then the
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross

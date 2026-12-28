@@ -1,4 +1,4 @@
-"""Lower the verified UC-1..8b inputs to the immutable word tables in bcir_unicode.h."""
+"""Lower the verified Unicode 17 inputs to the immutable word tables in bcir_unicode.h."""
 
 from __future__ import annotations
 
@@ -17,7 +17,12 @@ import security
 import segment
 import ucd
 import wire
-from bcir.hosted.training import unicode_tables, unicode_breaks, unicode_normalize, unicode_segment
+from bcir.hosted.training import (
+    unicode_profiles,
+    unicode_breaks,
+    unicode_normalize,
+    unicode_segment,
+)
 
 G = "Other CR LF Control Extend Regional_Indicator Prepend SpacingMark L V T LV LVT ZWJ".split()
 W = (
@@ -66,7 +71,8 @@ def lower(source):
     """Build the cold, range-coded representation once, before layout selection."""
     with tempfile.TemporaryDirectory() as tmp:
         snap = generation._publish(Path(tmp), source)
-        if snap.digest != unicode_tables.GENERATION_SHA256:
+        spec = unicode_profiles.pinned(snap.digest)
+        if (spec.profile, spec.records) != (source.profile, snap.records_sha256):
             raise ValueError("unrecognized Unicode generation")
         der = (Path(tmp) / snap.generation_id / "data" / wire.FILE).read_bytes()
         if hashlib.sha256(der).hexdigest() != snap.records_sha256:
