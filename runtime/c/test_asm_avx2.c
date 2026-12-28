@@ -825,6 +825,31 @@ static int test_adv_mixer_loss_flash_q15(bcir_tensor_pool *pool2) {
             fprintf(stderr, "FAIL ce_loss masked loss mismatch: %.10g vs %.10g\n", mloss, mref);
             return 0;
         }
+        /* Large uniform logit offset regression: 8 identical 1e20f logits -> loss == log(8) */
+        {
+            float hi_logits[8];
+            float hi_dlogits[8];
+            uint32_t hi_tgt[1] = { 3u };
+            double hi_ws[1];
+            for (j = 0u; j < 8u; ++j) hi_logits[j] = 1e20f;
+            double l_only = bcir_asm_avx2_ce_loss_pool(NULL, 1u, 8u, hi_logits, hi_tgt, NULL, hi_ws);
+            double l_grad = bcir_asm_avx2_ce_loss_pool(pool2, 1u, 8u, hi_logits, hi_tgt, hi_dlogits, hi_ws);
+            double expect = log(8.0);
+            if (!isfinite(l_only) || !isfinite(l_grad) ||
+                fabs(l_only - expect) > 1e-6 || fabs(l_grad - expect) > 1e-6) {
+                fprintf(stderr, "FAIL ce_loss large-offset: only=%.10g grad=%.10g expect=%.10g\n",
+                        l_only, l_grad, expect);
+                return 0;
+            }
+            for (j = 0u; j < 8u; ++j) {
+                double exp_g = (j == 3u) ? (0.125 - 1.0) : 0.125;
+                if (!isfinite(hi_dlogits[j]) || fabs((double)hi_dlogits[j] - exp_g) > 1e-6) {
+                    fprintf(stderr, "FAIL ce_loss large-offset grad[%zu]=%g expect=%g\n",
+                            j, (double)hi_dlogits[j], exp_g);
+                    return 0;
+                }
+            }
+        }
         free(logits); free(targets); free(dl1); free(dl2); free(row_ws);
     }
 
@@ -933,6 +958,78 @@ static int test_adv_mixer_loss_flash_q15(bcir_tensor_pool *pool2) {
                 fprintf(stderr, "FAIL mpk_scan FD gradcheck[%s]: rel=%g\n", checks[i].name, rel);
                 return 0;
             }
+        }
+        /* Extreme transition-prior vs key-projection divergence regression (log-domain stability) */
+        {
+            float ex_q[2] = { 0.0f, 0.0f };
+            float ex_k[2] = { 500.0f, 360.0f };
+            float ex_v[2] = { 1.0f, 0.7f };
+            float ex_rpre[2] = { 0.0f, 0.0f };
+            float ex_trans[4] = { 0.0f, -720.0f, 0.0f, -720.0f };
+            float ex_u[2] = { -1.0f, 1.0f };
+            float ex_qn[1] = { 0.0f }, ex_p0[1] = { 0.0f }, ex_br[1] = { 0.0f };
+            float ex_y[2], ex_dy[2] = { 1.0f, 0.5f };
+            float ex_dq[2], ex_dk[2], ex_dv[2], ex_dr[2];
+            float ex_dt[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            float ex_du[2] = { 0.0f, 0.0f };
+            float ex_dqn[1] = { 0.0f }, ex_dp0[1] = { 0.0f }, ex_dbr[1] = { 0.0f };
+            size_t ex_ws_n = bcir_asm_avx2_mpk_scan_ws_doubles(1u, 2u, 1u, 2u, 1u);
+            double *ex_ws = (double *)malloc(ex_ws_n * sizeof(double));
+            /* T=1 exact closed-form check: trans=[0,-720], u=[-1,1], k=500 -> alp=[exp(-280), 1] */
+            bcir_asm_avx2_mpk_scan_fwd_pool(NULL, 1u, 1u, 1u, 2u, 1u,
+                ex_q, ex_k, ex_v, ex_rpre, ex_trans, ex_u, ex_qn, ex_p0, ex_br, ex_y, NULL);
+            double pb = 2.0 * log(2.0), r0 = log(2.0) + 1e-4;
+            double expect_y0 = 0.5 * (pb / (pb + r0));
+            if (!isfinite(ex_y[0]) || fabs((double)ex_y[0] - expect_y0) > 1e-5) {
+                fprintf(stderr, "FAIL mpk_scan extreme prior T=1 fwd: got=%g expect=%g\n",
+                        (double)ex_y[0], expect_y0);
+                return 0;
+            }
+            /* T=2 forward + backward finiteness & finite-difference check around k=360 (balanced log-prior + phi) */
+            bcir_asm_avx2_mpk_scan_fwd_pool(NULL, 1u, 2u, 1u, 2u, 1u,
+                ex_q, ex_k, ex_v, ex_rpre, ex_trans, ex_u, ex_qn, ex_p0, ex_br, ex_y, NULL);
+            bcir_asm_avx2_mpk_scan_bwd_pool(NULL, 1u, 2u, 1u, 2u, 1u,
+                ex_q, ex_k, ex_v, ex_rpre, ex_trans, ex_u, ex_qn, ex_p0, ex_br, ex_dy,
+                ex_dq, ex_dk, ex_dv, ex_dr, ex_dt, ex_du, ex_dqn, ex_dp0, ex_dbr, ex_ws);
+            for (c = 0u; c < 2u; ++c) {
+                if (!isfinite(ex_y[c]) || !isfinite(ex_dq[c]) || !isfinite(ex_dk[c]) ||
+                    !isfinite(ex_dv[c]) || !isfinite(ex_dr[c]) || !isfinite(ex_du[c])) {
+                    fprintf(stderr, "FAIL mpk_scan extreme prior non-finite grad at %zu\n", c);
+                    return 0;
+                }
+            }
+            for (c = 0u; c < 4u; ++c) {
+                if (!isfinite(ex_dt[c])) {
+                    fprintf(stderr, "FAIL mpk_scan extreme prior non-finite dtrans[%zu]\n", c);
+                    return 0;
+                }
+            }
+            if (!isfinite(ex_dqn[0]) || !isfinite(ex_dp0[0]) || !isfinite(ex_dbr[0])) {
+                fprintf(stderr, "FAIL mpk_scan extreme prior non-finite scalar grad\n");
+                return 0;
+            }
+            /* Central FD on trans[1] & trans[3] (near -720; trans[3] is active at t=1 via k[1]=360) */
+            for (j = 1u; j <= 3u; j += 2u) {
+                float ex_yp[2], ex_ym[2];
+                float orig_tj = ex_trans[j];
+                float h_fd = 1e-2f;
+                ex_trans[j] = orig_tj + h_fd;
+                bcir_asm_avx2_mpk_scan_fwd_pool(NULL, 1u, 2u, 1u, 2u, 1u,
+                    ex_q, ex_k, ex_v, ex_rpre, ex_trans, ex_u, ex_qn, ex_p0, ex_br, ex_yp, NULL);
+                ex_trans[j] = orig_tj - h_fd;
+                bcir_asm_avx2_mpk_scan_fwd_pool(NULL, 1u, 2u, 1u, 2u, 1u,
+                    ex_q, ex_k, ex_v, ex_rpre, ex_trans, ex_u, ex_qn, ex_p0, ex_br, ex_ym, NULL);
+                ex_trans[j] = orig_tj;
+                double fd_tj = (((double)ex_yp[0] * (double)ex_dy[0] + (double)ex_yp[1] * (double)ex_dy[1]) -
+                                ((double)ex_ym[0] * (double)ex_dy[0] + (double)ex_ym[1] * (double)ex_dy[1])) /
+                               ((double)(orig_tj + h_fd) - (double)(orig_tj - h_fd));
+                if (fabs((double)ex_dt[j] - fd_tj) / (fabs(fd_tj) + 1e-9) > 2e-2) {
+                    fprintf(stderr, "FAIL mpk_scan extreme prior dtrans[%zu] FD: an=%g fd=%g\n",
+                            j, (double)ex_dt[j], fd_tj);
+                    return 0;
+                }
+            }
+            free(ex_ws);
         }
         free(ws); free(q); free(k); free(v); free(rpre); free(trans); free(u);
         free(qn); free(p0); free(br); free(y1); free(y2); free(dy);

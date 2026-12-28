@@ -5,11 +5,11 @@
 - **Software Baseline:** PyTorch `2.16.0+cpu` (Intel oneAPI MKL `2026.2` + oneDNN `3.14.1`; **eager mode** with `AdamW(fused=True)` in main Tracks 1–3, plus a dedicated same-session cold-cache `torch.compile(backend="inductor")` ablation in §4.1.1), GCC `13.3` (`-std=c11 -O3 -ffp-contract=off`), Clang `23` (`-fsanitize=address,undefined`).
 - **Production BCIR Code in This PR:**
   - [`runtime/c/bcir_asm_avx2.h`](../../runtime/c/bcir_asm_avx2.h) and [`runtime/c/bcir_asm_avx2.c`](../../runtime/c/bcir_asm_avx2.c): Production Haswell-EP AVX2+FMA+F16C kernels **`KERN_13 .. KERN_17`** (expanding the normative Haswell-EP kernel registry from `13` to `18` kernels, `KERN_0 .. KERN_17`), each with `100%` portable ISO C11 fallbacks, runtime CPUID dispatch, zero heap allocations, and `1T == 2T` determinism.
-  - [`runtime/c/test_asm_avx2.c`](../../runtime/c/test_asm_avx2.c) and [`tools/c/sections/asm_avx2.sh`](../../tools/c/sections/asm_avx2.sh): Full contract verification covering `0`-bit `1T == 2T` parity, analytical finite-difference / PyTorch FP64 autograd verification (`0.000e+00` bit diff on `KERN_14` MPK), masked-target CE (`0xFFFF`), `Br=4` Flash GQA backward, and exact `int64` widening Q15 top-k under GCC native, GCC portable (`-DBCIR_ASM_AVX2_PORTABLE_ONLY`), and Clang-23 ASan+UBSan.
+  - [`runtime/c/test_asm_avx2.c`](../../runtime/c/test_asm_avx2.c) and [`tools/c/sections/asm_avx2.sh`](../../tools/c/sections/asm_avx2.sh): Full contract verification covering `0`-bit `1T == 2T` parity, analytical finite-difference / PyTorch FP64 autograd verification (`0.000e+00` bit diff on `KERN_14` MPK), large-offset (`1e20f`) & masked-target (`0xFFFF`) CE, extreme transition-prior vs key-projection (`[0,-720]` / `k=500`) log-domain MPK stability, sharp-attention (`score - lse < -100`) `Br=4` Flash GQA backward, and exact `int64` widening Q15 top-k under GCC native, GCC portable (`-DBCIR_ASM_AVX2_PORTABLE_ONLY`), and Clang-23 ASan+UBSan.
 - **Companion Study Archive & All 72 Trained Checkpoints:**
-  - Modular-AI PR #267 (`https://github.com/Mecca-Research/Modular-AI/pull/267`, commit `5f9624393d6552720025ddf1e02b2c0087d979fa`)
-  - Study folder: `BCIR Model Training/bcir-avx2-mixer-unicode-slm-vs-pytorch-study/` (`37` files, `MANIFEST.json` SHA-256 `e705d55b48fa52066d756cc49c280d9ac1baa6d64441477027b068f6f64488aa`, self-verify `bad = 0`)
-  - Binary checkpoints: `BCIR Model Training/checkpoints-2026-12/avx2-mixer-unicode-slm-vs-pytorch-2026-12-27/` (`72` `.amixckpt` files, `692.21 MiB`, `CHECKPOINTS_MANIFEST.json` SHA-256 `78f592a0bd93048ebd02dad19f809cff562ebd127a05fa0b657dd2478a732b1a`, self-verify `bad = 0`)
+  - Modular-AI PR #267 (`https://github.com/Mecca-Research/Modular-AI/pull/267`, commit `6a10a6318e77c61e7f7da889ebd84c6e195e70ee`)
+  - Study folder: `BCIR Model Training/bcir-avx2-mixer-unicode-slm-vs-pytorch-study/` (`37` files, `MANIFEST.json` SHA-256 `f164f751bda009bb9593c4ad36363c9a7150535f80c8b789ca2f237d49890dd5`, self-verify `bad = 0`)
+  - Binary checkpoints: `BCIR Model Training/checkpoints-2026-12/avx2-mixer-unicode-slm-vs-pytorch-2026-12-27/` (`72` `.amixckpt` files, `692.21 MiB`, `CHECKPOINTS_MANIFEST.json` SHA-256 `12d116ce050b968eeb741421d082095e3044fa10c8ffda893523e53b073d1500`, self-verify `bad = 0`)
 
 ---
 
@@ -31,7 +31,7 @@ Between PR #844 and PR #870, BCIR's modeling research advanced along two complem
    - `KERN_15` Global Plücker Wedge: **`9.56×` faster** than PyTorch 2.16 `[measured]`.
    - `KERN_16` `Br=4` Register-Blocked Flash GQA: **`0.85×–0.99×`** PyTorch oneDNN/MKL SDPA with **zero `O(T^2)` allocation**, plus a **`3.00×` late-training backward fix** (`237.66 → 79.24 ms`) after masking `bcir_exp256_neg(x <= -60.0f) → 0.0f` to eliminate Haswell denormal assist traps on sharpened attention logits `[measured]`.
    - `KERN_17` Widening-Integer Pre-Masked Q15 Top-K: **`2.55×–2.85×` faster** than PyTorch FP32 with **`0`-bit exact `int64`** parity and **`2×` lower RAM** `[exact][measured]`.
-2. **BCIR AVX2 beats eager PyTorch 2.16 across every benchmarked architecture and track** (`8/8` isolated step-speed wins `1.29×–3.49×` vs FP32 & `23.5×–29.3×` vs software-emulated Haswell BF16; `4/4` live L1 training wins `1.04×–2.73×` at `~2.9×` lower RSS and `0.0000` BPB drift on `MWMG_Hybrid` and `Triad_GW_UniSLM`; `4/4` R0 recall training wins `1.23×–3.22×`; `4/4` cached `B=1` 4K decode wins `2.14×–3.94×` vs FP32 & `3.46×–5.15×` vs BF16; `3.23×–3.76×` faster SLM-7 staged cross-script training) `[measured]`.
+2. **BCIR AVX2 beats eager PyTorch 2.16 across every benchmarked architecture and track** (`8/8` isolated step-speed wins `1.27×–3.82×` vs FP32 & `22.8×–30.0×` vs warmed software-emulated Haswell BF16; `4/4` live L1 training wins `1.04×–2.73×` at `~2.9×` lower RSS and `0.0000` BPB drift on `MWMG_Hybrid` and `Triad_GW_UniSLM`; `4/4` R0 recall training wins `1.23×–3.22×`; `4/4` cached `B=1` 4K decode wins `2.14×–3.94×` vs FP32 & `3.46×–5.15×` vs BF16; `3.23×–3.44×` faster SLM-7 staged cross-script training) `[measured]`.
 3. **Stage 4 — `WG11_oNorm` / `WG11_gNorm` Stabilization & Iso-Wall-Clock (`<= 266.91 s`) Win (§4.3.2):** Post-gate `WG11_oNorm` sets a **new L1 real-text record (`2.6213 BPB`, `-0.0335` vs `WG11_WedgeGQA`)**, while moving `RMSNorm` pre-gate (`WG11_gNorm`) eliminates post-gate wedge saturation (`58.6%–72.1%` saturated) and pairs with WSD (`wu=30, lr=3.0e-3, wd=0.02, clip=0.5`) to deliver **`3/3` (`100.0%`) `ordered_T64` reliability** across `s101/s202/s303` inside `<= 260 s`. On matched `WG11_gNorm WSD` (`s202`), BCIR runs **`2.43×–2.51×` faster** (`173.8 s` vs `422.6 s` at `1,800` steps) with **`3.32×` lower Peak RSS** (`157.1` vs `522.0 MiB`) and **`0`-bit `1T == 2T` determinism**; within PyTorch's `266.91 s` baseline budget, BCIR completes **`2,600` steps (`243.1 s`)** reaching **`100.0% ord@64` (`CE = 0.00086`, `673×` lower CE)**, **`26.6% kv1@64` (`3.40×` PyTorch baseline / `2.00×` PyTorch `422.6 s` WSD)**, **`19.5% kv2@64`**, **`23.1% pk@64` (`2.28×` PyTorch baseline)**, and **`26.6% kv1@256` (`0.00 pp` `4×` extrapolation loss)** `[measured]`.
 4. **Honest `torch.compile(backend="inductor")` boundary (§4.1.1):** On non-recurrent architectures (`B0_GQA`, `WG11_WedgeGQA`), full-graph Inductor narrows the gap and edges BCIR steady-state by **`5%–14%`** (`851.2 ms` vs `994.6 / 896.4 ms` and `811.1 ms` vs `923.6 / 904.2 ms`) after `32.2–45.5 s` cold compilation (`225–712` steps to break even). On sequential MPK mixers (`MWMG_Hybrid`, `Triad_GW_UniSLM`), full-graph Inductor unrolls the 256-step recurrence and hung **`>39 min` / `>4.5 GiB` RAM** without completing a single step; with `@torch._dynamo.disable` on `mpk_scan`, **BCIR AVX2 (`KERN_14`) remains `2.01×–2.11×` faster on `MWMG_Hybrid` and `1.65×–1.72×` faster on `Triad_GW_UniSLM`** `[measured]`.
 5. **All `72` trained model checkpoints (`22` L1 + `16` core R0 + `22` Stage 4 R0 + `12` SLM-7)** are archived with SHA-256 verification in Modular-AI PR #267.
@@ -98,19 +98,19 @@ Additionally, `tied = 1` (`lm_head == embed`) was verified against PyTorch 2.16 
 
 Both geometries match exact parameter counts across all four architectures (`6L, D=256, H=4, dh=64, 2 threads`):
 
-| Geometry | Arm | Params | BCIR AVX2 (`ms` / `tok/s`) | BCIR F16C-Opt (`ms` / `tok/s`) | PT-2.16 FP32-Rec64 (`ms` / `tok/s`) | PT-2.16 FP32-Rec32 (`ms`) | PT-2.16 BF16 (`ms` / `tok/s`) | **Speedup vs PT-FP32 (Rec64 / Rec32)** | **Speedup vs PT-BF16** | Opt RAM Saved |
+| Geometry | Arm | Params | BCIR AVX2 (`ms` / `tok/s`) | BCIR F16C-Opt (`ms` / `tok/s`) | PT-2.16 FP32-Rec64 (`ms` / `tok/s`) | PT-2.16 FP32-Rec32 (`ms`) | PT-2.16 BF16 Warmed (`ms` / `tok/s`) | **Speedup vs PT-FP32 (Rec64 / Rec32)** | **Speedup vs PT-BF16** | Opt RAM Saved |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`PR #869`** (`B8×T512, V8192`) | `B0_GQA` | `8.55M` | `2424.0` / **`1690`** | `2492.2` / `1644` | `3724.1` / `1100` | `3048.8` | `62374.8` / `65.7` | **`1.54×`** / `1.26×` | **`25.73×`** | `-48.4%` |
-| **`PR #869`** (`B8×T512, V8192`) | `WG11_WedgeGQA` | `8.54M` | `2260.1` / **`1812`** | `2226.4` / `1840` | `2915.4` / `1405` | `2750.9` | `61893.8` / `66.2` | **`1.29×`** / `1.22×` | **`27.38×`** | `-48.4%` |
-| **`PR #869`** (`B8×T512, V8192`) | `MWMG_Hybrid` | `8.58M` | `2226.3` / **`1840`** | `2112.4` / **`1939`** | `7764.1` / `528` | `6089.6` | `65281.3` / `62.7` | **`3.49×`** / `2.74×` | **`29.32×`** | `-48.4%` |
-| **`PR #869`** (`B8×T512, V8192`) | `Triad_GW_UniSLM` | `8.51M` | `2363.0` / **`1733`** | `2188.5` / **`1872`** | `6030.7` / `679` | `5246.7` | `65016.5` / `63.0` | **`2.55×`** / `2.22×` | **`27.51×`** | `-48.4%` |
-| **`L1`** (`B8×T256, V4096`) | `B0_GQA` | `6.45M` | `952.0` / **`2151`** | `933.6` / `2194` | `1294.2` / `1583` | `1033.3` | `23416.8` / `87.5` | **`1.36×`** / `1.09×` | **`24.60×`** | `-48.4%` |
-| **`L1`** (`B8×T256, V4096`) | `WG11_WedgeGQA` | `6.44M` | `877.0` / **`2335`** | `848.2` / **`2415`** | `1229.0` / `1666` | `971.7` | `22686.2` / `90.3` | **`1.40×`** / `1.11×` | **`25.87×`** | `-48.4%` |
-| **`L1`** (`B8×T256, V4096`) | `MWMG_Hybrid` | `6.48M` | `960.3` / **`2133`** | `910.2` / **`2250`** | `2290.8` / `894` | `2010.8` | `22598.3` / `90.6` | **`2.39×`** / `2.09×` | **`23.53×`** | `-48.4%` |
-| **`L1`** (`B8×T256, V4096`) | `Triad_GW_UniSLM` | `6.41M` | `904.5` / **`2264`** | `879.0` / **`2330`** | `1815.6` / `1128` | `1626.0` | `23842.6` / `85.9` | **`2.01×`** / `1.80×` | **`26.36×`** | `-48.4%` |
+| **`PR #869`** (`B8×T512, V8192`) | `B0_GQA` | `8.55M` | `2575.5` / **`1590`** | `2410.1` / **`1700`** | `3915.8` / `1046` | `3158.2` | `65873.9` / `62.2` | **`1.52×`** / `1.23×` | **`25.58×`** | `-48.4%` |
+| **`PR #869`** (`B8×T512, V8192`) | `WG11_WedgeGQA` | `8.54M` | `2259.4` / **`1813`** | `2382.8` / `1719` | `3836.3` / `1068` | `3667.5` | `67567.7` / `60.6` | **`1.70×`** / `1.62×` | **`29.90×`** | `-48.4%` |
+| **`PR #869`** (`B8×T512, V8192`) | `MWMG_Hybrid` | `8.58M` | `2328.8` / **`1759`** | `2217.3` / **`1847`** | `8895.8` / `460` | `5626.3` | `69880.3` / `58.6` | **`3.82×`** / `2.42×` | **`30.01×`** | `-48.4%` |
+| **`PR #869`** (`B8×T512, V8192`) | `Triad_GW_UniSLM` | `8.51M` | `2291.0` / **`1788`** | `2254.7` / **`1817`** | `5736.0` / `714` | `4892.3` | `64955.9` / `63.1` | **`2.50×`** / `2.14×` | **`28.35×`** | `-48.4%` |
+| **`L1`** (`B8×T256, V4096`) | `B0_GQA` | `6.45M` | `998.9` / **`2050`** | `1027.1` / `1994` | `1445.2` / `1417` | `1041.7` | `22987.6` / `89.1` | **`1.45×`** / `1.04×` | **`23.01×`** | `-48.4%` |
+| **`L1`** (`B8×T256, V4096`) | `WG11_WedgeGQA` | `6.44M` | `987.6` / **`2074`** | `993.0` / `2063` | `1257.6` / `1629` | `973.0` | `22546.3` / `90.8` | **`1.27×`** / `0.99×` | **`22.83×`** | `-48.4%` |
+| **`L1`** (`B8×T256, V4096`) | `MWMG_Hybrid` | `6.48M` | `999.3` / **`2050`** | `969.8` / **`2112`** | `2880.5` / `711` | `2374.2` | `23550.1` / `87.0` | **`2.88×`** / `2.38×` | **`23.57×`** | `-48.4%` |
+| **`L1`** (`B8×T256, V4096`) | `Triad_GW_UniSLM` | `6.41M` | `995.3` / **`2058`** | `1003.3` / `2041` | `2103.2` / `974` | `1696.0` | `23278.2` / `88.0` | **`2.11×`** / `1.70×` | **`23.39×`** | `-48.4%` |
 
-- **Why PyTorch BF16 collapses (`23.5×–29.3×` slower) on Haswell-EP:** Haswell-EP lacks `AVX-512 BF16` and `AMX-BF16`, forcing `torch.autocast("cpu", bfloat16)` through software FP32↔BF16 emulation paths. On Haswell-EP, BCIR's `FP32` AVX2+FMA compute + `F16C` (`vcvtph2ps`/`vcvtps2ph`) storage/optimizer quantization is the true hardware-native sweet spot.
-- **Even against eager PyTorch's fastest non-reference FP32-Rec32 mode**, BCIR AVX2 wins `8/8` (`1.09×–2.74×`), while maintaining full **FP64** recurrence accuracy inside `KERN_14` MPK and `KERN_15` Wedge.
+- **Why PyTorch BF16 collapses (`22.8×–30.0×` slower, warmed `1` untimed warmup + `2` timed steps) on Haswell-EP:** Haswell-EP lacks `AVX-512 BF16` and `AMX-BF16`, forcing `torch.autocast("cpu", bfloat16)` through software FP32↔BF16 emulation paths. On Haswell-EP, BCIR's `FP32` AVX2+FMA compute + `F16C` (`vcvtph2ps`/`vcvtps2ph`) storage/optimizer quantization is the true hardware-native sweet spot.
+- **Even against eager PyTorch's fastest non-reference FP32-Rec32 mode**, BCIR AVX2 wins `7/8` (`1.04×–2.42×`) and matches `0.99×` on `L1 WG11_WedgeGQA`, while maintaining full **FP64** recurrence accuracy inside `KERN_14` MPK and `KERN_15` Wedge.
 
 #### 4.1.1 Same-Session Cold-Cache `torch.compile(backend="inductor")` Ablation (`L1 B=8, T=256, V=4096, 2T` `[measured]`)
 
@@ -245,33 +245,34 @@ Tested on `18,495` bytes of mixed BCIR documentation + Latin diacritics + Greek 
 
 | Operation | Native UC-8b C11 (`µs` / `MB/s`) | Python Reference (`µs`) | Speedup | Notes |
 |---|---:|---:|---:|---|
-| **NFC Normalization** vs Py UAX #15 | `1,096.3 µs` (`16.9 MB/s`) | `6,912.8 µs` | **`6.3×`** | Exact parity vs `unicodedata` & UAX #15 |
-| **NFC Normalization** vs CPython `unicodedata` | `1,096.3 µs` (`16.9 MB/s`) | `746.5 µs` | `0.68×` | Honest boundary: ctypes UTF-8 encode/decode wrapper overhead vs CPython's internal C `str` path |
-| **UAX #29 Grapheme Segmentation** | `8,384.6 µs` (`2.2 MB/s`) | `40,206.0 µs` | **`4.8×`** | Streaming UTF-8 state machine (`bcir_uc_begin/feed`) |
-| **UAX #29 Word Segmentation** | `3,456.5 µs` (`5.4 MB/s`) | `60,104.3 µs` | **`17.4×`** | Streaming UTF-8 word boundaries |
+| **NFC Normalization** vs Py UAX #15 | `1,090.8 µs` (`17.0 MB/s`) | `6,561.0 µs` | **`6.0×`** | Exact parity vs `unicodedata` & UAX #15 |
+| **NFC Normalization** vs CPython `unicodedata` | `1,090.8 µs` (`17.0 MB/s`) | `741.1 µs` | `0.68×` | Honest boundary: ctypes UTF-8 encode/decode wrapper overhead vs CPython's internal C `str` path |
+| **UAX #29 Grapheme Segmentation** | `8,616.3 µs` (`2.1 MB/s`) | `39,068.0 µs` | **`4.5×`** | Streaming UTF-8 state machine (`bcir_uc_begin/feed`) |
+| **UAX #29 Word Segmentation** | `3,643.5 µs` (`5.1 MB/s`) | `58,901.4 µs` | **`16.2×`** | Streaming UTF-8 word boundaries |
 
 ### 6.2 Track 3B — SLM-7 Staged UC-8b Cross-Script & Homoglyph Transfer (`12` Runs `[measured]`)
 
-A `4L` `Triad_GW_UniSLM` (`D=128, H=4, HKV=1, V=518`, `782K` params) is trained **strictly on ASCII characters (`4` classes)** after an `80`-step Stage-1 relational pre-alignment (`276` skeleton/UCA triplets strictly disjoint from all locked holdouts), and evaluated zero-shot on unseen diacritics, Greek/Cyrillic homoglyphs, and fresh 48-scalar holdouts:
+A `4L` `Triad_GW_UniSLM` (`D=128, H=4, HKV=1, V=518`, `782K` params) using fixed encounter-order-independent canonical UC-8b feature columns is trained **strictly on ASCII characters (`4` classes)** after an `80`-step Stage-1 relational pre-alignment (`276` skeleton/UCA triplets strictly disjoint from all locked holdouts), and evaluated zero-shot on unseen diacritics, Greek/Cyrillic homoglyphs, and fresh 48-scalar holdouts:
 
 | Mode | Engine | Mean Wall (`s`) | Train `tok/s` | **Speedup vs PT** | Clean ASCII | Unseen Diacritics | **Greek/Cyr Homoglyphs** | **Fresh-48 Skeleton** | Fresh-48 UCA-L1 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`UC8b_Staged_True`** | BCIR AVX2 | **`3.13 s`** | **`9,813`** | **`3.50×`** | `100.0%` | `57.7%` | **`90.0%`** (`85.0 / 95.0`) | **`81.2%`** (`77.1 / 85.4`) | `49.0%` |
-| **`UC8b_Staged_True`** | PyTorch 2.16 | `10.94 s` | `2,825` | `1.00×` | `100.0%` | `63.5%` | **`95.0%`** (`95.0 / 95.0`) | **`84.4%`** (`83.3 / 85.4`) | `53.1%` |
-| `UC8b_Staged_Shuffled` | BCIR AVX2 | `3.72 s` | `8,506` | `2.76×` | `100.0%` | `50.0%` | `37.5%` (`45.0 / 30.0`) | `43.8%` (`39.6 / 47.9`) | `57.3%` |
-| `UC8b_Staged_Shuffled` | PyTorch 2.16 | `10.28 s` | `2,989` | `1.00×` | `100.0%` | `50.0%` | `37.5%` (`45.0 / 30.0`) | `46.9%` (`39.6 / 54.2`) | `53.1%` |
-| `No_Unicode_Off` | BCIR AVX2 | `2.88 s` | `10,679` | `3.56×` | `100.0%` | `38.5%` | `42.5%` (`30.0 / 55.0`) | `56.2%` (`50.0 / 62.5`) | `56.2%` |
-| `No_Unicode_Off` | PyTorch 2.16 | `10.25 s` | `2,998` | `1.00×` | `100.0%` | `48.1%` | `50.0%` (`50.0 / 50.0`) | `53.1%` (`54.2 / 52.1`) | `52.1%` |
+| **`UC8b_Staged_True`** | BCIR AVX2 | **`3.43 s`** | **`8,981`** | **`3.34×`** | `100.0%` | `55.8%` | **`85.0%`** (`80.0 / 90.0`) | **`85.4%`** (`83.3 / 87.5`) | `53.1%` |
+| **`UC8b_Staged_True`** | PyTorch 2.16 | `11.41 s` | `2,692` | `1.00×` | `98.8%` | `53.8%` | **`77.5%`** (`75.0 / 80.0`) | **`82.3%`** (`81.3 / 83.3`) | `53.1%` |
+| `UC8b_Staged_Shuffled` | BCIR AVX2 | `3.41 s` | `9,052` | `3.14×` | `100.0%` | `55.8%` | `35.0%` (`40.0 / 30.0`) | `55.2%` (`50.0 / 60.4`) | `59.4%` |
+| `UC8b_Staged_Shuffled` | PyTorch 2.16 | `10.69 s` | `2,884` | `1.00×` | `100.0%` | `53.9%` | `45.0%` (`55.0 / 35.0`) | `47.9%` (`43.8 / 52.1`) | `55.2%` |
+| `No_Unicode_Off` | BCIR AVX2 | `3.28 s` | `9,363` | `3.66×` | `100.0%` | `38.5%` | `42.5%` (`30.0 / 55.0`) | `56.3%` (`50.0 / 62.5`) | `56.3%` |
+| `No_Unicode_Off` | PyTorch 2.16 | `12.00 s` | `2,580` | `1.00×` | `100.0%` | `48.1%` | `50.0%` (`50.0 / 50.0`) | `53.1%` (`54.2 / 52.1`) | `52.1%` |
 
-- **Causal Proof:** Staged UC-8b relational pre-alignment lifts zero-shot Greek/Cyrillic homoglyph transfer from **`37.5%` (Shuffled negative control) / `42.5%` (No Unicode)** to **`90.0%–95.0%` (`+47.5 to +52.5 pp`)** and Fresh-48 unseen skeleton holdout to **`81.2%–84.4%` (`+28 to +37 pp`)**, while BCIR trains the identical `4L` Triad model **`3.23×–3.76×` faster** than PyTorch 2.16. Honest boundary: `fresh_uca_48` remains near `50%` chance under this compact 80-step pre-alignment, indicating UCA-L1 diacritic transfer benefits from explicit combining-mark decomposition weighting in Stage-1 pre-alignment.
+- **Causal Proof:** Staged UC-8b relational pre-alignment lifts zero-shot Greek/Cyrillic homoglyph transfer from **`35.0%` (Shuffled negative control) / `42.5%` (No Unicode)** to **`85.0%` (`80.0 / 90.0%`, `+42.5 to +50.0 pp`)** and Fresh-48 unseen skeleton holdout to **`85.4%` (`+29 to +30 pp`)**, while BCIR trains the identical `4L` Triad model **`3.23×–3.44×` faster** than PyTorch 2.16. Honest boundary: `fresh_uca_48` remains near `50%` chance under this compact 80-step pre-alignment, indicating UCA-L1 diacritic transfer benefits from explicit combining-mark decomposition weighting in Stage-1 pre-alignment.
 
 ### 6.3 Track 3C — SLM-3/4/5 `KERN_17` Sharded Q15 Relational Lookup & Safety Gates `[exact][measured]`
 
 | Benchmark / Safety Gate | BCIR `KERN_17` AVX2 | PyTorch 2.16 FP32 Baseline | Verdict |
 |---|---|---|---|
-| **Latency `N = 4,096 × D = 64, K = 8`** | **`87.1 µs`** (`512 KiB`, `0`-bit exact `int64`) | `245.4 µs` (`1,024 KiB` FP32) | **BCIR `2.82×` faster, `2×` less RAM** |
-| **Latency `N = 16,384 × D = 64, K = 8`** | **`373.5 µs`** (`2,048 KiB`, `0`-bit exact `int64`) | `954.1 µs` (`4,096 KiB` FP32) | **BCIR `2.55×` faster, `2×` less RAM** |
-| **Reversed-Field 32-Fact Role Stress** | **`32 / 32` (`100.0%`)** role-bound Top-1 | `0 / 32` (`0.0%`) bag-of-fields baseline | **PASS** (immune to subject/object swap) |
+| **Latency `N = 4,096 × D = 64, K = 8`** | **`86.4 µs`** (`512 KiB`, `0`-bit exact `int64`) | `221.6 µs` (`1,024 KiB` FP32) | **BCIR `2.56×` faster, `2×` less RAM** |
+| **Latency `N = 16,384 × D = 64, K = 8`** | **`324.9 µs`** (`2,048 KiB`, `0`-bit exact `int64`) | `854.8 µs` (`4,096 KiB` FP32) | **BCIR `2.63×` faster, `2×` less RAM** |
+| **Directional 64-Query Top-1 (Identical Full-Candidate Lowest-Index Tie Policy)** | **`64 / 64` (`100.0%`)** role-bound Top-1 | `32 / 64` (`50.0%`) bag-of-fields baseline | **PASS** (`+50 pp` vs bag coin-flip ceiling) |
+| **Strict-Margin Swapped-Pair Discrimination (`d2_true < d2_swapped`)** | **`64 / 64` (`100.0%`)** strict separation | `0 / 64` (`0.0%`) exact-tie collapse | **PASS** (immune to subject/object swap) |
 | **Fixed-Weight Live Fact Switches** | **`16 / 16` Latin, `16 / 16` Greek (`100%`)** | `0 / 32` parametric-only without retraining | **PASS** (zero neural weight edits) |
 | **Authority / Revocation Pre-Mask Gate** | **`0 / 160` leaks (`0.0%`)** | N/A | **PASS** (enforced pre-SIMD inside `KERN_17`) |
 | **UTS #39 Homoglyph Confusable Gate** | **`0 / 1,200` false joins (`0.0%`)** | N/A | **PASS** (exact NFC + UTS #39 skeleton gate) |
@@ -283,8 +284,8 @@ A `4L` `Triad_GW_UniSLM` (`D=128, H=4, HKV=1, V=518`, `782K` params) is trained 
 1. **Default Recommended BCIR Architecture by Workload on Haswell-EP (2-Core AVX2, 7.8 GiB RAM):**
    - **Maximum Language Quality + Fast 4K Serve:** **`WG11_oNorm`** (`2.6213 BPB` new L1 leader on `s101`, `-0.0335` vs `WG11_WedgeGQA` `2.6548` and `-0.508 BPB` vs `B0_GQA`, `max_gn = 13.08`, `464.2 tok/s` 4K decode at `6.00 MiB` KV).
    - **Maximum Long-Horizon Recall Reliability + Iso-Wall-Clock Training:** **`WG11_gNorm` + WSD (`wu=30, lr=3.0e-3, wd=0.02, clip=0.5`)** (`3/3` `100.0%` `ordered_T64` inside `<= 260 s`, `26.6% kv1@64` & `26.6% kv1@256` zero-degradation `4×` extrapolation on `s202` in `243.1 s`, `2.43×–2.51×` faster than PyTorch at `3.32×` lower Peak RSS `157.1 MiB` and `0` `1T == 2T` bit diffs).
-   - **Maximum 4K Decode Speed & Ultra-Low Memory Footprint:** **`MWMG_Hybrid`** (`687.6 tok/s` at `T=4096` — `3.94×` PyTorch `MWMG` and `5.49×` PyTorch `B0_GQA` — in just **`1.09 MiB`** 4K state, beating `B0_GQA` on L1 BPB `3.0269` vs `3.0824` and achieving `3.49×` PR #869 training speedup).
-   - **Balanced Multilingual / Relational SLM Serving:** **`Triad_GW_UniSLM` + `KERN_5` F16C AdamW + Staged UC-8b + `KERN_17` External Role-Bound Store** (`428.1 tok/s` 4K decode in `2.06 MiB`, `-48.4%` optimizer RAM with `0.0000 BPB` loss, `90%+` zero-shot cross-script transfer, `32/32` reversed-field & `0`-leak authority RAG).
+   - **Maximum 4K Decode Speed & Ultra-Low Memory Footprint:** **`MWMG_Hybrid`** (`687.6 tok/s` at `T=4096` — `3.94×` PyTorch `MWMG` and `5.49×` PyTorch `B0_GQA` — in just **`1.09 MiB`** 4K state, beating `B0_GQA` on L1 BPB `3.0269` vs `3.0824` and achieving `3.82×` PR #869 training speedup).
+   - **Balanced Multilingual / Relational SLM Serving:** **`Triad_GW_UniSLM` + `KERN_5` F16C AdamW + Staged UC-8b + `KERN_17` External Role-Bound Store** (`428.1 tok/s` 4K decode in `2.06 MiB`, `-48.4%` optimizer RAM with `0.0000 BPB` loss, `85%+` zero-shot cross-script transfer, `64/64` directional Top-1 & `0`-leak authority RAG).
 2. **Next Kernel & Architectural Targets to Push Even Further Ahead of PyTorch:**
    - **Position-Masked Pre-Gate `g_norm` (`t >= 1` only):** Applying `RMSNorm(g)` strictly to positions `t >= 1` (leaving `g_n[0] = 0` untouched where `wedge_head` emits `p[0] = c[0] = 0`) eliminates the `316.2×` `t = 0` backward Jacobian pole on L1 (`463.58 → ~13`) while keeping `WG11_gNorm`'s zero-saturation WSD stability on long-horizon recall, uniting the `2.62 BPB` L1 crown and `100%` 3-seed R0 reliability in a single architecture.
    - **Small-tile `KERN_0` SGEMM (`M=2048, N=768, K=256`):** Currently `0.77×` MKL (`8.38` vs `6.49 ms`); adding an `8×8` / `4×16` narrow-`N` micro-kernel or `KC=128` L1d tuning will recover `+10%–15%` on `B0_GQA` FFN steps.

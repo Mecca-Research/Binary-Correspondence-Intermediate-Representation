@@ -2984,7 +2984,7 @@ static double ce_row_portable(size_t n_valid, size_t vocab, const float *row,
             sum += (double)bcir_expf_neg(row[j] - mx);
         }
     }
-    return log(sum) + (double)mx - (double)row[target];
+    return ((double)mx - (double)row[target]) + log(sum);
 }
 
 #ifdef BCIR_ASM_X86_LINUX
@@ -3033,7 +3033,7 @@ static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
             d_row[j] *= inv_sn;
         }
         d_row[target] -= (float)(1.0 / (double)n_valid);
-        return log(sum) + (double)mx - (double)row[target];
+        return ((double)mx - (double)row[target]) + log(sum);
     } else {
         for (; j + 8u <= vocab; j += 8u) {
             __m256 ev = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(row + j), vmx));
@@ -3044,7 +3044,7 @@ static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
         for (; j < vocab; ++j) {
             sum += (double)bcir_expf_neg(row[j] - mx);
         }
-        return log(sum) + (double)mx - (double)row[target];
+        return ((double)mx - (double)row[target]) + log(sum);
     }
 }
 #endif
@@ -3180,8 +3180,9 @@ typedef struct mpk_scan_ctx {
     int use_avx2;
 } mpk_scan_ctx;
 
-static void mpk_softmax_rows(const float *th, double *A, size_t S) {
+static double mpk_log_softmax_rows(const float *th, double *log_A, double *A, size_t S) {
     size_t i, j;
+    double min_la = 0.0;
     for (i = 0u; i < S; ++i) {
         double mx = (double)th[i * S];
         for (j = 1u; j < S; ++j) {
@@ -3190,11 +3191,44 @@ static void mpk_softmax_rows(const float *th, double *A, size_t S) {
         }
         double z = 0.0;
         for (j = 0u; j < S; ++j) {
-            A[i * S + j] = exp((double)th[i * S + j] - mx);
-            z += A[i * S + j];
+            double e = exp((double)th[i * S + j] - mx);
+            A[i * S + j] = e;
+            z += e;
         }
+        double lz = log(z);
         double inv_z = 1.0 / z;
-        for (j = 0u; j < S; ++j) A[i * S + j] *= inv_z;
+        for (j = 0u; j < S; ++j) {
+            double la = ((double)th[i * S + j] - mx) - lz;
+            log_A[i * S + j] = la;
+            if (la < min_la) min_la = la;
+            A[i * S + j] *= inv_z;
+        }
+    }
+    return min_la;
+}
+
+static void mpk_log_prior_step(const double *alp, const double *log_alp,
+                               const double *A, const double *log_A,
+                               double min_la, double min_lalp,
+                               double *log_pi, size_t S) {
+    size_t i, j;
+    if (min_la > -300.0 && min_lalp > -300.0) {
+        for (j = 0u; j < S; ++j) {
+            double s = 0.0;
+            for (i = 0u; i < S; ++i) s += alp[i] * A[i * S + j];
+            log_pi[j] = log(s);
+        }
+        return;
+    }
+    for (j = 0u; j < S; ++j) {
+        double mx = log_alp[0] + log_A[j];
+        for (i = 1u; i < S; ++i) {
+            double v = log_alp[i] + log_A[i * S + j];
+            if (v > mx) mx = v;
+        }
+        double s = 0.0;
+        for (i = 0u; i < S; ++i) s += exp((log_alp[i] + log_A[i * S + j]) - mx);
+        log_pi[j] = mx + log(s);
     }
 }
 
@@ -3255,16 +3289,17 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
     for (task = lo; task < hi; ++task) {
         size_t b = task / H, h = task % H;
         double A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double log_A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
 #ifdef BCIR_ASM_X86_LINUX
         double UT[BCIR_MPK_SCAN_MAX_DH * BCIR_MPK_SCAN_MAX_S];
 #endif
         double M[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
-        double P[BCIR_MPK_SCAN_MAX_S], alp[BCIR_MPK_SCAN_MAX_S];
-        double pi[BCIR_MPK_SCAN_MAX_S], phi[BCIR_MPK_SCAN_MAX_S];
-        double al[BCIR_MPK_SCAN_MAX_S], K[BCIR_MPK_SCAN_MAX_S], wq[BCIR_MPK_SCAN_MAX_S];
+        double P[BCIR_MPK_SCAN_MAX_S], alp[BCIR_MPK_SCAN_MAX_S], log_alp[BCIR_MPK_SCAN_MAX_S];
+        double log_pi[BCIR_MPK_SCAN_MAX_S], phi[BCIR_MPK_SCAN_MAX_S];
+        double lp[BCIR_MPK_SCAN_MAX_S], K[BCIR_MPK_SCAN_MAX_S], wq[BCIR_MPK_SCAN_MAX_S];
         const float *uh = ctx->u + h * S * dh;
-        size_t i, j, c, t;
-        mpk_softmax_rows(ctx->trans + h * S * S, A, S);
+        size_t j, c, t;
+        double min_la = mpk_log_softmax_rows(ctx->trans + h * S * S, log_A, A, S);
 #ifdef BCIR_ASM_X86_LINUX
         for (j = 0u; j < S; ++j) {
             for (c = 0u; c < dh; ++c) UT[c * S + j] = (double)uh[j * dh + c];
@@ -3272,8 +3307,11 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
 #endif
         double Q = mpk_softplus_d((double)ctx->qn[h]);
         double P0 = mpk_softplus_d((double)ctx->p0[h]);
+        double init_lalp = -log((double)S);
+        double min_lalp = init_lalp;
         for (j = 0u; j < S; ++j) {
             alp[j] = 1.0 / (double)S;
+            log_alp[j] = init_lalp;
             P[j] = P0;
         }
         memset(M, 0, S * dh * sizeof(double));
@@ -3284,11 +3322,7 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
             const float *vt = ctx->v + row * D + h * dh;
             float *yt = ctx->y_out + row * D + h * dh;
             double R = mpk_softplus_d((double)ctx->rpre[row * H + h] + (double)ctx->br[h]) + BCIR_MPK_R_EPS;
-            for (j = 0u; j < S; ++j) {
-                double s = 0.0;
-                for (i = 0u; i < S; ++i) s += alp[i] * A[i * S + j];
-                pi[j] = s;
-            }
+            mpk_log_prior_step(alp, log_alp, A, log_A, min_la, min_lalp, log_pi, S);
 #ifdef BCIR_ASM_X86_LINUX
             if (ctx->use_avx2) {
                 mpk_proj_avx2(kt, UT, S, dh, sc, phi);
@@ -3307,27 +3341,32 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
                     wq[j] = pq * sc;
                 }
             }
-            double mx = phi[0], qmx = wq[0];
+            lp[0] = log_pi[0] + phi[0];
+            double mx = lp[0], qmx = wq[0];
             for (j = 1u; j < S; ++j) {
-                if (phi[j] > mx) mx = phi[j];
+                lp[j] = log_pi[j] + phi[j];
+                if (lp[j] > mx) mx = lp[j];
                 if (wq[j] > qmx) qmx = wq[j];
             }
             double za = 0.0, zq = 0.0;
             for (j = 0u; j < S; ++j) {
-                al[j] = pi[j] * exp(phi[j] - mx);
-                za += al[j];
+                alp[j] = exp(lp[j] - mx);
+                za += alp[j];
                 wq[j] = exp(wq[j] - qmx);
                 zq += wq[j];
             }
-            double inv_za = 1.0 / za, inv_zq = 1.0 / zq;
+            double lza = log(za), inv_za = 1.0 / za, inv_zq = 1.0 / zq;
+            min_lalp = 0.0;
             for (j = 0u; j < S; ++j) {
-                al[j] *= inv_za;
+                double la_j = (lp[j] - mx) - lza;
+                log_alp[j] = la_j;
+                if (la_j < min_lalp) min_lalp = la_j;
+                alp[j] *= inv_za;
                 wq[j] *= inv_zq;
                 double Pb = P[j] + Q;
-                double num = al[j] * Pb;
+                double num = alp[j] * Pb;
                 K[j] = num / (num + R);
                 P[j] = (1.0 - K[j]) * Pb;
-                alp[j] = al[j];
             }
 #ifdef BCIR_ASM_X86_LINUX
             if (ctx->use_avx2) {
@@ -3489,31 +3528,33 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
         double *tws = ctx->ws + task * ctx->task_stride;
         double *m_ckpts = tws;
         double *m_loc = m_ckpts + n_ckpts * S * dh;
-        double *alpha_hist = m_loc + (BCIR_MPK_SCAN_CHUNK + 1u) * S * dh;
-        double *P_hist = alpha_hist + (T + 1u) * S;
+        double *log_alpha_hist = m_loc + (BCIR_MPK_SCAN_CHUNK + 1u) * S * dh;
+        double *P_hist = log_alpha_hist + (T + 1u) * S;
         double *K_hist = P_hist + (T + 1u) * S;
         double *wq_hist = K_hist + T * S;
-        double *edivz_hist = wq_hist + T * S;
-        double *R_hist = edivz_hist + T * S;
+        double *log_pi_hist = wq_hist + T * S;
+        double *R_hist = log_pi_hist + T * S;
         double *pgrad = R_hist + T;
         double *dtrans_loc = pgrad;
         double *dU_loc = dtrans_loc + S * S;
         double *dscalars_loc = dU_loc + S * dh; /* [0]=dqn, [1]=dp0, [2]=dbr */
 
         double A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double log_A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
         double U[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
 #ifdef BCIR_ASM_X86_LINUX
         double UT[BCIR_MPK_SCAN_MAX_DH * BCIR_MPK_SCAN_MAX_S];
 #endif
         double M[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
         double dM[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
-        double dA[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
-        double dP[BCIR_MPK_SCAN_MAX_S], dalpha[BCIR_MPK_SCAN_MAX_S];
-        double pi[BCIR_MPK_SCAN_MAX_S], phi[BCIR_MPK_SCAN_MAX_S], wq[BCIR_MPK_SCAN_MAX_S];
+        double dlog_A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double dP[BCIR_MPK_SCAN_MAX_S], dlog_alpha[BCIR_MPK_SCAN_MAX_S];
+        double alp[BCIR_MPK_SCAN_MAX_S], lp[BCIR_MPK_SCAN_MAX_S];
+        double phi[BCIR_MPK_SCAN_MAX_S], wq[BCIR_MPK_SCAN_MAX_S];
         const float *uh = ctx->u + h * S * dh;
         size_t i, j, c, t;
 
-        mpk_softmax_rows(ctx->trans + h * S * S, A, S);
+        double min_la = mpk_log_softmax_rows(ctx->trans + h * S * S, log_A, A, S);
         for (j = 0u; j < S; ++j) {
             for (c = 0u; c < dh; ++c) {
                 double uv = (double)uh[j * dh + c];
@@ -3525,8 +3566,11 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
         }
         double Q = mpk_softplus_d((double)ctx->qn[h]);
         double P0 = mpk_softplus_d((double)ctx->p0[h]);
+        double init_lalp = -log((double)S);
+        double min_lalp = init_lalp;
         for (j = 0u; j < S; ++j) {
-            alpha_hist[j] = 1.0 / (double)S;
+            alp[j] = 1.0 / (double)S;
+            log_alpha_hist[j] = init_lalp;
             P_hist[j] = P0;
         }
         memset(M, 0, S * dh * sizeof(double));
@@ -3538,20 +3582,16 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
             const float *qt = ctx->q + row * D + h * dh;
             const float *kt = ctx->k + row * D + h * dh;
             const float *vt = ctx->v + row * D + h * dh;
-            const double *alp_prev = alpha_hist + t * S;
-            double *alp_cur = alpha_hist + (t + 1u) * S;
+            const double *lalp_prev = log_alpha_hist + t * S;
+            double *lalp_cur = log_alpha_hist + (t + 1u) * S;
             const double *P_prev = P_hist + t * S;
             double *P_cur = P_hist + (t + 1u) * S;
             double *Kt = K_hist + t * S;
             double *wqt = wq_hist + t * S;
-            double *ez = edivz_hist + t * S;
+            double *lpi = log_pi_hist + t * S;
             double R = mpk_softplus_d((double)ctx->rpre[row * H + h] + (double)ctx->br[h]) + BCIR_MPK_R_EPS;
             R_hist[t] = R;
-            for (j = 0u; j < S; ++j) {
-                double s = 0.0;
-                for (i = 0u; i < S; ++i) s += alp_prev[i] * A[i * S + j];
-                pi[j] = s;
-            }
+            mpk_log_prior_step(alp, lalp_prev, A, log_A, min_la, min_lalp, lpi, S);
 #ifdef BCIR_ASM_X86_LINUX
             if (ctx->use_avx2) {
                 mpk_proj_avx2(kt, UT, S, dh, sc, phi);
@@ -3569,27 +3609,30 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                     wq[j] = pq * sc;
                 }
             }
-            double mx = phi[0], qmx = wq[0];
+            lp[0] = lpi[0] + phi[0];
+            double mx = lp[0], qmx = wq[0];
             for (j = 1u; j < S; ++j) {
-                if (phi[j] > mx) mx = phi[j];
+                lp[j] = lpi[j] + phi[j];
+                if (lp[j] > mx) mx = lp[j];
                 if (wq[j] > qmx) qmx = wq[j];
             }
             double za = 0.0, zq = 0.0;
             for (j = 0u; j < S; ++j) {
-                double ej = exp(phi[j] - mx);
-                ez[j] = ej;
-                alp_cur[j] = pi[j] * ej;
-                za += alp_cur[j];
+                alp[j] = exp(lp[j] - mx);
+                za += alp[j];
                 wqt[j] = exp(wq[j] - qmx);
                 zq += wqt[j];
             }
-            double inv_za = 1.0 / za, inv_zq = 1.0 / zq;
+            double lza = log(za), inv_za = 1.0 / za, inv_zq = 1.0 / zq;
+            min_lalp = 0.0;
             for (j = 0u; j < S; ++j) {
-                ez[j] *= inv_za;
-                alp_cur[j] *= inv_za;
+                double la_j = (lp[j] - mx) - lza;
+                lalp_cur[j] = la_j;
+                if (la_j < min_lalp) min_lalp = la_j;
+                alp[j] *= inv_za;
                 wqt[j] *= inv_zq;
                 double Pb = P_prev[j] + Q;
-                double num = alp_cur[j] * Pb;
+                double num = alp[j] * Pb;
                 Kt[j] = num / (num + R);
                 P_cur[j] = (1.0 - Kt[j]) * Pb;
                 double *mj = M + j * dh;
@@ -3603,9 +3646,9 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
 
         /* Reverse pass chunk-by-chunk */
         memset(dM, 0, S * dh * sizeof(double));
-        memset(dA, 0, S * S * sizeof(double));
+        memset(dlog_A, 0, S * S * sizeof(double));
         memset(dU_loc, 0, S * dh * sizeof(double));
-        for (j = 0u; j < S; ++j) { dP[j] = 0.0; dalpha[j] = 0.0; }
+        for (j = 0u; j < S; ++j) { dP[j] = 0.0; dlog_alpha[j] = 0.0; }
         double dQ_loc = 0.0, dbr_loc = 0.0;
 
         size_t n_chunks = (T + BCIR_MPK_SCAN_CHUNK - 1u) / BCIR_MPK_SCAN_CHUNK;
@@ -3638,19 +3681,23 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                 const float *dyt = ctx->dy + row * D + h * dh;
                 const double *M_prev = m_loc + (t - 1u) * S * dh;
                 const double *M_t = m_loc + t * S * dh;
-                const double *alp_prev = alpha_hist + tg * S;
-                const double *alp_t = alpha_hist + (tg + 1u) * S;
+                const double *lalp_prev = log_alpha_hist + tg * S;
+                const double *lalp_t = log_alpha_hist + (tg + 1u) * S;
                 const double *P_prev = P_hist + tg * S;
                 const double *Kt = K_hist + tg * S;
                 const double *wqt = wq_hist + tg * S;
-                const double *ez = edivz_hist + tg * S;
+                const double *lpi_t = log_pi_hist + tg * S;
                 double R = R_hist[tg];
+                double alp_t[BCIR_MPK_SCAN_MAX_S];
                 double Pb[BCIR_MPK_SCAN_MAX_S], dK[BCIR_MPK_SCAN_MAX_S];
                 double dlq[BCIR_MPK_SCAN_MAX_S], dphi[BCIR_MPK_SCAN_MAX_S];
-                double dalpha_tot[BCIR_MPK_SCAN_MAX_S], dpi[BCIR_MPK_SCAN_MAX_S];
+                double dlog_alpha_tot[BCIR_MPK_SCAN_MAX_S], delta[BCIR_MPK_SCAN_MAX_S];
                 double dq_d[BCIR_MPK_SCAN_MAX_DH], dk_d[BCIR_MPK_SCAN_MAX_DH], dv_d[BCIR_MPK_SCAN_MAX_DH];
 
-                for (j = 0u; j < S; ++j) Pb[j] = P_prev[j] + Q;
+                for (j = 0u; j < S; ++j) {
+                    alp_t[j] = exp(lalp_t[j]);
+                    Pb[j] = P_prev[j] + Q;
+                }
 #ifdef BCIR_ASM_X86_LINUX
                 if (ctx->use_avx2) {
                     mpk_bwd_slot_ops_avx2(S, dh, sc, M_t, M_prev, dyt, vt, qt, kt, U,
@@ -3696,7 +3743,7 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                     double den = num + R;
                     double inv_d2 = 1.0 / (den * den);
                     double dK_dnum = R * inv_d2;
-                    dalpha_tot[j] = dalpha[j] + dK[j] * dK_dnum * Pb[j];
+                    dlog_alpha_tot[j] = dlog_alpha[j] + alp_t[j] * (dK[j] * dK_dnum * Pb[j]);
                     double dPb_tot = dPb + dK[j] * dK_dnum * alp_t[j];
                     dP[j] = dPb_tot;
                     dQ_loc += dPb_tot;
@@ -3706,12 +3753,11 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                 ctx->drpre[row * H + h] = (float)dr;
                 dbr_loc += dr;
 
-                double dot_a = 0.0;
-                for (j = 0u; j < S; ++j) dot_a += alp_t[j] * dalpha_tot[j];
+                double sum_h = 0.0;
+                for (j = 0u; j < S; ++j) sum_h += dlog_alpha_tot[j];
                 for (j = 0u; j < S; ++j) {
-                    double diff = dalpha_tot[j] - dot_a;
-                    dphi[j] = alp_t[j] * diff * sc;
-                    dpi[j] = ez[j] * diff;
+                    delta[j] = dlog_alpha_tot[j] - alp_t[j] * sum_h;
+                    dphi[j] = delta[j] * sc;
                 }
 #ifdef BCIR_ASM_X86_LINUX
                 if (ctx->use_avx2) {
@@ -3727,13 +3773,36 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                         }
                     }
                 }
+                double min_prev = 0.0;
                 for (i = 0u; i < S; ++i) {
-                    double s = 0.0;
+                    if (lalp_prev[i] < min_prev) min_prev = lalp_prev[i];
+                }
+                if (min_la > -300.0 && min_prev > -300.0) {
+                    double alp_prev_v[BCIR_MPK_SCAN_MAX_S], dpi_v[BCIR_MPK_SCAN_MAX_S];
                     for (j = 0u; j < S; ++j) {
-                        dA[i * S + j] += alp_prev[i] * dpi[j];
-                        s += A[i * S + j] * dpi[j];
+                        alp_prev_v[j] = exp(lalp_prev[j]);
+                        dpi_v[j] = delta[j] * exp(-lpi_t[j]);
                     }
-                    dalpha[i] = s;
+                    for (i = 0u; i < S; ++i) {
+                        double ai = alp_prev_v[i];
+                        double s = 0.0;
+                        for (j = 0u; j < S; ++j) {
+                            double t_ij = A[i * S + j] * dpi_v[j];
+                            dlog_A[i * S + j] += ai * t_ij;
+                            s += t_ij;
+                        }
+                        dlog_alpha[i] = ai * s;
+                    }
+                } else {
+                    for (i = 0u; i < S; ++i) {
+                        double s = 0.0;
+                        for (j = 0u; j < S; ++j) {
+                            double contrib = exp((lalp_prev[i] + log_A[i * S + j]) - lpi_t[j]) * delta[j];
+                            dlog_A[i * S + j] += contrib;
+                            s += contrib;
+                        }
+                        dlog_alpha[i] = s;
+                    }
                 }
                 float *dqt = ctx->dq + row * D + h * dh;
                 float *dkt = ctx->dk + row * D + h * dh;
@@ -3751,9 +3820,9 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
         dscalars_loc[1] = sum_dP0 * mpk_sigmoid_d((double)ctx->p0[h]);
         dscalars_loc[2] = dbr_loc;
         for (i = 0u; i < S; ++i) {
-            double dot_ai = 0.0;
-            for (j = 0u; j < S; ++j) dot_ai += A[i * S + j] * dA[i * S + j];
-            for (j = 0u; j < S; ++j) dtrans_loc[i * S + j] = A[i * S + j] * (dA[i * S + j] - dot_ai);
+            double sum_i = 0.0;
+            for (j = 0u; j < S; ++j) sum_i += dlog_A[i * S + j];
+            for (j = 0u; j < S; ++j) dtrans_loc[i * S + j] = dlog_A[i * S + j] - A[i * S + j] * sum_i;
         }
     }
 }
