@@ -1848,11 +1848,18 @@ class Symbol(Op):
 @dataclass(eq=False)
 class String(Repetition):
     """23.2, 23.4, 23.9: a string as the repetition of its bits, octets or characters (`category`). `turned` has them in
-    the opposite order, and `check` says what is wrong with a value of its type."""
+    the opposite order, and `check` says what is wrong with a value of its type. Where `ends` is `values`, `codes` has
+    the bits of each value that the string can have, none of which begin those of another one (23.2.3.9)."""
 
     category: str = "bitstring"
     turned: bool = False
     check: object = None
+    codes: dict[str, object] | None = None
+    sizes: tuple[int, ...] = ()
+
+    def code(self, value) -> str:
+        """The bits of a value, one element behind another."""
+        return "".join(map(self.op.code, self._items(value)))
 
     def _items(self, value) -> list[str]:
         if self.category == "bitstring":
@@ -1904,7 +1911,8 @@ class String(Repetition):
 
     def _extent(self, run: Reader, at: int, end: int) -> int | None:
         stop = super()._extent(run, at, end)
-        if stop is None and self._plainly:  # as many as a field says, or as there always are
+        if stop is None and self._plainly and self.codes is None:
+            # as many as a field says, or as there always are
             stop = at + self._number(run) * self.op.width
             if stop > end:
                 raise EcnError(f"{self.name}: the encoding ends within it")
@@ -1913,6 +1921,8 @@ class String(Repetition):
     def _parts_of(
         self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
+        if self.codes is not None:
+            return self._known(run, at, end)
         if not self._plainly or last is None:
             return super()._parts_of(way, run, at, end, last)
         width, bits = self.op.width, run.bits(at, last)
@@ -1925,6 +1935,13 @@ class String(Repetition):
                 of[code] = self.op.of(code)
             items.append(of[code])
         return self._value(items), at + count * width
+
+    def _known(self, run: Reader, at: int, end: int) -> tuple[object, int]:
+        for size in self.sizes:
+            code = run.bits(at, min(at + size, end))
+            if code in self.codes:
+                return self.codes[code], at + len(code)
+        raise EcnError(f"{self.name}: none of its values begins here (X.692 23.2.3.9)")
 
     def same(self, given, read) -> bool:
         return Op.same(self, given, read)

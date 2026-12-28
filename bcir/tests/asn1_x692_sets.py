@@ -203,6 +203,11 @@ ALIKE = (
           ({"a": True, "b": False},), ber=False),
     Alike("#CHOICE { a [#TAG(3)] #BOOLEAN, b [#TAG(1)] #NULL }", "CHOICE { a [3] BOOLEAN, b [1] NULL }",
           (("a", True), ("b", NULL)), ber=False),
+    # without a tag of its own for each, only a type with automatic ones has such parts, in the order of the text (X.680 25.7)
+    Alike("#CHOICE { a #INTEGER (0..7), b #BOOLEAN, c #INTEGER (0..1) }", "CHOICE { a [0] INTEGER (0..7), b [1] BOOLEAN, c [2] INTEGER (0..1) }",
+          (("a", 5), ("b", True), ("c", 1)), ber=False),
+    Alike("#SET { a #NULL, b #INTEGER (0..7), c #BOOLEAN, d #BOOLEAN }", "SET { a [0] NULL, b [1] INTEGER (0..7), c [2] BOOLEAN, d [3] BOOLEAN }",
+          ({"a": NULL, "b": 5, "c": True, "d": False},), ber=False),
     Alike("#CHOICE { a [#TAG(3)] #Low, b [#TAG(2)] #NULL } #Low ::= [#TAG(1)] #BOOLEAN", "CHOICE { a [3] [1] BOOLEAN, b [2] NULL }",
           (("a", True), ("b", NULL)), ber=False),
     Alike("#SEQUENCE-OF { #INTEGER (0..7) } (SIZE (0..3))", "SEQUENCE (SIZE (0..3)) OF INTEGER (0..7)", ([], [1, 7])),
@@ -217,7 +222,7 @@ ALIKE = (
 #: What a structure without a type does not say (18.2.3), with the sets that ask for it.
 UNLIKE = (
     ("#ENUMERATED", "PER-BASIC-ALIGNED", "no enumeration is known for this #ENUMERATED"),
-    ("#CHOICE { a #BOOLEAN, b #BOOLEAN }", "PER-BASIC-UNALIGNED", "they have not each one of its own"),
+    ("#CHOICE { a #BOOLEAN, b #BOOLEAN }", "DER", "they have not each one of its own"),
     ("#SET { a [#TAG(1)] #BOOLEAN, b [#TAG(1)] #NULL }", "PER-CANONICAL-ALIGNED", "they have not each one of its own"),
     ("#CHOICE { a #CHOICE { c #BOOLEAN }, b #NULL }", "PER-BASIC-ALIGNED", "they have not each one of its own"),
     ("#SEQUENCE { a [#TAG(1)] #BOOLEAN }", "DER", "BER, CER and DER ask for more than the number of the tag"),

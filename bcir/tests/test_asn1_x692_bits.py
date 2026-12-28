@@ -1,6 +1,6 @@
 """X.692 value by value: the encodings that objects say, written and read, and what a damaged one is.
 
-The rows are in `asn1_x692_bits`; `test_asn1_x692` has the notation, the names and the transforms."""
+The rows are in `asn1_x692_bits` and `asn1_x692_maps`; `test_asn1_x692` has the notation, the names and the transforms."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from bcir.asn1.schema import Contained
 from bcir.asn1.tlv import Asn1Error
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_bits as rows
+from bcir.tests import asn1_x692_maps as maps
 
 _TABLES = (
     rows.SCALARS,
@@ -32,6 +33,7 @@ _TABLES = (
     rows.CONTENTS,
     rows.OPTIONS,
     rows.SWAPS,
+    maps.MAPPED,
 )
 
 
@@ -93,14 +95,14 @@ def test_bits_that_are_no_encoding_are_refused():
 
 
 def test_a_specification_that_no_value_could_be_encoded_by_is_refused():
-    for row in rows.UNPLANNED:
+    for row in (*rows.UNPLANNED, *maps.UNPLANNED):
         said = _refusal(_codec, row.text, row.types)
         assert row.refused in said, (row.clause, row.text, said)
 
 
 def test_definitions_lead_to_one_another_on_a_way_of_any_length():
     """What a name stands for is found at the end of the way, however long that is; a way without an end is a circle."""
-    for way in rows.WAYS:
+    for way in (*rows.WAYS, *maps.WAYS):
         codec = _codec.__wrapped__(way.text(1100))
         assert codec.bits(way.value) == way.bits, (way.clause, way.before, codec.bits(way.value))
         assert codec.read(way.bits) == (way.value, len(way.bits)), (way.clause, way.before)
@@ -144,7 +146,9 @@ def test_a_damaged_encoding_is_that_of_another_value_or_refused():
                         continue
                     said = _refusal(again, codec, value)
                     free = "and what it tells is" in said or "none of its values" in said
-                    free |= "DECODE AS IF" in row.text and "no option of" in said
+                    free |= "DECODE AS IF" in row.text and (
+                        "no option of" in said or "in its order" in said
+                    )
                     assert free or said == f"taken: {value!r}", (row.clause, row.text, one, said)
 
 

@@ -84,6 +84,7 @@ from .ecn_defined import (
     meets,
     read,
 )
+from .ecn_mappings import Mapping, checker, ended, mapped, numbers_of
 from .ecn_notation import USE_SET, EcnError, NonEcn
 from .ecn_spec import (
     Applied,
@@ -103,7 +104,7 @@ from .ecn_spec import (
     constructed,
 )
 from .ecn_structure import BUILT, Cls, Node, Part
-from .ecn_transforms import Chain, Kind, Source, chain, overlap, to_bits
+from .ecn_transforms import Chain, Kind, Source, chain, overlap, self_delimiting, to_bits
 from .per import PerRules
 from .schema import (
     TEXT,
@@ -130,6 +131,8 @@ MAX_STEPS = 64
 #: replaces: bounds of BCIR's own.
 MAX_SWAPS = 1 << 15
 MAX_WALK = 10_000
+#: How many values a bitstring may have whose end nothing tells but the value itself: a bound of BCIR's own.
+MAX_LISTED = 1 << 16
 
 _OPEN = object()
 _NONE = (None, None, None)
@@ -137,17 +140,6 @@ _NONE = (None, None, None)
 #: The categories of the fields that a determinant sets or uses (22.4.2.3, 22.5.2.6).
 _SIZED = ("bitstring", "characterstring", "integer")
 _TRUE = (*_SIZED, "boolean")
-
-
-def _end(node: Node) -> Node:
-    """The place with the last class that its names lead to: its bounds, its size and its characters are there."""
-    node, way = _untagged(node), Way()
-    while way.on(node.cls):
-        below = node.beneath()
-        if below is None:
-            return node
-        node = _untagged(below)
-    raise EcnError(f"{node.cls} is defined by names alone, without an end (X.692 16.1)")
 
 
 def _tag_of(node: Node) -> int:
@@ -352,9 +344,21 @@ class Planner:
         if isinstance(body, Chosen):
             return self._options(body, node, encodings, name, component, inside)
         if isinstance(body, Mapped):
-            raise EcnError(f"{name}: BCIR does not map values (X.692 19)")
+            return self._mapped(body, node, name)
         assert isinstance(body, (Written, NonEcn))
         return self._written(read(one), node, encodings, name, inside)
+
+    def _mapped(self, body: Mapped, node: Node, name: str) -> Mapping:
+        """17.4: the target of a mapping, by the object or by the set that the mapping has for it."""
+        try:
+            place, values, empty = mapped(body, node)
+        except EcnError as error:
+            raise EcnError(f"{name}: {error}") from None
+        if isinstance(body.encoding, Encodings):
+            op = self._by_set(place, body.encoding, name)
+        else:
+            op = self._by_object(body.encoding, place, None, name)
+        return Mapping(name, op, values, empty)
 
     @staticmethod
     def _no_differential(body: Differential) -> None:
@@ -785,7 +789,7 @@ class Planner:
                 f"(X.692 22.4.2.3, 22.5.2.6)"
             )
         allowed = _SIZED if source == "integer" and own else _TRUE
-        return self._field(how, using.frame, want, _end(node), source, allowed, name)
+        return self._field(how, using.frame, want, ended(node), source, allowed, name)
 
     @staticmethod
     def _field(how: Determinant, frame, want: Want, field: Node, source: str, allowed, name: str):
@@ -823,7 +827,7 @@ class Planner:
         if category in ("structure", "", *CONSTRUCTOR):
             category = constructed(node)[1].cls.category()
         if category not in ("concatenation", "repetition"):
-            if category in ("bitstring", "octetstring") and _end(node).contents is not None:
+            if category in ("bitstring", "octetstring") and ended(node).contents is not None:
                 raise EcnError(
                     f"{name}: within what a string contains, BCIR has the end of that told by OUTER, and not by a "
                     f"reference to the string (X.692 22.4.2.7)"
@@ -900,7 +904,7 @@ class Planner:
 
     def _open(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         """23.10: an open type, whose type the components around it tell or nothing does."""
-        end = _end(node)
+        end = ended(node)
         kind = primitive_type("#OPEN-TYPE") if end.kind is None else resolve(end.kind)
         if d.space.size == FIXED_TO_MAX:
             raise EcnError(f"{name}: no value of an open type is the longest one (X.692 21.2.8)")
@@ -938,7 +942,7 @@ class Planner:
 
     def _integer(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         """23.6, 23.7: the first encoding of the list whose condition the bounds of the class meet."""
-        end = _end(node)
+        end = ended(node)
         low, high = (None, None) if end.bounds is None else (end.bounds.low, end.bounds.high)
         d = self._chosen(d, low, high, name)
         if d.swapped:
@@ -946,9 +950,6 @@ class Planner:
         made = None
         if d.transforms:
             made = chain(d.transforms, Source(Kind("integer"), (low, high)))
-        numbers = None
-        if isinstance(end.kind, Primitive) and end.kind.universal == Universal.ENUMERATED:
-            numbers = frozenset(number for _, number in end.kind.enum_items())
 
         def most() -> int:
             ends = (low, high) if made is None else made.reach(low, high)
@@ -960,7 +961,7 @@ class Planner:
             **self._box(d, name, most),
             low=low,
             high=high,
-            numbers=numbers,
+            numbers=numbers_of(end),
             signed=d.signed,
             backwards=d.backwards,
             chain=made,
@@ -998,13 +999,15 @@ class Planner:
             ends, count = "count", space.size
         elif count is not None or (how in (SET, USED) and not space.unit):
             ends = "count"
-        elif how == NOT_NEEDED or space.size == SELF_DELIMITING:
+        elif how != NOT_NEEDED and space.size != SELF_DELIMITING:
+            ends = "space"
+        elif at.among is not None and at.cls.category() == "bitstring":
+            ends = "values"
+        else:
             raise EcnError(
                 f"{name}: nothing tells how many elements there are, and its size does not fix it "
                 f"(X.692 21.7.11, 23.14.2.6)"
             )
-        else:
-            ends = "space"
         known = "fixed" in out or "told" in out
         if d.reversal and not (known and space.unit) and how != CONTAINER:
             raise self._turned_over(name)
@@ -1093,7 +1096,7 @@ class Planner:
 
     def _string(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         """23.2, 23.4, 23.9."""
-        end = _end(node)
+        end = ended(node)
         low, high = self._sizes(end)
         one = self._chosen(d, low, high, name)
         if one.swapped:
@@ -1111,8 +1114,10 @@ class Planner:
             )
         symbol = Symbol(name, made, width)
         op = String(
-            name, **told, op=symbol, category=d.category, turned=d.turned, check=_checker(end)
+            name, **told, op=symbol, category=d.category, turned=d.turned, check=checker(end)
         )
+        if op.ends == "values":
+            self._listed(op, end.among)
         if d.align is not None or d.start is not None or d.handle is not None:
             op = Held(name, **self._placed(d, name), op=op)
         if end.contents is None:
@@ -1120,6 +1125,27 @@ class Planner:
         op = Containing(name, op, resolve(end.kind))
         self._later(self._contents, op, end, d, encodings)
         return op
+
+    @staticmethod
+    def _listed(op: String, among) -> None:
+        """23.2.3.9: that nothing has to tell the end of a bitstring that can only be one of a few, where none of them
+        begins another one."""
+        if among.count > MAX_LISTED:
+            raise EcnError(
+                f"{op.name}: its end is told by nothing but which of its {among.count} values it is, and BCIR reads "
+                f"{MAX_LISTED} of them at most: a bound of BCIR's own"
+            )
+        if op.each is not None:
+            raise EcnError(
+                f"{op.name}: BCIR tells its end by its value only where its bits stand one behind another "
+                f"(X.692 23.2.3.9)"
+            )
+        op.codes = {op.code(value): value for value in among.results()}
+        if not self_delimiting(op.codes):
+            raise EcnError(
+                f"{op.name}: one of its values begins another one, and nothing tells its end (X.692 23.2.3.9)"
+            )
+        op.sizes = tuple(sorted({len(code) for code in op.codes}))
 
     # Constructors.
 
@@ -1512,7 +1538,7 @@ class Planner:
 
     @staticmethod
     def _ended_by_handle(op: Op) -> Shown | None:
-        while isinstance(op, (Tagged, Held)):
+        while isinstance(op, (Tagged, Held, Mapping)):
             op = op.op
         return op.shown if isinstance(op, Repetition) and op.ends == HANDLE else None
 
@@ -1526,20 +1552,6 @@ def _by_itself(node: Node, component) -> Node:
     kind = resolve(node.kind)
     tag = component.tag_class, component.tag, component.explicit
     return node.typed(derived(kind, tags=(tag, *kind.tags)))
-
-
-def _checker(end: Node):
-    """What is wrong with a text for the characters that a class has."""
-    kind = end.kind
-    letters = None if end.alphabet is None else frozenset(end.alphabet)
-
-    def check(text: str) -> str | None:
-        problem = text_violation(kind.universal, text) if isinstance(kind, Primitive) else None
-        if problem is None and letters is not None and not letters.issuperset(text):
-            problem = f"{next(c for c in text if c not in letters)!a} is no character of its class"
-        return problem
-
-    return check
 
 
 __all__ = ["MAX_STEPS", "Planner"]

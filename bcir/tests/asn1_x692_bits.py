@@ -1126,6 +1126,13 @@ _MANY = (
     "MULTIPLE OF repetitions DETERMINED BY field-to-be-used USING r } } "
 )
 TYPES = (
+    # PER's object for alternatives without tags, whose classes no type or more than one of them has
+    Coded("18.2.3", plain("#CHOICE { a #INT (0..7), b #BOOL }"), ((("a", 5), "0 101"), (("b", True), "1 1"))),
+    Coded("18.2.3", plain("#CHOICE { a #A, b #BOOLEAN, c #INTEGER (0..1) } #A ::= #INTEGER (0..3)"),
+          ((("a", 2), "00 10"), (("b", True), "01 1"), (("c", 1), "10 1"))),
+    Coded("18.2.3", plain("#CHOICE { a #CONCATENATION { c #BOOL }, b #CHOICE { d #BOOL } }"), ((("a", {"c": True}), "0 1"), (("b", ("d", True)),
+          "1 1"))),
+    Coded("18.2.3", plain("#CHOICE { a #INTEGER (0..3), b #BOOLEAN }"), ((("a", 2), "1 10"), (("b", True), "0 1"))),
     # the structure that a type generates, with objects for its classes (11.2, 13.2.10)
     Coded("13.2.10.2", dock("i #INTEGER ::= { ENCODING { ENCODING-SPACE SIZE 8 } }", "i"), ((-1, "11111111"),),
           ((128, "do not fit"),), types="Load ::= INTEGER"),
@@ -2035,8 +2042,8 @@ UNPLANNED = (
     Unplanned("22.10.2.7", dock(f"#Load ::= #CONCATENATION {{ a #BOOL {_MAY} }} #There ::= #OPTIONAL line #CONCATENATION ::= {{ "
                                 "ALIGNED TO octet ENCODING-SPACE } there #There ::= { PRESENCE DETERMINED BY container USING OUTER }",
                                 "line | there"), "none of its components is always there"),
-    Unplanned("18.2.3", plain("#CHOICE { a #BOOL, b #INT (0..7) }"), "have not each one of its own"),
-    Unplanned("18.2.3", plain("#CHOICE { a #A, b #INTEGER } #A ::= #INTEGER"), "have not each one of its own"),
+    Unplanned("18.2.3", plain("#CHOICE { a #A, b #NULL } #A ::= #CHOICE { c #BOOLEAN }"), "have not each one of its own"),
+    Unplanned("18.2.3", plain("#CHOICE { a [#TAG(1)] #INT (0..7), b #BOOL }"), "have not each one of its own"),
     # 22.1: replacement
     Unplanned("22.1.2.3", swap("#CONCATENATION { a #NUL }"), "has to be one of its components"),
     Unplanned("22.1.2.3", swap("#CONCATENATION { a #E, b #E }"), "has to be one of its components"),

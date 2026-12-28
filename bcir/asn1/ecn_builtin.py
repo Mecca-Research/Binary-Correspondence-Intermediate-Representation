@@ -15,12 +15,12 @@ read, for what they stand for could not be said in BER; where nothing tells the 
 A structure that no type generated has none to ask. 18.2.3 has a set applied to it all the same, "to specify the
 corresponding encodings": `Corresponding` makes the type that its classes are named after. Refused by name, since the
 structure does not say it: which item of its enumeration an #ENUMERATED is (PER encodes the index); the order of
-alternatives, or of the components of a #SET, whose tags are not all different; and what class a textual tag has, and
-whether it is explicit, which only BER, CER and DER ask."""
+alternatives, or of the components of a #SET, whose textual tags are not all different, or one of which is an untagged
+#CHOICE; and what class a textual tag has, and whether it is explicit, which only BER, CER and DER ask."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import cer, per
 from .admit import _Walk
@@ -184,21 +184,22 @@ class Corresponding:
             limits = None if at.size is None else Size(_limited(at.size))
             made = SequenceOf if at.cls.name == "#SEQUENCE-OF" else SetOf
             return made(element, constraint=limits)
-        parts = []
+        parts, bare = [], False
         for part in at.parts:
             kind, number = tell(part.node)
+            bare |= kind is None
             there = part.optional is not None
-            parts.append(Component(part.name, kind, tag=number, optional=there))
+            parts.append(Component(part.name, kind or OpenType(), tag=number, optional=there))
         if at.cls.name == "#SEQUENCE":
             return Sequence(tuple(parts))
-        self._ordered(at, parts)
-        return Set(tuple(parts)) if at.cls.name == "#SET" else Choice(tuple(parts))
+        parts = tuple(self._ordered(at, parts, bare))
+        return Set(parts) if at.cls.name == "#SET" else Choice(parts)
 
     @staticmethod
     def _leading(node):
-        """A type with the universal tag of what the names of a place lead to, or one without any, and the number of
-        the tag before it."""
-        way = Way()
+        """A type with the universal tag of what the names of a place lead to, one without any for an open type or a
+        #CHOICE, or None for a class that no type has, and the number of the tag before it."""
+        way, name = Way(), ""
         while node is not None and way.on(node.cls):
             if node.element is not None:  # any type that a tag can stand before
                 return primitive_type("#NULL"), node.number
@@ -212,17 +213,23 @@ class Corresponding:
             if name in _UNIVERSAL or name == "#EXTERNAL":
                 return primitive_type(name), None
             node = node.beneath() if node.parts is None else None
-        return OpenType(), None
+        return OpenType() if name in ("#ALTERNATIVES", "#CHOICE", "#OPEN-TYPE") else None, None
 
-    @staticmethod
-    def _ordered(at, parts) -> None:
-        """That each has a tag of its own, by which X.691 21 and 23.2 order them."""
+    def _ordered(self, at, parts, bare: bool) -> list:
+        """The parts with the tags by which X.691 21 and 23.2 order them. Where the text has none, and those of the
+        classes are not all different or a class has none, a type with such parts has automatic ones: they number the
+        parts as they stand (X.680 25.7, 29.5)."""
         tags = [part.outer_tag() for part in parts]
-        if None in tags or len({(t.cls, t.number) for t in tags}) < len(tags):
+        known = [(tag.cls, tag.number) for tag in tags if tag is not None]
+        twice = len(set(known)) < len(known)
+        if self.tags and (bare or twice) and all(part.tag is None for part in parts):
+            return [replace(part, tag=i, explicit=True) for i, part in enumerate(parts)]
+        if None in tags or twice:
             raise EcnError(
                 f"the order of the parts of {at.cls} is that of their tags, and they have not each one of its own "
                 f"(X.692 18.2.3, X.691 21, 23.2)"
             )
+        return parts
 
 
 # --- operations -----------------------------------------------------------------------------------------------------------

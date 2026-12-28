@@ -98,6 +98,7 @@ class Node:
         "number",
         "kind",
         "encoded_by",
+        "among",
         "_lazy",
         "_next",
     )
@@ -123,6 +124,8 @@ class Node:
         self.number = number
         #: The ASN.1 type whose values the place has, and the rules that ENCODED BY names for its contents.
         self.kind, self.encoded_by = kind, encoded_by
+        #: What maps other values to those of the place, where it says all that these are (19.2, 19.7).
+        self.among = None
         self._lazy = [element, parts, contents, types]
         self._next: Node | None = None
 
@@ -164,7 +167,7 @@ class Node:
 
     def at(self, cls: Cls) -> Node:
         """This place with another class in it."""
-        return Node(
+        out = Node(
             cls,
             bounds=self.bounds,
             size=self.size,
@@ -177,6 +180,8 @@ class Node:
             contents=self._shared(2),
             types=self._shared(3),
         )
+        out.among = self.among
+        return out
 
     def typed(self, kind) -> Node:
         """This place with the values of another type, `kind`."""
@@ -207,7 +212,7 @@ def _placed(body: Node, use: Node) -> Node:
     if body.element is not None:
         return Node(body.cls, number=body.number, element=_placed(body.element, use), kind=use.kind)
     if not body.built:
-        return Node(
+        out = Node(
             body.cls,
             bounds=use.bounds or body.bounds,
             size=use.size or body.size,
@@ -220,6 +225,8 @@ def _placed(body: Node, use: Node) -> Node:
             contents=use._shared(2) or body._shared(2),
             types=use._shared(3) or body._shared(3),
         )
+        out.among = use.among
+        return out
     if use.kind is None and use.size is None:
         return body
     return Node(
