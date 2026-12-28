@@ -76,6 +76,12 @@ DEFAULT of a recursive type, a SEQUENCE whose presence bits PER sends in fragmen
 disagree with the oracle on exactly the values that use it, and the parity test would report an
 unexplained byte rather than the missing feature it is.
 
+**What a BIT STRING contains is bits.** The struct has the string, and no codec opens it. The octets of
+`prefix_<rule>_encode_T` are what a contents constraint (X.682 11) asks for, but under UPER, where the
+encoding in a BIT STRING has no padding (X.691 11.1.3.2). So a root that a BIT STRING of the module
+contains has `prefix_uper_encode_bits_T` and `prefix_uper_decode_bits_T` too, with a number of bits in
+the place of the number of octets.
+
 The rules:
 
 * `COER`: X.696 CANONICAL-OER -- the rule IEEE 1609.2 and the published ASN.1 editions of
@@ -665,6 +671,45 @@ class CModel:
         """Whether a DEFAULT has an open type in it, so that what a member at its DEFAULT holds is
         another value by each rule."""
         return any(m.default_in is not None for m in self._defaults)
+
+    @functools.cached_property
+    def in_bit_strings(self) -> set[int]:
+        """The C types, by `id`, of the roots that a BIT STRING of the types given contains (X.682 11) in
+        UNALIGNED PER: by the string's own rule, or by that which it names."""
+        from .per import BASIC_PER_UNALIGNED_OID, CANONICAL_PER_UNALIGNED_OID
+        from .schema import (
+            Choice,
+            Primitive,
+            Sequence,
+            SequenceOf,
+            Set,
+            SetOf,
+            flat_components,
+            resolve,
+        )
+
+        def bare(kind) -> int:
+            kind = resolve(kind)
+            return id(kind.unconstrained or kind)
+
+        rules = (None, BASIC_PER_UNALIGNED_OID, CANONICAL_PER_UNALIGNED_OID)
+        found, seen, todo = set(), set(), list(self.types.values())
+        while todo:
+            kind = resolve(todo.pop())
+            if id(kind) in seen:
+                continue
+            seen.add(id(kind))
+            if isinstance(kind, Primitive) and kind.contains is not None:
+                todo.append(kind.contains)
+                if kind.universal == Universal.BIT_STRING and kind.encoded_by in rules:
+                    found.add(bare(kind.contains))
+            elif isinstance(kind, (SequenceOf, SetOf)):
+                todo.append(kind.element)
+            elif isinstance(kind, Choice):
+                todo += [alt.type for alt in flat_components(kind.alternatives)]
+            elif isinstance(kind, (Sequence, Set)):
+                todo += [comp.type for comp in flat_components(kind.components)]
+        return {id(self.root_type(name)) for name in self.roots if bare(self.types[name]) in found}
 
     @functools.cached_property
     def counts_later(self) -> bool:
@@ -2838,11 +2883,7 @@ class _Emitter:
                 out.append(
                     f"int {pub_e}(const {T} *v, uint8_t *out, size_t cap, size_t *len) {{\n"
                     f"  {self.W} w;\n  int st;\n"
-                    + self._whole(
-                        c,
-                        "  w.p = out; w.end = out + cap; w.start = out; w.acc = 0; w.n = 0;"
-                        f"{self._begins('w', False)}\n  st = {enc}(&w, v, 0u);\n",
-                    )
+                    + self._whole(c, self._written(c))
                     + "  if (st == P_OK) st = P_pw_finish(&w);\n  if (st != P_OK) return st;\n"
                     "  *len = (size_t)(w.p - out);\n  return P_OK;\n}\n"
                 )
@@ -2864,11 +2905,66 @@ class _Emitter:
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
                     f"{_PER_END}  return P_OK;\n}}\n" + given
                 )
+                out += self._bit_codecs(c)
         return out
 
     def basic_entry(self, c: CType) -> str:
         """The name of the entry point that reads BASIC-PER."""
         return f"{self.P}{self.rname}_decode_basic_{c.cname}"
+
+    def bit_entries(self, c: CType) -> dict[str, str]:
+        """The entry points for what a BIT STRING contains, where one contains the root `c`, and their
+        prototypes: an encoder, a decoder and, with `basic`, one of BASIC-PER."""
+        if self.rule != UPER or id(c) not in self.m.in_bit_strings:
+            return {}
+        T, stem = f"{self.P}{c.cname}", f"{self.P}{self.rname}"
+        name = f"{stem}_encode_bits_{c.cname}"
+        out = {name: f"int {name}(const {T} *v, uint8_t *out, size_t cap, size_t *bits)"}
+        for how in ("decode", "decode_basic") if self.basic else ("decode",):
+            name = f"{stem}_{how}_bits_{c.cname}"
+            out[name] = f"int {name}(const uint8_t *in, size_t bits, {T} *v, {self.P}arena *a)"
+        return out
+
+    def _bit_codecs(self, c: CType) -> list[str]:
+        """The functions of `bit_entries`. A decoder reads whole octets, and what it has read has to end with
+        the last of `bits`: the bits after that one are none of the encoding, whatever they are."""
+        named = self.bit_entries(c)
+        if not named:
+            return []
+        encoder, *decoders = named.values()
+        own = decoders[0].replace("_decode_bits_", "_root_bits_").replace("int ", "static int ", 1)
+        own, whole = (own[:-1] + ", int basic)", "basic") if self.basic else (decoders[0], "0")
+        out = [
+            f"{encoder} {{\n  {self.W} w;\n  int st;\n  size_t n = 0u;\n"
+            "  if (cap > SIZE_MAX / 8u) cap = SIZE_MAX / 8u; /* `bits` holds the number of them */\n"
+            + self._whole(c, self._written(c))
+            + "  if (st == P_OK) {\n    n = 8u * (size_t)(w.p - out) + w.n;\n"
+            "    st = P_pw_finish(&w);\n  }\n  if (st != P_OK) return st;\n"
+            "  *bits = n != 0u ? n : 1u; /* 11.1.3.2: no padding, and one 0 bit for a value of none */\n"
+            "  return P_OK;\n}\n",
+            f"{own} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{self._allowed}"
+            f"  if (bits > SIZE_MAX - 7u) return P_E_LIMIT;\n"
+            f"  r.base = in; r.pos = 0; r.nbytes = (bits + 7u) / 8u; r.len = 8u * r.nbytes;"
+            f"{self._begins('r', whole=whole)}\n"
+            f"  st = {self.fn('dec', c)}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
+            "  used = r.pos == 0u ? 1u : r.pos; /* 11.1.3.2, as above */\n"
+            "  if (used != bits) return used > bits ? P_E_TRUNC : P_E_MALFORMED;\n"
+            "  return r.pos == 0u && in[0] >= 0x80u ? P_E_MALFORMED : P_OK;\n}\n",
+        ]
+        if self.basic:
+            root = own[len("static int ") : own.index("(")]
+            out += (
+                f"{takes} {{\n  return {root}(in, bits, v, a, {i});\n}}\n"
+                for i, takes in enumerate(decoders)
+            )
+        return out
+
+    def _written(self, c: CType) -> str:
+        """A PER writer over all of `out`, and `c` written with it."""
+        return (
+            "  w.p = out; w.end = out + cap; w.start = out; w.acc = 0; w.n = 0;"
+            f"{self._begins('w', False)}\n  st = {self.fn('enc', c)}(&w, v, 0u);\n"
+        )
 
     def _whole(self, c: CType, written: str) -> str:
         """`written`, which writes a message of `c` from its first octet on; and where the message can hold
@@ -6708,6 +6804,9 @@ def generate(
                 proto.append(
                     proto[-1].replace(f"_decode_{c.cname}(", f"_decode_basic_{c.cname}(", 1)
                 )
+            in_bits = e.bit_entries(c)
+            entry += in_bits
+            proto += [f"{signature};\n" for signature in in_bits.values()]
     sink_bodies = []  # IF-5c: the typed sinks' entry points, declared with the rest
     for name, sink in (sinks or {}).items():
         if name not in model.roots:
@@ -6744,6 +6843,12 @@ def generate(
             " * sender may not: 0 bits at the end of named bits, an extension bit with no addition after it, and\n"
             " * a time in another of X.680's ways, which the encoder then refuses. The encoder writes one\n"
             " * spelling, so what was read is not always written as it came. */\n"
+        )
+    if any(e.rule == UPER for e in emitters) and model.in_bit_strings:
+        statuses += (
+            "/* `encode_bits` and `decode_bits` are for a type that a BIT STRING contains. Its encoding there is not\n"
+            " * padded to octets, and is one 0 bit for a value that takes none (X.691 11.1.3.2). `bits` is how many\n"
+            " * there are, from the highest one of the first octet on. */\n"
         )
     if equality:
         proto += [

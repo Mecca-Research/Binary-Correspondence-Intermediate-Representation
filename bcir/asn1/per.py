@@ -8,7 +8,8 @@ structural ways that shape this whole module:
    So a `Component(tag=N)` in our schema contributes nothing to a PER encoding, and a PER
    encoding is not self-delimiting without the type (§7.2).
 2. **Bits, not octets.** The unit of composition is a *field-list* of bit-fields (§10.5).
-   Only the outermost value is padded out to an octet boundary (§11.1.3/§11.1.4).
+   Only the outermost value is padded out to an octet boundary (§11.1.3/§11.1.4), and in the
+   UNALIGNED variant not even that where a BIT STRING contains it (§11.1.3.2).
 3. **Constraints choose the encoding.** A PER-visible constraint (§10.3) is not a
    validation rule here, it is the *width*. `INTEGER (0..255)` occupies exactly eight bits
    with no length determinant; the same type with no constraint costs a length determinant
@@ -41,9 +42,10 @@ few do. What a decoder of BASIC-PER reads, clause by clause:
   §11.7.4, §11.8.2), the one-octet length below 128 (§11.9.3.6), the largest fragments first
   (§11.9.3.8), the short forms of a normally small number up to 63 (§11.6.1) and of a normally small
   length up to 64 (§11.9.3.4), the extension bit of a value that is in the root (§13.1, §16.6, §17.3,
-  §20.4, §30.4), REAL's one spelling (§15.2, X.690 §11.3), and padding of 0 bits (§11.1, §11.2). Here
-  a longer spelling is a second spelling of one value under BASIC-PER as well, so every PER decoder
-  refuses it: this one, the C twin (`runtime/c/bcir_per.c`) and the generated codecs (`cgen.py`).
+  §20.4, §30.4), REAL's one spelling (§15.2, X.690 §11.3), padding of 0 bits (§11.1, §11.2) and none
+  for what a BIT STRING contains under UNALIGNED (§11.1.3.2). Here a longer spelling is a second
+  spelling of one value under BASIC-PER as well, so every PER decoder refuses it: this one, the C twin
+  (`runtime/c/bcir_per.c`) and the generated codecs (`cgen.py`).
 """
 
 from __future__ import annotations
@@ -98,9 +100,11 @@ from .per_time import PER_TIMES
 from .tags import Tag, Universal
 from .values import (
     CONTENTS_CODECS,
+    BitString,
     char_admitted,
     contents_octets,
     contents_value,
+    padding_set,
     set_of_key,
     set_of_order_break,
     time_violation,
@@ -231,22 +235,24 @@ class BitWriter:
         packed = bytes(bits).translate(_DIGITS) + b"0" * (-len(bits) % 8)
         return int(packed, 2).to_bytes(len(packed) // 8, "big")
 
+    def to_bit_string(self) -> BitString:
+        """§11.1.3.2: the complete encoding in an ASN.1 bit string, in the UNALIGNED variant: the bits
+        of the fields with no padding, and a single 0 bit where there are none."""
+        return BitString(self.to_bytes(), -max(1, len(self.bits)) % 8)
+
 
 class BitReader:
-    """The decoding counterpart of `BitWriter`, over a fixed octet string."""
+    """The decoding counterpart of `BitWriter`, over a fixed octet string, or the first `size` bits of one."""
 
-    __slots__ = ("data", "marks", "pos", "variant")
+    __slots__ = ("_limit", "data", "marks", "pos", "variant")
 
-    def __init__(self, data: bytes, variant: PerVariant) -> None:
+    def __init__(self, data: bytes, variant: PerVariant, size: int | None = None) -> None:
         self.data = data
         self.pos = 0
         #: As in a `BitWriter`.
         self.marks: list[tuple[int, int]] = []
         self.variant = variant
-
-    @property
-    def _limit(self) -> int:
-        return len(self.data) * 8
+        self._limit = len(data) * 8 if size is None else size
 
     def get_bit(self) -> int:
         if self.pos >= self._limit:
@@ -1090,8 +1096,6 @@ def _put_bit_range(writer: BitWriter, value, start: int, stop: int) -> None:
 def _bits_value(raw: int, count: int):
     """`count` bits read as one number, as the `BitString` the rest of the oracle carries:
     the bits in the leading octets, the padding of the last one zero."""
-    from .values import BitString
-
     if not count:
         return BitString(b"", 0)
     pad = (-count) % 8
@@ -1106,8 +1110,6 @@ def _encode_bits(writer: BitWriter, kind: Primitive, value) -> None:
     any other is a length determinant counting BITS, the bits octet-aligned in the ALIGNED
     variant and fragmented in 16K-bit blocks (§16.11, §11.9). A type with a NamedBitList sends
     the fewest trailing 0 bits its SIZE allows, and none when it has none (§16.2, §16.3)."""
-    from .values import BitString, padding_set
-
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):  # one predicate: every encoder refuses it, none clears it
@@ -1614,6 +1616,21 @@ def _decode_complete(octets: bytes, kind, variant: PerVariant, rules: PerRules):
     return value
 
 
+def _decode_bit_string(bits: BitString, kind, variant: PerVariant, rules: PerRules):
+    """`bits` as the complete encoding of `kind` that an ASN.1 bit string contains, in the UNALIGNED
+    variant (§11.1.3.2): that of the fields and no bit more, whichever the rules, or one 0 bit."""
+    size = bits.bit_length
+    reader = BitReader(bits.octets, variant, size)
+    value = _decode(reader, kind, rules)
+    used = reader.pos
+    if size != (used or 1) or (used == 0 and reader.get_bit()):
+        raise Asn1Error(
+            f"PER 11.1.3.2: the encoding that a bit string contains has no padding, and is one 0 bit "
+            f"where it has no fields: here it is {used} of {size} bits"
+        )
+    return value
+
+
 def _decode_additions(
     reader: BitReader, additions, rules: PerRules, there: dict[str, bytes] | None, out: dict
 ) -> bool:
@@ -1930,8 +1947,19 @@ def _as_carrier(variant: PerVariant, rules: PerRules) -> Carrier:
     def decode(kind, octets: bytes):
         return in_message(_decode_complete, octets, kind, variant, rules)
 
+    def encode_bits(kind, value) -> BitString:
+        writer = BitWriter(variant)
+        _encode(writer, kind, value, rules)
+        return writer.to_bit_string()
+
+    def decode_bits(kind, bits: BitString):
+        return in_message(_decode_bit_string, bits, kind, variant, rules)
+
     omits = "CANONICAL-PER omits it (X.691 19.5)" if rules is PerRules.CANONICAL else ""
-    return Carrier(f"{rules.name}-PER, {variant.name}", encode, decode, omits=omits)
+    made = Carrier(f"{rules.name}-PER, {variant.name}", encode, decode, omits=omits)
+    if variant is PerVariant.ALIGNED:  # §11.1.4 pads wherever the encoding is
+        return made
+    return made._replace(encode_bits=encode_bits, decode_bits=decode_bits)
 
 
 _CARRIERS = {(v, r): _as_carrier(v, r) for v in PerVariant for r in PerRules}
@@ -1941,7 +1969,7 @@ CARRIERS = {rules_oid(r, v): one for (v, r), one in _CARRIERS.items()}
 
 def carrier(variant: PerVariant, rules: PerRules) -> Carrier:
     """How this rule has one value inside another's encoding: an open type's (§11.2), and what a
-    string contains."""
+    string contains (§11.1.1)."""
     return _CARRIERS[variant, rules]
 
 

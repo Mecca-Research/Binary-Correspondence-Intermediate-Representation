@@ -8,7 +8,9 @@
   `OK <hex>`, or `UNWRITABLE <status>` where the encoder refuses it. Where `probes` has a C expression for the
   root, over `v`, the value that was read, its number stands behind;
 - `("into", rule, root, octets)`, `octets` read as a list into the array of the C type that `sinks` has for the
-  root: `OK <count> <sum>`, of its elements.
+  root: `OK <count> <sum>`, of its elements;
+- `("enc bits", "uper", i)` and `("dec bits", rule, root, bits)`, by `uper` or `buper`, the first two of what a BIT
+  STRING contains, `bits` a `BitString`: `OK <hex> <number of bits>`.
 
 `ERR <status>` is a refusal. A decoder is given a struct filled with 0xA5, so that a field it leaves unset shows,
 and its input in a block of the input's own size, so that a sanitizer sees a read past it. A reading rule may have
@@ -52,6 +54,7 @@ int main(void) {
   while (fgets(line, sizeof line, stdin)) {
     char *at = line + 1;
     unsigned long i = strtoul(at, &at, 10), k = strtoul(at, &at, 10);
+    unsigned long unused = line[0] == 'B' ? strtoul(at, &at, 10) : 0u;
     size_t len = 0, n = 0;
     const char *what = "ERR";
     char probed[24] = "";
@@ -60,6 +63,9 @@ int main(void) {
     if (line[0] == 'e') {
       if (k >= sizeof VALUES / sizeof *VALUES || i >= sizeof ENC / sizeof *ENC) return 4;
       st = ENC[i][VALUES[k].root](VALUES[k].value, out, LINE, &len);
+    } else if (line[0] == 'b') {
+      if (k >= sizeof VALUES / sizeof *VALUES || BITS_OUT[VALUES[k].root] == NULL) return 4;
+      st = BITS_OUT[VALUES[k].root](VALUES[k].value, out, LINE, &len);
     } else {
       uint8_t *in, *value;
       P_arena a;
@@ -77,6 +83,13 @@ int main(void) {
         st = INTO[i][k](in, n, &len, &sum);
         if (st == 0) printf("OK %lu %llu\n", (unsigned long)len, sum);
         len = 0;
+      } else if (line[0] == 'B') {
+        if (BITS_IN[i][k] == NULL || unused > 7u || unused > 8u * n) return 4;
+        st = BITS_IN[i][k](in, 8u * n - unused, value, &a);
+        if (st == 0) {
+          st = BITS_OUT[k](value, out, LINE, &len);
+          what = "UNWRITABLE";
+        }
       } else {
         st = DEC[i].read[k](in, n, value, &a);
       }
@@ -90,6 +103,10 @@ int main(void) {
     }
     if (st != 0) printf("%s %d\n", what, st);
     if (st != 0 || line[0] == 'i') continue;
+    if (line[0] == 'b' || line[0] == 'B') {
+      snprintf(probed, sizeof probed, " %lu", (unsigned long)len);
+      len = (len + 7u) / 8u;
+    }
     printf("OK ");
     for (k = 0; k < len; k++) printf("%02x", out[k]);
     puts(probed);
@@ -193,6 +210,26 @@ class Codecs:
             f"static int (*const INTO[][{len(names)}])(const uint8_t *, size_t, size_t *, unsigned long long *) = "
             f"{{\n{rows}}};\n"
         )
+        writes = "const void *v, uint8_t *out, size_t cap, size_t *bits"
+        takes = "const uint8_t *in, size_t bits, void *v, t_arena *a"
+        rows = {}  # of the entry points for what a BIT STRING contains, by root
+        for entry, has, given in (
+            ("encode_bits", writes, "v, out, cap, bits"),
+            ("decode_bits", takes, "in, bits, v, a"),
+            ("decode_basic_bits", takes, "in, bits, v, a"),
+        ):
+            of = {i: f"t_uper_{entry}_{T}" for i, T in enumerate(names)}
+            of = {i: name for i, name in of.items() if name in self.source.entry_points}
+            out += (
+                f"static int {entry}_{i}({has}) {{ return {name}({given}); }}\n"
+                for i, name in of.items()
+            )
+            rows[entry] = ", ".join(f"{entry}_{i}" if i in of else "NULL" for i in each)
+        out.append(
+            f"static int (*const BITS_OUT[])({writes}) = {{{rows['encode_bits']}}};\n"
+            f"static int (*const BITS_IN[][{len(names)}])({takes}) = "
+            f"{{{{{rows['decode_bits']}}}, {{{rows['decode_basic_bits']}}}}};\n"
+        )
         asked = {self.roots.index(root): test for root, test in probes.items()}
         out += (
             f"static unsigned long long p{i}(const void *of) "
@@ -219,6 +256,14 @@ class Codecs:
         for what, rule, *rest in requests:
             if what == "enc":
                 lines.append(f"e{self.rules.index(rule)} {rest[0]}")
+            elif what == "enc bits":
+                lines.append(f"b0 {rest[0]}")
+            elif what == "dec bits":
+                root, bits = rest
+                at = ("uper", "buper").index(rule)
+                lines.append(
+                    f"B{at} {self.roots.index(root)} {bits.unused} {bits.octets.hex() or '-'}"
+                )
             else:
                 root, octets = rest
                 letter, at = ("d", self.reads.index(rule)) if what == "dec" else ("i", self.rules.index(rule))  # fmt: skip

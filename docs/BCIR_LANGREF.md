@@ -1764,6 +1764,11 @@ further in or further out, and through the lists and strings that lie between.
 - **Octets are of the rule that the message is in**: PER's and OER's own, and BER's as they arrived,
   their outermost length alone written as DER writes it. XER, JER and GSER write the value itself, and
   a value read from their text has DER's octets there.
+- **UNALIGNED PER has bits in a BIT STRING.** An encoding there is not padded to an octet, and one of no
+  bits is a single 0 bit (X.691 §11.1.3.2): 5 in `BIT STRING (CONTAINING INTEGER (0..7))` is three bits,
+  and `03A0` with their number. An OCTET STRING has whole octets, and so has either string by every other
+  rule, ALIGNED PER included. The clause leaves a sender no choice, so a string with a bit more or less
+  holds no encoding of the type under BASIC-PER either.
 - **ENCODED BY** may name DER, BER, each variant of PER and OER, BASIC-XER, CXER, JER, or RFC 3641's
   GSER. Under any other object identifier the octets stay as they are, and an encoder refuses to make
   them from a value. A string that has ENCODED BY keeps the octets its sender gave it, whatever rule
@@ -1772,7 +1777,7 @@ further in or further out, and through the lists and strings that lie between.
   one whose rows have several types or none, since an extensible set may have objects that the module
   does not show. The binary rules and BASIC-XER carry those octets, and the other text rules refuse
   them by name.
-- **Octets in a string that are no encoding of what it should contain** are not refused by a decoder.
+- **A string that is no encoding of what it should contain** is not refused by a decoder.
   It gives them without a value beside them, and the checker reports them. CANONICAL-JER has the value
   itself in its text, and refuses.
 
@@ -1806,7 +1811,10 @@ there.
 
 **In the generated C** an open type is resolved by INTEGER components beside it, mandatory or
 OPTIONAL ones of the extension root. One that any other component tells is there as its octets. A
-DEFAULT is refused by name if an open type in it is told by a component outside of it.
+DEFAULT is refused by name if an open type in it is told by a component outside of it. A string with a
+contents constraint is there as the string it is: the caller makes what is in it, and reads it, with the
+codec of the type that it contains. For a root that a BIT STRING contains UPER has `encode_bits` and
+`decode_bits`, which give and take a number of bits.
 
 An encoder takes the elements of a SET OF in any order, and allocates nothing to sort them. COER's and
 PER's write a message in one pass if every set in it is given in the canonical order, as a decoder

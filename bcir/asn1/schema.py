@@ -1868,6 +1868,10 @@ class Carrier(NamedTuple):
     #: once that is read, where it is not the one the rule writes for that value.
     written: "Callable[[Asn1Type, object], bytes] | None" = None
     read: "Callable[[Asn1Type, bytes], tuple[object, Callable[[object], None]]] | None" = None
+    #: Of a rule whose encoding is no whole number of octets where a BIT STRING contains it (X.691 11.1.3.2):
+    #: the bits of a value there, and the value of such bits.
+    encode_bits: "Callable[[Asn1Type, object], BitString] | None" = None
+    decode_bits: "Callable[[Asn1Type, BitString], object] | None" = None
 
 
 def _der_of(kind, value) -> bytes:
@@ -2502,19 +2506,25 @@ def _open_contents(kind: Primitive, value, around, rule: Carrier):
     if isinstance(value, Unread):  # a text rule's, which has the value itself
         inside = _open_beyond(kind.contains, value.read(kind.contains), around, rule)[0]
         value = _as_string(kind, rule.encode(kind.contains, inside))
-    octets = _whole_octets(value)
-    if own is None or octets is None:
+    if own is None:
         return value, None, _UNTOLD
     try:
-        _octets, typed, state = read_contents(kind, octets, around, own)
+        _given, typed, state = read_contents(kind, value, around, own)
     except Asn1Error:
         return value, None, _UNTOLD
     return value, typed, max(state, _READ)
 
 
-def read_contents(kind: Primitive, octets: bytes, around: Enclosing | None, own: Carrier):
-    """What `octets`, an encoding by `own` in a string with a contents constraint, hold: as `_open` has
+def read_contents(kind: Primitive, value, around: Enclosing | None, own: Carrier):
+    """What `value`, of a string with a contents constraint, holds, an encoding by `own`: as `_open` has
     it, with what the components `around` the string tell of it."""
+    if own.decode_bits is not None and kind.universal == Universal.BIT_STRING:
+        if not isinstance(value, BitString):
+            raise Asn1Error(f"{kind.name}: expected a BitString, got {type(value).__name__}")
+        return _open_beyond(kind.contains, own.decode_bits(kind.contains, value), around, own)
+    octets = _whole_octets(value)
+    if octets is None:
+        raise Asn1Error(f"{kind.name}: a CONTAINING string holds whole octets (X.682 11.4)")
     if own.read is None:
         return _open_beyond(kind.contains, own.decode(kind.contains, octets), around, own)
     value, hold = own.read(kind.contains, octets)
@@ -2528,7 +2538,7 @@ def _as_string(kind: Primitive, octets: bytes):
 
 
 def _whole_octets(value) -> bytes | None:
-    """The octets of a string that contains an encoding; None of bits that are no octets (11.4)."""
+    """The octets of a string that contains an encoding by a rule of octets; None of bits that are none."""
     if isinstance(value, BitString):
         return None if value.unused else value.octets
     return bytes(value) if isinstance(value, (bytes, bytearray)) else None
@@ -2625,13 +2635,12 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
             return value
         return value if told is None else Contained(as_contained(told, typed, rule, depth))
     if isinstance(kind, Primitive) and own_contents(kind):
-        own, octets = rule.contents or rule, _whole_octets(value)
-        if octets is not None:
-            try:
-                given = read_contents(kind, octets, around, own)[0]
-            except Asn1Error:
-                return value
-            return Contained(as_contained(kind.contains, given, own, depth, around=around))
+        own = rule.contents or rule
+        try:
+            given = read_contents(kind, value, around, own)[0]
+        except Asn1Error:
+            return value
+        return Contained(as_contained(kind.contains, given, own, depth, around=around))
     return value
 
 
@@ -2649,7 +2658,7 @@ def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
         own = rule.contents or rule
         if _levels(kind.contains).level is None:
             return Contained(as_contained(kind.contains, typed, own, depth, around=around))
-        inner = read_contents(kind, _whole_octets(given), around, own)[0]
+        inner = read_contents(kind, given, around, own)[0]
         return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))
     if isinstance(kind, (SequenceOf, SetOf)):
         return [_wrapped(kind.element, g, t, rule, depth, around) for g, t in zip(given, typed)]
@@ -2882,7 +2891,7 @@ def _as_octets(kind: OpenType, given) -> bytes:
 
 def string_octets(kind: Primitive, value, rule: Carrier):
     """The value of a string that is given as `Contained`, what its contents constraint says it
-    contains: the octets of that by the rule the string is written with (X.682 11.4), or by the one
+    contains: the encoding of that by the rule the string is written with (X.682 11.4), or by the one
     after ENCODED BY (11.6). Any other `value` is the string's own."""
     if not isinstance(value, Contained):
         return value
@@ -2897,6 +2906,8 @@ def string_octets(kind: Primitive, value, rule: Carrier):
             f"{kind.name}: ENCODED BY {{{' '.join(map(str, kind.encoded_by))}}} is no encoding rule "
             f"of BCIR's: give the octets (X.682 11.6)"
         )
+    if own.encode_bits is not None and kind.universal == Universal.BIT_STRING:
+        return own.encode_bits(kind.contains, value.value)
     return _as_string(kind, (own.written or own.encode)(kind.contains, value.value))
 
 

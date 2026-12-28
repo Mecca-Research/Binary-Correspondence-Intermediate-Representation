@@ -454,8 +454,9 @@ Alt ::= CHOICE { o OCTET STRING (CONTAINING SEQUENCE { a Alt }), z NULL }
 
 
 def test_a_bit_string_that_ends_within_an_octet_contains_no_encoding():
-    """11.4: an encoding is whole octets. What has other bits in it is left as it is by the rules that have but the bits,
-    for the checker to say so, and a rule that has the value in the string's place refuses it."""
+    """11.4: an encoding is whole octets, and an INTEGER's is so under UNALIGNED PER too, the one rule with others
+    (X.691 11.1.3.2). What has other bits in it is left as it is by the rules that have but the bits, for the checker to
+    say so, and a rule that has the value in the string's place refuses it."""
     types = _types("""A ::= SEQUENCE { b BIT STRING (CONTAINING INTEGER), n INTEGER }
 B ::= SEQUENCE { b BIT STRING (CONTAINING INTEGER ENCODED BY {2 1 1}), n INTEGER }
 Sent ::= SEQUENCE { b BIT STRING, n INTEGER }""")
@@ -472,7 +473,108 @@ Sent ::= SEQUENCE { b BIT STRING, n INTEGER }""")
             assert back == value and encode(types[name], back, rule) == data, (name, rule, back)
             assert as_contained(types[name], back, carrier(rule)) == value, (name, rule)
             (words,) = violations(types[name], back, carrier(rule))
-            assert words.startswith(".b: ") and "holds whole octets (X.682 11.4)" in words, words
+            said = "holds whole octets (X.682 11.4)"
+            if name == "A" and rule in ("uper", "buper"):
+                said = "are not an encoding of the CONTAINING type: PER: truncated encoding"
+            assert words.startswith(".b: ") and said in words, words
+
+
+def bits_of(text: str) -> BitString:
+    """The bit string of the bits that `text` has as `0` and `1`."""
+    octets = int(text.ljust(-(-len(text) // 8) * 8, "0") or "0", 2).to_bytes(-(-len(text) // 8), "big")  # fmt: skip
+    return BitString(octets, -len(text) % 8)
+
+
+#: What a BIT STRING contains, and the bits of its encoding in UNALIGNED PER.
+_IN_BITS = (
+    ("INTEGER (0..7)", 5, "101"),
+    ("BOOLEAN", False, "0"),
+    ("SEQUENCE { a BOOLEAN, b INTEGER (0..1000) }", {"a": True, "b": 700}, "1" "1010111100"),
+    ("IA5String", "ab", "00000010" "1100001" "1100010"),
+    ("OCTET STRING", b"\xa5", "00000001" "10100101"),
+    ("OCTET STRING (CONTAINING INTEGER (0..7))", C(5), "00000001" "10100000"),
+    ("SEQUENCE { a BOOLEAN, s BIT STRING (CONTAINING INTEGER (0..7)) }", {"a": True, "s": C(5)}, "1" "00000011" "101"),
+    ("NULL", NULL, ""),
+    ("INTEGER (3)", 3, ""),
+    ("SEQUENCE { a NULL, s SEQUENCE { b INTEGER (3) } }", {"a": NULL, "s": {"b": 3}}, ""),
+)  # fmt: skip
+
+
+def test_a_bit_string_contains_no_padding_of_unaligned_per():
+    """X.691 11.1.3.2: in a BIT STRING an encoding of UNALIGNED PER is not padded to an octet, and one of no bits is a
+    single 0 bit, where an OCTET STRING has the octets of 11.1.3.1 and ALIGNED PER pads in both (11.1.4). A string with
+    a bit more or less holds no encoding of the type, by either form of PER: 11.1.3.2 leaves its sender no choice."""
+    for text, value, fields in _IN_BITS:
+        bits = fields or "0"
+        types = _types(
+            f"T ::= {text}\nA ::= SEQUENCE {{ b BIT STRING (CONTAINING T), n INTEGER (0..3) }}\n"
+            "Sent ::= SEQUENCE { b BIT STRING, n INTEGER (0..3) }\n"
+            f"By ::= SEQUENCE {{ b BIT STRING (CONTAINING T ENCODED BY {{2 1 3 1 1}}),\n"
+            " o OCTET STRING (CONTAINING T ENCODED BY {2 1 3 0 1}) }"
+        )
+        kind, given = types["A"], {"b": C(value), "n": 2}
+        octets = _holds(kind, given)
+        for rule in ("uper", "buper"):  # what follows the string begins at the next bit
+            assert octets[rule] == bits_of(f"{len(bits):08b}{bits}10").octets, (text, rule)
+            assert decode(kind, octets[rule], rule)["b"] == bits_of(bits), (text, rule)
+            assert not violations(kind, decode(kind, octets[rule], rule), carrier(rule)), text
+        for rule in ("aper", "baper"):
+            whole = BitString(encode(types["T"], value, "aper"), 0)
+            assert decode(kind, octets[rule], rule)["b"] == whole, (text, rule)
+        # with ENCODED BY that is what the string has by every rule around it, and an OCTET STRING has whole octets
+        given = {"b": C(value), "o": C(value)}
+        _holds(types["By"], given)
+        for rule in RULES:
+            back = decode(types["By"], encode(types["By"], given, rule), rule)
+            assert back["b"] == bits_of(bits), (text, rule, back)
+            assert back["o"] == encode(types["T"], value, "uper"), (text, rule, back)
+        # a bit more, whole octets and a bit less; and a bit that is set where the encoding has none
+        short, more = (
+            "PER: truncated encoding",
+            "PER 11.1.3.2: the encoding that a bit string contains",
+        )
+        others = {bits + "0": more, bits.ljust(-(-len(bits) // 8) * 8, "0"): more}
+        others |= {bits[:-1]: short} if fields else {"": more, "1": more}
+        others.pop(bits, None)
+        for other, said in others.items():
+            given = {"b": bits_of(other), "n": 2}
+            for rule in ("uper", "buper"):
+                data = encode(types["Sent"], given, rule)
+                back = decode(kind, data, rule)
+                assert back == given and encode(kind, back, rule) == data, (text, other, back)
+                (words,) = violations(kind, back, carrier(rule))
+                assert f"not an encoding of the CONTAINING type: {said}" in words, (
+                    text,
+                    other,
+                    words,
+                )
+
+
+def test_a_bit_string_that_contains_unaligned_per_is_bits_in_its_type_too():
+    """Whether such a string is at its DEFAULT (X.691 19.5), what a rule of text writes for it under ENCODED BY, and what
+    a sender of BASIC-PER may choose in it."""
+    types = _types("""D ::= SEQUENCE { d BIT STRING (CONTAINING INTEGER (0..7)) DEFAULT '101'B }
+T ::= BIT STRING (CONTAINING INTEGER (0..7) ENCODED BY {2 1 3 1 1})
+L ::= SEQUENCE { b BIT STRING (CONTAINING SEQUENCE { l SEQUENCE OF BOOLEAN DEFAULT {TRUE} }) }""")
+    shown = {
+        rule: encode(types["D"], {"d": C(5)}, rule).hex() for rule in RULES if rule not in TEXT
+    }
+    assert shown == {
+        "der": "3006" "800400020105", "coer": "80" "020005", "boer": "80" "020005",
+        "uper": "00", "aper": "80" "08a0", "buper": "00", "baper": "80" "08a0",
+    }  # fmt: skip
+    shown = {
+        rule: encode(types["T"], C(5), rule) for rule in ("der", "coer", "aper", "cjer", "cxer")
+    }
+    assert shown == {
+        "der": b"\x03\x02\x05\xa0", "coer": b"\x02\x05\xa0", "aper": b"\x03\xa0",
+        "cjer": b'{"value":"A0","length":3}', "cxer": b"<BIT_STRING>101</BIT_STRING>",
+    }  # fmt: skip
+    assert encode_gser(types["T"], C(5)) == b"'101'B"
+    sent = bits_of("1000000011")  # a component that is there, one element, and that TRUE
+    data = encode(types["L"], {"b": sent}, "uper")
+    assert decode(types["L"], data, "buper") == {"b": sent, "b.resolved": {"l": [True]}}
+    assert decode(types["L"], data, "uper") == {"b": sent}
 
 
 #: The encoding rules by the object identifiers their own standards give them, and what `tool` calls each.

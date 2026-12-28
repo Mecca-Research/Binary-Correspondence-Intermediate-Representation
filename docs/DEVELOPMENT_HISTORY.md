@@ -289,6 +289,19 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: what a BIT STRING contains in UNALIGNED PER is bits, with no padding**
+  (`bcir/asn1/{per,schema,admit,cgen}.py`, `bcir/tests/{test_asn1_x682_codecs,test_asn1_cgen_forms}.py`).
+  - X.691 pads a complete encoding to whole octets wherever it is put, but for this one place (11.1.1 b, 11.1.3.2):
+    in a BIT STRING an encoding of the UNALIGNED variant ends with its last bit, and one of no bits is a single 0
+    bit. The oracle padded there too. It wrote 5 in `BIT STRING (CONTAINING INTEGER (0..7))` as `08a0`, where
+    `03a0` is right, and a NULL as `0800` for `0100`, and gave no value for what a conforming peer sends.
+  - A rule tells now which bits it has in a BIT STRING (`schema.Carrier.encode_bits`, `decode_bits`), with ENCODED BY
+    and under every rule around it. One bit more or less is no encoding, under BASIC-PER too.
+  - The generated C has such a string as its caller gives it. The caller could not know how many bits an encoding
+    has, so a root that a BIT STRING of the module contains has `<prefix>uper_encode_bits_T` and
+    `<prefix>uper_decode_bits_T` beside the two for octets, and one for BASIC-PER. No other generated file changes.
+  - **Faults.** `per-contents.json` (20), all RED.
+
 - **2026-12-28 — IF-4: the generated C has every type of the grammar corpus and of 3GPP's protocols: a NULL for a
   root, what takes no bits, an index past 255, a DEFAULT that a component beside it tells, and a REAL that is no
   `float` or `double`** (`bcir/asn1/{cgen,cgen_der,per,schema}.py`, `bcir/tests/{asn1_c_codecs,

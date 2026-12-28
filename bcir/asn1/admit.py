@@ -708,8 +708,8 @@ class _Walk:
             self.contained(kind, value, path, around)
 
     def contained(self, kind: Primitive, value, path: str, around: _Around | None) -> None:
-        """X.682 §11.4: the octets ARE an encoding of `contains`, by the rules the string is written
-        with, or by those that ENCODED BY names (§11.6)."""
+        """X.682 §11.4: the string IS an encoding of `contains`, by the rules it is written with, or by
+        those that ENCODED BY names (§11.6)."""
         rule = self.rule.contents or self.rule
         if kind.encoded_by is not None:
             from .contents import named
@@ -721,17 +721,14 @@ class _Walk:
             oid = " ".join(map(str, kind.encoded_by))
             self.fail(path, f"{kind.name}: ENCODED BY {{{oid}}} is no encoding rule of BCIR's")
             return
-        elif isinstance(value, BitString) and value.unused:
-            self.fail(path, f"{kind.name}: a CONTAINING bit string holds whole octets (X.682 11.4)")
-            return
         else:
-            octets = value.octets if isinstance(value, BitString) else bytes(value)
             try:
-                inner = read_contents(kind, octets, around, rule)[0]
+                inner = read_contents(kind, value, around, rule)[0]
             except Asn1Error as exc:
+                what = "bits" if isinstance(value, BitString) else "octets"
                 self.fail(
                     path,
-                    f"{kind.name}: the octets are not an encoding of the CONTAINING type: {exc}",
+                    f"{kind.name}: the {what} are not an encoding of the CONTAINING type: {exc}",
                 )
                 return
         # The enclosing values go with it: a CONTAINING type may be an open type its sibling
@@ -1026,12 +1023,9 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
             own = rule.contents or rule
             inside = value
             if not isinstance(value, Contained):
-                octets = (
-                    value.octets if isinstance(value, BitString) and not value.unused else value
-                )
                 try:
-                    inside = Contained(read_contents(kind, bytes(octets), around, own)[0])
-                except (Asn1Error, TypeError):  # no encoding of that: what is there is the octets
+                    inside = Contained(read_contents(kind, value, around, own)[0])
+                except Asn1Error:  # no encoding of that: what is there is the string
                     inside = None
             if inside is not None:
                 return "CONTAINED", _canon(kind.contains, inside.value, depth + 1, around, own)

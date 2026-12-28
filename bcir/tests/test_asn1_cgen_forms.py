@@ -14,16 +14,19 @@ import contextlib
 import functools
 import math
 import os
+import random
 import shutil
 from decimal import Decimal
 
 from bcir.asn1 import cgen, schema, tool
 from bcir.asn1.codec import NULL
+from bcir.asn1.generate import random_value
 from bcir.asn1.schema import Contained, as_octets
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 from bcir.tests.asn1_c_codecs import Codecs, held, sanitized
+from bcir.tests.test_asn1_x682_codecs import bits_of
 from bcir.toolchain import host_c_compiler
 
 _CC = host_c_compiler()
@@ -656,6 +659,100 @@ def test_a_default_in_a_version_bracket_has_the_octets_of_its_rule():
         given["In"] = given["In"] + [{**value, "k": 7} for value in given["In"]]
         seen = _held(types, (rule,), given, copies=_COPIES, holds=False)
         assert seen[rule, "wrote"] == 16 <= seen[rule, "OK"], seen
+
+
+# --- what a BIT STRING contains -----------------------------------------------------------------
+
+#: Each `T` is contained in a BIT STRING of its own, wherever that is; `Alone` in none that has it in UNALIGNED PER.
+_CONTAINED = """
+T0 ::= INTEGER (0..7)
+T1 ::= NULL
+T2 ::= SEQUENCE { a BOOLEAN, b INTEGER (0..1000), l SEQUENCE (SIZE (0..4)) OF BOOLEAN DEFAULT {TRUE} }
+T3 ::= IA5String (SIZE (0..20))
+T4 ::= SET OF OCTET STRING
+T5 ::= CHOICE { a NULL, b OCTET STRING, ..., c BOOLEAN }
+T6 ::= BIT STRING { x(0), y(5) }
+T7 ::= SEQUENCE OF BOOLEAN
+Alone ::= INTEGER (0..7)
+B0 ::= BIT STRING (CONTAINING T0)
+S ::= SEQUENCE { a OCTET STRING (CONTAINING Alone), b BIT STRING (CONTAINING Alone ENCODED BY {2 1 1}),
+  c SEQUENCE OF BIT STRING (CONTAINING T1), d CHOICE { n NULL, b BIT STRING (CONTAINING T2) },
+  e OCTET STRING (CONTAINING SET { b BIT STRING (CONTAINING T3) }), ..., [[ f BIT STRING (CONTAINING T4) ]],
+  g BIT STRING (CONTAINING SEQUENCE { b BIT STRING (CONTAINING T5) }),
+  h BIT STRING (CONTAINING T6 ENCODED BY {2 1 3 0 1}), i BIT STRING (CONTAINING T7 ENCODED BY {2 1 3 1 1}) }
+"""
+
+
+def _said(bits: BitString) -> str:
+    return f"OK {bits.octets.hex()} {bits.bit_length}"
+
+
+def test_what_a_bit_string_contains_is_made_and_read_as_bits():
+    """X.691 11.1.3.2: in a BIT STRING an encoding of UNALIGNED PER has no padding, and is one 0 bit for a value of
+    none. `encode` gives octets, so a root that a BIT STRING contains has `encode_bits`, which gives the number of bits
+    too, and `decode_bits` and `decode_basic_bits`, which hold the encoding to end with the last of them."""
+    types = _types(_CONTAINED)
+    contained = [f"T{i}" for i in range(8)]
+    roots = [*contained, "Alone", "S"]
+    source = cgen.generate(types, roots, prefix="t_", rules=list(_RULES), basic=True)
+    assert [name for name in source.entry_points if "bits" in name] == [
+        f"t_uper_{entry}_bits_{root}" for root in contained for entry in ("encode", "decode", "decode_basic")
+    ]  # fmt: skip
+    aligned = cgen.generate(types, ["T0"], prefix="t_", rules=[cgen.APER], basic=True)
+    assert "code_bits" in source.header and "code_bits" not in aligned.header
+    values = [("T0", 5), ("T1", NULL), ("T2", {"a": True, "b": 700}), ("T3", ""), ("T4", [b"\x05\x06", b"\x07"]),
+              ("T5", ("a", NULL)), ("T6", BitString(b"\x80", 0)), ("T7", []), ("T7", [True] * 40_000)]  # fmt: skip
+    more = 40 if _THOROUGH else 12
+    values += [(root, random_value(types[root], seed)) for root in contained for seed in range(more)]  # fmt: skip
+    own, asks, wants = tool.carrier("uper"), [], []
+
+    def read(root, bits) -> None:
+        for rule in ("uper", "buper"):
+            asks.append(("dec bits", rule, root, bits))
+            try:
+                value = tool.carrier(rule).decode_bits(types[root], bits)
+            except Asn1Error:
+                wants.append("ERR")
+                continue
+            wants.append(_said(own.encode_bits(types[root], value)))
+
+    rng = random.Random(11)
+    for i, (root, value) in enumerate(values):
+        bits = own.encode_bits(types[root], value)
+        # which is what a field behind it leaves of them
+        ended = [
+            tool.encode(schema.Sequence([schema.Component("v", types[root]), schema.Component("end", types["T0"])]),
+                        {"v": value, "end": end}, "uper")
+            for end in (0, 7)
+        ]  # fmt: skip
+        differs = int.from_bytes(ended[0], "big") ^ int.from_bytes(ended[1], "big")
+        fields = 8 * len(ended[0]) - differs.bit_length()
+        assert bits.bit_length == (fields or 1), (root, value)
+        assert bits.octets == tool.encode(types[root], value, "uper"), (root, value)
+        asks.append(("enc bits", "uper", i))
+        wants.append(_said(bits))
+        read(root, bits)
+        text = "".join(str(bits[at]) for at in range(min(bits.bit_length, 4000)))
+        # a bit more, one less or one changed, and whole octets of that
+        for _ in range(_COPIES if len(text) < 4000 else 1):
+            at = rng.randrange(len(text))
+            changed = text[:at] + "10"[int(text[at])] + text[at + 1 :]
+            other = rng.choice((text + "0", text + "1", text[:-1], changed))
+            read(root, bits_of(other.ljust(rng.choice((0, -(-len(other) // 8) * 8)), "0")))
+    # what a sender of BASIC-PER may choose: a list sent at its DEFAULT, and the elements of a SET OF in any order
+    chosen = {"T2": "1" "1" "1010111100" "001" "1", "T4": "00000010" "00000010" "0000010100000110" "00000001" "00000111"}  # fmt: skip
+    for root, text in chosen.items():
+        read(root, bits_of(text))
+        assert wants[-2] == "ERR" and wants[-1].startswith("OK "), (root, wants[-2:])
+    refused = wants.count("ERR")
+    assert len(wants) // 4 < refused < len(wants) * 3 // 4, (refused, len(wants))
+    if _CC is None:
+        return
+    how = sanitized() if _THOROUGH else {}
+    codecs = Codecs(types, contained, [cgen.UPER], values, basic=True, **how)
+    for ask, want, got in zip(asks, wants, codecs.ask(asks)):
+        same = got == want or want == "ERR" and got.startswith("ERR ")
+        assert same, (ask[:3], str(ask[-1])[:200], want[:200], got[:200])
 
 
 # --- what is refused by name --------------------------------------------------------------------
