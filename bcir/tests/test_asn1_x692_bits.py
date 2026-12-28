@@ -79,6 +79,21 @@ def test_each_object_gives_the_bits_of_its_clause_and_takes_them_back():
                 assert got == value, (row.clause, row.text, text, got)
 
 
+def test_a_condition_holds_for_the_bounds_that_its_clause_names():
+    for clause, condition, all_bounds, met in rows.CONDITIONS:
+        for bounds in all_bounds:
+            sizes = all_bounds is rows.SIZES
+            codec = _codec(rows.conditional(condition, bounds, sizes))
+            holds = bounds in met.split("|")
+            if sizes:
+                value = [False] * int(bounds.strip("()").split("..")[0] or 0)
+                bits = "0" * len(value) + ("1" if holds else "11")
+            else:
+                value, bits = 5, f"{5:0{9 if holds else 11}b}"
+            bits += "0" * (-len(bits) % 8)
+            assert codec.bits(value) == bits, (clause, condition, bounds, codec.bits(value))
+
+
 def test_a_value_without_an_encoding_is_refused():
     for table in _TABLES:
         for row in table:

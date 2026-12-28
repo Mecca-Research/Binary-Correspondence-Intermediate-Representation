@@ -175,6 +175,8 @@ SCALARS = (
                                                "BIT-REVERSAL reverse-bits-in-half-units"),
           ((0x1234, "1000 0100 1100 0010"),)),
     # 23.8, 23.12: a null and a pad
+    Coded("21.14.5", number("#INT (0..65535)", "ENCODING-SPACE SIZE 2 MULTIPLE OF octet ENCODING positive-int BIT-REVERSAL no-reversal"),
+          ((0x1234, "0001 0010 0011 0100"),)),
     Coded("23.8.3.1", one("#NUL", "ENCODING-SPACE NULL-PATTERN bits:'101'B"), ((NULL, "101"),),
           ((0, "it has no value but"),)),
     Coded("23.8.4.2", dock("#Load ::= #CONCATENATION { z #NUL, b #BOOL } z #NUL ::= { ENCODING-SPACE NULL-PATTERN "
@@ -223,6 +225,20 @@ SCALARS = (
           unread=(("010 10", "its space of 2 bits does not hold its pattern"),)),
     Coded("22.4.3.6", one("#NUL", f"ENCODING-SPACE {_VARIES} DETERMINED BY container USING OUTER NULL-PATTERN bits:'101'B"),
           unwritten=((NULL, "5 bits of its space belong to nothing in it"),)),
+    # 21.1.1, 21.9.1, 21.10.1: what the words for a unit, a padding and a pattern stand for
+    *(Coded("21.1.1", number("#INT (0..1)", f"ENCODING-SPACE SIZE 1 MULTIPLE OF {unit} ENCODING positive-int"),
+            ((1, "0" * (size - 1) + "1"),))
+      for unit, size in (("bit", 1), ("nibble", 4), ("octet", 8), ("word16", 16), ("dword32", 32), ("5", 5))),
+    *(Coded("21.10.1", one("#NUL", f"ENCODING-SPACE NULL-PATTERN {text}"), ((NULL, bits),))
+      for text, bits in (("bits:'101'B", "101"), ("bits:'A5'H", "10100101"), ("octets:'A5C'H", "1010010111000000"),
+                         ("octets:'101'B", "10100000"), ('char8:"aB"', "0110000101000010"), ('char16:"\u00e9"', "0000000011101001"),
+                         ('char32:"\U0001f600"', "00000000000000011111011000000000"), ("any-of-length:3", "000"))),
+    *(Coded("21.9.1", dock(f"#Load ::= #CONCATENATION {{ a #BOOL, v #Item }} #Item ::= #BOOL #One ::= #BOOL one #One ::= {{ "
+                           f"ENCODING-SPACE }} item #Item ::= {{ ALIGNED TO nibble PADDING {how} ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED "
+                           f"right:3 PRE-PADDING {how} POST-PADDING {how} {_FREE} }} {_LINE} outer #OUTER ::= {{ PADDING MULTIPLE OF 16 POST-PADDING "
+                           f"{how} }}", "item | line | outer"), (({"a": False, "v": True}, f"0{fill[:3]} {fill}1{fill[:3]} {fill}"),))
+      for how, fill in (("zero", "0000"), ("one", "1111"), ("pattern PATTERN bits:'10'B", "1010"), ("pattern PATTERN bits:'100'B", "1001"),
+                        ("encoder-option", "0000"))),
 )  # fmt: skip
 
 
@@ -259,6 +275,54 @@ def built(cls: str, parts: str, syntax: str, rest: str = "PER-BASIC-UNALIGNED") 
 
 def pointed(syntax: str, by: str = "r") -> str:
     return item(f"ENCODING {{ {syntax} {_FOUR} }}", by=by)
+
+
+#: The bounds of integers and the sizes of lists that the conditions of 21.11 and 21.13 are asked of.
+INTEGERS = "|(MIN..9)|(-3..MAX)|(-3..9)|(0..MAX)|(0..9)|(4..9)".split("|")
+SIZES = "|(0..MAX)|(0..3)|(2..MAX)|(2..3)|(3)|(0)".split("|")
+#: Each condition, with those that it holds for. A bound that is not there passes no test.
+CONDITIONS = (
+    ("21.11.4", "unbounded-or-no-lower-bound", INTEGERS, "|(MIN..9)"),
+    ("21.11.4", "semi-bounded-with-negatives", INTEGERS, "(-3..MAX)"),
+    ("21.11.4", "bounded-with-negatives", INTEGERS, "(-3..9)"),
+    ("21.11.4", "semi-bounded-without-negatives", INTEGERS, "(0..MAX)"),
+    ("21.11.4", "bounded-without-negatives", INTEGERS, "(0..9)|(4..9)"),
+    ("21.12.4", "test-lower-bound equal-to 0", INTEGERS, "(0..MAX)|(0..9)"),
+    ("21.12.4", "test-lower-bound not-equal-to 0", INTEGERS, "(-3..MAX)|(-3..9)|(4..9)"),
+    ("21.12.4", "test-lower-bound greater-than 0", INTEGERS, "(4..9)"),
+    ("21.12.4", "test-lower-bound less-than 0", INTEGERS, "(-3..MAX)|(-3..9)"),
+    ("21.12.4", "test-lower-bound greater-than-or-equal-to 0", INTEGERS, "(0..MAX)|(0..9)|(4..9)"),
+    (
+        "21.12.4",
+        "test-lower-bound less-than-or-equal-to 0",
+        INTEGERS,
+        "(-3..MAX)|(-3..9)|(0..MAX)|(0..9)",
+    ),
+    ("21.11.5", "test-upper-bound equal-to 9", INTEGERS, "(MIN..9)|(-3..9)|(0..9)|(4..9)"),
+    ("21.11.5", "test-upper-bound not-equal-to 8", INTEGERS, "(MIN..9)|(-3..9)|(0..9)|(4..9)"),
+    ("21.11.5", "test-range less-than-or-equal-to 9", INTEGERS, "(0..9)|(4..9)"),
+    ("21.11.5", "test-range greater-than 5", INTEGERS, "(-3..9)|(0..9)"),
+    ("21.13.4", "no-ub-with-zero-lb", SIZES, "|(0..MAX)"),
+    ("21.13.4", "ub-with-zero-lb", SIZES, "(0..3)|(0)"),
+    ("21.13.4", "no-ub-with-non-zero-lb", SIZES, "(2..MAX)"),
+    ("21.13.4", "ub-with-non-zero-lb", SIZES, "(2..3)|(3)"),
+    ("21.13.4", "fixed-size", SIZES, "(3)|(0)"),
+    ("21.13.5", "test-lower-bound greater-than 0", SIZES, "(2..MAX)|(2..3)|(3)"),
+    ("21.13.5", "test-upper-bound greater-than-or-equal-to 3", SIZES, "(0..3)|(2..3)|(3)"),
+    ("21.13.5", "test-range less-than 3", SIZES, "(2..3)|(3)|(0)"),
+)
+
+
+def conditional(condition: str, bounds: str, sizes: bool) -> str:
+    """An integer of 9 bits where the condition holds and of 11 elsewhere, or a list of booleans that a 1 ends, or two."""
+    if not sizes:
+        return one(
+            f"#INT {bounds}",
+            f"ENCODINGS {{ {{ IF {condition} ENCODING-SPACE SIZE 9 }}, {{ ELSE ENCODING-SPACE SIZE 11 }} }}",
+        )
+    space = "REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY pattern PATTERN bits:"
+    return one(f"#REPETITION {{ #BOOL }} {bounds and f'(SIZE {bounds})'}",
+               f"REPETITION-ENCODINGS {{ {{ IF {condition} {space}'1'B }}, {{ {space}'11'B }} }}").replace("load #Load", "load #REPETITION")  # fmt: skip
 
 
 PLACES = (
