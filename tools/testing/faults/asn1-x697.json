@@ -40,15 +40,15 @@
    "label": "JR-3 XER writing a string that is none of its type",
    "expects": "test_a_rule_of_text_writes_the_characters_that_the_octet_rules_have",
    "path": "bcir/asn1/xer.py",
-   "old": "        _hold_notation(kind, value)\n        if universal in _STRING_UNIVERSALS:\n",
-   "new": "        if universal in _STRING_UNIVERSALS:\n"
+   "old": "        _hold_notation(kind, value)\n        if universal in _TIMES or (",
+   "new": "        if universal in _TIMES or ("
   },
   {
    "label": "JR-4 XER reading a string that is none of its type",
    "expects": "test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have",
    "path": "bcir/asn1/xer.py",
-   "old": "        return _hold_notation(kind, reader.read_string_text(name))  # X.680 \u00a741.9\n",
-   "new": "        return reader.read_string_text(name)  # X.680 \u00a741.9\n"
+   "old": "        return _hold_notation(kind, _string(node, kind))\n",
+   "new": "        return _string(node, kind)\n"
   },
   {
    "label": "JR-5 GSER writing a string or a time that is none of its type",
@@ -284,16 +284,16 @@
   {
    "label": "JR-37 a time that CANONICAL-JER has no spelling of refused in words about another text",
    "expects": "test_a_value_that_the_canonical_rule_has_no_spelling_of_is_refused_where_it_stands",
-   "path": "bcir/asn1/jer.py",
-   "old": "    if again.startswith(_MARK, at):  # a value",
+   "path": "bcir/asn1/spelling.py",
+   "old": "    if mark >= 0:  # a value",
    "new": "    if False:  # a value"
   },
   {
    "label": "JR-38 the place of another spelling counted in characters",
    "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
-   "path": "bcir/asn1/jer.py",
-   "old": "    offset = len(text[:at].encode(\"utf-8\"))\n",
-   "new": "    offset = at\n"
+   "path": "bcir/asn1/spelling.py",
+   "old": "    offset, start, stop = len(text[:at].encode(\"utf-8\")), max(at - 12, 0), at + 28\n",
+   "new": "    offset, start, stop = at, max(at - 12, 0), at + 28\n"
   },
   {
    "label": "JR-39 a later version's member written again by recursion",
@@ -931,6 +931,13 @@
    "path": "bcir/asn1/pdv.py",
    "old": "    return reference_violation(kind, value) or alignment_violation(kind, value, rule)\n",
    "new": "    return reference_violation(kind, value)\n"
+  },
+  {
+   "label": "JR-131 white-space beside the solidi of an IRI refused (X.680 12.1.4)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if universal not in TIME_TYPES:  # \u00a734, \u00a735\n            text = xml_iri(text)\n",
+   "new": ""
   }
  ]
 }

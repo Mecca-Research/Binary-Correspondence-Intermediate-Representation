@@ -32,6 +32,7 @@ from bcir.asn1.jer import (
 from bcir.asn1.schema import Contained, resolve
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_loan import LENT, TYPES
 
 
 class Row(NamedTuple):
@@ -144,23 +145,7 @@ def _spread(text: str) -> str:
     return json.dumps(json.loads(text), ensure_ascii=False, indent=4, separators=(" ,", " : "))
 
 
-_LOAN = """T ::= [APPLICATION 0] IMPLICIT SET { reader Person, shelf [0] VisibleString, ticket Ticket, taken [1] Day,
-      surety [2] Person, books [3] IMPLICIT SEQUENCE OF Book DEFAULT {} }
-    Book ::= SET { author Person, printed [0] Day }
-    Person ::= [APPLICATION 1] IMPLICIT SEQUENCE { given VisibleString, middle VisibleString, family VisibleString }
-    Ticket ::= [APPLICATION 2] IMPLICIT INTEGER
-    Day ::= [APPLICATION 3] IMPLICIT VisibleString"""
-_LENT = {
-    "reader": {"given": "Ada", "middle": "K", "family": "Lind"},
-    "shelf": "Maps",
-    "ticket": 51,
-    "taken": "20260917",
-    "surety": {"given": "Bo", "middle": "T", "family": "Lind"},
-    "books": [
-        {"author": {"given": "Cai", "middle": "T", "family": "Lind"}, "printed": "19571111"},
-        {"author": {"given": "Dia", "middle": "B", "family": "Moor"}, "printed": "19590717"},
-    ],
-}
+_LOAN = TYPES.replace("Loan ::=", "T ::=", 1)
 _LENT_TEXT = (
     '{"reader":{"given":"Ada","middle":"K","family":"Lind"},"shelf":"Maps","ticket":51,"taken":"20260917",'
     '"surety":{"given":"Bo","middle":"T","family":"Lind"},"books":['
@@ -189,7 +174,7 @@ _TOLD_AT = (
     ("Fines", ObjectAs()),
 )
 _TOLD_VALUE = {
-    **_LENT,
+    **LENT,
     "as": 0,
     "way": ("bus", {"number": "12", "stop": "Quay"}),
     "seal": bytes.fromhex("0102030405FFEE88AACC"),
@@ -261,11 +246,11 @@ _TOLD_ONE = """T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }
 
 #: What the examples of Annexes A and B show, each with a type and a value of our own that are built as theirs are.
 EXAMPLES = (
-    Row("A.3", _LOAN, _LENT, _LENT_TEXT, (_spread(_LENT_TEXT), _LENT_TEXT.replace(':"M', ':"\\u004d')), (
+    Row("A.3", _LOAN, LENT, _LENT_TEXT, (_spread(_LENT_TEXT), _LENT_TEXT.replace(':"M', ':"\\u004d')), (
         (_LENT_TEXT.replace('{"author":{"given":"Dia"', '{author:{"given":"Dia"'), "ECMA-404"),
         (_LENT_TEXT.replace('"ticket":51', '"ticket":"51"'), "a JSON number (21)"),
     )),
-    Row("A.3", _LOAN, {**_LENT, "books": []}, _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + "}", (
+    Row("A.3", _LOAN, {**LENT, "books": []}, _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + "}", (
         _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + ',"books":[]}',
         _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + ',"books":null}',
     )),
@@ -542,11 +527,22 @@ ROWS = (
     Row("38.2", "T ::= ObjectDescriptor", "abc", '"616263"', (), (('"abc"', "even number"),)),  # 7.4.5, X.680 48.3
     Row("38.2", "T ::= TeletexString", "\u00e9z", '"E97A"', ('"e97a"',), (('"\u00e9z"', "even number"),)),
     # 34, 35 and 40: the notation of X.680.
-    Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', ('"\\/ISO\\/Reg-Auth"',), (
+    # Between two items of either may be white-space (X.680 12.1.4), and none is around them.
+    Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', (
+        '"\\/ISO\\/Reg-Auth"', '"/ISO / Reg-Auth"', '"/ ISO\\n/\\tReg-Auth"',
+    ), (
         ('"ISO"', "OID-IRI"),
+        ('" /ISO/Reg-Auth"', "OID-IRI"),
+        ('"/ISO/Reg-Auth "', "OID-IRI"),
+        ('"/ISO/Reg Auth"', "OID-IRI"),
+        ('"/ISO/\\u000bReg-Auth"', "OID-IRI"),  # white-space of a module, and not of a JSON text
         ('"/ISO/40"', "a number is 0..39 (X.660 7.6)"),
     )),
-    Row("35", "T ::= RELATIVE-OID-IRI", "a/7", '"a/7"', ('"a\\/7"',), (('"/a/7"', "RELATIVE-OID-IRI"),)),
+    Row("35", "T ::= RELATIVE-OID-IRI", "a/7", '"a/7"', ('"a\\/7"', '"a / 7"'), (
+        ('"/a/7"', "RELATIVE-OID-IRI"),
+        ('" a/7"', "RELATIVE-OID-IRI"),
+        ('"a/7\\n"', "RELATIVE-OID-IRI"),
+    )),
     Row("40", "T ::= DATE", "2026-12-28", '"2026-12-28"', ('"2026\\u002d12-28"',), (
         ('"2026-13-28"', "DATE"),
         ('"20261228"', "DATE"),

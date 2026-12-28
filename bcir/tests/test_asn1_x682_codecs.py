@@ -528,7 +528,8 @@ def test_one_text_in_a_string_is_written_by_another_and_holds_ders_octets_in_its
 
 def test_a_text_in_a_string_is_held_to_its_rule_once_its_types_are_told():
     """CXER in a string (11.6) with an open type told by a component out of it: another spelling of the value leaves the
-    octets, for the checker to say so; and what its reader compares at the end is the value with that type."""
+    octets, for the checker to say where it is another; and what its reader compares at the end is the value with that
+    type."""
     kind = _types(
         "A ::= SEQUENCE { id KLT.&id ({S}), o OCTET STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@..id}),"
         " n INTEGER DEFAULT 5, s SET OF INTEGER } ENCODED BY {2 1 5 1}) }"
@@ -536,11 +537,12 @@ def test_a_text_in_a_string_is_held_to_its_rule_once_its_types_are_told():
     good = b"<SEQUENCE><v><INTEGER>5</INTEGER></v><n>5</n><s><INTEGER>1</INTEGER><INTEGER>2</INTEGER></s></SEQUENCE>"
     for text, words in (
         (good, None),
-        (good.replace(b"><v", b"> <v"), "9.1.2"),
-        (good.replace(b"<n>5</n>", b""), "9.5"),
-        (good.replace(b"1<", b"3<"), "9.7"),
-        (good.replace(b"<INTEGER>5</INTEGER>", b"020105"), "9.12"),
+        (good.replace(b"><v", b"> <v"), "'<SEQUENCE> <v>"),
+        (good.replace(b"<n>5</n>", b""), "'NTEGER></v><s>"),
+        (good.replace(b"1<", b"3<"), "'<s><INTEGER>3<"),
+        (good.replace(b"<INTEGER>5</INTEGER>", b"020105"), "'SEQUENCE><v>020105<"),
     ):
+        words = words and f"where the document has {words}"
         for rule in RULES:
             back = decode(kind, encode(kind, {"id": 1, "o": text}, rule), rule)
             assert back["o"] == text and ("o.resolved" in back) == (words is None), (rule, back)
@@ -890,7 +892,8 @@ def test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out(
                 if "..., v" in body:  # an addition, which an earlier version has not to write
                     assert decode(ours, data, rule) == others, body
                 else:
-                    assert "9.5" in _refusal(decode, ours, data, rule), body
+                    words = _refusal(decode, ours, data, rule)
+                    assert "CXER writes this value with" in words and "10.19" in words, words
                 continue
             data = encode(theirs, others, rule)
             back = decode(ours, data, rule)

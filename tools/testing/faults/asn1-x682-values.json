@@ -27,7 +27,7 @@
   "bcir.tests.test_asn1_x682_values:test_generated_relations_bind_the_components_that_they_name",
   "bcir.tests.test_asn1_x682_values:test_a_generated_value_has_its_defaults_where_its_rows_let_it",
   "bcir.tests.test_asn1_x682_values:test_a_generated_values_octets_are_those_of_the_rule_asked_for",
-  "bcir.tests.test_asn1_xer:test_a_string_with_a_containing_constraint_is_the_type_it_contains",
+  "bcir.tests.test_asn1_xer:test_a_string_has_the_octets_of_what_it_contains_in_the_value_model",
   "bcir.tests.test_asn1_x682_codecs:test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out",
   "bcir.tests.test_asn1_x682_codecs:test_a_value_that_is_none_of_its_type_is_refused_in_the_encoders_own_words",
   "bcir.tests.test_asn1_x682_codecs:test_what_is_told_in_a_list_is_read_beside_what_is_not",
@@ -572,10 +572,10 @@
   },
   {
    "label": "TV-77 BASIC-XER takes a string's digits for DER",
-   "expects": "test_a_string_with_a_containing_constraint_is_the_type_it_contains",
+   "expects": "test_a_string_has_the_octets_of_what_it_contains_in_the_value_model",
    "path": "bcir/asn1/xer.py",
-   "old": "    return from_contents(kind, lambda of: read_document(octets, of, rules, names)[0])\n",
-   "new": "    return octets\n"
+   "old": "            raise _wrong(node, kind, why) from None\n\n    return from_contents(kind, read)\n",
+   "new": "            raise _wrong(node, kind, why) from None\n\n    return octets\n"
   },
   {
    "label": "TV-78 a DEFAULT that nothing tells the type of filled in with the module's DER",

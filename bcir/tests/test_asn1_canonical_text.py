@@ -22,93 +22,99 @@ from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 from bcir.frontends.asn1 import compile_module
 
 SAME, REFUSED = object(), object()  # what BASIC makes of a second spelling, or the value it reads
-#: What CANONICAL-JER says of one, before its own text and the document's from where they differ.
-AGAIN = "CANONICAL-JER writes this value with"
+#: What CXER and CANONICAL-JER say of one, before their own text and the document's from where they differ.
+AGAIN = "writes this value with"
 
 #: A type and a value; the canonical text of the value in XER, inside `<T>`, and in JER; and other
 #: texts, each with what BASIC makes of it and why the canonical rule refuses it.
 _XER = (
     ("INTEGER", 5, "<T>5</T>", (
-        ("<T> 5 </T>", SAME, "9.1.2"),
-        ("\n<T>5</T>", SAME, "9.1.2"),
-        ("<T>5</T>\n", SAME, "9.1.2"),
-        ("<T >5</T>", SAME, "9.1.2"),
-        ('<?xml version="1.0" encoding="UTF-8"?><T>5</T>', SAME, "9.1.1"),
-        ("\ufeff<T>5</T>", SAME, "byte order mark"),
-        ("<T>05</T>", REFUSED, "leading zero"),
-        ("<T>+5</T>", REFUSED, "19.9"),
+        ("<T> 5 </T>", SAME, AGAIN),
+        ("\n<T>5</T>", SAME, AGAIN),
+        ("<T>5</T>\n", SAME, AGAIN),
+        ("<T >5</T>", SAME, AGAIN),
+        ('<?xml version="1.0" encoding="UTF-8"?><T>5</T>', SAME, AGAIN),
+        ("\ufeff<T>5</T>", SAME, AGAIN),
+        ("<T>05</T>", REFUSED, "XMLSignedNumber"),
+        ("<T>+5</T>", REFUSED, "XMLSignedNumber"),
         ("<!--c--><T>5</T>", REFUSED, "8.1.2"),
     )),
     ("INTEGER", 0, "<T>0</T>", (("<T>-0</T>", REFUSED, "19.13"),)),
     ("BOOLEAN", True, "<T><true/></T>", (
-        ("<T> <true/></T>", SAME, "9.1.2"),
-        ("<T>true</T>", REFUSED, "8.3.5"),
+        ("<T> <true/></T>", SAME, AGAIN),
+        ("<T>true</T>", REFUSED, "elements alone"),
     )),
-    ("NULL", NULL, "<T/>", (("<T></T>", SAME, "9.1.4"), ("<T> </T>", SAME, "9.1.2"))),
+    ("NULL", NULL, "<T/>", (("<T></T>", SAME, AGAIN), ("<T> </T>", SAME, AGAIN))),
     ("REAL", Decimal("1.5"), "<T>1.5E0</T>", (
-        ("<T>1.5</T>", SAME, "9.2"),
-        ("<T>15E-1</T>", SAME, "9.2"),
-        ("<T>1.50E0</T>", SAME, "9.2"),
-        ("<T>1.5e0</T>", SAME, "9.2"),
-        ("<T>1.5E00</T>", SAME, "9.2"),
-        ("<T>1.5E+0</T>", REFUSED, "12.9"),
+        ("<T>1.5</T>", SAME, AGAIN),
+        ("<T>15E-1</T>", SAME, AGAIN),
+        ("<T>1.50E0</T>", SAME, AGAIN),
+        ("<T>1.5e0</T>", SAME, AGAIN),
+        ("<T>1.5E00</T>", SAME, AGAIN),
+        ("<T>1.5E+0</T>", SAME, AGAIN),
+        ("<T>01.5</T>", REFUSED, "12.9"),
     )),
-    ("REAL", 0.0, "<T>0</T>", (("<T>0.0</T>", SAME, "9.2"), ("<T>0E5</T>", SAME, "9.2"))),
+    ("REAL", 0.0, "<T>0</T>", (
+        ("<T>0.</T>", SAME, AGAIN), ("<T>0.0</T>", REFUSED, "12.9"), ("<T>0E5</T>", REFUSED, "12.9"),
+    )),
     ("OCTET STRING", b"\x0a\xff", "<T>0AFF</T>", (
-        ("<T>0aff</T>", SAME, "9.4"),
-        ("<T>0A FF</T>", SAME, "9.4"),
-        ("<T>0AF</T>", REFUSED, "even number"),
+        ("<T>0aff</T>", SAME, AGAIN),
+        ("<T>0A FF</T>", SAME, AGAIN),
+        ("<T>0AF</T>", REFUSED, "12.13"),
     )),
     ("BIT STRING", BitString(b"\x50", 4), "<T>0101</T>", (
-        ("<T>01 01</T>", SAME, "9.3.1"),
-        ("<T>0101\n</T>", SAME, "9.1.2"),
+        ("<T>01 01</T>", SAME, AGAIN),
+        ("<T>0101\n</T>", SAME, AGAIN),
     )),
     ("BIT STRING { a(0), d(3) }", BitString(b"\x80", 7), "<T>1</T>", (
-        ("<T>10</T>", SAME, "without its trailing 0"),
-        ("<T>10000000</T>", SAME, "without its trailing 0"),
+        ("<T>10</T>", SAME, AGAIN),
+        ("<T>10000000</T>", SAME, AGAIN),
     )),
     ("GeneralizedTime", "20241231235959.5Z", "<T>20241231235959.5Z</T>", (
-        ("<T>20241231235959.50Z</T>", "20241231235959.50Z", "9.10"),
-        ("<T>20241231235959,5Z</T>", "20241231235959,5Z", "9.10"),
-        ("<T>20250101005959.5+0100</T>", "20250101005959.5+0100", "9.10"),
+        ("<T>20241231235959.50Z</T>", "20241231235959.50Z", AGAIN),
+        ("<T>20241231235959,5Z</T>", "20241231235959,5Z", AGAIN),
+        ("<T>20250101005959.5+0100</T>", "20250101005959.5+0100", AGAIN),
     )),
     ("UTCTime", "920521123400Z", "<T>920521123400Z</T>", (
-        ("<T>9205211234Z</T>", "9205211234Z", "9.10 to 9.13"),
+        ("<T>9205211234Z</T>", "9205211234Z", AGAIN),
     )),
-    ("DURATION", "P1Y3D", "<T>P1Y3D</T>", (("<T>P1Y0M3D</T>", SAME, "9.13"),)),
+    ("DURATION", "P1Y3D", "<T>P1Y3D</T>", (("<T>P1Y0M3D</T>", SAME, AGAIN),)),
     ("UTF8String", "A<", "<T>A&lt;</T>", (
-        ("<T>&#65;&lt;</T>", SAME, "9.1.3"),
-        ("<T>A&#x3C;</T>", SAME, "9.1.3"),
+        ("<T>&#65;&lt;</T>", SAME, AGAIN),
+        ("<T>A&#x3C;</T>", SAME, AGAIN),
         ("<T>A&lt; </T>", "A< ", None),
     )),
     ("OBJECT IDENTIFIER", Oid((1, 2, 3)), "<T>1.2.3</T>", (
-        ("<T> 1.2.3</T>", SAME, "9.1.2"),
-        ("<T>1.2.03</T>", REFUSED, "9.8"),
+        ("<T> 1.2.3</T>", SAME, AGAIN),
+        ("<T>iso.member-body(2).3</T>", SAME, AGAIN),
+        ("<T>1.2.03</T>", REFUSED, "XMLObjectIdentifierValue"),
     )),
     ("SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }", {"a": 1}, "<T><a>1</a></T>", (
-        ("<T><a>1</a> </T>", SAME, "9.1.2"),
-        ("<T>\n<a>1</a></T>", SAME, "9.1.2"),
+        ("<T><a>1</a> </T>", SAME, AGAIN),
+        ("<T>\n<a>1</a></T>", SAME, AGAIN),
     )),
     ("SEQUENCE { a INTEGER DEFAULT 5 }", {"a": 5}, "<T><a>5</a></T>", (
-        ("<T/>", SAME, "9.5"),
-        ("<T></T>", SAME, "9.1.4"),
+        ("<T/>", SAME, AGAIN),
+        ("<T></T>", SAME, AGAIN),
     )),
-    ("SEQUENCE { a INTEGER OPTIONAL }", {}, "<T/>", (("<T></T>", SAME, "9.1.4"),)),
+    # An earlier version may not have an addition; every version has the root.
+    ("SEQUENCE { a INTEGER DEFAULT 5, ... }", {"a": 5}, "<T><a>5</a></T>", (("<T/>", SAME, AGAIN),)),
+    ("SEQUENCE { a INTEGER OPTIONAL }", {}, "<T/>", (("<T></T>", SAME, AGAIN),)),
     ("SET { a [5] INTEGER, b [2] BOOLEAN }", {"a": 1, "b": True}, "<T><b><true/></b><a>1</a></T>", (
-        ("<T><a>1</a><b><true/></b></T>", SAME, "out of order"),
+        ("<T><a>1</a><b><true/></b></T>", SAME, AGAIN),
     )),
     ("SET OF INTEGER", [1, 2], "<T><INTEGER>1</INTEGER><INTEGER>2</INTEGER></T>", (
-        ("<T><INTEGER>2</INTEGER><INTEGER>1</INTEGER></T>", SAME, "9.7"),
+        ("<T><INTEGER>2</INTEGER><INTEGER>1</INTEGER></T>", SAME, AGAIN),
     )),
     ("SEQUENCE OF BOOLEAN", [True, False], "<T><true/><false/></T>", (
-        ("<T><true/> <false/></T>", SAME, "9.1.2"),
+        ("<T><true/> <false/></T>", SAME, AGAIN),
     )),
     ("ENUMERATED { a, b }", 1, "<T><b/></T>", (
-        ("<T> <b/></T>", SAME, "9.1.2"),
-        ("<T>b</T>", REFUSED, "8.3.7"),
-        ("<T>1</T>", REFUSED, "8.3.7"),
+        ("<T> <b/></T>", SAME, AGAIN),
+        ("<T>b</T>", REFUSED, "elements alone"),
+        ("<T>1</T>", REFUSED, "elements alone"),
     )),
-    ("CHOICE { a INTEGER, b NULL }", ("b", NULL), "<T><b/></T>", (("<T><b></b></T>", SAME, "9.1.4"),)),
+    ("CHOICE { a INTEGER, b NULL }", ("b", NULL), "<T><b/></T>", (("<T><b></b></T>", SAME, AGAIN),)),
 )  # fmt: skip
 _JER = (
     ("INTEGER", 5, "5", (
@@ -234,7 +240,7 @@ B ::= SEQUENCE { iri OID-IRI, riri RELATIVE-OID-IRI, d DATE, t TIME-OF-DAY, dt D
   du DURATION, ut UTCTime, gt GeneralizedTime@ }
 C ::= SEQUENCE { u UTF8String, v VisibleString, n NumericString, p PrintableString,
   bmp BMPString, ia IA5String, od ObjectDescriptor, nul NULL, on OCTET STRING (CONTAINING D)@ }
-D ::= SEQUENCE { e ENUMERATED { red, green, ..., blue }, c CHOICE { a INTEGER, b REAL, z BOOLEAN },
+D ::= SEQUENCE { e ENUMERATED { red, green, blue }, c CHOICE { a INTEGER, b REAL, z BOOLEAN },
   l SEQUENCE OF INTEGER, so SET OF INTEGER, o OCTET STRING OPTIONAL, df INTEGER DEFAULT 5,
   dr REAL DEFAULT 0@ }
 E ::= SET { q [5] INTEGER, w [2] REAL, z SET { a [3] BOOLEAN, b [1] NULL },
@@ -353,29 +359,44 @@ def test_a_document_of_another_version_is_held_to_the_part_this_one_knows():
     head = "<T><a>FF</a><s><INTEGER>1</INTEGER><INTEGER>2</INTEGER></s><n/><l/><c><p>1</p></c><so/><ss/>"
     good = head + "<x>3</x><y>4</y></T>"
     assert _unxer(good, t)["x"] == 3
+    for of_y in ("<y/>", "<y><z>4</z><z/></y>"):
+        assert _unxer(good.replace("<y>4</y>", of_y), t)["x"] == 3
     for spelled, why in (
         # What this version cannot name comes where its additions end, not before (X.680 25.1).
+        (good.replace("<n/>", "<zz>1</zz><n/>"), "<n> is out of the order of the type"),
+        (good.replace("<n/>", "<INTEGER>1</INTEGER><n/>"), "<INTEGER> is no identifier"),
         (
-            good.replace("<INTEGER>1</INTEGER>", "").replace("<n/>", "<INTEGER>1</INTEGER><n/>"),
-            "'n' is missing or out of order",
+            good.replace("<x>3</x><y>4</y>", "<y>4</y><x>3</x>"),
+            "<x> is out of the order of the type",
         ),
-        (good.replace("<x>3</x><y>4</y>", "<y>4</y><x>3</x>"), "<x> is written twice, or out of"),
-        (good.replace("<INTEGER>1<", "<INTEGER>3<"), "9.7"),
-        (good.replace("FF", "ff"), "9.4"),
-        (good.replace("<n/>", "<n></n>"), "9.1.4"),
-        (good.replace("<y>", " <y>"), "9.1.2"),
-        (good.replace("<x>3<", "<x>+3<"), "19.9"),
+        (good.replace("<INTEGER>1<", "<INTEGER>3<"), "<INTEGER>2</"),
+        (good.replace("FF", "ff"), "<a>FF</a>"),
+        (good.replace("<n/>", "<n></n>"), "<n/>"),
+        (good.replace("<y>", " <y>"), "<x>3</x><y>"),
+        (good.replace("<x>3<", "<x>+3<"), "XMLSignedNumber"),
+        (good.replace("<y>4<", "<y>&#52;<"), "<y>4</y>"),
+        (good.replace("<y>4<", "<y><"), "<y/>"),
+        (good.replace("<y>4<", "<y><z>4</z> <"), "<z>4</z></y>"),
     ):
-        assert why in _refused(_unxer, spelled, t), spelled
+        said = _refused(_unxer, spelled, t)
+        assert why in said.split("where the document")[0], (spelled, said)
     # An addition's DEFAULT the sender does not know is supplied, in an element that has nothing
     # else among others, and what is out of its order is refused all the same.
     assert _unxer("<T/>", new["In"]) == {"j": True}
     assert _unxer("<T><q/></T>", new["Ch"]) == ("q", {"j": True})
-    assert _unxer("<T><k><INTEGER>1</INTEGER></k></T>", new["In"]) == {"j": True, "k": [1]}
+    assert _unxer("<T><j><true/></j><k><INTEGER>1</INTEGER></k></T>", new["In"]) == {
+        "j": True,
+        "k": [1],
+    }
+    # The sender of `k` has the version that `j` is in, and CXER writes it at its DEFAULT too (X.693 9.5).
+    assert AGAIN in _refused(_unxer, "<T><k><INTEGER>1</INTEGER></k></T>", new["In"])
+    # So has the sender of what is still later, which this one does not name (8.6.2).
+    assert AGAIN in _refused(_unxer, "<T><zz/></T>", new["In"])
+    assert _unxer("<T><j><true/></j><zz/></T>", new["In"]) == {"j": True}
     assert _unxer("<T><b><true/></b><a>1</a></T>", both) == {"a": 1, "b": True, "d": 7}
-    assert "out of order" in _refused(_unxer, "<T><a>1</a><b><true/></b></T>", both)
+    assert AGAIN in _refused(_unxer, "<T><a>1</a><b><true/></b></T>", both)
     assert _unxer("<T><j><true/></j></T>", inner) == {} and _unxer("<T/>", inner) == {}
-    assert "9.1.4" in _refused(_unxer, "<T></T>", inner)
+    assert AGAIN in _refused(_unxer, "<T></T>", inner)
     text = (
         '{"a":"FF","s":[1,2],"n":{},"l":[],"c":{"p":1},"so":[],"ss":[],"x":3,"y":4,"w":{"k":[2,1]}}'
     )
@@ -397,8 +418,8 @@ def test_a_document_of_another_version_is_held_to_the_part_this_one_knows():
         (
             _xer,
             _unxer,
-            "<T><In><i>1</i></In><In><k/></In></T>",
-            "<T><In><k/></In><In><i>1</i></In></T>",
+            "<T><In><i>1</i></In><In><j><true/></j><k/></In></T>",
+            "<T><In><j><true/></j><k/></In><In><i>1</i></In></T>",
         ),
         # (without its `k`, the first of these comes after the second)
         (_jer, _unjer, '[{"i":1,"k":[]},{"i":12},{"k":[]}]', '[{"i":12},{"i":1,"k":[]},{"k":[]}]'),
@@ -408,7 +429,7 @@ def test_a_document_of_another_version_is_held_to_the_part_this_one_knows():
             {key: v for key, v in one.items() if key == "i"} for one in decode(text, sets["new"])
         ]
         said = _refused(decode, other, sets["old"])
-        assert ("in the order of their text" if decode is _unxer else AGAIN) in said, said
+        assert AGAIN in said, said
     # An alternative the reader cannot name: XER keeps its text, and JER refuses it.
     assert _unxer("<T><r/></T>", old["Cn"]) == ("r", "<r/>")
     assert "matches no alternative" in _refused(_unjer, '{"r":null}', old["Cn"])

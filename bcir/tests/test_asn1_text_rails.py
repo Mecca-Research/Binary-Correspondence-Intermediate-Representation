@@ -53,7 +53,7 @@ from bcir.asn1.values import (
     is_restricted_string,
     text_violation,
 )
-from bcir.asn1.xer import XerRules, decode_xer, encode_xer
+from bcir.asn1.xer import XerRules, decode_xer, encode_xer, escape_xmlcstring
 
 #: ARABIC-INDIC DIGIT ZERO..NINE (U+0660..U+0669) and FULLWIDTH DIGIT ZERO..NINE
 #: (U+FF10..U+FF19). Both answer True to `str.isdigit()`; neither is in X.680's range.
@@ -117,8 +117,7 @@ def test_xer_numbers_are_spelled_with_ascii_digits() -> None:
             f"{family} digits as an XER REAL",
         )
 
-    # The leading-zero rule `_parse_integer` already had must not have regressed.
-    assert "leading zero" in _refused(
+    assert "XMLSignedNumber" in _refused(
         lambda: _xer("0042", Universal.INTEGER, "INTEGER"), "an XER INTEGER with a leading zero"
     )
 
@@ -166,7 +165,7 @@ def test_the_xer_numeric_escape_is_x680s_escape_and_not_pythons_int() -> None:
         ("&#x0x41;", "a second 0x prefix, which int(s, 16) strips"),
         ("&#-65;", "a MINUS SIGN"),
     ):
-        assert "numeric escape" in _refused(
+        assert "12.15.8" in _refused(
             lambda e=escape: _xer(e, text, "UTF8String"), f"{why} in a numeric escape"
         )
 
@@ -289,8 +288,9 @@ def test_a_rule_of_text_writes_the_characters_that_the_octet_rules_have() -> Non
 
 
 def test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have() -> None:
-    """The same of a peer's document, written here by hand: a JSON escape and an XML numeric escape
-    can name any character, and even half of a surrogate pair, which is none."""
+    """The same of a peer's document, written here by hand: a JSON escape can name any character, and even
+    half of a surrogate pair, which is none. An XML numeric escape can name those alone that may stand as
+    themselves (X.680 12.15.8), and a control character is an element (12.15.5)."""
     for universal in _STRING_TYPES:
         kind = Primitive(universal, "S")
         for character in _EDGES:
@@ -298,9 +298,13 @@ def test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have() -> None
             if universal not in _AS_OCTETS:
                 took = _takes(decode_jer, json.dumps(character), kind, rules=JerRules.BASIC)
                 assert took is want, where
+            control = character < " " and character not in "\t\n\r"
             escaped = f"<S>&#{ord(character)};</S>"
             took = _takes(decode_xer, escaped, kind, rules=XerRules.BASIC, name="S")
-            assert took is want, where
+            assert took is (want and not control and character not in _NOT_IN_XML), where
+            if control:
+                element = f"<S>{escape_xmlcstring(character)}</S>"
+                assert _takes(decode_xer, element, kind, name="S") is want, where
             if not 0xD800 <= ord(character) <= 0xDFFF:  # a surrogate has no UTF-8
                 assert _takes(decode_gser, f'"{character}"'.encode(), kind) is want, where
 

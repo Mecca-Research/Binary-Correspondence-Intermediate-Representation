@@ -289,6 +289,63 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: BCIR's XER does what X.693 (02/2021) says, clause by clause**
+  (`bcir/asn1/{xer,spelling,arcs,pdv}.py`, `runtime/c/bcir_xer.c`).
+  - **How it is held.** `asn1_x693_rows.py` has a row for each clause of BASIC-XER and CXER, and for what they take from
+    X.680, X.681 and X.691: a type, a value, its one CXER text, other texts that a BASIC-XER sender may write, texts
+    that are no encoding of the type with the reason, and texts of a later or an earlier version. `asn1_xer_peer.py` is
+    a reader and a writer that shares nothing with the rail but the model of a type.
+  - **What a sender may write was refused**: an object identifier with names in it, `iso(1).standard(0).8571` (X.680
+    32.3), or with the names of X.660 alone; the exponents of `1.5E+0` and `0.15e+01` (12.9); white-space beside the
+    solidi of an OID-IRI (12.1.4), which BASIC-JER refused too; and an escape in a GeneralizedTime, which is a string of
+    XML like the others.
+  - **What no sender may write was read**: `0.0`, `0E5` and `01.5` for a REAL; `&#0;`, `&#XE9;`, a control character or
+    U+FFFE as itself in a string, and `<nul />` for `<nul/>` (12.15); blanks round a GeneralizedTime. In an element that
+    this version does not name anything passed: `<y></z>`, `&no;`, a text beside elements, and `<N/>`, which is the name
+    of no component.
+  - **CXER is one comparison**, as CANONICAL-JER is. A document is read as BASIC-XER, the encoder writes the value again
+    beside the elements of the document, and at the first octet that differs the two texts are named. The checks for
+    each option that clause 9 pins are gone from the reader, which is no longer two readers in one.
+  - **CXER wrote what an earlier version refuses.** `{a 1}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER DEFAULT
+    5 }` was `<T><a>1</a><c>5</c></T>`. The version that has `b` and no `c` refuses that, since something follows a `b`
+    that is not there (X.680 25.15). It is `<T><a>1</a></T>`, and `c` is written wherever `b` is (9.5). And CXER's
+    reader let an addition at its DEFAULT be left out before one that is there: `<T><a>1</a><j><false/></j></T>` of
+    `SEQUENCE { a INTEGER, ..., i INTEGER DEFAULT 3, j BOOLEAN DEFAULT TRUE }`.
+  - **EXTERNAL** was refused by name, and is the elements of the SEQUENCE that X.691 29.1 gives (8.4.1). The items of a
+    `SEQUENCE OF T61String` were `<TeletexString>`, and those of a `SEQUENCE OF ISO646String` `<VisibleString>`: Table 4
+    of X.680 has an element for the name that the notation has.
+  - **The lexical layer in C** took `<a.b>`, `<a_b>`, `<a--b>` and `<a->` for names, and read `&#X41;`, `&#1;`, U+FFFE
+    and the control characters. It answers as the oracle does now, over every text of the rows and of random senders.
+  - **EXTENDED-XER** is not built. What it has and BASIC-XER has not is refused by the name of the instruction: an
+    attribute, a qualified name; and in a module `[XER: ...]`, `XER INSTRUCTIONS` and `ENCODING-CONTROL XER`.
+  - **Evidence.** 2,500 random types, each with a later version of itself, and 14,714 values: the rail and the peer
+    agree on 58,856 texts that a sender may write, on 88,284 that differ from one of those in one thing, and on what
+    the earlier version reads of the later one's. Every value comes back from DER, COER, UPER, APER and CANONICAL-JER,
+    and what is read is well-formed XML to expat and to IF-17's reader. The C twin took 1.69 million inputs of its
+    fuzzer under ASan and UBSan.
+  - **Faults.** `asn1-x693.json` (123), `asn1-x693-peer.json` (7) and `asn1-x693-native.json` (34), JR-131 and PV-35.
+    Twenty-eight rows of nine older tables moved with the code. All RED.
+
+- **2026-12-28 — IF-4, IF-5: every canonical rule writes one text of a time, and an EXTERNAL has a reference on every
+  rail** (`bcir/asn1/{values,schema,pdv,generate}.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`).
+  - **A time has one text under DER, PER, COER, CXER and CANONICAL-JER**, X.690 11.7, 11.8 and 11.9.1's, whichever text
+    the value has. `199207221321-0500` was refused by the encoder of each of them, and is `19920722182100Z`. A decoder
+    of a canonical rule reads no other text, and BER, the basic rules and GSER keep the one that the value has, but
+    for BASIC-PER's encoder, which writes the canonical one (X.691 10.6.5).
+  - **A decoder refused what its own encoder wrote.** `SEQUENCE { a INTEGER, d DURATION DEFAULT "P1Y3D" }` with d
+    `P1Y0M3D` was DER `3009800101810431593344`, which says a component at its DEFAULT. The two are one value (X.680
+    38.2.3): a component of zero that is not the last changes neither the duration nor how accurate it is. One test asks
+    every kind of time on every canonical rule whether its decoder reads what its encoder wrote.
+  - **What has no canonical text is refused by name**: a time that does not say how far it is from UTC, and an instant
+    that is in UTC of a year without four digits.
+  - **An EXTERNAL without a reference** (X.690 8.18.4) was written and read by DER, BER, OER, PER, GSER and the generated
+    C, DER's `2803810101` for one; and whole octets as `arbitrary` by PER and OER, whose clauses have them as
+    `octet-aligned` (X.691 29.7, X.696 26.2). `pdv.external_violation` is asked by each rail, of what is written and of
+    what was read.
+  - **A string with ENCODED BY** in a string that is encoded anew lost its octets: DER's `300780058003020105` of a CHOICE
+    that holds such a string had an encoding under no other rule.
+  - **Faults.** TT-34 to TT-59, AL172 to AL179, PV-15 to PV-34 and TV-91, all RED.
+
 - **2026-12-28 — IF-4, PORT-9: the arcs and labels of X.660 (07/2011), and MIN in a SIZE, on both front ends**
   (`bcir/asn1/{arcs,values,constraints,generate}.py`, `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp,parse.hpp}`).
   - **One table of arcs.** The front end had its own beside that of the text rules, and neither had

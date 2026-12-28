@@ -1,0 +1,255 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_c_xer:_CC",
+  "bcir.tests.test_c_xer:test_every_text_of_the_clause_rows_is_walked_alike",
+  "bcir.tests.test_c_xer:test_the_documents_of_random_senders_are_walked_alike",
+  "bcir.tests.test_c_xer:test_a_string_has_the_same_characters",
+  "bcir.tests.test_c_xer:test_the_escaper_agrees_character_for_character",
+  "bcir.tests.test_c_xer:test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+  "bcir.tests.test_c_xer:test_the_utf8_decoder_refuses_what_is_not_a_character",
+  "bcir.tests.test_c_xer:test_white_space_is_four_characters"
+ ],
+ "faults": [
+  {
+   "label": "XN-1 VERTICAL TABULATION taken for white space",
+   "expects": "test_white_space_is_four_characters",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  return c == 9 || c == 10 || c == 13 || c == 32;\n",
+   "new": "  return (c >= 9 && c <= 13) || c == 32;\n"
+  },
+  {
+   "label": "XN-2 CARRIAGE RETURN no white space",
+   "expects": "test_white_space_is_four_characters",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  return c == 9 || c == 10 || c == 13 || c == 32;\n",
+   "new": "  return c == 9 || c == 10 || c == 32;\n"
+  },
+  {
+   "label": "XN-3 a name of Table 4 left out",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  \"RELATIVE_OID\", \"RELATIVE_OID_IRI\", \"SEQUENCE_OF\",",
+   "new": "  \"RELATIVE_OID\", \"SEQUENCE_OF\","
+  },
+  {
+   "label": "XN-4 a name that begins as one of Table 4 does",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  return text[len] == '\\0';\n",
+   "new": "  return 1;\n"
+  },
+  {
+   "label": "XN-5 a name before XML's that has no LOW LINE",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  if (len >= 4 && is_text(name, 4, \"_XML\")) {\n",
+   "new": "  if (len >= 4 && name[1] == 'X' && name[2] == 'M' && name[3] == 'L') {\n"
+  },
+  {
+   "label": "XN-6 a name with a hyphen at its end",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (at == len || !is_alphanumeric((unsigned char)name[at])) return 0;\n",
+   "new": "    if (at < len && !is_alphanumeric((unsigned char)name[at])) return 0;\n"
+  },
+  {
+   "label": "XN-7 a name with two hyphens together",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (name[at] == '-') at++;\n",
+   "new": "    while (at < len && name[at] == '-') at++;\n"
+  },
+  {
+   "label": "XN-8 a name that begins with a digit",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  } else if (len == 0 || !is_letter((unsigned char)name[0])) {\n",
+   "new": "  } else if (len == 0 || !is_alphanumeric((unsigned char)name[0])) {\n"
+  },
+  {
+   "label": "XN-9 a name of no characters",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  } else if (len == 0 || !is_letter((unsigned char)name[0])) {\n",
+   "new": "  } else if (len != 0 && !is_letter((unsigned char)name[0])) {\n"
+  },
+  {
+   "label": "XN-10 a name refused by its characters after its bounds are told",
+   "expects": "test_white_space_is_four_characters",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  if (!is_name(data + start, cursor - start)) return BCIR_XER_MALFORMED;\n",
+   "new": ""
+  },
+  {
+   "label": "XN-11 a comment refused as a document type declaration",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    return excluded(out, BCIR_XER_EXCL_COMMENT);\n",
+   "new": "    return excluded(out, BCIR_XER_EXCL_DOCTYPE);\n"
+  },
+  {
+   "label": "XN-12 a CDATA section refused as a document type declaration",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    return excluded(out, BCIR_XER_EXCL_CDATA);\n",
+   "new": "    return excluded(out, BCIR_XER_EXCL_DOCTYPE);\n"
+  },
+  {
+   "label": "XN-13 a processing instruction refused as a tag without a name",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  if (len - pos >= 2 && data[pos + 1] == '?')\n    return excluded(out, BCIR_XER_EXCL_PI);\n",
+   "new": ""
+  },
+  {
+   "label": "XN-14 a qualified name refused as no name",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (data[cursor] == ':') return excluded(out, BCIR_XER_EXCL_NAMESPACE);\n",
+   "new": ""
+  },
+  {
+   "label": "XN-15 a mark of quotation taken for an attribute",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  if (data[cursor] == '<' || data[cursor] == '\"' || data[cursor] == '\\'')\n    return BCIR_XER_MALFORMED;\n",
+   "new": ""
+  },
+  {
+   "label": "XN-16 an attribute passed over",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  if (data[cursor] != '/' && data[cursor] != '>')\n    return excluded(out, BCIR_XER_EXCL_ATTRIBUTE);\n",
+   "new": "  while (cursor < len && data[cursor] != '/' && data[cursor] != '>') cursor++;\n  if (cursor >= len) return BCIR_XER_TRUNCATED;\n"
+  },
+  {
+   "label": "XN-17 </a/> taken for a tag",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (closing) return BCIR_XER_MALFORMED;          /* \"</name/>\" is not a tag */\n",
+   "new": ""
+  },
+  {
+   "label": "XN-18 a > after white space for that of an empty tag",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (data[cursor + 1] != '>') return BCIR_XER_MALFORMED;\n",
+   "new": ""
+  },
+  {
+   "label": "XN-19 a tag that ends an octet late",
+   "expects": "test_the_documents_of_random_senders_are_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  out->end = cursor + 1;\n",
+   "new": "  out->end = cursor + 2;\n"
+  },
+  {
+   "label": "XN-20 no white space before the end of a tag",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  cursor = bcir_xer_skip_space(data, len, cursor);\n  if (cursor >= len) return BCIR_XER_TRUNCATED;\n",
+   "new": "  if (cursor >= len) return BCIR_XER_TRUNCATED;\n"
+  },
+  {
+   "label": "XN-21 a character of more octets than it needs",
+   "expects": "test_the_utf8_decoder_refuses_what_is_not_a_character",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  if ((need == 1 && value < 0x80u) || (need == 2 && value < 0x800u) ||",
+   "new": "  if ((need == 2 && value < 0x800u) ||"
+  },
+  {
+   "label": "XN-22 U+FFFE as itself",
+   "expects": "test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "         (code >= 0xE000u && code <= 0xFFFDu) ||",
+   "new": "         (code >= 0xE000u && code <= 0xFFFFu) ||"
+  },
+  {
+   "label": "XN-23 a control character as itself",
+   "expects": "test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "      if (st == BCIR_XER_OK && !is_character(code)) st = BCIR_XER_MALFORMED;\n",
+   "new": ""
+  },
+  {
+   "label": "XN-24 a number after a capital X",
+   "expects": "test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "      if (at < len && data[at] == 'x') {\n",
+   "new": "      if (at < len && (data[at] == 'x' || data[at] == 'X')) {\n"
+  },
+  {
+   "label": "XN-25 a number that is no character's",
+   "expects": "test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "      if (!digit || !is_character(code)) {\n",
+   "new": "      if (!digit) {\n"
+  },
+  {
+   "label": "XN-26 a number of no digits",
+   "expects": "test_white_space_is_four_characters",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "      if (!digit || !is_character(code)) {\n",
+   "new": "      if (!is_character(code)) {\n"
+  },
+  {
+   "label": "XN-27 a number that wraps",
+   "expects": "test_every_text_of_the_clause_rows_is_walked_alike",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "        if (code > 0x10FFFFu) {                      /* of no character, however it goes on */\n",
+   "new": "        if (0) {\n"
+  },
+  {
+   "label": "XN-28 a numeric escape under CXER",
+   "expects": "test_a_string_has_the_same_characters",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "        *written = produced;\n        return BCIR_XER_EXCLUDED;\n",
+   "new": "        (void)0;\n"
+  },
+  {
+   "label": "XN-29 a > as itself",
+   "expects": "test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (c == '>') {                                  /* 12.15.2: by \"&gt;\" or its number */\n",
+   "new": "    if (0) {\n"
+  },
+  {
+   "label": "XN-30 a > written as itself",
+   "expects": "test_the_escaper_agrees_character_for_character",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    } else if (code == '>') {\n      put_text(out, cap, &produced, &over, \"&gt;\");\n",
+   "new": ""
+  },
+  {
+   "label": "XN-31 a control character that has an element refused by the writer",
+   "expects": "test_the_escaper_agrees_character_for_character",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    } else if (code < 32u && kControlElement[code] != 0) {\n",
+   "new": "    } else if (0) {\n"
+  },
+  {
+   "label": "XN-32 U+FFFE written as itself",
+   "expects": "test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    } else if (is_character(code)) {\n",
+   "new": "    } else if (code >= 32u || is_character(code)) {\n"
+  },
+  {
+   "label": "XN-33 a character past U+FFFF in three octets",
+   "expects": "test_a_string_has_the_same_characters",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "  } else if (code < 0x10000u) {\n",
+   "new": "  } else if (code < 0x110000u) {\n"
+  },
+  {
+   "label": "XN-34 a character that no element stands for named by the first",
+   "expects": "test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "        if (name == 0) continue;\n",
+   "new": "        if (name == 0) { name = \"tab\"; }\n"
+  }
+ ]
+}

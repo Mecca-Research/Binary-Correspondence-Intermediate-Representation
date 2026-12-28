@@ -5,7 +5,10 @@ A rule of text writes an OBJECT IDENTIFIER as X.680's `XMLObjectIdentifierValue`
 components are apart by full stops: a number, `name(number)`, or a name alone. The last is for the arcs
 that X.660 names itself, in its Annex A and nowhere else (X.680 32.7), so a reader needs no more than
 that table. A RELATIVE-OID has the first two (33.3): nothing says there where in the tree it begins.
-The value notation has the same table (32.3)."""
+The value notation has the same table (32.3).
+
+An OID-IRI and a RELATIVE-OID-IRI are written as Unicode labels apart by solidi (34.3, 35.3; X.697 34, 35),
+which are the value but for the white-space that may be between them (`xml_iri`)."""
 
 from __future__ import annotations
 
@@ -38,6 +41,10 @@ ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
 
 #: `name`, or `name(number)`: an `identifier` of X.680 12.3 and what may follow it at once.
 _NAMED = re.compile(r"([a-z](?:-?[A-Za-z0-9])*)(?:\(([0-9]+)\))?")
+
+#: A solidus with the white-space beside it, of the four characters that X.693 8.1.4 and ECMA-404 have for that, but
+#: for what is before the first label.
+_SOLIDUS = re.compile("(?:(?<=[^\t\n\r ])[\t\n\r ]+)?/[\t\n\r ]*")
 
 
 def arc_number(name: str, above) -> int | None:
@@ -91,4 +98,11 @@ def xml_arcs(where: str, text: str, *, relative: bool = False) -> tuple[int, ...
     return tuple(arcs)
 
 
-__all__ = ["arc_number", "number_needed", "xml_arcs"]
+def xml_iri(text: str) -> str:
+    """The characters of an `XMLIRIValue` or an `XMLRelativeIRIValue` whose labels and solidi may have white-space
+    between them, as any two lexical items have where a production does not forbid it (X.680 12.1.4): those of 34.3
+    and 35.3 do not, and those of an object identifier do. The value has none (X.690 8.21.2)."""
+    return _SOLIDUS.sub("/", text)
+
+
+__all__ = ["arc_number", "number_needed", "xml_arcs", "xml_iri"]

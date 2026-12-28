@@ -100,14 +100,14 @@
       "label": "BK12 the XER encoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/xer.py",
-      "old": "    violation = additions_violation(kind, value)\n    if violation:\n        raise Asn1Error(violation)\n    parts: list[str] = []\n",
-      "new": "    parts: list[str] = []\n"
+      "old": "    _hold_components(kind, value)\n    there = ",
+      "new": "    there = "
     },
     {
       "label": "BK13 the XER decoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/xer.py",
-      "old": "    violation = additions_violation(kind, out, passed)\n    if violation:\n        raise reader.error(violation)\n",
+      "old": "    _hold_components(kind, out, not seen <= places.keys())\n",
       "new": ""
     },
     {

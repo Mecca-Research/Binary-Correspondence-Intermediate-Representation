@@ -13,10 +13,10 @@ its components. Three things about them are not the SEQUENCE's, and are here:
 * **EXTERNAL is two types.** X.680 37.5's associated type, which the value notations write, is not
   8.18.1's, "for historical reasons" (its NOTE). A value here is 8.18.1's: Table 2 says which of
   the two references an `identification` becomes, and at least one is there
-  (`reference_violation`). A rule that writes X.680's type refuses an EXTERNAL by name. Which of
-  its alternatives holds the data is a sender's option in BER and in DER, and is told in the rules
-  that take X.691 29.2 to 29.11 over (`alignment_violation`). Every rail asks for both, of what it
-  is given and of what it has read (`external_violation`).
+  (`reference_violation`). X.693 8.4.1 and X.697 37.1 write 8.18.1's too. Which of its alternatives
+  holds the data is a sender's option in BER and in DER, and is told in the rules that take X.691
+  29.2 to 29.11 over (`alignment_violation`). Every rail asks for both, of what it is given and of
+  what it has read (`external_violation`).
 * **The descriptor of the other two is gone.** X.680 constrains `data-value-descriptor` to be
   absent, and X.691 28.3 and 31.3 encode the type with it removed, so it is no component here. A
   rule that can write an absent component names it all the same (`NEVER_PRESENT`).
@@ -85,6 +85,9 @@ CHARACTER_STRING = _own(
     Component("identification", _IDENTIFICATION, tag=0, explicit=True),
     Component("string-value", _OCTETS, tag=2),
 )
+#: What `single-ASN1-type` has: a value of any type, which nothing in an EXTERNAL tells to a reader (X.690
+#: 8.18.6). A rule of text that has no form for octets of an unknown type there knows it by this object.
+SINGLE_ASN1_TYPE = OpenType("ABSTRACT-SYNTAX.&Type", field="&Type")
 #: X.690 8.18.1 and X.691 29.1, in an environment of EXPLICIT TAGS.
 EXTERNAL = _own(
     Universal.EXTERNAL,
@@ -100,12 +103,7 @@ EXTERNAL = _own(
         "encoding",
         Choice(
             (
-                Component(
-                    "single-ASN1-type",
-                    OpenType("ABSTRACT-SYNTAX.&Type", field="&Type"),
-                    tag=0,
-                    explicit=True,
-                ),
+                Component("single-ASN1-type", SINGLE_ASN1_TYPE, tag=0, explicit=True),
                 Component("octet-aligned", _OCTETS, tag=1),
                 Component("arbitrary", Primitive(int(Universal.BIT_STRING), "BIT STRING"), tag=2),
             ),
@@ -134,14 +132,6 @@ def pdv_name(kind: Asn1Type) -> str | None:
             if kind.components is known.components:
                 return known.name
     return None
-
-
-def refuse_pdv(kind: Asn1Type, reason: str, names=("EXTERNAL", "EMBEDDED PDV", "CHARACTER STRING")):
-    """Refuse `kind` when it is one of `names`, for a rule whose standard this compiler has not
-    read for it or that writes another type than the one modelled here."""
-    name = pdv_name(kind)
-    if name in names:
-        raise Asn1Error(f"{kind.name}: {reason.format(name)}")
 
 
 #: The component that X.680 36.5 and 44.5 have, and that their constraint leaves out of every value.
@@ -198,10 +188,10 @@ __all__ = [
     "EMBEDDED_PDV",
     "EXTERNAL",
     "NEVER_PRESENT",
+    "SINGLE_ASN1_TYPE",
     "alignment_violation",
     "associated_type",
     "external_violation",
     "pdv_name",
     "reference_violation",
-    "refuse_pdv",
 ]

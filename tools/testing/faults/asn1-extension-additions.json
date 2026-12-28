@@ -103,8 +103,8 @@
    "label": "EA-12 the XER decoder silent on a later version's addition",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/xer.py",
-   "old": "    violation = additions_violation(kind, out, passed)",
-   "new": "    violation = additions_violation(kind, out)"
+   "old": "    _hold_components(kind, out, not seen <= places.keys())\n",
+   "new": "    _hold_components(kind, out)\n"
   },
   {
    "label": "EA-13 the GSER encoder that asks nothing",
@@ -229,8 +229,8 @@
    "label": "EA-30 an XER SET read in one order",
    "expects": "test_an_unknown_member_of_a_text_encoding",
    "path": "bcir/asn1/xer.py",
-   "old": "    unordered = isinstance(kind, Set) and rules is XerRules.BASIC",
-   "new": "    unordered = False"
+   "old": "        if isinstance(kind, Sequence):\n            here = later",
+   "new": "        if True:\n            here = later"
   },
   {
    "label": "EA-31 PER leaves an absent addition's DEFAULT out",

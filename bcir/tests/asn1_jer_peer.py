@@ -289,6 +289,25 @@ _SPECIAL = {"-0": ("-0", -0.0), "INF": ("inf", float("inf")), "-INF": ("-inf", f
             "NaN": ("nan", float("nan"))}  # fmt: skip
 _OCTETS = frozenset((7, 20, 21, 25, 27))  # 38.2: the strings of ISO 2022's characters
 _INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
+_IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
+_BLANK = "\t\n\r "
+
+
+def iri_of(text: str) -> str:
+    """The IRI that `text` is, whose labels and solidi may have white-space between them (X.680 12.1.4, 34.3, 35.3),
+    and none before the first of them or after the last."""
+    first, *labels = text.split("/")
+    if not labels:
+        return text
+    *between, last = (label.lstrip(_BLANK) for label in labels)
+    return "/".join(
+        (first.rstrip(_BLANK) or first, *(label.rstrip(_BLANK) for label in between), last)
+    )
+
+
+def spelt_iri(value: str, gap) -> str:
+    """The IRI with what `gap()` gives on each side of a solidus, but not before the first item."""
+    return re.sub("/", lambda solidus: (gap() if solidus.start() else "") + "/" + gap(), value)
 
 
 def _later(value: dict) -> list:
@@ -486,6 +505,8 @@ class Peer:
         universal = Universal(node.universal)
         if node.universal in _OCTETS:
             return decode_string_octets(universal, self._hexed(node, item))
+        if universal in _IRIS:
+            item = iri_of(item)
         problem = text_violation(universal, item)
         _refuse_unless(not problem, node, problem)
         if self.inside and universal in _INSTANTS:
@@ -698,6 +719,8 @@ class Peer:
             return self._hex_text(encode_string(universal, value), rng)
         if not rng and (universal in _INSTANTS or universal == Universal.DURATION):
             value = canonical_time(universal, value)
+        if rng and universal in _IRIS:
+            value = spelt_iri(value, lambda: rng.choice(("", "", "", " ", "\t\n")))
         return string(value)
 
     def _part(self, node, member, value: dict, rng) -> str | None:

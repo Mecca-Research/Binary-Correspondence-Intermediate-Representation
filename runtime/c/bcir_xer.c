@@ -5,10 +5,9 @@
  *===----------------------------------------------------------------------===*/
 #include "bcir_xer.h"
 
-/* X.680 Table 3 (12.15.5): the control characters that have no direct spelling in an
- * `xmlcstring`. The index is the character code; a NULL entry means the character is not
- * in the Table. Note the three holes at 9, 10 and 13 -- the Table's own NOTE excludes them,
- * and they appear literally, which is also what makes them usable as 8.1.4 white-space. */
+/* X.680 Table 3 (12.15.5): the element of each control character that an `xmlcstring` has not
+ * as itself. The index is the character's code, and the three that have none here stand as
+ * themselves: they are white-space (8.1.4). */
 static const char *const kControlElement[32] = {
   "nul", "soh", "stx", "etx", "eot", "enq", "ack", "bel", "bs", 0, 0, "vt", "ff", 0,
   "so", "si", "dle", "dc1", "dc2", "dc3", "dc4", "nak", "syn", "etb", "can", "em",
@@ -16,9 +15,8 @@ static const char *const kControlElement[32] = {
 };
 
 int bcir_xer_is_space(int c) {
-  /* 8.1.4, exactly: HORIZONTAL TABULATION (9), LINE FEED (10), CARRIAGE RETURN (13),
-   * SPACE (32). Nothing else, and in particular not VERTICAL TABULATION or FORM FEED,
-   * which Table 3 spells as escapes instead. */
+  /* 8.1.4. VERTICAL TABULATION and FORM FEED, which a module may have between its items (X.680
+   * 12.1.6), are none of these: a string has them as elements. */
   return c == 9 || c == 10 || c == 13 || c == 32;
 }
 
@@ -28,17 +26,52 @@ size_t bcir_xer_skip_space(const char *data, size_t len, size_t pos) {
   return pos;
 }
 
-/* The characters an XER element name is built from. Every name XER can produce is a
- * `typereference` (X.680 12.2), an `identifier` (12.3) or an `xmlasn1typename` (Table 4),
- * so the repertoire is ASCII letters, digits and HYPHEN-MINUS plus the LOW LINE that
- * Table 4 and 14.2's "XML" guard introduce. COLON is scanned so a namespace-qualified name
- * can be refused for that reason rather than as a syntax error. */
-static int name_start(int c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+/* X.680 Table 4: the names with a LOW LINE, which is in no `identifier` and no `typereference`. */
+static const char *const kLowLineName[] = {
+  "BIT_STRING", "DATE_TIME", "OBJECT_IDENTIFIER", "OCTET_STRING", "OID_IRI", "OPEN_TYPE",
+  "RELATIVE_OID", "RELATIVE_OID_IRI", "SEQUENCE_OF", "SET_OF", "TIME_OF_DAY"
+};
+
+static int is_letter(int c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-static int name_char(int c) {
-  return name_start(c) || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == ':';
+static int is_alphanumeric(int c) {
+  return is_letter(c) || (c >= '0' && c <= '9');
+}
+
+/* Whether the `len` octets at `name` are `text`. */
+static int is_text(const char *name, size_t len, const char *text) {
+  size_t at;
+  for (at = 0; at < len; at++)
+    if (text[at] == '\0' || name[at] != text[at]) return 0;
+  return text[len] == '\0';
+}
+
+/* Whether an element can have this name (X.680 14.2, 25.18, 26.9, 29.11): a letter and then
+ * letters, digits and hyphens, of which none is the last and no two stand together (12.2, 12.3);
+ * the same after a LOW LINE, where it begins with XML (14.2); or a name of Table 4. */
+static int is_name(const char *name, size_t len) {
+  size_t at = 1, index;
+  for (index = 0; index < sizeof kLowLineName / sizeof kLowLineName[0]; index++)
+    if (is_text(name, len, kLowLineName[index])) return 1;
+  if (len >= 4 && is_text(name, 4, "_XML")) {
+    at = 4;
+  } else if (len == 0 || !is_letter((unsigned char)name[0])) {
+    return 0;
+  }
+  while (at < len) {
+    if (name[at] == '-') at++;
+    if (at == len || !is_alphanumeric((unsigned char)name[at])) return 0;
+    at++;
+  }
+  return 1;
+}
+
+/* Whether a character ends the name of a tag, whatever the name is. */
+static int ends_name(int c) {
+  return c == '<' || c == '>' || c == '/' || c == '=' || c == '"' || c == '\'' ||
+         bcir_xer_is_space(c);
 }
 
 static bcir_xer_status excluded(bcir_xer_tag *out, bcir_xer_excluded reason) {
@@ -62,8 +95,7 @@ bcir_xer_status bcir_xer_scan_tag(const char *data, size_t len, size_t pos,
   if (pos == len) return BCIR_XER_TRUNCATED;
   if (data[pos] != '<') return BCIR_XER_MALFORMED;
 
-  /* 8.1.2's NOTE, construct by construct. The order matters: "<!--" has to be tested
-   * before the bare "<!" that catches a DOCTYPE. */
+  /* 8.1.2. "<!--" and "<![CDATA[" come before the "<!" that they begin with. */
   if (len - pos >= 4 && data[pos + 1] == '!' && data[pos + 2] == '-' &&
       data[pos + 3] == '-')
     return excluded(out, BCIR_XER_EXCL_COMMENT);
@@ -81,37 +113,24 @@ bcir_xer_status bcir_xer_scan_tag(const char *data, size_t len, size_t pos,
     closing = 1;
     start++;
   }
-  if (start >= len) return BCIR_XER_TRUNCATED;
-  if (!name_start((unsigned char)data[start])) return BCIR_XER_MALFORMED;
   cursor = start;
-  while (cursor < len && name_char((unsigned char)data[cursor])) cursor++;
+  while (cursor < len && !ends_name((unsigned char)data[cursor])) {
+    /* A qualified name, which an instruction of EXTENDED-XER puts there (clause 29). */
+    if (data[cursor] == ':') return excluded(out, BCIR_XER_EXCL_NAMESPACE);
+    cursor++;
+  }
+  if (cursor >= len) return BCIR_XER_TRUNCATED;
+  if (!is_name(data + start, cursor - start)) return BCIR_XER_MALFORMED;
   out->name_off = start;
   out->name_len = cursor - start;
 
-  /* A COLON anywhere in the name makes it a qualified name (16.7), which only an
-   * EXTENDED-XER NAMESPACE instruction can put there. */
-  {
-    size_t at;
-    for (at = start; at < cursor; at++)
-      if (data[at] == ':') return excluded(out, BCIR_XER_EXCL_NAMESPACE);
-  }
-
-  /* A character that ends the name without being white-space or a tag terminator is a
-   * character no XER element name may hold. Every name XER can produce is ASCII (12.2,
-   * 12.3, Table 4), so this is where a UTF-8 letter in a tag name is refused -- separately
-   * from the attribute case below, which is white-space-separated and means something
-   * entirely different. */
-  if (cursor < len && data[cursor] != '/' && data[cursor] != '>' &&
-      !bcir_xer_is_space((unsigned char)data[cursor]))
-    return BCIR_XER_MALFORMED;
-
   cursor = bcir_xer_skip_space(data, len, cursor);
   if (cursor >= len) return BCIR_XER_TRUNCATED;
-  if (data[cursor] != '/' && data[cursor] != '>') {
-    /* An attribute. A general parser would accept it and hand back a value stripped of the
-     * qualification the sender attached, which is why this is named rather than ignored. */
+  if (data[cursor] == '<' || data[cursor] == '"' || data[cursor] == '\'')
+    return BCIR_XER_MALFORMED;
+  /* An attribute, which an instruction of EXTENDED-XER puts there (clause 20). */
+  if (data[cursor] != '/' && data[cursor] != '>')
     return excluded(out, BCIR_XER_EXCL_ATTRIBUTE);
-  }
   if (data[cursor] == '/') {
     if (closing) return BCIR_XER_MALFORMED;          /* "</name/>" is not a tag */
     if (cursor + 1 >= len) return BCIR_XER_TRUNCATED;
@@ -173,6 +192,13 @@ bcir_xer_status bcir_xer_utf8_next(const uint8_t *data, size_t len, size_t pos,
   return BCIR_XER_OK;
 }
 
+/* Whether a character stands in an `xmlcstring` as itself, or by its name where it is markup
+ * (X.680 12.15.1, 12.15.2). */
+static int is_character(uint32_t code) {
+  return code == 9u || code == 10u || code == 13u || (code >= 32u && code <= 0xD7FFu) ||
+         (code >= 0xE000u && code <= 0xFFFDu) || (code >= 0x10000u && code <= 0x10FFFFu);
+}
+
 /* Append one octet, counting even when there is nowhere to put it so a NULL/0 call
  * measures the result exactly. */
 static void put(char *out, size_t cap, size_t *written, int *over, char c) {
@@ -217,16 +243,12 @@ bcir_xer_status bcir_xer_escape(const uint8_t *utf8, size_t len, char *out, size
       put(out, cap, &produced, &over, '<');                    /* 12.15.5 */
       put_text(out, cap, &produced, &over, kControlElement[code]);
       put_text(out, cap, &produced, &over, "/>");
-    } else if (code == 9u || code == 10u || code == 13u ||
-               (code >= 32u && code <= 0xD7FFu) ||
-               (code >= 0xE000u && code <= 0xFFFDu) ||
-               (code >= 0x10000u && code <= 0x10FFFFu)) {
+    } else if (is_character(code)) {
       size_t at;                                               /* 12.15.1: verbatim */
       for (at = 0; at < width; at++)
         put(out, cap, &produced, &over, (char)utf8[pos + at]);
     } else {
-      /* U+FFFE, U+FFFF and the C0 controls Table 3 omits. X.680 41.10's NOTE is explicit
-       * that such values "cannot be transferred using XML Encoding Rules". */
+      /* U+FFFE and U+FFFF, which a string may have and an XER document may not (41.10). */
       *written = produced;
       return BCIR_XER_UNREPRESENTABLE;
     }
@@ -294,15 +316,13 @@ bcir_xer_status bcir_xer_unescape(const char *data, size_t len, int allow_numeri
 
   while (pos < len) {
     unsigned char c = (unsigned char)data[pos];
-    if (c == '>') {
-      /* 12.15.2: ">" may appear only as "&gt;" or a numeric escape. */
+    if (c == '>') {                                  /* 12.15.2: by "&gt;" or its number */
       *written = produced;
       return BCIR_XER_MALFORMED;
     }
     if (c == '<') {
-      /* Inside an `xmlcstring` the only markup that may appear is a Table 3 control
-       * escape; anything else is a child element, which the caller's schema-directed
-       * layer has to see rather than this one swallowing it. */
+      /* 12.15.5: the element of a control character, which has no white-space in it. Any other
+       * is no part of a string. */
       size_t code;
       for (code = 0; code < 32u; code++) {
         const char *name = kControlElement[code];
@@ -321,13 +341,12 @@ bcir_xer_status bcir_xer_unescape(const char *data, size_t len, int allow_numeri
       return BCIR_XER_MALFORMED;
     }
     if (c != '&') {
-      /* Validate as UTF-8 on the way through: an unescaped octet run that is not valid
-       * UTF-8 is not a character string, and 8.1.3 makes the document UTF-8. */
       uint32_t code = 0;
       size_t width = 0;
       bcir_xer_status st =
           bcir_xer_utf8_next((const uint8_t *)data, len, pos, &code, &width);
       size_t at;
+      if (st == BCIR_XER_OK && !is_character(code)) st = BCIR_XER_MALFORMED;
       if (st != BCIR_XER_OK) {
         *written = produced;
         return st;
@@ -357,12 +376,12 @@ bcir_xer_status bcir_xer_unescape(const char *data, size_t len, int allow_numeri
       size_t at = pos + 2;
       int hex = 0;
       uint32_t code = 0;
-      int digits = 0;
+      int digit = 0;
       if (!allow_numeric) {
         *written = produced;
         return BCIR_XER_EXCLUDED;
       }
-      if (at < len && (data[at] == 'x' || data[at] == 'X')) {
+      if (at < len && data[at] == 'x') {
         hex = 1;
         at++;
       }
@@ -379,27 +398,26 @@ bcir_xer_status bcir_xer_unescape(const char *data, size_t len, int allow_numeri
           *written = produced;
           return BCIR_XER_MALFORMED;
         }
-        if (code > (0x7FFFFFFFu - value) / (hex ? 16u : 10u)) {
-          *written = produced;                       /* refuse rather than wrap */
+        code = code * (hex ? 16u : 10u) + value;
+        if (code > 0x10FFFFu) {                      /* of no character, however it goes on */
+          *written = produced;
           return BCIR_XER_MALFORMED;
         }
-        code = code * (hex ? 16u : 10u) + value;
-        digits++;
+        digit = 1;
         at++;
       }
       if (at >= len) {
         *written = produced;
         return BCIR_XER_TRUNCATED;
       }
-      if (digits == 0 || code > 0x10FFFFu || (code >= 0xD800u && code <= 0xDFFFu)) {
+      if (!digit || !is_character(code)) {
         *written = produced;
         return BCIR_XER_MALFORMED;
       }
       put_scalar(out, cap, &produced, &over, code);
       pos = at + 1;
     } else {
-      /* XER defines no general entity mechanism, so there is no "&nbsp;". Refusing it is
-       * also what keeps a C peer out of the entity-expansion bug class entirely. */
+      /* There are no other entities (12.15.4), and so none that could expand into more. */
       *written = produced;
       return BCIR_XER_MALFORMED;
     }

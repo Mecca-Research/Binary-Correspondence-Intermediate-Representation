@@ -1,9 +1,8 @@
-"""Random schemas for the JER rail, each in two versions, with random final encoding instructions, and texts that are near
-to being the encoding of a value (`test_asn1_jer_peer`).
+"""Random schemas for the JER rail, each in two versions (`asn1_random_schemas`), with random final encoding instructions,
+and texts that are near to being the encoding of a value (`test_asn1_jer_peer`).
 
-A type is drawn as a function of the version, 1 or 2: the later one has every component of the earlier and may add to an
-extensible SEQUENCE or SET what X.680 25 lets it add. An instruction that the restrictions of X.697 14 to 19 forbid is not
-kept, so that the final ones are legal in both versions.
+An instruction that the restrictions of X.697 14 to 19 forbid is not kept, so that the final ones are legal in both
+versions.
 """
 
 from __future__ import annotations
@@ -36,154 +35,7 @@ from bcir.asn1.schema import (
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.frontends.asn1 import compile_module
 from bcir.tests.asn1_jer_peer import Members, Number
-
-#: Leaf types with a DEFAULT of each that may have one.
-_LEAVES = (
-    ("BOOLEAN", "TRUE"),
-    ("INTEGER", "5"),
-    ("INTEGER (0..255)", "0"),
-    ("NULL", None),
-    ("REAL", "{mantissa 5, base 2, exponent -1}"),
-    ("REAL (WITH COMPONENTS {..., base (10)})", "{mantissa 14, base 10, exponent -1}"),
-    ("REAL (WITH COMPONENTS {..., base (2)})", "{mantissa 3, base 2, exponent 0}"),
-    ("REAL (0 | PLUS-INFINITY)", "PLUS-INFINITY"),
-    ("ENUMERATED { red, green, blue(7) }", "green"),
-    ("ENUMERATED { one(1), two(2), ..., three(3) }", "two"),
-    ("BIT STRING", "'101'B"),
-    ("BIT STRING (SIZE (12))", "'A0F'H"),
-    ("BIT STRING (SIZE (0..9))", "''B"),
-    ("BIT STRING (SIZE (8)) (SIZE (8, ...))", "'0F'H"),
-    ("BIT STRING { x(0), y(3) }", "{y}"),
-    ("BIT STRING { x(0), y(3) } (SIZE (2 | 4..9))", "{x}"),
-    ("BIT STRING { x(0) } (SIZE (8))", "{x}"),
-    ("OCTET STRING", "'00FF'H"),
-    ("OCTET STRING (SIZE (4))", None),
-    ("OBJECT IDENTIFIER", "{2 1 7}"),
-    ("RELATIVE-OID", None),
-    ("UTF8String", '"a""b"'),
-    ("IA5String", '"x"'),
-    ("VisibleString (SIZE (0..4))", '""'),
-    ("NumericString", '"1 2"'),
-    ("PrintableString", None),
-    ("BMPString", None),
-    ("UniversalString", None),
-    ("TeletexString", None),
-    ("VideotexString", None),
-    ("GraphicString", None),
-    ("GeneralString", None),
-    ("ObjectDescriptor", None),
-    ("UTCTime", '"010203040506Z"'),
-    ("GeneralizedTime", '"20010203040506Z"'),
-    ("DATE", '"2001-02-03"'),
-    ("TIME-OF-DAY", None),
-    ("DATE-TIME", None),
-    ("DURATION", '"P1Y2M"'),
-    ("TIME", None),
-    ("OID-IRI", None),
-    ("RELATIVE-OID-IRI", None),
-    ("EMBEDDED PDV", None),
-    ("CHARACTER STRING", None),
-    ("Octets", "'0102'H"),
-    ("Octets (SIZE (0..2))", "''H"),
-    ("Short", None),
-    ("Level", "down"),
-    ("Level (up)", None),
-    ("Top", "up"),
-    ("Map", None),
-    ("Few", "{}"),
-    ("Pair", None),
-    ("Half", "{x 5}"),
-    ("Either", None),
-    ("Either (WITH COMPONENTS {n})", "n:5"),
-)
-#: Types with a name, and what a tag or a constraint makes of them, which has their final instructions until it is
-#: given its own (9.9, 13.1.2).
-_NAMED = """Octets ::= OCTET STRING
-Short ::= [5] Octets (SIZE (1))
-Level ::= ENUMERATED { up, down(4) }
-Top ::= [APPLICATION 1] Level (up)
-Map ::= SET OF SEQUENCE { key UTF8String, held INTEGER }
-Few ::= Map (SIZE (0..1))
-Pair ::= SEQUENCE { x INTEGER, y BOOLEAN OPTIONAL }
-Half ::= [6] Pair (WITH COMPONENTS {..., y ABSENT})
-Either ::= CHOICE { n INTEGER, s UTF8String }"""
-_NAMES = tuple(line.split(" ::= ")[0] for line in _NAMED.splitlines())
-_KEYS = ("UTF8String", "IA5String", "ENUMERATED { red, green }", "NumericString")
-
-
-def _leaf(r):
-    notation, default = r.choice(_LEAVES)
-    return (lambda _version: notation), default
-
-
-def _type(r, depth: int):
-    """(the notation as a function of the version, a DEFAULT's notation or None)."""
-    if depth > 2 or r.random() < 0.35:
-        return _leaf(r)
-    shape = r.randrange(9)
-    if shape < 3:
-        return _components(r, depth, "SET" if shape == 2 else "SEQUENCE"), None
-    if shape == 3:
-        return _choice(r, depth), None
-    if shape == 4:
-        key, (held, _default) = r.choice(_KEYS), _type(r, depth + 1)
-        return (lambda v: f"SET OF SEQUENCE {{ key {key}, held {held(v)} }}"), None
-    inner, default = _type(r, depth + 1)
-    if shape == 5:
-        of = r.choice(("SEQUENCE", "SET"))
-        return (lambda v: f"{of} OF {inner(v)}"), None if default is None else "{" + default + "}"
-    if shape == 6:
-        string, after = (
-            r.choice(("OCTET", "BIT")),
-            r.choice(("", "", " ENCODED BY {2 1 1}", " ENCODED BY {2 1 7}")),
-        )
-        return (lambda v: f"{string} STRING (CONTAINING {inner(v)}{after})"), None
-    if shape == 7:
-        return (lambda _version: "R"), None
-    return _leaf(r)
-
-
-def _components(r, depth: int, keyword: str):
-    names = iter(r.sample("abcdefghijklmnopqrstuvwxyz", 26))
-
-    def component():
-        notation, default = _type(r, depth + 1)
-        mark = r.randrange(4)
-        after = " OPTIONAL" if mark == 0 else f" DEFAULT {default}" if mark == 1 and default else ""
-        name = next(names)
-        return lambda v: f"{name} {notation(v)}{after}"
-
-    def addition():
-        if r.random() < 0.6:
-            return component()
-        group = [component() for _ in range(r.randint(1, 3))]
-        return lambda v: f"[[ {', '.join(one(v) for one in group)} ]]"
-
-    root = [component() for _ in range(r.randint(0, 4))]
-    if r.random() < 0.45:
-        return lambda v: f"{keyword} {{ {', '.join(one(v) for one in root)} }}"
-    added = {
-        1: [addition() for _ in range(r.randrange(3))],
-        2: [addition() for _ in range(r.randrange(3))],
-    }
-    after = [component() for _ in range(r.randint(1, 2))] if r.random() < 0.4 else []
-
-    def written(version: int) -> str:
-        parts = [one(version) for one in root] + ["..."]
-        parts += [one(version) for of in range(1, version + 1) for one in added[of]]
-        if after:
-            parts += ["...", *(one(version) for one in after)]
-        return f"{keyword} {{ {', '.join(parts)} }}"
-
-    return written
-
-
-def _choice(r, depth: int):
-    alternatives = [_type(r, depth + 1)[0] for _ in range(r.randint(1, 3))]
-    marked = ", ..." if r.random() < 0.3 else ""
-    return lambda v: (
-        f"CHOICE {{ {', '.join(f'a{n} {one(v)}' for n, one in enumerate(alternatives))}{marked} }}"
-    )
+from bcir.tests.asn1_random_schemas import NAMES, versions
 
 
 class Drawn(NamedTuple):
@@ -195,22 +47,15 @@ class Drawn(NamedTuple):
 
 
 def drawn(r) -> Drawn:
-    top = _components(r, 0, "SEQUENCE") if r.random() < 0.7 else _type(r, 0)[0]
-    more, _default = _type(r, 1)
-    notation = tuple(
-        f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {top(v)}\n"
-        f"R ::= SEQUENCE {{ v {more(v)} OPTIONAL, next SEQUENCE OF R, last CHOICE {{ r R, n NULL }} OPTIONAL }}\n"
-        f"{_NAMED}\nEND"
-        for v in (1, 2)
-    )
-    versions = [compile_module(text, "drawn").module.types for text in notation]
-    kinds = tuple(types["T"] for types in versions)
+    notation = versions(r)
+    named = [compile_module(text, "drawn").module.types for text in notation]
+    kinds = tuple(types["T"] for types in named)
     # By way of the types with names first, which T meets in one place in version 1 and may meet in an earlier one in
     # version 2.
     targets = []
-    for types in versions:
+    for types in named:
         found: dict[str, object] = {}
-        for name in (*_NAMES, "R"):
+        for name in (*NAMES, "R"):
             _targets(types[name], name, found)
         targets.append(_targets(types["T"], "", found))
     return Drawn(notation, kinds, _instructed(r, kinds, *targets))

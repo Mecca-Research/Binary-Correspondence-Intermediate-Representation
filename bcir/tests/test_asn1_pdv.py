@@ -25,7 +25,7 @@ from bcir.asn1.schema import Sequence
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.asn1.values import BitString
-from bcir.asn1.xer import decode_xer, encode_xer
+from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 from bcir.frontends.asn1 import compile_module
 from bcir.frontends.asn1.lower import Asn1SemanticError
 from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
@@ -179,20 +179,48 @@ def test_each_is_the_sequence_its_clause_gives():
 
 
 def test_the_text_rails_write_the_type_their_standard_names():
-    """RFC 3641 3.15 to 3.17 write CHARACTER STRING and EMBEDDED PDV as X.680's associated type and EXTERNAL as
-    X.690 8.18.1's SEQUENCE, which are the types modelled. X.693 writes EXTERNAL as X.680 37.5's, which is not."""
+    """RFC 3641 3.15 to 3.17 and X.693 8.3.1 and 8.4.1 write CHARACTER STRING and EMBEDDED PDV as X.680's associated
+    type and EXTERNAL as X.690 8.18.1's SEQUENCE, which are the types modelled. Both write a value in the open type of
+    an EXTERNAL, and never the octets that are one (X.693 8.4.5), for which nothing there tells a type."""
     types = _types()
     for name, value, *_ in _WORKED:
         kind = types[name]
-        if (
-            value.get("encoding", ("", b""))[0] != "single-ASN1-type"
-        ):  # GSER writes an open type's value, not octets
-            assert decode_gser(encode_gser(kind, value), kind) == value, (name, value)
-        if name != "E":
-            assert decode_xer(encode_xer(kind, value), kind) == value, (name, value)
-    held = encode_xer(types["P"], _pdv(("syntax", _C)))
-    body = "<identification><syntax>1.2.840</syntax></identification><data-value>00FF</data-value>"
-    assert body in (held if isinstance(held, str) else held.decode()), held
+        single = value.get("encoding", ("", b""))[0] == "single-ASN1-type"
+        for write, read, rules in (
+            (encode_gser, decode_gser, ({},)),
+            (encode_xer, decode_xer, tuple({"rules": of} for of in XerRules)),
+        ):
+            for of in rules:
+                if single:
+                    assert "&Type" in _refused(write, kind, value, **of), (name, of)
+                else:
+                    assert read(write(kind, value, **of), kind, **of) == value, (name, value, of)
+    held = "<SEQUENCE><direct-reference>1.2.3</direct-reference><indirect-reference>5</indirect-reference><encoding>"
+    held += "<arbitrary>101</arbitrary></encoding></SEQUENCE>"
+    for name, value, text in (
+        (
+            "P",
+            _pdv(("syntax", _C)),
+            "<SEQUENCE><identification><syntax>1.2.840</syntax></identification><data-value>00FF</data-value></SEQUENCE>",
+        ),
+        (
+            "E",
+            {
+                "direct-reference": _A,
+                "indirect-reference": 5,
+                "encoding": ("arbitrary", BitString(b"\xa0", 5)),
+            },
+            held,
+        ),
+    ):
+        assert encode_xer(types[name], value).decode() == text, name
+    value = held.replace(
+        "arbitrary>101</arbitrary", "single-ASN1-type><INTEGER>7</INTEGER></single-ASN1-type"
+    )
+    assert "nothing here tells which type <INTEGER> has" in _refused(decode_xer, value, types["E"])
+    digits = held.replace("arbitrary>101</arbitrary", "single-ASN1-type>020107</single-ASN1-type")
+    for of in XerRules:
+        assert "elements alone" in _refused(decode_xer, digits, types["E"], rules=of)
 
 
 def test_a_value_is_the_same_one_through_json():
@@ -252,7 +280,8 @@ def test_the_name_is_the_types_under_any_tags():
     assert pdv.pdv_name(Sequence(tuple(list(pdv.EXTERNAL.components)), "Like")) is None
 
 
-def test_a_rail_that_would_write_another_type_refuses_each_by_name():
+def test_a_plan_has_no_type_for_the_data_of_an_external():
+    """Nor, to write, for its descriptor. A plan is data, and every rail that walks the type has each of the three."""
     types = _types()
     external = {"direct-reference": _A, "encoding": ("octet-aligned", b"")}
     values = {"E": external, "P": _pdv(("fixed", NULL)), "C": _text(("fixed", NULL))}
@@ -263,21 +292,17 @@ def test_a_rail_that_would_write_another_type_refuses_each_by_name():
         cgen.generate({name: kind}, [name], rules=[cgen.COER], prefix="t_")
         assert decode_oer(kind, encode_oer(kind, value)) == value, name
         assert decode_jer(encode_jer(kind, value), kind) == value, name
+        assert decode_xer(encode_xer(kind, value), kind) == value, name
         if said != "EXTERNAL":
             compile_encode_plan(kind, module="M", type_name=name)
             compile_plan(kind, module="M", type_name=name)
             continue
-        # A plan is data, and it has no type for the data of an EXTERNAL, nor, to write, for its descriptor.
         for compiled, why in (
             (compile_encode_plan, "the write plan has no leaf rule for universal tag 7"),
             (compile_plan, "41 encodes an open type AS its contained type"),
         ):
             refusal = _refused(compiled, kind, module="M", type_name=name)
             assert why in refusal, (name, refusal)
-        one = b"<direct-reference>1.2</direct-reference>"
-        octets = b"<SEQUENCE>%s</SEQUENCE>" % (b"<e>%s</e>" % one if name == "S" else one)
-        for refusal in (_refused(encode_xer, kind, value), _refused(decode_xer, octets, kind)):
-            assert re.search(f"no .* of {said} here", refusal), (name, refusal)
 
 
 def _hold_externals(*rows) -> None:
@@ -290,7 +315,7 @@ def _hold_externals(*rows) -> None:
     run = _schema_codec(_MODULE, "E", compiled, [value for value, *_ in rows])
     for at, (value, clause, *taken) in enumerate(rows):
         octets = {}
-        for rule in (*(rule for rule in tool.RULE_NAMES if rule not in ("cxer", "xer")), "gser"):
+        for rule in (*tool.RULE_NAMES, "gser"):
             way = "der" if rule == "ber" else rule
             write, read = tool.encode, tool.decode
             if rule == "gser":
