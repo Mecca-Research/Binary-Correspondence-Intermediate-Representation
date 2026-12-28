@@ -289,6 +289,58 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-1, IF-4, IF-5, PORT-9: 3GPP's protocols are in the grammar corpus, both front ends say the
+  same of every module, and the generated C of each protocol is held to the oracle**
+  (`bcir/frontends/threegpp.py`, `bcir/frontends/asn1/{spec,corpus}.py`, `bcir/asn1/{cgen,cgen_der}.py`,
+  `tools/asn1/{corpus,codecs}.py`, CI `asn1-corpus`).
+  - **What is pinned.** 25 specifications in their newest versions, each the archive that 3GPP publishes, by URL,
+    length and SHA-256: RRC (TS 36.331, 38.331) and LPP (37.355), in unaligned PER; the 17 protocols of the radio
+    network's interfaces, S1AP, NGAP, RANAP and their kin, in aligned PER; MAP, CAP, the supplementary services and
+    Lawful Interception, in BER. 3GPP reserves the reproduction of its specifications. The tree holds their URLs and
+    digests, the names of their modules and the census's rows, and nothing else of them.
+  - **The reader.** A specification is a Word document in a zip archive. It marks its modules by `ASN1START`, by the
+    style of their paragraphs or by hidden `.$`, or puts them into files beside the document, and the manifest says
+    which. A module that is cut short, a mark that is not known, a header that has no name and is not expected is a
+    refusal. The reader of the archives is one for this corpus and for IF-13's. Of the one that IF-13 had, four things
+    were wrong, none of which its two documents show: a paragraph lost its text where it held another, text went
+    missing behind a `</w:moveFrom>` that nothing opened, a character reference past Unicode ended in a `ValueError`,
+    and members that are packed by bzip2 or lzma were unpacked with no bound.
+  - **The census.** 136 of the 185 modules compile, with 21,645 types, and among them is every module of the 20
+    protocols in PER. The C++ front end gives the same rows and the same inventories. Of the other 49, 48 import,
+    directly or through another, a module that the corpus does not have: ITU-T's (X.880, Q.773, Q.775), ETSI's (CS1,
+    CS2, HI2, the interception of IP access), and one that TS 29.002 imports and does not print. In the last, TS 29.078
+    begins a comment with a hyphen and a dash.
+  - **The generated C.** `tools/asn1/codecs.py` compiles all types of the modules that compile, not the PDUs alone,
+    under the rule that each specification names: a wrong element in a PDU's open type would stay octets there, and not
+    show. Of each type it takes two random values and four damaged copies of each value's octets, and the C and the
+    oracle must write the same octets, read the same, have as many open types as values, and refuse the same. 21,592
+    types, 43,178 values and 182,112 damaged copies agree now, over 140 MB of C, in ten minutes on one core.
+    Longer runs, with up to 24 values and 16 copies, found nothing more.
+  - **What was wrong in the generator**, each with the smallest input that shows it:
+    - Aligned PER read offsets that the range does not have. `INTEGER (0..4095)` read `1000` as 4096, a
+      value that it does not have (X.691 11.5.3), and `INTEGER (0..32767, ...)` read `008000` as 32768, a second
+      spelling of `8003008000`. The bound was left out where a range is a power of two: right for a bit field, which has room for
+      nothing larger, and wrong for the whole octets that aligned PER takes for 256 values and more. RANAP's `Cell-Id`
+      is such a type.
+    - The codec for DER and BER wrote and read a character string whatever its SIZE and its alphabet:
+      `PrintableString (SIZE (1..10))` read `1300`, and MAP's `Password`, four digits, `120430382032`. All other
+      strings, lists and numbers were held to theirs.
+    - PER's decoders called an encoding that was cut to no octets malformed where the value has no bits, and cut short
+      everywhere else.
+    - A constant for a value that C has as octets ended in a `TypeError` in a CHOICE. Three octets for an
+      `OCTET STRING (SIZE (4))` became four, the last a zero, and a number that its C type does not hold lost its high
+      bits.
+  - **What is not held.** 53 types are a NULL, which has no codec, and in RNSAP, NBAP and PCAP the table for `Outcome`
+    has no row to take a value from. RNSAP and NBAP keep their messages as octets in the PDU, since a procedure's key is a
+    SEQUENCE there, and RRC what its OCTET STRINGs contain; the messages are held as types of their own. The operations
+    of MAP and CAP wait for ITU-T's modules. And the generated C reads the canonical form of PER alone. BASIC-PER, by
+    which these protocols are encoded, leaves a sender a choice in a few places, and a peer that uses it is refused
+    there: the zero bits that end a string of named bits, in 73 places of LPP and 7 of XnAP, and the spelling of a time,
+    in 13 of LPP and one of PCAP.
+  - **CI.** The job `asn1-corpus` fetches the sources by their pins, derives the census anew, holds the C++ front end to
+    it, and runs the generated C of all 24 protocols, that of the seven smallest under ASan and UBSan as well.
+  - **Faults.** `asn1-3gpp.json` (69), `cgen-3gpp.json` (12) and `asn1-codecs.json` (32), all RED.
+
 - **2026-12-28 — IF-4, PORT-9: what the definitions of a module stand for has a bound, and is counted the same
   in every order; the work to read a module is in proportion to it** (`bcir/frontends/asn1/`,
   `bcir/asn1/{constraints,schema,values}.py`, `runtime/cpp/bcir_asn1_{model,parse,print}.hpp`,

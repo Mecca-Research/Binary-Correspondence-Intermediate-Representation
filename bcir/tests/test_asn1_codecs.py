@@ -1,0 +1,393 @@
+"""IF-1, IF-4: the check that `tools/asn1/codecs.py` makes, on small protocols of our own.
+
+The tool holds the generated C of 3GPP's protocols to the oracle, out of sources that only CI fetches.
+Three modules here stand for the ways in which those protocols are written: messages of containers whose
+elements a table selects (aligned PER), messages with spare alternatives, contained encodings and version
+brackets (unaligned PER), and the arguments of operations (BER). Their C holds, and each kind of wrong C is
+found: of a check that cannot fail, a clean run over 3GPP's would say nothing.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import os
+import random
+import re
+import sys
+
+from bcir.asn1 import cgen
+from bcir.asn1 import tool as rails
+from bcir.asn1.tags import Asn1Error
+from bcir.frontends.asn1 import compile_module
+from bcir.frontends.asn1 import corpus as C
+
+_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+#: The host C compiler that the check builds with, or None: `tools/testing/faults/asn1-codecs.json` requires it.
+_CC = __import__("bcir.toolchain", fromlist=["host_c_compiler"]).host_c_compiler()
+
+_RELAY = """Relay DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Criticality ::= ENUMERATED { reject, ignore, notify }
+FIELD ::= CLASS { &id INTEGER (0..65535) UNIQUE, &criticality Criticality, &Value }
+  WITH SYNTAX { ID &id CRITICALITY &criticality TYPE &Value }
+PROCEDURE ::= CLASS { &Start, &Done OPTIONAL, &code INTEGER (0..255) UNIQUE }
+  WITH SYNTAX { START &Start [DONE &Done] CODE &code }
+Fields { FIELD : Known } ::= SEQUENCE (SIZE (0..64)) OF Field {{ Known }}
+Field { FIELD : Known } ::= SEQUENCE {
+  id FIELD.&id ({Known}),
+  criticality FIELD.&criticality ({Known}{@id}),
+  value FIELD.&Value ({Known}{@id}) }
+Message ::= CHOICE { start Start, done Done, ... }
+Start ::= SEQUENCE { code PROCEDURE.&code ({Known}), value PROCEDURE.&Start ({Known}{@code}) }
+Done ::= SEQUENCE { code PROCEDURE.&code ({Known}), value PROCEDURE.&Done ({Known}{@code}) }
+Known PROCEDURE ::= { { START Setup DONE Ready CODE 1 } | { START Ready CODE 2 }, ... }
+Setup ::= SEQUENCE { fields Fields {{ SetupFields }}, ... }
+SetupFields FIELD ::= {
+  { ID 1 CRITICALITY reject TYPE Node } | { ID 2 CRITICALITY ignore TYPE Cause } |
+  { ID 3 CRITICALITY notify TYPE Address } | { ID 4 CRITICALITY ignore TYPE Cells } |
+  { ID 5 CRITICALITY ignore TYPE Nothing }, ... }
+Ready ::= SEQUENCE { node Node OPTIONAL, ..., name Name OPTIONAL, load INTEGER (0..255) OPTIONAL }
+Node ::= INTEGER (0..4095)
+Cause ::= CHOICE { radio ENUMERATED { overload, maintenance, ..., congestion }, other Nothing, ... }
+Address ::= BIT STRING (SIZE (1..160, ...))
+Name ::= PrintableString (SIZE (1..150, ...))
+Nothing ::= NULL
+Cells ::= SEQUENCE (SIZE (1..256)) OF SEQUENCE {
+  cell INTEGER (0..268435455), offset INTEGER (-2147483648..2147483647) OPTIONAL,
+  more Fields {{ NoFields }} OPTIONAL, ... }
+NoFields FIELD ::= { ... }
+END
+"""
+_BEARER = """Bearer DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Message ::= SEQUENCE { message CHOICE {
+  c1 CHOICE { setup Setup, release Release, spare2 NULL, spare1 NULL }, future SEQUENCE { } } }
+Setup ::= SEQUENCE { transaction INTEGER (0..3), extensions CHOICE { first First, future SEQUENCE { } } }
+First ::= SEQUENCE {
+  bearers SEQUENCE (SIZE (1..8)) OF Bearer OPTIONAL,
+  inner OCTET STRING (CONTAINING Bearer) OPTIONAL,
+  timers CHOICE { own OCTET STRING (CONTAINING Timers), none NULL },
+  reports INTEGER,
+  late OCTET STRING OPTIONAL,
+  nonCritical SEQUENCE { } OPTIONAL }
+Bearer ::= SEQUENCE {
+  id INTEGER (1..32), offset Offset DEFAULT db0, ...,
+  [[ delay ENUMERATED { ms10, ms20, spare2, spare1 } OPTIONAL, mask BIT STRING (SIZE (10)) OPTIONAL ]],
+  [[ rate INTEGER (0..1023) OPTIONAL ]] }
+Offset ::= ENUMERATED { db-2, db0, db2 }
+Timers ::= SEQUENCE { t1 INTEGER (0..100), t2 INTEGER (0..100) OPTIONAL }
+Release ::= SEQUENCE { cause ENUMERATED { loss, other }, wait INTEGER (1..16) OPTIONAL, ... }
+Nothing ::= SEQUENCE { }
+END
+"""
+_SERVICE = """Service DEFINITIONS IMPLICIT TAGS ::= BEGIN
+Digits ::= OCTET STRING (SIZE (1..9))
+Reason ::= ENUMERATED { busy (1), absent (2), ... }
+Count ::= INTEGER (1..5)
+Pin ::= NumericString (FROM ("0".."9")) (SIZE (4))
+When ::= GeneralizedTime
+Arg ::= SEQUENCE {
+  digits [0] Digits, reason [1] EXPLICIT Reason OPTIONAL, flag [2] NULL OPTIONAL,
+  count [3] Count DEFAULT 1, list [4] SEQUENCE SIZE (1..4) OF Digits OPTIONAL,
+  big [5] INTEGER OPTIONAL, code [6] OBJECT IDENTIFIER OPTIONAL, ..., waiting [7] BOOLEAN OPTIONAL }
+Result ::= CHOICE { done [0] Arg, failed [1] Reason, set SET { a [0] Count, b [1] Digits OPTIONAL } }
+END
+"""
+
+
+def _tool():
+    """`tools/asn1/codecs.py`, or None where there is no checkout of it (an installed wheel) or no compiler."""
+    path = os.path.join(_ROOT, "tools", "asn1", "codecs.py")
+    if not os.path.isfile(path):
+        return None
+    name = "bcir_asn1_codecs_tool"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, path)
+        sys.modules[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules[name])
+    return sys.modules[name]
+
+
+def _types(text: str, *names: str) -> dict:
+    types = compile_module(text, "t.asn1").module.types
+    return {name: types[name] for name in names or types}
+
+
+def test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle():
+    """Written, read, and damaged octets alike on both, with the open types read as values: nothing is found,
+    and there was something of each to find. A NULL has no codec, and nothing else is without one. The
+    thorough tier runs the C under ASan and UBSan."""
+    tool = _tool()
+    if tool is None or _CC is None:
+        return
+    cc, flags = _CC, ()
+    if os.environ.get("BCIR_THOROUGH") == "1":
+        from bcir.tests.test_gen_c import _sanitizing_compiler
+
+        flags = tool._SANITIZE
+        cc = _sanitizing_compiler(flags)
+        assert cc, "the thorough tier needs a compiler that runs a program under ASan and UBSan"
+    for name, text, rule in (
+        ("relay", _RELAY, "aper"),
+        ("bearer", _BEARER, "uper"),
+        ("service", _SERVICE, "der"),
+    ):
+        types = _types(text)
+        row = tool.check(name, types, rule, cc=cc, seeds=6, damaged=6, flags=flags)
+        assert not row.findings, (name, row.findings[:3])
+        nulls = [n for n in types if n == "Nothing" and name == "relay"]
+        assert row.no_codec == nulls and not row.no_value, (row.no_codec, row.no_value)
+        assert row.types == len(types) - len(nulls) and row.values == 6 * row.types, row.text()
+        copies = 2 * 6 + 1 if rule == "der" else 6  # of DER each is read twice, and one respelling
+        assert row.damaged == copies * row.values and row.damaged > row.read > 20, row.text()
+        assert (row.opened > 20) == (name == "relay"), row.text()
+
+
+def _found(
+    tool, text: str, rule: str, names, change, octets: str | None = None, **how
+) -> list[str]:
+    """What the check finds where `change`, a pattern and what it becomes, is made in the generated C, and
+    `octets` are the damaged copy of each value."""
+
+    def tamper(source: str) -> str:
+        changed, count = re.subn(change[0], change[1], source)
+        assert count, f"{change[0]} is nowhere in the generated C"
+        return changed
+
+    if octets is not None:
+        how["damage"] = lambda data, rng: ("octets", bytes.fromhex(octets))
+    return tool.check("own", _types(text, *names), rule, cc=_CC, tamper=tamper, **how).findings
+
+
+def test_each_kind_of_wrong_c_is_found():
+    """One line of the generated C changed at a time, each a mistake that a code generator could make, and
+    each found as what it is: by what is written, by what is read, by the open types that are read as values,
+    by damaged octets and the status that refuses them, or by C that does not compile or does not end."""
+    tool = _tool()
+    if tool is None or _CC is None:
+        return
+    written = r"  st = t_aper_enc_Node\(&w, v, 0u\);\n"
+    read = r"  st = t_aper_dec_Node\(&r, v, a, 0u\);\n"
+    bound = r"if \(t\d+ > 4095u\) return T_E_MALFORMED;"
+    for root, change, octets, finding in (
+        (
+            "Node",
+            (written, r"\g<0>  if (st == T_OK) st = T_E_VALUE;\n"),
+            None,
+            "written: C ERR 4, ",
+        ),
+        ("Node", (read, r"\g<0>  v->value ^= 1u;\n"), None, "whole d "),
+        ("Ready", (r"v->has_load = 0u;", ";"), None, "whole d "),
+        ("Start", (r"v->value_sel = 1u;", "v->value_sel = 0u;"), None, "the oracle OK 1 "),
+        ("Node", (bound, ""), "1000", "octets d 1000: C UNWRITABLE ERR 4, the oracle ERR"),
+        ("Node", ("return T_E_TRUNC", "return T_E_MALFORMED"), None, "C ERR 3, the oracle ERR 2"),
+        ("Node", (r"if \(used != r\.len\) return", "if (used > r.len) return"), None, "more d "),
+        ("Node", (r"\Z", "#error none\n"), None, "the generated C does not compile: "),
+        ("Node", (read, r"\g<0>  a = NULL; v->value = (uint16_t)a->used;\n"), None, "ended with "),
+    ):
+        found = _found(tool, _RELAY, "aper", [root], change, octets, seeds=8, damaged=8)
+        assert any(finding in line for line in found), (change, found[:3])
+        assert all(line.startswith((f"{root}: ", "the generated C ")) for line in found), found
+
+
+def test_what_c_reads_otherwise_than_the_oracle_is_known():
+    """In BER a value outside the constraints of its type, which the oracle leaves to `admit`, is refused, an
+    enumerator of a later version is read, and a time that DER has no octets for is read and not written; in DER
+    alone an addition of a later version is past the limit; and so is on every rule a number that its C type
+    does not hold. An open type that was read as a value is written from the value, without what a later
+    version added to it."""
+    tool = _tool()
+    if tool is None or _CC is None:
+        return
+    one = "T DEFINITIONS ::= BEGIN N ::= INTEGER (0..7, ...) END"
+    far = rails.encode(_types(one)["N"], 1 << 70, "aper").hex()
+    later = "30 06 80 01 AA 89 01 FF"  # an Arg with a component [9]
+    hour = "18 0D" + b"2026122819,5Z".hex()  # a comma, and half an hour, which DER does not write
+    for text, rule, root, octets, says, strict in (
+        (_SERVICE, "der", "Count", "02 01 06", "ERR", "ERR"),
+        (_SERVICE, "der", "Digits", "04 00", "ERR", "ERR"),
+        (_SERVICE, "der", "Pin", "12 03 30 38 32", "ERR", "ERR"),
+        (_SERVICE, "der", "Pin", "12 04 30 20 38 32", "ERR", "ERR"),
+        (_SERVICE, "der", "Reason", "0A 01 07", "OK 0 0a0107", "OK 0 0a0107"),
+        (_SERVICE, "der", "Reason", "0A 01 87", "ERR 5", "ERR 5"),
+        (_SERVICE, "der", "Arg", later, "OK 0 30038001aa", "ERR 5"),
+        (_SERVICE, "der", "When", hour, "UNWRITABLE ERR 4", "ERR"),
+        (one, "aper", "N", far, "ERR 5", ""),
+        # A Ready with six additions, of which the second is there, and then the sixth too.
+        (_RELAY, "aper", "Done", "01 07 C000000A80 0112", "OK 1 0107c0000002800112", ""),
+        (_RELAY, "aper", "Done", "01 09 C000000A88 0112 01FF", "OK 1 0107c0000002800112", ""),
+    ):
+        types, data = _types(text, root), bytes.fromhex(octets)
+        model = cgen.CModel(types, [root], "t_", wide=True)
+        got = tool._oracle(model, root, data, "ber" if rule == "der" else rule, rule)
+        assert got == says, (root, octets, got)
+        assert not strict or tool._oracle(model, root, data, "der", rule) == strict, (root, octets)
+        row = tool.check("own", types, rule, cc=_CC, damage=lambda *_, data=data: ("octets", data))
+        assert not row.findings, (root, octets, row.findings[:3])
+    # And the C is held to it: without the bounds of a Count, or without what tells a later version, it is found.
+    bounds = r"if \(\(uint64_t\)v->value < 1u [^;]*\) return T_E_MALFORMED;"
+    found = _found(tool, _SERVICE, "der", ["Count"], (bounds, ""), "02 01 06")
+    assert any("C UNWRITABLE ERR 4, the oracle ERR" in line for line in found), found
+    found = _found(tool, _SERVICE, "der", ["Arg"], (r"if \(later\) return T_E_LIMIT;", ""), later)
+    assert any("d! " in line and "C ERR 3, the oracle ERR 5" in line for line in found), found
+
+
+def test_lengths_that_ber_allows_are_other_octets_of_the_same_value():
+    """A respelling is BER of the same value and is not DER: indefinite lengths are among them, and lengths in
+    more octets than the fewest. C whose decoder of DER reads them is found."""
+    tool = _tool()
+    if tool is None:
+        return
+    kind = _types(_SERVICE)["Arg"]
+    value = {"digits": b"\x21\x43", "count": 3, "list": [b"\x01", b"\x02\x03"], "big": 1 << 80}
+    data, rng, seen = rails.encode(kind, value, "der"), random.Random(1), set()
+    for _ in range(40):
+        other = tool._respelled(data, rng)
+        assert rails.encode(kind, rails.decode(kind, other, "ber"), "der") == data
+        try:
+            rails.decode(kind, other, "der")
+            assert other == data, other.hex()
+        except Asn1Error:
+            seen.add(other)
+    assert len(seen) > 20 and {0x80, 0x82} <= {octets[1] for octets in seen}, len(seen)
+    if _CC is None:
+        return
+    same = (
+        r"return n == len && memcmp\(s, in, len\) == 0 \? T_OK : T_E_MALFORMED;",
+        "return T_OK;",
+    )
+    found = _found(tool, _SERVICE, "der", ["Arg"], same)
+    assert any("respelled d! " in line and "C OK 0 " in line for line in found), found[:3]
+
+
+def test_a_protocol_of_which_nothing_is_held_is_a_finding():
+    """No type, a NULL alone, a type that has no C type and one that the emitter does not build, and a compiler
+    that does not start: each is said, and none of them is a run without findings."""
+    tool = _tool()
+    if tool is None or _CC is None:
+        return
+    many = ", ".join(f"a{n}" for n in range(256))
+    text = f"""T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    None ::= NULL Real ::= REAL Many ::= ENUMERATED {{ {many} }} END"""
+    absent = os.path.join(_ROOT, "no-such-compiler")
+    for types, cc, finding in (
+        ({}, _CC, "nothing is held: 0 values, 0 damaged"),
+        (_types(text, "None"), _CC, "nothing is held: 0 values, 0 damaged"),
+        (_types(text, "Real"), _CC, "Real: no codec: cgen: "),
+        (_types(text, "Many"), _CC, "not held to the end: Asn1Error: cgen: "),
+        (_types(_RELAY, "Node"), absent, "not held to the end: FileNotFoundError: "),
+    ):
+        row = tool.check("own", types, "aper", cc=cc)
+        assert len(row.findings) == 1 and row.findings[0].startswith(finding), row.findings
+
+
+def test_the_places_where_basic_per_leaves_a_sender_a_choice_are_counted():
+    """Named bits that no fixed SIZE counts, a time, a SET OF, and a constructed component at its DEFAULT, each
+    once however often it is used, and none for the rule that reads all of BER."""
+    tool = _tool()
+    if tool is None:
+        return
+    text = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Bits ::= BIT STRING { a (0), b (1) }
+    Sized ::= BIT STRING { a (0) } (SIZE (1..8))
+    Fixed ::= BIT STRING { a (0) } (SIZE (8))
+    Plain ::= BIT STRING (SIZE (1..8))
+    Times ::= SEQUENCE { a UTCTime, b GeneralizedTime OPTIONAL }
+    Some ::= SET OF INTEGER
+    List ::= SEQUENCE OF INTEGER
+    Kept ::= SEQUENCE { a List DEFAULT { 1 }, b INTEGER DEFAULT 2, c CHOICE { d Some } }
+    END"""
+    types = _types(text)
+    counts = {name: tool._choices({name: types[name]}, "aper") for name in types}
+    want = {
+        "Bits": 1,
+        "Sized": 1,
+        "Fixed": 0,
+        "Plain": 0,
+        "Times": 2,
+        "Some": 1,
+        "List": 0,
+        "Kept": 2,
+    }
+    assert counts == want, counts
+    assert tool._choices(types, "uper") == 6 and tool._choices(types, "der") == 0
+
+
+def test_the_command_line_says_what_was_held():
+    """Each protocol has a line, a finding one of its own, and the last line the verdict: the exit code is 0, 1
+    where something is found, and 2 where the check cannot run."""
+    tool = _tool()
+    if tool is None or _CC is None:
+        return
+
+    def ran(*argv: str) -> tuple[int, list[str]]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                code = tool.main(["--sources", "nowhere", "--cc", _CC, *argv])
+            except SystemExit as exc:  # argparse's own refusal
+                code = exc.code
+        return code, out.getvalue().splitlines()
+
+    code, said = ran()
+    assert code == 2 and len(said) == 1 and said[0].startswith("asn1 codecs: UNAVAILABLE "), said
+    code, said = ran("--cc", "no-such-compiler")
+    assert (code, said) == (2, ["asn1 codecs: UNAVAILABLE no C compiler no-such-compiler"])
+    assert ran("--seeds", "0") == (2, []) and ran("--only", "ts00000") == (2, [])
+    if os.name == "nt":
+        return  # no process is forked, and a new one has the corpus's protocols alone
+    kept = dict(tool.PROTOCOLS), dict(tool._LOWERED)
+    try:
+        tool.PROTOCOLS.clear()
+        tool.PROTOCOLS.update(relay="aper", service="der", empty="aper")
+        tool._LOWERED.update(relay=_types(_RELAY, "Ready"), service=_types(_SERVICE, "Count"))
+        code, said = ran("--only", "relay", "service", "--jobs", "1")
+        assert code == 0 and said[-1] == "asn1 codecs: PASS 2 protocols, 0 finding(s)", said
+        assert [line.split(":")[0] for line in said[:-1]] == ["relay aper", "service der"], said
+        code, said = ran("--jobs", "1")
+        assert code == 1 and said[-1] == "asn1 codecs: FAIL 3 protocols, 1 finding(s)", said
+        assert "  - empty: nothing is held: 0 values, 0 damaged" in said, said
+    finally:
+        for held, was in zip((tool.PROTOCOLS, tool._LOWERED), kept):
+            held.clear()
+            held.update(was)
+
+
+def test_every_protocol_whose_modules_compile_is_held():
+    """The specifications of the corpus that have a module that compiles, no more and no fewer, each under a rule
+    that its codec is generated for."""
+    tool = _tool()
+    if tool is None:
+        return
+    ours = {s["id"] for s in C.load_manifest()["sources"] if "3gpp.org" in s["url"]}
+    rows = C.load_census()["all"]
+    compiled = {key.split("/")[0] for key, row in rows.items() if row["status"] == "compiled"}
+    assert set(tool.PROTOCOLS) == ours & compiled and set(tool.PROTOCOLS.values()) == {
+        "der",
+        "aper",
+        "uper",
+    }
+
+
+def test_ci_holds_the_c_of_every_protocol():
+    """The job that has the specifications runs this check over each of the protocols (L2), and over smaller ones
+    under ASan and UBSan, both with the sources that it has fetched."""
+    workflow = os.path.join(_ROOT, ".github", "workflows", "ci.yml")
+    tool = _tool()
+    if tool is None or not os.path.isfile(workflow):
+        return  # an installed wheel carries no workflow
+    with open(workflow, encoding="utf-8") as fh:
+        jobs = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", fh.read())
+    owners = [job for job in jobs if "tools/asn1/codecs.py" in job]
+    assert len(owners) == 1 and owners[0].startswith("asn1-corpus:"), "one job owns the check"
+    job = " ".join(owners[0].split())
+    runs = [
+        run.split(" - name:")[0].split() for run in job.split("python3 tools/asn1/codecs.py ")[1:]
+    ]
+    assert "--fetch --check - name:" in job and len(runs) == 2, runs
+    whole, sanitized = runs
+    sources = ["--sources", "build/asn1-sources"]
+    assert whole[:2] == sources and set(whole[2:]) <= {"--jobs", "4"}, whole
+    assert sanitized[:2] == sources and "--sanitize" in sanitized, sanitized
+    some = sanitized[sanitized.index("--only") + 1 :]
+    assert {tool.PROTOCOLS[name] for name in some} == {"der", "aper"}, some

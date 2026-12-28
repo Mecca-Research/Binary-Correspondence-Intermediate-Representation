@@ -7,9 +7,10 @@
     python3 tools/asn1/corpus.py --sources DIR --pin              # re-pin (maintainers; reviewed)
     python3 tools/asn1/corpus.py --report                         # modules per refused construct
 
-`DIR` holds each source's fetched text as `<id>.txt`. `--fetch` downloads the ones missing,
-bounded by the pinned length and refused unless the octets are the pinned ones; nothing fetched
-is executed, and the tool reads it only as text. `--check` re-checks the vendored census every run
+`DIR` holds each source as it was fetched, an RFC's text as `<id>.txt` and a 3GPP specification's
+archive as `<id>.zip`. `--fetch` downloads the ones missing, bounded by the pinned length and refused
+unless the octets are the pinned ones; a connection that fails is tried again, a few times. Nothing
+fetched is executed, and the tool reads it only as text. `--check` re-checks the vendored census every run
 (offline, as the test does) and, given `--sources`, the census of every module together. `--pin`
 is the one step that trusts its input: it records what DIR holds as the new pins, vendors the
 modules of every source whose text carries the IETF Trust's Code Component license (TLP 4.e),
@@ -22,11 +23,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -36,20 +39,51 @@ if ROOT not in sys.path:
 
 from bcir.frontends.asn1 import corpus as C  # noqa: E402
 
-#: A source fetched over the network is read up to its pinned length plus one octet, never more.
-_TIMEOUT = 60
+#: How long a server may be silent, how often a source is asked for, and the pause after the first
+#: failure, in seconds: the n-th failure waits n times as long.
+_TIMEOUT, _ATTEMPTS, _PAUSE = 60, 4, 5
 _TLP = re.compile(
     r"Simplified BSD License\s+text\s+as\s+described\s+in\s+Section\s+4\.e\s+of\s+the\s+Trust\s+Legal\s+Provisions"
 )
 _YEAR = re.compile(r"Copyright \(c\) (\d{4}) IETF Trust")
 
 
-def _sources_text(directory: str, source: dict) -> bytes | None:
-    path = os.path.join(directory, f"{source['id']}.txt")
+def _source_octets(directory: str, source: dict) -> bytes:
+    path = os.path.join(directory, C.source_file(source))
     if not os.path.isfile(path):
-        return None
+        raise C.CorpusError(
+            f"{source['id']}: no {C.source_file(source)} in {directory} (try --fetch)"
+        )
     with open(path, "rb") as fh:
-        return fh.read(int(source.get("bytes", 1 << 24)) + 1)
+        return fh.read(int(source["bytes"]) + 1)
+
+
+def _get(source: dict) -> bytes:
+    """A source's octets, read up to its pinned length plus one, never more. A connection that fails, a
+    server's own error or an answer that is cut short is tried again, `_ATTEMPTS` times in all; what the
+    server says otherwise, and octets that are not the pinned ones, are not."""
+    limit = int(source["bytes"])
+    request = urllib.request.Request(source["url"], headers={"User-Agent": "corpus-fetch/1"})
+    for attempt in range(1, _ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
+                data = response.read(limit + 1)
+            if len(data) >= limit:
+                break
+            failure = f"fetched {len(data)} octets, not the pinned {limit}"
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 and exc.code != 429:
+                raise C.CorpusError(f"{source['id']}: {source['url']}: {exc}") from exc
+            failure = str(exc)
+        except (OSError, http.client.HTTPException) as exc:
+            failure = f"{type(exc).__name__}: {exc}"
+        if attempt == _ATTEMPTS:
+            raise C.CorpusError(f"{source['id']}: {failure}, {_ATTEMPTS} times asked")
+        time.sleep(_PAUSE * attempt)
+    if len(data) != limit:
+        raise C.CorpusError(f"{source['id']}: fetched over the pinned {limit} octets")
+    C.require_digest(data, source["sha256"], source["id"])
+    return data
 
 
 def fetch(directory: str, manifest: dict) -> list[str]:
@@ -58,18 +92,10 @@ def fetch(directory: str, manifest: dict) -> list[str]:
     os.makedirs(directory, exist_ok=True)
     fetched = []
     for source in manifest["sources"]:
-        target = os.path.join(directory, f"{source['id']}.txt")
+        target = os.path.join(directory, C.source_file(source))
         if os.path.isfile(target):
             continue
-        limit = int(source["bytes"])
-        request = urllib.request.Request(source["url"], headers={"User-Agent": "corpus-fetch/1"})
-        with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
-            data = response.read(limit + 1)
-        if len(data) != limit:
-            raise C.CorpusError(
-                f"{source['id']}: fetched {len(data)} octets, not the pinned {limit}"
-            )
-        C.require_digest(data, source["sha256"], source["id"])
+        data = _get(source)
         fd, part = tempfile.mkstemp(prefix=f".{source['id']}.", suffix=".part", dir=directory)
         with os.fdopen(fd, "wb") as out:
             out.write(data)
@@ -79,42 +105,36 @@ def fetch(directory: str, manifest: dict) -> list[str]:
 
 
 def sourced_modules(directory: str, manifest: dict) -> tuple[list[C.Module], list[C.Module]]:
-    """(vendored, fetched) modules out of the source texts in `directory`, each held to its pins.
+    """(vendored, fetched) modules out of the sources in `directory`, each held to its pins.
     A vendored source's extraction must equal its vendored files, octet for octet."""
     vendored, fetched = [], []
     for source in manifest["sources"]:
-        data = _sources_text(directory, source)
-        if data is None:
-            raise C.CorpusError(
-                f"{source['id']}: no {source['id']}.txt in {directory} (try --fetch)"
-            )
-        modules = C.extract_source(source, data)
+        modules = C.extract_source(source, _source_octets(directory, source))
         (vendored if source.get("vendored") else fetched).extend(modules)
     return vendored, fetched
 
 
 def pin(directory: str, root: str) -> dict:
-    """Re-pin every source from the texts in `directory` and rewrite the vendored files. A source
+    """Re-pin every source from the ones in `directory` and rewrite the vendored files. A source
     is vendored only when its text carries the TLP 4.e Code Component license statement."""
     manifest = C.load_manifest(root)
     for source in manifest["sources"]:
-        path = os.path.join(directory, f"{source['id']}.txt")
-        with open(path, "rb") as fh:
+        with open(os.path.join(directory, C.source_file(source)), "rb") as fh:
             data = fh.read()
-        text = data.decode("utf-8")
         source["bytes"] = len(data)
         source["sha256"] = hashlib.sha256(data).hexdigest()
         if source.get("vendored"):
+            text = data.decode("utf-8")
             if not _TLP.search(" ".join(text.split())):
                 raise C.CorpusError(
                     f"{source['id']}: no TLP 4.e Code Component license statement; not vendorable"
                 )
             source["year"] = int(_YEAR.search(text).group(1))
         header = C.vendored_header(source) if source.get("vendored") else ""
-        errata = {m["name"]: m["errata"] for m in source["modules"] if "errata" in m}
+        bodies = {name: header + body for name, body in C.source_modules(source, data)}
+        errata = {m["name"]: m["errata"] for m in source.get("modules", ()) if "errata" in m}
         modules = []
-        for name, body in C.extract_rfc_modules(text):
-            body = header + body
+        for name, body in bodies.items():
             entry = {"name": name, "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
             if source.get("vendored"):
                 entry["file"] = f"{name}.asn1"
@@ -128,11 +148,11 @@ def pin(directory: str, root: str) -> dict:
             os.makedirs(out_dir, exist_ok=True)
             for stale in os.listdir(out_dir):
                 os.remove(os.path.join(out_dir, stale))
-            for name, body in C.extract_rfc_modules(text):
+            for name, body in bodies.items():
                 with open(
                     os.path.join(out_dir, f"{name}.asn1"), "w", encoding="utf-8", newline="\n"
                 ) as fh:
-                    fh.write(header + body)
+                    fh.write(body)
     _write_json(os.path.join(root, C.MANIFEST), manifest)
     return manifest
 
@@ -150,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--root", default=C.CORPUS_DIR, help="the corpus directory (default: the package's)"
     )
-    ap.add_argument("--sources", metavar="DIR", help="a directory of source texts, <id>.txt")
+    ap.add_argument("--sources", metavar="DIR", help="a directory of the fetched sources")
     ap.add_argument(
         "--fetch", action="store_true", help="download the sources missing from --sources"
     )

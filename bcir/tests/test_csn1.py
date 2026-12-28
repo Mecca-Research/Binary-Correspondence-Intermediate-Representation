@@ -22,12 +22,10 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import random
 import re
-import zipfile
 
 from bcir.frontends.csn1 import codec as C
 from bcir.frontends.csn1 import corpus as K
@@ -35,6 +33,7 @@ from bcir.frontends.csn1 import independent as I
 from bcir.frontends.csn1 import notation as N
 from bcir.frontends.csn1 import spec as S
 from bcir.frontends.csn1.codec import Entry as E
+from bcir.tests import word_fixtures as W
 
 _SOURCES = os.environ.get("BCIR_CSN1_SOURCES", "")
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -172,32 +171,6 @@ def test_every_construction_the_reader_does_not_know_is_a_refusal_naming_it():
 # --- the extraction --------------------------------------------------------------------------------
 
 
-def _docx(body: str) -> bytes:
-    xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
-        + body
-        + "</w:body></w:document>"
-    )
-    inner = io.BytesIO()
-    with zipfile.ZipFile(inner, "w") as z:
-        z.writestr("word/document.xml", xml)
-    outer = io.BytesIO()
-    with zipfile.ZipFile(outer, "w") as z:
-        z.writestr("spec.docx", inner.getvalue())
-    return outer.getvalue()
-
-
-def _p(text: str, style: str = "") -> str:
-    ppr = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
-    return f'<w:p>{ppr}<w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>'
-
-
-def _tc(inner: str, span: int = 1) -> str:
-    pr = f'<w:tcPr><w:gridSpan w:val="{span}"/></w:tcPr>' if span > 1 else ""
-    return f"<w:tc>{pr}{inner}</w:tc>"
-
-
 def test_a_description_is_read_out_of_its_table_as_it_is_printed():
     """Two rows of one column are one description; a brace in the Symbol font is "{"; a line break
     inside a paragraph is a line break; deleted and moved text are not text; a bit diagram (one
@@ -205,26 +178,28 @@ def test_a_description_is_read_out_of_its_table_as_it_is_printed():
     brace = '<w:r><w:sym w:font="Symbol" w:char="F07B"/></w:r>'
     rows = (
         "<w:tr>"
-        + _tc(
-            _p("&lt; m &gt; ::=", "TAL")
+        + W.tc(
+            W.p("&lt; m &gt; ::=", "TAL")
             + f"<w:p>{brace}<w:r><w:t> 0 | 1 &lt; X : bit &gt; }}</w:t><w:br/><w:t>&lt; Y : bit &gt;</w:t></w:r></w:p>",
             2,
         )
         + "</w:tr>"
         + "<w:tr>"
-        + _tc(_p("&lt; Z : bit (2) &gt; ;", "TAL"), 2)
+        + W.tc(W.p("&lt; Z : bit (2) &gt; ;", "TAL"), 2)
         + "</w:tr>"
         + "<w:tr>"
-        + _tc(_p("1"))
-        + _tc(_p("0"))
+        + W.tc(W.p("1"))
+        + W.tc(W.p("0"))
         + "</w:tr>"
         + "<w:tr>"
-        + _tc(_p("Y : the explanation", "TAL"), 2)
+        + W.tc(W.p("Y : the explanation", "TAL"), 2)
         + "</w:tr>"
     )
     deleted = "<w:p><w:del><w:r><w:delText>&lt; gone &gt; ::= 1 ;</w:delText></w:r></w:del></w:p>"
     moved = "<w:moveFrom><w:p><w:r><w:t>&lt; moved &gt; ::= 1 ;</w:t></w:r></w:p></w:moveFrom>"
-    doc = _docx(_p("11.2.99 A message", "Heading3") + deleted + moved + f"<w:tbl>{rows}</w:tbl>")
+    doc = W.archive(
+        W.p("11.2.99 A message", "Heading3") + deleted + moved + f"<w:tbl>{rows}</w:tbl>"
+    )
     blocks = S.read(doc)
     assert len(blocks) == 1 and blocks[0].clause == "11.2.99 A message"
     defs, refused = N.parse(blocks[0].text)
@@ -238,12 +213,12 @@ def test_a_description_is_read_out_of_its_table_as_it_is_printed():
 def test_a_24008_description_in_csn1_paragraphs_is_read_too():
     """Outside a table, a run of paragraphs of a CSN.1 style is a block, with the unstyled lines
     between two of them and never one after the last."""
-    doc = _docx(
-        _p("10.5.5.99 An IE", "Heading4")
-        + _p("&lt; v &gt; ::=", "CSN1-noborder")
-        + _p("&lt; a : bit &gt;")
-        + _p("&lt; b : bit &gt; ;", "CSN1-noborder")
-        + _p("This explanation follows the description.")
+    doc = W.archive(
+        W.p("10.5.5.99 An IE", "Heading4")
+        + W.p("&lt; v &gt; ::=", "CSN1-noborder")
+        + W.p("&lt; a : bit &gt;")
+        + W.p("&lt; b : bit &gt; ;", "CSN1-noborder")
+        + W.p("This explanation follows the description.")
     )
     blocks = S.read(doc)
     assert len(blocks) == 1 and "explanation" not in blocks[0].text
@@ -252,7 +227,7 @@ def test_a_24008_description_in_csn1_paragraphs_is_read_too():
 
 
 def test_an_archive_is_held_to_its_pin_and_its_bounds():
-    doc = _docx(_p("x"))
+    doc = W.archive(W.p("x"))
     _refused_spec = []
     for bad, why in ((b"not a zip", "not a 3GPP archive"), (doc, "pinned")):
         try:
@@ -260,12 +235,8 @@ def test_an_archive_is_held_to_its_pin_and_its_bounds():
         except S.SpecError as exc:
             _refused_spec.append(why in str(exc))
     assert _refused_spec == [True, True]
-    two = io.BytesIO()
-    with zipfile.ZipFile(two, "w") as z:
-        z.writestr("a.docx", b"x")
-        z.writestr("b.docx", b"x")
     try:
-        S.read(two.getvalue())
+        S.read(W.zipped({"a.docx": b"x", "b.docx": b"x"}))
         raise AssertionError("two documents read")
     except S.SpecError as exc:
         assert "2 Word documents" in str(exc)

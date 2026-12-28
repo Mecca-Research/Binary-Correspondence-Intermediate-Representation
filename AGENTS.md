@@ -76,7 +76,9 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   enabled, `ecn_bcir.py`; ECN-defined encodings, `cgen_ecn.py` over
   `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
-  `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`. Review each corpus, test suite or comparator's license before use, and fetch by
+  `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`.
+  3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`);
+  `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the
   recognizer, and the corpus under `testdata/corpus/`, re-checked by `python3 tools/abnf/corpus.py
   --check`; `--sources DIR --fetch --update` after a change that moves a census row). No claim that ASN.1 is faster or smaller than

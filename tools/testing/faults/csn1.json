@@ -95,16 +95,16 @@
   {
    "label": "CS-S1 a Symbol-font brace dropped",
    "expects": "test_a_description_is_read_out_of_its_table_as_it_is_printed",
-   "path": "bcir/frontends/csn1/spec.py",
+   "path": "bcir/frontends/threegpp.py",
    "old": "_SYMBOL = {\"F07B\": \"{\",",
    "new": "_SYMBOL = {\"F07B\": \" \","
   },
   {
    "label": "CS-S2 a line break read as a space",
    "expects": "test_a_description_is_read_out_of_its_table_as_it_is_printed",
-   "path": "bcir/frontends/csn1/spec.py",
-   "old": "        elif tag in (\"w:br\", \"w:cr\"):\n            para.append(\"\\n\")",
-   "new": "        elif tag in (\"w:br\", \"w:cr\"):\n            para.append(\" \")"
+   "path": "bcir/frontends/threegpp.py",
+   "old": "        elif tag in (\"br\", \"cr\"):\n            open_[-1][1].append(\"\\n\")",
+   "new": "        elif tag in (\"br\", \"cr\"):\n            open_[-1][1].append(\" \")"
   },
   {
    "label": "CS-S3 every cell of a table read as CSN.1",
@@ -116,7 +116,7 @@
   {
    "label": "CS-S4 an archive's digest unchecked",
    "expects": "test_an_archive_is_held_to_its_pin_and_its_bounds",
-   "path": "bcir/frontends/csn1/spec.py",
+   "path": "bcir/frontends/threegpp.py",
    "old": "if sha256 is not None and hashlib.sha256(archive).hexdigest() != sha256:",
    "new": "if False:"
   },

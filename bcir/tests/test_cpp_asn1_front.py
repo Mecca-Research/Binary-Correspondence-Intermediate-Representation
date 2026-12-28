@@ -9,7 +9,7 @@ What holds it here:
 
 - **Parity on text.** Every module the oracle reads, printed octet for octet as the oracle prints it, and every module
   it refuses, refused in the oracle's words at the oracle's position: IF-1's vendored corpus (and, given
-  `BCIR_ASN1_SOURCES`, a directory of fetched `<id>.txt` sources as `tools/asn1/corpus.py --sources` reads, the
+  `BCIR_ASN1_SOURCES`, a directory of the fetched sources as `tools/asn1/corpus.py --sources` reads, the
   fetched corpus too), the repository's own modules, a list of constructs each named below, modules generated from
   the notation's grammar, token-level mutants of all of them (a module cut short, a token dropped, doubled or
   replaced by another of the same module) and character-level texts aimed at the lexer. A character outside ASCII is

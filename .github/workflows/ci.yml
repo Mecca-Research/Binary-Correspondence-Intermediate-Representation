@@ -1340,6 +1340,56 @@ jobs:
       - name: The corpus leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
+  asn1-corpus:
+    # IF-1: the grammar corpus with the sources that the tree may not hold -- the older RFCs, and 3GPP's
+    # specifications (RRC, the S1AP family, LPP, MAP, CAP, Lawful Interception), each an archive pinned
+    # by length and SHA-256 and fetched from 3GPP, never vendored (3GPP reserves reproduction). They are
+    # read as data; nothing in them is run. The one job that fetches them, so the one place where the
+    # census of every module is re-derived, where the C++ front end is held to it, module for
+    # module, with its sources and its compiler required (L2), and where the C that cgen generates of
+    # 3GPP's protocols is held to the oracle; test_asn1_3gpp holds this job to the pins, and
+    # test_asn1_codecs to every protocol.
+    name: ASN.1 corpus (IF-1, the RFCs and 3GPP's specifications, both front ends, generated C)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore the pinned sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/asn1-sources
+          key: asn1-sources-${{ hashFiles('bcir/frontends/asn1/testdata/corpus/MANIFEST.json') }}-v1
+
+      - name: Fetch the sources, then hold the census of every module
+        run: python3 tools/asn1/corpus.py --sources build/asn1-sources --fetch --check
+
+      - name: The C++ front end over every module (its printed modules, its rows, its inventories)
+        env:
+          BCIR_ASN1_SOURCES: build/asn1-sources
+        run: >-
+          python3 tools/testing/check_tests.py --require bcir.tests.test_asn1_3gpp:_SOURCES
+          --require bcir.tests.test_cpp_asn1_front:_CXX --require bcir.tests.test_cpp_asn1_lower:_CXX
+          bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_prints_the_corpus_as_the_oracle_does
+          bcir.tests.test_asn1_3gpp:test_both_front_ends_say_the_same_of_every_fetched_module
+
+      - name: The generated C of every protocol, held to the oracle on random values
+        # Every type of every module that compiles, under the rule that its specification encodes it by:
+        # written, read, and read from damaged octets. By the runner image's clang at -O0, the one way in
+        # which the largest protocols compile within a minute.
+        run: python3 tools/asn1/codecs.py --sources build/asn1-sources --jobs 4
+
+      - name: The generated C of the smaller protocols by gcc, under ASan and UBSan
+        # gcc takes minutes, and gigabytes, for the sanitized C of a large protocol, and those in unaligned
+        # PER are large: test_asn1_codecs has the thorough tier hold a small one of that kind so.
+        run: >-
+          python3 tools/asn1/codecs.py --sources build/asn1-sources --jobs 4 --sanitize --cc gcc
+          --only ts24080 ts25469 ts29078 ts33128 ts36444 ts36455 ts36459
+
+      - name: The corpus leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
   crypto-providers:
     # IF-19: Wycheproof and NIST ACVP vectors on every provider -- OpenSSL through
     # pyca/cryptography, HACL* as CPython 3.15 builds it in (SHA-2, SHA-3 and HMAC), and BCIR's own
