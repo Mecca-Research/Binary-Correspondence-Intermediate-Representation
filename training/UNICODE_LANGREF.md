@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Arabic
+# Unicode database reference — UC-1a through UC-9 Syriac
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1284,6 +1284,33 @@ wrap lines or rewrite NFC source text into presentation forms.
 See the [replay notes](tools/slm/UC9_HEBREW_ARABIC.md) for the two
 native builds and seven-generation experiment.
 
+## 14.6 UC-9 Syriac
+
+| Additional block | Records |
+|---|---:|
+| Syriac | 77 |
+| Syriac Supplement | 11 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-v1` for
+`g-196fe5442220e7fd`. All 88 additions have primary script Syrc. U+070E,
+U+074B–U+074C and U+086B–U+086F remain unassigned. The two tables hold
+4,096 and 1,057 rows in global scalar order. The complete DER file takes
+686,662 bytes.
+
+[Unicode 17 §9.3](https://www.unicode.org/versions/Unicode17.0.0/core-spec/chapter-9/)
+defines three extra contexts for word-final Alaph. In logical order,
+`security.display.forms` skips transparent scalars and tests for end of
+text or a non-joining boundary after Alaph. A preceding left connection
+gives `final-joining` (S1). A preceding right-joining letter gives
+`final-nonjoining` (S2) unless its joining group is Dalath Rish, which
+gives `final-dalath-rish` (S3). Initial and standalone Alaph stay isolated.
+These are default contexts. Font substitution and language-specific
+overrides such as Christian Palestinian Aramaic remain outside the API.
+
+The [Syriac comparison](tools/slm/UC9_SYRIAC.md) keeps the seven prior
+profiles and tests literal names, combining marks and logical byte spans.
+The identifier policy continues to reject restricted Syriac identifiers.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1358,5 +1385,7 @@ table pins and category projection replay. Use trusted local inputs.
 | hebrew | All Hebrew rows, mixed-script skeletons, reordering, original spans and earlier pins |
 | arabic | Eight blocks, joining controls, supplementary scalars, DER partition invariants, lookup and replay |
 | hebrew-arabic-notices | RTL delimiters, canonical equivalents, quoted order, denials and literal citations |
+| syriac | Two assigned ranges, earlier pins, Alaph and Dalath Rish, joining controls, display origins, policies and DER pages |
+| syriac-notices | Timetable revisions, native stops, canonical marks, ambiguity, scoped denials and byte citations |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

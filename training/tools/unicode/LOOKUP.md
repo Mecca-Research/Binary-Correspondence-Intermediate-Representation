@@ -257,10 +257,11 @@ if answer.status == "ambiguous":
   Oversized input, malformed UTF-8, control bytes outside TAB/CR/LF,
   digest differences and empty captures fail publication. The batch
   publishes through one compare-and-swap on the source registry.
-- ASCII sentence punctuation, U+0589, U+10FB, Hebrew sof pasuq U+05C3
-  and Arabic U+061B, U+061F and U+06D4 delimit excerpts when followed
-  by whitespace. U+060C separates terms within a passage. Retrieval,
-  quoted order and source spans always use logical text. The display
+- ASCII sentence punctuation, U+0589, U+10FB, Hebrew sof pasuq U+05C3,
+  Arabic U+061B, U+061F and U+06D4, and Syriac U+0700–U+0702 delimit
+  excerpts when followed by whitespace. U+060C separates terms within
+  a passage. Retrieval, quoted order and source spans always use
+  logical text. The display
   permutation and mirrored glyphs never replace the captured bytes.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the

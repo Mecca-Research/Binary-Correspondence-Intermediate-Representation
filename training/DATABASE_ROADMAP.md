@@ -44,7 +44,9 @@ Russian and Ukrainian notices. [Armenian and Georgian](tools/slm/UC9_ARMENIAN_GE
 add native punctuation, folded forms and literal lookalike tests on
 five frozen generations. [Hebrew and Arabic](tools/slm/UC9_HEBREW_ARABIC.md)
 add two generations, native sentence boundaries and logical byte citations.
-Retain all seven for the Syriac transfer panel.
+[Syriac](tools/slm/UC9_SYRIAC.md) checks both DER pages, replays the
+seven earlier profiles and adds a timetable with marked names. Keep all
+eight controls for Thaana.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
