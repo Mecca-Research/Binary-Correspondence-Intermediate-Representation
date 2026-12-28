@@ -1406,14 +1406,14 @@
    "label": "XE-564 a list that is always empty, no list of a fixed size (21.13.4 e)",
    "expects": "test_a_condition_holds_for_the_bounds_that_its_clause_names",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "\"fixed-size\": high is not None and (low or 0) == high,",
-   "new": "\"fixed-size\": bool(high) and (low or 0) == high,"
+   "old": "\"fixed-size\": low == high,",
+   "new": "\"fixed-size\": bool(high) and low == high,"
   },
   {
    "label": "XE-565 a bounded list called one of a fixed size (21.13.4 e)",
    "expects": "test_a_condition_holds_for_the_bounds_that_its_clause_names",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "\"fixed-size\": high is not None and (low or 0) == high,",
+   "old": "\"fixed-size\": low == high,",
    "new": "\"fixed-size\": high is not None,"
   },
   {
@@ -2822,6 +2822,41 @@
    "path": "bcir/asn1/schema.py",
    "old": "    rows = tuple(row for row in rows if kind.field in row)\n",
    "new": "    rows = tuple(rows)\n"
+  },
+  {
+   "label": "XE-873 a pattern of whole octets followed by another one (X.692 21.10.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "return bits + \"0\" * (-len(bits) % 8)",
+   "new": "return bits + \"0\" * (-len(bits) + 8)"
+  },
+  {
+   "label": "XE-874 a padding that differs from any bits without a bit (X.692 21.10.9)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "_turned(other.bits or \"0\" * other.length)",
+   "new": "_turned(other.bits or \"\")"
+  },
+  {
+   "label": "XE-875 a padding of any bits without a bit (X.692 21.10.8)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "return pattern.bits or \"0\" * pattern.length",
+   "new": "return pattern.bits or \"\""
+  },
+  {
+   "label": "XE-876 a null without bits in a space of a given size refused (X.692 23.8)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if d.category == \"pad\" and d.space.size > 0 and not pattern.size:",
+   "new": "if d.space.size > 0 and not pattern.size:"
+  },
+  {
+   "label": "XE-877 an element of an octet string that is no octet taken (X.692 23.9.3)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "raise EcnError(f\"{len(bits)} bits are no whole number of octets\")",
+   "new": "pass"
   }
  ]
 }

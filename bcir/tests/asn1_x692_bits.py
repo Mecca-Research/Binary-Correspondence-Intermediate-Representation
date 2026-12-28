@@ -238,6 +238,8 @@ SCALARS = (
     Coded("22.4.3.3", after("#NUL", f"ENCODING-SPACE {_VARIES} USING r NULL-PATTERN bits:'101'B"),
           (({"v": NULL}, "011 101", {"n": 3, "v": NULL}),),
           unread=(("010 10", "its space of 2 bits does not hold its pattern"), ("100 1010", "its space has 4 units, where 3 hold"))),
+    Coded("23.8.3.2", one("#NUL", f"{_BYTE} NULL-PATTERN bits:''B VALUE-PADDING JUSTIFIED left:0 POST-PADDING one {_FREE}"),
+          ((NULL, "11111111"),)),
     Coded("23.12.3.3", after("#PAD", f"ENCODING-SPACE {_VARIES} USING r PAD-PATTERN bits:'101'B"), (({}, "011 101", {"n": 3}),),
           unread=(("010 10", "its space of 2 bits does not hold its pattern"),)),
     Coded("22.4.3.6", one("#NUL", f"ENCODING-SPACE {_VARIES} DETERMINED BY container USING OUTER NULL-PATTERN bits:'101'B"),
@@ -250,6 +252,10 @@ SCALARS = (
       for text, bits in (("bits:'101'B", "101"), ("bits:'A5'H", "10100101"), ("octets:'A5C'H", "1010010111000000"),
                          ("octets:'101'B", "10100000"), ('char8:"aB"', "0110000101000010"), ('char16:"\u00e9"', "0000000011101001"),
                          ('char32:"\U0001f600"', "00000000000000011111011000000000"), ("any-of-length:3", "000"))),
+    Coded("21.10.1", one("#NUL", "ENCODING-SPACE SIZE 16 NULL-PATTERN octets:'A5C'H"), ((NULL, "10100101 11000000"),)),
+    # 21.10.7, 21.10.9: a pattern of any bits, and one that differs from it
+    Coded("21.10.9", one("#BOOL", "ENCODING-SPACE SIZE 6 VALUE-PADDING JUSTIFIED left:2 PRE-PADDING pattern PATTERN different:any "
+                                  f"POST-PADDING pattern PATTERN any-of-length:2 {_FREE}"), ((True, "11 1 000"),)),
     *(Coded("21.9.1", dock(f"#Load ::= #CONCATENATION {{ a #BOOL, v #Item }} #Item ::= #BOOL #One ::= #BOOL one #One ::= {{ "
                            f"ENCODING-SPACE }} item #Item ::= {{ ALIGNED TO nibble PADDING {how} ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED "
                            f"right:3 PRE-PADDING {how} POST-PADDING {how} {_FREE} }} {_LINE} outer #OUTER ::= {{ PADDING MULTIPLE OF 16 POST-PADDING "
@@ -1127,6 +1133,9 @@ STRINGS = (
     Coded("23.9.4.2 c", text("#OCTETS", _FIXED, "{ BITS-TO-COMPOSITE-BITS }, { BIT-TO-BITS ZERO-PATTERN bits:'1'B ONE-PATTERN "
                              "bits:'0'B }, { COMPOSITE-BITS-TO-BITS }", "(SIZE (1))"), ((b"\x0f", "11110000"),)),
     Coded("22.7.3.6", text("#OCTETS", _ENDED + "container USING OUTER"), ((b"\x01\x02", "00000001 00000010"), (b"", ""))),
+    Coded("23.9.3.5", text("#OCTETS", _ENDED + "container USING OUTER", "{ BITS-TO-BITS SOURCE-LIST { '0'B, 'FF'H } RESULT-LIST { "
+                           "'0000'B, '1111'B } }"), ((b"\xff\xff", "1111 1111"),), ((b"\0", "is not in the list"),),
+          (("1111 0000", "9 bits are no whole number of octets"),)),
     Coded("22.7.3.6", dock("#Load ::= #CONCATENATION { a #BOOL, v #OCTETS } o #OCTETS ::= { ALIGNED TO octet PADDING one "
                            f"REPETITION-ENCODING {{ {_ENDED} container USING OUTER }} }}", "o"),
           (({"a": True, "v": b"\x05"}, "1 1111111 00000101"), ({"a": True, "v": b""}, "1 1111111"))),

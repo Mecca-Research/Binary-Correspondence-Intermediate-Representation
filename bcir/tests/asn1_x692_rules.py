@@ -649,6 +649,7 @@ SYNTAX = (
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE -2 DETERMINED BY container USING f")),
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE -4"), "-4 is no size of a space"),
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE variable"), "'variable' is no size of a space"),
+    Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE 16777216")),
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE 16777217"), "a bound of BCIR's own"),
     # 21.3 to 21.7 with 22.4.2: what tells a size
     Text("22.4.2.2", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f")),
@@ -659,7 +660,7 @@ SYNTAX = (
     Text("22.4.2.2", on("#BOOL", "ENCODING-SPACE USING f"), "ENCODING-SPACE has USING only where it varies"),
     Text("22.4.2.2", on("#BOOL", "ENCODING-SPACE SIZE 8 USING f"), "ENCODING-SPACE has USING only where it varies"),
     Text("22.4.2.2", on("#BOOL", "ENCODING-SPACE SIZE 8 DETERMINED BY container"), "is DETERMINED BY container only where it varies"),
-    Text("21.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY pointer USING f"), "'pointer' stands where one of"),
+    Text("21.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY pointer USING f"), "1:216: 'pointer' stands where one of"),
     Text("21.3.6", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING OUTER"), "OUTER is a container and no field"),
     Text("22.4.2.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f ENCODER-TRANSFORMS {{ {{ INT-TO-INT increment:1 }} }}")),
     Text("22.4.2.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY field-to-be-used USING f "
@@ -685,6 +686,7 @@ SYNTAX = (
          "'middle' is neither left nor right"),
     Text("21.8", on("#BOOL", "ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED left:-1 UNUSED BITS USING f"),
          "-1 stands where a number of 0 or more is needed"),
+    Text("21.8", on("#BOOL", "ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED left:16777216 UNUSED BITS USING f")),
     Text("21.8", on("#BOOL", "ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED left:16777217 UNUSED BITS USING f"),
          "a bound of BCIR's own"),
     Text("21.9", on("#BOOL", "ALIGNED TO octet PADDING encoder-option ENCODING-SPACE")),
@@ -696,7 +698,11 @@ SYNTAX = (
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN char16:\"\U0001f600\""), "a character is beyond those of the type"),
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:1"), "stands where a bstring or an hstring is needed"),
     Text("21.10", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:3")),
+    Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN char16:\"\uffff\"")),
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN any-of-length:0"), "any-of-length has a length of one bit"),
+    Text("21.10", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:16777216")),
+    Text("21.10", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:16777217"),
+         "1:237: any-of-length has a length of one bit"),
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN different:one"), "stands where any is needed"),
     Text("21.10.2", on("#BOOL", "ALIGNED TO octet PADDING pattern PATTERN bits:''B ENCODING-SPACE"),
          "a pattern without a bit stands where"),
@@ -742,6 +748,11 @@ SYNTAX = (
          "a position lies between"),
     Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0 | 65536 } AS number:0"),
          "a position lies between"),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 65535 } AS number:0")),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0 1 } AS number:0"),
+         "'1' stands after an item of a list"),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 80 EXHIBITS HANDLE \"Kind\" AT { 0..63 } AS number:0")),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 80 EXHIBITS HANDLE \"Kind\" AT { 40..44 } AS number:0")),
     Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 80 EXHIBITS HANDLE \"Kind\" AT { 0..64 } AS number:0"), "a bound of BCIR's own"),
     Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 5..2 } AS number:0"),
          "no value lies between 5 and 2"),
@@ -758,6 +769,8 @@ SYNTAX = (
     Text("21.16.1", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0 } AS value:1"), "is no kind of a handle's values"),
     Text("21.16.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0..7 } AS range:{ low 3, high 2 }"),
          "high is 2, and low is 3"),
+    Text("21.16.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0..7 } AS range:{ low 0, high 1 2 }"),
+         "'2' stands after a range"),
     Text("21.16.7", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0..7 } AS "
                        "ranges:{ { low 0, high 3 }, { low 3, high 9 } }"), "two ranges of a handle's values overlap"),
     # 22.1: replacement
@@ -790,6 +803,17 @@ SYNTAX = (
          "e has for its parameters"),
     Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY e", _BOX + " e {< #E >} #Box {< #INT >} ::= box {< #INT >}"),
          "e does not encode #Box {< #E >}"),
+    *(Text("22.1.2.4", linked("IMPORTS #Box, e FROM Shed; a #BOOL ::= { REPLACE STRUCTURE WITH #Box ENCODED BY e }")
+           + also(f"#Box {{< #E >}} ::= #CONCATENATION {{ e #E }} e {{< #E >}} {box} ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH c }} "
+                  "WITH PER-BASIC-UNALIGNED } c #CONCATENATION ::= { ENCODING-SPACE }"), refused)
+      for box, refused in (("#Box {< #E >}", None), ("#Box", "e does not encode #Box {< #E >}"),
+                           ("#Box {< #E (0..1) >}", "e does not encode"), ("#Box {< { #E } >}", "e does not encode"))),
+    Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY e",
+                        _BOX + " e {< #E, #ENCODINGS:S, #ENCODINGS:T >} #Box {< #E >} ::= box {< #E >}"), "e has for its parameters"),
+    Text("22.1.2.2", linked("IMPORTS #Box FROM Shed #Box FROM Lock; a {< #Box >} #BOOL ::= { REPLACE STRUCTURE WITH Shed.#Box ENCODED BY "
+                            "box } box {< #E >} Shed.#Box {< #E >} ::= { ENCODE STRUCTURE { STRUCTURED WITH c } WITH PER-BASIC-UNALIGNED } "
+                            "c #CONCATENATION ::= { ENCODING-SPACE }")
+                     + also("#Box {< #E >} ::= #CONCATENATION { e #E }") + also("#Box {< #E >} ::= #CONCATENATION { e #E }", "Lock")),
     Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Lid ENCODED BY box", _BOX + " #Lid {< #E >} ::= #SEQUENCE { e #E }"),
          "box does not encode #Lid {< #E >}"),
     Text("22.1.2.8", on("#BOOL", "REPLACE STRUCTURE WITH #Box", _BOX), "REPLACE STRUCTURE needs ENCODED BY"),
@@ -837,12 +861,16 @@ SYNTAX = (
          "is DETERMINED BY pattern only where it varies"),
     Text("22.7.2.2", times("REPETITION-SPACE SIZE encoder-option-with-determinant DETERMINED BY pattern"),
          "encoder-option-with-determinant is not told by pattern"),
+    Text("22.7.2.9", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY handle HANDLE \"Kind\" "
+                           "VALUE-PADDING JUSTIFIED left:0 UNUSED BITS USING f")),
     Text("22.7.2.7", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING f")),
     Text("22.7.2.7", times(f"REPLACE COMPONENT WITH #Link REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING more",
                            "#Link {< #E >} ::= #SEQUENCE { e #E, more #BOOL }")),
     Text("22.7.2.7", times(f"REPLACE COMPONENT WITH #Link REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING less",
                            "#Link {< #E >} ::= #SEQUENCE { e #E, more #BOOL }"), "less"),
     Text("22.7.2.7", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING more"), "more"),
+    Text("22.7.2.7", times(f"REPLACE COMPONENT WITH #Link REPETITION-SPACE {_VARIES} DETERMINED BY field-to-be-set USING size",
+                           "#Link {< #E >} ::= #SEQUENCE { e #E, size #INT }"), "no component around this text is called size"),
     Text("22.7.2.3", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING f "
                            "ENCODER-TRANSFORMS { { BOOL-TO-BOOL AS logical:not } }")),
     Text("22.7.2.3", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING f "
@@ -852,7 +880,8 @@ SYNTAX = (
     Text("22.7.2.11", times("REPETITION-SPACE PATTERN bits:'0'B"), "only a repetition that a pattern ends has a PATTERN"),
     Text("22.7.2.11", times(f"REPETITION-SPACE {_VARIES} USING f PATTERN bits:'0'B"),
          "only a repetition that a pattern ends has a PATTERN"),
-    Text("22.7.1.1", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY pattern PATTERN different:any"), "is no different:any"),
+    *(Text("22.7.1.1", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY pattern PATTERN {pattern}"),
+           "is no different:any, and none that its encoder chooses") for pattern in ("different:any", "any-of-length:3")),
     Text("23.14.2.5", times("REPETITION-SPACE SIZE fixed-to-max"), "is not fixed-to-max"),
     Text("23.13.2", on("#REPETITION", "REPETITION-ENCODINGS { { IF fixed-size REPETITION-SPACE }, { REPETITION-SPACE } }")),
     Text("23.13.2", on("#REPETITION", "REPETITION-ENCODINGS { { REPETITION-SPACE }, { IF fixed-size REPETITION-SPACE } }"),
@@ -913,16 +942,26 @@ SYNTAX = (
     Text("23.3.2.3", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN different:any FALSE-PATTERN different:any"), "one of the two patterns at most"),
     Text("21.10.9", on("#BOOL", "ENCODING-SPACE SIZE 1 TRUE-PATTERN different:any FALSE-PATTERN bits:''B"), "no pattern of no bits is another one"),
     Text("21.2.7", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:'0'B"), "TRUE and FALSE have the same pattern"),
+    *(Text("23.3.2.4", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN {one} FALSE-PATTERN {other}"),
+           "a pattern of any bits has another length than the one beside it")
+      for one, other in (("any-of-length:3", "different:any"), ("different:any", "any-of-length:3"))),
     Text("23.3.2.4", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:3 FALSE-PATTERN bits:'101'B"),
          "a pattern of any bits has another length"),
     Text("23.3.2.5", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'1'B"), "one of the two patterns begins the other"),
     Text("23.3.2.5", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'0'B")),
+    *(Text("23.3.2.5", on("#BOOL", f"ENCODING-SPACE TRUE-PATTERN {one} FALSE-PATTERN {other}"), "one of the two patterns begins the other")
+      for one, other in (("any-of-length:3", "bits:'10'B"), ("bits:'10'B", "any-of-length:3"))),
     Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE 8 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'1'B VALUE-PADDING JUSTIFIED left:0 "
                         "UNUSED BITS DETERMINED BY not-needed"), "the patterns do not tell how many there are"),
     Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE 8 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'1'B VALUE-PADDING JUSTIFIED right:0 "
                         "UNUSED BITS DETERMINED BY not-needed")),
     Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE 8 TRUE-PATTERN bits:'01'B FALSE-PATTERN bits:'1'B VALUE-PADDING JUSTIFIED right:0 "
                         "UNUSED BITS DETERMINED BY not-needed"), "the patterns do not tell how many there are"),
+    *(Text("23.3.2.6", on("#BOOL", f"ENCODING-SPACE {_VARIES} MULTIPLE OF {unit} USING f TRUE-PATTERN bits:{one} FALSE-PATTERN "
+                          f"bits:{other} VALUE-PADDING JUSTIFIED left:0 UNUSED BITS DETERMINED BY not-needed"), refused)
+      for unit, one, other, refused in (
+          ("bit", "'1'B", "'10'B", None), ("2", "'10'B", "'1000'B", None), ("2", "'1'B", "'10'B", "the patterns do not tell"),
+          ("2", "'10'B", "'1'B", "the patterns do not tell"), ("nibble", "'1'B", "'10'B", "the patterns do not tell"))),
     # 23.6 and 23.7: integers
     Text("23.6.2.2", on("#INT", "ENCODINGS { { IF bounded-with-negatives ENCODING-SPACE SIZE fixed-to-max }, { ENCODING-SPACE SIZE 64 } }")),
     Text("23.6.2.3", on("#INT", "ENCODINGS { { ELSE ENCODING-SPACE SIZE 64 }, { ENCODING-SPACE SIZE 32 } }"),
@@ -932,6 +971,8 @@ SYNTAX = (
          "fixed-to-max }, c } >} c #CONDITIONAL-INT ::= { ENCODING-SPACE SIZE 16 }"),
     Text("23.6.2.2", "a {< #CONDITIONAL-INT:o >} #INT ::= { ENCODING o } b #INT ::= a {< { c, c } >} c #CONDITIONAL-INT ::= "
          "{ ENCODING-SPACE SIZE 16 }", "o"),
+    Text("23.6.2.2", "a {< #CONDITIONAL-INT:o >} #INT ::= { ENCODINGS o } b #INT ::= a {< c >} c #CONDITIONAL-INT ::= "
+         "{ ENCODING-SPACE SIZE 16 }", "a list of encoding objects is needed"),
     Text("23.7.2.7", whole("IF semi-bounded-without-negatives ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT subtract:lower-bound } }")),
     Text("23.7.2.7", whole("ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT subtract:lower-bound } }"), "subtract:lower-bound is the first transform"),
     Text("23.7.2.7", whole("IF semi-bounded-without-negatives ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT increment:1 }, "
@@ -951,6 +992,7 @@ SYNTAX = (
     Text("23.12.1", on("#PAD", "ENCODING-SPACE SIZE 8 PAD-PATTERN different:any"), "the only pattern here is no different:any"),
     Text("23.12.2.2", on("#PAD", "ENCODING-SPACE SIZE 8"), "a pad of a given size has a pattern with a bit in it"),
     Text("23.12.2.2", on("#PAD", "ENCODING-SPACE")),
+    Text("23.12.2.2", on("#PAD", "ENCODING-SPACE SIZE fixed-to-max")),
     # 23.10 and 23.15: open types and tags
     Text("23.10.3", on("#OPEN-TYPE", f"ENCODING-SPACE {_VARIES} USING f ENCODED WITH DER UNKNOWN IS #OCTETS ENCODED WITH DER")),
     Text("23.10.3", on("#OPEN-TYPE", "ENCODING-SPACE UNKNOWN IS #OCTETS")),
@@ -965,15 +1007,18 @@ SYNTAX = (
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT multiply:2")),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT increment:0"), "increment has a number of 1 or more"),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT multiply:1"), "multiply has a number of 2 or more"),
+    Text("24.3.1", on("#TRANSFORM", "INT-TO-INT increment:" + "9" * 4000)),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT increment:" + "9" * 4001), "a number has 4000 digits at most"),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT square:2"), "'square' is no operation of INT-TO-INT"),
     Text("24.3.10", on("#TRANSFORM", "INT-TO-INT mapping:{ { source { 1, 2 }, result 9 }, { source { 3 }, result -1 } }")),
+    Text("24.3.10", on("#TRANSFORM", "INT-TO-INT mapping:{ { source { 1 }, result 5 6 } }"), "'6' stands after a pair of the mapping"),
     Text("24.3.10", on("#TRANSFORM", "INT-TO-INT mapping:{ { source { 1, 2 }, result 9 }, { source { 2 }, result 8 } }"),
          "a number is in two sources of the mapping"),
     Text("24.4.1", on("#TRANSFORM", "BOOL-TO-BOOL")),
     Text("24.4.1", on("#TRANSFORM", "BOOL-TO-BOOL AS logical:and"), "stands where not is needed"),
     Text("24.6.4", on("#TRANSFORM", "INT-TO-BOOL TRUE-IS { 1 | 5..9 } FALSE-IS { 0 }")),
     Text("24.6.4", on("#TRANSFORM", "INT-TO-BOOL AS zero-true TRUE-IS { 0 }"), "AS excludes TRUE-IS and FALSE-IS"),
+    Text("24.6.4", on("#TRANSFORM", "INT-TO-BOOL AS zero-true FALSE-IS { 1 }"), "AS excludes TRUE-IS and FALSE-IS"),
     Text("24.6.8", on("#TRANSFORM", "INT-TO-BOOL TRUE-IS { 1..5 } FALSE-IS { 5 }"), "a number is in TRUE-IS and in FALSE-IS"),
     Text("24.7.1", on("#TRANSFORM", "INT-TO-CHARS SIZE fixed-to-max PLUS-SIGN TRUE PADDING spaces")),
     Text("24.7.1", on("#TRANSFORM", "INT-TO-CHARS SIZE -2"), "-2 is no size of a result"),
@@ -984,13 +1029,21 @@ SYNTAX = (
     Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {1, 2, 3} } BITS-LIST { '0'B }"), "is a tuple or a quadruple"),
     Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {8, 0} } BITS-LIST { '0'B }"), "is a tuple or a quadruple"),
     Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {0, 0, 216, 0} } BITS-LIST { '0'B }"), "there is no character at this place"),
+    Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {0, 0, 223, 255} } BITS-LIST { '0'B }"), "there is no character at this place"),
+    Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {0, 17, 0, 0} } BITS-LIST { '0'B }"), "there is no character at this place"),
+    Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {7, 15}, {0, 0, 215, 255}, {0, 0, 224, 0}, {0, 16, 255, 255} } "
+                       "BITS-LIST { '00'B, '01'B, '10'B, '11'B }")),
     Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { \"a\", \"b\" } BITS-LIST { '0'B }"), "as many characters as bitstrings"),
     Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped"), "as many characters as bitstrings"),
+    Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { \"a\" }"), "as many characters as bitstrings"),
+    Text("24.11.6", on("#TRANSFORM", "BITS-TO-CHAR AS mapped BITS-LIST { '0'B }"), "as many characters as bitstrings"),
     Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { \"a\", \"a\" } BITS-LIST { '0'B, '1'B }"), "an item stands twice in a list"),
     Text("24.11.6", on("#TRANSFORM", "BITS-TO-CHAR AS mapped BITS-LIST { '0'B, '1'B } CHAR-LIST { \"a\", \"b\" }")),
     Text("24.11.6", on("#TRANSFORM", "BITS-TO-CHAR AS mapped BITS-LIST { '0'B, '0'B } CHAR-LIST { \"a\", \"b\" }"), "an item stands twice in a list"),
     Text("24.12.6", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN different:any ONE-PATTERN different:any"), "one of the two patterns at most"),
-    Text("24.12.7", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN any-of-length:2"), "a bit does not become any-of-length"),
+    *(Text("24.12.7", on("#TRANSFORM", f"BIT-TO-BITS {patterns}"), "a bit does not become any-of-length")
+      for patterns in ("ZERO-PATTERN any-of-length:2", "ONE-PATTERN any-of-length:2",
+                       "ZERO-PATTERN different:any ONE-PATTERN any-of-length:2", "ZERO-PATTERN any-of-length:2 ONE-PATTERN different:any")),
     Text("24.12.9", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN bits:'1'B"), "one of the two patterns begins the other one"),
     Text("24.12.9", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN bits:'0'B ONE-PATTERN bits:'01'B"), "one of the two patterns begins the other one"),
     Text("24.13.7", on("#TRANSFORM", "BITS-TO-BITS SOURCE-LIST { '0'B, '1'B } RESULT-LIST { '1'B, '1'B }")),
@@ -1252,6 +1305,7 @@ TRANSFORMS = (
          (("0", "n"), ("1", "y")), refused=(("00", "is not in the list"),)),
     Turn("24.12.8", "{ BIT-TO-BITS ZERO-PATTERN bits:'01'B ONE-PATTERN bits:'10'B }", "bit", (("0", "01"), ("1", "10")),
          none=("11",)),
+    Turn("24.12.6", "{ BIT-TO-BITS ZERO-PATTERN different:any ONE-PATTERN bits:'110'B }", "bit", (("0", "001"), ("1", "110"))),
     Turn("24.12.6", "{ BIT-TO-BITS ZERO-PATTERN bits:'110'B ONE-PATTERN different:any }", "bit",
          (("0", "110"), ("1", "001"))),
     Turn("24.13.8", "{ BITS-TO-BITS SOURCE-LIST { '0'B, '1'B, '00'B } RESULT-LIST { '1'B, '01'B, '00'B } }", "bitstring",

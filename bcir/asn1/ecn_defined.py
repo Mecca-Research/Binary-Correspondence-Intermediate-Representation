@@ -431,7 +431,7 @@ def _holds(test: str, comparison: str, number: int, low: int | None, high: int |
         "ub-with-zero-lb": not low and high is not None,
         "no-ub-with-non-zero-lb": bool(low) and high is None,
         "ub-with-non-zero-lb": bool(low) and high is not None,
-        "fixed-size": high is not None and (low or 0) == high,
+        "fixed-size": low == high,
     }[test]
 
 
@@ -572,9 +572,7 @@ class _Reader:
 
     def _positions(self, c: Cursor) -> tuple[int, ...]:
         ranges = self._set(c)
-        if ranges[0][0] < 0 or any(high > MAX_POSITION for _, high in ranges):
-            raise c.fail(f"a position lies between 0 and {MAX_POSITION}")
-        if any(low < 0 for low, _ in ranges):
+        if any(low < 0 or high > MAX_POSITION for low, high in ranges):
             raise c.fail(f"a position lies between 0 and {MAX_POSITION}")
         if sum(high - low + 1 for low, high in ranges) > MAX_HANDLE:
             raise c.fail(
@@ -909,9 +907,10 @@ class _Reader:
             )
         if "stop" in got and (determinant is None or determinant.by != PATTERN):
             raise self.fail("only a repetition that a pattern ends has a PATTERN (X.692 22.7.2.11)")
-        if isinstance(got.get("stop"), Pattern) and got["stop"].other:
+        if got.get("stop", Pattern()).bits is None:  # nor could a decoder know it
             raise self.fail(
-                "the pattern that ends a repetition is no different:any (X.692 22.7.1.1)"
+                "the pattern that ends a repetition is no different:any, and none that its encoder chooses "
+                "(X.692 22.7.1.1, 21.10.8, 22.7.4.9)"
             )
         return Space(size, unit, determinant)
 
@@ -976,7 +975,7 @@ class _Reader:
                 "the conditions that compare come first, and each of them, and no other, has a comparison "
                 "(X.692 21.11.5, 21.13.5, 23.7.2.2, 23.14.2.1)"
             )
-        filled = (*compared, *((("", 0),) * (len(tests) - len(compared))))
+        filled = (*compared, *[("", 0)] * len(tests))
         return tuple((test, *with_) for test, with_ in zip(tests, filled))
 
     def swap(self, second: bool = False) -> Swap:
@@ -986,7 +985,7 @@ class _Reader:
         if len(words) != 1:
             raise self.fail("REPLACE says one thing that it replaces before WITH (X.692 22.1.2.1)")
         what = "optionals" if second else words[0]
-        structure = self.definition(got["swap" + last], "class")
+        structure = self.definition(got["swap" + last])
         home, one = structure
         if one.parameters is None or [p.governor for p in one.parameters] != [None]:
             raise self.fail(
@@ -995,7 +994,7 @@ class _Reader:
         encoding = got.get("swap-by" + last)
         head = got.get("head" + last)
         if encoding is not None:
-            encoding = self.definition(encoding, "object")
+            encoding = self.definition(encoding)
             self.encodes(encoding, structure, head is not None)
         elif what == "structure":
             raise self.fail("REPLACE STRUCTURE needs ENCODED BY (X.692 22.1.2.8)")
@@ -1005,7 +1004,7 @@ class _Reader:
                 raise self.fail("REPLACE STRUCTURE has no INSERT AT HEAD (X.692 22.1.2.8)")
         return Swap(what, structure, encoding, head)
 
-    def definition(self, ref: Ref, kind: str) -> tuple:
+    def definition(self, ref: Ref) -> tuple:
         """The module and the assignment that a name alone means, its parameters being given later."""
         if ref.actuals is not None:
             raise self.fail(
@@ -1014,7 +1013,7 @@ class _Reader:
         found = None
         if ref.module is not None or ref.name not in self.scope.env:
             found = self.module.found(ref)
-        if not isinstance(found, tuple) or found[1].kind != kind:
+        if not isinstance(found, tuple):
             raise self.fail(f"{ref.name} is no parameterized definition (X.692 22.1.2.2, 22.1.2.4)")
         return found
 
@@ -1074,7 +1073,7 @@ def _word(c: Cursor, name: str) -> None:
 def _chained(transforms, source: str, result: str, reversible: bool, **known) -> None:
     """That a list of transforms begins with a source of this kind and ends with a result of that one, if it says so."""
     out = chain(transforms, Source(Kind(source), **known), reversible).result
-    if result and (out.name != result or out.many):
+    if result and out.name != result:
         raise EcnError(
             f"the transforms give {out}, where {Kind(result)} is needed (X.692 24.2.4.2)"
         )
@@ -1085,7 +1084,7 @@ def _chained(transforms, source: str, result: str, reversible: bool, **known) ->
 
 def _bounds_of(condition) -> tuple[bool, bool]:
     """Whether the condition leaves only classes with a lower bound, and with an upper one."""
-    found = [_COMPARED.get(t) or _RANGES.get(t) or _COUNTS[t] for t, _, _ in condition]
+    found = [_COMPARED.get(t) or _RANGES[t] for t, _, _ in condition]
     return any(low for low, _ in found), any(high for _, high in found)
 
 
@@ -1126,7 +1125,7 @@ def _string(r: _Reader, category: str) -> Defined:
         source = {"bitstring": Kind("bit"), "octetstring": Kind("bitstring", size=8)}
         kind = source.get(category, Kind("character"))
         out = chain(transforms, Source(kind, alphabet="01")).result
-        if out.name != "bitstring" or not out.delimited:
+        if not out.delimited:
             raise r.fail(
                 f"the transforms give {out}, and no bitstring whose end can be told "
                 f"(X.692 23.2.3.5, 23.4.3.5, 23.9.3.5)"
@@ -1202,7 +1201,7 @@ def _boolean(r: _Reader, d: Defined) -> Defined:
     if d.pads is not None and d.pads.unused.by == NOT_NEEDED:
         unit = d.space.unit
         exact = d.space.varies and not (true.size % unit or false.size % unit)
-        if not (exact or true.size == false.size or _apart(true, false, not d.pads.left)):
+        if not (exact or _apart(true, false, not d.pads.left)):
             raise r.fail(
                 "the unused bits have to be told: the patterns do not tell how many there are (X.692 23.3.2.6)"
             )
@@ -1274,11 +1273,10 @@ def _repetition(r: _Reader, d: Defined) -> Defined:
     """#CONDITIONAL-REPETITION (23.14.2)."""
     if d.space.size == FIXED_TO_MAX:
         raise r.fail("the space of a repetition is not fixed-to-max (X.692 23.14.2.5)")
-    stop = r.got.get("stop", Pattern())
     return replace(
         d,
         condition=r.condition(),
-        stop=stop.bits or "0" * stop.length,
+        stop=r.got.get("stop", Pattern()).bits,
         aligned=r.got.get("alignment") == "aligned",
     )
 
@@ -1470,7 +1468,7 @@ def _read(obj: Obj) -> Defined:
 
 def _whole_replacement(r: _Reader, syntax: tuple, c: Cursor, category: str) -> Defined | None:
     """The definition of an object that replaces the whole structure, which says nothing else (22.1.1.7 a)."""
-    at = next((i for i, p in enumerate(syntax) if isinstance(p, tuple) and p[0] == "REPLACE"), None)
+    at = next((i for i, p in enumerate(syntax) if p[0] == "REPLACE"), None)
     if at is None:
         return None
     r.fill(syntax[: at + 1], c)
@@ -1484,7 +1482,6 @@ def _whole_replacement(r: _Reader, syntax: tuple, c: Cursor, category: str) -> D
             )
         return Defined(category, condition=condition, replace=(swap,))
     c.i = 0
-    r.got.clear()
     return None
 
 

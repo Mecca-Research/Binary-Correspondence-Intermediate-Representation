@@ -1807,15 +1807,15 @@
    "label": "XE-255 a position below zero in a range (22.9.1.6)",
    "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "        if ranges[0][0] < 0 or any(high > MAX_POSITION for _, high in ranges):\n            raise c.fail(f\"a position lies between 0 and {MAX_POSITION}\")\n",
-   "new": "        if ranges[0][0] < 0 or any(high > MAX_POSITION for _, high in ranges):\n            pass\n"
+   "old": "if any(low < 0 or high > MAX_POSITION for low, high in ranges):",
+   "new": "if ranges[0][0] >= 0 and any(low < 0 or high > MAX_POSITION for low, high in ranges):"
   },
   {
    "label": "XE-256 a position below zero in a list (22.9.1.6)",
    "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "        if any(low < 0 for low, _ in ranges):\n            raise c.fail(f\"a position lies between 0 and {MAX_POSITION}\")\n",
-   "new": "        if any(low < 0 for low, _ in ranges):\n            pass\n"
+   "old": "if any(low < 0 or high > MAX_POSITION for low, high in ranges):",
+   "new": "if ranges[0][0] < 0 or any(high > MAX_POSITION for low, high in ranges):"
   },
   {
    "label": "XE-257 a handle of more bits than BCIR takes (BCIR's bound)",
@@ -2045,8 +2045,8 @@
    "label": "XE-289 different:any at the end of a repetition (22.7.1.1)",
    "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "            raise self.fail(\n                \"the pattern that ends a repetition is no different:any (X.692 22.7.1.1)\"\n            )\n",
-   "new": "            pass\n"
+   "old": "if got.get(\"stop\", Pattern()).bits is None:",
+   "new": "if got.get(\"stop\", Pattern()).length:"
   },
   {
    "label": "XE-290 tag:any for the handle of what is no tag (22.9.1.9)",
@@ -2178,7 +2178,7 @@
    "label": "XE-308 transforms that end in the wrong kind (24.2.4.2)",
    "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "    if result and (out.name != result or out.many):\n        raise EcnError(\n            f\"the transforms give {out}, where {Kind(result)} is needed (X.692 24.2.4.2)\"\n        )\n",
+   "old": "    if result and out.name != result:\n        raise EcnError(\n            f\"the transforms give {out}, where {Kind(result)} is needed (X.692 24.2.4.2)\"\n        )\n",
    "new": ""
   },
   {
@@ -2579,6 +2579,293 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "            made.append(Row(cells, names, notations))\n",
    "new": "            made.append(Row(cells, names))\n"
+  },
+  {
+   "label": "XE-832 the item behind a word that may be left out lost where it is no value of it",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                    c.i -= 1\n",
+   "new": ""
+  },
+  {
+   "label": "XE-833 a space of BCIR's greatest number of units refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if value > MAX_BITS:",
+   "new": "if value >= MAX_BITS:"
+  },
+  {
+   "label": "XE-834 an item of a list taken with something behind it",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            part.finish(\"an item of a list\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-835 the last position of a handle refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "low < 0 or high > MAX_POSITION for",
+   "new": "low < 0 or high >= MAX_POSITION for"
+  },
+  {
+   "label": "XE-836 a handle of 64 bits refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "sum(high - low + 1 for low, high in ranges) > MAX_HANDLE",
+   "new": "sum(high - low + 1 for low, high in ranges) >= MAX_HANDLE"
+  },
+  {
+   "label": "XE-837 the bits of a handle counted by where they stand",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "sum(high - low + 1 for low, high in ranges) > MAX_HANDLE",
+   "new": "sum(high + low + 1 for low, high in ranges) > MAX_HANDLE"
+  },
+  {
+   "label": "XE-838 a range taken with something behind it",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        inner.finish(\"a range\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-839 the greatest number of bits set aside refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if aside > MAX_BITS:",
+   "new": "if aside >= MAX_BITS:"
+  },
+  {
+   "label": "XE-840 the last character of a kind of string refused in a pattern (X.692 21.10.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if any(ord(ch) > most for ch in text):",
+   "new": "if any(ord(ch) >= most for ch in text):"
+  },
+  {
+   "label": "XE-841 a pattern of BCIR's greatest length refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if not 0 < length <= MAX_BITS:",
+   "new": "if not 0 < length < MAX_BITS:"
+  },
+  {
+   "label": "XE-842 the last place of a character's tuple refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "any(n > most for n, most in zip(numbers, shape))",
+   "new": "any(n >= most for n, most in zip(numbers, shape))"
+  },
+  {
+   "label": "XE-843 the last character of ISO 10646 refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:",
+   "new": "if code >= 0x10FFFF or 0xD800 <= code <= 0xDFFF:"
+  },
+  {
+   "label": "XE-844 the last surrogate taken for a character",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:",
+   "new": "if code > 0x10FFFF or 0xD800 <= code < 0xDFFF:"
+  },
+  {
+   "label": "XE-845 a character behind the last one of ISO 10646 taken",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:",
+   "new": "if 0xD800 <= code <= 0xDFFF:"
+  },
+  {
+   "label": "XE-846 a pair of a mapping taken with something behind it (X.692 24.3.10)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        inner.finish(\"a pair of the mapping\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-847 unused bits that a handle tells asked for a determinant",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "and by != HANDLE and not prefix:",
+   "new": "and by != HANDLE:"
+  },
+  {
+   "label": "XE-848 fields within an element looked at where no flag stands there (X.692 22.7.2.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if got.get(\"by\") in (FLAG_SET, FLAG_USED) and got.get(\"components\")",
+   "new": "if got.get(\"components\")"
+  },
+  {
+   "label": "XE-849 a structure named with its module taken for the dummy of the same name (X.692 C.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if ref.module is not None or ref.name not in self.scope.env:",
+   "new": "if ref.name not in self.scope.env:"
+  },
+  {
+   "label": "XE-850 an ENCODED BY object with two parameters for the set (X.692 22.1.2.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            or kinds.count(\"ENCODINGS\") > 1\n",
+   "new": ""
+  },
+  {
+   "label": "XE-851 the governor of an ENCODED BY object without actual parameters no rule at all",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "given = governor.actuals or ()",
+   "new": "given = governor.actuals"
+  },
+  {
+   "label": "XE-852 the first of several items taken for the one actual parameter",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "return items[0].text if len(items) == 1 and isinstance(items[0], Atom) else",
+   "new": "return items[0].text if isinstance(items[0], Atom) else"
+  },
+  {
+   "label": "XE-853 a group taken for the name of an actual parameter",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "return items[0].text if len(items) == 1 and isinstance(items[0], Atom) else",
+   "new": "return items[0].text if len(items) == 1 else"
+  },
+  {
+   "label": "XE-854 a number of 4000 digits refused",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if len(text) > 4000:",
+   "new": "if len(text) >= 4000:"
+  },
+  {
+   "label": "XE-855 a pattern for TRUE that differs from one of any bits no rule at all (X.692 21.10.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "true = Pattern(beside.bits and _turned(beside.bits), beside.length, True)",
+   "new": "true = Pattern(_turned(beside.bits), beside.length, True)"
+  },
+  {
+   "label": "XE-856 a pattern for FALSE that differs from one of any bits no rule at all (X.692 21.10.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "false = Pattern(beside.bits and _turned(beside.bits), beside.length, True)",
+   "new": "false = Pattern(_turned(beside.bits), beside.length, True)"
+  },
+  {
+   "label": "XE-857 an object taken where a set is the actual parameter",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if not isinstance(found, tuple):",
+   "new": "if False:"
+  },
+  {
+   "label": "XE-858 the patterns of a boolean in a space of whole units though their sizes are none (X.692 23.3.2.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "exact = d.space.varies and not (true.size % unit or false.size % unit)",
+   "new": "exact = d.space.varies"
+  },
+  {
+   "label": "XE-859 a pattern for TRUE of no whole number of units taken to tell the unused bits (X.692 23.3.2.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "not (true.size % unit or false.size % unit)",
+   "new": "not false.size % unit"
+  },
+  {
+   "label": "XE-860 a pattern for FALSE of no whole number of units taken to tell the unused bits (X.692 23.3.2.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "not (true.size % unit or false.size % unit)",
+   "new": "not true.size % unit"
+  },
+  {
+   "label": "XE-861 a pattern for TRUE of any bits compared with the other one (X.692 23.3.2.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if one.bits is None or other.bits is None:",
+   "new": "if other.bits is None:"
+  },
+  {
+   "label": "XE-862 a pattern for FALSE of any bits compared with the other one (X.692 23.3.2.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if one.bits is None or other.bits is None:",
+   "new": "if one.bits is None:"
+  },
+  {
+   "label": "XE-863 a pad without a pattern refused where the size fits its bits (X.692 23.12.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if d.category == \"pad\" and d.space.size > 0 and not pattern.size:",
+   "new": "if d.category == \"pad\" and d.space.size >= 0 and not pattern.size:"
+  },
+  {
+   "label": "XE-864 a repetition ended by a pattern that its encoder chooses (X.692 21.10.8, 22.7.4.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if got.get(\"stop\", Pattern()).bits is None:",
+   "new": "if got.get(\"stop\", Pattern()).other:"
+  },
+  {
+   "label": "XE-865 a mapped transform without characters no rule at all (X.692 24.11.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if chars is None or codes is None or len(chars) != len(codes):",
+   "new": "if codes is None or len(chars) != len(codes):"
+  },
+  {
+   "label": "XE-866 a mapped transform without bitstrings no rule at all (X.692 24.10.10)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if chars is None or codes is None or len(chars) != len(codes):",
+   "new": "if chars is None or len(chars) != len(codes):"
+  },
+  {
+   "label": "XE-867 AS taken beside FALSE-IS (X.692 24.6.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if how and (true or false):",
+   "new": "if how and true:"
+  },
+  {
+   "label": "XE-868 a bit that is different:any with the bits of the other one (X.692 24.12.6)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "zero = Pattern(one.bits and _turned(one.bits))",
+   "new": "zero = Pattern(one.bits)"
+  },
+  {
+   "label": "XE-869 a zero that differs from any bits no rule at all (X.692 24.12.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "zero = Pattern(one.bits and _turned(one.bits))",
+   "new": "zero = Pattern(_turned(one.bits))"
+  },
+  {
+   "label": "XE-870 a one that differs from any bits no rule at all (X.692 24.12.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "one = Pattern(zero.bits and _turned(zero.bits))",
+   "new": "one = Pattern(_turned(zero.bits))"
+  },
+  {
+   "label": "XE-871 a one of any bits taken (X.692 24.12.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if zero.bits is None or one.bits is None:",
+   "new": "if zero.bits is None:"
+  },
+  {
+   "label": "XE-872 an object given for a list taken for a dummy that nobody gave (X.692 B.16)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "if isinstance(held, Obj) and held.tree is None:",
+   "new": "if isinstance(held, Obj):"
   }
  ]
 }
