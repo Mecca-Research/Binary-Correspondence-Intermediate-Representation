@@ -85,6 +85,7 @@ from .schema import (
     Set,
     SetOf,
     additions_violation,
+    contents_rule,
     default_told,
     flat_components,
     has_open_default,
@@ -716,11 +717,7 @@ class _Walk:
     def contained(self, kind: Primitive, value, path: str, around: Enclosing | None) -> None:
         """X.682 §11.4: the string IS an encoding of `contains`, by the rules it is written with, or by
         those that ENCODED BY names (§11.6)."""
-        rule = self.rule.contents or self.rule
-        if kind.encoded_by is not None:
-            from .contents import named
-
-            rule = named(kind.encoded_by)
+        rule = contents_rule(kind, self.rule)
         if isinstance(value, Contained):
             inner = value.value
         elif rule is None:
@@ -1131,9 +1128,12 @@ def same_value(kind: Asn1Type, a, b, rule: Carrier = DER) -> bool:
 
 
 def _form(kind: Asn1Type, value, rule: Carrier) -> tuple | None:
-    """`canonical` of `value`, None where it has no such form, which is then no value of `kind`."""
+    """`canonical` of `value`, None where it has no such form, which is then no value of `kind`. How much stack is left
+    says nothing of the value: that it is not enough for it goes on to who asked (`schema.one_message`)."""
     try:
         return (canonical(kind, value, rule),)
+    except RecursionError:
+        raise
     except Exception:  # noqa: BLE001 -- what cannot be compared is not one value with another
         return None
 

@@ -465,6 +465,14 @@ _NO_TEXT = (
 #: Two DURATIONs each: a week is not seven days, nor one half as exact as fifty hundredths (X.680 38.2.3).
 _TWO = (("P1W", "P7D"), ("PT1.5S", "PT1.50S"), ("P1Y", "P1Y0M"), ("PT60S", "PT1M"))
 
+#: A leap second and the second after it, which are two by every clock.
+_LEAPS = (
+    ("20161231235960Z", "20170101000000Z"),
+    ("20161231235960.5Z", "20170101000000.5Z"),
+    ("20170101005960+0100", "20170101000000Z"),
+    ("20161231185960-05", "20161231190000-05"),
+)
+
 
 def _type(body: str, name: str = "T"):
     source = f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN {body} END"
@@ -516,6 +524,8 @@ def test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it():
             sent = _sent(GENERALIZED, text, rule)
             _refused(decoded, GENERALIZED, sent, rule)
             assert decoded(GENERALIZED, sent, basic) == text, (rule, text)
+    for leap, after in _LEAPS:
+        assert not same_value(GENERALIZED, leap, after), (leap, after)
     for one, other in _TWO:
         assert not same_value(DURATION, one, other), (one, other)
         for rule in _RULES:
@@ -633,6 +643,7 @@ def modules(count: int, seed: int) -> list[str]:
     pairs = [(of, a, b) for of, *texts in _TEXTS for a in texts for b in (texts[0], texts[-1])]
     pairs += [(GENERALIZED, text, "20261228120000Z") for text, _why in _NO_TEXT]
     pairs += [(DURATION, one, other) for one, other in _TWO]
+    pairs += [(GENERALIZED, leap, after) for leap, after in _LEAPS]
     for of in (GENERALIZED, UTC) * (count // 4):
         text, shown = _random_text(of, rng)
         pairs += [(of, text, shown), (of, text, _random_text(of, rng)[0])]

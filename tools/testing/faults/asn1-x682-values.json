@@ -271,15 +271,15 @@
    "label": "TV-33 a string by its own rules written in the DER of its value",
    "expects": "test_encoded_by_names_the_rules_whatever_the_string_is_encoded_with",
    "path": "bcir/asn1/schema.py",
-   "old": "    return _as_string(kind, (own.written or own.encode)(kind.contains, value.value))\n",
-   "new": "    return _as_string(kind, own.encode(kind.contains, value.value))\n"
+   "old": "    if own.written is None:\n        return _as_string(kind, own.encode(",
+   "new": "    if True:\n        return _as_string(kind, own.encode("
   },
   {
    "label": "TV-34 rules that BCIR has not taken for the string's own",
    "expects": "test_encoded_by_rules_bcir_has_not_leaves_the_octets",
    "path": "bcir/asn1/schema.py",
-   "old": "    own = _contents_rule(kind, rule)\n    if own is None:\n        raise Asn1Error(\n",
-   "new": "    own = _contents_rule(kind, rule) or rule\n    if own is None:\n        raise Asn1Error(\n"
+   "old": "    own = contents_rule(kind, rule)\n    if own is None:\n        raise Asn1Error(\n",
+   "new": "    own = contents_rule(kind, rule) or rule\n    if own is None:\n        raise Asn1Error(\n"
   },
   {
    "label": "TV-35 no rules by object identifier but those of octets",
@@ -411,8 +411,8 @@
    "label": "TV-53 the checker reads a string by the rule around it",
    "expects": "test_a_value_is_held_to_the_rows_its_related_components_select",
    "path": "bcir/asn1/admit.py",
-   "old": "            rule = named(kind.encoded_by)\n",
-   "new": "            pass\n"
+   "old": "        rule = contents_rule(kind, self.rule)\n",
+   "new": "        rule = self.rule.contents or self.rule\n"
   },
   {
    "label": "TV-54 the checker reads what is in a string without what is around it",
@@ -551,7 +551,7 @@
    "label": "TV-73 the generator writes in a string by the rule around it",
    "expects": "test_a_generated_values_octets_are_those_of_the_rule_asked_for",
    "path": "bcir/asn1/generate.py",
-   "old": "            outside, self.rule = self.rule, _contents_rule(kind, self.rule) or self.rule\n",
+   "old": "            outside, self.rule = self.rule, contents_rule(kind, self.rule) or self.rule\n",
    "new": "            outside = self.rule\n"
   },
   {

@@ -1656,6 +1656,13 @@ def _decode_components(
     return out, later
 
 
+def _encode_complete(kind, value, variant: PerVariant, rules: PerRules) -> bytes:
+    """The complete PER encoding of a value of `kind` (X.691 11.1)."""
+    writer = BitWriter(variant)
+    _encode(writer, kind, value, rules)
+    return writer.to_bytes()
+
+
 def _decode_complete(octets: bytes, kind, variant: PerVariant, rules: PerRules):
     """`octets` as one complete PER encoding of `kind` (X.691 11.1), as an open type holds it."""
     reader = BitReader(octets, variant)
@@ -1949,6 +1956,7 @@ def _decode(reader: BitReader, kind: Asn1Type, rules: PerRules):
     raise Asn1Error(f"PER: no decoding for schema type {type(kind).__name__}")
 
 
+@one_message
 def encode_per(
     kind: Asn1Type,
     value,
@@ -1957,11 +1965,10 @@ def encode_per(
     rules: PerRules = PerRules.CANONICAL,
 ) -> bytes:
     """Encode `value` as a complete PER encoding of `kind` (§11.1)."""
-    writer = BitWriter(variant)
-    _encode(writer, kind, value, rules)
-    return writer.to_bytes()
+    return _encode_complete(kind, value, variant, rules)
 
 
+@one_message
 def decode_per(
     data: bytes,
     kind: Asn1Type,
@@ -1979,18 +1986,14 @@ def decode_per(
     if not isinstance(data, (bytes, bytearray)):
         raise Asn1Error("PER: expected bytes")
     reader = BitReader(bytes(data), variant)
-
-    def message():
-        value = _decode(reader, kind, rules)
-        _check_complete(reader, bytes(data), "PER")
-        return finished(kind, value, carrier(variant, rules))
-
-    return one_message(message)
+    value = _decode(reader, kind, rules)
+    _check_complete(reader, bytes(data), "PER")
+    return finished(kind, value, carrier(variant, rules))
 
 
 def _as_carrier(variant: PerVariant, rules: PerRules) -> Carrier:
     def encode(kind, value) -> bytes:
-        return encode_per(kind, value, variant=variant, rules=rules)
+        return _encode_complete(kind, value, variant, rules)
 
     def decode(kind, octets: bytes):
         return in_message(_decode_complete, octets, kind, variant, rules)

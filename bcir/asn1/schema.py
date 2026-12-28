@@ -77,6 +77,62 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
         _RECURSION_LEVEL.reset(token)
 
 
+class _Message:
+    """The message that is being written or read: what all that is in it has taken of a bound together."""
+
+    __slots__ = ("empty", "inner", "texts")
+
+    def __init__(self) -> None:
+        #: The list elements and the characters that took no bits of it (`empty_element`).
+        self.empty = 0
+        #: The texts being written now that strings contain, each a part of the one before, and how many octets
+        #: those have had that were a part of another (`text_within`).
+        self.texts = self.inner = 0
+
+
+_MESSAGE: contextvars.ContextVar = contextvars.ContextVar("bcir_asn1_message", default=None)
+
+
+def in_message(fn, *args, **kwargs):
+    """`fn(*args, **kwargs)`, which writes or reads a value inside another's encoding, within the message that
+    is being written or read; and where there is none, a type's own method having been called, within one of
+    its own."""
+    if _MESSAGE.get() is not None:
+        return fn(*args, **kwargs)
+    token = _MESSAGE.set(_Message())
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _MESSAGE.reset(token)
+
+
+def one_message(fn):
+    """`fn`, which writes or reads a whole message, as its callers have it. All that is in the message is under
+    one set of bounds (`_Message`), and one that nests deeper than the interpreter's stack has room for is
+    refused by name.
+
+    How much room there is depends on where the call comes from, and on nothing in the message: a
+    `RecursionError` says nothing of a value. So no handler on its way may take it for an answer, as
+    `holds_default` takes a refusal, or what a decoder gives would depend on its caller; and it becomes a
+    refusal here alone, where all of the message is undone. Within a message `fn` is the codec of a value in
+    it and lets it pass, as a type's own `encode` and `decode` do, of which the codecs are made."""
+
+    @functools.wraps(fn)
+    def called(*args, **kwargs):
+        if _MESSAGE.get() is not None:
+            return fn(*args, **kwargs)
+        try:
+            return in_message(fn, *args, **kwargs)
+        except RecursionError:
+            names = [each.name for each in (*args, *kwargs.values()) if isinstance(each, Asn1Type)]
+            raise Asn1Error(f"{(names or ['ASN.1'])[0]}: {TOO_DEEP}") from None
+
+    return called
+
+
+#: What a message is refused with that the interpreter's stack has no room for.
+TOO_DEEP = "the value nests deeper than the stack of this interpreter has room for"
+
 #: How many list elements, and in UNALIGNED PER characters of strings, that take no bits of it one message
 #: may have. A NULL, an empty SEQUENCE and, in PER, any type of one value, and in its UNALIGNED variant each
 #: character of an alphabet of one, are encoded as nothing, so nothing a peer sends bounds how many it claims:
@@ -86,36 +142,46 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
 #: message has.
 MAX_EMPTY_ELEMENTS = 1 << 20
 
-_EMPTY_ELEMENTS = contextvars.ContextVar("bcir_asn1_empty_elements", default=None)
-
-
-def one_message(fn, *args, **kwargs):
-    """`fn(*args, **kwargs)`, a decoder of one message, with one count of its empty list elements
-    (`empty_element`). A rail's entry point calls it and nothing inside the message does, so every list
-    of the message is under the one count."""
-    token = _EMPTY_ELEMENTS.set([0])
-    try:
-        return fn(*args, **kwargs)
-    finally:
-        _EMPTY_ELEMENTS.reset(token)
-
-
-def in_message(fn, *args):
-    """`fn(*args)`, a decoder of a value inside another's encoding: under the count of the message that
-    is being decoded, where one is, and under one of its own where the octets come alone."""
-    return one_message(fn, *args) if _EMPTY_ELEMENTS.get() is None else fn(*args)
-
 
 def empty_element(rail: str, kind, many: int = 1) -> None:
     """Count `many` elements of the list, or characters of the string, `kind` that take no bits, refused
     past MAX_EMPTY_ELEMENTS."""
-    count = _EMPTY_ELEMENTS.get()
-    count[0] += many
-    if count[0] > MAX_EMPTY_ELEMENTS:
+    message = _MESSAGE.get()
+    message.empty += many
+    if message.empty > MAX_EMPTY_ELEMENTS:
         raise Asn1Error(
             f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
             f"that take no bits, or characters that take none, the bound this decoder keeps on them"
         )
+
+
+#: How many octets the texts may have, in one message, that strings contain within the text that another string
+#: contains. A rule of text writes the octets of a string as digits, two for each or, of a BIT STRING in XER, eight,
+#: and what a string contains may be such a text (X.682 11.4, 11.6). So each string doubles the text in it, and of n
+#: of them, each in the next, the outermost has 2^n times the text of the innermost, for a value and in every other
+#: rule an encoding that grows by a few octets with each.
+MAX_INNER_TEXT = 1 << 22
+
+
+def text_within(kind: "Primitive", write, *args) -> bytes:
+    """`write(*args)`, the text that a value of the string type `kind` contains, held to MAX_INNER_TEXT."""
+    message = _MESSAGE.get()
+    if message is None:
+        return in_message(text_within, kind, write, *args)
+    message.texts += 1
+    try:
+        text = write(*args)
+    finally:
+        message.texts -= 1
+    if message.texts:
+        message.inner += len(text)
+        if message.inner > MAX_INNER_TEXT:
+            raise Asn1Error(
+                f"{kind.name}: the texts that strings contain, within the text that another string contains, have "
+                f"more than {MAX_INNER_TEXT} octets in this message, the bound this encoder keeps on them: each "
+                f"string doubles the text in it, whose octets it has as digits"
+            )
+    return text
 
 
 class _NoDefault:
@@ -635,7 +701,7 @@ def holds_default(comp: "Component", value, rule: "Carrier | None" = None) -> bo
             return False
     try:
         return _beside_default(comp, value)[0]
-    except (Asn1Error, RecursionError):
+    except Asn1Error:
         return False  # a value outside its type, for the caller's own encoder to refuse
 
 
@@ -657,7 +723,7 @@ def _beside_default(comp: "Component", value) -> tuple[bool, Tlv | None]:
     if want is None:
         try:
             want = encode_tlv(comp.type.encode(default))
-        except (Asn1Error, RecursionError):  # a type the DER rail does not carry
+        except Asn1Error:  # a type the DER rail does not carry
             return type(value) is type(default) and _plain(value) == _plain(default), None
         object.__setattr__(comp, "_default_der", want)
     tlv = comp.type.encode(value)
@@ -2354,7 +2420,7 @@ def _due(level: int | None, depth: int, beyond: bool) -> bool:
     return level is not None and (level > depth if beyond else level == depth)
 
 
-def _contents_rule(kind: Primitive, rule: Carrier) -> Carrier | None:
+def contents_rule(kind: Primitive, rule: Carrier) -> Carrier | None:
     """The rule of what a string contains: the one after ENCODED BY (X.682 11.6), None where that is
     not one BCIR has, or else that of the string (11.4)."""
     if kind.encoded_by is None:
@@ -2627,7 +2693,7 @@ def _open(kind, value, around, rule: Carrier):
 
 def _open_contents(kind: Primitive, value, around, rule: Carrier):
     """`_open`, of a string with a contents constraint (X.682 11.4, 11.6)."""
-    own = _contents_rule(kind, rule)
+    own = contents_rule(kind, rule)
     if isinstance(value, Unread):  # a text rule's, which has the value itself
         read = value.read(kind.contains, (kind.reference,))
         inside = _open_beyond(kind.contains, read, around, rule)[0]
@@ -2890,7 +2956,7 @@ def _place(kind, value, around, rule: Carrier, name: str):
     if isinstance(kind, (SequenceOf, SetOf, Choice)):
         return _each(kind, value, lambda of, inner: _place(of, inner, around, rule, name))
     if isinstance(kind, Primitive) and kind.contains is not None:
-        own = _contents_rule(kind, rule)
+        own = contents_rule(kind, rule)
         if own is None or not _levels(kind.contains).waits:
             return value
         if rule.text and own_contents(kind) and not isinstance(value, Contained):
@@ -3041,7 +3107,7 @@ def string_octets(kind: Primitive, value, rule: Carrier):
             f"{kind.name}: a Contained value is one of an open type, or of a string whose "
             f"constraint says what it contains (X.682 11)"
         )
-    own = _contents_rule(kind, rule)
+    own = contents_rule(kind, rule)
     if own is None:
         raise Asn1Error(
             f"{kind.name}: ENCODED BY {{{' '.join(map(str, kind.encoded_by))}}} is no encoding rule "
@@ -3049,7 +3115,9 @@ def string_octets(kind: Primitive, value, rule: Carrier):
         )
     if own.encode_bits is not None and kind.universal == Universal.BIT_STRING:
         return own.encode_bits(kind.contains, value.value)
-    return _as_string(kind, (own.written or own.encode)(kind.contains, value.value))
+    if own.written is None:
+        return _as_string(kind, own.encode(kind.contains, value.value))
+    return _as_string(kind, text_within(kind, own.written, kind.contains, value.value))
 
 
 def _sorted_set_of(children: list[Tlv]) -> list[Tlv]:
@@ -3224,6 +3292,24 @@ def _strip_tag(comp: Component, tlv: Tlv) -> Tlv:
     )
 
 
+@one_message
+def encode_x690(kind: Asn1Type, value) -> bytes:
+    """The DER of `value`, a value of `kind`: BER has no encoder, DER being the one spelling of it."""
+    return _der_of(kind, value)
+
+
+@one_message
+def decode_x690(kind: Asn1Type, data: bytes, *, strictness: Strictness = Strictness.DER):
+    """The value of `kind` of which `data` is the DER, or a BER encoding."""
+    tlv = decode_one(data)
+    if strictness is Strictness.DER:
+        from .der import require_der
+
+        # The schema tells a SET (10.3) from a SET OF (11.6); the walk checks the rest.
+        require_der(tlv, schema=True)
+    return kind.decode(tlv, strictness=strictness)
+
+
 @dataclass
 class Module:
     """A named collection of types, with the OID that identifies it on the wire."""
@@ -3233,21 +3319,18 @@ class Module:
     types: dict[str, Asn1Type] = field(default_factory=dict)
 
     def encode(self, type_name: str, value) -> bytes:
-        return encode_tlv(self.types[type_name].encode(value))
+        return encode_x690(self.types[type_name], value)
 
     def decode(self, type_name: str, data: bytes, *, strictness: Strictness = Strictness.DER):
-        tlv = decode_one(data)
-        if strictness is Strictness.DER:
-            from .der import require_der
-
-            # The schema tells a SET (10.3) from a SET OF (11.6); the walk checks the rest.
-            require_der(tlv, schema=True)
-        return self.types[type_name].decode(tlv, strictness=strictness)
+        return decode_x690(self.types[type_name], data, strictness=strictness)
 
 
 __all__ = [
     "MAX_RECURSION",
     "Asn1Type",
+    "decode_x690",
+    "encode_x690",
+    "one_message",
     "as_contained",
     "Choice",
     "choice_parts",

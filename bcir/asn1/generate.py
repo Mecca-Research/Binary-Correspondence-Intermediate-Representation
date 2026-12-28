@@ -82,10 +82,10 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
-    _contents_rule,
     additions_violation,
     as_contained,
     as_octets,
+    contents_rule,
     default_told,
     flat_components,
     governed,
@@ -398,7 +398,7 @@ class _Gen:
                 )
                 return string_octets(string, self.primitive(string, None), self.rule)
         if kind.contains is not None:  # X.682 11.4; what is in it can be related to what is around
-            outside, self.rule = self.rule, _contents_rule(kind, self.rule) or self.rule
+            outside, self.rule = self.rule, contents_rule(kind, self.rule) or self.rule
             try:
                 return Contained(self.value(kind.contains, around))
             finally:

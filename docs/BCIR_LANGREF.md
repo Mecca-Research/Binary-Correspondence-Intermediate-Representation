@@ -1547,11 +1547,28 @@ Where the letter leaves something open, or this rail has less than it, BCIR deci
 `runtime/c/bcir_xer.c` decides what no type does: the bounds and the names of tags, the characters and escapes of a
 string, UTF-8, and why something else begins at a place. Its header says what it leaves to the caller.
 
-**Two bounds that are BCIR's own.** A tag number is at most 2^32 − 1 on every rule that writes tags,
-encoding and decoding. A PER or OER message has at most 2^20 list elements that take no bits
-(`schema.MAX_EMPTY_ELEMENTS`): seven octets can ask for 2^32 NULLs, and NULLs leave nothing in the
-message to run out of. In UNALIGNED PER the characters of an alphabet of one take none either (X.691
-§30.5.2), and count with them; in ALIGNED PER each takes one bit.
+**The bounds that are BCIR's own.** The standards have none of these. What passes one is refused by name.
+
+- A tag number is at most 2^32 − 1 on every rule that writes tags, encoding and decoding.
+- A PER or OER message has at most 2^20 list elements that take no bits (`schema.MAX_EMPTY_ELEMENTS`): seven
+  octets can ask for 2^32 NULLs, and NULLs leave nothing in the message to run out of. In UNALIGNED PER the
+  characters of an alphabet of one take none either (X.691 §30.5.2), and count with them; in ALIGNED PER each
+  takes one bit. What the open types and the strings of the message hold counts with the rest. An open type or a
+  string with more than is left stays the octets that came, without the value beside them.
+- A number that a rule has as text, in XER, JER and GSER, is at most 4,300 decimal digits long
+  (`values.MAX_DECIMAL_DIGITS`). The other rules have an INTEGER of any length.
+- A value passes through the references of a recursive type at most 64 times (`schema.MAX_RECURSION`), on every
+  rule. That is how many constructed encodings, each in the one before, the reader of BER and DER follows
+  (`tlv.DEFAULT_MAX_DEPTH`), whether they come of a recursion or not. The writer of DER does not count those, so
+  that it writes a value of 65 types in one another that DER's reader refuses. GSER counts them both ways.
+- One turn of a recursion may have any number of types in it, and types nest without a recursion. A message that the
+  stack of the interpreter has no room for is refused for that (`schema.TOO_DEEP`), whole, by the functions that
+  write and read one: `schema.encode_x690` and `decode_x690`, `encode_per`, `encode_oer` and their like. The methods
+  `encode` and `decode` of a type are parts of these, and called alone they raise Python's `RecursionError`. How
+  much of the stack is left changes no octet, no value and no other refusal.
+- XER, JER and GSER have the octets of a string as digits, and what a string contains may be such a text itself. Each
+  string doubles the text in it, then. The texts that strings contain within the text of another string have at
+  most 2^22 octets in one message (`schema.MAX_INNER_TEXT`).
 
 ### 17.3 The front end and the object layer
 

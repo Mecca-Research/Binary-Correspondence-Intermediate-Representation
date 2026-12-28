@@ -51,7 +51,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from .jer import JerRules, encode_jer, whole_document
-from .schema import Asn1Type
+from .schema import TOO_DEEP, Asn1Type
 from .tags import Asn1Error
 
 
@@ -557,13 +557,16 @@ def decode_bounded(
     # says on its own whether that was the canonical spelling of it (§3.2). So a document that is no
     # value of the type is refused as SCHEMA, and every other spelling of one as NOT_CANONICAL.
     try:
-        value, hold = whole_document(octets, kind, rules, instructions)
-    except Asn1Error as error:
-        raise _refused(JerErrorCode.SCHEMA, error) from None
-    try:
-        hold(value)
-    except Asn1Error as error:
-        raise _refused(JerErrorCode.NOT_CANONICAL, error) from None
+        try:
+            value, hold = whole_document(octets, kind, rules, instructions)
+        except Asn1Error as error:
+            raise _refused(JerErrorCode.SCHEMA, error) from None
+        try:
+            hold(value)
+        except Asn1Error as error:
+            raise _refused(JerErrorCode.NOT_CANONICAL, error) from None
+    except RecursionError:  # within `limits`, and more than the caller has left of the stack
+        raise _fail(JerErrorCode.DEPTH_EXCEEDED, detail=TOO_DEEP) from None
     return value
 
 

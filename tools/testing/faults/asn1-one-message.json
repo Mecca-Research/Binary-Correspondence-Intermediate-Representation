@@ -1,0 +1,243 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_one_message:test_the_room_that_the_stack_has_changes_no_value",
+  "bcir.tests.test_asn1_one_message:test_what_the_stack_has_no_room_to_compare_is_not_said_to_differ",
+  "bcir.tests.test_asn1_one_message:test_the_checker_finds_nothing_else_wrong_where_the_stack_ends",
+  "bcir.tests.test_asn1_one_message:test_what_a_type_keeps_is_not_what_the_stack_ended_in",
+  "bcir.tests.test_asn1_one_message:test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+  "bcir.tests.test_asn1_one_message:test_a_bounded_reading_says_depth_where_the_stack_ends",
+  "bcir.tests.test_asn1_one_message:test_a_turn_of_a_recursion_may_have_any_number_of_sequences_in_it",
+  "bcir.tests.test_asn1_one_message:test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
+  "bcir.tests.test_asn1_one_message:test_what_one_message_has_taken_is_nothing_to_the_next",
+  "bcir.tests.test_asn1_one_message:test_what_strings_contain_counts_with_the_rest_of_the_message",
+  "bcir.tests.test_asn1_one_message:test_the_checker_reads_what_a_string_contains_as_the_codecs_do"
+ ],
+ "faults": [
+  {
+   "label": "MD-1 a value that the stack ends in is no DEFAULT",
+   "expects": "test_what_the_stack_has_no_room_to_compare_is_not_said_to_differ",
+   "path": "bcir/asn1/schema.py",
+   "old": "    except Asn1Error:\n        return False  # a value outside its type, for the caller's own encoder to refuse\n",
+   "new": "    except (Asn1Error, RecursionError):\n        return False  # a value outside its type, for the caller's own encoder to refuse\n"
+  },
+  {
+   "label": "MD-2 a value of another rule that the stack ends in is no DEFAULT",
+   "expects": "test_the_checker_finds_nothing_else_wrong_where_the_stack_ends",
+   "path": "bcir/asn1/schema.py",
+   "old": "            value = _place_all(comp.type, value, rule)\n        except Asn1Error:\n",
+   "new": "            value = _place_all(comp.type, value, rule)\n        except (Asn1Error, RecursionError):\n"
+  },
+  {
+   "label": "MD-3 a DEFAULT that the stack ends in compared as Python has it",
+   "expects": "test_what_a_type_keeps_is_not_what_the_stack_ended_in",
+   "path": "bcir/asn1/schema.py",
+   "old": "        except Asn1Error:  # a type the DER rail does not carry\n",
+   "new": "        except (Asn1Error, RecursionError):  # a type the DER rail does not carry\n"
+  },
+  {
+   "label": "MD-4 a value that the stack ends in fails as the interpreter does",
+   "expects": "test_a_turn_of_a_recursion_may_have_any_number_of_sequences_in_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "        except RecursionError:\n            names = [",
+   "new": "        except MemoryError:\n            names = ["
+  },
+  {
+   "label": "MD-5 what the stack has no room for refused of no type",
+   "expects": "test_the_room_that_the_stack_has_changes_no_value",
+   "path": "bcir/asn1/schema.py",
+   "old": "for each in (*args, *kwargs.values()) if isinstance(each, Asn1Type)]",
+   "new": "for each in kwargs.values() if isinstance(each, Asn1Type)]"
+  },
+  {
+   "label": "MD-6 a value in a message refused there for the stack",
+   "expects": "test_the_room_that_the_stack_has_changes_no_value",
+   "path": "bcir/asn1/schema.py",
+   "old": "    def called(*args, **kwargs):\n        if _MESSAGE.get() is not None:\n            return fn(*args, **kwargs)\n        try:\n",
+   "new": "    def called(*args, **kwargs):\n        try:\n"
+  },
+  {
+   "label": "MD-7 what a message has taken counted of the next",
+   "expects": "test_what_one_message_has_taken_is_nothing_to_the_next",
+   "path": "bcir/asn1/schema.py",
+   "old": "    token = _MESSAGE.set(_Message())\n    try:\n        return fn(*args, **kwargs)\n    finally:\n        _MESSAGE.reset(token)\n",
+   "new": "    _MESSAGE.set(_Message())\n    return fn(*args, **kwargs)\n"
+  },
+  {
+   "label": "MD-8 each value in a message a message",
+   "expects": "test_what_strings_contain_counts_with_the_rest_of_the_message",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if _MESSAGE.get() is not None:\n        return fn(*args, **kwargs)\n    token = _MESSAGE.set(_Message())\n",
+   "new": "    token = _MESSAGE.set(_Message())\n"
+  },
+  {
+   "label": "MD-9 the text of a string that is in no other counted",
+   "expects": "test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if message.texts:\n        message.inner += len(text)\n",
+   "new": "    if True:\n        message.inner += len(text)\n"
+  },
+  {
+   "label": "MD-10 the texts within a string's counted for each string alone",
+   "expects": "test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
+   "path": "bcir/asn1/schema.py",
+   "old": "        message.inner += len(text)\n",
+   "new": "        message.inner = len(text)\n"
+  },
+  {
+   "label": "MD-11 as many octets of texts within texts as the bound has refused",
+   "expects": "test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if message.inner > MAX_INNER_TEXT:\n",
+   "new": "        if message.inner >= MAX_INNER_TEXT:\n"
+  },
+  {
+   "label": "MD-12 the string after another taken for one within it",
+   "expects": "test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
+   "path": "bcir/asn1/schema.py",
+   "old": "        text = write(*args)\n    finally:\n        message.texts -= 1\n",
+   "new": "        text = write(*args)\n    finally:\n        message.texts -= 0\n"
+  },
+  {
+   "label": "MD-13 the text of a string within a string's not counted",
+   "expects": "test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
+   "path": "bcir/asn1/schema.py",
+   "old": "_as_string(kind, text_within(kind, own.written, kind.contains, value.value))",
+   "new": "_as_string(kind, own.written(kind.contains, value.value))"
+  },
+  {
+   "label": "MD-14 the text of a string within a GSER string's not counted",
+   "expects": "test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
+   "path": "bcir/asn1/gser.py",
+   "old": "schema.text_within(kind, _text, kind.contains, inside, depth + 1)",
+   "new": "_text(kind.contains, inside, depth + 1)"
+  },
+  {
+   "label": "MD-15 a document within the limits that the stack ends in fails as the interpreter does",
+   "expects": "test_a_bounded_reading_says_depth_where_the_stack_ends",
+   "path": "bcir/asn1/jer_bounded.py",
+   "old": "    except RecursionError:  # within `limits`",
+   "new": "    except MemoryError:  # within `limits`"
+  },
+  {
+   "label": "MD-16 a document that the stack ends in said to be no value of its type",
+   "expects": "test_a_bounded_reading_says_depth_where_the_stack_ends",
+   "path": "bcir/asn1/jer_bounded.py",
+   "old": "_fail(JerErrorCode.DEPTH_EXCEEDED, detail=TOO_DEEP)",
+   "new": "_fail(JerErrorCode.SCHEMA, detail=TOO_DEEP)"
+  },
+  {
+   "label": "MD-17 a key that the stack ends in is none of the table's",
+   "expects": "test_the_room_that_the_stack_has_changes_no_value",
+   "path": "bcir/asn1/admit.py",
+   "old": "    except RecursionError:\n        raise\n    except Exception:  # noqa: BLE001 -- what cannot be compared",
+   "new": "    except Exception:  # noqa: BLE001 -- what cannot be compared"
+  },
+  {
+   "label": "MD-18 the checker reads the octets of a string without the name of its type",
+   "expects": "test_the_checker_reads_what_a_string_contains_as_the_codecs_do",
+   "path": "bcir/asn1/admit.py",
+   "old": "        rule = contents_rule(kind, self.rule)\n        if isinstance(value, Contained):\n",
+   "new": "        rule = contents_rule(kind, self.rule)\n        if kind.encoded_by is not None:\n            from .contents import named\n\n            rule = named(kind.encoded_by)\n        if isinstance(value, Contained):\n"
+  },
+  {
+   "label": "MD-19 encode_x690 no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/schema.py",
+   "old": "@one_message\ndef encode_x690(",
+   "new": "def encode_x690("
+  },
+  {
+   "label": "MD-20 decode_x690 no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/schema.py",
+   "old": "@one_message\ndef decode_x690(",
+   "new": "def decode_x690("
+  },
+  {
+   "label": "MD-21 encode_value no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/oer.py",
+   "old": "@one_message\ndef encode_value(",
+   "new": "def encode_value("
+  },
+  {
+   "label": "MD-22 decode_value no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/oer.py",
+   "old": "@one_message\ndef decode_value(",
+   "new": "def decode_value("
+  },
+  {
+   "label": "MD-23 encode_oer no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/oer.py",
+   "old": "@one_message\ndef encode_oer(",
+   "new": "def encode_oer("
+  },
+  {
+   "label": "MD-24 encode_per no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/per.py",
+   "old": "@one_message\ndef encode_per(",
+   "new": "def encode_per("
+  },
+  {
+   "label": "MD-25 decode_per no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/per.py",
+   "old": "@one_message\ndef decode_per(",
+   "new": "def decode_per("
+  },
+  {
+   "label": "MD-26 encode_xer no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/xer.py",
+   "old": "@one_message\ndef encode_xer(",
+   "new": "def encode_xer("
+  },
+  {
+   "label": "MD-27 decode_xer no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/xer.py",
+   "old": "@one_message\ndef decode_xer(",
+   "new": "def decode_xer("
+  },
+  {
+   "label": "MD-28 encode_jer no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/jer.py",
+   "old": "@one_message\ndef encode_jer(",
+   "new": "def encode_jer("
+  },
+  {
+   "label": "MD-29 decode_jer no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/jer.py",
+   "old": "@one_message\ndef decode_jer(",
+   "new": "def decode_jer("
+  },
+  {
+   "label": "MD-30 transcode no entry of a message",
+   "expects": "test_the_room_that_the_stack_has_changes_no_value",
+   "path": "bcir/asn1/tool.py",
+   "old": "@one_message\ndef transcode(",
+   "new": "def transcode("
+  },
+  {
+   "label": "MD-31 encode_gser no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/gser.py",
+   "old": "@schema.one_message\ndef encode_gser(",
+   "new": "def encode_gser("
+  },
+  {
+   "label": "MD-32 decode_gser no entry of a message",
+   "expects": "test_each_entry_refuses_by_name_what_the_stack_has_no_room_for",
+   "path": "bcir/asn1/gser.py",
+   "old": "@schema.one_message\ndef decode_gser(",
+   "new": "def decode_gser("
+  }
+ ]
+}

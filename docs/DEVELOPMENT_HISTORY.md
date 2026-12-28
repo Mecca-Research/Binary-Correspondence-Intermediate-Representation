@@ -289,6 +289,22 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: how much stack is left changes no encoding, and a message that is too deep is refused** (`bcir/asn1/{schema,
+  admit,oer,per,xer,jer,gser,jer_bounded,tool}.py`; `test_asn1_one_message.py`).
+  - A value nests at most 64 levels of a recursive type, but one level may have any number of types. At 27 levels of a
+    type with a SEQUENCE in twelve others the text rules ended in Python's `RecursionError`.
+  - Worse was where that was caught. `holds_default` took it for an answer, so that a component at its DEFAULT which the
+    stack had no room to compare was written, into DER, COER, CANONICAL-JER and GSER alike. The octets of a value
+    depended on how deep the caller was. No handler takes it for an answer now; it is a refusal at the entry of a whole
+    message and nowhere else (`schema.one_message`). `schema.encode_x690` and `decode_x690` are the entries of DER and
+    BER, which had none.
+  - A string that contains a string, each written as text, had a text of 2^n times the innermost one: 100 octets in
+    twelve strings, each in the next, were 844 KB of GSER and 836 KB of JSON. The texts within texts of a message have
+    one bound (`text_within`).
+  - The checker read what a string contains without the name of its type, and so refused right XML contents of a string
+    (X.682 11.6, X.693 8.3.1). It asks `schema.contents_rule` now, as the codecs do.
+  - **Faults.** `asn1-one-message.json` (32), all RED.
+
 - **2026-12-28 — IF-4, IF-5, PORT-9: a DATE begins with 1582, and a GeneralizedTime has a leap second**
   (`bcir/asn1/values.py`, `generate.py`, `cgen.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`;
   `test_asn1_time_types.py`, `test_asn1_if4.py`, `test_asn1_x696.py`, `asn1_x680_rules.py`).

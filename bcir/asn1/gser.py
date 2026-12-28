@@ -128,10 +128,15 @@ def _real_text(x: float | Decimal) -> str:
     return f"{{ mantissa {'-' * negative}{mantissa}, base 2, exponent {exponent} }}"
 
 
+@schema.one_message
 def encode_gser(kind, value) -> bytes:
     """The GSER text of `value`, a value of `kind`, as UTF-8 octets."""
+    return _text(kind, value, 0)
+
+
+def _text(kind, value, depth: int) -> bytes:
     out: list = []
-    _write(kind, value, out, 0)
+    _write(kind, value, out, depth)
     return "".join(out).encode("utf-8")
 
 
@@ -243,9 +248,8 @@ def _octets(kind, value, depth: int):
     11.4), or the octets of the rules that ENCODED BY names (11.6)."""
     if not schema.own_contents(kind):
         return schema.string_octets(kind, value, schema.TEXT)
-    inner: list = []
-    _write(kind.contains, schema.contained_value(kind, value), inner, depth + 1)
-    octets = "".join(inner).encode("utf-8")
+    inside = schema.contained_value(kind, value)
+    octets = schema.text_within(kind, _text, kind.contains, inside, depth + 1)
     return octets if _universal(kind) == 4 else BitString(octets, 0)
 
 
@@ -571,6 +575,7 @@ def _bits(bits: str) -> BitString:
     return BitString(octets, (-n) % 8)
 
 
+@schema.one_message
 def decode_gser(data: bytes, kind):
     """The value of `kind` that the GSER text `data` writes, all of it; `Asn1Error` otherwise."""
     return schema.finished(kind, read_document(data, kind)[0], schema.TEXT)
@@ -583,10 +588,7 @@ def read_document(data: bytes, kind) -> tuple[object, Callable[[object], None]]:
         raise Asn1Error("GSER is read from octets")
     if len(data) > MAX_INPUT:
         raise Asn1Error(f"a GSER text past {MAX_INPUT} octets")
-    try:
-        return _read(bytes(data), kind, 0), lambda value: None
-    except RecursionError:  # pragma: no cover - MAX_DEPTH stops it first
-        raise Asn1Error("a GSER value nests too deeply") from None
+    return _read(bytes(data), kind, 0), lambda value: None
 
 
 def _read(data: bytes, kind, depth: int):

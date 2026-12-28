@@ -127,6 +127,7 @@ from .schema import (
     finished,
     from_contents,
     holds_default,
+    one_message,
     opened,
     own_contents,
     placed,
@@ -1245,6 +1246,7 @@ def _no_type(kind: OpenType) -> Asn1Error:
     )
 
 
+@one_message
 def encode_jer(
     kind: Asn1Type,
     value,
@@ -1365,14 +1367,6 @@ def _parse(text: str):
         )
     except json.JSONDecodeError as error:
         raise Asn1Error(f"JER: not a JSON text (ECMA-404): {error}") from None
-    except RecursionError:
-        # The parser recurses on nesting, and an untrusted text chooses the nesting: a
-        # verdict, never a traceback (laws.md L1). `decode_bounded` refuses far earlier,
-        # at JerLimits.depth; a value of a recursive type is held to MAX_RECURSION levels.
-        raise Asn1Error(
-            "JER: the JSON text nests deeper than this decoder follows; "
-            "decode_bounded holds a document to an explicit depth limit"
-        ) from None
 
 
 #: The escape of one half of a surrogate pair (§7.6.3), whose other half may stand beside it.
@@ -1962,6 +1956,7 @@ def _decode_open_type(node, kind: OpenType, opts: "_Opts") -> Unread:
     return Unread(_reader(node, kind, opts, node), untold)
 
 
+@one_message
 def decode_jer(
     data: bytes | str,
     kind: Asn1Type,
