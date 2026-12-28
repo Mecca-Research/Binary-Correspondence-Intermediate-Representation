@@ -9,7 +9,10 @@ Every module either compiles to a stable type-inventory digest or is refused nam
   which every RFC since November 2008 carries) has its modules vendored under
   `testdata/corpus/<source>/`, each pinned by its own SHA-256; an older source, whose
   redistribution is unclear, is fetched at use time by its pinned URL and digest
-  (`tools/asn1/corpus.py --fetch`), never vendored. Where the RFC Editor has verified an erratum
+  (`tools/asn1/corpus.py --fetch`), never vendored. So is a 3GPP specification: 3GPP reserves its
+  reproduction, and its modules are read out of the archive that 3GPP publishes (`spec`), as its entry says
+  that they are marked; what the archive holds and the corpus does not read, the entry names with the reason.
+  Where the RFC Editor has verified an erratum
   that makes a module the ASN.1 it was meant to be, the module's entry quotes it, and the module is
   read as corrected; its pin stays that of the text as printed.
 - `testdata/corpus/CENSUS.json` is the census: per module, the type-inventory digest it compiles
@@ -36,6 +39,8 @@ from decimal import Decimal
 from bcir.asn1 import constraints as _constraints
 from bcir.asn1.values import real_key
 
+from . import spec
+
 __all__ = [
     "CONSTRUCTS",
     "CorpusError",
@@ -54,6 +59,8 @@ __all__ = [
     "load_vendored",
     "read_vendored",
     "require_digest",
+    "source_file",
+    "source_modules",
     "strip_rfc_pages",
     "type_inventory",
     "vendored_header",
@@ -369,6 +376,25 @@ def load_census(root: str = CORPUS_DIR) -> dict:
     return doc
 
 
+def source_file(source: dict) -> str:
+    """The name that a fetched source has in a directory of sources: a specification's archive is
+    `<id>.zip`, an RFC's text `<id>.txt`."""
+    return source["id"] + (".zip" if source["url"].endswith(".zip") else ".txt")
+
+
+def source_modules(source: dict, data: bytes) -> list[tuple[str, str]]:
+    """The modules that a source's octets hold, as (name, text): those of an RFC's text, or of a 3GPP
+    specification's archive, where the source's entry says how the specification marks them (`marks`) or
+    which `files` beside its document they are, and names what is `left_out`, each with its reason."""
+    if not source_file(source).endswith(".zip"):
+        return extract_rfc_modules(data.decode("utf-8"))
+    left_out = [entry.get("file", entry.get("name")) for entry in source.get("left_out", ())]
+    try:
+        return spec.modules(data, source.get("marks"), source.get("files", ()), left_out)
+    except spec.SpecError as exc:
+        raise CorpusError(f"{source['id']}: {exc}") from exc
+
+
 def extract_source(source: dict, data: bytes) -> list[Module]:
     """A source's modules out of its fetched octets, every step held to the manifest: the octets'
     length and SHA-256, the set of module names the extraction finds, and each module's own digest
@@ -377,7 +403,7 @@ def extract_source(source: dict, data: bytes) -> list[Module]:
     if len(data) != source["bytes"]:
         raise CorpusError(f"{what}: {len(data)} octets, not the pinned {source['bytes']}")
     require_digest(data, source["sha256"], what)
-    found = dict(extract_rfc_modules(data.decode("utf-8")))
+    found = dict(source_modules(source, data))
     pinned = {m["name"]: m for m in source["modules"]}
     if set(found) != set(pinned):
         raise CorpusError(
@@ -750,6 +776,14 @@ CONSTRUCTS = (
         _all(
             _message(r"expected a type, found '[a-z]"),
             _here(r"^[ \t]*[a-z][A-Za-z ,.;:()']*--"),
+        ),
+    ),
+    (
+        "parse",
+        "a comment whose hyphen is printed as a dash (a source defect)",
+        _all(
+            _message(r"unexpected character '\\u201[34]'$"),
+            _here(r"-[\u2013\u2014]|[\u2013\u2014]-"),
         ),
     ),
 )

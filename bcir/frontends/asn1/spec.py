@@ -202,6 +202,8 @@ def modules(
     are printed: those that its document marks by `marks`, or those of its `files` ("archive/file" for a
     file in an archive beside the document). `left_out` names what holds a module header and is not read: a
     module that the document prints, "" where its header has no name, and a file beside the document."""
+    if marks is not None and marks not in MARKS:
+        raise SpecError(f"{marks!a} is no way of marking modules that is known")
     printed = list(paragraphs(document_xml(archive)))
     beside = attached(archive)
     found: list[tuple[str, str]] = []

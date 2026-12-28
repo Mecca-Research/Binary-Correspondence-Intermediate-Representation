@@ -10,16 +10,32 @@ the text, so the documents read here are made up in the tests, with modules of o
 * **The modules are the ones that are marked** -- in each of the three ways that specifications mark them, and
   in files beside the document -- and nothing that looks like one is passed over: a mark that is not known, an
   unclosed part, text in no module, a header that is not read are refusals that name it.
+* **Each specification is pinned, and nothing of one is in the tree** -- the manifest's entries, held to what
+  3GPP's names say of them; a source held to its pins like an RFC; the census's rows, one for each module.
+* **A source is fetched by its pin** -- asked for again where the connection failed, and only there.
+* **Both front ends say the same of every fetched module** (given `BCIR_ASN1_SOURCES`, the directory that
+  `tools/asn1/corpus.py --sources` reads, and a C++23 compiler; CI's `asn1-corpus` job requires both).
 """
 
 from __future__ import annotations
 
+import hashlib
+import http.client
+import importlib.util
+import io
+import os
+import re
+import urllib.error
 import warnings
 import zipfile
 
 from bcir.frontends import threegpp as T
+from bcir.frontends.asn1 import corpus as C
 from bcir.frontends.asn1 import spec as A
 from bcir.tests import word_fixtures as W
+
+_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_SOURCES = os.environ.get("BCIR_ASN1_SOURCES")  # the fetched sources; None: their tests return
 
 
 def _said(fn, *args, **kwargs) -> str:
@@ -377,3 +393,229 @@ def test_a_header_far_below_its_name_has_none():
     """How far above DEFINITIONS a name is looked for is bounded, from the start of a line."""
     apart = f"Panel-Reports\n{' ' * 5000}\nDEFINITIONS ::= BEGIN END"
     assert A.headers("Panel-Reports\nDEFINITIONS ::=\n" + apart) == ["Panel-Reports", ""]
+
+
+# --- the pins ----------------------------------------------------------------------------------------------------
+
+
+def _specifications() -> list[dict]:
+    return [s for s in C.load_manifest()["sources"] if C.source_file(s).endswith(".zip")]
+
+
+def test_every_specification_is_pinned_and_says_how_it_is_read():
+    """An entry's title and archive name one specification in one version (3GPP writes 19.5.0 as j50); its
+    modules are marked in a way that is known, or are files that it names, and what is left out has a
+    reason."""
+    specifications = _specifications()
+    assert len({s["id"] for s in specifications}) == len(specifications) >= 25
+    for s in specifications:
+        title = re.match(
+            r"3GPP TS (\d\d)\.(\d{3}) V(\d+)\.(\d+)\.(\d+) \(20\d\d-\d\d\): \S", s["title"]
+        )
+        assert title, s["title"]
+        series, number, *version = title.groups()
+        letters = "".join("0123456789abcdefghijklmnopqrstuvwxyz"[int(n)] for n in version)
+        assert s["id"] == f"ts{series}{number}"
+        assert s["url"] == (
+            f"https://www.3gpp.org/ftp/Specs/archive/{series}_series/{series}.{number}"
+            f"/{series}{number}-{letters}.zip"
+        )
+        assert 0 < s["bytes"] <= T.ARCHIVE_LIMIT and re.fullmatch(r"[0-9a-f]{64}", s["sha256"])
+        assert s["vendored"] is False and "never vendored" in s["license"], s["id"]
+        assert ("marks" in s) is not ("files" in s), s["id"]
+        assert s.get("marks", "PL") in A.MARKS and s.get("files", [""]), s["id"]
+        for entry in s.get("left_out", ()):
+            assert len({"name", "file"} & set(entry)) == 1 and len(entry["why"]) > 20, entry
+
+
+def test_nothing_of_a_specification_is_in_the_tree():
+    """What the tree holds of a fetched source is names and digests: no file of it, and no field of an
+    entry that could hold its text."""
+    fetched = [s for s in C.load_manifest()["sources"] if not s["vendored"]]
+    assert len(fetched) >= 40
+    held = set(os.listdir(C.CORPUS_DIR))
+    for s in fetched:
+        assert s["id"] not in held and C.source_file(s) not in held, s["id"]
+        for entry in s["modules"]:
+            assert set(entry) - {"errata"} == {"name", "sha256"}, (s["id"], entry)
+            assert not s["id"].startswith("ts") or "errata" not in entry, (s["id"], entry)
+
+
+def test_a_specification_is_held_to_its_pins():
+    """Its archive to its length and SHA-256, its modules to their names and digests; what its reader
+    refuses is refused as a source of the corpus is, by the specification's id."""
+    data = W.archive(_START + _lines(_PANEL) + _STOP)
+    module = _PANEL + "\n"
+    source = {
+        "id": "ts99999",
+        "url": "https://www.3gpp.org/ftp/99999-j00.zip",
+        "marks": "ASN1START",
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "modules": [
+            {"name": "Panel-Reports", "sha256": hashlib.sha256(module.encode()).hexdigest()}
+        ],
+    }
+    assert C.extract_source(source, data) == [C.Module("ts99999", "Panel-Reports", module)]
+    pin = source["modules"][0]
+    for change, why in (
+        ({"bytes": len(data) - 1}, f"ts99999: {len(data)} octets, not the pinned"),
+        ({"sha256": "0" * 64}, "ts99999: SHA-256"),
+        ({"modules": []}, "ts99999: extracted modules ['Panel-Reports'] are not the pinned []"),
+        (
+            {"modules": [pin, {**pin, "name": "Other"}]},
+            "are not the pinned ['Other', 'Panel-Reports']",
+        ),
+        ({"modules": [{**pin, "sha256": "0" * 64}]}, "ts99999/Panel-Reports: SHA-256"),
+        ({"marks": "TAG-"}, "ts99999: 'TAG-' is no way of marking modules that is known"),
+        ({"marks": ".$"}, "ts99999: 'Panel-Reports': a module header is not read"),
+        (
+            {"left_out": [{"name": "Old", "why": ""}]},
+            "ts99999: 'Old': a module header is named as left out",
+        ),
+        (
+            {"left_out": [{"file": "old.txt", "why": ""}]},
+            "ts99999: 'old.txt': a module header is named as",
+        ),
+    ):
+        try:
+            got = C.extract_source({**source, **change}, data)
+        except C.CorpusError as exc:
+            assert why in str(exc), (change, str(exc))
+            continue
+        raise AssertionError(f"read, not refused: {change}, {got}")
+    files = {"p.asn": _PANEL}
+    data = W.archive("", files)
+    beside = {**source, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    del beside["marks"]
+    assert C.extract_source({**beside, "files": ["p.asn"]}, data)[0].text == module
+
+
+# --- the census --------------------------------------------------------------------------------------------------
+
+#: The specifications each of whose modules compiles: a module of one that no longer does is no row to update.
+_WHOLE = (
+    "ts25413 ts25423 ts25433 ts25453 ts25469 ts36331 ts36413 ts36423 ts36443 ts36444 ts36455 ts36459"
+    " ts37355 ts37473 ts37483 ts38331 ts38413 ts38423 ts38455 ts38473"
+).split()
+
+
+def test_the_census_has_each_pinned_module_and_no_other():
+    """Every module of every source, vendored or fetched, has its row, and every row its module."""
+    pinned = [f"{s['id']}/{m['name']}" for s in C.load_manifest()["sources"] for m in s["modules"]]
+    rows = C.load_census()["all"]
+    assert len(pinned) == len(set(pinned)) >= 240
+    assert sorted(rows) == sorted(pinned)
+
+
+def test_the_radio_protocols_compile_whole_and_a_refusal_is_of_a_module_that_is_not_there():
+    """What compiles is held by name. The rest is refused for a module that no source of the corpus
+    carries, or for one that is refused so; one module is, for a hyphen that its document misprints."""
+    rows = {k: r for k, r in C.load_census()["all"].items() if k.startswith("ts")}
+    refused = {k: r for k, r in rows.items() if r["status"] != "compiled"}
+    whole = {k.split("/")[0] for k in rows} - {k.split("/")[0] for k in refused}
+    assert sorted(whole) == sorted(_WHOLE)
+    others = {k: r for k, r in refused.items() if r["stage"] != "import"}
+    assert list(others) == ["ts29078/CAP-datatypes"], others
+    assert others["ts29078/CAP-datatypes"]["construct"].startswith(
+        "a comment whose hyphen is printed"
+    )
+
+
+# --- fetching ----------------------------------------------------------------------------------------------------
+
+
+def _tool():
+    """`tools/asn1/corpus.py`, or None where there is no checkout of it (an installed wheel)."""
+    path = os.path.join(_ROOT, "tools", "asn1", "corpus.py")
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location("bcir_asn1_corpus_tool", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_source_is_asked_for_again_only_where_the_connection_failed():
+    """A connection that fails, a server's own error and an answer cut short are tried again, a few times
+    and each time later; a page that is not there, more octets than are pinned and others than the pinned
+    ones are refused at once. What the network gives is read no further than the pin and one octet."""
+    tool = _tool()
+    if tool is None:
+        return
+    data = b"the archive"
+    url = "https://www.3gpp.org/ftp/99999-j00.zip"
+    source = {
+        "id": "ts99999",
+        "url": url,
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    asked, slept, read = [], [], []
+
+    class Response(io.BytesIO):
+        def read(self, count):
+            read.append(count)
+            return super().read(count)
+
+    def got(*answers) -> bytes | str:
+        """What the tool gets, or how it is refused, where the network gives the answers in turn."""
+        for seen in (asked, slept, read):
+            seen.clear()
+
+        def urlopen(request, timeout):
+            assert request.full_url == url and timeout > 0
+            answer = answers[len(asked)]
+            asked.append(request)
+            if isinstance(answer, Exception):
+                raise answer
+            return Response(answer)
+
+        kept = tool.urllib.request.urlopen, tool.time.sleep
+        tool.urllib.request.urlopen, tool.time.sleep = urlopen, slept.append
+        try:
+            return tool._get(source)
+        except C.CorpusError as exc:
+            return str(exc)
+        finally:
+            tool.urllib.request.urlopen, tool.time.sleep = kept
+
+    def status(code):
+        return urllib.error.HTTPError(url, code, "as it says", {}, io.BytesIO())
+
+    failures = (urllib.error.URLError("reset"), TimeoutError(), data[:4], status(503), status(429))
+    for failure in (*failures, http.client.IncompleteRead(b"")):
+        assert got(failure, data) == data and slept == [tool._PAUSE], failure
+        assert got(*[failure] * 9).endswith("4 times asked"), failure
+        assert len(asked) == 4 and slept == [tool._PAUSE * n for n in (1, 2, 3)]
+    assert got(data) == data and read == [len(data) + 1] and not slept
+    for answer, why in (
+        (status(404), "ts99999: https://www.3gpp.org/ftp/99999-j00.zip: HTTP Error 404"),
+        (data + b"!", "ts99999: fetched over the pinned 11 octets"),
+        (b"another one", "ts99999: SHA-256"),
+    ):
+        assert why in got(answer, data) and len(asked) == 1 and not slept, why
+
+
+# --- the fetched specifications ----------------------------------------------------------------------------------
+
+
+def test_both_front_ends_say_the_same_of_every_fetched_module():
+    """The whole corpus in one census on the Python front end and on its C++ twin: the rows are the
+    committed ones, and alike, and so is the inventory of every module that compiles, line for line."""
+    from bcir.tests import test_cpp_asn1_lower as twin
+
+    exe = twin._build() if _SOURCES else None
+    if exe is None:
+        return
+    manifest = C.load_manifest()
+    modules = []
+    for source in manifest["sources"]:
+        with open(os.path.join(_SOURCES, C.source_file(source)), "rb") as fh:
+            modules += C.extract_source(source, fh.read())
+    order = [s["id"] for s in manifest["sources"]]
+    rows = C.load_census()["all"]
+    assert [m.key for m in modules] == list(rows)
+    seen = twin._parity(exe, [(modules, order)])
+    said = [r["status"] for r in rows.values()]
+    assert seen == {status: said.count(status) for status in ("compiled", "refused")}

@@ -13,7 +13,14 @@
   "bcir.tests.test_asn1_3gpp:test_a_hidden_mark_stands_only_where_it_marks_something",
   "bcir.tests.test_asn1_3gpp:test_a_module_header_that_is_not_read_is_named_with_a_reason_or_refused",
   "bcir.tests.test_asn1_3gpp:test_each_file_that_is_named_is_there_and_holds_modules",
-  "bcir.tests.test_asn1_3gpp:test_a_header_far_below_its_name_has_none"
+  "bcir.tests.test_asn1_3gpp:test_a_header_far_below_its_name_has_none",
+  "bcir.tests.test_asn1_3gpp:test_every_specification_is_pinned_and_says_how_it_is_read",
+  "bcir.tests.test_asn1_3gpp:test_nothing_of_a_specification_is_in_the_tree",
+  "bcir.tests.test_asn1_3gpp:test_a_specification_is_held_to_its_pins",
+  "bcir.tests.test_asn1_3gpp:test_the_census_has_each_pinned_module_and_no_other",
+  "bcir.tests.test_asn1_3gpp:test_the_radio_protocols_compile_whole_and_a_refusal_is_of_a_module_that_is_not_there",
+  "bcir.tests.test_asn1_3gpp:test_a_source_is_asked_for_again_only_where_the_connection_failed",
+  "bcir.tests.test_asn1_corpus:test_each_construct_rule_names_its_own_witness"
  ],
  "faults": [
   {
@@ -358,6 +365,111 @@
    "path": "bcir/frontends/asn1/spec.py",
    "old": "max(0, header.start() - _REACH)",
    "new": "0"
+  },
+  {
+   "label": "TG50 a way of marking that is not known",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if marks is not None and marks not in MARKS:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG51 what is left out not told to the reader",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    left_out = [entry.get(\"file\", entry.get(\"name\")) for entry in source.get(\"left_out\", ())]\n",
+   "new": "    left_out = []\n"
+  },
+  {
+   "label": "TG52 the files that hold the modules not told to the reader",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "source.get(\"files\", ())",
+   "new": "()"
+  },
+  {
+   "label": "TG53 a reader's refusal of no source",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        raise CorpusError(f\"{source['id']}: {exc}\") from exc\n",
+   "new": "        raise\n"
+  },
+  {
+   "label": "TG54 a misprinted hyphen not named",
+   "expects": "test_each_construct_rule_names_its_own_witness",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "'\\\\u201[34]'$",
+   "new": "'\\\\u201[56]'$"
+  },
+  {
+   "label": "TG55 an archive of another version than the title's",
+   "expects": "test_every_specification_is_pinned_and_says_how_it_is_read",
+   "path": "bcir/frontends/asn1/testdata/corpus/MANIFEST.json",
+   "old": "38.331/38331-j50.zip",
+   "new": "38.331/38331-j40.zip"
+  },
+  {
+   "label": "TG56 a module's text beside its pin",
+   "expects": "test_nothing_of_a_specification_is_in_the_tree",
+   "path": "bcir/frontends/asn1/testdata/corpus/MANIFEST.json",
+   "old": "     \"name\": \"SLMAP-IEs\",\n",
+   "new": "     \"name\": \"SLMAP-IEs\",\n     \"text\": \"SLMAP-IEs DEFINITIONS\",\n"
+  },
+  {
+   "label": "TG57 a module without its census row",
+   "expects": "test_the_census_has_each_pinned_module_and_no_other",
+   "path": "bcir/frontends/asn1/testdata/corpus/CENSUS.json",
+   "old": "  \"ts36459/SLMAP-IEs\": {\n",
+   "new": "  \"ts36459/SLMAP-IEx\": {\n"
+  },
+  {
+   "label": "TG58 a protocol's module that no longer compiles",
+   "expects": "test_the_radio_protocols_compile_whole_and_a_refusal_is_of_a_module_that_is_not_there",
+   "path": "bcir/frontends/asn1/testdata/corpus/CENSUS.json",
+   "old": "  \"ts36459/SLMAP-IEs\": {\n   \"status\": \"compiled\",\n",
+   "new": "  \"ts36459/SLMAP-IEs\": {\n   \"status\": \"refused\",\n   \"stage\": \"import\",\n"
+  },
+  {
+   "label": "TG59 a page that is not there asked for again",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if exc.code < 500 and exc.code != 429:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TG60 a server's own error taken for its answer",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if exc.code < 500 and exc.code != 429:\n",
+   "new": "            if exc.code != 429:\n"
+  },
+  {
+   "label": "TG61 an answer cut short taken whole",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if len(data) >= limit:\n",
+   "new": "            if data:\n"
+  },
+  {
+   "label": "TG62 each failure waited for as long as the first",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "        time.sleep(_PAUSE * attempt)\n",
+   "new": "        time.sleep(_PAUSE)\n"
+  },
+  {
+   "label": "TG63 a source of any length read",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "                data = response.read(limit + 1)\n",
+   "new": "                data = response.read(1 << 30)\n"
+  },
+  {
+   "label": "TG64 a longer source not said to be longer",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "    if len(data) != limit:\n",
+   "new": "    if False:\n"
   }
  ]
 }

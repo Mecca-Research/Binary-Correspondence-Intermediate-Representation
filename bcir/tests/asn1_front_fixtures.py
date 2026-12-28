@@ -2,7 +2,7 @@
 
 Named constructs, modules generated from the notation's grammar, token-level mutants of a module and character-level
 texts aimed at the lexer, and the corpus: IF-1's vendored modules, the fetched ones when `BCIR_ASN1_SOURCES` names a
-directory of their `<id>.txt` sources (as `tools/asn1/corpus.py --sources` reads), and the repository's own modules.
+directory of their sources (as `tools/asn1/corpus.py --sources` reads), and the repository's own modules.
 `test_asn1_if2` holds the oracle's printed module to a fixed point over them; `test_cpp_asn1_front` holds the C++ front
 end to the oracle over them.
 """
@@ -1236,7 +1236,7 @@ def corpus() -> list[tuple[str, str]]:
     sources = os.environ.get("BCIR_ASN1_SOURCES")
     if sources:
         for source in asn1_corpus.load_manifest()["sources"]:
-            path = os.path.join(sources, source["id"] + ".txt")
+            path = os.path.join(sources, asn1_corpus.source_file(source))
             if not source.get("vendored") and os.path.isfile(path):
                 with open(path, "rb") as fh:
                     out += [(m.key, m.text) for m in asn1_corpus.extract_source(source, fh.read())]

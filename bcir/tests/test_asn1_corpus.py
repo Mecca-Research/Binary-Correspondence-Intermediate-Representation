@@ -1,7 +1,8 @@
 """IF-1: the real-world grammar corpus (`bcir.frontends.asn1.corpus`).
 
 Public protocol modules -- PKIX, CMS, S/MIME, the PKCS series, OCSP; SNMP, LDAP, Kerberos and
-TSP by pin -- are the front end's conformance input. What is tested here:
+TSP by pin -- are the front end's conformance input; 3GPP's modules, which are by pin too, have their own
+tests (`test_asn1_3gpp`). What is tested here:
 
 * **The pins hold, and nothing unpinned is read** -- every vendored file against its SHA-256, and
   *RED*: an unpinned file, a changed octet, a missing file, an empty pin, a source whose length,
@@ -126,7 +127,8 @@ def test_every_vendored_module_is_pinned_and_licensed():
         assert source["modules"] and all(len(e["sha256"]) == 64 for e in source["modules"]), source[
             "id"
         ]
-        assert source["url"] == f"https://www.rfc-editor.org/rfc/{source['id']}.txt"
+        rfc = f"https://www.rfc-editor.org/rfc/{source['id']}.txt"
+        assert source["url"] == rfc or C.source_file(source) == f"{source['id']}.zip", source["id"]
 
 
 def _copy_corpus() -> str:
@@ -375,6 +377,10 @@ _WITNESSES = (
     (
         "a comment wrapped onto a line without its -- (a source defect)",
         "W DEFINITIONS ::= BEGIN\n  V ::= INTEGER\n    (CONSTRAINED BY\n      {-- version MUST\n  be odd --})\nEND\n",
+    ),
+    (
+        "a comment whose hyphen is printed as a dash (a source defect)",
+        "W DEFINITIONS ::= BEGIN\n  T ::= INTEGER -\u2013 a word processor's hyphen\nEND\n",
     ),
 )
 
