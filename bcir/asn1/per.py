@@ -108,6 +108,7 @@ from .values import (
     padding_set,
     set_of_key,
     set_of_order_break,
+    value_shown,
     time_violation,
     trimmed_bits,
 )
@@ -201,7 +202,7 @@ class BitWriter:
         if width < 0:
             raise Asn1Error("PER: negative bit-field width")
         if width and (value < 0 or value >> width):
-            raise Asn1Error(f"PER: value {value} does not fit in {width} bits")
+            raise Asn1Error(f"PER: value {value_shown(value)} does not fit in {width} bits")
         self.bits += [value >> shift & 1 for shift in range(width - 1, -1, -1)]
 
     def put_octets(self, data: bytes) -> None:
@@ -323,8 +324,8 @@ def _minimal_unsigned(data: bytes, clause: str) -> int:
     """
     if len(data) > 1 and data[0] == 0:
         raise Asn1Error(
-            f"PER {clause}: {data.hex()} spells {int.from_bytes(data, 'big')} in more than "
-            f"the minimum number of octets (a leading zero octet)"
+            f"PER {clause}: {value_shown(data)} spells {value_shown(int.from_bytes(data, 'big'))} "
+            f"in more than the minimum number of octets (a leading zero octet)"
         )
     return int.from_bytes(data, "big")
 
@@ -338,9 +339,10 @@ def _minimal_signed(data: bytes) -> int:
     if len(data) > 1 and (
         (data[0] == 0x00 and data[1] < 0x80) or (data[0] == 0xFF and data[1] >= 0x80)
     ):
+        number = int.from_bytes(data, "big", signed=True)
         raise Asn1Error(
-            f"PER 11.8.2: {data.hex()} spells {int.from_bytes(data, 'big', signed=True)} in "
-            f"more than the minimum number of octets (a first octet that only repeats the sign)"
+            f"PER 11.8.2: {value_shown(data)} spells {value_shown(number)} in more than the minimum "
+            f"number of octets (a first octet that only repeats the sign)"
         )
     return int.from_bytes(data, "big", signed=True)
 
@@ -362,7 +364,7 @@ def _two_octet_length(first: int, reader: BitReader) -> int:
 def _encode_constrained(writer: BitWriter, value: int, lower: int, upper: int) -> None:
     """§11.5: a constrained whole number, in whichever of the five cases applies."""
     if value < lower or value > upper:
-        raise Asn1Error(f"PER: {value} outside the constrained range {lower}..{upper}")
+        raise Asn1Error(f"PER: {value_shown(value)} outside the constrained range {lower}..{upper}")
     range_ = upper - lower + 1  # §11.5.3
     if range_ == 1:  # §11.5.4: empty bit-field
         return
@@ -414,7 +416,7 @@ def _decode_constrained(reader: BitReader, lower: int, upper: int) -> int:
     # decoded to 3, a number the type does not contain, at a trust boundary.
     if offset >= range_:
         raise Asn1Error(
-            f"PER 11.5.3: constrained value offset {offset} is outside the range's "
+            f"PER 11.5.3: constrained value offset {value_shown(offset)} is outside the range's "
             f"{range_} values (a bit pattern no conforming encoder produces)"
         )
     return lower + offset
@@ -447,7 +449,7 @@ def _decode_normally_small(reader: BitReader) -> int:
 def _encode_semi_constrained(writer: BitWriter, value: int, lower: int) -> None:
     """§11.7: offset from `lower` in the minimum octets, with a length determinant."""
     if value < lower:
-        raise Asn1Error(f"PER: {value} is below the lower bound {lower}")
+        raise Asn1Error(f"PER: {value_shown(value)} is below the lower bound {lower}")
     offset = value - lower
     _encode_number_octets(writer, offset.to_bytes(max(1, (offset.bit_length() + 7) // 8), "big"))
 
@@ -909,7 +911,9 @@ def _encode_integer_root(writer: BitWriter, value: int, low, high) -> None:
     if low is not None and high is not None:
         if low == high:
             if value != low:  # §13.2.1: single value, no field
-                raise Asn1Error(f"PER: {value} is not the single permitted value {low}")
+                raise Asn1Error(
+                    f"PER: {value_shown(value)} is not the single permitted value {low}"
+                )
             return
         _encode_constrained(writer, value, int(low), int(high))
     elif low is not None:
@@ -956,7 +960,7 @@ def _decode_integer(reader: BitReader, kind: Primitive) -> int:
         # reading it here too gave every root value a second spelling (cgen's C refused it).
         if (low is None or value >= low) and (high is None or value <= high):
             raise Asn1Error(
-                f"PER 13.1: {value} is inside {kind.name}'s root, yet the extension bit is set; "
+                f"PER 13.1: {value_shown(value)} is inside {kind.name}'s root, yet the extension bit is set; "
                 f"a value inside the root takes the root form"
             )
         return value
@@ -965,7 +969,7 @@ def _decode_integer(reader: BitReader, kind: Primitive) -> int:
     # front says that it is outside the root. A type without that bit leaves such a value to the checker.
     if extensible and high is not None and value > high:
         raise Asn1Error(
-            f"PER 13.1: {value} is outside {kind.name}'s root, yet the extension bit is not set"
+            f"PER 13.1: {value_shown(value)} is outside {kind.name}'s root, yet the extension bit is not set"
         )
     return value
 
@@ -1256,7 +1260,9 @@ def _encode_primitive(
                 writer.put_bit(1)
                 _encode_normally_small(writer, additions.index(value))
                 return
-            raise Asn1Error(f"{kind.name}: {value} is not an enumeration value of this type")
+            raise Asn1Error(
+                f"{kind.name}: {value_shown(value)} is not an enumeration value of this type"
+            )
         index = indices[value]
         if kind.enum_extensible:  # §14.3
             writer.put_bit(0)
@@ -2033,7 +2039,7 @@ def _check_complete(reader: BitReader, data: bytes, where: str) -> None:
         if len(data) != 1 or data[0] != 0:
             raise Asn1Error(
                 f"{where} 11.1.4: the complete encoding of an empty field-list is exactly "
-                f"one zero octet; got {data!r}"
+                f"one zero octet; got {value_shown(data)}"
             )
         return
     consumed_octets = (reader.pos + 7) // 8

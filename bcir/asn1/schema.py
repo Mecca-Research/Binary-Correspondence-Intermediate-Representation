@@ -37,7 +37,15 @@ from .codec import Strictness, from_tlv, require_null, to_tlv
 from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
-from .values import TIME_TYPES, BitString, padding_set, set_of_key, trimmed_bits, widened_bits
+from .values import (
+    TIME_TYPES,
+    BitString,
+    padding_set,
+    set_of_key,
+    trimmed_bits,
+    value_shown,
+    widened_bits,
+)
 
 #: How many times one value may pass through a recursive type reference, on every encoding
 #: rule and in both directions. A recursive type admits values of any depth; a codec that
@@ -1175,7 +1183,7 @@ def enumerator_violation(kind: "Primitive", value: int) -> str | None:
         return None
     if value in kind.told("root numbers", lambda: frozenset(n for _name, n in kind.enumeration)):
         return None
-    return f"{kind.name}: {value} names none of its enumerators (X.680 20)"
+    return f"{kind.name}: {value_shown(value)} names none of its enumerators (X.680 20)"
 
 
 def settled_bits(kind: "Primitive", value):

@@ -30,6 +30,7 @@ from decimal import Decimal
 from functools import partial
 
 from bcir.asn1 import tool
+from bcir.asn1.admit import violations
 from bcir.asn1.codec import NULL, Oid, RelativeOid, Strictness
 from bcir.asn1.constraints import ValueRange
 from bcir.asn1.gser import encode_gser
@@ -296,3 +297,64 @@ def test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule() -> 
                 assert isinstance(value, own), (rule, notation, value)
                 assert python is bool or not isinstance(value, bool), (rule, notation, value)
                 assert value != BitString(b"\x05", 3), (rule, notation, "a padding bit is set")
+
+
+def test_a_number_of_thousands_of_digits_is_refused_as_any_other() -> None:
+    """A refusal names the value that it refuses, and Python writes no number of more than 4,300 digits: the text of the
+    refusal failed there, with a ValueError. A peer can send such a number. So each reader, each encoder that it is
+    handed on to, and the checker answer as they do for a number that is shorter."""
+    module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {}\nEND"
+    free = {"INTEGER": "INTEGER", "ENUMERATED": "ENUMERATED { a(1), ... }"}
+    kinds = (
+        "ENUMERATED { a(1) }", "ENUMERATED { a(1), ... }", "ENUMERATED { a(1), ..., b(2) }", "INTEGER", "INTEGER (3)",
+        "INTEGER (0..7)", "INTEGER (0..7, ...)", "INTEGER (0..MAX)", "INTEGER (5..MAX)", "INTEGER (MIN..5)",
+        "INTEGER (MIN..5, ...)", "INTEGER (0..18446744073709551615) (3, ...)",
+    )  # fmt: skip
+    types = {
+        text: compile_module(module.format(text), "<numbers>").module.types["T"]
+        for text in (*kinds, *free.values())
+    }
+
+    def told(ask, *of) -> str:
+        try:
+            ask(*of)
+        except Asn1Error as error:
+            assert len(str(error)) < 400, str(error)[:400]
+            return "refused"
+        return "taken"
+
+    def answers(text: str, number: int) -> list:
+        kind, out = types[text], []
+        for rule in ("der", "coer", "boer", "uper", "aper", "buper", "baper"):
+            out.append((rule, "written", told(tool.encode, kind, number, rule)))
+            for writer in (kind, types[free[text.split()[0]]]):
+                try:
+                    octets = tool.encode(writer, number, rule)
+                except Asn1Error:
+                    continue
+                for sent in (octets, bytes([octets[0] ^ 0x80]) + octets[1:]):  # X.691 13.1's bit
+                    out.append((rule, "read", told(tool.decode, kind, sent, rule)))
+        found = [str(violation) for violation in violations(kind, number)]
+        assert not any("could not inspect" in said for said in found), (text, found)
+        return [*out, bool(found)]
+
+    refused = 0
+    for text in kinds:
+        for sign in (1, -1):
+            long, short = answers(text, sign << 16_000), answers(text, sign << 1_200)
+            assert long == short, (text, sign, long, short)
+            refused += sum(answer[-1] == "refused" for answer in long[:-1])
+    assert refused > 150, refused
+
+    # and a number with an octet too many (X.690 8.3.2, X.691 11.7.4, 11.8.2), beside the same one without it
+    for bits in (16_000, 2_400):
+        body = (1 << bits).to_bytes(bits // 8 + 2, "big")
+        for sent, want in ((body, "refused"), (body[1:], "taken")):
+            size = len(sent)
+            field = (0x8000 | size).to_bytes(2, "big") + sent
+            for rule, octets in (
+                ("der", b"\x02\x82" + size.to_bytes(2, "big") + sent),
+                *((rule, field) for rule in ("uper", "aper", "buper", "baper")),
+            ):
+                for text in ("INTEGER", "INTEGER (0..MAX)"):
+                    assert told(tool.decode, types[text], octets, rule) == want, (bits, rule, text)

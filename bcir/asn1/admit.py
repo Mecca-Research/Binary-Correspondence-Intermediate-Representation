@@ -111,6 +111,7 @@ from .values import (
     real_violation,
     time_violation,
     trimmed_bits,
+    value_shown,
 )
 
 #: X.680 §41.4 Table 10, restated rather than imported: the checker is an independent reading
@@ -619,7 +620,9 @@ class _Walk:
                 additions = {number for _, number in (kind.enum_extension or ())}
                 if value not in root and value not in additions:
                     where = "root or additions" if kind.enum_extensible else "enumeration"
-                    self.fail(path, f"{name}: {value} is in neither its {where} (X.680 20)")
+                    self.fail(
+                        path, f"{name}: {value_shown(value)} is in neither its {where} (X.680 20)"
+                    )
                     return
         elif u == Universal.REAL:
             problem = real_violation(value)
@@ -703,7 +706,7 @@ class _Walk:
             self.fail(path, f"{name}: UNIVERSAL {u} has no value model in this checker")
             return
         found = len(self.out)
-        self.within(kind, value, path, f"{value!r:.80}")
+        self.within(kind, value, path, value_shown(value))
         if kind.contains is not None and len(self.out) == found:
             self.contained(kind, value, path, around)
 

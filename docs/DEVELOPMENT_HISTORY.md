@@ -289,6 +289,17 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, IF-5: a number of thousands of digits is refused, not failed on** (`bcir/asn1/values.py`, `per.py`,
+  `oer.py`, `schema.py`, `admit.py`; `test_asn1_per_value_model.py`).
+  - A refusal names the value it refuses, and Python writes no number of more than 4,300 digits: a peer that sent one got a
+    ValueError past the codec instead of an Asn1Error. It was so in the readers, of `ENUMERATED {a(1)}` under BER, DER and
+    OER, `INTEGER (MIN..5)` under OER, and any INTEGER with an octet too many under PER; in the encoders that a number is
+    handed on to, of `INTEGER (0..7)` and of an ENUMERATED under PER and OER; and `admit` called such a number of
+    `INTEGER` a violation, for it wrote it out before it asked.
+  - `values.value_shown` is what a refusal has of a value: at most 80 characters, or how many bits a number has.
+  - GSER, JER and XER have the same in their encoders of an ENUMERATED; that is not in this change.
+  - **Faults.** `asn1-value-model.json`: twelve rows more, VM-14 to VM-25, all RED.
+
 - **2026-12-28 — IF-4: the generated C holds a character string to its size and its alphabet under every rule**
   (`bcir/asn1/cgen.py`, `cgen_der.py`; `test_asn1_cgen.py`, `test_asn1_per_roots.py`).
   - LangRef 17.3 said that the C writes no value outside of the type under any rule. For character strings only DER did

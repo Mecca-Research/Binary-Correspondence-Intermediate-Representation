@@ -1031,6 +1031,19 @@ def integer_text(value: int) -> str:
         ) from None
 
 
+def value_shown(value, most: int = 80) -> str:
+    """`value` as the text of a refusal has it, in at most `most` characters. A peer can send a number of more
+    digits than Python converts, and a refusal that fails while it is written is none (laws.md L1)."""
+    try:
+        return f"{value!r:.{most}}"
+    except ValueError:
+        if isinstance(value, int):
+            return f"a number of {value.bit_length()} bits"
+        return (
+            f"a {type(value).__name__} with a number of more than {MAX_DECIMAL_DIGITS} digits in it"
+        )
+
+
 def dotted_arcs(where: str, text: str) -> tuple[int, ...]:
     """The arcs of an object identifier written as numbers apart by full stops, for the encoders
     that take one so: each a number with no leading zero (X.680 12.26). `int` read `1.+2`, `1.1_0`
@@ -1588,6 +1601,7 @@ __all__ = [
     "duration_parts",
     "duration_text",
     "integer_text",
+    "value_shown",
     "iri_violation",
     "oid_violation",
     "string_violation",

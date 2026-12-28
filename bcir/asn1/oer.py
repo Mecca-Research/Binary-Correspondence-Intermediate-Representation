@@ -91,6 +91,7 @@ from .values import (
     padding_set,
     set_of_key,
     set_of_order_break,
+    value_shown,
     time_violation,
     trimmed_bits,
     widened_bits,
@@ -314,7 +315,7 @@ def _value_violation(kind, value: int) -> str | None:
         low, high = effective_value_constraint(getattr(kind, "constraint", None))
         if (low is not None and value < low) or (high is not None and value > high):
             return (
-                f"{kind.name}: {value} is outside {low}..{high}, the constraint its OER "
+                f"{kind.name}: {value_shown(value)} is outside {low}..{high}, the constraint its OER "
                 f"encoding is shaped by (X.696 10.3/10.4)"
             )
     elif kind.universal == Universal.ENUMERATED:
@@ -372,7 +373,7 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
             return value.to_bytes(width, "big", signed=signed)
         except OverflowError:
             raise Asn1Error(
-                f"{kind.name}: {value} does not fit the {width}-octet "
+                f"{kind.name}: {value_shown(value)} does not fit the {width}-octet "
                 f"{'signed' if signed else 'unsigned'} word its constraint selected "
                 f"(X.696 10.3/10.4)"
             ) from None
