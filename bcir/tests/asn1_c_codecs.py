@@ -383,7 +383,8 @@ def held(types, rules, values, *, copies=0, extra=(), holds=True, **how) -> Coun
     each is written as; of that, and of `copies` damaged copies of it, what is read; and of `extra`, (root, rule,
     octets), what is read. The first answer that is not the oracle's is raised; what is returned are the numbers of
     answers, by rule and by what they are: of the written, `(rule, "wrote")` and `(rule, "refused")`, and of the read,
-    `(reading, "OK")`, `(reading, "ERR")` and `(reading, "UNWRITABLE")`. Without a C compiler they are the oracle's."""
+    `(reading, "OK")`, `(reading, "ERR")` and `(reading, "UNWRITABLE")`. Without a C compiler they are the oracle's: of
+    what the C may refuse under DER and COER alone, `"refused"` and `"ERR"`."""
     given = [(root, value) for root, each in values.items() for value in each]
     rng, asks, wants = random.Random(7), [], []
     reads = {rule: [rule, *(r for r, (of, _) in READS.items() if of == rule)] for rule in rules}
