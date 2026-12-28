@@ -60,11 +60,11 @@
       "new": "    _encode_length_and_payload(writer, (count + 7) // 8, lower, upper, emit)  # \u00a716.11\n"
     },
     {
-      "label": "IF4-P3 CANONICAL-PER writing a time in a spelling DER does not",
+      "label": "IF4-P3 PER writing a time in a spelling DER does not",
       "expects": "test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
       "path": "bcir/asn1/per.py",
-      "old": "    if rules is PerRules.CANONICAL:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n",
-      "new": "    if False:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n"
+      "old": "    return write(value)\n",
+      "new": "    return value.encode(\"ascii\")\n"
     },
     {
       "label": "IF4-P4 PER reading a REAL's second spelling",
