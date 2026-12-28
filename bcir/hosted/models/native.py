@@ -143,6 +143,24 @@ _ATTNBF16 = 64
 CONTRACTS = tuple(sorted(_CONTRACTS))
 
 
+class _Group(ct.Structure):
+    """ABI 6 (OPT-GROUPS): one span of the parameter arena, its rate scale and decay flag."""
+
+    _fields_ = [
+        ("offset", _SZ), ("count", _SZ), ("lr_scale", ct.c_double), ("decay", ct.c_uint32),
+        ("reserved", ct.c_uint32),
+    ]  # fmt: skip
+
+
+class _Hybrid(ct.Structure):
+    """ABI 6 (NATIVE-HYBRID): the MPK and wedge layers (bit sets) and their shapes."""
+
+    _fields_ = [
+        ("mpk", ct.c_uint64), ("wedge", ct.c_uint64), ("states", ct.c_uint32),
+        ("rank", ct.c_uint32), ("chunk", ct.c_uint32), ("reserved", ct.c_uint32),
+    ]  # fmt: skip
+
+
 class _Spec(ct.Structure):
     _fields_ = [
         (n, ct.c_uint32)
@@ -179,6 +197,9 @@ class _State(ct.Structure):
             ("workspace", ct.c_void_p),  # ABI 4 (NDT-BF16): the bf16 GEMMs' packed operands
             ("workspace_bytes", _SZ),
             ("recompute", ct.c_uint64),  # ABI 5 (REMAT): layers the backward recomputes
+            ("groups", ct.POINTER(_Group)),  # ABI 6 (OPT-GROUPS): the update's parameter groups
+            ("group_count", _SZ),
+            ("hybrid", ct.POINTER(_Hybrid)),  # ABI 6 (NATIVE-HYBRID): MPK and wedge layers
         ]
     )
 
@@ -219,26 +240,119 @@ class NativeAdamW:
             raise ValueError("invalid AdamW configuration")
 
 
-def parameter_layout(spec: DecoderSpec):
-    """Named HF-layout spans; tied embeddings appear once."""
-    d, k, f, v = spec.d_model, spec.kv_dim, spec.d_ff, spec.vocab_size
+@dataclass(frozen=True)
+class Hybrid:
+    """NATIVE-HYBRID: which layers mix with MPK slots or the wedge head instead of attention, and
+    their shapes (bcir_decoder_train.h's bcir_decoder_hybrid). `mixers` names every layer: "gqa",
+    "mpk" or "wedge"."""
+
+    mixers: tuple[str, ...]
+    states: int = 16
+    rank: int = 22
+    chunk: int = 16
+
+    def __post_init__(self):
+        if not self.mixers or any(m not in ("gqa", "mpk", "wedge") for m in self.mixers):
+            raise ValueError('every layer\'s mixer is "gqa", "mpk" or "wedge"')
+        if len(self.mixers) > 64:
+            raise ValueError("a hybrid names at most 64 layers")
+
+    def mask(self, kind: str) -> int:
+        return sum(1 << i for i, m in enumerate(self.mixers) if m == kind)
+
+    @property
+    def wedge_coords(self) -> int:
+        return self.rank * (self.rank - 1) // 2
+
+    def to_c(self) -> "_Hybrid":
+        return _Hybrid(self.mask("mpk"), self.mask("wedge"), self.states if "mpk" in self.mixers
+                       else 0, self.rank if "wedge" in self.mixers else 0,
+                       self.chunk if "mpk" in self.mixers else 0, 0)  # fmt: skip
+
+
+def layer_tensors(spec: DecoderSpec, layer: int, hybrid: "Hybrid | None" = None):
+    """Layer `layer`'s tensors in arena order: (short name, HF-style name, shape)."""
+    d, k, f = spec.d_model, spec.kv_dim, spec.d_ff
+    h, hd = spec.n_heads, spec.d_model // spec.n_heads
+    prefix = f"model.layers.{layer}."
+    mixer = hybrid.mixers[layer] if hybrid is not None else "gqa"
+    out = [("norm1", "input_layernorm.weight", (d,))]
+    if mixer == "gqa":
+        out += [
+            ("q", "self_attn.q_proj.weight", (d, d)),
+            ("k", "self_attn.k_proj.weight", (k, d)),
+            ("v", "self_attn.v_proj.weight", (k, d)),
+            ("o", "self_attn.o_proj.weight", (d, d)),
+        ]
+    elif mixer == "mpk":
+        S = hybrid.states
+        # q, k and v one tensor (one projection); the block MPK_BLOCK's five parts one after another
+        out += [
+            ("qkv", "mpk.qkv_proj.weight", (3 * d, d)),
+            ("wr", "mpk.r_proj.weight", (h, d)),
+            ("block", "mpk.block", (h * S * S + h * S * hd + 3 * h,)),
+            ("o_norm", "mpk.o_norm.weight", (hd,)),
+            ("o", "mpk.o_proj.weight", (d, d)),
+        ]
+    else:
+        R, P = hybrid.rank, hybrid.wedge_coords
+        out += [
+            ("wz", "wedge.z_proj.weight", (R, d)),
+            ("wp", "wedge.p_proj.weight", (d, P)),
+            ("wc", "wedge.c_proj.weight", (d, R)),
+            ("wa", "wedge.a_proj.weight", (d, d)),
+            ("wb", "wedge.b_proj.weight", (d, d)),
+            ("o", "wedge.o_proj.weight", (d, d)),
+        ]
+    out += [("norm2", "post_attention_layernorm.weight", (d,)),
+            ("gate", "mlp.gate_proj.weight", (f, d)), ("up", "mlp.up_proj.weight", (f, d)),
+            ("down", "mlp.down_proj.weight", (d, f))]  # fmt: skip
+    return tuple((short, prefix + name, shape) for short, name, shape in out)
+
+
+#: NATIVE-HYBRID: an MPK layer's block, its parts in order with their shapes as (rows, cols) of
+#: (heads, states, head width) -- trans [h*S x S], u [h*S x hd], qn, p0, br [h] -- each part's
+#: MIXER-EXT optimizer role: (rate scale applies, decays)
+MPK_BLOCK = (
+    ("trans", lambda h, S, hd: (h * S, S), False, False),
+    ("u", lambda h, S, hd: (h * S, hd), True, True),
+    ("qn", lambda h, S, hd: (1, h), False, False),
+    ("p0", lambda h, S, hd: (1, h), False, False),
+    ("br", lambda h, S, hd: (1, h), False, False),
+)
+
+
+#: NATIVE-HYBRID: a layer tensor's short name -> the MIXER-EXT tensors (L<l>.-prefixed there) it
+#: holds one after another -- the MPK layer's q, k, v projection and its block are several.
+MIXER_EXT_NAMES = {
+    "norm1": ("norm1",), "q": ("wq",), "k": ("wk",), "v": ("wv",), "o": ("wo",),
+    "qkv": ("wq", "wk", "wv"), "wr": ("mpk_wr",),
+    "block": ("mpk_trans", "mpk_u", "mpk_qn", "mpk_p0", "mpk_br"),
+    "o_norm": ("o_norm",), "wz": ("wedge_z",), "wp": ("wedge_p",), "wc": ("wedge_c",),
+    "wa": ("wedge_a",), "wb": ("wedge_b",), "norm2": ("norm2",), "gate": ("wgate",),
+    "up": ("wup",), "down": ("wdown",),
+}  # fmt: skip
+
+
+def mixer_ext_names(spec: DecoderSpec, hybrid: "Hybrid | None" = None) -> dict:
+    """Every tensor of `parameter_layout(spec, hybrid)` -> the MIXER-EXT tensor names it holds in
+    order (`NativeMixerExt.tensor_layout`'s), so weights move between the two engines exactly."""
+    out = {"model.embed_tokens.weight": ("embed",), "model.norm.weight": ("final_norm",)}
+    for layer in range(spec.n_layers):
+        for short, name, _shape in layer_tensors(spec, layer, hybrid):
+            out[name] = tuple(f"L{layer}.{e}" for e in MIXER_EXT_NAMES[short])
+    if not spec.tied_embeddings:
+        out["lm_head.weight"] = ("lm_head",)
+    return out
+
+
+def parameter_layout(spec: DecoderSpec, hybrid: "Hybrid | None" = None):
+    """Named HF-layout spans; tied embeddings appear once. NATIVE-HYBRID: an MPK or wedge layer's
+    tensors in place of attention's (`layer_tensors`)."""
+    v, d = spec.vocab_size, spec.d_model
     tensors = [("model.embed_tokens.weight", (v, d))]
     for layer in range(spec.n_layers):
-        prefix = f"model.layers.{layer}."
-        tensors.extend(
-            (prefix + name, shape)
-            for name, shape in (
-                ("input_layernorm.weight", (d,)),
-                ("self_attn.q_proj.weight", (d, d)),
-                ("self_attn.k_proj.weight", (k, d)),
-                ("self_attn.v_proj.weight", (k, d)),
-                ("self_attn.o_proj.weight", (d, d)),
-                ("post_attention_layernorm.weight", (d,)),
-                ("mlp.gate_proj.weight", (f, d)),
-                ("mlp.up_proj.weight", (f, d)),
-                ("mlp.down_proj.weight", (d, f)),
-            )
-        )
+        tensors.extend((name, shape) for _short, name, shape in layer_tensors(spec, layer, hybrid))
     tensors.append(("model.norm.weight", (d,)))
     if not spec.tied_embeddings:
         tensors.append(("lm_head.weight", (v, d)))
@@ -563,7 +677,14 @@ class NativeDecoder:
         recompute=0,
         workspace_bytes=None,
         transient=None,
+        hybrid=None,
     ):
+        if hybrid is not None and (
+            not isinstance(hybrid, Hybrid) or len(hybrid.mixers) != spec.n_layers
+        ):
+            raise ValueError("hybrid must be None or a Hybrid naming every layer's mixer")
+        if hybrid is not None and set(hybrid.mixers) != {"gqa"} and transient is None:
+            raise ValueError("a hybrid trainer runs programs on lent transient arenas (transient)")
         if not isinstance(spec, DecoderSpec) or spec.activation != "silu_gate":
             raise ValueError("native decoder requires Llama/SwiGLU DecoderSpec")
         if (
@@ -647,7 +768,11 @@ class NativeDecoder:
             spec.rope_base,
             spec.rms_norm_eps,
         )
-        _check(self.lib.bcir_decoder_make_plan(ct.byref(shape), ct.byref(plan)))
+        # NATIVE-HYBRID: the descriptor lives as long as the state that points at it
+        self.hybrid = hybrid
+        self._hybrid_c = hybrid.to_c() if hybrid is not None else None
+        hy = ct.byref(self._hybrid_c) if hybrid is not None else None
+        _check(self.lib.bcir_decoder_make_hybrid_plan(ct.byref(shape), hy, ct.byref(plan)))
         # GEO-3: the arenas a recompute set and a workspace size need (memory_plan); "auto" plans
         # both within the budget, every choice the state the all-kept plan-sized trainer reaches
         if recompute == "auto":
@@ -672,7 +797,7 @@ class NativeDecoder:
             raise ValueError(
                 f"native plan needs {self.memory_bytes} bytes, budget {max_memory_bytes}"
             )
-        self.layout = parameter_layout(spec)
+        self.layout = parameter_layout(spec, hybrid)
         if sum(row[3] for row in self.layout) != plan.parameters:
             raise RuntimeError("native/Python parameter layout mismatch")
         self.buffers, self.huge_pages = _state_buffers(
@@ -707,15 +832,71 @@ class NativeDecoder:
             ct.cast(workspace, ct.c_void_p) if workspace is not None else None,
             self.workspace_bytes,
             recompute,
+            None,
+            0,
+            ct.pointer(self._hybrid_c) if hybrid is not None else None,
         )
+        self._groups = None
         rng = random.Random(seed)
         for name, _, offset, count in self.layout:
-            norm = "layernorm" in name or name == "model.norm.weight"
+            norm = "layernorm" in name or name.endswith("norm.weight")
             for i in range(count):
                 self.buffers["weights"][offset + i] = 1.0 if norm else rng.gauss(0.0, 0.02)
         self.backend = "portable-c"
         self._provider_refs = ()
         self.provider_admission = None
+
+    def set_groups(self, groups):
+        """OPT-GROUPS (ABI 6): the update's parameter groups, (offset, count, lr_scale, decay) in
+        order, tiling the parameter arena -- or None for one rate and every tensor decayed."""
+        if groups is None:
+            self._groups, self.state.groups, self.state.group_count = None, None, 0
+            return
+        rows = [(int(o), int(c), float(r), int(bool(dec))) for o, c, r, dec in groups]
+        at = 0
+        for o, c, r, _dec in rows:
+            if o != at or c <= 0 or not math.isfinite(r) or r < 0:
+                raise ValueError("groups tile the parameter arena in order")
+            at += c
+        if at != self.state.plan.parameters:
+            raise ValueError("groups must cover every parameter")
+        arr = (_Group * len(rows))(*(_Group(o, c, r, dec, 0) for o, c, r, dec in rows))
+        self._groups = arr
+        self.state.groups = ct.cast(arr, ct.POINTER(_Group))
+        self.state.group_count = len(rows)
+
+    def mixer_ext_groups(self, *, d_base=128):
+        """MIXER-EXT's per-tensor optimizer settings (mup_v1, bcir_precision.c /
+        bcir_mixer_ext.c roles) as groups of this layout: every layer matrix (the linear roles)
+        at learning rate x d_base / width, no weight decay on norm gains and MPK's transition,
+        bias, noise and prior scalars, the embedding and the head at the base rate with decay."""
+        scale = d_base / self.spec.d_model
+        nowd = ("norm.weight", "layernorm.weight")
+        out = []
+        h, hd = self.spec.n_heads, self.spec.d_model // self.spec.n_heads
+        for name, shape, offset, count in self.layout:
+            if name in ("model.embed_tokens.weight", "lm_head.weight"):
+                out.append((offset, count, 1.0, 1))
+            elif name.endswith(nowd):
+                out.append((offset, count, 1.0, 0))
+            elif name.endswith("mpk.block"):
+                at = offset
+                for _part, rows_cols, scaled, decays in MPK_BLOCK:
+                    r, c = rows_cols(h, self.hybrid.states, hd)
+                    out.append((at, r * c, scale if scaled else 1.0, int(decays)))
+                    at += r * c
+            elif len(shape) == 2:
+                out.append((offset, count, scale, 1))
+            else:
+                raise ValueError(f"no MIXER-EXT role for {name}")
+        # adjacent spans with one setting merge, as the C reads them in order either way
+        merged = []
+        for o, c, r, dec in out:
+            if merged and merged[-1][2:] == (r, dec) and merged[-1][0] + merged[-1][1] == o:
+                merged[-1] = (merged[-1][0], merged[-1][1] + c, r, dec)
+            else:
+                merged.append((o, c, r, dec))
+        return merged
 
     def close(self):
         """Release the pool's threads; a later call runs serially (the same state). Idempotent."""
@@ -736,7 +917,7 @@ class NativeDecoder:
     def _bind(self):
         self.lib.bcir_decoder_abi_version.argtypes = []
         self.lib.bcir_decoder_abi_version.restype = ct.c_uint32
-        if self.lib.bcir_decoder_abi_version() != 5:
+        if self.lib.bcir_decoder_abi_version() != 6:
             raise ValueError("unsupported native decoder ABI")
         _bind_plan(self.lib)
         for name, args, result in (
@@ -751,6 +932,7 @@ class NativeDecoder:
         sp = ct.POINTER(_State)
         functions = {
             "make_plan": [ct.POINTER(_Spec), ct.POINTER(_Plan)],
+            "make_hybrid_plan": [ct.POINTER(_Spec), ct.POINTER(_Hybrid), ct.POINTER(_Plan)],
             "forward": [sp, _UP, _SZ],
             "loss_backward": [sp, _UP, _UP, _SZ, ct.c_int, ct.POINTER(ct.c_double)],
             "update": [sp, ct.POINTER(_Optimizer), ct.c_double, ct.POINTER(ct.c_double)],

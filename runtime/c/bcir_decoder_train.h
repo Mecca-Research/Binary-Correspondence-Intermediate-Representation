@@ -77,6 +77,31 @@ typedef struct bcir_decoder_plan {
   bcir_decoder_spec spec;
   size_t parameters,activations,scratch;
 } bcir_decoder_plan;
+/* ABI 6 (OPT-GROUPS): the update's parameter groups. When a state names any, they tile the parameter
+ * arena in order -- each group's offset the one before's offset plus its count, the first at 0, the
+ * last ending at plan.parameters -- and each group updates with the rate lr * lr_scale and, where
+ * `decay` is 1, the decoupled decay 1 - lr * lr_scale * weight_decay (none where it is 0): MIXER-EXT's
+ * per-tensor rates and no-decay roles (bcir_precision.c). No groups: one rate, every tensor decayed,
+ * as always. */
+typedef struct bcir_decoder_group {
+  size_t offset,count;
+  double lr_scale;
+  uint32_t decay,reserved;
+} bcir_decoder_group;
+/* ABI 6 (NATIVE-HYBRID): layers whose mixer is MPK (bit l of `mpk`) or the wedge head (bit l of
+ * `wedge`) in place of attention; every other layer is the dense GQA layer. A hybrid state's
+ * parameters are bcir_decoder_hybrid_parameters' layout, and it trains only from programs
+ * (bcir_decoder_run_program): the fixed step refuses it (BCIR_DT_INVALID). `states` is MPK's slots
+ * (2-256), `chunk` the steps between its stored slot means (1 .. time), `rank` the wedge's reduce rank
+ * (3-64). Per layer, after the input norm: an MPK layer has q, k, v (each width x width, laid out one
+ * after another: one projection), wr (heads x width), the MPK block (trans [heads*states x states],
+ * u [heads*states x head width], qn, p0, br [heads] each), o_norm [head width] and o; a wedge layer has
+ * wz [rank x width], wp [width x P], wc [width x rank], wa and wb [width x width] and o; then, as in
+ * every layer, the second norm, gate, up and down. P = rank (rank - 1) / 2. */
+typedef struct bcir_decoder_hybrid {
+  uint64_t mpk,wedge;
+  uint32_t states,rank,chunk,reserved;
+} bcir_decoder_hybrid;
 typedef struct bcir_decoder_state {
   bcir_decoder_plan plan;
   float *weights,*gradients,*moment1,*moment2,*activations,*scratch;
@@ -92,6 +117,9 @@ typedef struct bcir_decoder_state {
                              * contract the split weight adjoints' partials (KSPLIT) */
   size_t workspace_bytes;
   uint64_t recompute;       /* ABI 5 (REMAT): bit l recomputes layer l's cache in the backward */
+  const bcir_decoder_group *groups;  /* ABI 6 (OPT-GROUPS): NULL, or group_count groups */
+  size_t group_count;
+  const bcir_decoder_hybrid *hybrid; /* ABI 6 (NATIVE-HYBRID): NULL for the dense decoder */
 } bcir_decoder_state;
 typedef struct bcir_decoder_adamw {
   double lr,beta1,beta2,epsilon,weight_decay,grad_clip;
@@ -105,6 +133,19 @@ enum { BCIR_DT_CONTRACT_FUSED=1u, BCIR_DT_CONTRACT_EXP=2u, BCIR_DT_CONTRACT_KBLO
  * contract (NDT-FMA, NDT-EXP, NDT-KBLOCK, NDT-REDUCE, ATTN-FMA: the same field, more bits); 4: and in the
  * bf16 contract's workspace (NDT-BF16); 5: and in its recompute set (REMAT). */
 BCIR_DT_API uint32_t bcir_decoder_abi_version(void);
+/* NATIVE-HYBRID: the parameter count of `spec` with the hybrid layers `h` names (0 for a spec or
+ * hybrid it refuses), and a plan whose parameters are that count (the dense plan's activation and
+ * scratch counts otherwise: a hybrid state runs on lent transient arenas). */
+BCIR_DT_API size_t bcir_decoder_hybrid_parameters(const bcir_decoder_spec *spec,
+    const bcir_decoder_hybrid *h);
+BCIR_DT_API int bcir_decoder_make_hybrid_plan(const bcir_decoder_spec *spec,
+    const bcir_decoder_hybrid *h,bcir_decoder_plan *plan);
+/* the doubles of one MPK layer's forward history and of its tasks' workspace (the MPK records'
+ * fourth and sixth operands, and the backward's ninth), for the state's spec and hybrid */
+BCIR_DT_API size_t bcir_decoder_mpk_hist_doubles(const bcir_decoder_spec *spec,
+    const bcir_decoder_hybrid *h);
+BCIR_DT_API size_t bcir_decoder_mpk_ws_doubles(const bcir_decoder_spec *spec,
+    const bcir_decoder_hybrid *h);
 /* The step's workspace (WS-PLAN), every figure 0 unless `contract` names BF16 -- the binary32
  * attention's copies and the blocked contract's split room excepted (ATT-CONTIG and KSPLIT-ROOM,
  * below) -- and under BF16 SIZE_MAX for a plan
@@ -249,12 +290,21 @@ BCIR_DT_API int bcir_decoder_run_accum(bcir_decoder_state *s,const bcir_decoder_
 #define BCIR_DT_RECORD_WORDS 48
 #define BCIR_DT_WORD_INSTANCE 41
 #define BCIR_DT_WORD_WORKERS 42
+/* NATIVE-HYBRID's kinds (25-30, a hybrid state's programs only):
+ *   MPK       b, t, heads, head width, states, chunk | qkv, rpre, block, y, hist, ws
+ *   MPK_VJP   the same | qkv, rpre, block, hist, dy, dqkv, dr, the block's gradient (added to), ws
+ *   WEDGE     b, t, rank | z, v, p, c
+ *   WEDGE_VJP b, t, rank | z, v, dp, dc, dz, dv
+ *   GATE      n | n1, g, al (in place: the pre-activation in, the gate out), y
+ *   GATE_VJP  n | n1, g, al, dy, dg, da, dn */
 enum { BCIR_DT_REC_SCAN=1, BCIR_DT_REC_ZERO, BCIR_DT_REC_EMBED, BCIR_DT_REC_RMS, BCIR_DT_REC_GEMM,
   BCIR_DT_REC_ROPE, BCIR_DT_REC_ATTN, BCIR_DT_REC_ATTN_VJP, BCIR_DT_REC_ADD, BCIR_DT_REC_SILU_MUL,
   BCIR_DT_REC_SILU_MUL_PANELS, BCIR_DT_REC_SWIGLU_VJP, BCIR_DT_REC_SWIGLU_VJP_PANELS,
   BCIR_DT_REC_RMS_VJP, BCIR_DT_REC_LOSS, BCIR_DT_REC_SCATTER, BCIR_DT_REC_PASS,
   BCIR_DT_REC_PREFLIGHT, BCIR_DT_REC_COMMIT, BCIR_DT_REC_MUL, BCIR_DT_REC_PROVIDER_SILU,
-  BCIR_DT_REC_CHECK, BCIR_DT_REC_UPDATE, BCIR_DT_REC_ROPE_TABLE };
+  BCIR_DT_REC_CHECK, BCIR_DT_REC_UPDATE, BCIR_DT_REC_ROPE_TABLE, BCIR_DT_REC_MPK,
+  BCIR_DT_REC_MPK_VJP, BCIR_DT_REC_WEDGE, BCIR_DT_REC_WEDGE_VJP, BCIR_DT_REC_GATE,
+  BCIR_DT_REC_GATE_VJP };
 enum { BCIR_DT_CHECK_FORWARD=1u, BCIR_DT_CHECK_RAN=2u, BCIR_DT_CHECK_LOSS=4u };
 BCIR_DT_API int bcir_decoder_run_program(bcir_decoder_state *s,const bcir_decoder_adamw *opt,
     const uint64_t *program,size_t records,const uint32_t *tokens,const uint32_t *targets,

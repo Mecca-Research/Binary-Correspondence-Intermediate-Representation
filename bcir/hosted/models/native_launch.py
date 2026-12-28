@@ -61,6 +61,8 @@ PASS, PREFLIGHT, COMMIT, MUL, PROVIDER_SILU = range(17, 22)
 CHECK, UPDATE = 22, 23
 #: ROPE-TABLE: the forward's fill of the rotation's table, which every ROPE record reads.
 ROPE_TABLE = 24
+#: NATIVE-HYBRID: the MPK slot mixer, the wedge head and the wedge's gate (bcir_decoder_train.h).
+MPK, MPK_VJP, WEDGE, WEDGE_VJP, GATE, GATE_VJP = range(25, 31)
 CHECK_FORWARD, CHECK_RAN, CHECK_LOSS = 1, 2, 4
 KIND_NAMES = {
     SCAN: "scan", ZERO: "zero", EMBED: "embed", RMS: "rms", GEMM: "gemm", ROPE: "rope",
@@ -70,8 +72,14 @@ KIND_NAMES = {
     PASS: "update.pass", PREFLIGHT: "update.preflight", COMMIT: "update.commit", MUL: "mul",
     PROVIDER_SILU: "provider.silu", ROPE_TABLE: "rope.table",
 }  # fmt: skip
+#: NATIVE-HYBRID: the kinds only a hybrid state's programs hold (the fixed step issues none of them,
+#: so no trace of it records them).
+HYBRID_KIND_NAMES = {
+    MPK: "mpk", MPK_VJP: "mpk.vjp", WEDGE: "wedge", WEDGE_VJP: "wedge.vjp", GATE: "gate",
+    GATE_VJP: "gate.vjp",
+}  # fmt: skip
 #: Every kind a program may hold or a trace record: the trace's and the host's.
-PROGRAM_KIND_NAMES = KIND_NAMES | {CHECK: "check", UPDATE: "update"}
+PROGRAM_KIND_NAMES = KIND_NAMES | {CHECK: "check", UPDATE: "update"} | HYBRID_KIND_NAMES
 #: Operand spaces: the six arenas in the state's order, then the workspace and the outside.
 SPACES = {name: i + 1 for i, name in enumerate(ARENAS)} | {"workspace": 7, "external": 8}
 #: A record's words: kind, launch, flags, 8 dimensions, 10 operands of 3 words, the job's instance
@@ -232,7 +240,7 @@ GEMM_DISPATCH_KINDS = ("qkv.fwd", "o.fwd", "gateup.fwd", "down.fwd", "head.fwd",
 #: the kernels a program holds (no trace-only record, no CHECK), each a dispatch kind of its own
 KERNEL_DISPATCH_KINDS = tuple(
     PROGRAM_KIND_NAMES[k] for k in sorted(PROGRAM_KIND_NAMES)
-    if k not in (GEMM, PASS, PREFLIGHT, COMMIT, CHECK)
+    if k not in (GEMM, PASS, PREFLIGHT, COMMIT, CHECK) and k not in HYBRID_KIND_NAMES
 )  # fmt: skip
 DISPATCH_KINDS = GEMM_DISPATCH_KINDS + KERNEL_DISPATCH_KINDS
 #: the kinds whose jobs may name an instance (a provider's GEMM is not BCIR's to name)
@@ -334,6 +342,7 @@ def step_program(
     instances: dict | None = None,
     dispatch: dict | None = None,
     dispatch_labels: list | None = None,
+    hybrid=None,
 ) -> list[Launch]:
     """The program of one `bcir_decoder_run_program(state, ..., steps, accumulation, ...)` call:
     `run_launches`' walk with the host's CHECK and UPDATE records in place, under the given
@@ -394,9 +403,12 @@ def step_program(
         raise ValueError("labels is an empty list the program's sites are appended to")
     current: list = [None]
     gemm_kind: list = [None]  # the dispatch kind of the GEMMs emitted from here on (PX-3b)
-    program = training_step_program(spec, batch, time, recompute)
+    program = training_step_program(spec, batch, time, recompute, hybrid)
     lay = _layout(program)
     redone = set(recompute_layers(spec, recompute))
+    mixers = tuple(hybrid.mixers) if hybrid is not None else ("gqa",) * spec.n_layers
+    if any(m != "gqa" for m in mixers) and (redone or provider_mm or provider_silu):
+        raise ValueError("a hybrid program recomputes no layer and takes no provider")
     top = max(redone, default=None)
     align = {SPACES[name]: 0 for name in (*ARENAS, "workspace")} | dict(alignment or {})
     n, d, L = batch * time, spec.d_model, spec.n_layers
@@ -506,18 +518,23 @@ def step_program(
     def linear(rows, inp, outp, x, w, y) -> None:
         gemm((0, 1, rows, outp, inp, 0.0, x, w, y))
 
+    def pair_job(cx, cw) -> None:
+        """A linear's two VJPs as one job: the "pair" alternative of linear_backward."""
+        if gemm_contract == 3:
+            gemm_job([cx], [cw])
+        else:
+            loan = lent([cx, cw])
+            emit(call(E_PAIR, 1, 0, gemm_contract, cx, workspace=loan),
+                 call(E_PAIR, 2, 1, gemm_contract, cw, workspace=loan))  # fmt: skip
+
     def linear_backward(rows, inp, outp, x, w, dy, dx, dw, beta, wbeta, site) -> None:
         cx = (0, 0, rows, inp, outp, beta, dy, w, dx)
         cw = (1, 0, outp, inp, rows, wbeta, dy, x, dw)
         if provider_mm or chosen[site] == "calls":
             gemm(cx)
             gemm(cw)
-        elif gemm_contract == 3:
-            gemm_job([cx], [cw])
         else:
-            loan = lent([cx, cw])
-            emit(call(E_PAIR, 1, 0, gemm_contract, cx, workspace=loan),
-                 call(E_PAIR, 2, 1, gemm_contract, cw, workspace=loan))  # fmt: skip
+            pair_job(cx, cw)
 
     def linears(rows, inp, x, outs, ws_, ys, site) -> None:
         if provider_mm or chosen[site] != "group" or len(outs) > _GROUP:
@@ -591,11 +608,94 @@ def step_program(
     def slot(layer: int) -> str:
         return "R" if layer in redone else f"L{layer}"
 
+    hd_rows = n * h  # an MPK layer's head rows (its output norm)
+
+    def rms_head(x, g, y) -> None:
+        emit(_record(RMS, 0, (hd_rows, hd, eps), (x, g, y)))
+
+    def rms_head_backward(x, g, dy, dx, dg, inv, how) -> None:
+        emit(_record(RMS_VJP, how, (hd_rows, hd, eps), (x, g, dy, dx, dg, inv)))
+
+    def span(first: str, last: str, arena: str = "weights"):
+        """One operand over the parameter tensors `first` .. `last` (adjacent in the arena)."""
+        a, b = lay[f"{arena}:{first}"], lay[f"{arena}:{last}"]
+        return (a[0], a[1], b[1] + b[2] - a[1])
+
+    def hybrid_forward(layer: int) -> None:
+        """NATIVE-HYBRID: an MPK or wedge layer's mixer, from n1 to the residual add."""
+        c = lambda name: ref(f"L{layer}.{name}")  # noqa: E731
+        p = lambda name: ref(f"weights:L{layer}.{name}")  # noqa: E731
+        x = ref(f"x{layer}")
+        S = hybrid.states
+        if mixers[layer] == "mpk":
+            as_gemms("qkv.fwd")
+            linear(n, d, 3 * d, c("n1"), p("qkv"), c("qkv"))
+            linear(n, d, h, c("n1"), p("wr"), c("rpre"))
+            emit(_record(MPK, 0, (batch, time, h, hd, S, hybrid.chunk),
+                         (c("qkv"), c("rpre"), p("block"), c("y"), c("hist"),
+                          ref("mws"))))  # fmt: skip
+            rms_head(c("y"), p("o_norm"), c("ctx"))
+        else:
+            R, P = hybrid.rank, hybrid.wedge_coords
+            as_gemms("qkv.fwd")
+            linear(n, d, R, c("n1"), p("wz"), c("z"))
+            emit(_record(WEDGE, 0, (batch, time, R), (c("z"), c("v"), c("p"), c("c"))))
+            gemm((0, 1, n, d, P, 0.0, c("p"), p("wp"), c("g")))
+            gemm((0, 1, n, d, R, 1.0, c("c"), p("wc"), c("g")))
+            gemm((0, 1, n, d, d, 0.0, c("n1"), p("wa"), c("al")))
+            gemm((0, 1, n, d, d, 1.0, c("g"), p("wb"), c("al")))
+            emit(_record(GATE, 0, (nd,), (c("n1"), c("g"), c("al"), c("ctx"))))
+        as_gemms("o.fwd")
+        linear(n, d, d, c("ctx"), p("o"), c("x2"))
+        add(x, c("x2"))
+
+    def pair_backward(rows, inp, outp, x, w, dy, dx, dw, beta, wbeta) -> None:
+        """A hybrid layer's linear VJPs, always as one job (pair_job)."""
+        pair_job(
+            (0, 0, rows, inp, outp, beta, dy, w, dx), (1, 0, outp, inp, rows, wbeta, dy, x, dw)
+        )
+
+    def hybrid_backward(layer: int, cur, dn, dc, inv, wb, gf) -> None:
+        """NATIVE-HYBRID: an MPK or wedge layer's mixer backward, from the residual's adjoint in
+        `cur` to the input norm's VJP (which adds into `cur`)."""
+        c = lambda name: ref(f"L{layer}.{name}")  # noqa: E731
+        p = lambda name: ref(f"weights:L{layer}.{name}")  # noqa: E731
+        q = lambda name: ref(f"gradients:L{layer}.{name}")  # noqa: E731
+        as_gemms("o.vjp")
+        pair_backward(n, d, d, c("ctx"), p("o"), cur, dc, q("o"), 0.0, wb)
+        as_gemms("qkv.vjp")
+        if mixers[layer] == "mpk":
+            S = hybrid.states
+            rms_head_backward(c("y"), p("o_norm"), dc, ref("dyh"), q("o_norm"), ref("invh"), gf)
+            block = q("block")
+            emit(_record(ZERO, 0, (block[2] // 4,), (block,)))
+            emit(_record(MPK_VJP, 0, (batch, time, h, hd, S, hybrid.chunk),
+                         (c("qkv"), c("rpre"), p("block"), c("hist"), ref("dyh"), ref("dqkv"),
+                          ref("dr"), block, ref("mws"))))  # fmt: skip
+            pair_backward(n, d, 3 * d, c("n1"), p("qkv"), ref("dqkv"), dn, q("qkv"), 0.0, wb)
+            pair_backward(n, d, h, c("n1"), p("wr"), ref("dr"), dn, q("wr"), 1.0, wb)
+        else:
+            R, P = hybrid.rank, hybrid.wedge_coords
+            emit(_record(GATE_VJP, 0, (nd,), (c("n1"), c("g"), c("al"), dc, ref("dgw"),
+                                              ref("daw"), ref("dnd"))))  # fmt: skip
+            pair_backward(n, d, d, c("g"), p("wb"), ref("daw"), ref("dgw"), q("wb"), 1.0, wb)
+            pair_backward(n, d, d, c("n1"), p("wa"), ref("daw"), dn, q("wa"), 0.0, wb)
+            pair_backward(n, P, d, c("p"), p("wp"), ref("dgw"), ref("dpw"), q("wp"), 0.0, wb)
+            pair_backward(n, R, d, c("c"), p("wc"), ref("dgw"), ref("dcw"), q("wc"), 0.0, wb)
+            emit(_record(WEDGE_VJP, 0, (batch, time, R), (c("z"), c("v"), ref("dpw"), ref("dcw"),
+                                                          ref("dzw"), ref("dvw"))))  # fmt: skip
+            pair_backward(n, d, R, c("n1"), p("wz"), ref("dzw"), dn, q("wz"), 1.0, wb)
+            add(ref("dnd"), dn)
+
     def layer_forward(layer: int, full: bool) -> None:
         c = lambda name: ref(f"{slot(layer)}.{name}")  # noqa: E731
         p = lambda name: ref(f"weights:L{layer}.{name}")  # noqa: E731
         x, y = ref(f"x{layer}"), ref(f"x{layer + 1}")
         rms(x, p("norm1"), c("n1"))
+        if mixers[layer] != "gqa":
+            hybrid_forward(layer)
+            mlp_forward(layer, full)
+            return
         within(f"L{layer}.qkv.fwd")
         as_gemms("qkv.fwd")
         linears(n, d, c("n1"), (d, k, k), (p("q"), p("k"), p("v")), (c("q"), c("k"), c("v")),
@@ -607,6 +707,12 @@ def step_program(
         as_gemms("o.fwd")
         linear(n, d, d, c("ctx"), p("o"), c("x2"))
         add(x, c("x2"))
+        mlp_forward(layer, full)
+
+    def mlp_forward(layer: int, full: bool) -> None:
+        c = lambda name: ref(f"{slot(layer)}.{name}")  # noqa: E731
+        p = lambda name: ref(f"weights:L{layer}.{name}")  # noqa: E731
+        y = ref(f"x{layer + 1}")
         rms(c("x2"), p("norm2"), c("n2"))
         within(f"L{layer}.gateup.fwd")
         as_gemms("gateup.fwd")
@@ -720,6 +826,10 @@ def step_program(
                                  (q("gate"), q("up")), 0.0, wb, site)  # fmt: skip
             within(None)
             rms_backward(c("x2"), p("norm2"), dn, cur, q("norm2"), inv, _RMSB_ADD | gf)
+            if mixers[layer] != "gqa":
+                hybrid_backward(layer, cur, dn, dc, inv, wb, gf)
+                rms_backward(ref(f"x{layer}"), p("norm1"), dn, cur, q("norm1"), inv, _RMSB_ADD | gf)
+                continue
             within(f"L{layer}.o.vjp")
             as_gemms("o.vjp")
             linear_backward(n, d, d, c("ctx"), p("o"), cur, dc, q("o"), 0.0, wb, f"L{layer}.o.vjp")

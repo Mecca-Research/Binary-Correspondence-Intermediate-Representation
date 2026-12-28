@@ -74,8 +74,12 @@ OPS = (
     "train.silu_mul", "train.silu_mul.panels", "train.swiglu.vjp", "train.swiglu.vjp.panels",
     "train.rms.vjp", "train.rms.vjp.add", "train.rms.vjp.first", "train.rms.vjp.add.first",
     "train.loss", "train.scatter", "train.check.forward", "train.check.ran", "train.check.loss",
-    "train.update", "train.rope.table",
+    "train.update", "train.rope.table", "train.mpk", "train.mpk.vjp", "train.wedge",
+    "train.wedge.vjp", "train.gate", "train.gate.vjp", "train.rms.head", "train.rms.head.vjp",
+    "train.rms.head.vjp.add", "train.rms.head.vjp.first", "train.rms.head.vjp.add.first",
 )  # fmt: skip
+#: NATIVE-HYBRID: the claims only a hybrid state's programs hold (OPS' last eleven).
+HYBRID_OPS = OPS[OPS.index("train.mpk") :]
 #: A GEMM claim's roles and orientations (its name's second and third parts).
 GEMM_ROLES = ("alone", "pair", "chain", "rest")
 GEMM_ORIENTS = {(0, 1): "nt", (0, 0): "nn", (1, 0): "tn"}
@@ -101,6 +105,8 @@ _SIMPLE = {
     nl.SILU_MUL_PANELS: "train.silu_mul.panels", nl.SWIGLU_VJP: "train.swiglu.vjp",
     nl.SWIGLU_VJP_PANELS: "train.swiglu.vjp.panels", nl.LOSS: "train.loss",
     nl.SCATTER: "train.scatter", nl.UPDATE: "train.update", nl.ROPE_TABLE: "train.rope.table",
+    nl.MPK: "train.mpk", nl.MPK_VJP: "train.mpk.vjp", nl.WEDGE: "train.wedge",
+    nl.WEDGE_VJP: "train.wedge.vjp", nl.GATE: "train.gate", nl.GATE_VJP: "train.gate.vjp",
 }  # fmt: skip
 _CHECKS = {
     nl.CHECK_FORWARD: "train.check.forward",
@@ -110,9 +116,15 @@ _CHECKS = {
 _RMSB_ADD, _RMSB_FIRST, _ATTN_BF16 = 1, 2, 1 << 8
 
 
-def op_name(r: nl.Record) -> str:
-    """The claim name of record `r` (module docstring)."""
+def op_name(r: nl.Record, rows: int | None = None) -> str:
+    """The claim name of record `r` (module docstring). NATIVE-HYBRID: given the step's token
+    `rows`, an RMS record over other rows (an MPK layer's head rows) is a head norm's."""
     k, f, d = r.kind, r.flags, r.dims
+    if k in (nl.RMS, nl.RMS_VJP) and rows is not None and d[0] != rows:
+        if k == nl.RMS:
+            return "train.rms.head"
+        return ("train.rms.head.vjp" + (".add" if f & _RMSB_ADD else "")
+                + (".first" if f & _RMSB_FIRST else ""))  # fmt: skip
     if k == nl.GEMM:
         entry, role = f & 15, f >> 4 & 15
         name = (
@@ -165,6 +177,12 @@ def uses(r: nl.Record) -> tuple[tuple[int, int], ...]:
         nl.SWIGLU_VJP_PANELS: ((0, R), (1, R), (2, R), (3, W), (4, W), (5, W), (6, W)),
         nl.LOSS: ((0, R), (1, R), (2, W), (3, W)), nl.SCATTER: ((0, R), (1, R), (2, RW)),
         nl.CHECK: (), nl.UPDATE: ((0, R), (1, RW), (2, RW), (3, RW)), nl.ROPE_TABLE: ((0, W),),
+        nl.MPK: ((0, R), (1, R), (2, R), (3, W), (4, W), (5, W)),
+        nl.MPK_VJP: ((0, R), (1, R), (2, R), (3, R), (4, R), (5, W), (6, W), (7, RW), (8, W)),
+        nl.WEDGE: ((0, R), (1, W), (2, W), (3, W)),
+        nl.WEDGE_VJP: ((0, R), (1, R), (2, R), (3, R), (4, W), (5, W)),
+        nl.GATE: ((0, R), (1, R), (2, RW), (3, W)),
+        nl.GATE_VJP: ((0, R), (1, R), (2, R), (3, R), (4, W), (5, W), (6, W)),
     }  # fmt: skip
     if k not in table:
         raise ValueError(f"a program holds no record of kind {k}")
@@ -257,17 +275,18 @@ def training_pack(spec: DecoderSpec, batch: int, time: int, **decisions) -> Trai
     """The program `step_program(spec, batch, time, **decisions)` states, as a module of its
     values and calls (module docstring)."""
     program = nl.step_program(spec, batch, time, **decisions)
-    return program_pack(spec, batch, time, program, recompute=decisions.get("recompute", 0))
+    return program_pack(spec, batch, time, program, recompute=decisions.get("recompute", 0),
+                        hybrid=decisions.get("hybrid"))  # fmt: skip
 
 
 def program_pack(
-    spec: DecoderSpec, batch: int, time: int, program, *, recompute: int = 0
+    spec: DecoderSpec, batch: int, time: int, program, *, recompute: int = 0, hybrid=None
 ) -> TrainingPack:
     """`program` -- launches over the step's buffers under the recompute set `recompute`, as
     `step_program` states them -- as a module of its values and calls (module docstring). A read of
     a span no live value holds is refused (ValueError)."""
     program = tuple(program)
-    lay = nl._layout(training_step_program(spec, batch, time, recompute))
+    lay = nl._layout(training_step_program(spec, batch, time, recompute, hybrid))
     # the parameter tensors, per arena in its order; their RIDs come first
     sizes: dict[int, list[int]] = {}
     tensor_at: dict[tuple[int, int], int] = {}
@@ -361,7 +380,7 @@ def program_pack(
                     rid = current.get((space, offset, nbytes))
                     if rid is None:
                         raise ValueError(
-                            f"launch {at} ({op_name(r)}) reads {ARENAS[space - 1]}+{offset}/"
+                            f"launch {at} ({op_name(r, n)}) reads {ARENAS[space - 1]}+{offset}/"
                             f"{nbytes}, which no live value holds"
                         )
                     if use == RW:
@@ -394,7 +413,7 @@ def program_pack(
             claims.append(Claim(id=claim_id, opcode=opcode, lane=lane, stride_class=stride,
                                 count=work(r), rd=tuple(rd), wr=tuple(wr), hazard=hazard,
                                 domain=Domain.RAM, verify="bounds", bounds="masked",
-                                op=op_name(r), offset=base, cost_class=cost))  # fmt: skip
+                                op=op_name(r, n), offset=base, cost_class=cost))  # fmt: skip
             claim_id += 1
             if r.kind == nl.CHECK and r.flags == nl.CHECK_LOSS:
                 micro += 1
@@ -547,6 +566,7 @@ def pack_artifacts(tp: TrainingPack, *, placements=None, target=None):
 
 __all__ = [
     "BANKS",
+    "HYBRID_OPS",
     "REASONS",
     "GEMM_ORIENTS",
     "GEMM_ROLES",

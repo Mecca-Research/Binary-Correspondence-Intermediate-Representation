@@ -366,6 +366,7 @@ _MODULES = [
     "bcir.tests.test_native_run_pack",
     "bcir.tests.test_native_run_program",
     "bcir.tests.test_native_program",
+    "bcir.tests.test_native_hybrid",
     "bcir.tests.test_native_layouts",
     "bcir.tests.test_model_manifest",
     "bcir.tests.test_model_tokenizer",

@@ -238,6 +238,13 @@ def main():
     ap.add_argument("--max-steps", type=int, default=0)
     ap.add_argument("--rounds", type=int, default=6)
     ap.add_argument(
+        "--opt",
+        default="native",
+        choices=("native", "mixer-ext"),
+        help="native: one rate, every tensor decayed (as before); mixer-ext: MIXER-EXT's mup_v1 "
+        "per-tensor rates and no-decay roles (OPT-GROUPS)",
+    )
+    ap.add_argument(
         "--profile",
         type=int,
         default=0,
@@ -256,13 +263,14 @@ def main():
         "seed": a.seed,
         "lr": a.lr,
         "wd": a.wd,
+        "opt": a.opt,
         "threads": a.threads,
         "host": platform.node(),
         "spec": SPEC.__dict__ if hasattr(SPEC, "__dict__") else str(SPEC),
     }
     decisions, sites, target, ws = plan_program(timed, a.seed, a.threads, a.rounds, log)
     init, flat0 = ext_init_b0(a.seed)
-    tag = f"NATIVE_B0_s{a.seed}_lr{a.lr:g}"
+    tag = f"NATIVE_B0_s{a.seed}_lr{a.lr:g}" + ("_mixeropt" if a.opt == "mixer-ext" else "")
     if a.profile:
         tr, words, tp, pack, plan = build_pack(
             decisions, sites, target, timed, a.seed, a.threads, ws, log
@@ -329,6 +337,10 @@ def main():
         decisions, sites, target, lib, a.seed, a.threads, ws, log
     )
     tr.load_state_dict(init)
+    if a.opt == "mixer-ext":
+        groups = tr.mixer_ext_groups()
+        tr.set_groups(groups)
+        log["groups"] = groups
     (out / f"{tag}.pack").write_bytes(pack)
     (out / f"{tag}.plan").write_bytes(plan)
     stream = BakeoffStream(data / "train_nowiki.bin", data / f"order_s{a.seed}.u32", time=R.T)

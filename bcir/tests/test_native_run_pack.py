@@ -26,6 +26,7 @@ from bcir.abi.streampack_abi import encode
 from bcir.hosted.models import native as nat
 from bcir.hosted.models.native_launch import RECORD_WORDS, _layout
 from bcir.hosted.models.native_pack import (
+    HYBRID_OPS,
     OPS,
     REASONS,
     Placement,
@@ -65,7 +66,8 @@ def test_a_pack_lowers_to_its_program_and_trains_the_c_steps_bits():
                 names.update(claim.op for claim in phase.claims)
         assert not problems, problems[:3]
         assert runs == nf.program_run_count(), (runs, nf.program_run_count())
-        assert set(OPS) <= set(names), sorted(set(OPS) - set(names))
+        # NATIVE-HYBRID's claims are a hybrid state's alone (test_native_hybrid.py lowers them)
+        assert set(OPS) - set(HYBRID_OPS) <= set(names), sorted(set(OPS) - set(names))
         gemms = {name for name in names if name.startswith("train.gemm.")}
         assert set(names) - set(OPS) == gemms, sorted(set(names) - set(OPS) - gemms)
         # every role, every orientation, accumulation and both panels
