@@ -30,7 +30,6 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
-    derived,
     resolve,
 )
 from .tags import Universal
@@ -182,44 +181,17 @@ class Implicit:
             **more,
         )
 
-    def _told(self, module, kind: OpenType) -> tuple[tuple[object, str, Node], ...]:
+    def _told(self, module, kind: OpenType) -> tuple[tuple[object, tuple, Node], ...]:
         """The types that the components around an open type can tell for it (X.682 10.7), which are those in its column
-        of the table."""
+        of the table, each as an object writes it."""
         if kind.table is None or not kind.governing:
             return ()
         out = {}
         for row in kind.table.rows:
             if kind.field in row:
-                one, name = row[kind.field], row.names.get(kind.field) or ""
-                if (id(one), name) not in out:
-                    out[id(one), name] = one, name, self._cell(module, one, name)
+                one, notation = row[kind.field], row.notations[kind.field]
+                out[id(one), notation] = one, notation, self.node(module, one, notation)
         return tuple(out.values())
-
-    def _cell(self, module, kind, name: str) -> Node:
-        """The place of a type that an object has, which calls it `name`, "" for one that is written in full. Only its
-        tags say whether any is written there."""
-        kind = resolve(kind)
-        home, own = (module, None) if not name else self._assigned(module, kind, name)
-        tags = kind.tags if own is None else kind.tags[: len(kind.tags) - len(own.tags)]
-        if own is None:
-            place = self._in_full(home, kind)
-        else:
-            place = self._place(home, self.of(home, name), kind)
-        for _class, number, _explicit in reversed(tags):
-            place = Node(BUILT["#TAG"], number=number, element=place)
-        return place
-
-    def _assigned(self, module, kind, name: str) -> tuple:
-        """The module that assigns the type which an object calls `name`, and that type, without the tags that the
-        object may have written before it."""
-        for home in _reached([module, *self.modules.values()]):
-            if name in home.notations:
-                own = resolve(home.module.types[name])
-                if own is kind or (own.tags != kind.tags and derived(kind, tags=own.tags) == own):
-                    return home, own
-        raise EcnError(
-            f"the module that assigns the type {name} of an open type is not at hand (X.692 11.4.2)"
-        )
 
     def _in_full(self, module, kind) -> Node:
         held = self._full.get(id(kind))
@@ -534,7 +506,8 @@ class Renamed:
 
         def types():
             return tuple(
-                (kind, name, self._view(module, one, state)) for kind, name, one in node.types
+                (kind, notation, self._view(module, one, state))
+                for kind, notation, one in node.types
             )
 
         def parts():

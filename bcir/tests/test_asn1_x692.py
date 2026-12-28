@@ -461,26 +461,38 @@ def test_each_type_generates_the_class_of_table_2():
 def test_an_open_type_has_the_places_of_the_types_that_its_table_tells():
     texts = (
         "Shed DEFINITIONS AUTOMATIC TAGS ::= BEGIN Crate ::= INTEGER (0..3) END",
-        "Quay DEFINITIONS AUTOMATIC TAGS ::= BEGIN IMPORTS Crate FROM Shed; CARGO ::= CLASS { &id INTEGER, &T } "
-        "WITH SYNTAX { ID &id IS &T } Cargo CARGO ::= { { ID 1 IS Crate } | { ID 2 IS Crate } | { ID 3 IS [7] Crate } | "
-        "{ ID 4 IS NULL } | { ID 5 IS [8] BOOLEAN } } Load ::= SEQUENCE { i CARGO.&id ({Cargo}), v CARGO.&T ({Cargo}{@i}), w "
-        "CARGO.&T ({Cargo}), x CARGO.&T } END",
+        "Yard DEFINITIONS AUTOMATIC TAGS ::= BEGIN CARGO ::= CLASS { &id INTEGER, &T DEFAULT Lid } WITH SYNTAX { ID &id [IS &T] } "
+        "Lid ::= BOOLEAN END",
+        "Quay DEFINITIONS AUTOMATIC TAGS ::= BEGIN IMPORTS Crate FROM Shed CARGO FROM Yard; Cargo CARGO ::= { { ID 1 IS Crate } | { ID 2 IS Crate } | { ID 3 IS [7] Crate } | "
+        "{ ID 4 IS NULL } | { ID 5 IS [8] BOOLEAN } | { ID 6 IS [9] Crate (1..2) } | { ID 7 IS Row (SIZE (1)) } | boxed {Crate} | "
+        "{ ID 9 IS CARGO.&id } | { ID 10 } } boxed {T} CARGO ::= { ID 8 IS [5] T (0) } Row ::= SEQUENCE OF Crate Load ::= SEQUENCE { i "
+        "CARGO.&id ({Cargo}), v CARGO.&T ({Cargo}{@i}), w CARGO.&T ({Cargo}), x CARGO.&T } HOLD ::= CLASS { &id "
+        "INTEGER, &cargo CARGO } Holds HOLD ::= { { &id 1, &cargo { ID 1 IS [6] Crate (3) } } } Deck ::= SEQUENCE { i HOLD.&id "
+        "({Holds}), v HOLD.&cargo.&T ({Holds}{@i}) } Lid ::= NULL END",
     )
     lowered = lower_modules({node.name: node for node in map(parse_module, texts)})
     shed, quay = lowered["Shed"], lowered["Quay"]
-    places = [part.node.types for part in Implicit((shed, quay)).of(quay, "Load").node().parts]
-    told = [(name, shown(place)) for _, name, place in places[1]]
+    made = Implicit(tuple(lowered.values()))
+    places = [part.node.types for part in made.of(quay, "Load").node().parts]
+    told = [(notation[-1], shown(place)) for _, notation, place in places[1]]
     assert told == [
         ("Crate", "Shed.#Crate (0..3)"),
         ("Crate", "[#TAG(7)] Shed.#Crate (0..3)"),
         ("", "#NULL"),
         ("", "[#TAG(8)] #BOOLEAN"),
+        ("Crate", "[#TAG(9)] Shed.#Crate (1..2)"),
+        ("Row", "Quay.#Row (SIZE (1))"),
+        ("Crate", "[#TAG(5)] Shed.#Crate (0)"),
+        ("", "#INTEGER"),
+        ("Lid", "Yard.#Lid"),
     ], told
     assert places[1][0][0] is shed.module.types["Crate"]
+    ((_, linked_to, place),) = made.of(quay, "Deck").node().parts[1].node.types
+    assert (linked_to[-1], shown(place)) == ("Crate", "[#TAG(6)] Shed.#Crate (3)")
     assert places[0] == places[2] == places[3] == (), "nothing around these tells a type"
-    lost = lower_modules({"Quay": quay.node}, {"Shed": shed.module})["Quay"]
+    lost = lower_modules({"Quay": quay.node}, {**lowered, "Shed": shed.module})["Quay"]
     place = Implicit((lost,)).of(lost, "Load").node().parts[1].node
-    assert "assigns the type Crate of an open type is not at hand" in _refusal(lambda: place.types)
+    assert "assigns the type Crate is not at hand" in _refusal(lambda: place.types)
 
 
 def test_types_generate_the_structures_of_clause_11():

@@ -521,7 +521,7 @@ class PerOpen(_Opened, OfTold, Op):
     """X.691 11.2: an open type, `types` having the complete encoding of each type that stands in it."""
 
     kind: object = None
-    types: dict[tuple[int, str], tuple] = field(default_factory=dict)
+    types: dict[tuple[int, tuple], object] = field(default_factory=dict)
     variant: PerVariant = PerVariant.UNALIGNED
 
     def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:

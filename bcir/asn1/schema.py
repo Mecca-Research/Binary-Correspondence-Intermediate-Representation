@@ -1380,13 +1380,22 @@ _STRING_UNIVERSALS = frozenset(
 class Row(dict):
     """A row of an `ObjectSetTable`, by the names of its columns. `names` has, for a type among the cells, the
     type reference that it is in its object, its tags aside, "" for one that is written in any other way: it is
-    the name of the element in which XER has a value of that type (X.681 §14.12)."""
+    the name of the element in which XER has a value of that type (X.681 §14.12). `notations` has how the object
+    writes it, as in `Component.notation`: of that ECN makes its class (X.692 11.3)."""
 
-    __slots__ = ("names",)
+    __slots__ = ("names", "notations")
 
-    def __init__(self, cells=(), names: dict[str, str] | None = None):
+    def __init__(self, cells=(), names: dict[str, str] | None = None, notations=None):
         super().__init__(cells)
         self.names = {} if names is None else names
+        self.notations = {} if notations is None else notations
+
+
+class Called(tuple):
+    """The type references that the objects of the selected `rows` have for the type that they tell (`Row.names`), each
+    once and in the order of the objects: one, but where several agree on the type and not on what they call it."""
+
+    rows: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -2101,8 +2110,8 @@ class Placed(NamedTuple):
     given: object
     told: "Asn1Type | None"
     rule: Carrier
-    #: The type references that the selected objects have for the type (`Row.names`).
-    references: tuple = (None,)
+    #: What the selected objects call the type.
+    references: tuple = Called((None,))
 
 
 class Unread(NamedTuple):
@@ -2225,15 +2234,16 @@ def told_type(kind: OpenType, around: Enclosing | None) -> Asn1Type | None:
     return _told(kind, around)[0]
 
 
-def _told(kind: OpenType, around: Enclosing | None) -> tuple[Asn1Type | None, tuple]:
-    """`told_type`, and the type references that the objects with it have for it (`Row.names`), each once and
-    in the order of the objects: one, but where several agree on the type and not on what they call it."""
+def _told(kind: OpenType, around: Enclosing | None) -> tuple[Asn1Type | None, Called]:
+    """`told_type`, and what the objects with it call it."""
     if kind.table is None or not kind.governing:
-        return None, ()
+        return None, Called()
     pairs = governed(kind, around)
     rows = [] if pairs is None else kind.table.select(pairs)
-    names = (getattr(row, "names", {}).get(kind.field) for row in rows if kind.field in row)
-    return _one_type(rows, kind.field), tuple(dict.fromkeys(names))
+    rows = tuple(row for row in rows if kind.field in row)
+    called = Called(dict.fromkeys(getattr(row, "names", {}).get(kind.field) for row in rows))
+    called.rows = rows
+    return _one_type(rows, kind.field), called
 
 
 def _one_type(rows, column: str | None) -> Asn1Type | None:

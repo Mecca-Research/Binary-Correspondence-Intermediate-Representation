@@ -1282,19 +1282,27 @@ TOLD = (
          (({"id": 1, "more": {}}, "0 001", {"id": 1, "more": {"v": _YES}}),
           ({"id": 1, "more": {"v": Contained(False)}}, "1 00000001 01000000 001", {"id": 1, "more": {"v": _NO}})), clause="18.2.6",
          more=_CANONICAL, unread=(("1 00000001 10000000 001", "'v' is present and equal to its DEFAULT"),)),
-    # 13.2.10.2: an object for the name that a table gives a type, and two names for one
-    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
-         held((2, 5, "010 00000010 00000101 11000000", _FIVE), (3, {"a": True, "b": 5}, "011 00000010 10000001 01110000",
-                                                               b"\x30\x06\x80\x01\xff\x81\x01\x05")),
-         "count #Count ::= { ENCODING { ENCODING-SPACE SIZE 10 TRANSFORMS { { INT-TO-INT multiply:4 }, { INT-TO-INT "
-         "increment:3 } } ENCODING positive-int } }", "two | count", clause="13.2.10.2"),
-    Coded("13.2.10.2", dock("wide #Wide ::= { ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'001'B FALSE-PATTERN bits:'000'B }", "wide"),
-          (({"id": 2, "v": Contained(True)}, "010 00000001 00100000", {"id": 2, "v": _YES}),),
-          (({"id": 1, "v": Contained(True)}, "give its type in full and as Wide, and each has an encoding of its own"),),
-          (("001 00000001 00100000", "give its type in full and as Wide"),),
-          types="CARGO ::= CLASS { &id INTEGER (0..7), &Type } WITH SYNTAX { NUMBER &id HOLDS &Type } Cargo CARGO ::= { { NUMBER 1 "
-                "HOLDS BOOLEAN } | { NUMBER 1 HOLDS Wide } | { NUMBER 2 HOLDS Wide } } Wide ::= BOOLEAN Load ::= SEQUENCE { "
-                f"{_ID}, v {_ANY} }}"),
+    # 13.2.10.2: an object for the name that a table gives a type, constrained there or an actual (11.4.2)
+    *(told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+           held((2, 5, "010 00000010 00000101 11000000", _FIVE), (3, {"a": True, "b": 5}, "011 00000010 10000001 01110000",
+                                                                 b"\x30\x06\x80\x01\xff\x81\x01\x05")),
+           "count #Count ::= { ENCODING { ENCODING-SPACE SIZE 10 TRANSFORMS { { INT-TO-INT multiply:4 }, { INT-TO-INT "
+           "increment:3 } } ENCODING positive-int } }", "two | count", clause="13.2.10.2",
+           cargo=_CARGO.replace("{ NUMBER 2 HOLDS Count }", second).replace("Load ::=", "boxed {T} CARGO ::= { NUMBER 2 HOLDS T } Load ::="))
+      for second in ("{ NUMBER 2 HOLDS Count }", "{ NUMBER 2 HOLDS Count (0..5) }", "boxed {Count (2..200)}")),
+    # and where several objects are selected, one for each way to write the type
+    *(Coded("13.2.10.2", dock("wide #Wide ::= { ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'001'B FALSE-PATTERN bits:'000'B }", "wide"),
+            (({"id": 2, "v": Contained(True)}, "010 00000001 00100000", {"id": 2, "v": _YES}),
+             ({"id": 3, "v": Contained(True)}, "011 00000001 10000000", {"id": 3, "v": _YES})),
+            (({"id": 1, "v": Contained(True)}, "give its type in full and as Wide, and each has an encoding of its own"),),
+            (("001 00000001 00100000", "give its type in full and as Wide"),),
+            types="CARGO ::= CLASS { &id INTEGER (0..7), &Type } WITH SYNTAX { NUMBER &id HOLDS &Type } Cargo CARGO ::= { { NUMBER 1 "
+                  f"HOLDS BOOLEAN{said} }} | {{ NUMBER 1 HOLDS Wide{said} }} | {{ NUMBER 2 HOLDS Wide{said} }} | {{ NUMBER 3 HOLDS "
+                  f"BOOLEAN{said} }} }} Wide ::= BOOLEAN Load ::= SEQUENCE {{ {_ID}, v {_ANY} }}")
+      for said in ("", " (TRUE)")),
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}", (({"id": 1, "v": Contained(True)}, "001 00000001 10000000", {"id": 1, "v": _YES}),),
+         clause="13.2.10.2", cargo=_CARGO.replace("HOLDS &Type }", "[HOLDS &Type] }").replace(", &Type }", ", &Type OPTIONAL }").replace(
+             "CARGO ::= { {", "CARGO ::= { { NUMBER 1 } | {")),
     # 23.10: an object of its own. A type that is told ends itself in a space that is longer
     told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
          held((1, True, "001 10 11111111111111", _YES), (2, 5, "010 00000101 11111111", _FIVE),

@@ -550,9 +550,9 @@ class Planner:
 
     def _types_told(self, op: Open | PerOpen, at: Node, encodings, encoding) -> None:
         """The encoding of each type that components around an open type can tell for it."""
-        for told, name, place in at.types:
-            label = f"{op.name}({name or told.name})"
-            op.types[id(told), name] = told, encoding(self._by_set(place, encodings, label))
+        for told, notation, place in at.types:
+            label = f"{op.name}({notation[-1] or told.name})"
+            op.types[id(told), notation] = encoding(self._by_set(place, encodings, label))
 
     @staticmethod
     def _relates(at: Node) -> dict:
@@ -678,7 +678,7 @@ class Planner:
         if at.cls is BUILT["#OPEN-TYPE"] and not all(
             isinstance(one, Standard) for one in encodings.objects.values()
         ):
-            out += [place for _told, _name, place in at.types]
+            out += [place for _told, _notation, place in at.types]
         for part in at.parts or ():
             out.append(part.node)
             if part.optional is not None:
@@ -1097,11 +1097,6 @@ class Planner:
             first = {"bitstring": Kind("bit"), "octetstring": Kind("bitstring", size=8)}
             source = Source(first.get(d.category, Kind("character")), alphabet=end.alphabet)
             made = chain(d.transforms, source)
-            if made.result.name != "bitstring" or not made.result.delimited:
-                raise EcnError(
-                    f"{name}: the transforms give {made.result}, and no bitstring whose end can be told "
-                    f"(X.692 23.2.3.5, 23.4.3.5, 23.9.3.5)"
-                )
             width = made.result.size
         told = self._repeated(one, name, low, high)
         if told["ends"] in ("flag", HANDLE):

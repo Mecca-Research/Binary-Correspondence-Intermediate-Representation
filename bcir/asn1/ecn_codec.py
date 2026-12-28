@@ -59,6 +59,7 @@ from .schema import (
     _whole_octets,
     as_contained,
     BoundReached,
+    Called,
     choice_parts,
     contained_value,
     empty_element,
@@ -2011,33 +2012,31 @@ class Containing(Op):
 class OfTold:
     """What the operations of an open type have in common. `kind` is the type, whose table has the components around it
     tell the type of a value (X.682 10.7), and `types` has the encoding for each type that they can tell, by the identity
-    of the type and what its object calls it, and with the type itself."""
+    of the type and how its object writes it."""
 
     kind: object
-    types: dict[tuple[int, str], tuple]
+    types: dict[tuple[int, tuple], object]
 
     def _given(self, value) -> tuple:
         """What encodes a value, and the value; None and its octets where nothing tells its type."""
         known = typed_value(self.kind, value)
         if known is None:
             return None, open_octets(self.kind, value, TEXT)
-        return self._by(value.told, value.references), known[1]
+        return self._by(value.references), known[1]
 
-    def _by(self, told, references: tuple):
-        """The encoding for a type that is told, which the selected objects call so."""
-        if len(references) == 1:
-            return self.types[id(told), references[0] or ""][1]
-        names = {name or "" for name in references}
-        found = [
-            by for (_, name), (kind, by) in self.types.items() if name in names and kind == told
-        ]
-        if not all(found[0].alike(other) for other in found):
-            ways = " and ".join(f"as {name}" if name else "in full" for name in sorted(names))
+    def _by(self, called: Called):
+        """The encoding for the type that the selected objects tell."""
+        column = self.kind.field
+        found = dict.fromkeys((id(row[column]), row.notations[column]) for row in called.rows)
+        first, *others = (self.types[one] for one in found)
+        if not all(first.alike(other) for other in others):
+            names = sorted({notation[-1] for _, notation in found})
+            ways = " and ".join(f"as {name}" if name else "in full" for name in names)
             raise EcnError(
                 f"{self.name}: the objects that are selected give its type {ways}, and each has an encoding of its own "
                 f"(X.692 13.2.10.2)"
             )
-        return found[0]
+        return first
 
     def _unread(self, read, octets):
         """The value of an encoding whose type is not told yet: `read` gives it, for what encodes the type, and `octets`
@@ -2045,8 +2044,8 @@ class OfTold:
         if not waits(self.kind):
             return octets()
 
-        def once_told(told, references):
-            by = self._by(told, references)
+        def once_told(told, called):
+            by = self._by(called)
             try:  # as `Contained` within it: its octets would be read again on each level
                 return as_contained(told, read(by), TEXT)
             except BoundReached:
@@ -2079,7 +2078,7 @@ class Open(OfTold, Around):
     whose type nothing has told yet, where the space does not."""
 
     kind: object = None
-    types: dict[tuple[int, str], tuple] = field(default_factory=dict)
+    types: dict[tuple[int, tuple], object] = field(default_factory=dict)
     unknown: Op | None = None
 
     def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
@@ -2090,9 +2089,9 @@ class Open(OfTold, Around):
     def _parts_of(
         self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
-        told, references = self._told_by_now(run.enclosing)
+        told, called = self._told_by_now(run.enclosing)
         if told is not None:
-            value, after = run.element(self._by(told, references), at, end)
+            value, after = run.element(self._by(called), at, end)
             return TEXT.encode(told, value), after
         if last is None:
             if self.unknown is None:

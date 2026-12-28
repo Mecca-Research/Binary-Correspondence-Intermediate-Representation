@@ -192,6 +192,8 @@ NOTATION = (
     Text("A.1", "Yard { yard(2) one(1) 7 } ENCODING-DEFINITIONS ::= BEGIN END"),
     Text("A.1", "Yard { yard 1 7 } ENCODING-DEFINITIONS ::= BEGIN END", "no arc is called 'yard' here"),
     Text("A.1", "Yard { itu-r(0) recommendation 7 } ENCODING-DEFINITIONS ::= BEGIN END", "written with its number"),
+    Text("A.1", "Yard { joint-iso-itu-t country(16) 7 } ENCODING-DEFINITIONS ::= BEGIN END"),
+    Text("A.1", "Yard { joint-iso-itu-t country 7 } ENCODING-DEFINITIONS ::= BEGIN END", "'country' is written with its number"),
     Text("A.1", "Yard { 1 40 7 } ENCODING-DEFINITIONS ::= BEGIN END", "is no object identifier"),
     Text("A.1", "Yard { } ENCODING-DEFINITIONS ::= BEGIN END", "is no object identifier"),
     Text("A.1", "IMPORTS #Crane, lift, Lifts FROM Harbour { 2 1 9 } WITH SUCCESSORS #B FROM Pier WITH DESCENDANTS;"),
@@ -1017,6 +1019,9 @@ STRUCTURES = (
          "B ::= NULL", "#SEQUENCE { a M.#B, b M.#B, c [#TAG(3)] #INTEGER }"),
     Made("11.3.4.1 e", "A ::= [1] [2] [3] INTEGER", "[#TAG(1)] #INTEGER"),
     Made("11.3.4.1 e", "A ::= [1] B B ::= [2] INTEGER", "[#TAG(1)] M.#B"),
+    # an encoding prefix is for its own rules, and says nothing here (X.680 31.3)
+    Made("11.3.4.1 e", 'A ::= SEQUENCE { a [JER:NAME AS "x"] [5] B (0..5), b [6] [JER:BASE64] OCTET STRING } B ::= INTEGER',
+         "#SEQUENCE { a [#TAG(5)] M.#B (0..5), b [#TAG(6)] #OCTET-STRING }"),
     # 11.3.4.2: what is done until nothing is left of it
     Made("11.3.4.2 a", "A ::= SEQUENCE { a P { B } } B ::= NULL P {X} ::= [4] SEQUENCE { x X }",
          "#SEQUENCE { a [#TAG(4)] #SEQUENCE { x M.#B } }"),
