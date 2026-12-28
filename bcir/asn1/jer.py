@@ -94,6 +94,8 @@ from .constraints import (
     Union,
     ValueRange,
     effective_size_constraint,
+    size_carrying,
+    sizes_seen,
     types_in,
 )
 from .jer_instructions import (
@@ -166,6 +168,8 @@ from .values import (
     real_notation,
     real_violation,
     text_violation,
+    trimmed_bits,
+    widened_bits,
 )
 
 #: §42.2 — the ONE object identifier X.697 assigns, and its object descriptor.
@@ -195,6 +199,8 @@ class JerRules(Enum):
       a base-10 value's own digits, with no trailing 0;
     * a UTCTime, a GeneralizedTime and a DURATION are spelt as X.690 §11.7, §11.8 and §11.9.1 have
       DER spell them (§40 takes any value notation);
+    * a value of named bits has the fewest 0 bits at its end that its size allows (X.680 22.7), where
+      a SIZE with a marker says nothing: every version of a type has one text for a value;
     * the arcs of an object identifier are numbers (§32 and §33 allow names);
     * hexadecimal digits are upper-case (§24.2.1/§25.3 permit either case), and Base64 is one line
       (§25.2 allows line breaks);
@@ -1001,7 +1007,11 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24.2.1)")
-    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
+    if kind.named_bits:
+        # X.680 22.7, §24.2.2: the fewest 0 bits at the end that the sizes seen here allow. One with a marker is not
+        # seen (§7.2.2 g), so that a version of the type with other additions writes the value as this one does.
+        short = trimmed_bits(value)
+        value = widened_bits(short, size_carrying(sizes_seen(kind.constraint), short.bit_length))
     if low is not None and low == high:  # §24.1 a) -> §24.2
         if value.bit_length != low:
             raise Asn1Error(

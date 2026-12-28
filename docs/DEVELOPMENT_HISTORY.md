@@ -289,6 +289,16 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: each version of a type writes named bits in JSON as the others do**
+  (`bcir/asn1/{constraints,schema,jer,jer_plan}.py`; `asn1_x697_rows.py`, `test_asn1_x697.py`).
+  - CANONICAL-JER had named bits in the sizes that PER has of them. Of a SIZE with a marker those are the additions too,
+    which differ from version to version. So the value `{e}`, bit 4, of a type with `SIZE (2..4, ...)` was five bits and
+    in the version with `SIZE (2..4, ..., 9)` nine, and the decoder of each refused the text of the other.
+  - CANONICAL-PER has to do so, and its decoder takes what some version sends. CANONICAL-JER is BCIR's own profile, and
+    JER sees no SIZE with a marker (X.697 7.2.2 g). So the value has the fewest bits that hold it and that the
+    constraints which JER sees allow: five here, by both versions. Where no SIZE has a marker nothing changes.
+  - The descriptor of a JSON plan has the same sizes (`named=`).
+  - **Faults.** `asn1-x697.json` (JR-137 to JR-139) and `asn1-x697-plan.json` (JP-41), all RED.
 - **2026-12-28 — IF-4, IF-6: a certificate is for one schema** (`bcir/asn1/{identity,certified,realization,schema,xer}.py`;
   `test_certificate_identity.py`).
   - A certificate says for which schema a rule was chosen, and the record of a generated codec for which one the codec is.

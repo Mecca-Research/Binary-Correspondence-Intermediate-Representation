@@ -1602,10 +1602,16 @@ def size_ranges(constraint: Constraint | None, *, additions: bool = True) -> tup
     )
 
 
-def size_carrying(constraint: Constraint | None, count: int) -> int:
-    """The smallest size of at least `count` in `constraint`'s effective size constraint: the
-    extension root's, then an addition's, or `count` itself where neither has one (X.691 16.3)."""
-    for low, high in size_ranges(constraint):
+def sizes_seen(constraint: Constraint | None) -> tuple:
+    """The (low, high) runs of sizes that the constraints which OER and JER see leave a string (X.696 8.2, X.697 7.2):
+    every size where the only one has a marker, whatever its root has."""
+    runs = EVERY if constraint is None else constraint.sizes()
+    return tuple((low or 0, high) for low, high in runs)
+
+
+def size_carrying(runs: tuple, count: int) -> int:
+    """The smallest size of at least `count` in the first of `runs` that has one, or `count` itself where none has."""
+    for low, high in runs:
         if high is None or high >= count:
             return max(low, count)
     return count
@@ -2053,6 +2059,7 @@ __all__ = [
     "serial",
     "size_carrying",
     "size_ranges",
+    "sizes_seen",
     "type_alphabet",
     "elements",
     "types_in",

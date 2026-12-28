@@ -130,7 +130,7 @@
    "label": "JP-17 named bits without the sizes that settle them (X.680 22.7)",
    "expects": "test_types_that_a_text_has_other_values_of_have_other_descriptors",
    "path": "bcir/asn1/jer_plan.py",
-   "old": "            constraint.append(f\"named={_ranges(size_ranges(kind.constraint))}\")\n",
+   "old": "            constraint.append(f\"named={_ranges(sizes_seen(kind.constraint))}\")\n",
    "new": "            constraint.append(\"named=\")\n"
   },
   {
@@ -293,6 +293,13 @@
    "path": "bcir/asn1/jer_plan.py",
    "old": "            tuple(sorted(_json_kinds(kind, opts))),\n            element=element,\n",
    "new": "            (\"array\",),\n            element=element,\n"
+  },
+  {
+   "label": "JP-41 the sizes of named bits in the descriptor as PER has them",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "            constraint.append(f\"named={_ranges(sizes_seen(kind.constraint))}\")\n",
+   "new": "            from .constraints import size_ranges\n\n            constraint.append(f\"named={_ranges(size_ranges(kind.constraint))}\")\n"
   }
  ]
 }

@@ -20,7 +20,8 @@
   "bcir.tests.test_asn1_jer_bounds:test_hand_derived_bounds",
   "bcir.tests.test_asn1_jer_bounds:test_a_bound_holds_where_another_constraint_leaves_its_witness_out",
   "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json",
-  "bcir.tests.test_asn1_text_rails:test_a_number_too_long_to_write_is_refused_by_the_rails_own_error"
+  "bcir.tests.test_asn1_text_rails:test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
+  "bcir.tests.test_asn1_x697:test_each_version_of_a_type_writes_named_bits_as_the_others_do"
  ],
  "faults": [
   {
@@ -974,6 +975,27 @@
    "path": "bcir/asn1/gser.py",
    "old": "f\"{integer_text(number)} is no value of the enumeration\"",
    "new": "f\"{number} is no value of the enumeration\""
+  },
+  {
+   "label": "JR-137 named bits in JSON in the sizes that PER has of them",
+   "expects": "test_each_version_of_a_type_writes_named_bits_as_the_others_do",
+   "path": "bcir/asn1/jer.py",
+   "old": "        value = widened_bits(short, size_carrying(sizes_seen(kind.constraint), short.bit_length))\n",
+   "new": "        value = settled_bits(kind, value)\n"
+  },
+  {
+   "label": "JR-138 named bits in JSON in the fewest that hold them, whatever their size",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        value = widened_bits(short, size_carrying(sizes_seen(kind.constraint), short.bit_length))\n",
+   "new": "        value = short\n"
+  },
+  {
+   "label": "JR-139 a SIZE with a marker seen by its root",
+   "expects": "test_each_version_of_a_type_writes_named_bits_as_the_others_do",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    runs = EVERY if constraint is None else constraint.sizes()\n",
+   "new": "    runs = EVERY if constraint is None else size_ranges(constraint, additions=False)\n"
   }
  ]
 }

@@ -1344,10 +1344,11 @@ def settled_bits(kind: "Primitive", value):
     type is returned as it is, and so is one with a padding bit set, for its encoder to refuse."""
     if not (kind.named_bits and isinstance(value, BitString)) or padding_set(value):
         return value
-    from .constraints import size_carrying
+    from .constraints import size_carrying, size_ranges
 
+    # X.691 16.3: a size of the extension root, then one of an addition.
     short = trimmed_bits(value)
-    return widened_bits(short, size_carrying(kind.constraint, short.bit_length))
+    return widened_bits(short, size_carrying(size_ranges(kind.constraint), short.bit_length))
 
 
 #: The two types whose value is the `str` of an IRI's path (X.680 34.3, 35.3), which only the

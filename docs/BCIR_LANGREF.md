@@ -1426,9 +1426,10 @@ write, and texts that are no encoding of the type.
   variant (§42.2). Members are in the order of the definition, and what is absent or at its DEFAULT is left out,
   with every `null` at the end of an array. The items of a set-of are in the order of their encodings. A string
   with a contents constraint and no ENCODED BY is what it contains. Digits are upper-case, Base64 is one line,
-  arcs are numbers, a REAL is the shortest number that denotes it, and a time is as DER spells it. There is no
-  white space, and no escape that JSON does not ask for. The decoder compares the document with the text of its
-  value, and refuses any other at the first octet that differs.
+  arcs are numbers, a REAL is the shortest number that denotes it, and a time is as DER spells it. Named bits
+  have the fewest 0 bits at the end that a SIZE without a marker asks for. There is no white space, and no
+  escape that JSON does not ask for. The decoder compares the document with the text of its value, and refuses
+  any other at the first octet that differs.
 - **What a later version of a type added** is passed over by both: a member whose name this version does not
   have, and the elements of an array after the last component (§27.2.1). The canonical decoder holds it to its
   spelling, for that is all that can be known of it. An extension addition at its DEFAULT is not there (§17.3),
@@ -2004,8 +2005,9 @@ fewest that the SIZE allows (X.691 §16.3), and the additions behind a marker in
 to version (X.680 §7). So a decoder takes each number of bits that some version sends. The value has the bits
 that came, and is written again in the fewest that this version has. With `SIZE (4, ..., 1 | 2)` the value
 `{a}` may come in four bits, in two and in one, and is written in four. Three bits are refused: the sender
-of a size that is not ours has our additions too, and would have sent one. OER sees no SIZE with a marker, and
-DER has no 0 bits at the end, so neither needs this.
+of a size that is not ours has our additions too, and would have sent one. No other canonical rule needs
+this. OER and JER see no SIZE with a marker, DER and CXER have no 0 bits at the end, and so each version of a
+type writes a value as the others do.
 
 **In the generated C** an open type is resolved by INTEGER components beside it, mandatory or
 OPTIONAL ones of the extension root. One that any other component tells, or a type constraint, is

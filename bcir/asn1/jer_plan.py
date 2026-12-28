@@ -46,7 +46,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from .constraints import size_ranges
+from .constraints import sizes_seen
 from .jer import (
     _REALS,
     Array,
@@ -400,7 +400,7 @@ def _compile_primitive(
         low, high = _bitstring_size(kind)
         constraint.append("size=variable" if low is None else f"size={_ranges([(low, high)])}")
         if kind.named_bits:  # its trailing 0 bits are the encoder's (X.680 22.7)
-            constraint.append(f"named={_ranges(size_ranges(kind.constraint))}")
+            constraint.append(f"named={_ranges(sizes_seen(kind.constraint))}")
         if low is not None and low == high:  # §24.2, a fixed-size string
             longest = 2 + 2 * ((low + 7) // 8)
         else:

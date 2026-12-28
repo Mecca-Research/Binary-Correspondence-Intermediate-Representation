@@ -456,6 +456,16 @@ ROWS = (
         '{"value":"A0","length":4}',
         '{"value":"A000","length":12}',
     )),
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (2 | 5..8))", BitString(b"\xa0", 3), '{"value":"A0","length":5}', (
+        '{"value":"A0","length":3}',
+    )),
+    # A SIZE with a marker is not seen (7.2.2 g), so the text is the one that a version with other additions has.
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (4, ...))", BitString(b"\xa0", 4), '{"value":"A0","length":3}', (
+        '{"value":"A0","length":4}',
+        '{"value":"A000","length":12}',
+    )),
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (6..8)) (SIZE (7, ...))", BitString(b"\xa0", 1),
+        '{"value":"A0","length":6}', ('{"value":"A0","length":7}',)),
     # 25.2: Base64 with lines of any length. What no sender writes is refused: a character that is neither in the
     # alphabet nor a line break, though RFC 2045 has its own decoders pass over it, and bits after the last octet
     # that are not zero.
