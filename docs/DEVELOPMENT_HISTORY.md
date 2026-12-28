@@ -289,6 +289,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: an open type that is all of an untagged CHOICE is read where the CHOICE is**
+  (`bcir/asn1/schema.py`; `test_asn1_x682_codecs.py`).
+  - An untagged open type may be the one alternative of a CHOICE (X.681 14.2 b), and as a component such a CHOICE begins
+    with any tag. The decoders of DER and BER found none for it and refused what the encoder had written, as
+    `3006020101020105` of `SEQUENCE { a INTEGER, b CHOICE { x K.&T } }`. PER refused the type, since it asked for the
+    place among the tags of an alternative that is alone.
+  - **Faults.** `asn1-x682-values.json` (TV-103, TV-104), all RED.
+
 - **2026-12-28 — IF-4: BASIC-PER writes again what it has read beside an addition that is absent**
   (`bcir/asn1/schema.py`; `test_asn1_per_basic.py`, `test_asn1_oer.py`).
   - Where a mandatory addition is absent, so are those after it, and with that of a version bracket the bracket (X.680

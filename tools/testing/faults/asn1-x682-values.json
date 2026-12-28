@@ -40,7 +40,8 @@
   "bcir.tests.test_asn1_x682_values:test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
   "bcir.tests.test_asn1_x682_values:test_a_value_selects_by_what_it_is_wherever_it_stands",
   "bcir.tests.test_asn1_x682_values:test_a_key_is_put_into_its_one_form_once_however_many_values_it_is_held_against",
-  "bcir.tests.test_asn1_x682_values:test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form"
+  "bcir.tests.test_asn1_x682_values:test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form",
+  "bcir.tests.test_asn1_x682_codecs:test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is"
  ],
  "faults": [
   {
@@ -756,6 +757,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "_cells_shared(known, cells, _told_apart(built))\n",
    "new": "_cells_shared(known, cells, True)\n"
+  },
+  {
+   "label": "TV-103 a CHOICE that is an open type begins with no tag to a decoder",
+   "expects": "test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(kind, Choice) and not kind.tags:\n            each = _shown_tags(comp).each\n",
+   "new": "        if False:\n            each = _shown_tags(comp).each\n"
+  },
+  {
+   "label": "TV-104 an alternative that is alone asked for its place among others",
+   "expects": "test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if len(root) > 1 and not isinstance(kind, Sequence):\n",
+   "new": "    if not isinstance(kind, Sequence):\n"
   }
  ]
 }

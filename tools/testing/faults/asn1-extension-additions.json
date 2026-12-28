@@ -243,7 +243,7 @@
    "label": "EA-32 a SET's and a CHOICE's root as written",
    "expects": "test_the_root_is_sorted_and_the_additions_are_not",
    "path": "bcir/asn1/schema.py",
-   "old": "    if not isinstance(kind, Sequence):\n        root.sort(key=canonical_rank)",
+   "old": "    if len(root) > 1 and not isinstance(kind, Sequence):\n        root.sort(key=canonical_rank)",
    "new": "    if False:\n        root.sort(key=canonical_rank)"
   },
   {

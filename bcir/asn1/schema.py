@@ -385,7 +385,7 @@ def split_root(kind) -> tuple[tuple[Component, ...], tuple[Component, ...]]:
     every bracket of a SET before its other additions, since what holds a bracket is a SEQUENCE."""
     members = kind.alternatives if isinstance(kind, Choice) else kind.components
     root = [c for c in members if not c.extension]
-    if not isinstance(kind, Sequence):
+    if len(root) > 1 and not isinstance(kind, Sequence):
         root.sort(key=canonical_rank)
     return tuple(root), tuple(c for c in members if c.extension)
 
@@ -3172,11 +3172,14 @@ def _matches_any(tlv: Tlv, comp: Component) -> bool:
     # An untagged open type accepts ANY tag: the schema does not fix its contained type,
     # so there is nothing to compare against (X.681 14). This is what lets
     # `parameters ANY OPTIONAL` sit at the end of AlgorithmIdentifier and absorb whatever
-    # the algorithm actually carries.
+    # the algorithm actually carries. So does an untagged CHOICE of one alone (X.681 14.2 b).
     if comp.tag is None:
         kind = _shown_by(comp.type)
         if isinstance(kind, OpenType) and not kind.tags:
             return True
+        if isinstance(kind, Choice) and not kind.tags:
+            each = _shown_tags(comp).each
+            return _ANY in each or Tag(tlv.tag.cls, tlv.tag.number) in each
     return any(_matches(tlv, tag) for tag in comp.expected_tags())
 
 

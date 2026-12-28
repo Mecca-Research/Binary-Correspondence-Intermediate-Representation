@@ -44,6 +44,7 @@ from bcir.asn1.tool import RULE_NAMES, carrier, decode, encode, transcode
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests.asn1_c_codecs import by_hand
 from bcir.tests.asn1_x680_rules import module
 
 C = Contained
@@ -175,6 +176,44 @@ L ::= SEQUENCE { id KLT.&id ({S}), h SEQUENCE { k KLT.&id ({S}), c CHOICE { x KL
         if rule not in TEXT:
             mapped = encode(types["I"], {**value, "c": dict([value["c"]])}, rule)
             assert mapped == encode(types["I"], value, rule), rule
+
+
+def test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is():
+    """X.681 14.2 b lets an untagged CHOICE have an open type without a tag where that is its one alternative, so that the
+    CHOICE begins with whatever tag its value has. X.691 23.2 puts the alternatives of one in the order of their tags,
+    and one alone needs none. OER has the tag of an alternative before it (X.696 20.1), and none is said here."""
+    types = _types(
+        "A ::= SEQUENCE { id KLT.&id ({S}), c CHOICE { v KLT.&Type ({S}{@id}) } }\n"
+        "B ::= SEQUENCE { id KLT.&id ({S}), c CHOICE { v KLT.&Type ({S}{@id}) } OPTIONAL }\n"
+        "D ::= SEQUENCE { id KLT.&id ({S}), l SEQUENCE OF CHOICE { v KLT.&Type ({S}{@id}) } }\n"
+        "E ::= SET { c CHOICE { v CHOICE { v KLT.&Type } } }",
+        tags="IMPLICIT TAGS",
+    )
+    rules = tuple(rule for rule in RULES if rule not in ("coer", "boer"))
+    _holds(types["A"], {"id": 1, "c": ("v", C(5))}, {"c.resolved": ("v", 5)}, rules)
+    _holds(types["B"], {"id": 2, "c": ("v", C(True))}, {"c.resolved": ("v", True)}, rules)
+    _holds(types["B"], {"id": 2}, None, rules)
+    listed = {"id": 1, "l": [("v", C(5)), ("v", C(600))]}
+    _holds(types["D"], listed, {"l.resolved": [("v", 5), ("v", 600)]}, rules)
+    # by hand, on the oracle and in the generated C, where what an open type in a CHOICE holds is octets
+    tlv, field = bytes.fromhex("020105"), bytes.fromhex("0105")
+    rows = []
+    for name, value, *octets in (
+        ("A", lambda v: {"id": 1, "c": ("v", v)}, "30 06 020101 020105", "0101 020105", "0101 020105"),
+        ("B", lambda v: {"id": 1, "c": ("v", v)}, "30 06 020101 020105", "8080 81008280", "80 0101 020105"),
+        ("D", lambda v: {"id": 1, "l": [("v", v)] * 2}, "30 0b 020101 30 06 020105 020105",
+         "0101 02 020105 020105", "0101 02 020105 020105"),
+        ("E", lambda v: {"c": ("v", ("v", v))}, "31 03 020105", "020105", "020105"),
+    ):  # fmt: skip
+        der, uper, aper = map(bytes.fromhex, octets)
+        rows.append((name, value(tlv), {"der": der}))
+        rows.append((name, value(field), {"uper": uper, "aper": aper}))
+    by_hand(types, rows)
+    for rule in ("coer", "boer"):
+        said = _refusal(encode, types["A"], {"id": 1, "c": ("v", C(5))}, rule)
+        assert "'v' shows no tag for a CHOICE to begin with" in said, (rule, said)
+        said = _refusal(decode, types["A"], bytes.fromhex("0101020105"), rule)
+        assert "matches no alternative" in said, (rule, said)
 
 
 def test_an_open_type_of_a_set_is_read_in_the_order_of_the_tags():
@@ -1033,9 +1072,9 @@ def test_octets_that_no_table_tells_the_type_of_are_not_at_a_default():
     ours = _types(body + "X KLT ::= {a, ...}")["T"]
     theirs = _types(body + "X KLT ::= {a | {&id 9, &Type INTEGER}, ...}")["T"]
     five = bytes.fromhex("020105")
-    for rule, by_hand in (("coer", "80010903020105"), ("aper", "80010903020105"), ("uper", "80848181008280")):  # fmt: skip
+    for rule, worked in (("coer", "80010903020105"), ("aper", "80010903020105"), ("uper", "80848181008280")):  # fmt: skip
         data = encode(theirs, {"id": 9, "v": C(261), "n": NULL}, rule)
-        assert data.hex() == by_hand, rule
+        assert data.hex() == worked, rule
         back = decode(ours, data, rule)
         assert back == {"id": 9, "v": five, "n": NULL}, rule
         assert encode(ours, back, rule) == data, rule
