@@ -7,11 +7,15 @@ text that a sender may choose; and what is no encoding of the type is refused un
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
+from typing import NamedTuple
 
+from bcir.asn1 import tool, xer
 from bcir.asn1.admit import same_value
 from bcir.asn1.schema import Component, Contained, Primitive, Reference, Sequence
 from bcir.asn1.tags import Asn1Error, Universal
+from bcir.asn1.values import BitString
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 from bcir.frontends.asn1 import Asn1SyntaxError, compile_module, lower_modules
 from bcir.frontends.asn1.parser import parse_module
@@ -19,6 +23,7 @@ from bcir.tests.asn1_x693_rows import (
     APART,
     CONTROLS,
     DOCUMENTS,
+    HELD,
     NO_SPELLING,
     NO_VALUE,
     NUMBERS,
@@ -30,6 +35,9 @@ from bcir.tests.asn1_x693_rows import (
 )
 
 BASIC, CANONICAL = XerRules.BASIC, XerRules.CANONICAL
+_OF_DER = (
+    "what an open type or a string holds is kept as its DER here, and DER has no octets of this"
+)
 #: Every row and what makes a document of its texts.
 _ALL = [*((row, str) for row in DOCUMENTS), *((row, document) for row in ROWS)]
 
@@ -104,6 +112,99 @@ def test_a_value_that_cxer_has_no_text_of_is_refused_where_it_stands():
         assert ("CXER writes this value with" in str(refused)) is (row.clause == "9.5"), refused
 
 
+#: Types that hold a T: strings with a contents constraint, and an open type.
+_HOLDERS = """
+H1 ::= OCTET STRING (CONTAINING T)
+H2 ::= BIT STRING (CONTAINING T)
+H3 ::= SEQUENCE { h HOLDER.&h ({Holders}), v HOLDER.&V ({Holders}{@h}) }
+HOLDER ::= CLASS { &h INTEGER UNIQUE, &V } WITH SYNTAX { &h &V }
+Holders HOLDER ::= { {1 T} }"""
+
+
+class Holder(NamedTuple):
+    """A type that holds a T, with what makes a document of it from one of T and a value of it from one of T or from the
+    octets of that; and the octets of T that a value of it has."""
+
+    name: str
+    around: Callable[[str], str]
+    put: Callable[[object], object]
+    kept: Callable[[object], bytes]
+
+
+HOLDERS = (
+    Holder("H1", lambda text: f"<H1>{text}</H1>", lambda held: held, lambda value: value),
+    Holder("H1", lambda text: f"<H1>{text.encode().hex()}</H1>", lambda held: held, lambda value: value),
+    Holder("H2", lambda text: f"<H2>{text}</H2>",
+           lambda held: BitString(held, 0) if isinstance(held, bytes) else held, lambda value: value.octets),
+    Holder("H3", lambda text: f"<H3><h>1</h><v>{text}</v></H3>", lambda held: {"h": 1, "v": held}, lambda value: value["v"]),
+)  # fmt: skip
+
+
+def _der(kind, value) -> bytes | None:
+    """The DER of a value, or None where it has none."""
+    try:
+        return tool.encode(kind, value, "der")
+    except Asn1Error:
+        return None
+
+
+def test_an_open_type_or_a_string_holds_what_der_has_octets_of():
+    """8.5, X.680 22.11, 23.4, X.682 11.4. What is held is read and written as a document of its own would be, and a value
+    has the DER of it. That what has none is refused there is BCIR's own, and the encoder does as the decoder."""
+    for clause, body, value, *texts in (
+        *((row.clause, row.body, row.value, row.text, *row.others) for row in ROWS),
+        *((row.clause, row.body, row.read, row.text) for row in VERSIONS),
+        *((row.clause, row.body, row.value, row.text) for row in NO_SPELLING),
+    ):
+        held = types(body + _HOLDERS)
+        octets = _der(held["T"], value)
+        for name, around, put, kept in HOLDERS:
+            kind, named = held[name], {"name": name, "rules": BASIC}
+            documents = [around(document(text)) for text in texts]
+            if octets is None:
+                for text in documents:
+                    said = _refusal(decode_xer, text, kind, **named)
+                    assert _OF_DER in str(said) and said.offset is not None, (clause, text, said)
+                said = _refusal(encode_xer, kind, put(Contained(value)), **named)
+                assert _OF_DER in str(said) or "is not an" in str(said), (clause, name, said)
+                continue  # what no encoder writes anywhere is not an alternative, or not an item
+            for given in (Contained(value), octets):
+                documents.append(encode_xer(kind, put(given), **named))
+            for text in documents:
+                assert kept(decode_xer(text, kind, **named)) == octets, (clause, text)
+
+
+def test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string():
+    for clause, body, text, at, why in HELD:
+        held = types(body + _HOLDERS)
+        whole = document(text)
+        decode_xer(whole, held["T"], name="T", rules=BASIC)
+        for name, around, _put, _kept in HOLDERS:
+            place = max(around(whole).rfind(at), 0)  # of digits, where the string is
+            for rules in (BASIC, CANONICAL):
+                said = _refusal(decode_xer, around(whole), held[name], name=name, rules=rules)
+                assert why in str(said) and said.offset == place, (clause, around(whole), said)
+
+
+def test_a_component_with_a_default_is_read_again_once_for_each_level_around_it():
+    """What is refused in a string is read a second time where the component around it has a DEFAULT, which DER leaves out,
+    and so by each such component around that one: n times for n of them, and not 2^n times."""
+    body = "T ::= SEQUENCE { t CHOICE { end NULL, more T } DEFAULT end:NULL, at GeneralizedTime OPTIONAL }"
+    kind = types(body + _HOLDERS)["H1"]
+    counted, decode = [], xer._decode
+    try:
+        xer._decode = lambda *args: counted.append(1) or decode(*args)
+        for levels in (4, 8, 16):
+            for time in ("202609171234", "noon"):
+                text = f"{'<t><more>' * levels}<at>{time}</at>{'</more></t>' * levels}"
+                counted.clear()
+                said = _refusal(decode_xer, f"<H1><T>{text}</T></H1>", kind, name="H1", rules=BASIC)
+                assert "GeneralizedTime" in str(said), said
+                assert len(counted) <= 8 * levels**2, (levels, time, len(counted))
+    finally:
+        xer._decode = decode
+
+
 def test_a_type_of_another_module_has_its_reference_alone_for_a_name():
     """8.3.2, and X.681 14.12: `N.Foo` is called Foo, and an actual parameter that a module hands over what it is called
     where it is written. What is taken out of a type, a class or an object of another module has no name (X.680 26.10)."""
@@ -148,6 +249,12 @@ def test_a_string_that_is_encoded_by_xer_has_a_document_of_its_own():
             other = document(f"<s>{b'<Other>5</Other>'.hex().upper()}</s>")
             read = decode_xer(other, kind, rules=rules, **named)
             assert read == {"s": b"<Other>5</Other>"}, (clause, of, read)
+    # The octets are of that rule and not DER's, so that they can have a time that DER has none of.
+    kind, named = _type("T ::= OCTET STRING (CONTAINING GeneralizedTime ENCODED BY {2 1 5 0})")
+    inside = b"<GeneralizedTime>202609171234</GeneralizedTime>"
+    text = encode_xer(kind, Contained("202609171234"), rules=BASIC, **named)
+    assert text.decode() == document(inside.hex().upper())
+    assert decode_xer(text, kind, rules=BASIC, **named) == inside
 
 
 def test_a_later_versions_text_is_read_and_held_to_its_spelling():

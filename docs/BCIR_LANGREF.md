@@ -1513,9 +1513,15 @@ Where the letter leaves something open, or this rail has less than it, BCIR deci
   is first in the set, and BASIC-XER reads either.
 - A CARRIAGE RETURN in a string is read as itself. A general processor of XML has a LINE FEED for it (XML 1.0 §2.11).
 - White-space alone in an element that this version does not name may be a string, and CXER leaves it as it is there.
-- Refused by name, though legal: a TIME, as on every rule, and a value as the `single-ASN1-type` of an EXTERNAL,
-  whose type nothing tells. CXER has no text for an open type whose type nothing tells (§9.12), nor for a component
-  that is absent if its DEFAULT is a time without a canonical text.
+- Refused by name, though legal: a TIME, as on every rule; a value as the `single-ASN1-type` of an EXTERNAL, whose
+  type nothing tells; and a value in the tags of its type in an open type, where nothing tells that type. BASIC-XER
+  writes and reads digits there. CXER has no text for it (§9.12), nor for a component that is absent if its DEFAULT is
+  a time without a canonical text.
+- Refused in an open type and in a string with a contents constraint, though a document of its own may have it: what
+  DER has no octets of, since a value has what these hold as its DER. That is an alternative or an enumeration item of
+  a later version, a GeneralizedTime without a canonical text, and, under BASIC-XER, digits in an open type in there
+  that are not DER's. The encoder refuses it as the decoder does. After ENCODED BY a string has the octets of the rule
+  that is named, and they may have any of it.
 - That CXER is canonical only where the data of each EXTERNAL, EMBEDDED PDV and CHARACTER STRING is (§5.5), and that
   XER's own encoding of one ASN.1 value belongs in `single-ASN1-type` (§8.4.3), are for the application: no rule here
   knows what those octets are.

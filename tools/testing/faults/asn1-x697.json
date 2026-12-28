@@ -47,8 +47,8 @@
    "label": "JR-4 XER reading a string that is none of its type",
    "expects": "test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have",
    "path": "bcir/asn1/xer.py",
-   "old": "        return _hold_notation(kind, _string(node, kind))\n",
-   "new": "        return _string(node, kind)\n"
+   "old": "        text = _hold_notation(kind, _string(node, kind))\n",
+   "new": "        text = _string(node, kind)\n"
   },
   {
    "label": "JR-5 GSER writing a string or a time that is none of its type",

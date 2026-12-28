@@ -41,7 +41,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import Enum
 from itertools import repeat
@@ -695,6 +695,28 @@ class _Opts:
     names: XerTypeNames | None = None
     #: Of a CXER decode, and of the text that its document is held to (`spelling`).
     read: Read | None = field(default=None, compare=False)
+    #: Whether this is in an open type or a string with a contents constraint (`beneath`).
+    held: bool = False
+
+    def beneath(self) -> "_Opts":
+        """The same for what an open type or a string holds. A value has the DER of it, so the encoder and the decoder
+        refuse there what has none (`_OF_DER`), which a document of its own may have."""
+        return self if self.held else replace(self, held=True)
+
+
+#: Why something is refused there that is legal by X.693.
+_OF_DER = (
+    "what an open type or a string holds is kept as its DER here, and DER has no octets of this"
+)
+
+
+def _no_octets(kind: Asn1Type, value) -> str:
+    """Why DER has no octets of `value`, which is a time or the octets of an open type; "" where it has."""
+    try:
+        kind.encode(value)
+    except Asn1Error as error:
+        return f"{str(error).removeprefix(f'{kind.name}: ')}; {_OF_DER}"
+    return ""
 
 
 def _ordered(kind, rules: XerRules) -> tuple[Component, ...]:
@@ -774,6 +796,8 @@ def _encode_primitive(kind: Primitive, value, opts: _Opts, node: Element | None 
         _hold_notation(kind, value)
         if universal in _TIMES or (opts.rules is XerRules.CANONICAL and universal in _INSTANTS):
             return canonical_time(universal, value)  # §9.10, §9.11, §9.13
+        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, value)):
+            raise Asn1Error(f"{kind.name}: {why}")
         return escape_xmlcstring(value) if universal in _STRINGS else value
 
     raise Asn1Error(f"XER: no XMLValue notation for UNIVERSAL {int(universal)} in this rail")
@@ -835,7 +859,7 @@ def _encode_contained(kind: Primitive, value, opts: _Opts, node: Element | None)
     if known is None:
         name = element_name(kind.contains, kind.reference, opts.names)
         known = name, kind.contains, contained_value(kind, value), None
-    return _typed(*known[:3], opts, known[3])
+    return _typed(*known[:3], opts.beneath(), known[3])
 
 
 def _known(kind, opts: _Opts, node: Element | None):
@@ -862,8 +886,11 @@ def _encode_open_type(kind: OpenType, value, opts: _Opts, node: Element | None =
     if typed is None:
         if opts.rules is XerRules.CANONICAL or kind is SINGLE_ASN1_TYPE:
             raise _no_type(kind)
-        return _digits(kind, open_octets(kind, value, BER))
-    return _typed(element_name(typed[0], value.references[0], opts.names), *typed, opts)
+        octets = open_octets(kind, value, BER)
+        if opts.held and (why := _no_octets(kind, octets)):
+            raise Asn1Error(f"{kind.name}: {why}")
+        return _digits(kind, octets)
+    return _typed(element_name(typed[0], value.references[0], opts.names), *typed, opts.beneath())
 
 
 def _no_type(kind: OpenType) -> Asn1Error:
@@ -1187,13 +1214,16 @@ def _decode_primitive(node: Element, kind: Primitive, opts: _Opts):
         return name == "true"
 
     if universal == Universal.ENUMERATED:  # §8.3.7
-        return _decode_enumerated(node, kind)
+        return _decode_enumerated(node, kind, opts)
 
     if universal == Universal.REAL:
         return _decode_real(node, kind)
 
     if universal in _STRINGS:  # X.680 §41.9
-        return _hold_notation(kind, _string(node, kind))
+        text = _hold_notation(kind, _string(node, kind))
+        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, text)):
+            raise _wrong(node, kind, why)
+        return text
 
     if own_contents(kind):
         return _decode_contained(node, kind, opts)
@@ -1234,9 +1264,9 @@ def _decode_primitive(node: Element, kind: Primitive, opts: _Opts):
     raise Asn1Error(f"XER: no XMLValue notation for UNIVERSAL {int(universal)} in this rail")
 
 
-def _decode_enumerated(node: Element, kind: Primitive):
+def _decode_enumerated(node: Element, kind: Primitive, opts: _Opts):
     """§8.3.7. An item that a later version of the type added is its identifier here (§8.6.4), which this version
-    has no number for, and which no encoder takes."""
+    has no number for, and which no encoder takes. An open type or a string has no octets of it."""
     element = _only(node, kind, "8.3.7")
     name = _empty_tag(element, kind, "8.3.7")
     if not kind.enum_items():
@@ -1250,6 +1280,8 @@ def _decode_enumerated(node: Element, kind: Primitive):
             return number
     if not kind.enum_extensible or not _is_identifier(name):
         raise _wrong(element, kind, f"{name!r:.80} is not an enumeration identifier")
+    if opts.held:
+        raise _wrong(element, kind, f"{element.tag} is an item of a later version; {_OF_DER}")
     return name
 
 
@@ -1298,7 +1330,7 @@ def _reader(node: Element, kind, inner: Element, opts: _Opts):
             raise _wrong(
                 inner, kind, f"a value of the type here is in <{names[0]}>, and this is {inner.tag}"
             )
-        value = _decode(inner, of, opts)
+        value = _decode(inner, of, opts.beneath())
         if opts.read:
             opts.read.inside[id(node), id(kind)] = (names[0], of, value, inner)
         return value
@@ -1325,9 +1357,10 @@ def _decode_contained(node: Element, kind: Primitive, opts: _Opts):
     def read(of: Asn1Type, references: tuple):
         name = element_name(of, *references, opts.names)
         try:
-            return read_document(octets, of, XerRules.BASIC, opts.names, name)[0]
+            inner = _document(octets, of, name)
+            return _decode(inner, of, _Opts(XerRules.BASIC, opts.names).beneath())
         except Asn1Error as error:
-            why = f"the octets are no BASIC-XER encoding of what the string contains (X.682 11.4): {error}"
+            why = f"in its octets, the text of what it contains (X.682 11.4): {error}"
             raise _wrong(node, kind, why) from None
 
     return from_contents(kind, read)
@@ -1340,6 +1373,8 @@ def _decode_open_type(node: Element, kind: OpenType, opts: _Opts):
         octets = _octets(node, kind, _text(node, kind))
         if not octets:
             raise _wrong(node, kind, "no octets are the encoding of no value (X.681 14)")
+        if opts.held and (why := _no_octets(kind, octets)):
+            raise _wrong(node, kind, why)
         return octets
     inner = _only(node, kind, "X.681 14.6")
 
@@ -1365,6 +1400,20 @@ def _hold_unknown(element: Element, kind: Asn1Type) -> None:
             element, kind, f"{element.tag} is no identifier, as each part of a type has (8.6)"
         )
     _written(element)
+
+
+def _decode_component(element: Element, comp: Component, opts: _Opts):
+    """The value of a component that is there. DER leaves out one at its DEFAULT, so that what an open type or a string
+    holds has octets with it, even where it is a time that DER has none of."""
+    try:
+        return _decode(element, comp.type, opts)
+    except Asn1Error:
+        if not (opts.held and comp.has_default):
+            raise
+        value = _decode(element, comp.type, replace(opts, held=False))
+        if not holds_default(comp, value):
+            raise
+        return value
 
 
 def _decode_components(node: Element, kind, opts: _Opts) -> dict:
@@ -1393,7 +1442,7 @@ def _decode_components(node: Element, kind, opts: _Opts) -> dict:
                 )
             at = here if place is None else here + 1
         if place is not None:
-            out[name] = _decode(element, components[place].type, opts)
+            out[name] = _decode_component(element, components[place], opts)
     for comp in components:
         if comp.name in out:
             continue
@@ -1424,12 +1473,16 @@ def _decode_list(node: Element, kind, opts: _Opts) -> list:
 
 def _decode_choice(node: Element, kind: Choice, opts: _Opts) -> tuple:
     """X.680 §29.11. Of an alternative that a later version added (§8.6.3) the value is the element's text as it
-    is: nothing here can read it, and no encoder takes it."""
+    is: nothing here can read it, and no encoder takes it. An open type or a string has no octets of it."""
     element = _only(node, kind, "X.680 29.11")
     for alt in _flatten(kind.alternatives):
         if alt.name == element.name:
             return alt.name, _decode(element, alt.type, opts)
     _hold_unknown(element, kind)
+    if opts.held:
+        raise _wrong(
+            element, kind, f"{element.tag} is an alternative of a later version; {_OF_DER}"
+        )
     return element.name, element.whole
 
 
@@ -1452,6 +1505,14 @@ def decode_xer(
     return value
 
 
+def _document(data: bytes | str, kind: Asn1Type, name: str) -> Element:
+    """The document element of `data`, which has the `name` of the type (§8.3.1)."""
+    node = parse(data)
+    if node.name != name:
+        raise _wrong(node, kind, f"the document element is {node.tag}, and not <{name}> (8.3.1)")
+    return node
+
+
 def read_document(
     data: bytes | str,
     kind: Asn1Type,
@@ -1461,12 +1522,8 @@ def read_document(
 ) -> tuple[object, Callable[[object], None]]:
     """The value of an XER encoding of `kind`, with what waits for components around it `Unread`, and
     what refuses it, once that is read, where CXER writes the value in another way."""
-    node = parse(data)
     expected = _document_name(name, kind, names)
-    if node.name != expected:
-        raise _wrong(
-            node, kind, f"the document element is {node.tag}, and not <{expected}> (8.3.1)"
-        )
+    node = _document(data, kind, expected)
     opts = _Opts(rules, names, Read() if rules is XerRules.CANONICAL else None)
 
     def hold(value) -> None:

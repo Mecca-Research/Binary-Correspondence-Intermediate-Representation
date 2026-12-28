@@ -302,6 +302,15 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **One of them was wrong.** `tlv.py` said that the segments of a constructed character string carry the string's own
     tag. They carry OCTET STRING's, universal 4 (X.690 8.7.3.2 NOTE 2, 8.23.3), and that is what the code holds them to.
 
+- **2026-12-28 — IF-4: what the review of the XER rail found, and what holds now** (`bcir/asn1/xer.py`).
+  - **An open type or a string holds what DER has octets of.** A value has those octets, so that nothing else can be
+    read there, and the refusals were DER's own, without a place: of `<b/>` in an `OCTET STRING (CONTAINING CHOICE { a
+    NULL, ... })` that "'b' is not an alternative". They are XER's now, name the element and say why. BASIC-XER wrote a
+    local GeneralizedTime there and refused its own document; neither its encoder nor its decoder takes one now, unless
+    it is the DEFAULT of its component, which DER leaves out.
+  - **The name that a caller gives a document** is one of Table 4 of X.680 or a type reference. Any other was written,
+    a reserved word or one that begins with a small letter too.
+
 - **2026-12-28 — IF-4, PORT-9: an XML document calls a type what the notation calls it, on both front ends**
   (`bcir/asn1/{xer,schema,tool}.py`, `bcir/frontends/asn1/{lower,corpus}.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
   - **Where no identifier names a value its type does**: an item of a list (X.680 26.10), what a string contains (22.11,

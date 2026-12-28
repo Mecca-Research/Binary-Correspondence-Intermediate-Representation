@@ -448,8 +448,8 @@
       "label": "IF4-E10 XER reading a time unchecked",
       "expects": "test_every_rail_holds_a_time_to_one_calendar",
       "path": "bcir/asn1/xer.py",
-      "old": "        return _hold_notation(kind, _string(node, kind))\n",
-      "new": "        text = _string(node, kind)\n        return text if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME) else _hold_notation(kind, text)\n"
+      "old": "        text = _hold_notation(kind, _string(node, kind))\n",
+      "new": "        text = _string(node, kind)\n        text = text if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME) else _hold_notation(kind, text)\n"
     },
     {
       "label": "IF4-E11 JER reading a time unchecked",

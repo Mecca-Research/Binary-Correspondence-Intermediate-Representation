@@ -47,6 +47,14 @@ class NoSpelling(NamedTuple):
     why: str  # CXER refuses it
 
 
+class Held(NamedTuple):
+    clause: str
+    body: str
+    text: str  # which BASIC-XER reads
+    at: str  # the first tag of the element that is refused
+    why: str
+
+
 class Version(NamedTuple):
     clause: str
     body: str
@@ -610,7 +618,7 @@ _WITHIN = (
     ), (
         ("<In><a>5</a></In><In><a>5</a></In>", _ONE_ELEMENT),
         ("<a>5</a>", "a value of the type here is in <In>, and this is <a>"),
-        ("3003800105", "OCTET STRING: the octets are no BASIC-XER encoding"),  # but DER's
+        ("3003800105", "OCTET STRING: in its octets, the text of what it contains"),  # and not DER's
         ("", _ONE),
         (b"<INTEGER>5</INTEGER>".hex(), "the document element is <INTEGER>, and not <In>"),
         ("<In><a>5</a></In>x", _ALONE),
@@ -968,10 +976,32 @@ NO_SPELLING = (
     # A component that has such a time for its DEFAULT is always there under CXER (9.5).
     NoSpelling("9.5", f'T ::= SEQUENCE {{ a INTEGER, t GeneralizedTime DEFAULT "{_LOCAL}" }}', "<a>1</a>",
                {"a": 1, "t": _LOCAL}, "11.7.1"),
+    NoSpelling("9.10.1", f'T ::= SEQUENCE {{ a INTEGER, t GeneralizedTime DEFAULT "{_LOCAL}" }}', f"<a>1</a><t>{_LOCAL}</t>",
+               {"a": 1, "t": _LOCAL}, "11.7.1"),
     # 9.12: digits are no encoding of an open type under CXER, whether a component tells its type or none does.
     NoSpelling("9.12", _TOLD, "<i>4</i><v>02 01 05</v>", {"i": 4, "v": b"\x02\x01\x05"}, "nothing here tells which type that is"),
+    NoSpelling("9.12", _TOLD, "<i>4</i><v>010101</v>", {"i": 4, "v": b"\x01\x01\x01"}, "nothing here tells which type that is"),
     NoSpelling("9.12", f"T ::= SEQUENCE {{ v CL.&V }}\n{_OPEN}", "<v>020105</v>", {"v": b"\x02\x01\x05"},
                "nothing here tells which type that is"),
+)  # fmt: skip
+
+_LATER = "of a later version; what an open type or a string holds is kept as its DER here, and DER has no octets of this"
+#: What X.693 lets a document of its own have, and BCIR refuses in what an open type or a string holds.
+HELD = (
+    Held("8.6.3", "T ::= CHOICE { a NULL, ... }", "<b/>", "<b/>", f"T: <b> is an alternative {_LATER}"),
+    Held("8.6.3", "T ::= SEQUENCE { a INTEGER, c CHOICE { a NULL, ... } }", "<a>1</a><c><b>2</b></c>", "<b>",
+         f"T.c: <b> is an alternative {_LATER}"),
+    Held("8.6.4", "T ::= ENUMERATED { off, on, ... }", "<up/>", "<up/>", f"ENUMERATED: <up> is an item {_LATER}"),
+    Held("8.6.4", "T ::= SEQUENCE OF ENUMERATED { off, on, ... }", "<off/><up/>", "<up/>", f"<up> is an item {_LATER}"),
+    Held("9.10.1", "T ::= GeneralizedTime", _LOCAL, "<T>", "11.7.1"),
+    Held("9.10.1", "T ::= GeneralizedTime", _FAR, "<T>", "11.7.1"),
+    Held("9.10.1", "T ::= SEQUENCE { a INTEGER, t GeneralizedTime }", f"<a>1</a><t>{_LOCAL}</t>", "<t>", "11.7.1"),
+    # DER leaves out a component at its DEFAULT, and has no octets of it at another time that is no canonical one.
+    Held("9.10.1", f'T ::= SEQUENCE {{ a INTEGER, t GeneralizedTime DEFAULT "{_LOCAL}" }}', f"<a>1</a><t>{_LOCAL}56</t>", "<t>",
+         "11.7.1"),
+    # The digits of an open type's octets are of any rule. Those of BER's TRUE are not DER's, and FF is no encoding by it.
+    Held("8.5", _TOLD, "<i>3</i><v>010101</v>", "<v>", "are the contained value's DER, and these are not"),
+    Held("8.5", _TOLD, "<i>4</i><v>FF</v>", "<v>", "kept as its DER here"),
 )  # fmt: skip
 
 __all__ = [
@@ -979,6 +1009,7 @@ __all__ = [
     "CALLED",
     "CONTROLS",
     "DOCUMENTS",
+    "HELD",
     "NO_SPELLING",
     "NO_VALUE",
     "NUMBERS",

@@ -35,7 +35,10 @@
   "bcir.tests.test_asn1_corpus:test_the_inventory_holds_what_a_type_is_written_as",
   "bcir.tests.test_asn1_if7:test_a_document_of_xer_is_named_as_the_type_is_and_no_other_encoding_moves",
   "bcir.tests.test_asn1_if7:test_the_cli_answers_each_request_with_a_verdict",
-  "bcir.tests.test_contract:test_si01_an_xml_document_is_named_as_its_type_is"
+  "bcir.tests.test_contract:test_si01_an_xml_document_is_named_as_its_type_is",
+  "bcir.tests.test_asn1_x693:test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+  "bcir.tests.test_asn1_x693:test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+  "bcir.tests.test_asn1_x693:test_a_component_with_a_default_is_read_again_once_for_each_level_around_it"
  ],
  "faults": [
   {
@@ -98,7 +101,7 @@
    "label": "XR-9 the document element of any name",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/xer.py",
-   "old": "    if node.name != expected:\n",
+   "old": "    if node.name != name:\n",
    "new": "    if False:\n"
   },
   {
@@ -777,8 +780,8 @@
    "label": "XR-106 the digits of a string's content for DER",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/xer.py",
-   "old": "            return read_document(octets, of, XerRules.BASIC, opts.names, name)[0]\n",
-   "new": "            from .schema import BER\n\n            return BER.decode(of, octets)\n"
+   "old": "            inner = _document(octets, of, name)\n            return _decode(inner, of, _Opts(XerRules.BASIC, opts.names).beneath())\n",
+   "new": "            return BER.decode(of, octets)\n"
   },
   {
    "label": "XR-107 what a string contains written from its octets",
@@ -1150,6 +1153,104 @@
    "path": "bcir/asn1/xer.py",
    "old": "            self._by_id[id(kind)] = _name_given(name)\n",
    "new": "            self._by_id[id(kind)] = _guarded(name)\n"
+  },
+  {
+   "label": "XR-160 an alternative of a later version in a string left to DER to refuse",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "    _hold_unknown(element, kind)\n    if opts.held:\n        raise _wrong(\n            element, kind, f\"{element.tag} is an alternative of a later version; {_OF_DER}\"\n        )\n",
+   "new": "    _hold_unknown(element, kind)\n"
+  },
+  {
+   "label": "XR-161 an enumeration item of a later version in a string left to DER to refuse",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if opts.held:\n        raise _wrong(element, kind, f\"{element.tag} is an item of a later version; {_OF_DER}\")\n",
+   "new": ""
+  },
+  {
+   "label": "XR-162 a time that DER has no text of read in a string",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, text)):\n            raise _wrong(node, kind, why)\n",
+   "new": ""
+  },
+  {
+   "label": "XR-163 octets of an open type that are not DER's read in a string",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.held and (why := _no_octets(kind, octets)):\n            raise _wrong(node, kind, why)\n",
+   "new": ""
+  },
+  {
+   "label": "XR-164 a time that DER has no text of written in a string",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, value)):\n            raise Asn1Error(f\"{kind.name}: {why}\")\n",
+   "new": ""
+  },
+  {
+   "label": "XR-165 octets of an open type that are not DER's written in a string",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.held and (why := _no_octets(kind, octets)):\n            raise Asn1Error(f\"{kind.name}: {why}\")\n",
+   "new": ""
+  },
+  {
+   "label": "XR-166 what a string holds written as a document of its own",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return _typed(*known[:3], opts.beneath(), known[3])\n",
+   "new": "    return _typed(*known[:3], opts, known[3])\n"
+  },
+  {
+   "label": "XR-167 what an open type holds written as a document of its own",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return _typed(element_name(typed[0], value.references[0], opts.names), *typed, opts.beneath())\n",
+   "new": "    return _typed(element_name(typed[0], value.references[0], opts.names), *typed, opts)\n"
+  },
+  {
+   "label": "XR-168 what a string or an open type holds read as a document of its own",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        value = _decode(inner, of, opts.beneath())\n",
+   "new": "        value = _decode(inner, of, opts)\n"
+  },
+  {
+   "label": "XR-169 the text in a string's digits read as a document of its own",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "            return _decode(inner, of, _Opts(XerRules.BASIC, opts.names).beneath())\n",
+   "new": "            return _decode(inner, of, _Opts(XerRules.BASIC, opts.names))\n"
+  },
+  {
+   "label": "XR-170 a time at its DEFAULT refused in a string",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not (opts.held and comp.has_default):\n            raise\n",
+   "new": "        raise\n"
+  },
+  {
+   "label": "XR-171 any time that DER has no text of read in a string where the component has a DEFAULT",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not holds_default(comp, value):\n            raise\n        return value\n",
+   "new": "        return value\n"
+  },
+  {
+   "label": "XR-172 what is read again at a DEFAULT read again in it, twice for each level",
+   "expects": "test_a_component_with_a_default_is_read_again_once_for_each_level_around_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not (opts.held and comp.has_default):\n",
+   "new": "        if not comp.has_default:\n"
+  },
+  {
+   "label": "XR-173 the document in a string's digits of any name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "            inner = _document(octets, of, name)\n",
+   "new": "            inner = parse(octets)\n"
   }
  ]
 }
