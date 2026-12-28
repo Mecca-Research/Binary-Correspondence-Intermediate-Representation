@@ -65,6 +65,7 @@ from bcir.tests import (
     test_asn1_time_types,
     test_asn1_x681,
     test_asn1_x682,
+    test_asn1_x682_values,
     test_asn1_x683,
 )
 from bcir.tests.handoff_fixtures import compiler, cxx_compiler
@@ -460,17 +461,19 @@ def test_the_cpp_census_is_the_oracles_over_two_definitions_of_a_type():
 
 
 def test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints():
-    """X.682: each rule's module, those whose meaning `test_asn1_x682` works out, the modules that use one another's sets
-    in every order they can be read in, and components related to others in generated structures; with mutants."""
+    """X.682: each rule's module, those whose meaning `test_asn1_x682` and `test_asn1_x682_values` work out, the modules that
+    use one another's sets in every order they can be read in, and components related to others in generated structures;
+    with mutants."""
     exe = _build()
     if exe is None:
         return
     rules = asn1_x682_rules.modules()
     seen = _parity(exe, [_single(f"t{k}", text) for k, (_, text) in enumerate(rules)])
     assert seen.get("compiled", 0) >= 120 and seen.get("refused", 0) >= 150, seen
-    worked = test_asn1_x682.worked()
-    seen = _parity(exe, [_single(f"w{k}", text) for k, (_, text) in enumerate(worked)])
-    assert set(seen) == {"compiled"} and seen["compiled"] >= 12, seen
+    worked = [text for _, text in test_asn1_x682.worked()]
+    worked += [text for text, _, _ in test_asn1_x682_values.columns()]
+    seen = _parity(exe, [_single(f"w{k}", text) for k, text in enumerate(worked)])
+    assert set(seen) == {"compiled"} and seen["compiled"] >= 24, seen
     seen = _parity(exe, _in_each_order(modules for _, modules in asn1_x682_rules.SETS))
     assert set(seen) == {"compiled"} and seen["compiled"] >= 24, seen
     seen = _parity(exe, _in_each_order(modules for _, modules, _ in asn1_x682_rules.NO_SETS))

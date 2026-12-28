@@ -60,7 +60,6 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from decimal import Decimal
-from typing import NamedTuple
 
 from . import constraints as _c
 from .codec import NULL, Oid, RelativeOid
@@ -167,19 +166,6 @@ _STRING_TYPES = frozenset(
 # --- constraints -------------------------------------------------------------------------------
 
 
-def _same(want, value, kind: Asn1Type | None, rule: Carrier) -> bool | None:
-    """Whether `value`, of the type `kind` and with the octets of `rule` in it, is `want`, a value that the
-    module gives. None where it has parts, is not `want` as it stands, and no `kind` says whether
-    two such values are one."""
-    if kind is not None and not isinstance(kind, Primitive):
-        return _one_value(kind, (want, _written(rule)), (value, rule))
-    if _same_single(want, value):
-        return True
-    if kind is not None:
-        return _one_value(kind, (want, _written(rule)), (value, rule))
-    return None if isinstance(value, (dict, list)) else False
-
-
 #: What `_by_operands` answers of an element, which is no set operation.
 _ELEMENT = object()
 
@@ -281,14 +267,6 @@ def _same_single(want, value) -> bool:
 # --- the walk ----------------------------------------------------------------------------------
 
 
-class _Around(NamedTuple):
-    """A SEQUENCE or SET value around a place, its type, and the one around that."""
-
-    kind: "Sequence | Set"
-    values: dict
-    outer: "_Around | None"
-
-
 def _leads_to(kind, value, names: tuple[str, ...]) -> tuple[Asn1Type, object] | None:
     """The type and the value of the component that `names` lead to, down from a SEQUENCE or SET
     `value` (X.682 10.8), None where it is absent. A DEFAULT is there when it is left out."""
@@ -322,6 +300,9 @@ class _Walk:
         #: Whether a value meets an inner type constraint, with the value, which is kept from being
         #: another's place while its place stands for it here (`parts_meet`).
         self.met: dict[tuple, tuple[object, bool | None]] = {}
+        #: The form in which a value is told from others (`canonical`), kept with the value and its type for
+        #: the same reason, or None where it has none (`same`).
+        self.forms: dict[tuple, tuple[object, Asn1Type, tuple | None]] = {}
         #: The component left out whose DEFAULT the walk is in, with the path to it, and what was found of
         #: each component left out in there, and at what path: None while it is being asked (`default`).
         self.within_default: tuple[Component, str] | None = None
@@ -365,7 +346,7 @@ class _Walk:
                 return False
             return _all(_c.character_admitted(constraint.inner, ch) for ch in set(value))
         if isinstance(constraint, _c.SingleValue):
-            return _same(constraint.value, value, kind, self.rule)
+            return self.same(constraint.value, value, kind)
         if isinstance(constraint, _c.RealComponents):
             return isinstance(value, (float, Decimal)) and constraint.known(value)
         if isinstance(constraint, _c.ValueRange):
@@ -375,13 +356,37 @@ class _Walk:
     def in_column(self, cells, value, kind: Asn1Type | None = None) -> bool | None:
         """X.682 10.6 b, c: whether `value`, of the type `kind`, is in one of `cells`, a column of an
         associated table: a value, or a value set as the constraint its values meet. None as in
-        `admits` and in `_same`."""
+        `admits` and in `same`."""
         return _any(
             self.admits(cell, value, kind)
             if isinstance(cell, _c.Constraint)
-            else _same(cell, value, kind, self.rule)
+            else self.same(cell, value, kind)
             for cell in cells
         )
+
+    def may_be_in(self, cell, kind: Asn1Type, value, rule: Carrier) -> bool:
+        """Whether `value`, with the octets of `rule` in it, is in the `cell` of a column, or may be (`in_column`)."""
+        kept, self.rule = self.rule, rule
+        try:
+            return self.in_column((cell,), value, kind) is not False
+        finally:
+            self.rule = kept
+
+    def same(self, want, value, kind: Asn1Type | None) -> bool | None:
+        """Whether `value`, of the type `kind`, is `want`, a value that the module gives. None where it has
+        parts, is not `want` as it stands, and no `kind` says whether two such values are one.
+
+        The form of `value` is made once, however many values it is held against: a value set may name
+        many, and a time or a list may be as long as a message."""
+        if (kind is None or isinstance(kind, Primitive)) and _same_single(want, value):
+            return True
+        if kind is None:
+            return None if isinstance(value, (dict, list)) else False
+        key = (id(kind), id(value), self.rule)
+        if key not in self.forms:
+            self.forms[key] = value, kind, _form(kind, value, self.rule)
+        own = self.forms[key][2]
+        return own is not None and own == _form(kind, want, written(self.rule))
 
     def parts_meet(self, constraint, value, kind: Asn1Type) -> bool | None:
         """Whether the parts of `value`, a value of `kind`, or the value that its octets are an encoding of,
@@ -425,7 +430,7 @@ class _Walk:
             if comp.name in value:
                 yield self.part(inner, value[comp.name], comp.type)
             elif comp.has_default and inner is not None:
-                kept, self.rule = self.rule, _written(self.rule)
+                kept, self.rule = self.rule, written(self.rule)
                 try:
                     yield self.part(inner, comp.default, comp.type)
                 finally:
@@ -487,7 +492,7 @@ class _Walk:
         finally:
             self.rule = kept
 
-    def check(self, kind: Asn1Type, value, path: str, around: _Around | None) -> None:
+    def check(self, kind: Asn1Type, value, path: str, around: Enclosing | None) -> None:
         if isinstance(kind, Reference):
             if self.depth >= MAX_RECURSION:
                 self.fail(
@@ -524,7 +529,7 @@ class _Walk:
         if getattr(kind, "table_values", None) is not None and len(self.out) == found:
             self.table(kind, value, path, around)
 
-    def table(self, kind: Asn1Type, value, path: str, around: _Around | None) -> None:
+    def table(self, kind: Asn1Type, value, path: str, around: Enclosing | None) -> None:
         """X.682 10.6 b, c: a value of a value field, of the type `kind`, is one its table has there, in
         a row that the components it is related to select, if it is related to any (10.20)."""
         # An extensible object set may have more objects than the module shows, at any time, so that a
@@ -540,7 +545,7 @@ class _Walk:
         if known:
             self.column(kind, cells, value, path)
 
-    def rows(self, relation, name: str, path: str, around: _Around | None) -> list[dict] | None:
+    def rows(self, relation, name: str, path: str, around: Enclosing | None) -> list[dict] | None:
         """The rows that the components an open type or a `Relation` is related to select (X.682
         10.19), which may be none in an extensible set. None where there is no more to say: a component
         is absent (10.18), an inextensible set has no such row, or the value is a part, checked on its
@@ -561,16 +566,14 @@ class _Walk:
                     f"10.18)",
                 )
                 return None
-            wanted.append((column, *there))
+            wanted.append((column, *there, place.rule or DER))
         rows = [
             row
             for row in relation.table.rows
-            if all(
-                f in row and self.in_column((row[f],), v, of) is not False for f, of, v in wanted
-            )
+            if all(f in row and self.may_be_in(row[f], *there) for f, *there in wanted)
         ]
         if not rows and not relation.table.extensible:
-            values = ", ".join(f"{column} {value!r:.40}" for column, _, value in wanted)
+            values = ", ".join(f"{column} {value!r:.40}" for column, _, value, _ in wanted)
             self.fail(path, f"{name}: no row of its inextensible table has {values} (X.682 10.19)")
             return None
         return rows
@@ -590,7 +593,7 @@ class _Walk:
 
     # -- primitives --
 
-    def primitive(self, kind: Primitive, value, path: str, around: _Around | None) -> None:
+    def primitive(self, kind: Primitive, value, path: str, around: Enclosing | None) -> None:
         u = kind.universal
         name = kind.name
         if isinstance(value, Contained) and kind.contains is not None:
@@ -707,7 +710,7 @@ class _Walk:
         if kind.contains is not None and len(self.out) == found:
             self.contained(kind, value, path, around)
 
-    def contained(self, kind: Primitive, value, path: str, around: _Around | None) -> None:
+    def contained(self, kind: Primitive, value, path: str, around: Enclosing | None) -> None:
         """X.682 §11.4: the octets ARE an encoding of `contains`, by the rules the string is written
         with, or by those that ENCODED BY names (§11.6)."""
         rule = self.rule.contents or self.rule
@@ -740,7 +743,7 @@ class _Walk:
 
     # -- constructed --
 
-    def record(self, kind, value, path: str, around: _Around | None) -> None:
+    def record(self, kind, value, path: str, around: Enclosing | None) -> None:
         if not isinstance(value, dict):
             self.fail(
                 path, f"{kind.name}: a SEQUENCE or SET value is a dict, not {type(value).__name__}"
@@ -759,7 +762,7 @@ class _Walk:
         ):
             if violation:
                 self.fail(path, violation)
-        here = _Around(kind, value, around)
+        here = Enclosing(kind, value, around, self.rule)
         for comp in components:
             if comp.name not in value:
                 if not may_be_absent(comp):
@@ -772,7 +775,7 @@ class _Walk:
             if comp.name not in value:
                 self.default(comp, path, here)
 
-    def default(self, comp: Component, path: str, around: _Around) -> None:
+    def default(self, comp: Component, path: str, around: Enclosing) -> None:
         """What is wrong with the DEFAULT that `comp` has where it is left out. A DEFAULT is the same wherever
         it stands, and so is what is left out at one place in it. That is asked once, and told again by the
         first thing found: n of them, each in every other, would be asked n! times. One that is met again
@@ -793,7 +796,7 @@ class _Walk:
                 return
             self.defaults[key] = None
         kept, self.within_default = self.within_default, (comp, own)
-        rule = _written(self.rule)
+        rule = written(self.rule)
         try:
             found = self.found(lambda: self.under(rule, comp.type, comp.default, own, around))
         finally:
@@ -802,7 +805,7 @@ class _Walk:
             self.defaults[key] = own, found
         self.out += found
 
-    def collection(self, kind, value, path: str, around: _Around | None) -> None:
+    def collection(self, kind, value, path: str, around: Enclosing | None) -> None:
         if not isinstance(value, list):
             self.fail(
                 path,
@@ -823,7 +826,7 @@ class _Walk:
         if sized is None and len(self.out) == found:  # it turns on the elements, each of its type
             self.within(kind, value, path, "the list")
 
-    def choice(self, kind: Choice, value, path: str, around: _Around | None) -> None:
+    def choice(self, kind: Choice, value, path: str, around: Enclosing | None) -> None:
         if not (isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str)):
             self.fail(
                 path, f"{kind.name}: a CHOICE value is (alternative, value), not {value!r:.60}"
@@ -836,7 +839,7 @@ class _Walk:
                 return
         self.fail(path, f"{kind.name}: no alternative is named {name!r}")
 
-    def open_type(self, kind: OpenType, value, path: str, around: _Around | None) -> None:
+    def open_type(self, kind: OpenType, value, path: str, around: Enclosing | None) -> None:
         """X.681 §14: the value is the contained value's complete encoding, or that value itself, in
         `Contained`, which its table must give a type (IF-4g)."""
         if not isinstance(value, Contained):
@@ -1058,7 +1061,7 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
         return value
     if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
         out = {}
-        here = Enclosing(kind, value, around)
+        here = Enclosing(kind, value, around, rule)
         try:  # the octets of a string with ENCODED BY need the types that are told from here
             value = placed(kind, value, rule)
         except Asn1Error:
@@ -1093,7 +1096,7 @@ def _canonical_default(kind, comp, depth: int, here: Enclosing, rule: Carrier):
     """The canonical form of `comp`'s DEFAULT in the value at `here` of the SEQUENCE or SET `kind`. A component
     that nothing beside it tells a type to keeps it for each rule: for n DEFAULTs, one in another, it would be made
     2^n times."""
-    rule = _written(rule)
+    rule = written(rule)
     if any(one is comp for one in related_defaults(kind)):
         return _canon(comp.type, comp.default, depth, here, rule)
     kept = comp.__dict__.get("_canonical_defaults")
@@ -1105,7 +1108,7 @@ def _canonical_default(kind, comp, depth: int, here: Enclosing, rule: Carrier):
     return kept[rule]
 
 
-def _written(rule: Carrier) -> Carrier:
+def written(rule: Carrier) -> Carrier:
     """Whose octets a value has that a module gives, a DEFAULT or a cell of a table, where it is read or
     written by `rule`: DER's in an open type, whose value `rule` writes by itself (X.691 11.2, X.696
     30), and in a string those that are written there, which are what it has under any rule."""
@@ -1126,16 +1129,23 @@ def _inside(of: Asn1Type, value, rule: Carrier) -> Contained | None:
 def same_value(kind: Asn1Type, a, b, rule: Carrier = DER) -> bool:
     """Whether `a` and `b` are one abstract value of `kind` (`canonical`). The octets in `b` are those
     of `rule`, for one that was read by it; the ones in `a` are DER's."""
-    return _one_value(kind, (a, DER), (b, rule))
+    one = _form(kind, a, DER)
+    return one is not None and one == _form(kind, b, rule)
 
 
-def _one_value(kind: Asn1Type, *given: tuple[object, Carrier]) -> bool:
-    """Whether two values of `kind`, each with the rule whose octets it has in it, are one."""
+def _form(kind: Asn1Type, value, rule: Carrier) -> tuple | None:
+    """`canonical` of `value`, None where it has no such form, which is then no value of `kind`."""
     try:
-        one, other = (canonical(kind, value, rule) for value, rule in given)
-    except Exception:  # noqa: BLE001 -- an uncomparable pair is not one value
-        return False
-    return one == other
+        return (canonical(kind, value, rule),)
+    except Exception:  # noqa: BLE001 -- what cannot be compared is not one value with another
+        return None
+
+
+def found_in(kind: Asn1Type, value, rule: Carrier):
+    """A test of whether `value`, of the type `kind` and with the octets of `rule` in it, is in a cell of a
+    table's column, or may be (`in_column`)."""
+    walk = _Walk(rule)
+    return lambda cell: walk.may_be_in(cell, kind, value, rule)
 
 
 __all__ = [

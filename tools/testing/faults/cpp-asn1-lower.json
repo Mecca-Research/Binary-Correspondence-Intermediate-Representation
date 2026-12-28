@@ -2051,6 +2051,20 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef)  // as",
    "new": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef && item->c1->k != A::SelectionType)  // as"
+  },
+  {
+   "label": "AL191 a value written in two forms in two columns is in neither",
+   "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "cells_shared(built->table_values, cells, told_apart(built));",
+   "new": "cells_shared(built->table_values, cells, true);"
+  },
+  {
+   "label": "AL192 a value written alike in two columns kept twice",
+   "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        const bool told = one_form || (!one.con && !other.con && key_of(one.val, m_) == key_of(other.val, m_));\n",
+   "new": "        const bool told = one_form;\n"
   }
  ]
 }

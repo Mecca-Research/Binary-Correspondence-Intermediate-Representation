@@ -1275,15 +1275,14 @@ class ObjectSetTable:
 
     def select(self, criteria) -> tuple[dict, ...]:
         """§10.19: the rows whose referenced columns all equal the given values, or hold them where
-        the column is a value set field's. `criteria` maps a column to its value, or lists such
-        pairs: two referenced components can be of one field."""
-        from .constraints import cell_admits
-
-        pairs = criteria.items() if isinstance(criteria, dict) else criteria
+        the column is a value set field's. `criteria` maps a column to its value, or lists each
+        column, two referenced components can be of one, with what `governed` gives for it."""
+        listed = criteria.items() if isinstance(criteria, dict) else criteria
+        wanted = [(column, cell_test(*given)) for column, *given in listed]
         return tuple(
             row
             for row in self.rows
-            if all(field in row and cell_admits(row[field], want) for field, want in pairs)
+            if all(column in row and is_in(row[column]) for column, is_in in wanted)
         )
 
     def complete(self, columns) -> bool:
@@ -1963,43 +1962,75 @@ class Unread(NamedTuple):
 
 class Enclosing(NamedTuple):
     """A SEQUENCE or SET value around a place, and the one around that: where the components that an
-    at-notation names are (X.682 10.10)."""
+    at-notation names are (X.682 10.10). `rule` is the one whose octets are in the value, None for DER."""
 
     kind: "Sequence | Set"
     values: dict
     outer: "Enclosing | None" = None
+    rule: Carrier | None = None
 
 
-def governed(relation, around: Enclosing | None) -> list[tuple[str, object]] | None:
-    """The field and the value of each component that an open type, or a `Relation`, is related to
-    (X.682 10.10); None where one of them is absent (10.18)."""
+def governed(relation, around: Enclosing | None) -> list[tuple] | None:
+    """The field of each component that an open type, or a `Relation`, is related to (X.682 10.10), with what
+    `cell_test` is given: its value, its type, or None where that says nothing of it, and the rule whose
+    octets it has. None for them all where one is absent (10.18)."""
     levels = relation.governing_levels or (0,) * len(relation.governing)
     pairs = []
     for path, column, level in zip(relation.governing, relation.governing_fields, levels):
         place = around
         while level and place is not None:
             place, level = place.outer, level - 1
-        value = _ABSENT if place is None else _referenced(place.kind, place.values, path)
-        if value is _ABSENT:
+        found = None if place is None else _referenced(place.kind, place.values, path)
+        if found is None:
             return None
-        pairs.append((column, value))
+        pairs.append((column, *found, place.rule))
     return pairs
+
+
+def cell_test(
+    value, kind: Asn1Type | None = None, rule: Carrier | None = None
+) -> Callable[[object], bool]:
+    """A test of whether a cell of an associated table is `value`, of the type `kind` where that is told and with
+    the octets of `rule` in it, or is the value set that has it (X.682 10.19).
+
+    One value may have several forms: a time its texts, a SET OF any order, a SEQUENCE a component at its
+    DEFAULT or none. It is then in the cells in which the checker finds it, in any form (`admit`), so that a
+    table selects by what a value is, and not by how a sender or a module wrote it. An extensible value
+    set may have any (`Extensible.permits`)."""
+    from .constraints import Extensible, cell_admits
+
+    kind = None if kind is None else resolve(kind)
+    if kind is None or not _has_forms(kind):
+        return lambda cell: cell_admits(cell, value)
+    from .admit import found_in
+
+    is_in = found_in(kind, value, rule or DER)
+    return lambda cell: isinstance(cell, Extensible) or is_in(cell)
+
+
+def _has_forms(kind: Asn1Type) -> bool:
+    """Whether one value of `kind` may have several forms."""
+    if not isinstance(kind, Primitive):
+        return True
+    return kind.contains is not None or kind.named_bits or kind.universal in TIME_TYPES
 
 
 _ABSENT = object()
 
 
-def _referenced(kind, value, path: tuple[str, ...]):
+def _referenced(kind, value, path: tuple[str, ...]) -> "tuple[object, Asn1Type | None] | None":
     """The value of the component that `path` leads to from a SEQUENCE or SET `value`, by way of
-    SEQUENCE, SET and CHOICE values (X.682 10.8). One left out at its DEFAULT has that value."""
+    SEQUENCE, SET and CHOICE values (X.682 10.8), and its type, None for that where the value is an integer or
+    no type is given; None where it is absent. One left out at its DEFAULT has that value."""
     for at, name in enumerate(path):
         if at == len(path) - 1 and isinstance(value, dict) and name in value:
-            return value[name]
+            if kind is None or isinstance(value[name], int):
+                return value[name], None
         kind = resolve(kind)
         if isinstance(kind, Choice):
             chosen = _parts(value)
             if chosen is None or chosen[0] != name:
-                return _ABSENT
+                return None
             comp, value = _named(kind.alternatives, name), chosen[1]
         elif isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
             comp = _named(kind.components, name)
@@ -2008,13 +2039,13 @@ def _referenced(kind, value, path: tuple[str, ...]):
             elif comp is not None and comp.has_default:
                 value = comp.default
             else:
-                return _ABSENT
+                return None
         else:
-            return _ABSENT
+            return None
         if comp is None:
-            return _ABSENT
+            return None
         kind = comp.type
-    return value
+    return value, kind
 
 
 def _named(components, name: str) -> Component | None:
@@ -2435,7 +2466,7 @@ def _default_here(kind, comp: Component, values: dict, rule: Carrier, outer=None
         return {name: comp.default}
     values = {key: value for key, value in values.items() if key != typed}
     values[name] = _as_read(comp.type, comp.default, rule)
-    here = Enclosing(kind, values, outer)
+    here = Enclosing(kind, values, outer, rule)
     for held in _plan(kind).held:
         if held.component is comp:
             _open_component(held, values, 0, here, rule, False)
@@ -2450,7 +2481,7 @@ def finished(kind, value, rule: Carrier):
 
 
 def _open_in(kind, values: dict, depth: int, outer, rule: Carrier, beyond: bool) -> None:
-    here = Enclosing(kind, values, outer)
+    here = Enclosing(kind, values, outer, rule)
     for held in _plan(kind).held:
         if held.component.name in values:
             _open_component(held, values, depth, here, rule, beyond)
@@ -2640,7 +2671,7 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
             raise Asn1Error(f"{kind.target_name}: nested past {MAX_RECURSION} levels")
         return as_contained(kind.resolved(), value, rule, depth + 1)
     if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
-        here = Enclosing(kind, value, around)
+        here = Enclosing(kind, value, around, rule)
         out = {}
         for comp in flat_components(kind.components):
             if comp.name not in value:
@@ -2728,7 +2759,7 @@ def _all_told(kind, values: dict, rule: Carrier | None, around: Enclosing | None
 
 
 def _place_in(kind, values: dict, depth: int, outer, rule: Carrier, beyond: bool) -> dict:
-    here, out = Enclosing(kind, values, outer), values
+    here, out = Enclosing(kind, values, outer, rule), values
     for comp, level, deeper in _plan(kind).held:
         now, below = _due(level, depth, beyond), any(_due(u, depth, beyond) for u in deeper)
         if not now and not below:

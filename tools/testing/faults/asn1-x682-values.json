@@ -35,22 +35,27 @@
   "bcir.tests.test_asn1_x682_codecs:test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads",
   "bcir.tests.test_asn1_x682_values:test_a_generated_value_leaves_out_a_default_that_nothing_tells_the_type_of",
   "bcir.tests.test_asn1_subtypes:test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
-  "bcir.tests.test_asn1_x682_codecs:test_a_string_whose_rule_is_named_keeps_its_octets_in_one_that_is_encoded_anew"
+  "bcir.tests.test_asn1_x682_codecs:test_a_string_whose_rule_is_named_keeps_its_octets_in_one_that_is_encoded_anew",
+  "bcir.tests.test_asn1_x682_values:test_a_table_selects_a_row_by_a_value_in_whichever_of_its_forms",
+  "bcir.tests.test_asn1_x682_values:test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
+  "bcir.tests.test_asn1_x682_values:test_a_value_selects_by_what_it_is_wherever_it_stands",
+  "bcir.tests.test_asn1_x682_values:test_a_key_is_put_into_its_one_form_once_however_many_values_it_is_held_against",
+  "bcir.tests.test_asn1_x682_values:test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form"
  ],
  "faults": [
   {
    "label": "TV-1 a relation that begins in the innermost structure whatever its dots",
    "expects": "test_a_text_in_a_string_is_held_to_its_rule_once_its_types_are_told",
    "path": "bcir/asn1/schema.py",
-   "old": "            place, level = place.outer, level - 1\n        value = _ABSENT if place is None else",
-   "new": "            level -= 1\n        value = _ABSENT if place is None else"
+   "old": "            place, level = place.outer, level - 1\n        found = None if place is None else",
+   "new": "            level -= 1\n        found = None if place is None else"
   },
   {
    "label": "TV-2 a component of an alternative that is not there",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "            if chosen is None or chosen[0] != name:\n                return _ABSENT\n            comp, value =",
-   "new": "            if chosen is None:\n                return _ABSENT\n            comp, value ="
+   "old": "            if chosen is None or chosen[0] != name:\n                return None\n            comp, value =",
+   "new": "            if chosen is None:\n                return None\n            comp, value ="
   },
   {
    "label": "TV-3 a component left out at its DEFAULT tells nothing",
@@ -63,8 +68,8 @@
    "label": "TV-4 one of the components a relation names selects alone",
    "expects": "test_a_row_is_selected_by_all_the_components_a_relation_names",
    "path": "bcir/asn1/schema.py",
-   "old": "        pairs.append((column, value))\n    return pairs\n",
-   "new": "        return [(column, value)]\n    return pairs\n"
+   "old": "        pairs.append((column, *found, place.rule))\n    return pairs\n",
+   "new": "        return [(column, *found, place.rule)]\n    return pairs\n"
   },
   {
    "label": "TV-5 an object without its type stops the reader",
@@ -434,7 +439,7 @@
    "label": "TV-57 the checker reads a DEFAULT's octets by the rule around it",
    "expects": "test_a_generated_value_is_one_the_checker_admits_by_every_rule",
    "path": "bcir/asn1/admit.py",
-   "old": "        rule = _written(self.rule)\n        try:\n",
+   "old": "        rule = written(self.rule)\n        try:\n",
    "new": "        rule = self.rule\n        try:\n"
   },
   {
@@ -674,6 +679,83 @@
    "path": "bcir/asn1/schema.py",
    "old": "        inner = read_contents(kind, _whole_octets(given), around, own)[0]\n        return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))\n",
    "new": "        return Contained(_wrapped(kind.contains, typed, typed, own, depth, around))\n"
+  },
+  {
+   "label": "TV-92 a time that is a key looked for by its text",
+   "expects": "test_a_table_selects_a_row_by_a_value_in_whichever_of_its_forms",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return kind.contains is not None or kind.named_bits or kind.universal in TIME_TYPES\n",
+   "new": "    return kind.contains is not None or kind.named_bits\n"
+  },
+  {
+   "label": "TV-93 named bits that are a key looked for as they are written",
+   "expects": "test_a_table_selects_a_row_by_a_value_in_whichever_of_its_forms",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return kind.contains is not None or kind.named_bits or kind.universal in TIME_TYPES\n",
+   "new": "    return kind.contains is not None or kind.universal in TIME_TYPES\n"
+  },
+  {
+   "label": "TV-94 a string that is a key looked for by its octets",
+   "expects": "test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return kind.contains is not None or kind.named_bits or kind.universal in TIME_TYPES\n",
+   "new": "    return kind.named_bits or kind.universal in TIME_TYPES\n"
+  },
+  {
+   "label": "TV-95 a key with parts looked for as it is written",
+   "expects": "test_a_table_selects_a_row_by_a_value_in_whichever_of_its_forms",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not isinstance(kind, Primitive):\n        return True\n    return kind.contains",
+   "new": "    if not isinstance(kind, Primitive):\n        return False\n    return kind.contains"
+  },
+  {
+   "label": "TV-96 what a string in a key holds read by DER whatever the rule",
+   "expects": "test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
+   "path": "bcir/asn1/schema.py",
+   "old": "    is_in = found_in(kind, value, rule or DER)\n",
+   "new": "    is_in = found_in(kind, value, DER)\n"
+  },
+  {
+   "label": "TV-97 a value set that may gain values has those it names",
+   "expects": "test_a_value_selects_by_what_it_is_wherever_it_stands",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return lambda cell: isinstance(cell, Extensible) or is_in(cell)\n",
+   "new": "    return is_in\n"
+  },
+  {
+   "label": "TV-98 a key that is left out at its DEFAULT looked for as the module writes it",
+   "expects": "test_a_value_selects_by_what_it_is_wherever_it_stands",
+   "path": "bcir/asn1/schema.py",
+   "old": "        kind = comp.type\n    return value, kind\n",
+   "new": "        kind = comp.type\n    return value, None\n"
+  },
+  {
+   "label": "TV-99 the form of a key made anew for each value that it is held against",
+   "expects": "test_a_key_is_put_into_its_one_form_once_however_many_values_it_is_held_against",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if key not in self.forms:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "TV-100 the checker reads a key around a string by the rule in the string",
+   "expects": "test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
+   "path": "bcir/asn1/admit.py",
+   "old": "            wanted.append((column, *there, place.rule or DER))\n",
+   "new": "            wanted.append((column, *there, self.rule))\n"
+  },
+  {
+   "label": "TV-101 the generator reads a cell of a table as DER's",
+   "expects": "test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
+   "path": "bcir/asn1/generate.py",
+   "old": "            return as_contained(kind, cell, written(self.rule))\n",
+   "new": "            return as_contained(kind, cell, DER)\n"
+  },
+  {
+   "label": "TV-102 a value written in two forms in two columns is in neither",
+   "expects": "test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "_cells_shared(known, cells, _told_apart(built))\n",
+   "new": "_cells_shared(known, cells, True)\n"
   }
  ]
 }

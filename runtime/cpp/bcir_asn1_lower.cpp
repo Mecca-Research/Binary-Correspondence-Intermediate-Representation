@@ -5541,7 +5541,7 @@ class Lowerer : public Obj {
     // A field whose own type is taken from an object set: a value is in both columns.
     const bool both_of = built->has_table_values && !built->table_extensible;
     if (both_of && !extensible) spend(look_ups(built->table_values) * look_ups(cells));
-    if (both_of && !extensible) held = cells_shared(built->table_values, cells);
+    if (both_of && !extensible) held = cells_shared(built->table_values, cells, told_apart(built));
     else held.assign((both_of ? built->table_values : cells).begin(), (both_of ? built->table_values : cells).end());
     Ty *copy = copy_ty(built, run_.pool);
     copy->has_table_values = true;
@@ -5557,15 +5557,23 @@ class Lowerer : public Obj {
     return count;
   }
   // `_cells_shared`: what a cell of one column and a cell of another both hold: each is a value, or a value set as the
-  // constraint its values meet.
-  V<Cell> cells_shared(const V<Cell> &known_ones, const V<Cell> &cells) {
+  // constraint its values meet. Where one value has several forms, two that differ may be one, which is found out where a
+  // value is looked up with its type.
+  V<Cell> cells_shared(const V<Cell> &known_ones, const V<Cell> &cells, bool one_form) {
     V<Cell> out(m_);
+    auto as_a_set = [&](const Cell &cell) {
+      if (cell.con) return cell.con;
+      Con *single = run_.pool.make<Con>(CK::Single, m_);
+      single->value = cell.val;
+      return static_cast<const Con *>(single);
+    };
     for (const Cell &one : known_ones)
       for (const Cell &other : cells) {
-        if (one.con && other.con) {
+        const bool told = one_form || (!one.con && !other.con && key_of(one.val, m_) == key_of(other.val, m_));
+        if ((one.con && other.con) || !told) {
           Con *both_of = run_.pool.make<Con>(CK::Inter, m_);
-          both_of->parts.push_back(one.con);
-          both_of->parts.push_back(other.con);
+          both_of->parts.push_back(as_a_set(one));
+          both_of->parts.push_back(as_a_set(other));
           out.push_back(Cell{nullptr, nullptr, both_of});
         } else if (one.con ? cell_admits(one, other.val) : cell_admits(other, one.val)) {
           out.push_back(one.con ? other : one);

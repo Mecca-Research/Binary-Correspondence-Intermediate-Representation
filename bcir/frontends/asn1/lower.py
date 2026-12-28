@@ -2893,7 +2893,7 @@ class Lowerer:
             known = built.table_values
             if not extensible:
                 self._spend(_look_ups(known) * _look_ups(cells))
-            cells = known if extensible else _cells_shared(known, cells)
+            cells = known if extensible else _cells_shared(known, cells, _told_apart(built))
             extensible = False
         held = {"table_values": tuple(cells), "table_extensible": extensible, **(relation or {})}
         return derived(built, **held)
@@ -5400,14 +5400,21 @@ def _look_ups(cells) -> int:
     return sum(cell.look_ups if isinstance(cell, _constraints.Constraint) else 1 for cell in cells)
 
 
-def _cells_shared(known, cells) -> tuple:
+def _cells_shared(known, cells, told_apart: bool) -> tuple:
     """What a cell of one column and a cell of another both hold: each is a value, or a value set as
-    the constraint its values meet."""
+    the constraint its values meet. Where one value has several forms (`_told_apart`), two that differ
+    may be one, and what looks a value up with its type finds that out (`schema.cell_test`)."""
     shared = []
-    for one, other in itertools.product(known, cells):
-        if isinstance(other, _constraints.Constraint) and isinstance(one, _constraints.Constraint):
-            shared.append(_constraints.Intersection((one, other)))
-        elif isinstance(one, _constraints.Constraint):
+    for pair in itertools.product(known, cells):
+        one, other = pair
+        sets = [isinstance(cell, _constraints.Constraint) for cell in pair]
+        if all(sets) or not (told_apart or (not any(sets) and _key(one) == _key(other))):
+            shared.append(
+                _constraints.Intersection(
+                    tuple(c if s else _constraints.SingleValue(c) for c, s in zip(pair, sets))
+                )
+            )
+        elif sets[0]:
             shared.extend([other] if _constraints.cell_admits(one, other) else [])
         elif _constraints.cell_admits(other, one):
             shared.append(one)

@@ -1336,14 +1336,15 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
   or DURATION as the numbers of X.691 §32 and X.696 §29. They refuse plain TIME by name, because its
   form follows the property settings of X.680 §38, which BCIR does not model.
 - Several texts name one time: an instant by any clock and to any accuracy (X.680 §46.3, §47.3), and a
-  DURATION with a component of zero or without it, unless it is the last (§38.2.3). They are one value, in a
-  DEFAULT, a SET OF and a constraint too. A canonical rule writes the text that X.690 §11.7, §11.8 and §11.9
-  give it, whichever the value has, and reads no other (`values.canonical_time`). An encoder of BASIC-PER
-  writes that text too (X.691 §10.6.5). The other basic rules and GSER keep the text of a GeneralizedTime and
-  a UTCTime, and a decoder of a basic rule gives the text that it read. A GeneralizedTime that does not say
-  how far it is from UTC, or that is in UTC of a year without four digits, has no canonical text (§11.7.1),
-  and the encoders that write one refuse it by name. A component that is absent is read as the DEFAULT's own
-  text.
+  DURATION with a component of zero or without it, unless it is the last (§38.2.3). They are one value, in
+  a DEFAULT, a SET OF, a constraint, and the key of a table too. A canonical rule writes the text that
+  X.690 §11.7, §11.8 and §11.9 give it, whichever the value has, and reads no other
+  (`values.canonical_time`). An encoder of BASIC-PER writes that text too (X.691 §10.6.5). The other basic
+  rules and GSER keep the text of a GeneralizedTime and a UTCTime, and a decoder of a basic rule gives the
+  text that it read of those two; of a DURATION it gives the canonical text. A GeneralizedTime that does
+  not say how far it is from UTC, or that is in UTC of a year without four digits, has no canonical text
+  (§11.7.1), and the encoders that write one refuse it by name. A component that is absent is read as the
+  DEFAULT's own text.
 - An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
   EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
 - An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, XER, JER
@@ -1483,9 +1484,11 @@ so that many of its rules are clauses of that standard.
 - **CXER has one text for a value** (X.693 §9), with no prolog, no white-space but what a string has, and one tag for
   an element with nothing in it. A component at its DEFAULT is always there (§9.5, §9.6.3), where DER never has it. The
   root of a SET is in the canonical order of its tags, and the additions follow in the order of the definition (§9.6.1,
-  §9.6.2). The items of a SET OF are in the order of their own texts (§9.7). Arcs are numbers, and the value of an
-  open type or of what a string contains is never digits (§9.3.1, §9.4, §9.12). The decoder compares the document with
-  the text of its value, and refuses any other at the first character that differs.
+  §9.6.2). The items of a SET OF are in the order of their own texts (§9.7). Arcs are numbers, and the value of an open
+  type or of what a string contains is never digits (§9.3.1, §9.4, §9.12). A REAL of base 2 is the shortest decimal
+  that reads back to it: §9.2 sets the form of the number and not how many digits it has, and BCIR refuses the exact
+  decimal where that is longer. The decoder compares the document with the text of its value, and refuses any other at
+  the first character that differs.
 - **An element that no identifier names has the name of a type** (X.680 §14.2): an item of a list, what a string
   contains, the value of an open type, and the document. A type that is a type reference, or one with tags before it
   (X.680 §26.10.1), has that name, without the module of an external reference (§8.3.2), and with a LOW LINE before one
@@ -1820,8 +1823,10 @@ instance defines, `P {T, one}` for `T`, is refused by name although §8.11 allow
   value set field of the same class and constrained by the same object set (§10.15), which is one with
   the same objects, whatever its name. It is another component than the constrained one (§3.4.1), and
   not in another alternative of one CHOICE (§10.14).
-- **Several at-notations** select the rows that agree with every one of them (§10.19). A component
-  that the relation names has to be there if the constrained one is (§10.18).
+- **Several at-notations** select the rows that agree with every one of them (§10.19). A row agrees by
+  the value of a component, in whichever form the object and the sender have it: another text of a time,
+  another order of a SET OF, a component at its DEFAULT or left out. A component that the relation names
+  has to be there if the constrained one is (§10.18).
 - **A parameter of a user-defined constraint** is a type, a class, an object set, or a value or an
   object after its governor (§9.3), and what it names has to exist. What the constraint is, its
   comments say, and no tool of BCIR's reads those.
