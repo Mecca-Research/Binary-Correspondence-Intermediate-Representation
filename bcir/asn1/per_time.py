@@ -26,6 +26,7 @@ from .values import (
     duration_parts,
     duration_text,
     integer_text,
+    value_shown,
 )
 
 
@@ -165,10 +166,11 @@ class TimeRules:
                     f"{self.name}: a DURATION's fraction has more than {MAX_DECIMAL_DIGITS} digits, "
                     f"the most this model holds"
                 )
-            fraction = integer_text(part).zfill(digits)
+            # It may be as far below 0, where `zfill` takes no number past a machine's.
+            fraction = integer_text(part).zfill(max(digits, 0))
             if len(fraction) != digits:
                 raise Asn1Error(
-                    f"{self.name}: a DURATION's fraction is not one of {digits} digits "
+                    f"{self.name}: a DURATION's fraction is not one of {value_shown(digits)} digits "
                     f"({self.digits})"
                 )
         parts = [(element, integer_text(number), "") for element, number in zip(written, numbers)]

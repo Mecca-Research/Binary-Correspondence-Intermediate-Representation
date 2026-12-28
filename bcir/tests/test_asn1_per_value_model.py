@@ -46,6 +46,7 @@ from bcir.asn1.tags import Universal
 from bcir.asn1.tlv import encode_tlv
 from bcir.asn1.values import Asn1Error, BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_c_codecs import in_octets
 
 _VARIANTS = (PerVariant.UNALIGNED, PerVariant.ALIGNED)
 _BYTE = Primitive(Universal.INTEGER, "INTEGER", constraint=ValueRange(0, 255))
@@ -358,3 +359,22 @@ def test_a_number_of_thousands_of_digits_is_refused_as_any_other() -> None:
             ):
                 for text in ("INTEGER", "INTEGER (0..MAX)"):
                     assert told(tool.decode, types[text], octets, rule) == want, (bits, rule, text)
+
+
+def test_the_index_of_an_addition_is_refused_whatever_its_length() -> None:
+    """X.691 14.3 and 23.8: an enumerator or an alternative that another version added comes as its index, a normally
+    small number (11.6), which has as many octets as its sender writes."""
+    module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {}\nEND"
+    for text, own, contents, why in (
+        ("ENUMERATED { a, ..., b }", 1, "", "one a newer version added"),
+        ("CHOICE { a NULL, ..., b NULL }", ("b", NULL), " | 00000001 00000000", "unknown to this"),
+    ):
+        kind = compile_module(module.format(text), "<index>").module.types["T"]
+        for rule in ("uper", "buper", "aper", "baper"):
+            aligned = rule.endswith("aper")
+            assert tool.decode(kind, in_octets(f"1 0 000000{contents}", aligned), rule) == own
+            for octets in (1, 8, 9, 127, 128, 1_785, 1_786, 16_000):
+                size = f"{octets:08b}" if octets < 128 else f"{0x8000 | octets:016b}"
+                sent = in_octets(f"1 1 | {size} {'1' * 8 * octets}{contents}", aligned)
+                said = _refused(partial(tool.decode, kind, sent, rule), f"{text}, {octets}, {rule}")
+                assert why in said and len(said) < 300, (text, octets, rule, said[:400])

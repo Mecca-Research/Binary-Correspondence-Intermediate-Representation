@@ -65,6 +65,7 @@ from .schema import (
     additions_violation,
     choice_parts,
     comparable,
+    elements_to_read,
     empty_element,
     enumerator_violation,
     finished,
@@ -1151,7 +1152,7 @@ def _decode_value(kind: Asn1Type, data: bytes, offset: int, rules: OerRules) -> 
             raise Asn1Error(f"{kind.name}: truncated quantity field (X.696 17.2)", offset)
         if rules is OerRules.CANONICAL:
             _require_fewest(data, cursor, end, False, f"{kind.name}'s quantity")
-        count = int.from_bytes(data[cursor:end], "big")
+        count = elements_to_read(int.from_bytes(data[cursor:end], "big"), len(data) - end)
         cursor = end
         items = []
         previous = None

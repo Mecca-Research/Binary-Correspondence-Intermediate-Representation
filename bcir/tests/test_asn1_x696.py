@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import tempfile
 
-from bcir.asn1 import cgen, schema
+from bcir.asn1 import cgen, oer, schema
 from bcir.asn1.admit import violations
 from bcir.asn1.cgen_der import DER
 from bcir.asn1.codec import NULL, Oid, RelativeOid, Strictness, decode_one, encode_tlv
@@ -330,6 +330,32 @@ def test_a_message_has_a_bound_on_list_elements_that_take_no_octets():
             said = _refused(decode_per, _octets("02 33 32"), types["QQ"], variant=variant)
             assert "more than 100 list elements that take no bits" in said, said
     finally:
+        schema.MAX_EMPTY_ELEMENTS = saved
+
+
+def test_a_list_is_counted_no_further_than_its_elements_may_go():
+    """17.2's quantity has as many octets as its sender writes, and a step of a loop that counts to such a number takes
+    as long as the number is: 2^20 steps to one of 16 KiB were six seconds. The loop ends one step behind the octets
+    that are left and the elements that take none, where the list is refused; one that has them all is read."""
+    types, counted = _types(), []
+    many = compile_module(_module("AUTOMATIC TAGS", "B ::= SEQUENCE OF BOOLEAN"), "x696").module
+    saved, schema.MAX_EMPTY_ELEMENTS = schema.MAX_EMPTY_ELEMENTS, 100
+    oer.range = lambda *of: counted.append(of[-1]) or range(*of)
+    try:
+        for octets in (1, 8, 127, 70_000):
+            size = bytes([octets]) if octets < 128 else b"\x83" + octets.to_bytes(3, "big")
+            for rules in (CANONICAL, BASIC):
+                said = _refused(decode_oer, types["Q"], size + b"\xff" * octets, rules=rules)
+                assert "more than 100 list elements that take no bits" in said, (octets, said)
+        assert counted == [101] * 8, [end.bit_length() for end in counted]
+        for rules in (CANONICAL, BASIC):
+            assert (
+                decode_oer(many.types["B"], b"\1\xfa" + b"\xff" * 250, rules=rules) == [True] * 250
+            )
+        said = _refused(decode_oer, many.types["B"], b"\x08" + b"\xff" * 250)
+        assert counted[-1] == 242 + 101 and "truncated" in said, (counted, said)
+    finally:
+        del oer.range
         schema.MAX_EMPTY_ELEMENTS = saved
 
 

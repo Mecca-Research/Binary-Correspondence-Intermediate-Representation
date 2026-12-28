@@ -1366,8 +1366,8 @@ def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerR
             additions = _enum_additions(kind)
             if index >= len(additions):
                 raise Asn1Error(
-                    f"{kind.name}: enumeration addition {index} is one a newer version added; this "
-                    f"version has {len(additions)}"
+                    f"{kind.name}: enumeration addition {value_shown(index)} is one a newer "
+                    f"version added; this version has {len(additions)}"
                 )
             return additions[index]
         index = _decode_constrained(reader, 0, len(indices) - 1)
@@ -1880,7 +1880,8 @@ def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
         _decode_length_and_payload(reader, 0, None, consume)
         if index >= len(additions):
             raise Asn1Error(
-                f"{kind.name}: extension alternative {index} is unknown to this version"
+                f"{kind.name}: extension alternative {value_shown(index)} is unknown to this "
+                f"version"
             )
         comp = additions[index]
         wrapper = b"".join(chunks)

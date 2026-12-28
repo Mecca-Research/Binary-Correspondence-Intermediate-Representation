@@ -118,6 +118,14 @@ def empty_element(rail: str, kind, many: int = 1) -> None:
         )
 
 
+def elements_to_read(count: int, octets: int) -> int:
+    """How far to count the elements of a list that says it has `count` of them, with `octets` behind that. Each of them
+    takes an octet or is an `empty_element`, so with one more than the octets and the empty ones there may be the list is
+    refused, and the number that its sender wrote is not what a loop counts to: a step of `range` takes as long as its
+    end is, and a quantity of 16 KiB was six seconds."""
+    return min(count, octets + MAX_EMPTY_ELEMENTS + 1)
+
+
 class _NoDefault:
     """Sentinel distinguishing "no DEFAULT" from "DEFAULT is None".
 

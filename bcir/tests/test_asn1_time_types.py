@@ -283,6 +283,16 @@ def test_per_component_values_that_no_time_has_are_refused():
     for kind, bits, why in bad:
         said = _refused(decode_per, _uper(bits), kind)
         assert why in said, (kind.name, bits, said)
+    # No fraction has a number of digits below 0, however far below: past a machine's number, and past the digits that
+    # Python writes of one.
+    for below in (1, (1 << 63) + 1, 10**5000):
+        octets = (-below).to_bytes(below.bit_length() // 8 + 1, "big", signed=True)
+        size = f"{len(octets):08b}" if len(octets) < 128 else f"{0x8000 | len(octets):016b}"
+        count = "".join(f"{octet:08b}" for octet in octets)
+        said = _refused(
+            decode_per, _uper(f"00000011 0 000001 1 {size} {count} 0 0000000101"), DURATION
+        )
+        assert "is not one of" in said and len(said) < 200, (below.bit_length(), said[:300])
 
 
 #: The second of a type's last minute that is its greatest, and its notation around the seconds: DER's, which every
