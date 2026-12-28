@@ -13,7 +13,9 @@
   "bcir.tests.test_asn1_x697:test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
   "bcir.tests.test_asn1_x697:test_a_value_that_the_canonical_rule_has_no_spelling_of_is_refused_where_it_stands",
   "bcir.tests.test_asn1_x697:test_what_a_later_version_sent_is_written_again_however_deep_it_nests",
-  "bcir.tests.test_asn1_x697:test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held"
+  "bcir.tests.test_asn1_x697:test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
+  "bcir.tests.test_asn1_jer_bounds:test_hand_derived_bounds",
+  "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json"
  ],
  "faults": [
   {
@@ -687,6 +689,83 @@
    "path": "bcir/asn1/jer.py",
    "old": "    with in_force(instructions):\n        return _encode(",
    "new": "    with in_force(None):\n        return _encode("
+  },
+  {
+   "label": "JR-97 a fixed size asked as PER asks for a visible one (7.2.3)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return effective_size_constraint(kind.constraint)\n",
+   "new": "    from .constraints import root_size_bounds\n\n    bounds, extensible = root_size_bounds(kind.constraint)\n    return (None, None) if extensible else bounds\n"
+  },
+  {
+   "label": "JR-98 an extensible size taken for the one of its root (7.2.2 g)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return effective_size_constraint(kind.constraint)\n",
+   "new": "    from .constraints import root_size_bounds\n\n    return root_size_bounds(kind.constraint)[0]\n"
+  },
+  {
+   "label": "JR-99 the longest value of a type without the size that JER holds it to",
+   "expects": "test_hand_derived_bounds",
+   "path": "bcir/asn1/jer_bounds.py",
+   "old": "        if high is None or (extensible and not fixed):\n",
+   "new": "        if high is None or extensible:\n"
+  },
+  {
+   "label": "JR-100 the longest value of a string with a character that its type has not",
+   "expects": "test_hand_derived_bounds",
+   "path": "bcir/asn1/jer_bounds.py",
+   "old": "    best = max((c for c in _WIDTHS if char_admitted(universal, ord(c))), key=char_octets)\n",
+   "new": "    best = max(_WIDTHS, key=char_octets)\n"
+  },
+  {
+   "label": "JR-101 an element of a later version read as none, whatever is absent before it (27.2.1)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return _whole(kind, out, any(element is not None for element in later))\n",
+   "new": "    return _whole(kind, out, False)\n"
+  },
+  {
+   "label": "JR-102 ObjectDescriptor written as text, where it is a GraphicString (7.4.5)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        Universal.OBJECT_DESCRIPTOR,  # a GraphicString (\u00a77.4.5, X.680 48.3)\n    }\n)\n",
+   "new": "    }\n)\n"
+  },
+  {
+   "label": "JR-103 the descriptor that no EMBEDDED PDV has refused where a member says that it is absent (27.3.4)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "            if name == never and item is None:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "JR-104 a descriptor read in an EMBEDDED PDV and left out (X.680 36.5)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "            if name == never and item is None:\n",
+   "new": "            if name == never:\n"
+  },
+  {
+   "label": "JR-105 an EXTERNAL without a reference (X.691 29.4)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "        or reference_violation(kind, value)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-106 whole octets in the arbitrary bits of an EXTERNAL (X.691 29.7)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "        or alignment_violation(kind, value)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-107 whole octets of an EXTERNAL that BER has as bits written as another value",
+   "expects": "test_a_value_is_the_same_one_through_json",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    if not isinstance(encoding[1], BitString) or encoding[1].bit_length % 8:\n",
+   "new": "    if not isinstance(encoding[1], BitString) or encoding[1].bit_length % 8 == 0:\n"
   }
  ]
 }

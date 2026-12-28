@@ -27,6 +27,7 @@ import tempfile
 from bcir.asn1.codec import NULL, Oid
 from bcir.asn1.emit import EmitRules, emit, flatten
 from bcir.asn1.encode_plan import PLAN_VERSION, compile_encode_plan
+from bcir.asn1.pdv import CHARACTER_STRING, EMBEDDED_PDV
 from bcir.asn1.schema import Choice, Component, Primitive, Sequence, SequenceOf
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.toolchain import BuildFailed
@@ -48,6 +49,9 @@ def _seq(*components, name="X") -> Sequence:
 
 
 _CHOICE = Choice((Component("num", _I, tag=0), Component("txt", _S, tag=1)), name="C")
+
+#: The types that X.680 36 and 44 have, under a tag of their component and under their own.
+_PDVS = _seq(Component("p", EMBEDDED_PDV, tag=1), Component("c", CHARACTER_STRING))
 
 #: Everything the two rails must agree on. The entries that earn their place are the ones
 #: where a plausible implementation diverges: an integer past 64 bits, a preamble past one
@@ -184,6 +188,25 @@ _CORPUS = (
         {"v": [1, 2]},
     ),
     ("content past the three-octet length", _seq(Component("v", _S)), {"v": "y" * 70000}),
+    *(
+        (
+            f"an EMBEDDED PDV and a CHARACTER STRING identified by {given[0]}",
+            _PDVS,
+            {
+                "p": {"identification": given, "data-value": b"\x00\xff"},
+                "c": {"identification": given, "string-value": b"hi"},
+            },
+        )
+        for given in (
+            ("syntaxes", {"abstract": Oid((1, 2, 3)), "transfer": Oid((2, 1, 1))}),
+            ("presentation-context-id", -129),
+            (
+                "context-negotiation",
+                {"presentation-context-id": 3, "transfer-syntax": Oid((2, 1, 1))},
+            ),
+            ("fixed", NULL),
+        )
+    ),
 )
 
 #: Every rule the twin serves, paired with the driver's spelling. PER is four rows: the

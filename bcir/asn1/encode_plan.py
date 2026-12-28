@@ -64,7 +64,6 @@ from .constraints import (
     root_value_bounds,
     type_alphabet,
 )
-from .pdv import refuse_pdv
 from .schema import Asn1Type, Choice, Primitive, Reference, Sequence, SequenceOf
 from .tags import Asn1Error, TagClass, Universal
 
@@ -437,11 +436,6 @@ def _compile_untagged(kind: Asn1Type, path: str, depth: int) -> EncodeNode:
             contains=kind.contains is not None and kind.encoded_by is None,
         )
     if isinstance(kind, Sequence):
-        refuse_pdv(
-            kind,
-            f"{path}: one plan drives DER, OER, JER and PER, and the OER and JER encodings of "
-            f"{{}} are not carried here",
-        )
         return EncodeNode(
             kind="sequence",
             universal=int(Universal.SEQUENCE),

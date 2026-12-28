@@ -230,6 +230,40 @@ ROWS = (
         ('{"value":"5540","length":10.0}', "no fractional part"),
         ('{"value":"5540","length":"10"}', "a JSON number"),
     )),
+    # 24.1 a) asks for the effective size constraint (7.2.3 to 7.2.8). Constraints one after another are each
+    # asked on its own: an extensible one that comes last is not seen, and the marker of an earlier one says nothing.
+    *(
+        Row("7.2.3", f"T ::= BIT STRING {size}", BitString(b"\xa0", 4), '"A0"', ('"a0"',), (
+            ('{"value":"A0","length":4}', "24.1 a)"),
+        ))
+        for size in (
+            "(SIZE (4)) (SIZE (4, ...))",
+            "(SIZE (4, ...)) (SIZE (4..8))",
+            "(SIZE (4, ..., 5)) (SIZE (0..8))",
+            "(SIZE (4) ^ ('1010'B | '11'B))",  # 7.2.4: what is not seen is left out of an intersection
+            "(SIZE (4..8) ^ SIZE (0..4))",
+            "((SIZE (4)) EXCEPT '1111'B)",  # 7.2.6
+        )
+    ),
+    *(
+        Row("7.2.3", f"T ::= BIT STRING {size}", BitString(b"\xa0", 4), '{"value":"A0","length":4}', (), (
+            ('"A0"', "24.3 object form"),
+        ))
+        for size in (
+            "(SIZE (4, ...))",
+            "(SIZE (4..8)) (SIZE (4, ...))",
+            "(SIZE (4) | '1010'B)",  # 7.2.5: a union with a part that is not seen is not seen
+            "(SIZE (4 | 5))",
+            "('1010'B)",
+            "",
+        )
+    ),
+    # 24.2.2: the 0 bits at the end of a value with named bits are those that its size asks for.
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (4)) (SIZE (4, ...))", BitString(b"\xa0", 4), '"A0"'),
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) }", BitString(b"\xa0", 5), '{"value":"A0","length":3}', (
+        '{"value":"A0","length":4}',
+        '{"value":"A000","length":12}',
+    )),
     # 25.2: Base64 with lines of any length. A decoder may refuse what is none of its characters (RFC 2045
     # 6.8), and the bits after the last octet are zero.
     Row("25.2", "T ::= OCTET STRING", b"\x01\x02\x03\x04", '"AQIDBA=="', (
@@ -298,6 +332,7 @@ ROWS = (
     )),
     Row("38.1", "T ::= NumericString", "1 2", '"1 2"', ('"\\u0031 2"',), (('"1-2"', "NumericString"),)),
     Row("38.2", "T ::= GraphicString", "ab", '"6162"', ('"\\u0036162"',), (('"ab c"', "even number"),)),
+    Row("38.2", "T ::= ObjectDescriptor", "abc", '"616263"', (), (('"abc"', "even number"),)),  # 7.4.5, X.680 48.3
     Row("38.2", "T ::= TeletexString", "\u00e9z", '"E97A"', ('"e97a"',), (('"\u00e9z"', "even number"),)),
     # 34, 35 and 40: the notation of X.680.
     Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', ('"\\/ISO\\/Reg-Auth"',), (('"ISO"', "OID-IRI"),)),
@@ -308,6 +343,60 @@ ROWS = (
         ("20261228", "a JSON string (40)"),
     )),
     Row("40", "T ::= DURATION", "P1Y3D", '"P1Y3D"', ('"P1Y0M3D"',), (('"1Y3D"', "DURATION"),)),
+    # 36, 39: the sequence of X.680 36.5 and 44.5, whose descriptor is absent from every value (27.3.4).
+    *(
+        Row(clause, f"T ::= {kind}", {"identification": value, data: b"\x0a"},
+            f'{{"identification":{{{text}}},"{data}":"0A"}}', (
+            f'{{"{data}":"0a","identification":{{{text}}}}}',
+            f'{{"identification":{{{text}}},"data-value-descriptor":null,"{data}":"0A"}}',
+        ), (
+            (f'{{"identification":{{{text}}},"data-value-descriptor":"6162","{data}":"0A"}}', "matches no component"),
+            (f'{{"identification":{{{text}}},"descriptor":null,"{data}":"0A"}}', "matches no component"),
+            (f'{{"identification":{{{text}}}}}', f"mandatory component {data!r} is missing"),
+            (f'{{"identification":{{{text}}},"{data}":null}}', _NULL),
+            (f'{{"identification":{{{text},{text}}},"{data}":"0A"}}', "exactly one member"),
+            (f'{{"{data}":"0A"}}', "mandatory component 'identification' is missing"),
+        ))
+        for clause, kind, data in (
+            ("36", "EMBEDDED PDV", "data-value"),
+            ("36", "[1] EMBEDDED PDV", "data-value"),
+            ("39", "CHARACTER STRING", "string-value"),
+        )
+        for value, text in (
+            (("syntaxes", {"abstract": Oid((1, 2, 3)), "transfer": Oid((2, 1, 7))}),
+             '"syntaxes":{"abstract":"1.2.3","transfer":"2.1.7"}'),
+            (("syntax", Oid((1, 2, 3))), '"syntax":"1.2.3"'),
+            (("presentation-context-id", -5), '"presentation-context-id":-5'),
+            (("context-negotiation", {"presentation-context-id": 1, "transfer-syntax": Oid((2, 1, 7))}),
+             '"context-negotiation":{"presentation-context-id":1,"transfer-syntax":"2.1.7"}'),
+            (("transfer-syntax", Oid((2, 1, 7))), '"transfer-syntax":"2.1.7"'),
+            (("fixed", NULL), '"fixed":null'),
+        )
+    ),
+    # 37: the sequence of X.691 29.1, with what 29.2 to 29.11 say of it.
+    Row("37.1", "T ::= EXTERNAL", {
+        "direct-reference": Oid((2, 1, 1)), "indirect-reference": 3, "data-value-descriptor": "abc",
+        "encoding": ("octet-aligned", b"\x01\x02"),
+    }, '{"direct-reference":"2.1.1","indirect-reference":3,"data-value-descriptor":"616263","encoding":'
+        '{"octet-aligned":"0102"}}', (
+        '{"encoding":{"octet-aligned":"0102"},"data-value-descriptor":"616263","indirect-reference":3,'
+        '"direct-reference":"joint-iso-itu-t.asn1(1).basic-encoding(1)"}',
+    ), (
+        ('{"direct-reference":"2.1.1","encoding":{"octet-aligned":"0102","arbitrary":null}}', "exactly one member"),
+        ('{"direct-reference":"2.1.1","data-value":"0102"}', "matches no component"),
+        ('{"direct-reference":"2.1.1","encoding":{"single-ASN1-type":5}}', "41 encodes an open type AS"),
+    )),
+    Row("37.1", "T ::= EXTERNAL", {"indirect-reference": 3, "encoding": ("arbitrary", BitString(b"\xa0", 5))},
+        '{"indirect-reference":3,"encoding":{"arbitrary":{"value":"A0","length":3}}}', (
+        '{"direct-reference":null,"indirect-reference":3,"data-value-descriptor":null,"encoding":'
+        '{"arbitrary":{"length":3,"value":"a0"}}}',
+    ), (
+        ('{"encoding":{"arbitrary":{"value":"A0","length":3}}}', "a direct-reference, an indirect-reference or both"),
+        ('{"direct-reference":null,"encoding":{"octet-aligned":""}}', "an indirect-reference or both"),
+        ('{"indirect-reference":3,"encoding":{"arbitrary":{"value":"A0","length":8}}}', "X.691 29.7"),
+        ('{"indirect-reference":3,"encoding":{"arbitrary":{"value":"","length":0}}}', "X.691 29.7"),
+        ('{"indirect-reference":3,"encoding":{"arbitrary":"A0"}}', "24.3 object form"),
+    )),
     # 28 and 30.2: the order is a sequence-of's value, and in a set-of the sender's.
     Row("28", "T ::= SEQUENCE OF INTEGER", [3, 1, 2], "[3,1,2]", ("[3, 1, 2]",), (
         ("[3,1,null]", _NULL),
@@ -478,6 +567,12 @@ ROWS = (
         {"a": 1, "b": True, "c": 3, "e": "x"}, '[1,"x",true,3]', ('[1,"x",true,3,null]',), (
         ('[1,true,3,null,"x"]', "a JSON string"),
     ), _ARRAY),
+    # An element after those that this version names is an addition of a later one, and says that the mandatory
+    # additions before it are there; a null one may be a component that is absent.
+    Row("27.2.1", "T ::= SEQUENCE { a INTEGER, ..., b BOOLEAN }", {"a": 1}, "[1]", ("[1,null]",), (
+        ("[1,null,5]", "a later version is present without 'b'"),
+        ("[1,null,null,[]]", "a later version is present without 'b'"),
+    ), _ARRAY),
     Row("27.2.2", "T ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL, c INTEGER DEFAULT 5 }", {"a": 1, "c": 5}, "[1]", (
         "[1,null]",
         "[1,null,null]",
@@ -575,6 +670,36 @@ NO_VALUE = (
         "T ::= BIT STRING (SIZE (10))",
         BitString(b"\x55", 0),
         "fixes the length at 10 bits, got 8",
+    ),
+    NoValue(
+        "24.2",
+        "T ::= BIT STRING (SIZE (4)) (SIZE (4, ...))",
+        BitString(b"\xa0", 3),
+        "fixes the length at 4 bits",
+    ),
+    NoValue(
+        "37.2",
+        "T ::= EXTERNAL",
+        {"encoding": ("octet-aligned", b"")},
+        "an indirect-reference or both",
+    ),
+    NoValue(
+        "37.2",
+        "T ::= EXTERNAL",
+        {"indirect-reference": 1, "encoding": ("arbitrary", BitString(b"\x01", 0))},
+        "is in octet-aligned, and arbitrary has 8 bits (X.691 29.7)",
+    ),
+    NoValue(
+        "37.2",
+        "T ::= EXTERNAL",
+        {"indirect-reference": 1, "encoding": ("single-ASN1-type", b"\x02\x01\x07")},
+        "41 encodes an open type AS its contained type",
+    ),
+    NoValue(
+        "36",
+        "T ::= EMBEDDED PDV",
+        {"identification": ("fixed", NULL), "data-value": b"", "data-value-descriptor": "a"},
+        "unknown component(s) ['data-value-descriptor']",
     ),
     # What JER sees of a REAL's constraint tells its JSON (23.1), and a value that it leaves out has that of another.
     NoValue("23.1.4", _TEN, 14.5, "is not base 10"),

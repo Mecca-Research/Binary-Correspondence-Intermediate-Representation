@@ -13,9 +13,12 @@ its components. Three things about them are not the SEQUENCE's, and are here:
 * **EXTERNAL is two types.** X.680 37.5's associated type, which the value notations write, is not
   8.18.1's, "for historical reasons" (its NOTE). A value here is 8.18.1's: Table 2 says which of
   the two references an `identification` becomes, and at least one is there
-  (`reference_violation`). A rule that writes X.680's type refuses an EXTERNAL by name.
+  (`reference_violation`). A rule that writes X.680's type refuses an EXTERNAL by name. Which of
+  its alternatives holds the data is a sender's option in BER, and is told in the rules that take
+  X.691 29.2 to 29.11 over (`alignment_violation`).
 * **The descriptor of the other two is gone.** X.680 constrains `data-value-descriptor` to be
-  absent, and X.691 28.3 and 31.3 encode the type with it removed, so it is no component here.
+  absent, and X.691 28.3 and 31.3 encode the type with it removed, so it is no component here. A
+  rule that can write an absent component names it all the same (`NEVER_PRESENT`).
 * **A constraint can change what PER writes.** An inner type constraint that fixes the
   identification leaves only the data value (28.1 a, 31.1 a). The front end refuses one by name,
   where dropping it would write the other form.
@@ -27,6 +30,7 @@ from dataclasses import replace
 
 from .schema import Asn1Type, Choice, Component, OpenType, Primitive, Sequence
 from .tags import Asn1Error, TagClass, Universal
+from .values import BitString
 
 _OID = Primitive(int(Universal.OBJECT_IDENTIFIER), "OBJECT IDENTIFIER")
 _INTEGER = Primitive(int(Universal.INTEGER), "INTEGER")
@@ -139,6 +143,30 @@ def refuse_pdv(kind: Asn1Type, reason: str, names=("EXTERNAL", "EMBEDDED PDV", "
         raise Asn1Error(f"{kind.name}: {reason.format(name)}")
 
 
+#: The component that X.680 36.5 and 44.5 have, and that their constraint leaves out of every value.
+NEVER_PRESENT = {
+    "EMBEDDED PDV": "data-value-descriptor",
+    "CHARACTER STRING": "data-value-descriptor",
+}
+
+
+def alignment_violation(kind: Asn1Type, value) -> str | None:
+    """X.691 29.7, which X.696 26.2 and X.697 37.2 apply as well: data that is a whole number of octets
+    is in `octet-aligned`, and `arbitrary` has what is not (29.8). BER alone lets a sender choose
+    (X.690 8.18.7)."""
+    if pdv_name(kind) != "EXTERNAL" or not isinstance(value, dict):
+        return None
+    encoding = value.get("encoding")
+    if not (isinstance(encoding, tuple) and len(encoding) == 2 and encoding[0] == "arbitrary"):
+        return None
+    if not isinstance(encoding[1], BitString) or encoding[1].bit_length % 8:
+        return None
+    return (
+        f"{kind.name}: the data of an EXTERNAL that is a whole number of octets is in octet-aligned, "
+        f"and arbitrary has {encoding[1].bit_length} bits (X.691 29.7)"
+    )
+
+
 def reference_violation(kind: Asn1Type, value) -> str | None:
     """X.690 8.18.4: every `identification` an EXTERNAL can have gives it a direct-reference, an
     indirect-reference or both (Table 2)."""
@@ -156,6 +184,8 @@ __all__ = [
     "CHARACTER_STRING",
     "EMBEDDED_PDV",
     "EXTERNAL",
+    "NEVER_PRESENT",
+    "alignment_violation",
     "associated_type",
     "pdv_name",
     "reference_violation",

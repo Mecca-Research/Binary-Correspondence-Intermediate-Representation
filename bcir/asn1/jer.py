@@ -94,8 +94,9 @@ from .constraints import (
     SingleValue,
     Union,
     ValueRange,
+    effective_size_constraint,
 )
-from .pdv import pdv_name, refuse_pdv
+from .pdv import NEVER_PRESENT, alignment_violation, pdv_name, reference_violation
 from .schema import (
     BER,
     TEXT,
@@ -679,16 +680,16 @@ _OCTET_STRINGS = frozenset(
         Universal.VIDEOTEX_STRING,
         Universal.GRAPHIC_STRING,
         Universal.GENERAL_STRING,
+        Universal.OBJECT_DESCRIPTOR,  # a GraphicString (§7.4.5, X.680 48.3)
     }
 )
 
-#: §40 with §7.4.5 — the time types, and the useful types that X.680 clause 45 defines in
-#: terms of VisibleString. All are JSON strings holding the value notation.
+#: §40, §34, §35 and §7.4.5 — the time types, the two IRI types, and the useful types that are a
+#: VisibleString (X.680 46.3, 47.3). All are JSON strings holding the value notation.
 _TIME_STRINGS = frozenset(
     {
         Universal.UTC_TIME,
         Universal.GENERALIZED_TIME,
-        Universal.OBJECT_DESCRIPTOR,
         Universal.TIME,
         Universal.DATE,
         Universal.TIME_OF_DAY,
@@ -762,10 +763,6 @@ def _hex(octets: bytes) -> str:
     return octets.hex().upper()
 
 
-#: X.697 gives each of X.680 36, 37 and 44's types a clause of its own, which has not been read.
-_UNBUILT = "no JER encoding of {} here: X.697 defines it, and this rail does not carry it"
-
-
 # --- encoding ----------------------------------------------------------------------------
 
 
@@ -778,7 +775,6 @@ def _encode(kind: Asn1Type, value, opts: "_Opts", node=None) -> str:
             return _encode_primitive(kind, value, opts)
         return _or_mark(opts.read, _encode_primitive, kind, value, opts, node)
     if isinstance(kind, (Sequence, Set)):
-        refuse_pdv(kind, _UNBUILT)
         return _encode_components(kind, value, opts, node)
     if isinstance(kind, SequenceOf):
         return _encode_list(kind, value, opts, node, sort=False)
@@ -1068,18 +1064,14 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
 
 
 def _bitstring_size(kind: Primitive) -> tuple[int | None, int | None]:
-    """§7.2.8 with §7.2.1 a) — the effective size constraint, extensible ones excluded.
+    """§7.2.8 — the effective size constraint, which is made as the one of OER (X.696 8.2.3 to 8.2.8).
 
-    §7.2.2 g) makes an extensible subtype constraint NOT JER-visible, so `BIT STRING
-    (SIZE (10), ...)` is a variable-size bitstring for JER even though its root is a single
-    size. That is the difference between Annex A.4's `MyBitString1` and `MyBitString2`.
+    An extensible constraint is not seen (§7.2.2 g), so that a `BIT STRING (SIZE (10, ...))` has no fixed
+    size, whatever its root has. Of constraints one after another, each is asked on its own (§7.2.3): one
+    with a marker that comes last is not seen, and those before it are; and the marker of one before the
+    last says nothing. PER asks another question, of what the whole series is (X.691 10.3.10).
     """
-    from .constraints import root_size_bounds
-
-    (low, high), extensible = root_size_bounds(kind.constraint)
-    if extensible:
-        return (None, None)
-    return (low, high)
+    return effective_size_constraint(kind.constraint)
 
 
 def _encode_octetstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
@@ -1120,15 +1112,14 @@ def _hold_arcs(kind: Primitive, arcs: tuple) -> None:
 
 def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
     """§27 for a sequence, and §29 for a set, which has no ARRAY (§14.2) and is encoded as a
-    sequence is."""
+    sequence is. So are the types of §36, §37 and §39, each as the sequence that X.680 36.5, X.691 29.1
+    and X.680 44.5 have for it (`pdv`)."""
     value = placed(kind, require_components(kind, value), TEXT)
     components = _flatten(kind.components)
     unknown = unknown_components(components, value)
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
-    violation = additions_violation(kind, value)
-    if violation:
-        raise Asn1Error(violation)
+    _hold_components(kind, value)
     if _instruction(opts, kind, Array) is not None:
         return _encode_array(kind, value, opts, node)  # §27.1 -> §27.2
     there = {} if node is None else dict(node.members)
@@ -1148,6 +1139,18 @@ def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
             for member in there.items()
         ]
     return "{" + ",".join(members) + "}"
+
+
+def _hold_components(kind, value: dict, later: bool = False) -> None:
+    """What the components of a SEQUENCE or SET are held to together: the additions, with others of a later
+    version there or not, and what §37.2 has of X.691 29 for an EXTERNAL."""
+    violation = (
+        additions_violation(kind, value, later)
+        or reference_violation(kind, value)
+        or alignment_violation(kind, value)
+    )
+    if violation:
+        raise Asn1Error(violation)
 
 
 def _component_text(kind, comp: Component, value: dict, opts: "_Opts", node) -> str | None:
@@ -1426,7 +1429,6 @@ def _parse(text: str):
 
 
 def _decode(node, kind: Asn1Type, opts: "_Opts"):
-    refuse_pdv(kind, _UNBUILT)
     if isinstance(kind, Primitive):
         return _decode_primitive(node, kind, opts)
     if isinstance(kind, (Sequence, Set)):
@@ -1725,11 +1727,14 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
     if _instruction(opts, kind, Array) is not None:
         return _decode_array(node, kind, opts)  # §27.2
     by_name = {_member_name(opts, comp): comp for comp in _flatten(kind.components)}
+    never = NEVER_PRESENT.get(pdv_name(kind))
     out: dict = {}
     passed = False  # an addition of a later version is there
     for name, item in _members(node, kind, "27.3.1").items():
         comp = by_name.get(name)
         if comp is None:
+            if name == never and item is None:
+                continue  # §27.3.4: absent, as it is from every value (X.680 36.5, 44.5)
             if not kind.extensible:
                 raise Asn1Error(
                     f"{kind.name}: member {name!r} matches no component, and the type carries "
@@ -1754,9 +1759,7 @@ def _whole(kind, out: dict, passed: bool) -> dict:
         elif not comp.optional:
             raise Asn1Error(f"{kind.name}: mandatory component {comp.name!r} is missing")
     opened(kind, out, TEXT)
-    violation = additions_violation(kind, out, passed)
-    if violation:
-        raise Asn1Error(violation)
+    _hold_components(kind, out, passed)
     return out
 
 

@@ -22,8 +22,10 @@ and a test holds both to the encoder (`test_asn1_jer_bounds.py`).
 * INTEGER: the root value range, when it is not extensible and both ends are finite -- the
   longer of `str(lo)` and `str(hi)`, since an integer's spelling grows with its magnitude;
 * OCTET STRING: the root SIZE's upper end, two hexadecimal digits an octet, quoted;
-* BIT STRING: a fixed size is §24.2's hexadecimal string; any other bounded size is §24.3's
-  `{"value":"…","length":n}` at the upper end;
+* BIT STRING: a size that JER holds to one length (`jer._bitstring_size`, §7.2.8) is §24.2's
+  hexadecimal string, of a series of constraints with an extensible one at its end too, whose
+  marker JER does not see; any other bounded size is §24.3's `{"value":"…","length":n}` at the
+  upper end;
 * the character strings: the root SIZE's upper end times the longest JSON spelling of one
   character the type admits -- its X.680 repertoire (PrintableString and NumericString 1 octet;
   VisibleString 2, for `\\"` and `\\\\`; IA5String, BMPString, UniversalString and UTF8String 6,
@@ -41,7 +43,7 @@ from __future__ import annotations
 
 from .codec import NULL, BitString
 from .constraints import root_size_bounds, root_value_bounds, type_alphabet
-from .jer import _TEXT_STRINGS
+from .jer import _TEXT_STRINGS, _bitstring_size
 from .schema import (
     Choice,
     OpenType,
@@ -188,13 +190,14 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
             return None
         return 2 + 2 * high, b"\xff" * high
     if u == Universal.BIT_STRING:
-        low, high = _root_size(kind)
-        if high is None:
+        (low, high), extensible = root_size_bounds(kind.constraint)
+        fixed = low is not None and _bitstring_size(kind) == (low, low)
+        if high is None or (extensible and not fixed):
             return None
         octets = (high + 7) // 8
         # every bit set, and the padding clear: a set padding bit is no value (padding_set)
         value = BitString(clear_padding(b"\xff" * octets, 8 * octets - high), 8 * octets - high)
-        if low == high:  # §24.2: the fixed-size hexadecimal string
+        if fixed:  # §24.2: the hexadecimal string alone
             return 2 + 2 * octets, value
         # §24.3: {"value":"…","length":n}, at the upper end
         return len('{"value":"') + 2 * octets + len('","length":') + len(str(high)) + 1, value

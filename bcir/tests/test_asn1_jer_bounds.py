@@ -37,6 +37,8 @@ def test_hand_derived_bounds():
         Hex ::= IA5String (FROM ("a".."c")) (SIZE (1..3))
         One ::= UTF8String (SIZE (1))
         Fixed ::= BIT STRING (SIZE (12))
+        Marked ::= BIT STRING (SIZE (12, ...)) (SIZE (0..20))
+        Series ::= BIT STRING (SIZE (12)) (SIZE (12, ...))
         Ranged ::= BIT STRING (SIZE (0..12))
         Flags ::= SEQUENCE (SIZE (0..2)) OF BOOLEAN
         Colour ::= ENUMERATED {red, ultraviolet}
@@ -54,6 +56,8 @@ def test_hand_derived_bounds():
         "Hex": 5,
         "One": 2 + 6,  # \u0000
         "Fixed": 2 + 2 * 2,
+        "Marked": 2 + 2 * 2,
+        "Series": 2 + 2 * 2,  # JER sees SIZE (12) alone (X.697 7.2.3), and holds each value to it
         "Ranged": len('{"value":"FFFF","length":12}'),
         "Flags": len("[false,false]"),
         "Colour": len('"ultraviolet"'),
@@ -93,6 +97,12 @@ def test_what_stays_unbounded():
         Open ::= INTEGER (0..9, ...)
         Text ::= UTF8String
         Big ::= OCTET STRING (SIZE (1..MAX))
+        Later ::= BIT STRING (SIZE (12, ...))
+        Shorter ::= BIT STRING (SIZE (4..8)) (SIZE (4, ...))
+        Descriptor ::= ObjectDescriptor
+        Pdv ::= EMBEDDED PDV
+        Ext ::= EXTERNAL
+        Text2 ::= CHARACTER STRING
         Real ::= REAL
         Id ::= OBJECT IDENTIFIER
         When ::= GeneralizedTime

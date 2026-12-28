@@ -248,6 +248,7 @@ _AS_OCTETS = frozenset(
         Universal.VIDEOTEX_STRING,
         Universal.GRAPHIC_STRING,
         Universal.GENERAL_STRING,
+        Universal.OBJECT_DESCRIPTOR,
     }
 )
 

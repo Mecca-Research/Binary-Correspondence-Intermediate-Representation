@@ -40,7 +40,6 @@ import hashlib
 from dataclasses import dataclass, field
 
 from .jer import (
-    _UNBUILT,
     Array,
     Base64,
     JerRules,
@@ -56,7 +55,6 @@ from .jer import (
     _Opts,
 )
 from .jer_bounded import JerErrorCode, JerLimits, _fail, decode_bounded
-from .pdv import refuse_pdv
 from .schema import (
     Asn1Type,
     Choice,
@@ -344,7 +342,6 @@ def _compile_node(
         )
 
     if isinstance(kind, (Sequence, Set)):
-        refuse_pdv(kind, _UNBUILT)
         members: list[PlanMember] = []
         deepest = 0
         total: int | None = 2  # the braces
