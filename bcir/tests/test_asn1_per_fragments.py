@@ -22,14 +22,16 @@ import os
 import subprocess
 import tempfile
 
-from bcir.asn1 import oer, per
+from bcir.asn1 import oer, per, tool
 from bcir.asn1.codec import Oid, RelativeOid
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_c_codecs import Codecs, sanitized
 from bcir.tests.test_asn1_cgen import _CC
 from bcir.tests.test_gen_c import _sanitizing_compiler
 
+_THOROUGH = os.environ.get("BCIR_THOROUGH") == "1"
 U, A = per.PerVariant.UNALIGNED, per.PerVariant.ALIGNED
 _16K = 16384
 #: Every count at which 11.9.3.6-11.9.3.8 change form, and one past each; 147457 is NOTE 2's.
@@ -508,6 +510,35 @@ def test_an_encoder_holds_a_one_character_alphabet_to_its_character():
         assert built.returncode == 0, built.stderr[-2000:]
         got = subprocess.run([binary], capture_output=True, text=True, timeout=60).stdout
     assert got == "0 1 20 4\n", got
+
+
+def test_what_follows_a_list_in_fragments_stands_behind_its_last_bit():
+    """In ALIGNED PER each length of a list in fragments is at the start of an octet (11.9.3.8), and a number of a few bits
+    that follows the last element is not (11.5.7.1): 16385 TRUE, 0 and 1 end in 1, 00 and 000001."""
+    types = _types(
+        _module("""
+      List ::= SEQUENCE { v SEQUENCE OF BOOLEAN, x INTEGER (0..3), y INTEGER (0..63) }
+      Set ::= SEQUENCE { v SET OF INTEGER (0..7), x INTEGER (0..3), y INTEGER (0..63) }""")
+    )
+    asks, wants = [], []
+    lists = [("List", [True] * n) for n in (_16K - 1, _16K, _16K + 1, _16K + 2, 4 * _16K + 3)]
+    for root, v in (*lists, ("Set", sorted(i % 8 for i in range(_16K + 2)))):
+        for x, y in ((0, 1), (0, 0), (3, 63)):
+            for rule in ("uper", "aper"):
+                value = {"v": v, "x": x, "y": y}
+                octets = tool.encode(types[root], value, rule)
+                assert tool.decode(types[root], octets, rule) == value
+                if (root, len(v), x, y) == ("List", _16K + 1, 0, 1):
+                    assert octets.hex() == "c1" + "ff" * 2048 + "018080"
+                asks.append(("dec", rule, root, octets))
+                wants.append(f"OK {octets.hex()} {100 * x + y}")
+    if _CC is None:
+        return
+    probes = dict.fromkeys(("List", "Set"), "100u * v->x + v->y")
+    how = sanitized() if _THOROUGH else {"level": "-O0"}
+    codecs = Codecs(types, list(types), ("uper", "aper"), probes=probes, **how)
+    for ask, want, got in zip(asks, wants, codecs.ask(asks)):
+        assert got == want, (*ask[:3], got[:9], got[-12:], "and not", want[-12:])
 
 
 # --- IF-5c's typed sinks ---------------------------------------------------------------------------

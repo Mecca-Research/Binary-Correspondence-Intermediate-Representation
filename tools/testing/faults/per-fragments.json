@@ -1,0 +1,18 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_per_fragments:_CC",
+  "bcir.tests.test_asn1_per_fragments:test_what_follows_a_list_in_fragments_stands_behind_its_last_bit"
+ ],
+ "faults": [
+  {
+   "label": "FG1 the C goes to the start of an octet behind a list in fragments",
+   "expects": "test_what_follows_a_list_in_fragments_stands_behind_its_last_bit",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (l->last) return P_DONE; /* what follows the list stands behind its last bit */\n",
+   "new": ""
+  }
+ ]
+}

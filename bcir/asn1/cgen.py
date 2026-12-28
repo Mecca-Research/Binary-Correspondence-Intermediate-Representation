@@ -2582,7 +2582,11 @@ static P_COLD int P_put_piece_a(P_pw *w, size_t *left, size_t *n) {
 }
 static P_COLD int P_list_more_a(P_pr *r, P_arena *a, const P_list_of *k, uint8_t **items, size_t *n,
                                  size_t *i) {
-  int st = P_ralign(r);
+  P_list *l;
+  int st;
+  memcpy(&l, *items - sizeof l, sizeof l);
+  if (l->last) return P_DONE; /* what follows the list stands behind its last bit */
+  st = P_ralign(r);
   return st != P_OK ? st : P_list_more(r, a, k, items, n, i);
 }
 static int P_skip_frag_a(P_pr *r) {

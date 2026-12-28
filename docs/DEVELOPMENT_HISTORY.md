@@ -289,8 +289,16 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
-- **2026-12-28 — COER sends named bits in the fewest that the range of X.696 8.2.8 has** (`bcir/asn1/{oer,cgen}.py`,
-  `bcir/tests/test_asn1_oer_sizes.py`).
+- **2026-12-28 — IF-4, IF-5: a field behind a list in fragments is read from the list's last bit on in ALIGNED PER**
+  (`bcir/asn1/cgen.py`, `bcir/tests/test_asn1_per_fragments.py`).
+  - Each length of a list of 16K elements and more is at the start of an octet there (X.691 11.9.3.8). The generated
+    decoder went to the start of one behind the last element too, where no length follows, and read what comes next from
+    there: of `SEQUENCE { v SEQUENCE OF BOOLEAN, x INTEGER (0..3), y INTEGER (0..63) }` with 16,385 TRUE, 0 and 1 it
+    had 2 and 0, and no error. UNALIGNED PER, the oracle, strings in fragments and the caller's own arrays were right.
+  - **Faults.** `per-fragments.json` (1), RED.
+
+- **2026-12-28 — IF-4: COER sends named bits in the fewest that the range of X.696 8.2.8 has**
+  (`bcir/asn1/{oer,cgen}.py`, `bcir/tests/test_asn1_oer_sizes.py`).
   - OER's effective size constraint is one range, and a SIZE with a marker is no part of it (8.2.2 g). Both rails took
     PER's sizes for 31.6, so of named bits with `SIZE (2 | 5)` the value `001` was written as `020320` and the
     conforming `020520` refused, and with `SIZE (8, ...)` the value `1` was `020080` and not `020780`. The value that a
