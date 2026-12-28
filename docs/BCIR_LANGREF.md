@@ -1329,8 +1329,15 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
 - A time is the text X.680 §38, §46 and §47 give it. PER and OER send a DATE, TIME-OF-DAY, DATE-TIME
   or DURATION as the numbers of X.691 §32 and X.696 §29. They refuse plain TIME by name, because its
   form follows the property settings of X.680 §38, which BCIR does not model.
-- An EXTERNAL, EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §37.5, §36.5 or §44.5 defines,
-  under the type's own tag.
+- An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
+  EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
+- An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, JER
+  and their canonical forms its data is in `octet-aligned` where that is a whole number of octets, and
+  `arbitrary` has other data (X.691 §29.7, which X.696 §26.2 and X.697 §37.2 take over). X.690 §8.18.6 and
+  §8.18.7 leave the choice to the sender, and §11 does not take it back. BER and DER therefore write the
+  alternative that the value names and read each, and DER is not canonical there: two of its encodings can
+  be of one value of X.680's type. What identifies the data's own encoding is outside the module, so no
+  rule here can say that data in `octet-aligned` belonged in `single-ASN1-type`.
 - The string types of ISO/IEC 2022 (TeletexString, VideotexString, GraphicString, GeneralString and
   ObjectDescriptor) keep an escape sequence as the characters it is written with. BCIR interprets
   none (X.690 §8.23.5), so the canonical rules do not check that a string uses the one sequence

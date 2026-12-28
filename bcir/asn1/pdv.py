@@ -14,8 +14,9 @@ its components. Three things about them are not the SEQUENCE's, and are here:
   8.18.1's, "for historical reasons" (its NOTE). A value here is 8.18.1's: Table 2 says which of
   the two references an `identification` becomes, and at least one is there
   (`reference_violation`). A rule that writes X.680's type refuses an EXTERNAL by name. Which of
-  its alternatives holds the data is a sender's option in BER, and is told in the rules that take
-  X.691 29.2 to 29.11 over (`alignment_violation`).
+  its alternatives holds the data is a sender's option in BER and in DER, and is told in the rules
+  that take X.691 29.2 to 29.11 over (`alignment_violation`). Every rail asks for both, of what it
+  is given and of what it has read (`external_violation`).
 * **The descriptor of the other two is gone.** X.680 constrains `data-value-descriptor` to be
   absent, and X.691 28.3 and 31.3 encode the type with it removed, so it is no component here. A
   rule that can write an absent component names it all the same (`NEVER_PRESENT`).
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from .schema import Asn1Type, Choice, Component, OpenType, Primitive, Sequence
+from .schema import Asn1Type, Carrier, Choice, Component, OpenType, Primitive, Sequence
 from .tags import Asn1Error, TagClass, Universal
 from .values import BitString
 
@@ -150,10 +151,22 @@ NEVER_PRESENT = {
 }
 
 
-def alignment_violation(kind: Asn1Type, value) -> str | None:
-    """X.691 29.7, which X.696 26.2 and X.697 37.2 apply as well: data that is a whole number of octets
-    is in `octet-aligned`, and `arbitrary` has what is not (29.8). BER alone lets a sender choose
-    (X.690 8.18.7)."""
+def external_violation(kind: Asn1Type, value, rule: Carrier | None = None) -> str | None:
+    """Why `value` is no EXTERNAL that `rule` writes, or None, which it is for every other type; without
+    a `rule`, why it is not one that each of them writes."""
+    return reference_violation(kind, value) or alignment_violation(kind, value, rule)
+
+
+def alignment_violation(kind: Asn1Type, value, rule: Carrier | None = None) -> str | None:
+    """X.691 29.7, which X.696 26.2, X.693 8.4.2 and X.697 37.2 apply as well: data that is a whole number
+    of octets is in `octet-aligned`, and `arbitrary` has what is not (29.8). It is asked of every sender,
+    so a BASIC decoder refuses the other too.
+
+    X.690 lets a sender choose (8.18.6, 8.18.7), and neither clause 10 nor clause 11 takes that away: BER
+    and DER keep the alternative that the value names, on both sides, and DER has two encodings here for
+    what X.680 calls one value."""
+    if rule is not None and rule.tlv and not rule.text:
+        return None
     if pdv_name(kind) != "EXTERNAL" or not isinstance(value, dict):
         return None
     encoding = value.get("encoding")
@@ -187,6 +200,7 @@ __all__ = [
     "NEVER_PRESENT",
     "alignment_violation",
     "associated_type",
+    "external_violation",
     "pdv_name",
     "reference_violation",
     "refuse_pdv",

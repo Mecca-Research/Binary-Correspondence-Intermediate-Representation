@@ -97,7 +97,7 @@ from .constraints import (
     ValueRange,
     effective_size_constraint,
 )
-from .pdv import NEVER_PRESENT, alignment_violation, pdv_name, reference_violation
+from .pdv import NEVER_PRESENT, external_violation, pdv_name
 from .schema import (
     BER,
     TEXT,
@@ -1169,11 +1169,7 @@ def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
 def _hold_components(kind, value: dict, later: bool = False) -> None:
     """What the components of a SEQUENCE or SET are held to together: the additions, with others of a later
     version there or not, and what §37.2 has of X.691 29 for an EXTERNAL."""
-    violation = (
-        additions_violation(kind, value, later)
-        or reference_violation(kind, value)
-        or alignment_violation(kind, value)
-    )
+    violation = additions_violation(kind, value, later) or external_violation(kind, value)
     if violation:
         raise Asn1Error(violation)
 

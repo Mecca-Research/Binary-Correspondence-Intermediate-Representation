@@ -46,6 +46,7 @@ from .constraints import (
     real_violation_of,
 )
 from .oer_time import OER_TIMES
+from .pdv import external_violation
 from .schema import (
     MAX_RECURSION,
     Asn1Type,
@@ -767,6 +768,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     rule = _CARRIERS[rules]
     value = placed(kind, value, rule)
     violation = additions_violation(kind, value, rule=rule)
+    violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
 
@@ -823,6 +825,7 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
     there: dict[str, bytes] | None = {} if rules is OerRules.CANONICAL else None
     out, cursor, later = _decode_components(kind, data, offset, rules, there)
     violation = additions_violation(kind, out, later, rule)
+    violation = violation or external_violation(kind, out, rule)
     if violation:
         raise Asn1Error(violation, cursor)
     # §31.9: under CANONICAL-OER "each component that is marked DEFAULT shall be encoded as absent if

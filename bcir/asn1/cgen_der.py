@@ -893,7 +893,7 @@ class DerEmitter(_Emitter):
 
     def _der_enc_seq(self, c: CType) -> str:
         members = self._textual(c) if not c.is_set else list(c.members)
-        out = [self._additions_held(c, "P_E_VALUE")]
+        out = [self._additions_held(c, "P_E_VALUE"), self._external_held(c, "P_E_VALUE")]
         sort = False
         if c.is_set and len(members) > 1:
             keys = [self._static_tag(m) for m in members]
@@ -1208,6 +1208,7 @@ class DerEmitter(_Emitter):
             else:
                 out.append("  if (more == P_OK) return P_E_MALFORMED; /* no member takes it */\n")
         out.append(self._additions_held(c, "P_E_MALFORMED", later="x_later" if told else None))
+        out.append(self._external_held(c, "P_E_MALFORMED"))
         out += [
             f"  v->{m.field}_sel = 0u; /* the TLV's octets, unresolved */\n"
             for m in c.members

@@ -6,12 +6,15 @@ Erlang/OTP 25's asn1 application agrees on every DER and PER one it can write. T
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from bcir.asn1 import cgen, pdv, tool
 from bcir.asn1.admit import violations
+from bcir.asn1.cgen_der import DER
 from bcir.asn1.codec import NULL, Oid, Strictness
 from bcir.asn1.emit import EmitRules, emit, flatten
 from bcir.asn1.encode_plan import compile_encode_plan
+from bcir.asn1.generate import random_value
 from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import decode_jer, encode_jer
 from bcir.asn1.jer_plan import compile_plan
@@ -25,6 +28,7 @@ from bcir.asn1.values import BitString
 from bcir.asn1.xer import decode_xer, encode_xer
 from bcir.frontends.asn1 import compile_module
 from bcir.frontends.asn1.lower import Asn1SemanticError
+from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
 
 _A, _B, _C = Oid((1, 2, 3)), Oid((2, 1, 1)), Oid((1, 2, 840))
 _MODULE = """M DEFINITIONS IMPLICIT TAGS ::= BEGIN
@@ -203,11 +207,7 @@ def test_a_value_is_the_same_one_through_json():
         text = tool.transcode(kind, bytes.fromhex(der), "der", "jer")
         assert text == encode_jer(kind, value) and decode_jer(text, kind) == value, (name, value)
         assert tool.transcode(kind, text, "jer", "der").hex() == der, (name, text)
-    whole = bytes.fromhex(
-        "2807020105820200a0"
-    )  # 8 bits, for which BER lets a sender choose (X.690 8.18.7)
-    read = tool.decode(types["E"], whole, "der")
-    assert read["encoding"] == ("arbitrary", BitString(b"\xa0", 0)), read
+    whole = bytes.fromhex("2807020105820200a0")  # 8 bits, which DER has in either alternative
     assert "X.691 29.7" in _refused(tool.transcode, types["E"], whole, "der", "jer")
 
 
@@ -280,14 +280,84 @@ def test_a_rail_that_would_write_another_type_refuses_each_by_name():
             assert re.search(f"no .* of {said} here", refusal), (name, refusal)
 
 
+def _hold_externals(*rows) -> None:
+    """Each of the `rows` has a value of EXTERNAL, the clause that refuses it, if one does, and the rules that take it
+    all the same. A rule's writer and its reader say the same of a value, what a reader is given being the encoding
+    of a SEQUENCE that a module writes alike, of which no clause asks it; and so does the C that is generated."""
+    kind = _types()["E"]
+    alike = replace(pdv.EXTERNAL, components=tuple(list(pdv.EXTERNAL.components)))
+    compiled = [cgen.COER, cgen.UPER, cgen.APER, DER]
+    run = _schema_codec(_MODULE, "E", compiled, [value for value, *_ in rows])
+    for at, (value, clause, *taken) in enumerate(rows):
+        octets = {}
+        for rule in (*(rule for rule in tool.RULE_NAMES if rule not in ("cxer", "xer")), "gser"):
+            way = "der" if rule == "ber" else rule
+            write, read = tool.encode, tool.decode
+            if rule == "gser":
+                write = lambda of, given, _rule: encode_gser(of, given)  # noqa: E731
+                read = lambda of, data, _rule: decode_gser(data, of)  # noqa: E731
+            octets[rule] = data = write(alike, value, way)
+            refused = bool(clause) and rule not in taken
+            if refused:
+                for said in (_refused(write, kind, value, way), _refused(read, kind, data, rule)):
+                    assert clause in said, (rule, said)
+            else:
+                assert write(kind, value, way) == data and read(kind, data, rule) == value, rule
+            if (
+                rule != "gser"
+            ):  # what a text rule read has the octets of DER in it, and the checker asks for DER
+                own = tool.carrier(rule)
+                found = violations(kind, value, own)
+                assert bool(found) is (refused and ("8.18.4" in clause or not own.tlv)), (
+                    rule,
+                    found,
+                )
+        for rule in ("coer", "uper", "aper", "der", "der!") if run else ():  # there is a C compiler
+            data = octets[rule.rstrip("!")].hex()
+            wrote, back = run([f"enc {rule} {at}", f"dec {rule} {_ARENA} {data}"])
+            if clause and rule.rstrip("!") not in taken:
+                assert (wrote, back) == ("ERR 4", "ERR 3"), (rule, wrote, back)
+            else:
+                assert wrote == f"OK {data}" and back.endswith(f" {data}"), (rule, wrote, back)
+
+
 def test_an_external_says_what_its_data_value_is():
-    """X.690 8.18.4: every identification gives a direct-reference, an indirect-reference or both."""
+    """X.690 8.18.4 and X.691 29.4: every identification gives a direct-reference, an indirect-reference or both. DER,
+    PER and OER wrote and read an EXTERNAL with neither, which says nothing of its data."""
     types = _types()
     bare = {"encoding": ("octet-aligned", b"")}
     for name in ("E", "E1", "E2", "E3"):
         found = violations(types[name], bare)
         assert len(found) == 1 and "8.18.4" in str(found[0]), (name, found)
         assert violations(types[name], bare | {"indirect-reference": 1}) == []
+    five = {"encoding": ("arbitrary", BitString(b"\xa0", 5))}
+    _hold_externals(
+        (bare, "X.690 8.18.4"),
+        ({"data-value-descriptor": "x", **five}, "X.690 8.18.4"),
+        ({"direct-reference": _A, "indirect-reference": 5, **five}, ""),
+    )
+
+
+def test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose():
+    """X.691 29.7, X.696 26.2 and X.697 37.2: data that is a whole number of octets, none among them, is not in
+    `arbitrary`, where PER and OER wrote and read it. X.690 8.18.6 and 8.18.7 let the sender choose, and clause 11 does
+    not take that from DER; RFC 3641 3.17 has X.690's type."""
+    _hold_externals(
+        *(
+            (
+                {"direct-reference": _A, "encoding": ("arbitrary", BitString(octets, 0))},
+                "X.691 29.7",
+            )
+            + ("der", "ber", "gser")
+            for octets in (b"\xa0", b"", b"\xa0\xb0")
+        )
+    )
+    kind, held = _types()["E"], set()
+    for seed in range(200):  # the generator gives what every rule writes
+        value = random_value(kind, seed)
+        assert pdv.external_violation(kind, value) is None, (seed, value)
+        held.add(value["encoding"][0])
+    assert held == {"single-ASN1-type", "octet-aligned", "arbitrary"}
 
 
 def test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused():
