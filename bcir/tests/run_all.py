@@ -450,6 +450,7 @@ _MODULES = [
     "bcir.tests.test_asn1_set_order",
     "bcir.tests.test_asn1_x683",
     "bcir.tests.test_asn1_extension_additions",
+    "bcir.tests.test_asn1_x692",
     "bcir.tests.test_asn1_x693",
     "bcir.tests.test_asn1_x696",
     "bcir.tests.test_asn1_x697",

@@ -200,6 +200,10 @@ class Component:
     #: member or the addition itself. That is the one a schema names, so it is the object an
     #: encoding instruction on it is filed under (`jer.JerInstructions` files them by identity).
     origin: "Component | None" = field(default=None, repr=False, compare=False)
+    #: How the type is written, which the structures of X.692 11 show and no encoding rule does: the number of
+    #: the first tag there, or None; the module whose text has the type reference that it is under its tags
+    #: and constraints; the module written before that name, or None; and the name, "" for a type in full.
+    notation: tuple | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.group is not None:
@@ -1045,6 +1049,8 @@ class Primitive(Asn1Type):
     #: The type reference that `contains` is written as, as a `SequenceOf` has that of its items: the name of
     #: the element in which XER has what the string contains (X.680 §22.11, §23.4).
     reference: str | None = _field(default=None, repr=False)
+    #: And how it is written, as in `Component.notation`.
+    notation: tuple | None = _field(default=None, repr=False)
 
     @property
     def named_bits(self) -> bool:
@@ -1419,6 +1425,8 @@ class SequenceOf(Asn1Type):
     #: full, and None where no notation says how.
     identifier: str | None = _field(default=None, repr=False)
     reference: str | None = _field(default=None, repr=False)
+    #: And how the element's type is written, as in `Component.notation`.
+    notation: tuple | None = _field(default=None, repr=False)
     #: As in a `Primitive`.
     table_values: tuple | None = _field(default=None, repr=False)
     table_extensible: bool = _field(default=False, repr=False)
@@ -1597,6 +1605,8 @@ class SetOf(Asn1Type):
     #: that type is written as, under its tags and constraints (§26.10).
     identifier: str | None = _field(default=None, repr=False)
     reference: str | None = _field(default=None, repr=False)
+    #: And how the element's type is written, as in `Component.notation`.
+    notation: tuple | None = _field(default=None, repr=False)
     #: As in a `Primitive`.
     table_values: tuple | None = _field(default=None, repr=False)
     table_extensible: bool = _field(default=False, repr=False)

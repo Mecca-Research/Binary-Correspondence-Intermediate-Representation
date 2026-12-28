@@ -479,8 +479,8 @@ class _Shared:
     def __init__(self):
         #: The tables with columns of linked objects (X.681 13.4 b), by the set's content and the columns.
         self.wide: dict[tuple, ObjectSetTable] = {}
-        #: The type reference that a type is written as (`_written_name`), by the identity of its node, which is kept with it.
-        self.names: dict[int, tuple[str, object]] = {}
+        #: How a type is written (`_notation`), by the identity of its node, which is kept with it.
+        self.names: dict[int, tuple[tuple, object]] = {}
         #: What an object has in a field that is a type, or has its type in another field, by the field and what the object
         #: is: the reading of it, and what that made, by its name. All objects that say the same have the one of the first.
         self.fields: dict[str, tuple[_Unit, dict]] = {}
@@ -565,6 +565,8 @@ class LoweredModule:
     size: int = 0
     #: What its text says of names, for the modules that import from it.
     index: "_Index | None" = field(default=None, repr=False, compare=False)
+    #: How each type that it assigns is written (`Component.notation`).
+    notations: dict[str, tuple] = field(default_factory=dict, repr=False, compare=False)
 
     def __getattr__(self, item):  # convenience delegation
         if item in ("module", "imports", "node"):  # never delegate the fields themselves
@@ -815,6 +817,7 @@ class Lowerer:
             self._finish(passing=True)
             label = f"module {self.node.name}"
             oid = self._oid(self.node.oid, label, definitive=True) if self.node.oid else ()
+            notations = {name: self._notation(self.assignments[name], name) for name in self.types}
         return LoweredModule(
             Module(self.node.name, oid, dict(self.types)),
             self.node.tag_default,
@@ -823,6 +826,7 @@ class Lowerer:
             self.imported,
             self.size,
             self.index,
+            notations,
         )
 
     @contextlib.contextmanager
@@ -1431,10 +1435,7 @@ class Lowerer:
                 of, name = SequenceOf, "SEQUENCE OF"
             within = _Level(node, label, {}, None, around)
             element = self._type(node.element, f"{label} element", within)
-            called = {
-                "identifier": node.element_name,
-                "reference": self._written_name(node.element, label),
-            }
+            called = {"identifier": node.element_name, **self._called_type(node.element, label)}
             return of(element, f"{name} {_render_name(node.element)}", **called)
 
         if isinstance(node, ast.SequenceType):
@@ -1604,12 +1605,12 @@ class Lowerer:
     def _contents(self, node: ast.ContentsConstraintNode, label: str, around: _Level | None):
         """What a contents constraint says a string holds (X.682 11), as a `Primitive` has it: the type and how it is
         written, and the rules of its encoding, each None where it is not said."""
-        contained = reference = None
+        contained, called = None, {"reference": None, "notation": None}
         if node.contained is not None:
             contained = self._type(node.contained, f"{label} CONTAINING", around)
-            reference = self._written_name(node.contained, label)
+            called = self._called_type(node.contained, label)
         encoded_by = self._encoded_by(node.encoded_by, label)
-        return {"contains": contained, "reference": reference, "encoded_by": encoded_by}
+        return {"contains": contained, **called, "encoded_by": encoded_by}
 
     def _combined(self, built: Asn1Type, applied, label: str):
         """The one constraint that `applied`, each after the other, and the one `built` has make."""
@@ -2034,25 +2035,39 @@ class Lowerer:
         )
         return key, _reference_name(node) or _render_name(_beneath(node))
 
-    def _written_name(self, node, label: str) -> str:
-        """The type reference that `node`, a type read by now, is written as under its tags and constraints: XML has it for
-        the name of a value (X.680 26.10). It is "" for a type that is written in full, and for one that leads back to
-        itself. A selection has that of the alternative (26.10.3), and the type of a field the one that the class or the
-        object has there (X.681 14.10, 15.6)."""
-        names, passed, owner, name = self._shared.names, {}, self, ""
+    def _notation(self, node, label: str) -> tuple:
+        """How `node`, a type read by now, is written, as `Component.notation` has it. The type reference is the one under
+        its tags and constraints: XML has it for the name of a value (X.680 26.10). It is "" for a type that is
+        written in full, and for one that leads back to itself. A selection has that of the alternative (26.10.3), and
+        the type of a field the one that the class or the object has there (X.681 14.10, 15.6)."""
+        names, passed, owner, found = self._shared.names, {}, self, (None, "", None, "")
         with self._counted(again=True):
             while node is not None and id(node) not in passed:
                 if id(node) in names:
-                    name = names[id(node)][0]
+                    found = names[id(node)][0]
                     break
-                passed[id(node)] = node
+                passed[id(node)] = node, owner._first_tag(node, label)
                 node = _beneath(node)
                 if isinstance(node, ast.TypeRef):
-                    name = node.name
+                    found = None, owner.node.name, node.module, node.name
                     break
                 node, owner = owner._written_there(node, label)
-        names.update((at, (name, kept)) for at, kept in passed.items())
-        return name
+        for at, (kept, tag) in reversed(passed.items()):
+            if tag is not None:
+                found = (tag, *found[1:])
+            names[at] = found, kept
+        return found
+
+    def _first_tag(self, node, label: str) -> int | None:
+        """The number of the tag that `node` is written with, under its constraints and the mark of a dummy."""
+        while isinstance(node, (ast.Constrained, ast.DummyType)):
+            node = node.inner if isinstance(node, ast.Constrained) else node.actual
+        return self._peel(node, label)[1]
+
+    def _called_type(self, node, label: str) -> dict:
+        """What a list has of the notation of its element's type `node`, and a string of what it contains."""
+        notation = self._notation(node, label)
+        return {"reference": notation[-1], "notation": notation}
 
     def _written_there(self, node, label: str) -> tuple:
         """Where `node`, a type under no tag and no reference by its name, has its type from: that as it is written there
@@ -2453,7 +2468,7 @@ class Lowerer:
             # a name for a type that was being built is a reference to it for good
             made[where] = cell
             obj.called[name] = _reference_name(node) or where
-            obj.row.names[name] = owner._written_name(node, where)
+            obj.row.names[name] = owner._notation(node, where)[-1]
         obj.cells[name] = obj.row[name] = made[where]
         return made[where]
 
@@ -3996,6 +4011,7 @@ class Lowerer:
                     kind = self._type(inner, where, level)
                     explicit = self._explicit(mode, kind, inner)
                     default, has_default = self._default(member, kind, where)
+                    notation = self._notation(member.type, where)
                 made.append(
                     Component(
                         name=member.name,
@@ -4004,6 +4020,7 @@ class Lowerer:
                         explicit=explicit,
                         optional=member.optional,
                         extension=markers == 1 and (choice or not bracket),
+                        notation=notation,
                         **({"tag_class": cls} if cls is not None else {}),
                         **({"default": default} if has_default else {}),
                     )

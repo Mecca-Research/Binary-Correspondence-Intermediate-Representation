@@ -1,0 +1,601 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x692:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_x692:test_a_module_printed_and_read_back_is_itself",
+  "bcir.tests.test_asn1_x692:test_a_text_one_item_away_is_a_module_or_refused",
+  "bcir.tests.test_asn1_x692:test_a_refusal_says_where_the_text_is_wrong",
+  "bcir.tests.test_asn1_x692:test_a_text_of_several_modules_gives_them_in_order"
+ ],
+ "faults": [
+  {
+   "label": "XE-1 a character that is none of ECN's passed over (7.2)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        raise self._error(f\"{ch!a} is no character of ECN (X.692 7.2)\")\n",
+   "new": "        self._advance()\n        return \"name\", \"x\"\n"
+  },
+  {
+   "label": "XE-2 a class whose name begins with a small letter (8.3)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "if not text or (ch == \"#\" and not text[0].isupper()):",
+   "new": "if not text:"
+  },
+  {
+   "label": "XE-3 a set called by a reserved word (8.2)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if name in RESERVED:\n        raise EcnSyntaxError(\n            f\"{_where(at)}{name!r} is a reserved word and names no encoding object set (X.692 8.2)\"\n        )\n    parameters = _parameters(c)",
+   "new": "    parameters = _parameters(c)"
+  },
+  {
+   "label": "XE-4 a set named by a reserved word where one is used (8.2)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if name in RESERVED:\n        raise EcnSyntaxError(\n            f\"{_where(at)}{name!r} is a reserved word and names no encoding object set (X.692 8.2)\"\n        )\n    return Ref(name, module, _actuals(c), at)",
+   "new": "    return Ref(name, module, _actuals(c), at)"
+  },
+  {
+   "label": "XE-5 a module called by a reserved word (8.4)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if atom.text in RESERVED:\n        raise EcnSyntaxError(f\"{_where(atom.at)}{atom.text!r} is a reserved word (X.692 8.4)\")\n    return atom.text",
+   "new": "    return atom.text"
+  },
+  {
+   "label": "XE-6 a reserved word in a list of names (8.4)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "if atom.kind == \"word\" and atom.text in RESERVED:\n        raise EcnSyntaxError(f\"{_where(atom.at)}{atom.text!r} is a reserved word (X.692 8.4)\")",
+   "new": "if False:\n        raise EcnSyntaxError(f\"{_where(atom.at)}{atom.text!r} is a reserved word (X.692 8.4)\")"
+  },
+  {
+   "label": "XE-7 REMAINDER left out of the reserved words (8.4)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    REMAINDER RENAMES SIZE",
+   "new": "    RENAMES SIZE"
+  },
+  {
+   "label": "XE-8 a built-in class defined anew (8.3)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "if atom.text in RESERVED_CLASSES or atom.text.startswith(EXTENSION):",
+   "new": "if atom.text.startswith(EXTENSION):"
+  },
+  {
+   "label": "XE-9 #ENCODINGS taken for a class (8.5, 18.1.2)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if name == ENCODINGS:\n        raise EcnSyntaxError(",
+   "new": "    if name == ENCODINGS and at is None:\n        raise EcnSyntaxError("
+  },
+  {
+   "label": "XE-10 NON-ECN text with nothing in it (8.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if not text:\n        raise EcnSyntaxError(\n            f\"{_where(at)}nothing stands between",
+   "new": "    if text is None:\n        raise EcnSyntaxError(\n            f\"{_where(at)}nothing stands between"
+  },
+  {
+   "label": "XE-11 braces that hold no identifier dropped from a NON-ECN text (17.8.2)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            oid = None  # what stands in braces is no identifier: it belongs to the text",
+   "new": "            text = text[braces.end() :]"
+  },
+  {
+   "label": "XE-12 a built-in class with parameters (10.9.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if actuals is not None and module is None and name in BUILTIN:",
+   "new": "    if actuals is not None and module is None and name in ():"
+  },
+  {
+   "label": "XE-13 the module of an external reference dropped (10.6)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        module = _module_name(c)\n        c.next()\n        return module",
+   "new": "        _module_name(c)\n        c.next()\n        return None"
+  },
+  {
+   "label": "XE-14 a link module that applies nothing (12.1.9)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        applications = [_application(c)]",
+   "new": "        applications = []"
+  },
+  {
+   "label": "XE-15 a class with parameters in the link module (12.2.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if ref.actuals is not None:\n            raise EcnSyntaxError(\n                f\"{_where(ref.at)}{ref.name} has parameters, as no generated structure has (12.2.1)\"\n            )",
+   "new": "        assert ref"
+  },
+  {
+   "label": "XE-16 a built-in class exported (14.7)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "(exported and module is None and atom.text in RESERVED_CLASSES)",
+   "new": "(exported and module is None and atom.text == \"#\")"
+  },
+  {
+   "label": "XE-17 a renames clause that changes nothing (15.1.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if not changes:\n            raise c.fail(\"a renames clause changes a name",
+   "new": "        if changes is None:\n            raise c.fail(\"a renames clause changes a name"
+  },
+  {
+   "label": "XE-18 GENERATES read as no renames clause (15.1.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    c.words(\"FROM\")\n    return Generation(tuple(changes), _module_ref(c))",
+   "new": "    c.words(\"FROM\")\n    return Generation(tuple(changes[:1]), _module_ref(c))"
+  },
+  {
+   "label": "XE-19 a class with parameters renamed (15.2.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            if original.actuals is not None:",
+   "new": "            if original.actuals == ():"
+  },
+  {
+   "label": "XE-20 the components of a region dropped (15.3.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return Region(ref, tuple(path))",
+   "new": "    return Region(ref)"
+  },
+  {
+   "label": "XE-21 what EXCEPT names dropped (15.3.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            excluded = _regions(c) if c.word(\"EXCEPT\") else ()\n            changes.append(NameChange(original, new, included, excluded))",
+   "new": "            excluded = _regions(c) if c.word(\"EXCEPT\") else ()\n            changes.append(NameChange(original, new, included))"
+  },
+  {
+   "label": "XE-22 a tag right behind another one (16.2.2)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if c.sees(\"[\"):\n        raise c.fail(\"a tag stands right behind another one (X.692 16.2.2)\")\n    return Tagged(ref, number, _untagged(c, False))",
+   "new": "    if c.sees(\"[\"):\n        return Tagged(ref, number, structure(c))\n    return Tagged(ref, number, _untagged(c, False))"
+  },
+  {
+   "label": "XE-23 a tag of a built-in class that is no tag (16.2.4)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if ref.module is None and ref.name in BUILTIN and ref.name != \"#TAG\":",
+   "new": "    if False:"
+  },
+  {
+   "label": "XE-24 a tag's number dropped (16.2.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return Tagged(ref, number, _untagged(c, False))",
+   "new": "    return Tagged(ref, None, _untagged(c, False))"
+  },
+  {
+   "label": "XE-25 a transform as a field of a structure (16.2.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if builtin and not top and category(ref.name) not in BITFIELD:",
+   "new": "    if builtin and not top and category(ref.name) is None:"
+  },
+  {
+   "label": "XE-26 bounds on a class that has none (16.2.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if builtin and ref.name in BOUNDED:",
+   "new": "    if builtin and ref.name not in SIZED:"
+  },
+  {
+   "label": "XE-27 a size on a class that has none (16.2.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if builtin and ref.name in SIZED:",
+   "new": "    if builtin:"
+  },
+  {
+   "label": "XE-28 a size with MIN (16.2.11)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if size:\n            raise c.fail(\"a size has no MIN (X.692 16.2.11)\")",
+   "new": "        if None:\n            raise c.fail(\"a size has no MIN (X.692 16.2.11)\")"
+  },
+  {
+   "label": "XE-29 a size below zero (16.2.11)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if size and ((low or 0) < 0 or (high or 0) < 0):",
+   "new": "    if size and (high or 0) < -99:"
+  },
+  {
+   "label": "XE-30 bounds between which nothing lies",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if low is not None and high is not None and low > high:",
+   "new": "    if low is None and high is not None and low is high:"
+  },
+  {
+   "label": "XE-31 MIN alone as a bound (16.2.10)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    elif low is None:\n        raise c.fail(\"MIN stands alone, where only a range has it (X.692 16.2.10)\")\n    else:\n        high = low",
+   "new": "    else:\n        high = low"
+  },
+  {
+   "label": "XE-32 MAX read as the lower bound (16.2.10)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        high = None if c.word(\"MAX\") else _signed(c)",
+   "new": "        high = low if c.word(\"MAX\") else _signed(c)"
+  },
+  {
+   "label": "XE-33 the minus sign dropped",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return -value if minus else value",
+   "new": "    return value"
+  },
+  {
+   "label": "XE-34 braces behind a class that builds nothing (16.2.12)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if kind not in (\"alternatives\", \"concatenation\", \"repetition\"):",
+   "new": "    if kind == \"tag\":"
+  },
+  {
+   "label": "XE-35 alternatives without one (16.3.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if kind == \"alternatives\" and (not parts or any(p.optional is not None for p in parts)):",
+   "new": "    if kind == \"alternatives\" and any(p.optional is not None for p in parts):"
+  },
+  {
+   "label": "XE-36 an optional alternative (16.3.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if kind == \"alternatives\" and (not parts or any(p.optional is not None for p in parts)):",
+   "new": "    if kind == \"alternatives\" and not parts:"
+  },
+  {
+   "label": "XE-37 a component without a name (16.5.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if any(p.name is None for p in parts):",
+   "new": "    if any(p.name == \"\" for p in parts):"
+  },
+  {
+   "label": "XE-38 a repetition of two structures (16.4.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if len(parts) != 1 or parts[0].optional is not None:",
+   "new": "        if not parts or parts[0].optional is not None:"
+  },
+  {
+   "label": "XE-39 a repetition of an optional structure (16.4.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if len(parts) != 1 or parts[0].optional is not None:",
+   "new": "        if len(parts) != 1:"
+  },
+  {
+   "label": "XE-40 a concatenation with a size (16.4.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if size is not None:\n        raise EcnSyntaxError(\n            f\"{where}only a repetition has a size",
+   "new": "    if size is where:\n        raise EcnSyntaxError(\n            f\"{where}only a repetition has a size"
+  },
+  {
+   "label": "XE-41 an optionality class that is none (16.5.2)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "                and optional.name != \"#OPTIONAL\"",
+   "new": "                and optional.name == \"#OPTIONAL\""
+  },
+  {
+   "label": "XE-42 two components of one name",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if any(name == p.name for p in out):",
+   "new": "        if any(name is None for p in out):"
+  },
+  {
+   "label": "XE-43 the size of a repetition dropped (16.4.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        return Build(ref, parts, size)",
+   "new": "        return Build(ref, parts)"
+  },
+  {
+   "label": "XE-44 USE-SET read as a set's name (17.5.8)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return USE_SET if c.word(USE_SET) else encoding_object(c)",
+   "new": "    return encoding_object(c)"
+  },
+  {
+   "label": "XE-45 the optionality's encoding dropped (17.5.7)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return ComponentEncoding(name, tag, encoding, optional, at)",
+   "new": "    return ComponentEncoding(name, tag, encoding, None, at)"
+  },
+  {
+   "label": "XE-46 a comma behind the last component's encoding (17.5.7)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if inner.done() or inner.sees(\"word\", \"STRUCTURED\"):\n            raise inner.fail(",
+   "new": "        if inner.done():\n            raise inner.fail("
+  },
+  {
+   "label": "XE-47 an optional component's encoding without its name (17.5.10)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if name is None:\n            raise c.fail(\n                \"the encoding of an optional component",
+   "new": "        if name == \"\":\n            raise c.fail(\n                \"the encoding of an optional component"
+  },
+  {
+   "label": "XE-48 an object's parameters read as a component's name (17.5.10)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        return after.open in (\"{\", \"[\")",
+   "new": "        return True"
+  },
+  {
+   "label": "XE-49 the set that completes another dropped (13.1.3, 18.1.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return Combined(primary, object_set(c) if c.word(\"COMPLETED\", \"BY\") else None)",
+   "new": "    return Combined(primary, object_set(c) and None if c.word(\"COMPLETED\", \"BY\") else None)"
+  },
+  {
+   "label": "XE-50 a built-in set as a member of a set (18.1.5)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if not builtin:\n            raise EcnSyntaxError(",
+   "new": "        if None:\n            raise EcnSyntaxError("
+  },
+  {
+   "label": "XE-51 UNION read as a name (18.1.5)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    for part in inner.split((\"|\", \"UNION\"), what",
+   "new": "    for part in inner.split((\"|\",), what"
+  },
+  {
+   "label": "XE-52 an empty member of a list passed over (18.1.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if any(not p for p in parts):\n            raise EcnSyntaxError(f\"{_where(self.at)}{what} has a part without anything in it\")",
+   "new": "        parts = [p for p in parts if p]"
+  },
+  {
+   "label": "XE-53 a distribution's range that does not rise (19.6.8)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if high <= low:",
+   "new": "    if high < low:"
+  },
+  {
+   "label": "XE-54 REMAINDER before another range (19.6.10)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if not last:\n            raise part.fail(\"REMAINDER stands last (X.692 19.6.10)\")",
+   "new": "        if None:\n            raise part.fail(\"REMAINDER stands last (X.692 19.6.10)\")"
+  },
+  {
+   "label": "XE-55 a value distributed twice (19.6.11)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        _disjoint([d[0] for d in data if d[0]], c, \"19.6.11\")",
+   "new": "        assert data"
+  },
+  {
+   "label": "XE-56 a value mapped to two rows of bits (19.1.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        _disjoint([d[0] for d in data], c, \"19.1.6\")",
+   "new": "        assert data"
+  },
+  {
+   "label": "XE-57 ranges that only touch at their ends taken for disjoint (19.6.11)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if any(low <= b and a <= high for a, b in seen):",
+   "new": "        if any(low < b and a < high for a, b in seen):"
+  },
+  {
+   "label": "XE-58 bits of two lengths at the ends of a range (19.7.14)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if len(first) != len(last):",
+   "new": "        if len(first) > len(last):"
+  },
+  {
+   "label": "XE-59 a range of bits wider than its integers (19.7.16)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if not first or int(last, 2) - int(first, 2) != high - low:",
+   "new": "        if not first or int(last, 2) < int(first, 2):"
+  },
+  {
+   "label": "XE-60 a hexadecimal digit read as three bits (19.7.10)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        return \"\".join(f\"{int(d, 16):04b}\" for d in c.next().text)",
+   "new": "        return \"\".join(f\"{int(d, 16):b}\" for d in c.next().text)"
+  },
+  {
+   "label": "XE-61 a set after WITH read as an object (17.4.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        return ByMapping(target, kind, data, set_ref(c), True, at)",
+   "new": "        raise c.fail(\"an encoding object is needed\")"
+  },
+  {
+   "label": "XE-62 an identifier with one arc (A.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if len(arcs) < 2 or arcs[0] > 2 or (arcs[0] < 2 and arcs[1] > 39):",
+   "new": "    if arcs and arcs[0] < 2 and arcs[1:] and arcs[1] > 39:"
+  },
+  {
+   "label": "XE-63 an arc past 39 under an arc of the root (A.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if len(arcs) < 2 or arcs[0] > 2 or (arcs[0] < 2 and arcs[1] > 39):",
+   "new": "    if len(arcs) < 2 or arcs[0] > 2:"
+  },
+  {
+   "label": "XE-64 a name of an arc that needs its number (A.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if wanted:\n            raise c.fail(f\"{name!r} is written with its number",
+   "new": "        if None:\n            raise c.fail(f\"{name!r} is written with its number"
+  },
+  {
+   "label": "XE-65 WITH SUCCESSORS dropped (A.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        out.append(Import(symbols, source, selection))",
+   "new": "        out.append(Import(symbols, source))"
+  },
+  {
+   "label": "XE-66 a parameter's governor dropped (C.1)",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        out.append(Parameter(atom.text, governor))",
+   "new": "        out.append(Parameter(atom.text, governor if isinstance(governor, str) else None))"
+  },
+  {
+   "label": "XE-67 a dummy of any letter for a REFERENCE (C.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "\"REFERENCE\": (\"name\",), ",
+   "new": "\"REFERENCE\": (\"name\", \"word\"), "
+  },
+  {
+   "label": "XE-68 a dummy of any letter for a set (C.1)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "\"ENCODINGS\": (\"word\",)}",
+   "new": "\"ENCODINGS\": (\"word\", \"name\")}"
+  },
+  {
+   "label": "XE-69 a dummy called by a reserved word (8.4)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if atom.text in RESERVED or atom.text in RESERVED_CLASSES:",
+   "new": "        if atom.text in RESERVED_CLASSES:"
+  },
+  {
+   "label": "XE-70 two dummies of one name (X.683 8.4)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        if any(atom.text == p.name for p in out):",
+   "new": "        if any(atom.text is p for p in out):"
+  },
+  {
+   "label": "XE-71 a parameter in a list of names (C.3)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if braces is not None and braces.items:",
+   "new": "    if braces is None and c.done():"
+  },
+  {
+   "label": "XE-72 brackets as deep as a text has them",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            if len(stack) > MAX_DEPTH:",
+   "new": "            if not stack:"
+  },
+  {
+   "label": "XE-73 a closing bracket of another kind",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            if opened is None or _CLOSING[opened.text] != atom.text:",
+   "new": "            if opened is None:"
+  },
+  {
+   "label": "XE-74 a bracket that is not closed",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if len(stack) > 1:",
+   "new": "    if not stack:"
+  },
+  {
+   "label": "XE-75 what stands after an encoding object passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        return Syntax(group.items, at)\n    inner.finish(\"an encoding object\")",
+   "new": "        return Syntax(group.items, at)"
+  },
+  {
+   "label": "XE-76 where an item stands counted in what a tree is",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    kind: str\n    text: str\n    at: tuple[int, int] = field(default=(0, 0), compare=False, repr=False)",
+   "new": "    kind: str\n    text: str\n    at: tuple[int, int] = field(default=(0, 0))"
+  },
+  {
+   "label": "XE-77 a range of one value written as a range",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if r.low is not None and r.low == r.high:\n        return str(r.low)",
+   "new": "    if r.low is not None and r.low is r:\n        return str(r.low)"
+  },
+  {
+   "label": "XE-78 a quotation mark written once",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "        return '\"' + atom.text.replace('\"', '\"\"') + '\"'",
+   "new": "        return '\"' + atom.text + '\"'"
+  },
+  {
+   "label": "XE-79 a space on either side of a NON-ECN text",
+   "expects": "test_a_text_one_item_away_is_a_module_or_refused",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return isinstance(left, Atom) and (left.kind == \"foreign\" or left.text in (\".\", \":\", \"-\", \"..\"))",
+   "new": "    return isinstance(left, Atom) and left.text in (\".\", \":\", \"-\", \"..\")"
+  },
+  {
+   "label": "XE-80 the parameters of a name not written",
+   "expects": "test_a_module_printed_and_read_back_is_itself",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if ref.actuals is not None:\n        out += \" {< \" +",
+   "new": "    if ref.actuals == ():\n        out += \" {< \" +"
+  },
+  {
+   "label": "XE-81 the place of a refusal lost",
+   "expects": "test_a_refusal_says_where_the_text_is_wrong",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    return f\"{at[0]}:{at[1]}: \"",
+   "new": "    return f\"{at[0]}: \""
+  },
+  {
+   "label": "XE-82 the first module of a text alone",
+   "expects": "test_a_text_of_several_modules_gives_them_in_order",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    while not c.done():\n        out.append(_module(c, used))",
+   "new": "    while False:\n        out.append(_module(c, used))"
+  },
+  {
+   "label": "XE-83 #UTCTime with a size (16.2.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_classes.py",
+   "old": ") - {\"#GeneralizedTime\", \"#UTCTime\"}",
+   "new": ") - {\"#GeneralizedTime\"}"
+  },
+  {
+   "label": "XE-84 #ENUMERATED without bounds (16.2.6)",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/ecn_classes.py",
+   "old": "BOUNDED = frozenset((\"#INT\", \"#INTEGER\", \"#ENUMERATED\"))",
+   "new": "BOUNDED = frozenset((\"#INT\", \"#INTEGER\"))"
+  }
+ ]
+}

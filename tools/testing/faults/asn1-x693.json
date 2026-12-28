@@ -1029,8 +1029,8 @@
    "label": "XR-142 the types of an object read by the module that names it",
    "expects": "test_a_type_of_another_module_has_its_reference_alone_for_a_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            obj.row.names[name] = owner._written_name(node, where)\n",
-   "new": "            obj.row.names[name] = self._written_name(node, where)\n"
+   "old": "            obj.row.names[name] = owner._notation(node, where)[-1]\n",
+   "new": "            obj.row.names[name] = self._notation(node, where)[-1]\n"
   },
   {
    "label": "XR-143 the types of linked objects without their names",
@@ -1043,15 +1043,15 @@
    "label": "XR-144 what a string contains without how it is written",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            reference = self._written_name(node.contained, label)\n",
-   "new": "            reference = _reference_name(node.contained) or \"\"\n"
+   "old": "            called = self._called_type(node.contained, label)\n",
+   "new": "            called = {\"reference\": _reference_name(node.contained) or \"\"}\n"
   },
   {
    "label": "XR-145 what a name is looked up in counted",
    "expects": "test_what_the_definitions_of_a_module_stand_for",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        names, passed, owner, name = self._shared.names, {}, self, \"\"\n        with self._counted(again=True):\n",
-   "new": "        names, passed, owner, name = self._shared.names, {}, self, \"\"\n        with self._counted():\n"
+   "old": "        names, passed, owner, found = self._shared.names, {}, self, (None, \"\", None, \"\")\n        with self._counted(again=True):\n",
+   "new": "        names, passed, owner, found = self._shared.names, {}, self, (None, \"\", None, \"\")\n        with self._counted():\n"
   },
   {
    "label": "XR-146 an inventory without what the objects of a table call their types",

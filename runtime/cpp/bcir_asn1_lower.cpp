@@ -4533,7 +4533,7 @@ class Lowerer : public Obj {
     made->said = reference_name(x);
     if (made->said.empty()) put_render_name(made->said, beneath(x));
   }
-  // `_written_name`: the type reference that `x`, a type read by now, is written as under its tags and constraints: XML has
+  // `_notation`: the type reference that `x`, a type read by now, is written as under its tags and constraints: XML has
   // it for the name of a value (X.680 26.10). It is empty for a type that is written in full, and for one that leads back to
   // itself. A selection has that of the alternative (26.10.3), and the type of a field the one that the class or the object
   // has there (X.681 14.10, 15.6).
