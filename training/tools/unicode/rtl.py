@@ -1,4 +1,4 @@
-"""Pinned Unicode 17 display permutations, logical byte origins and Arabic joining forms."""
+"""Pinned Unicode 17 display permutations, logical byte origins and Arabic/Syriac joining forms."""
 
 from __future__ import annotations
 
@@ -172,7 +172,7 @@ class Display:
         )
 
     def forms(self, text):
-        """Arabic joining context by logical scalar. No glyph substitution or font metrics."""
+        """Default joining context by logical scalar. No glyph substitution or font metrics."""
         if (
             not isinstance(text, str)
             or len(text) > bidi.LIMIT
@@ -180,20 +180,37 @@ class Display:
         ):
             raise ValueError("expected a bounded assigned string")
         kinds = [self.joining.get(ord(c), "U") for c in text]
-        connections = [0] * len(text)
+        forms = [None] * len(text)
+
+        # Unicode 17 §9.3, S1–S3. Work in logical order, skipping transparent
+        # scalars on both sides. Only a word-final Alaph gets a special form.
+        def finish(left, pos, right):
+            joins = left is not None and kinds[left] in ("D", "L", "C")
+            if (
+                self.groups.get(ord(text[pos])) == "ALAPH"
+                and right == "U"
+                and left is not None
+                and kinds[left] != "U"
+            ):
+                if joins:
+                    return "final-joining"
+                if self.groups.get(ord(text[left])) == "DALATH RISH":
+                    return "final-dalath-rish"
+                return "final-nonjoining"
+            if kinds[pos] not in ("R", "D", "L"):
+                return None
+            before = joins and kinds[pos] in ("D", "R")
+            after = kinds[pos] in ("D", "L") and right in ("D", "R", "C")
+            return ("isolated", "initial", "final", "medial")[2 * before + after]
+
+        penultimate = None
         previous = None
         for i, kind in enumerate(kinds):
             if kind == "T":
                 continue
-            if (
-                previous is not None
-                and kinds[previous] in ("D", "L", "C")
-                and kind in ("D", "R", "C")
-            ):
-                connections[previous] |= 1
-                connections[i] |= 2
-            previous = i
-        return tuple(
-            ("isolated", "initial", "final", "medial")[links] if kind in ("R", "D", "L") else None
-            for kind, links in zip(kinds, connections, strict=True)
-        )
+            if previous is not None:
+                forms[previous] = finish(penultimate, previous, kind)
+            penultimate, previous = previous, i
+        if previous is not None:
+            forms[previous] = finish(penultimate, previous, "U")
+        return tuple(forms)

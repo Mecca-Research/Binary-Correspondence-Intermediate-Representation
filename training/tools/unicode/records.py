@@ -70,6 +70,10 @@ ARABIC_ADDITIONS = {
     "Arabic Extended-C": 21,
     "Arabic Mathematical Alphabetic Symbols": 143,
 }
+SYRIAC_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-v1"
+SYRIAC_ADDITIONS = {"Syriac": 77, "Syriac Supplement": 11}
+THAANA_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-v1"
+THAANA_ADDITIONS = {"Thaana": 50}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
@@ -80,6 +84,8 @@ BLOCKS.update(zip((10,), ARMENIAN_ADDITIONS, strict=True))
 BLOCKS.update(zip((36, 64, 99), GEORGIAN_ADDITIONS, strict=True))
 BLOCKS.update(zip((11,), HEBREW_ADDITIONS, strict=True))
 BLOCKS.update(zip((12, 14, 20, 21, 155, 161, 212, 315), ARABIC_ADDITIONS, strict=True))
+BLOCKS.update(zip((13, 19), SYRIAC_ADDITIONS, strict=True))
+BLOCKS.update(zip((15,), THAANA_ADDITIONS, strict=True))
 
 
 def _ordered(counts):
@@ -93,6 +99,8 @@ ARMENIAN_BLOCKS = _ordered(CYRILLIC_BLOCKS | ARMENIAN_ADDITIONS)
 GEORGIAN_BLOCKS = _ordered(ARMENIAN_BLOCKS | GEORGIAN_ADDITIONS)
 HEBREW_BLOCKS = _ordered(GEORGIAN_BLOCKS | HEBREW_ADDITIONS)
 ARABIC_BLOCKS = _ordered(HEBREW_BLOCKS | ARABIC_ADDITIONS)
+SYRIAC_BLOCKS = _ordered(ARABIC_BLOCKS | SYRIAC_ADDITIONS)
+THAANA_BLOCKS = _ordered(SYRIAC_BLOCKS | THAANA_ADDITIONS)
 REPERTOIRES = {
     LATIN_PROFILE: LATIN_BLOCKS,
     GREEK_PROFILE: GREEK_BLOCKS,
@@ -101,6 +109,8 @@ REPERTOIRES = {
     GEORGIAN_PROFILE: GEORGIAN_BLOCKS,
     HEBREW_PROFILE: HEBREW_BLOCKS,
     ARABIC_PROFILE: ARABIC_BLOCKS,
+    SYRIAC_PROFILE: SYRIAC_BLOCKS,
+    THAANA_PROFILE: THAANA_BLOCKS,
 }
 
 

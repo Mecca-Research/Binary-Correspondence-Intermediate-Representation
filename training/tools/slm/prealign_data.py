@@ -1,9 +1,9 @@
-"""Dependency-free UC-8b pre-alignment targets from pinned records and complete keys."""
+"""Dependency-free UC-8b and UC-9 pre-alignment targets from pinned records and complete keys."""
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from bcir.hosted.training.contracts import canonical_json, sha256_text
 from bcir.kbcir.sequence_interfaces import FrozenTokenCodeSpec
@@ -101,7 +101,6 @@ def primary_digest(features):
 
 
 def check(directory):
-    from dataclasses import asdict
     from unicode.lookup_checks import require
 
     from bcir.hosted.training.pipeline import PipelineStageRecord, TrainingPipelineLedger
@@ -128,3 +127,91 @@ def check(directory):
 PRIMARY = "eb157912c4435a0afda5600d800e5b19b45040da285eb01fcb88cf4577a25f68"
 TARGETS = "4f91d021daa2c2f19c1d1bc1c64bf87d656177514d8576cb6fab987defb5c12b"
 TOKENIZER = "fcd34b3e50ebd49e7197e1daedff53d0fc87aa5d7ec281380263b269935ddeba"
+
+
+def rtl_pairs(rows, source, script):
+    """Direct SLM-7 control for uncased scripts. Split scalars before pairing."""
+    _, _, ids = rp.alphabet(rows)
+
+    def sample(code, category):
+        return sorted(
+            (
+                chr(cp)
+                for cp, row in rows.items()
+                if row["script"] == code
+                and row["general_category"] == category
+                and rp.nfc_lf(chr(cp)) == chr(cp)
+            ),
+            key=sha256_text,
+        )
+
+    letters = sample(script, "Lo")
+    marks = sample(script, "Mn")
+    latin = sample("Latn", "Ll")
+    if len(letters) < 26 or len(marks) < 10 or len(latin) < 26:
+        raise ValueError("insufficient RTL examples")
+
+    def split(bases, signs, distractors):
+        result = []
+        for i, (a, other) in enumerate(zip(bases, distractors, strict=True)):
+            for b in (a, bases[(i + 1) % len(bases)], signs[i % len(signs)], other):
+                result.append(
+                    Pair(
+                        (ids[a], ids[b]),
+                        label(rows[ord(a)], rows[ord(b)]),
+                        distance(source.collator, a, b),
+                        source.security.confusable(a, b),
+                    )
+                )
+        return tuple(result)
+
+    fit = split(letters[:20], marks[:8], latin[:20])
+    held = split(letters[20:26], marks[8:10], latin[20:26])
+    if {i for p in fit for i in p.ids} & {i for p in held for i in p.ids}:
+        raise ValueError("held-out RTL scalar contamination")
+    if any([p.route for p in part] != [1, 1, 0, 0] * n for part, n in ((fit, 20), (held, 6))):
+        raise ValueError("unexpected uncased script labels")
+    return fit, held
+
+
+@dataclass(frozen=True)
+class Pins:
+    tokenizer: str
+    targets: str
+    primary: str
+
+
+LATIN_PINS = Pins(TOKENIZER, TARGETS, PRIMARY)
+RTL_PINS = {
+    "Hebr": Pins(
+        "1a0c8c201be97eee8af1a70f5a22cad5548bb19869c71efb7626a556f7efbb83",
+        "5c734b754a560ec505546e5c76978f584427fa64ebc2b70c5a84bac162d29327",
+        "2e458f7df24b2e41088188fe3477bcea9d589ece29f87a01e2c66c3de4d7ceaf",
+    ),
+    "Arab": Pins(
+        "55a6f8a27b79e42b81b71a51b60099cb3e51d548d6db24869077ae4930d4d334",
+        "9fb6fd13f233b26b7e44e227f9c4f0ebfd4cfb34c4bcc9d947424afef521de44",
+        "5f2fcfa30cb1efdc7471f765a0d60053cd0bcd4ffba350227e23d245c41f5805",
+    ),
+    "Syrc": Pins(
+        "ab3644791ca1a2024972e49d2ada805e26564ae67f4a93c10b6e78694f9c40f7",
+        "d63d4c9213d447a893e9545d0931da9d20ff2e931cf8cd1d429c2ca47da1e8bb",
+        "f9b7d97d55e2063c1a4501d84a05df113ff17ebf4d300cefbbfe5f5965ff9182",
+    ),
+    "Thaa": Pins(
+        "547384df4fff6ecb173fa28c38a02b536b0a66f10b93aad337c413986b450bf9",
+        "aa69c7317a9249d831df0208e85c5e2c7896ca1ea0e23bb9134b99941e9ffd15",
+        "abcddc385cb31bd5fc84d37233ab215f536066f928cda3cc363e304a507c7be1",
+    ),
+}
+
+
+def rtl_inputs(rows, source, script, profile):
+    """Verify all model inputs against the same repertoire before fitting."""
+    fit, held = rtl_pairs(rows, source, script)
+    features = [profile.features.get(i) for i in range(profile.bpe.vocab_size)]
+    targets = [asdict(p) for p in fit + held]
+    pins = Pins(profile.digest, sha256_text(canonical_json(targets)), primary_digest(features))
+    if pins != RTL_PINS[script] or source.profile != profile.spec.profile:
+        raise ValueError("RTL pre-alignment input drift")
+    return features, fit, held

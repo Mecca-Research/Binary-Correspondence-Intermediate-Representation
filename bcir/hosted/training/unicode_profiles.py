@@ -68,7 +68,23 @@ ARABIC = Repertoire(
     5065,
 )
 
-REPERTOIRES = (LATIN, GREEK, CYRILLIC, ARMENIAN, GEORGIAN, HEBREW, ARABIC)
+SYRIAC = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-v1",
+    "196fe5442220e7fd19b2199fc2c28d0e1d90c42992239c6d18cbf861e22ef8a7",
+    "8afa8f2f5588796825b84380b85f97d8cd83b6fdf10ba6a9660433b91bf94ca0",
+    "45ac821d3710437d6b90b450d779e0db99b2b9c6eddb9fe7ea585cb4cecec699",
+    5153,
+)
+
+THAANA = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-v1",
+    "d8a3d1194d92af725bdbe28f78f59db20336c62dc5c8d8a7e2794788811c35ce",
+    "da024cc2866095dec046045d742dd1c86e7533b6f7e13509104d8aba1664f147",
+    "a7e4e6f8d99b1495b4cb58e036c519094ff207d344cbd6180145343a620b87ea",
+    5203,
+)
+
+REPERTOIRES = (LATIN, GREEK, CYRILLIC, ARMENIAN, GEORGIAN, HEBREW, ARABIC, SYRIAC, THAANA)
 
 
 def pinned(digest: str) -> Repertoire:

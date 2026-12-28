@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "syriac-notices"
+  ],
+  "faults": [
+    {
+      "expects": "syriac-notices",
+      "label": "miss the end of paragraph",
+      "new": "(?<=\\xdc[\\x81-\\x82])",
+      "old": "(?<=\\xdc[\\x80-\\x82])",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "syriac-notices",
+      "label": "fold visually confusable dots in search keys",
+      "new": "yield word.replace(\"\u0741\", \"\u0740\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "syriac-notices",
+      "label": "ignore Syriac negation",
+      "new": "if t not in STOP and t != \"\u0720\u0710\"",
+      "old": "if t not in STOP",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}
