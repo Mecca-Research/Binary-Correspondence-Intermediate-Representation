@@ -1989,12 +1989,14 @@ class Containing(Op):
 
     def _within(self, value):
         """What the string contains. The octets of a value are BER's, or those of the rules after ENCODED BY where the
-        object has others in their place."""
-        own = contents_rule(self.kind, TEXT)
+        object has others in their place; what PER has in a bit string need not be whole octets (X.691 11.1.3.2)."""
+        own, holds = contents_rule(self.kind, TEXT), self.kind.contains
+        if isinstance(value, BitString) and own.decode_bits is not None:
+            return as_contained(holds, own.decode_bits(holds, value), own)
         octets = _whole_octets(value)
         if own is TEXT or octets is None:
             return contained_value(self.kind, value)
-        return as_contained(self.kind.contains, own.decode(self.kind.contains, octets), own)
+        return as_contained(holds, own.decode(holds, octets), own)
 
     def _string(self, bits: str):
         if self.kind.universal != Universal.OCTET_STRING:

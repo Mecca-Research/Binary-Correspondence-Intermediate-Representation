@@ -15,6 +15,7 @@ from bcir.asn1.ecn_plan import Planner
 from bcir.asn1.ecn_spec import link
 from bcir.asn1.schema import Contained
 from bcir.asn1.tlv import Asn1Error
+from bcir.asn1.values import value_shown
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_bits as rows
 from bcir.tests import asn1_x692_maps as maps
@@ -62,7 +63,7 @@ def _refusal(fn, *args) -> str:
         got = fn(*args)
     except Asn1Error as refusal:
         return str(refusal)
-    return f"taken: {got!r}"
+    return f"taken: {value_shown(got, 100_000)}"
 
 
 def test_each_object_gives_the_bits_of_its_clause_and_takes_them_back():

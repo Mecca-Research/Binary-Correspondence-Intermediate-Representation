@@ -19,6 +19,7 @@ from bcir.asn1.ecn_generated import Implicit
 from bcir.asn1.ecn_spec import LinkError, Reference, link
 from bcir.asn1.ecn_structure import BUILT, shown
 from bcir.asn1.ecn_transforms import Kind, Source, chain
+from bcir.asn1.values import value_shown
 from bcir.frontends.asn1 import compile_module, lower_modules, parse_module
 from bcir.tests.asn1_x692_rules import (
     CHANGES,
@@ -435,7 +436,7 @@ def _refusal(what, *arguments) -> str:
         what(*arguments)
     except notation.EcnError as refusal:
         return str(refusal)
-    raise AssertionError(f"{what} takes {arguments}")
+    raise AssertionError(f"{what} takes {value_shown(arguments, 400)}")
 
 
 def test_modules_that_are_not_at_hand_are_named():
@@ -632,13 +633,13 @@ def test_each_transform_gives_its_result_and_takes_it_back():
     for row in TRANSFORMS:
         made = chain(_transforms(row.text), Source(Kind(row.source), **row.known), row.reversible)
         for value, result in row.pairs:
-            got = made.apply(value)
-            assert got == result and type(got) is type(result), (row, value, got)
+            got, what = made.apply(value), (row.clause, row.text, value_shown(value))
+            assert got == result and type(got) is type(result), (what, value_shown(got))
             if row.reversible:
                 back = made.back(result)
-                assert back == value and type(back) is type(value), (row, result, back)
+                assert back == value and type(back) is type(value), (what, value_shown(back))
         for value, reason in row.refused:
-            assert reason in _refusal(made.apply, value), (row, value)
+            assert reason in _refusal(made.apply, value), (row.clause, row.text, value_shown(value))
         for result in row.none:
             _refusal(made.back, result)
 

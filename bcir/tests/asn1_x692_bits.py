@@ -449,6 +449,13 @@ PLACES = (
     # 22.8.4.1: no unused bits where the space is as long as its value
     Coded("22.8.4.1", dock(f"#Load ::= #CONCATENATION {{ a #INT (0..7) }} line #CONCATENATION ::= {{ ENCODING-SPACE VALUE-PADDING "
                            f"JUSTIFIED right:0 {_FREE} }}", "line"), (({"a": 5}, "101"),)),
+    # before each component of a concatenation there is as little as brings it to the unit
+    Coded("22.10.3.5", dock("#Load ::= #CONCATENATION { p #INT (0..15), s #Box, n #INT (0..3) } #Box ::= #CONCATENATION { a #INT (0..3), "
+                            "b #BOOL } box {< REFERENCE:r >} #CONCATENATION ::= { ALIGNED TO ANY nibble START-POINTER r ENCODING-SPACE } whole "
+                            "{< REFERENCE:r >} #Box ::= { ENCODE STRUCTURE { STRUCTURED WITH box {< r >} } WITH PER-BASIC-UNALIGNED } load "
+                            "#Load ::= { ENCODE STRUCTURE { s whole {< p >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"s": {"a": 1, "b": True}, "n": 2}, "0100 01 00 1 10", {"p": 4, "s": {"a": 1, "b": True}, "n": 2}),),
+          read=(("1000 1111 01 11 1 10", {"p": 8, "s": {"a": 1, "b": True}, "n": 2}),)),
 )  # fmt: skip
 
 _THERE = "#There ::= #OPTIONAL there {< REFERENCE:r >} #There ::= "
@@ -1297,6 +1304,10 @@ WHOLES = (
                           "ENCODE STRUCTURE { v { ENCODE STRUCTURE { STRUCTURED WITH turned {< n >} } WITH PER-BASIC-UNALIGNED } } WITH "
                           "PER-BASIC-UNALIGNED }", "load"),
           (({"v": {"x": 5, "y": -1}}, "100 10000000 10100000 10000000 11111111", {"n": 4, "v": {"x": 5, "y": -1}}),)),
+    # so does a tag with nothing but an element without bits behind it
+    Coded("23.15.3.7", dock("#Load ::= #CONCATENATION { a #BOOL, v [#TAG(5)] #NUL } t #TAG ::= { ENCODING-SPACE "
+                            f"{_VARIES} MULTIPLE OF nibble DETERMINED BY container USING OUTER }}", "t"), (({"a": True}, "1 0101", {"a": True, "v": NULL}),), (),
+          (("1 0111", "the tag 7 stands where 5 is"),)),
 )  # fmt: skip
 
 
@@ -1525,6 +1536,19 @@ OPENED = (
                           "reverse-bits-in-half-units }", "", "v open {< n, u >}"),
           (({"v": b"\x12"}, "001 0100 001111 010010", {"n": 1, "u": 4, "v": b"\x12"}),
            ({"v": b"\x12\x34\x56"}, "010 0000 001000 110001 100010 011010", {"n": 2, "u": 0, "v": b"\x12\x34\x56"}))),
+    Coded("22.8.3.4", row("n #INT (0..63), u #INT (0..15), v #OPEN-TYPE", "open {< REFERENCE:s, REFERENCE:u >} #OPEN-TYPE ::= { ALIGNED TO "
+                          "NEXT octet PADDING pattern PATTERN bits:'10'B ENCODING-SPACE SIZE variable-with-determinant MULTIPLE OF 12 USING s "
+                          "ENCODER-TRANSFORMS { { INT-TO-INT multiply:12 } } VALUE-PADDING JUSTIFIED right:1 PRE-PADDING pattern PATTERN "
+                          "bits:'01'B POST-PADDING pattern PATTERN bits:'1'B UNUSED BITS DETERMINED BY field-to-be-set USING u "
+                          "ENCODER-TRANSFORMS { { INT-TO-INT increment:3 } } BIT-REVERSAL no-reversal }", "", "v open {< n, u >}"),
+          (({"v": b"\x12"}, "001100 0111 101010 010 00010010 1", {"n": 12, "u": 7, "v": b"\x12"}),),
+          read=(("001100 0111 000000 111 00010010 0", {"n": 12, "u": 7, "v": b"\x12"}),)),
+    Coded("22.8.3.4", row("n #INT (0..63), u #INT (0..15), v #OPEN-TYPE", "open {< REFERENCE:s, REFERENCE:u >} #OPEN-TYPE ::= { ENCODING-SPACE "
+                          "SIZE variable-with-determinant MULTIPLE OF 12 DETERMINED BY field-to-be-used USING s VALUE-PADDING JUSTIFIED left:1 "
+                          "PRE-PADDING one POST-PADDING pattern PATTERN bits:'10'B UNUSED BITS DETERMINED BY field-to-be-used USING u "
+                          "DECODER-TRANSFORMS { { INT-TO-INT decrement:3 } } }", "", "v open {< n, u >}"),
+          (({"n": 1, "u": 7, "v": b"\x12"}, "000001 0111 1 00010010 101"),),
+          (({"n": 1, "u": 4, "v": b"\x12"}, "what tells"),)),
 )  # fmt: skip
 
 # An open type whose type the component `id` tells, and what a set or an object of its own says of it.
@@ -1858,6 +1882,13 @@ CONTENTS = (
     Coded("25.1.8", dock(_TWO, "two"), (({"v": Contained(True), "w": True}, "00001000 10 000000 10",
                                          {"v": BitString(b"\x01\x01\xff", 0), "w": True}),),
           unread=(("00000010 10 10", "ends within its padding"),), types=_BIT.format("BOOLEAN")),
+    # b, of a bit string that the end of the encoding ends
+    Coded("13.2.10.6", dock(f"{_TWO} wide #BOOLEAN ::= {{ ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'111'B FALSE-PATTERN bits:'000'B }} string "
+                            f"#BIT-STRING ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} DETERMINED BY container USING OUTER }} "
+                            f"{_WIDE} OVERRIDE TRUE }}", "two | string"),
+          ((_HELD, "00101111", BitString(b"\x2c", 2)), (BitString(b"\x2c", 2), "00101111")),
+          ((BitString(b"\x2c", 3), "truncated"), (BitString(b"\x2c", 1), "here it is 6 of 7 bits")),
+          types=f"Load ::= BIT STRING (CONTAINING Hold {_BY_PER}) Hold ::= SEQUENCE {{ a INTEGER (0..31), b BOOLEAN }}"),
 )  # fmt: skip
 
 # 22.1: what stands in the place of another structure. #Marked has a pad of two bits before that, #Flagged a bit that says
@@ -2585,7 +2616,9 @@ class Long(NamedTuple):
 _LONG = 1 << 20000
 #: A number of 20000 bits behind the count of these: the least one, and the greatest power of two.
 _LEAST, _MOST_OF_ALL = (format(20000, "016b") + bits.ljust(20000, "0") for bits in ("1", "01"))
-_WIDE = f"wide {{< REFERENCE:r >}} #INT ::= {{ ENCODING {{ ENCODING-SPACE {_VARIES} USING r }} }} "
+_AS_LONG = (
+    f"wide {{< REFERENCE:r >}} #INT ::= {{ ENCODING {{ ENCODING-SPACE {_VARIES} USING r }} }} "
+)
 
 
 def _by_a_long_one(cls: str, syntax: str, built: bool = False) -> str:
@@ -2595,7 +2628,7 @@ def _by_a_long_one(cls: str, syntax: str, built: bool = False) -> str:
         if built
         else "what {< m >}"
     )
-    return row(f"n #INT (0..65535), m #INT, v {cls}", f"{_WIDE} what {{< REFERENCE:r >}} {cls.split()[0]} ::= {{ {syntax} }}",
+    return row(f"n #INT (0..65535), m #INT, v {cls}", f"{_AS_LONG} what {{< REFERENCE:r >}} {cls.split()[0]} ::= {{ {syntax} }}",
                "", f"m wide {{< n >}}, v {how}")  # fmt: skip
 
 
