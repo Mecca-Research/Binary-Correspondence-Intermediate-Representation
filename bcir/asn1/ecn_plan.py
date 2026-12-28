@@ -731,15 +731,16 @@ class Planner:
             self._framed.append((op, want))
 
     @staticmethod
-    def _reached(ref: Reference) -> tuple[Node, Part | None, list[str]]:
-        """The place that a reference means, its component, and the categories of the constructors on the way."""
-        node, part, way = ref.frame.node, None, []
+    def _reached(ref: Reference) -> tuple[Node, Part | None, list[Node]]:
+        """The place that a reference means, its component, and the repetitions on the way."""
+        node, part, repeated = ref.frame.node, None, []
         for step in ref.path:
             at = constructed(node)[1]
-            way.append(at.cls.category())
+            if at.cls.category() == "repetition":
+                repeated.append(at)
             part = at.parts[step]
             node = part.node
-        return node, part, way
+        return node, part, repeated
 
     def _told(
         self,
@@ -747,10 +748,12 @@ class Planner:
         source: str,
         name: str,
         own: bool = False,
+        around: Node | None = None,
         element: Frame | None = None,
     ) -> Told:
         """A determinant that tells a number or a truth, as `source` says. `own` asks for an auxiliary field where the
-        field is set (22.4.2.3, 22.5.2.6). `element` is the structure that replaces each of the repeated ones."""
+        field is set (22.4.2.3, 22.5.2.6). A flag is in each element of the repetition `around`, and in `element` where
+        that is the structure that replaces them."""
         if how.by in (HANDLE, POINTER, PATTERN):
             return Told(how.by)
         using = how.using
@@ -760,19 +763,22 @@ class Planner:
             raise EcnError(f"{name}: the REFERENCE {using.dummy} stands for nothing yet")
         if using.frame is None:
             return Told(CONTAINER)
-        node, part, way = self._reached(using)
+        node, part, repeated = self._reached(using)
         want = self._wants.setdefault(using.frame, Want()).to(using.path)
         want.used = True
         if how.by == CONTAINER:
             self._holds_it(node, name)
             return Told(CONTAINER, using.frame, want)
-        flag = how.by in (FLAG_SET, FLAG_USED)
-        if "repetition" in way and not flag:
+        if how.by in (FLAG_SET, FLAG_USED):
+            last = repeated[-1] if repeated else None
+            if last is not (None if using.frame is element else around):
+                raise EcnError(
+                    f"{name}: its flag is no field of the repeated element (X.692 22.7.2.7)"
+                )
+        elif repeated:
             raise EcnError(
                 f"{name}: what tells it is a component of a repeated element (X.692 17.2.5)"
             )
-        if flag and "repetition" not in way and using.frame is not element:
-            raise EcnError(f"{name}: its flag is no field of the repeated element (X.692 22.7.2.7)")
         if own and how.by == SET and part.component is not None:
             raise EcnError(
                 f"{name}: {part.name} has a value of the ASN.1 type, and a field that is set has none "
@@ -973,15 +979,15 @@ class Planner:
     # Strings and repetitions.
 
     def _repeated(
-        self, d: Defined, name: str, low: int, high: int | None, element: Frame | None = None
+        self, d: Defined, name: str, low: int, high: int | None, at: Node, element=None
     ) -> dict:
-        """What tells the end of a repetition by a conditional encoding (22.7): the arguments of a `Repetition`.
-        `element` is the structure that replaces each of its elements."""
+        """What tells the end of a repetition by a conditional encoding (22.7): the arguments of a `Repetition`. It is
+        that of the place `at`, and `element` the structure that replaces each of its elements."""
         space, count = d.space, low if low == high else None
         how = None if space.determinant is None else space.determinant.by
         flag = None
         if how in (FLAG_SET, FLAG_USED):
-            flag = self._told(space.determinant, "boolean", name, element=element)
+            flag = self._told(space.determinant, "boolean", name, around=at, element=element)
         inside = how in (FLAG_SET, FLAG_USED, PATTERN, HANDLE, NOT_NEEDED)
         out = self._box(d, name, told=not inside, own=False)
         if flag is not None:
@@ -1060,7 +1066,7 @@ class Planner:
                 )
             cover = self._cover(at.parts[0].node)
             frame = Frame(d.replace[0].instance(cover).node())
-        op = Repetition(name, **self._repeated(d, name, low, high, frame))
+        op = Repetition(name, **self._repeated(d, name, low, high, at, frame))
         self._frame(op, inside)
 
         def fill() -> None:
@@ -1098,10 +1104,10 @@ class Planner:
             source = Source(first.get(d.category, Kind("character")), alphabet=end.alphabet)
             made = chain(d.transforms, source)
             width = made.result.size
-        told = self._repeated(one, name, low, high)
-        if told["ends"] in ("flag", HANDLE):
+        told = self._repeated(one, name, low, high, end)
+        if told["ends"] == HANDLE:
             raise EcnError(
-                f"{name}: its bits, octets or characters have no field that tells its end"
+                f"{name}: its bits, octets or characters have no handle that tells its end"
             )
         symbol = Symbol(name, made, width)
         op = String(

@@ -2836,7 +2836,8 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
     octets into another's needs (X.691 11.2, X.696 30, X.682 11.4). An open type whose type no table
     told stays the octets it arrived in, in a string too; so does a string with ENCODED BY, whose octets
     no rule changes (11.6), and one that is no encoding of what it is to contain. A component at its
-    DEFAULT is left out where that has such an open type in it: its octets, the schema's, are DER's."""
+    DEFAULT is left out where that has such an open type in it: its octets, the schema's, are DER's.
+    A component that the type does not have stays, for an encoder to refuse."""
     if isinstance(kind, Reference):
         # Every value within one of its own type, or in an open type of its own table, passes here, as
         # it does in a decoder (`through`).
@@ -2844,9 +2845,9 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
             raise Asn1Error(f"{kind.target_name}: nested past {MAX_RECURSION} levels")
         return as_contained(kind.resolved(), value, rule, depth + 1)
     if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
-        here = Enclosing(kind, value, around, rule)
-        out = {}
-        for comp in flat_components(kind.components):
+        here, flat = Enclosing(kind, value, around, rule), flat_components(kind.components)
+        out = {name: value[name] for name in unknown_components(flat, value)}
+        for comp in flat:
             if comp.name not in value:
                 continue
             given, typed = value[comp.name], value.get(comp.name + RESOLVED_SUFFIX, _ABSENT)

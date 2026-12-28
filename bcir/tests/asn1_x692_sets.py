@@ -2,8 +2,9 @@
 writes, and structures that no type generated beside the types that they correspond to.
 
 `CANONICAL` has the clause of X.690, the body of an ASN.1 module, values of its type Load with the octets that CER has for
-them, worked out by hand, and octets that are no encoding by CER, with a part of the refusal. `ALIKE` has a structure and
-a type, and values that both take. The names and values are our own."""
+them, worked out by hand, values that have none, and octets that are no encoding by CER, with a part of the refusal.
+`EDGES` has types that a random one seldom is, each with values and with octets that every rule reads or refuses by
+itself. `ALIKE` has a structure and a type, and values that both take. The names and values are our own."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ class Canonical(NamedTuple):
     unread: tuple = ()
     #: What the module says of tags.
     tags: str = "AUTOMATIC"
+    unwritten: tuple = ()
 
 
 _A, _B = "61" * 1000, "aa" * 999
@@ -41,6 +43,12 @@ CANONICAL = (
               (("a503 800103", _LENGTHS), ("a580 a102 0500 0000", _LENGTHS)), "IMPLICIT"),
     Canonical("9.1", "Load ::= SEQUENCE { a INTEGER, ... }", (({"a": 1}, "3080 800101 0000"),),
               (("3080 800101 a203 800101 0000", _LENGTHS), ("3080 800101 6280 2480 0401 61 0401 62 0000 0000 0000", _SERIES))),
+    # an addition of a later version is held to what its tags say of it: a string, a SET that may be a SET OF, a BOOLEAN
+    Canonical("9.2, 11.1", "Load ::= SEQUENCE { a INTEGER, ... }", (),
+              (("3080 800101 a280 010101 0000 0000", "X.690 11.1"),), unwritten=(({"a": 1, "z": 2}, "unknown component(s) ['z']"),)),
+    Canonical("9.1", "Load ::= SEQUENCE { a BOOLEAN, b INTEGER, ..., c BOOLEAN, d BOOLEAN }", (),
+              unwritten=(({"a": True}, "component 'b' is mandatory"), ({"a": True, "b": 1, "d": True}, "'d' is present without 'c'"))),
+    Canonical("9.1", "Load ::= CHOICE { a BOOLEAN }", unwritten=((("b", True), "'b' is not an alternative"),)),
     # 9.2: strings of more than 1000 contents octets
     Canonical("9.2", "Load ::= OCTET STRING",
               ((b"a" * 1000, f"048203e8 {_A}"), (b"a" * 1001, f"2480 048203e8 {_A} 040161 0000"),
@@ -53,6 +61,11 @@ CANONICAL = (
               ((f"2c80 0c8203e8 {_A} 0c0161 0000", _SERIES),)),
     Canonical("9.2", "Load ::= [APPLICATION 3] OCTET STRING", ((b"a" * 1001, f"6380 048203e8 {_A} 040161 0000"),),
               (), "IMPLICIT"),
+    Canonical("9.2", "Load ::= [5] OCTET STRING", ((b"a", "a580 040161 0000"), (b"a" * 1001, f"a580 2480 048203e8 {_A} 040161 0000 0000")),
+              (("a580 2480 040161 0000 0000", _SERIES),), "EXPLICIT"),
+    # what stands behind a component is not taken for one before it
+    Canonical("9.2", "Load ::= SEQUENCE { a SEQUENCE OF INTEGER OPTIONAL, b BOOLEAN, c SEQUENCE { d OCTET STRING } }",
+              (({"b": True, "c": {"d": b"a" * 1001}}, f"3080 0101ff 3080 2480 048203e8 {_A} 040161 0000 0000 0000"),), (), "EXPLICIT"),
     Canonical("9.2", "Load ::= INTEGER", ((int("61" * 1001, 16), f"028203e9 {_A} 61"),)),
     # each part of a BIT STRING has the number of its unused bits, and only the last has any
     Canonical("9.2", "Load ::= BIT STRING",
@@ -71,6 +84,8 @@ CANONICAL = (
     Canonical("9.3", "Load ::= SET { a [3] INTEGER, e CHOICE { f [5] INTEGER, ..., g [1] INTEGER } }",
               (({"a": 1, "e": ("f", 2)}, "3180 850102 830101 0000"),),
               (("3180 830101 850102 0000", "'e' stands behind a component of a greater tag"),), "IMPLICIT"),
+    # an open type without a tag is alone in its SET (X.681 14.2), and has no place in an order
+    Canonical("9.3", _CLASS + "Load ::= SET { v CL.&V }", (({"v": bytes.fromhex("0101ff")}, "3180 0101ff 0000"),), (), "EXPLICIT"),
     # 11.6: the elements of a SET OF by their encodings, which are those of CER
     Canonical("11.6", "Load ::= SET OF OCTET STRING", (([b"b", b"a" * 1001], f"3180 040162 2480 048203e8 {_A} 040161 0000 0000",
                                                         [b"b", b"a" * 1001]),),
@@ -86,7 +101,8 @@ CANONICAL = (
                # of a type that no table tells: the octets of the rule itself
                ({"i": 3, "v": bytes.fromhex("30800000")}, "3080 800103 a180 30800000 0000 0000")),
               (("3080 800102 a180 020105 0000 0000", "no encoding by CER of BOOLEAN"),
-               ("3080 800103 a180 3000 0000 0000", _LENGTHS))),
+               ("3080 800103 a180 3000 0000 0000", _LENGTHS)),
+              unwritten=(({"i": 3, "v": bytes.fromhex("3000")}, _LENGTHS), ({"i": 3, "v": bytes.fromhex("2480 040161 0000")}, _SERIES))),
     Canonical("11.5", _CLASS + "Load ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) DEFAULT SEQUENCE { a BOOLEAN }:{a TRUE} }",
               (({"i": 1, "v": bytes.fromhex("30038001ff")}, "3080 800101 0000"),
                ({"i": 1, "v": bytes.fromhex("3003800100")}, "3080 800101 a180 3080 800100 0000 0000 0000")),
@@ -94,15 +110,60 @@ CANONICAL = (
 )  # fmt: skip
 
 
+class Edge(NamedTuple):
+    types: str
+    values: tuple = ()
+    #: For the sets of PER, each with bits added up to an octet.
+    bits: tuple = ()
+    tags: str = "AUTOMATIC"
+
+
+_EXTENDED = "Load ::= SEQUENCE { n INTEGER (0..7), ..., [[ b INTEGER DEFAULT 5, c BOOLEAN OPTIONAL ]], d BOOLEAN DEFAULT TRUE }"
+
+EDGES = (
+    # fields of no bits
+    Edge("Load ::= SEQUENCE { a BIT STRING (SIZE (0)), b IA5String (FROM (\"a\")), c BOOLEAN }",
+         ({"a": BitString(b"", 0), "b": "aa", "c": True},)),
+    # octets of another value beneath each constructor
+    Edge("Load ::= CHOICE { a OCTET STRING (CONTAINING INTEGER), b BOOLEAN }", (("a", bytes.fromhex("020105")), ("b", True))),
+    Edge("Load ::= SEQUENCE { b BOOLEAN, l SET OF CHOICE { a OCTET STRING (CONTAINING INTEGER) } }",
+         ({"b": True, "l": [("a", bytes.fromhex("020105"))]},)),
+    # additions: one that tells the type of another, one that stands where no octet begins, and those without a value
+    Edge(_CLASS + "Load ::= SEQUENCE { b BOOLEAN, ..., i CL.&id ({S}), v CL.&V ({S}{@i}) }",
+         ({"b": True, "i": 1, "v": bytes.fromhex("30038001ff")}, {"b": True, "i": 2, "v": bytes.fromhex("0101ff")})),
+    Edge("Load ::= SEQUENCE { n INTEGER (0..7), c CHOICE { a BOOLEAN, ..., b OCTET STRING, d BOOLEAN } }",
+         ({"n": 5, "c": ("a", True)}, {"n": 5, "c": ("b", b"\x01\x02")}, {"n": 2, "c": ("d", True)})),
+    Edge(_EXTENDED, ({"n": 5, "b": 5, "d": True}, {"n": 5, "b": 6, "d": False}, {"n": 5, "b": 5, "c": True, "d": True}),
+         ("1 101 0000001 00", "1 101 0000001 10 00000001 00", "1 101 0000001 01 00000001 10000000",
+          "1 101 0000001 01 00000001 0", "1 101 0000001 10 00000001 01000000")),
+    # tags of the type itself
+    Edge("Load ::= [5] EXPLICIT [6] IMPLICIT OCTET STRING", (b"", b"a" * 1001), tags="IMPLICIT"),
+    Edge("Load ::= SET { a [3] BOOLEAN, b [1] CHOICE { c INTEGER, d BOOLEAN }, e [2] EXPLICIT NULL }",
+         ({"a": True, "b": ("d", False), "e": NULL},), tags="IMPLICIT"),
+)  # fmt: skip
+
+
 class Alike(NamedTuple):
     structure: str
     kind: str
     values: tuple
-    #: Whether BER, CER and DER have it as well: a textual tag that no type gave is for the order alone (18.2.3).
-    tagged: bool = False
+    #: The sets of BER have it as well, those of PER have it: a textual tag that no type gave is for the order alone, and
+    #: a number of an enumeration is no index in it (18.2.3).
+    ber: bool = True
+    per: bool = True
 
+
+_PDV = {"identification": ("syntax", Oid((2, 1, 7))), "data-value": b"\x01"}
 
 ALIKE = (
+    Alike("#SEQUENCE { e #EXTERNAL, p #EMBEDDED-PDV, c #CHARACTER-STRING, b #BOOLEAN }",
+          "SEQUENCE { e EXTERNAL, p EMBEDDED PDV, c CHARACTER STRING, b BOOLEAN }",
+          ({"e": {"direct-reference": Oid((2, 1, 7)), "encoding": ("octet-aligned", b"\x01")}, "p": _PDV,
+            "c": {"identification": ("syntax", Oid((2, 1, 7))), "string-value": b"\x01"}, "b": True},)),
+    Alike("#CHOICE { o #OCTET-STRING, e #EXTERNAL, b #BOOLEAN, p #EMBEDDED-PDV, s #SEQUENCE { b #BOOLEAN }, l #SET-OF { #INTEGER } }",
+          "CHOICE { o OCTET STRING, e EXTERNAL, b BOOLEAN, p EMBEDDED PDV, s SEQUENCE { b BOOLEAN }, l SET OF INTEGER }",
+          (("o", b"\x01"), ("b", True), ("p", _PDV), ("s", {"b": True}), ("l", [3]))),
+    Alike("#ENUMERATED", "ENUMERATED { near (0), far (5) }", (0, 5), per=False),
     Alike("#SEQUENCE { a #BOOLEAN, b #INTEGER (0..7) OPTIONAL-ENCODING #OPTIONAL, c #NULL }",
           "SEQUENCE { a BOOLEAN, b INTEGER (0..7) OPTIONAL, c NULL }",
           ({"a": True, "b": 5, "c": NULL}, {"a": False, "c": NULL})),
@@ -112,9 +173,9 @@ ALIKE = (
           "SET { a OCTET STRING (SIZE (2)), b INTEGER, c BIT STRING (SIZE (0..3)) }",
           ({"a": b"\x01\x02", "b": -4, "c": BitString(b"\xa0", 5)},)),
     Alike("#SET { a [#TAG(3)] #BOOLEAN, b [#TAG(1)] #BOOLEAN }", "SET { a [3] BOOLEAN, b [1] BOOLEAN }",
-          ({"a": True, "b": False},), True),
+          ({"a": True, "b": False},), ber=False),
     Alike("#CHOICE { a [#TAG(3)] #BOOLEAN, b [#TAG(1)] #NULL }", "CHOICE { a [3] BOOLEAN, b [1] NULL }",
-          (("a", True), ("b", NULL)), True),
+          (("a", True), ("b", NULL)), ber=False),
     Alike("#SEQUENCE-OF { #INTEGER (0..7) } (SIZE (0..3))", "SEQUENCE (SIZE (0..3)) OF INTEGER (0..7)", ([], [1, 7])),
     Alike("#SET-OF { #OCTET-STRING }", "SET OF OCTET STRING", ([b"\x01", b"\x02\x03"],)),
     Alike("#SEQUENCE { r #REAL, o #OBJECT-IDENTIFIER, s #UTF8String, n #NumericString (SIZE (3)) }",
@@ -130,4 +191,6 @@ UNLIKE = (
     ("#CHOICE { a #BOOLEAN, b #BOOLEAN }", "PER-BASIC-UNALIGNED", "they have not each one of its own"),
     ("#SET { a [#TAG(1)] #BOOLEAN, b [#TAG(1)] #NULL }", "PER-CANONICAL-ALIGNED", "they have not each one of its own"),
     ("#SEQUENCE { a [#TAG(1)] #BOOLEAN }", "DER", "BER, CER and DER ask for more than the number of the tag"),
+    (" ".join(f"#{'Load' if i == 0 else f'L{i}'} ::= #SEQUENCE {{ a #L{i + 1} }}" for i in range(102)).removeprefix("#Load ::= ")
+     + " #L102 ::= #BOOLEAN", "DER", "a structure is more than 100 deep"),
 )  # fmt: skip

@@ -50,8 +50,12 @@ def _whole(module, name: str, by: str) -> Codec:
     return _codec(module, name, f"Dock #ENCODINGS ::= {by}")
 
 
+def _parted(by: str) -> str:
+    return f"{_SAME} Dock #ENCODINGS ::= {{ flag | nil }} COMPLETED BY {by}"
+
+
 def _in_parts(module, name: str, by: str) -> Codec:
-    return _codec(module, name, f"{_SAME} Dock #ENCODINGS ::= {{ flag | nil }} COMPLETED BY {by}")
+    return _codec(module, name, _parted(by))
 
 
 def _harbour(body: str, tags: str = "AUTOMATIC"):
@@ -107,6 +111,12 @@ def _read_by_ber(kind, data: bytes):
     return as_octets(kind, as_contained(kind, value, BER), TEXT)
 
 
+def _octets(bits: str) -> bytes:
+    """These bits, and zeros up to an octet."""
+    bits = bits.replace(" ", "")
+    return int(bits.ljust(-(-len(bits) // 8) * 8, "0"), 2).to_bytes(-(-len(bits) // 8), "big")
+
+
 def _damaged(data: bytes, r: random.Random) -> bytes:
     out, how = bytearray(data), r.randrange(5)
     if not out or how == 0:
@@ -125,6 +135,24 @@ def _taken(codec: Codec, data: bytes):
         return str(refusal)
 
 
+def _reads_as_the_rule(codec: Codec, kind, data: bytes, rule: str) -> bool | None:
+    """That the codec takes these octets for the value that the rule takes them for, or that both refuse them. Whether
+    they were taken, None where that is not to be compared."""
+    read, wanted = _taken(codec, data), _read_by_the_rule(kind, data, rule)
+    if isinstance(read, str) and "what it contains" in read:
+        return None  # the rule's own rail has the octets themselves then, which are not BER's
+    assert isinstance(read, str) == (wanted is None), (rule, data.hex(), read, wanted)
+    if wanted is None:
+        return False
+    if rule == "ber":  # whose octets of what is contained may be any that BER has
+        read = [as_octets(kind, as_contained(kind, read[0], BER), TEXT)]
+    try:
+        assert DER.encode(kind, read[0]) == DER.encode(kind, wanted), (rule, data.hex())
+    except Asn1Error:  # the octets of an open type that nothing tells, which are the rule's
+        assert read[0] == wanted, (rule, data.hex())
+    return True
+
+
 def _hold(codec: Codec, kind, value, rule: str, r: random.Random) -> int:
     """That the codec has the encoding of the rule for a value, reads it, and reads what is near to it as the rule does.
     How many encodings were near it and right."""
@@ -136,19 +164,9 @@ def _hold(codec: Codec, kind, value, rule: str, r: random.Random) -> int:
             return 0
         raise AssertionError((rule, value, "is no value of its type"))
     assert codec.encode(value) == data, (rule, value)
-    near = 0
-    for one in (data, *(_damaged(data, r) for _ in range(6))):
-        read, wanted = _taken(codec, one), _read_by_the_rule(kind, one, rule)
-        if isinstance(read, str) and "what it contains" in read:
-            continue  # the rule's own rail has the octets themselves then, which are not BER's
-        assert isinstance(read, str) == (wanted is None), (rule, one.hex(), read, wanted)
-        if wanted is not None:
-            try:
-                assert DER.encode(kind, read[0]) == DER.encode(kind, wanted), (rule, one.hex())
-            except Asn1Error:  # the octets of an open type that nothing tells, which are the rule's
-                assert read[0] == wanted, (rule, one.hex())
-            near += one != data
-    return near
+    assert _reads_as_the_rule(codec, kind, data, rule) is not False, (rule, value)
+    near = [_damaged(data, r) for _ in range(6)]
+    return sum(one != data and bool(_reads_as_the_rule(codec, kind, one, rule)) for one in near)
 
 
 def test_each_set_has_the_encodings_of_its_rules():
@@ -175,6 +193,28 @@ def test_per_part_by_part_is_what_it_is_as_one():
             for value in values:
                 near += _hold(codec, kind, value, _RULES[by], r)
     assert near > 100 and opened > 40, (near, opened)
+
+
+def test_types_at_the_edges_have_the_encodings_of_the_rules():
+    r = random.Random(5)
+    for row in rows.EDGES:
+        module = _harbour(row.types, row.tags)
+        kind = module.module.types["Load"]
+        for by, rule in _RULES.items():
+            codecs = [_whole(module, "Load", by)]
+            if by in PER and not ("CANONICAL" in by and "SET OF" in row.types):
+                codecs.append(_in_parts(module, "Load", by))
+            for codec in codecs:
+                for value in row.values:
+                    assert _by_the_rule(kind, value, rule) is not None, (row.types, rule, value)
+                    _hold(codec, kind, value, rule, r)
+                for bits in row.bits if by in PER else ():
+                    _reads_as_the_rule(codec, kind, _octets(bits), rule)
+        codec = _whole(module, "Load", "CER")
+        for value in row.values:
+            data = codec.encode(value)
+            assert codec.whole.op.same(value, codec.decode(data)), (row.types, value)
+            assert codec.whole.op.same(value, _read_by_ber(kind, data)), (row.types, value)
 
 
 #: X.691 11.2 and 11.9 for an open type of fewer than 128 octets, as an object of its own says it.
@@ -242,20 +282,29 @@ def test_the_canonical_rules_of_x690_clause_9():
         for text, part in row.unread:
             said = _taken(codec, bytes.fromhex(text))
             assert isinstance(said, str) and part in said, (row.clause, row.types, text[:80], said)
+        for value, part in row.unwritten:
+            try:
+                said = codec.encode(value).hex()
+            except Asn1Error as refusal:
+                said = str(refusal)
+            assert part in said, (row.clause, row.types, value, said)
 
 
 def test_a_structure_without_a_type_is_encoded_as_the_type_it_corresponds_to():
     for row in rows.ALIKE:
         module = _harbour(f"Load ::= {row.kind}", "EXPLICIT")
-        for by in PER if row.tagged else _SETS:
-            text = f"#Load ::= {row.structure} Dock #ENCODINGS ::= {by}"
+        sets = [(f"Dock #ENCODINGS ::= {by}", by) for by in _SETS if row.per or by not in PER]
+        sets = [one for one in sets if row.ber or one[1] in PER]
+        sets += [(_parted(by), by) for by in PER if row.per]
+        for text, by in sets:
+            text = f"#Load ::= {row.structure} {text}"
             spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {text} END")
             codec = Planner(spec).codec(spec.structure("Yard", "#Load"), spec.set("Yard", "Dock"))
             of_type = _whole(module, "Load", by)
             for value in row.values:
                 data = codec.encode(value)
-                assert data == of_type.encode(value), (by, row.structure, value)
-                assert codec.whole.op.same(value, codec.decode(data)), (by, row.structure, value)
+                assert data == of_type.encode(value), (text, value)
+                assert of_type.whole.op.same(value, codec.decode(data)), (text, value)
 
 
 def test_what_a_structure_without_a_type_does_not_say_is_refused():

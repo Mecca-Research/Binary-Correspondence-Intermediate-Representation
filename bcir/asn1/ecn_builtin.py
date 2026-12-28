@@ -261,7 +261,7 @@ class Leaf(Op):
 
     def alike(self, other: Op) -> bool:
         """What a type is called says nothing to a built-in set."""
-        return type(other) is type(self) and self.opened is other.opened is None
+        return type(other) is type(self)
 
     def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         if value is MISSING:
@@ -468,8 +468,7 @@ def _coded(variant: PerVariant, pos: int, fn, *args) -> str:
 def _enclosed(writer: BitWriter, octets: bytes) -> None:
     """An open type: the octets of a complete encoding, their number before them (X.691 11.2)."""
 
-    def emit(start: int, stop: int) -> None:
-        writer.align()
+    def emit(start: int, stop: int) -> None:  # behind the number, which ends on an octet
         writer.put_octets(octets[start:stop])
 
     per._encode_length_and_payload(writer, len(octets), 0, None, emit)
@@ -480,7 +479,6 @@ def _from_enclosed(reader: BitReader) -> str:
     chunks: list[bytes] = []
 
     def consume(count: int) -> None:
-        reader.align()
         chunks.append(reader.get_octets(count))
 
     per._decode_length_and_payload(reader, 0, None, consume)
@@ -761,7 +759,8 @@ class PerChoice(_Opened, Alternatives):
 
 @dataclass(eq=False)
 class PerList(_Opened, Repetition):
-    """X.691 20: the number of the elements before them, unless the type fixes it."""
+    """X.691 20: the number of the elements before them, unless the type fixes it. Nothing refers to what is in one: only
+    a flag may, and it ends the list that it is in (17.2.5, 22.7.2.7)."""
 
     kind: object = None
     variant: PerVariant = PerVariant.UNALIGNED
@@ -770,12 +769,11 @@ class PerList(_Opened, Repetition):
     def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
         items = require_items(self, value)
         lower, upper, extensible = per._size_bounds(self.kind)
-        inside, base = further(way, 0), at - at % 8
+        base = at - at % 8
 
         def emit(writer: BitWriter, start: int, stop: int) -> None:
             for item in items[start:stop]:
-                forget(inside)
-                bits = run.element(self.op, item, base + len(writer.bits), inside)
+                bits = run.element(self.op, item, base + len(writer.bits))
                 writer.bits.extend(map(int, bits))
 
         def fill(writer: BitWriter) -> None:
@@ -789,14 +787,12 @@ class PerList(_Opened, Repetition):
                 writer, len(items), low, high, lambda start, stop: emit(writer, start, stop)
             )
 
-        out = _coded(self.variant, at, fill)
-        forget(inside)
-        return out
+        return _coded(self.variant, at, fill)
 
     def _parts_of(
         self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
-        reader, inside, out = View(run, at, end, self.variant), further(way, 0), []
+        reader, out = View(run, at, end, self.variant), []
         lower, upper, extensible = per._size_bounds(self.kind)
         extended = bool(extensible and reader.get_bit())
         if extended:
@@ -804,8 +800,7 @@ class PerList(_Opened, Repetition):
 
         def consume(count: int) -> None:
             for _ in range(count):
-                forget(inside)
-                value, reader.pos = run.element(self.op, reader.pos, end, inside)
+                value, reader.pos = run.element(self.op, reader.pos, end)
                 out.append(value)
 
         if lower == upper and upper < per._64K:
@@ -813,7 +808,6 @@ class PerList(_Opened, Repetition):
         else:
             per._decode_length_and_payload(reader, lower, upper, consume)
             per._size_verdict(self.kind, len(out), extended, "component(s)")
-        forget(inside)
         return out, reader.pos
 
 

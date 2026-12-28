@@ -111,13 +111,8 @@ def _in_one(tlv: Tlv, number: int) -> Tlv:
 
 def _place(comp: Component) -> tuple[int, int]:
     """Where 9.3 puts a component of a SET: by its tag, an untagged CHOICE by the least one in it. X.691 21 leaves the
-    alternatives out that were added; 9.3 does not."""
-    tags = comp.expected_tags()
-    if not tags:
-        raise Asn1Error(
-            f"component {comp.name!r} is an untagged open type, which shows no tag (X.690 9.3)"
-        )
-    return min((int(tag.cls), tag.number) for tag in tags)
+    alternatives out that were added; 9.3 does not. An open type without a tag is alone in its SET (X.681 14.2)."""
+    return min(((int(tag.cls), tag.number) for tag in comp.expected_tags()), default=(0, 0))
 
 
 # --- writing -----------------------------------------------------------------------------------------------------------
@@ -256,7 +251,7 @@ def _components(kind, tlv: Tlv) -> list[Tlv]:
             at = found + 1
             continue
         place = _place(flat[found])
-        if last is not None and place <= last:
+        if last is not None and place < last:
             raise Asn1Error(
                 f"{kind.name}: {flat[found].name!r} stands behind a component of a greater tag (X.690 9.3)",
                 child.offset,

@@ -76,6 +76,7 @@ _FREE = "UNUSED BITS DETERMINED BY not-needed"
 
 _TWO = "two #BOOLEAN ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'01'B }"
 _CANONICAL = " COMPLETED BY PER-CANONICAL-UNALIGNED"
+_NOTHING = "nil #NULL ::= { ENCODING-SPACE SIZE 0 }"
 _LINE = "line #CONCATENATION ::= { ENCODING-SPACE } "
 _ROW = "line #SEQUENCE ::= { ENCODING-SPACE } "
 _T3 = "t #TAG ::= { ENCODING-SPACE SIZE 3 } "
@@ -1105,6 +1106,25 @@ WHOLES = (
 _CHAIN = "Load ::= SEQUENCE { f BOOLEAN, n Load OPTIONAL }"
 
 
+def octets(text: str) -> str:
+    """The bits of octets."""
+    return "".join(f"{one:08b} " for one in bytes.fromhex(text))
+
+
+def tagged(by: str, types: str, bits: tuple, **rest) -> Coded:
+    """The components of a SEQUENCE by a set of BER, one behind the other."""
+    text = dock(
+        f"load #Load ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH line }} WITH {by} }} {_ROW}", "load"
+    )
+    return Coded("18.2.3", text, bits, types=f"Load ::= SEQUENCE {{ {types} }}", **rest)
+
+
+_FLAT = "a BOOLEAN, b INTEGER"
+_MANY = (
+    "many {< REFERENCE:r >} #Many ::= { ENCODE STRUCTURE { STRUCTURED WITH listed {< r >} } WITH PER-BASIC-UNALIGNED } "
+    "listed {< REFERENCE:r >} #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
+    "MULTIPLE OF repetitions DETERMINED BY field-to-be-used USING r } } "
+)
 TYPES = (
     # the structure that a type generates, with objects for its classes (11.2, 13.2.10)
     Coded("13.2.10.2", dock("i #INTEGER ::= { ENCODING { ENCODING-SPACE SIZE 8 } }", "i"), ((-1, "11111111"),),
@@ -1138,6 +1158,34 @@ TYPES = (
                                          "1 10 0000001 11 00000001 01000000 00000010 00000001 10000000")),
           unwritten=(({"a": True, "c": [False]}, "b"),),
           types="Load ::= SEQUENCE { a BOOLEAN, ..., b BOOLEAN, c SEQUENCE OF BOOLEAN DEFAULT { TRUE } }"),
+    # 18.2.3: what BER, CER and DER write of a component, its tags among it, where another object has the constructor
+    tagged("DER", _FLAT, (({"a": True, "b": 5}, octets("8001ff 810105")),),
+           unread=((octets("8101ff 810105"), "stands where"), (octets("800101 810105"), "X.690 11.1"),
+                   (octets("808101ff 810105"), "minimum number of octets"), (octets("8001ff 8102"), "only 0 remain"))),
+    tagged("BER", _FLAT, (({"a": True, "b": 5}, octets("8001ff 810105")),),
+           read=((octets("800101 810105"), {"a": True, "b": 5}), (octets("808101ff 81810105"), {"a": True, "b": 5}))),
+    tagged("CER", "a SEQUENCE { c BOOLEAN }, b INTEGER", (({"a": {"c": True}, "b": 5}, octets("a080 8001ff 0000 810105")),),
+           unread=((octets("a003 8001ff 810105"), "indefinite"), (octets("a180 8001ff 0000 810105"), "stands where"))),
+    Coded("22.4.4.3", dock("#Load ::= #CONCATENATION { n #INT (0..255), s #Box } #Box ::= #CONCATENATION { v #INTEGER } box {< "
+                           "REFERENCE:r >} #Box ::= { ENCODE STRUCTURE { v { ENCODE WITH DER } STRUCTURED WITH long {< r >} } WITH "
+                           f"PER-BASIC-UNALIGNED }} long {{< REFERENCE:r >}} #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} USING r }} "
+                           "load #Load ::= { ENCODE STRUCTURE { s box {< n >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"s": {"v": 5}}, octets("18 020105"), {"n": 24, "s": {"v": 5}}),),
+          unread=((octets("10 020105"), "longer than what it stands in"),)),
+    # a component that is not there tells nothing, whatever an element before had for it
+    Coded("22.4.2.6", dock(f"cell #Cell ::= {{ ENCODE STRUCTURE {{ v many {{< a.n >}} }} WITH PER-BASIC-UNALIGNED }} {_MANY}", "cell"),
+          (([{"a": {"n": 2}, "v": [True, False]}], "00000001 1 010 10"),),
+          (([{"a": {"n": 2}, "v": [True, False]}, {"v": [True, False]}], "does not stand before it"),),
+          (("00000010 1 010 10 0 10", "does not stand before it"),),
+          types="Load ::= SEQUENCE OF Cell Cell ::= SEQUENCE { a SEQUENCE { n INTEGER (0..7) } OPTIONAL, v Many } Many ::= SEQUENCE OF BOOLEAN"),
+    # a DEFAULT that a field says is there, where the rules leave each that they tell out
+    Coded("22.5.3.2", dock(f"{_SAID} load #Load ::= {{ ENCODE STRUCTURE {{ v USE-SET OPTIONAL-ENCODING there {{< p >}} }} WITH "
+                           "PER-CANONICAL-UNALIGNED }", "load"),
+          (({"p": True, "v": 5}, "1 101"), ({"p": True, "v": 2}, "1 010"), ({"p": False}, "0", {"p": False, "v": 5})),
+          types="Load ::= SEQUENCE { p BOOLEAN, v INTEGER (0..7) DEFAULT 5 }"),
+    Coded("25.1.3", dock(_NOTHING, "nil"), unwritten=(({"v": Contained({"w": b"\x12\x34"})}, "has no octets by BER"),),
+          unread=(("00000011 00000010 00010010 00110100", "has no octets by BER"),),
+          types="CL ::= CLASS { &V } Load ::= SEQUENCE { v OCTET STRING (CONTAINING SEQUENCE { w CL.&V }) }"),
 )  # fmt: skip
 
 
@@ -1483,7 +1531,6 @@ _RESET = "o #OUTER ::= { PADDING MULTIPLE OF octet }"
 _WIDE = "CONTENTS-ENCODING { wide } COMPLETED BY PER-BASIC-UNALIGNED"
 
 _THREE = "i #INTEGER ::= { ENCODING { ENCODING-SPACE SIZE 3 ENCODING positive-int } }"
-_NOTHING = "nil #NULL ::= { ENCODING-SPACE SIZE 0 }"
 _ALIGNED = " COMPLETED BY PER-BASIC-ALIGNED"
 _BIT = "Load ::= SEQUENCE {{ v BIT STRING (CONTAINING {}), w BOOLEAN }}"
 
@@ -2135,6 +2182,18 @@ UNPLANNED = (
                                "variable-with-determinant DETERMINED BY flag-to-be-set USING r } } load #Load ::= { ENCODE STRUCTURE { l { "
                                "ENCODE STRUCTURE { STRUCTURED WITH list {< f >} } WITH PER-BASIC-UNALIGNED } } WITH PER-BASIC-UNALIGNED "
                                "}", "load"), "#Load.l: its flag is no field of the repeated element"),
+    # the flag is a field of an element of the repetition that it ends, and not of another one within it or beside it
+    Unplanned("22.7.2.7", dock("#Load ::= #REPETITION { #CONCATENATION { l #SEQUENCE-OF { #SEQUENCE { more #BOOL, v #INT (0..7) } } } } "
+                               f"how {{< REFERENCE:f >}} #REPETITION ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} DETERMINED "
+                               "BY flag-to-be-set USING f } } load #Load ::= { ENCODE STRUCTURE { STRUCTURED WITH how {< more >} } WITH "
+                               f"Rest }} {_LINE} Rest #ENCODINGS ::= {{ line }} COMPLETED BY PER-BASIC-UNALIGNED", "load"),
+              "#Load: its flag is no field of the repeated element"),
+    Unplanned("22.7.2.7", dock("#Load ::= #CONCATENATION { a #SEQUENCE-OF { e #SEQUENCE { more #BOOL } }, l #List } #List ::= "
+                               "#REPETITION { #BOOL } list {< REFERENCE:f >} #List ::= { ENCODE STRUCTURE { STRUCTURED WITH how {< f >} } "
+                               f"WITH PER-BASIC-UNALIGNED }} how {{< REFERENCE:f >}} #REPETITION ::= {{ REPETITION-ENCODING {{ "
+                               f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING f }} }} load #Load ::= {{ ENCODE STRUCTURE {{ "
+                               "l list {< a.e.more >} } WITH PER-BASIC-UNALIGNED }", "load"),
+              "#Load.l: its flag is no field of the repeated element"),
     Unplanned("22.4.2.3", dock(f"load #Load ::= {{ ENCODE STRUCTURE {{ v item {{< n >}} }} WITH PER-BASIC-UNALIGNED }} item {{< "
                                f"REFERENCE:r >}} #INTEGER ::= {{ ENCODING {{ ENCODING-SPACE {_VARIES} "
                                "USING r } }", "load"), "n has a value of the ASN.1 type, and a field that is set has "
@@ -2162,7 +2221,7 @@ UNPLANNED = (
                                "ENCODE STRUCTURE { s string {< f >} } WITH PER-BASIC-UNALIGNED }", "load"), "#Load.s: its flag is no field "
                                "of the repeated element"),
     Unplanned("21.7.10", dock("#Load ::= #BITS string #BITS ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
-                              "DETERMINED BY handle } }", "string"), "#Load: its bits, octets or characters have no field that tells its "
+                              "DETERMINED BY handle } }", "string"), "#Load: its bits, octets or characters have no handle that tells its "
                               "end"),
     Unplanned("23.11", dock(f"#Load ::= #CONCATENATION {{ a #BOOL {_MAY} }} #There ::= #OPTIONAL a #There ::= {{ PRESENCE DETERMINED BY "
                             f"container USING OUTER }} there #There ::= {{ ENCODE-DECODE a DECODE AS IF a }} {_LINE}", "there | line"),
