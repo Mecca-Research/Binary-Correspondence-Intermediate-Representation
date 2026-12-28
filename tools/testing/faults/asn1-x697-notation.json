@@ -338,8 +338,8 @@
    "label": "JN-46 an instruction that no type has not read (9.5)",
    "expects": "test_what_no_module_may_write_is_refused_by_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            for item in self.node.instructions:  # one that no type has is held to its strings too\n",
-   "new": "            for item in ():  # one that no type has is held to its strings too\n"
+   "old": "            for item in self.node.instructions:\n                self._instruction(item.instruction, targeted=True)\n",
+   "new": ""
   },
   {
    "label": "JN-47 a type from an object of a class with none given (12.3)",

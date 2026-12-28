@@ -536,8 +536,8 @@
    "label": "AL74 a value assignment no type uses unread",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (a->k == A::ValueAssignment) assigned_value(a);",
-   "new": "      if (a->k == A::ValueAssignment && a->s.empty()) assigned_value(a);"
+   "old": "        if (a->k == A::ValueAssignment) at_hand(true, [&] { assigned_value(a); });\n",
+   "new": "        if (a->k == A::ValueAssignment && a->s.empty()) at_hand(true, [&] { assigned_value(a); });\n"
   },
   {
    "label": "AL75 a value reference of any type taken",
@@ -1642,15 +1642,15 @@
    "label": "OC-17 a name leads away only from a module that has an IMPORTS clause",
    "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        else if (spelled && at->is_absent(name)) says.away",
-   "new": "        else if (spelled && !at->node->l1.empty() && at->is_absent(name)) says.away"
+   "old": "        else if (spelled && at->absent(name)) says.away",
+   "new": "        else if (spelled && !at->node->l1.empty() && at->absent(name)) says.away"
   },
   {
    "label": "OC-18 a type's name leads away as a class's does",
    "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        else if (spelled && at->is_absent(name)) says.away",
-   "new": "        else if ((spelled || true) && at->is_absent(name)) says.away"
+   "old": "        else if (spelled && at->absent(name)) says.away",
+   "new": "        else if ((spelled || true) && at->absent(name)) says.away"
   },
   {
    "label": "OC-19 a DEFAULT that waits is asked for without being read",
@@ -1740,14 +1740,14 @@
    "label": "OC-31 braces after a name whose module is not at hand are no actual parameters",
    "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    const bool absent = is_absent(name);\n    if (absent && unsure.empty()) unsure = name;\n    return absent;\n",
+   "old": "    const bool away = absent(name).has_value();\n    if (away && unsure.empty()) unsure = name;\n    return away;\n",
    "new": "    static_cast<void>(unsure);\n    return false;\n"
   },
   {
    "label": "OC-32 an object that cannot be read without another module is told as no object",
    "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    if (absent && unsure.empty()) unsure = name;\n",
+   "old": "    if (away && unsure.empty()) unsure = name;\n",
    "new": "    static_cast<void>(unsure);\n"
   },
   {
@@ -2034,7 +2034,7 @@
    "label": "JI-16 an instruction that no type has not read (9.5)",
    "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    for (const LNode *item : node->c2->l2) instruction(item->c1);  // one that no type has is held to its strings too\n",
+   "old": "      for (const LNode *item : node->c2->l2) instruction(item->c1);\n",
    "new": ""
   },
   {
@@ -2176,6 +2176,83 @@
    "path": "runtime/cpp/bcir_asn1_model.hpp",
    "old": "      n->s = x->a;\n      n->f1 = x->f;\n      from_list(x->xs, n->l1, pool);\n",
    "new": "      n->s = x->a;\n      from_list(x->xs, n->l1, pool);\n"
+  },
+  {
+   "label": "OC-41 what an object written in place says is read only where a field of it is used",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    later(action([this, obj] { at_hand(true, [&] { complete(obj); }); }));\n",
+   "new": ""
+  },
+  {
+   "label": "OC-42 an object written in place refused for what is not at hand and no type needs",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    later(action([this, obj] { at_hand(true, [&] { complete(obj); }); }));\n",
+   "new": "    later(action([this, obj] { at_hand(false, [&] { complete(obj); }); }));\n"
+  },
+  {
+   "label": "OC-43 a module is not asked where it has a name from that it passes on",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        asked = sources[0];\n        at = mod_imports(*held);\n",
+   "new": "        break;\n"
+  },
+  {
+   "label": "OC-44 a name that modules pass on to one another is told as one of a module not at hand",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!seen.insert(one).second || !one->exports(plain) || one->assigned(plain, Kinds::any())) break;\n",
+   "new": "        if (!seen.insert(one).second) return asked;\n        if (!one->exports(plain) || one->assigned(plain, Kinds::any())) break;\n"
+  },
+  {
+   "label": "OC-45 a name that a module does not export is told as passed on",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!seen.insert(one).second || !one->exports(plain) || one->assigned(plain, Kinds::any())) break;\n",
+   "new": "        if (!seen.insert(one).second || one->assigned(plain, Kinds::any())) break;\n"
+  },
+  {
+   "label": "OC-46 a name that a module makes itself is told as passed on where it lists it too",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!seen.insert(one).second || !one->exports(plain) || one->assigned(plain, Kinds::any())) break;\n",
+   "new": "        if (!seen.insert(one).second || !one->exports(plain)) break;\n"
+  },
+  {
+   "label": "OC-47 a name that a module has from two is told as passed on from the first",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (sources.size() != 1) break;\n        asked = sources[0];\n",
+   "new": "        if (sources.empty()) break;\n        asked = sources[0];\n"
+  },
+  {
+   "label": "OC-48 a name that a module passes on is told as imported from the one that it has it from",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      const bool imports = direct && std::find(listed.begin(), listed.end(), *away) != listed.end();\n",
+   "new": "      const bool imports = direct;\n"
+  },
+  {
+   "label": "OC-49 a name that a module at hand does not offer is not told as that",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (listed.size() == 1 && !maker(mod_ref(listed[0]), direct ? name : name.substr(dot + 1)))\n",
+   "new": "    if (listed.empty())\n"
+  },
+  {
+   "label": "OC-50 a value that no type uses refused for what is not at hand",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (a->k == A::ValueAssignment) at_hand(true, [&] { assigned_value(a); });\n",
+   "new": "        if (a->k == A::ValueAssignment) at_hand(false, [&] { assigned_value(a); });\n"
+  },
+  {
+   "label": "OC-51 the values of a module read before the types of all that are lowered with it",
+   "expects": "test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (std::size_t k = 0; k < index->types.size(); ++k) type_by_name(index->types.key(k));\n    finish();\n",
+   "new": "    for (std::size_t k = 0; k < index->types.size(); ++k) type_by_name(index->types.key(k));\n    finish();\n    for (const LNode *a : node->l2)\n      if (a->k == A::ValueAssignment) at_hand(true, [&] { assigned_value(a); });\n    finish(true);\n"
   }
  ]
 }

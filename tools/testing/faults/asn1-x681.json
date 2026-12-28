@@ -18,7 +18,8 @@
   "bcir.tests.test_asn1_x681:test_a_dummy_handed_on_means_what_it_does_where_it_is_written",
   "bcir.tests.test_asn1_x681:test_what_is_not_at_hand_is_missed_where_it_is_needed",
   "bcir.tests.test_asn1_x681:test_modules_that_are_none_are_refused_in_any_order",
-  "bcir.tests.test_asn1_x681:test_an_included_component_governs_a_column_as_one_written_there"
+  "bcir.tests.test_asn1_x681:test_an_included_component_governs_a_column_as_one_written_there",
+  "bcir.tests.test_asn1_x681:test_modules_without_a_third_are_read_as_far_as_they_need_none"
  ],
  "faults": [
   {
@@ -662,8 +663,8 @@
    "label": "OB-92 what an absent module would answer, refused as wrong",
    "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return any(each not in self.imported for each in asked)\n",
-   "new": "        return False\n"
+   "old": "                if held is None:\n                    return asked\n",
+   "new": "                if held is None:\n                    break\n"
   },
   {
    "label": "OB-93 a wrong class kept for the next that asks",
@@ -839,6 +840,90 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        while isinstance(node, ast.PreLowered) and node.written is not None:\n            node, owner = node.written\n            if owner is not self:\n                return owner._written(node, label, instances, what, seen, name, around, field)\n            node = _beneath(node)\n",
    "new": ""
+  },
+  {
+   "label": "OB-119 what an object written in place says is read only where a field of it is used",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._later(functools.partial(self._complete_at_hand, obj))\n",
+   "new": ""
+  },
+  {
+   "label": "OB-120 an object written in place refused for what is not at hand and no type needs",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        with contextlib.suppress(_NotAtHand):\n            self._complete(obj)\n",
+   "new": "        self._complete(obj)\n"
+  },
+  {
+   "label": "OB-121 a module is not asked where it has a name from that it passes on",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                at, asked = held.imports, sources[0]\n",
+   "new": "                break\n"
+  },
+  {
+   "label": "OB-122 a name that modules pass on to one another is told as one of a module not at hand",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if index is None or id(index) in seen or not index.exports(plain):\n                    break\n",
+   "new": "                if index is None or not index.exports(plain):\n                    break\n                if id(index) in seen:\n                    return asked\n"
+  },
+  {
+   "label": "OB-123 a name that a module does not export is told as passed on",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if index is None or id(index) in seen or not index.exports(plain):\n                    break\n",
+   "new": "                if index is None or id(index) in seen:\n                    break\n"
+  },
+  {
+   "label": "OB-124 a name that a module has from two is told as passed on from the first",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if len(sources) != 1:\n                    break\n                at, asked",
+   "new": "                if not sources:\n                    break\n                at, asked"
+  },
+  {
+   "label": "OB-125 a name that a module makes itself is told as passed on where it lists it too",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                sources = [] if index.assigned(plain) is not None else index.sources(plain)\n",
+   "new": "                sources = index.sources(plain)\n"
+  },
+  {
+   "label": "OB-126 a name that a module passes on is told as imported from the one that it has it from",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            how = \"imported from\" if not module and absent in listed else \"of\"\n",
+   "new": "            how = \"of\" if module else \"imported from\"\n"
+  },
+  {
+   "label": "OB-127 a name that a module at hand does not offer is not told as that",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(listed) == 1 and self._maker(self.imported.get(listed[0]), plain) is None:\n",
+   "new": "        if not listed:\n"
+  },
+  {
+   "label": "OB-128 a value that no type uses refused for what is not at hand",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                with contextlib.suppress(_NotAtHand):\n                    self._assigned_value(assignment)\n",
+   "new": "                self._assigned_value(assignment)\n"
+  },
+  {
+   "label": "OB-129 the values of a module read before the types of all that are lowered with it",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._finish()\n        self._read = True\n",
+   "new": "            self._finish()\n            for each in self.node.value_assignments().values():\n                with contextlib.suppress(_NotAtHand):\n                    self._assigned_value(each)\n            self._finish(passing=True)\n        self._read = True\n"
+  },
+  {
+   "label": "OB-130 what no type uses is not passed over once all is read",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._hold_objects()\n            self._finish(passing=True)\n",
+   "new": "            self._hold_objects()\n            self._finish()\n"
   }
  ]
 }

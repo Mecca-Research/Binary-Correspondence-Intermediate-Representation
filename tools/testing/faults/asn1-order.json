@@ -479,15 +479,15 @@
    "label": "OR-122 a name leads away only from a module that has an IMPORTS clause",
    "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if says is None and spelled and at._is_absent(name):\n",
-   "new": "                if says is None and spelled and at.node.imports and at._is_absent(name):\n"
+   "old": "                if says is None and spelled and at._absent(name) is not None:\n",
+   "new": "                if says is None and spelled and at.node.imports and at._absent(name) is not None:\n"
   },
   {
    "label": "OR-123 a type's name leads away as a class's does",
    "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if says is None and spelled and at._is_absent(name):\n",
-   "new": "                if says is None and at._is_absent(name):\n"
+   "old": "                if says is None and spelled and at._absent(name) is not None:\n",
+   "new": "                if says is None and at._absent(name) is not None:\n"
   },
   {
    "label": "OR-124 a type under another name for what is not at hand taken for a class",

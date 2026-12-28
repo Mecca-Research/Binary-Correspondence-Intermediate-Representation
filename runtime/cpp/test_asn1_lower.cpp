@@ -305,8 +305,8 @@ void test_the_oracles_census() {
   one.flags = BCIR_AL_ABSENT;  // read without it: refused where a type needs what it has, and compiled where none does
   one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= SEQUENCE { x X }\nEND\n"};
   CHECK(run_census(one) ==
-        "M \"s/M\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"module M: type 'X' is imported "
-        "from Nowhere, which is not available\"}\n");
+        "M \"s/M\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"module M: 'X' is imported from "
+        "Nowhere, which is not available\"}\n");
   one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= NULL\nEND\n"};
   CHECK(run_census(one).find("M \"s/M\" {\"status\": \"compiled\", \"types\": 1, ") == 0);
   Case bad;  // a syntax refusal is the parse stage's, at the oracle's position

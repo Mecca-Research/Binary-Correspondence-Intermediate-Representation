@@ -844,7 +844,7 @@ _IF3_REFUSED = (  # (the set, the class it is used through, what its refusal say
     (
         "S ALG ::= { Lib.NoSuch, ... }",
         "ALG",
-        "S: 'Lib.NoSuch' is not an information object set (X.681 12)",
+        "S: 'Lib.NoSuch' is of Lib, which does not offer it",
     ),
     (
         "S CAP ::= { holder.&id }",

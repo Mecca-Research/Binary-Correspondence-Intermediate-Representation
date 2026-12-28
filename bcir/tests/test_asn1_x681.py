@@ -390,7 +390,7 @@ def _held_to(what: str, modules, words: dict, found: dict) -> None:
 
 def test_modules_without_a_third_are_read_as_far_as_they_need_none():
     """Modules that need each other, without one that they import from too, over every order: whose need it is, if that
-    is one of a type or a value, and none at all if it is one of an object that no type or value needs."""
+    is one of a type, and none at all if it is one of a value or an object that no type needs."""
     for what, modules, words in x681.NOT_AT_HAND_SETS:
         for order in itertools.permutations(modules):
             _held_to(what, order, words, front_corpus.census(_given(order), ["s"], absent=True))
@@ -403,9 +403,9 @@ def test_modules_without_a_third_are_read_as_far_as_they_need_none():
 
 
 def test_what_is_not_at_hand_is_missed_where_it_is_needed():
-    """X.680 13: a module may be read without one it imports from. A class, an object or a set that needs that module is
-    then left unread, unless a type of the module needs it; what is wrong without it is wrong still. So it is in every
-    order of the assignments."""
+    """X.680 13: a module may be read without one it imports from. A class, an object, a set or a value that needs that
+    module is then left unread, unless a type of the module needs it; what is wrong without it is wrong still. So it is in
+    every order of the assignments, and what refuses a name says which module has it."""
     kept = 0
     for text, words in x681.not_at_hand():
         module = parse_module(text, "x681")

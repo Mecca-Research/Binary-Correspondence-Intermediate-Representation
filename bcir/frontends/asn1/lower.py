@@ -745,7 +745,7 @@ class Lowerer:
         return says if isinstance(says, bool) else None
 
     def _leads_away(self, name: str) -> str | None:
-        """The name in capitals that is one of a module that is not at hand (`_is_absent`), if `name` is that, or is
+        """The name in capitals that is one of a module that is not at hand (`_absent`), if `name` is that, or is
         another one for it: whether of a class or of a type nothing at hand says. None for any other name."""
         says = self._known_as(name)
         return says if isinstance(says, str) else None
@@ -767,7 +767,7 @@ class Lowerer:
             if made is None:
                 says = True if name in PREDEFINED_CLASS_DEFINITIONS else None
                 spelled = not _has_lower(name.rpartition(".")[2])  # as a class's, or a type's
-                if says is None and spelled and at._is_absent(name):
+                if says is None and spelled and at._absent(name) is not None:
                     says = name
                 break
             a_class = isinstance(made, ast.ClassAssignment)
@@ -791,8 +791,8 @@ class Lowerer:
     # --- entry point ------------------------------------------------------------------
 
     def read(self) -> None:
-        """Read what the module says of types and values, for `run`. Modules that are lowered together are all read
-        before the first of them is run: that passes over what no type or value of any of them uses."""
+        """Read what the module says of types, for `run`. Modules that are lowered together are all read before the
+        first of them is run: that passes over what is not at hand and no type of any of them uses."""
         if self._read:
             return
         with self._lowering():
@@ -809,11 +809,6 @@ class Lowerer:
                 self._hold_template(template)
             for name in self.assignments:
                 self._type_by_name(name)
-            for item in self.node.instructions:  # one that no type has is held to its strings too
-                self._instruction(item.instruction, targeted=True)
-            self._finish()
-            for assignment in self.node.value_assignments().values():
-                self._assigned_value(assignment)  # one no type uses is held to its type too
             self._finish()
         self._read = True
 
@@ -821,6 +816,12 @@ class Lowerer:
         """The module lowered."""
         self.read()
         with self._lowering():
+            # What no type uses is held to its own rules too: instructions, values, and classes with their objects.
+            for item in self.node.instructions:
+                self._instruction(item.instruction, targeted=True)
+            for assignment in self.node.value_assignments().values():
+                with contextlib.suppress(_NotAtHand):
+                    self._assigned_value(assignment)
             self._hold_objects()
             self._finish(passing=True)
             label = f"module {self.node.name}"
@@ -871,7 +872,7 @@ class Lowerer:
         types may be any of a module's (`_use`), and then each check, before the next over all that was made
         since the last time, by whichever lowerer: one module's instance of another's template (§9.8) is made by that
         other's, which may have been run. Each is the refusal of the module that it was made for. `passing`,
-        over what is not at hand, which no type or value uses (`_hold_objects`):
+        over what is not at hand, which no type uses (`run`):
 
           * every recursive reference names a type: `A ::= B` with `B ::= A` passes through
             no constructor, so it names no type at all and has no value to encode;
@@ -1176,15 +1177,13 @@ class Lowerer:
             found = self._imported_type(name)
             if found is not None:
                 return found
-            source = self._source(name)
+            source, where = self._source(name), f"module {self.node.name}"
             raise self._unknown(
                 name,
-                f"module {self.node.name}",
-                f"module {self.node.name}: type {name!a} is referenced but never "
-                f"assigned, and no IMPORTS provides it"
+                where,
+                f"{where}: type {name!a} is referenced but never assigned, and no IMPORTS provides it"
                 if source is None
-                else f"module {self.node.name}: type {name!a} is imported from {source}, which "
-                + ("does not offer it" if source in self.imported else "is not available"),
+                else f"{where}: type {name!a} is imported from {source}, which does not offer it",
             )
         unit = self._type_units.get(name)
         if unit is None:
@@ -1241,18 +1240,42 @@ class Lowerer:
             return _NotAtHand(
                 f"{where}: {name} is another name for {away}, whose module is not available"
             )
-        return self._unanswered(name, message)
+        return self._unanswered(name, where, message)
 
-    def _unanswered(self, name: str, message: str) -> Asn1SemanticError:
-        """The refusal of a reference that nothing answers: of its own kind (`_NotAtHand`) where a module
-        IMPORTS takes it from is not there to ask."""
-        return (_NotAtHand if self._is_absent(name) else Asn1SemanticError)(message)
-
-    def _is_absent(self, name: str) -> bool:
-        """Whether a module that IMPORTS takes `name` from, or that `name` says itself, is not there to ask."""
+    def _unanswered(self, name: str, where: str, message: str) -> Asn1SemanticError:
+        """The refusal, at `where`, of a reference that nothing answers: `message` or, where it is one to another module,
+        that this offers nothing by that name, or that it is not there to ask, which is a refusal of its own kind
+        (`_NotAtHand`)."""
         module, _dot, plain = name.rpartition(".")
-        asked = [module] if module else self.index.sources(plain)
-        return any(each not in self.imported for each in asked)
+        listed = [module] if module else self.index.sources(name)
+        absent = self._absent(name)
+        if absent is not None:
+            how = "imported from" if not module and absent in listed else "of"
+            return _NotAtHand(f"{where}: {name!a} is {how} {absent}, which is not available")
+        if len(listed) == 1 and self._maker(self.imported.get(listed[0]), plain) is None:
+            how = "of" if module else "imported from"
+            message = f"{where}: {name!a} is {how} {listed[0]}, which does not offer it"
+        return Asn1SemanticError(message)
+
+    def _absent(self, name: str) -> str | None:
+        """The module that is not there to ask what `name` is: one that IMPORTS takes it from, the one that `name` says
+        itself, or one that either passes it on from (`_maker`). None where each is at hand."""
+        module, _dot, plain = name.rpartition(".")
+        for asked in [module] if module else self.index.sources(plain):
+            at, seen = self.imported, set()
+            while True:
+                held = at.get(asked)
+                if held is None:
+                    return asked
+                index = getattr(held, "index", None)
+                if index is None or id(index) in seen or not index.exports(plain):
+                    break
+                seen.add(id(index))
+                sources = [] if index.assigned(plain) is not None else index.sources(plain)
+                if len(sources) != 1:
+                    break
+                at, asked = held.imports, sources[0]
+        return None
 
     # --- names of other modules (X.680 13) -----------------------------------------------
 
@@ -1397,8 +1420,7 @@ class Lowerer:
         if isinstance(node, ast.TypeRef):
             found = self._named_type(node)
             if found is None:
-                hint = "" if node.module in self.imported else "; pass the module in `imports`"
-                what = f"{label}: external reference {_reference(node)} is not available{hint}"
+                what = f"{label}: {_reference(node)!a} is no type of {node.module}"
                 raise self._unknown(_reference(node), label, what)
             return self._as_imported(found, node)
 
@@ -2487,7 +2509,14 @@ class Lowerer:
             else:
                 content.append(f"{field_name} {owner._called} {_key(setting)}")
         obj.key = _digest("\n".join(content))
+        self._later(functools.partial(self._complete_at_hand, obj))
         return obj
+
+    def _complete_at_hand(self, obj: _Object) -> None:
+        """`_complete` of an object that is written, in place or under a name: it is held to X.681 in all that it says,
+        whichever of its fields are used. What is out of reach is left, as an import no type uses is."""
+        with contextlib.suppress(_NotAtHand):
+            self._complete(obj)
 
     def _setting(self, cls: _Class, f: ast.ClassField, node, where: str):
         """What `node` sets a field of `cls` to that is no type, nor has one for its type (X.681 11.7)."""
@@ -3205,6 +3234,7 @@ class Lowerer:
         if found is None:
             raise self._unanswered(
                 _reference(node),
+                label,
                 f"{label}: {_reference(node)!a} is referenced with actual parameters but is not a "
                 f"parameterized assignment of this module or of a module it imports (X.683 9.2)",
             )
@@ -3235,7 +3265,7 @@ class Lowerer:
         of the `unsure`."""
         if self._is_template(name):
             return True
-        absent = self._is_absent(name)
+        absent = self._absent(name) is not None
         if absent:
             unsure.append(name)
         return absent

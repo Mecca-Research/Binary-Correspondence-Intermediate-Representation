@@ -261,6 +261,11 @@ SIZES = (
     (8, "a value from an object", f"{_C}\no C ::= {{ 1 NULL }}\nv INTEGER ::= o.&n"),
     (7, "a type from an object", f"{_C}\no C ::= {{ 1 NULL }}\nT ::= o.&T"),
     (
+        9,
+        "an object written in place, with a type that no field's use asks for",
+        f"{_C}\nT ::= C.&n ({{ {{ 1 SEQUENCE {{ a NULL, b NULL }} }} }})",
+    ),
+    (
         13,
         "an object that another leads to",
         f"{_D}\no D ::= {{ 1 }}\np D ::= {{ 2 TO o }}\nv INTEGER ::= p.&o.&n",

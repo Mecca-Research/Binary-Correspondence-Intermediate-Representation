@@ -1187,23 +1187,35 @@ IMPORT_REFUSALS = (
         "T ::= SEQUENCE { a TyK, b TyN }",
         "type 'TyK' is referenced but never assigned",
     ),
-    ("TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
-    ("Ty FROM K TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
-    ("Ty FROM Gone", "T ::= Ty", "type 'Ty' is imported from Gone, which is not available"),
-    (None, "T ::= Gone.Ty", "external reference Gone.Ty is not available"),
-    (None, "T ::= K.Gone", "external reference K.Gone is not available"),
-    (None, "T ::= SEQUENCE { COMPONENTS OF K.Gone }", "no type K.Gone is visible"),
+    ("TyK FROM N", "T ::= TyK", "module M: 'TyK' is imported from N, which does not offer it"),
+    (
+        "Ty FROM K TyK FROM N",
+        "T ::= TyK",
+        "module M: 'TyK' is imported from N, which does not offer it",
+    ),
+    ("Ty FROM Gone", "T ::= Ty", "module M: 'Ty' is imported from Gone, which is not available"),
+    (None, "T ::= Gone.Ty", "T: 'Gone.Ty' is of Gone, which is not available"),
+    (None, "T ::= K.Gone", "T: 'K.Gone' is of K, which does not offer it"),
+    (
+        None,
+        "T ::= SEQUENCE { COMPONENTS OF K.Gone }",
+        "T: 'K.Gone' is of K, which does not offer it",
+    ),
     (
         None,
         "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { K.gone 9 } }",
-        "arc 'K.gone' names no value",
+        "T.a: 'K.gone' is of K, which does not offer it",
     ),
-    (None, "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }", "'K.gone' is neither"),
-    (None, "T ::= K.Gone { NULL }", "'K.Gone' is referenced with actual parameters"),
+    (
+        None,
+        "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }",
+        "T.a: 'K.gone' is of K, which does not offer it",
+    ),
+    (None, "T ::= K.Gone { NULL }", "T: 'K.Gone' is of K, which does not offer it"),
     (
         "CLS, gone FROM K",
         "S CLS ::= { K.gone }\nT ::= SEQUENCE { t CLS.&Type ({S}) }",
-        "'K.gone' is not an information object",
+        "S: 'K.gone' is of K, which does not offer it",
     ),
     # an external reference names another module (14.6), and what IMPORTS lists from it where M has the clause
     (
@@ -1255,18 +1267,38 @@ IMPORT_REFUSALS = (
         "WITH DESCENDANTS selects by the object identifier of K, and",
     ),
     # a module that lists what it EXPORTS offers nothing else (13.13 b, 13.16 b)
-    ("Hid FROM Shut", "T ::= Hid", "type 'Hid' is imported from Shut, which does not offer it"),
+    (
+        "Hid FROM Shut",
+        "T ::= Hid",
+        "module M: 'Hid' is imported from Shut, which does not offer it",
+    ),
     ("Ty FROM Shut", "T ::= Hid", "type 'Hid' is referenced but never assigned"),
-    ("hid FROM Shut", "T ::= INTEGER (0..hid)", "'hid'"),
-    ("HID FROM Shut", "T ::= SEQUENCE { i HID.&id }", "'HID'"),
-    (None, "T ::= Shut.Hid", "external reference Shut.Hid is not available"),
-    ("TyK FROM Shut", "T ::= TyK", "type 'TyK' is imported from Shut, which does not offer it"),
-    ("top FROM Shut", "T ::= INTEGER (0..top)", "'top'"),
+    (
+        "hid FROM Shut",
+        "T ::= INTEGER (0..hid)",
+        "T: 'hid' is imported from Shut, which does not offer it",
+    ),
+    (
+        "HID FROM Shut",
+        "T ::= SEQUENCE { i HID.&id }",
+        "T.i: 'HID' is imported from Shut, which does not offer it",
+    ),
+    (None, "T ::= Shut.Hid", "T: 'Shut.Hid' is of Shut, which does not offer it"),
+    (
+        "TyK FROM Shut",
+        "T ::= TyK",
+        "module M: 'TyK' is imported from Shut, which does not offer it",
+    ),
+    (
+        "top FROM Shut",
+        "T ::= INTEGER (0..top)",
+        "T: 'top' is imported from Shut, which does not offer it",
+    ),
     # an object identifier no module has leaves the name to decide, but not for a selection
     (
         "Ty FROM Gone { 1 3 9 }",
         "T ::= Ty",
-        "type 'Ty' is imported from Gone, which is not available",
+        "module M: 'Ty' is imported from Gone, which is not available",
     ),
     (
         "Ty FROM Two { 1 3 3 } WITH SUCCESSORS",
@@ -1290,7 +1322,11 @@ IMPORT_REFUSALS = (
         "T is assigned twice in this module",
     ),
     ("Ty FROM K", "T {X} ::= SEQUENCE { x X }\nT ::= NULL", "T is assigned twice in this module"),
-    ("Ty, top FROM Both", "T ::= Ty", "type 'Ty' is imported from Both, which does not offer it"),
+    (
+        "Ty, top FROM Both",
+        "T ::= Ty",
+        "module M: 'Ty' is imported from Both, which does not offer it",
+    ),
     ("Ty, top FROM Both", "T ::= INTEGER (0..top)", "'top'"),
 )
 #: Beside K, N and M in every refusal: one that imports the same names from two others, and X.680 13 lets it pass

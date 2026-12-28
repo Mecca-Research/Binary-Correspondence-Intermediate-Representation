@@ -2976,7 +2976,7 @@ class Lowerer : public Obj {
       if (!made) {
         const bool spelled = !has_lower(std::string_view(name).substr(name.rfind('.') + 1));  // as a class's, or a type's
         if (run_.predefined.has(name)) says.is = Is::Class;
-        else if (spelled && at->is_absent(name)) says.away = run_.pool.make<KeyText>(name, m_)->text;
+        else if (spelled && at->absent(name)) says.away = run_.pool.make<KeyText>(name, m_)->text;
         break;
       }
       bool a_class = made->k == kClass;
@@ -2997,8 +2997,8 @@ class Lowerer : public Obj {
 
   // --- entry point -----------------------------------------------------------------------------------------------
 
-  // `read`: what the module says of types and values read, for `run`. Modules that are lowered together are all read before
-  // the first of them is run: that passes over what no type or value of any of them uses.
+  // `read`: what the module says of types read, for `run`. Modules that are lowered together are all read before the first of
+  // them is run: that passes over what is not at hand and no type of any of them uses.
   void read() {
     if (!read_) lowering([this] { read_all(); });
     read_ = true;
@@ -3007,6 +3007,10 @@ class Lowerer : public Obj {
   Lowered *run() {
     read();
     lowering([this] {
+      // What no type uses is held to its own rules too: instructions, values, and classes with their objects.
+      for (const LNode *item : node->c2->l2) instruction(item->c1);
+      for (const LNode *a : node->l2)
+        if (a->k == A::ValueAssignment) at_hand(true, [&] { assigned_value(a); });
       hold_objects();
       finish(true);
       if (node->c1) {
@@ -3047,10 +3051,6 @@ class Lowerer : public Obj {
     hold_symbols();
     for (std::size_t k = 0; k < index->parameterized.size(); ++k) hold_template(index->parameterized.val(k));
     for (std::size_t k = 0; k < index->types.size(); ++k) type_by_name(index->types.key(k));
-    for (const LNode *item : node->c2->l2) instruction(item->c1);  // one that no type has is held to its strings too
-    finish();
-    for (const LNode *a : node->l2)
-      if (a->k == A::ValueAssignment) assigned_value(a);  // one no type uses is held to its type too
     finish();
   }
 
@@ -3081,8 +3081,8 @@ class Lowerer : public Obj {
   // `_finish`: what waited for all that is being read to be there: the associated tables that types hold, whose own types
   // may be any of a module's (`use`), and then each check, before the next over all that was made since the last time, by
   // whichever lowerer: one module's instance of another's template is made by that other's, which may have been run. Each is
-  // the refusal of the module that it was made for. `passing`, over what is not at hand, which no type or value uses
-  // (`hold_objects`). What was counted while something in it waited is counted again, now that it is there.
+  // the refusal of the module that it was made for. `passing`, over what is not at hand, which no type uses (`run`). What was
+  // counted while something in it waited is counted again, now that it is there.
   void finish(bool passing = false) {
     complete_tables(passing);
     Shared &shared = *shared_;
@@ -3542,12 +3542,10 @@ class Lowerer : public Obj {
     if (!index->types.has(name)) {
       if (const Ty *found = imported_type(name)) return found;
       S msg = cat(m_, {"module ", node->s, ": type ", repr_of(name, m_)});
-      if (std::optional<std::string_view> from = source(name)) {
-        msg += cat(m_, {" is imported from ", *from, ", which "});
-        msg += mod_ref(*from) ? "does not offer it" : "is not available";
-      } else {
+      if (std::optional<std::string_view> from = source(name))
+        msg += cat(m_, {" is imported from ", *from, ", which does not offer it"});
+      else
         msg += " is referenced but never assigned, and no IMPORTS provides it";
-      }
       unknown(name, cat(m_, {"module ", node->s}), std::move(msg));
     }
     Unit *unit = unit_of(type_units_, name, name, [this](Unit *of) {
@@ -3597,21 +3595,50 @@ class Lowerer : public Obj {
       refuse(cat(m_, {where, ": ", name, " is parameterized, and is written without its actual parameters (X.683 9.2)"}));
     if (std::string_view away = known_as(name).away; !away.empty() && away != name)
       throw NotAtHand{{cat(m_, {where, ": ", name, " is another name for ", away, ", whose module is not available"}), S(m_), S(m_)}};
-    unanswered(name, std::move(message));
+    unanswered(name, where, std::move(message));
   }
-  // `_unanswered`: the refusal of a reference that nothing answers: of its own kind (`NotAtHand`) where a module IMPORTS
-  // takes it from is not there to ask.
-  [[noreturn]] void unanswered(std::string_view name, S message) {
-    if (is_absent(name)) throw NotAtHand{{std::move(message), S(m_), S(m_)}};
+  // `_unanswered`: the refusal, at `where`, of a reference that nothing answers: `message` or, where it is one to another
+  // module, that this offers nothing by that name, or that it is not there to ask, which is a refusal of its own kind
+  // (`NotAtHand`).
+  [[noreturn]] void unanswered(std::string_view name, std::string_view where, S message) {
+    const std::size_t dot = name.rfind('.');
+    const bool direct = dot == std::string_view::npos;
+    V<std::string_view> listed(m_);
+    if (direct) listed = index->sources(name, m_);
+    else listed.push_back(name.substr(0, dot));
+    if (const std::optional<std::string_view> away = absent(name)) {
+      const bool imports = direct && std::find(listed.begin(), listed.end(), *away) != listed.end();
+      throw NotAtHand{{cat(m_, {where, ": ", repr_of(name, m_), imports ? " is imported from " : " is of ", *away,
+                                ", which is not available"}),
+                       S(m_), S(m_)}};
+    }
+    if (listed.size() == 1 && !maker(mod_ref(listed[0]), direct ? name : name.substr(dot + 1)))
+      refuse(cat(m_, {where, ": ", repr_of(name, m_), direct ? " is imported from " : " is of ", listed[0],
+                      ", which does not offer it"}));
     refuse(std::move(message));
   }
-  // `_is_absent`: whether a module that IMPORTS takes `name` from, or that `name` says itself, is not there to ask.
-  bool is_absent(std::string_view name) {
-    std::size_t dot = name.rfind('.');
-    if (dot != std::string_view::npos) return !mod_ref(name.substr(0, dot));
-    for (std::string_view module : index->listed(name))
-      if (!mod_ref(module)) return true;
-    return false;
+  // `_absent`: the module that is not there to ask what `name` is: one that IMPORTS takes it from, the one that `name` says
+  // itself, or one that either passes it on from (`maker`). None where each is at hand.
+  std::optional<std::string_view> absent(std::string_view name) {
+    const std::size_t dot = name.rfind('.');
+    const std::string_view plain = dot == std::string_view::npos ? name : name.substr(dot + 1);
+    V<std::string_view> from(m_);
+    if (dot != std::string_view::npos) from.push_back(name.substr(0, dot));
+    else from = index->sources(name, m_);
+    for (std::string_view asked : from) {
+      std::pmr::unordered_set<const Index *> seen(m_);
+      for (Env *at = imported;;) {
+        ModRef *const *held = at ? at->find(asked) : nullptr;
+        if (!held || !*held) return asked;
+        const Index *one = mod_index(*held);
+        if (!seen.insert(one).second || !one->exports(plain) || one->assigned(plain, Kinds::any())) break;
+        const V<std::string_view> sources = one->sources(plain, m_);
+        if (sources.size() != 1) break;
+        asked = sources[0];
+        at = mod_imports(*held);
+      }
+    }
+    return std::nullopt;
   }
 
   // --- names of other modules (X.680 13) -------------------------------------------------------------------------
@@ -3771,8 +3798,7 @@ class Lowerer : public Obj {
     if (x && x->k == A::DummyType) return type(x->c1, label);
     if (x && x->k == A::TypeRef) {
       if (const Ty *found = named_type(x)) return as_imported(found, x);
-      unknown(reference(x), label, cat(m_, {label, ": external reference ", x->s2, ".", x->s, " is not available",
-                                            mod_ref(x->s2) ? "" : "; pass the module in `imports`"}));
+      unknown(reference(x), label, cat(m_, {label, ": ", repr_of(reference(x), m_), " is no type of ", x->s2}));
     }
     if (x && x->k == A::ParameterizedRef) return as_imported(instantiate(x, label), x);
     if (x && x->k == A::Constrained) {
@@ -5166,6 +5192,8 @@ class Lowerer : public Obj {
       else content += cat(m_, {held.owner->called_, " ", key_of(held.node, m_)});
     }
     obj->key = sha16(content, m_);
+    // `_complete_at_hand`: held to X.681 in all that it says, whichever of its fields are used, but for what is out of reach.
+    later(action([this, obj] { at_hand(true, [&] { complete(obj); }); }));
     return obj;
   }
   // `_setting`: what `x` sets a field of `cls` to that is no type, nor has one for its type (X.681 11.7).
@@ -6069,7 +6097,8 @@ class Lowerer : public Obj {
     S name = reference(ref);
     Found found = parameterized_named(name);
     if (!found.first)
-      unanswered(name, cat(m_, {label, ": ", repr_of(name, m_),
+      unanswered(name, label,
+                 cat(m_, {label, ": ", repr_of(name, m_),
                                 " is referenced with actual parameters but is not a parameterized assignment of this "
                                 "module or of a module it imports (X.683 9.2)"}));
     asking(found.second, [&] { found.second->hold_template(found.first); });
@@ -6098,9 +6127,9 @@ class Lowerer : public Obj {
   // `unsure` is the first such one.
   bool may_be_template(std::string_view name, S &unsure) {
     if (is_template(name)) return true;
-    const bool absent = is_absent(name);
-    if (absent && unsure.empty()) unsure = name;
-    return absent;
+    const bool away = absent(name).has_value();
+    if (away && unsure.empty()) unsure = name;
+    return away;
   }
 
   // --- what a parameterized assignment is (X.683 8) ---------------------------------------------------------------

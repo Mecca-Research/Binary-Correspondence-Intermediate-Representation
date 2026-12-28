@@ -289,6 +289,24 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, PORT-9: a name of a module that is not there says so, and an object written in place is held to
+  all that it says, on both front ends** (`bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
+  - **Which module is missing.** Of the modules in the corpus that are refused, most need one that no source has. Read
+    alone, such a module was told of a type "'Far' is imported from Gone, which is not available", but of a value that it
+    was "neither an enumeration item … nor a value assigned in this module", of a class that it was never defined and of
+    an arc that it was not well known. Every use of a name is told the same now: the name, and the module that is not at
+    hand. A name that a module at hand passes on from it is followed there. A name that a module at hand does not have is
+    told as one that this module does not offer.
+  - **What no type uses.** `v INTEGER ::= far` refused the module, though no type of it used `v`, while an object that
+    no type uses was passed over. Values and encoding instructions are passed over too now, for what is not at hand and
+    for nothing else. They are read once all the modules that are lowered together have had their types read: a value's
+    need would be passed over otherwise that is also the need of another module's type.
+  - **An object in place.** `U ::= SEQUENCE { b C.&id ({ {1 IS Gone} }) }` was read, with Gone defined nowhere, for the
+    column of `&id` has no use for the type; under a name of its own the object was refused. An object written in place
+    is read whole now, as one with a name is (X.681 11.4). What it stands for counts for its module's size.
+  - **No module of the corpus is moved**: the census asks for the modules first. The faults are OB-119 to OB-130 and
+    OC-41 to OC-51; ten older rows moved with the code.
+
 - **2026-12-28 — IF-4, PORT-9: a module says itself how its types are written as JSON, on both front ends**
   (X.680 31.3 and 54, X.697 8 to 13; `bcir/asn1/{jer_instructions,jer,jer_plan,schema}.py`,
   `bcir/frontends/asn1/{ast,parser,printer,lower,corpus}.py`, `runtime/cpp/bcir_asn1_{parse,print,lower,model}`).

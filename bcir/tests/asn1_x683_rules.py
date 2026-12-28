@@ -1238,7 +1238,7 @@ REFERENCES = (
     (
         "9.4",
         "A ::= Gone.T {INTEGER}",
-        "'Gone.T' is referenced with actual parameters but is not a parameterized assignment",
+        "A: 'Gone.T' is of Gone, which is not available",
     ),
     (
         "9.5",

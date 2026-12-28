@@ -1863,11 +1863,13 @@ where it is used (RFC 5911), and a symbol no list names that exactly one importe
 (RFC 6960).
 
 A module read without one that it takes from (`compile_module` alone, `corpus.census(…, absent=True)`,
-`BCIR_AL_ABSENT`) is refused only where a type or a value needs what is missing, with its name. A class
-or an object that nothing uses is passed over, and so is a name in capitals that leads there, by
-whatever other names, for nothing at hand says whether it is a class's or a type's. Nor does anything
-say whether braces after such a name in an object are actual parameters (§9.2); an object that cannot be
-read otherwise needs what is missing.
+`BCIR_AL_ABSENT`) is refused only where a type needs what is missing, and is told the name and the module
+that is not there, be it named in IMPORTS or by a module at hand that passes the name on. A class, an
+object, a value or an encoding instruction that no type uses is passed over, and so is a name in capitals
+that leads there, by whatever other names, for nothing at hand says whether it is a class's or a type's.
+Nor does anything say whether braces after such a name in an object are actual parameters (§9.2); an
+object that cannot be read otherwise needs what is missing. A name that a module at hand does not have is
+another matter: it is refused as one that this module does not offer, whether a type needs it or not.
 
 ### 17.4 X.692 ECN — all three parts
 
