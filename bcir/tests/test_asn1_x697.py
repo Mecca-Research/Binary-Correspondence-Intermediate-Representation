@@ -177,6 +177,31 @@ def test_what_a_later_version_sent_is_written_again_however_deep_it_nests():
         assert _refusal(decode_jer, spaced, kind).offset == spaced.index(" 1")
 
 
+def test_an_addition_at_its_default_is_not_there_for_an_earlier_version():
+    """X.680 25.15 with X.697 27.3.4: a value that lacks a mandatory addition has none after it. One that has its
+    DEFAULT is not there, so that BASIC-JER writes none, which a version that does not know it would refuse; its own
+    version reads one that a sender wrote."""
+    root, first = "T ::= SEQUENCE { a INTEGER, d INTEGER DEFAULT 6", ", ..., b INTEGER"
+    early, late = (types(f"{root}{first}{more} }}")["T"] for more in ("", ", c INTEGER DEFAULT 5"))
+    for at, text, whole, given in (
+        ((), '{"a":1,"d":6}', '{"a":1,"d":6,"b":2}', '{"a":1,"d":6,"c":5}'),
+        ((Array(),), "[1,6,null,null]", "[1,6,2,null]", "[1,6,null,5]"),
+    ):
+        old, new = (JerInstructions().assign(kind, *at) for kind in (early, late))
+        for value, written in (
+            ({"a": 1, "d": 6, "c": 5}, text),
+            ({"a": 1, "d": 6, "b": 2, "c": 5}, whole),
+        ):
+            sent = encode_jer(late, value, rules=BASIC, instructions=new)
+            assert sent.decode() == written, (value, sent)
+            assert decode_jer(sent, late, rules=BASIC, instructions=new) == value
+            value.pop("c")
+            assert decode_jer(sent, early, rules=BASIC, instructions=old) == value
+        assert decode_jer(given, late, rules=BASIC, instructions=new) == {"a": 1, "d": 6, "c": 5}
+        said = _refusal(decode_jer, given, early, rules=BASIC, instructions=old)
+        assert "a later version is present without 'b'" in str(said), said
+
+
 def test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held():
     """What this version does not name is passed over, and the rest of the text is held to its spelling: with a blank
     before any octet that stands in no string, the text is another one of the same value."""

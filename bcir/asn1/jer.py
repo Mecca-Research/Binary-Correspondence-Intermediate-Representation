@@ -37,7 +37,7 @@ reach the encoder:
   fixed-size string of §24.2 and the `{"value", "length"}` object of §24.3;
 * §7.2.1 b)-d) — constraints on a real type's base, which choose between §23.3's JSON
   number and §23.4's `{"base10Value": …}` object for a base-10 value;
-* §7.2.1 e) — a contents constraint with CONTAINING but without ENCODED BY, which unlocks
+* §7.2.1 e) — a contents constraint that has CONTAINING and no ENCODED BY, which unlocks
   the `{"containing": …}` form of §24.4 and §25.4;
 * §7.2.1 f) — a contained subtype constraint whose constraining type carries one of those.
 
@@ -276,8 +276,7 @@ class Text:
                     else replacement
                 )
         for name, replacement in self.changes:
-            # §18.1.5: ALL "applies to all the enumeration items whose identifiers do not
-            # appear in this TEXT encoding instruction", so it is consulted second.
+            # §18.1.5: ALL is for the items that the instruction does not name, so it is asked last.
             if name == "ALL":
                 return apply_name_keyword(identifier, replacement)
         return identifier
@@ -297,8 +296,7 @@ class Not:
     category: type
 
 
-#: §9.7 — "the category of each encoding instruction is denoted by the name of the
-#: corresponding production", so the Python class *is* the category.
+#: §9.7 names the category of an instruction by its production, so the Python class *is* the category.
 _CATEGORIES = (Array, Base64, Name, ObjectAs, Text, Unwrapped)
 
 
@@ -590,8 +588,8 @@ def _hold_unwrapped(kind, opts: "_Opts") -> None:
         if not _is_a(of, Sequence, Set) or of.extensible:
             marked = " with an extension marker" if _is_a(of, Sequence, Set) else ""
             raise Asn1Error(
-                f"JER: 19.2.3 has two or more alternatives that produce a JSON object be sequence or "
-                f"set types without an extension marker; {alt.name!r} of {kind.name} is of "
+                f"JER: 19.2.3 has each of several alternatives that are JSON objects be a sequence or "
+                f"set type without an extension marker; {alt.name!r} of {kind.name} is of "
                 f"{_notation(of)}{marked}"
             )
     names = [(alt.name, *_told_by(resolve(alt.type), opts)) for alt in objects]
@@ -1159,13 +1157,17 @@ def _component_text(kind, comp: Component, value: dict, opts: "_Opts", node) -> 
     """The JSON text of one component of `value`, None for one that is left out: absent, or, in the
     canonical profile, at its DEFAULT. X.697 has no rule for that, and the profile follows X.690 §11.5
     (`JerRules`). A value that is its DEFAULT but for what a later version of its type names is another
-    value to that version, and is written."""
+    value to that version, and is written.
+
+    BASIC-JER leaves out an extension addition at its DEFAULT, which is not there (`additions_violation`).
+    With a mandatory addition before it absent, an earlier version, which does not know this one, would
+    refuse a text that has it (X.680 25.15)."""
     if comp.name not in value:
         if comp.optional or comp.has_default:
             return None
         raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
     item = value[comp.name]
-    left_out = opts.rules is JerRules.CANONICAL and holds_default(comp, item)
+    left_out = (opts.rules is JerRules.CANONICAL or comp.extension) and holds_default(comp, item)
     if left_out and node is None:  # JSON's null, which has nothing in it, or no JSON value
         return None
     later = opts.read and opts.read.later

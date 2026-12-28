@@ -14,6 +14,7 @@
   "bcir.tests.test_asn1_x697:test_a_value_that_the_canonical_rule_has_no_spelling_of_is_refused_where_it_stands",
   "bcir.tests.test_asn1_x697:test_what_a_later_version_sent_is_written_again_however_deep_it_nests",
   "bcir.tests.test_asn1_x697:test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
+  "bcir.tests.test_asn1_x697:test_an_addition_at_its_default_is_not_there_for_an_earlier_version",
   "bcir.tests.test_asn1_jer_bounds:test_hand_derived_bounds",
   "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json"
  ],
@@ -801,6 +802,34 @@
    "path": "bcir/asn1/jer.py",
    "old": "            todo += [part for member in item.members for part in member]\n",
    "new": "            todo += [inner for _name, inner in item.members]\n"
+  },
+  {
+   "label": "JR-113 an addition at its DEFAULT written by BASIC-JER, without a mandatory one before it too (X.680 25.15)",
+   "expects": "test_an_addition_at_its_default_is_not_there_for_an_earlier_version",
+   "path": "bcir/asn1/jer.py",
+   "old": "    left_out = (opts.rules is JerRules.CANONICAL or comp.extension) and holds_default(comp, item)\n",
+   "new": "    left_out = opts.rules is JerRules.CANONICAL and holds_default(comp, item)\n"
+  },
+  {
+   "label": "JR-114 a component of the root at its DEFAULT left out by BASIC-JER",
+   "expects": "test_an_addition_at_its_default_is_not_there_for_an_earlier_version",
+   "path": "bcir/asn1/jer.py",
+   "old": "    left_out = (opts.rules is JerRules.CANONICAL or comp.extension) and holds_default(comp, item)\n",
+   "new": "    left_out = holds_default(comp, item)\n"
+  },
+  {
+   "label": "JR-115 an open type whose type nothing tells read as octets (41)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "        raise error or _no_type(kind)\n",
+   "new": "        if error:\n            raise error\n        return b\"\"\n"
+  },
+  {
+   "label": "JR-116 an open type whose type nothing tells written as the digits of its octets (41)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    typed = typed_value(kind, value)\n    if typed is None:\n        raise _no_type(kind)\n",
+   "new": "    typed = typed_value(kind, value)\n    if typed is None:\n        return _string(value.hex().upper())\n"
   }
  ]
 }

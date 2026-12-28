@@ -12,6 +12,7 @@ that component, and `T/*` the element of a list.
 
 from __future__ import annotations
 
+import json
 from base64 import b64encode
 from decimal import Decimal
 from typing import NamedTuple
@@ -136,6 +137,169 @@ _KINDS = """T ::= CHOICE { n INTEGER, s UTF8String, b BOOLEAN, z NULL, l SEQUENC
 _NULLABLE = "C ::= CHOICE { i INTEGER, n NULL }"
 _SOME = "C (WITH COMPONENTS {..., n ABSENT})"
 _NULLABLE_BARE = (("C", Unwrapped()),)
+
+
+def _spread(text: str) -> str:
+    """The same JSON value with white space around each of its tokens."""
+    return json.dumps(json.loads(text), ensure_ascii=False, indent=4, separators=(" ,", " : "))
+
+
+_LOAN = """T ::= [APPLICATION 0] IMPLICIT SET { reader Person, shelf [0] VisibleString, ticket Ticket, taken [1] Day,
+      surety [2] Person, books [3] IMPLICIT SEQUENCE OF Book DEFAULT {} }
+    Book ::= SET { author Person, printed [0] Day }
+    Person ::= [APPLICATION 1] IMPLICIT SEQUENCE { given VisibleString, middle VisibleString, family VisibleString }
+    Ticket ::= [APPLICATION 2] IMPLICIT INTEGER
+    Day ::= [APPLICATION 3] IMPLICIT VisibleString"""
+_LENT = {
+    "reader": {"given": "Ada", "middle": "K", "family": "Lind"},
+    "shelf": "Maps",
+    "ticket": 51,
+    "taken": "20260917",
+    "surety": {"given": "Bo", "middle": "T", "family": "Lind"},
+    "books": [
+        {"author": {"given": "Cai", "middle": "T", "family": "Lind"}, "printed": "19571111"},
+        {"author": {"given": "Dia", "middle": "B", "family": "Moor"}, "printed": "19590717"},
+    ],
+}
+_LENT_TEXT = (
+    '{"reader":{"given":"Ada","middle":"K","family":"Lind"},"shelf":"Maps","ticket":51,"taken":"20260917",'
+    '"surety":{"given":"Bo","middle":"T","family":"Lind"},"books":['
+    '{"author":{"given":"Cai","middle":"T","family":"Lind"},"printed":"19571111"},'
+    '{"author":{"given":"Dia","middle":"B","family":"Moor"},"printed":"19590717"}]}'
+)
+# The same record with each of the six instructions in it.
+_TOLD = """T ::= SET { reader Person, shelf VisibleString, ticket INTEGER, taken Day, surety Person,
+      as ENUMERATED { member, visitor }, books SEQUENCE OF Book DEFAULT {}, way Way, seal OCTET STRING, fines Fines }
+    Book ::= SET { author Person, printed Day }
+    Person ::= SEQUENCE { given VisibleString, middle VisibleString, family VisibleString }
+    Day ::= VisibleString (SIZE (8))
+    Way ::= CHOICE { foot ENUMERATED { walks, runs }, bus Line, other INTEGER }
+    Line ::= SEQUENCE { number UTF8String, stop UTF8String }
+    Fines ::= SET OF SEQUENCE { year VisibleString, cents INTEGER }"""
+_TOLD_AT = (
+    ("Person", Array()),
+    ("Line", Array()),
+    ("T.taken", Name("taken on")),
+    ("T.surety", Name("vouched for by")),
+    ("T.way", Name("came by")),
+    ("Book.printed", Name("printed on")),
+    ("T/as", Text((("member", "#"), ("visitor", "@")))),
+    ("Way", Unwrapped()),
+    ("T/seal", Base64()),
+    ("Fines", ObjectAs()),
+)
+_TOLD_VALUE = {
+    **_LENT,
+    "as": 0,
+    "way": ("bus", {"number": "12", "stop": "Quay"}),
+    "seal": bytes.fromhex("0102030405FFEE88AACC"),
+    "fines": [{"year": "2025", "cents": 40}, {"year": "2026", "cents": 0}],
+}
+_TOLD_TEXT = (
+    '{"reader":["Ada","K","Lind"],"shelf":"Maps","ticket":51,"taken on":"20260917","vouched for by":["Bo","T","Lind"],'
+    '"as":"#","books":[{"author":["Cai","T","Lind"],"printed on":"19571111"},'
+    '{"author":["Dia","B","Moor"],"printed on":"19590717"}],"came by":["12","Quay"],"seal":"AQIDBAX/7oiqzA==",'
+    '"fines":{"2025":40,"2026":0}}'
+)
+
+_TENTH = "REAL (0 | WITH COMPONENTS { mantissa (-32768..32767), base (10), exponent (-38..38) })"
+_MARKED = f"T ::= SEQUENCE {{ depth {_TENTH}, mark Mark, ... }}"
+_MARK = "Mark ::= SEQUENCE { buoy INTEGER OPTIONAL, lit BOOLEAN, note UTF8String }"
+_MARK_AT = (("Mark.buoy", Name("_1_")), ("Mark.lit", Name("_2_")), ("Mark.note", Name("_3_")))
+_MARKED_AS = {"depth": Decimal("-3.1415"), "mark": {"lit": True, "note": "Hej"}}
+_TALLY = "T ::= SET OF SEQUENCE { key UTF8String, tally SEQUENCE { sum INTEGER, shut BOOLEAN OPTIONAL } }"
+_TALLIED = [
+    {"key": "AB", "tally": {"sum": 4515, "shut": False}},
+    {"key": "JH", "tally": {"sum": 916}},
+    {"key": "XD", "tally": {"sum": -3716, "shut": True}},
+]
+_COINS = "T ::= ENUMERATED { half-crown, penny }"
+_CAPITALS, _UPPER = (
+    Text((("ALL", word),)) for word in (NameKeyword.CAPITALIZED, NameKeyword.UPPERCASED)
+)
+_SEEN = "T ::= CHOICE { heard SEQUENCE { far BOOLEAN }, seen UniversalString }"
+_ANY = """T ::= CHOICE { whole INTEGER, none NULL, flag BOOLEAN, words UTF8String, many SEQUENCE OF INTEGER,
+      state SEQUENCE { w ENUMERATED { on } OPTIONAL } }"""
+_TWINS = """T ::= CHOICE { bill SEQUENCE { sum INTEGER, paid BOOLEAN, late BOOLEAN OPTIONAL },
+      fine SEQUENCE { sum INTEGER, paid BOOLEAN OPTIONAL, late BOOLEAN } }"""
+
+_TOLD_ONE = """T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }
+    CL ::= CLASS { &id INTEGER UNIQUE, &V } WITH SYNTAX { ID &id IS &V }
+    S CL ::= { {ID 1 IS INTEGER} | {ID 2 IS SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }} }"""
+
+#: What the examples of Annexes A and B show, each with a type and a value of our own that are built as theirs are.
+EXAMPLES = (
+    Row("A.3", _LOAN, _LENT, _LENT_TEXT, (_spread(_LENT_TEXT), _LENT_TEXT.replace(':"M', ':"\\u004d')), (
+        (_LENT_TEXT.replace('{"author":{"given":"Dia"', '{author:{"given":"Dia"'), "ECMA-404"),
+        (_LENT_TEXT.replace('"ticket":51', '"ticket":"51"'), "a JSON number (21)"),
+    )),
+    Row("A.3", _LOAN, {**_LENT, "books": []}, _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + "}", (
+        _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + ',"books":[]}',
+        _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + ',"books":null}',
+    )),
+    Row("B.3", _TOLD, _TOLD_VALUE, _TOLD_TEXT, (_spread(_TOLD_TEXT),), (
+        (_TOLD_TEXT.replace('"#"', '"member"'), "not an enumeration identifier"),
+        (_TOLD_TEXT.replace('"taken on"', '"taken"'), "matches no component"),
+        (_TOLD_TEXT.replace('["12","Quay"]', '{"bus":["12","Quay"]}'), "produces a JSON object (31.2)"),
+        (_TOLD_TEXT.replace('["Ada","K","Lind"]', '{"given":"Ada","middle":"K","family":"Lind"}'), "a JSON array (27.2.1)"),
+        (_TOLD_TEXT.replace('{"2025":40,"2026":0}', '[{"year":"2025","cents":40}]'), "a JSON object (30.3.1)"),
+        (_TOLD_TEXT.replace("AQIDBAX/7oiqzA==", "0102030405FFEE88AACC!"), "is not Base64"),
+    ), _TOLD_AT),
+    Row("A.4", f"T ::= {_TENTH}", Decimal("14.56"), "14.56", ("0.145600e2", "1456e-2", "14.560"), (
+        ('{"base10Value":14.56}', "every number of this type is base 10"),
+        ('"NaN"', "NOT-A-NUMBER is no value of"),
+    )),
+    *(
+        Row("A.4", f"T ::= {kind}", "Mixed 90(/)", '"Mixed 90(/)"', ('"Mixed 90(\\/)"', '"\\u004dixed 90(/)"'))
+        for kind in ("VisibleString", "IA5String", "BMPString", "UTF8String", "UniversalString", "PrintableString")
+    ),
+    Row("A.4", "T ::= DATE-TIME", "2026-12-28T23:59:59", '"2026-12-28T23:59:59"', (), (
+        ('"2026-12-28T25:59:59"', "DATE-TIME"),  # a TIME value is refused by name (`NO_VALUE`)
+    )),
+    Row("A.4", "T ::= SEQUENCE (SIZE (1..16)) OF INTEGER", [1, 2, 3], "[1,2,3]", (" [ 1 , 2 , 3 ] ",)),
+    Row("A.4", f"{_MARKED}\n{_MARK}", _MARKED_AS, '{"depth":-3.1415,"mark":{"lit":true,"note":"Hej"}}',
+        ('{"mark":{"note":"Hej","lit":true},"depth":-31415e-4}',)),
+    Row("B.4", f"{_MARKED}\n{_MARK}", _MARKED_AS, '[-3.1415,{"_2_":true,"_3_":"Hej"}]',
+        ('[-3.1415,{"_3_":"Hej","_1_":null,"_2_":true}]',), (
+        ('[-3.1415,{"_3_":"Hej","lit":true}]', "matches no component"),
+    ), (("T", Array()), *_MARK_AT)),
+    Row("B.4", _COINS, 0, '"Half-crown"', (), (('"half-crown"', "not an enumeration identifier"),), (("T", _CAPITALS),)),
+    Row("B.4", _COINS, 0, '"HALF-CROWN"', (), (('"Half-crown"', "not an enumeration identifier"),),
+        (("T", _CAPITALS), ("T", _UPPER))),
+    Row("B.4", _COINS, 0, '"half-crown"', (), (('"Half-crown"', "not an enumeration identifier"),),
+        (("T", _CAPITALS), ("T", Not(Text)))),
+    Row("B.4", _TALLY, _TALLIED, '[{"key":"AB","tally":{"sum":4515,"shut":false}},{"key":"JH","tally":{"sum":916}},'
+        '{"key":"XD","tally":{"sum":-3716,"shut":true}}]',
+        ('[{"tally":{"sum":916,"shut":null},"key":"JH"},{"key":"XD","tally":{"sum":-3716,"shut":true}},'
+         '{"key":"AB","tally":{"sum":4515,"shut":false}}]',)),
+    Row("B.4", _TALLY, _TALLIED, '{"AB":{"sum":4515,"shut":false},"JH":{"sum":916},"XD":{"sum":-3716,"shut":true}}',
+        ('{"XD":{"shut":true,"sum":-3716},"AB":{"sum":4515,"shut":false},"JH":{"sum":916,"shut":null}}',), (
+        # The annex prints each pair of its map as an object, which no JSON object has for a member (30.3.1).
+        ('{{"AB":{"sum":4515,"shut":false}},{"JH":{"sum":916}}}', "ECMA-404"),
+    ), _MAP),
+    Row("B.5", _SEEN, ("seen", "vole"), '{"seen":"vole"}', (), (('"vole"', "a JSON object (31.3.1)"),)),
+    Row("B.5", _SEEN, ("seen", "vole"), '"vole"', (), (('{"seen":"vole"}', "matches no component"),), _BARE),
+    *(
+        Row("B.5", _ANY, value, text, (f"{text} ",), (("1.5", "no fractional part"),), _BARE)
+        for value, text in (
+            (("whole", 14), "14"),
+            (("none", NULL), "null"),
+            (("flag", True), "true"),
+            (("words", "X.6"), '"X.6"'),
+            (("many", [-13, 16]), "[-13,16]"),
+            (("state", {"w": 0}), '{"w":"on"}'),
+        )
+    ),
+    Row("B.5", _TWINS, ("bill", {"sum": 77, "paid": False}), '{"bill":{"sum":77,"paid":false}}',
+        ('{"bill":{"sum":77,"late":null,"paid":false}}',)),
+    Row("B.5", _TWINS, ("fine", {"sum": 154, "paid": True, "late": False}),
+        '{"fine":{"sum":154,"paid":true,"late":false}}'),
+    Row("B.5", _TWINS, ("bill", {"sum": 77, "paid": False}), '{"sum":77,"paid":false}', (), (),
+        (*_BARE, ("T/fine", Array()))),
+    Row("B.5", _TWINS, ("fine", {"sum": 154, "paid": True, "late": False}), "[154,true,false]", (), (
+        ("[154,true]", "mandatory component 'late' is missing"),
+    ), (*_BARE, ("T/fine", Array()))),
+)  # fmt: skip
 
 
 ROWS = (
@@ -604,6 +768,29 @@ ROWS = (
         ('{"up":{"a":1}}', "not an enumeration identifier"),
     ), _MAP),
     Row("30.3.1", "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER }", [], "{}", (), (("[]", "a JSON object"),), _MAP),
+    # 41: the JSON of the value in it, of the type that a component beside it tells, wherever that comes; and no
+    # octets of it. X.697 does not name INSTANCE OF, which has the JSON of its SEQUENCE (X.681 C.7).
+    Row("41", _TOLD_ONE, {"i": 1, "v": Contained(5)}, '{"i":1,"v":5}', ('{"v":5,"i":1}',), (
+        ('{"i":1,"v":true}', "a JSON number (21)"),
+        ('{"i":1,"v":"020105"}', "a JSON number (21)"),
+        ('{"i":1,"v":{"INTEGER":5}}', "a JSON number (21)"),
+        ('{"i":3,"v":5}', "41 encodes an open type AS"),
+        ('{"v":5}', "mandatory component 'i' is missing"),
+    )),
+    Row("41", _TOLD_ONE, {"i": 2, "v": Contained({"a": 5})}, '{"i":2,"v":{"a":5}}', (
+        '{"v":{"b":null,"a":5},"i":2}',
+    ), (
+        ('{"i":2,"v":5}', "a JSON object"),
+        ('{"i":2,"v":{"a":5,"b":7}}', "true or false (20)"),
+    )),
+    Row("41", "T ::= INSTANCE OF CL ({S})\nCL ::= TYPE-IDENTIFIER\nS CL ::= { {INTEGER IDENTIFIED BY {1 2 3}} }",
+        {"type-id": Oid((1, 2, 3)), "value": Contained(5)}, '{"type-id":"1.2.3","value":5}', (
+        '{"value":5,"type-id":"iso.member-body.3"}',
+    ), (
+        ('{"type-id":"1.2.4","value":5}', "41 encodes an open type AS"),
+        ('{"type-id":"1.2.3","value":"020105"}', "a JSON number (21)"),
+    )),
+    *EXAMPLES,
 )  # fmt: skip
 
 _D = "D ::= SEQUENCE { a INTEGER, ... }"
@@ -709,6 +896,11 @@ NO_VALUE = (
         {"identification": ("fixed", NULL), "data-value": b"", "data-value-descriptor": "a"},
         "unknown component(s) ['data-value-descriptor']",
     ),
+    # 41: octets are an open type's value where a component tells their type, and are of that type.
+    NoValue("41", _TOLD_ONE, {"i": 3, "v": b"\x02\x01\x05"}, "41 encodes an open type AS"),
+    NoValue("41", _TOLD_ONE, {"i": 1, "v": b"\x01\x01\xff"}, "expected INTEGER"),
+    # 40: the values of TIME are those of property settings, which no rail of BCIR has.
+    NoValue("40", "T ::= TIME", "2026-12-28T23:59:59", "built from X.680 38 property settings"),
     # What JER sees of a REAL's constraint tells its JSON (23.1), and a value that it leaves out has that of another.
     NoValue("23.1.4", _TEN, 14.5, "is not base 10"),
     NoValue("23.1.4", _TEN, float("inf"), "PLUS-INFINITY is no value of"),
@@ -874,6 +1066,9 @@ SCHEMAS = (
             ("SEQUENCE { p INTEGER }", "SET OF SEQUENCE { k UTF8String, v INTEGER }", (("T/b", ObjectAs()),),
              "'b' of T is of SET OF"),
             ("SEQUENCE { p INTEGER }", "EMBEDDED PDV", (), "'b' of T is of EMBEDDED PDV"),
+            # B.5: each has all the names of the other, in a component that may be absent there.
+            ("SEQUENCE { p INTEGER, q NULL, r NULL OPTIONAL }", "SEQUENCE { p INTEGER, q NULL OPTIONAL, r NULL }", (),
+             "have no such one"),
         )
     ),
     # 19.2.4: what this version does not know the JSON of.

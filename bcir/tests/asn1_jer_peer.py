@@ -707,12 +707,21 @@ class Peer:
             value = canonical_time(universal, value)
         return string(value)
 
-    def _part(self, member, value: dict, rng) -> str | None:
-        """The text of a component, None where the text has none: it is absent, or at its DEFAULT and left out."""
+    def _part(self, node, member, value: dict, rng) -> str | None:
+        """The text of a component, None where the text has none: it is absent, or at its DEFAULT and left out. An
+        addition at its DEFAULT is left out where the value lacks a mandatory one before it, which an earlier version
+        would miss (X.680 25.15)."""
         if member.id not in value:
             return None
-        if self._at_default(member, value[member.id]) and (not rng or rng.random() < 0.5):
-            return None
+        if self._at_default(member, value[member.id]):
+            before = range(0 if member.addition is None else member.addition + 1)
+            if node.kind == "set":
+                before = before[-1:]
+            lacking = any(
+                m.addition in before and m.mandatory and m.id not in value for m in node.members
+            )
+            if not rng or lacking or rng.random() < 0.5:
+                return None
         return self.text(member.at, value[member.id], rng)
 
     def _text_sequence(self, node, value, rng):
@@ -720,7 +729,7 @@ class Peer:
         for member in node.members:
             if member.index == node.later:
                 members, later = members + later, []
-            text = self._part(member, value, rng)
+            text = self._part(node, member, value, rng)
             if text is None and rng and member.null_absent and rng.random() < 0.3:
                 text = "null"  # 27.3.4
             if text is not None:
@@ -733,7 +742,7 @@ class Peer:
 
     def _text_array(self, node, value, rng):
         ordered = sorted(node.members, key=lambda member: member.place)
-        elements = [self._part(member, value, rng) or "null" for member in ordered]  # 27.2.1
+        elements = [self._part(node, member, value, rng) or "null" for member in ordered]  # 27.2.1
         elements += map(spelt, _later(value))
         while elements and elements[-1] == "null" and not (rng and rng.random() < 0.5):  # 27.2.2
             elements.pop()
