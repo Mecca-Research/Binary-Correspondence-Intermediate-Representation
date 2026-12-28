@@ -467,8 +467,8 @@ class ContentsConstraintNode:
 class UserDefinedConstraintNode:
     """X.682 §9 `CONSTRAINED BY { ... }`.
 
-    §9 NOTE 1 calls this "a special form of ASN.1 comment": it is explicitly not fully
-    machine-processable, and X.691 §10.3.3 makes it not PER-visible. So it is RECORDED and
+    §9 NOTE 1 takes this for a comment of a kind: no tool can hold a value to it by
+    itself, and X.691 §10.3.3 makes it not PER-visible. So it is RECORDED and
     never consulted by an encoder -- keeping it is what lets a module round-trip through the
     printer without the front-end having silently deleted part of the author's intent.
 
@@ -484,7 +484,7 @@ class TableConstraintNode:
     """X.682 §10.3 `({ObjectSet})` / §10.7 `({ObjectSet}{@a,@.b})`.
 
     `at_notations` is empty for a SimpleTableConstraint. Each entry is the raw AtNotation
-    text (`@errorCategory`, `@.errorCode`, `@...errorId`), kept verbatim because §10.10's
+    text (`@desk`, `@.number`, `@...notice`), kept verbatim because §10.10's
     level counting is positional and re-deriving it from a parsed form would lose the dots.
     """
 
@@ -532,7 +532,7 @@ class PreLowered:
     payload: object = field(compare=False, hash=False)
     key: str = ""
     tag: tuple | None = None
-    #: The type reference a type actual was written as (X.680 26.10).
+    #: The type reference a type actual was written as, under its tags and constraints.
     reference: str | None = None
     #: The type that governs the dummy of a value, whose values map to the type it is used for (X.680
     #: C.6.1); no part of what the value is.
@@ -612,9 +612,9 @@ class ComponentsOf:
 class ExtensionMarker:
     """`...` in a component list (§25.1): the extension root ends here.
 
-    A SECOND marker closes an "extension marker pair": X.691 §19.9 NOTE 2 makes components
-    written after it part of the extension ROOT again, "encoded as if they were defined
-    immediately before the extension marker pair".
+    A SECOND marker closes an "extension marker pair": components written after it are of the
+    extension ROOT again, and are encoded where they would be if they stood before the first
+    (X.691 §19.9 NOTE 2).
     """
 
 

@@ -8,10 +8,9 @@ non-ASCII digit never reaches `int()` there; `decode_utctime` refuses `١٢٣٤�
 the ASCII decode and never consults its `\\d` regex. In a text rail there is no such earlier
 gate, and `str.isdigit()`, `re`'s `\\d` and `int()` are all Unicode-aware.
 
-X.680 does not leave this open to interpretation. §12.26 spells an arc out as "an
-arbitrarily long sequence of ISO/IEC 10646 characters **in the range 0 (DIGIT ZERO) to 9
-(DIGIT NINE)**", and adds that it "shall not commence with a 0 (DIGIT ZERO) character unless
-it has only a single character".
+X.680 does not leave this open to interpretation. §12.26 names the characters of an arc one
+by one, **DIGIT ZERO to DIGIT NINE** of ISO/IEC 10646 and no other, and lets a zero stand
+first only where it stands alone.
 
   * X.680 §19.9  — `<S>٤٢</S>` decoded to the INTEGER 42 (`str.isdigit()`).
   * X.680 §12.9  — the same for a realnumber.
@@ -38,6 +37,7 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal
+from functools import partial
 
 from bcir.asn1 import admit, tool
 from bcir.asn1.encode_plan import compile_encode_plan
@@ -53,7 +53,7 @@ from bcir.asn1.values import (
     is_restricted_string,
     text_violation,
 )
-from bcir.asn1.xer import XerRules, decode_xer, encode_xer
+from bcir.asn1.xer import XerRules, decode_xer, encode_xer, escape_xmlcstring
 
 #: ARABIC-INDIC DIGIT ZERO..NINE (U+0660..U+0669) and FULLWIDTH DIGIT ZERO..NINE
 #: (U+FF10..U+FF19). Both answer True to `str.isdigit()`; neither is in X.680's range.
@@ -117,8 +117,7 @@ def test_xer_numbers_are_spelled_with_ascii_digits() -> None:
             f"{family} digits as an XER REAL",
         )
 
-    # The leading-zero rule `_parse_integer` already had must not have regressed.
-    assert "leading zero" in _refused(
+    assert "XMLSignedNumber" in _refused(
         lambda: _xer("0042", Universal.INTEGER, "INTEGER"), "an XER INTEGER with a leading zero"
     )
 
@@ -166,7 +165,7 @@ def test_the_xer_numeric_escape_is_x680s_escape_and_not_pythons_int() -> None:
         ("&#x0x41;", "a second 0x prefix, which int(s, 16) strips"),
         ("&#-65;", "a MINUS SIGN"),
     ):
-        assert "numeric escape" in _refused(
+        assert "12.15.8" in _refused(
             lambda e=escape: _xer(e, text, "UTF8String"), f"{why} in a numeric escape"
         )
 
@@ -225,6 +224,27 @@ def test_the_text_rails_still_round_trip_everything_they_encode() -> None:
     # number, and that distinction is the entire point of the fix.
     text = Primitive(Universal.UTF8_STRING, "UTF8String")
     assert decode_xer(encode_xer(text, "٤٢", name="S"), text, name="S") == "٤٢"
+
+
+def test_a_number_too_long_to_write_is_refused_by_the_rails_own_error() -> None:
+    """DER brings a number of any length, and Python writes none of more than 4,300 digits: a value that a rail has no
+    text of is refused as such, one of an enumeration that has no such item too, whose number is only in the refusal."""
+    long = b"\x82\x07\xd0\x01" + bytes(1999)
+    integer = Primitive(Universal.INTEGER, "INTEGER")
+    listed = Primitive(
+        Universal.ENUMERATED, "ENUMERATED", enumeration=(("one", 1),), enum_extensible=True
+    )
+    rails = {rule: partial(tool.encode, rule=rule) for rule in ("xer", "cxer", "jer", "cjer")}
+    rails["GSER"] = encode_gser
+    for kind, octets in ((integer, b"\x02" + long), (listed, b"\x0a" + long)):
+        value = tool.decode(kind, octets, "der")
+        assert value == 1 << 8 * 1999, kind
+        for name, write in rails.items():
+            said = _refused(partial(write, kind, value), f"{name} of {kind.name}")
+            assert "digits)" in said, (kind.name, name, said)
+    for name, write in rails.items():
+        said = _refused(partial(write, listed, 7), name)
+        assert "7 names no enumeration item" in said or name == "GSER" and "7 is no value" in said
 
 
 # --- the characters of a string, and the instant of a time -----------------------------------
@@ -289,8 +309,9 @@ def test_a_rule_of_text_writes_the_characters_that_the_octet_rules_have() -> Non
 
 
 def test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have() -> None:
-    """The same of a peer's document, written here by hand: a JSON escape and an XML numeric escape
-    can name any character, and even half of a surrogate pair, which is none."""
+    """The same of a peer's document, written here by hand: a JSON escape can name any character, and even
+    half of a surrogate pair, which is none. An XML numeric escape can name those alone that may stand as
+    themselves (X.680 12.15.8), and a control character is an element (12.15.5)."""
     for universal in _STRING_TYPES:
         kind = Primitive(universal, "S")
         for character in _EDGES:
@@ -298,9 +319,13 @@ def test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have() -> None
             if universal not in _AS_OCTETS:
                 took = _takes(decode_jer, json.dumps(character), kind, rules=JerRules.BASIC)
                 assert took is want, where
+            control = character < " " and character not in "\t\n\r"
             escaped = f"<S>&#{ord(character)};</S>"
             took = _takes(decode_xer, escaped, kind, rules=XerRules.BASIC, name="S")
-            assert took is want, where
+            assert took is (want and not control and character not in _NOT_IN_XML), where
+            if control:
+                element = f"<S>{escape_xmlcstring(character)}</S>"
+                assert _takes(decode_xer, element, kind, name="S") is want, where
             if not 0xD800 <= ord(character) <= 0xDFFF:  # a surrogate has no UTF-8
                 assert _takes(decode_gser, f'"{character}"'.encode(), kind) is want, where
 

@@ -2024,16 +2024,7 @@ UNREAD = (
         "T ::= GeneralizedTime (VisibleString)",
         "not a subtype of GeneralizedTime (X.680 51.3)",
     ),
-    # one time written in two ways, in a DEFAULT with parts or in a constraint within a constraint
-    (
-        "C.3.2.5 f",
-        """S ::= SEQUENCE { t GeneralizedTime }
-A ::= SEQUENCE { s S DEFAULT {t "20260101120000.50Z"} }
-B ::= SEQUENCE { s S DEFAULT {t "20260101120000.5Z"} }
-a A ::= {}
-T ::= SEQUENCE { x B DEFAULT a }""",
-        "T.x: 'a' is a value of A, which is none of B: the two definitions are apart at s (X.680 C.6.1)",
-    ),
+    # one time written in two ways in a constraint within a constraint
     (
         "C.3.2.5 f",
         """S ::= SEQUENCE { t GeneralizedTime }
@@ -2240,6 +2231,8 @@ DEFINITIONS = (
     ("C.3.2.5 d", _AUTO, "SEQUENCE { s OCTET STRING DEFAULT 'A B'H }", "SEQUENCE { s OCTET STRING DEFAULT 'AB'H }", "{}", None),
     ("C.3.2.5 e", _AUTO, "SEQUENCE { r REAL DEFAULT {mantissa 4, base 2, exponent 0} }", "SEQUENCE { r REAL DEFAULT {mantissa 1, base 2, exponent 2} }", "{}", None),
     ("C.3.2.5 f", _AUTO, 'SEQUENCE { t GeneralizedTime DEFAULT "20260101120000.50Z" }', 'SEQUENCE { t GeneralizedTime DEFAULT "20260101120000.5Z" }', "{}", None),
+    ("C.3.2.5 f", _AUTO, 'SEQUENCE { s S DEFAULT {t "20260101120000.50Z"} }', 'SEQUENCE { s S DEFAULT {t "20260101120000.5Z"} }', "{}", None, "S ::= SEQUENCE { t GeneralizedTime }"),
+    ("C.3.2.5 f", _AUTO, 'SEQUENCE { s S DEFAULT {t "20260101120000.50Z"} }', 'SEQUENCE { s S DEFAULT {t "20260101120000Z"} }', "{}", "s", "S ::= SEQUENCE { t GeneralizedTime }"),
     ("C.3.2.5 g", _AUTO, "SEQUENCE { s UTF8String DEFAULT {0, 0, 0, 97} }", 'SEQUENCE { s UTF8String DEFAULT "a" }', "{}", None),
     ("C.3.2.6", _AUTO, "SEQUENCE { r REAL DEFAULT 1.50 }", "SEQUENCE { r REAL DEFAULT {mantissa 15, base 10, exponent -1} }", "{}", None),
     ("C.3.2.6", _AUTO, "SEQUENCE { r REAL DEFAULT 2 }", "SEQUENCE { r REAL DEFAULT {mantissa 1, base 2, exponent 1} }", "{}", "r"),

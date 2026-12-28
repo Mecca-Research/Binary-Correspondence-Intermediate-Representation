@@ -224,6 +224,11 @@ def _value(v) -> str:
     return f"{type(v).__name__}:{v}" if own else type(v).__name__
 
 
+def _said(name: str | None) -> str:
+    """What something is called, where the notation says that."""
+    return f"{name} " if name else ""
+
+
 def _shape(kind) -> str:
     return _Shapes().shape(kind)
 
@@ -315,10 +320,14 @@ class _Shapes:
         return out
 
     def _rows(self, table) -> str:
-        cells = (
-            ";".join(f"{f}={self._cell(v)}" for f, v in sorted(row.items())) for row in table.rows
-        )
-        return f"{{{'|'.join(sorted(cells))}}}"
+        rows = []
+        for row in table.rows:
+            names = (
+                row.names
+            )  # what each type is written as in the object, which names a value of it in XER
+            cells = (f"{f}={_said(names.get(f))}{self._cell(v)}" for f, v in sorted(row.items()))
+            rows.append(";".join(cells))
+        return f"{{{'|'.join(sorted(rows))}}}"
 
     def _related(self, of, field: str, table) -> str:
         """What an open type, or the `Relation` of a value field, is related to and by which table
@@ -395,14 +404,16 @@ class _Shapes:
             # X.682 11: a contents constraint is the type's, not a subtype's, so it is no part of
             # `constraint` -- without these two, `OCTET STRING (CONTAINING T)` and a bare `OCTET
             # STRING` had one inventory, and a CONTAINING type read wrong was invisible here.
-            contains = "" if kind.contains is None else f"<{self._sub(kind.contains)}>"
+            contains = ""
+            if kind.contains is not None:
+                contains = f"<{_said(kind.reference)}{self._sub(kind.contains)}>"
             arcs = kind.encoded_by
             encoded = (
                 "" if arcs is None else self.part(arcs, lambda: "/" + ".".join(map(str, arcs)))
             )
             return f"{head}U{int(kind.universal)}{enum}{contains}{encoded}"
         if isinstance(kind, (s.SequenceOf, s.SetOf)):
-            named = "".join(f"{name} " for name in (kind.identifier, kind.reference) if name)
+            named = _said(kind.identifier) + _said(kind.reference)
             return f"{head}of({named}{self._sub(kind.element)})"
         if isinstance(kind, s.OpenType):
             field = (kind.field or "") + (f"={kind.value_field}" if kind.value_field else "")

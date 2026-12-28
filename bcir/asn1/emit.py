@@ -348,7 +348,7 @@ def _emit_x690_untagged(node: EncodeNode, reader: _Reader, *, indefinite: bool) 
         content = bytearray()
         if kind == "sequence":
             for member in node.members:
-                # X.690 §11 is titled "Restrictions on BER employed by both CER and DER", so
+                # X.690 §11 restricts what CER and DER take of BER, and not BER itself, so
                 # §11.5's ban on encoding a component equal to its default binds DER and
                 # leaves BER free. That is the same seam §8.1.3.6 opens for the length form,
                 # and it is why the two candidates are not aliases.

@@ -413,8 +413,8 @@
       "label": "IF4-E5 cgen admitting month 13",
       "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
       "path": "bcir/asn1/cgen.py",
-      "old": "  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;\n",
-      "new": "  if (mo < 1u || mo > 13u || d < 1u || d > days[(mo - 1u) % 12u]) return 0;\n"
+      "old": "  if (mo < 1u || mo > 12u || d < 1u || d > P_days_in(year, mo)) return 0;\n",
+      "new": "  if (mo < 1u || mo > 13u || d < 1u || d > P_days_in(year, (mo - 1u) % 12u + 1u)) return 0;\n"
     },
     {
       "label": "IF4-E6 cgen admitting a trailing fractional zero",
@@ -448,15 +448,15 @@
       "label": "IF4-E10 XER reading a time unchecked",
       "expects": "test_every_rail_holds_a_time_to_one_calendar",
       "path": "bcir/asn1/xer.py",
-      "old": "        body = _hold_notation(kind, reader.read_plain_text(name))\n",
-      "new": "        body = reader.read_plain_text(name)\n"
+      "old": "        text = _hold_notation(kind, _string(node, kind))\n",
+      "new": "        text = _string(node, kind)\n        text = text if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME) else _hold_notation(kind, text)\n"
     },
     {
       "label": "IF4-E11 JER reading a time unchecked",
       "expects": "test_every_rail_holds_a_time_to_one_calendar",
       "path": "bcir/asn1/jer.py",
-      "old": "        return _time_text(kind, _want(node, str, kind, \"a JSON string\", \"40\"), JerRules.BASIC)\n",
-      "new": "        return _want(node, str, kind, \"a JSON string\", \"40\")\n"
+      "old": "        return _time_text(kind, text, JerRules.BASIC)\n",
+      "new": "        return text\n"
     },
     {
       "label": "IF4-E12 the constraint checker and the codecs on two calendars",
@@ -874,15 +874,15 @@
     {
       "label": "IF4-I7 XER writing arcs it does not hold to the type",
       "path": "bcir/asn1/xer.py",
-      "old": "    problem = oid_violation(arcs, relative=kind.universal == Universal.RELATIVE_OID)\n    if problem:\n        raise Asn1Error(f\"{kind.name}: {problem}\")\n",
-      "new": "",
+      "old": "    _hold_arcs(kind, arcs)\n    return \".\".join(",
+      "new": "    return \".\".join(",
       "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
     },
     {
       "label": "IF4-I8 XER reading arcs it does not hold to the type",
       "path": "bcir/asn1/xer.py",
-      "old": "            raise reader.error(f\"{kind.name}: {problem}\")\n        return (Oid",
-      "new": "            pass\n        return (Oid",
+      "old": "        _hold_arcs(kind, arcs)\n        # An `Oid`",
+      "new": "        # An `Oid`",
       "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
     },
     {

@@ -1,18 +1,25 @@
-"""DATE, TIME-OF-DAY, DATE-TIME, DURATION, OID-IRI and RELATIVE-OID-IRI on every rail.
+"""DATE, TIME-OF-DAY, DATE-TIME, DURATION, OID-IRI and RELATIVE-OID-IRI on every rail, and what the
+canonical rules make of every text of a GeneralizedTime, a UTCTime and a DURATION.
 
 X.690 8.21, 8.22 and 8.26, X.691 26, 27 and 32 and X.696 23, 24 and 29 (02/2021) encode them, and the
 octets below are worked by hand from the first two (`test_asn1_x696` has OER's). PER writes a time as the SEQUENCE of small integers its row of
 X.691's Table 2 names, so a peer can write component values that no time has, and those are refused
 one by one. TIME itself is refused by name everywhere: which encoding a value of it takes is said by
 the property settings of X.680 38, which this compiler does not model.
+
+An instant has as many texts as there are clocks and accuracies to write it by (X.680 46.3, 47.3), and
+X.690 11.7 and 11.8 have one of it: so a canonical rule writes the same octets whichever a value is, and
+reads what it wrote and no other. A local time that does not say how far it is from UTC has no such text.
 """
 
 from __future__ import annotations
 
 import random
+from datetime import datetime, timedelta
+from fractions import Fraction
 
 from bcir.asn1 import cgen
-from bcir.asn1.admit import violations
+from bcir.asn1.admit import same_value, violations
 from bcir.asn1.codec import Strictness
 from bcir.asn1.encode_plan import compile_encode_plan
 from bcir.asn1.generate import random_value
@@ -21,10 +28,14 @@ from bcir.asn1.jer import JerRules, decode_jer, encode_jer
 from bcir.asn1.layout import encoded_bits_fit, layout
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Primitive
+from bcir.asn1.schema import Component, Primitive, Reference, Sequence
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import decode_one, encode_tlv
+from bcir.asn1.tool import decode as decoded
+from bcir.asn1.tool import encode as encoded
+from bcir.asn1.values import TIME_TYPES, canonical_time
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
+from bcir.frontends.asn1 import Asn1SemanticError, compile_module
 
 U, A = PerVariant.UNALIGNED, PerVariant.ALIGNED
 DATE, CLOCK, DATE_TIME, DURATION, IRI, RELATIVE_IRI, TIME = (
@@ -318,3 +329,304 @@ def _main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_main())
+
+
+# --- the texts of one time ---------------------------------------------------------------------------
+
+GENERALIZED = Primitive(Universal.GENERALIZED_TIME, "GeneralizedTime")
+UTC = Primitive(Universal.UTC_TIME, "UTCTime")
+VISIBLE = Primitive(Universal.VISIBLE_STRING, "VisibleString")
+
+#: Each canonical rule, and its basic one.
+_RULES = {
+    "der": "ber",
+    "coer": "boer",
+    "uper": "buper",
+    "aper": "baper",
+    "cxer": "xer",
+    "cjer": "jer",
+}
+
+#: What the canonical rules write of a time (X.690 11.7, 11.8, 11.9.1), and other texts of it.
+_TEXTS = (
+    (GENERALIZED, "20261228120000Z", "2026122812Z", "2026122812.0Z", "202612281200,00Z", "2026122821+09",
+     "202612290145+1345", "20261228033000-0830"),
+    # a fraction of an hour, of a minute, and of a second that ends in a zero
+    (GENERALIZED, "20261228123359.9976Z", "2026122812.566666Z", "202612281233.99996Z", "20261228110359,99760-0130"),
+    # into another day, month and year; no 29 February in 2100
+    (GENERALIZED, "20270101010000Z", "20261231200000-0500", "2026123120-05"),
+    (GENERALIZED, "20261231230000Z", "2027010100+01"),
+    (GENERALIZED, "20270430233000Z", "202705010030+0100"),
+    (GENERALIZED, "20280229233000Z", "202803010030+0100"),
+    (GENERALIZED, "21000301003000Z", "210002282330-0100"),
+    (UTC, "261228123400Z", "2612281234Z", "2612281434+0200", "261228040400-0830"),
+    (UTC, "000101003000Z", "9912312330-0100"),
+    (UTC, "991231233000Z", "0001010030+0100"),
+    (UTC, "000229003000Z", "0002282330-0100"),
+    (DURATION, "P1Y3D", "P1Y0M3D"),
+    (DURATION, "PT0.25H", "PT0,25H", "P0DT0.25H"),
+    (DURATION, "P29MT20S", "P0Y29M0DT0H0M20S"),
+)  # fmt: skip
+
+#: Times that the canonical rules have no text of, and why.
+_NO_TEXT = (
+    ("20261228123400", "does not say how far it is from UTC"),
+    ("2026122812", "does not say how far it is from UTC"),
+    ("202612281234,5", "does not say how far it is from UTC"),
+    ("99991231233000-0100", "a year that has not four digits"),
+    ("00000101003000+0100", "a year that has not four digits"),
+)
+
+#: Two DURATIONs each: a week is not seven days, nor one half as exact as fifty hundredths (X.680 38.2.3).
+_TWO = (("P1W", "P7D"), ("PT1.5S", "PT1.50S"), ("P1Y", "P1Y0M"), ("PT60S", "PT1M"))
+
+
+def _type(body: str, name: str = "T"):
+    source = f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN {body} END"
+    return compile_module(source, "t.asn1").module.types[name]
+
+
+def _sent(kind, text: str, rule: str) -> bytes | None:
+    """What a sender that knows no canonical text has of `text` in the octets of `rule`, a canonical one: None for a
+    DURATION in PER and OER, whose octets are of its elements and have no text."""
+    if rule == "der":
+        contents = (text[1:] if kind is DURATION else text).encode()
+        number = int(kind.universal)
+        return bytes([*([0x1F] if number > 30 else ()), number, len(contents)]) + contents
+    if kind is not DURATION:
+        if rule in ("uper", "aper"):  # BASIC-PER's encoder writes one text, too (X.691 10.6.5)
+            kind = VISIBLE
+        return encoded(kind, text, _RULES[rule])
+    if rule in ("coer", "uper", "aper"):
+        return None
+    shown = canonical_time(kind.universal, text)
+    return encoded(kind, shown, rule).replace(shown.encode(), text.encode())
+
+
+def test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it():
+    for kind, text, *others in _TEXTS:
+        only = _type(f'T ::= {kind.name} ("{others[0]}")')  # a constraint names a time, too
+        for rule, basic in _RULES.items():
+            octets = encoded(kind, text, rule)
+            assert octets == _sent(kind, text, rule) or kind is DURATION, (rule, text)
+            assert decoded(kind, octets, rule) == text, (rule, text)
+            for other in others:
+                assert same_value(kind, other, text) and violations(only, other) == [], other
+                if kind is not DURATION:  # GSER is no canonical encoding (RFC 3641 3.2)
+                    assert encode_gser(kind, other) == f'"{other}"'.encode(), other
+                assert encoded(kind, other, rule) == octets, (rule, other)
+                if rule in ("uper", "aper"):  # X.691 10.6.5 holds BASIC-PER to that text as well
+                    assert encoded(kind, other, basic) == octets, (basic, other)
+                sent = _sent(kind, other, rule)
+                if sent is not None:  # which the basic rule reads, and the canonical one refuses
+                    _refused(decoded, kind, sent, rule)
+                    want = text if kind is DURATION else other
+                    assert decoded(kind, sent, basic) == want, (rule, other)
+    assert violations(only, "P29MT21S")
+    for text, why in _NO_TEXT:
+        for rule, basic in _RULES.items():
+            assert why in _refused(encoded, GENERALIZED, text, rule), (rule, text)
+            if rule in ("uper", "aper"):
+                assert why in _refused(encoded, GENERALIZED, text, basic), (basic, text)
+            sent = _sent(GENERALIZED, text, rule)
+            _refused(decoded, GENERALIZED, sent, rule)
+            assert decoded(GENERALIZED, sent, basic) == text, (rule, text)
+    for one, other in _TWO:
+        assert not same_value(DURATION, one, other), (one, other)
+        for rule in _RULES:
+            octets = encoded(DURATION, one, rule)
+            assert octets != encoded(DURATION, other, rule), (rule, one, other)
+
+
+def _random_text(kind, rng: random.Random) -> tuple[str, str]:
+    """A text of an instant by some clock and to some accuracy, and the canonical one: worked out with `datetime` and
+    `Fraction`, and with nothing of the module under test."""
+    utc = kind is UTC
+    years = range(1951, 2049) if utc else (2, 4, 100, 1900, 2000, 9998, rng.randrange(2, 9999))
+    year = rng.choice(years)
+    day = datetime(year, 1, 1) + timedelta(days=rng.randrange(365))
+    if rng.random() < 0.3:  # the first or the last of a month
+        day = max(day.replace(day=1) - timedelta(days=rng.randrange(2)), datetime(year, 1, 1))
+    unit = rng.choice((60, 1) if utc else (3600, 60, 1))  # of the last field that is written
+    clock = rng.choice((0, 86399, rng.randrange(86400))) // unit * unit
+    form = {3600: "%H", 60: "%H%M", 1: "%H%M%S"}[unit]
+
+    def shown(when: datetime, form: str) -> str:
+        head = f"{when.year % 100:02d}" if utc else f"{when.year:04d}"
+        return head + when.strftime("%m%d" + form)
+
+    text, fraction, zone = shown(day + timedelta(seconds=clock), form), Fraction(0), "Z"
+    if not utc and rng.random() < 0.6:
+        digits = "".join(rng.choice("000123456789") for _ in range(rng.choice((1, 2, 5, 30))))
+        text += rng.choice(".,") + digits
+        fraction = Fraction(int(digits), 10 ** len(digits)) * unit
+    if rng.random() < 0.7:
+        ahead = rng.choice((0, 60, -60, 23 * 60 + 59, rng.randrange(-23 * 60, 23 * 60)))
+        zone = f"{'-' if ahead < 0 else '+'}{abs(ahead) // 60:02d}{abs(ahead) % 60:02d}"
+        clock -= ahead * 60
+        if not utc and ahead % 60 == 0 and rng.random() < 0.5:
+            zone = zone[:3]
+    whole = fraction.numerator // fraction.denominator
+    out, rest = shown(day + timedelta(seconds=clock + whole), "%H%M%S"), fraction - whole
+    out += "." if rest else ""
+    while rest:
+        rest *= 10
+        out += str(rest.numerator // rest.denominator)
+        rest -= rest.numerator // rest.denominator
+    return text + zone, out + "Z"
+
+
+def test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time():
+    """Whatever text the value was, and wherever it stands: what was written is read, as a text that is written alike,
+    of the instant that `datetime` finds."""
+    rng = random.Random(20261228)
+    seen = set()
+    for kind in (GENERALIZED, UTC, DATE, CLOCK, DATE_TIME, DURATION):
+        seen.add(kind.universal)
+        if kind in (GENERALIZED, UTC):
+            pairs = [_random_text(kind, rng) for _ in range(200)]
+            for text, want in pairs:
+                assert canonical_time(kind.universal, text) == want, text
+            texts = [text for text, _want in pairs]
+        else:
+            texts = [random_value(kind, rng) for _ in range(40)]
+            texts += [other for of, _text, *others in _TEXTS if of is kind for other in others]
+        name = kind.name
+        whole = _type(
+            f'T ::= SEQUENCE {{ t {name}, d {name} DEFAULT "{texts[0]}", l SET OF {name}, '
+            f"c CHOICE {{ x {name}, y NULL }} }}"
+        )
+        for k, text in enumerate(texts):
+            value = {"t": text, "d": texts[k - 1], "l": [texts[k - 1], text], "c": ("x", text)}
+            for rule in _RULES:
+                for of, given in ((kind, text), (whole, value)):
+                    octets = encoded(of, given, rule)
+                    back = decoded(of, octets, rule)
+                    assert encoded(of, back, rule) == octets, (rule, given)
+                    assert same_value(of, back, given), (rule, given, back)
+    assert seen == TIME_TYPES - {Universal.TIME}, seen
+
+
+def test_a_component_at_its_default_is_left_out_whatever_text_of_the_time_it_is():
+    """X.690 11.5 and its like in the others, of a DEFAULT that is a time: by the time (X.680 38.2.3, 46.3, 47.3). A
+    reader of what has none there gives the DEFAULT's own text. CXER writes it, in its one text (X.693 9.5)."""
+    for kind, *texts in _TEXTS:
+        for default in texts:
+            held = _type(f'T ::= SEQUENCE {{ a INTEGER, t {kind.name} DEFAULT "{default}" }}')
+            other = _type(f"T ::= SEQUENCE {{ a INTEGER, t {kind.name} OPTIONAL }}")
+            for text in texts:
+                given = {"a": 1, "t": text}
+                for rule in _RULES:
+                    octets = encoded(held, given, rule)
+                    if rule == "cxer":
+                        assert decoded(held, octets, rule) == {"a": 1, "t": texts[0]}, octets
+                        continue
+                    assert octets == encoded(other, {"a": 1}, rule), (rule, default, text)
+                    assert decoded(held, octets, rule) == {"a": 1, "t": default}, (rule, text)
+                    _refused(decoded, held, encoded(other, given, rule), rule)
+    # behind a reference too, which a type that is built in Python may have
+    named = Sequence((Component("t", Reference("S", {"S": UTC}), default="2612281234Z"),), "T")
+    assert encoded(named, {"t": "2612281434+0200"}, "der") == bytes.fromhex("3000")
+    local = {"t": "2026122812"}
+    kind = _type('T ::= SEQUENCE { t GeneralizedTime DEFAULT "2026122812" }')
+    for rule in _RULES:
+        if rule == "cxer":  # which has no text of this DEFAULT, and no encoding without it
+            assert "how far it is from UTC" in _refused(encoded, kind, {}, rule)
+            continue
+        assert decoded(kind, encoded(kind, {}, rule), rule) == local, rule
+        assert encoded(kind, local, rule) == encoded(kind, {}, rule), rule
+
+
+def modules(count: int, seed: int) -> list[str]:
+    """Modules whose lowering asks what a text of a time names: a value of an open type is its DER, and an addition at
+    its DEFAULT is not there, so that a value may lack `b` (X.680 25.15), whatever text it is given in."""
+    rng = random.Random(seed)
+    pairs = [(of, a, b) for of, *texts in _TEXTS for a in texts for b in (texts[0], texts[-1])]
+    pairs += [(GENERALIZED, text, "20261228120000Z") for text, _why in _NO_TEXT]
+    pairs += [(DURATION, one, other) for one, other in _TWO]
+    for of in (GENERALIZED, UTC) * (count // 4):
+        text, shown = _random_text(of, rng)
+        pairs += [(of, text, shown), (of, text, _random_text(of, rng)[0])]
+    return [
+        "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n" + body + "\nEND\n"
+        for of, one, other in pairs
+        for body in (
+            f'v TYPE-IDENTIFIER.&Type ::= {of.name} : "{one}"',
+            f'T ::= SEQUENCE {{ a INTEGER, ..., b INTEGER, t {of.name} DEFAULT "{one}" }}\n'
+            f'v T ::= {{ a 1, t "{other}" }}',
+        )
+    ]
+
+
+def test_a_module_names_a_time_by_any_of_its_texts():
+    taken = refused = 0
+    for text in modules(120, seed=3):
+        try:
+            compile_module(text, "t.asn1")
+        except Asn1SemanticError as exc:
+            assert "25.15" in str(exc) or "(X.690 11.7.1)" in str(exc), (text, exc)
+            refused += 1
+        else:
+            taken += 1
+    assert taken > 150 and refused > 40, (taken, refused)
+
+
+def test_the_generated_ber_decoder_has_a_time_as_der_writes_it():
+    """BER in, DER out: `cgen_der`'s decoder reads every text of a time and has the one that its encoder writes, so
+    that what it is of a sender with another clock is what the oracle makes of it. A time without one stays, for the
+    encoder to refuse; the DER-in decoder refuses every other text; and a DEFAULT is left out by its time."""
+    from bcir.asn1.cgen_der import DER
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    source = (
+        "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN T ::= SEQUENCE { g GeneralizedTime OPTIONAL, u UTCTime OPTIONAL, "
+        'd GeneralizedTime DEFAULT "2026122812", e UTCTime DEFAULT "2612281434+0200" } END'
+    )
+    kind = compile_module(source, "t.asn1").module.types["T"]
+    rng = random.Random(20261229)
+    texts = [(0x80, text) for of, *all_ in _TEXTS if of is GENERALIZED for text in all_]
+    texts += [(0x81, text) for of, *all_ in _TEXTS if of is UTC for text in all_]
+    texts += [(0x80, text) for text, _why in _NO_TEXT]
+    texts += [(0x82, text) for text in ("2026122812", "20261228120000", "20261228120000Z")]
+    texts += [(0x83, text) for text in ("261228123400Z", "2612281234Z", "2612281235Z")]
+    texts += [(0x80, _random_text(GENERALIZED, rng)[0]) for _ in range(600)]
+    texts += [(0x81, _random_text(UTC, rng)[0]) for _ in range(200)]
+    values = [{{0x80: "g", 0x81: "u", 0x82: "d", 0x83: "e"}[tag]: text} for tag, text in texts[:60]]
+    run = _schema_codec(source, "T", [DER], values, probe="v.g.n")
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values):
+        try:
+            want = "OK " + encoded(kind, value, "der").hex()
+        except Asn1Error:
+            want = "ERR 4"
+        assert run([f"enc der {index}"]) == [want], (value, want)
+    lines, wants = [], []
+    for tag, text in texts:
+        data = bytes([0x30, len(text) + 2, tag, len(text)]) + text.encode()
+        for rule in ("der", "der!"):
+            try:
+                value = decoded(kind, data, "ber" if rule == "der" else "der")
+            except Asn1Error:
+                want = None
+            else:
+                try:
+                    want = encoded(kind, value, "der").hex()
+                except Asn1Error:
+                    want = ""
+            lines.append(f"dec {rule} {_ARENA} {data.hex()}")
+            wants.append((rule, text, want, len(text) if tag == 0x80 else 0))
+    short = []
+    for line, (rule, text, want, kept), got in zip(lines, wants, run(lines)):
+        if want is None:
+            assert got.startswith("ERR"), (rule, text, got)
+            continue
+        if not want:  # a time that DER has no text of
+            assert got == f"REENCODE 4 {kept}", (rule, text, got)
+            continue
+        said, used, octets, *_rest = got.split()
+        assert (said, octets) == ("OK", want), (rule, text, got)
+        if int(used):  # its text, which is the sender's where that is DER's
+            assert want != line.split()[-1], (rule, text, got)
+            short.append(line.replace(f" {_ARENA} ", f" {int(used) - 1} "))
+    assert len(short) > 500 and set(run(short)) == {"ERR 5"}  # an arena of an octet less

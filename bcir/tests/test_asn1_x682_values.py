@@ -15,12 +15,13 @@ import itertools
 import random
 import re
 
+from bcir.asn1 import admit
 from bcir.asn1.admit import canonical, same_value, violations
 from bcir.asn1.codec import NULL
 from bcir.asn1.generate import random_value
 from bcir.asn1.schema import Contained, as_contained, as_octets
 from bcir.asn1.tags import Asn1Error
-from bcir.asn1.tool import carrier, decode, encode
+from bcir.asn1.tool import RULE_NAMES, carrier, decode, encode
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_lower_fixtures as lf
@@ -402,6 +403,248 @@ T ::= SEQUENCE { k KLV.&k ({V}), w KLV.&val ({V}{@k}) }""")
                 assert right or len(said) == 1 and "is in no row of its table" in said[0], said
         assert violations(types["T"], {"k": 2, "w": C(7)}, carrier(rule)) == []
         assert violations(types["T"], {"k": 2, "w": C(8)}, carrier(rule))
+
+
+# --- the values that a table selects by -----------------------------------------------------------------------------------------
+
+#: A type, a value of it as a module writes it, once more in another form, and a second value; forms of the first and of
+#: the second as a sender has them, and a value that is neither.
+_KEYS = (
+    (
+        "GeneralizedTime",
+        ('"2026122812Z"', '"20261228120000Z"', '"20261228130000Z"'),
+        ("20261228120000Z", "2026122812Z", "2026122821+09"),
+        ("2026122813Z",),
+        "2026122814Z",
+    ),
+    (
+        "UTCTime",
+        ('"2612281200Z"', '"2612281300+0100"', '"2612281300Z"'),
+        ("261228120000Z", "2612281300+0100"),
+        ("261228130000Z",),
+        "2612281400Z",
+    ),
+    (
+        "DURATION",
+        ('"P1Y0M3D"', '"P1Y3D"', '"P1Y4D"'),
+        ("P1Y3D", "P1Y0M3D"),
+        ("P1Y4D", "P1Y0M4D"),
+        "P1Y3DT0H",
+    ),
+    (
+        "BIT STRING {a(0), b(1)}",
+        ("{b}", "'0100'B", "{a}"),
+        (BitString(b"\x40", 6), BitString(b"\x40", 2)),
+        (BitString(b"\x80", 7), BitString(b"\x80\x00", 0)),
+        BitString(b"\xc0", 6),
+    ),
+    (
+        "SEQUENCE {n INTEGER, d INTEGER DEFAULT 5}",
+        ("{n 1}", "{n 1, d 5}", "{n 1, d 6}"),
+        ({"n": 1}, {"n": 1, "d": 5}),
+        ({"n": 1, "d": 6},),
+        {"n": 2},
+    ),
+    ("SET OF INTEGER", ("{2, 1}", "{1, 2}", "{2}"), ([1, 2], [2, 1]), ([2],), [1, 1, 2]),
+    (
+        "CHOICE {t UTCTime, n INTEGER}",
+        ('t : "2612281200Z"', 't : "261228120000Z"', "n : 1"),
+        (("t", "261228120000Z"),),
+        (("n", 1),),
+        ("n", 2),
+    ),
+)
+_RULES = tuple(rule for rule in RULE_NAMES if rule != "ber")  # which DER writes for
+
+
+def _why(call, *args) -> str:
+    try:
+        got = call(*args)
+    except Asn1Error as exc:
+        return str(exc)
+    raise AssertionError((args, got))
+
+
+def test_a_table_selects_a_row_by_a_value_in_whichever_of_its_forms():
+    """10.19 a) and b): by the value that a component has, however the sender wrote it or the module does. So each rule
+    reads what it wrote, with the type that the row has, and the checker says what the rules do."""
+    for of, (one, _again, two), first, second, neither in _KEYS:
+        for field in ("&id", "&Ids"):
+            rows = [key if field == "&id" else f"{{{key}}}" for key in (one, two)]
+            kind = _types(f"""KLW ::= CLASS {{ {field} {of}, &T }}
+W KLW ::= {{{{{field} {rows[0]}, &T INTEGER}} | {{{field} {rows[1]}, &T BOOLEAN}}}}
+T ::= SEQUENCE {{ i KLW.{field} ({{W}}), t KLW.&T ({{W}}{{@i}}) }}""")["T"]
+            for rule in _RULES:
+                for forms, inside in ((first, 5), (second, True)):
+                    for form in forms:
+                        value = {"i": form, "t": C(inside)}
+                        assert violations(kind, value) == [], value
+                        back = decode(kind, encode(kind, value, rule), rule)
+                        assert back["t.resolved"] == inside, (field, rule, form, back)
+                        again = decode(kind, encode(kind, back, rule), rule)
+                        assert again == back, (field, rule, form)
+                value = {"i": neither, "t": FIVE}
+                assert "no row of its inextensible table" in violations(kind, value)[1], value
+                if rule in ("cxer", "jer", "cjer"):  # BASIC-XER writes the octets (X.681 14.6)
+                    assert "10.19" in _why(encode, kind, value, rule), (rule, value)
+                else:
+                    back = decode(kind, encode(kind, value, rule), rule)
+                    assert back["t"] == FIVE and "t.resolved" not in back, (rule, back)
+
+
+def test_a_value_selects_by_what_it_is_wherever_it_stands():
+    """A referenced component left out at its DEFAULT, one in a CHOICE, one further out, a recursive one; and a value set
+    that may gain values has any, of a time as of an integer (X.681 12.9)."""
+    table = """KLW ::= CLASS { &id GeneralizedTime UNIQUE, &T }
+W KLW ::= {{&id "2026122812Z", &T INTEGER} | {&id "2026122813Z", &T BOOLEAN}}
+"""
+    relation = "KLW.&T ({W}{%s})"
+    noon, one = "20261228120000Z", ("20261228130000Z", "2026122822+09")
+    for body, values in (
+        (
+            f'SEQUENCE {{ i KLW.&id ({{W}}) DEFAULT "{one[1]}", t {relation % "@i"} }}',
+            [
+                ({"t": C(True)}, True),
+                ({"i": noon, "t": C(5)}, 5),
+                ({"i": one[0], "t": C(True)}, True),
+            ],
+        ),
+        (
+            f"SEQUENCE {{ c CHOICE {{ i KLW.&id ({{W}}) }}, t {relation % '@c.i'} }}",
+            [({"c": ("i", noon), "t": C(5)}, 5), ({"c": ("i", one[0]), "t": C(True)}, True)],
+        ),
+        (
+            f"SEQUENCE {{ i KLW.&id ({{W}}), l SEQUENCE OF SEQUENCE {{ t {relation % '@i'} }} }}",
+            [({"i": noon, "l": [{"t": C(5)}, {"t": C(6)}]}, 6)],
+        ),
+    ):
+        kind = _types(f"{table}T ::= {body}")["T"]
+        for value, inside in values:
+            assert violations(kind, value) == [], (body, value)
+            for rule in _RULES:
+                back = decode(kind, encode(kind, value, rule), rule)
+                told = back["l"][-1] if "l" in back else back
+                assert told["t.resolved"] == inside, (body, rule, back)
+    kind = _types("""KLW ::= CLASS { &id R UNIQUE, &T }
+R ::= SEQUENCE { n INTEGER DEFAULT 3, r R OPTIONAL }
+W KLW ::= {{&id {r {n 3, r {}}}, &T INTEGER} | {&id {r {r {r {}}}}, &T BOOLEAN}}
+T ::= SEQUENCE { i KLW.&id ({W}), t KLW.&T ({W}{@i}) }""")["T"]
+    for rule in _RULES:
+        value = {"i": {"n": 3, "r": {"r": {"n": 3}}}, "t": C(5)}
+        assert decode(kind, encode(kind, value, rule), rule)["t.resolved"] == 5, rule
+    for of, one, other in (("INTEGER", "1", 2), ("UTCTime", '"2612281200Z"', "261228130000Z")):
+        for more in ("", ", ..."):
+            kind = _types(f"""KLW ::= CLASS {{ &Ids {of}, &T }}
+W KLW ::= {{{{&Ids {{{one}{more}}}, &T INTEGER}}}}
+T ::= SEQUENCE {{ i KLW.&Ids ({{W}}), t KLW.&T ({{W}}{{@i}}) }}""")["T"]
+            back = decode(kind, encode(kind, {"i": other, "t": FIVE}, "der"), "der")
+            assert ("t.resolved" in back) == bool(more), (of, more, back)
+
+
+def test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there():
+    """The octets that a module gives for a string with contents are the string's under every rule (11.4), so what they hold
+    is one value in DER, in XER and in JER, and another one in OER and PER. The time beside them has its forms."""
+    for of, cell, key in (
+        ("OCTET STRING (CONTAINING INTEGER)", "'020105'H", lambda s: s),
+        (
+            "SEQUENCE { s OCTET STRING (CONTAINING INTEGER), g GeneralizedTime }",
+            """{s '020105'H, g "2026122812Z"}""",
+            lambda s: {"s": s, "g": "20261228120000Z"},
+        ),
+    ):
+        kind = _types(f"""KLW ::= CLASS {{ &id {of} UNIQUE, &T }}
+W KLW ::= {{{{&id {cell}, &T INTEGER}}}}
+T ::= SEQUENCE {{ i KLW.&id ({{W}}), t KLW.&T ({{W}}{{@i}}) }}""")["T"]
+        for rule in _RULES:
+            inside = 261 if rule.endswith(("per", "oer")) else 5
+            for held in (C(inside), FIVE):
+                back = decode(kind, encode(kind, {"i": key(held), "t": C(7)}, rule), rule)
+                assert back["t.resolved"] == 7, (of, rule, held, back)
+                assert violations(kind, back, carrier(rule)) == [], (of, rule, back)
+            if not rule.endswith(
+                ("xer", "jer")
+            ):  # which write no value of a type that nothing tells
+                other = {"i": key(C(266 - inside)), "t": FIVE}
+                back = decode(kind, encode(kind, other, rule), rule)
+                assert "t.resolved" not in back, (of, rule, back)
+                assert violations(kind, back, carrier(rule)) != [], (of, rule, back)
+                drawn = random_value(kind, 1, octets=carrier(rule))
+                assert violations(kind, drawn, carrier(rule)) == [], (of, rule, drawn)
+    # the octets around a string are read by the rule that they are in, and not by the one of the string (11.6)
+    kind = _types("""KLW ::= CLASS { &id OCTET STRING (CONTAINING INTEGER) UNIQUE, &T }
+W KLW ::= {{&id '0105'H, &T INTEGER}}
+T ::= SEQUENCE { i KLW.&id ({W}), o OCTET STRING (CONTAINING SEQUENCE { t KLW.&T ({W}{@..i}) } ENCODED BY {2 1 1}) }""")[
+        "T"
+    ]
+    for five in (b"\x01\x05", b"\x02\x00\x05"):
+        given = {"i": five, "o": C({"t": C(7)})}
+        back = decode(kind, encode(kind, given, "boer"), "boer")
+        assert back["o.resolved"]["t.resolved"] == 7 and back["i"] == five, back
+        assert violations(kind, back, carrier("boer")) == [], back
+
+
+def test_a_key_is_put_into_its_one_form_once_however_many_values_it_is_held_against():
+    """A message can have a time as long as it is itself, and a table as many values as its module: one is read for each of
+    the other no more often than once."""
+    texts = [f"2026{month:02}{day:02}12Z" for month in range(1, 13) for day in range(1, 29)]
+    sets = ["{" + " | ".join(f'"{text}"' for text in texts[at::4]) + "}" for at in range(4)]
+    kept, asked = admit.canonical_time, []
+
+    def counted(universal, text):
+        asked.append(text)
+        return kept(universal, text)
+
+    for field, keys in (("&id", [f'"{text}"' for text in texts]), ("&Ids", sets)):
+        rows = " | ".join(f"{{{field} {key}, &T INTEGER}}" for key in keys)
+        kind = _types(f"""KLW ::= CLASS {{ {field} GeneralizedTime, &T }}
+W KLW ::= {{{rows}}}
+T ::= SEQUENCE {{ i KLW.{field} ({{W}}), t KLW.&T ({{W}}{{@i}}) }}""")["T"]
+        for text, there in (("20261228120000." + "0" * 90 + "Z", True), ("2026122812.5Z", False)):
+            octets = encode(kind, {"i": text, "t": b"\x02\x01\x05"}, "boer")
+            asked.clear()
+            admit.canonical_time = counted
+            try:
+                back = decode(kind, octets, "boer")
+            finally:
+                admit.canonical_time = kept
+            assert ("t.resolved" in back) == there, (field, text)
+            assert asked.count(text) == 1 and len(asked) == len(texts) + 1, (field, len(asked))
+
+
+def test_a_time_that_has_no_canonical_text_selects_by_the_text_it_has():
+    """A local time says no instant (X.690 11.7.1): it is the one text, and the canonical rules have none for it."""
+    kind = _types("""KLW ::= CLASS { &id GeneralizedTime UNIQUE, &T }
+W KLW ::= {{&id "2026122812", &T INTEGER}, ...}
+T ::= SEQUENCE { i KLW.&id ({W}), t KLW.&T ({W}{@i}) }""")["T"]
+    for rule in ("boer", "xer", "jer"):
+        back = decode(kind, encode(kind, {"i": "2026122812", "t": C(5)}, rule), rule)
+        assert back["t.resolved"] == 5, (rule, back)
+    back = decode(kind, encode(kind, {"i": "20261228120000", "t": FIVE}, "boer"), "boer")
+    assert "t.resolved" not in back, back
+
+
+def columns():
+    """Modules with a field of two columns, in one of which a value is in another form than in the other, by itself or in
+    a value set; and values of the field that are in both, and ones that are not."""
+    for of, (one, again, two), first, second, neither in _KEYS:
+        for name, theirs in (("&id", one), ("&Ids", f"{{{one}}}")):
+            text = f"""KLW ::= CLASS {{ {name} {of} }}
+W KLW ::= {{{{{name} {theirs}}}}}
+KLX ::= CLASS {{ &x W.{name} }}
+Y KLX ::= {{{{&x {again}}} | {{&x {two}}}}}
+T ::= SEQUENCE {{ a KLX.&x ({{Y}}) }}"""
+            yield module(text, "AUTOMATIC TAGS"), first, (*second, neither)
+
+
+def test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form():
+    """A class's field may itself be of a column (X.681 15.7), and an object writes its value there in a form of its own:
+    whether that is one of the column's, the checker tells with the type."""
+    for text, there, missing in columns():
+        kind = compile_module(text, "columns").module.types["T"]
+        for form in there:
+            assert violations(kind, {"a": form}) == [], (text, form)
+        for form in missing:
+            assert "in no row of its table" in violations(kind, {"a": form})[0], (text, form)
 
 
 # --- the cost of several types ------------------------------------------------------------------------------------------------

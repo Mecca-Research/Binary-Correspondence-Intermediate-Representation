@@ -62,6 +62,10 @@ _RULES = {
         lambda kind, data: kind.decode(decode_one(data), strictness=Strictness.BER),
     ),
     "xer": (
+        lambda kind, value: encode_xer(kind, value, name="T", rules=XerRules.BASIC),
+        lambda kind, data: decode_xer(data, kind, name="T", rules=XerRules.BASIC),
+    ),
+    "cxer": (
         lambda kind, value: encode_xer(kind, value, name="T"),
         lambda kind, data: decode_xer(data, kind, name="T"),
     ),
@@ -165,6 +169,39 @@ def _legal(name: str, value: dict, later: bool) -> bool:
     return True
 
 
+def _written_by_cxer(name: str, value: dict, later: bool) -> bool:
+    """Whether CXER of some version of the type has the additions of `value` as they are here: X.693 9.5 and 9.6.3 have an
+    element for each that has a DEFAULT, at it too, but one that is no component of the value is not there.
+
+    A version has the additions of the ones before it and one addition or bracket more. What its sender has not from an
+    earlier one it writes: the bracket of a mandatory addition that is lacking is not there, nor in a SEQUENCE what is
+    after it (25.13, 25.15), and of every other bracket all that is neither OPTIONAL nor lacking is."""
+    units: list[list[tuple]] = []
+    for addition in _ADDITIONS[name]:
+        if units and addition[3] and units[-1][0][3] == addition[3]:
+            units[-1].append(addition)
+        else:
+            units.append([addition])
+
+    def writes(version: list[list[tuple]]) -> bool:
+        lacking = False
+        for unit in version:
+            names = {n for n, *_ in unit}
+            misses = any(mandatory and n not in value for n, mandatory, *_ in unit)
+            if misses or (lacking and name != "T4"):
+                lacking = True
+                if names & set(value):
+                    return False
+            elif any(default is not None and n not in value for n, _m, default, _g in unit):
+                return False
+        known = {n for unit in version for n, *_ in unit}
+        return not any(n in value and n not in known for n, *_ in _ADDITIONS[name])
+
+    if later:  # which is after all of them
+        return _legal(name, value, later) and writes(units)
+    return any(writes(units[:count]) for count in range(len(units) + 1))
+
+
 def _values(name: str, root: list[str]):
     """The values of a type with each of its additions absent, there, and at its DEFAULT where it has one."""
     additions = _ADDITIONS[name]
@@ -195,13 +232,15 @@ def _relaxed(name: str) -> dict:
                 out.setdefault(f"g{bracket}", {})[addition] = member
         return out
 
-    return {
-        rule: (whole, bracketed) if rule in _WHOLE_BRACKETS else (flat, dict) for rule in _RULES
-    }
+    out = {rule: (whole, bracketed) if rule in _WHOLE_BRACKETS else (flat, dict) for rule in _RULES}
+    # CXER writes a DEFAULT, so what is there and what is not is told by a type that has none.
+    plain = _VERSIONS[name][1].replace("DEFAULT 70000", "OPTIONAL")
+    return out | {"cxer": (_types({name: plain})[name], dict)}
 
 
 def test_every_rule_holds_a_values_additions_to_the_ones_before_them():
-    """Every subset of six types' additions, encoded and decoded, against `_legal`."""
+    """Every subset of six types' additions, encoded and decoded, against `_legal`, and under CXER, which is one text of
+    a value for each version of the type, against `_written_by_cxer`."""
     held = {}
     for name, (own, *_) in _VERSIONS.items():
         kind, relaxed = _types({name: own})[name], _relaxed(name)
@@ -222,18 +261,19 @@ def test_every_rule_holds_a_values_additions_to_the_ones_before_them():
                         assert not legal and rule in _WHOLE_BRACKETS, (name, rule, other, octets)
                         continue
                     taken, said = _tried(decode, kind, octets)
-                    assert taken == legal, (name, rule, "decode", other, said)
-                    held["decoded", legal] = held.get(("decoded", legal), 0) + 1
+                    want = _written_by_cxer(name, value, later) if rule == "cxer" else legal
+                    assert taken == want, (name, rule, "decode", other, said)
+                    held["decoded", want] = held.get(("decoded", want), 0) + 1
     assert held == _HELD, held
 
 
-#: How many of them, by what was done and whether the value is legal: 244 values, each encoded by seven rules, and read
-#: by eight and, with an unknown addition after them, by seven, but for the 744 encodings PER and OER have no octets for.
+#: How many of them, by what was done and whether the value is legal: 244 values, each encoded by eight rules, and read
+#: by nine and, with an unknown addition after them, by eight, but for the 744 encodings PER and OER have no octets for.
 _HELD = {
-    ("encoded", True): 511,
-    ("encoded", False): 1197,
-    ("decoded", True): 934,
-    ("decoded", False): 1982,
+    ("encoded", True): 584,
+    ("encoded", False): 1368,
+    ("decoded", True): 1031,
+    ("decoded", False): 2373,
 }
 
 
@@ -361,7 +401,7 @@ def test_an_older_version_reads_a_newer_ones_values_and_the_reverse():
                     back,
                 )
                 seen += 1
-    assert seen == 12 * 7 * len(_FIRST), seen
+    assert seen == 12 * 8 * len(_FIRST), seen
 
 
 # --- 25.6, 52.7: where an addition this version does not know can stand ---------------------------------------------------
@@ -529,11 +569,17 @@ def test_an_unknown_member_of_a_text_encoding():
 
 def test_an_unknown_alternative_or_item_is_told_by_name():
     """An alternative or an enumeration item a newer version added has no name here, and no rail has a value for one
-    yet but the rules that carry an ENUMERATED's number, which they hand on, and XER, whose element says its own name."""
+    yet but the rules that carry an ENUMERATED's number, which they hand on, and XER, whose element says its own name
+    (X.693 8.6.3, 8.6.4)."""
     old = _types({"C": "CHOICE { a INTEGER, ... }", "E": "ENUMERATED { a, ... }"})
     new = _types({"C": "CHOICE { a INTEGER, ..., k INTEGER }", "E": "ENUMERATED { a, ..., k }"})
     values = {"C": ("k", 7), "E": 1}
-    known = {("C", "xer"): ("k", "<k>7</k>")} | {("E", rule): 1 for rule in ("coer", "der", "ber")}
+    known = {("E", rule): 1 for rule in ("coer", "der", "ber")}
+    known |= {
+        (name, rule): said
+        for rule in ("xer", "cxer")
+        for name, said in (("C", ("k", "<k>7</k>")), ("E", "k"))
+    }
     for (name, value), (rule, (encode, decode)) in itertools.product(
         values.items(), _RULES.items()
     ):
@@ -565,9 +611,9 @@ _ORDERED = {
     "N": "SET { a [3] INTEGER (0..255), b CHOICE { x [9] BOOLEAN, y [4] BOOLEAN, ..., z [1] BOOLEAN } }",
     # the root's alternatives are numbered by tag, b before a, and the additions as they are written
     "Q": "CHOICE { a [3] INTEGER (0..255), b [0] BOOLEAN, ..., c [4] BOOLEAN, d [6] BOOLEAN }",
-    # X.691 21's example: e ranks by the tag of j, two CHOICEs down
-    "A": "SET { a [3] INTEGER, b [1] CHOICE { c [2] INTEGER, d [4] INTEGER }, "
-         "e CHOICE { f CHOICE { g [5] INTEGER, h [6] INTEGER }, i CHOICE { j [0] INTEGER } } }",
+    # t ranks by the tag of w, two CHOICEs down, and so before q and p; and y before u, in t
+    "A": "SET { p [7] INTEGER, q [2] CHOICE { r [5] INTEGER, s [6] INTEGER }, "
+         "t CHOICE { u CHOICE { v [4] INTEGER, x [9] INTEGER }, y CHOICE { w [1] INTEGER } } }",
 }  # fmt: skip
 #: A value of each with its COER, unaligned PER and aligned PER.
 _ORDER = (
@@ -579,7 +625,7 @@ _ORDER = (
     ("Q", ("b", True), "80ff", "20", "20"),
     ("Q", ("c", True), "8401ff", "800180", "800180"),
     ("Q", ("d", True), "8601ff", "810180", "810180"),
-    ("A", {"a": 1, "b": ("c", 2), "e": ("i", ("j", 3))}, None, "00818040804040", None),
+    ("A", {"p": 11, "q": ("s", 12), "t": ("y", ("w", 13))}, "8181010d86010c010b", "0086c0430042c0", "00010d80010c010b"),
 )  # fmt: skip
 
 
@@ -588,8 +634,6 @@ def test_the_root_is_sorted_and_the_additions_are_not():
     for name, value, *octets in _ORDER:
         for rule, want in zip(("coer", "uper", "aper"), octets, strict=True):
             encode, decode = _RULES[rule]
-            if want is None:
-                continue
             assert encode(kinds[name], value).hex() == want, (name, rule, value)
             assert decode(kinds[name], bytes.fromhex(want)) == value, (name, rule, value)
     text = encode_xer(kinds["S"], _ORDER[0][1], name="S").decode()

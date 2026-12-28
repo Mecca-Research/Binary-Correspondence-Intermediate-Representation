@@ -350,6 +350,124 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     over from another module. By a few types at most, but the bound is said to be the same in every order.
   - **Faults.** EX-92 to EX-96, PM-112 and PM-113, X6-74 to X6-76, CEX-216 to CEX-220, LB-1 to LB-6.
 
+- **2026-12-28 — IF-4: the records that the ASN.1 tests write, and the sentences beside the code, are our own**
+  (`bcir/tests/asn1_loan.py`, `bcir/asn1/`, `runtime/`).
+  - **The records.** The tests of PER, OER, XER, JER, DER and the selection had modules, values and octets of the
+    recommendations' annexes. They have a library's record now, in `asn1_loan.py`, with the same structure: unconstrained,
+    constrained, extensible, and with version brackets, IMPLICIT and EXPLICIT tags and a SET in another order than its
+    tags. Where a printed octet count was the witness, there are the octets that two implementations of others write
+    (asn1tools, and Erlang's compiler where it reads the notation), or octets put together clause by clause.
+  - **The sentences.** Comments, docstrings, messages and documents of the ASN.1 rails quoted the recommendations. They
+    say what holds in our own words, with the clause. What functions as notation stays: reserved words, the useful
+    classes and types of X.680 and X.681, object identifiers and titles. The ECN files follow.
+  - **One of them was wrong.** `tlv.py` said that the segments of a constructed character string carry the string's own
+    tag. They carry OCTET STRING's, universal 4 (X.690 8.7.3.2 NOTE 2, 8.23.3), and that is what the code holds them to.
+
+- **2026-12-28 — IF-4: what the review of the XER rail found, and what holds now** (`bcir/asn1/xer.py`).
+  - **An open type or a string holds what DER has octets of.** A value has those octets, so that nothing else can be
+    read there, and the refusals were DER's own, without a place: of `<b/>` in an `OCTET STRING (CONTAINING CHOICE { a
+    NULL, ... })` that "'b' is not an alternative". They are XER's now, name the element and say why. BASIC-XER wrote a
+    local GeneralizedTime there and refused its own document; neither its encoder nor its decoder takes one now, unless
+    it is the DEFAULT of its component, which DER leaves out.
+  - **The name that a caller gives a document** is one of Table 4 of X.680 or a type reference. Any other was written,
+    a reserved word or one that begins with a small letter too.
+  - **A table selects a row by the value of its key, on every rule** (X.682 10.19). The codecs compared the form that the
+    object and the sender gave it, and the checker the value. With a row for the time `"2026122812Z"`, CXER and
+    CANONICAL-JER wrote `20261228120000Z` and refused their own document, and DER, OER and PER left the open type
+    untold, all of which the checker admitted. It was the same for a SEQUENCE with a component at its DEFAULT, a SET OF
+    in another order, and named bits with zeros behind them; and a SEQUENCE that has a string with contents in it was
+    never found. `schema.cell_test` asks the checker now, with the rule whose octets the key has. A field whose type is
+    of a column (X.681 15.7) keeps both forms of a value that two columns have, on both front ends.
+  - **A number of more than 4,300 digits is refused by the rail's error.** The refusal of an ENUMERATED's number that has
+    no name wrote it out, and Python raises a `ValueError` there: in XER, in JER and in GSER.
+  - **The fuzzer sees a read past the end of a document.** `fuzz_xer.c` copied its input into a buffer of 4,096 octets,
+    in which the scanner of `bcir_xer.c` could have read the octets behind any shorter document. The input has a block of
+    its own length now, and `test_c_xer.py` takes one bound out of the scanner to see that this is found. `bcir_xer.h`
+    said that what ends too early is `BCIR_XER_TRUNCATED`: this was so of a tag, and `&am` and `<nul` were MALFORMED. They
+    are TRUNCATED, and `BCIR_XER_EXCL_NUMERIC`, which no function gave, is gone.
+  - **The peer has a SET in two versions of its own.** Since the random schemas have more in them, no draw had one with
+    components on both sides of its additions, and the row XP-7 was caught by nothing.
+  - **Faults.** XR-156 to XR-174, TV-92 to TV-102, AL191 and AL192, JR-135 and JR-136, XN-35 to XN-40. All RED, and so are
+    the rows that moved with the code.
+
+- **2026-12-28 — IF-4, PORT-9: an XML document calls a type what the notation calls it, on both front ends**
+  (`bcir/asn1/{xer,schema,tool}.py`, `bcir/frontends/asn1/{lower,corpus}.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
+  - **Where no identifier names a value its type does**: an item of a list (X.680 26.10), what a string contains (22.11,
+    23.4), the value of an open type (X.681 14.12), a document (X.693 8.3). A type reference has its own name, tags before
+    it or none, the actual's for a dummy (X.683 9.7), and the reference alone for a type of another module (X.693 8.3.2).
+    Any other type has the name of Table 4 for the built-in type that it is in the end: one written in full, a reference
+    under a constraint (X.680 26.10.2), a selection (26.10.3), a field of a class or an object (X.681 14.10, 15.6).
+  - **What it was.** The items of `SEQUENCE OF Foo (1..5)` were each a `<Foo>`, and with an INTEGER `Foo` they are
+    `<INTEGER>`. What `OCTET STRING (CONTAINING Foo)` holds was an `<INTEGER>`, unless the caller gave names, and it is a
+    `<Foo>`. A document from the CLI, `tool.py` or a contract's provider was `<SEQUENCE>` for each SEQUENCE, whatever its
+    name.
+  - **Two objects may write one type with two names.** A sender has the first object's, BASIC-XER reads either, and
+    CXER, whose texts are one, reads the first alone.
+  - **The inventory says the names** of the types in a table and of what a string contains, so the C++ front end is held
+    to them. The digests of 26 vendored modules and of 59 of 3GPP's moved, each a module that has such a name; with the
+    text of the inventory as it was none does. What the definitions of a module stand for is as much as before.
+  - **Faults.** XR-124 to XR-155, AL180 to AL187, AL189 and AL190. Thirteen rows of eight older tables moved with the
+    code. All RED.
+
+- **2026-12-28 — IF-4: BCIR's XER does what X.693 (02/2021) says, clause by clause**
+  (`bcir/asn1/{xer,spelling,arcs,pdv}.py`, `runtime/c/bcir_xer.c`).
+  - **How it is held.** `asn1_x693_rows.py` has a row for each clause of BASIC-XER and CXER, and for what they take from
+    X.680, X.681 and X.691: a type, a value, its one CXER text, other texts that a BASIC-XER sender may write, texts
+    that are no encoding of the type with the reason, and texts of a later or an earlier version. `asn1_xer_peer.py` is
+    a reader and a writer of its own. It shares with the rail the model of a type and the conversions of a leaf's text
+    (`values`, `arcs`, `pdv`), which have tests of their own, and holds what a string contains to the rail's DER of it.
+  - **What a sender may write was refused**: an object identifier with names in it, `iso(1).standard(0).8571` (X.680
+    32.3), or with the names of X.660 alone; the exponents of `1.5E+0` and `0.15e+01` (12.9); white-space beside the
+    solidi of an OID-IRI (12.1.4), which BASIC-JER refused too; and an escape in a GeneralizedTime, which is a string of
+    XML like the others.
+  - **What no sender may write was read**: `0.0`, `0E5` and `01.5` for a REAL; `&#0;`, `&#XE9;`, a control character or
+    U+FFFE as itself in a string, and `<nul />` for `<nul/>` (12.15); blanks round a GeneralizedTime. In an element that
+    this version does not name anything passed: `<y></z>`, `&no;`, a text beside elements, and `<N/>`, which is the name
+    of no component.
+  - **CXER is one comparison**, as CANONICAL-JER is. A document is read as BASIC-XER, the encoder writes the value again
+    beside the elements of the document, and at the first octet that differs the two texts are named. The checks for
+    each option that clause 9 pins are gone from the reader, which is no longer two readers in one.
+  - **CXER wrote what an earlier version refuses.** `{a 1}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER DEFAULT
+    5 }` was `<T><a>1</a><c>5</c></T>`. The version that has `b` and no `c` refuses that, since something follows a `b`
+    that is not there (X.680 25.15). It is `<T><a>1</a></T>`, and `c` is written wherever `b` is (9.5). And CXER's
+    reader let an addition at its DEFAULT be left out before one that is there: `<T><a>1</a><j><false/></j></T>` of
+    `SEQUENCE { a INTEGER, ..., i INTEGER DEFAULT 3, j BOOLEAN DEFAULT TRUE }`.
+  - **EXTERNAL** was refused by name, and is the elements of the SEQUENCE that X.691 29.1 gives (8.4.1). The items of a
+    `SEQUENCE OF T61String` were `<TeletexString>`, and those of a `SEQUENCE OF ISO646String` `<VisibleString>`: Table 4
+    of X.680 has an element for the name that the notation has.
+  - **The lexical layer in C** took `<a.b>`, `<a_b>`, `<a--b>` and `<a->` for names, and read `&#X41;`, `&#1;`, U+FFFE
+    and the control characters. It answers as the oracle does now, over every text of the rows and of random senders.
+  - **EXTENDED-XER** is not built. What a document of it has and one of BASIC-XER has not, an attribute and a qualified
+    name, is refused by its name. In a module `[XER: ...]`, `XER INSTRUCTIONS` and `ENCODING-CONTROL XER` say nothing to
+    BASIC-XER and CXER, and are passed over and told, as the entry on encoding instructions has it.
+  - **Evidence.** 2,500 random types, each with a later version of itself, and 14,714 values: the rail and the peer
+    agree on 58,856 texts that a sender may write, on 88,284 that differ from one of those in one thing, and on what
+    the earlier version reads of the later one's. Every value comes back from DER, COER, UPER, APER and CANONICAL-JER,
+    and what is read is well-formed XML to expat and to IF-17's reader. The C twin took 1.69 million inputs of its
+    fuzzer under ASan and UBSan.
+  - **Faults.** `asn1-x693.json` (123), `asn1-x693-peer.json` (7) and `asn1-x693-native.json` (34), JR-131 and PV-35.
+    Twenty-eight rows of nine older tables moved with the code. All RED.
+
+- **2026-12-28 — IF-4, IF-5: every canonical rule writes one text of a time, and an EXTERNAL has a reference on every
+  rail** (`bcir/asn1/{values,schema,pdv,generate}.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`).
+  - **A time has one text under DER, PER, COER, CXER and CANONICAL-JER**, X.690 11.7, 11.8 and 11.9.1's, whichever text
+    the value has. `199207221321-0500` was refused by the encoder of each of them, and is `19920722182100Z`. A decoder
+    of a canonical rule reads no other text, and BER, the basic rules and GSER keep the one that the value has, but
+    for BASIC-PER's encoder, which writes the canonical one (X.691 10.6.5).
+  - **A decoder refused what its own encoder wrote.** `SEQUENCE { a INTEGER, d DURATION DEFAULT "P1Y3D" }` with d
+    `P1Y0M3D` was DER `3009800101810431593344`, which says a component at its DEFAULT. The two are one value (X.680
+    38.2.3): a component of zero that is not the last changes neither the duration nor how accurate it is. One test asks
+    every kind of time on every canonical rule whether its decoder reads what its encoder wrote.
+  - **What has no canonical text is refused by name**: a time that does not say how far it is from UTC, and an instant
+    that is in UTC of a year without four digits.
+  - **An EXTERNAL without a reference** (X.690 8.18.4) was written and read by DER, BER, OER, PER, GSER and the generated
+    C, DER's `2803810101` for one; and whole octets as `arbitrary` by PER and OER, whose clauses have them as
+    `octet-aligned` (X.691 29.7, X.696 26.2). `pdv.external_violation` is asked by each rail, of what is written and of
+    what was read.
+  - **A string with ENCODED BY** in a string that is encoded anew lost its octets: DER's `300780058003020105` of a CHOICE
+    that holds such a string had an encoding under no other rule.
+  - **Faults.** TT-34 to TT-59, AL172 to AL179, PV-15 to PV-34 and TV-91, all RED.
+
 - **2026-12-28 — IF-4, PORT-9: the arcs and labels of X.660 (07/2011), and MIN in a SIZE, on both front ends**
   (`bcir/asn1/{arcs,values,constraints,generate}.py`, `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp,parse.hpp}`).
   - **One table of arcs.** The front end had its own beside that of the text rules, and neither had

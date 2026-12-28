@@ -5,7 +5,6 @@
   "bcir.tests.test_asn1_pdv:test_each_is_the_sequence_its_clause_gives",
   "bcir.tests.test_asn1_pdv:test_the_text_rails_write_the_type_their_standard_names",
   "bcir.tests.test_asn1_pdv:test_the_name_is_the_types_under_any_tags",
-  "bcir.tests.test_asn1_pdv:test_a_rail_that_would_write_another_type_refuses_each_by_name",
   "bcir.tests.test_asn1_pdv:test_an_external_says_what_its_data_value_is",
   "bcir.tests.test_asn1_pdv:test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused",
   "bcir.tests.test_asn1_pdv:test_a_component_list_on_any_other_type_says_nothing_about_its_encoding",
@@ -71,18 +70,18 @@
    "new": "        if self._tried(unit, made) and not isinstance(built, Reference):\n            return registry[named]\n        if isinstance(built, Reference):\n            return built\n"
   },
   {
-   "label": "PV-9 an EXTERNAL written in XER as the type of its octets",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
+   "label": "PV-9 the open type of an EXTERNAL written in XER as the digits of its octets",
+   "expects": "test_the_text_rails_write_the_type_their_standard_names",
    "path": "bcir/asn1/xer.py",
-   "old": "        refuse_pdv(kind, _OTHER_TYPE, (\"EXTERNAL\",))\n        return _components_value(",
-   "new": "        return _components_value("
+   "old": "        if opts.rules is XerRules.CANONICAL or kind is SINGLE_ASN1_TYPE:\n",
+   "new": "        if opts.rules is XerRules.CANONICAL:\n"
   },
   {
-   "label": "PV-10 an EXTERNAL read in XER as the type of its octets",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
+   "label": "PV-10 the open type of an EXTERNAL read in XER from digits",
+   "expects": "test_the_text_rails_write_the_type_their_standard_names",
    "path": "bcir/asn1/xer.py",
-   "old": "        refuse_pdv(kind, _OTHER_TYPE, (\"EXTERNAL\",))\n        return _decode_components(",
-   "new": "        return _decode_components("
+   "old": "    if not node.children and kind is not SINGLE_ASN1_TYPE:\n",
+   "new": "    if not node.children:\n"
   },
   {
    "label": "PV-13 an EXTERNAL's data that is whole octets written in JSON as bits",
@@ -158,6 +157,13 @@
    "label": "PV-23 JER asks nothing of an EXTERNAL",
    "expects": "test_an_external_says_what_its_data_value_is",
    "path": "bcir/asn1/jer.py",
+   "old": "    violation = additions_violation(kind, value, later) or external_violation(kind, value)\n",
+   "new": "    violation = additions_violation(kind, value, later)\n"
+  },
+  {
+   "label": "PV-35 XER asks nothing of an EXTERNAL",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/xer.py",
    "old": "    violation = additions_violation(kind, value, later) or external_violation(kind, value)\n",
    "new": "    violation = additions_violation(kind, value, later)\n"
   },

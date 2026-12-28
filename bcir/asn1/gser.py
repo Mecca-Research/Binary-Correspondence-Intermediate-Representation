@@ -253,7 +253,7 @@ def _enum_name(kind, number: int) -> str:
     for name, n in kind.enum_items():
         if n == number:
             return name
-    raise Asn1Error(f"{number} is no value of the enumeration")
+    raise Asn1Error(f"{integer_text(number)} is no value of the enumeration")
 
 
 # --- reading --------------------------------------------------------------------------------------
@@ -350,7 +350,7 @@ class _Reader:
         self.skip()
         end = self.i
 
-        def read(told):
+        def read(told, _references):
             here, self.i = self.i, start
             try:
                 value = self.value(told, depth + 1)
@@ -385,7 +385,7 @@ class _Reader:
             if value.unused:
                 self.fail(f"{kind.name}: a complete encoding is whole octets (X.682 11.4)")
             value = value.octets
-        return schema.from_contents(kind, lambda of: _read(value, of, depth + 1))
+        return schema.from_contents(kind, lambda of, _references: _read(value, of, depth + 1))
 
     def sequence(self, kind, depth: int, any_order: bool) -> dict:
         comps = list(schema.flat_components(kind.components))

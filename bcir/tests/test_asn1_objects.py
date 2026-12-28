@@ -1,9 +1,9 @@
 """X.681 information objects and X.682 constraints.
 
-The centrepiece is X.682 clause 10's own worked example (ERROR-CLASS / ErrorSet /
-ErrorReturn), reproduced verbatim from the standard. It exercises the whole chain in one
-module: a class with WITH SYNTAX, an object set written positionally, the associated table
-of X.681 §13, a simple table constraint on a value field, and a component relation
+The centrepiece is a module of our own that does what X.682 clause 10 is for: a library's
+notices, each of which is told by the desk that sends it and its number. It has the whole
+chain in one: a class with WITH SYNTAX, an object set written positionally, the associated
+table of X.681 §13, a simple table constraint on a value field, and a component relation
 constraint that selects a row from two siblings and thereby names the type of an open type.
 
 The law that matters most here is a NEGATIVE one. X.691 §10.3.4 and §10.3.5 make table and
@@ -22,37 +22,26 @@ from bcir.asn1.tags import Universal
 from bcir.asn1.tlv import encode_tlv
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module
 
-# X.682 clause 10, verbatim apart from whitespace.
-_ERROR_MODULE = """
-ErrorModule DEFINITIONS ::= BEGIN
-  ERROR-CLASS ::= CLASS
-  {
-      &category  PrintableString (SIZE(1)),
-      &code      INTEGER,
-      &Type
-  }
-  WITH SYNTAX {&category &code &Type}
+#: Two of the numbers are at both desks, so that neither `desk` nor `number` alone tells what is `said`.
+_NOTICES = """
+Notices DEFINITIONS ::= BEGIN
+  NOTICE ::= CLASS { &desk PrintableString (SIZE (1)), &number INTEGER, &Said }
+    WITH SYNTAX { &desk &number &Said }
 
-  ErrorSet ERROR-CLASS ::=
-  {
-      {"A" 1 INTEGER} |
-      {"A" 2 BOOLEAN} |
-      {"B" 1 PrintableString} |
-      {"B" 2 OCTET STRING}
-  }
+  Sent NOTICE ::= {
+      { "L" 4 VisibleString } | { "L" 7 BOOLEAN } |
+      { "R" 4 INTEGER } | { "R" 5 OCTET STRING } | { "R" 7 UTF8String } }
 
-  ErrorReturn ::= SEQUENCE
-  {
-      errorCategory ERROR-CLASS.&category ({ErrorSet}),
-      errorCode     ERROR-CLASS.&code ({ErrorSet}{@errorCategory}),
-      errorInfo     ERROR-CLASS.&Type ({ErrorSet}{@errorCategory,@errorCode})
-  }
+  Notice ::= SEQUENCE {
+      desk   NOTICE.&desk ({Sent}),
+      number NOTICE.&number ({Sent}{@desk}),
+      said   NOTICE.&Said ({Sent}{@desk, @number}) }
 END
 """
 
 
-def _error_module():
-    return compile_module(_ERROR_MODULE, "<x682-10>").module
+def _notices():
+    return compile_module(_NOTICES, "<notices>").module
 
 
 def _wrap(kind: Primitive, value) -> bytes:
@@ -62,43 +51,44 @@ def _wrap(kind: Primitive, value) -> bytes:
 
 def test_the_associated_table_has_one_row_per_object_and_one_column_per_field():
     """X.681 §13.1/§13.4: rows are objects, columns are the class's fields."""
-    module = _error_module()
-    open_type = module.types["ErrorReturn"].components[-1].type
+    module = _notices()
+    open_type = module.types["Notice"].components[-1].type
     table = open_type.table
     assert table is not None, "the table constraint named an object set with no table"
-    assert table.object_class == "ERROR-CLASS"
-    assert len(table.rows) == 4, f"ErrorSet has four objects, table has {len(table.rows)}"
-    assert table.column("&category") == ("A", "A", "B", "B")
-    assert table.column("&code") == (1, 2, 1, 2)
+    assert table.object_class == "NOTICE"
+    assert len(table.rows) == 5, f"`Sent` has five objects, the table has {len(table.rows)}"
+    assert table.column("&desk") == ("L", "L", "R", "R", "R")
+    assert table.column("&number") == (4, 7, 4, 5, 7)
     # §13.1: a TYPE field's column is a column of TYPES, which is what makes an open type
     # resolvable at all.
-    types = table.column("&Type")
+    types = table.column("&Said")
     assert [t.universal for t in types] == [
-        Universal.INTEGER,
+        Universal.VISIBLE_STRING,
         Universal.BOOLEAN,
-        Universal.PRINTABLE_STRING,
+        Universal.INTEGER,
         Universal.OCTET_STRING,
+        Universal.UTF8_STRING,
     ]
 
 
 def test_with_syntax_lets_an_object_be_written_positionally():
     """X.681 §11.4: a class WITH SYNTAX spells its objects in DefinedSyntax.
 
-    `{"A" 1 INTEGER}` carries no field names, so the syntax list's field order is the only
+    `{ "R" 4 INTEGER }` carries no field names, so the syntax list's field order is the only
     thing that can turn it back into field settings. Dropping the WITH SYNTAX clause -- as
     the front-end used to -- leaves every such object unreadable and every table empty.
     """
-    module = _error_module()
-    rows = module.types["ErrorReturn"].components[-1].type.table.rows
-    assert rows[0]["&category"] == "A" and rows[0]["&code"] == 1
-    assert rows[3]["&category"] == "B" and rows[3]["&code"] == 2
+    module = _notices()
+    rows = module.types["Notice"].components[-1].type.table.rows
+    assert rows[0]["&desk"] == "L" and rows[0]["&number"] == 4
+    assert rows[3]["&desk"] == "R" and rows[3]["&number"] == 5
 
 
 def test_a_simple_table_constraint_restricts_a_value_field_to_its_column():
     """X.682 §10.6 b): a value field is constrained to the values in its column."""
-    module = _error_module()
-    category = module.types["ErrorReturn"].components[0].type
-    assert category.table_values == ("A", "A", "B", "B")
+    module = _notices()
+    desk = module.types["Notice"].components[0].type
+    assert desk.table_values == ("L", "L", "R", "R", "R")
 
 
 def test_a_table_constraint_never_moves_a_bit_of_any_encoding():
@@ -143,28 +133,26 @@ def test_a_table_constraint_never_moves_a_bit_of_any_encoding():
 def test_a_component_relation_constraint_resolves_the_open_type():
     """X.682 §10.19/§10.20 through a real DER round trip.
 
-    This is what the whole chapter is for: `errorInfo`'s type is not in the schema, it is in
+    This is what the whole chapter is for: the type of `said` is not in the schema, it is in
     the TABLE, selected by the values of two sibling components. The decoder therefore has
     to resolve it while it walks -- which it can, because §10.15 puts the referenced
     components in the same enclosing type and a SEQUENCE decodes in definition order.
     """
-    module = _error_module()
+    module = _notices()
     cases = [
-        ("A", 1, Primitive(Universal.INTEGER, "INTEGER"), 42),
-        ("A", 2, Primitive(Universal.BOOLEAN, "BOOLEAN"), True),
-        ("B", 1, Primitive(Universal.PRINTABLE_STRING, "PrintableString"), "hi"),
-        ("B", 2, Primitive(Universal.OCTET_STRING, "OCTET STRING"), b"\xde\xad"),
+        ("L", 4, Primitive(Universal.VISIBLE_STRING, "VisibleString"), "Maps"),
+        ("L", 7, Primitive(Universal.BOOLEAN, "BOOLEAN"), True),
+        ("R", 4, Primitive(Universal.INTEGER, "INTEGER"), 83),
+        ("R", 5, Primitive(Universal.OCTET_STRING, "OCTET STRING"), b"\xde\xad"),
+        ("R", 7, Primitive(Universal.UTF8_STRING, "UTF8String"), "hi"),
     ]
-    for category, code, kind, value in cases:
+    for desk, number, kind, value in cases:
         octets = _wrap(kind, value)
-        der = module.encode(
-            "ErrorReturn", {"errorCategory": category, "errorCode": code, "errorInfo": octets}
-        )
-        back = module.decode("ErrorReturn", der)
-        assert back["errorInfo"] == octets, "the octets must survive unchanged"
-        assert back["errorInfo.resolved"] == value, (
-            f"row {category}/{code} should resolve to {value!r}, "
-            f"got {back.get('errorInfo.resolved')!r}"
+        der = module.encode("Notice", {"desk": desk, "number": number, "said": octets})
+        back = module.decode("Notice", der)
+        assert back["said"] == octets, "the octets must survive unchanged"
+        assert back["said.resolved"] == value, (
+            f"row {desk}/{number} should resolve to {value!r}, got {back.get('said.resolved')!r}"
         )
 
 
@@ -174,12 +162,12 @@ def test_an_unknown_row_keeps_the_octets_instead_of_guessing():
     So an unresolvable open type is ordinary traffic, not a fault. The octets stay, and no
     `.resolved` key appears -- the absence is the honest signal.
     """
-    module = _error_module()
+    module = _notices()
     octets = _wrap(Primitive(Universal.INTEGER, "INTEGER"), 7)
-    der = module.encode("ErrorReturn", {"errorCategory": "B", "errorCode": 9, "errorInfo": octets})
-    back = module.decode("ErrorReturn", der)
-    assert back["errorInfo"] == octets
-    assert "errorInfo.resolved" not in back, (
+    der = module.encode("Notice", {"desk": "L", "number": 5, "said": octets})
+    back = module.decode("Notice", der)
+    assert back["said"] == octets
+    assert "said.resolved" not in back, (
         "an unmatched row must not be resolved to some other row's type"
     )
 
@@ -233,7 +221,7 @@ def test_a_contents_constraint_is_refused_where_it_cannot_apply():
 
 
 def test_a_user_defined_constraint_is_recorded_and_changes_no_encoding():
-    """X.682 §9 NOTE 1 calls it "a special form of ASN.1 comment", and X.691 §10.3.3 makes
+    """X.682 §9 NOTE 1 takes it for a comment of a kind, and X.691 §10.3.3 makes
     it not PER-visible -- so it must parse, and it must not reach the encoder."""
     constrained = compile_module(
         "M DEFINITIONS ::= BEGIN\n"

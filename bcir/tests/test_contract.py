@@ -372,6 +372,20 @@ def test_si01_every_provider_gives_back_every_value_it_admits():
     assert stats["encoded"] > 300, stats
 
 
+def test_si01_an_xml_document_is_named_as_its_type_is():
+    """X.693 8.3.1, X.680 14.2: the element has the name of the contract's type, for the root and for any other type of
+    it, and a document of another name is none of the type's."""
+    c, cxer = _counter(), providers.Asn1("cxer")
+    value = registry.minimal(c, c.root_type())
+    text = cxer.encode(c, value)
+    assert text.startswith(b"<Counter>") and text.endswith(b"</Counter>"), text
+    note = registry.minimal(c, c.types["Note"])
+    assert cxer.encode(c, note, "Note").startswith(b"<Note"), note
+    assert cxer.decode(c, cxer.encode(c, note, "Note"), "Note") == note
+    other = text.replace(b"Counter>", b"SEQUENCE>")
+    _refused(lambda: cxer.decode(c, other), "the document element is <SEQUENCE>, and not <Counter>")
+
+
 def test_si01_what_a_provider_cannot_map_is_refused_whole():
     def one(field_type, fid=1):
         return M.validate(

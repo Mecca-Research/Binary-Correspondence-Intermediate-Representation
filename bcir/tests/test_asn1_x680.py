@@ -298,16 +298,17 @@ def _named(governor: str) -> str:
 
 
 def test_xer_names_a_lists_items_as_the_type_notation_does():
-    """26.4 to 26.10 (and 28 for a SET OF): the identifier where the type gives one, else the element's type reference
-    under any tag or constraint, else the built-in type's name; and an element whose own value is an element -- a
-    CHOICE, a BOOLEAN, an ENUMERATED, a NULL -- is written without an item around it."""
+    """26.4 to 26.10 (and 28 for a SET OF): the identifier where the type gives one, else the type reference that the
+    element's type is, whatever tags are before it, else the built-in type's name, which a reference under a constraint
+    has too (26.10.2); and an element whose own value is an element -- a CHOICE, a BOOLEAN, an ENUMERATED, a NULL -- is
+    written without an item around it."""
     rows = (
         ("T ::= SEQUENCE OF n INTEGER", [1, 2], "<n>1</n><n>2</n>"),
         ("T ::= SET OF n INTEGER", [1, 2], "<n>1</n><n>2</n>"),
         ("T ::= SEQUENCE OF INTEGER", [1], "<INTEGER>1</INTEGER>"),
         ("Foo ::= INTEGER\nT ::= SEQUENCE OF Foo", [1], "<Foo>1</Foo>"),
         ("Foo ::= INTEGER\nBar ::= Foo\nT ::= SEQUENCE OF Bar", [1], "<Bar>1</Bar>"),
-        ("Foo ::= INTEGER\nT ::= SEQUENCE OF Foo (1..5)", [1], "<Foo>1</Foo>"),
+        ("Foo ::= INTEGER\nT ::= SEQUENCE OF Foo (1..5)", [1], "<INTEGER>1</INTEGER>"),
         ("Foo ::= INTEGER\nT ::= SEQUENCE OF [0] Foo", [1], "<Foo>1</Foo>"),
         (
             "Foo ::= SEQUENCE { a INTEGER }\nBar ::= [5] Foo\nT ::= SEQUENCE OF Bar",

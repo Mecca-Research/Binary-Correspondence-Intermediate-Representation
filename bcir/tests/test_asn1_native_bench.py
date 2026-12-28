@@ -143,9 +143,9 @@ def test_per_and_oer_are_both_refused_by_law_not_by_a_missing_decoder():
     """The correction. This test asserted the opposite when it was written.
 
     OER's entry read "no C OER decoder exists yet", which called a law an ordinary gap.
-    X.696 §6.2 states the same rule as X.691 §7.2 — *"without knowledge of the type of the
-    value encoded, it is not possible to determine the structure of the encoding"* — so
-    neither has a schema-free structural pass to time.
+    X.696 §6.2 states the same rule as X.691 §7.2 — whoever does not know the type of a
+    value cannot tell where anything in its octets begins or ends — so neither has a
+    schema-free structural pass to time.
 
     `runtime/c/bcir_oer.c` now decodes OER natively, and writing it is what exposed the
     mislabel: the decoder is schema-**directed**, while every row in this table is a

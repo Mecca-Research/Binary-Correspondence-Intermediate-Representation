@@ -184,21 +184,19 @@ def test_generated_values_round_trip_on_every_rule():
 
 def test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s():
     """`9912312359Z` is a UTCTime X.680 §47.3 admits (no seconds), and one DER does not. The canonical
-    rules neither write nor read it, and BASIC-PER does not write it either: X.691 §10.6.5 holds both of
-    its rule sets to X.690 §11.8, where X.696 §31.11 so holds CANONICAL-OER alone. The basic rules read
-    it."""
+    rules write the instant with its seconds and read no other text of it, and so does an encoder of
+    BASIC-PER: X.691 §10.6.5 holds both of its rule sets to X.690 §11.8, where X.696 §31.11 so holds
+    CANONICAL-OER alone. The basic rules read the text as it is."""
     from bcir.asn1.schema import Primitive
     from bcir.asn1.tags import Universal
 
     kind = _types()["UT"]
-    loose = "9912312359Z"
+    loose, settled = "9912312359Z", "991231235900Z"
     for rules in (per.PerRules.CANONICAL, per.PerRules.BASIC):
-        assert "11.8" in _refused(
-            lambda r=rules: per.encode_per(kind, loose, rules=r), f"PER {rules.value}, no seconds"
+        assert per.encode_per(kind, loose, rules=rules) == per.encode_per(
+            kind, settled, rules=rules
         )
-    assert "11.8" in _refused(
-        lambda: oer.encode_oer(kind, loose, rules=COER), "CANONICAL-OER, no seconds"
-    )
+    assert oer.encode_oer(kind, loose, rules=COER) == oer.encode_oer(kind, settled, rules=COER)
     # §10.6.5 encodes a time as the VisibleString that X.680 §47.1 defines it to be
     basic_per = per.encode_per(Primitive(Universal.VISIBLE_STRING, "VisibleString"), loose)
     basic_oer = oer.encode_oer(kind, loose, rules=BOER)
@@ -381,8 +379,8 @@ def test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback()
 
 
 def _extended_spelling(name: str, value, variant) -> bytes:
-    """The extension bit set, then the unconstrained form of `value` (X.691 §13.1 and the SIZE
-    clauses' "as if there was no effective size constraint"): what an encoder writes for a value
+    """The extension bit set, then the unconstrained form of `value` (X.691 §13.1, and the SIZE
+    clauses, which count such a one as if it had no SIZE): what an encoder writes for a value
     OUTSIDE the root, here spelling one inside it."""
     writer = per.BitWriter(variant)
     writer.put_bit(1)
@@ -450,7 +448,7 @@ def test_a_size_at_or_past_64k_is_held_on_both_sides():
 
 
 def test_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other():
-    """X.696 §13.2.2 and §13.3.3: "all the unused bits shall be set to 0", which is a rule of both:
+    """X.696 §13.2.2 and §13.3.3: the bits left over in the last octet are zeros, under both rules:
     clause 31.6 leaves BASIC-OER a NamedBitList's trailing 0 bits and nothing after the last bit."""
     types = _types()
     for name, clause, octets, bits in (

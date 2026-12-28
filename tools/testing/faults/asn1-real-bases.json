@@ -50,15 +50,15 @@
    "label": "RB-6 XER's number of a base-2 type read in base 10",
    "expects": "test_the_notation_says_which_base",
    "path": "bcir/asn1/xer.py",
-   "old": "    return binary64(body) if binary else base10_value(body)\n",
-   "new": "    return base10_value(body)\n"
+   "old": "    return binary64(text) if real_bases(kind.constraint) == {2} else base10_value(text)\n",
+   "new": "    return base10_value(text)\n"
   },
   {
    "label": "RB-7 XER's number read in base 2",
    "expects": "test_each_base_has_its_own_octets_and_its_own_text",
    "path": "bcir/asn1/xer.py",
-   "old": "    return binary64(body) if binary else base10_value(body)\n",
-   "new": "    return binary64(body)\n"
+   "old": "    return binary64(text) if real_bases(kind.constraint) == {2} else base10_value(text)\n",
+   "new": "    return binary64(text)\n"
   },
   {
    "label": "RB-8 a base-2 REAL written in GSER as a realnumber",

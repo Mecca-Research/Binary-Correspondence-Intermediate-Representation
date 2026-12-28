@@ -38,10 +38,11 @@ from bcir.asn1.tags import Asn1Error
 from bcir.tests import test_c_jer
 from bcir.tests.asn1_jer_peer import Peer, Refused, load, nesting, spelt, tree
 from bcir.tests.asn1_jer_random import changed, cut, drawn, whence
+from bcir.tests.asn1_random_schemas import known
 from bcir.tests.asn1_x697_rows import LATER, NO_SPELLING, ROWS, instructed, types
 
 BASIC, CANONICAL = JerRules.BASIC, JerRules.CANONICAL
-_SEEDS = 1500 if os.environ.get("BCIR_THOROUGH") == "1" else 40
+_SEEDS = 1500 if os.environ.get("BCIR_THOROUGH") == "1" else 60
 _SMALL = Budget(depth=2, items=2, length=4, bits=12)
 #: The reals of a generated value have more digits than the default lets a number have.
 _WIDE = JerLimits(integer_digits=2000, number_bytes=4000)
@@ -50,25 +51,6 @@ _WIDE = JerLimits(integer_digits=2000, number_bytes=4000)
 def _peer(kind: Asn1Type, instructions: JerInstructions | None) -> Peer:
     plan = compile_plan(kind, module="M", type_name="T", instructions=instructions)
     return Peer(plan.serialize())
-
-
-def _known(kind: Asn1Type, value):
-    """`value`, which a version of `kind` has that may be a later one, less what `kind` does not name, and as the peer
-    has it: a string's contents where JER writes the string by them, and the octets where another rule does."""
-    kind = resolve(kind)
-    if isinstance(kind, Primitive) and isinstance(value, Contained):
-        if kind.encoded_by is not None:
-            return string_octets(kind, value, DER)
-        return Contained(_known(kind.contains, value.value))
-    if isinstance(kind, (SequenceOf, SetOf)):
-        return [_known(kind.element, each) for each in value]
-    if isinstance(kind, Choice):
-        name, inner = value
-        return name, _known(next(a.type for a in kind.alternatives if a.name == name), inner)
-    if isinstance(kind, (Sequence, Set)):
-        of = {comp.name: comp.type for comp in flat_components(kind.components)}
-        return {name: _known(of[name], each) for name, each in value.items() if name in of}
-    return value
 
 
 class _Case(NamedTuple):
@@ -100,7 +82,7 @@ def _cases() -> tuple[_Case, ...]:
                     value = random_value(kind, r, budget=_SMALL, octets=None)
                 except GenerationRefused:
                     continue
-                values.append(_known(kind, value))
+                values.append(known(kind, value))
             peer = _peer(kind, one.instructions)
             cases.append(_Case(seed, notation, kind, one.instructions, peer, values, *before))
             before = kind, peer
@@ -138,7 +120,7 @@ def test_the_peer_answers_each_row_of_x697_as_the_clauses_do():
             got = peer.read(row.text)
             assert same_value(kind, got, row.value) and not peer.canonical(row.text), (row, got)
             continue
-        value = _known(kind, as_contained(kind, row.value, DER))
+        value = known(kind, as_contained(kind, row.value, DER))
         assert peer.write(value) == row.text, (row, peer.write(value))
         for text in (row.text, *row.others):
             got = peer.read(text)
@@ -206,7 +188,7 @@ def test_an_earlier_version_reads_what_a_later_one_writes():
             continue
         r, options = random.Random(case.seed), {"instructions": case.instructions}
         for value in case.values:
-            canonical, less = case.peer.write(value), _known(case.earlier, value)
+            canonical, less = case.peer.write(value), known(case.earlier, value)
             more += case.earlier_peer.write(less) != canonical
             for text in (canonical, case.peer.write(value, r)):
                 given = text.encode()

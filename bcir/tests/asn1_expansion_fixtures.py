@@ -266,6 +266,11 @@ SIZES = (
         f"{_C}\nT ::= C.&n ({{ {{ 1 SEQUENCE {{ a NULL, b NULL }} }} }})",
     ),
     (
+        8,
+        "a list of it: what an element of it is called is looked up, and no type",
+        f"{_C}\no C ::= {{ 1 NULL }}\nT ::= SET OF o.&T",
+    ),
+    (
         13,
         "an object that another leads to",
         f"{_D}\no D ::= {{ 1 }}\np D ::= {{ 2 TO o }}\nv INTEGER ::= p.&o.&n",

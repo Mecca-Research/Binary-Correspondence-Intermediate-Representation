@@ -62,6 +62,7 @@ from .admit import (
     same_value,
     size_admits,
     violations,
+    written,
 )
 from .codec import NULL, Oid, RelativeOid
 from .pdv import external_violation
@@ -357,7 +358,9 @@ class _Gen:
         value set it is."""
         cell = cells[self.rng.randrange(len(cells))]
         if not isinstance(cell, _c.Constraint):
-            return cell if isinstance(resolve(kind), Primitive) else as_contained(kind, cell, DER)
+            if isinstance(resolve(kind), Primitive):
+                return cell
+            return as_contained(kind, cell, written(self.rule))
         kind = resolve(kind)
         kind = replace(kind, table_values=None, table_extensible=False, table_relation=None)
         return self.value(kind, None, inner=cell)
@@ -838,7 +841,7 @@ class _Gen:
             broken = broken or external_violation(kind, out)  # one that every rule writes
             for comp in related_defaults(kind):
                 if comp.name not in out:
-                    here = Enclosing(kind, out, around)
+                    here = Enclosing(kind, out, around, self.rule)
                     broken = broken or self.at_default(kind, comp, here)
             if broken is None:
                 return out
@@ -856,7 +859,7 @@ class _Gen:
         # What a relation is on needs the values of the components it names, so these are there
         # first: as far as they are chosen, and then whole.
         made = {c.name: _part(c.type, within[c.name]) for c in components if c.name in within}
-        here, present = Enclosing(kind, made, around), set()
+        here, present = Enclosing(kind, made, around, self.rule), set()
         for comp in sorted(components, key=lambda c: (c.name not in within, c.name not in named)):
             inner, there = said.get(comp.name, _UNSAID)
             if there is False:

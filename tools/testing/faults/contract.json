@@ -136,8 +136,8 @@
   },
   {
    "label": "C-18 an ASN.1 encode without the contract's check",
-   "old": "        name, t = _named(c, type_name)\n        check(c, t, value)\n        return tool.encode(",
-   "new": "        name, t = _named(c, type_name)\n        return tool.encode(",
+   "old": "        name, t = _named(c, type_name)\n        check(c, t, value)\n        kind, raw = self._types(c)[name]",
+   "new": "        name, t = _named(c, type_name)\n        kind, raw = self._types(c)[name]",
    "expects": "test_si02_bounds_and_refusals",
    "path": "bcir/contract/providers.py"
   },

@@ -64,15 +64,15 @@
    "label": "CB8 C refusing under BASIC-PER a time that DER does not spell",
    "expects": "test_basic_per_reads_every_time_x680_admits_and_no_encoder_writes_but_ders",
    "path": "bcir/asn1/cgen.py",
-   "old": " && (!rin->basic || !{fn}_ber_ok({lv}.p, {lv}.n))\" if basic else \"\"",
-   "new": "\" if basic else \"\""
+   "old": "    return f\"  {held} {{\\n    if (!rin->basic) return {status};\\n{loose}  }}\\n\"\n",
+   "new": "    return f\"  {held} return {status};\\n\"\n"
   },
   {
    "label": "CB9 C reading under BASIC-PER any text as a time",
    "expects": "test_basic_per_reads_every_time_x680_admits_and_no_encoder_writes_but_ders",
    "path": "bcir/asn1/cgen.py",
-   "old": "(!rin->basic || !{fn}_ber_ok({lv}.p, {lv}.n))",
-   "new": "(!rin->basic || !P_digits({lv}.p, 1u))"
+   "old": "        f\"  if (!{fn}_ber_ok({lv}.p, {lv}.n)) return {status};\\n\"\n",
+   "new": "        f\"  if (!P_digits({lv}.p, 1u)) return {status};\\n\"\n"
   },
   {
    "label": "CB10 C reading under BASIC-PER an extension bit over a number of the root",

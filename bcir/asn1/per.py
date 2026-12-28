@@ -3,8 +3,8 @@
 PER is the suite's first *compact* encoding, and it differs from BER/DER/OER in three
 structural ways that shape this whole module:
 
-1. **No tags.** X.691 §10.4.1/§10.6.3: type references and tagging "have no effect on the
-   encoding and are invisible in the model", except for the canonical ordering of §10.2.
+1. **No tags.** What a type is called and how it is tagged changes nothing in its encoding
+   (X.691 §10.4.1, §10.6.3), except for the canonical ordering of §10.2.
    So a `Component(tag=N)` in our schema contributes nothing to a PER encoding, and a PER
    encoding is not self-delimiting without the type (§7.2).
 2. **Bits, not octets.** The unit of composition is a *field-list* of bit-fields (§10.5).
@@ -150,8 +150,8 @@ def rules_oid(rules: PerRules, variant: PerVariant) -> tuple[int, ...]:
 def bits_for_range(range_: int) -> int:
     """§11.5.6: the minimum number of bits that can represent `range` distinct values.
 
-    The clause states it as an inequality -- "if 2^m < range <= 2^(m+1) then the number of
-    bits = m + 1" -- which is ceil(log2(range)). §11.5.4 makes a range of 1 encode to an
+    The clause states it as an inequality -- m + 1 bits, where 2^m < range <= 2^(m+1) --
+    which is ceil(log2(range)). §11.5.4 makes a range of 1 encode to an
     empty bit-field, i.e. zero bits. The intact ALIGNED table in §11.5.7.1 is the same
     function (range 2 -> 1 bit, 3..4 -> 2, 5..8 -> 3, ... 129..255 -> 8), which is what
     pins the reading: the two clauses have to agree on the bit-field case.
@@ -172,8 +172,8 @@ class BitWriter:
 
     `put_bits` appends an unaligned bit-field. `align()` implements §11.1.4 -- in the
     ALIGNED variant, zero bits are inserted so that an octet-aligned bit-field starts on an
-    octet boundary; in the UNALIGNED variant it is a no-op (§11.1.3, "all fields shall be
-    concatenated without padding").
+    octet boundary; in the UNALIGNED variant it is a no-op: each field begins where the one
+    before it ends (§11.1.3).
     """
 
     __slots__ = ("bits", "marks", "variant")
@@ -1026,7 +1026,7 @@ def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> N
     lower, upper, extensible = _size_bounds(kind)
     count = len(text)
     # §30.4: zero when the value is within the extension root, one otherwise. Outside, the
-    # encoding proceeds "as if there was no effective size constraint" -- the permitted
+    # length is written as that of a string without a SIZE -- the permitted
     # ALPHABET still applies, since an extensible alphabet is not PER-visible at all (§10.3.11)
     # and a non-extensible one is unaffected by the size marker.
     if _size_extension_bit(writer, kind, count, extensible):
@@ -1396,8 +1396,8 @@ _OTHER_STRINGS = frozenset(
 def _supplied(comp: Component, value: dict, rules: PerRules, rule: Carrier) -> bool:
     """Whether a component's encoding is present, applying the §19.5 DEFAULT rule."""
     if comp.group is not None:
-        # §19.9: "If all components values of the ExtensionAdditionGroup are missing then
-        # the ExtensionAdditionGroup shall be encoded as a missing extension addition."
+        # §19.9: a version bracket none of whose members is there is itself an addition that is
+        # not there.
         return any(_supplied(member, value, rules, rule) for member in comp.group)
     if comp.name not in value:
         return False
@@ -1953,8 +1953,8 @@ def _check_complete(reader: BitReader, data: bytes, where: str) -> None:
     same component value, which is a second spelling admitted at a trust boundary.
     """
     if reader.pos == 0:
-        # §11.1.3.1/§11.1.4: an EMPTY field-list is not zero octets, it is "a single octet
-        # with all bits set to 0" -- so a type that encodes to nothing (a NULL, an INTEGER
+        # §11.1.3.1/§11.1.4: an EMPTY field-list is not zero octets, it is one octet of
+        # zero bits -- so a type that encodes to nothing (a NULL, an INTEGER
         # pinned to one value) consumes no bits while still occupying one octet. Saying only
         # "at least one octet" let BOTH b"" and an arbitrary b"\xff" through, which is two
         # more spellings of a value whose complete encoding the clause fixes exactly.

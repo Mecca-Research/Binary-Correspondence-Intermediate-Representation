@@ -5,11 +5,10 @@
  * decoders that every PER type encoding is built from.
  *
  * WHY THIS LAYER. The X.690 twin can walk a whole encoding without a schema, because BER
- * is self-delimiting. PER is not (X.691 7.2: "without knowledge of the type of the value
- * encoded, it is not possible to determine the structure of the encoding"). So the
- * schema-free surface of PER is exactly clause 11 -- and that is also where the memory
- * safety risk lives, because these are the decoders that take an attacker-supplied width,
- * count or fragment header and use it to advance a cursor.
+ * is self-delimiting. PER is not: a reader that does not know the type of the value cannot
+ * walk its octets (X.691 7.2). So the schema-free surface of PER is exactly clause 11 -- and
+ * that is also where the memory safety risk lives, because these are the decoders that take
+ * an attacker-supplied width, count or fragment header and use it to advance a cursor.
  *
  * FREESTANDING: depends only on <stddef.h> and <stdint.h>. No allocation, no libc, no
  * recursion. The reader is a cursor over caller-owned bytes and copies nothing.

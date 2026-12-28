@@ -1,90 +1,55 @@
-"""XML Encoding Rules — Rec. ITU-T X.693 (02/2021) | ISO/IEC 8825-4:2021.
+"""XML Encoding Rules — Rec. ITU-T X.693 (02/2021) | ISO/IEC 8825-4:2021: BASIC-XER (clause 8) and CXER
+(clause 9), each out and in.
 
-XER is the odd member of the suite: it is the only encoding rule whose output a human
-reads, and the only one that is *not* a compact binary form. X.693 Annex A says so with a
-number — the same `PersonnelRecord` value is **653 octets** in BASIC-XER, 136 in BER and
-**84** in UNALIGNED PER. So XER is here for interchange with peers that speak XML, never
-as a candidate for a digested artifact, and the roadmap says exactly that.
+An XER document is X.680's XML value notation, an `XMLTypedValue` (16.2) with a prolog or none, so most of
+what decides a spelling here is a clause of X.680, of X.681 for an open type, or of X.691 for an EXTERNAL.
+X.693 takes some of the forms that the notation has away from every sender (8.3.5 to 8.3.10), and clause 9
+all but one.
 
-**BASIC-XER out and in; CXER out and in; EXTENDED-XER neither.** The posture matches
-`oer.py`: BCIR digests what it emits, so the emit path defaults to the canonical variant
-(clause 9), which removes every encoder's option. The decode path accepts both, because
-the interoperability half of the profile is that a peer built against an ordinary XER
-toolkit can still talk to BCIR — and every CXER encoding is a legal BASIC-XER encoding.
+**BASIC-XER leaves a sender choices.** This rail writes one of each and reads all: white-space wherever the
+notation has it, an empty-element tag or a start tag and an end tag, characters by their numbers, a component
+at its DEFAULT or none, a SET's components in any order, a number in either form of 12.9, names in an object
+identifier, and an open type or the content of a string as a value or as the digits of its octets.
 
-WHERE THE RULES ACTUALLY LIVE. Clause 8 is four pages long, and most of it is a
-redirection: §8.3 says the XML document element "shall be an `XMLTypedValue` as specified
-in Rec. ITU-T X.680 ... 16.2". The per-type notation — `XMLBooleanValue`,
-`XMLSequenceOfValue`, the `xmlasn1typename` table — is X.680's, not X.693's. What X.693
-adds on top is a short list of *restrictions* (§8.3.5-§8.3.10) that delete the encoder's
-options X.680 allows in a module, and clause 9, which deletes the rest.
+**CXER leaves none.** Its decoder reads a document as BASIC-XER does, writes the value again, and refuses the
+document at the first octet that is another one (`spelling`), so that each rule of clause 9 stands once, in the
+encoder. What an encoder adds to the value for that is what only the document knows: what a later version of a
+type has in it (8.6), and which of a type's extension additions its sender did not know (`_left_out`).
 
-The restrictions are load-bearing and are implemented here as the only forms emitted:
+CXER is DER's opposite in one thing: a component at its DEFAULT is always written (9.5, 9.6.3), where X.690 11.5
+has it never written.
 
-* §8.3.5 — BOOLEAN is `<true/>`/`<false/>`, never the text `true`. The text form is an
-  EXTENDED-XER addition, so a BASIC-XER decoder has no reason to accept it.
-* §8.3.6 — INTEGER is an `XMLSignedNumber`. The `<identifier/>` form a `NamedNumberList`
-  would allow is not produced, so a decoder never has to resolve a name to a number.
-* §8.3.7 — ENUMERATED is `<identifier/>`. Note the asymmetry with §8.3.6: an enumerated
-  value has *no* numeric spelling in XER at all, which is why `Primitive.enumeration` is
-  required here exactly as it is for PER's §14.1 index.
-* §8.3.9 — BIT STRING is an `xmlbstring`; the `<flagName/>` identifier list is out.
+**EXTENDED-XER is not here** (clause 10, and the encoding instructions of clauses 18 to 39): it is what brings
+attributes, qualified names, comments and processing instructions into a document, and changes neither of the
+other two. The parser refuses each of those by its name, and the front end the instructions in a module.
 
-WHAT MAKES CXER CANONICAL, and why each rule needed code rather than a comment:
+**A document is parsed before its type is asked** (`parse`), by a parser for what clause 8 has of XML and no
+more. It has a stack of its own, so that what a peer nests is no recursion here. `runtime/c/bcir_xer.c` is the
+C twin of that half, and what it decides is said in its header: UTF-8, tags and their names, the characters and
+the escapes of a string. The types, the elements they expect, the DEFAULTs, the orders and the canonical text
+are this module's alone.
 
-* §9.6.1 sorts a SET's root components into X.680 §8.6 canonical tag order — and adds a
-  rule found nowhere else in the suite: an **untagged CHOICE component is ordered as
-  though it carried the smallest tag among its alternatives**, recursively. Annex A.4 is
-  the proof that this is not decorative: `PersonnelRecord`'s components move from source
-  order to `name, number, title, ...` because APPLICATION 1 and APPLICATION 2 sort ahead
-  of CONTEXT 0.
-* §9.5/§9.6.3 invert DER. X.690 §11.5 forbids encoding a component equal to its DEFAULT;
-  CXER *requires* it, textually present. Two canonical rule sets, opposite answers, same
-  abstract value — which is the cleanest illustration in the whole suite that "canonical"
-  is a property of a rule set and not of a value.
-* §9.7 sorts SET OF by the CXER encoding of each element, compared as ISO/IEC 10646 code
-  points with a conceptual pad character that "precedes all other characters" (§9.7.3).
-  Python's `str` comparison is code-point-wise and ranks a prefix before its extensions,
-  which is that rule exactly — no padding needed.
-* §9.2 normalizes REAL to one non-zero integer digit, a fraction with no trailing zeros
-  after the first, an upper-case `E`, and no `+` anywhere.
-* §9.3.1/§9.4 make the `XMLTypedValue` alternative **mandatory** for a BIT STRING or
-  OCTET STRING carrying a CONTAINING constraint, so a contents constraint stops being
-  documentation and starts choosing the encoding — the X.682 §11 model earns its place.
-* §9.12 forbids the `xmlhstring` alternative for an open type, so under CXER an open type
-  must be emitted as the type its table selects, or not at all.
-
-NOT BUILT, and recorded rather than approximated:
-
-* **EXTENDED-XER** (clause 10 and the ~25 encoding instructions of clauses 18-39). It is
-  a different language — XER type prefixes, an encoding control section, XML namespaces,
-  attributes — and none of it changes a BASIC-XER or CXER encoding. The decoder refuses
-  XML attributes and namespace-qualified names by name rather than ignoring them.
-* **§9.13 for the TIME type.** Its rules b)-d) delete zero components from a *parsed*
-  duration and time-difference components from the end point of an interval, and which of
-  these a TIME value has is said by the property settings of X.680 §38, which this compiler
-  does not model, so TIME is refused by name. DATE, TIME-OF-DAY, DATE-TIME and DURATION are
-  carried: the first three have one notation each, and `values.canonical_time` is §9.13's for
-  a duration.
-
-A REAL'S BASE IS NOT IN THE NOTATION. A base-2 value and a base-10 one are distinct (X.680
-§21.5), and X.680 §21's XML notation writes both as a `realnumber`. That notation names the base-10
-value, or the base-2 one where the type is constrained to base 2 (X.680 §21.8), so this rail reads
-a `Decimal`, exact at any length, or under that constraint a float. A base-2 value of a REAL with
-no such constraint is therefore read back as the base-10 value of its shortest decimal, which
-`float` turns into it again; every other rule keeps the two apart.
+A REAL's base is not in the notation. A base-2 value and a base-10 one are two (X.680 21.5), and `realnumber`
+writes both alike. It names the base-10 value, or the base-2 one where the type is constrained to base 2
+(21.8), so this rail reads a `Decimal`, exact at any length, or under that constraint a float. A base-2 value of
+a REAL with no such constraint is read back as the base-10 value of its shortest decimal, which `float` turns
+into it again; every other rule keeps the two apart.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import Enum
+from itertools import repeat
 
-from .codec import NULL, require_null
+from .arcs import xml_arcs, xml_iri
+from .codec import NULL, Oid, RelativeOid, require_null
 from .constraints import real_bases
-from .pdv import refuse_pdv
+from .pdv import SINGLE_ASN1_TYPE, external_violation
 from .schema import (
     BER,
     TEXT,
@@ -127,6 +92,7 @@ from .schema import (
 
 # X.680 §25.1: a version bracket's members are each their own XML element (`flat_components`).
 from .schema import flat_components as _flatten
+from .spelling import Read, hold_spelling, or_mark
 from .tags import Asn1Error, Universal
 from .values import (
     BitString,
@@ -137,8 +103,6 @@ from .values import (
     decimal_integer,
     dotted_arcs,
     integer_text,
-    is_ascii_digits,
-    is_number_form,
     oid_violation,
     padding_set,
     real_violation,
@@ -162,22 +126,12 @@ class XerRules(Enum):
     CANONICAL = 1
 
 
-#: §8.2.1 b) — the only XML prolog a conforming encoder may emit, with the single SPACE
-#: separators §8.2.2 requires.
+#: §8.2.1 b) and §8.2.2: the one XML prolog there is beside an empty one.
 XML_PROLOG: str = '<?xml version="1.0" encoding="UTF-8"?>'
 
-#: §8.1.4 — "white-space" for the purposes of this Recommendation. Note that this is a
-#: *smaller* set than XML's own S production would allow through, which is why the reader
-#: below checks against this and not against `str.isspace`.
-_WHITESPACE = frozenset("\t\n\r ")
-
-#: The characters an XER element name is built from. Every name XER can produce is a
-#: `typereference` (X.680 §12.2), an `identifier` (§12.3) or an `xmlasn1typename` (Table 4),
-#: so the repertoire is letters, digits and HYPHEN-MINUS, plus the LOW LINE that Table 4 and
-#: §14.2's "XML" guard introduce. COLON is scanned so that a namespace-qualified name can be
-#: refused by name rather than by a confusing syntax error.
-_NAME_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
-_NAME_CHARS = _NAME_START | frozenset("0123456789-.:")
+#: §8.1.4: what is white-space in a document, a part of what is in a module (X.680 12.1.6).
+_WHITE = "\t\n\r "
+_SPACE = re.compile(f"[{_WHITE}]*")
 
 #: X.680 Table 4 (§12.36.2) — the `xmlasn1typename` for each built-in type, plus §12.36.3's
 #: rule that a useful type is named by the `typereference` used in its definition and
@@ -199,16 +153,11 @@ _XMLASN1TYPENAME: dict[int, str] = {
     Universal.DATE_TIME: "DATE_TIME",
     Universal.DURATION: "DURATION",
     Universal.TIME: "TIME",
-    # Table 4: the three types whose XER tag name is SEQUENCE because their XER encoding
-    # is the encoding of an associated sequence type, not of the type as written.
-    Universal.EXTERNAL: "SEQUENCE",
-    Universal.EMBEDDED_PDV: "SEQUENCE",
-    Universal.CHARACTER_STRING: "SEQUENCE",
     # §12.36.3: the useful types keep their own typereference.
     Universal.UTC_TIME: "UTCTime",
     Universal.GENERALIZED_TIME: "GeneralizedTime",
     Universal.OBJECT_DESCRIPTOR: "ObjectDescriptor",
-    # X.680 §41: "The type name (e.g. IA5String)".
+    # The restricted character string types by their own names, of which two have a second one.
     Universal.UTF8_STRING: "UTF8String",
     Universal.NUMERIC_STRING: "NumericString",
     Universal.PRINTABLE_STRING: "PrintableString",
@@ -222,8 +171,42 @@ _XMLASN1TYPENAME: dict[int, str] = {
     Universal.BMP_STRING: "BMPString",
 }
 
-#: X.680 §41 — the restricted character string types, whose XMLValue is an `xmlcstring`.
-_STRING_UNIVERSALS = frozenset(
+#: X.680 §41.1's second names for two of them. Table 4 has the name that stands in the notation, so that an item
+#: of `SEQUENCE OF ISO646String` is no `<VisibleString>`.
+_SECOND_NAMES = {
+    "T61String": Universal.TELETEX_STRING,
+    "ISO646String": Universal.VISIBLE_STRING,
+}
+
+#: The names of the types that are no `Primitive` (X.680 Table 4; X.681 14.11 for the open type, in
+#: which the value has the name of its own type). An EXTERNAL, an EMBEDDED PDV and a CHARACTER STRING are each a
+#: `Sequence` here (`pdv`), and have that name in the Table too.
+_CONSTRUCTED: tuple[tuple[type, str], ...] = (
+    (Sequence, "SEQUENCE"),
+    (Set, "SET"),
+    (SequenceOf, "SEQUENCE_OF"),
+    (SetOf, "SET_OF"),
+    (Choice, "CHOICE"),
+    (OpenType, "OPEN_TYPE"),
+)
+
+#: What an element is named by (X.680 14.2, 25.18, 26.9, 29.11): an `identifier` or a `typereference` (12.2,
+#: 12.3), the latter after a LOW LINE where it begins with XML, or a name of Table 4, of which some have more.
+_NAME = "(?:_XML|[A-Za-z])(?:-?[A-Za-z0-9])*" + "".join(
+    f"|{name}"
+    for name in sorted({*_XMLASN1TYPENAME.values(), *(name for _kind, name in _CONSTRUCTED)})
+    if "_" in name
+)
+_TAG = re.compile(f"<(/?)({_NAME})[{_WHITE}]*(/?)>")
+#: A `typereference` as a tag has it, unless it is a reserved word (12.2, 14.2), and the names of Table 4.
+_TYPE = re.compile("(?:_XML|[A-Z])(?:-?[A-Za-z0-9])*")
+_TABLE_4 = frozenset(
+    {*_XMLASN1TYPENAME.values(), *_SECOND_NAMES, *(name for _kind, name in _CONSTRUCTED)}
+)
+
+#: The types whose XMLValue is an `xmlcstring`: the restricted character string types (X.680 §41.9) and the
+#: useful types that are one of those with a tag of their own (§46.5, §47.5, §48.5).
+_STRINGS = frozenset(
     {
         Universal.UTF8_STRING,
         Universal.NUMERIC_STRING,
@@ -237,12 +220,15 @@ _STRING_UNIVERSALS = frozenset(
         Universal.UNIVERSAL_STRING,
         Universal.BMP_STRING,
         Universal.OBJECT_DESCRIPTOR,
+        Universal.GENERALIZED_TIME,
+        Universal.UTC_TIME,
     }
 )
-
-#: X.680 §38/§39 — the TIME type and the useful time types, which §9.13 canonicalizes with
-#: rules this rail cannot apply to an unparsed string. See the module docstring.
-_TIME_UNIVERSALS = frozenset(
+#: The two of them that name an instant: CXER has one text of it (§9.10, §9.11), and BASIC-XER the value's.
+_INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
+#: X.680 §34.3, §35.3 and §38.3.
+_IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
+_TIMES = frozenset(
     {
         Universal.TIME,
         Universal.DATE,
@@ -252,10 +238,8 @@ _TIME_UNIVERSALS = frozenset(
     }
 )
 
-#: X.680 Table 3 (§12.15.5) — the control characters that have no direct spelling in an
-#: `xmlcstring` and are written as empty elements instead. Note what is NOT here: 9, 10
-#: and 13 appear literally (the Table's own NOTE), which is why `_WHITESPACE` and this
-#: table are disjoint.
+#: X.680 Table 3 (§12.15.5): the control characters that an `xmlcstring` has as elements. HORIZONTAL TABULATION,
+#: LINE FEED and CARRIAGE RETURN are none of them and stand there as themselves.
 _CONTROL_ELEMENT: dict[int, str] = {
     0: "nul",
     1: "soh",
@@ -310,23 +294,13 @@ def rules_oid(rules: XerRules) -> tuple[int, ...]:
 
 
 class XerTypeNames:
-    """The `typereference` that names a type in an XML tag (X.680 §14.2, §26.10).
+    """The names of types that no notation gives one: the outermost where a caller says none, and what a list, a
+    string or a table that was built in Python holds. What the front end reads keeps the type reference that each of
+    those is written as (`element_name`).
 
-    XER's element names come from two different places and the difference is visible in
-    Annex A: `<ChildInformation>` is a *typereference*, while a SEQUENCE OF an inline
-    `INTEGER` would produce `<INTEGER>` from Table 4. §26.10 states the rule — if the
-    component is a `typereference` use it, otherwise use the `xmlasn1typename`.
-
-    A list lowered from notation says how it names its items itself (`_item_name`). For a type
-    met outside one -- the outermost, or an element of a list built in Python -- there is no
-    "I am a reference" bit, because a reference and its referent are the same object once
-    lowered. So the mapping is by *identity*: a module's `types` dict
-    already holds one object per assigned name, and the lowerer hands out that same object
-    everywhere the name is used. Registration keeps a strong reference to each type so an
-    `id()` can never be recycled underneath the table.
-
-    When two names alias one type, the first registered wins, which for a `Module` built
-    by the front-end is the one that appears first in the source.
+    A type and a reference to it are one object once lowered, so a name is looked up by *identity*: a module's `types`
+    has one object for each assigned name, and of two names of one object the first counts, as a tag has it. The types are
+    kept, so that no `id()` here comes to mean another one.
     """
 
     __slots__ = ("_by_id", "_keep")
@@ -341,7 +315,7 @@ class XerTypeNames:
 
     def add(self, name: str, kind: Asn1Type) -> "XerTypeNames":
         if id(kind) not in self._by_id:
-            self._by_id[id(kind)] = name
+            self._by_id[id(kind)] = _name_given(name)
             self._keep.append(kind)
         return self
 
@@ -350,89 +324,334 @@ class XerTypeNames:
 
 
 def _guarded(name: str) -> str:
-    """§14.2: a tag name beginning with "XML" gets a LOW LINE pre-pended.
-
-    XML 1.0 reserves names starting with "xml" in any case combination, so a type called
-    `XMLDocument` cannot lend its name to an element unchanged.
-    """
+    """§14.2: XML keeps every name that begins with those three letters for itself, so a type of such a
+    name has a LOW LINE before it in a tag."""
     return "_" + name if name.startswith("XML") else name
+
+
+def _name_given(name: str) -> str:
+    """The `NonParameterizedTypeName` (§14.2) of the type that a caller calls `name`: a typereference, which begins with a
+    capital letter and is no reserved word (§12.2), or a name of Table 4."""
+    from bcir.frontends.asn1.lexer import RESERVED
+
+    called = _guarded(name)
+    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):
+        raise Asn1Error(f"XER: {name!r:.80} is no name of a type (X.680 12.2, 14.2)")
+    return called
 
 
 def _builtin_xml_name(kind: Asn1Type) -> str:
     if isinstance(kind, Primitive):
+        if _SECOND_NAMES.get(kind.name) == kind.universal:
+            return kind.name
         name = _XMLASN1TYPENAME.get(kind.universal)
         if name is None:
             raise Asn1Error(
                 f"XER: UNIVERSAL {int(kind.universal)} has no xmlasn1typename (X.680 Table 4)"
             )
         return name
-    if isinstance(kind, Sequence):
-        return "SEQUENCE"
-    if isinstance(kind, Set):
-        return "SET"
-    if isinstance(kind, SequenceOf):
-        return "SEQUENCE_OF"
-    if isinstance(kind, SetOf):
-        return "SET_OF"
-    if isinstance(kind, Choice):
-        return "CHOICE"
-    if isinstance(kind, OpenType):  # X.681 §14.11; the value in it has the name of its own type
-        return "OPEN_TYPE"
+    for of, name in _CONSTRUCTED:
+        if isinstance(kind, of):
+            return name
     raise Asn1Error(f"XER: {type(kind).__name__} has no XML tag name")
 
 
+def element_name(kind: Asn1Type, reference: str | None, names: XerTypeNames | None = None) -> str:
+    """The `NonParameterizedTypeName` (X.680 §14.2) of a value of `kind` where no identifier names it: the type
+    `reference` that it is, its tags aside (§26.10, X.681 §14.12), the name of Table 4 for a type that is written in any
+    other way, "", and what `names` says of one that no notation has, None."""
+    if reference is None:
+        return xml_type_name(kind, names)
+    return _guarded(reference) if reference else xml_type_name(kind)
+
+
 def xml_type_name(kind: Asn1Type, names: XerTypeNames | None = None) -> str:
-    """X.680 §14.2/§26.10 — the `NonParameterizedTypeName` for a type. A recursive reference
-    is named as the type it names: `SEQUENCE OF Node` inside `Node` writes `<Node>` items."""
+    """The name of `kind` in `names`, or that of Table 4. A recursive reference has that of the type it names."""
     if names is not None:
         reference = names.name_of(kind)
         if reference is not None:
-            return _guarded(reference)
+            return reference
     if isinstance(kind, Reference):
         return xml_type_name(kind.resolved(), names)
     return _guarded(_builtin_xml_name(kind))
 
 
-# --- §12.15 the xmlcstring lexical item -------------------------------------------------
+# --- X.680 §12.15 the xmlcstring lexical item -------------------------------------------
+
+#: The characters that stand in an `xmlcstring` as themselves (§12.15.1, §12.15.2), but for the three that are
+#: markup.
+_PLAIN = re.compile("[\t\n\r -%'-;=?-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]*")
+#: A reference to a character (§12.15.4, §12.15.8). Leading zeros say nothing, and what is left of a number
+#: that names a character is short, whatever a peer sends.
+_REFERENCE = re.compile("&(?:(amp|lt|gt)|#(?:x0*([0-9A-Fa-f]{1,6})|0*([0-9]{1,7})));")
+_NAMED = {"amp": "&", "lt": "<", "gt": ">"}
+
+#: How CXER has the characters that do not stand as themselves (§12.15.4 b, §12.15.5; X.693 9.1.3), which is how this
+#: rail writes them under both rules.
+_ESCAPED = str.maketrans(
+    {
+        **{character: f"&{name};" for name, character in _NAMED.items()},
+        **{character: f"<{name}/>" for name, character in _CONTROL_CHARACTER.items()},
+    }
+)
+_NOWHERE = re.compile("[\ud800-\udfff\ufffe\uffff]")
 
 
 def escape_xmlcstring(value: str) -> str:
-    """X.680 §12.15.4/§12.15.5 — the escapes an `xmlcstring` requires.
+    """The `xmlcstring` of a character string (X.680 §12.15). A character that has no place in one, as itself or
+    by an escape, makes the value one that XER does not carry (§41.10, NOTE)."""
+    found = _NOWHERE.search(value)
+    if found:
+        raise Asn1Error(
+            f"XER: U+{ord(found[0]):04X} is not an xmlcstring character (X.680 12.15.1) and "
+            f"has no escape; the value cannot be transferred in XER (X.680 41.10)"
+        )
+    return value.translate(_ESCAPED)
 
-    Only two mechanisms are used, and CXER is the reason: §9.1.3 forbids the numeric
-    `&#n;`/`&#xn;` escapes outright, so a canonical encoder is left with `&amp;`/`&lt;`/
-    `&gt;` and the Table 3 empty elements. Emitting only those keeps one code path for both
-    rule sets — there is no `rules` argument because every string this produces is legal
-    under either, and the asymmetry lives entirely on the decode side.
 
-    A character outside the `xmlcstring` repertoire of §12.15.1 — a lone surrogate, FFFE,
-    FFFF — is refused rather than escaped. X.680 §41.10's NOTE is explicit that such values
-    "cannot be transferred using XML Encoding Rules"; there is no spelling to fall back to.
-    """
-    out: list[str] = []
-    for character in value:
-        code = ord(character)
-        if character == "&":
-            out.append("&amp;")  # §12.15.4
-        elif character == "<":
-            out.append("&lt;")
-        elif character == ">":
-            out.append("&gt;")
-        elif code in _CONTROL_ELEMENT:
-            out.append(f"<{_CONTROL_ELEMENT[code]}/>")  # §12.15.5
-        elif (
-            code in (9, 10, 13)
-            or 32 <= code <= 0xD7FF
-            or 0xE000 <= code <= 0xFFFD
-            or 0x10000 <= code <= 0x10FFFF
-        ):
-            out.append(character)  # §12.15.1
-        else:
-            raise Asn1Error(
-                f"XER: U+{code:04X} is not an xmlcstring character (X.680 12.15.1) and "
-                f"has no escape; the value cannot be transferred in XER (X.680 41.10)"
+def _unescaped(text: str, at: int, stop: int) -> str:
+    """The characters that a document has from `at` up to `stop`, where no tag is."""
+    out = []
+    while True:
+        plain = _PLAIN.match(text, at, stop)
+        out.append(plain[0])
+        at = plain.end()
+        if at == stop:
+            return "".join(out)
+        reference = _REFERENCE.match(text, at, stop)
+        if reference is None:
+            raise _refused(text, at, _no_character(text, at, stop))
+        name, hexadecimal, digits = reference.groups()
+        character = _NAMED.get(name) or _numbered(
+            int(hexadecimal or digits, 16 if hexadecimal else 10)
+        )
+        if not character:
+            raise _refused(
+                text,
+                at,
+                f"{reference[0]} is a reference to no character that a string can have as itself "
+                f"(X.680 12.15.8)",
             )
+        out.append(character)
+        at = reference.end()
+
+
+def _numbered(code: int) -> str:
+    """The character of a number that §12.15.8 lets a reference have: one that may stand as itself, or that is
+    markup (§12.15.4 a); of any other number none."""
+    character = chr(code) if code <= 0x10FFFF else ""
+    return character if character in _NAMED.values() or _PLAIN.fullmatch(character) else ""
+
+
+def _no_character(text: str, at: int, stop: int) -> str:
+    """Why the character at `at` stands for none in an `xmlcstring`."""
+    if text[at] == "&":
+        end = text.find(";", at, stop)
+        return (
+            f"{text[at : end + 1 if end > 0 else at + 12]!r} is none of the escapes of a string: those are "
+            f"&amp;, &lt;, &gt; and a character's number, and XER has no other entity (X.680 12.15.4, 12.15.8)"
+        )
+    if text[at] == ">":
+        return '">" stands in a string as "&gt;" or by its number alone (X.680 12.15.2)'
+    code = ord(text[at])
+    name = _CONTROL_ELEMENT.get(code)
+    return f"U+{code:04X} is no character of an XER document" + (
+        f": a string has it as <{name}/> (X.680 12.15.5)" if name else " (X.680 12.15.1)"
+    )
+
+
+# --- the document -----------------------------------------------------------------------
+
+
+class Element:
+    """An element of a document: its name, the elements in it, and where in the text of the document its start
+    tag begins (`start`) and ends (`inner`), its end tag begins (`close`) and it ends (`end`). An empty-element
+    tag has the last three in one place."""
+
+    __slots__ = ("text", "name", "start", "inner", "close", "end", "children")
+
+    def __init__(self, text: str, name: str, start: int, inner: int) -> None:
+        self.text = text
+        self.name = name
+        self.start = start
+        self.inner = self.close = self.end = inner
+        self.children: list[Element] | tuple = ()
+
+    @property
+    def whole(self) -> str:
+        """The element's own text, its tags included."""
+        return self.text[self.start : self.end]
+
+    @property
+    def tag(self) -> str:
+        """What a refusal calls it, however long a name its sender gave it."""
+        return f"<{self.name:.80}>"
+
+    def alone(self) -> "Element":
+        """What has this element and nothing else between its tags: where an item of a list is, that has no tags
+        of its own (X.680 26.5)."""
+        around = Element(self.text, "", self.start, self.start)
+        around.close = around.end = self.end
+        around.children = (self,)
+        return around
+
+
+def _refused(text: str, at: int, why: str) -> Asn1Error:
+    """A refusal of the document `text` for what is at the character `at`, by the octet that it is."""
+    return Asn1Error(f"XER: {why}", len(text[:at].encode("utf-8")))
+
+
+def _wrong(node: Element, kind: Asn1Type, why: str) -> Asn1Error:
+    """A refusal of the element `node` as what has a value of `kind`."""
+    return _refused(node.text, node.start, f"{kind.name}: {why}")
+
+
+def parse(data: bytes | str) -> Element:
+    """The document element of an XER document, with the elements in it (§8.1, §8.2). What of XML is no part of
+    clause 8 is refused by its name (`scan_tag`). The texts between the tags are for whoever knows what they
+    are of: `_unescaped` in a string, and `_written` where nobody does.
+
+    §8.1.1 has white-space in one place outside of the document element, after the prolog. This reader takes
+    it round that element, and a byte order mark at the front, as XML has them (2.8, 4.3.3 of W3C XML 1.0):
+    neither says anything, and an editor puts both there. CXER has neither."""
+    try:  # §8.1.3
+        text = bytes(data).decode("utf-8") if isinstance(data, (bytes, bytearray)) else data
+        if not isinstance(text, str):
+            raise Asn1Error("XER: expected bytes or str")
+        text.encode("utf-8")
+    except UnicodeError as error:
+        raise Asn1Error(f"XER: the encoding is a UTF-8 XML document (8.1.3): {error}") from None
+    at = 1 if text.startswith("\ufeff") else 0
+    if text.startswith(XML_PROLOG, at):
+        at += len(XML_PROLOG)
+    elif text.startswith("<?xml", at):
+        raise _refused(
+            text, at, f"the only XML prolog of an XER document is {XML_PROLOG} (8.2.1, 8.2.2)"
+        )
+    at = _SPACE.match(text, at).end()
+    if at == len(text) or text[at] != "<":
+        raise _refused(text, at, "a document has one element, and none begins here (8.1.1)")
+    within: list[Element] = []  # the elements whose end tag is still to come
+    while True:
+        what, name, end = scan_tag(text, at)
+        if what == "end":
+            if not within or within[-1].name != name:
+                raise _refused(text, at, f"</{name:.80}> ends no element that is open here")
+            element = within.pop()
+            element.close, element.end = at, end
+        else:
+            element = Element(text, name, at, end)
+            if within:
+                around = within[-1]
+                around.children = around.children or []
+                around.children.append(element)
+            if what == "start":
+                within.append(element)
+        if not within:
+            break
+        at = text.find("<", end)
+        if at < 0:
+            raise _refused(text, len(text), f"{within[-1].tag} has no end tag")
+    end = _SPACE.match(text, element.end).end()
+    if end != len(text):
+        if text[end] == "<":
+            scan_tag(text, end)  # which names what is no part of a document at all
+        raise _refused(text, end, "a document has one element, and more comes after it (8.1.1)")
+    return element
+
+
+def scan_tag(text: str, at: int) -> tuple[str, str, int]:
+    """The tag that begins at `at`: "start", "end" or "empty", the element's name, and where the tag ends."""
+    found = _TAG.match(text, at)
+    if found is None or (found[1] and found[3]):
+        raise _refused(text, at, _no_tag(text, at))
+    return "end" if found[1] else "empty" if found[3] else "start", found[2], found.end()
+
+
+#: What XML has that begins as a tag does and is none, and that clause 8 leaves out (§8.1.2, NOTE).
+_NOT_TAGS = (
+    ("<!--", "a comment"),
+    ("<![CDATA[", "a CDATA section"),
+    ("<!", "a document type declaration"),
+    ("<?", "a processing instruction"),
+)
+
+
+_BEGINS = re.compile("</?([^<>/=\"']*)")
+
+
+def _no_tag(text: str, at: int) -> str:
+    """Why no tag of an XER document begins at `at`."""
+    for begins, what in _NOT_TAGS:
+        if text.startswith(begins, at):
+            return f"{what} is no part of a BASIC-XER encoding (8.1.2)"
+    name = _BEGINS.match(text, at)
+    if name is None:
+        return f"a tag begins with '<', and {text[at : at + 12]!r} does not"
+    written, _space, more = re.fullmatch(
+        f"([^{_WHITE}]*)([{_WHITE}]*)(.*)", name[1], re.DOTALL
+    ).groups()
+    if ":" in written:
+        return (
+            f"{written:.80} is a qualified name, which comes with the NAMESPACE instruction of EXTENDED-XER "
+            f"(clause 29) and is not in BASIC-XER"
+        )
+    if not re.fullmatch(_NAME, written):
+        return (
+            f"{written!r:.80} is no name of an XER element: an identifier, a type reference or a name of X.680 "
+            f"Table 4 (X.680 12.2, 12.3, 14.2)"
+        )
+    if more or text.startswith("=", name.end()):
+        return (
+            f"the element {written} has an attribute, which comes with the ATTRIBUTE instruction of EXTENDED-XER "
+            f"(clause 20) and is not in BASIC-XER"
+        )
+    return f"{text[at : at + 12]!r} is no tag: one ends at once, or after white-space, with '>' or with '/>'"
+
+
+def _is_character(element: Element) -> bool:
+    """Whether an element is a control character of a string (X.680 §12.15.5), which has no white-space in it."""
+    return (
+        element.name in _CONTROL_CHARACTER and element.end - element.start == len(element.name) + 3
+    )
+
+
+def _written(element: Element) -> str:
+    """The CXER of an element that no type here names, as far as that shows without one: no white-space beside
+    an element, an empty-element tag for what has nothing in it, and characters as `escape_xmlcstring` has them.
+    What no type has an encoding like is refused: a text beside an element that is none of its characters.
+    White-space may be a string's, and stays where no element says otherwise. What nests in it is as deep as its
+    sender chose, so that this has a stack of its own."""
+    out: list[str] = []
+    todo: list[Element | str] = [element]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, str):
+            out.append(item)
+            continue
+        text, at, string = item.text, item.inner, all(map(_is_character, item.children))
+        within: list[Element | str] = []
+        for child in item.children:
+            within += (_between(text, at, child.start, string), child)
+            at = child.end
+        within.append(_between(text, at, item.close, string))
+        if within == [""]:
+            out.append(f"<{item.name}/>")
+        else:
+            out.append(f"<{item.name}>")
+            todo.append(f"</{item.name}>")
+            todo += reversed(within)
     return "".join(out)
+
+
+def _between(text: str, at: int, stop: int, string: bool) -> str:
+    """What CXER has of the text from `at` to `stop`: a string's as it is, and between elements nothing."""
+    if string:
+        return escape_xmlcstring(_unescaped(text, at, stop))
+    end = _SPACE.match(text, at, stop).end()
+    if end != stop:
+        raise _refused(text, end, "a text beside an element is part of no value")
+    return ""
 
 
 # --- clause 9 canonical spellings -------------------------------------------------------
@@ -455,12 +674,6 @@ def canonical_realnumber(value: float | Decimal) -> str:
     return ("-" + body) if negative else body  # §9.2.5: no "+"
 
 
-#: The types whose value this rail writes in its own notation: the times and the IRIs.
-_INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
-_IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
-_NOTATIONS = _INSTANTS | _TIME_UNIVERSALS | _IRIS
-
-
 def _hold_notation(kind: Primitive, text: str) -> str:
     """`text`, once it is a value of `kind` (`values.text_violation`): XER carries a string, a time
     and an IRI as its characters, and the element could hold any, as `A` for a NumericString and
@@ -471,53 +684,45 @@ def _hold_notation(kind: Primitive, text: str) -> str:
     return text
 
 
-def _canonical_time(text: str, universal: int) -> str:
-    """§9.10/§9.11 — the canonical spelling of a GeneralizedTime or UTCTime, and §9.13's of a
-    useful time type.
-
-    Nothing here converts a time: an encoding that does not already terminate in "Z" is
-    refused rather than shifted, because shifting is a calendar operation on a value this
-    layer holds as an opaque string, and a wrong shift is a wrong *time* rather than a
-    wrong spelling. Trailing zeros in the fraction, and a comma used as the decimal sign,
-    are pure spelling and are fixed in place.
-    """
-    if universal in _TIME_UNIVERSALS:
-        return canonical_time(universal, text)
-    what = "GeneralizedTime" if universal == Universal.GENERALIZED_TIME else "UTCTime"
-    clause = "9.10" if universal == Universal.GENERALIZED_TIME else "9.11"
-    if not text.endswith("Z"):
-        raise Asn1Error(
-            f'XER: CXER requires a {what} to terminate with "Z" ({clause}.1); '
-            f"{text!r} carries a local time or an offset, and converting it is a "
-            f"calendar operation on a value this layer holds as text"
-        )
-    body = text[:-1].replace(",", ".")  # §9.10.4
-    integer, _, fraction = body.partition(".")
-    wanted = 14 if universal == Universal.GENERALIZED_TIME else 12
-    if len(integer) != wanted or not is_ascii_digits(integer):
-        raise Asn1Error(
-            f"XER: CXER requires the seconds of a {what} to be present ({clause}.2); "
-            f"{text!r} is not the {wanted}-digit form"
-        )
-    if universal == Universal.UTC_TIME:
-        if fraction:
-            raise Asn1Error(f"XER: UTCTime has no fractional seconds ({clause}.2); got {text!r}")
-        return integer + "Z"
-    fraction = fraction.rstrip("0")  # §9.10.3
-    return f"{integer}.{fraction}Z" if fraction else f"{integer}Z"
+# --- encoding ----------------------------------------------------------------------------
 
 
-# --- the component list ------------------------------------------------------------------
+@dataclass(frozen=True)
+class _Opts:
+    """The rules and the names of the types, carried together down the walk."""
+
+    rules: XerRules = XerRules.CANONICAL
+    names: XerTypeNames | None = None
+    #: Of a CXER decode, and of the text that its document is held to (`spelling`).
+    read: Read | None = field(default=None, compare=False)
+    #: Whether this is in an open type or a string with a contents constraint (`beneath`).
+    held: bool = False
+
+    def beneath(self) -> "_Opts":
+        """The same for what an open type or a string holds. A value has the DER of it, so the encoder and the decoder
+        refuse there what has none (`_OF_DER`), which a document of its own may have."""
+        return self if self.held else replace(self, held=True)
+
+
+#: Why something is refused there that is legal by X.693.
+_OF_DER = (
+    "what an open type or a string holds is kept as its DER here, and DER has no octets of this"
+)
+
+
+def _no_octets(kind: Asn1Type, value) -> str:
+    """Why DER has no octets of `value`, which is a time or the octets of an open type; "" where it has."""
+    try:
+        kind.encode(value)
+    except Asn1Error as error:
+        return f"{str(error).removeprefix(f'{kind.name}: ')}; {_OF_DER}"
+    return ""
 
 
 def _ordered(kind, rules: XerRules) -> tuple[Component, ...]:
-    """The order the components are emitted in.
-
-    §9.6.1/§9.6.2: a canonical SET sorts its *root* into canonical tag order and then
-    appends the extension additions in the order they are defined — the additions are not
-    merged into the sort, because a later version adding a component must not be able to
-    move an existing one.
-    """
+    """The components in the order that the rules write them: a SEQUENCE's as they are defined, and so a SET's
+    under BASIC-XER. Under CXER the root of a SET is in the canonical order of its tags (§9.6.1), and its
+    extension additions follow as they are defined (§9.6.2), so that none can move what was there before it."""
     components = _flatten(kind.components)
     if rules is not XerRules.CANONICAL or not isinstance(kind, Set):
         return components
@@ -525,90 +730,35 @@ def _ordered(kind, rules: XerRules) -> tuple[Component, ...]:
     return tuple(root + [c for c in components if c.extension])
 
 
-# --- encoding ----------------------------------------------------------------------------
+def _typed(name: str, kind: Asn1Type, value, opts: _Opts, node: Element | None = None) -> str:
+    """The element `name` with `value` between its tags: an `XMLTypedValue` (X.680 §16.2), and a named value
+    of a SEQUENCE, a SET or a CHOICE, or an item of a list, whose name is another (§25.18, §26.4, §29.11). One
+    with nothing in it is an empty-element tag, which §9.1.4 asks of CXER."""
+    body = _encode(kind, value, opts, node)
+    return f"<{name}>{body}</{name}>" if body else f"<{name}/>"
 
 
-def _typed(
-    name: str,
-    kind: Asn1Type,
-    value,
-    rules: XerRules,
-    names: XerTypeNames | None,
-) -> str:
-    """X.680 §16.2's `XMLTypedValue`, with the §17.8/§9.1.4 empty-element form.
-
-    §17.8 lets a start tag immediately followed by an end tag collapse to `<name/>`;
-    §9.1.4 makes that mandatory under CXER. Emitting it under both rule sets is legal
-    either way, and it is the only spelling for a NULL, whose XMLValue is `empty`.
-    """
-    body = _xml_value(kind, value, rules, names)
-    return f"<{name}/>" if body == "" else f"<{name}>{body}</{name}>"
-
-
-def _contained_typed(kind: Primitive, value, rules: XerRules, names: XerTypeNames | None) -> str:
-    """X.680 §22.11/§23.4's `XMLTypedValue` for a string with a contents constraint.
-
-    The octets of a CONTAINING string *are* a complete encoding of the constrained type by the rules
-    the string is written with (X.682 §11.4), which here are XER's own. §9.3.1 and §9.4 make CXER
-    write the value itself, and BASIC-XER may write that or the octets, as digits: of the text of an
-    XML document, never of the DER that the model holds them in. This rail writes the value.
-    """
-    contained = kind.contains
-    return _typed(
-        xml_type_name(contained, names), contained, contained_value(kind, value), rules, names
-    )
-
-
-def _open_type(kind: OpenType, value, rules: XerRules, names: XerTypeNames | None) -> str:
-    """§8.5 with X.681 §14.6, and §9.12's deletion of one of the two alternatives.
-
-    BASIC-XER may spell an open type as an `xmlhstring`, and §8.5's NOTE is candid that
-    this is a poor choice — nothing in the encoding says which rules produced those octets; a
-    value given as octets is written so, and one given as `Contained` as itself.
-    CXER removes it (§9.12), which leaves only the typed form, which needs the contained
-    type. That is precisely what X.682 §10.19's row selection produces, so an open type is
-    canonically encodable exactly when its table resolves it.
-    """
-    given = value.given if isinstance(value, Placed) else value
-    if rules is XerRules.BASIC and not isinstance(given, Contained):
-        return open_octets(kind, value, BER).hex().upper()
-    typed = typed_value(kind, value)
-    if typed is None:
-        raise Asn1Error(
-            f"XER: CXER forbids the xmlhstring alternative for an open type (9.12), and "
-            f"{kind.name} could not be resolved to a type by its table (X.682 10.19); "
-            f"there is no canonical encoding for these octets"
-        )
-    contained, inner = typed
-    return _typed(xml_type_name(contained, names), contained, inner, rules, names)
-
-
-#: X.680 37.6: an XMLExternalValue is an XMLSequenceValue of 37.5's associated type.
-_OTHER_TYPE = (
-    "no XER encoding of {} here: X.680 37.6 writes its associated type, whose components are "
-    "not those of the SEQUENCE this value has (X.690 8.18.1)"
-)
-
-
-def _xml_value(kind: Asn1Type, value, rules: XerRules, names: XerTypeNames | None) -> str:
-    """X.680 §17.7's `XMLValue` — everything *between* a type's tags."""
-    if isinstance(kind, Primitive):
-        return _primitive_value(kind, value, rules, names)
+def _encode(kind: Asn1Type, value, opts: _Opts, node: Element | None = None) -> str:
+    """The `XMLValue` of `value` (X.680 §17.7), what is between the tags. Where a document is held to its
+    canonical text (`opts.read`), `node` is the element there that `value` was read from, and what of it only a
+    later version of its type names is written as it came."""
+    if isinstance(kind, (Primitive, OpenType)):
+        write = _encode_primitive if isinstance(kind, Primitive) else _encode_open_type
+        if opts.read is None:
+            return write(kind, value, opts)
+        return or_mark(opts.read, write, kind, value, opts, node)
     if isinstance(kind, (Sequence, Set)):
-        refuse_pdv(kind, _OTHER_TYPE, ("EXTERNAL",))
-        return _components_value(kind, value, rules, names)
+        return _encode_components(kind, value, opts, node)
     if isinstance(kind, (SequenceOf, SetOf)):
-        return _list_value(kind, value, rules, names)
+        return _encode_list(kind, value, opts, node)
     if isinstance(kind, Choice):
-        return _choice_value(kind, value, rules, names)
-    if isinstance(kind, OpenType):
-        return _open_type(kind, value, rules, names)
+        return _encode_choice(kind, value, opts, node)
     if isinstance(kind, Reference):  # a recursive definition: the shared resolve and bound
-        return through("XER", kind, _xml_value, kind.resolved(), value, rules, names)
+        return through("XER", kind, _encode, kind.resolved(), value, opts, node)
     raise Asn1Error(f"XER: no encoding for schema type {type(kind).__name__}")
 
 
-def _primitive_value(kind: Primitive, value, rules: XerRules, names: XerTypeNames | None) -> str:
+def _encode_primitive(kind: Primitive, value, opts: _Opts, node: Element | None = None) -> str:
     universal = kind.universal
 
     if universal == Universal.BOOLEAN:  # §8.3.5
@@ -616,46 +766,45 @@ def _primitive_value(kind: Primitive, value, rules: XerRules, names: XerTypeName
             raise Asn1Error(f"{kind.name}: expected bool, got {type(value).__name__}")
         return "<true/>" if value else "<false/>"
 
-    if universal == Universal.INTEGER:  # §8.3.6
+    if universal == Universal.INTEGER:  # §8.3.6, and no `-0` (X.680 §19.13)
         if isinstance(value, bool) or not isinstance(value, int):
             raise Asn1Error(f"{kind.name}: expected int, got {type(value).__name__}")
-        # X.680 §19.13 forbids "-" & number when the number is zero; an int in decimal is
-        # never "-0", so the rule holds by construction.
         return integer_text(value)
 
     if universal == Universal.ENUMERATED:  # §8.3.7
-        return _enumerated_value(kind, value)
+        return _encode_enumerated(kind, value, node)
 
     if universal == Universal.REAL:
-        return _real_value(value)
+        return _encode_real(value)
 
     if universal == Universal.NULL:
         require_null(value, kind.name)
         return ""  # X.680 §24.3: `empty`
 
     if universal == Universal.BIT_STRING:  # §8.3.9, §9.3
-        return _bitstring_value(kind, value, rules, names)
+        return _encode_bitstring(kind, value, opts, node)
 
     if universal == Universal.OCTET_STRING:  # §9.4
-        return _octetstring_value(kind, value, rules, names)
+        return _encode_octetstring(kind, value, opts, node)
 
     if universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-        return _oid_value(kind, value)
+        return _encode_oid(kind, value)
 
-    if universal in _NOTATIONS or universal in _STRING_UNIVERSALS:
+    if universal in _STRINGS or universal in _TIMES or universal in _IRIS:
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
         _hold_notation(kind, value)
-        if universal in _STRING_UNIVERSALS:
-            return escape_xmlcstring(value)  # X.680 §41.9
-        if universal in _IRIS or (rules is XerRules.BASIC and universal in _INSTANTS):
-            return value
-        return _canonical_time(value, universal)
+        if universal in _TIMES or (opts.rules is XerRules.CANONICAL and universal in _INSTANTS):
+            return canonical_time(universal, value)  # §9.10, §9.11, §9.13
+        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, value)):
+            raise Asn1Error(f"{kind.name}: {why}")
+        return escape_xmlcstring(value) if universal in _STRINGS else value
 
     raise Asn1Error(f"XER: no XMLValue notation for UNIVERSAL {int(universal)} in this rail")
 
 
-def _enumerated_value(kind: Primitive, value) -> str:
+def _encode_enumerated(kind: Primitive, value, node: Element | None) -> str:
+    """§8.3.7 — the identifier of the item, as an empty element."""
     items = kind.enum_items()
     if not items:
         raise Asn1Error(
@@ -664,8 +813,8 @@ def _enumerated_value(kind: Primitive, value) -> str:
             f"be derived from the number alone"
         )
     if isinstance(value, str):
-        known = {name for name, _number in items}
-        if value not in known:
+        # A name that this version does not have is in no value that is given, but in a document (§8.6.4).
+        if node is None and value not in {name for name, _number in items}:
             raise Asn1Error(f"{kind.name}: {value!r} is not an enumeration identifier")
         return f"<{value}/>"
     if isinstance(value, bool) or not isinstance(value, int):
@@ -674,159 +823,268 @@ def _enumerated_value(kind: Primitive, value) -> str:
         if number == value:
             return f"<{name}/>"
     raise Asn1Error(
-        f"{kind.name}: {value} names no enumeration item, and XER has no numeric "
+        f"{kind.name}: {integer_text(value)} names no enumeration item, and XER has no numeric "
         f"spelling to fall back to (X.680 20.8)"
     )
 
 
-def _real_value(value) -> str:
+#: §8.3.8 — the real values that are no number, as the names of the elements that say them.
+_SPECIAL_REALS: dict[str, float] = {
+    "PLUS-INFINITY": float("inf"),
+    "MINUS-INFINITY": float("-inf"),
+    "NOT-A-NUMBER": float("nan"),
+}
+
+
+def _encode_real(value) -> str:
+    """§9.2's normalized form is a `realnumber` (X.680 §12.9), and is written under both rules."""
     problem = real_violation(value)
     if problem:
         raise Asn1Error(f"REAL: {problem}")
-    if isinstance(value, Decimal):
+    if isinstance(value, Decimal) or math.isfinite(value):
         return canonical_realnumber(value)
-    number = value
-    if number != number:  # §8.3.8: EmptyElementReal
-        return "<NOT-A-NUMBER/>"
-    if number == float("inf"):
-        return "<PLUS-INFINITY/>"
-    if number == float("-inf"):
-        return "<MINUS-INFINITY/>"
-    # §9.2's normalized form is a legal `realnumber` (X.680 §12.9), so it is emitted under
-    # both rule sets rather than kept as a canonical-only spelling.
-    return canonical_realnumber(number)
+    return (
+        "<NOT-A-NUMBER/>" if value != value else f"<{'PLUS' if value > 0 else 'MINUS'}-INFINITY/>"
+    )
 
 
-def _bitstring_value(kind: Primitive, value, rules: XerRules, names: XerTypeNames | None) -> str:
+def _encode_contained(kind: Primitive, value, opts: _Opts, node: Element | None) -> str:
+    """X.680 §22.11, §23.4: what a string with a contents constraint has in it, in the tags of its own type.
+
+    The octets of such a string are an encoding by the rules that the string itself is written with (X.682
+    §11.4). CXER writes the value that they are of (§9.3.1, §9.4), and so does this rail under BASIC-XER, which
+    leaves a sender the digits of those octets too: of the text of an XML document, and never of the DER that
+    the value model has there."""
+    known = _known(kind, opts, node)
+    if known is None:
+        name = element_name(kind.contains, kind.reference, opts.names)
+        known = name, kind.contains, contained_value(kind, value), None
+    return _typed(*known[:3], opts.beneath(), known[3])
+
+
+def _known(kind, opts: _Opts, node: Element | None):
+    """The name, the type and the value of what a decoder has read at `node`, where `kind` holds another type's
+    encoding, and the element that has them, or None (`Read.inside`)."""
+    return opts.read.inside.get((id(node), id(kind))) if opts.read else None
+
+
+def _encode_open_type(kind: OpenType, value, opts: _Opts, node: Element | None = None) -> str:
+    """§8.5 with X.681 §14.6: the value in the tags of its own type, which is all that §9.12 leaves CXER. Without
+    a type there are only octets, and BASIC-XER may write those as digits, which say nothing of the rules they
+    are of (§8.5, NOTE): of a value that came by another rule, or whose type no table here tells.
+
+    An EXTERNAL's `single-ASN1-type` has the value alone under both rules (§8.4.5), and nothing tells its type."""
+    known, typed = _known(kind, opts, node), None
+    if known is not None:
+        return _typed(*known[:3], opts, known[3])
+    try:
+        typed = typed_value(kind, value)
+    except Asn1Error:  # the octets are of another type than the one told (X.681 §12.9)
+        given = value.given if isinstance(value, Placed) else value
+        if opts.rules is XerRules.CANONICAL or isinstance(given, Contained):
+            raise
+    if typed is None:
+        if opts.rules is XerRules.CANONICAL or kind is SINGLE_ASN1_TYPE:
+            raise _no_type(kind)
+        octets = open_octets(kind, value, BER)
+        if opts.held and (why := _no_octets(kind, octets)):
+            raise Asn1Error(f"{kind.name}: {why}")
+        return _digits(kind, octets)
+    return _typed(element_name(typed[0], value.references[0], opts.names), *typed, opts.beneath())
+
+
+def _no_type(kind: OpenType) -> Asn1Error:
+    clause = "8.4.5" if kind is SINGLE_ASN1_TYPE else "9.12"
+    return Asn1Error(
+        f"XER: {kind.name} is a value in the tags of its own type ({clause}), and nothing here tells "
+        f"which type that is (X.682 10.19)"
+    )
+
+
+def _digits(kind: Asn1Type, octets: bytes) -> str:
+    """The digits of an open type's octets, which are the encoding of a value and so never none."""
+    if not octets:
+        raise Asn1Error(f"{kind.name}: no octets are the encoding of no value (X.681 14)")
+    return octets.hex().upper()
+
+
+def _encode_bitstring(kind: Primitive, value, opts: _Opts, node: Element | None) -> str:
     if own_contents(kind):  # §9.3.1 with X.680 §22.11
-        return _contained_typed(kind, value, rules, names)
+        return _encode_contained(kind, value, opts, node)
     value = string_octets(kind, value, BER)
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.690 11.2.1)")
     value = settled_bits(kind, value)
-    if kind.named_bits and rules is XerRules.CANONICAL:
+    if kind.named_bits and opts.rules is XerRules.CANONICAL:
         value = trimmed_bits(value)  # §9.3.2
-    # X.680 §12.11's `xmlbstring`, with no white-space (§9.1.2/§9.3.1).
-    return "".join(str(value[index]) for index in range(value.bit_length))
+    digits = value.octets.hex()  # X.680 §12.11's `xmlbstring`
+    return bin(int("1" + digits, 16))[3 : 3 + value.bit_length] if digits else ""
 
 
-def _octetstring_value(kind: Primitive, value, rules: XerRules, names: XerTypeNames | None) -> str:
+def _encode_octetstring(kind: Primitive, value, opts: _Opts, node: Element | None) -> str:
     if own_contents(kind):  # §9.4 with X.680 §23.4
-        return _contained_typed(kind, value, rules, names)
+        return _encode_contained(kind, value, opts, node)
     value = string_octets(kind, value, BER)
     if not isinstance(value, (bytes, bytearray)):
         raise Asn1Error(f"{kind.name}: expected bytes, got {type(value).__name__}")
-    return bytes(value).hex().upper()  # §9.4: upper-case, no space
+    return bytes(value).hex().upper()  # §9.4
 
 
-def _oid_value(kind: Primitive, value) -> str:
+def _encode_oid(kind: Primitive, value) -> str:
+    """§9.8, §9.9: numbers alone, under BASIC-XER too, which has names for them as well (`_decode_primitive`)."""
     if isinstance(value, str):
         arcs = dotted_arcs(kind.name, value)
     elif isinstance(value, (tuple, list)):
         arcs = tuple(value)
     else:
         raise Asn1Error(f"{kind.name}: expected a tuple of arcs, got {type(value).__name__}")
-    problem = oid_violation(arcs, relative=kind.universal == Universal.RELATIVE_OID)
-    if problem:
-        raise Asn1Error(f"{kind.name}: {problem}")
-    # §9.8/§9.9: the XMLNumberForm, so no `name(number)` spelling is emitted.
+    _hold_arcs(kind, arcs)
     return ".".join(map(integer_text, arcs))
 
 
-def _components_value(kind, value, rules: XerRules, names: XerTypeNames | None) -> str:
-    components = _ordered(kind, rules)
+def _hold_arcs(kind: Primitive, arcs: tuple) -> None:
+    """The value a text spells is one of the type's, reading and writing (`oid_violation`)."""
+    problem = oid_violation(arcs, relative=kind.universal == Universal.RELATIVE_OID)
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
+
+
+def _hold_components(kind, value: dict, later: bool = False) -> None:
+    """What the components of a SEQUENCE or SET are held to together: the additions, with others of a later
+    version there or not, and what §8.4 has of X.690 8.18 and X.691 29 for an EXTERNAL."""
+    violation = additions_violation(kind, value, later) or external_violation(kind, value)
+    if violation:
+        raise Asn1Error(violation)
+
+
+def _encode_components(kind, value, opts: _Opts, node: Element | None = None) -> str:
+    """X.680 §25.18, §27.8: an element for each component, by the component's name and never its type's. So are
+    the three types that are SEQUENCEs here: EMBEDDED PDV and CHARACTER STRING, as X.680 36.8 and 44.7 have it, and
+    an EXTERNAL as the one of X.691 29.1, which §8.3.10 and §8.4.1 put in the place of X.680 37.5's (`pdv`).
+
+    A component at its DEFAULT is written under CXER (§9.5, §9.6.3), but for those of `_left_out`, and not under
+    BASIC-XER, which lets a sender do either. What a later version of the type added comes after this one's
+    additions, in a document that has such (§8.6.2)."""
+    components = _ordered(kind, opts.rules)
     unknown = unknown_components(components, require_components(kind, value))
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
-    value = placed(kind, value, _PLACED[rules])
-    violation = additions_violation(kind, value)
-    if violation:
-        raise Asn1Error(violation)
+    value = placed(kind, value, _PLACED[opts.rules])
+    _hold_components(kind, value)
+    there = None if node is None else {child.name: child for child in node.children}
+    canonical = opts.rules is XerRules.CANONICAL
+    left_out = _left_out(kind, value, there) if canonical and kind.extensible else ()
     parts: list[str] = []
     for comp in components:
+        text = ""
         if comp.name in value:
             item = value[comp.name]
-            # §9.5/§9.6.3 invert X.690 §11.5: a component holding its DEFAULT is present
-            # under CXER, and omitted under BASIC exactly as DER omits it.
-            if holds_default(comp, item) and rules is XerRules.BASIC:
-                continue
+            if comp.name not in left_out and (canonical or not holds_default(comp, item)):
+                text = _typed(
+                    comp.name, comp.type, item, opts, there.get(comp.name) if there else None
+                )
         elif comp.has_default:
-            if rules is not XerRules.CANONICAL:
-                continue
-            item = comp.default
-        elif comp.optional:
-            continue
-        else:
+            if canonical and comp.name not in left_out:
+                text = _typed(comp.name, comp.type, comp.default, opts)
+        elif not comp.optional:
             raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
-        # X.680 §25.18's XMLNamedValue is `<identifier>XMLValue</identifier>`, so the
-        # element is named by the COMPONENT, never by its type.
-        parts.append(_typed(comp.name, comp.type, item, rules, names))
+        parts.append(text)
+    if there:
+        known = {comp.name for comp in components}
+        at = len(parts) if isinstance(kind, Set) else insertion_point(kind)
+        parts[at:at] = [_written(child) for name, child in there.items() if name not in known]
     return "".join(parts)
 
 
-def _uses_value_list(element: Asn1Type) -> bool:
-    """X.680 Table 5 with §26.6/§26.7 — `XMLValueList` or `XMLDelimitedItemList`.
+def _left_out(kind, value: dict, there: dict[str, Element] | None) -> set[str]:
+    """The extension additions with a DEFAULT that are not in the CXER of `value`, though §9.5 and §9.6.3 have an
+    encoding of every component that has one. They are no components of the value's version of the type: each
+    version has the additions of the one before it, so without a mandatory member a version bracket is not there
+    (X.680 25.13), nor in a SEQUENCE anything after a mandatory addition that is not (25.15).
 
-    Table 5 sends CHOICE and NULL to `XMLValueList` outright, and makes BOOLEAN and
-    ENUMERATED conditional on the empty-element form being used. X.693 §8.3.5 and §8.3.7
-    make that form the *only* one a BASIC-XER encoder may produce, so the condition is
-    always met here and those two join the list unconditionally.
-    """
-    if isinstance(element, Choice):
-        return True
-    if isinstance(element, Primitive):
-        return element.universal in (Universal.NULL, Universal.BOOLEAN, Universal.ENUMERATED)
-    if isinstance(element, Reference):  # the element of a recursive SEQUENCE OF
-        return _uses_value_list(element.resolved())
-    return False
+    `there`, the elements of a document, tells of a version that `value` does not show. Its sender knew every addition
+    up to the last one that is in it, and where none of the rest is there, it may have known none of those."""
+    out: set[str] = set()
+    behind: list[str] = []  # the additions after the last one that is in the document
+    lacking = False
+    for comp in kind.components:
+        if comp.group is None and not comp.extension:
+            continue
+        members = (comp,) if comp.group is None else comp.group
+        names = [member.name for member in members]
+        missing = any(
+            member.name not in value and not (member.optional or member.has_default)
+            for member in members
+        )
+        if lacking or missing:
+            out.update(names)
+        lacking = lacking or (missing and isinstance(kind, Sequence))
+        behind = [] if there and any(name in there for name in names) else behind + names
+    if there is not None and there.keys() <= {comp.name for comp in _flatten(kind.components)}:
+        out.update(behind)
+    return out
+
+
+def _stands_alone(kind: Asn1Type) -> bool:
+    """Whether an item of a list has no tags round its value, which is an element itself (X.680 Table 5): that
+    of a CHOICE, and of a BOOLEAN or an ENUMERATED, since §8.3.5 and §8.3.7 leave those no other form. A NULL has
+    no value to stand there, and is its type's name as an empty-element tag (§26.4)."""
+    of = resolve(kind)
+    return isinstance(of, Choice) or (
+        isinstance(of, Primitive) and of.universal in (Universal.BOOLEAN, Universal.ENUMERATED)
+    )
 
 
 def _item_name(kind, names: XerTypeNames | None) -> str:
-    """The tag name of a list's items: the identifier written before the element's type (X.680
-    §26.9), or the type reference that type is written as (§26.10), or the type's own name. A NULL
-    has no delimited item, only `<NonParameterizedTypeName/>`, so an identifier never names it."""
+    """The tag name of a list's items: the identifier written before the element's type (X.680 §26.9), or that of the
+    type (§26.10). A NULL has no delimited item, only `<NonParameterizedTypeName/>`, so an identifier never names it."""
     target = resolve(kind.element)
     if kind.identifier and getattr(target, "universal", None) != Universal.NULL:
         return kind.identifier
-    return _guarded(kind.reference) if kind.reference else xml_type_name(kind.element, names)
+    return element_name(kind.element, kind.reference, names)
 
 
-def _list_value(kind, value, rules: XerRules, names: XerTypeNames | None) -> str:
-    element = kind.element
-    element_name = _item_name(kind, names)
+def _encode_list(kind, value, opts: _Opts, node: Element | None = None) -> str:
+    """X.680 §26.4, §28.3. The items of a SET OF are in any order under BASIC-XER, and under CXER in that of
+    their texts by the numbers of the characters, a text before each that goes on after it (§9.7.2, §9.7.3): the
+    order of Python's strings."""
+    name, alone = _item_name(kind, opts.names), _stands_alone(kind.element)
+    there = repeat(None) if node is None else node.children
     parts: list[str] = []
-    for item in require_items(kind, value):
-        if _uses_value_list(element):
-            body = _xml_value(element, item, rules, names)
-            # §26.4: an `empty` XMLValue — only SEQUENCE OF NULL reaches this — takes the
-            # `<NonParameterizedTypeName/>` alternative rather than vanishing.
-            parts.append(body if body else f"<{element_name}/>")
+    for item, at in zip(require_items(kind, value), there):
+        if alone:
+            parts.append(_encode(kind.element, item, opts, at and at.alone()))
         else:
-            parts.append(_typed(element_name, element, item, rules, names))
-    if isinstance(kind, SetOf) and rules is XerRules.CANONICAL:
-        # §9.7.2/§9.7.3: sort by ISO/IEC 10646 code point with a conceptual pad character
-        # that precedes every real one. Python compares `str` by code point and ranks a
-        # prefix ahead of any extension of it, which is that rule with no padding needed.
+            parts.append(_typed(name, kind.element, item, opts, at))
+    if isinstance(kind, SetOf) and opts.rules is XerRules.CANONICAL:
         parts.sort()
     return "".join(parts)
 
 
-def _choice_value(kind: Choice, value, rules: XerRules, names: XerTypeNames | None) -> str:
+def _encode_choice(kind: Choice, value, opts: _Opts, node: Element | None = None) -> str:
+    """X.680 §29.11 — an element of the alternative's name with its value."""
     if not (isinstance(value, tuple) and len(value) == 2):
         raise Asn1Error(
             f"{kind.name}: value must be an (alternative, value) pair, got {type(value).__name__}"
         )
     chosen, payload = value
+    element = None if node is None else node.children[0]
     for alt in _flatten(kind.alternatives):
         if alt.name == chosen:
-            # X.680 §29.11: `<identifier>XMLValue</identifier>`, the alternative's name.
-            return _typed(alt.name, alt.type, payload, rules, names)
+            return _typed(alt.name, alt.type, payload, opts, element)
+    if element is not None:  # an alternative of a later version, in a document (§8.6.3)
+        return _written(element)
     raise Asn1Error(
         f"{kind.name}: {chosen!r} is not an alternative; an unknown extension "
         f"alternative arrives as raw XML on decode (8.6.3) and is not re-encodable"
     )
+
+
+def _document_name(name: str | None, kind: Asn1Type, names: XerTypeNames | None) -> str:
+    """The name of the document element (§8.3.1): of the type `name` that a caller gives, or the type's own."""
+    return xml_type_name(kind, names) if name is None else _name_given(name)
 
 
 def encode_xer(
@@ -840,860 +1098,392 @@ def encode_xer(
 ) -> bytes:
     """Encode `value` as a complete XER encoding of `kind` (§8.1).
 
-    The result is UTF-8 octets, because §8.1.3 says the XML document "shall be encoded
-    using UTF-8 to produce a string of octets which forms the encoding" — the encoding is
-    the octets, not the character string, which is why this returns `bytes` like every
-    other rail here.
+    The result is octets, the document in UTF-8: those are the encoding (§8.1.3), not the character string.
 
-    `name` is the document element's `NonParameterizedTypeName` (§8.3); it defaults to the
+    `name` is the type reference that names the document element (§8.3); it defaults to the
     type's own name via `names`, falling back to X.680 Table 4.
     """
     if prolog and rules is XerRules.CANONICAL:
         raise Asn1Error("XER: CXER requires an empty XML prolog (9.1.1)")
-    document = _typed(name or xml_type_name(kind, names), kind, value, rules, names)
-    if prolog:
-        document = XML_PROLOG + document
-    return document.encode("utf-8")
+    document = _typed(_document_name(name, kind, names), kind, value, _Opts(rules, names))
+    return ((XML_PROLOG if prolog else "") + document).encode("utf-8")
 
 
 # --- decoding ----------------------------------------------------------------------------
 
 
-class _Reader:
-    """A scanner for the XML subset clause 8 permits, and nothing else.
-
-    Writing this by hand rather than reaching for a general XML parser is a decision, not
-    an omission. §8.1.2's NOTE says a conforming BASIC-XER encoder never produces
-    processing instructions, comments, DOCTYPE declarations or CDATA sections, and
-    BASIC-XER never produces an attribute either — attributes and namespaces arrive only
-    with EXTENDED-XER's ATTRIBUTE and NAMESPACE instructions. A general parser would
-    accept all of them and hand back something that looks decoded; this one names each
-    construct and the clause that excludes it.
-
-    The other reason is `xmlcstring`. Inside a character string value, `<nul/>` is a
-    *character*, not a child element (X.680 §12.15.5), and `&#233;` is legal under
-    BASIC-XER but forbidden under CXER (§9.1.3). Which escapes are legal depends on the
-    rule set and on the type being read — knowledge a schema-blind parser does not have.
-    """
-
-    __slots__ = ("text", "pos", "rules", "other_version")
-
-    def __init__(self, text: str, rules: XerRules) -> None:
-        self.text = text
-        self.pos = 0
-        self.rules = rules
-        #: Whether the document comes from another version of its type: it has an element this
-        #: version does not name, or lacks one an addition's DEFAULT has CXER write.
-        self.other_version = False
-
-    def error(self, message: str) -> "Asn1Error":
-        return Asn1Error(f"XER: {message}", self.pos)
-
-    def skip_space(self) -> None:
-        """§8.1.4 — the four characters that count as white-space here. CXER writes none (§9.1.2):
-        a character string's own are read by `read_string_text`."""
-        self._hold_space(self._pass_space())
-
-    def _pass_space(self) -> bool:
-        start = self.pos
-        while self.pos < len(self.text) and self.text[self.pos] in _WHITESPACE:
-            self.pos += 1
-        return self.pos != start
-
-    def _hold_space(self, passed: bool) -> None:
-        if passed and self.rules is XerRules.CANONICAL:
-            raise self.error("CXER writes no white-space between tags or inside one (9.1.2)")
-
-    def at_end(self) -> bool:
-        return self.pos >= len(self.text)
-
-    def read_prolog(self) -> bool:
-        """§8.2 — an empty prolog, or exactly the one character sequence §8.2.1 b) gives."""
-        if not self.text.startswith(XML_PROLOG, self.pos):
-            if self.text.startswith("<?", self.pos):
-                raise self.error(
-                    "the only XML processing instruction a conforming encoder produces "
-                    "is the 8.2.1 prolog, verbatim and separated by single SPACEs (8.2.2)"
-                )
-            return False
-        if self.rules is XerRules.CANONICAL:
-            raise self.error("CXER requires an empty XML prolog (9.1.1)")
-        self.pos += len(XML_PROLOG)
-        self.skip_space()
-        return True
-
-    def peek_tag(self) -> tuple[str, str] | None:
-        """The next tag as (kind, name) without consuming it, or None at end of input."""
-        save = self.pos
-        try:
-            self._pass_space()  # `read_tag` refuses it under CXER
-            # None means "no tag here", which includes plain text content — a `<` that is
-            # present but malformed still raises, so a bad construct is never mistaken for
-            # the absence of one.
-            if self.at_end() or self.text[self.pos] != "<":
-                return None
-            return self._scan_tag()
-        finally:
-            self.pos = save
-
-    def read_tag(self) -> tuple[str, str]:
-        self.skip_space()
-        return self._scan_tag()
-
-    def _scan_tag(self) -> tuple[str, str]:
-        text = self.text
-        if self.at_end() or text[self.pos] != "<":
-            raise self.error(f"expected a tag, found {text[self.pos : self.pos + 16]!r}")
-        if text.startswith("<!--", self.pos):
-            raise self.error("XML comments are not part of a BASIC-XER encoding (8.1.2 NOTE)")
-        if text.startswith("<![CDATA[", self.pos):
-            raise self.error("CDATA sections are not part of a BASIC-XER encoding (8.1.2 NOTE)")
-        if text.startswith("<!", self.pos):
-            raise self.error(
-                "a document type declaration is not part of a BASIC-XER encoding (8.1.2 NOTE)"
-            )
-        if text.startswith("<?", self.pos):
-            raise self.error(
-                "an XML processing instruction is not part of a BASIC-XER encoding "
-                "(8.1.2 NOTE); only the 8.2.1 prolog is permitted, and only first"
-            )
-        start = self.pos + 1
-        closing = text.startswith("</", self.pos)
-        if closing:
-            start += 1
-        cursor = start
-        while cursor < len(text) and text[cursor] in _NAME_CHARS:
-            cursor += 1
-        name = text[start:cursor]
-        if not name or name[0] not in _NAME_START:
-            raise self.error(f"{name!r} is not an XML element name")
-        if cursor < len(text) and text[cursor] not in "/> \t\n\r":
-            # An XML Name may hold letters far outside ASCII; an XER element name may not,
-            # because every name it can carry comes from a `typereference` (X.680 §12.2),
-            # an `identifier` (§12.3) or Table 4, and all three are ASCII. Saying so is
-            # what lets the C twin in `runtime/c/bcir_xer.c` agree character for character.
-            raise self.error(
-                f"{text[cursor]!r} is not a character of an XER element name; X.680 12.2 "
-                f"and 12.3 admit only letters, digits and HYPHEN-MINUS, and X.680 14.2 "
-                f"adds LOW LINE"
-            )
-        if ":" in name:
-            raise self.error(
-                f"{name!r} is a namespace-qualified name; namespaces arrive with the "
-                f"EXTENDED-XER NAMESPACE instruction (clause 29), which is not "
-                f"implemented"
-            )
-        self.pos = cursor
-        spaced = self._pass_space()
-        if self.pos < len(self.text) and self.text[self.pos] not in "/>":
-            raise self.error(
-                f"element {name!r} carries an XML attribute; BASIC-XER produces no "
-                f"attributes, they arrive with the EXTENDED-XER ATTRIBUTE instruction "
-                f"(clause 20), which is not implemented"
-            )
-        self._hold_space(spaced)
-        if self.text.startswith("/>", self.pos):
-            if closing:
-                raise self.error(f"</{name}/> is not a tag")
-            self.pos += 2
-            return ("empty", name)
-        if self.pos < len(self.text) and self.text[self.pos] == ">":
-            self.pos += 1
-            return ("end" if closing else "start", name)
-        raise self.error(f"unterminated tag for element {name!r}")
-
-    def expect_start(self, name: str) -> bool:
-        """Consume `<name>` or `<name/>`; True when it was the empty-element form."""
-        kind, found = self.read_tag()
-        if found != name:
-            raise self.error(f"expected element {name!r}, found {found!r}")
-        if kind == "empty":
-            return True
-        if kind != "start":
-            raise self.error(f"expected the start tag of {name!r}, found an end tag")
-        return False
-
-    def expect_end(self, name: str) -> None:
-        kind, found = self.read_tag()
-        if kind != "end" or found != name:
-            raise self.error(f"expected </{name}>, found a {kind} tag for {found!r}")
-
-    def hold_order(self, starts: list[int]) -> None:
-        """§9.7: CXER writes the elements of a SET OF in the order of their text. It is the text the
-        sender wrote, with what its version of the type has in an element and this one does not;
-        `starts` is where each element starts, and where the last one ends."""
-        if self.rules is not XerRules.CANONICAL:
-            return
-        texts = [self.text[start:end] for start, end in zip(starts, starts[1:])]
-        for before, after in zip(texts, texts[1:]):
-            if after < before:
-                raise self.error(
-                    f"CXER writes the elements of a SET OF in the order of their text (9.7), and "
-                    f"{after:.40} comes after {before:.40}"
-                )
-
-    def read_raw_element(self) -> str:
-        """Consume one complete element and return its text, tags included.
-
-        This is how §8.6.2/§8.6.3's unknown extensions are handled: an element this
-        version's type does not name is skipped whole rather than parsed, which is only
-        safe because XML is self-delimiting where PER needs an explicit open-type wrapper
-        to achieve the same thing.
-        """
-        self.skip_space()
-        self.other_version = True
-        start = self.pos
-        self.pass_element()
-        return self.text[start : self.pos]
-
-    def pass_element(self) -> None:
-        """Consume one complete element, tags included, whatever is in it."""
-        kind, name = self.read_tag()
-        if kind == "empty":
-            return
-        if kind != "start":
-            raise self.error(f"expected an element, found </{name}>")
-        depth = 1
-        while depth:
-            index = self.text.find("<", self.pos)
-            if index < 0:
-                raise self.error(f"unterminated element {name!r}")
-            self.pos = index
-            inner, _found = self._scan_tag()
-            if inner == "start":
-                depth += 1
-            elif inner == "end":
-                depth -= 1
-
-    def again(self, start: int, read):
-        """`read()` at `start`, where an element is that was passed; the position is as before."""
-        here, self.pos = self.pos, start
-        try:
-            return read()
-        finally:
-            self.pos = here
-
-    def read_plain_text(self, name: str) -> str:
-        """The text content of an element that is not a character string.
-
-        White-space around the value is stripped: X.680 §16.2 permits it around an
-        `XMLValue` in an `XMLTypedValue`, and §8.3.4 restricts which characters may be
-        used for it. A restricted character string is the exception §41.9 carves out, and
-        is read by `read_string_text` instead.
-        """
-        index = self.text.find("<", self.pos)
-        if index < 0:
-            raise self.error(f"unterminated element {name!r}")
-        body = self.text[self.pos : index]
-        self.pos = index
-        if not self.text.startswith("</", self.pos):
-            # Something other than the end tag interrupts the value. Scanning it here is
-            # what makes the diagnosis specific: `_scan_tag` names comments, processing
-            # instructions, CDATA and DOCTYPE against the clause that excludes them,
-            # whereas letting the text through would report the far less useful "'' is not
-            # an XMLSignedNumber".
-            save = self.pos
-            self._scan_tag()
-            self.pos = save
-            raise self.error(f"an element interrupts the value of {name!r}, whose XMLValue is text")
-        text = body.strip("".join(_WHITESPACE))
-        self.hold_spelling(body, text, "9.1.2")
-        return text
-
-    def hold_spelling(self, body: str, canonical: str, clause: str) -> None:
-        """CXER has one spelling of a value, and a decoder that reads a second under its name
-        reads what no CXER encoder writes: a second octet string for one value."""
-        if self.rules is XerRules.CANONICAL and body != canonical:
-            raise self.error(f"CXER writes {body!r:.80} as {canonical!r:.80} ({clause})")
-
-    def read_string_text(self, name: str) -> str:
-        """An `xmlcstring` (X.680 §12.15), unescaped.
-
-        Two things make this more than a `find('<')`: the Table 3 control characters are
-        spelled as empty elements *inside* the content, and §9.1.3 forbids the numeric
-        escapes under CXER, so which spellings are legal depends on the rule set.
-        """
-        out: list[str] = []
-        while True:
-            index = self.text.find("<", self.pos)
-            if index < 0:
-                raise self.error(f"unterminated element {name!r}")
-            out.append(self._unescape(self.text[self.pos : index]))
-            self.pos = index
-            if self.text.startswith("</", self.pos):
-                return "".join(out)
-            save = self.pos
-            kind, found = self._scan_tag()
-            character = _CONTROL_CHARACTER.get(found)
-            if kind != "empty" or character is None:
-                self.pos = save
-                raise self.error(
-                    f"element {found!r} inside the character string value of {name!r} is "
-                    f"not one of the X.680 Table 3 control-character escapes"
-                )
-            out.append(character)
-
-    def _unescape(self, body: str) -> str:
-        out: list[str] = []
-        index = 0
-        while index < len(body):
-            character = body[index]
-            if character == ">":
-                raise self.error(
-                    '">" appears literally; X.680 12.15.2 admits it only as "&gt;" '
-                    "or a numeric escape"
-                )
-            if character != "&":
-                out.append(character)
-                index += 1
-                continue
-            stop = body.find(";", index)
-            if stop < 0:
-                raise self.error('an "&" begins an escape that is never terminated')
-            entity = body[index + 1 : stop]
-            index = stop + 1
-            if entity == "amp":
-                out.append("&")
-            elif entity == "lt":
-                out.append("<")
-            elif entity == "gt":
-                out.append(">")
-            elif entity.startswith("#"):
-                # X.680 §12.15.8, deleted from CXER by §9.1.3. Accepting it under BASIC
-                # and refusing it under CANONICAL is the whole difference between the two
-                # here, so it is checked rather than tolerated.
-                if self.rules is XerRules.CANONICAL:
-                    raise self.error(
-                        f'the numeric escape "&{entity};" is forbidden in CXER (9.1.3)'
-                    )
-                digits = entity[1:]
-                # §12.15.8's escape is `&#` + decimal digits or `&#x` + hex digits. Handing
-                # the remainder to `int()` accepted a far wider language: PEP 515
-                # underscores, a leading PLUS SIGN, surrounding whitespace, every Unicode
-                # decimal digit, and -- for the hex form -- a second `0x` prefix, since
-                # `int(s, 16)` strips one. `&#65;`, `&#6_5;`, `&#+65;`, `&# 65 ;`,
-                # `&#\u0666\u0665;`, `&#\uff16\uff15;`, `&#0065;`, `&#x41;` and `&#x0x41;`
-                # were nine accepted spellings of the character `A`.
-                hexform = digits[:1] in ("x", "X")
-                body_digits = digits[1:] if hexform else digits
-                legal = (
-                    all(character in "0123456789abcdefABCDEF" for character in body_digits)
-                    and body_digits
-                    if hexform
-                    else is_ascii_digits(body_digits)
-                )
-                if not legal:
-                    raise self.error(
-                        f'"&{entity};" is not a numeric escape; X.680 12.15.8 spells it '
-                        f'with DIGIT ZERO..DIGIT NINE (or hexadecimal digits after "x")'
-                    )
-                code = int(body_digits, 16) if hexform else decimal_integer(body_digits)
-                if not 0 <= code <= 0x10FFFF:
-                    raise self.error(f'"&{entity};" is not an ISO/IEC 10646 character')
-                out.append(chr(code))
-            else:
-                raise self.error(
-                    f'"&{entity};" is not one of the escapes X.680 12.15.4 permits; '
-                    f"XER defines no general entity mechanism"
-                )
-        return "".join(out)
-
-
-def _decode_typed(
-    reader: _Reader,
-    name: str,
-    kind: Asn1Type,
-    rules: XerRules,
-    names: XerTypeNames | None,
-):
-    """Read one `XMLTypedValue` named `name` and return the value it denotes."""
-    empty = reader.expect_start(name)
-    if empty:
-        # §17.8: `<x/>` stands for `<x></x>`, so the value is whatever an empty XMLValue
-        # denotes for this type — "" for a string, the empty list, NULL.
-        value = _decode_empty(kind, name, reader)
-    elif rules is XerRules.CANONICAL and reader.text.startswith("</", reader.pos):
-        raise reader.error(f"CXER writes an element with no content as <{name}/> (9.1.4)")
-    else:
-        value = _decode_value(reader, kind, name, rules, names)
-        reader.expect_end(name)
-    return value
-
-
-def _decode_empty(kind: Asn1Type, name: str, reader: _Reader):
+def _decode(node: Element, kind: Asn1Type, opts: _Opts):
+    """The value of `kind` whose `XMLValue` is what the element `node` has between its tags."""
     if isinstance(kind, Primitive):
-        if kind.universal == Universal.NULL:
-            return NULL
-        if kind.universal in _STRING_UNIVERSALS:
-            return ""
-        if kind.universal == Universal.OCTET_STRING and not own_contents(kind):
-            return b""
-        if kind.universal == Universal.BIT_STRING and not own_contents(kind):
-            return settled_bits(kind, BitString(b"", 0))
-        raise reader.error(f"<{name}/> is not a value of {kind.name}")
-    if isinstance(kind, (SequenceOf, SetOf)):
-        return []
+        return _decode_primitive(node, kind, opts)
     if isinstance(kind, (Sequence, Set)):
-        return _finish_components(kind, {}, reader)
-    if isinstance(kind, Reference):  # `<Node/>`: an empty value nests nothing
-        return _decode_empty(kind.resolved(), name, reader)
-    raise reader.error(f"<{name}/> is not a value of {kind.name}")
-
-
-def _decode_value(
-    reader: _Reader,
-    kind: Asn1Type,
-    name: str,
-    rules: XerRules,
-    names: XerTypeNames | None,
-):
-    if isinstance(kind, Primitive):
-        return _decode_primitive(reader, kind, name, rules, names)
-    if isinstance(kind, (Sequence, Set)):
-        refuse_pdv(kind, _OTHER_TYPE, ("EXTERNAL",))
-        return _decode_components(reader, kind, rules, names)
+        return _decode_components(node, kind, opts)
     if isinstance(kind, (SequenceOf, SetOf)):
-        return _decode_list(reader, kind, rules, names)
+        return _decode_list(node, kind, opts)
     if isinstance(kind, Choice):
-        return _decode_choice(reader, kind, rules, names)
+        return _decode_choice(node, kind, opts)
     if isinstance(kind, OpenType):
-        return _decode_open_type(reader, kind, name, rules, names)
+        return _decode_open_type(node, kind, opts)
     if isinstance(kind, Reference):  # a recursive definition: the shared resolve and bound
-        return through("XER", kind, _decode_value, reader, kind.resolved(), name, rules, names)
-    raise reader.error(f"no decoding for schema type {type(kind).__name__}")
+        return through("XER", kind, _decode, node, kind.resolved(), opts)
+    raise Asn1Error(f"XER: no decoding for schema type {type(kind).__name__}")
 
 
-def _decode_primitive(
-    reader: _Reader, kind: Primitive, name: str, rules: XerRules, names: XerTypeNames | None
-):
+def _elements(node: Element, kind: Asn1Type) -> list[Element] | tuple:
+    """The elements in `node`, whose type has no text of its own: white-space alone is beside them."""
+    at = node.inner
+    for child in node.children:
+        if at != child.start:
+            _hold_white(node, kind, at, child.start)
+        at = child.end
+    if at != node.close:
+        _hold_white(node, kind, at, node.close)
+    return node.children
+
+
+def _hold_white(node: Element, kind: Asn1Type, at: int, stop: int) -> None:
+    end = _SPACE.match(node.text, at, stop).end()
+    if end != stop:
+        raise _refused(
+            node.text,
+            end,
+            f"{kind.name}: a value of this type is elements alone, and {node.text[end : end + 24]!r} is text",
+        )
+
+
+def _only(node: Element, kind: Asn1Type, clause: str) -> Element:
+    """The one element that a value of `kind` is."""
+    elements = _elements(node, kind)
+    if len(elements) != 1:
+        raise _wrong(
+            node, kind, f"a value of this type is one element, not {len(elements)} ({clause})"
+        )
+    return elements[0]
+
+
+def _text(node: Element, kind: Asn1Type) -> str:
+    """The text of a value that has no element in it, without the white-space round it (X.680 §16.2)."""
+    if node.children:
+        raise _wrong(node.children[0], kind, "an element is in a value that is a text alone")
+    return node.text[node.inner : node.close].strip(_WHITE)
+
+
+def _string(node: Element, kind: Asn1Type) -> str:
+    """The characters of an `xmlcstring` (X.680 §12.15): all that is there, since white-space round it is its
+    own (§41.9)."""
+    out, at = [], node.inner
+    for child in node.children:
+        if not _is_character(child):
+            raise _wrong(
+                child, kind, f"{child.whole:.80} is no character of a string (X.680 12.15.5)"
+            )
+        out += (_unescaped(node.text, at, child.start), _CONTROL_CHARACTER[child.name])
+        at = child.end
+    out.append(_unescaped(node.text, at, node.close))
+    return "".join(out)
+
+
+def _empty_tag(element: Element, kind: Asn1Type, clause: str) -> str:
+    """The name of an element that is itself the value, and is an empty-element tag in every spelling."""
+    if element.inner != element.end:
+        raise _wrong(
+            element,
+            kind,
+            f"{element.tag} is an empty-element tag here, and no pair of tags ({clause})",
+        )
+    return element.name
+
+
+#: X.680 §12.8, with the sign of §19.9; and §12.9, with that of §21.6. A digit 0 leads a number alone or
+#: before a fraction that is not zero.
+_NUMBER = re.compile("-?(?:0|[1-9][0-9]*)")
+_REALNUMBER = re.compile(
+    r"-?(?:0\.?|(?:0\.(?=0*[1-9])[0-9]+|[1-9][0-9]*(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?)"
+)
+_BITS, _HEXADECIMAL = re.compile("[01]*"), re.compile("(?:[0-9A-Fa-f]{2})*")
+_WHITE_RUN = re.compile(f"[{_WHITE}]+")
+
+
+def _decode_primitive(node: Element, kind: Primitive, opts: _Opts):
     universal = kind.universal
 
     if universal == Universal.BOOLEAN:  # §8.3.5
-        tag = reader.peek_tag()
-        if tag is None or tag[0] != "empty" or tag[1] not in ("true", "false"):
-            raise reader.error(
-                "a BASIC-XER boolean is <true/> or <false/> (8.3.5); the text spelling "
-                "arrives with the EXTENDED-XER TEXT instruction (clause 31)"
-            )
-        reader.read_tag()
-        return tag[1] == "true"
+        name = _empty_tag(_only(node, kind, "8.3.5"), kind, "8.3.5")
+        if name not in ("true", "false"):
+            raise _wrong(node, kind, f"a value is <true/> or <false/>, not {name!r:.80} (8.3.5)")
+        return name == "true"
 
     if universal == Universal.ENUMERATED:  # §8.3.7
-        tag = reader.peek_tag()
-        if tag is None or tag[0] != "empty":
-            raise reader.error(
-                "a BASIC-XER enumerated value is <identifier/> (8.3.7), and X.680 20.8 "
-                "gives an enumerated value no numeric spelling at all"
-            )
-        _tag, found = reader.read_tag()
-        if not kind.enum_items():
-            raise reader.error(
-                f"{kind.name}: ENUMERATED has no enumeration, so <{found}/> cannot be "
-                f"mapped to a value (X.680 20.8)"
-            )
-        for item, number in kind.enum_items():
-            if item == found:
-                return number
-        raise reader.error(f"{found!r} is not an enumeration identifier of {kind.name}")
+        return _decode_enumerated(node, kind, opts)
 
     if universal == Universal.REAL:
-        tag = reader.peek_tag()
-        if tag is not None and tag[0] == "empty":  # §8.3.8
-            _kind, found = reader.read_tag()
-            special = {
-                "PLUS-INFINITY": float("inf"),
-                "MINUS-INFINITY": float("-inf"),
-                "NOT-A-NUMBER": float("nan"),
-            }
-            if found not in special:
-                raise reader.error(f"<{found}/> is not an XMLSpecialRealValue (X.680 21.6)")
-            return special[found]
-        body = reader.read_plain_text(name)
-        value = _parse_real(reader, body, binary=real_bases(kind.constraint) == {2})
-        reader.hold_spelling(body, canonical_realnumber(value), "9.2")
-        return value
+        return _decode_real(node, kind)
 
-    if universal == Universal.NULL:
-        body = reader.read_plain_text(name)
-        if body:
-            raise reader.error(f"a NULL value has no content (X.680 24.3); got {body!r}")
+    if universal in _STRINGS:  # X.680 §41.9
+        text = _hold_notation(kind, _string(node, kind))
+        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, text)):
+            raise _wrong(node, kind, why)
+        return text
+
+    if own_contents(kind):
+        return _decode_contained(node, kind, opts)
+
+    text = _text(node, kind)
+
+    if universal == Universal.NULL:  # X.680 §24.3
+        if text:
+            raise _wrong(node, kind, f"a NULL has nothing in it, not {text!r:.80} (X.680 24.3)")
         return NULL
 
     if universal == Universal.INTEGER:  # §8.3.6
-        tag = reader.peek_tag()
-        if tag is not None and tag[0] != "end":
-            raise reader.error(
-                f"<{tag[1]}> is not an XMLSignedNumber; 8.3.6 removes both identifier "
-                f"forms X.680 19.9 would otherwise allow for an integer"
+        if not _NUMBER.fullmatch(text) or text == "-0":
+            raise _wrong(
+                node, kind, f"{text!r:.80} is no XMLSignedNumber (X.680 12.8, 19.9, 19.13)"
             )
-        return _parse_integer(reader, reader.read_plain_text(name))
-
-    if own_contents(kind):
-        return _decode_contained(reader, kind, name, rules, names)
+        return decimal_integer(text)
 
     if universal == Universal.BIT_STRING:
-        body = reader.read_plain_text(name)
-        value = _parse_bitstring(reader, body)
-        reader.hold_spelling(body, "".join(body.split()), "9.3.1")
-        if kind.named_bits and rules is XerRules.CANONICAL and trimmed_bits(value) != value:
-            raise reader.error(
-                f"the last bit of {kind.name} is 0, and CXER writes a BIT STRING with a "
-                f"NamedBitList without its trailing 0 bits (9.3.2)"
-            )
-        return settled_bits(kind, value)
+        return settled_bits(kind, _bits(node, kind, text))
 
     if universal == Universal.OCTET_STRING:
-        body = reader.read_plain_text(name)
-        value = _parse_hex(reader, body)
-        reader.hold_spelling(body, value.hex().upper(), "9.4")
-        return value
+        return _octets(node, kind, text)
 
     if universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
+        relative = universal == Universal.RELATIVE_OID
+        arcs = xml_arcs(kind.name, text, relative=relative)
+        _hold_arcs(kind, arcs)
         # An `Oid` or `RelativeOid`, the value model's on every rail (see per.py's decoder).
-        from .codec import Oid, RelativeOid
+        return RelativeOid(arcs) if relative else Oid(arcs)
 
-        arcs = _parse_oid(reader, reader.read_plain_text(name))
-        problem = oid_violation(arcs, relative=universal == Universal.RELATIVE_OID)
-        if problem:
-            raise reader.error(f"{kind.name}: {problem}")
-        return (Oid if universal == Universal.OBJECT_IDENTIFIER else RelativeOid)(arcs)
+    if universal in _IRIS:
+        return _hold_notation(kind, xml_iri(text))
 
-    if universal in _NOTATIONS:
-        body = _hold_notation(kind, reader.read_plain_text(name))
-        if universal in _IRIS or (rules is XerRules.BASIC and universal in _INSTANTS):
-            return body
-        value = _canonical_time(body, universal)
-        reader.hold_spelling(body, value, "9.10 to 9.13")
-        return value
+    if universal in _TIMES:
+        return canonical_time(universal, _hold_notation(kind, text))
 
-    if universal in _STRING_UNIVERSALS:
-        return _hold_notation(kind, reader.read_string_text(name))  # X.680 §41.9
-
-    raise reader.error(f"no XMLValue notation for UNIVERSAL {int(universal)} in this rail")
+    raise Asn1Error(f"XER: no XMLValue notation for UNIVERSAL {int(universal)} in this rail")
 
 
-def _parse_integer(reader: _Reader, body: str) -> int:
-    """X.680 §19.9's `XMLSignedNumber`, which §8.3.6 makes the only integer spelling."""
-    digits = body[1:] if body.startswith("-") else body
-    if not is_ascii_digits(digits):
-        raise reader.error(
-            f"{body!r} is not an XMLSignedNumber (X.680 19.9); 8.3.6 admits no other "
-            f"spelling of an integer"
+def _decode_enumerated(node: Element, kind: Primitive, opts: _Opts):
+    """§8.3.7. An item that a later version of the type added is its identifier here (§8.6.4), which this version
+    has no number for, and which no encoder takes. An open type or a string has no octets of it."""
+    element = _only(node, kind, "8.3.7")
+    name = _empty_tag(element, kind, "8.3.7")
+    if not kind.enum_items():
+        raise _wrong(
+            element,
+            kind,
+            f"ENUMERATED has no enumeration, so {name!r:.80} names no value (X.680 20.8)",
         )
-    if digits[0] == "0" and len(digits) > 1:
-        raise reader.error(f"{body!r} has a leading zero (X.680 12.8)")
-    if body.startswith("-") and digits == "0":
-        raise reader.error('"-0" is forbidden by X.680 19.13')
-    return decimal_integer(body)
+    for item, number in kind.enum_items():
+        if item == name:
+            return number
+    if not kind.enum_extensible or not _is_identifier(name):
+        raise _wrong(element, kind, f"{name!r:.80} is not an enumeration identifier")
+    if opts.held:
+        raise _wrong(element, kind, f"{element.tag} is an item of a later version; {_OF_DER}")
+    return name
 
 
-def _parse_real(reader: _Reader, body: str, binary: bool) -> float | Decimal:
-    if not body:
-        raise reader.error("an XMLNumericRealValue may not be empty (X.680 21.6)")
-    text = body[1:] if body.startswith("-") else body
-    mantissa, marker, exponent = text.partition("E")
-    if not marker:
-        mantissa, marker, exponent = text.partition("e")
-    integer, _dot, fraction = mantissa.partition(".")
-    if not is_ascii_digits(integer) or (fraction and not is_ascii_digits(fraction)):
-        raise reader.error(f"{body!r} is not a realnumber (X.680 12.9)")
-    if marker:
-        signless = exponent[1:] if exponent.startswith("-") else exponent
-        if not is_ascii_digits(signless):
-            raise reader.error(f"{body!r} has no valid exponent (X.680 12.9)")
-        if exponent.startswith("+"):
-            raise reader.error(f'{body!r} carries a "+"; X.680 12.9 admits only "-"')
-    return binary64(body) if binary else base10_value(body)
+def _is_identifier(name: str) -> bool:
+    """Whether the name of an element is an `identifier` (X.680 §12.3), as what a later version adds has."""
+    return "a" <= name[0] <= "z"
 
 
-def _parse_bitstring(reader: _Reader, body: str) -> BitString:
-    """X.680 §12.11's `xmlbstring`, with §8.3.4's white-space removed."""
-    bits = "".join(character for character in body if character not in _WHITESPACE)
-    if any(character not in "01" for character in bits):
-        raise reader.error(f"{body!r} is not an xmlbstring (X.680 12.11)")
-    padded = bits + "0" * (-len(bits) % 8)
-    octets = bytes(int(padded[at : at + 8], 2) for at in range(0, len(padded), 8))
-    return BitString(octets, (-len(bits)) % 8)
+def _decode_real(node: Element, kind: Primitive) -> float | Decimal:
+    if node.children:  # §8.3.8
+        name = _empty_tag(_only(node, kind, "8.3.8"), kind, "8.3.8")
+        if name not in _SPECIAL_REALS:
+            raise _wrong(node, kind, f"{name!r:.80} is not an XMLSpecialRealValue (X.680 21.6)")
+        return _SPECIAL_REALS[name]
+    text = _text(node, kind)
+    if not _REALNUMBER.fullmatch(text):
+        raise _wrong(node, kind, f"{text!r:.80} is not a realnumber (X.680 12.9)")
+    return binary64(text) if real_bases(kind.constraint) == {2} else base10_value(text)
 
 
-def _parse_hex(reader: _Reader, body: str) -> bytes:
-    """X.680 §12.13's `xmlhstring`, with §8.3.4's white-space removed."""
-    digits = "".join(character for character in body if character not in _WHITESPACE)
-    if len(digits) % 2:
-        raise reader.error(
-            f"an xmlhstring denotes whole octets, so it has an even number of "
-            f"characters; got {len(digits)}"
-        )
-    try:
-        return bytes.fromhex(digits)
-    except ValueError:
-        raise reader.error(f"{body!r} is not an xmlhstring (X.680 12.13)") from None
+def _bits(node: Element, kind: Asn1Type, text: str) -> BitString:
+    """X.680 §12.11's `xmlbstring`, white-space in it and all."""
+    bits = _WHITE_RUN.sub("", text)
+    if not _BITS.fullmatch(bits):
+        raise _wrong(node, kind, f"{text!r:.80} is not an xmlbstring (X.680 12.11)")
+    unused = -len(bits) % 8
+    octets = int(bits or "0", 2) << unused
+    return BitString(octets.to_bytes((len(bits) + unused) // 8, "big"), unused)
 
 
-def _parse_oid(reader: _Reader, body: str) -> tuple[int, ...]:
-    parts = body.split(".")
-    # §12.26 spells the arc out: characters "in the range 0 (DIGIT ZERO) to 9 (DIGIT NINE)",
-    # and "shall not commence with a 0 (DIGIT ZERO) character unless it has only a single
-    # character". `str.isdigit()` answered True for ARABIC-INDIC and FULLWIDTH digits and
-    # said nothing about leading zeros, so `1.2.٨٤٠` and `1.2.0840` both decoded to
-    # (1, 2, 840) -- three spellings of one object identifier. `_parse_integer` above
-    # already applied the leading-zero half; this production needs it just as much.
-    if not body or any(not is_number_form(part) for part in parts):
-        raise reader.error(
-            f"{body!r} is not an XMLObjectIdentifierValue; 9.8 requires every component "
-            f"to be an XMLNumberForm of DIGIT ZERO..DIGIT NINE with no leading zero "
-            f"(X.680 12.26)"
-        )
-    return tuple(map(decimal_integer, parts))
+def _octets(node: Element, kind: Asn1Type, text: str) -> bytes:
+    """X.680 §12.13's `xmlhstring`, white-space in it and all, of whole octets."""
+    digits = _WHITE_RUN.sub("", text)
+    if not _HEXADECIMAL.fullmatch(digits):
+        raise _wrong(node, kind, f"{text!r:.80} is not an xmlhstring of whole octets (X.680 12.13)")
+    return bytes.fromhex(digits)
 
 
-def _decode_contained(
-    reader: _Reader, kind: Primitive, name: str, rules: XerRules, names: XerTypeNames | None
-):
-    """What a string with a contents constraint contains: the `XMLTypedValue` of X.680 §22.11/§23.4,
-    or under BASIC-XER the digits of the text of an XML document (`_contained_typed`).
+def _reader(node: Element, kind, inner: Element, opts: _Opts):
+    """What reads `inner`, the element in `node` that has the value which `kind`, a string or an open type,
+    holds, as one of the type that it is told. A CXER decode keeps note of it (`Read.inside`)."""
 
-    The model holds such a value as the contained value's *octets*, so decoding the XML
-    form means re-encoding what it denotes. That is sound because those octets are a
-    canonical (DER) encoding by construction, and the XML — not some earlier octet string
-    — is what the peer actually sent.
-    """
-    tag = reader.peek_tag()
-    if tag is not None and tag[0] in ("start", "empty"):
-        start = reader.pos
-
-        def read(contained):
-            named = xml_type_name(contained, names)
-            return reader.again(
-                start, lambda: _decode_typed(reader, named, contained, rules, names)
+    def read(of: Asn1Type, references: tuple):
+        names = [element_name(of, each, opts.names) for each in references]
+        if inner.name not in names:
+            raise _wrong(
+                inner, kind, f"a value of the type here is in <{names[0]}>, and this is {inner.tag}"
             )
-
-        value = from_contents(kind, read)
-        reader.pass_element()
+        value = _decode(inner, of, opts.beneath())
+        if opts.read:
+            opts.read.inside[id(node), id(kind)] = (names[0], of, value, inner)
         return value
-    if rules is XerRules.CANONICAL:
-        raise reader.error(
-            f"CXER writes what {kind.name} contains as a value of its type, not as digits (9.3.1, 9.4)"
-        )
-    body = reader.read_plain_text(name)
+
+    return read
+
+
+def _decode_contained(node: Element, kind: Primitive, opts: _Opts):
+    """What a string with a contents constraint has in it: a value in the tags of its type (X.680 §22.11, §23.4),
+    or the digits of the octets that are the encoding of one, here the text of an XML document (X.682 §11.4).
+
+    The value model has the octets of that value in DER, whatever its text was."""
+    if node.children:
+        return from_contents(kind, _reader(node, kind, _only(node, kind, "X.682 11.4"), opts))
+    text = _text(node, kind)
     if kind.universal == Universal.OCTET_STRING:
-        octets = _parse_hex(reader, body)
+        octets = _octets(node, kind, text)
     else:
-        bits = _parse_bitstring(reader, body)
+        bits = _bits(node, kind, text)
         if bits.unused:
-            raise reader.error(f"{kind.name}: a complete encoding is whole octets (X.682 11.4)")
+            raise _wrong(node, kind, "a complete encoding is whole octets (X.682 11.4)")
         octets = bits.octets
-    return from_contents(kind, lambda of: read_document(octets, of, rules, names)[0])
+
+    def read(of: Asn1Type, references: tuple):
+        name = element_name(of, *references, opts.names)
+        try:
+            inner = _document(octets, of, name)
+            return _decode(inner, of, _Opts(XerRules.BASIC, opts.names).beneath())
+        except Asn1Error as error:
+            why = f"in its octets, the text of what it contains (X.682 11.4): {error}"
+            raise _wrong(node, kind, why) from None
+
+    return from_contents(kind, read)
 
 
-def _decode_open_type(
-    reader: _Reader, kind: OpenType, name: str, rules: XerRules, names: XerTypeNames | None
-):
-    tag = reader.peek_tag()
-    if tag is None or tag[0] not in ("start", "empty"):
-        if rules is XerRules.CANONICAL:
-            raise reader.error("CXER forbids the xmlhstring alternative for an open type (9.12)")
-        return _parse_hex(reader, reader.read_plain_text(name))
-    start = reader.pos  # X.681 §14.6's XMLTypedValue, of a type the components around it tell
-
-    def read(told):
-        expected = xml_type_name(told, names)
-        if tag[1] != expected:
-            raise Asn1Error(
-                f"XER: the table selects {expected} for this open type, but the value is "
-                f"spelled <{tag[1]}>",
-                start,
-            )
-        return reader.again(start, lambda: _decode_typed(reader, expected, told, rules, names))
+def _decode_open_type(node: Element, kind: OpenType, opts: _Opts):
+    """X.681 §14.6: a value in the tags of its type, which the components around the open type tell once they are
+    read, or the digits of octets, which stay what they are."""
+    if not node.children and kind is not SINGLE_ASN1_TYPE:
+        octets = _octets(node, kind, _text(node, kind))
+        if not octets:
+            raise _wrong(node, kind, "no octets are the encoding of no value (X.681 14)")
+        if opts.held and (why := _no_octets(kind, octets)):
+            raise _wrong(node, kind, why)
+        return octets
+    inner = _only(node, kind, "X.681 14.6")
 
     def untold(error: Asn1Error | None):
-        raise error or Asn1Error(
-            f"XER: {kind.name} is spelled as a typed value, but its table selects no row "
-            f"for the governing components (X.682 10.19), so there is no type to "
-            f"decode <{tag[1]}> with",
-            start,
+        raise error or _wrong(
+            inner, kind, f"nothing here tells which type {inner.tag} has a value of (X.682 10.19)"
         )
 
     if not waits(kind):
         untold(None)
-    reader.pass_element()
-    return Unread(read, untold)
+    return Unread(_reader(node, kind, inner, opts), untold)
 
 
-def _absent_default(kind, comp, reader: _Reader) -> None:
-    """§9.5 has a CXER encoder write a component that holds its DEFAULT. One that is not there is
-    an addition the sender's version of the type does not have, or it is no CXER encoding."""
-    if reader.rules is XerRules.CANONICAL:
-        if not comp.extension:
-            raise reader.error(
-                f"{kind.name}: CXER writes component {comp.name!r} though it holds its DEFAULT (9.5)"
-            )
-        reader.other_version = True
+def _hold_unknown(element: Element, kind: Asn1Type) -> None:
+    """An element that this version of `kind` does not name, from a later one (§8.6). Nothing here tells of which
+    type it is, but it is named by an `identifier`, and is the encoding of some type's value (`_written`)."""
+    if not kind.extensible:
+        raise _wrong(
+            element, kind, f"{element.tag} is none of its parts, and it has no extension marker"
+        )
+    if not _is_identifier(element.name):
+        raise _wrong(
+            element, kind, f"{element.tag} is no identifier, as each part of a type has (8.6)"
+        )
+    _written(element)
 
 
-def _finish_components(kind, out: dict, reader: _Reader, passed: bool = False) -> dict:
-    """Fill in the components no element supplied, or refuse if one was mandatory. `passed` says
-    whether an addition of a later version was passed over."""
-    for comp in _flatten(kind.components):
+def _decode_component(element: Element, comp: Component, opts: _Opts):
+    """The value of a component that is there. DER leaves out one at its DEFAULT, so that what an open type or a string
+    holds has octets with it, even where it is a time that DER has none of."""
+    try:
+        return _decode(element, comp.type, opts)
+    except Asn1Error:
+        if not (opts.held and comp.has_default):
+            raise
+        value = _decode(element, comp.type, replace(opts, held=False))
+        if not holds_default(comp, value):
+            raise
+        return value
+
+
+def _decode_components(node: Element, kind, opts: _Opts) -> dict:
+    """A SEQUENCE's components in their order (X.680 §25.20), and a SET's in any (§27.8). An element that no component
+    is named by is an addition of a later version, which this one passes over (§8.6.1, §8.6.2): in a SEQUENCE where
+    those begin that this version knows none of (`insertion_point`)."""
+    components = _flatten(kind.components)
+    places = {comp.name: place for place, comp in enumerate(components)}
+    later = len(components) if isinstance(kind, Set) else insertion_point(kind)
+    out: dict = {}
+    seen: set[str] = set()
+    at = 0  # of a SEQUENCE: before which place no element can come any more
+    for element in _elements(node, kind):
+        name = element.name
+        if name in seen:
+            raise _wrong(element, kind, f"{element.tag} is there twice")
+        seen.add(name)
+        place = places.get(name)
+        if place is None:
+            _hold_unknown(element, kind)
+        if isinstance(kind, Sequence):
+            here = later if place is None else place
+            if here < at:
+                raise _wrong(
+                    element, kind, f"{element.tag} is out of the order of the type (X.680 25.20)"
+                )
+            at = here if place is None else here + 1
+        if place is not None:
+            out[name] = _decode_component(element, components[place], opts)
+    for comp in components:
         if comp.name in out:
             continue
         if comp.has_default:
-            _absent_default(kind, comp, reader)
             out[comp.name] = comp.default  # X.680 §25.12
         elif not comp.optional:
-            raise reader.error(
-                f"{kind.name}: mandatory component {comp.name!r} is missing (X.680 25.20)"
-            )
+            raise _wrong(node, kind, f"mandatory component {comp.name!r} is missing (X.680 25.20)")
     opened(kind, out, TEXT)
-    violation = additions_violation(kind, out, passed)
-    if violation:
-        raise reader.error(violation)
+    _hold_components(kind, out, not seen <= places.keys())
     return out
 
 
-def _decode_components(reader: _Reader, kind, rules: XerRules, names: XerTypeNames | None) -> dict:
-    """A SEQUENCE in definition order (X.680 §25.20) or a SET in any order (§27.9).
-
-    §8.6.1-§8.6.2 are what the `extensible` branch implements: a decoder "shall accept as
-    a valid XML document" an encoding carrying extensions it does not know, and those
-    arrive as element names distinct from every expected one, where the type's additions
-    end (`insertion_point`): no version of it writes one before a root component. Skipping
-    the element whole is safe here in a way it is not in PER, where an unknown addition is
-    only recoverable because §19.9 wrapped it in an explicit open type — XML is
-    self-delimiting.
-    """
-    components = _ordered(kind, rules)  # §9.6: CXER writes a SET in the order of its tags
-    unordered = isinstance(kind, Set) and rules is XerRules.BASIC
-    named = {comp.name for comp in components}
-    later = len(components) if isinstance(kind, Set) else insertion_point(kind)
-    out: dict = {}
-    index = 0
-    passed = False  # an addition of a later version, passed over
-
-    def pass_absent(stop: int) -> int:
-        """The components up to `stop` that no element came for: absent, or refused."""
-        for skipped in components[index:stop]:
-            if skipped.has_default:
-                _absent_default(kind, skipped, reader)
-                out[skipped.name] = skipped.default
-            elif not skipped.optional:
-                raise reader.error(
-                    f"{kind.name}: mandatory component {skipped.name!r} is missing "
-                    f"or out of order (X.680 25.20)"
-                )
-        return stop
-
-    while True:
-        tag = reader.peek_tag()
-        if tag is None or tag[0] == "end":
-            break
-        element = tag[1]
-        if unordered:
-            position = next(
-                (
-                    at
-                    for at, comp in enumerate(components)
-                    if comp.name == element and comp.name not in out
-                ),
-                None,
+def _decode_list(node: Element, kind, opts: _Opts) -> list:
+    items = _elements(node, kind)
+    if _stands_alone(kind.element):
+        return [_decode(item.alone(), kind.element, opts) for item in items]
+    name = _item_name(kind, opts.names)
+    null = getattr(resolve(kind.element), "universal", None) == Universal.NULL
+    for item in items:
+        if item.name != name:
+            raise _wrong(
+                item, kind, f"each item is a <{name}>, and this is {item.tag} (X.680 26.9, 26.10)"
             )
-        else:
-            position = next(
-                (at for at in range(index, len(components)) if components[at].name == element), None
-            )
-        if position is None:
-            if element in named:
-                raise reader.error(
-                    f"{kind.name}: <{element}> is written twice, or out of the type's order"
-                )
-            if not kind.extensible:
-                raise reader.error(
-                    f"{kind.name}: <{element}> matches no component, and the type carries no "
-                    f"extension marker (8.6.2)"
-                )
-            if not unordered:
-                if index > later:
-                    raise reader.error(
-                        f"{kind.name}: <{element}> matches no component, and comes after those "
-                        f"that follow the type's extension additions (X.680 25.1)"
-                    )
-                index = pass_absent(later)
-            reader.read_raw_element()  # §8.6.2
-            passed = True
-            continue
-        if not unordered:
-            index = pass_absent(position) + 1
-        comp = components[position]
-        out[comp.name] = _decode_typed(reader, comp.name, comp.type, rules, names)
-    return _finish_components(kind, out, reader, passed)
+        if null:
+            _empty_tag(item, kind, "X.680 26.4")
+    return [_decode(item, kind.element, opts) for item in items]
 
 
-def _decode_list(reader: _Reader, kind, rules: XerRules, names: XerTypeNames | None) -> list:
-    element = kind.element
-    element_name = _item_name(kind, names)
-    # A recursive element (`SEQUENCE OF Expr` inside `Expr`) is decided once per list, and
-    # each item it nests takes the guard every recursion takes.
-    nests = isinstance(element, Reference)
-    target = element.resolved() if nests else element
-    values: list = []
-    starts: list[int] = []
-    while True:
-        tag = reader.peek_tag()
-        starts.append(reader.pos)
-        if tag is None or tag[0] == "end":
-            if isinstance(kind, SetOf):
-                reader.hold_order(starts)
-            return values
-        if _uses_value_list(target):
-            if isinstance(target, Choice):
-                if nests:
-                    values.append(
-                        through("XER", element, _decode_choice, reader, target, rules, names)
-                    )
-                else:
-                    values.append(_decode_choice(reader, target, rules, names))
-                continue
-            if isinstance(element, Primitive) and element.universal == Universal.NULL:
-                # §26.4: SEQUENCE OF NULL spells each element `<NULL/>` because its
-                # XMLValue is `empty` and there would otherwise be nothing to count.
-                found_kind, found = reader.read_tag()
-                if found_kind != "empty" or found != element_name:
-                    raise reader.error(
-                        f"expected <{element_name}/> for a NULL element (X.680 26.4); "
-                        f"found a {found_kind} tag for {found!r}"
-                    )
-                values.append(NULL)
-                continue
-            values.append(_decode_primitive(reader, element, element_name, rules, names))
-            continue
-        if tag[1] != element_name:
-            raise reader.error(
-                f"expected <{element_name}> for an element of {kind.name} "
-                f"(X.680 26.10); found <{tag[1]}>"
-            )
-        values.append(_decode_typed(reader, element_name, element, rules, names))
-
-
-def _decode_choice(
-    reader: _Reader, kind: Choice, rules: XerRules, names: XerTypeNames | None
-) -> tuple:
-    tag = reader.peek_tag()
-    if tag is None or tag[0] == "end":
-        raise reader.error(f"{kind.name}: a CHOICE value is one element (X.680 29.11)")
+def _decode_choice(node: Element, kind: Choice, opts: _Opts) -> tuple:
+    """X.680 §29.11. Of an alternative that a later version added (§8.6.3) the value is the element's text as it
+    is: nothing here can read it, and no encoder takes it. An open type or a string has no octets of it."""
+    element = _only(node, kind, "X.680 29.11")
     for alt in _flatten(kind.alternatives):
-        if alt.name == tag[1]:
-            return (alt.name, _decode_typed(reader, alt.name, alt.type, rules, names))
-    if kind.extensible:
-        # §8.6.3: an unknown extension alternative is a single unexpected element, and the
-        # decoder "shall accept" it. There is no type to decode it with, so the raw XML is
-        # kept — the same posture as an unresolvable open type, whose octets also stay
-        # exactly as they arrived. `encode_xer` refuses such a pair rather than emitting
-        # text it did not build.
-        return (tag[1], reader.read_raw_element())
-    raise reader.error(
-        f"{kind.name}: <{tag[1]}> matches no alternative and the CHOICE carries no "
-        f"extension marker (8.6.3)"
-    )
+        if alt.name == element.name:
+            return alt.name, _decode(element, alt.type, opts)
+    _hold_unknown(element, kind)
+    if opts.held:
+        raise _wrong(
+            element, kind, f"{element.tag} is an alternative of a later version; {_OF_DER}"
+        )
+    return element.name, element.whole
 
 
 def decode_xer(
@@ -1706,16 +1496,21 @@ def decode_xer(
 ) -> object:
     """Decode a complete XER encoding of `kind` (§8.1.1).
 
-    `rules` selects what the decoder *accepts*, not what it expects to see: CANONICAL is
-    the stricter of the two, refusing an XML prolog (§9.1.1), the numeric character
-    escapes (§9.1.3) and the `xmlhstring` open-type alternative (§9.12). BASIC accepts all
-    of those. Every CXER encoding is a legal BASIC-XER encoding, so `XerRules.BASIC` reads
-    both.
+    `rules` selects what the decoder accepts: BASIC every text that clause 8 leaves a sender, CXER's among them,
+    and CANONICAL that one alone.
     """
     value, hold = read_document(data, kind, rules, names, name)
     value = finished(kind, value, TEXT)
     hold(value)
     return value
+
+
+def _document(data: bytes | str, kind: Asn1Type, name: str) -> Element:
+    """The document element of `data`, which has the `name` of the type (§8.3.1)."""
+    node = parse(data)
+    if node.name != name:
+        raise _wrong(node, kind, f"the document element is {node.tag}, and not <{name}> (8.3.1)")
+    return node
 
 
 def read_document(
@@ -1727,54 +1522,34 @@ def read_document(
 ) -> tuple[object, Callable[[object], None]]:
     """The value of an XER encoding of `kind`, with what waits for components around it `Unread`, and
     what refuses it, once that is read, where CXER writes the value in another way."""
-    if isinstance(data, str):
-        text = data
-    elif isinstance(data, (bytes, bytearray)):
-        try:
-            text = bytes(data).decode("utf-8")  # §8.1.3
-        except UnicodeDecodeError as error:
-            raise Asn1Error(f"XER: the encoding is a UTF-8 XML document (8.1.3): {error}") from None
-    else:
-        raise Asn1Error("XER: expected bytes or str")
-    if text.startswith("﻿"):  # a UTF-8 byte order mark
-        if rules is XerRules.CANONICAL:
-            raise Asn1Error("XER: CXER writes no byte order mark before the document element")
-        text = text[1:]
-    reader = _Reader(text, rules)
-    reader.read_prolog()
-    value = _decode_typed(reader, name or xml_type_name(kind, names), kind, rules, names)
-    reader.skip_space()
-    if not reader.at_end():
-        raise reader.error(
-            f"{len(text) - reader.pos} character(s) follow the XML document element; "
-            f"an XER encoding is one document element (8.1.1)"
-        )
+    expected = _document_name(name, kind, names)
+    node = _document(data, kind, expected)
+    opts = _Opts(rules, names, Read() if rules is XerRules.CANONICAL else None)
 
     def hold(value) -> None:
-        # The encoder is the definition of canonical, so what it does not write is refused. It
-        # cannot write what another version of the type put here: such a document is held by the
-        # checks of the clauses alone, each of which is made where the text it is about is read.
-        if rules is not XerRules.CANONICAL or reader.other_version:
-            return
-        again = encode_xer(kind, value, name=name, rules=rules, names=names).decode("utf-8")
-        if again != text:
-            at = next((i for i, (a, b) in enumerate(zip(again, text)) if a != b), len(again))
-            raise Asn1Error(
-                f"XER: CXER writes this value with {again[at : at + 40]!r} where the document has "
-                f"{text[at : at + 40]!r}",
-                at,
-            )
+        if opts.read:
+            again = _typed(expected, kind, value, opts, node)
+            hold_spelling("XER", "CXER", again, node.text, opts.read)
 
-    return value, hold
+    return _decode(node, kind, opts), hold
 
 
-def _as_carrier(rules: XerRules) -> Carrier:
+def _as_carrier(rules: XerRules, reference: str | None = None) -> Carrier:
+    """The rules for what a string contains, whose document is named as the type is written in the constraint."""
+
+    def write(kind: Asn1Type, value) -> bytes:
+        return encode_xer(kind, value, name=element_name(kind, reference), rules=rules)
+
+    def read(kind: Asn1Type, octets: bytes):
+        return read_document(octets, kind, rules, name=element_name(kind, reference))
+
     within = _PLACED[rules]
     return within._replace(
         name=f"{rules.name}-XER",
         contents=within,
-        written=lambda kind, value: encode_xer(kind, value, rules=rules),
-        read=lambda kind, octets: read_document(octets, kind, rules),
+        written=write,
+        read=read,
+        called=lambda reference: _as_carrier(rules, reference),
     )
 
 
@@ -1788,14 +1563,18 @@ __all__ = [
     "BASIC_XER_OID",
     "CANONICAL_XER_OID",
     "EXTENDED_XER_OID",
+    "Element",
     "XER_OIDS",
     "XML_PROLOG",
     "XerRules",
     "XerTypeNames",
     "canonical_realnumber",
     "decode_xer",
+    "element_name",
     "encode_xer",
     "escape_xmlcstring",
+    "parse",
     "rules_oid",
+    "scan_tag",
     "xml_type_name",
 ]

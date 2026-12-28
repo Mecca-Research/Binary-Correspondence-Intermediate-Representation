@@ -692,7 +692,8 @@ class CModel:
             return CType("bits", kind)
         if u in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
             # X.680 46.1 and 47.1: VisibleString underneath, held to DER's spelling (X.690
-            # 11.7, 11.8) on the canonical rules every codec here writes.
+            # 11.7, 11.8) on the canonical rules every codec here writes: an encoder refuses another
+            # text of the instant, which is its caller's to spell (`values.canonical_time`).
             return CType("time", kind)
         if u == Universal.REAL:
             return self._real(kind, hint)
@@ -924,14 +925,16 @@ static int P_digits(const uint8_t *p, size_t n) {
 static unsigned P_two(const uint8_t *p) {
   return (unsigned)(p[0] - 48u) * 10u + (unsigned)(p[1] - 48u);
 }
+static unsigned P_days_in(unsigned year, unsigned mo) {
+  static const unsigned char days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  return days[mo - 1u] +
+         (mo == 2u && year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u) ? 1u : 0u);
+}
 /* `fields` two-digit fields from the month: month, day, hour (3), minute (4), second (5) --
  * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3). */
 static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields) {
-  static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   unsigned mo = P_two(p), d = P_two(p + 2);
-  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;
-  if (mo == 2u && d == 29u && !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
-    return 0;
+  if (mo < 1u || mo > 12u || d < 1u || d > P_days_in(year, mo)) return 0;
   return P_two(p + 4) <= 23u && (fields < 4u || P_two(p + 6) <= 59u) &&
          (fields < 5u || P_two(p + 8) <= 59u);
 }
@@ -976,6 +979,76 @@ static int P_gen_ber_ok(const uint8_t *p, size_t n) {
   }
   if (!P_zone_ok(p + i, n - i)) return 0;
   return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u));
+}
+/* The time that one of the two took, with a year of `y` digits, as DER spells the instant it names
+ * (X.690 11.7, 11.8; values.py's _in_utc): in the arena, where that is another text. A local time that
+ * does not say how far it is from UTC stays what it is, and so does one that is in UTC of a year DER
+ * has no digits for: the encoder refuses them. */
+static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
+  const uint8_t *p = *v;
+  const size_t end = *n;
+  size_t i = y + 6u, k, sign, nf;
+  unsigned unit = 3600u, carry = 0u, year = P_two(p), mo = P_two(p + y), d = P_two(p + y + 2u);
+  long s = (long)P_two(p + y + 4u) * 3600L;
+  uint8_t *out;
+  if (y == 2u ? P_utc_ok(p, end) : P_gen_ok(p, end)) return P_OK;
+  year = y == 2u ? year + (year < 50u ? 2000u : 1900u) : year * 100u + P_two(p + 2);
+  for (; i < end && p[i] >= 48u && p[i] <= 57u; i += 2u) { /* the minute, the second */
+    unit /= 60u;
+    s += (long)(P_two(p + i) * unit);
+  }
+  sign = i; /* of a fraction, whose digits are of the last of these there is */
+  if (i < end && (p[i] == 46u || p[i] == 44u))
+    for (i++; i < end && p[i] >= 48u && p[i] <= 57u; i++) {}
+  nf = i - sign;
+  if (i == end) return P_OK;
+  if (p[i] != 90u) { /* UTC is the local time less what follows it */
+    long ahead = (long)P_two(p + i + 1u) * 3600L;
+    if (end - i == 5u) ahead += (long)P_two(p + i + 3u) * 60L;
+    s += p[i] == 45u ? ahead : -ahead;
+  }
+  out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);
+  if (out == NULL) return P_E_LIMIT;
+  for (k = nf; k > 1u; k--, carry /= 10u) { /* of as many digits as it has */
+    carry += (unsigned)(p[sign + k - 1u] - 48u) * unit;
+    out[y + 9u + k] = (uint8_t)(48u + carry % 10u);
+  }
+  while (nf > 1u && out[y + 9u + nf] == 48u) nf--;
+  if (nf == 1u) nf = 0u; /* a fraction of zero */
+  if (nf != 0u) out[y + 10u] = 46u;
+  s += (long)carry;
+  if (s < 0L) { /* the day before */
+    s += 86400L;
+    if (--d == 0u) {
+      if (--mo == 0u) {
+        if (year == 0u) return P_OK;
+        mo = 12u;
+        year--;
+      }
+      d = P_days_in(year, mo);
+    }
+  } else if (s >= 86400L) { /* the day after */
+    s -= 86400L;
+    if (++d > P_days_in(year, mo)) {
+      d = 1u;
+      if (++mo > 12u) {
+        mo = 1u;
+        if (++year > 9999u) return P_OK;
+      }
+    }
+  }
+  {
+    const unsigned f[7] = {year / 100u, year % 100u, mo, d, (unsigned)(s / 3600L),
+                           (unsigned)(s / 60L % 60L), (unsigned)(s % 60L)};
+    for (k = y == 2u ? 1u : 0u, i = 0u; k < 7u; k++) {
+      out[i++] = (uint8_t)(48u + f[k] / 10u);
+      out[i++] = (uint8_t)(48u + f[k] % 10u);
+    }
+  }
+  out[y + 10u + nf] = 90u;
+  *v = out;
+  *n = y + 11u + nf;
+  return P_OK;
 }
 
 /* X.690 11.6's order, which X.696 31.8 and CANONICAL-PER take for a SET OF: two encodings compared as
@@ -5489,7 +5562,7 @@ def _oid_check(k: CType, lv: str, status: str) -> str:
 
 def _value_octets(k: CType, value) -> bytes:
     """A Python value of a variable-octets kind as the octets its C value holds."""
-    from .values import encode_string
+    from .values import canonical_time, encode_string
 
     if k.kind == "octvar":
         return bytes(value)
@@ -5501,7 +5574,10 @@ def _value_octets(k: CType, value) -> bytes:
         return _oid_octets(k, value)
     if k.kind == "str":
         return encode_string(k.asn1.universal, value)
-    return value.encode("ascii")  # time: the VisibleString's octets
+    try:  # time: the VisibleString's octets, in the one spelling that every rule here has
+        return canonical_time(k.asn1.universal, value).encode("ascii")
+    except Asn1Error:  # one of no such spelling, which the encoder refuses
+        return value.encode("ascii")
 
 
 #: The restricted character string types cgen carries (X.680 41), and their octets per character
@@ -5566,10 +5642,23 @@ def _str_check(k: CType, lv: str, status: str) -> str:
 def _time_check(k: CType, lv: str, status: str, basic: bool = False) -> str:
     """DER's spelling of a UTCTime or GeneralizedTime (X.690 11.8, 11.7): the one every
     canonical rule writes, and so the only one a canonical decoder reads. With `basic`, the reader
-    may be one of BASIC-PER, which reads each that X.680 admits."""
+    may be one of BASIC-PER, which reads each that X.680 admits (`_time_loose`)."""
     fn = "P_utc" if k.asn1.universal == Universal.UTC_TIME else "P_gen"
-    others = f" && (!rin->basic || !{fn}_ber_ok({lv}.p, {lv}.n))" if basic else ""
-    return f"  if (!{fn}_ok({lv}.p, {lv}.n){others}) return {status};\n"
+    held = f"if (!{fn}_ok({lv}.p, {lv}.n))"
+    if not basic:
+        return f"  {held} return {status};\n"
+    loose = _indent(_time_loose(k, lv, status))
+    return f"  {held} {{\n    if (!rin->basic) return {status};\n{loose}  }}\n"
+
+
+def _time_loose(k: CType, lv: str, status: str) -> str:
+    """A time that a decoder of BER or BASIC-PER has read in any spelling of X.680 46.3 or 47.3, held as DER has the
+    instant (`values.canonical_time`)."""
+    fn, year = ("P_utc", 2) if k.asn1.universal == Universal.UTC_TIME else ("P_gen", 4)
+    return (
+        f"  if (!{fn}_ber_ok({lv}.p, {lv}.n)) return {status};\n"
+        f"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\n  if (st != P_OK) return st;\n"
+    )
 
 
 def _oid_octets(k: CType, value) -> bytes:
@@ -6155,8 +6244,8 @@ def generate(
             " * spellings of a value that `decode` refuses as malformed. A sender may choose to send a component\n"
             " * that is at its DEFAULT, and the elements of a SET OF in any order. And it is lenient in what a\n"
             " * sender may not: 0 bits at the end of named bits, an extension bit with no addition after it, and\n"
-            " * a time in another of X.680's ways, which the encoder then refuses. The encoder writes one\n"
-            " * spelling, so what was read is not always written as it came. */\n"
+            " * a time in another of X.680's ways, which it holds as `decode` would have it, if it says how far it\n"
+            " * is from UTC. The encoder writes one spelling, so what was read is not always written as it came. */\n"
         )
     if equality:
         proto += [

@@ -759,7 +759,7 @@ def test_a_component_equal_to_its_default_is_omitted_by_the_rules_that_require_i
 def test_ber_keeps_the_freedom_der_gives_up():
     """The rule is per-candidate, and BER is the candidate that does not have it.
 
-    X.690 clause 11 is titled *"Restrictions on BER employed by both CER and DER"*, so
+    X.690 clause 11 restricts what CER and DER take of BER, and not BER itself, so
     §11.5's ban binds DER and leaves plain BER free to send the component. If this emitter
     applied the rule everywhere, that freedom would vanish silently — and the BER row of the
     cost table would stop measuring BER.

@@ -7,7 +7,7 @@ Python oracle disagree about what a peer sent.
 
 The gate compares three things per input: the node tree in document order (class, tag
 number, form, content length), the BER verdict, and the DER verdict. Inputs are real
-StreamPack projections, the X.690 worked examples, and a seeded adversarial campaign.
+StreamPack projections, the values of `test_asn1_x690`, and a seeded adversarial campaign.
 """
 
 from __future__ import annotations
@@ -29,18 +29,18 @@ from bcir.kbcir.cost import TargetProfile, Theta
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _RUNTIME_C = os.path.join(_ROOT, "runtime", "c")
 
-#: X.690's own worked examples plus the malformed shapes a decoder must refuse.
+#: The values of `test_asn1_x690`, plus the malformed shapes a decoder must refuse.
 _FIXTURES: tuple[bytes, ...] = (
-    bytes.fromhex("300a1605536d697468 0101ff".replace(" ", "")),  # §8.9 SEQUENCE
-    bytes.fromhex("1a054a6f6e6573"),  # §8.23.5 primitive
-    bytes.fromhex("3a0904034a6f6e04026573"),  # §8.23.5 definite
-    bytes.fromhex("3a8004034a6f6e040265730000"),  # §8.23.5 indefinite
-    bytes.fromhex("0307040a3b5f291cd0"),  # §8.6.4.2 primitive
-    bytes.fromhex("23800303000a3b0305045f291cd00000"),  # §8.6.4.2 constructed
+    bytes.fromhex("300916044c696e640101ff"),  # §8.9 SEQUENCE
+    bytes.fromhex("1a054d6f6f7273"),  # §8.23.5 primitive
+    bytes.fromhex("3a0904034d6f6f04027273"),  # §8.23.5 definite
+    bytes.fromhex("3a8004034d6f6f040272730000"),  # §8.23.5 indefinite
+    bytes.fromhex("030504c1a9b270"),  # §8.6.4.2 primitive
+    bytes.fromhex("2380030300c1a9030304b2700000"),  # §8.6.4.2 constructed
     bytes.fromhex("06032a0304"),  # OBJECT IDENTIFIER
-    bytes.fromhex("0603883703"),  # §8.19 {2 999 3}
+    bytes.fromhex("060488378a78"),  # §8.19 {2 999 1400}
     bytes.fromhex("010101"),  # §11.1 TRUE != 0xFF
-    bytes.fromhex("1a81054a6f6e6573"),  # §10.1 non-minimal
+    bytes.fromhex("1a81054d6f6f7273"),  # §10.1 non-minimal
     bytes.fromhex("3106020102020101"),  # §11.6 misordered
     # A SET in 10.3's tag order but not 11.6's octet order: DER under a schema, not to the
     # value mapping; then one in neither order, refused both ways (IF-5b).

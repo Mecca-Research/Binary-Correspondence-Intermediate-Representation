@@ -93,21 +93,15 @@ def _back(kind, rule: str, octets: str):
 
 
 def test_an_ieee_form_is_chosen_by_what_an_encoding_sees():
-    """X.696 12.1 to 12.4: its own four examples, and what of a constraint is visible (8.2)."""
+    """X.696 12.1 to 12.4, and what of a constraint is visible (8.2)."""
     small = "WITH COMPONENTS { mantissa (-9..9), base (2), exponent (-3..3) }"
     for constraint, width in (
-        # the four types of 12.4's EXAMPLES
-        ("(0 | WITH COMPONENTS { mantissa (-99999..99999), base (2), exponent (-20..20)})", 4),
-        (
-            "(0 | WITH COMPONENTS { mantissa (-999999999999..999999999999), base (2), "
-            "exponent (-20..20)})",
-            8,
-        ),
-        (
-            "(0 | WITH COMPONENTS { mantissa (-999999..999999), base (2), exponent (0..2000)})",
-            None,
-        ),
-        ("(0 | WITH COMPONENTS { mantissa (-99999..99999), base (10), exponent (-20..20)})", None),
+        # a zero beside the components: a mantissa that needs binary64, an exponent that neither
+        # form has, and base 10
+        ("(0 | WITH COMPONENTS { mantissa (-70000..70000), base (2), exponent (-30..30)})", 4),
+        ("(0 | WITH COMPONENTS { mantissa (0..5000000000), base (2), exponent (-30..30)})", 8),
+        ("(0 | WITH COMPONENTS { mantissa (0..65536), base (2), exponent (0..1500)})", None),
+        ("(0 | WITH COMPONENTS { mantissa (-1234..1234), base (10), exponent (-5..5)})", None),
         ("", None),
         (f"({F32})", 4),
         (f"({F64})", 8),
@@ -363,11 +357,11 @@ def test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it():
             else:
                 assert "23.4" in _refused(decode_jer, other, kind), constraint
                 assert "is not base 10" in _refused(encode_jer, kind, 1.5), constraint
-    # X.697 23.4 and A.4's examples
-    wide = "WITH COMPONENTS { mantissa (-999999999999..999999999999), base (10), exponent (-100..100) }"
-    assert encode_jer(_type(f"(0 | {wide})"), Decimal("14.56")) == b"14.56"
-    assert encode_jer(REAL, Decimal(14)) == b'{"base10Value":14}'
-    assert encode_jer(REAL, 14.0) in (b"14", b"14.0")
+    # a zero beside a base-10 type leaves the bare number, and without a constraint base 10 is told
+    price = "WITH COMPONENTS { mantissa (0..5000000), base (10), exponent (-6..6) }"
+    assert encode_jer(_type(f"(0 | {price})"), Decimal("20.75")) == b"20.75"
+    assert encode_jer(REAL, Decimal(83)) == b'{"base10Value":83}'
+    assert encode_jer(REAL, 83.0) in (b"83", b"83.0")
     assert encode_jer(REAL, NAN) == b'"NaN"'
 
 

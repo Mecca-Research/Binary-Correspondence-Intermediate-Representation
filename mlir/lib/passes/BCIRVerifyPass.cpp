@@ -2273,9 +2273,9 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
                "it emits";
         ok = false;
       }
-      // X.690 8.19.4 NOTE: only three values are allocated from the root node, and
-      // under arcs 0 and 1 the second component is 0..39 (that is what makes the
-      // X*40 + Y packing invertible).
+      // X.690 8.19.4 NOTE: the root has the arcs 0, 1 and 2, and under 0 and 1 the
+      // second component is 0..39 (that is what makes the X*40 + Y packing
+      // invertible).
       ArrayRef<int64_t> oid = m.getOid();
       if (oid.size() < 2) {
         m.emitError("R24: ASN.1 module ")
@@ -2552,9 +2552,8 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
     //
     // Vacuous for IR with no bcir.ecn.* operation.
     walkScope(root, [&](EcnModuleOp m) {
-      // 9.5.2: "any set can contain only one encoding object of a given encoding class.
-      // Thus there is no ambiguity when an encoding object set is applied to a type."
-      // The ambiguity is the point -- two objects for one class do not make a stricter
+      // 9.5.2: a set has one object of a class at most, and so there is one answer to which
+      // object encodes a class. Two objects for one class do not make a stricter
       // specification, they make an undefined one.
       llvm::StringMap<StringRef> objectForClass;
       llvm::StringMap<StringRef> classBase;
@@ -2612,19 +2611,17 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
       // not about any one object -- so no object-local check could ever reach them, and the
       // oracle only sees them when two objects meet in one construction.
       //
-      // 22.9.2.1: "In any ECN specification, all identification handles with the same name
-      // shall specify the same set of bit positions."
-      // 22.9.2.3: objects exhibiting one handle "shall either have no pre-alignment
-      // specification, or shall align to the same pre-alignment unit", whose NOTE gives the
-      // reason -- "so that decoders can move to the alignment position before looking for
-      // the handle". "No pre-alignment" and "align to bit" are one case here, since 22.2.1.1
-      // defaults the unit to `bit` and aligning to one bit inserts nothing.
+      // 22.9.2.1: a handle's name stands for one set of bit positions in the whole
+      // specification.
+      // 22.9.2.3: the objects that exhibit one handle either all align to one unit or do not
+      // align at all, since a decoder goes to the aligned position first and reads the handle
+      // there. No pre-alignment and an alignment to `bit` are one case here: 22.2.1.1's
+      // default unit is `bit`, and aligning to one bit inserts nothing.
       //
-      // 22.9.1.9 lives here too, and for a related reason: `tag:any` "shall not be specified
-      // ... unless the specification is for an encoding object of the #TAG class", and which
-      // category an object's class belongs to is a fact about the CLASS ASSIGNMENTS, not
-      // about the object. Resolving the chain is what clause 11 makes `#Version ::= #INT`
-      // mean, so a class assigned from a class assigned from #TAG is still a tag class.
+      // 22.9.1.9 lives here too, and for a related reason: `tag:any` is for objects of the
+      // tag category alone, and which category an object's class belongs to is a fact about
+      // the CLASS ASSIGNMENTS, not about the object. A class assigned from a class assigned
+      // from #TAG is still a tag class.
       auto resolvesToTag = [&](StringRef cls) {
         llvm::StringSet<> seen;
         StringRef current = cls;
@@ -2697,9 +2694,8 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
           {"identifier", "REFERENCE"},
           {"encoding-object", "DefinedOrBuiltinEncodingClass"},
           {"ordered-encoding-object-list", "DefinedOrBuiltinEncodingClass"},
-          // C.1 governs an object SET with the reserved word #ENCODINGS, not with a class:
-          // 18.1.2 says the EncodingObjectSet notation is "governed by the reserved word
-          // #ENCODINGS", and a set is not an object of some class. This row said
+          // C.1 governs an object SET with the reserved word #ENCODINGS (18.1.2), not with a
+          // class: a set is not an object of some class. This row said
           // DefinedOrBuiltinEncodingClass until the parity test read both tables and found
           // them disagreeing on exactly this entry.
           {"encoding-object-set", "#ENCODINGS"},
@@ -2763,8 +2759,7 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
     });
 
     walkScope(root, [&](EcnObjectOp o) {
-      // 22.2.2.2: "If ALIGNED TO ANY is specified, then the encoding object
-      // specification shall include the START-POINTER clause." Nothing else can tell a
+      // 22.2.2.2: an ALIGNED TO ANY needs a START-POINTER beside it. Nothing else can tell a
       // decoder how many bits an encoder chose to insert.
       if (o.getAlignAny() && !o.getStartPointer()) {
         o.emitError("R25: ECN object ")
@@ -2773,9 +2768,9 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
             << "encoder's choice and only the start pointer records it";
         ok = false;
       }
-      // 21.3.4 and 21.3.5 both "require the specification of a REFERENCE" to the field
-      // carrying the length; 21.3.6's `container` requires one too, or #OUTER. So a
-      // determination with no reference names no field at all.
+      // 21.3.4 and 21.3.5 need a REFERENCE to the field carrying the length; 21.3.6's
+      // `container` needs one too, or OUTER. So a determination with no reference names no
+      // field at all.
       if (o.getSpaceDetermination().has_value() != o.getSpaceReference().has_value()) {
         o.emitError("R25: ECN object ")
             << o.getSymName()
@@ -2783,8 +2778,8 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
             << "reference with no determination; X.692 21.3.4/21.3.5 require both";
         ok = false;
       }
-      // 22.8.2.2: "USING shall be specified if and only if DETERMINED BY is not
-      // `not-needed`." Both directions, which is what makes it an `if and only if`.
+      // 22.8.2.2: USING stands exactly where DETERMINED BY is not `not-needed`, so each
+      // without the other is a fault.
       if (o.getUnusedDetermination().has_value()) {
         bool notNeeded = *o.getUnusedDetermination() == EcnUnusedBits::NotNeeded;
         if (notNeeded == o.getUnusedReference().has_value()) {
@@ -2856,8 +2851,8 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
               << o.getSymName() << " sets REPLACE with no WITH structure";
           ok = false;
         }
-        // 23.3.2.2, 23.7.2.5, 23.12.2.3 -- every category states it: "If REPLACE is set,
-        // then no other encoding property group shall be set."
+        // 23.3.2.2, 23.7.2.5, 23.12.2.3 -- every category states it: an object that
+        // replaces says nothing else.
         if (o.getAlignUnit() || o.getStartPointer() || o.getSpaceSize() ||
             o.getUnusedDetermination().has_value() || o.getReversal().has_value()) {
           o.emitError("R25: ECN object ")
@@ -2867,7 +2862,7 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
           ok = false;
         }
       }
-      // 23.7.2.4: "At most one of IF, IF-ALL and ELSE shall be present."
+      // 23.7.2.4: IF, IF-ALL and ELSE exclude one another.
       bool hasConditions = false;
       o.walk([&](EcnConditionOp) { hasConditions = true; });
       if (hasConditions && o.getUnconditional()) {
@@ -2876,11 +2871,10 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
             << "at most one of IF, IF-ALL and ELSE";
         ok = false;
       }
-      // 23.7.2.7: `subtract:lower-bound` "shall be included only if the IF or IF-ALL
-      // condition restricts the application of this encoding to classes of the integer
-      // category with a lower bound". Four of 21.11.4's five shapes guarantee one, and
-      // `test-lower-bound` does by construction -- a bound that does not exist compares
-      // against nothing. `unbounded-or-no-lower-bound` is precisely the one that does not.
+      // 23.7.2.7: `subtract:lower-bound` needs a condition that leaves only classes with a
+      // lower bound. Four of 21.11.4's five shapes guarantee one, and `test-lower-bound`
+      // does by construction -- a bound that does not exist compares against nothing.
+      // `unbounded-or-no-lower-bound` is precisely the one that does not.
       if (o.getSubtractsLowerBound()) {
         bool guaranteed = false;
         o.walk([&](EcnConditionOp c) {
@@ -2900,22 +2894,22 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
           o.emitError("R25: ECN object ")
               << o.getSymName() << " applies the INT-TO-INT transform "
               << "`subtract:lower-bound` under no condition guaranteeing a lower bound; "
-              << "X.692 23.7.2.7 permits it only where the IF or IF-ALL condition "
-              << "restricts the encoding to classes with one";
+              << "X.692 23.7.2.7 permits it only under an IF or IF-ALL that leaves "
+              << "classes with one";
           ok = false;
         }
       }
-      // 22.9.1.6: the positions in AT are "a set of integer values". A repeated position
-      // would put one bit twice into the conceptual handle field, which is not a narrower
-      // handle -- it is one whose width does not match any value set that could describe it.
+      // 22.9.1.6: the positions in AT are a SET. A repeated position would put one bit twice
+      // into the conceptual handle field, which is not a narrower handle -- it is one whose
+      // width does not match any value set that could describe it.
       if (auto positions = o.getHandlePositions()) {
         llvm::SmallVector<int64_t, 8> sorted(positions->begin(), positions->end());
         std::sort(sorted.begin(), sorted.end());
         if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end()) {
           o.emitError("R25: ECN object ")
-              << o.getSymName() << " repeats a handle position; X.692 22.9.1.6 calls the "
-              << "list in AT \"a set of integer values\", and a bit cannot appear twice in "
-              << "the conceptual handle field";
+              << o.getSymName() << " repeats a handle position; what stands in AT is a set "
+              << "(X.692 22.9.1.6), and a bit cannot appear twice in the conceptual handle "
+              << "field";
           ok = false;
         }
       }
@@ -2957,9 +2951,8 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
               << "; X.692 22.5.2.8 admits them only for `field-to-be-used`";
           ok = false;
         }
-        // 22.5.2.4: "If DETERMINED BY is `pointer`, there shall be a START-POINTER
-        // specification in the same encoding object." 21.5.9 reads that field's zero as
-        // absence, so without one nothing distinguishes absent from present.
+        // 22.5.2.4: `pointer` needs a START-POINTER in the same object. 21.5.9 reads that
+        // field's zero as absence, so without one nothing distinguishes absent from present.
         if (*determination == EcnOptionalityDetermination::Pointer && !o.getStartPointer()) {
           o.emitError("R25: ECN object ")
               << o.getSymName() << " determines presence by `pointer` with no START-POINTER; "
@@ -3010,9 +3003,9 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
             << "category encodes exactly one alternative";
         ok = false;
       }
-      // 22.10.2.1: `ORDER random` "assumes the default value of `default-handle` if not
-      // set", and requires the objects applied to ALL components to exhibit it. An encoder
-      // free to reorder is decodable only if each component announces which one it is.
+      // 22.10.2.1: under `ORDER random` the objects applied to ALL components exhibit one
+      // handle, `default-handle` where none is named. An encoder free to reorder is decodable
+      // only if each component announces which one it is.
       if (o.getConcatenationOrder().has_value() &&
           *o.getConcatenationOrder() == EcnComponentOrder::Random && !o.getExhibitedHandle()) {
         o.emitError("R25: ECN object ")
@@ -3022,10 +3015,10 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
         ok = false;
       }
       // 22.11.1.2 brackets both `COMPLETED BY` and `OVERRIDE` inside `CONTENTS-ENCODING`, and
-      // 22.11.1.5 makes the group set "if the CONTENTS-ENCODING keyword is used". So either
-      // tail without the keyword is a property nothing will ever read -- and `OVERRIDE` is
-      // the one that matters, because a reader would take it for a statement about the ASN.1
-      // ENCODED BY when 22.11.2.1 gives that constraint outright precedence in this case.
+      // by 22.11.1.5 that keyword is what sets the group. So either tail without the keyword
+      // is a property nothing will ever read -- and `OVERRIDE` is the one that matters,
+      // because a reader would take it for a statement about the ASN.1 ENCODED BY when
+      // 22.11.2.1 gives that constraint outright precedence in this case.
       if ((o.getContentsCompletedBy() || o.getContentsOverride()) && !o.getContentsEncoding()) {
         o.emitError("R25: ECN object ")
             << o.getSymName() << " sets COMPLETED BY or OVERRIDE without CONTENTS-ENCODING; "
@@ -3056,10 +3049,9 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
     });
 
     walkScope(root, [&](EcnConditionOp c) {
-      // 21.11.5, in both directions: the last three RangeConditions "shall be provided"
-      // with a Comparison and an integer comparator, and for the others "these shall not
-      // be provided". A comparison on a shape condition tests nothing; a shape on
-      // `test-range` has nothing to compare against.
+      // 21.11.5, in both directions: the last three RangeConditions take a Comparison and an
+      // integer comparator, and the others take neither. A comparison on a shape condition
+      // tests nothing; a shape on `test-range` has nothing to compare against.
       bool needs = c.getCondition() == EcnRangeCondition::TestLowerBound ||
                    c.getCondition() == EcnRangeCondition::TestUpperBound ||
                    c.getCondition() == EcnRangeCondition::TestRange;

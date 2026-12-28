@@ -62,9 +62,9 @@ def encode_integer(value: int) -> bytes:
 def decode_integer(content: bytes) -> int:
     """§8.3: reject the padded forms §8.3.2 rules out on every rail.
 
-    §8.3.2's NOTE calls this out as the rule that "ensure[s] an integer value is
-    always encoded in the smallest possible number of octets" — it is a BER rule, not
-    a DER-only one, so a padded integer is rejected even in permissive mode.
+    By §8.3.2 an integer has as few octets as will hold it, which its NOTE spells out —
+    it is a BER rule, not a DER-only one, so a padded integer is rejected even in
+    permissive mode.
     """
     if not content:
         raise Asn1Error("integer contents must be at least one octet (X.690 8.3.1)")
@@ -91,10 +91,10 @@ REAL_NOT_A_NUMBER = 0x42
 REAL_MINUS_ZERO = 0x43
 
 
-# A REAL's base is part of its value: "non-zero values represented by base 2 and by base 10 are
-# considered to be distinct abstract values" (X.680 21.5, NOTE 1), and §11.3 gives each its own
-# encoding, §11.3.1 for base 2 and §11.3.2 for base 10. So the value model has a type for each: a
-# float is a base-2 value, and a Decimal, finite and other than zero, a base-10 one, exactly. Zero
+# A REAL's base is part of its value: a number other than zero is one value in base 2 and another
+# in base 10 (X.680 21.5, NOTE 1), and §11.3 gives each its own encoding, §11.3.1 for base 2 and
+# §11.3.2 for base 10. So the value model has a type for each: a float is a base-2 value, and a
+# Decimal, finite and other than zero, a base-10 one, exactly. Zero
 # and the special values have no base, and are floats.
 
 
@@ -411,8 +411,8 @@ def _require_der_binary(base_bits: int, scale: int, exp_octets: bytes, man_octet
 
     §8.5.4 makes base 8 and 16 "a sender's option", and a sender's option is precisely what
     DER removes. The mantissa rule is the one with teeth: §11.3.1's NOTE spells out that
-    {M, 2, E} and {M x 2^-n, 2, E + n} are the same real value, so without "M is either 0
-    or is odd" every value has unboundedly many encodings -- `80 01 02` and `80 02 01` are
+    {M, 2, E} and {M x 2^-n, 2, E + n} are the same real value, so if an even M other than
+    zero were taken every value would have unboundedly many encodings -- `80 01 02` and `80 02 01` are
     both 4.0. That is a digest collision on a type BCIR digests.
 
     §8.5.2 gives plus zero NO contents octets, so a binary encoding whose mantissa is zero
@@ -727,7 +727,7 @@ def decode_octetstring(tlv: Tlv, *, der: bool = False) -> bytes:
 
 
 def decode_null(content: bytes) -> None:
-    """§8.8.2: the contents octets shall not contain any octets."""
+    """§8.8.2: a NULL has no contents octets."""
     if content:
         raise Asn1Error(f"null contents must be empty (X.690 8.8.2), got {len(content)} octet(s)")
     return None
@@ -978,8 +978,8 @@ def contents_value(universal: int, content: bytes):
 #
 # Every numeric field in the two TEXT transfer syntaxes -- XER's XMLSignedNumber, realnumber
 # and XMLObjectIdentifierValue, JER's object-identifier string -- is spelled with these and
-# nothing else. X.680 §12.26 says it outright for an arc: "an arbitrarily long sequence of
-# ISO/IEC 10646 characters in the range 0 (DIGIT ZERO) to 9 (DIGIT NINE)".
+# nothing else. X.680 §12.26 says it outright for an arc: as many digits as it takes, each of
+# them one of the ten characters from DIGIT ZERO to DIGIT NINE.
 #
 # That has to be checked with a predicate that means the same thing. Python's `str.isdigit()`
 # and a regex `\d` are both Unicode-aware, so they answer True for ARABIC-INDIC DIGIT EIGHT
@@ -996,9 +996,8 @@ def is_ascii_digits(text: str) -> bool:
 def is_number_form(text: str) -> bool:
     """§12.8's `number`, and §12.26's arc: ASCII digits, no leading zero unless single.
 
-    "A 'number' shall consist of one or more digits. The first digit shall not be zero
-    unless the 'number' is a single digit." Without the second half `1.2.0840` and
-    `1.2.840` are two spellings of one object identifier.
+    Were a zero read before other digits, `1.2.0840` and `1.2.840` would be two spellings
+    of one object identifier.
     """
     return is_ascii_digits(text) and (len(text) == 1 or text[0] != "0")
 
@@ -1101,7 +1100,7 @@ def string_violation(number: int, value: str) -> str | None:
 
 
 def decode_string(tlv: Tlv, *, der: bool = False) -> str:
-    """§8.23 with §8.23.6's "receivers are required to handle all permitted forms"."""
+    """§8.23, and in every form that §8.23.6 leaves to a sender."""
     number = tlv.tag.number
     codec = _STRING_CODECS.get(number)
     if codec is None:
@@ -1110,11 +1109,10 @@ def decode_string(tlv: Tlv, *, der: bool = False) -> str:
         raise Asn1Error(
             "DER forbids the constructed form for character strings (X.690 10.2)", tlv.offset
         )
-    # §8.23.3 encodes every character string "as if it had been declared
-    # [UNIVERSAL x] IMPLICIT OCTET STRING", and §8.14.4's implicit tag replaces only the
-    # OUTERMOST tag -- so §8.7.3.2's recursion runs over an octetstring and its NOTE 2
-    # applies verbatim: the segment tags "are always universal class, number 4". That is
-    # exactly what §8.23.5's own worked example encodes (`3a09 04034a6f6e 04026573`).
+    # §8.23.3 encodes every character string as an OCTET STRING under the implicit tag of
+    # its type, and §8.14.4's implicit tag replaces only the OUTERMOST tag -- so §8.7.3.2's
+    # recursion runs over an octetstring and its NOTE 2 applies: each segment has the tag
+    # universal 4, as §8.23.5 has it.
     octets = tlv.flatten_content(Universal.OCTET_STRING) if tlv.constructed else tlv.content
     return decode_string_octets(number, octets, offset=tlv.offset)
 
@@ -1441,13 +1439,66 @@ def duration_text(parts) -> str:
 
 
 def canonical_time(universal: int, text: str) -> str:
-    """X.690 11.9.1's canonical notation of a DATE, TIME-OF-DAY, DATE-TIME or DURATION, refused
-    where it names none. The first three have one notation each: no fraction, no time difference
-    and no interval for a) to d) to rewrite."""
+    """The one notation that X.690 §11 gives what `text` names, refused where it names nothing: of a
+    GeneralizedTime and a UTCTime §11.7's and §11.8's (`_in_utc`), of a DURATION §11.9.1's. A DATE,
+    a TIME-OF-DAY and a DATE-TIME have one notation each: no fraction, no time difference and no
+    interval for §11.9.1's a) to d) to rewrite."""
     problem = time_violation(universal, text)
     if problem:
         raise Asn1Error(problem)
-    return duration_text(duration_parts(text)) if universal == Universal.DURATION else text
+    if universal == Universal.DURATION:
+        return duration_text(duration_parts(text))
+    return _in_utc(universal, text) if universal in _INSTANTS else text
+
+
+#: The two times that X.690 §11 has in UTC, whatever clock they are written by.
+_INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
+
+
+def _in_utc(universal: int, text: str) -> str:
+    """X.690 §11.7 and §11.8: the instant that `text` names, one that `time_violation` has no fault to
+    find with, by the clock of UTC, with its seconds, and with a fraction of them where that is not zero,
+    without a zero at its end. Midnight begins a day: no hour is the 24th (X.680 46.2, 47.3). A
+    GeneralizedTime that does not say how far its clock is from UTC (X.680 46.3 a) names none."""
+    utc = universal == Universal.UTC_TIME
+    *clock, zone = (_UTC if utc else _GENERALIZED).fullmatch(text).groups()
+    fraction = "" if utc else clock.pop() or ""
+    if zone is None:
+        raise Asn1Error(
+            f"{text!a} is a local time that does not say how far it is from UTC, and the canonical "
+            f"rules have a GeneralizedTime in UTC alone (X.690 11.7.1)"
+        )
+    # The fraction is one of the last element there: of a minute, or of an hour (X.680 46.3 a 3).
+    unit = 1 if clock[5] is not None else 60 if clock[4] is not None else 3600
+    digits, carry = [], 0
+    for digit in reversed(fraction):  # of any number, so never one `int` of them all
+        carry, left = divmod(carry + int(digit) * unit, 10)
+        digits.append(str(left))
+    fraction = "".join(reversed(digits)).rstrip("0")
+    year, month, day, hours, minutes, seconds = (int(field or 0) for field in clock)
+    seconds += hours * 3600 + minutes * 60 + carry
+    if zone != "Z":  # UTC is the local time less what follows it (X.680 46.3 c, 47.3 c)
+        ahead = int(zone[1:3]) * 3600 + int(zone[3:] or 0) * 60
+        seconds += ahead if zone[0] == "-" else -ahead
+    step, seconds = divmod(seconds, 86400)  # to the day before, to none, or to the day after
+    if utc:
+        year += 2000 if year < 50 else 1900
+    year, month, day = _day_beside(year, month, day, step)
+    if not 0 <= year <= 9999:
+        raise Asn1Error(f"{text!a} is in UTC of a year that has not four digits (X.690 11.7.1)")
+    out = f"{year % 100:02d}" if utc else f"{year:04d}"
+    out += f"{month:02d}{day:02d}{seconds // 3600:02d}{seconds // 60 % 60:02d}{seconds % 60:02d}"
+    return out + (f".{fraction}Z" if fraction else "Z")
+
+
+def _day_beside(year: int, month: int, day: int, step: int) -> tuple[int, int, int]:
+    """The day `step` days after this one, by -1, 0 or 1."""
+    if _day_ok(year, month, day + step):
+        return year, month, day + step
+    year, month = year + (month + step - 1) // 12, (month + step - 1) % 12 + 1
+    if step > 0:
+        return year, month, 1
+    return year, month, next(last for last in (31, 30, 29, 28) if _day_ok(year, month, last))
 
 
 def _hold_calendar(universal: int, value: str) -> None:
@@ -1460,14 +1511,10 @@ def _hold_calendar(universal: int, value: str) -> None:
 
 
 def encode_utctime(value: str) -> bytes:
-    """§8.25 + §11.8: YYMMDDHHMMSSZ — seconds always present, always UTC."""
-    if not isinstance(value, str) or not _UTCTIME_DER.fullmatch(value):
-        raise Asn1Error(
-            f"DER UTCTime must be YYMMDDHHMMSSZ with seconds present "
-            f"(X.690 11.8.1-11.8.2), got {value!a}"
-        )
-    _hold_calendar(Universal.UTC_TIME, value)
-    return value.encode("ascii")
+    """§8.25 + §11.8: YYMMDDHHMMSSZ, however the value's text spells the instant (`canonical_time`)."""
+    if not isinstance(value, str):
+        raise Asn1Error(f"UTCTime: expected str, got {type(value).__name__}")
+    return canonical_time(Universal.UTC_TIME, value).encode("ascii")
 
 
 def decode_utctime(content: bytes, *, der: bool = False) -> str:
@@ -1486,18 +1533,10 @@ def decode_utctime(content: bytes, *, der: bool = False) -> str:
 
 
 def encode_generalizedtime(value: str) -> bytes:
-    """§8.25 + §11.7: seconds present, "Z" terminated, no trailing fractional zeros."""
-    if not isinstance(value, str) or not _GENTIME_DER.fullmatch(value):
-        raise Asn1Error(
-            f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7.1-11.7.2), got {value!a}"
-        )
-    if "." in value and (value.rstrip("Z").endswith("0") or value.endswith(".Z")):
-        raise Asn1Error(
-            f"DER GeneralizedTime omits trailing fractional zeros and the bare decimal "
-            f"point (X.690 11.7.3), got {value!a}"
-        )
-    _hold_calendar(Universal.GENERALIZED_TIME, value)
-    return value.encode("ascii")
+    """§8.25 + §11.7: YYYYMMDDHHMMSS[.f]Z, however the value's text spells the instant (`canonical_time`)."""
+    if not isinstance(value, str):
+        raise Asn1Error(f"GeneralizedTime: expected str, got {type(value).__name__}")
+    return canonical_time(Universal.GENERALIZED_TIME, value).encode("ascii")
 
 
 def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
@@ -1523,7 +1562,7 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
     return value
 
 
-# --- 8.26 the TIME type and the useful time types ---------------------------------
+# --- 8.26 TIME and the types that are made of it ----------------------------------
 
 #: §8.26.2.2, §8.26.3.2, §8.26.4.2: the contents octets of the three types whose notation has one
 #: width are its digits, so the separators §8.26 removes go back where each stood.

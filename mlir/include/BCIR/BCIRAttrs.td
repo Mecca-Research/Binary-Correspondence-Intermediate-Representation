@@ -377,10 +377,9 @@ def BCIR_EcnComponentOrder
 def BCIR_EcnComponentOrderAttr
     : BCIR_EnumAttr<BCIR_EcnComponentOrder, "ecn_component_order">;
 
-// 21.16.1's HandleValueSet CHOICE, by alternative. `tag` is 21.16.5's `tag:any`, whose value
-// "shall only be used when specifying the handle identification for the encoding of a class
-// in the tag category" (22.9.1.9) -- which is a law about the pair (kind, class) and so is
-// R25's to check rather than the attribute's.
+// 21.16.1's HandleValueSet CHOICE, by alternative. `tag` is 21.16.5's `tag:any`, which is for
+// the handle of a class in the tag category alone (22.9.1.9) -- a law about the pair
+// (kind, class), and so R25's to check rather than the attribute's.
 def BCIR_EcnHandleValueKind
     : BCIR_Enum<"EcnHandleValueKind", "ECN handle value set (X.692 21.16)", [
   I32EnumAttrCase<"Bits", 0, "bits">,

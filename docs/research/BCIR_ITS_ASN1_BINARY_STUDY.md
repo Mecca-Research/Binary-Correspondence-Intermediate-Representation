@@ -455,9 +455,9 @@ as an encoding of an ASN.1 type. V1.1.1's rules map onto it almost directly:
 
 * type codes are an alternative determinant;
 * fixed opaques are fixed octet spaces;
-* IntX is a self-delimiting integer code. §19.7's `TO BITS` mapping exists for this, and its
-  NOTE says it "is intended to support self-delimiting encodings of integers, such as Huffman
-  encodings". IntX is eight contiguous code ranges, each of equal-length codes.
+* IntX is a self-delimiting integer code. §19.7's `TO BITS` mapping exists for this: for
+  Huffman codes, and others in which no code begins another (its NOTE). IntX is eight
+  contiguous code ranges, each of equal-length codes.
 
 **BCIR's ECN rail cannot express IntX today.** It writes fixed encoding spaces and refuses
 §21.2.7's `self-delimiting-values` (`ecn_syntax._EncodingSpace.width`), so an exact ECN replica

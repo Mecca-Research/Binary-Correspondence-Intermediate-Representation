@@ -237,8 +237,8 @@
    "label": "X6-32 a list's items named by the type its element refers to",
    "expects": "test_xer_names_a_lists_items_as_the_type_notation_does",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "return {\"identifier\": node.element_name, \"reference\": _reference_name(node.element)}",
-   "new": "return {\"identifier\": node.element_name}"
+   "old": "**self._called_type(node.element, label)}\n",
+   "new": "}\n"
   },
   {
    "label": "X6-33 an identifier that names a NULL item",

@@ -422,8 +422,8 @@
    "label": "JN-58 a SET OF that has not its section's instruction (12.3)",
    "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            built = of(element, f\"{name} {_render_name(node.element)}\", **_item_names(node))\n            return self._as_written(built, node)\n",
-   "new": "            return of(element, f\"{name} {_render_name(node.element)}\", **_item_names(node))\n"
+   "old": "            built = of(element, f\"{name} {_render_name(node.element)}\", **called)\n            return self._as_written(built, node)\n",
+   "new": "            return of(element, f\"{name} {_render_name(node.element)}\", **called)\n"
   },
   {
    "label": "JN-59 a SEQUENCE that has not its section's instruction (12.3)",

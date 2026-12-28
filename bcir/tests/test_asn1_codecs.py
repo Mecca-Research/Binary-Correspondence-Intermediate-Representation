@@ -203,7 +203,8 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
     one = "T DEFINITIONS ::= BEGIN N ::= INTEGER (0..7, ...) END"
     far = rails.encode(_types(one)["N"], 1 << 70, "aper").hex()
     later = "30 06 80 01 AA 89 01 FF"  # an Arg with a component [9]
-    hour = "18 0D" + b"2026122819,5Z".hex()  # a comma, and half an hour, which DER does not write
+    hour = "18 0D" + b"2026122819,5Z".hex()  # a comma, and half an hour, which DER has in seconds
+    local = "18 0C" + b"2026122819,5".hex()  # not saying how far from UTC: DER writes none
     for text, rule, root, octets, says, strict in (
         (_SERVICE, "ber", "Count", "02 01 06", "ERR", "ERR"),
         (_SERVICE, "ber", "Digits", "04 00", "ERR", "ERR"),
@@ -212,7 +213,8 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
         (_SERVICE, "ber", "Reason", "0A 01 07", "OK 0 0a0107", "OK 0 0a0107"),
         (_SERVICE, "ber", "Reason", "0A 01 87", "ERR 5", "ERR 5"),
         (_SERVICE, "ber", "Arg", later, "OK 0 30038001aa", "ERR 5"),
-        (_SERVICE, "ber", "When", hour, "UNWRITABLE ERR 4", "ERR"),
+        (_SERVICE, "ber", "When", hour, "OK 0 180f" + b"20261228193000Z".hex(), "ERR"),
+        (_SERVICE, "ber", "When", local, "UNWRITABLE ERR 4", "ERR"),
         (one, "baper", "N", far, "ERR 5", ""),
         # A Ready with six additions, of which the second is there, and then the sixth too.
         (_RELAY, "baper", "Done", "01 07 C000000A80 0112", "OK 1 0107c0000002800112", ""),
@@ -300,8 +302,9 @@ def test_the_spellings_a_peer_may_choose_are_read_and_c_that_does_not_read_them_
     """A peer that writes BASIC-PER leaves 0 bits at the end of named bits, sends a list that is at its DEFAULT
     and a set in any order, and the C reads the value and writes it canonically; the decoder of the canonical
     form reads none of it, and what an open type has of it stays octets there. A time in another syntax is read,
-    and not written. An open type that a SEQUENCE tells is octets to the C, which writes them as they came. C
-    that has the two decoders' ways changed is found, and C that forgets in an open type which of them it is."""
+    and written as DER has it. An open type that a SEQUENCE tells is octets to the C, which writes them as they
+    came. C that has the two decoders' ways changed is found, C that forgets in an open type which of them it is,
+    and C that does not read such a time or keeps its text."""
     tool = _tool()
     if tool is None or _CC is None:
         return
@@ -318,7 +321,8 @@ def test_the_spellings_a_peer_may_choose_are_read_and_c_that_does_not_read_them_
         (_CHOICES, "Kept", (peers, r"\g<1>0)"), "respelled d "),
         (_CHOICES, "Kept", (own, r"\g<1>1)"), "respelled d! "),
         (_RELAY, "Start", (r"\.basic = rin->basic;", ".basic = 0;"), "respelled d "),
-        (_CHOICES, "When", (r"\(!rin->basic \|\| !t_utc_ber_ok\([^)]*\)\)", "1"), "timed d "),
+        (_CHOICES, "When", (r"if \(!t_utc_ber_ok\([^)]*\)\)", "if (1)"), "respelled d "),
+        (_CHOICES, "When", (r"st = t_time_settle\([^)]*\);", ""), "respelled d "),
     ):
         found = _found(tool, text, "baper", [root], change, seeds=30, damaged=1)
         assert any(finding in line for line in found), (root, change, found[:3])

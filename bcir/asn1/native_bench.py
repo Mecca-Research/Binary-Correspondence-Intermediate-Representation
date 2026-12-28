@@ -14,18 +14,17 @@ number" is a refusal that names what is missing, never a substitute that looks l
 
 **Two candidates are absent for different reasons, and the difference matters.**
 
-* **PER cannot have one.** X.691 §7.2: a PER encoding is not self-delimiting — "without
-  knowledge of the type of the value" the octets cannot be walked at all. There is no
+* **PER cannot have one.** X.691 §7.2: a PER encoding is not self-delimiting — a reader that
+  does not know the type of the value cannot walk the octets at all. There is no
   schema-free structural pass to time, so a comparable native number does not exist and
   will not exist. `bcir_per.c` implements the reading *primitives*; timing those against a
   whole-document scan would compare unlike work and call the difference an encoding cost.
 * **OER cannot either, and this entry was wrong at first.** It read "no C OER decoder
   exists yet", which called a law an ordinary gap. X.696 §6.2 states the same rule as
-  X.691 §7.2: *"without knowledge of the type of the value encoded, it is not possible to
-  determine the structure of the encoding"*. `runtime/c/bcir_oer.c` now decodes OER
-  natively — and that did **not** make it measurable here, because it is schema-*directed*
-  while everything in this table is a schema-free structural pass. Writing the decoder is
-  what exposed the mislabel.
+  X.691 §7.2: whoever does not know the type cannot tell where anything in the octets
+  begins or ends. `runtime/c/bcir_oer.c` now decodes OER natively — and that did **not** make
+  it measurable here, because it is schema-*directed* while everything in this table is a
+  schema-free structural pass. Writing the decoder is what exposed the mislabel.
 
 Both reasons are recorded in `NATIVE_OPS` rather than left implicit, because a reader who
 cannot tell "not yet" from "not ever" will either wait for a row that is never coming or
@@ -113,13 +112,12 @@ NATIVE_OPS: dict[str, NativeOp] = {
         reason="X.691 §7.2: a PER encoding is not self-delimiting (see the aligned entry)",
     ),
     # CORRECTED. These previously read "no C OER decoder exists yet; this closes when one
-    # is written", which called X.696 §6.2's law an ordinary gap. It is not: §6.2 says
-    # "without knowledge of the type of the value encoded, it is not possible to determine
-    # the structure of the encoding" — the same law X.691 §7.2 states for PER. A C OER
-    # decoder now exists (`runtime/c/bcir_oer.c`) and it did NOT make OER measurable here,
-    # because it is schema-directed and everything else in this table is a schema-free
-    # structural pass. Timing the two against each other would compare unlike work and
-    # report the difference as an encoding cost.
+    # is written", which called X.696 §6.2's law an ordinary gap. It is not: by §6.2 only a
+    # reader that knows the type can tell what the octets are — the same law X.691 §7.2
+    # states for PER. A C OER decoder now exists (`runtime/c/bcir_oer.c`) and it did NOT make
+    # OER measurable here, because it is schema-directed and everything else in this table is a
+    # schema-free structural pass. Timing the two against each other would compare unlike work
+    # and report the difference as an encoding cost.
     "COER": NativeOp(
         None,
         permanent=True,

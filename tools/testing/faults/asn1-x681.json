@@ -411,14 +411,14 @@
    "label": "OB-56 the second of two columns alone",
    "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            cells = known if extensible else _cells_shared(known, cells)\n",
+   "old": "            cells = known if extensible else _cells_shared(known, cells, _told_apart(built))\n",
    "new": "            cells = known if extensible else cells\n"
   },
   {
    "label": "OB-57 the first of two columns alone",
    "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            cells = known if extensible else _cells_shared(known, cells)\n",
+   "old": "            cells = known if extensible else _cells_shared(known, cells, _told_apart(built))\n",
    "new": "            cells = known\n"
   },
   {
@@ -432,7 +432,7 @@
    "label": "OB-59 two value sets that share nothing",
    "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            shared.append(_constraints.Intersection((one, other)))\n",
+   "old": "            shared.append(\n                _constraints.Intersection(\n                    tuple(c if s else _constraints.SingleValue(c) for c, s in zip(pair, sets))\n                )\n            )\n",
    "new": "            pass\n"
   },
   {
@@ -579,15 +579,15 @@
    "label": "OB-80 a value set as a cell, matched as a value",
    "expects": "test_the_checker_holds_a_value_to_its_column",
    "path": "bcir/asn1/admit.py",
-   "old": "            self.admits(cell, value, kind)\n            if isinstance(cell, _c.Constraint)\n            else _same(cell, value, kind, self.rule)\n",
-   "new": "            _same(cell, value, kind, self.rule)\n"
+   "old": "            self.admits(cell, value, kind)\n            if isinstance(cell, _c.Constraint)\n            else self.same(cell, value, kind)\n",
+   "new": "            self.same(cell, value, kind)\n"
   },
   {
    "label": "OB-81 a value with parts not told from its column's",
    "expects": "test_the_checker_holds_a_value_to_its_column",
    "path": "bcir/asn1/admit.py",
-   "old": "    if kind is not None and not isinstance(kind, Primitive):\n        return _one_value(kind, (want, _written(rule)), (value, rule))\n",
-   "new": "    if kind is not None and not isinstance(kind, Primitive):\n        return None\n"
+   "old": "        if kind is None:\n            return None if isinstance(value, (dict, list)) else False\n",
+   "new": "        if kind is None or not isinstance(kind, Primitive):\n            return None if isinstance(value, (dict, list)) else False\n"
   },
   {
    "label": "OB-82 an open type's value that is not its row's",

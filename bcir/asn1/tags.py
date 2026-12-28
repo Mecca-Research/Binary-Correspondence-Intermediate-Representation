@@ -193,9 +193,7 @@ def decode_tag(data: bytes, pos: int = 0) -> tuple[Tag, int]:
         raise Asn1Error("truncated high-tag-number identifier octets", start)
     if data[pos] == 0x80:
         raise Asn1Error(
-            "high-tag-number form has a redundant leading zero group "
-            "(X.690 8.1.2.4.2 c: bits 7 to 1 of the first subsequent octet "
-            "shall not all be zero)",
+            "high-tag-number form has a redundant leading zero group (X.690 8.1.2.4.2 c)",
             start,
         )
     number = 0

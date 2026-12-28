@@ -13,10 +13,9 @@ sound: every CANONICAL-OER encoding is a legal BASIC-OER encoding.
 
 WHAT OER DOES NOT HAVE, and why that shapes this module. There are no tags on the wire
 except in a CHOICE (§8.7.1), and no lengths except where a clause asks for one. §6.2 is
-explicit: *"without knowledge of the type of the value encoded, it is not possible to
-determine the structure of the encoding"*. So unlike `der.py`, none of this can be done
-schema-free — every function here takes the type. A decoder that guessed would not be a
-lenient decoder, it would be a wrong one.
+explicit: only who knows the type can tell what the octets of a value are. So unlike
+`der.py`, none of this can be done schema-free — every function here takes the type. A decoder
+that guessed would not be a lenient decoder, it would be a wrong one.
 
 CONSTRAINTS CHOOSE THE ENCODING. Clauses 10, 13, 14 and 27 select between a fixed-width
 and a length-prefixed form from the type's *effective value/size constraint* (§8.2.7,
@@ -829,12 +828,10 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
     violation = violation or external_violation(kind, out, rule)
     if violation:
         raise Asn1Error(violation, cursor)
-    # §31.9: under CANONICAL-OER "each component that is marked DEFAULT shall be encoded as absent if
-    # its value is identical to the default value". The encoder has always obeyed it; the decoder did
-    # not, so `80 01 01 01 07` and `00 01 07` both decoded to the same abstract value under the
-    # CANONICAL rules. A canonical encoding that admits two spellings of one value is not canonical,
-    # and BCIR digests these octets. BASIC-OER keeps accepting it -- §31 is a clause-31 restriction,
-    # not a clause-16 one.
+    # §31.9: CANONICAL-OER leaves out each component whose value is its DEFAULT. A decoder that took
+    # one that is there would read `80 01 01 01 07` and `00 01 07` as the same abstract value: a
+    # canonical encoding with two spellings is not canonical, and BCIR digests these octets.
+    # BASIC-OER takes both -- the restriction is clause 31's, not clause 16's.
     return opened(kind, out, rule, there, offset), cursor
 
 
@@ -863,8 +860,8 @@ def _decode_components(
         for comp in optional:
             flags[comp.name] = bits[at] == "1"
             at += 1
-        # §16.2.4 on both rules: "all the unused bits shall be set to 0" is a rule of the encoding,
-        # not one of the options clause 31 takes from a BASIC-OER sender.
+        # §16.2.4 on both rules: that the bits left over are zeros is a rule of the encoding, not one
+        # of the options clause 31 takes from a BASIC-OER sender.
         if "1" in bits[width_bits:]:
             raise Asn1Error(f"{kind.name}: an unused preamble bit is set (X.696 16.2.4)", offset)
         cursor += width
@@ -953,8 +950,8 @@ def _decode_components(
 
 def _outermost_tag(alt: Component, value) -> Tag:
     """§20.1: the tag that says a CHOICE holds `value` in its alternative `alt`. An untagged CHOICE
-    has none of its own: its outermost tag is that of ITS chosen alternative, so the tag "will
-    appear more than once in the encoding" (NOTE 3), here and where the inner CHOICE begins."""
+    has none of its own: its outermost tag is that of ITS chosen alternative, so the tag is there
+    twice (NOTE 3), here and where the inner CHOICE begins."""
     tag = alt.outer_tag()
     for _ in range(MAX_RECURSION):
         if tag is not None:

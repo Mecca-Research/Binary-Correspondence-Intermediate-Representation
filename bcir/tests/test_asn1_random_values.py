@@ -420,7 +420,7 @@ _CONSTRUCTS = (
     ("RELATIVE-OID", r"universal type 13\b"),
     ("UTCTime", r"(universal type 23\b|UTCTime: universal tag 23 has no OER)"),
     ("GeneralizedTime", r"(universal type 24\b|GeneralizedTime: universal tag 24 has no OER)"),
-    ("unresolved open type", r"(could not be resolved|CXER forbids the xmlhstring alternative)"),
+    ("unresolved open type", r"(could not be resolved|is a value in the tags of its own type)"),
 )
 
 #: What each rule refuses over the corpus, by construct: IF-4's and IF-5's list for the oracle.

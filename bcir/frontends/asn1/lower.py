@@ -57,6 +57,7 @@ from bcir.asn1.schema import (
     Primitive,
     Reference,
     Relation,
+    Row,
     Sequence,
     SequenceOf,
     Set,
@@ -394,7 +395,7 @@ class _Object:
     #: What those are: a type, a value, a value set as its constraint, an `_Object` or an `_Objects`.
     cells: dict = field(default_factory=dict)
     #: The types, values and value sets of `cells`: the object's row of an associated table (13.4 a).
-    row: dict = field(default_factory=dict)
+    row: Row = field(default_factory=Row)
     #: The name of each type of the row, for a reference to it.
     called: dict = field(default_factory=dict)
     #: Its content, by which one object is told from another (X.680 50 over X.681 12.3).
@@ -480,6 +481,8 @@ class _Shared:
     def __init__(self):
         #: The tables with columns of linked objects (X.681 13.4 b), by the set's content and the columns.
         self.wide: dict[tuple, ObjectSetTable] = {}
+        #: How a type is written (`_notation`), by the identity of its node, which is kept with it.
+        self.names: dict[int, tuple[tuple, object]] = {}
         #: What an object has in a field that is a type, or has its type in another field, by the field and what the object
         #: is: the reading of it, and what that made, by its name. All objects that say the same have the one of the first.
         self.fields: dict[str, tuple[_Unit, dict]] = {}
@@ -564,6 +567,8 @@ class LoweredModule:
     size: int = 0
     #: What its text says of names, for the modules that import from it.
     index: "_Index | None" = field(default=None, repr=False, compare=False)
+    #: How each type that it assigns is written (`Component.notation`).
+    notations: dict[str, tuple] = field(default_factory=dict, repr=False, compare=False)
 
     def __getattr__(self, item):  # convenience delegation
         if item in ("module", "imports", "node"):  # never delegate the fields themselves
@@ -826,6 +831,7 @@ class Lowerer:
             self._finish(passing=True)
             label = f"module {self.node.name}"
             oid = self._oid(self.node.oid, label, definitive=True) if self.node.oid else ()
+            notations = {name: self._notation(self.assignments[name], name) for name in self.types}
         return LoweredModule(
             Module(self.node.name, oid, dict(self.types)),
             self.node.tag_default,
@@ -834,6 +840,7 @@ class Lowerer:
             self.imported,
             self.size,
             self.index,
+            notations,
         )
 
     @contextlib.contextmanager
@@ -1469,7 +1476,8 @@ class Lowerer:
                 of, name = SequenceOf, "SEQUENCE OF"
             within = _Level(node, label, {}, None, around)
             element = self._type(node.element, f"{label} element", within)
-            built = of(element, f"{name} {_render_name(node.element)}", **_item_names(node))
+            called = {"identifier": node.element_name, **self._called_type(node.element, label)}
+            built = of(element, f"{name} {_render_name(node.element)}", **called)
             return self._as_written(built, node)
 
         if isinstance(node, ast.SequenceType):
@@ -1698,8 +1706,8 @@ class Lowerer:
         An encoding rule reads those of an integer, a string, a REAL and a list (X.691 10.3, X.696 8.2). Of
         a SEQUENCE, a SET, a CHOICE and an open type none does, and the checker of values holds values
         to them (`schema.subtype`). A general constraint (X.682 8.1) is no subtype constraint, and has no
-        place in the series: X.682 11 says what the contents octets ARE, 9 is "a special form of ASN.1
-        comment" (9 NOTE 1), and a table constraint is the field's (`_open_type`). So the extensibility
+        place in the series: X.682 11 says what the contents octets ARE, 9 is a comment of a
+        kind (9 NOTE 1), and a table constraint is the field's (`_open_type`). So the extensibility
         of the constraints before one is what it was (X.680 50.11's NOTE)."""
         built = self._followed(built)
         applied = [self._set_written(c, label) for c in applied]
@@ -1717,8 +1725,7 @@ class Lowerer:
             _hold_identification(of, label)
             if contents:
                 _hold_a_string(of, label)
-                contained, encoded_by = self._contents(contents[0], label, around)
-                of = derived(of, contains=contained, encoded_by=encoded_by)
+                of = derived(of, **self._contents(contents[0], label, around))
             return self._under(of, subtypes, label) if subtypes else of
 
         return self._once_built(built, made_of)
@@ -1750,12 +1757,14 @@ class Lowerer:
         return forward
 
     def _contents(self, node: ast.ContentsConstraintNode, label: str, around: _Level | None):
-        """What a contents constraint says a string holds (X.682 11): the type, and the rules of its
-        encoding, each None where it is not said."""
-        contained = None
+        """What a contents constraint says a string holds (X.682 11), as a `Primitive` has it: the type and how it is
+        written, and the rules of its encoding, each None where it is not said."""
+        contained, called = None, {"reference": None, "notation": None}
         if node.contained is not None:
             contained = self._type(node.contained, f"{label} CONTAINING", around)
-        return contained, self._encoded_by(node.encoded_by, label)
+            called = self._called_type(node.contained, label)
+        encoded_by = self._encoded_by(node.encoded_by, label)
+        return {"contains": contained, **called, "encoded_by": encoded_by}
 
     def _combined(self, built: Asn1Type, applied, label: str):
         """The one constraint that `applied`, each after the other, and the one `built` has make."""
@@ -1773,9 +1782,8 @@ class Lowerer:
             # is invisible to BER/DER/OER -- they encode the value identically either way --
             # and changes the WIDTH of every character under PER (X.691 §30.5.2).
             #
-            # §50.11 also DROPS the parent's extension marker: the serially applied
-            # constraint behaves "as if the constraint had been applied to the parent type
-            # without its extension marker". So the parent is stripped before intersecting,
+            # §50.11 also DROPS the parent's extension marker: what is written after it
+            # applies to the parent's root alone. So the parent is stripped before intersecting,
             # and the result is extensible only if the OUTER constraint says so. The same holds
             # of two constraints written one after the other on one type, which `serial` applies
             # above: `(SIZE (1..10, ...)) (FROM ("A".."D"))` kept its bit (X.691 B.3, A14).
@@ -2004,7 +2012,8 @@ class Lowerer:
             raise Asn1SemanticError(_ONE_CONSTRAINT.format(where))
         if contents:
             _hold_a_string(kind, where)
-            contained, encoded_by = self._contents(constraint, where, None)
+            held = self._contents(constraint, where, None)
+            contained, encoded_by = held["contains"], held["encoded_by"]
             called = ("", "") if contained is None else self._told(constraint.contained)
             return _constraints.Containing(contained, *called, encoded_by)
         read = self._read_constraints(kind, [constraint], where)[0]
@@ -2179,6 +2188,55 @@ class Lowerer:
             node.key if isinstance(node, ast.PreLowered) else f"{self._called}:{_brief(_key(node))}"
         )
         return key, _reference_name(node) or _render_name(_beneath(node))
+
+    def _notation(self, node, label: str) -> tuple:
+        """How `node`, a type read by now, is written, as `Component.notation` has it. The type reference is the one under
+        its tags and constraints. It is "" for a type that is written in full, and for one that leads back to itself. A
+        selection has that of the alternative (X.692 11.3), the type of a field the one that the class or the object has
+        there, and an instance of a parameterized type that of its definition."""
+        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, "")
+        with self._counted(again=True):
+            while node is not None and id(node) not in passed:
+                if id(node) in names:
+                    found = names[id(node)][0]
+                    break
+                passed[id(node)] = node, owner._first_tag(node, label)
+                node = _beneath(node)
+                if isinstance(node, ast.TypeRef):
+                    found = None, owner.index, node.module, node.name
+                    break
+                node, owner = owner._written_there(node, label)
+        for at, (kept, tag) in reversed(passed.items()):
+            found = found[0] if tag is None else tag, *found[1:]
+            names[at] = found, kept
+        return found
+
+    def _first_tag(self, node, label: str) -> int | None:
+        """The number of the tag that `node` is written with, under its constraints and the mark of a dummy."""
+        while isinstance(node, (ast.Constrained, ast.DummyType)):
+            node = node.inner if isinstance(node, ast.Constrained) else node.actual
+        if isinstance(node, ast.PreLowered):  # an actual, which has it before the type is read
+            return node.tag and node.tag[1]
+        return self._peel(node, label)[1]
+
+    def _called_type(self, node, label: str) -> dict:
+        """What a list has of the notation of its element's type `node`, and a string of what it contains."""
+        return {"reference": _reference_itself(node), "notation": self._notation(node, label)}
+
+    def _written_there(self, node, label: str) -> tuple:
+        """Where `node`, a type under no tag and no reference by its name, has its type from: that as it is written there
+        and the lowerer that reads it, or None."""
+        if isinstance(node, ast.PreLowered) and node.written is not None:
+            return node.written
+        if isinstance(node, ast.SelectionType):
+            item, body = self._alternative(node, label, self._shared.inside[1])
+            return item.type, body.owner
+        if isinstance(node, ast.ParameterizedRef) and id(node) in self._known_instances:
+            _, template, owner, bindings = self._known_instances[id(node)]
+            return owner._instance_body(template, bindings), owner
+        if isinstance(node, (ast.OpenTypeNode, ast.ObjectFieldRef)):
+            return self._written_as(node, label)
+        return None, self
 
     # --- information object classes (X.681 9, 10) --------------------------------------------
     #
@@ -2574,6 +2632,7 @@ class Lowerer:
             # a name for a type that was being built is a reference to it for good
             made[where] = cell
             obj.called[name] = _reference_name(node) or where
+            obj.row.names[name] = _reference_itself(node)
         obj.cells[name] = obj.row[name] = made[where]
         return made[where]
 
@@ -2920,8 +2979,8 @@ class Lowerer:
     def _hold_referenced(
         self, item: ast.ComponentNode, name: str, cls: _Class, held: _Objects, said: str
     ) -> str:
-        """X.682 10.15 of a referenced component this module writes: the type of a value or value set field of
-        `cls`, constrained by the object set `held`. That field."""
+        """X.682 10.15 of a referenced component this module writes: its type is that of a field of `cls` that
+        has a value or a value set, constrained by the object set `held`. That field."""
         body = self._written(item.type, said, 0, "a field's", name=name, field=True)
         node, owner, of = body.node, body.owner, None
         if isinstance(node, ast.OpenTypeNode) and node.object_class is not None:
@@ -2978,7 +3037,7 @@ class Lowerer:
     def _with_column(
         self, built: Asn1Type, cells, extensible: bool, label: str, relation: dict | None = None
     ) -> Asn1Type:
-        """`built`, the type of a value or value set field, whose values are to be in a column of an
+        """`built`, the type of a field that has a value or a value set, whose values are to be in a column of an
         associated table (X.682 10.6 b). This rides on `table_values`, NOT `constraint` -- X.691
         10.3.4 makes a table constraint invisible to PER, so narrowing `constraint` here would change
         the field's encoded WIDTH from a constraint the encoder is required not to see."""
@@ -2994,7 +3053,7 @@ class Lowerer:
             known = built.table_values
             if not extensible:
                 self._spend(_look_ups(known) * _look_ups(cells))
-            cells = known if extensible else _cells_shared(known, cells)
+            cells = known if extensible else _cells_shared(known, cells, _told_apart(built))
             extensible = False
         held = {"table_values": tuple(cells), "table_extensible": extensible, **(relation or {})}
         return derived(built, **held)
@@ -3056,12 +3115,17 @@ class Lowerer:
 
         def rows(obj: _Object, names, links: dict) -> list[dict]:
             """The rows `obj` gives, of its own columns `names` and of those that its `links` are to give: each
-            cell with what its type is called."""
+            cell with what its type is called, and with what it is written as (`Row.names`)."""
             nonlocal extensible, asked
             asked += 1 + len(names) + len(links)
             self._complete(obj)
+            called, written = obj.called, obj.row.names
             found = [
-                {name: (obj.row[name], obj.called.get(name)) for name in names if name in obj.row}
+                {
+                    name: (obj.row[name], called.get(name), written.get(name))
+                    for name in names
+                    if name in obj.row
+                }
             ]
             for link, wanted in links.items():
                 cell = obj.cells.get(link)
@@ -3087,8 +3151,9 @@ class Lowerer:
         self._spend(asked + sum(map(len, filled)))
         made = []
         for row in filled:
-            made.append({name: cell for name, (cell, _) in row.items()})
-            self._shared.rows.append((made[-1], {name: said for name, (_, said) in row.items()}))
+            written = {name: each for name, (*_, each) in row.items() if each is not None}
+            made.append(Row({name: cell for name, (cell, *_) in row.items()}, written))
+            self._shared.rows.append((made[-1], {name: said for name, (_, said, _) in row.items()}))
         object.__setattr__(wide, "rows", tuple(made))
         object.__setattr__(wide, "extensible", extensible)
 
@@ -4134,6 +4199,7 @@ class Lowerer:
                     explicit = self._explicit(mode, kind, inner)
                     default, has_default = self._default(member, kind, where)
                     called = self._name_given(inner)
+                    notation = self._notation(member.type, where)
                 made.append(
                     Component(
                         name=member.name,
@@ -4142,6 +4208,7 @@ class Lowerer:
                         explicit=explicit,
                         optional=member.optional,
                         extension=markers == 1 and (choice or not bracket),
+                        notation=notation,
                         **({"tag_class": cls} if cls is not None else {}),
                         **({"default": default} if has_default else {}),
                         **({"instructions": {Name: called}} if called is not None else {}),
@@ -5518,14 +5585,21 @@ def _look_ups(cells) -> int:
     return sum(cell.look_ups if isinstance(cell, _constraints.Constraint) else 1 for cell in cells)
 
 
-def _cells_shared(known, cells) -> tuple:
+def _cells_shared(known, cells, told_apart: bool) -> tuple:
     """What a cell of one column and a cell of another both hold: each is a value, or a value set as
-    the constraint its values meet."""
+    the constraint its values meet. Where one value has several forms (`_told_apart`), two that differ
+    may be one, and what looks a value up with its type finds that out (`schema.cell_test`)."""
     shared = []
-    for one, other in itertools.product(known, cells):
-        if isinstance(other, _constraints.Constraint) and isinstance(one, _constraints.Constraint):
-            shared.append(_constraints.Intersection((one, other)))
-        elif isinstance(one, _constraints.Constraint):
+    for pair in itertools.product(known, cells):
+        one, other = pair
+        sets = [isinstance(cell, _constraints.Constraint) for cell in pair]
+        if all(sets) or not (told_apart or (not any(sets) and _key(one) == _key(other))):
+            shared.append(
+                _constraints.Intersection(
+                    tuple(c if s else _constraints.SingleValue(c) for c, s in zip(pair, sets))
+                )
+            )
+        elif sets[0]:
             shared.extend([other] if _constraints.cell_admits(one, other) else [])
         elif _constraints.cell_admits(other, one):
             shared.append(one)
@@ -6253,17 +6327,27 @@ def _needs_explicit_tag(built: Asn1Type) -> bool:
 
 
 def _reference_name(node) -> str | None:
-    """The type reference `node` is written as under its tags and constraints, which names it in XML
-    (X.680 26.10), or None."""
+    """The type reference `node` is written as under its tags and constraints, or None."""
     node = _beneath(node)
     if isinstance(node, ast.PreLowered):
         return node.reference
     return node.name if isinstance(node, ast.TypeRef) else None
 
 
-def _item_names(node) -> dict:
-    """What a SEQUENCE OF or SET OF calls its items (X.680 26.9, 26.10)."""
-    return {"identifier": node.element_name, "reference": _reference_name(node.element)}
+def _reference_itself(node) -> str:
+    """The type reference that `node` is, its prefixes aside: the name that XML has for a value of it (X.680 26.10, X.681
+    14.12). It is "" for any other type, a constrained reference too, which has the name of Table 4 there. A dummy is
+    what its actual is (X.683 9.7)."""
+    while not isinstance(node, ast.TypeRef):
+        if isinstance(node, (ast.Tagged, ast.Prefixed)):
+            node = node.inner
+        elif isinstance(node, ast.DummyType):
+            node = node.actual
+        elif isinstance(node, ast.PreLowered) and node.written is not None:
+            node = node.written[0]
+        else:
+            return ""
+    return node.name
 
 
 def _render_name(node) -> str:

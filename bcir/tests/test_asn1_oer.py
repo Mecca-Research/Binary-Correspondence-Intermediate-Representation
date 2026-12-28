@@ -1,10 +1,10 @@
 """X.696 Octet Encoding Rules (roadmap phase D).
 
-The centrepiece is `test_annex_a_...`: the standard's OWN worked example, transcribed
-from X.696 Annex A.3.1, encoded byte-for-byte. That is the only kind of test that can
-establish a wire format is right — a round-trip test passes just as happily when the
-encoder and decoder share the same wrong assumption, which is exactly the failure mode a
-from-memory implementation produces. Everything else here pins one clause each.
+The centrepiece is a whole record whose octets are put together by hand, component by component.
+That is the kind of test that can establish a wire format is right -- a round-trip test passes
+just as happily when the encoder and decoder share the same wrong assumption, which is exactly
+the failure mode a from-memory implementation produces. Everything else here pins one clause
+each.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from bcir.asn1.oer import (
 )
 from bcir.asn1.schema import Choice, Component, Primitive, Sequence, SequenceOf, Set, SetOf
 from bcir.asn1.tags import Asn1Error, Tag, TagClass, Universal
+from bcir.tests.asn1_loan import DESK, LENT, VISITS
 
 _VIS = Primitive(Universal.VISIBLE_STRING, "VisibleString")
 _INT = Primitive(Universal.INTEGER, "INTEGER")
@@ -31,87 +32,64 @@ _OCTETS = Primitive(Universal.OCTET_STRING, "OCTET STRING")
 _APP = TagClass.APPLICATION
 
 
-# --- X.696 Annex A: the standard's own reference encoding --------------------------------
+# --- a whole record ----------------------------------------------------------------------
 
 
-def _annex_a_types():
-    """Annex A.1, transcribed. The tags live on the components because that is where this
+def _loan():
+    """`asn1_loan.MODULE`'s Loan. The tags live on the components because that is where this
     type model carries them; X.696 §8.4.2 makes tagging invisible to OER anyway, EXCEPT
-    for the SET ordering of §18.2 — which is precisely what this fixture exercises."""
-    name = Sequence(
-        (Component("givenName", _VIS), Component("initial", _VIS), Component("familyName", _VIS)),
-        name="Name",
+    for the SET ordering of §18.2 -- which is precisely what this fixture exercises."""
+    person = Sequence(
+        (Component("given", _VIS), Component("middle", _VIS), Component("family", _VIS)),
+        name="Person",
     )
-    child = Set(
-        (Component("name", name, tag=1, tag_class=_APP), Component("dateOfBirth", _VIS, tag=0)),
-        name="ChildInformation",
+    book = Set(
+        (Component("author", person, tag=1, tag_class=_APP), Component("printed", _VIS, tag=0)),
+        name="Book",
     )
-    personnel = Set(
+    return Set(
         (
-            Component("name", name, tag=1, tag_class=_APP),
-            Component("title", _VIS, tag=0),
-            Component("number", _INT, tag=2, tag_class=_APP),
-            Component("dateOfHire", _VIS, tag=1),
-            Component("nameOfSpouse", name, tag=2),
-            Component(
-                "children", SequenceOf(child, "SEQUENCE OF ChildInformation"), tag=3, default=[]
-            ),
+            Component("reader", person, tag=1, tag_class=_APP),
+            Component("shelf", _VIS, tag=0),
+            Component("ticket", _INT, tag=2, tag_class=_APP),
+            Component("taken", _VIS, tag=1),
+            Component("surety", person, tag=2),
+            Component("books", SequenceOf(book, "SEQUENCE OF Book"), tag=3, default=[]),
         ),
-        name="PersonnelRecord",
+        name="Loan",
     )
-    return personnel
 
 
-#: Annex A.2, the John Smith record.
-_ANNEX_A_VALUE = {
-    "name": {"givenName": "John", "initial": "P", "familyName": "Smith"},
-    "title": "Director",
-    "number": 51,
-    "dateOfHire": "19710917",
-    "nameOfSpouse": {"givenName": "Mary", "initial": "T", "familyName": "Smith"},
-    "children": [
-        {
-            "name": {"givenName": "Ralph", "initial": "T", "familyName": "Smith"},
-            "dateOfBirth": "19571111",
-        },
-        {
-            "name": {"givenName": "Susan", "initial": "B", "familyName": "Jones"},
-            "dateOfBirth": "19590717",
-        },
-    ],
-}
-
-#: Annex A.3.1 hexadecimal view, transcribed exactly. A.3 states the length is 95 octets
-#: in both BASIC-OER and CANONICAL-OER, and that the two produce the same encoding here.
-_ANNEX_A_OCTETS = bytes.fromhex(
-    "".join(
-        """
-80044A6F 686E0150 05536D69 74680133 08446972 6563746F 72083139 37313039
-3137044D 61727901 5405536D 69746801 02055261 6C706801 5405536D 69746808
-31393537 31313131 05537573 616E0142 054A6F6E 65730831 39353930 373137
-""".split()
-    )
-)
+#: `asn1_loan.LENT` under both rules, by hand: each length and each text, the components by their tags. A record
+#: without its DEFAULT has 00 for a preamble. asn1tools 0.167 writes the same.
+_LENT = (
+    b"\x80"  # §16.2: one bit, for the component that has a DEFAULT, and it is there
+    b"\x03Ada" b"\x01K" b"\x04Lind"  # the reader, [APPLICATION 1]
+    b"\x01\x53"  # the ticket, [APPLICATION 2]: 83
+    b"\x04Maps"  # the shelf, [0]
+    b"\x0820260917"  # the day, [1]
+    b"\x02Bo" b"\x01T" b"\x04Lind"  # the surety, [2]
+    b"\x01\x02"  # §17.2: a count of one octet, two books
+    b"\x03Cai" b"\x01T" b"\x04Lind" b"\x0818980414"
+    b"\x03Dia" b"\x01B" b"\x04Moor" b"\x0819630926"
+)  # fmt: skip
 
 
-def test_annex_a_transcription_is_the_length_the_standard_states():
-    """Guards the fixture itself: X.696 A.3 says 95 octets, so a typo in the transcription
-    fails here rather than silently becoming the thing the encoder is measured against."""
-    assert len(_ANNEX_A_OCTETS) == 95, len(_ANNEX_A_OCTETS)
-
-
-def test_annex_a_personnel_record_encodes_byte_for_byte():
-    """THE gate for this phase: the standard's own reference octets.
+def test_a_record_is_encoded_as_its_clauses_put_it_together():
+    """THE gate for this phase: octets that no code of this repository wrote.
 
     A round trip would pass even if the length determinant, the SET ordering, the
     preamble bitmap and the quantity field were all wrong in the same way on both sides.
     This cannot.
     """
-    assert encode_oer(_annex_a_types(), _ANNEX_A_VALUE) == _ANNEX_A_OCTETS
+    assert len(_LENT) == 80
+    assert encode_oer(_loan(), LENT) == _LENT
+    nothing = {**LENT, "books": []}
+    assert encode_oer(_loan(), nothing) == b"\x00" + _LENT[1 : _LENT.index(b"\x01\x02")]
 
 
-def test_annex_a_octets_decode_to_the_annex_a_value():
-    assert decode_oer(_annex_a_types(), _ANNEX_A_OCTETS, rules=OerRules.CANONICAL) == _ANNEX_A_VALUE
+def test_the_octets_of_a_record_are_read_as_the_record():
+    assert decode_oer(_loan(), _LENT, rules=OerRules.CANONICAL) == LENT
 
 
 # --- §8.6 the length determinant --------------------------------------------------------
@@ -192,7 +170,7 @@ def test_unconstrained_integer_is_a_length_then_a_minimal_signed_number():
     sized by magnitude alone gets exactly this case wrong.
     """
     assert encode_oer(_INT, 0) == b"\x01\x00"
-    assert encode_oer(_INT, 51) == b"\x01\x33"  # as in Annex A
+    assert encode_oer(_INT, 51) == b"\x01\x33"
     assert encode_oer(_INT, 127) == b"\x01\x7f"
     assert encode_oer(_INT, -128) == b"\x01\x80"
     assert encode_oer(_INT, 128) == b"\x02\x00\x80"
@@ -221,7 +199,7 @@ def test_enumerated_short_form_below_128_and_signed_long_form_above():
 
 
 def test_null_encodes_to_nothing():
-    """§15: "The encoding of the null value shall be empty." Not a zero octet."""
+    """§15: a NULL has no octets at all. Not a zero octet."""
     from bcir.asn1.codec import NULL
 
     assert encode_oer(_NULL, NULL) == b""
@@ -241,9 +219,9 @@ def test_octet_string_and_utf8_string_are_length_prefixed_when_unconstrained():
 def test_object_identifier_is_a_length_then_the_ber_contents_octets():
     """§21: OER reuses X.690's OID contents octets verbatim behind a length determinant.
 
-    This path had no coverage until an AlgorithmIdentifier needed it -- neither the
-    Annex A record nor the BCIR-StreamPack module contains an OBJECT IDENTIFIER, so a
-    fault here would have shipped green.
+    This path had no coverage until an AlgorithmIdentifier needed it -- neither the record
+    above nor the BCIR-StreamPack module contains an OBJECT IDENTIFIER, so a fault here would
+    have shipped green.
     """
     from bcir.asn1.codec import Oid
 
@@ -507,35 +485,28 @@ def test_a_version_bracket_is_flat_on_ber_and_der():
         assert "DEFAULT" in str(error), error
 
 
-def test_the_annex_a4_record_is_flat_on_der_in_the_definitions_order():
-    """X.691 Annex A.4's type on the typed rail: its bracket holds a mandatory member (`g`), its
+def test_a_bracket_is_flat_on_der_in_the_definitions_order():
+    """`asn1_loan.DESK` on the typed rail: its bracket holds a mandatory member (`code`), its
     CHOICE holds a bracket (presentational, X.691 §23.8 NOTE), and two root components follow
-    the extension-marker pair. Automatic tags number the root before the additions -- `i` [3]
-    and `j` [4], then `g` [5] and `h` [6] -- so that an addition at the insertion point changes
-    no other component's tag (X.680 §25.9), and the components stand in the definition's order
-    (X.690 §8.9.2: `g` before `i`). The first and the third value's octets are Erlang/OTP's, which
-    cannot write the second: it takes the absent bracket's `g` for a component that is missing.
-    (asn1tools and pycrate number the tags in textual order, which moves `i` and `j` when the
-    bracket is added.)"""
+    the extension-marker pair. Automatic tags number the root before the additions -- `remark` [3]
+    and `clerk` [4], then `code` [5] and `late` [6] -- so that an addition at the insertion point
+    changes no other component's tag (X.680 §25.9), and the components stand in the definition's
+    order (X.690 §8.9.2: `code` before `remark`). The first and the third value's octets are
+    Erlang/OTP's, which cannot write the second: it takes the absent bracket's `code` for a component
+    that is missing. (asn1tools and pycrate number the tags in textual order, which moves `remark` and
+    `clerk` when the bracket is added.)"""
     from bcir.asn1.codec import Strictness
     from bcir.frontends.asn1 import compile_module
-    from bcir.tests.test_asn1_per import _A4_MODULE, _A4_RECORD
 
-    module = compile_module(_A4_MODULE, "<annex>").module
-    vectors = (
-        (_A4_RECORD, "3014800200fd8101ffa2038101ff85033132338601ff"),
-        (
-            {"a": 253, "b": True, "c": ("d", 7), "i": "hi", "j": "pq"},
-            "3016800200fd8101ffa20380010783040068006984027071",
-        ),
-        (
-            {"a": 250, "b": False, "c": ("f", "x"), "g": "999", "i": "z"},
-            "3015800200fa810100a20382017885033939398302007a",
-        ),
+    module = compile_module(DESK, "<desk>").module
+    written = (
+        "301480016b8101ffa2038101ff8504323032368601ff",
+        "301680016b8101ffa2038001078304006800698403457665",
+        "3015800164810100a2038201788504393939308302007a",
     )
-    for value, octets in vectors:
-        assert module.encode("Ax", value).hex() == octets, value
-        assert module.decode("Ax", bytes.fromhex(octets), strictness=Strictness.DER) == value
+    for value, octets in zip(VISITS, written, strict=True):
+        assert module.encode("Visit", value).hex() == octets, value
+        assert module.decode("Visit", bytes.fromhex(octets), strictness=Strictness.DER) == value
 
 
 def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule():
@@ -960,8 +931,8 @@ def test_the_quantity_field_is_a_length_determinant_then_the_count():
 
 
 def test_set_components_are_encoded_in_canonical_tag_order_not_textual_order():
-    """§18.2 over X.680 §8.6: by tag CLASS first, then number. The Annex A record depends
-    on this — its `name` is [APPLICATION 1] and sorts before `title`'s [0]."""
+    """§18.2 over X.680 §8.6: by tag CLASS first, then number. The record above depends
+    on this — its `ticket` is [APPLICATION 2] and sorts before `shelf`'s [0]."""
     kind = Set(
         (Component("ctx0", _INT, tag=0), Component("app1", _INT, tag=1, tag_class=_APP)), name="S"
     )

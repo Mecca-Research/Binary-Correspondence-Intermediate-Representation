@@ -5,11 +5,10 @@ real native decoder rather than a scanner because it is the encoding rule in the
 the best decode cost — everything octet-aligned, most fields fixed-width words a target can
 load directly — which is why the build-out roadmap pairs it with the driver-side fast path.
 
-**It is schema-directed, and that is a law rather than a design choice.** X.696 §6.2:
-*"without knowledge of the type of the value encoded, it is not possible to determine the
-structure of the encoding"*. There are no tags on the wire outside a CHOICE (§8.7.1) and no
-lengths except where a clause asks for one, so there is no schema-free structural pass over
-OER — the same law X.691 §7.2 states for PER.
+**It is schema-directed, and that is a law rather than a design choice.** By X.696 §6.2 only
+who knows the type can tell what the octets of a value are. There are no tags on the wire
+outside a CHOICE (§8.7.1) and no lengths except where a clause asks for one, so there is no
+schema-free structural pass over OER — the same law X.691 §7.2 states for PER.
 
 That matters beyond this file: OER's absence from the native cost table was labelled *"no C
 decoder exists yet"*, as though it were an ordinary gap. It is the same law. What this
@@ -285,8 +284,8 @@ def test_a_type_with_no_optional_component_has_no_preamble():
 
 
 def test_a_set_unused_bit_of_the_preamble_is_malformed():
-    """§16.2.4: "all the unused bits shall be set to 0", which clause 31 has nothing to add to, so a
-    set one is no spelling BASIC-OER leaves to the sender: refused, with the octet it is in."""
+    """§16.2.4: the bits left over are zeros, which clause 31 has nothing to add to, so a set one is
+    no spelling BASIC-OER leaves to the sender: refused, with the octet it is in."""
     with tempfile.TemporaryDirectory() as tmp:
         binary = _build(tmp)
         if binary is None:

@@ -163,11 +163,11 @@
    "new": "            for op, reading in ((\"d \", self.rule),):\n"
   },
   {
-   "label": "TC22 a time in another syntax taken for the same octets",
+   "label": "TC22 C that keeps the text of a time as a peer spelled it",
    "expects": "test_the_spellings_a_peer_may_choose_are_read_and_c_that_does_not_read_them_is_found",
-   "path": "tools/asn1/codecs.py",
-   "old": "        return \"timed\" if any(name.startswith(\"10.6.5\") for name in taken) else \"respelled\", octets\n",
-   "new": "        return \"respelled\", octets\n"
+   "path": "bcir/asn1/cgen.py",
+   "old": "        f\"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\\n  if (st != P_OK) return st;\\n\"\n",
+   "new": ""
   },
   {
    "label": "TC23 nothing held taken for nothing found",

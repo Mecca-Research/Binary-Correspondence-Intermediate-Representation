@@ -745,6 +745,7 @@ class Inventory {
         if (t->named_bits()) out += "{bits}";
         if (t->contains) {  // X.682 11: the contents constraint, which `constraint` does not hold
           out.push_back('<');
+          said(out, t->reference);
           sub(out, t->contains);
           out.push_back('>');
         }
@@ -760,11 +761,8 @@ class Inventory {
       case TK::SequenceOf:
       case TK::SetOf:
         out += "of(";
-        for (const S *name : {&t->identifier, &t->reference})  // what an item is called, in a value and in XER
-          if (!name->empty()) {
-            out += *name;
-            out += ' ';
-          }
+        said(out, t->identifier);  // what an item is called, in a value and in XER
+        said(out, t->reference);
         sub(out, t->element);
         out.push_back(')');
         return out;
@@ -870,6 +868,12 @@ class Inventory {
       if (k) out.push_back(',');
       out += names[k];
     }
+  }
+  // `_said`: what something is called, where the notation says that.
+  static void said(S &out, std::string_view name) {
+    if (name.empty()) return;
+    out += name;
+    out += ' ';
   }
   // A cell of a table: a type by its shape, a value by its value, and a value set by its class, its text and what that
   // only names.
@@ -999,6 +1003,7 @@ class Inventory {
         if (j) text.push_back(';');
         text += row->fields[order[j]];
         text.push_back('=');
+        said(text, row->cells[order[j]].reference);  // what the type is written as in the object
         cell(text, row->cells[order[j]]);
       }
       cells.push_back(std::move(text));
@@ -1304,12 +1309,19 @@ std::size_t jer_kind(const LNode *x) {
   return static_cast<std::size_t>(std::find(std::begin(kJerWords), std::end(kJerWords), std::string_view(x->s)) -
                                   std::begin(kJerWords));
 }
-// `_reference_name(node)`: the type reference a node is written as under its tags and constraints, which names it in
-// XML (X.680 26.10), or the empty string.
+// `_reference_name(node)`: the type reference a node is written as under its tags and constraints, or the empty string.
 std::string_view reference_name(const LNode *x) {
   x = beneath(x);
   if (x && x->k == A::PreLowered) return x->s3;
   return x && x->k == A::TypeRef ? std::string_view(x->s) : std::string_view();
+}
+// `_reference_itself(node)`: the type reference that a node is, its prefixes aside: the name that XML has for a value of it
+// (X.680 26.10, X.681 14.12). It is empty for any other type, a constrained reference too, which has the name of Table 4
+// there. A dummy is what its actual is (X.683 9.7).
+std::string_view reference_itself(const LNode *x) {
+  while (x->k == A::Tagged || x->k == A::Prefixed || x->k == A::DummyType) x = x->c1;
+  if (x->k == A::PreLowered && x->c2) return reference_itself(x->c2);
+  return x->k == A::TypeRef ? std::string_view(x->s) : std::string_view();
 }
 // `_names_a_value(name)`: whether `name`, or `Module.name`, is a valuereference and no typereference (X.680 12.2, 12.4).
 bool names_a_value(std::string_view name) {
@@ -3830,7 +3842,7 @@ class Lowerer : public Obj {
       t->name = std::string_view(x->k == A::SequenceOfType ? "SEQUENCE OF " : "SET OF ");
       put_render_name(t->name, x->c1);
       if (x->h1) t->identifier = x->s;  // what it calls its items (X.680 26.9, 26.10)
-      t->reference = reference_name(x->c1);
+      t->reference = reference_itself(x->c1);
       return as_written(t, x);
     }
     if (x && (x->k == A::SequenceType || x->k == A::SetType)) {
@@ -4014,10 +4026,12 @@ class Lowerer : public Obj {
       refuse(cat(m_, {label, ": a contents constraint applies only to OCTET STRING and to BIT STRING without a "
                              "NamedBitList (X.682 11.3)"}));
   }
-  // `_contents`: what a contents constraint says a string holds (X.682 11): the type, nullptr where none is said, and
-  // whether it names the rules of its encoding, by their `arcs`.
-  bool contents_of(const LNode *x, std::string_view label, const Level *around, const Ty *&contained, V<S> &arcs) {
+  // `_contents`: what a contents constraint says a string holds (X.682 11): the type and how it is written, nothing where
+  // none is said, and whether it names the rules of its encoding, by their `arcs`.
+  bool contents_of(const LNode *x, std::string_view label, const Level *around, const Ty *&contained,
+                   std::string_view &written, V<S> &arcs) {
     contained = x->c1 ? type(x->c1, cat(m_, {label, " CONTAINING"}), around) : nullptr;
+    if (contained) written = reference_itself(x->c1);
     return encoded_by(x->c2, label, arcs);
   }
   // `_hold_parameters` (X.682 9.3): each parameter of a user-defined constraint is a type, an object set or a class that
@@ -4156,7 +4170,9 @@ class Lowerer : public Obj {
       hold_a_string(of, label);
       Ty *copy = copy_ty(of, run_.pool);
       V<S> arcs(m_);
-      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, arcs);
+      std::string_view written;
+      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, written, arcs);
+      copy->reference = written;
       copy->encoded_by.set(std::move(arcs));
       of = copy;
     }
@@ -4493,7 +4509,8 @@ class Lowerer : public Obj {
     if (contents) {
       hold_a_string(kind, where);
       Con *made = run_.pool.make<Con>(CK::Containing, m_);
-      made->has_encoded_by = contents_of(x, where, nullptr, made->type, made->encoded_by);
+      std::string_view written;
+      made->has_encoded_by = contents_of(x, where, nullptr, made->type, written, made->encoded_by);
       if (made->type) called_as(made, x->c1);
       return made;
     }
@@ -5269,6 +5286,7 @@ class Lowerer : public Obj {
       field->typed.set(where, const_cast<Ty *>(cell.cell.ty));
       std::string_view said = reference_name(x);
       obj->called.set(name, S(said.empty() ? std::string_view(where) : said, m_));
+      cell.cell.reference = reference_itself(x);
     }
     obj->cells.set(name, cell);
     obj->row.add(name, cell.cell);
@@ -5688,8 +5706,8 @@ class Lowerer : public Obj {
     V<const LNode *> nodes = counted([&] { return expanded(x, label, nullptr); }, true);
     return read_items_.emplace(x, run_.pool.make<Items>(nodes, m_)).first->second;
   }
-  // `_hold_referenced`: X.682 10.15 of a referenced component this module writes: the type of a value or value set field of
-  // `cls`, constrained by the object set `held`. That field.
+  // `_hold_referenced`: X.682 10.15 of a referenced component this module writes: its type is that of a field of `cls` that
+  // has a value or a value set, constrained by the object set `held`. That field.
   S hold_referenced(const LNode *item, std::string_view name, const XClass *cls, const XSet *held,
                     std::string_view said) {
     Body body = written_body(item->c1, said, 0, "a field's", nullptr, name, nullptr, true);
@@ -5731,8 +5749,8 @@ class Lowerer : public Obj {
       refuse(cat(m_, {label, ": a table constraint's object set is empty (X.681 12.3, 15.12)"}));
     return held;
   }
-  // `_with_column`: `built`, the type of a value or value set field, whose values are to be in a column of an associated
-  // table (X.682 10.6 b). It rides on `table_values`, never `constraint`: PER does not see it (X.691 10.3.4).
+  // `_with_column`: `built`, the type of a field that has a value or a value set, whose values are to be in a column of an
+  // associated table (X.682 10.6 b). It rides on `table_values`, never `constraint`: PER does not see it (X.691 10.3.4).
   // `related` is what selects the rows of it, where a relation does.
   const Ty *with_column(const Ty *built, const V<Cell> &cells, bool extensible, std::string_view label,
                         const Relation *related = nullptr) {
@@ -5749,7 +5767,7 @@ class Lowerer : public Obj {
     // A field whose own type is taken from an object set: a value is in both columns.
     const bool both_of = built->has_table_values && !built->table_extensible;
     if (both_of && !extensible) spend(look_ups(built->table_values) * look_ups(cells));
-    if (both_of && !extensible) held = cells_shared(built->table_values, cells);
+    if (both_of && !extensible) held = cells_shared(built->table_values, cells, told_apart(built));
     else held.assign((both_of ? built->table_values : cells).begin(), (both_of ? built->table_values : cells).end());
     Ty *copy = copy_ty(built, run_.pool);
     copy->has_table_values = true;
@@ -5765,15 +5783,23 @@ class Lowerer : public Obj {
     return count;
   }
   // `_cells_shared`: what a cell of one column and a cell of another both hold: each is a value, or a value set as the
-  // constraint its values meet.
-  V<Cell> cells_shared(const V<Cell> &known_ones, const V<Cell> &cells) {
+  // constraint its values meet. Where one value has several forms, two that differ may be one, which is found out where a
+  // value is looked up with its type.
+  V<Cell> cells_shared(const V<Cell> &known_ones, const V<Cell> &cells, bool one_form) {
     V<Cell> out(m_);
+    auto as_a_set = [&](const Cell &cell) {
+      if (cell.con) return cell.con;
+      Con *single = run_.pool.make<Con>(CK::Single, m_);
+      single->value = cell.val;
+      return static_cast<const Con *>(single);
+    };
     for (const Cell &one : known_ones)
       for (const Cell &other : cells) {
-        if (one.con && other.con) {
+        const bool told = one_form || (!one.con && !other.con && key_of(one.val, m_) == key_of(other.val, m_));
+        if ((one.con && other.con) || !told) {
           Con *both_of = run_.pool.make<Con>(CK::Inter, m_);
-          both_of->parts.push_back(one.con);
-          both_of->parts.push_back(other.con);
+          both_of->parts.push_back(as_a_set(one));
+          both_of->parts.push_back(as_a_set(other));
           out.push_back(Cell{nullptr, nullptr, both_of});
         } else if (one.con ? cell_admits(one, other.val) : cell_admits(other, one.val)) {
           out.push_back(one.con ? other : one);
@@ -9391,6 +9417,7 @@ class Der {
     const Val *own = default_there(c);
     if (v->k == own->k) {
       if (v->k == VK::Bool) return v->b == own->b;
+      if (v->k == VK::Str && one_time(known(c->type, m_)->universal, v->s, own->s, m_)) return true;
       if (v->k == VK::Int || v->k == VK::Str || v->k == VK::Bytes) return v->s == own->s;
       if (v->k == VK::List && v->items.size() != own->items.size()) return false;
     }
@@ -9898,9 +9925,7 @@ class Der {
     if (number == 0x1F) {
       if (pos >= data.size()) fail(S("truncated high-tag-number identifier octets", m_), static_cast<long>(start));
       if (static_cast<unsigned char>(data[pos]) == 0x80)
-        fail(S("high-tag-number form has a redundant leading zero group (X.690 8.1.2.4.2 c: bits 7 to 1 of the first "
-               "subsequent octet shall not all be zero)",
-               m_),
+        fail(S("high-tag-number form has a redundant leading zero group (X.690 8.1.2.4.2 c)", m_),
              static_cast<long>(start));
       number = 0;
       for (;;) {

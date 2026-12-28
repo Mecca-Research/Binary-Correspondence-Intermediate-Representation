@@ -8,7 +8,7 @@ It shares the conversions of a leaf's text with the rail (`bcir.asn1.values`, `a
 
 A string that contains an encoding (24.4, 25.4) has `Contained` of the value here, and one ENCODED BY some rule its octets.
 One rule is not of the standard but of the rail, whose value of such a string is the octets that X.690 11 gives its
-contents: a UTCTime or a GeneralizedTime in there is written as X.690 11.7 and 11.8 have it, in BASIC-JER too.
+contents: a GeneralizedTime in there that does not say how far it is from UTC has none (11.7.1), and is refused.
 """
 
 from __future__ import annotations
@@ -29,9 +29,7 @@ from bcir.asn1.values import (
     binary64,
     canonical_time,
     decode_string_octets,
-    encode_generalizedtime,
     encode_string,
-    encode_utctime,
     oid_violation,
     text_violation,
 )
@@ -290,10 +288,26 @@ _HEX = re.compile("(?:[0-9A-Fa-f]{2})*")
 _SPECIAL = {"-0": ("-0", -0.0), "INF": ("inf", float("inf")), "-INF": ("-inf", float("-inf")),
             "NaN": ("nan", float("nan"))}  # fmt: skip
 _OCTETS = frozenset((7, 20, 21, 25, 27))  # 38.2: the strings of ISO 2022's characters
-_DER_TIMES = {
-    Universal.UTC_TIME: encode_utctime,
-    Universal.GENERALIZED_TIME: encode_generalizedtime,
-}
+_INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
+_IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
+_BLANK = "\t\n\r "
+
+
+def iri_of(text: str) -> str:
+    """The IRI that `text` is, whose labels and solidi may have white-space between them (X.680 12.1.4, 34.3, 35.3),
+    and none before the first of them or after the last."""
+    first, *labels = text.split("/")
+    if not labels:
+        return text
+    *between, last = (label.lstrip(_BLANK) for label in labels)
+    return "/".join(
+        (first.rstrip(_BLANK) or first, *(label.rstrip(_BLANK) for label in between), last)
+    )
+
+
+def spelt_iri(value: str, gap) -> str:
+    """The IRI with what `gap()` gives on each side of a solidus, but not before the first item."""
+    return re.sub("/", lambda solidus: (gap() if solidus.start() else "") + "/" + gap(), value)
 
 
 def _later(value: dict) -> list:
@@ -491,10 +505,12 @@ class Peer:
         universal = Universal(node.universal)
         if node.universal in _OCTETS:
             return decode_string_octets(universal, self._hexed(node, item))
+        if universal in _IRIS:
+            item = iri_of(item)
         problem = text_violation(universal, item)
         _refuse_unless(not problem, node, problem)
-        if self.inside and universal in _DER_TIMES:
-            _DER_TIMES[universal](item)
+        if self.inside and universal in _INSTANTS:
+            canonical_time(universal, item)
         return item
 
     def _once(self, node, item) -> None:
@@ -562,8 +578,8 @@ class Peer:
             return False
         try:
             return self.text(member.at, value) == member.default
-        except Asn1Error:  # it has no canonical text, and a DEFAULT has one
-            return False
+        except Asn1Error:  # a time without a canonical text, whose DEFAULT has its own
+            return isinstance(value, str) and string(value) == member.default
 
     def _read_sequence_of(self, node, item):
         return [self._read(f"{node.at}[]", inner) for inner in item]
@@ -701,10 +717,10 @@ class Peer:
         universal = Universal(node.universal)
         if node.universal in _OCTETS:
             return self._hex_text(encode_string(universal, value), rng)
-        if not rng and self.head["profile"] == "bcir_canonical_v1" and universal in _DER_TIMES:
-            _DER_TIMES[universal](value)
-        if universal == Universal.DURATION and not rng:
+        if not rng and (universal in _INSTANTS or universal == Universal.DURATION):
             value = canonical_time(universal, value)
+        if rng and universal in _IRIS:
+            value = spelt_iri(value, lambda: rng.choice(("", "", "", " ", "\t\n")))
         return string(value)
 
     def _part(self, node, member, value: dict, rng) -> str | None:

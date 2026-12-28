@@ -184,53 +184,55 @@ U ::= UTCTime
 G ::= GeneralizedTime
 V ::= VisibleString
 END"""
-#: A text, and whether it is a time of the type at all, and one that DER spells so (X.690 11.7, 11.8).
+#: A text, whether it is a time of the type at all, and how DER spells that (X.690 11.7, 11.8): a time that does
+#: not say how far it is from UTC in no way.
 _TEXTS = (
-    ("U", "240229120000Z", True, True),
-    ("U", "2402291200Z", True, False),
-    ("U", "240229120000+0000", True, False),
-    ("U", "2402291200-0130", True, False),
-    ("U", "2402291200", False, False),
-    ("U", "230229120000Z", False, False),
-    ("U", "240229120000+2400", False, False),
-    ("G", "20240229120000Z", True, True),
-    ("G", "20240229120000.5Z", True, True),
-    ("G", "20240229120000.50Z", True, False),
-    ("G", "20240229120000,5Z", True, False),
-    ("G", "2024022912Z", True, False),
-    ("G", "202402291200.25", True, False),
-    ("G", "20240229120000+01", True, False),
-    ("G", "20240229120000.Z", False, False),
-    ("G", "2024022924Z", False, False),
-    ("G", "2024-02-29", False, False),
+    ("U", "240229120000Z", True, "240229120000Z"),
+    ("U", "2402291200Z", True, "240229120000Z"),
+    ("U", "240229120000+0000", True, "240229120000Z"),
+    ("U", "2402291200-0130", True, "240229133000Z"),
+    ("U", "2402291200", False, None),
+    ("U", "230229120000Z", False, None),
+    ("U", "240229120000+2400", False, None),
+    ("G", "20240229120000Z", True, "20240229120000Z"),
+    ("G", "20240229120000.5Z", True, "20240229120000.5Z"),
+    ("G", "20240229120000.50Z", True, "20240229120000.5Z"),
+    ("G", "20240229120000,5Z", True, "20240229120000.5Z"),
+    ("G", "2024022912Z", True, "20240229120000Z"),
+    ("G", "202402291200.25", True, None),
+    ("G", "20240229120000+01", True, "20240229110000Z"),
+    ("G", "20240229120000.Z", False, None),
+    ("G", "2024022924Z", False, None),
+    ("G", "2024-02-29", False, None),
 )
 
 
 def test_basic_per_reads_every_time_x680_admits_and_no_encoder_writes_but_ders():
     """X.691 10.6.5 encodes a time as the VisibleString it is defined to be and holds it to X.690 11.7 and 11.8
-    under both rule sets. A reader of BASIC-PER reads the others that X.680 admits, their text as it came, which
-    the encoder refuses to write."""
+    under both rule sets, whose encoders write that text of it. A reader of BASIC-PER reads the others that X.680
+    admits: the oracle has the text as it came, and C has DER's."""
     types = _types(_TIMES)
     requests, wanted = [], []
     for canonical, basic in _VARIANTS:
         for root, text, is_time, ders in _TEXTS:
             octets = tool.encode(types["V"], text, canonical)
-            for reading, reads in ((canonical, ders), (basic, is_time)):
+            one = "UNWRITABLE 4"
+            if ders:
+                one = "OK " + tool.encode(types["V"], ders, canonical).hex()
+            for reading, reads in ((canonical, text == ders), (basic, is_time)):
                 try:
                     value = tool.decode(types[root], octets, reading)
                     assert reads and value == text, (reading, root, text, value)
                 except Asn1Error as exc:
                     assert not reads, (reading, root, text, str(exc))
                 requests.append(("dec", reading, root, octets))
-                wanted.append(
-                    ("OK " + octets.hex() if ders else "UNWRITABLE 4") if reads else "ERR 3"
-                )
+                wanted.append(one if reads else "ERR 3")
             for rule in (canonical, basic):
-                if not ders:
-                    try:
-                        raise AssertionError((rule, text, tool.encode(types[root], text, rule)))
-                    except Asn1Error:
-                        pass
+                try:
+                    said = "OK " + tool.encode(types[root], text, rule).hex()
+                except Asn1Error:
+                    said = "UNWRITABLE 4"
+                assert said == one, (rule, root, text, said)
     if _CC is None:
         return
     codecs = Codecs(types, ["U", "G"], [cgen.UPER, cgen.APER], basic=True)
@@ -305,16 +307,10 @@ def _spellings(count: int, damaged: int, sanitize: bool = False) -> None:
                     wanted.append("OK " + one.hex())
                     values.append((root, value))
                 outside = [name for name in taken if not name.endswith(" open")]
-                timed = any(name.startswith("10.6.5") for name in taken)
                 for reading in (canonical, basic):
                     said = _read(kind, octets, reading, canonical)
-                    if (
-                        reading == basic
-                    ):  # one value, whatever was chosen; a time stays the text it was
-                        assert said == ("UNWRITABLE 4" if timed else "OK " + one.hex()), (
-                            taken,
-                            said,
-                        )
+                    if reading == basic:  # one value, whatever was chosen
+                        assert said == "OK " + one.hex(), (taken, said)
                     elif outside:  # a second spelling, and refused as one
                         assert said == "ERR", (taken, said)
                         said = "ERR 3"

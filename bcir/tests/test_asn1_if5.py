@@ -173,14 +173,14 @@ def _der_module():
 
 #: Values of D no DER spells, each refused by the oracle's encoder and by cgen's: an open type's
 #: octets that are not DER (TRUE as 01, an indefinite length, a constructed string, not one
-#: encoding), a GeneralizedTime with a trailing fractional zero (11.7.3), a set padding bit, a
-#: version bracket carried without its mandatory member (X.680 25.1).
+#: encoding), a GeneralizedTime that does not say how far it is from UTC (11.7.1), a set padding bit,
+#: a version bracket carried without its mandatory member (X.680 25.1).
 _DER_UNWRITABLE = [
     {**_DER_VALUES["D"][1], "n": bytes.fromhex("010101")},
     {**_DER_VALUES["D"][1], "n": bytes.fromhex("308002010100 00".replace(" ", ""))},
     {**_DER_VALUES["D"][1], "n": bytes.fromhex("2406040161040162")},
     {**_DER_VALUES["D"][1], "n": bytes.fromhex("05000500")},
-    {**_DER_VALUES["D"][1], "i": "20240101000000.50Z"},
+    {**_DER_VALUES["D"][1], "i": "20240101000000.5"},
     {**_DER_VALUES["D"][1], "f": BitString(b"\x81", 1)},
     {**_DER_VALUES["D"][1], "p": True},
 ]
@@ -333,7 +333,7 @@ def test_cgens_der_decoders_give_the_oracles_verdict_on_damaged_input():
     """A mutation differential against the oracle: on every near miss of every value's DER, the
     `der` (BER in) decoder accepts exactly what the oracle's BER decode accepts -- writing the
     DER of the value the oracle reads, or refusing to write a value DER has no spelling for (a
-    BER-only time) -- unless the value lies outside the constraints the C carries (`admit`) or
+    local time) -- unless the value lies outside the constraints the C carries (`admit`) or
     past what this codec holds (P_E_LIMIT); the `der!` (DER in) decoder accepts exactly what the
     oracle's strict decode accepts, under the same two exceptions."""
     from bcir.asn1.admit import violations
@@ -525,7 +525,7 @@ def test_a_set_of_under_an_implicit_tag_is_held_to_its_order():
 
 
 def test_a_constructed_null_is_no_null():
-    """X.690 8.8.1: "The encoding of a null value shall be primitive." The oracle read `25 00`
+    """X.690 8.8.1: a NULL has the primitive form and no other. The oracle read `25 00`
     and `a0 00` (`[0] IMPLICIT NULL`) as NULL under DER and BER -- DER's second spelling of the
     one value; it refuses them now, as the C twin's value decoders always did, and as cgen's
     BER decoder does."""

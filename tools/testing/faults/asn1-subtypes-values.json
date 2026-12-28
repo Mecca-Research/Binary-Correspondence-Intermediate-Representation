@@ -191,8 +191,8 @@
    "label": "SB-164 a value with parts told by its spelling",
    "expects": "test_each_value_has_the_verdict_of_its_clause",
    "path": "bcir/asn1/admit.py",
-   "old": "    if kind is not None and not isinstance(kind, Primitive):\n        return _one_value(kind, (want, _written(rule)), (value, rule))\n",
-   "new": ""
+   "old": "        if (kind is None or isinstance(kind, Primitive)) and _same_single(want, value):\n",
+   "new": "        if _same_single(want, value):\n"
   },
   {
    "label": "SB-165 what no one evaluates is a yes",

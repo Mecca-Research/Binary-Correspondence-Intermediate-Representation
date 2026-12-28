@@ -481,10 +481,10 @@ class _Questions:
         else:
             row.findings.append(f"{root}: seed {seed}: C has no constant of it")
         reads = [("whole", want)] + [self.damage(want, rng) for _ in range(damaged)]
-        how, other = self._respelled(kind, value, want, rng)
+        other = self._respelled(kind, value, want, rng)
         if other != want:
             row.respelled += 1
-            reads += [(how, other), ("respelled and damaged", self.damage(other, rng)[1])]
+            reads += [("respelled", other), ("respelled and damaged", self.damage(other, rng)[1])]
         for how, data in reads:
             for op, reading in (("d ", self.rule), ("d!", self.writes)):
                 answer = _oracle(self.model, root, data, reading)
@@ -504,13 +504,12 @@ class _Questions:
                 asked = f"seed {seed}: {how} {op.strip()} {data.hex()[:120]}"
                 self._ask(f"{op}{at} {data.hex() or '-'}", root, asked, answer)
 
-    def _respelled(self, kind, value, want: bytes, rng) -> tuple[str, bytes]:
-        """`value` as a peer may write it, and what that is: a time in another syntax is no more the same octets
-        when it is written again."""
+    def _respelled(self, kind, value, want: bytes, rng) -> bytes:
+        """`value` as a peer may write it."""
         if self.rule == "ber":
-            return "respelled", _respelled(want, rng)
-        octets, taken = Sender(self.writes, rng, LEFT | BEYOND).message(kind, value)
-        return "timed" if any(name.startswith("10.6.5") for name in taken) else "respelled", octets
+            return _respelled(want, rng)
+        octets, _taken = Sender(self.writes, rng, LEFT | BEYOND).message(kind, value)
+        return octets
 
     def _meant(self, kind, data: bytes) -> str:
         """What a peer's `data` says, in the canonical form and as the oracle has read it. Not as C has: an open

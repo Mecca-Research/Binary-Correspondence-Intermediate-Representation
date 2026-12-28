@@ -1326,22 +1326,34 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
 - The unused bits of a BIT STRING are zero. One with named bits means the same with trailing zero
   bits or without (X.680 §22.7).
 - A REAL of base 2 and one of base 10 are two values, even of one number (X.680 §21). A Python
-  `float` is the first and a `decimal.Decimal` the second, and each keeps its base on every rule.
+  `float` is the first and a `decimal.Decimal` the second, and each keeps its base on every rule but XER,
+  whose text does not say it: what is read there is the base-10 value, or the base-2 one where the type is
+  constrained to that base (X.680 §21.8).
 - A restricted character string has the characters of its type and no others (X.680 §41). JER, XER and GSER
   could write any character, and write and read only those that the rules of octets have; the checker states
   the repertoires a second time, and a test holds the two together.
 - A time is the text X.680 §38, §46 and §47 give it. PER and OER send a DATE, TIME-OF-DAY, DATE-TIME
   or DURATION as the numbers of X.691 §32 and X.696 §29. They refuse plain TIME by name, because its
   form follows the property settings of X.680 §38, which BCIR does not model.
+- Several texts name one time: an instant by any clock and to any accuracy (X.680 §46.3, §47.3), and a
+  DURATION with a component of zero or without it, unless it is the last (§38.2.3). They are one value, in
+  a DEFAULT, a SET OF, a constraint, and the key of a table too. A canonical rule writes the text that
+  X.690 §11.7, §11.8 and §11.9 give it, whichever the value has, and reads no other
+  (`values.canonical_time`). An encoder of BASIC-PER writes that text too (X.691 §10.6.5). The other basic
+  rules and GSER keep the text of a GeneralizedTime and a UTCTime, and a decoder of a basic rule gives the
+  text that it read of those two; of a DURATION it gives the canonical text. A GeneralizedTime that does
+  not say how far it is from UTC, or that is in UTC of a year without four digits, has no canonical text
+  (§11.7.1), and the encoders that write one refuse it by name. A component that is absent is read as the
+  DEFAULT's own text.
 - An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
   EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
-- An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, JER
+- An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, XER, JER
   and their canonical forms its data is in `octet-aligned` where that is a whole number of octets, and
-  `arbitrary` has other data (X.691 §29.7, which X.696 §26.2 and X.697 §37.2 take over). X.690 §8.18.6 and
-  §8.18.7 leave the choice to the sender, and §11 does not take it back. BER and DER therefore write the
-  alternative that the value names and read each, and DER is not canonical there: two of its encodings can
-  be of one value of X.680's type. What identifies the data's own encoding is outside the module, so no
-  rule here can say that data in `octet-aligned` belonged in `single-ASN1-type`.
+  `arbitrary` has other data (X.691 §29.7, which X.693 §8.4.2, X.696 §26.2 and X.697 §37.2 take over).
+  X.690 §8.18.6 and §8.18.7 leave the choice to the sender, and §11 does not take it back. BER and DER
+  therefore write the alternative that the value names and read each, and DER is not canonical there: two of
+  its encodings can be of one value of X.680's type. What identifies the data's own encoding is outside the
+  module, so no rule here can say that data in `octet-aligned` belonged in `single-ASN1-type`.
 - The string types of ISO/IEC 2022 (TeletexString, VideotexString, GraphicString, GeneralString and
   ObjectDescriptor) keep an escape sequence as the characters it is written with. BCIR interprets
   none (X.690 §8.23.5), so the canonical rules do not check that a string uses the one sequence
@@ -1450,10 +1462,78 @@ standard needs a reading, BCIR has this one:
   (§7.6.2).
 - Refused by name, though legal: a TIME, as on every rule; an open type whose type nothing tells, since JSON has
   no place for octets of an unknown type (§41), and with it a `single-ASN1-type` in an EXTERNAL; an alternative
-  that a later version added to a choice; and in a string that is the text of what it contains, a time in a
-  spelling that DER does not have, because the value has DER's octets there. An encoder cannot know that octets
+  that a later version added to a choice; and in a string that is the text of what it contains, a time that
+  DER has no text of, because the value has DER's octets there. An encoder cannot know that octets
   are the JER of one ASN.1 value, where X.691 §29.6 asks for `single-ASN1-type`, and writes them as they are
   given.
+
+**What XER leaves to the sender.** BCIR's XER is held to clauses 8 and 9 of X.693 (02/2021) by
+`bcir/tests/asn1_x693_rows.py`, with rows of the same kind. An XER document is a value in X.680's XML value notation,
+so that many of its rules are clauses of that standard.
+
+- **BASIC-XER reads every text that a sender may write** (X.693 §8). There is a prolog, in its one spelling, or none
+  (§8.2). White-space may stand before the end of a tag, beside an element, and beside a value that is no string
+  (§8.3.4). An element with nothing in it is one tag or two. A component at its DEFAULT is there or not. The
+  components of a SET, and the items of a SET OF, come in any order. The digits of a BIT STRING and of an OCTET STRING
+  may have white-space between them, and hexadecimal ones have either case. A REAL is any `realnumber` of X.680 §12.9,
+  and a character of a string may stand by its number (X.680 §12.15.8). An arc of an object identifier is a number,
+  `name(number)`, or alone a name that X.660 has for it (X.680 §32.3), and an IRI may have white-space beside its
+  solidi (X.680 §12.1.4), as in JER. An open type is a value in the tags of its type, or the digits of that value's
+  octets (§8.5). So is a string with a contents constraint and no ENCODED BY (X.680 §22.11, §23.4), whose octets are
+  another BASIC-XER document.
+- **CXER has one text for a value** (X.693 §9), with no prolog, no white-space but what a string has, and one tag for
+  an element with nothing in it. A component at its DEFAULT is always there (§9.5, §9.6.3), where DER never has it. The
+  root of a SET is in the canonical order of its tags, and the additions follow in the order of the definition (§9.6.1,
+  §9.6.2). The items of a SET OF are in the order of their own texts (§9.7). Arcs are numbers, and the value of an open
+  type or of what a string contains is never digits (§9.3.1, §9.4, §9.12). A REAL of base 2 is the shortest decimal
+  that reads back to it: §9.2 sets the form of the number and not how many digits it has, and BCIR refuses the exact
+  decimal where that is longer. The decoder compares the document with the text of its value, and refuses any other at
+  the first character that differs.
+- **An element that no identifier names has the name of a type** (X.680 §14.2): an item of a list, what a string
+  contains, the value of an open type, and the document. A type that is a type reference, or one with tags before it
+  (X.680 §26.10.1), has that name, without the module of an external reference (§8.3.2), and with a LOW LINE before one
+  that begins with `XML`. Any other has the name of X.680 Table 4 for the built-in type that it is in the end
+  (§17.7.4): a type that is written in full, and one with a constraint (X.680 §26.10.2), so that an item of
+  `SEQUENCE OF Foo (1..5)` is an `<INTEGER>`; the alternative of a selection (X.680 §26.10.3); a field of a class or of
+  an object (X.681 §14.10, §15.6); and an instance of a parameterized type. The type that an object gives an open type
+  goes by the same rule (X.681 §14.12), and a dummy by what its actual is (X.683 §9.7). Both front ends find these
+  names, and the inventory of a module has them. What the document is called is what its caller says, one of these names
+  too, since an encoding does not tell its type.
+- **What a later version of a type added** is passed over by both (§8.6): an element with a name that this version does
+  not have, where a component of that version can stand, if it could be the encoding of a value of some type. An
+  alternative and an enumeration item of a later version are given by their names, and the encoders write neither.
+  CXER holds what it does not know to its spelling. And since it writes each DEFAULT, a document without an extension
+  addition that has one comes from a version without that addition, so that no later one of this version may be there.
+- **EXTERNAL** has the elements of the SEQUENCE in X.691 §29.1 (X.693 §8.4), and EMBEDDED PDV and CHARACTER STRING
+  those of X.680 §36.5 and §44.5, without the descriptor that no value has (X.680 §36.8, §44.7). As an item of a list,
+  each is a `<SEQUENCE>` (X.680 Table 4).
+
+Where the letter leaves something open, or this rail has less than it, BCIR decides:
+
+- BASIC-XER reads a byte order mark before a document, and white-space round the document element, though no sender
+  of it writes either without a prolog.
+- Two objects that a value selects may agree on the type and write it with two names. CXER has the name in the one that
+  is first in the set, and BASIC-XER reads either.
+- A CARRIAGE RETURN in a string is read as itself. A general processor of XML has a LINE FEED for it (XML 1.0 §2.11).
+- White-space alone in an element that this version does not name may be a string, and CXER leaves it as it is there.
+- Refused by name, though legal: a TIME, as on every rule; a value as the `single-ASN1-type` of an EXTERNAL, whose
+  type nothing tells; and a value in the tags of its type in an open type, where nothing tells that type. BASIC-XER
+  writes and reads digits there. CXER has no text for it (§9.12), nor for a component that is absent if its DEFAULT is
+  a time without a canonical text.
+- Refused in an open type and in a string with a contents constraint, though a document of its own may have it: what
+  DER has no octets of, since a value has what these hold as its DER. That is an alternative or an enumeration item of
+  a later version, a GeneralizedTime without a canonical text, and, under BASIC-XER, digits in an open type in there
+  that are not DER's. The encoder refuses it as the decoder does. After ENCODED BY a string has the octets of the rule
+  that is named, and they may have any of it.
+- That CXER is canonical only where the data of each EXTERNAL, EMBEDDED PDV and CHARACTER STRING is (§5.5), and that
+  XER's own encoding of one ASN.1 value belongs in `single-ASN1-type` (§8.4.3), are for the application: no rule here
+  knows what those octets are.
+- EXTENDED-XER is not built. The attributes, qualified names, comments and processing instructions that it brings into
+  a document are refused by their names. Its instructions in a module are passed over, and told (§17.3): §8 and §9 have
+  no word on them, so that BASIC-XER and CXER are the same with them and without.
+
+`runtime/c/bcir_xer.c` decides what no type does: the bounds and the names of tags, the characters and escapes of a
+string, UTF-8, and why something else begins at a place. Its header says what it leaves to the caller.
 
 **Two bounds that are BCIR's own.** A tag number is at most 2^32 − 1 on every rule that writes tags,
 encoding and decoding. A PER or OER message has at most 2^20 list elements that take no bits
@@ -1557,12 +1637,12 @@ same table lists what is declared instead of checked, in three parts.
   (§16.2), `CONTAINING` as a value (§22.9, §23.3), a value of EXTERNAL (§37.7), the encoding instructions
   of PER (§31.3, §54), white space or a comment within an IRI (§34.3), a constraint on EMBEDDED PDV other
   than a user-defined one (§36.5), GeneralizedTime contained in VisibleString and the other way round
-  (§51.3.2), two definitions that are one but for a time written in two ways, in the DEFAULT of a type
-  with parts or in an inner type constraint (§C.3.2.5 f), a string type that is left no character, whose
-  one value is the empty string (§51.7), a subtype that names itself in its own inner type constraint,
-  `MIN<` or `<MAX` on a type whose values come from objects of which a later version may have more (X.681
-  §12.3, §15.8), since which value is left out is not known (§51.4), and a DEFAULT that gives the very
-  component it is of a value, though it has an end (§3.8.61).
+  (§51.3.2), two definitions that are one but for a time written in two ways in an inner type constraint
+  (§C.3.2.5 f), a string type that is left no character, whose one value is the empty string (§51.7), a
+  subtype that names itself in its own inner type constraint, `MIN<` or `<MAX` on a type whose values come
+  from objects of which a later version may have more (X.681 §12.3, §15.8), since which value is left out
+  is not known (§51.4), and a DEFAULT that gives the very component it is of a value, though it has an end
+  (§3.8.61).
 - **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
   modules write); the names in a component list on EXTERNAL, DURATION or TIME, which are not looked up
   (§51.8.6); an exception specification without an extension marker (§49.6), and a name in one that is
@@ -1773,8 +1853,10 @@ instance defines, `P {T, one}` for `T`, is refused by name although §8.11 allow
   value set field of the same class and constrained by the same object set (§10.15), which is one with
   the same objects, whatever its name. It is another component than the constrained one (§3.4.1), and
   not in another alternative of one CHOICE (§10.14).
-- **Several at-notations** select the rows that agree with every one of them (§10.19). A component
-  that the relation names has to be there if the constrained one is (§10.18).
+- **Several at-notations** select the rows that agree with every one of them (§10.19). A row agrees by
+  the value of a component, in whichever form the object and the sender have it: another text of a time,
+  another order of a SET OF, a component at its DEFAULT or left out. A component that the relation names
+  has to be there if the constrained one is (§10.18).
 - **A parameter of a user-defined constraint** is a type, a class, an object set, or a value or an
   object after its governor (§9.3), and what it names has to exist. What the constraint is, its
   comments say, and no tool of BCIR's reads those.
@@ -1811,8 +1893,8 @@ further in or further out, and through the lists and strings that lie between.
   does not show. The binary rules and BASIC-XER carry those octets, and the other text rules refuse
   them by name.
 - **Octets in a string that are no encoding of what it should contain** are not refused by a decoder.
-  It gives them without a value beside them, and the checker reports them. CANONICAL-JER has the value
-  itself in its text, and refuses.
+  It gives them without a value beside them, and the checker reports them. JER and XER have the value
+  itself in their text, or the digits of a text of their own, and refuse any other octets.
 
 `admit.violations` holds a value to these constraints too, and is told the rule whose octets the
 value has in it (`rule`, DER's by default); a component that is left out is held to its relations at

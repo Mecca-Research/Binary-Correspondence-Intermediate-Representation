@@ -19,6 +19,7 @@ import random
 import sys
 
 from bcir.asn1 import tool
+from bcir.asn1.schema import Asn1Type, resolve
 from bcir.frontends.asn1 import compile_module, corpus, lower_modules
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.lower import Asn1SemanticError
@@ -28,22 +29,46 @@ from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests import asn1_order_gen as og
 from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests import asn1_x680_rules, asn1_x681_rules, asn1_x682_rules, asn1_x683_rules
+from bcir.tests.asn1_x693_rows import WRITTEN, written
 
 _MANY = 8 if os.environ.get("BCIR_THOROUGH") == "1" else 1
 _REFUSED = 0, None  # `_what` of modules that are none
 
 
+def _called(kind, depth: int = 6) -> list:
+    """What XML calls each value in one of `kind` that no identifier names, `depth` types deep: an item of a list, what a
+    string contains and what an object tells of an open type (X.680 26.10, X.681 14.12)."""
+    kind = resolve(kind)
+    out = [getattr(kind, "reference", None)]
+    if depth == 0:
+        return out
+    for of in (getattr(kind, "contains", None), getattr(kind, "element", None)):
+        out += [] if of is None else [_called(of, depth - 1)]
+    table = getattr(kind, "table", None)
+    for row in () if table is None else table.rows:
+        cells = (
+            (f, row.names[f], _called(v, depth - 1))
+            for f, v in row.items()
+            if isinstance(v, Asn1Type)
+        )
+        out.append(sorted(cells))
+    parts = getattr(kind, "components", None) or getattr(kind, "alternatives", None) or ()
+    return out + [_called(comp.type, depth - 1) for comp in parts]
+
+
 def _what(texts: list[tuple[str, str]]):
     """What modules that import from one another are: `_REFUSED`, or how much their definitions stand for together (which
     of them is counted something that two ask for is a matter of which asks first), and the meaning of each type by its
-    name."""
+    name, with what its parts are called."""
     try:
         lowered = lower_modules({name: parse_module(text, name) for name, text in texts})
     except (Asn1SemanticError, Asn1SyntaxError):
         return _REFUSED
     types = {name: kind for one in lowered.values() for name, kind in one.module.types.items()}
     size = sum(one.size for one in lowered.values())
-    return size, {name: lf.meaning(types[name], 6) for name in sorted(types)}
+    return size, {
+        name: (lf.meaning(types[name], 6), _called(types[name])) for name in sorted(types)
+    }
 
 
 def _some_of_each(asked: int, refused: int) -> None:
@@ -167,6 +192,19 @@ def test_what_waits_without_need_is_what_it_is_at_once():
                 assert _what(texts) == said, (at, share, *(text for _, text in texts))
         asked, refused = asked + 1, refused + (said == _REFUSED)
     _some_of_each(asked, refused)
+
+
+def test_a_type_is_called_what_it_is_written_as_in_every_order():
+    """X.680 26.10, X.681 14.10, 14.12, 15.6: what XML calls an item of a list, what a string contains and what an object
+    tells is said where it is written, whether what that names is read by then or not."""
+    names = ["" if name == "INTEGER" else name.lstrip("_") for _, _, name in WRITTEN]
+    for at, order in enumerate(lf.orders(written(), 40 * _MANY, random.Random(0))):
+        with _put_off(_a_share((0.0, 0.4, 1.0)[at % 3], at)):
+            types = compile_module(og.wrapped("\n".join(order)), "names").module.types
+        parts = [resolve(alt.type).reference for alt in types["T"].alternatives]
+        assert parts == [name for name in names for _ in "ls"], (at, order, parts)
+        rows = types["U"].components[1].type.table.rows
+        assert [row.names["&V"] for row in rows] == names, (at, order, rows)
 
 
 def test_each_reading_may_have_to_wait():

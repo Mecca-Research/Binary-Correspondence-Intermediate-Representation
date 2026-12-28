@@ -98,7 +98,8 @@ class Asn1:
 
         name, t = _named(c, type_name)
         check(c, t, value)
-        return tool.encode(self._types(c)[name], asn1_bridge.to_asn1_value(c, t, value), self.rule)
+        kind, raw = self._types(c)[name], asn1_bridge.to_asn1_value(c, t, value)
+        return tool.encode(kind, raw, self.rule, name)
 
     def decode(self, c: Contract, data: bytes, type_name: str | None = None):
         from bcir.asn1 import tool
@@ -106,7 +107,7 @@ class Asn1:
 
         name, t = _named(c, type_name)
         try:
-            raw = tool.decode(self._types(c)[name], data, self.rule)
+            raw = tool.decode(self._types(c)[name], data, self.rule, name)
         except Asn1Error as exc:
             raise ContractError(f"{self.name}: {exc}") from None
         value = asn1_bridge.from_asn1_value(c, t, raw)

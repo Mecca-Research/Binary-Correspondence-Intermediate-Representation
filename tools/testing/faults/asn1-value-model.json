@@ -93,8 +93,8 @@
    "label": "VM-13 XER lists the names of a mapping",
    "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
    "path": "bcir/asn1/xer.py",
-   "old": "    for item in require_items(kind, value):\n",
-   "new": "    for item in value:\n"
+   "old": "    for item, at in zip(require_items(kind, value), there):\n",
+   "new": "    for item, at in zip(value, there):\n"
   }
  ]
 }

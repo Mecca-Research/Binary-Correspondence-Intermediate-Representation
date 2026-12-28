@@ -1,10 +1,10 @@
 """X.696 29: the useful time types (X.680 38.4) in OER.
 
-OER encodes a DATE, a TIME-OF-DAY, a DATE-TIME or a DURATION "as if it had been replaced by" the
-SEQUENCE that Table 1, 2 or 3 names for its property settings (§29.1.2 to §29.1.5), defined with
-AUTOMATIC TAGS (§29.1.7). They are PER's (X.691 32) but for two things: a year is one INTEGER of
-any size, where PER has a CHOICE of four ranges, and a DURATION's elements are `INTEGER (0..MAX)`,
-where PER's are small or an extension. `per_time.TimeRules` is the part they share.
+OER encodes a DATE, a TIME-OF-DAY, a DATE-TIME or a DURATION as a value of the SEQUENCE that Table 1,
+2 or 3 names for its property settings (§29.1.2 to §29.1.5), defined with AUTOMATIC TAGS (§29.1.7).
+They are PER's (X.691 32) but for two things: a year is one INTEGER of any size, where PER has a
+CHOICE of four ranges, and a DURATION's elements are `INTEGER (0..MAX)`, where PER's are small or an
+extension. `per_time.TimeRules` is the part they share.
 """
 
 from __future__ import annotations

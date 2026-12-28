@@ -9,12 +9,11 @@
  * ASN.1 build-out roadmap pairs it with the driver-side and DMA-fed fast path -- this is the
  * rail a privileged consumer would actually want.
  *
- * AND WHY IT IS SCHEMA-DIRECTED, WHICH IS NOT A DESIGN CHOICE. X.696 6.2 is explicit:
- * "without knowledge of the type of the value encoded, it is not possible to determine the
- * structure of the encoding". There are no tags on the wire outside a CHOICE (8.7.1) and no
- * lengths except where a clause asks for one, so there IS no schema-free structural pass
- * over OER -- the same law X.691 7.2 states for PER. A decoder that guessed would not be a
- * lenient decoder, it would be a wrong one.
+ * AND WHY IT IS SCHEMA-DIRECTED, WHICH IS NOT A DESIGN CHOICE. X.696 6.2 is explicit: only
+ * who knows the type can tell what the octets of a value are. There are no tags on the wire
+ * outside a CHOICE (8.7.1) and no lengths except where a clause asks for one, so there IS no
+ * schema-free structural pass over OER -- the same law X.691 7.2 states for PER. A decoder
+ * that guessed would not be a lenient decoder, it would be a wrong one.
  *
  * The consequence for measurement is worth stating because it was got wrong once: OER's
  * absence from the native cost table was labelled "no C decoder exists yet", as though it

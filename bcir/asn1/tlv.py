@@ -53,11 +53,10 @@ class Tlv:
         BER lets a bitstring, octetstring or restricted character string be sent as a
         constructed series of fragments; the abstract value is their concatenation.
 
-        `expect` is the universal tag number every segment must carry. §8.7.3.2 builds the
-        segments by "a recursive application of this subclause", so its NOTE 2 can say the
-        tags in the contents octets "are always universal class, number 4" — and §8.6.4.1's
-        NOTE 2 says number 3 for a bitstring. §8.23.3 encodes a character string as
-        `[UNIVERSAL x] IMPLICIT OCTET STRING`, so its segments carry x.
+        `expect` is the universal tag number every segment must carry. A segment of an
+        octetstring is an octetstring again (§8.7.3.2), so its tag is universal 4, as NOTE 2
+        there says — and §8.6.4.1's NOTE 2 says 3 for a bitstring. §8.23.3 encodes a character
+        string as `[UNIVERSAL x] IMPLICIT OCTET STRING`, so its segments carry 4 too.
 
         Passing it is not optional in spirit: without the check a constructed VisibleString
         holding `02 01 05` — an INTEGER — flattened to the byte 0x05 and became the string

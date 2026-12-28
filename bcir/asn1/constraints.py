@@ -655,11 +655,11 @@ class Extensible(Constraint):
 class Except(Constraint):
     """§50.8 `A EXCEPT B`, and `ALL EXCEPT B` where `base` is None.
 
-    Every encoding rule reads it as `A`: "the EXCEPT and the following value set is completely
-    ignored" (X.691 10.3.21), so `INTEGER (0..255 EXCEPT 128)` is eight bits, whichever side of a
-    protocol wrote it. The parser used to call the whole constraint unrepresentable and leave the
-    type unconstrained, which no conforming peer reads. The value set is `A` without `B`, which
-    `permits` answers wherever the model evaluates `B`."""
+    Every encoding rule reads it as `A`, as if nothing stood after it (X.691 10.3.21), so
+    `INTEGER (0..255 EXCEPT 128)` is eight bits, whichever side of a protocol wrote it. The parser
+    used to call the whole constraint unrepresentable and leave the type unconstrained, which no
+    conforming peer reads. The value set is `A` without `B`, which `permits` answers wherever the
+    model evaluates `B`."""
 
     base: Constraint | None
     excluded: Constraint
@@ -940,8 +940,8 @@ def _one_character(inner) -> bool:
 @dataclass(frozen=True)
 class RealComponents(Constraint):
     """§51.8's inner type constraint on REAL, `WITH COMPONENTS { mantissa (a..b), base (2), exponent
-    (c..d) }`, read through REAL's associated type (X.680 §21.5: `SEQUENCE { mantissa INTEGER, base
-    INTEGER (2|10), exponent INTEGER }`).
+    (c..d) }`, read through REAL's associated type (X.680 §21.5): three INTEGERs, of which the base is
+    2 or 10.
 
     `components` is what the list names, in its order, each with its constraint or None, and
     `partial` whether the list begins with `...`. That changes nothing: what it takes away is that
@@ -1337,16 +1337,12 @@ def _root_bounds(constraint: Constraint, dimension: str) -> tuple[Bounds, bool]:
 def without_extension(constraint: Constraint) -> Constraint:
     """Strip every extension marker from a constraint tree (X.680 §50.11).
 
-    §50.11: when a subtype constraint is SERIALLY applied to a parent that is extensible,
-    "the result of the second (serially applied) constraint is defined to be the same as if
-    the constraint had been applied to the parent type without its extension marker and
-    possible extension additions". So `NameString (SIZE(1))`, where NameString is
-    `VisibleString (FROM(...) ^ SIZE(1..64, ...))`, is NOT extensible -- the outer SIZE(1)
-    erases the inner marker.
+    A constraint that is written after another one applies to what the root of that one leaves:
+    neither its marker nor what is added behind it counts any more. So `Called (SIZE (1))`,
+    where Called is `VisibleString (SIZE (1..30, ...) ^ FROM (...))`, is NOT extensible.
 
-    That is visible in the encoding and nowhere else: X.691 Annex A.3 encodes `initial`
-    with no extension bit and no length determinant at all, while the sibling `givenName`
-    of the same base type keeps both.
+    PER shows it and no other rule: a component of that type has no extension bit and no length
+    determinant at all, while one of type `Called` beside it has both.
 
     What EXCEPT leaves of two roots is a root too (§50.5), so what is behind one loses its markers with
     the rest.
@@ -1821,8 +1817,9 @@ def _least_and_greatest_real(parent: Constraint | None, where: str) -> tuple:
 def closed_ends(
     constraint: Constraint | None, parent: Constraint | None, universal: int | None, where: str
 ) -> Constraint | None:
-    """`constraint` with each MIN and MAX that decides something written as the value it stands for: "as far as the
-    parent type allows" (X.680 51.4.4), `parent` being what the type was constrained to before.
+    """`constraint` with each MIN and MAX that decides something written as the value it stands for: the least
+    or the greatest that the parent type has (X.680 51.4.4), `parent` being what the type was constrained
+    to before.
 
     A closed MIN beside an integer decides nothing, since the parent's own bound is intersected with it. Two kinds
     do. One in a FROM stands for a character of string type `universal`: `VisibleString (FROM (MIN.."Z"))` is SPACE
@@ -1932,7 +1929,7 @@ def _named(constraint) -> tuple[int, ...]:
 
 
 def outside_root(parent: Constraint | None, later: Constraint | None, added=lambda value: False):
-    """The first value `later` names that is not in the extension root of the type it is applied to, as a
+    """The first value `later` names that the root of the type it is applied to does not have, as a
     one-element tuple, or None: X.680 §50.8, §50.10 and §50.11 forbid it. That type has the constraint
     `parent`, None where there is none or where one value has several notations, which the caller knows and
     this does not, and `added` says what it has only among its additions.

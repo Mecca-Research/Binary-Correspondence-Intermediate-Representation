@@ -27,8 +27,9 @@ an insertion sort whose every move is a rotation.
 
 **The decoder reads through runtime/c's walker**, `bcir_asn1.h`, the C twin of `bcir/asn1/tlv.py`
 -- not a fourth copy of X.690's structure (AGENTS.md) -- as views into the input: it copies only
-to join a constructed string's segments, to clear a BIT STRING's padding, or to respell an open
-type's lengths as the oracle's `encode_tlv` does. It accepts what the oracle's BER decode
+to join a constructed string's segments, to clear a BIT STRING's padding, to respell an open
+type's lengths as the oracle's `encode_tlv` does, or to have a UTCTime or a GeneralizedTime as DER
+spells the instant (`values.canonical_time`). It accepts what the oracle's BER decode
 accepts, held to the constraints the C type carries as every cgen decoder is (a value outside
 them is no value of the type: the oracle's DER rail leaves that to `admit.py`): the least and the
 greatest value of a number, the least and the greatest size of a string or a list, a character
@@ -52,6 +53,7 @@ from .cgen import (
     _least_size,
     _oid_check,
     _str_check,
+    _time_loose,
     _time_check,
     _unused,
 )
@@ -569,11 +571,6 @@ def _octets_literal(tag: Tag) -> tuple[str, int]:
 
 def _is_test(var: str, tag: Tag) -> str:
     return f"({var}.cls == {int(tag.cls)}u && {var}.number == {tag.number}u)"
-
-
-def _time_ber_check(k: CType, lv: str, status: str) -> str:
-    fn = "P_utc_ber_ok" if k.asn1.universal == Universal.UTC_TIME else "P_gen_ber_ok"
-    return f"  if (!{fn}({lv}.p, {lv}.n)) return {status};\n"
 
 
 # --- the emitter ------------------------------------------------------------------------------
@@ -1117,8 +1114,8 @@ class DerEmitter(_Emitter):
             return read + self._size_check(k, lv, "P_E_MALFORMED")
         if k.kind == "str":
             return read + self._str_held(k, lv, "P_E_MALFORMED")
-        if k.kind == "time":  # X.680 46.3, 47.3: every spelling BER admits
-            return read + _time_ber_check(k, lv, "P_E_MALFORMED")
+        if k.kind == "time":
+            return read + _time_loose(k, lv, "P_E_MALFORMED")
         raise Asn1Error(f"cgen: no BER decoding for {k.kind}")  # pragma: no cover
 
     def _absent(self, m: CMember) -> str:

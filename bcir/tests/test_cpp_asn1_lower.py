@@ -59,11 +59,14 @@ from bcir.tests import (
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
+    asn1_x693_rows,
     asn1_x697_notation,
     test_asn1_definitions,
     test_asn1_order,
+    test_asn1_time_types,
     test_asn1_x681,
     test_asn1_x682,
+    test_asn1_x682_values,
     test_asn1_x683,
 )
 from bcir.tests.handoff_fixtures import compiler, cxx_compiler
@@ -459,17 +462,19 @@ def test_the_cpp_census_is_the_oracles_over_two_definitions_of_a_type():
 
 
 def test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints():
-    """X.682: each rule's module, those whose meaning `test_asn1_x682` works out, the modules that use one another's sets
-    in every order they can be read in, and components related to others in generated structures; with mutants."""
+    """X.682: each rule's module, those whose meaning `test_asn1_x682` and `test_asn1_x682_values` work out, the modules that
+    use one another's sets in every order they can be read in, and components related to others in generated structures;
+    with mutants."""
     exe = _build()
     if exe is None:
         return
     rules = asn1_x682_rules.modules()
     seen = _parity(exe, [_single(f"t{k}", text) for k, (_, text) in enumerate(rules)])
     assert seen.get("compiled", 0) >= 120 and seen.get("refused", 0) >= 150, seen
-    worked = test_asn1_x682.worked()
-    seen = _parity(exe, [_single(f"w{k}", text) for k, (_, text) in enumerate(worked)])
-    assert set(seen) == {"compiled"} and seen["compiled"] >= 12, seen
+    worked = [text for _, text in test_asn1_x682.worked()]
+    worked += [text for text, _, _ in test_asn1_x682_values.columns()]
+    seen = _parity(exe, [_single(f"w{k}", text) for k, text in enumerate(worked)])
+    assert set(seen) == {"compiled"} and seen["compiled"] >= 24, seen
     seen = _parity(exe, _in_each_order(modules for _, modules in asn1_x682_rules.SETS))
     assert set(seen) == {"compiled"} and seen["compiled"] >= 24, seen
     seen = _parity(exe, _in_each_order(modules for _, modules, _ in asn1_x682_rules.NO_SETS))
@@ -557,6 +562,28 @@ def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():
         drawn = lf.in_other_orders(rules.rules(), seed=16)
         seen = _parity(exe, [_single(f"o{k}", text) for k, (_, text, *_) in enumerate(drawn)])
         assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= 90, seen
+
+
+def test_the_cpp_census_calls_a_type_what_the_oracle_does():
+    """X.680 26.10, X.681 14.10, 14.12, 15.6: a type that is written in each way there is, in a list, a string and an object, the
+    assignments in several orders, and one of another module in both orders of the two. An inventory has the names."""
+    exe = _build()
+    if exe is None:
+        return
+    orders = lf.orders(asn1_x693_rows.written(), 16, random.Random(33))
+    cases = [_single("M", og.wrapped("\n".join(order))) for order in orders]
+    cases += _in_each_order([list(asn1_x693_rows.APART.items())])
+    seen = _parity(exe, cases)
+    assert seen == {"compiled": len(orders) + 4}, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_each_text_of_a_time():
+    """In an open type's value, which is its DER, and beside a DEFAULT, which is a time and no text (X.690 11.7 to 11.9)."""
+    exe = _build()
+    if exe is None:
+        return
+    seen = _parity(exe, [_single("t", text) for text in test_asn1_time_types.modules(800, seed=4)])
+    assert seen.get("compiled", 0) >= 600 and seen.get("refused", 0) >= 200, seen
 
 
 def test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another():

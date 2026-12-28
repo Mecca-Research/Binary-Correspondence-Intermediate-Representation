@@ -32,6 +32,7 @@ from bcir.asn1.jer import (
 from bcir.asn1.schema import Contained, resolve
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_loan import LENT, TYPES
 
 
 class Row(NamedTuple):
@@ -144,28 +145,12 @@ def _spread(text: str) -> str:
     return json.dumps(json.loads(text), ensure_ascii=False, indent=4, separators=(" ,", " : "))
 
 
-_LOAN = """T ::= [APPLICATION 0] IMPLICIT SET { reader Person, shelf [0] VisibleString, ticket Ticket, taken [1] Day,
-      surety [2] Person, books [3] IMPLICIT SEQUENCE OF Book DEFAULT {} }
-    Book ::= SET { author Person, printed [0] Day }
-    Person ::= [APPLICATION 1] IMPLICIT SEQUENCE { given VisibleString, middle VisibleString, family VisibleString }
-    Ticket ::= [APPLICATION 2] IMPLICIT INTEGER
-    Day ::= [APPLICATION 3] IMPLICIT VisibleString"""
-_LENT = {
-    "reader": {"given": "Ada", "middle": "K", "family": "Lind"},
-    "shelf": "Maps",
-    "ticket": 51,
-    "taken": "20260917",
-    "surety": {"given": "Bo", "middle": "T", "family": "Lind"},
-    "books": [
-        {"author": {"given": "Cai", "middle": "T", "family": "Lind"}, "printed": "19571111"},
-        {"author": {"given": "Dia", "middle": "B", "family": "Moor"}, "printed": "19590717"},
-    ],
-}
+_LOAN = TYPES.replace("Loan ::=", "T ::=", 1)
 _LENT_TEXT = (
-    '{"reader":{"given":"Ada","middle":"K","family":"Lind"},"shelf":"Maps","ticket":51,"taken":"20260917",'
+    '{"reader":{"given":"Ada","middle":"K","family":"Lind"},"shelf":"Maps","ticket":83,"taken":"20260917",'
     '"surety":{"given":"Bo","middle":"T","family":"Lind"},"books":['
-    '{"author":{"given":"Cai","middle":"T","family":"Lind"},"printed":"19571111"},'
-    '{"author":{"given":"Dia","middle":"B","family":"Moor"},"printed":"19590717"}]}'
+    '{"author":{"given":"Cai","middle":"T","family":"Lind"},"printed":"18980414"},'
+    '{"author":{"given":"Dia","middle":"B","family":"Moor"},"printed":"19630926"}]}'
 )
 # The same record with each of the six instructions in it.
 _TOLD = """T ::= SET { reader Person, shelf VisibleString, ticket INTEGER, taken Day, surety Person,
@@ -189,16 +174,16 @@ _TOLD_AT = (
     ("Fines", ObjectAs()),
 )
 _TOLD_VALUE = {
-    **_LENT,
+    **LENT,
     "as": 0,
     "way": ("bus", {"number": "12", "stop": "Quay"}),
     "seal": bytes.fromhex("0102030405FFEE88AACC"),
     "fines": [{"year": "2025", "cents": 40}, {"year": "2026", "cents": 0}],
 }
 _TOLD_TEXT = (
-    '{"reader":["Ada","K","Lind"],"shelf":"Maps","ticket":51,"taken on":"20260917","vouched for by":["Bo","T","Lind"],'
-    '"as":"#","books":[{"author":["Cai","T","Lind"],"printed on":"19571111"},'
-    '{"author":["Dia","B","Moor"],"printed on":"19590717"}],"came by":["12","Quay"],"seal":"AQIDBAX/7oiqzA==",'
+    '{"reader":["Ada","K","Lind"],"shelf":"Maps","ticket":83,"taken on":"20260917","vouched for by":["Bo","T","Lind"],'
+    '"as":"#","books":[{"author":["Cai","T","Lind"],"printed on":"18980414"},'
+    '{"author":["Dia","B","Moor"],"printed on":"19630926"}],"came by":["12","Quay"],"seal":"AQIDBAX/7oiqzA==",'
     '"fines":{"2025":40,"2026":0}}'
 )
 
@@ -261,11 +246,11 @@ _TOLD_ONE = """T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }
 
 #: What the examples of Annexes A and B show, each with a type and a value of our own that are built as theirs are.
 EXAMPLES = (
-    Row("A.3", _LOAN, _LENT, _LENT_TEXT, (_spread(_LENT_TEXT), _LENT_TEXT.replace(':"M', ':"\\u004d')), (
+    Row("A.3", _LOAN, LENT, _LENT_TEXT, (_spread(_LENT_TEXT), _LENT_TEXT.replace(':"M', ':"\\u004d')), (
         (_LENT_TEXT.replace('{"author":{"given":"Dia"', '{author:{"given":"Dia"'), "ECMA-404"),
-        (_LENT_TEXT.replace('"ticket":51', '"ticket":"51"'), "a JSON number (21)"),
+        (_LENT_TEXT.replace('"ticket":83', '"ticket":"83"'), "a JSON number (21)"),
     )),
-    Row("A.3", _LOAN, {**_LENT, "books": []}, _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + "}", (
+    Row("A.3", _LOAN, {**LENT, "books": []}, _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + "}", (
         _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + ',"books":[]}',
         _LENT_TEXT[: _LENT_TEXT.index(',"books"')] + ',"books":null}',
     )),
@@ -486,14 +471,14 @@ ROWS = (
     ), _B64),
     Row("25.2", "T ::= OCTET STRING", b"", '""', ('"\\n"',), (('"="', "is not Base64"),), _B64),
     # 24.1 b), 24.4, 25.1 b) and 25.4: what a string contains, or the octets of its text, which is any text of
-    # it. The value has DER's octets of it, which a time without its seconds has none of (X.690 11.8): BCIR
-    # refuses that one, where X.697 lets it be.
+    # it. The value has DER's octets of it, which a time that does not say how far it is from UTC has none of
+    # (X.690 11.7.1): BCIR refuses that one, where X.697 lets it be.
     Row("25.4", f"T ::= OCTET STRING ({_IN})", Contained({"t": "261228123400Z"}), f'{{"containing":{_INNER}}}', (
         f'{{"containing": {_INNER}}}',
+        '{"containing":{"t":"2612281234Z"}}',
         _hexed(_INNER),
         _hexed(_INNER.replace(":", " : ")),
     ), (
-        ('{"containing":{"t":"2612281234Z"}}', "11.8"),
         (f'{{"containing":{_INNER},"containing":{_INNER}}}', _MANY),
         (f'{{"contents":{_INNER}}}', 'named "containing"'),
         (_INNER, 'named "containing"'),
@@ -534,22 +519,43 @@ ROWS = (
         ("'x'", "ECMA-404"),
         ("5", "a JSON string (38.1)"),
     )),
+    Row("25.4", "T ::= OCTET STRING (CONTAINING GeneralizedTime)", Contained("20261228123400Z"),
+        '{"containing":"20261228123400Z"}', ('{"containing":"202612281434+02"}',),
+        (('{"containing":"20261228123400"}', "11.7.1"),)),
     Row("38.1", "T ::= NumericString", "1 2", '"1 2"', ('"\\u0031 2"',), (('"1-2"', "NumericString"),)),
     Row("38.2", "T ::= GraphicString", "ab", '"6162"', ('"\\u0036162"',), (('"ab c"', "even number"),)),
     Row("38.2", "T ::= ObjectDescriptor", "abc", '"616263"', (), (('"abc"', "even number"),)),  # 7.4.5, X.680 48.3
     Row("38.2", "T ::= TeletexString", "\u00e9z", '"E97A"', ('"e97a"',), (('"\u00e9z"', "even number"),)),
     # 34, 35 and 40: the notation of X.680.
-    Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', ('"\\/ISO\\/Reg-Auth"',), (
+    # Between two items of either may be white-space (X.680 12.1.4), and none is around them.
+    Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', (
+        '"\\/ISO\\/Reg-Auth"', '"/ISO / Reg-Auth"', '"/ ISO\\n/\\tReg-Auth"',
+    ), (
         ('"ISO"', "OID-IRI"),
+        ('" /ISO/Reg-Auth"', "OID-IRI"),
+        ('"/ISO/Reg-Auth "', "OID-IRI"),
+        ('"/ISO/Reg Auth"', "OID-IRI"),
+        ('"/ISO/\\u000bReg-Auth"', "OID-IRI"),  # white-space of a module, and not of a JSON text
         ('"/ISO/40"', "a number is 0..39 (X.660 7.6)"),
     )),
-    Row("35", "T ::= RELATIVE-OID-IRI", "a/7", '"a/7"', ('"a\\/7"',), (('"/a/7"', "RELATIVE-OID-IRI"),)),
+    Row("35", "T ::= RELATIVE-OID-IRI", "a/7", '"a/7"', ('"a\\/7"', '"a / 7"'), (
+        ('"/a/7"', "RELATIVE-OID-IRI"),
+        ('" a/7"', "RELATIVE-OID-IRI"),
+        ('"a/7\\n"', "RELATIVE-OID-IRI"),
+    )),
     Row("40", "T ::= DATE", "2026-12-28", '"2026-12-28"', ('"2026\\u002d12-28"',), (
         ('"2026-13-28"', "DATE"),
         ('"20261228"', "DATE"),
         ("20261228", "a JSON string (40)"),
     )),
     Row("40", "T ::= DURATION", "P1Y3D", '"P1Y3D"', ('"P1Y0M3D"',), (('"1Y3D"', "DURATION"),)),
+    Row("40", "T ::= UTCTime", "261228123400Z", '"261228123400Z"', ('"2612281234Z"', '"2612281434+0200"'),
+        (('"2612281234"', "47.3"),)),
+    Row("40", "T ::= SEQUENCE { a INTEGER, t GeneralizedTime }", {"a": 1, "t": "20261228123400.5Z"},
+        '{"a":1,"t":"20261228123400.5Z"}', ('{"a":1,"t":"20261228123400.50Z"}', '{"a":1,"t":"20261228123400,5+00"}'),
+        (('{"a":1,"t":"20261328123400Z"}', "46.3"),)),
+    Row("40", 'T ::= SEQUENCE { a INTEGER, t GeneralizedTime DEFAULT "2026122812" }', {"a": 1, "t": "2026122812"},
+        '{"a":1}', ('{"a":1,"t":"2026122812"}',)),  # a DEFAULT that is left out needs no text (27.3.4)
     # 36, 39: the sequence of X.680 36.5 and 44.5, whose descriptor is absent from every value (27.3.4).
     *(
         Row(clause, f"T ::= {kind}", {"identification": value, data: b"\x0a"},
@@ -736,27 +742,27 @@ ROWS = (
         {"p": {"v": 1}, "q": {"v": True}, "r": {"v": 2}}, '{"p":{"x":1},"q":{"v":true},"r":{"x":2}}', (), (),
         (("T/p.v", Name("x")),)),
     # 32 and 33: a name before a number says nothing, and X.660 has the few that stand alone.
-    Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8571, 1)), '"1.0.8571.1"', (
-        '"iso.standard.8571.application-context(1)"',
-        '"iso(1).standard(0).8571.anything-at-all(1)"',
-        '"iso.0.8571.1"',
-        '"1.standard.8571.1"',
-        '"other(1).name(0).x(8571).y(1)"',
+    Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8601, 1)), '"1.0.8601.1"', (
+        '"iso.standard.8601.calendar-date(1)"',
+        '"iso(1).standard(0).8601.anything-at-all(1)"',
+        '"iso.0.8601.1"',
+        '"1.standard.8601.1"',
+        '"other(1).name(0).x(8601).y(1)"',
     ), (
-        ('"iso.standard.8571.application-context"', "XMLObjectIdentifierValue"),
-        ('"iso.member.8571.1"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.x (1)"', "XMLObjectIdentifierValue"),
-        ('"iso. standard.8571.1"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.X(1)"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.x-(1)"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.x(01)"', "XMLObjectIdentifierValue"),
-        ('"iso.standard.8571.(1)"', "XMLObjectIdentifierValue"),
-        ('"iso standard 8571 1"', "XMLObjectIdentifierValue"),
-        ('"{1 0 8571 1}"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.calendar-date"', "XMLObjectIdentifierValue"),
+        ('"iso.member.8601.1"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.x (1)"', "XMLObjectIdentifierValue"),
+        ('"iso. standard.8601.1"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.X(1)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.x-(1)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.x(01)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8601.(1)"', "XMLObjectIdentifierValue"),
+        ('"iso standard 8601 1"', "XMLObjectIdentifierValue"),
+        ('"{1 0 8601 1}"', "XMLObjectIdentifierValue"),
         ('"iso.standard..1"', "XMLObjectIdentifierValue"),
         ('""', "XMLObjectIdentifierValue"),
         ('"iso"', "at least two components"),
-        ("[1,0,8571,1]", "a JSON string (32)"),
+        ("[1,0,8601,1]", "a JSON string (32)"),
     )),
     Row("32", "T ::= OBJECT IDENTIFIER", Oid((0, 0, 24, 660)), '"0.0.24.660"', (
         '"itu-t.recommendation.x.660"',
@@ -1177,13 +1183,15 @@ SCHEMAS = (
     Schema("6.6", "T ::= SEQUENCE { t T OPTIONAL, l SEQUENCE OF T }", (("T/l/*", Array()),)),
 )  # fmt: skip
 
-_UTC = "2612281234Z"  # which X.690 11.8 has with seconds alone
+_LOCAL = "202612281234"  # it does not say how far it is from UTC, and X.690 11.7.1 has UTC alone
 
 NO_SPELLING = (
-    NoSpelling("40", "T ::= UTCTime", f'"{_UTC}"', _UTC, "11.8"),
-    NoSpelling("40", "T ::= SEQUENCE { a INTEGER, t UTCTime }", f'{{"a":1,"t":"{_UTC}"}}', {"a": 1, "t": _UTC}, "11.8"),
-    NoSpelling("40", "T ::= SET OF GeneralizedTime", '["202612281234Z","20261228123456Z"]',
-               ["202612281234Z", "20261228123456Z"], "11.7"),
+    NoSpelling("40", "T ::= GeneralizedTime", f'"{_LOCAL}"', _LOCAL, "11.7.1"),
+    NoSpelling("40", "T ::= SEQUENCE { a INTEGER, t GeneralizedTime }", f'{{"a":1,"t":"{_LOCAL}"}}',
+               {"a": 1, "t": _LOCAL}, "11.7.1"),
+    NoSpelling("40", "T ::= SET OF GeneralizedTime", f'["{_LOCAL}","20261228123456Z"]',
+               [_LOCAL, "20261228123456Z"], "11.7.1"),
+    NoSpelling("40", "T ::= GeneralizedTime", '"9999123123-01"', "9999123123-01", "11.7.1"),  # in the year 10000
 )  # fmt: skip
 
 __all__ = ["LATER", "NO_SPELLING", "NO_VALUE", "ROWS", "SCHEMAS", "instructed", "types"]

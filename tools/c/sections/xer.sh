@@ -36,8 +36,8 @@ from bcir.asn1.xer import _CONTROL_ELEMENT
 
 # Documents that reach every branch of the scanner, plus the truncations one octet short of
 # each excluded construct -- the inputs where a bounds check that is off by one shows up.
-docs = ["<a>", "</a>", "<a/>", "<PersonnelRecord>", "</ChildInformation>", "<_XMLThing/>",
-        "<a >", "<a\t/>", "<nul/>", "<BIT_STRING>", "<x-y.z/>", "<!-- c -->",
+docs = ["<a>", "</a>", "<a/>", "<Loan>", "</Book>", "<_XMLThing/>",
+        "<a >", "<a\t/>", "<nul/>", "<BIT_STRING>", "<BIT_STRINGS>", "<x-y.z/>", "<x-y-/>", "<!-- c -->",
         "<![CDATA[x]]>", "<!DOCTYPE a>", "<?xml?>", '<a b="1">', "<a:b>", "<", "</",
         "<a", "<a/", "<!", "<!-", "<![CDATA", "<?", "<1a>", "<>", "< a>", "a",
         "<a><b/></a>", "  <a>x</a>", "<a\xc3\xa9>"]
@@ -47,16 +47,18 @@ for doc in docs:
         print(f"tag {raw.hex() or '-'} {pos}")
         print(f"space {raw.hex() or '-'} {pos}")
 
-strings = ["", "a", "a<b>&c", "\t\n\r", "John P Smith", "&&&", "é中\U0001f600",
+strings = ["", "a", "a<b>&c", "\t\n\r", "Ada K Lind", "&&&", "é中\U0001f600",
            "".join(chr(code) for code in sorted(_CONTROL_ELEMENT))]
 for text in strings:
     raw = text.encode()
     print(f"escape {raw.hex() or '-'}")
     print(f"unescape 1 {raw.hex() or '-'}")
     print(f"unescape 0 {raw.hex() or '-'}")
-for text in ("a&#233;b", "a&#xEE;b", "a&amp;b", "a&nbsp;b", "a<nul/>b", "a&#;b"):
+for text in ("a&#233;b", "a&#xEE;b", "a&amp;b", "a&nbsp;b", "a<nul/>b", "a&#;b", "a&#x110000;", "a&#0;"):
     print(f"unescape 1 {text.encode().hex()}")
     print(f"unescape 0 {text.encode().hex()}")
+for doc in ("<a>x&#65;</a><nul/>é<b c='1'/>", "<a><b> </b>\r\n</a>", "<a>\x01</a>", ""):
+    print(f"walk {doc.encode().hex() or '-'}")
 for raw in (b"\xc0\x80", b"\xe0\x80\x80", b"\xed\xa0\x80", b"\xf5\x80\x80\x80", b"\x80",
             b"\xc3", b"\xc3\xa9", b"\xf0\x9f\x98\x80"):
     for pos in range(len(raw) + 1):

@@ -75,7 +75,6 @@ import base64 as _base64
 import contextlib
 import contextvars
 import json
-import os.path
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -85,7 +84,7 @@ from enum import Enum
 from itertools import repeat
 
 from .admit import admits
-from .arcs import xml_arcs
+from .arcs import xml_arcs, xml_iri
 from .codec import NULL, Oid, RelativeOid, require_null
 from .constraints import (
     Except,
@@ -145,8 +144,10 @@ from .schema import (
 # X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
 from .schema import additions_violation
 from .schema import flat_components as _flatten, insertion_point
+from .spelling import Read, hold_spelling, or_mark
 from .tags import Asn1Error, Universal
 from .values import (
+    TIME_TYPES,
     BitString,
     base10_parts,
     base10_value,
@@ -154,8 +155,6 @@ from .values import (
     canonical_time,
     decimal_integer,
     dotted_arcs,
-    encode_generalizedtime,
-    encode_utctime,
     integer_text,
     oid_violation,
     padding_set,
@@ -607,25 +606,8 @@ class _Opts:
 
     rules: JerRules = JerRules.CANONICAL
     instructions: JerInstructions | None = None
-    #: Of a CANONICAL decode, and of the text that its document is held to (`_hold_spelling`).
-    read: "_Read | None" = field(default=None, compare=False)
-
-
-class _Read:
-    """What a decoder knows of a document beside the value, for the one canonical text of that."""
-
-    __slots__ = ("inside", "later", "refused")
-
-    def __init__(self) -> None:
-        #: The type and the value of what each open type and each string with a contents constraint
-        #: holds, and the JSON value that is its encoding, by the JSON value there and the type around
-        #: it (`id`). The value model has DER's octets in both, and those a SET OF's items in another
-        #: order than the document.
-        self.inside: dict[tuple[int, int], tuple[Asn1Type, object, object]] = {}
-        #: How many members and elements were written that a later version of their type names.
-        self.later = 0
-        #: Why each value of the document is refused that CANONICAL-JER does not write (`_or_mark`).
-        self.refused: list[Asn1Error] = []
+    #: Of a CANONICAL decode, and of the text that its document is held to (`spelling`).
+    read: Read | None = field(default=None, compare=False)
 
 
 #: §23.2 Table 2 — the four real values that are JSON strings rather than numbers.
@@ -750,7 +732,7 @@ def _encode(kind: Asn1Type, value, opts: "_Opts", node=None) -> str:
     if isinstance(kind, Primitive):
         if opts.read is None:
             return _encode_primitive(kind, value, opts)
-        return _or_mark(opts.read, _encode_primitive, kind, value, opts, node)
+        return or_mark(opts.read, _encode_primitive, kind, value, opts, node)
     if isinstance(kind, (Sequence, Set)):
         return _encode_components(kind, value, opts, node)
     if isinstance(kind, SequenceOf):
@@ -765,21 +747,6 @@ def _encode(kind: Asn1Type, value, opts: "_Opts", node=None) -> str:
     if isinstance(kind, Reference):  # a recursive definition: the shared resolve and bound
         return through("JER", kind, _encode, kind.resolved(), value, opts, node)
     raise Asn1Error(f"JER: no encoding for schema type {type(kind).__name__}")
-
-
-def _or_mark(read: _Read, write, *args) -> str:
-    """The text that `write` gives of a value in a document. One that it refuses is the document's fault
-    at that place: a mark stands there, which is in no JSON text (each control character in one is
-    escaped), so that the two differ there at the latest. What a string contains has none, since its
-    value is DER's octets, and what has those has a canonical text."""
-    try:
-        return write(*args)
-    except Asn1Error as error:
-        read.refused.append(error)
-        return f"{_MARK}{len(read.refused) - 1}{_MARK}"
-
-
-_MARK = "\0"
 
 
 def _encode_primitive(kind: Primitive, value, opts: "_Opts", node=None) -> str:
@@ -843,21 +810,11 @@ def _held_text(kind: Primitive, value) -> str:
 
 
 def _time_text(kind: Primitive, value, rules: JerRules) -> str:
-    """The notation of a `_TIME_STRINGS` value, held to its type; CANONICAL writes X.690 §11's
-    spelling of a UTCTime or a GeneralizedTime, as CANONICAL-PER does."""
-    universal, text = kind.universal, _held_text(kind, value)
-    if universal == Universal.DURATION:
-        return canonical_time(universal, text)
-    if rules is JerRules.CANONICAL and universal in _X690_SPELT:
-        return _X690_SPELT[universal](text).decode("ascii")
-    return text
-
-
-#: X.690 §11.8 and §11.7: the one spelling of each, and a refusal of any other.
-_X690_SPELT = {
-    Universal.UTC_TIME: encode_utctime,
-    Universal.GENERALIZED_TIME: encode_generalizedtime,
-}
+    """The notation of a `_TIME_STRINGS` value, held to its type: under CANONICAL what X.690 §11 writes of the time that
+    it names (`values.canonical_time`), and under BASIC the text of a UTCTime or a GeneralizedTime as it is."""
+    text, number = _held_text(kind, value), kind.universal
+    kept = rules is JerRules.BASIC and number in (Universal.UTC_TIME, Universal.GENERALIZED_TIME)
+    return text if kept or number not in TIME_TYPES else canonical_time(number, text)
 
 
 def _enumeration_identifier(kind: Primitive, value) -> str:
@@ -879,7 +836,7 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
         if number == value:
             return name
     raise Asn1Error(
-        f"{kind.name}: {value} names no enumeration item, and 22.1 gives an enumerated "
+        f"{kind.name}: {integer_text(value)} names no enumeration item, and 22.1 gives an enumerated "
         f"value no numeric spelling"
     )
 
@@ -1114,7 +1071,7 @@ def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
     if there:  # what this version does not name
         opts.read.later += len(there)
         members[at:at] = [
-            _or_mark(opts.read, lambda n, item: f"{_string(n)}:{_written(item)}", *member)
+            or_mark(opts.read, lambda n, item: f"{_string(n)}:{_written(item)}", *member)
             for member in there.items()
         ]
     return "{" + ",".join(members) + "}"
@@ -1188,7 +1145,7 @@ def _encode_array(kind, value, opts: "_Opts", node=None) -> str:
         elements.append("null" if text is None else text)
     for item in there[len(ordered) :]:
         opts.read.later += item is not None
-        elements.append(_or_mark(opts.read, _written, item))
+        elements.append(or_mark(opts.read, _written, item))
     if opts.rules is JerRules.CANONICAL:
         # §27.2.2: a sender may leave any number of `null`s out at the end. The canonical profile
         # leaves out each, a mandatory NULL's too, as it leaves out a component at its DEFAULT.
@@ -1575,7 +1532,10 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         )
 
     if universal in _TIME_STRINGS:  # §40
-        return _time_text(kind, _want(node, str, kind, "a JSON string", "40"), JerRules.BASIC)
+        text = _want(node, str, kind, "a JSON string", "40")
+        if universal not in TIME_TYPES:  # §34, §35
+            text = xml_iri(text)
+        return _time_text(kind, text, JerRules.BASIC)
 
     raise Asn1Error(f"JER: no decoding for UNIVERSAL {int(universal)} in this rail")
 
@@ -1623,9 +1583,9 @@ def _decode_contents(node, kind: Primitive, opts: "_Opts", inner):
 
 def _reader(node, kind, opts: "_Opts", inner):
     """What reads `inner`, the encoding of what the string or open type `kind` holds at `node`, as a
-    value of the type told it. A CANONICAL decode keeps note of it (`_Read.inside`)."""
+    value of the type told it. A CANONICAL decode keeps note of it (`Read.inside`)."""
 
-    def read(of: Asn1Type):
+    def read(of: Asn1Type, _references: tuple):
         value = _decode(inner, of, opts)
         if opts.read:
             opts.read.inside[id(node), id(kind)] = (of, value, inner)
@@ -2056,11 +2016,11 @@ def read_document(
     node = _parse(text)
     if _HALF.search(text):
         _hold_characters(node)
-    opts = _Opts(rules, instructions, _Read() if rules is JerRules.CANONICAL else None)
+    opts = _Opts(rules, instructions, Read() if rules is JerRules.CANONICAL else None)
 
     def hold(value) -> None:
         if opts.read:
-            _hold_spelling(_encode(kind, value, opts, node), text, opts.read)
+            hold_spelling("JER", "CANONICAL-JER", _encode(kind, value, opts, node), text, opts.read)
 
     return _decode(node, kind, opts), hold
 
@@ -2100,24 +2060,6 @@ def _written(node) -> str:
         else:
             out.append("null" if item is None else "true" if item else "false")
     return "".join(out)
-
-
-def _hold_spelling(again: str, text: str, read: _Read) -> None:
-    """Refuse the document `text` unless it is `again`, the canonical encoding of what was read from it,
-    at the first octet that is another one. The encoder is the definition: a check for each option that
-    the profile pins would be a second one, and drift from it."""
-    if again == text:
-        return
-    at = len(os.path.commonprefix((again, text)))
-    offset = len(text[:at].encode("utf-8"))
-    if again.startswith(_MARK, at):  # a value that CANONICAL-JER has no spelling of
-        raise Asn1Error(str(read.refused[int(again[at:].split(_MARK, 2)[1])]), offset)
-    start = max(at - 12, 0)
-    raise Asn1Error(
-        f"JER: CANONICAL-JER writes this value with {again[start : at + 28]!r} where the document "
-        f"has {text[start : at + 28]!r}",
-        offset,
-    )
 
 
 __all__ = [
