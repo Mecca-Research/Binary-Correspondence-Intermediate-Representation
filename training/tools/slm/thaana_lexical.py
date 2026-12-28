@@ -1,4 +1,4 @@
-"""Measure lexical depth for Thaana, NKo or Devanagari separately from the fixed k=3 study."""
+"""Measure lexical depth for Thaana, NKo, Devanagari or Bengali separately from the fixed k=3 study."""
 
 from __future__ import annotations
 
@@ -57,12 +57,14 @@ def measure(model, service, captures, queries, epoch, depths=(3, 4)):
             )
 
 
-def run(studies, out, *, nko=False, devanagari=False):
+def run(studies, out, *, nko=False, devanagari=False, bengali=False):
     torch.set_num_threads(1)
     model = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        if devanagari:
+        if bengali:
+            language, target, depths = "Bengali", rp.BENGALI, (3, 4, 8)
+        elif devanagari:
             language, target, depths = "Devanagari", rp.DEVANAGARI, (3, 4, 8)
         elif nko:
             language, target, depths = "NKo", rp.NKO, (3, 4, 8)
@@ -90,5 +92,8 @@ if __name__ == "__main__":
         "--devanagari", action="store_true", help="Measure k=3, 4 and 8 for the Devanagari panel"
     )
     target.add_argument("--nko", action="store_true", help="Measure k=3, 4 and 8 for the NKo panel")
+    target.add_argument(
+        "--bengali", action="store_true", help="Measure k=3, 4 and 8 for the Bengali panel"
+    )
     args = parser.parse_args()
-    run(args.studies, args.out, nko=args.nko, devanagari=args.devanagari)
+    run(args.studies, args.out, nko=args.nko, devanagari=args.devanagari, bengali=args.bengali)

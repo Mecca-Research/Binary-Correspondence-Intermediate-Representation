@@ -34,6 +34,7 @@ from bcir.hosted.training.unicode_profiles import (
     THAANA,
     NKO,
     DEVANAGARI,
+    BENGALI,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

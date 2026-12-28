@@ -271,6 +271,9 @@ if answer.status == "ambiguous":
   [Devanagari notices](devanagari_notices.py) match `क़` and `क़` and cite
   the exact source spelling. Removing nukta or virama changes the key.
   Danda and double danda end segments before whitespace and stay in the citation.
+  [Bengali notices](bengali_notices.py) match the two equivalent spellings
+  of each split vowel and distinguish O from AU. U+09FD separates terms
+  without ending a passage. Citations keep the captured vowel and nukta bytes.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

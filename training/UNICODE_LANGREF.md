@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Devanagari
+# Unicode database reference — UC-1a through UC-9 Bengali
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1405,6 +1405,38 @@ conjunct. The identifier policy separately rejects those controls.
 The [Devanagari study](tools/slm/UC9_DEVANAGARI.md) also checks danda
 and double danda boundaries, literal digits and two revisions of notices.
 
+## 14.10 UC-9 Bengali
+
+| Additional block | Records |
+|---|---:|
+| Bengali | 96 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-v1`
+for `g-cf3a5733856174bb`. Unicode 17 assigns 96 characters in U+0980–U+09FF,
+all with script Beng. The catalog has 5,531 records in global scalar order.
+The two DER tables contain 4,096 and 1,435 records in 730,503 bytes.
+
+U+09DC, U+09DD and U+09DF decompose into a base and U+09BC nukta in all
+four normalization forms. Both scalars in the NFC result for `ড়` refer
+to the same three bytes. The two-part vowel signs work in the other
+direction. U+09C7 followed by U+09BE composes to U+09CB (O), and U+09C7
+followed by U+09D7 composes to U+09CC (AU). Each resulting vowel keeps
+both original byte spans. For example, in `ক্ষৌ` the AU sign gets
+[9, 12) and [12, 15). Normalization moves nukta (class 7) before virama
+(class 9) and the sandhi mark (class 230).
+
+Under UAX #29 GB9c, `ক্ষ` forms one grapheme. All 37 consonants, including
+U+09F0 and U+09F1, occur as both the first and last scalar around virama.
+The checks cover every byte split, stacked conjuncts, joining controls
+and the independent khanda ta. U+09E6–U+09EF have decimal values zero
+through nine. U+09F4–U+09F9 retain their exact historical currency values
+of 1/16, 1/8, 3/16, 1/4, 3/4 and 16.
+
+Strict IDNA maps `বাংলা.example` to `xn--54b7fta0cc.example`. The
+[Bengali study](tools/slm/UC9_BENGALI.md) checks two revisions of
+notices and cites original bytes even when a query uses another
+canonically equivalent spelling.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1487,5 +1519,7 @@ table pins and category projection replay. Use trusted local inputs.
 | nko-notices | Tone order, punctuation, literal digits, ambiguity, changed facts, access denials and cited bytes |
 | devanagari | Three blocks, composition exclusions, nukta order, GB9c, joining controls, IDNA, feature pins and DER pages |
 | devanagari-notices | Canonical spellings, danda boundaries, virama and digit distinctions, changed facts and cited bytes |
+| bengali | Bengali script, numeric values, two-part vowels, nukta exclusions, GB9c, IDNA, feature pins and DER pages |
+| bengali-notices | Literal nukta, vowel and digit distinctions, abbreviations, changed facts, access denials and original bytes |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

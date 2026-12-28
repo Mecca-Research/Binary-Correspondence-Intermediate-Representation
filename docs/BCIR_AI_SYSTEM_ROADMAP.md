@@ -112,7 +112,9 @@ tests logical UTF-8 ranges and access denials across nine bindings.
 [NKo](../training/tools/slm/UC9_NKO.md) checks RTL digits and tone order
 across ten bindings. [Devanagari](../training/tools/slm/UC9_DEVANAGARI.md)
 checks conjuncts and logical source bytes across eleven bindings.
-Bengali comes next. Cross-service epoch binding
+[Bengali](../training/tools/slm/UC9_BENGALI.md) checks two-part vowel signs,
+conjuncts and cited spans across twelve bindings. Gurmukhi comes next.
+Cross-service epoch binding
 remains open for AIS-1.
 
 A **knowledge epoch** is one DER record binding the generations that every result in it read:
