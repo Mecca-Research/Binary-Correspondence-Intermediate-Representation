@@ -10,7 +10,9 @@
   "bcir.tests.test_c_xer:test_the_escaper_agrees_character_for_character",
   "bcir.tests.test_c_xer:test_a_character_without_a_place_in_a_document_is_refused_on_both_rails",
   "bcir.tests.test_c_xer:test_the_utf8_decoder_refuses_what_is_not_a_character",
-  "bcir.tests.test_c_xer:test_white_space_is_four_characters"
+  "bcir.tests.test_c_xer:test_white_space_is_four_characters",
+  "bcir.tests.test_c_xer:test_the_fuzzer_sees_a_read_past_the_end_of_a_document",
+  "bcir.tests.test_c_xer:test_a_text_that_ends_too_early_is_told_from_a_wrong_one"
  ],
  "faults": [
   {
@@ -250,6 +252,48 @@
    "path": "runtime/c/bcir_xer.c",
    "old": "        if (name == 0) continue;\n",
    "new": "        if (name == 0) { name = \"tab\"; }\n"
+  },
+  {
+   "label": "XN-35 the > of an empty element looked for behind the document",
+   "expects": "test_the_fuzzer_sees_a_read_past_the_end_of_a_document",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (cursor + 1 >= len) return BCIR_XER_TRUNCATED;\n",
+   "new": ""
+  },
+  {
+   "label": "XN-36 the fuzzer's document in a block that is longer",
+   "expects": "test_the_fuzzer_sees_a_read_past_the_end_of_a_document",
+   "path": "runtime/c/fuzz_xer.c",
+   "old": "  buffer = (char *)malloc(len);\n",
+   "new": "  buffer = (char *)malloc(len + 1);\n"
+  },
+  {
+   "label": "XN-37 a reference that is cut taken for a wrong one",
+   "expects": "test_a_text_that_ends_too_early_is_told_from_a_wrong_one",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "      return is_cut(data, len, pos, \"&amp;\") || is_cut(data, len, pos, \"&lt;\") ||\n",
+   "new": "      return is_cut(data, len, pos, \"&lt;\") ||\n"
+  },
+  {
+   "label": "XN-38 a control character's element that is cut taken for a wrong one",
+   "expects": "test_a_text_that_ends_too_early_is_told_from_a_wrong_one",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "      return cut ? BCIR_XER_TRUNCATED : BCIR_XER_MALFORMED;\n",
+   "new": "      return BCIR_XER_MALFORMED;\n"
+  },
+  {
+   "label": "XN-39 a control character's name without its end taken for a wrong one",
+   "expects": "test_a_text_that_ends_too_early_is_told_from_a_wrong_one",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "          if (is_cut(data, len, pos + 1 + name_len, \"/>\")) cut = 1;\n",
+   "new": ""
+  },
+  {
+   "label": "XN-40 a wrong text taken for one that is cut",
+   "expects": "test_a_text_that_ends_too_early_is_told_from_a_wrong_one",
+   "path": "runtime/c/bcir_xer.c",
+   "old": "    if (text[at] == '\\0' || data[pos + at] != text[at]) return 0;\n",
+   "new": "    if (text[at] == '\\0') return 0;\n"
   }
  ]
 }

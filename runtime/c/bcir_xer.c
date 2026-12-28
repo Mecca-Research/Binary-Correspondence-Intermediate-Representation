@@ -303,6 +303,17 @@ static int matches(const char *data, size_t len, size_t pos, const char *text) {
   return 1;
 }
 
+/* Whether the data ends within `text`, which begins at `pos`: what is there is the beginning of
+ * `text`, or nothing, and not the whole of it. */
+static int is_cut(const char *data, size_t len, size_t pos, const char *text) {
+  size_t at = 0;
+  while (pos + at < len) {
+    if (text[at] == '\0' || data[pos + at] != text[at]) return 0;
+    at++;
+  }
+  return text[at] != '\0';
+}
+
 bcir_xer_status bcir_xer_unescape(const char *data, size_t len, int allow_numeric,
                                   uint8_t *out, size_t cap, size_t *written) {
   size_t pos = 0;
@@ -324,21 +335,26 @@ bcir_xer_status bcir_xer_unescape(const char *data, size_t len, int allow_numeri
       /* 12.15.5: the element of a control character, which has no white-space in it. Any other
        * is no part of a string. */
       size_t code;
+      int cut = 0;
       for (code = 0; code < 32u; code++) {
         const char *name = kControlElement[code];
         size_t name_len = 0;
         if (name == 0) continue;
         while (name[name_len] != '\0') name_len++;
-        if (matches(data, len, pos + 1, name) &&
-            matches(data, len, pos + 1 + name_len, "/>")) {
-          put_scalar(out, cap, &produced, &over, (uint32_t)code);
-          pos += name_len + 3;
-          break;
+        if (is_cut(data, len, pos + 1, name)) {
+          cut = 1;
+        } else if (matches(data, len, pos + 1, name)) {
+          if (is_cut(data, len, pos + 1 + name_len, "/>")) cut = 1;
+          if (matches(data, len, pos + 1 + name_len, "/>")) {
+            put_scalar(out, cap, &produced, &over, (uint32_t)code);
+            pos += name_len + 3;
+            break;
+          }
         }
       }
       if (code < 32u) continue;
       *written = produced;
-      return BCIR_XER_MALFORMED;
+      return cut ? BCIR_XER_TRUNCATED : BCIR_XER_MALFORMED;
     }
     if (c != '&') {
       uint32_t code = 0;
@@ -419,7 +435,10 @@ bcir_xer_status bcir_xer_unescape(const char *data, size_t len, int allow_numeri
     } else {
       /* There are no other entities (12.15.4), and so none that could expand into more. */
       *written = produced;
-      return BCIR_XER_MALFORMED;
+      return is_cut(data, len, pos, "&amp;") || is_cut(data, len, pos, "&lt;") ||
+                     is_cut(data, len, pos, "&gt;")
+                 ? BCIR_XER_TRUNCATED
+                 : BCIR_XER_MALFORMED;
     }
   }
   *written = produced;

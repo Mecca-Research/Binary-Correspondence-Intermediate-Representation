@@ -27,8 +27,10 @@
  *
  * TRUST BOUNDARY. The contract is total: for ANY (data, len) and ANY offset, every entry
  * point returns a bcir_xer_status and never reads outside [data, data + len) nor writes
- * outside the caller's output buffer. A construct that runs past the end is
- * BCIR_XER_TRUNCATED, not a read.
+ * outside the caller's output buffer. What ends too early, and could be read if more octets
+ * followed, is BCIR_XER_TRUNCATED: a tag, a character by its reference or by its element, a
+ * UTF-8 sequence. "<!" and "<?" alone are BCIR_XER_EXCLUDED already, whatever follows, and the
+ * reason that a cut "<!--" or "<![CDATA[" has is that of a document type declaration.
  *
  * Parity: bcir/tests/test_c_xer.py walks the same documents with this scanner and with the
  * Python rail's `scan_tag` and `_unescaped`, damaged ones among them, and compares every field.
@@ -45,11 +47,12 @@ extern "C" {
 
 typedef enum bcir_xer_status {
   BCIR_XER_OK = 0,
-  /* The construct runs past the end of the buffer. */
+  /* The data ends within a tag, an escape sequence or a UTF-8 sequence. */
   BCIR_XER_TRUNCATED = 1,
   /* Not a well-formed tag, escape sequence or UTF-8 sequence. */
   BCIR_XER_MALFORMED = 2,
-  /* Something of XML that X.693 leaves out; see bcir_xer_tag.excluded. */
+  /* Something of XML that X.693 leaves out: bcir_xer_tag.excluded says what, and in a string it
+   * is a numeric escape, which 9.1.3 deletes from CXER. */
   BCIR_XER_EXCLUDED = 3,
   /* A character with no `xmlcstring` spelling at all (X.680 12.15.1, 41.10 NOTE). */
   BCIR_XER_UNREPRESENTABLE = 4,
@@ -68,8 +71,7 @@ typedef enum bcir_xer_excluded {
   BCIR_XER_EXCL_CDATA = 3,      /* 8.1.2 */
   BCIR_XER_EXCL_DOCTYPE = 4,    /* 8.1.2 */
   BCIR_XER_EXCL_ATTRIBUTE = 5,  /* EXTENDED-XER clause 20 */
-  BCIR_XER_EXCL_NAMESPACE = 6,  /* EXTENDED-XER clause 29 */
-  BCIR_XER_EXCL_NUMERIC = 7     /* 9.1.3 deletes X.680 12.15.8's numeric escapes */
+  BCIR_XER_EXCL_NAMESPACE = 6   /* EXTENDED-XER clause 29 */
 } bcir_xer_excluded;
 
 typedef enum bcir_xer_tag_kind {

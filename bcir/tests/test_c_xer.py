@@ -8,7 +8,7 @@ scanner that ends a tag one octet late has lost its place in all that follows; t
 tags; and of what is refused, the octet and the reason.
 
 That it never reads or writes outside of its buffers, whatever the octets are, is the fuzzer's to show
-(`runtime/c/fuzz_xer.c`). Without a C compiler these tests say nothing.
+(`runtime/c/fuzz_xer.c`), and here that the fuzzer would see it. Without a C compiler these tests say nothing.
 """
 
 from __future__ import annotations
@@ -336,6 +336,115 @@ def test_a_character_without_a_place_in_a_document_is_refused_on_both_rails():
             except Asn1Error:
                 continue
             raise AssertionError(text)
+
+
+def test_a_text_that_ends_too_early_is_told_from_a_wrong_one():
+    """A string, or a tag, that is good and is cut at any octet is what it has until there, or is TRUNCATED: a reader may go
+    on where more octets come. What no octet more would make good is MALFORMED."""
+    texts = ["a&amp;b", "&lt;&gt;", "&#65;", "&#x1F600;", "\u00e9\u4e2d\U0001f600"]
+    texts += [escape_xmlcstring(chr(code)) for code in CONTROLS]
+    tags = ["<a>", "</a>", "<a/>", "<a-b />", "<_XML-a\t>", "</BIT_STRING\n>", "<T1 \r\n/>"]
+    wrong = [
+        "&am;",
+        "&amq",
+        "&b",
+        "&lte",
+        "<nux",
+        "<nul>",
+        "<nul/x",
+        "<nul ",
+        "<q",
+        "&#4x",
+        "&#x4g",
+    ]
+    cuts = [text.encode()[:at] for text in texts for at in range(len(text.encode()))]
+    ends = [tag.encode()[:at] for tag in tags for at in range(1, len(tag))]
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = _build(tmp)
+        if binary is None:
+            return
+        answers = _run(binary, [f"unescape 1 {_hex(cut)}" for cut in cuts])
+        for cut, got in zip(cuts, answers):
+            try:
+                value = _string(parse(document(cut.decode())), _TEXT)
+            except (Asn1Error, UnicodeDecodeError):
+                assert got == "ERR 1", (cut, got)
+            else:
+                assert got == f"OK {_hex(value.encode())}", (cut, got)
+        assert sum(got == "ERR 1" for got in answers) > 100, answers
+        assert set(_run(binary, [f"tag {_hex(cut)} 0" for cut in ends])) == {"ERR 1"}, ends
+        answers = _run(binary, [f"unescape 1 {_hex(text.encode())}" for text in wrong])
+        assert set(answers) == {"ERR 2"}, list(zip(wrong, answers))
+
+
+#: What libFuzzer does with an input, for each line of hexadecimal digits.
+_ONE_BY_ONE = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+int main(void) {
+  static uint8_t data[4096];
+  static char line[8200];
+  while (fgets(line, sizeof line, stdin) != NULL) {
+    size_t n = 0;
+    unsigned octet;
+    while (n < sizeof data && sscanf(line + 2 * n, "%2x", &octet) == 1) data[n++] = (uint8_t)octet;
+    LLVMFuzzerTestOneInput(data, n);
+  }
+  return 0;
+}
+"""
+
+
+def test_the_fuzzer_sees_a_read_past_the_end_of_a_document():
+    """Every document that is cut, through the fuzzer's own entry with the sanitizers on: nothing is read behind it. And
+    where the scanner has lost the bound of one read, which no answer that it gives shows, that read is seen."""
+    from bcir.tests.test_gen_c import _sanitizing_compiler
+
+    flags = ("-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
+    cc = None if _CC is None else _sanitizing_compiler(flags)
+    if cc is None:
+        return
+    documents = [
+        "<a/>",
+        "</a>",
+        '<a b="1"/>',
+        "<a:b>",
+        "<_XMLa />",
+        "<BIT_STRING>",
+        "<!-- -->",
+        "<?xml?>",
+    ]
+    documents += ["<![CDATA[x]]>", "<a>&amp;&#65;&#x41;</a>", "<nul/>", "\u00e9\u4e2d\U0001f600"]
+    octets = [text.encode() for text in documents]
+    lines = [whole[:at].hex() for whole in octets for at in range(len(whole) + 1)]
+    with open(os.path.join(_C, "bcir_xer.c"), encoding="utf-8") as source:
+        text = source.read()
+    bound = "    if (cursor + 1 >= len) return BCIR_XER_TRUNCATED;\n"
+    assert text.count(bound) == 1
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in (
+            ("main.c", _ONE_BY_ONE),
+            ("whole.c", text),
+            ("lost.c", text.replace(bound, "")),
+        ):
+            with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="\n") as out:
+                out.write(body)
+        for unit in ("whole", "lost"):
+            binary = os.path.join(tmp, unit)
+            sources = [os.path.join(tmp, "main.c"), os.path.join(tmp, f"{unit}.c")]
+            command = [cc, "-std=c11", "-O1", *flags, "-I", _C, *sources]
+            command += [os.path.join(_C, "fuzz_xer.c"), "-o", binary]
+            built = subprocess.run(command, capture_output=True, text=True, timeout=300)
+            assert built.returncode == 0, built.stderr[-3000:]
+            ran = subprocess.run(
+                [binary], input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=300
+            )
+            if unit == "whole":
+                assert ran.returncode == 0, ran.stderr[:3000]
+            else:
+                assert "heap-buffer-overflow" in ran.stderr, (ran.returncode, ran.stderr[:3000])
 
 
 def test_the_utf8_decoder_refuses_what_is_not_a_character():

@@ -9,10 +9,12 @@
  * The offsets are derived FROM the input rather than fixed, so the fuzzer reaches the
  * interior of a document instead of only its first octet, and the escape/unescape pair is
  * driven with a deliberately UNDERSIZED output buffer as well as an ample one -- the
- * measure-then-write path is where an off-by-one would otherwise hide.
+ * measure-then-write path is where an off-by-one would otherwise hide. The input stands in a
+ * block of its own that ends where it does, so that a read of one octet more is a read out of it.
  *===----------------------------------------------------------------------===*/
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "bcir_xer.h"
 
@@ -65,19 +67,22 @@ static void walk(const char *data, size_t len) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-  static char buffer[SCRATCH];
   size_t len = size > SCRATCH ? SCRATCH : size;
+  char *buffer;
   size_t at;
 
-  for (at = 0; at < len; at++) buffer[at] = (char)data[at];
   if (len == 0) {
-    drive(buffer, 0, 0);
+    drive(0, 0, 0);
     return 0;
   }
+  buffer = (char *)malloc(len);
+  if (buffer == 0) return 0;
+  for (at = 0; at < len; at++) buffer[at] = (char)data[at];
   drive(buffer, len, 0);
   drive(buffer, len, (size_t)data[0] % (len + 1));
   drive(buffer, len, len);                          /* the at-end edge */
   drive(buffer, len, len + 1);                      /* and past it: must be INVALID */
   walk(buffer, len);
+  free(buffer);
   return 0;
 }
