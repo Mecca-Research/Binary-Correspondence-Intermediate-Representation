@@ -458,7 +458,8 @@ class Either(Place):
         ways = ", ".join(f"{one} {way.named()}" for one, way in self.ways.items())
         self.define(
             f"#ALTERNATIVES {{ {', '.join(f'{one} {way.cls}' for one, way in self.ways.items())} }}",
-            f"ENCODE STRUCTURE {{ {ways} STRUCTURED WITH {{ {lead}ALTERNATIVE DETERMINED BY field-to-be-set {self.which.using(name)} }} }}",
+            f"ENCODE STRUCTURE {{ {ways} STRUCTURED WITH {{ {lead}ALTERNATIVE DETERMINED BY field-to-be-set "
+            f"{self.which.using(name)} }} }}",
         )
 
     def value(self) -> tuple:

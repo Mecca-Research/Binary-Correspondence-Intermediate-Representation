@@ -232,15 +232,19 @@ class Planner:
 
     @staticmethod
     def _outermost(op: Op, encodings: Encodings) -> Whole:
+        found = encodings.objects.get(BUILT["#OUTER"])
+        if found is None:
+            return Whole(op, Outer(), op.complete)
         for _ in range(MAX_STEPS):
-            found = encodings.objects.get(BUILT["#OUTER"])
-            if found is None:
-                return Whole(op, Outer(), op.complete)
             found = found.base()
             body = found.body()
             if not isinstance(body, Applied):
                 return Whole(op, read(found).outer)
-            encodings = body.encodings
+            one, found = found, body.encodings.objects.get(BUILT["#OUTER"])
+            if found is None:
+                raise EcnError(
+                    f"{one}: the set that it applies has no object for #OUTER (X.692 17.3.4)"
+                )
         raise EcnError(
             "the object for #OUTER is defined by sets alone, without an end (X.692 17.1.4)"
         )
@@ -314,10 +318,7 @@ class Planner:
             alone = node.element is not None
             return self._by_set(node, body.encodings, name, component, inside, alone)
         if isinstance(body, Structured):
-            if inside is not None:
-                raise EcnError(
-                    f"{name}: {one} encodes the components as well, which have their own encodings here (X.692 17.5.3)"
-                )
+            assert inside is None  # no constructor has a structure of its own (17.1.6, 17.5.2)
             return self._structured(body, node, name, component)
         if isinstance(body, Differential):
             self._no_differential(body)
@@ -383,10 +384,7 @@ class Planner:
         tag, element, _ = pieces
         if node.element is None or (tag is None and element in (None, USE_SET)):
             return self._piece(element, node, encodings, name, component)
-        behind = _untagged(node)
-        if node.element is not behind:
-            raise EcnError(f"{name} has two tags, and an encoding for one (X.692 16.2.2, 17.5.12)")
-        op = self._piece(element, behind, encodings, name, component)
+        op = self._piece(element, node.element, encodings, name, component)
         if tag in (None, USE_SET) and isinstance(self._found(node, encodings), Standard):
             return self._beside_standard(node, encodings, op, name)
         return self._tagged(self._piece(tag, node, encodings, name, alone=True), op, name)
@@ -679,8 +677,6 @@ class Planner:
             seen.add((id(op), id(want)))
             for leaf in self._leaves(op):
                 if leaf.opened is None:
-                    if not leaf.place:
-                        raise EcnError(f"{leaf.name}: a reference leads into it (X.692 17.5.18)")
                     leaf.opened = self._opened(*leaf.place[:3], leaf.name, leaf.place[3], None)
             if self._todo:
                 return
@@ -779,13 +775,7 @@ class Planner:
                 out = made.result
             wanted = category
         else:
-            size = (
-                field.size.low
-                if field.size is not None and field.size.low == field.size.high
-                else 0
-            )
-            bounds = field.bounds
-            out = Kind(category, size=size if category == "bitstring" else 0)
+            bounds, out = field.bounds, Kind(category)
             if how.transforms:
                 known = (None, None) if bounds is None else (bounds.low, bounds.high)
                 made = chain(how.transforms, Source(out, known), reversible=False)
@@ -1372,9 +1362,13 @@ class Planner:
         lead to what may be without it. Its value has to be told by one component (22.1.3.5)."""
         found: list = []
         waiting: list = [(place, (), None, True)]
-        for _ in range(MAX_WALK):
-            if not waiting or len(found) > 1:
-                break
+        gone = 0
+        while waiting and len(found) < 2:
+            gone += 1
+            if gone > MAX_WALK:
+                raise EcnError(
+                    f"{name}: {place.cls} has more than {MAX_WALK} parts: a bound of BCIR's own"
+                )
             at, names, absent, plain = waiting.pop()
             if at.cls is cover:
                 found.append((names, absent) if plain else None)
@@ -1391,10 +1385,6 @@ class Planner:
                 below = at.beneath()
                 if below is not None:
                     waiting.append((below, names, absent, plain))
-        else:
-            raise EcnError(
-                f"{name}: {place.cls} has more than {MAX_WALK} parts: a bound of BCIR's own"
-            )
         if len(found) != 1 or found[0] is None:
             raise EcnError(
                 f"{name}: what {place.cls} replaces has to be one of its components, or of theirs, for BCIR to give it "

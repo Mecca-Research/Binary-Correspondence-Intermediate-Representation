@@ -4,9 +4,12 @@ The rows are in `asn1_x692_bits`; `test_asn1_x692` has the notation, the names a
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import re
 
+from bcir.asn1 import ecn_codec, ecn_plan, schema
+from bcir.asn1.codec import NULL
 from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_plan import Planner
 from bcir.asn1.ecn_spec import link
@@ -119,3 +122,68 @@ def test_a_damaged_encoding_is_that_of_another_value_or_refused():
                     free = "and what it tells is" in said or "none of its values" in said
                     free |= "DECODE AS IF" in row.text and "no option of" in said
                     assert free or said == f"taken: {value!r}", (row.clause, row.text, one, said)
+
+
+@contextlib.contextmanager
+def _at_most(module, bound: str, limit: int):
+    """A bound of the module as `limit`. The one that it has takes long to reach."""
+    before = getattr(module, bound)
+    setattr(module, bound, limit)
+    try:
+        yield
+    finally:
+        setattr(module, bound, before)
+
+
+def test_octets_are_whole_and_what_stands_behind_them_is_refused():
+    """25.3.5: a decoder of octets gives a value alone, so that only what is ignored in silence may follow it."""
+
+    def codec(outer: str) -> Codec:
+        objects = "load #Load ::= { ENCODING { ENCODING-SPACE SIZE 4 ENCODING positive-int } }"
+        text = f"#Load ::= #INT (0..15) {objects} outer #OUTER ::= {{ {outer} }}"
+        return _codec(rows.dock(text, "load | outer"))
+
+    assert codec("PADDING MULTIPLE OF nibble").bits(5) == "0101"
+    said = _refusal(codec("PADDING MULTIPLE OF nibble").encode, 5)
+    assert "the encoding has 4 bits, which are no whole octets" in said, said
+    for added in ("", "ADDED BITS DECODING signal-application", "ADDED BITS DECODING next-value"):
+        one = codec(f"PADDING MULTIPLE OF octet {added}")
+        assert one.encode(5) == b"\x50" and one.decode(b"\x50") == 5
+        assert one.read("0101" + "0" * 12) == (5, 8)
+        said = _refusal(one.decode, b"\x50\x00")
+        assert "8 bits stand behind the encoding (X.692 25.3.5)" in said, (added, said)
+    ignored = codec("PADDING MULTIPLE OF octet ADDED BITS DECODING silently-ignore")
+    assert ignored.decode(b"\x50\xff") == 5
+    said = _refusal(ignored.decode, b"")
+    assert "ends" in said or "longer than" in said, said
+
+
+def test_what_a_message_and_a_specification_cost_has_bounds():
+    """Elements that take no bits, encodings that are tried, options that are given up and structures that are put in the
+    place of others are counted, those of a message for the whole of it."""
+    listed = "#Load ::= #CONCATENATION { n #INT (0..255), l #SEQUENCE-OF { #NUL } } line #CONCATENATION ::= { ENCODING-SPACE } "
+    listed += "l {< REFERENCE:r >} #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
+    listed += "MULTIPLE OF repetitions DETERMINED BY field-to-be-set USING r } } load #Load ::= { ENCODE STRUCTURE { l { ENCODE "
+    listed += "STRUCTURE { STRUCTURED WITH l {< n >} } WITH PER-BASIC-UNALIGNED } STRUCTURED WITH line } WITH PER-BASIC-UNALIGNED }"
+    codec = _codec(rows.dock(listed, "load"))
+    with _at_most(schema, "MAX_EMPTY_ELEMENTS", 100):  # the list takes no bits either
+        value = {"n": 99, "l": [NULL] * 99}
+        assert codec.bits(value) == "01100011" and codec.read("01100011") == (value, 8)
+        said = _refusal(codec.read, "01100100")
+        assert "more than 100 list elements" in said, said
+    codec = _codec(rows.options())
+    with _at_most(ecn_codec, "MAX_CHOICES", 0):
+        assert codec.bits(3) == "01100000"
+        said = _refusal(codec.bits, 4)
+        assert "options are given up for others more than 0 times" in said, said
+    marked = f"load #BOOL ::= {{ {rows._MARKED} }}"
+    text = rows.swapped(f"#Load ::= #CONCATENATION {{ a #BOOL, b #BOOL }} {marked}")
+    for bound, enough, words in (
+        ("MAX_SWAPS", 2, "structures are put in the place of others"),
+        ("MAX_WALK", 4, "has more than 3 parts"),
+    ):
+        with _at_most(ecn_plan, bound, enough):
+            assert _codec.__wrapped__(text).bits({"a": True, "b": False}) == "10110000"
+        with _at_most(ecn_plan, bound, enough - 1):
+            said = _refusal(_codec.__wrapped__, text)
+            assert words in said and "a bound of BCIR's own" in said, (bound, said)
