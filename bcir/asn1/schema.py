@@ -37,7 +37,15 @@ from .codec import Strictness, from_tlv, require_null, to_tlv
 from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
-from .values import TIME_TYPES, BitString, padding_set, set_of_key, trimmed_bits, widened_bits
+from .values import (
+    TIME_TYPES,
+    BitString,
+    padding_set,
+    set_of_key,
+    trimmed_bits,
+    value_shown,
+    widened_bits,
+)
 
 #: How many times one value may pass through a recursive type reference, on every encoding
 #: rule and in both directions. A recursive type admits values of any depth; a codec that
@@ -69,11 +77,13 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
         _RECURSION_LEVEL.reset(token)
 
 
-#: How many list elements that take no bits of it one message may have. A NULL, an empty SEQUENCE and,
-#: in PER, any type of one value are encoded as nothing, so nothing a peer sends bounds how many of
-#: them it claims: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, and in PER a `SIZE (60000)`
-#: list of such lists is 3.6 billion elements in no bits at all. One bound for the whole message,
-#: since a bound on each list is multiplied by however many lists the message has.
+#: How many list elements, and in UNALIGNED PER characters of strings, that take no bits of it one message
+#: may have. A NULL, an empty SEQUENCE and, in PER, any type of one value, and in its UNALIGNED variant each
+#: character of an alphabet of one, are encoded as nothing, so nothing a peer sends bounds how many it claims:
+#: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, in PER a `SIZE (60000)` list of such lists is
+#: 3.6 billion elements in no bits at all, and `IA5String (FROM ("a"))` has 64K characters in an octet.
+#: One bound for the whole message, since a bound on each list is multiplied by however many lists the
+#: message has.
 MAX_EMPTY_ELEMENTS = 1 << 20
 
 _EMPTY_ELEMENTS = contextvars.ContextVar("bcir_asn1_empty_elements", default=None)
@@ -96,14 +106,15 @@ def in_message(fn, *args):
     return one_message(fn, *args) if _EMPTY_ELEMENTS.get() is None else fn(*args)
 
 
-def empty_element(rail: str, kind) -> None:
-    """Count one element of the list `kind` that took no bits, refused past MAX_EMPTY_ELEMENTS."""
+def empty_element(rail: str, kind, many: int = 1) -> None:
+    """Count `many` elements of the list, or characters of the string, `kind` that take no bits, refused
+    past MAX_EMPTY_ELEMENTS."""
     count = _EMPTY_ELEMENTS.get()
-    count[0] += 1
+    count[0] += many
     if count[0] > MAX_EMPTY_ELEMENTS:
         raise Asn1Error(
             f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
-            f"that take no bits, the bound this decoder keeps on them"
+            f"that take no bits, or characters that take none, the bound this decoder keeps on them"
         )
 
 
@@ -395,6 +406,7 @@ def additions_violation(
     later: bool = False,
     rule: "Carrier | None" = None,
     around: "Enclosing | None" = None,
+    left_out: "set[str] | None" = None,
 ) -> str | None:
     """Why the extension additions in `value` are those of no version of the SEQUENCE or SET `kind`,
     or None. Every rule asks it of the value an encoder is given and of the one a decoder returns.
@@ -409,7 +421,10 @@ def additions_violation(
     An addition is there when it has a value other than its DEFAULT -- PER's §19.5 reading
     (`_supplied`), and the one a decoder can apply to its finished value, since a DEFAULT it fills
     in, the component's own object, never counts. `rule` is as in `holds_default`, and `around` what
-    is around `kind`, for the types that the components there tell."""
+    is around `kind`, for the types that the components there tell.
+
+    `left_out` is given the names of those that were asked about and are at their DEFAULT: an encoder
+    writes none of them, and asks about none again."""
     if not isinstance(value, dict):
         return None
     lacking = None  # the first mandatory addition to a SEQUENCE the value is without
@@ -428,6 +443,8 @@ def additions_violation(
                     continue
                 told = _all_told(kind, value, rule, around) if told is None else told
                 if holds_default(member, told[member.name], rule):
+                    if left_out is not None:
+                        left_out.add(member.name)
                     continue
                 if lacking is not None:
                     return (
@@ -601,7 +618,7 @@ def holds_default(comp: "Component", value, rule: "Carrier | None" = None) -> bo
     canonical text rules each ask before omitting a component: the one predicate for it (laws.md
     L14). DER is canonical, so two values are one exactly when their DER is one. `rule` is the one
     that the octets in `value` are of, an open type's and a string's contents, where that is not DER,
-    of which they are in the DEFAULT.
+    of which they are in the DEFAULT; and None for a value that is `comparable` as it is.
 
     Comparing the Python objects answered it wrongly both ways, and each wrong answer was DER this
     module's own strict decoder refuses (X.690 11.5), or a value lost. Unequal objects that are one
@@ -1216,29 +1233,22 @@ def enumerator_violation(kind: "Primitive", value: int) -> str | None:
         return None
     if value in kind.told("root numbers", lambda: frozenset(n for _name, n in kind.enumeration)):
         return None
-    return f"{kind.name}: {value} names none of its enumerators (X.680 20)"
+    return f"{kind.name}: {value_shown(value)} names none of its enumerators (X.680 20)"
 
 
-def settled_bits(kind: "Primitive", value, canonical: str | None = None):
+def settled_bits(kind: "Primitive", value):
     """The value that stands for every one a BIT STRING with a NamedBitList has that differs from
     it in trailing 0 bits alone: the shortest its SIZE allows. PER writes that one (X.691 16.2,
     16.3), and a DER decoder, which reads none of those bits, hands it back (X.690 11.2.2 NOTE 1);
-    every rail reads it, so one value is one value whichever rule carried it. A value of any other
-    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse.
-    `canonical` names the rule a decoder reads under, which writes that value and no other: read
-    under one, any other is a second spelling, and refused."""
+    every rail reads it, so one value is one value whichever rule carried it. (What PER carried from
+    another version of the type keeps that one's bits: `per._decode_bits`.) A value of any other
+    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse."""
     if not (kind.named_bits and isinstance(value, BitString)) or padding_set(value):
         return value
     from .constraints import size_carrying
 
     short = trimmed_bits(value)
-    settled = widened_bits(short, size_carrying(kind.constraint, short.bit_length))
-    if canonical and settled != value:
-        raise Asn1Error(
-            f"{kind.name}: {value.bit_length} bits, and {canonical} carries a BIT STRING with a "
-            f"NamedBitList in the {settled.bit_length} that hold its value within its SIZE"
-        )
-    return settled
+    return widened_bits(short, size_carrying(kind.constraint, short.bit_length))
 
 
 #: The two types whose value is the `str` of an IRI's path (X.680 34.3, 35.3), which only the
@@ -1558,8 +1568,8 @@ class Sequence(Asn1Type):
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        value = placed(self, value, DER)
-        violation = additions_violation(self, value)
+        value, left_out = placed(self, value, DER), set()
+        violation = additions_violation(self, value, left_out=left_out)
         violation = violation or _external_violation(self, value)
         if violation:
             raise Asn1Error(violation)
@@ -1569,6 +1579,8 @@ class Sequence(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
+            if comp.name in left_out:
+                continue
             child = _component_der(comp, value[comp.name])
             if child is not None:
                 children.append(child)
@@ -1728,8 +1740,8 @@ class Set(Asn1Type):
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        value = placed(self, value, DER)
-        violation = additions_violation(self, value)
+        value, left_out = placed(self, value, DER), set()
+        violation = additions_violation(self, value, left_out=left_out)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -1738,6 +1750,8 @@ class Set(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
+            if comp.name in left_out:
+                continue
             child = _component_der(comp, value[comp.name])
             if child is not None:
                 children.append(child)
@@ -1933,6 +1947,10 @@ class Carrier(NamedTuple):
     #: Of a rule whose text has the name of its type (X.693 8.3.1): the rule for a type that is written as this
     #: type reference (`Primitive.reference`).
     called: "Callable[[str], Carrier] | None" = None
+    #: Of a rule whose encoding is no whole number of octets where a BIT STRING contains it (X.691 11.1.3.2):
+    #: the bits of a value there, and the value of such bits.
+    encode_bits: "Callable[[Asn1Type, object], BitString] | None" = None
+    decode_bits: "Callable[[Asn1Type, BitString], object] | None" = None
 
 
 def _der_of(kind, value) -> bytes:
@@ -2614,19 +2632,25 @@ def _open_contents(kind: Primitive, value, around, rule: Carrier):
         read = value.read(kind.contains, (kind.reference,))
         inside = _open_beyond(kind.contains, read, around, rule)[0]
         value = _as_string(kind, rule.encode(kind.contains, inside))
-    octets = _whole_octets(value)
-    if own is None or octets is None:
+    if own is None:
         return value, None, _UNTOLD
     try:
-        _octets, typed, state = read_contents(kind, octets, around, own)
+        _given, typed, state = read_contents(kind, value, around, own)
     except Asn1Error:
         return value, None, _UNTOLD
     return value, typed, max(state, _READ)
 
 
-def read_contents(kind: Primitive, octets: bytes, around: Enclosing | None, own: Carrier):
-    """What `octets`, an encoding by `own` in a string with a contents constraint, hold: as `_open` has
+def read_contents(kind: Primitive, value, around: Enclosing | None, own: Carrier):
+    """What `value`, of a string with a contents constraint, holds, an encoding by `own`: as `_open` has
     it, with what the components `around` the string tell of it."""
+    if own.decode_bits is not None and kind.universal == Universal.BIT_STRING:
+        if not isinstance(value, BitString):
+            raise Asn1Error(f"{kind.name}: expected a BitString, got {type(value).__name__}")
+        return _open_beyond(kind.contains, own.decode_bits(kind.contains, value), around, own)
+    octets = _whole_octets(value)
+    if octets is None:
+        raise Asn1Error(f"{kind.name}: a CONTAINING string holds whole octets (X.682 11.4)")
     if own.read is None:
         return _open_beyond(kind.contains, own.decode(kind.contains, octets), around, own)
     value, hold = own.read(kind.contains, octets)
@@ -2640,7 +2664,7 @@ def _as_string(kind: Primitive, octets: bytes):
 
 
 def _whole_octets(value) -> bytes | None:
-    """The octets of a string that contains an encoding; None of bits that are no octets (11.4)."""
+    """The octets of a string that contains an encoding by a rule of octets; None of bits that are none."""
     if isinstance(value, BitString):
         return None if value.unused else value.octets
     return bytes(value) if isinstance(value, (bytes, bytearray)) else None
@@ -2737,13 +2761,12 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
             return value
         return value if told is None else Contained(as_contained(told, typed, rule, depth))
     if isinstance(kind, Primitive) and own_contents(kind):
-        own, octets = rule.contents or rule, _whole_octets(value)
-        if octets is not None:
-            try:
-                given = read_contents(kind, octets, around, own)[0]
-            except Asn1Error:
-                return value
-            return Contained(as_contained(kind.contains, given, own, depth, around=around))
+        own = rule.contents or rule
+        try:
+            given = read_contents(kind, value, around, own)[0]
+        except Asn1Error:
+            return value
+        return Contained(as_contained(kind.contains, given, own, depth, around=around))
     return value
 
 
@@ -2761,7 +2784,7 @@ def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
         own = rule.contents or rule
         if _levels(kind.contains).level is None:
             return Contained(as_contained(kind.contains, typed, own, depth, around=around))
-        inner = read_contents(kind, _whole_octets(given), around, own)[0]
+        inner = read_contents(kind, given, around, own)[0]
         return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))
     if isinstance(kind, (SequenceOf, SetOf)):
         return [_wrapped(kind.element, g, t, rule, depth, around) for g, t in zip(given, typed)]
@@ -2781,6 +2804,21 @@ def placed(kind, values, rule: Carrier):
     if not isinstance(values, dict) or not _plan(kind).held:
         return values
     return _place_in(kind, values, 0, None, rule, False)
+
+
+def comparable(kind, values: dict, rule: Carrier) -> dict:
+    """`placed`, for a rule that is not DER, with each component that has a DEFAULT as `holds_default` compares it
+    and the encoder then writes it: with the octets of `rule` for what a string in it contains. Those are
+    made here, once: made for the question and again to be written, they would be made 2^n times for n
+    strings that have a DEFAULT, each in the one before."""
+    values = out = placed(kind, values, rule)
+    for comp in flat_components(kind.components):
+        if comp.has_default and comp.name in values:
+            made = _place_all(comp.type, values[comp.name], rule)
+            if made is not values[comp.name]:
+                out = dict(values) if out is values else out
+                out[comp.name] = made
+    return out
 
 
 def _all_told(kind, values: dict, rule: Carrier | None, around: Enclosing | None) -> dict:
@@ -2994,7 +3032,7 @@ def _as_octets(kind: OpenType, given) -> bytes:
 
 def string_octets(kind: Primitive, value, rule: Carrier):
     """The value of a string that is given as `Contained`, what its contents constraint says it
-    contains: the octets of that by the rule the string is written with (X.682 11.4), or by the one
+    contains: the encoding of that by the rule the string is written with (X.682 11.4), or by the one
     after ENCODED BY (11.6). Any other `value` is the string's own."""
     if not isinstance(value, Contained):
         return value
@@ -3009,6 +3047,8 @@ def string_octets(kind: Primitive, value, rule: Carrier):
             f"{kind.name}: ENCODED BY {{{' '.join(map(str, kind.encoded_by))}}} is no encoding rule "
             f"of BCIR's: give the octets (X.682 11.6)"
         )
+    if own.encode_bits is not None and kind.universal == Universal.BIT_STRING:
+        return own.encode_bits(kind.contains, value.value)
     return _as_string(kind, (own.written or own.encode)(kind.contains, value.value))
 
 
@@ -3226,6 +3266,7 @@ __all__ = [
     "Set",
     "SetOf",
     "resolve",
+    "comparable",
     "holds_default",
     "selected_type",
     "settled_bits",

@@ -8,9 +8,10 @@
 `DIR` holds the corpus's fetched sources (`tools/asn1/corpus.py --sources DIR --fetch`). For each protocol
 of `PROTOCOLS`, `bcir.asn1.cgen` compiles every type of its modules for the rule that the specification
 names, BASIC-PER or BER, not its PDUs alone: a PDU carries its messages and their elements in open types, and
-an open type whose octets do not decode stays octets, so a wrong element would not show in the PDU. The C
-writes the canonical form, CANONICAL-PER or DER, and has two decoders: one of the rule that a peer writes by,
-and one of the canonical form alone. What is held, of every type that has a value and a codec:
+an open type whose octets do not decode stays octets, so a wrong element would not show in the PDU. A type
+that `cgen` does not compile is a finding. The C writes the canonical form, CANONICAL-PER or DER, and has two
+decoders: one of the rule that a peer writes by, and one of the canonical form alone. What is held, of every
+type that has a value:
 
 - **Out.** Random values (`bcir.asn1.generate`), given to the C encoder as C constants, are written as the
   oracle writes them. An open type is given as the value that it contains, and the encoder writes that.
@@ -24,8 +25,8 @@ and one of the canonical form alone. What is held, of every type that has a valu
   `bcir.tests.asn1_per_sender` writes them, within open types too), is read as that value; and by the decoder
   of the canonical form it is refused, or left in its open type as octets, as on the oracle.
 
-What is not held: a type that is a NULL, which no C value names; and a type whose table has no row to take a
-value from. What an OCTET STRING contains (X.682 11) is octets to the C, and its type is held on its own.
+What is not held: a type whose table has no row to take a value from. What an OCTET STRING contains (X.682 11)
+is octets to the C, and its type is held on its own.
 
 Each protocol has a line, with the number of its findings, and each of the first of them one of its own. The
 exit code is 1 when there is one, and 2 when the check could not run: no compiler, or no sources.
@@ -53,8 +54,8 @@ from bcir.asn1 import cgen, schema, tool  # noqa: E402
 from bcir.asn1.admit import violations  # noqa: E402
 from bcir.asn1.generate import GenerationRefused, random_value  # noqa: E402
 from bcir.asn1.length import encode_length  # noqa: E402
-from bcir.asn1.schema import Contained, as_contained, as_octets, resolve  # noqa: E402
-from bcir.asn1.tags import Asn1Error, Universal, encode_tag  # noqa: E402
+from bcir.asn1.schema import Contained, as_contained, as_octets  # noqa: E402
+from bcir.asn1.tags import Asn1Error, encode_tag  # noqa: E402
 from bcir.asn1.tlv import decode_one  # noqa: E402
 from bcir.frontends.asn1 import corpus as C  # noqa: E402
 from bcir.tests.asn1_per_sender import BEYOND, LEFT, Sender  # noqa: E402
@@ -116,7 +117,6 @@ class Row:
     respelled: int = 0
     source: int = 0
     seconds: float = 0.0
-    no_codec: list = dataclasses.field(default_factory=list)
     no_value: list = dataclasses.field(default_factory=list)
     findings: list = dataclasses.field(default_factory=list)
 
@@ -125,8 +125,7 @@ class Row:
             f"{self.name} {self.rule}: {self.types} types, {self.values} values in {self.octets} octets, "
             f"{self.opened} open types read as values, {self.respelled} spelled in another way, "
             f"{self.damaged} damaged ({self.read} read), {self.source >> 10} KB of C, {self.seconds:.0f} s; "
-            f"no codec: {len(self.no_codec)}; no value: {', '.join(self.no_value) or 0}; "
-            f"findings: {len(self.findings)}"
+            f"no value: {', '.join(self.no_value) or 0}; findings: {len(self.findings)}"
         )
 
 
@@ -536,15 +535,12 @@ class _Questions:
 
 def _held(row: Row, types: dict, cc: str, seeds: int, damaged: int, flags, damage, tamper) -> None:
     roots = []
-    for root, kind in types.items():
+    for root in types:
         try:
             cgen.CModel(types, [root], "t_", wide=True)
             roots.append(root)
         except Asn1Error as exc:
-            if getattr(resolve(kind), "universal", None) == Universal.NULL:
-                row.no_codec.append(root)
-            else:
-                row.findings.append(f"{root}: no codec: {exc}")
+            row.findings.append(f"{root}: no codec: {exc}")
     model = cgen.CModel(types, roots, "t_", wide=True)
     basic = row.rule != "ber"
     source = cgen.generate(

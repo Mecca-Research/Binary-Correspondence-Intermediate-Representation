@@ -1,0 +1,49 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_forms:_CC",
+  "bcir.tests.test_asn1_per_strictness:test_a_message_has_a_bound_on_characters_that_take_no_bits",
+  "bcir.tests.test_asn1_per_visibility:test_a_string_is_at_the_start_of_an_octet_where_its_greatest_size_says",
+  "bcir.tests.test_asn1_cgen_forms:test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper",
+  "bcir.tests.test_c_emit:test_the_plan_emitters_hold_a_character_to_the_effective_alphabet"
+ ],
+ "faults": [
+  {
+   "label": "PC1 PER's characters that take no bits uncounted",
+   "expects": "test_a_message_has_a_bound_on_characters_that_take_no_bits",
+   "path": "bcir/asn1/per.py",
+   "old": "            empty_element(\"PER\", kind, count)\n",
+   "new": "            empty_element(\"PER\", kind, 0)\n"
+  },
+  {
+   "label": "PC2 characters that take a bit each counted with those that take none",
+   "expects": "test_a_message_has_a_bound_on_characters_that_take_no_bits",
+   "path": "bcir/asn1/per.py",
+   "old": "        if not bits:  # an alphabet of one in UNALIGNED PER: the count is all there is of them\n",
+   "new": "        if bits < 2:  # an alphabet of one in UNALIGNED PER: the count is all there is of them\n"
+  },
+  {
+   "label": "PC3 no bits for a character of an alphabet of one in ALIGNED PER",
+   "expects": "test_a_string_is_at_the_start_of_an_octet_where_its_greatest_size_says",
+   "path": "bcir/asn1/per.py",
+   "old": ".bit_length() if variant is PerVariant.ALIGNED else fewest\n",
+   "new": ".bit_length() if fewest and variant is PerVariant.ALIGNED else fewest\n"
+  },
+  {
+   "label": "PC4 the same in the encode plan's C",
+   "expects": "test_the_plan_emitters_hold_a_character_to_the_effective_alphabet",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "  if (c->per_aligned) {\n    /* 30.5.2's",
+   "new": "  if (c->per_aligned && *bits) {\n    /* 30.5.2's"
+  },
+  {
+   "label": "PC5 the generated C's elements of such characters counted in ALIGNED PER with those that take no bits",
+   "expects": "test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            width, fixed, bits, _table, _renumbered = _str_shape(k, self.aligned)\n",
+   "new": "            width, fixed, bits, _table, _renumbered = _str_shape(k)\n"
+  }
+ ]
+}

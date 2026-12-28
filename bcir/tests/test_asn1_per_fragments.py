@@ -22,14 +22,18 @@ import os
 import subprocess
 import tempfile
 
-from bcir.asn1 import oer, per
-from bcir.asn1.codec import Oid, RelativeOid
+from bcir.asn1 import oer, per, tool
+from bcir.asn1.codec import NULL, Oid, RelativeOid
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_c_codecs import BOTH as _BOTH
+from bcir.tests.asn1_c_codecs import Codecs, compilers, no_warning, refuses, sanitized
 from bcir.tests.test_asn1_cgen import _CC
 from bcir.tests.test_gen_c import _sanitizing_compiler
+from bcir.toolchain import build_units
 
+_THOROUGH = os.environ.get("BCIR_THOROUGH") == "1"
 U, A = per.PerVariant.UNALIGNED, per.PerVariant.ALIGNED
 _16K = 16384
 #: Every count at which 11.9.3.6-11.9.3.8 change form, and one past each; 147457 is NOTE 2's.
@@ -116,12 +120,14 @@ _CASE = r"""static void run_@T@(const uint8_t *in, size_t n, const uint8_t *want
 """
 
 
-def _build(source: str, roots: list, *, wide: bool = False, tmp: str, sanitize: bool = False):
-    """The codecs of `roots` under UPER, APER and COER, and a runner of `(root, variant, PER octets,
-    COER octets or None)` cases that answers one line each."""
+def _build(
+    source: str, roots: list, *, tmp: str, sanitize: bool = False, cc=None, level="-O1", **how
+):
+    """The codecs of `roots` under UPER, APER and COER, `how` for `generate`, and a runner of `(root, variant, PER
+    octets, COER octets or None)` cases that answers one line each."""
     from bcir.asn1.cgen import APER, COER, UPER, generate
 
-    out = generate(_types(source), roots, prefix="t_", rules=[UPER, APER, COER], wide=wide)
+    out = generate(_types(source), roots, prefix="t_", rules=[UPER, APER, COER], **how)
     cases = "".join(_CASE.replace("@T@", r) for r in roots)
     calls = "".join(
         f'    if (!strcmp(argv[i], "{r}")) {{ known = 1; run_{r}(in, n, want, m, aligned); }}\n'
@@ -135,20 +141,19 @@ def _build(source: str, roots: list, *, wide: bool = False, tmp: str, sanitize: 
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     runtime = os.path.join(root, "runtime", "c")
     binary = os.path.join(tmp, "frag")
-    cc, extra = _CC, []
+    cc, extra = cc or _CC, []
     if sanitize:
         extra = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         cc = _sanitizing_compiler(tuple(extra))
         assert cc, (
             "no compiler here runs a program under ASan and UBSan; the thorough tier needs one"
         )
-    built = subprocess.run(
-        [cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", *extra, "-I", tmp, "-I", runtime,
+    build_units(
+        [cc, "-std=c11", level, "-Wall", "-Wextra", "-Werror", *extra, "-I", tmp, "-I", runtime,
          os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"),
          *(os.path.join(runtime, link) for link in out.links), "-o", binary],
-        capture_output=True, text=True, timeout=600,
+        "the generated C", timeout=600,
     )  # fmt: skip
-    assert built.returncode == 0, built.stderr[-3000:]
 
     def run(cases: list) -> list:
         argv = [binary]
@@ -171,21 +176,26 @@ def _build(source: str, roots: list, *, wide: bool = False, tmp: str, sanitize: 
     return run
 
 
-def _agree(source: str, values: dict, *, wide: bool = False, sanitize: bool = False):
-    """Every `{root: [value, ...]}` decoded and written back by the generated C under both variants
-    and COER, octet for octet the oracle's. Returns how many cases ran (0 without a compiler)."""
+def _cases(source: str, values: dict) -> list:
+    """Every `{root: [value, ...]}` as the oracle has it, under both variants and COER."""
+    types, cases = _types(source), []
+    for root, held in values.items():
+        for value in held:
+            coer = oer.encode_oer(types[root], value, rules=oer.OerRules.CANONICAL)
+            for variant in (U, A):
+                cases.append((root, variant, per.encode_per(types[root], value, variant=variant), coer))  # fmt: skip
+    return cases
+
+
+def _held(source: str, cases: list, **how) -> int:
+    """`cases` decoded and written back by the generated C, built as `how` says, octet for octet the oracle's. Returns
+    how many there are (0 without a compiler)."""
     if _CC is None:
         return 0
-    types = _types(source)
     with tempfile.TemporaryDirectory() as tmp:
-        run = _build(source, list(values), wide=wide, tmp=tmp, sanitize=sanitize)
-        cases = []
-        for root, held in values.items():
-            for value in held:
-                coer = oer.encode_oer(types[root], value, rules=oer.OerRules.CANONICAL)
-                for variant in (U, A):
-                    cases.append((root, variant, per.encode_per(types[root], value, variant=variant), coer))  # fmt: skip
-        lines = run(cases)
+        lines = _build(source, list(dict.fromkeys(case[0] for case in cases)), tmp=tmp, **how)(
+            cases
+        )
     bad = [
         (root, variant.name, len(octets), line)
         for (root, variant, octets, _), line in zip(cases, lines)
@@ -193,6 +203,11 @@ def _agree(source: str, values: dict, *, wide: bool = False, sanitize: bool = Fa
     ]
     assert not bad, bad[:6]
     return len(cases)
+
+
+def _agree(source: str, values: dict, **how) -> int:
+    """`_held` of `values`, {root: [value, ...]}."""
+    return 0 if _CC is None else _held(source, _cases(source, values), **how)
 
 
 # --- the headers -----------------------------------------------------------------------------------
@@ -226,6 +241,7 @@ _LISTS = _module(
 Ints ::= SEQUENCE OF INTEGER (0..1000)
 Free ::= SEQUENCE OF INTEGER
 Bits ::= SEQUENCE OF BOOLEAN
+Octets ::= OCTET STRING
 Item ::= SEQUENCE { id INTEGER (0..7), name UTF8String OPTIONAL, deep SEQUENCE OF BOOLEAN }
 Items ::= SEQUENCE OF Item
 Sized ::= SEQUENCE (SIZE (3..150000)) OF INTEGER (0..3)
@@ -294,6 +310,7 @@ Bit ::= SEQUENCE { b BOOLEAN, s BIT STRING (SIZE (65536)), end BOOLEAN }
 OctExt ::= SEQUENCE { b BOOLEAN, s OCTET STRING (SIZE (65536, ...)), end BOOLEAN }
 Arc ::= SEQUENCE { b BOOLEAN, o OBJECT IDENTIFIER, r RELATIVE-OID, end BOOLEAN }
 Big ::= SEQUENCE { b BOOLEAN, n INTEGER, end BOOLEAN }
+Raw ::= SEQUENCE { b BOOLEAN, o OCTET STRING, s BIT STRING, end BOOLEAN }
 Time ::= SEQUENCE { b BOOLEAN, t GeneralizedTime, end BOOLEAN }
 """
 )
@@ -326,6 +343,11 @@ def _string_values() -> dict:
             {"b": True, "n": n, "end": True}
             for n in (0, -1, 1 << 63, -(1 << (8 * 200)), 1 << (8 * _16K - 2), 1 << (8 * _16K - 1),
                       -(1 << (8 * 40000 + 3)))
+        ],
+        "Raw": [
+            {"b": True, "o": bytes(i * 3 & 0xFF for i in range(n)),
+             "s": BitString(bytes(i * 5 & 0xF8 for i in range(n)), 3 if n else 0), "end": True}
+            for n in (0, _16K // 8, _16K, 5 * _16K + 1)
         ],
         "Time": [
             {"b": True, "t": "20261222120000" + (("." + "123456789" * (n // 9) + "5") if n else "") + "Z",
@@ -365,6 +387,36 @@ def test_the_fragmented_codecs_are_clean_under_the_sanitizers():
     for source, values in ((_LISTS, lists), (_STRINGS, strings)):
         ran = _agree(source, values, wide=source is _STRINGS, sanitize=True)
         assert ran in (0, 2 * sum(len(v) for v in values.values()))
+
+
+def _by_every_compiler(source: str, values: dict, **how) -> None:
+    """The codecs of `source`, BASIC-PER's readers with them, built by gcc and by clang where they are here: neither
+    has a warning under -Wall and -Wextra, and what each makes of the C is the oracle's."""
+    cases = _cases(source, values) if _CC else []
+    for cc in compilers():
+        for level in ("-O0", "-O2", "-O3") if _THOROUGH else ("-O2",):
+            with no_warning():
+                assert _held(source, cases, basic=True, cc=cc, level=level, **how) > 0
+
+
+def test_no_compiler_warns_of_a_list_in_fragments():
+    """The library's loops over the pieces of a list, and those into an array of the caller's."""
+    lists = {
+        "Ints": [[i % 1001 for i in range(n)] for n in (5, 5 * _16K + 1)],
+        # what is behind the first fragment takes nothing of the arena, and is still put behind that fragment
+        "Items": [[{"id": 5, "deep": [True] * (i < 4 * _16K)} for i in range(5 * _16K + 1)]],
+        "Root": [[i % 256 for i in range(n)] for n in (20, _16K)],
+        "Set": [[i % 1000 for i in range(_16K + 1)]],
+    }
+    source = _LISTS.replace("END", "Set ::= SET OF INTEGER (0..100000)\nEND")
+    _by_every_compiler(source, lists, sinks={"Ints": "uint16_t", "Root": "uint8_t"})
+
+
+def test_no_compiler_warns_of_a_string_in_fragments():
+    """Those over octets, bits and characters."""
+    each = _string_values()
+    names = each if _THOROUGH else ("Bmp", "Few", "One", "Ext", "Oct", "Bit", "Raw", "Time")
+    _by_every_compiler(_STRINGS, {name: each[name][-1:] for name in names}, wide=True)
 
 
 # --- SET OF: one order over every fragment ---------------------------------------------------------
@@ -434,7 +486,11 @@ def test_a_misspelled_fragment_is_refused_by_the_oracle_and_the_codec():
         "two 16K fragments for one of 32K": ("Root", root(
             ("align", 0, 0), ("bits", 0xC1, 8), ("octets", body, 0), ("bits", 0xC1, 8),
             ("octets", body, 0), ("bits", 0, 8))),
-        "no blocks": ("Root", root(("align", 0, 0), ("bits", 0xC0, 8), ("bits", 0, 8))),
+        "no blocks": ("Root", root(("align", 0, 0), ("bits", 0xC0, 8), ("bits", 30, 8),
+                                   ("octets", body[:30], 0))),
+        "no blocks and nothing after them": ("Bits", lambda v: _bits(v, ("bits", 0xC0, 8))),
+        "no blocks of a string": ("Octets", lambda v: _bits(
+            v, ("bits", 0xC0, 8), ("bits", 30, 8), ("octets", body[:30], 0))),
         "five blocks": ("Root", root(("align", 0, 0), ("bits", 0xC5, 8), ("octets", body * 5, 0),
                                      ("bits", 0, 8))),
         "a fragment cut short": ("Root", root(("align", 0, 0), ("bits", 0xC1, 8),
@@ -465,16 +521,123 @@ def test_a_misspelled_fragment_is_refused_by_the_oracle_and_the_codec():
     if _CC is None:
         return
     with tempfile.TemporaryDirectory() as tmp:
-        lines = _build(_LISTS, ["Root", "Sized"], tmp=tmp)(runs + right)
+        lines = _build(_LISTS, ["Root", "Sized", "Bits", "Octets"], tmp=tmp)(runs + right)
     accepted = [w for w, line in zip(wanted, lines) if not line.startswith("ERR ")]
     assert not accepted, accepted
     assert lines[len(runs) :] == ["SAME -"] * 4
 
 
+def _bits_of(n: int) -> BitString:
+    return BitString(bytes(-(-n // 8)), -n % 8)
+
+
+#: A type whose SIZE allows 64K units and more; the type that has its fields without a SIZE, and a bit that says that
+#: the size is past the root, where it has a marker; a value of so many units; and sizes that are of the type and that
+#: are not, by that bit.
+_BOUNDED = (
+    ("OCTET STRING (SIZE (65536))", "OCTET STRING", None, bytes, (65536,), (0, 65535, 65537, 5 * _16K)),
+    ("OCTET STRING (SIZE (70000))", "OCTET STRING", None, bytes, (70000,), (_16K, 65536, 69999, 70001, 5 * _16K)),
+    ("OCTET STRING (SIZE (65536, ...))", "OCTET STRING", True, bytes, (0, 65535, 65537), (65536,)),
+    ("BIT STRING (SIZE (65536))", "BIT STRING", None, _bits_of, (65536,), (_16K, 65535, 65537)),
+    ("BIT STRING (SIZE (20000..70000))", "BIT STRING", None, _bits_of, (20000, 70000), (_16K, 19999, 70001)),
+    ("IA5String (SIZE (20000..70000))", "IA5String", None, "a".__mul__, (20000, 70000), (_16K, 19999, 70001)),
+    ("SEQUENCE (SIZE (20000..70000)) OF BOOLEAN", "SEQUENCE OF BOOLEAN", None, [True].__mul__, (20000, 70000), (_16K, 19999, 70001)),
+    ("SEQUENCE (SIZE (20000..70000, ...)) OF BOOLEAN", "SEQUENCE OF BOOLEAN", False, [True].__mul__, (20000, 70000), (_16K, 19999, 70001)),
+    ("SEQUENCE (SIZE (20000..70000, ...)) OF BOOLEAN", "SEQUENCE OF BOOLEAN", True, [True].__mul__, (_16K, 19999, 70001), (20000, 65536, 70000)),
+    ("SEQUENCE (SIZE (20000..70000, ...)) OF NULL", "SEQUENCE OF NULL", True, [NULL].__mul__, (19999, 70001), (20000, 65536)),
+)  # fmt: skip
+
+
+def test_a_size_is_held_over_every_fragment():
+    """16.11, 17.8, 20.4, 20.6 and 30.5.7 with 11.9.3.8: how many units a string or a list has, its last length alone
+    tells. An array of the caller's takes no other sizes."""
+    lines = [
+        "Into ::= SEQUENCE (SIZE (20000..70000)) OF INTEGER (0..3)  Loose ::= SEQUENCE OF INTEGER (0..3)"
+    ]
+    for at, (text, loose, past, *_) in enumerate(_BOUNDED):
+        more = "" if past is None else "past BOOLEAN, "
+        lines.append(f"B{at} ::= SEQUENCE {{ a BOOLEAN, v {text}, z BOOLEAN }}")
+        lines.append(f"L{at} ::= SEQUENCE {{ a BOOLEAN, {more}v {loose}, z BOOLEAN }}")
+    types, asks, wants = _types(_module("\n".join(lines))), [], []
+    for rule in ("uper", "aper"):
+        for at, (_, _, past, of, held, not_held) in enumerate(_BOUNDED):
+            for n in (*held, *not_held):
+                value = {"a": True, "v": of(n), "z": True} | (
+                    {} if past is None else {"past": past}
+                )
+                octets = tool.encode(types[f"L{at}"], value, rule)
+                assert refuses(types[f"B{at}"], octets, rule) == (n in not_held), (at, n, rule)
+                asks.append(("dec", rule, f"B{at}", octets))
+                wants.append("ERR 3" if n in not_held else f"OK {octets.hex()}")
+        for n in (_16K, 19999, 20000, 70001):
+            asks.append(("into", rule, "Into", tool.encode(types["Loose"], [2] * n, rule)))
+            wants.append("OK 20000 40000" if n == 20000 else "ERR 3")
+    if _CC is None:
+        return
+    roots = [f"B{at}" for at in range(len(_BOUNDED))] + ["Into"]
+    how = sanitized() if _THOROUGH else {"level": "-O0"}
+    codecs = Codecs(types, roots, ("uper", "aper"), sinks={"Into": "uint8_t"}, **how)
+    for ask, want, got in zip(asks, wants, codecs.ask(asks)):
+        assert got == want, (*ask[:3], len(ask[3]), got[:80], "and not", want[:80])
+
+
+def test_what_follows_a_list_in_fragments_stands_behind_its_last_bit():
+    """In ALIGNED PER each length of a list in fragments is at the start of an octet (11.9.3.8), and a number of a few bits
+    that follows the last element is not (11.5.7.1): 16385 TRUE, 0 and 1 end in 1, 00 and 000001."""
+    types = _types(
+        _module("""
+      List ::= SEQUENCE { v SEQUENCE OF BOOLEAN, x INTEGER (0..3), y INTEGER (0..63) }
+      Set ::= SEQUENCE { v SET OF INTEGER (0..7), x INTEGER (0..3), y INTEGER (0..63) }""")
+    )
+    asks, wants = [], []
+    lists = [("List", [True] * n) for n in (_16K - 1, _16K, _16K + 1, _16K + 2, 4 * _16K + 3)]
+    for root, v in (*lists, ("Set", sorted(i % 8 for i in range(_16K + 2)))):
+        for x, y in ((0, 1), (0, 0), (3, 63)):
+            for rule in ("uper", "aper"):
+                value = {"v": v, "x": x, "y": y}
+                octets = tool.encode(types[root], value, rule)
+                assert tool.decode(types[root], octets, rule) == value
+                if (root, len(v), x, y) == ("List", _16K + 1, 0, 1):
+                    assert octets.hex() == "c1" + "ff" * 2048 + "018080"
+                asks.append(("dec", rule, root, octets))
+                wants.append(f"OK {octets.hex()} {100 * x + y}")
+    if _CC is None:
+        return
+    probes = dict.fromkeys(("List", "Set"), "100u * v->x + v->y")
+    how = sanitized() if _THOROUGH else {"level": "-O0"}
+    codecs = Codecs(types, list(types), ("uper", "aper"), probes=probes, **how)
+    for ask, want, got in zip(asks, wants, codecs.ask(asks)):
+        assert got == want, (*ask[:3], got[:9], got[-12:], "and not", want[-12:])
+
+
+def test_a_version_passes_over_a_later_ones_addition_in_fragments():
+    """19.8 and 19.9 with 11.2 and 11.9.3.8: an open type of 16K octets and more, and what comes behind it."""
+    types = _types(
+        _module("""
+      Old ::= SEQUENCE { s SEQUENCE { a BOOLEAN, ..., b INTEGER OPTIONAL }, end INTEGER (0..255) }
+      New ::= SEQUENCE { s SEQUENCE { a BOOLEAN, ..., b INTEGER OPTIONAL, c OCTET STRING OPTIONAL,
+                                      d BOOLEAN OPTIONAL }, end INTEGER (0..255) }""")
+    )
+    asks, wants = [], []
+    for n in (_16K - 2, _16K, 3 * _16K + 5, 4 * _16K, 9 * _16K):
+        for rule in ("uper", "aper"):
+            known = {"s": {"a": True, "b": 300}, "end": 77}
+            sent = {"s": known["s"] | {"c": bytes(n), "d": True}, "end": 77}
+            octets = tool.encode(types["New"], sent, rule)
+            assert tool.decode(types["Old"], octets, rule) == known, (n, rule)
+            asks.append(("dec", rule, "Old", octets))
+            wants.append(f"OK {tool.encode(types['Old'], known, rule).hex()}")
+    if _CC is None:
+        return
+    how = sanitized() if _THOROUGH else {"level": "-O0"}
+    got = Codecs(types, ["Old"], ("uper", "aper"), **how).ask(asks)
+    assert got == wants, [line[:80] for line in got]
+
+
 def test_an_encoder_holds_a_one_character_alphabet_to_its_character():
-    """30.5.2: an alphabet of one character sends no bits, so a value outside it left no trace. The
-    generated encoder wrote `ab` as two characters of `FROM ("a")`, which reads back as `aa`; the
-    oracle refuses the value, and so does the C now."""
+    """30.5.2: in UNALIGNED PER an alphabet of one character sends no bits, so a value outside it left no
+    trace. The generated encoder wrote `ab` as two characters of `FROM ("a")`, which reads back as `aa`;
+    the oracle refuses the value, and so does the C now."""
     from bcir.asn1.cgen import UPER as CGEN_UPER
     from bcir.asn1.cgen import CModel, ValueWriter, generate
 

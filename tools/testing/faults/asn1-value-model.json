@@ -2,7 +2,8 @@
  "command": [
   "@python",
   "tools/testing/check_tests.py",
-  "bcir.tests.test_asn1_per_value_model:test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule"
+  "bcir.tests.test_asn1_per_value_model:test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+  "bcir.tests.test_asn1_per_value_model:test_a_number_of_thousands_of_digits_is_refused_as_any_other"
  ],
  "faults": [
   {
@@ -95,6 +96,90 @@
    "path": "bcir/asn1/xer.py",
    "old": "    for item, at in zip(require_items(kind, value), there):\n",
    "new": "    for item, at in zip(value, there):\n"
+  },
+  {
+   "label": "VM-14 a refusal's text fails on a number that Python does not write",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/values.py",
+   "old": "    except ValueError:\n        if isinstance(value, int):\n",
+   "new": "    except ZeroDivisionError:\n        if isinstance(value, int):\n"
+  },
+  {
+   "label": "VM-15 a refusal is as long as what it refuses",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/values.py",
+   "old": "return f\"{value!r:.{most}}\"",
+   "new": "return f\"{value!r}\""
+  },
+  {
+   "label": "VM-16 PER writes out a number that no enumerator has",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/per.py",
+   "old": "{value_shown(value)} is not an enumeration value",
+   "new": "{value} is not an enumeration value"
+  },
+  {
+   "label": "VM-17 PER writes out a number outside of the range",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/per.py",
+   "old": "{value_shown(value)} outside the constrained range",
+   "new": "{value} outside the constrained range"
+  },
+  {
+   "label": "VM-18 PER writes out a number below the least",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/per.py",
+   "old": "{value_shown(value)} is below the lower bound",
+   "new": "{value} is below the lower bound"
+  },
+  {
+   "label": "VM-19 PER writes out a number that is not the only one",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/per.py",
+   "old": "{value_shown(value)} is not the single permitted value",
+   "new": "{value} is not the single permitted value"
+  },
+  {
+   "label": "VM-20 PER's reader writes out a number whose bit in front is wrong",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/per.py",
+   "old": "{value_shown(value)} is outside {kind.name}'s root",
+   "new": "{value} is outside {kind.name}'s root"
+  },
+  {
+   "label": "VM-21 PER's reader writes out a number with an octet too many",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/per.py",
+   "old": "spells {value_shown(number)} in more",
+   "new": "spells {number} in more"
+  },
+  {
+   "label": "VM-22 PER's reader writes out an offset with an octet too many",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/per.py",
+   "old": "spells {value_shown(int.from_bytes(data, 'big'))} ",
+   "new": "spells {int.from_bytes(data, 'big')} "
+  },
+  {
+   "label": "VM-23 OER writes out a number outside of the range",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/oer.py",
+   "old": "{value_shown(value)} is outside {low}..{high}",
+   "new": "{value} is outside {low}..{high}"
+  },
+  {
+   "label": "VM-24 DER and OER write out a number that no enumerator has",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "{value_shown(value)} names none of its enumerators",
+   "new": "{value} names none of its enumerators"
+  },
+  {
+   "label": "VM-25 the checker writes out a number before it asks",
+   "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
+   "path": "bcir/asn1/admit.py",
+   "old": "self.within(kind, value, path, value_shown(value))",
+   "new": "self.within(kind, value, path, f\"{value!r:.80}\")"
   }
  ]
 }

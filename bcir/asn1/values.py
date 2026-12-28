@@ -1030,6 +1030,19 @@ def integer_text(value: int) -> str:
         ) from None
 
 
+def value_shown(value, most: int = 80) -> str:
+    """`value` as the text of a refusal has it, in at most `most` characters. A peer can send a number of more
+    digits than Python converts, and a refusal that fails while it is written is none (laws.md L1)."""
+    try:
+        return f"{value!r:.{most}}"
+    except ValueError:
+        if isinstance(value, int):
+            return f"a number of {value.bit_length()} bits"
+        return (
+            f"a {type(value).__name__} with a number of more than {MAX_DECIMAL_DIGITS} digits in it"
+        )
+
+
 def dotted_arcs(where: str, text: str) -> tuple[int, ...]:
     """The arcs of an object identifier written as numbers apart by full stops, for the encoders
     that take one so: each a number with no leading zero (X.680 12.26). `int` read `1.+2`, `1.1_0`
@@ -1267,6 +1280,11 @@ _GENTIME_BER = re.compile(r"\d{10}(\d\d(\d\d)?)?([.,]\d+)?(Z|[+-]\d\d(\d\d)?)?",
 _DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
 
+#: The first year of a DATE and a DATE-TIME: their setting is Year=Basic, 1582 to 9999, and an earlier year has another
+#: (X.680 38.4.1, 38.4.3, Table 6).
+_FIRST_BASIC_YEAR = 1582
+
+
 def _day_ok(year: int | None, month: int, day: int) -> bool:
     if not 1 <= month <= 12 or day < 1:
         return False
@@ -1357,15 +1375,20 @@ def time_violation(universal: int, text: str) -> str | None:
             _day_ok(int(yyyy), int(mo), int(dd))
             and int(hh) <= 23
             and (mi is None or int(mi) <= 59)
-            and (ss is None or int(ss) <= 59)
+            # The 60th is a leap second's (ISO 8601), whatever the hour and the minute; a UTCTime has none (47.3 b).
+            and (ss is None or int(ss) <= 60)
             and _zone_ok(zone)
         ):
             return f"{text!a} names no instant of the calendar (X.680 46.3)"
         return None
     if universal == Universal.DATE:
         m = _DATE.fullmatch(text)
-        if m is None or not _day_ok(int(m[1]), int(m[2]), int(m[3])):
-            return f"{text!a} is not a DATE (X.680 38.4.1, YYYY-MM-DD)"
+        if (
+            m is None
+            or int(m[1]) < _FIRST_BASIC_YEAR
+            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
+        ):
+            return f"{text!a} is not a DATE (X.680 38.4.1, YYYY-MM-DD from 1582 on)"
         return None
     if universal == Universal.TIME_OF_DAY:
         m = _TIME_OF_DAY.fullmatch(text)
@@ -1376,10 +1399,11 @@ def time_violation(universal: int, text: str) -> str | None:
         m = _DATE_TIME.fullmatch(text)
         if (
             m is None
+            or int(m[1]) < _FIRST_BASIC_YEAR
             or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
             or not _clock_ok(int(m[4]), int(m[5]), int(m[6]))
         ):
-            return f"{text!a} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss)"
+            return f"{text!a} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss from 1582 on)"
         return None
     if universal == Universal.DURATION:
         if len(text) > MAX_DECIMAL_DIGITS:
@@ -1458,8 +1482,9 @@ _INSTANTS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
 def _in_utc(universal: int, text: str) -> str:
     """X.690 §11.7 and §11.8: the instant that `text` names, one that `time_violation` has no fault to
     find with, by the clock of UTC, with its seconds, and with a fraction of them where that is not zero,
-    without a zero at its end. Midnight begins a day: no hour is the 24th (X.680 46.2, 47.3). A
-    GeneralizedTime that does not say how far its clock is from UTC (X.680 46.3 a) names none."""
+    without a zero at its end. Midnight begins a day: no hour is the 24th (X.680 46.2, 47.3). A leap second
+    is the 60th of its minute by every clock, and no second of the next. A GeneralizedTime that does not
+    say how far its clock is from UTC (X.680 46.3 a) names none."""
     utc = universal == Universal.UTC_TIME
     *clock, zone = (_UTC if utc else _GENERALIZED).fullmatch(text).groups()
     fraction = "" if utc else clock.pop() or ""
@@ -1476,18 +1501,19 @@ def _in_utc(universal: int, text: str) -> str:
         digits.append(str(left))
     fraction = "".join(reversed(digits)).rstrip("0")
     year, month, day, hours, minutes, seconds = (int(field or 0) for field in clock)
-    seconds += hours * 3600 + minutes * 60 + carry
+    minutes += hours * 60 + carry // 60
+    seconds += carry % 60
     if zone != "Z":  # UTC is the local time less what follows it (X.680 46.3 c, 47.3 c)
-        ahead = int(zone[1:3]) * 3600 + int(zone[3:] or 0) * 60
-        seconds += ahead if zone[0] == "-" else -ahead
-    step, seconds = divmod(seconds, 86400)  # to the day before, to none, or to the day after
+        ahead = int(zone[1:3]) * 60 + int(zone[3:] or 0)
+        minutes += ahead if zone[0] == "-" else -ahead
+    step, minutes = divmod(minutes, 1440)  # to the day before, to none, or to the day after
     if utc:
         year += 2000 if year < 50 else 1900
     year, month, day = _day_beside(year, month, day, step)
     if not 0 <= year <= 9999:
         raise Asn1Error(f"{text!a} is in UTC of a year that has not four digits (X.690 11.7.1)")
     out = f"{year % 100:02d}" if utc else f"{year:04d}"
-    out += f"{month:02d}{day:02d}{seconds // 3600:02d}{seconds // 60 % 60:02d}{seconds % 60:02d}"
+    out += f"{month:02d}{day:02d}{minutes // 60:02d}{minutes % 60:02d}{seconds:02d}"
     return out + (f".{fraction}Z" if fraction else "Z")
 
 
@@ -1627,6 +1653,7 @@ __all__ = [
     "duration_parts",
     "duration_text",
     "integer_text",
+    "value_shown",
     "iri_violation",
     "oid_violation",
     "string_violation",

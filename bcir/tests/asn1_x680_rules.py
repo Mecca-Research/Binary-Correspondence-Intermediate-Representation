@@ -1034,6 +1034,27 @@ S ::= SEQUENCE { identification [0] CHOICE {
             ("KLB ::= CLASS { &b B }\no KLB ::= {&b a}", "o.&b: 'a' is a value of A"),
         )
     ),
+    # Year=Basic is 1582 to 9999 (Table 6), and a GeneralizedTime alone of the two older types has a leap second
+    ("38.4.1", 'a DATE ::= "1582-01-01"\nb DATE ::= "9999-12-31"', None),
+    ("38.4.1", 'a DATE ::= "1581-12-31"', "'1581-12-31' is not a DATE"),
+    (
+        "38.4.3",
+        'a DATE-TIME ::= "1582-01-01T00:00:00"\nb DATE-TIME ::= "9999-12-31T24:00:00"',
+        None,
+    ),
+    ("38.4.3", 'a DATE-TIME ::= "1581-12-31T24:00:00"', "'1581-12-31T24:00:00' is not a DATE-TIME"),
+    (
+        "46.3",
+        'a GeneralizedTime ::= "20161231235960Z"\nb GeneralizedTime ::= "20260101120060.5+01"',
+        None,
+    ),
+    (
+        "46.3",
+        'a GeneralizedTime ::= "20161231235961Z"',
+        "names no instant of the calendar (X.680 46.3)",
+    ),
+    ("47.3", 'a UTCTime ::= "161231235959Z"', None),
+    ("47.3", 'a UTCTime ::= "161231235960Z"', "names no instant of the calendar (X.680 47.3)"),
 )
 
 #: What a constraint names is a value of the type it is applied to, in its extension root (X.680 50.8, 50.10, 50.11): the

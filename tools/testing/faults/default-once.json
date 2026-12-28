@@ -1,0 +1,61 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_canonical_bytes:test_a_part_is_encoded_once_however_deep_it_stands",
+  "bcir.tests.test_asn1_canonical_bytes:test_an_addition_behind_one_that_is_absent_is_compared_with_its_default_once",
+  "bcir.tests.test_asn1_per_basic:test_an_addition_at_its_default_is_not_sent_where_a_mandatory_one_before_it_is_absent",
+  "bcir.tests.test_asn1_x682_codecs:test_the_octets_of_a_string_at_its_default_are_the_schemas_by_every_rule"
+ ],
+ "faults": [
+  {
+   "label": "DO1 OER makes what a string contains to compare it, and again to write it",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/oer.py",
+   "old": "    value = comparable(kind, value, rule)\n",
+   "new": "    comparable(kind, value, rule)\n    value = comparable(kind, value, rule)\n"
+  },
+  {
+   "label": "DO2 PER makes what a string contains to compare it, and again to write it",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/per.py",
+   "old": "    value, left_out = comparable(kind, value, rule), set()\n",
+   "new": "    comparable(kind, value, rule)\n    value, left_out = comparable(kind, value, rule), set()\n"
+  },
+  {
+   "label": "DO3 DER asks twice of a SEQUENCE's addition behind an absent one",
+   "expects": "test_an_addition_behind_one_that_is_absent_is_compared_with_its_default_once",
+   "path": "bcir/asn1/schema.py",
+   "old": "        violation = additions_violation(self, value, left_out=left_out)\n        violation = violation or _external_violation(self, value)\n",
+   "new": "        violation = additions_violation(self, value)\n        violation = violation or _external_violation(self, value)\n"
+  },
+  {
+   "label": "DO4 DER asks twice of a SET's addition behind an absent one",
+   "expects": "test_an_addition_behind_one_that_is_absent_is_compared_with_its_default_once",
+   "path": "bcir/asn1/schema.py",
+   "old": "        violation = additions_violation(self, value, left_out=left_out)\n        if violation:\n",
+   "new": "        violation = additions_violation(self, value)\n        if violation:\n"
+  },
+  {
+   "label": "DO5 BASIC-PER sends an addition at its DEFAULT behind an absent one",
+   "expects": "test_an_addition_at_its_default_is_not_sent_where_a_mandatory_one_before_it_is_absent",
+   "path": "bcir/asn1/per.py",
+   "old": "    value = {name: held for name, held in value.items() if name not in left_out}\n",
+   "new": ""
+  },
+  {
+   "label": "DO6 a string is compared with its DEFAULT by what it contains, and not by its octets",
+   "expects": "test_the_octets_of_a_string_at_its_default_are_the_schemas_by_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "            made = _place_all(comp.type, values[comp.name], rule)\n",
+   "new": "            made = values[comp.name]\n"
+  },
+  {
+   "label": "DO7 a string is compared with its DEFAULT, and written, by the octets of DER",
+   "expects": "test_the_octets_of_a_string_at_its_default_are_the_schemas_by_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "            made = _place_all(comp.type, values[comp.name], rule)\n",
+   "new": "            made = _place_all(comp.type, values[comp.name], DER)\n"
+  }
+ ]
+}

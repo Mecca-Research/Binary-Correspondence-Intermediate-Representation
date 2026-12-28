@@ -156,9 +156,8 @@ _WORKED = (
     # 29: a DATE's year is an INTEGER with no bounds, its month and day an octet each; a DURATION is
     # eight OPTIONAL components, in the order years, months, weeks, days, ..., the fraction.
     ("29.2.3", "Da", "2010-01-31", "02 07da 01 1f"),
-    ("29.2.3", "Da", "0000-01-01", "01 00 01 01"),
+    ("29.2.3", "Da", "1582-01-01", "02 062e 01 01"),
     ("29.2.3", "Da", "9999-12-31", "02 270f 0c 1f"),
-    ("29.2.3", "Da", "0128-02-29", "02 0080 02 1d"),
     ("29.3.5", "To", "00:00:00", "00 00 00"),
     ("29.3.5", "To", "24:00:00", "18 00 00"),
     ("29.3.5", "To", "23:59:60", "17 3b 3c"),
@@ -203,6 +202,9 @@ _REFUSED = (
     ("29.2.3", "Da", "02 2710 01 01", "four digits"),
     ("29.2.3", "Da", "01 ff 01 01", "four digits"),
     ("29.2.3", "Da", "02 07e7 02 1d", "DATE"),
+    ("29.2.3", "Da", "02 062d 0c 1f", "from 1582 on"),  # a year of Year=Proleptic (X.680 Table 6)
+    ("29.2.3", "Da", "01 00 01 01", "from 1582 on"),
+    ("29.1.5", "Dt", "02 062d 0c 1f 18 00 00", "from 1582 on"),
     ("29.2.3", "Da", "02 07da 0d 01", "1..12"),
     ("29.3.5", "To", "18 00 01", "TIME-OF-DAY"),
     ("29.3.5", "To", "17 3c 00", "0..59"),

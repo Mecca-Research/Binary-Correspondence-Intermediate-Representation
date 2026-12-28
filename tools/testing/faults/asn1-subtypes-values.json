@@ -23,7 +23,7 @@
    "label": "SB-140 a value of a NULL not held to its constraint",
    "expects": "test_each_value_has_the_verdict_of_its_clause",
    "path": "bcir/asn1/admit.py",
-   "old": "        found = len(self.out)\n        self.within(kind, value, path, f\"{value!r:.80}\")\n",
+   "old": "        found = len(self.out)\n        self.within(kind, value, path, value_shown(value))\n",
    "new": "        found = len(self.out)\n        if u != Universal.NULL:\n            self.within(kind, value, path, f\"{value!r:.80}\")\n"
   },
   {

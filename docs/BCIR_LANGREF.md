@@ -1332,12 +1332,15 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
 - A restricted character string has the characters of its type and no others (X.680 §41). JER, XER and GSER
   could write any character, and write and read only those that the rules of octets have; the checker states
   the repertoires a second time, and a test holds the two together.
-- A time is the text X.680 §38, §46 and §47 give it. PER and OER send a DATE, TIME-OF-DAY, DATE-TIME
-  or DURATION as the numbers of X.691 §32 and X.696 §29. They refuse plain TIME by name, because its
-  form follows the property settings of X.680 §38, which BCIR does not model.
+- A time is the text X.680 §38, §46 and §47 give it. The years of a DATE and a DATE-TIME are 1582 to 9999
+  (§38.4.1, §38.4.3, Table 6). A GeneralizedTime has a leap second's 60, and a UTCTime ends at 59 (§46.3, §47.3).
+  PER and OER send a DATE, TIME-OF-DAY, DATE-TIME or DURATION as the numbers of X.691 §32 and X.696 §29. They
+  refuse plain TIME by name, because its form follows the property settings of X.680 §38, which BCIR does not
+  model.
 - Several texts name one time: an instant by any clock and to any accuracy (X.680 §46.3, §47.3), and a
   DURATION with a component of zero or without it, unless it is the last (§38.2.3). They are one value, in
-  a DEFAULT, a SET OF, a constraint, and the key of a table too. A canonical rule writes the text that
+  a DEFAULT, a SET OF, a constraint, and the key of a table too. A leap second is the 60th of its minute by
+  every clock, and no second of the next minute. A canonical rule writes the text that
   X.690 §11.7, §11.8 and §11.9 give it, whichever the value has, and reads no other
   (`values.canonical_time`). An encoder of BASIC-PER writes that text too (X.691 §10.6.5). The other basic
   rules and GSER keep the text of a GeneralizedTime and a UTCTime, and a decoder of a basic rule gives the
@@ -1396,6 +1399,15 @@ refuse any other:
   are zero;
 - an alternative that is an untagged CHOICE has no tag of its own, so the tag its value begins with
   is there twice, once for each CHOICE, and the two are the same (§20.1 NOTE 3).
+
+**What OER sees of a SIZE is one range**, from the shortest length that the constraint leaves to the longest
+(X.696 §8.2.8), and nothing of a SIZE with an extension marker (§8.2.2 g). PER sees a set of sizes, and the
+marker beside it (X.691 §10.3.10). Two things follow from the range:
+
+- a string has no length determinant where the range is one number (§13.2, §14.1, §27.2);
+- CANONICAL-OER sends a value of named bits in the fewest bits that lie in it (§31.6). With named bits `a`, `b`
+  and `c`, the value `{c}` of a type with `SIZE (2 | 5)` is `001` there, `02 05 20`, and PER sends five bits. A
+  reader has the five, which are a size of the type (X.690 §11.2.2 NOTE 1).
 
 **What JER leaves to the sender.** BCIR's JER is held to X.697 (02/2021) clause by clause by
 `bcir/tests/asn1_x697_rows.py`: for each rule a type, a value, its canonical text, other texts that a sender may
@@ -1538,7 +1550,8 @@ string, UTF-8, and why something else begins at a place. Its header says what it
 **Two bounds that are BCIR's own.** A tag number is at most 2^32 − 1 on every rule that writes tags,
 encoding and decoding. A PER or OER message has at most 2^20 list elements that take no bits
 (`schema.MAX_EMPTY_ELEMENTS`): seven octets can ask for 2^32 NULLs, and NULLs leave nothing in the
-message to run out of.
+message to run out of. In UNALIGNED PER the characters of an alphabet of one take none either (X.691
+§30.5.2), and count with them; in ALIGNED PER each takes one bit.
 
 ### 17.3 The front end and the object layer
 
@@ -1567,7 +1580,11 @@ their additions are two constraints. No codec reads the additions, and none refu
 the strength of either set:
 
 - PER encodes a value of the additions exactly as one beyond them, with the extension bit set
-  and against no bounds (X.691 §13.1); only the root and the marker are PER-visible.
+  and against no bounds (X.691 §13.1); only the root and the marker are PER-visible. The bit says
+  what is so: a value of the root behind a 1 is no encoding, nor is one past the root behind a 0,
+  though the root's form may have room for it, as that of `INTEGER (MIN..255, ...)` has for 256
+  (§13.2.4). BASIC-PER leaves a sender no choice here either. Of a root without a value, which
+  `INTEGER (3 ^ 4, ..., 3)` has, the bit is always 1.
 - OER sees no extensible constraint at all (X.696 §8.2.2 g), and BER/DER, XER and JER encode a
   value without consulting its value constraint.
 
@@ -1582,6 +1599,16 @@ another drops both halves of the one before it (X.680 §50.11, `without_extensio
 encoding rule sees the later one. A general constraint does not: X.682's three kinds are no subtype
 constraints, so `INTEGER (0..7, ...) (CONSTRAINED BY {})` is extensible still, and has its extension
 bit under PER (§50.11's NOTE; X.696 §8.2.3).
+
+**The generated C holds a value to the type that the constraint with the marker is applied to**, by its
+numbers, its sizes and its characters. A later version adds to the root only what that type has (X.680
+§50.7, §50.8), so no version of `INTEGER (0..255) (3, ...)`, a `uint8_t` in C, has 256, none of
+`OCTET STRING (SIZE (2..9)) (SIZE (4, ...))` has ten octets, and none of `UTF8String (FROM ("ab"))
+(FROM ("a", ...))` has a `c`. The C writes no such value under any rule, and refuses the octets that say
+one, whether or not the rule sees the constraint: COER sees no size but the only one of some strings, and
+PER none of a UTF8String. The same holds of a type without a marker. The oracle reads such a value, and
+leaves it to `admit.violations`. A number past the root goes through 64 bits with a sign under PER: one
+past 2^63 - 1, which an unsigned type of C can have, is a limit (`E_LIMIT`).
 
 **Which extension additions a value may have.** A value of `SEQUENCE { a INTEGER, ..., b
 INTEGER }` without `b` is a value of the version before `b` was added. X.691 §19.8 and X.696
@@ -1884,6 +1911,11 @@ further in or further out, and through the lists and strings that lie between.
 - **Octets are of the rule that the message is in**: PER's and OER's own, and BER's as they arrived,
   their outermost length alone written as DER writes it. XER, JER and GSER write the value itself, and
   a value read from their text has DER's octets there.
+- **UNALIGNED PER has bits in a BIT STRING.** An encoding there is not padded to an octet, and one of no
+  bits is a single 0 bit (X.691 §11.1.3.2): 5 in `BIT STRING (CONTAINING INTEGER (0..7))` is three bits,
+  and `03A0` with their number. An OCTET STRING has whole octets, and so has either string by every other
+  rule, ALIGNED PER included. The clause leaves a sender no choice, so a string with a bit more or less
+  holds no encoding of the type under BASIC-PER either.
 - **ENCODED BY** may name DER, BER, each variant of PER and OER, BASIC-XER, CXER, JER, or RFC 3641's
   GSER. Under any other object identifier the octets stay as they are, and an encoder refuses to make
   them from a value. A string that has ENCODED BY keeps the octets its sender gave it, whatever rule
@@ -1892,9 +1924,9 @@ further in or further out, and through the lists and strings that lie between.
   one whose rows have several types or none, since an extensible set may have objects that the module
   does not show. The binary rules and BASIC-XER carry those octets, and the other text rules refuse
   them by name.
-- **Octets in a string that are no encoding of what it should contain** are not refused by a decoder.
-  It gives them without a value beside them, and the checker reports them. JER and XER have the value
-  itself in their text, or the digits of a text of their own, and refuse any other octets.
+- **A string that is no encoding of what it should contain** is not refused by a decoder.
+  It gives it without a value beside it, and the checker reports it. JER and XER have the value
+  itself in their text, or the digits of a text of their own, and refuse any other.
 
 `admit.violations` holds a value to these constraints too, and is told the rule whose octets the
 value has in it (`rule`, DER's by default); a component that is left out is held to its relations at
@@ -1924,9 +1956,21 @@ that it has by itself, which begins at an octet boundary (X.691 11.1, 22.1). Ali
 element otherwise where it stands in a message, so on no rail are the bits compared as they stand
 there.
 
+**Named bits of another version.** A canonical rule has one encoding for a value, and its decoder takes no
+other. There is one exception, and only between versions of a type. CANONICAL-PER sends named bits in the
+fewest that the SIZE allows (X.691 §16.3), and the additions behind a marker in that SIZE differ from version
+to version (X.680 §7). So a decoder takes each number of bits that some version sends. The value has the bits
+that came, and is written again in the fewest that this version has. With `SIZE (4, ..., 1 | 2)` the value
+`{a}` may come in four bits, in two and in one, and is written in four. Three bits are refused: the sender
+of a size that is not ours has our additions too, and would have sent one. OER sees no SIZE with a marker, and
+DER has no 0 bits at the end, so neither needs this.
+
 **In the generated C** an open type is resolved by INTEGER components beside it, mandatory or
 OPTIONAL ones of the extension root. One that any other component tells is there as its octets. A
-DEFAULT is refused by name if an open type in it is told by a component outside of it.
+DEFAULT is refused by name if an open type in it is told by a component outside of it. A string with a
+contents constraint is there as the string it is: the caller makes what is in it, and reads it, with the
+codec of the type that it contains. For a root that a BIT STRING contains, in what a table has for an
+open type too, UPER has `encode_bits` and `decode_bits`, which give and take a number of bits.
 
 An encoder takes the elements of a SET OF in any order, and allocates nothing to sort them. COER's and
 PER's write a message in one pass if every set in it is given in the canonical order, as a decoder

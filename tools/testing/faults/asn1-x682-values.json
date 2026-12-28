@@ -187,8 +187,8 @@
    "label": "TV-21 a string that is no encoding of its type refused by the decoder",
    "expects": "test_a_text_in_a_string_is_held_to_its_rule_once_its_types_are_told",
    "path": "bcir/asn1/schema.py",
-   "old": "        _octets, typed, state = read_contents(kind, octets, around, own)\n    except Asn1Error:\n",
-   "new": "        _octets, typed, state = read_contents(kind, octets, around, own)\n    except ZeroDivisionError:\n"
+   "old": "        _given, typed, state = read_contents(kind, value, around, own)\n    except Asn1Error:\n",
+   "new": "        _given, typed, state = read_contents(kind, value, around, own)\n    except ZeroDivisionError:\n"
   },
   {
    "label": "TV-22 bits that end within an octet read as an encoding",
@@ -656,8 +656,8 @@
    "label": "TV-88 one item of a list that is no encoding leaves the others octets",
    "expects": "test_what_is_told_in_a_list_is_read_beside_what_is_not",
    "path": "bcir/asn1/schema.py",
-   "old": "            try:\n                given = read_contents(kind, octets, around, own)[0]\n            except Asn1Error:\n                return value\n            return Contained",
-   "new": "            given = read_contents(kind, octets, around, own)[0]\n            return Contained"
+   "old": "        try:\n            given = read_contents(kind, value, around, own)[0]\n        except Asn1Error:\n            return value\n        return Contained",
+   "new": "        given = read_contents(kind, value, around, own)[0]\n        return Contained"
   },
   {
    "label": "TV-89 an alternative that XER does not know has no type to follow",
@@ -677,7 +677,7 @@
    "label": "TV-91 a string's own value taken for its octets, within one that is encoded anew",
    "expects": "test_a_string_whose_rule_is_named_keeps_its_octets_in_one_that_is_encoded_anew",
    "path": "bcir/asn1/schema.py",
-   "old": "        inner = read_contents(kind, _whole_octets(given), around, own)[0]\n        return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))\n",
+   "old": "        inner = read_contents(kind, given, around, own)[0]\n        return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))\n",
    "new": "        return Contained(_wrapped(kind.contains, typed, typed, own, depth, around))\n"
   },
   {

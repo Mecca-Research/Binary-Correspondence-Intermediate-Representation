@@ -352,15 +352,16 @@ static unsigned two_digits(const uint8_t *p) {
 
 /* X.680 46.3 / 47.3: the digits name an instant -- the oracle's one predicate,
  * values.py's time_violation: month 1..12, the day within its month (29 February in a
- * Gregorian leap year), hour 0..23, minute and second 0..59. `p` is MMDDHHMMSS. */
-static int calendar_ok(unsigned year, const uint8_t *p) {
+ * Gregorian leap year), hour 0..23, minute 0..59, and a second up to `last`: 59, or a
+ * GeneralizedTime's 60 (47.3 b) 2) limits a UTCTime's alone). `p` is MMDDHHMMSS. */
+static int calendar_ok(unsigned year, const uint8_t *p, unsigned last) {
   static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   unsigned month = two_digits(p), day = two_digits(p + 2);
   if (month < 1u || month > 12u || day < 1u || day > days[month - 1u]) return 0;
   if (month == 2u && day == 29u &&
       !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
     return 0;
-  return two_digits(p + 4) <= 23u && two_digits(p + 6) <= 59u && two_digits(p + 8) <= 59u;
+  return two_digits(p + 4) <= 23u && two_digits(p + 6) <= 59u && two_digits(p + 8) <= last;
 }
 
 static int is_digit(uint8_t c) { return c >= '0' && c <= '9'; }
@@ -417,7 +418,7 @@ static int canonical_utctime(const uint8_t *p, size_t n) {
   unsigned yy;
   if (!(n == 13u && all_digits(p, 12u) && p[12] == 'Z')) return 0;
   yy = two_digits(p);
-  return calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2);
+  return calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, 59u);
 }
 
 /* 11.7: "YYYYMMDDHHMMSS[.f]Z" -- seconds present (11.7.2), "Z" terminated (11.7.1),
@@ -427,7 +428,7 @@ static int canonical_generalizedtime(const uint8_t *p, size_t n) {
   size_t i;
   if (n < 15u || p[n - 1u] != 'Z') return 0;
   if (!all_digits(p, 14u)) return 0;
-  if (!calendar_ok(two_digits(p) * 100u + two_digits(p + 2), p + 4)) return 0;
+  if (!calendar_ok(two_digits(p) * 100u + two_digits(p + 2), p + 4, 60u)) return 0;
   if (n == 15u) return 1;                       /* no fractional part */
   if (p[14] != '.') return 0;                   /* 11.7.4: the point option */
   if (n < 17u) return 0;                        /* 11.7.3: no bare decimal point */

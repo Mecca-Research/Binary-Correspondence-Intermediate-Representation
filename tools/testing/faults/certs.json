@@ -23,8 +23,8 @@
   },
   {
    "label": "WI-3 COER reading a non-minimal wide INTEGER",
-   "old": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n                f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\\n\"",
-   "new": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"",
+   "old": "                    f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\\n\"\n                    if k.kind == \"bigint\"\n                    else f\"  st = {self._number(k, lv)};",
+   "new": "                    \"\"\n                    if k.kind == \"bigint\"\n                    else f\"  st = {self._number(k, lv)};",
    "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
    "path": "bcir/asn1/cgen.py"
   },

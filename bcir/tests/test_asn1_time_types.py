@@ -33,14 +33,20 @@ from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.asn1.tool import decode as decoded
 from bcir.asn1.tool import encode as encoded
-from bcir.asn1.values import TIME_TYPES, canonical_time
+from bcir.asn1.values import TIME_TYPES, canonical_time, time_violation
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module
+from bcir.tests.asn1_c_codecs import Codecs, refuses
+from bcir.toolchain import host_c_compiler
 
+#: The host's C compiler, without which the generated C is asked nothing: `asn1-time-range.json` requires it.
+_CC = host_c_compiler()
 U, A = PerVariant.UNALIGNED, PerVariant.ALIGNED
-DATE, CLOCK, DATE_TIME, DURATION, IRI, RELATIVE_IRI, TIME = (
+UTC, GENERALIZED, DATE, CLOCK, DATE_TIME, DURATION, IRI, RELATIVE_IRI, TIME = (
     Primitive(universal, universal.name.replace("_", "-"))
     for universal in (
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
         Universal.DATE,
         Universal.TIME_OF_DAY,
         Universal.DATE_TIME,
@@ -62,7 +68,7 @@ _TIMES = (
     (DATE, "1749-05-06", "8010a0", "80004280"),
     (DATE, "1700-01-01", "c081a90000", "c00206a40000"),
     (DATE, "2277-01-01", "c082394000", "c00208e50000"),
-    (DATE, "0000-01-01", "c0400000", "c001000000"),
+    (DATE, "1582-01-01", "c0818b8000", "c002062e0000"),
     (DATE, "9999-12-31", "c089c3efc0", "c002270fbf00"),
     (CLOCK, "00:00:00", "000000", "000000"),
     (CLOCK, "24:00:00", "c00000", "c00000"),
@@ -113,6 +119,9 @@ _CONTENTS = (
 _NONE = (
     (DATE, "2010-02-29", "2010-02-30", "2010-13-01", "2010-00-01", "2010-01-00", "2010-1-1"),
     (DATE, "20100131", "10-01-31", "12010-01-31", "2010-01-31 ", "2010-01", "", "\u0662010-01-31"),
+    # Year=Basic begins with 1582 (X.680 38.4.1, 38.4.3, Table 6).
+    (DATE, "1581-12-31", "0128-02-29", "0000-01-01"),
+    (DATE_TIME, "1581-12-31T23:59:59", "1581-12-31T24:00:00"),
     (CLOCK, "24:00:01", "24:01:00", "25:00:00", "23:60:00", "23:59:61", "23:59", "235959", "1:2:3"),
     (DATE_TIME, "2020-12-31 24:00:00", "2020-02-30T00:00:00", "2020-12-31T24:00:01", "2020-12-31"),
     (DURATION, "P", "PT", "P1", "1Y", "P1YT", "P01Y", "P1.5Y2M", "P1W2D", "P1Y2W", "P-1Y", "PT1.S"),
@@ -266,6 +275,7 @@ def test_per_component_values_that_no_time_has_are_refused():
         (DATE, "11 00000010 0000011111011010" + day, "'immediate' is the one that holds it"),
         (DATE, "11 00000010 0010011100010000" + day, "four digits"),
         (DATE, "11 00000001 11111111" + day, "four digits"),
+        (DATE, "11 00000010 0000011000101101" + "1011 11110", "is not a DATE"),  # 31 December 1581
         (DATE, "00 0101 0001 11101", "is not a DATE"),  # 30 February
         (CLOCK, "11000 000000 000001", "is not a TIME-OF-DAY"),  # 24:00:01
         (CLOCK, "11001 000000 000000", "outside the range's 25 values"),  # hours over 24, minutes over 59, seconds over 60
@@ -285,17 +295,89 @@ def test_per_component_values_that_no_time_has_are_refused():
         assert why in said, (kind.name, bits, said)
 
 
+#: The second of a type's last minute that is its greatest, and its notation around the seconds: DER's, which every
+#: rule writes, then what BER alone has beside it (X.690 11.7, 11.8).
+_SECONDS = (
+    (UTC, 59, ("1612312359{}Z", "2401011200{}Z"), ("1612312359{}+0100",)),
+    (
+        GENERALIZED,
+        60,
+        ("201612312359{}Z", "202401011200{}Z", "201612312359{}.5Z"),
+        ("201612312359{}", "201612312359{},25-0130", "201612312359{}.50Z"),
+    ),
+)
+
+
+def test_a_generalized_time_has_a_leap_second_and_a_utc_time_none():
+    """X.680 46.3 a) 2) has the time of day of ISO 8601, whose 60th second is a leap second's, and 47.3 b) 2) ends a
+    UTCTime's at 59. That is so on every rail, and in the generated C, of DER's form and of BER's others."""
+    rows = [
+        (kind, form.format(second), second <= last, form in others)
+        for kind, last, forms, others in _SECONDS
+        for form in forms + others
+        for second in (59, 60, 61)
+    ]
+    for kind, text, held, _other in rows:
+        assert (time_violation(kind.universal, text) is None) is held, text
+        assert (violations(kind, text) == []) is held, text
+    # What each rule has of a text that it does not look at: COER and ALIGNED PER a length and the characters,
+    # UNALIGNED PER seven bits of each.
+    wires, values = [], [(kind.name, text) for kind, text, _held, other in rows if not other]
+    for kind, text, held, other in rows:
+        raw = bytes([len(text)]) + text.encode()
+        bits = f"{len(text):08b}" + "".join(f"{ord(c):07b}" for c in text)
+        for rule, octets in (
+            ("coer", raw),
+            ("uper", _uper(bits)),
+            ("aper", raw),
+            ("der!", bytes([kind.universal]) + raw),
+            ("der", bytes([kind.universal]) + raw),
+        ):
+            wires.append((rule, kind, octets, held and (rule == "der" or not other)))
+    for rule, kind, octets, held in wires:
+        given = {"der": "ber", "der!": "der"}.get(rule, rule)
+        assert refuses(kind, octets, given) is not held, (rule, octets)
+    for kind, text, held, other in rows:
+        for encode, decode in zip(_encoders(kind), _decoders(kind)):
+            if held and not other:
+                assert decode(encode(text)) == text
+            elif not held:
+                _refused(encode, text)
+    if _CC is None:
+        return
+    types = {kind.name: kind for kind, *_ in _SECONDS}
+    codecs = Codecs(types, list(types), ["coer", "uper", "aper", "der"], values)
+    held = [held for _kind, _text, held, other in rows if not other]
+    for rule in ("coer", "uper", "aper", "der"):
+        for want, got in zip(held, codecs.ask([("enc", rule, at) for at in range(len(values))])):
+            assert (got.split()[0] == "OK") is want and (want or got == "ERR 4"), (rule, got)
+    asks = [("dec", rule, kind.name, octets) for rule, kind, octets, _held in wires]
+    for (rule, _kind, octets, want), got in zip(wires, codecs.ask(asks)):
+        # BER's other forms are read, and are none that DER writes.
+        assert (got == "ERR 3") is not want, (rule, octets, got)
+
+
 def test_random_times_and_identifiers_come_back_on_every_rail():
-    rng = random.Random(20261223)
-    for kind in (DATE, CLOCK, DATE_TIME, DURATION, IRI, RELATIVE_IRI):
+    rng, drawn = random.Random(20261223), {}
+    for kind in (UTC, GENERALIZED, DATE, CLOCK, DATE_TIME, DURATION, IRI, RELATIVE_IRI):
         for _ in range(150):
             value = random_value(kind, rng)
+            drawn.setdefault(kind.name, []).append(value)
             assert violations(kind, value) == []
             octets = [encode(value) for encode in _encoders(kind)]
             for wire, decode in zip(octets, _decoders(kind)):
                 assert decode(wire) == value, (kind.name, value)
             for rule, wire in (("uper", octets[1]), ("aper", octets[2]), ("coer", octets[-1])):
                 assert encoded_bits_fit(layout(kind, rule), wire), (kind.name, rule, value)
+    # Among them the ends of what each type has.
+    for kind, starts in (
+        (UTC, ("50", "49")),
+        (DATE, ("1582", "9999")),
+        (DATE_TIME, ("1582", "9999")),
+    ):
+        for start in starts:
+            assert any(value.startswith(start) for value in drawn[kind.name]), (kind.name, start)
+    assert any(value[12:14] == "60" for value in drawn[GENERALIZED.name])
 
 
 def test_time_is_refused_by_name_and_so_is_a_rail_that_has_no_rule_for_the_rest():
@@ -359,6 +441,9 @@ _TEXTS = (
     (GENERALIZED, "20270430233000Z", "202705010030+0100"),
     (GENERALIZED, "20280229233000Z", "202803010030+0100"),
     (GENERALIZED, "21000301003000Z", "210002282330-0100"),
+    # a leap second, which is the 60th of its minute by every clock and no second of the next day (X.680 46.3)
+    (GENERALIZED, "20161231235960Z", "20170101005960+0100", "20161231185960-05", "20161231235960,0Z"),
+    (GENERALIZED, "20161231235960.5Z", "20170101051460,50+0515", "20161231202960.500-0330"),
     (UTC, "261228123400Z", "2612281234Z", "2612281434+0200", "261228040400-0830"),
     (UTC, "000101003000Z", "9912312330-0100"),
     (UTC, "991231233000Z", "0001010030+0100"),
@@ -473,6 +558,10 @@ def _random_text(kind, rng: random.Random) -> tuple[str, str]:
         rest *= 10
         out += str(rest.numerator // rest.denominator)
         rest -= rest.numerator // rest.denominator
+    if (
+        not utc and unit == 1 and rng.random() < 0.1
+    ):  # a leap second, which `datetime` has not, by both clocks
+        text, out = f"{text[:12]}60{text[14:]}", f"{out[:12]}60{out[14:]}"
     return text + zone, out + "Z"
 
 

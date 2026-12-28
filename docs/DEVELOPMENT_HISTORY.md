@@ -289,6 +289,228 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, IF-5, PORT-9: a DATE begins with 1582, and a GeneralizedTime has a leap second**
+  (`bcir/asn1/values.py`, `generate.py`, `cgen.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`;
+  `test_asn1_time_types.py`, `test_asn1_if4.py`, `test_asn1_x696.py`, `asn1_x680_rules.py`).
+  - A DATE and a DATE-TIME have the setting Year=Basic (X.680 38.4.1, 38.4.3), which Table 6 gives the years 1582 to
+    9999. Every rail took the years 0 to 1581 too: `DATE` "1581-12-31" was `1f1f083135383131323331` in DER and
+    `c0818b6fc0` in UPER, and is no value now. Of the earlier years a specification can make a type of TIME, which no
+    rail has.
+  - A GeneralizedTime takes its time of day from ISO 8601 (46.3 a) 2), whose 60th second is a leap second's. Every rail
+    refused `20161231235960Z`, which is `180f32303136313233313233353936305a` in DER; the seconds of a UTCTime end at 59
+    (47.3 b) 2). The 60th is taken whatever the hour and the minute, as in a TIME-OF-DAY.
+  - A clock is ahead of UTC by whole minutes, so a leap second is the 60th of its minute by every clock: the one text of
+    `20170101005960+0100` is `20161231235960Z`, in the oracle, the generated C and the C++ twin. Where the canonical
+    texts of this time were first joined with the leap second, both were `20170101000000Z`, another instant.
+  - Each rail asks one predicate: `values.time_violation`, `calendar_ok` of the runtime's DER checker, `P_calendar_ok`
+    of the generated C, and the C++ twin's `time_violation`. The generator of values draws the ends of each type's
+    years, those where PER writes a year another way (X.691 32.2.3), and the leap second.
+  - **Faults.** `asn1-time-range.json` (17), `cpp-asn1-time-range.json` (6), TT-60 to TT-63 and AL194: all RED.
+
+- **2026-12-28 — IF-4, IF-5: a number of thousands of digits is refused, not failed on** (`bcir/asn1/values.py`, `per.py`,
+  `oer.py`, `schema.py`, `admit.py`; `test_asn1_per_value_model.py`).
+  - A refusal names the value it refuses, and Python writes no number of more than 4,300 digits: a peer that sent one got a
+    ValueError past the codec instead of an Asn1Error. It was so in the readers, of `ENUMERATED {a(1)}` under BER, DER and
+    OER, `INTEGER (MIN..5)` under OER, and any INTEGER with an octet too many under PER; in the encoders that a number is
+    handed on to, of `INTEGER (0..7)` and of an ENUMERATED under PER and OER; and `admit` called such a number of
+    `INTEGER` a violation, for it wrote it out before it asked.
+  - `values.value_shown` is what a refusal has of a value: at most 80 characters, or how many bits a number has.
+  - GSER, JER and XER have the same in their encoders of an ENUMERATED; that is not in this change.
+  - **Faults.** `asn1-value-model.json`: twelve rows more, VM-14 to VM-25, all RED.
+
+- **2026-12-28 — IF-4: the generated C holds a character string to its size and its alphabet under every rule**
+  (`bcir/asn1/cgen.py`, `cgen_der.py`; `test_asn1_cgen.py`, `test_asn1_per_roots.py`).
+  - LangRef 17.3 said that the C writes no value outside of the type under any rule. For character strings only DER did
+    so: `IA5String (SIZE (2..3)) (SIZE (2, ...))` "KKKK" was written `044b4b4b4b` under COER, and read; so was a UTF8String
+    under PER, and a `c` of `FROM ("ab")`. DER's check is every rule's now. It costs a comparison of the length for a
+    string of one, two or four octets a character, a count of characters for UTF-8 where the number of octets does not
+    tell, and a look at each character where the type has an alphabet.
+  - **Faults.** `cgen-3gpp.json`: seven rows more, CG13 to CG19; CG5 to CG9 and `per-roots.json`'s RO17 are of the one check
+    now. All RED.
+
+- **2026-12-28 — IF-4: the bits of a type that a BIT STRING contains, wherever the string is written** (`bcir/asn1/cgen.py`,
+  `test_asn1_cgen_forms.py`).
+  - A root that a BIT STRING contains has `encode_bits` and `decode_bits` in UPER, for its encoding there has no padding
+    (X.691 11.1.3.2). The generator looked for such strings in components, alternatives and elements alone. A string in
+    what a table or a type constraint has for an open type counts now, as `&Type BIT STRING (CONTAINING Foo)` of an
+    object, and so does one that contains the root by an inner type constraint (X.680 51.8).
+  - **Faults.** `per-contents.json`: four rows more, IB21 to IB24, all RED.
+
+- **2026-12-28 — IF-4: an encoder asks once whether a component is at its DEFAULT** (`bcir/asn1/schema.py`, `oer.py`,
+  `per.py`; `test_asn1_canonical_bytes.py`, `test_asn1_per_basic.py`).
+  - A string with a contents constraint is compared with its DEFAULT by its octets. OER and PER made those for the
+    question and once more to write them, so n strings, each in what the one before contains, took 2^n steps, and 3^n in
+    a version bracket. 53 octets received, of
+    `D ::= SEQUENCE { b OCTET STRING (CONTAINING D) DEFAULT '00'H, c BOOLEAN }`, took ten seconds to be written by another
+    rule. The octets are made once now (`schema.comparable`), compared and written.
+  - DER asked twice whether an addition behind an absent mandatory one is at its DEFAULT, as it may be there only then:
+    2^n for n types of a schema, each in the next, and every rule compares by DER. An encoder is told which are now.
+  - BASIC-PER wrote such an addition where its type is a composite one, for a DEFAULT of those is left to the sender: `b` in
+    `SEQUENCE { c BOOLEAN, ..., a BOOLEAN, b SEQUENCE { d BOOLEAN } DEFAULT { d FALSE } }` without `a`, `c0a02000`, which a
+    version that has `a` alone refuses (X.680 25.15). It leaves it out, `40`.
+  - The generated C has none of this: a string is octets there and a DEFAULT a constant.
+  - **Faults.** `default-once.json` (7), all RED.
+
+- **2026-12-28 — IF-4: no name of a module meets one that the generated C makes** (`bcir/asn1/cgen.py`,
+  `bcir/tests/test_asn1_cgen_names.py`).
+  - The generator has functions for an addition, `..._S_x0`, and for an added alternative, `..._C_a1`. A constructed
+    component `x0`, an alternative `a1` and a type `S-x0` have functions of those very names, and the C did not compile:
+    `S ::= SEQUENCE { z BOOLEAN, ..., x0 SEQUENCE OF BOOLEAN OPTIONAL }`. What is made for a part of a type is behind two
+    `_` now, which no name of X.680 has in it.
+  - The same held of other names. `has-a` beside an OPTIONAL `a` was a second member `has_a`, and is `has_a_`. The
+    constants of `a-b` in a CHOICE `S-c` and of `b` in a CHOICE `S-c-a` were one name, and the second has a `_` behind
+    it, as the array's decoder of `T` has beside a root `T-into`. Any name with `P_br`, `P_bw`, `P_pr` or `P_pw` in it,
+    such as `iP-prefix`, was taken for a part of the library and renamed in the source, not in the header; so was a type
+    `P-row` that a table selects.
+  - A prefix in capitals makes one name of a type and a constant (`T_S_c`), which is refused by name where it happens;
+    so is a prefix that begins with a digit. The functions of `equality` for `SEQUENCE {}` have no unused parameter.
+  - The C of S1AP and of LTE's RRC is the same as before but for the functions' names.
+  - **Faults.** `cgen-names.json` (12), all RED.
+
+- **2026-12-28 — IF-4: a character of an alphabet of one has its bit in ALIGNED PER** (`bcir/asn1/{per,cgen}.py`,
+  `runtime/c/bcir_emit.c`).
+  - X.691 30.5.2 gives such a character B = 0 bits in the UNALIGNED variant, and in the ALIGNED one B2, the least power
+    of two that is no less than B, which is 1. Every rail gave it none in either: of
+    `S ::= SEQUENCE { s IA5String (SIZE (4)) (FROM ("a")), e BOOLEAN }` the value `{"aaaa", TRUE}` was `80`, and is `08`,
+    which Erlang/OTP writes too; `IA5String (FROM ("a"))` "aaa" was `03`, and is `0300`. The encoders and decoders of
+    the oracle, of the generated C and of the encode plan, and the layout report, take the number of bits from one rule.
+  - The bound on what takes no bits counts such characters in UNALIGNED PER alone. In ALIGNED PER a message has no more
+    of them than bits.
+  - **Faults.** `per-characters.json` (5), all RED.
+
+- **2026-12-28 — IF-4: CANONICAL-PER reads the named bits that another version of a type sends**
+  (`bcir/asn1/{per,schema,constraints,cgen}.py`, `bcir/tests/test_asn1_one_value.py`).
+  - Named bits are sent in the fewest that their SIZE allows (X.691 16.3), and that number is another one with other
+    additions behind a marker (X.680 6 b, 7.1). Both rails held a peer to the fewest of their own version. With
+    `BIT STRING {a(0)} (SIZE (2, ...))` they refused `80c0`, in which `(SIZE (2, ..., 1))` sends `{a}`; with
+    `(SIZE (2..4, ..., 9))` they refused five bits, `8284`, which `(SIZE (2..4, ...))` read.
+  - A decoder takes each number of bits now that some version sends, and the value has the bits that came. A size that
+    is not ours comes from a version with all of our additions, and one that only our additions have says nothing of the
+    others (X.680 7.3). What no version sends is refused as before, and read by BASIC-PER at our own fewest. The tests
+    write down every version of a type with small sizes and what each of them sends.
+  - The module holds the other half of a canonical rule too: whichever way a value is written down that is a
+    component's DEFAULT, a set in another order, a REAL, a CHOICE, a DEFAULT further in, it is not sent and not read, by
+    DER, PER and OER, on the oracle and in the generated C. Nothing was wrong there.
+  - **Faults.** `one-value.json` (31), all RED.
+
+- **2026-12-28 — IF-4: what PER sees of a constraint, the bits of components and fragments are held to the clauses**
+  (`bcir/tests/{test_asn1_per_visibility,test_asn1_per_presence,test_asn1_per_fragments,asn1_per_reference,
+  asn1_constraint_maker}.py`).
+  - Until now the oracle and the generated C were held to each other, and both take a type's bounds from
+    `constraints.py`. The new evaluator is written from X.691 10.3 and Annex B alone and works on sets of single
+    numbers and characters. Random constraints of every kind of set arithmetic, one applied after another, have the
+    octets that it says, on the oracle and in the C, in both variants. What it found has entries of its own: what is
+    past an extension root, a root without a value, and MIN in a SIZE.
+  - The bits that say which components are there are held to octets put together from X.691 19: roots and additions of
+    up to 130 components on both rails, 65,536 components and 16,384 additions on the oracle, versions that read each
+    other, and the two forms of a normally small number and length at 63 and 64.
+  - The fragments of the generated C are held to a size over all of them, to a later version's addition, and to no
+    warning from gcc and Clang. This found the field behind a list, below.
+  - C that does not compile has answered nothing, and such a build is `BuildFailed` now in these tests, which no
+    fault counts as caught by. Eight rows of `cgen-forms.json` and `per-roots.json` had nothing else to show. Tests
+    whose subject it is have them, which build the C with gcc and with Clang and take a warning for an error.
+  - **Two readings.** Of `B ::= IA5String (A)`, where A's alphabet has a marker, X.680 51.3.3 and 52.4 take the marker
+    away before X.691 10.3.11 asks for one, so B's alphabet is seen; NOTE 2 of 10.3.20 says otherwise and is no rule. An
+    alphabet with a marker hides no SIZE beside it in a union (B.2.2.13).
+  - **Faults.** `per-visibility.json` (30), `per-presence.json` (19), `per-fragments.json` (24), all RED.
+
+- **2026-12-28 — IF-4, IF-5: a field behind a list in fragments is read from the list's last bit on in ALIGNED PER**
+  (`bcir/asn1/cgen.py`, `bcir/tests/test_asn1_per_fragments.py`).
+  - Each length of a list of 16K elements and more is at the start of an octet there (X.691 11.9.3.8). The generated
+    decoder went to the start of one behind the last element too, where no length follows, and read what comes next from
+    there: of `SEQUENCE { v SEQUENCE OF BOOLEAN, x INTEGER (0..3), y INTEGER (0..63) }` with 16,385 TRUE, 0 and 1 it
+    had 2 and 0, and no error. UNALIGNED PER, the oracle, strings in fragments and the caller's own arrays were right.
+  - **Faults.** `per-fragments.json` (1), RED.
+
+- **2026-12-28 — IF-4: COER sends named bits in the fewest that the range of X.696 8.2.8 has**
+  (`bcir/asn1/{oer,cgen}.py`, `bcir/tests/test_asn1_oer_sizes.py`).
+  - OER's effective size constraint is one range, and a SIZE with a marker is no part of it (8.2.2 g). Both rails took
+    PER's sizes for 31.6, so of named bits with `SIZE (2 | 5)` the value `001` was written as `020320` and the
+    conforming `020520` refused, and with `SIZE (8, ...)` the value `1` was `020080` and not `020780`. The value that a
+    reader hands on stays at a size of the type.
+  - The rest of 8.2 was right: which constraint of a series keeps its marker, and what an intersection, a union and an
+    EXCEPT are seen as. The new module has a row for each case, where it decides whether a string has a length.
+  - **Faults.** `oer-sizes.json` (14), all RED.
+
+- **2026-12-28 — IF-4: the generated C has the types whose extension root has no value** (`bcir/asn1/cgen.py`,
+  `bcir/tests/test_asn1_per_roots.py`).
+  - Set arithmetic may leave a root nothing, as in `INTEGER (3 ^ 4, ..., 3)` or `OCTET STRING (SIZE (3 ^ 4, ...))`. The
+    bit in front is 1 then with every value, and a 0 begins no encoding. The C compared with both ends of such a root,
+    which no value lies between: Clang does not compile that under `-Wall -Werror`. The string of the one size in
+    `OCTET STRING (SIZE (2)) (SIZE (2 ^ 3, ...))` was written without the bit and its length.
+  - **Faults.** `per-roots.json` (22), all RED.
+
+- **2026-12-28 — IF-4: the generated C has no value for what no version of a type with an extensible constraint has**
+  (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_per_roots.py`).
+  - A later version adds to a root only what the type has that the constraint is applied to (X.680 50.7, 50.8), and a C
+    type is as wide as that. PER's codec held nothing past the root: `INTEGER (0..255) (3, ...)` is a `uint8_t`, and
+    `81008000`, which is 256, was read as 0 and `80ff80`, -1, as 255. Sizes past the type's were read and written as
+    they came, under every rule; the oracle's decoder of OER refuses those of a BIT STRING (X.696 13.3). One method
+    says what a value is held to, `_Emitter._ends`.
+  - `OCTET STRING (SIZE (2)) (SIZE (2, ...))` has one size and a marker. The C had no extension bit for it and wrote
+    `KL` as `4b4c`, where X.691 17.3 has `25a600`.
+  - A number from 2^63 on in `INTEGER (0..MAX) (3, ...)` was written as a negative one, and is a limit now.
+  - **Faults.** `per-roots.json` (17), all RED.
+
+- **2026-12-28 — IF-4: a number past the root of an extensible INTEGER is read behind the extension bit alone, also
+  where the root has no least number** (`bcir/asn1/{per,cgen}.py`, `bcir/tests/{test_asn1_per_roots,
+  asn1_c_codecs}.py`).
+  - A greatest number without a least gives the root's form no width (X.691 13.2.4), so every number fits there. The
+    decoders of the oracle and of the generated C read 256 in `INTEGER (MIN..255, ...)` from UPER's `01008000`, where
+    the bit says that it is in the root, and wrote it as `81008000`: a second spelling of one value. 13.1 leaves the
+    bit to no sender, by BASIC-PER either, and both refuse it now.
+  - **Faults.** `per-roots.json` (4), all RED.
+
+- **2026-12-28 — IF-4: what a BIT STRING contains in UNALIGNED PER is bits, with no padding**
+  (`bcir/asn1/{per,schema,admit,cgen}.py`, `bcir/tests/{test_asn1_x682_codecs,test_asn1_cgen_forms}.py`).
+  - X.691 pads a complete encoding to whole octets wherever it is put, but for this one place (11.1.1 b, 11.1.3.2):
+    in a BIT STRING an encoding of the UNALIGNED variant ends with its last bit, and one of no bits is a single 0
+    bit. The oracle padded there too. It wrote 5 in `BIT STRING (CONTAINING INTEGER (0..7))` as `08a0`, where
+    `03a0` is right, and a NULL as `0800` for `0100`, and gave no value for what a conforming peer sends.
+  - A rule tells now which bits it has in a BIT STRING (`schema.Carrier.encode_bits`, `decode_bits`), with ENCODED BY
+    and under every rule around it. One bit more or less is no encoding, under BASIC-PER too.
+  - The generated C has such a string as its caller gives it. The caller could not know how many bits an encoding
+    has, so a root that a BIT STRING of the module contains has `<prefix>uper_encode_bits_T` and
+    `<prefix>uper_decode_bits_T` beside the two for octets, and one for BASIC-PER. No other generated file changes.
+  - **Faults.** `per-contents.json` (20), all RED.
+
+- **2026-12-28 — IF-4: the generated C has every type of the grammar corpus and of 3GPP's protocols: a NULL for a
+  root, what takes no bits, an index past 255, a DEFAULT that a component beside it tells, and a REAL that is no
+  `float` or `double`** (`bcir/asn1/{cgen,cgen_der,per,schema}.py`, `bcir/tests/{asn1_c_codecs,
+  test_asn1_cgen_forms}.py`).
+  - **What was refused by name and is built**, each under COER, both variants of PER, and DER out and BER in:
+    - A type that is a NULL, as 53 of 3GPP's are, has a codec, whose value is a struct that says nothing. A component
+      of type NULL may have a DEFAULT: that is its one value, so it is never written.
+    - A list whose elements take no bits is its count (X.691 20), and nothing in the input holds the count to anything.
+      All such lists of one message have 2^20 elements at most, as on the oracle, and the characters of an alphabet of
+      one count with them.
+    - Aligned PER writes an index among 256 alternatives or enumerators in an aligned octet, and among more in two
+      (X.691 11.5.7.2, 11.5.7.3).
+    - X.690 has nothing for a SIZE's extension marker (8.10, 8.12): every count of such a list is written and read.
+    - A REAL whose constraint fits neither binary32 nor binary64 is its contents octets, in X.690 11.3's one spelling:
+      of base 2 what a binary64 holds, of base 10 any digits. Its special values, base, mantissa and exponent are held to
+      the constraint, and BER's reader takes every form of 8.5.
+    - A DEFAULT with an open type, whose type a component beside it tells, is another value by each key, and none by a
+      key that tells another type. `has_` says which. In DER, where an open type stays octets, it is one value.
+  - **What was neither built nor refused, and is refused by name now:** 65,536 OPTIONAL and DEFAULT components, whose
+    presence bits were written without the length that X.691 19.3 gives them; 16,384 additions, where every value was
+    `P_E_LIMIT` (19.8); and named bits whose SIZE begins past the 2^24 bits that the oracle widens a value to.
+  - **What was wrong**, each with the smallest input that shows it:
+    - On the oracle, 1,001 octets, a thousand `C4` and one `00`, were 65,536,000 characters of `IA5String (FROM ("a"))`,
+      and 45 seconds.
+    - `REAL (WITH COMPONENTS { mantissa (64), base (2), exponent (0..10) })` refused 64.0 in C, under every rule: the
+      constraint was asked of the odd mantissa 1 and its exponent 6, and not of any M x 2^E that the number is.
+    - A DEFAULT with an open type had DER's octets under every rule inside of a version bracket, `02 01 05` for 5 where
+      COER has `01 05`.
+    - `OCTET STRING DEFAULT ''H` and `IA5String (SIZE (0))` were C that clang or gcc warns of, and `-Werror` refuses; so
+      was the sink of a list, of 16K elements and more, whose elements take no bits.
+  - **What is refused by name still** is in the interface roadmap's row for IF-4.
+  - **What holds it.** Encodings written by hand from the clauses, on the oracle and in the C, and beside them values,
+    damaged octets and spellings that a peer may choose, asked of both. IF-1's corpus has no type that is refused, so
+    its census of refusals is gone. Of 3GPP's protocols 21,645 types are held to the oracle, with 43,284 values and
+    396,423 damaged strings, and nothing is found. And the C of six of them under every rule (S1AP, SLmAP, XnAP, LPP, MAP
+    and the supplementary services) is line for line what it was, but for one empty line.
+  - **Faults.** `cgen-forms.json` (36), `cgen-real.json` (31) and `per-characters.json` (2), all RED.
 - **2026-12-28 — IF-4, PORT-9: a name of a module that is not there says so, and an object written in place is held to
   all that it says, on both front ends** (`bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
   - **Which module is missing.** Of the modules in the corpus that are refused, most need one that no source has. Read

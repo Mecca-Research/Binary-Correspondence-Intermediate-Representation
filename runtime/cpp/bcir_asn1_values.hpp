@@ -232,6 +232,8 @@ inline bool day_ok(int year, int month, int day) {
   if (month == 2 && day == 29) return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
   return day <= days[month - 1];
 }
+// A DATE's and a DATE-TIME's first year: their setting is Year=Basic (X.680 38.4.1, 38.4.3, Table 6).
+inline constexpr int kFirstBasicYear = 1582;
 inline bool clock_ok(int hours, int minutes, int seconds) {  // 24:00:00 ends a day; a 60th second is a leap second's
   if (hours == 24) return minutes == 0 && seconds == 0;
   return hours <= 23 && minutes <= 59 && seconds <= 60;
@@ -323,13 +325,13 @@ inline S time_violation(int universal, std::string_view text, Mem *m) {
       if (shape && (d.take('.') || d.take(','))) shape = d.fraction();
       if (shape && !d.done()) shape = zone(d, true, within) && d.done();
       if (!shape) return answer(" is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]");
-      if (!day_ok(year, month, day) || hours > 23 || minutes > 59 || seconds > 59 || !within)
+      if (!day_ok(year, month, day) || hours > 23 || minutes > 59 || seconds > 60 || !within)
         return answer(" names no instant of the calendar (X.680 46.3)");
       return S(m);
     }
     case 31:  // DATE
-      if (!date(d, year, month, day) || !d.done() || !day_ok(year, month, day))
-        return answer(" is not a DATE (X.680 38.4.1, YYYY-MM-DD)");
+      if (!date(d, year, month, day) || !d.done() || year < kFirstBasicYear || !day_ok(year, month, day))
+        return answer(" is not a DATE (X.680 38.4.1, YYYY-MM-DD from 1582 on)");
       return S(m);
     case 32:  // TIME-OF-DAY
       if (!clock(d, hours, minutes, seconds) || !d.done() || !clock_ok(hours, minutes, seconds))
@@ -337,8 +339,8 @@ inline S time_violation(int universal, std::string_view text, Mem *m) {
       return S(m);
     case 33:  // DATE-TIME
       if (!date(d, year, month, day) || !d.take('T') || !clock(d, hours, minutes, seconds) || !d.done() ||
-          !day_ok(year, month, day) || !clock_ok(hours, minutes, seconds))
-        return answer(" is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss)");
+          year < kFirstBasicYear || !day_ok(year, month, day) || !clock_ok(hours, minutes, seconds))
+        return answer(" is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss from 1582 on)");
       return S(m);
     case 34: {  // DURATION
       std::size_t length = cp_count(text);
@@ -415,17 +417,17 @@ inline S in_utc(int universal, std::string_view text, Mem *m) {
     fraction[k] = static_cast<char>('0' + carry % 10);
   }
   while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
-  int left = hours * 3600 + minutes * 60 + seconds + carry;
+  minutes += hours * 60 + carry / 60, seconds += carry % 60;  // a leap second is the 60th of its minute by every clock
   if (text[d.at] != 'Z') {  // UTC is the local time less what follows it
     const bool ahead = text[d.at++] == '+';
     int far = 0, off = 0;
     d.number(2, far), d.number(2, off);
-    left += (ahead ? -1 : 1) * (far * 3600 + off * 60);
+    minutes += (ahead ? -1 : 1) * (far * 60 + off);
   }
   if (universal == 23) year += year < 50 ? 2000 : 1900;
   // `_day_beside`: the day before, or after.
-  const int step = left < 0 ? -1 : left >= 86400 ? 1 : 0;
-  left -= step * 86400;
+  const int step = minutes < 0 ? -1 : minutes >= 1440 ? 1 : 0;
+  minutes -= step * 1440;
   if (day_ok(year, month, day + step)) {
     day += step;
   } else {
@@ -438,7 +440,7 @@ inline S in_utc(int universal, std::string_view text, Mem *m) {
     throw asn1_error(m, text_of(m, {shown, " is in UTC of a year that has not four digits (X.690 11.7.1)"}));
   S out(m);
   if (universal == 24) out = text_of(m, {year / 100 < 10 ? "0" : "", big_of(year / 100, m)});
-  for (int field : {year % 100, month, day, left / 3600, left / 60 % 60, left % 60}) {
+  for (int field : {year % 100, month, day, minutes / 60, minutes % 60, seconds}) {
     out.push_back(static_cast<char>('0' + field / 10));
     out.push_back(static_cast<char>('0' + field % 10));
   }

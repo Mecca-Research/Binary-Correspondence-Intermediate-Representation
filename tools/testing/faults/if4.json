@@ -168,15 +168,15 @@
       "label": "IF4-C1 cgen's string checks reading 11.9's pair, which forgets 64K",
       "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
       "path": "bcir/asn1/cgen.py",
-      "old": "        high = self._root_high(k)  # the SIZE's own bound, not \u00a711.9's (None at or past 64K)\n",
-      "new": "        high = _high  # the SIZE's own bound, not \u00a711.9's (None at or past 64K)\n"
+      "old": "            return _size_root(k.asn1)\n        low, high = effective",
+      "new": "            return _size_bounds(k.asn1)[:2]\n        low, high = effective"
     },
     {
       "label": "IF4-C2 cgen's list checks reading 11.9's pair, which forgets 64K",
       "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
       "path": "bcir/asn1/cgen.py",
-      "old": "        return None if self._size_mode.get(id(c)) == \"ext\" else _size_root(c.asn1)[1]\n",
-      "new": "        return None\n"
+      "old": "        ever = self._held_to(self._ends(c), n, \"P_E_MALFORMED\")\n",
+      "new": "        ever = self._held_to(self._count_bounds(c)[:2], n, \"P_E_MALFORMED\")\n"
     },
     {
       "label": "IF4-G1 cgen's OID check taking a leading 0x80 group",
@@ -315,8 +315,8 @@
       "label": "IF4-D3 cgen leaving an absent DEFAULT unfilled",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "            f\"  }} else {{\\n    v->{m.field} = {_default_sym(m, self.rule)};\\n  }}\\n\"\n",
-      "new": "            f\"  }} else {{\\n    (void){_default_sym(m, self.rule)};\\n  }}\\n\"\n"
+      "old": "            f\"  }} else {{\\n{_indent(_to_default(m, self.rule))}  }}\\n\"\n",
+      "new": "            f\"  }}\\n\"\n"
     },
     {
       "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",

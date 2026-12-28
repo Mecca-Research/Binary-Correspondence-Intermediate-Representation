@@ -178,6 +178,11 @@ _TIMES_AND_IRIS = frozenset(
         Universal.RELATIVE_OID_IRI,
     }
 )
+#: The years drawn now and then beside those near this one: a UTCTime's ends, as X.509 reads its two digits, a DATE's
+#: (X.680 38.4.1, Table 6), and the years at which PER writes a year another way (X.691 32.2.3).
+_UTC_YEARS = (1950, 1999, 2000, 2024, 2049)
+_GENERALIZED_YEARS = (*_UTC_YEARS, 2050, 2099, 2400)
+_BASIC_YEARS = (1582, 1748, 1749, 2004, 2005, 2020, 2021, 2276, 2277, 2400, 9999)
 
 
 def _repertoire(universal: int) -> list[str]:
@@ -438,13 +443,13 @@ class _Gen:
         if u == Universal.GENERALIZED_TIME:
             return self.instant(utc=False)
         if u == Universal.DATE:
-            y, mo, d = self.date()
+            y, mo, d = self.date(_BASIC_YEARS)
             return f"{y:04d}-{mo:02d}-{d:02d}"
         if u == Universal.TIME_OF_DAY:
             h, mi, s = self.clock_of_day()
             return f"{h:02d}:{mi:02d}:{s:02d}"
         if u == Universal.DATE_TIME:
-            (y, mo, d), (h, mi, s) = self.date(), self.clock_of_day()
+            (y, mo, d), (h, mi, s) = self.date(_BASIC_YEARS), self.clock_of_day()
             return f"{y:04d}-{mo:02d}-{d:02d}T{h:02d}:{mi:02d}:{s:02d}"
         if u == Universal.DURATION:
             return self.duration()
@@ -658,7 +663,7 @@ class _Gen:
 
     def clock_of_day(self) -> tuple[int, int, int]:
         """A TIME-OF-DAY's clock, which has a midnight that ends the day and a leap second (X.691
-        32.3.7), where a UTCTime's and a GeneralizedTime's have not."""
+        32.3.7), where a UTCTime's has neither and a GeneralizedTime's the second alone."""
         roll = self.rng.random()
         if roll < 0.05:
             return 24, 0, 0
@@ -778,12 +783,10 @@ class _Gen:
             ]
         return self.rng.getrandbits(self.rng.randrange(1, 100))
 
-    def date(self) -> tuple[int, int, int]:
-        y = (
-            self.rng.choice((1950, 1999, 2000, 2024, 2049, 2050, 2099, 2400))
-            if self.rng.random() < 0.3
-            else self.rng.randrange(1950, 2100)
-        )
+    def date(self, years: tuple[int, ...]) -> tuple[int, int, int]:
+        """A day of one of `years`, or of one from 1950 to 2049, which every type of time has."""
+        rng = self.rng
+        y = rng.choice(years) if rng.random() < 0.3 else rng.randrange(1950, 2050)
         mo = self.rng.randrange(1, 13)
         days = (
             31,
@@ -808,11 +811,12 @@ class _Gen:
         """The DER spelling of an instant (X.690 §11.7-§11.8): UTC, seconds present, and for
         GeneralizedTime a fraction without trailing zeros. The checker admits every X.680
         spelling; the generator produces the one every canonical rule can carry."""
-        y, mo, d = self.date()
+        y, mo, d = self.date(_UTC_YEARS if utc else _GENERALIZED_YEARS)
         h, mi, s = self.clock()
         if utc:
-            y = min(max(y, 1950), 2049)
             return f"{y % 100:02d}{mo:02d}{d:02d}{h:02d}{mi:02d}{s:02d}Z"
+        if self.rng.random() < 0.05:
+            s = 60  # a leap second (X.680 46.3), where a UTCTime has none (47.3)
         text = f"{y:04d}{mo:02d}{d:02d}{h:02d}{mi:02d}{s:02d}"
         if self.rng.random() < 0.3:
             frac = str(self.rng.randrange(1, 1000)).rjust(3, "0").rstrip("0")

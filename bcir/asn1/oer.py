@@ -63,6 +63,7 @@ from .schema import (
     addition_defaults,
     additions_violation,
     choice_parts,
+    comparable,
     empty_element,
     enumerator_violation,
     finished,
@@ -72,7 +73,6 @@ from .schema import (
     one_message,
     open_octets,
     opened,
-    placed,
     require_components,
     require_items,
     resolve,
@@ -90,7 +90,10 @@ from .values import (
     padding_set,
     set_of_key,
     set_of_order_break,
+    value_shown,
     time_violation,
+    trimmed_bits,
+    widened_bits,
 )
 
 #: X.696 §32.2 — the object identifiers that name these encoding rules.
@@ -311,7 +314,7 @@ def _value_violation(kind, value: int) -> str | None:
         low, high = effective_value_constraint(getattr(kind, "constraint", None))
         if (low is not None and value < low) or (high is not None and value > high):
             return (
-                f"{kind.name}: {value} is outside {low}..{high}, the constraint its OER "
+                f"{kind.name}: {value_shown(value)} is outside {low}..{high}, the constraint its OER "
                 f"encoding is shaped by (X.696 10.3/10.4)"
             )
     elif kind.universal == Universal.ENUMERATED:
@@ -369,7 +372,7 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
             return value.to_bytes(width, "big", signed=signed)
         except OverflowError:
             raise Asn1Error(
-                f"{kind.name}: {value} does not fit the {width}-octet "
+                f"{kind.name}: {value_shown(value)} does not fit the {width}-octet "
                 f"{'signed' if signed else 'unsigned'} word its constraint selected "
                 f"(X.696 10.3/10.4)"
             ) from None
@@ -467,6 +470,18 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     raise Asn1Error(f"OER: no encoding for universal type {universal}")
 
 
+def _sent_bits(kind: Primitive, value):
+    """A value of named bits in as many bits as OER sends it in: the fewest that hold it, and no fewer than the
+    effective size constraint has (§13.2.4, §31.6). That one is a range (§8.2.8) and knows nothing of a SIZE with a
+    marker (§8.2.2 g); PER's is a set of sizes. Three bits of a type with `SIZE (2 | 5)` are three here and five
+    there, and one bit under `SIZE (8, ...)` is one here."""
+    if not kind.named_bits:
+        return value
+    least, _ = effective_size_constraint(kind.constraint)
+    short = trimmed_bits(value)
+    return widened_bits(short, max(least or 0, short.bit_length))
+
+
 def _encode_bitstring(kind: Primitive, value) -> bytes:
     """X.696 §13. A fixed size (the effective size constraint a single value) is the bits
     padded with zero bits to an octet boundary and nothing else (§13.2); any other is a
@@ -478,7 +493,7 @@ def _encode_bitstring(kind: Primitive, value) -> bytes:
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.696 13.2.2, 13.3.3)")
-    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
+    value = _sent_bits(kind, settled_bits(kind, value))  # X.680 22.7
     octets = bytes(value.octets)
     fixed = _fixed_size(kind)
     if fixed is not None:
@@ -708,22 +723,27 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
         raise Asn1Error(
             f"{kind.name}: {value.bit_length} bits is outside its SIZE (X.696 13.3)", offset
         )
-    canonical = "CANONICAL-OER" if rules is OerRules.CANONICAL else None
-    return settled_bits(kind, value, canonical), end
+    if rules is OerRules.CANONICAL and _sent_bits(kind, value) != value:
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits, and CANONICAL-OER carries the value of a BIT STRING with a "
+            f"NamedBitList in {_sent_bits(kind, value).bit_length} (X.696 31.6)",
+            offset,
+        )
+    return settled_bits(kind, value), end
 
 
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------
 
 
-def _supplied(comp: Component, value: dict, rule: Carrier) -> bool:
-    """Whether a component's encoding is present. §31.9's DEFAULT rule applies on both rule
+def _supplied(comp: Component, value: dict) -> bool:
+    """Whether a component's encoding is present, of a `comparable` value. §31.9's DEFAULT rule applies on both rule
     sets here, as it always has on this rail's encoder (COER out); a version bracket is
     present when any of its members is (X.696 16.5, as X.691 19.9 says it for PER)."""
     if comp.group is not None:
-        return any(_supplied(member, value, rule) for member in comp.group)
+        return any(_supplied(member, value) for member in comp.group)
     if comp.name not in value:
         return False
-    return not holds_default(comp, value[comp.name], rule)
+    return not holds_default(comp, value[comp.name])
 
 
 def _bits_to_octets(bits: list[int]) -> bytes:
@@ -766,13 +786,13 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
     rule = _CARRIERS[rules]
-    value = placed(kind, value, rule)
-    violation = additions_violation(kind, value, rule=rule)
+    value = comparable(kind, value, rule)
+    violation = additions_violation(kind, value)
     violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
 
-    flags = [1 if _supplied(comp, value, rule) else 0 for comp in additions]
+    flags = [1 if _supplied(comp, value) else 0 for comp in additions]
     present_additions = [comp for comp, here in zip(additions, flags) if here]
     if present_additions and not kind.extensible:  # pragma: no cover - the lowering guards it
         raise Asn1Error(f"{kind.name}: extension additions on a non-extensible type")
@@ -789,7 +809,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
             continue
         if comp.optional or comp.has_default:  # §16.2.3: one bit per OPTIONAL/DEFAULT root
             # §31.9: a DEFAULT component is encoded as ABSENT when it equals its default.
-            here = _supplied(comp, value, rule)
+            here = _supplied(comp, value)
             bits.append(1 if here else 0)
             if not here:
                 continue
