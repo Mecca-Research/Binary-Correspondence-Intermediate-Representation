@@ -2,8 +2,8 @@
 to being the encoding of a value (`test_asn1_jer_peer`).
 
 A type is drawn as a function of the version, 1 or 2: the later one has every component of the earlier and may add to an
-extensible SEQUENCE or SET what X.680 25 lets it add. Of an instruction that the restrictions of X.697 14 to 19 forbid,
-`NOT` takes it off again (13.2), so that the ones that stay are legal in both versions.
+extensible SEQUENCE or SET what X.680 25 lets it add. An instruction that the restrictions of X.697 14 to 19 forbid is not
+kept, so that the final ones are legal in both versions.
 """
 
 from __future__ import annotations
@@ -83,7 +83,31 @@ _LEAVES = (
     ("RELATIVE-OID-IRI", None),
     ("EMBEDDED PDV", None),
     ("CHARACTER STRING", None),
+    ("Octets", "'0102'H"),
+    ("Octets (SIZE (0..2))", "''H"),
+    ("Short", None),
+    ("Level", "down"),
+    ("Level (up)", None),
+    ("Top", "up"),
+    ("Map", None),
+    ("Few", "{}"),
+    ("Pair", None),
+    ("Half", "{x 5}"),
+    ("Either", None),
+    ("Either (WITH COMPONENTS {n})", "n:5"),
 )
+#: Types with a name, and what a tag or a constraint makes of them, which has their final instructions until it is
+#: given its own (9.9, 13.1.2).
+_NAMED = """Octets ::= OCTET STRING
+Short ::= [5] Octets (SIZE (1))
+Level ::= ENUMERATED { up, down(4) }
+Top ::= [APPLICATION 1] Level (up)
+Map ::= SET OF SEQUENCE { key UTF8String, held INTEGER }
+Few ::= Map (SIZE (0..1))
+Pair ::= SEQUENCE { x INTEGER, y BOOLEAN OPTIONAL }
+Half ::= [6] Pair (WITH COMPONENTS {..., y ABSENT})
+Either ::= CHOICE { n INTEGER, s UTF8String }"""
+_NAMES = tuple(line.split(" ::= ")[0] for line in _NAMED.splitlines())
 _KEYS = ("UTF8String", "IA5String", "ENUMERATED { red, green }", "NumericString")
 
 
@@ -168,8 +192,6 @@ class Drawn(NamedTuple):
     notation: tuple[str, str]
     kinds: tuple[Asn1Type, Asn1Type]
     instructions: JerInstructions
-    #: How many instructions stand, and how many were taken off again.
-    given: tuple[int, int]
 
 
 def drawn(r) -> Drawn:
@@ -177,19 +199,26 @@ def drawn(r) -> Drawn:
     more, _default = _type(r, 1)
     notation = tuple(
         f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {top(v)}\n"
-        f"R ::= SEQUENCE {{ v {more(v)} OPTIONAL, next SEQUENCE OF R, last CHOICE {{ r R, n NULL }} OPTIONAL }}\nEND"
+        f"R ::= SEQUENCE {{ v {more(v)} OPTIONAL, next SEQUENCE OF R, last CHOICE {{ r R, n NULL }} OPTIONAL }}\n"
+        f"{_NAMED}\nEND"
         for v in (1, 2)
     )
     versions = [compile_module(text, "drawn").module.types for text in notation]
     kinds = tuple(types["T"] for types in versions)
-    # By way of `R` first, which T meets in one place in version 1 and may meet in an earlier one in version 2.
-    targets = [_targets(types["T"], "", _targets(types["R"], "R", {})) for types in versions]
-    instructions, given = _instructed(r, kinds, *targets)
-    return Drawn(notation, kinds, instructions, given)
+    # By way of the types with names first, which T meets in one place in version 1 and may meet in an earlier one in
+    # version 2.
+    targets = []
+    for types in versions:
+        found: dict[str, object] = {}
+        for name in (*_NAMES, "R"):
+            _targets(types[name], name, found)
+        targets.append(_targets(types["T"], "", found))
+    return Drawn(notation, kinds, _instructed(r, kinds, *targets))
 
 
 def _targets(kind: Asn1Type, at: str, found: dict[str, object]) -> dict[str, object]:
-    """What an instruction can stand on in `kind` and not in `found`, by a path that every version of it has."""
+    """What an instruction can stand on in `kind` and not in `found`, by a path that every version of it has. A type
+    under a constraint has the components of the type that it is made of, which are written once (12.1.3)."""
     kind = resolve(kind) if isinstance(kind, Reference) else kind
     if any(kind is one for one in found.values()):
         return found
@@ -197,7 +226,9 @@ def _targets(kind: Asn1Type, at: str, found: dict[str, object]) -> dict[str, obj
     if isinstance(kind, (Sequence, Set, Choice)):
         parts = kind.alternatives if isinstance(kind, Choice) else kind.components
         for comp in flat_components(parts):
-            found[f"{at}/{comp.name}#"] = comp
+            written = comp.origin or comp
+            if not any(written is one for one in found.values()):
+                found[f"{at}/{comp.name}#"] = written
             _targets(comp.type, f"{at}/{comp.name}", found)
     elif isinstance(kind, (SequenceOf, SetOf)):
         _targets(kind.element, f"{at}[]", found)
@@ -230,26 +261,43 @@ def _some(r, target):
     return None
 
 
-def _instructed(r, kinds, earlier: dict, later: dict) -> tuple[JerInstructions, tuple[int, int]]:
-    instructions, given, taken = JerInstructions(), 0, 0
+def _instructed(r, kinds, earlier: dict, later: dict) -> JerInstructions:
+    instructions = JerInstructions()
     if r.random() < 0.2:
-        return instructions, (0, 0)
+        return instructions
     for at, target in later.items():
         one = _some(r, target) if r.random() < 0.5 else None
         if one is None:
             continue
         on = [target] + ([earlier[at]] if at in earlier else [])
+        # What the target has until now, which may be from the type that it is made of, and is legal.
+        category = type(one)
+        before = instructions.get(target, category) or Not(category)
+        one = one if r.random() < 0.85 else Not(category)
         for each in on:
             instructions.assign(each, one)
         try:
             for kind in kinds:
                 instructions.hold(kind)
-            given += 1
         except Asn1Error:
             for each in on:
-                instructions.assign(each, Not(type(one)))
-            taken += 1
-    return instructions, (given, taken)
+                instructions.assign(each, before)
+    return instructions
+
+
+def whence(kind: Asn1Type, instructions: JerInstructions) -> set[str]:
+    """Where the final instructions of the types in `kind` come from: "itself", what a type "is made of" (9.9), or from
+    "neither", for it has taken off what the other has (13.2)."""
+    found = set()
+    for target in _targets(kind, "", {}).values():
+        parent = getattr(target, "parent", None)
+        for category in (Array, Base64, ObjectAs, Text, Unwrapped) if parent is not None else ():
+            its, of = instructions.get(target, category), instructions.get(parent, category)
+            if its is not of:
+                found.add("neither" if its is None else "itself")
+            elif its is not None:
+                found.add("is made of")
+    return found
 
 
 # --- texts that may be none ---------------------------------------------------------------

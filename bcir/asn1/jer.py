@@ -311,15 +311,20 @@ class JerInstructions:
     Identity keying is not a shortcut, it models §9.9. A `typereference` inherits the final
     instructions of the type assigned to it, and the lowerer hands out one object per
     assigned name — so an instruction attached to that object reaches every reference,
-    which is what inheritance means. The exception §9.9 carves out is `NAME`, which is *not*
-    inherited; that is why `NAME` is assigned against the **`Component`** rather than
-    against the component's type, so two components sharing one referenced type can carry
-    different member names. On a type it has no effect, as on any that is no component's (§16.1.3).
+    which is what inheritance means. What a tag or a constraint makes of that type is an object
+    of its own, which knows the other (`schema.derived`): it has the other's instructions to begin
+    with, and then those that it is itself given or denied, which are nothing to the other (§13.1.2).
+
+    The exception §9.9 carves out is `NAME`, which is *not* inherited; that is why `NAME` is
+    assigned against the **`Component`** rather than against the component's type, so two
+    components sharing one referenced type can carry different member names. On a type it has no
+    effect, as on any that is no component's (§16.1.3).
     """
 
     __slots__ = ("_by_id", "_held", "_keep")
 
     def __init__(self) -> None:
+        #: By the object and the category what it was given, None for one that was taken off.
         self._by_id: dict[int, dict[type, object]] = {}
         self._keep: list[object] = []
         #: The types that `hold` has found nothing wrong with, by identity.
@@ -331,9 +336,11 @@ class JerInstructions:
         §13.3.1/§13.3.2: a positive instruction is added if its category is absent, and
         otherwise *replaces* the one already there — which is how §9.8's "never more than
         one associated instruction of a given category" holds however many assignments
-        happen. §13.2: a negating instruction removes the instruction of that category and
-        never becomes part of the set itself. What a type may carry is `hold`'s to say.
+        happen. §13.2: a negating instruction removes the instruction of that category, one that
+        the type has from another too, and never becomes part of the set itself. What a type may
+        carry is `hold`'s to say.
         """
+        _hold_told_apart(target)
         target = _filed_under(target)
         self._held.clear()
         current = self._by_id.setdefault(id(target), {})
@@ -341,14 +348,22 @@ class JerInstructions:
             self._keep.append(target)
         for instruction in instructions:
             if isinstance(instruction, Not):
-                current.pop(instruction.category, None)  # §13.2
+                current[instruction.category] = None  # §13.2
                 continue
             _hold_form(target, instruction)
             current[type(instruction)] = instruction  # §13.3.1/§13.3.2
         return self
 
     def get(self, target, category: type):
-        return self._by_id.get(id(_filed_under(target)), {}).get(category)
+        """The final instruction of `category` on `target`, or None: what it was given itself, or else,
+        but for a NAME, what the type has that it is made of (§9.9, §13.1.2)."""
+        target = _filed_under(target)
+        while target is not None:
+            given = self._by_id.get(id(target), {})
+            if category in given or category is Name:
+                return given.get(category)
+            target = getattr(target, "parent", None)
+        return None
 
     def has(self, target, category: type) -> bool:
         return self.get(target, category) is not None
@@ -379,13 +394,22 @@ def _filed_under(target):
     enclosing type sees it may be a copy (`flat_components`); its instructions are filed under
     the member the bracket holds (`Component.origin`), the one a schema names -- otherwise a
     NAME on a mandatory member would be filed under one object and looked up under another. One on
-    a type is one on it under each constraint that no encoding shows too (`schema.subtype`), and one
-    on a recursive reference is on the type that it names."""
+    a recursive reference is on the type that it names."""
     if isinstance(target, Component):
         return target.origin or target
-    if isinstance(target, Reference):
-        target = resolve(target)
-    return getattr(target, "unconstrained", None) or target
+    return resolve(target)
+
+
+def _hold_told_apart(target) -> None:
+    """Refuse `C ::= [5] R` where `R` has a C in it, as the type of an instruction. It is a type of its own, whose
+    instructions are nothing to R (§13.1.2), and the front end has for it R under the tag of a reference."""
+    while isinstance(target, Reference):
+        if target.tags and not target.narrowed:
+            raise Asn1Error(
+                f"JER: {target.target_name} under a tag, where that stands in its own definition, is no type "
+                f"of its own here: an instruction on it would be one on {target.target_name} (13.1.2)"
+            )
+        target = target.resolved()
 
 
 def _instruction(opts: "_Opts", target, category: type):

@@ -9,6 +9,8 @@
   "bcir.tests.test_asn1_x697:test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
   "bcir.tests.test_asn1_x697:test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
   "bcir.tests.test_asn1_x697:test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+  "bcir.tests.test_asn1_x697:test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
+  "bcir.tests.test_asn1_x697:test_a_type_that_stands_in_its_own_definition_has_the_instructions_of_what_it_is_made_of",
   "bcir.tests.test_asn1_x697:test_a_string_encoded_by_jer_contains_what_the_final_instructions_say",
   "bcir.tests.test_asn1_x697:test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
   "bcir.tests.test_asn1_x697:test_a_value_that_the_canonical_rule_has_no_spelling_of_is_refused_where_it_stands",
@@ -367,8 +369,8 @@
    "label": "JR-50 an instruction on a recursive reference filed apart from the type that it names",
    "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
    "path": "bcir/asn1/jer.py",
-   "old": "    if isinstance(target, Reference):\n        target = resolve(target)\n    return",
-   "new": "    return"
+   "old": "    return resolve(target)\n",
+   "new": "    return target\n"
   },
   {
    "label": "JR-51 ARRAY on an EMBEDDED PDV, which is modelled as a SEQUENCE and is none (14.2)",
@@ -838,6 +840,90 @@
    "path": "bcir/asn1/jer_bounds.py",
    "old": "    outside = violations(kind, value)\n",
    "new": "    outside = []\n"
+  },
+  {
+   "label": "JR-118 an instruction on a type lost on what a tag or a constraint makes of it (9.9)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "            target = getattr(target, \"parent\", None)\n",
+   "new": "            target = None\n"
+  },
+  {
+   "label": "JR-119 an instruction that a type has from another not taken off it (13.2)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "                current[instruction.category] = None  # \u00a713.2\n",
+   "new": "                current.pop(instruction.category, None)  # \u00a713.2\n"
+  },
+  {
+   "label": "JR-120 an instruction on a type under a constraint given to the type without it (13.1.2)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return resolve(target)\n",
+   "new": "    target = resolve(target)\n    return getattr(target, \"unconstrained\", None) or target\n"
+  },
+  {
+   "label": "JR-121 a NAME on a type handed on to what is made of it (9.9)",
+   "expects": "test_a_type_that_stands_in_its_own_definition_has_the_instructions_of_what_it_is_made_of",
+   "path": "bcir/asn1/jer.py",
+   "old": "            if category in given or category is Name:\n",
+   "new": "            if category in given:\n"
+  },
+  {
+   "label": "JR-122 an instruction on a type taken where the front end has a reference to another under a tag",
+   "expects": "test_a_type_that_stands_in_its_own_definition_has_the_instructions_of_what_it_is_made_of",
+   "path": "bcir/asn1/jer.py",
+   "old": "        _hold_told_apart(target)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-123 an instruction refused on a tagged type that a constraint has made one of its own",
+   "expects": "test_a_type_that_stands_in_its_own_definition_has_the_instructions_of_what_it_is_made_of",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if target.tags and not target.narrowed:\n",
+   "new": "        if target.tags:\n"
+  },
+  {
+   "label": "JR-124 a type made of one that is made of another told as made of the first",
+   "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
+   "path": "bcir/asn1/schema.py",
+   "old": "    made.parent = kind\n",
+   "new": "    made.parent = kind.parent or kind\n"
+  },
+  {
+   "label": "JR-125 a type under a constraint that no encoding shows not told what it is made of",
+   "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
+   "path": "bcir/asn1/schema.py",
+   "old": "    made = derived(kind, constraint=constraint)\n",
+   "new": "    made = replace(kind, constraint=constraint)\n"
+  },
+  {
+   "label": "JR-126 a string or a list under a constraint not told what it is made of",
+   "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return derived(built, constraint=combined)\n",
+   "new": "            return replace(built, constraint=combined)\n"
+  },
+  {
+   "label": "JR-127 a string with a contents constraint not told what it is made of",
+   "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                of = derived(of, contains=contained, encoded_by=encoded_by)\n",
+   "new": "                of = replace(of, contains=contained, encoded_by=encoded_by)\n"
+  },
+  {
+   "label": "JR-128 a type under a table constraint not told what it is made of",
+   "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _refusing(lambda: derived(built, **held))\n",
+   "new": "        return _refusing(lambda: replace(built, **held))\n"
+  },
+  {
+   "label": "JR-129 a type under a tag not told what it is made of",
+   "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _refusing(lambda: derived(built, tags=tags))\n",
+   "new": "        return _refusing(lambda: replace(built, tags=tags))\n"
   }
  ]
 }

@@ -317,6 +317,11 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     asked by the decoder alone, of the one value at hand, and that no two members have one name (16.2) by the plan
     compiler alone. All are asked once now, of the final instructions of a type and of every type in it (13.3.3),
     before its first value.
+  - **An instruction was lost on what is made of a type.** With BASE64 on `A ::= OCTET STRING`, the text of
+    `SEQUENCE { x A, y A (SIZE (2)) }` was `{"x":"AQI=","y":"0102"}`. So it was under a tag, a contents constraint
+    and a table's column. ARRAY on `B ::= A (WITH COMPONENTS {..., b ABSENT})` made an array of each other A too. A
+    type now tells what a tag or a constraint made it of (`Asn1Type.parent`), and has the final instructions of
+    that until it is given its own (9.9, 13.1.2).
   - **A string has the characters of its type on the rules of text too.** JER, XER and GSER wrote and read `*` in a
     NumericString and U+FFFE in a BMPString, and GSER any text for a UTCTime, where every rule of octets refuses.
     `values.text_violation` is the one predicate.
@@ -330,12 +335,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     refuses now where a constraint that the derivation does not follow leaves the value out, and `max_octets` is
     said to be a bound there and not a maximum.
   - **Evidence.** Of 2,500 random schemas, each in two versions and with random instructions, `decode_jer`,
-    `decode_bounded` and the peer agree on 43,743 texts that a sender may write, and under both rules on 327,945
+    `decode_bounded` and the peer agree on 44,025 texts that a sender may write, and under both rules on 330,045
     that are one change away from a text. The plan emitter's JSON is `encode_jer`'s wherever it has a plan. The C
     reader refuses what the bounded decoder refuses before it asks a type, at the same octet, and a minute of
     fuzzing it under the sanitizers (1.67 million inputs) finds nothing.
-  - **Faults.** `asn1-x697.json` (117), `asn1-x697-plan.json` (40) and `asn1-x697-native.json` (11). Twenty-three
-    rows of eight older tables moved with the code. All RED.
+  - **Faults.** `asn1-x697.json` (129), `asn1-x697-plan.json` (40) and `asn1-x697-native.json` (11). Twenty-five
+    rows of nine older tables moved with the code. All RED.
 
 - **2026-12-27 — IF-4, PORT-9: a value of one definition is a value of another only where the two are
   one, by X.680 (02/2021) Annex C** (`bcir/frontends/asn1/lower.py`, `bcir/asn1/constraints.py`,

@@ -37,7 +37,7 @@ from bcir.asn1.schema import (
 from bcir.asn1.tags import Asn1Error
 from bcir.tests import test_c_jer
 from bcir.tests.asn1_jer_peer import Peer, Refused, load, nesting, spelt, tree
-from bcir.tests.asn1_jer_random import changed, cut, drawn
+from bcir.tests.asn1_jer_random import changed, cut, drawn, whence
 from bcir.tests.asn1_x697_rows import LATER, NO_SPELLING, ROWS, instructed, types
 
 BASIC, CANONICAL = JerRules.BASIC, JerRules.CANONICAL
@@ -154,8 +154,9 @@ def test_the_peer_answers_each_row_of_x697_as_the_clauses_do():
 
 def test_a_descriptor_is_enough_to_write_the_canonical_text_of_a_value():
     """And to say how long and how deep one can be, of the version of the type that it describes."""
-    kinds, instructions, bounded = set(), set(), 0
+    kinds, instructions, sources, bounded = set(), set(), set(), 0
     for case in _cases():
+        sources |= whence(case.kind, case.instructions)
         for node in case.peer.nodes.values():
             kinds.add(node.kind)
             instructions.update(node.instructions)
@@ -170,6 +171,7 @@ def test_a_descriptor_is_enough_to_write_the_canonical_text_of_a_value():
             bounded += root.octets is not None or root.depth is not None
     assert kinds >= {"array", "object-map", "unwrapped-choice", "ref", "set-of", "real"}, kinds
     assert instructions == {"-", "ARRAY", "BASE64", "OBJECT", "TEXT", "UNWRAPPED"}, instructions
+    assert sources == {"itself", "is made of", "neither"}, sources
     assert bounded > len(_cases()) // 8, bounded
 
 

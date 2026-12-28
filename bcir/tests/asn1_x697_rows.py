@@ -223,6 +223,38 @@ _ANY = """T ::= CHOICE { whole INTEGER, none NULL, flag BOOLEAN, words UTF8Strin
 _TWINS = """T ::= CHOICE { bill SEQUENCE { sum INTEGER, paid BOOLEAN, late BOOLEAN OPTIONAL },
       fine SEQUENCE { sum INTEGER, paid BOOLEAN OPTIONAL, late BOOLEAN } }"""
 
+#: Each way to make a type of A, or to name it, and D, which is written as A is and is another type.
+_USES = """T ::= SEQUENCE { a A, b B, c C, d D, e A (SIZE (1)), f F, g a < G, h CL.&f ({S}), i P {1}, j A (CONTAINING NULL) }
+    A ::= OCTET STRING
+    B ::= A
+    C ::= [5] A
+    D ::= OCTET STRING
+    F A ::= { '01'H }
+    G ::= CHOICE { a A }
+    P {INTEGER:n} ::= A (SIZE (n))
+    CL ::= CLASS { &f A } WITH SYNTAX { &f }
+    S CL ::= { {'01'H} }"""
+_USED = {**dict.fromkeys("abcdefghi", b"\x01"), "j": Contained(NULL)}
+_USED_TEXT = (
+    '{"a":"AQ==","b":"AQ==","c":"AQ==","d":"01","e":"AQ==","f":"AQ==","g":"AQ==","h":"AQ==","i":"AQ==",'
+    '"j":"bnVsbA=="}'
+)
+#: A type, a constraint on it, an instruction, a value, and its text without the instruction and with it.
+_MADE = (
+    ("OCTET STRING", "SIZE (1)", Base64(), b"\x01", '"01"', '"AQ=="'),
+    ("SET OF SEQUENCE { k UTF8String, v INTEGER }", "SIZE (1)", ObjectAs(), [{"k": "x", "v": 1}], '[{"k":"x","v":1}]',
+     '{"x":1}'),
+    ("ENUMERATED { up, down }", "up", Text((("up", "U"),)), 0, '"up"', '"U"'),
+    ("SEQUENCE { p INTEGER, q INTEGER OPTIONAL }", "WITH COMPONENTS {..., q ABSENT}", Array(), {"p": 1}, '{"p":1}', "[1]"),
+    ("CHOICE { n INTEGER, s UTF8String }", "WITH COMPONENTS {n}", Unwrapped(), ("n", 1), '{"n":1}', "1"),
+)  # fmt: skip
+
+
+def _made(told: str, bare: str, which: str) -> str:
+    """The text of three values, of which those that `which` names have an instruction's."""
+    return "{" + ",".join(f'"{name}":{told if name in which else bare}' for name in "abc") + "}"
+
+
 _TOLD_ONE = """T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }
     CL ::= CLASS { &id INTEGER UNIQUE, &V } WITH SYNTAX { ID &id IS &V }
     S CL ::= { {ID 1 IS INTEGER} | {ID 2 IS SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }} }"""
@@ -653,6 +685,30 @@ ROWS = (
         "[1,[2,null]]",
     ), (('{"a":1,"t":[2]}', "a JSON array (27.2.1)"),), (("T/t", Array()),)),
     Row("16.1.3", "T ::= SEQUENCE { a N }\nN ::= INTEGER", {"a": 1}, '{"a":1}', (), (), (("N", Name("x")),)),
+    # 9.9: each use of a type has its instructions, under another name, a tag, a constraint or a table.
+    Row("9.9", _USES, _USED, _USED_TEXT, (), (
+        *((_USED_TEXT.replace(f'"{name}":"AQ=="', f'"{name}":"01"'), "is not Base64") for name in "abcefghi"),
+        (_USED_TEXT.replace('"d":"01"', '"d":"AQ=="'), "even number"),
+        (_USED_TEXT.replace('"bnVsbA=="', '{"containing":null}'), "a JSON string (25.2)"),
+    ), (("A", Base64()),)),
+    # 13.1.2 and 13.2: what a tag or a constraint makes of a type is given its own instructions, or has those of the
+    # type taken off, whichever is assigned first; and that is nothing to the type.
+    *(
+        Row(clause, f"T ::= SEQUENCE {{ a A, b B, c C }}\nA ::= {of}\nB ::= A ({put_on})\nC ::= [1] B",
+            dict.fromkeys("abc", value), _made(told, bare, which), (), (), at)
+        for of, put_on, one, value, bare, told in _MADE
+        for clause, which, at in (
+            ("9.9", "abc", (("A", one),)),
+            ("13.1.2", "bc", (("B", one),)),
+            ("13.1.2", "c", (("C", one),)),
+            ("13.2", "a", (("A", one), ("B", Not(type(one))))),
+            ("13.2", "a", (("B", Not(type(one))), ("A", one))),
+            ("13.2", "ac", (("A", one), ("B", Not(type(one))), ("C", one))),
+        )
+    ),
+    Row("13.3.2", "T ::= SEQUENCE { a A, b B, c C }\nA ::= ENUMERATED { up, down }\nB ::= A (up)\nC ::= [1] B",
+        dict.fromkeys("abc", 0), '{"a":"U","b":"V","c":"V"}', (), (),
+        (("B", Text((("up", "V"),))), ("A", Text((("up", "U"),))))),
     # 32 and 33: a name before a number says nothing, and X.660 has the few that stand alone.
     Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8571, 1)), '"1.0.8571.1"', (
         '"iso.standard.8571.application-context(1)"',
@@ -940,6 +996,10 @@ SCHEMAS = (
     Schema("13.2", "T ::= SEQUENCE { n NULL OPTIONAL }", (*_ARRAY, ("T", Not(Array)))),
     Schema("13.2", "T ::= INTEGER", (*_MAP, *_B64, *_BARE, *((("T", Not(one))) for one in (ObjectAs, Base64, Unwrapped)))),
     Schema("13.3.2", "T ::= ENUMERATED { a, b }", (("T", Text((("a", "b"),))), ("T", Text((("a", "c"),))))),
+    # 9.9: a type that is made of one with instructions is held to them, unless they are taken off it.
+    Schema("9.9", "T ::= SEQUENCE { s S }\nS ::= [1] N\nN ::= SEQUENCE { n NULL OPTIONAL }", (("N", Array()),), "'n' is a NULL"),
+    Schema("13.2", "T ::= SEQUENCE { s S }\nS ::= [1] N\nN ::= SEQUENCE { n NULL OPTIONAL }",
+           (("N", Array()), ("S", Not(Array)))),
     # 14.2: a sequence type, whose components that may be absent are never null.
     Schema("14.2", "T ::= SET { a INTEGER }", _ARRAY, "14.2 restricts ARRAY to a sequence type; got SET"),
     Schema("14.2", "T ::= SEQUENCE OF INTEGER", _ARRAY, "to a sequence type; got SEQUENCE OF"),

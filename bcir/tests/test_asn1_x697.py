@@ -9,10 +9,10 @@ same words. `decode_jer` and `decode_bounded` answer alike.
 from __future__ import annotations
 
 from bcir.asn1.admit import same_value
-from bcir.asn1.jer import Array, JerInstructions, JerRules, decode_jer, encode_jer
+from bcir.asn1.jer import Array, JerInstructions, JerRules, Name, decode_jer, encode_jer
 from bcir.asn1.jer_bounded import JerBoundedError, JerErrorCode, decode_bounded
 from bcir.asn1.jer_plan import compile_plan
-from bcir.asn1.schema import Contained
+from bcir.asn1.schema import Contained, resolve
 from bcir.asn1.tags import Asn1Error
 from bcir.tests.asn1_x697_rows import (
     LATER,
@@ -136,6 +136,38 @@ def test_a_type_tells_what_a_tag_or_a_constraint_made_it_of():
     )
     assert named["S"].components[2].type.parent is named["A"]  # under a table constraint
     assert all(named[of].parent is None for of in "ABLSU")
+
+
+def test_a_type_that_stands_in_its_own_definition_has_the_instructions_of_what_it_is_made_of():
+    """X.697 9.9 and 13.1.2, of C, which stands in R and is made of it, whichever is read first. The one corner without
+    an answer is refused by name: where the front end has for C a reference to R under a tag, an instruction on C would
+    be one on R. A NAME is no type's to hand on."""
+    of = "T ::= SEQUENCE {{ r R }}\nR ::= SEQUENCE {{ n INTEGER, c C OPTIONAL }}\nC ::= {}"
+    value, refused = {"r": {"n": 1, "c": {"n": 2}}}, 0
+    for made, on, text in (
+        ("[5] R", "R", '{"r":[1,[2]]}'),
+        ("[5] R", "C", '{"r":{"n":1,"c":[2]}}'),
+        ("R", "C", '{"r":[1,[2]]}'),  # which is R by another name
+        ("R (WITH COMPONENTS {..., n (2)})", "R", '{"r":[1,[2]]}'),
+        ("R (WITH COMPONENTS {..., n (2)})", "C", '{"r":{"n":1,"c":[2]}}'),
+        ("[5] R (WITH COMPONENTS {..., n (2)})", "R", '{"r":[1,[2]]}'),
+        ("[5] R (WITH COMPONENTS {..., n (2)})", "C", '{"r":{"n":1,"c":[2]}}'),
+    ):
+        lines = of.format(made).splitlines()
+        for body in ("\n".join(lines), "\n".join(reversed(lines))):  # R is read first, or C is
+            named, instructions = types(body), JerInstructions()
+            try:
+                instructions.assign(named[on], Array(), Name("x"))
+            except Asn1Error as said:
+                assert (made, on) == ("[5] R", "C"), (body, said)
+                assert "R under a tag, where that stands in its own definition" in str(said), said
+                refused += 1
+                continue
+            got = encode_jer(named["T"], value, instructions=instructions).decode()
+            assert got == text, (body, on, got)
+            other = resolve(named["R" if on == "C" else "C"])
+            assert (instructions.get(other, Name) is None) == (other is not resolve(named[on]))
+    assert refused == 1
 
 
 def test_a_string_encoded_by_jer_contains_what_the_final_instructions_say():
