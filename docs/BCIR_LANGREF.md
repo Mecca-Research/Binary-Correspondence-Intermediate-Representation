@@ -1702,8 +1702,11 @@ same table lists what is declared instead of checked, in three parts.
 
 **A name alone in an object identifier** is one that X.660 Annex A has for an arc in that place, or else a
 defined value (X.680 §32.3, §32.7). Where it is both, it is the arc (§32.8). Some arcs always have their number:
-`r-recommendation(5)` and `data(9)` beneath 0 (X.660 §A.3.2), and every arc beneath one of the root that is
-called by a name it got later, as in `{itu-r(0) question(1)}` (§A.6.2).
+`r-recommendation(5)` and `data(9)` beneath 0 (X.660 §A.3.2); every arc beneath 2, since Annex A does not say
+of `country(16)`, `registration-procedures(17)` and those beneath the latter that the name may stand alone, as it
+says of the others that it names (§A.5.4, §A.5.5); and every arc beneath one of the root that is called by a name
+it got later, as in `{itu-r(0) question(1)}` (§A.6.2). Such a name is the arc's all the same, and no value of the
+module is meant by it (X.680 §32.8).
 
 **Encoding instructions.** A module gives a type instructions in a prefix, `[JER: BASE64] OCTET STRING`, where the
 reference may be left out if the header says `JER INSTRUCTIONS`, or in an encoding control section at its end

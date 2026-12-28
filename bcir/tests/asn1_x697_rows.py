@@ -774,6 +774,7 @@ ROWS = (
         ('"itu-t.r-recommendation.24.660"', "written with its number, r-recommendation(5) (X.660 A.3.2)"),
         ('"itu-r(0).recommendation.24.660"', "recommendation(0), beneath 'itu-r'"),  # A.6.2
         ('"ccitt(0).data.24.660"', "written with its number, data(9) (X.660 A.3.2)"),
+        ('"joint-iso-itu-t.country.840"', "written with its number, country(16) (X.660 A.5.5)"),
         ('"itu-t.question.x.660"', "XMLObjectIdentifierValue"),  # the letters are recommendations'
         ('"itu-t.recommendation.x.x"', "XMLObjectIdentifierValue"),
     )),

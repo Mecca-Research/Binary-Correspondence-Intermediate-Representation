@@ -838,6 +838,31 @@ VALUES = (
         "w OBJECT IDENTIFIER ::= {itu-t question a data}\nx OBJECT IDENTIFIER ::= {itu-t data(9) r-recommendation(5)}",
         None,
     ),
+    # Nor does it say of those beneath 2 that they may stand alone (A.5.4, A.5.5).
+    *(
+        (
+            clause,
+            f"{value}v OBJECT IDENTIFIER ::= {{{above} {name} 840}}",
+            f"v: object identifier arc '{name}' is written with its number, {name}({number}) (X.660 {of})",
+        )
+        for clause, value, above, name, number, of in (
+            ("32.7", "", "joint-iso-itu-t", "country", 16, "A.5.5"),
+            ("32.8", "country INTEGER ::= 17\n", "2", "country", 16, "A.5.5"),
+            ("32.8", "", "joint-iso-ccitt", "registration-procedures", 17, "A.5.4"),
+            ("32.8", "module INTEGER ::= 7\n", "2 17", "module", 1, "A.5.4"),
+            ("32.7", "", "2 registration-procedures(17)", "document-types", 2, "A.5.4"),
+            ("32.7", "", "2 17", "asn-1", 3, "A.5.4"),
+            ("32.7", "", "2 17", "international-md", 5, "A.5.4"),
+            ("32.7", "", "2 17", "international-organization", 6, "A.5.4"),
+        )
+    ),
+    (
+        "32.8",
+        "country INTEGER ::= 7\nmodule INTEGER ::= 5\nv OBJECT IDENTIFIER ::= {2 country(16) 840 country}\n"
+        "w OBJECT IDENTIFIER ::= {joint-iso-itu-t module}\nx OBJECT IDENTIFIER ::= {iso member-body country}\n"
+        "y OBJECT IDENTIFIER ::= {2 16 module}\nz OBJECT IDENTIFIER ::= {2 17 module(1) module}",
+        None,
+    ),
     # A name that an arc of the root was given later (A.6.2) is before its number, and then each arc beneath it has its own.
     (
         "32.8",

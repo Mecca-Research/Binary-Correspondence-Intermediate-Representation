@@ -1450,20 +1450,26 @@ S arc_number(const V<S> &above, std::string_view name, Mem *m) {
       {"0", "network-operator", "3"}, {"0", "identified-organization", "4"}, {"0", "r-recommendation", "5"},
       {"0", "data", "9"},
       {"1", "standard", "0"}, {"1", "registration-authority", "1"}, {"1", "member-body", "2"},
-      {"1", "identified-organization", "3"}};
+      {"1", "identified-organization", "3"},
+      {"2", "country", "16"}, {"2", "registration-procedures", "17"},
+      {"2.17", "module", "1"}, {"2.17", "document-types", "2"}, {"2.17", "asn-1", "3"},
+      {"2.17", "international-md", "5"}, {"2.17", "international-organization", "6"}};
   if (above.size() == 2 && above[0] == "0" && above[1] == "0" && name.size() == 1 && name[0] >= 'a' && name[0] <= 'z')
     return big_of(name[0] - 'a' + 1, m);
-  if (above.size() > 1) return S(m);
   std::string_view at = above.empty() ? std::string_view() : std::string_view(above[0]);
+  if (above.size() == 2 && at == "2" && above[1] == "17") at = "2.17";
+  else if (above.size() > 1) return S(m);
   for (const Named &n : kNames)
     if (n.above == at && n.name == name) return S(n.number, m);
   return S(m);
 }
 // `number_needed`: why the arc that X.660 calls `name` beneath the arcs `above` does not go by that alone, or the empty
-// string where it does. `root` is what the first of those was called before its number, if it was: a name of the root's
-// arcs that X.660 did not give them at first lets no name beneath it stand alone.
+// string where it does. Of each table of arcs but those beneath joint-iso-itu-t it says whether the names may. `root` is
+// what the first of the arcs was called before its number, if it was: a name of the root's arcs that X.660 did not give
+// them at first lets no name beneath it stand alone.
 S number_needed(const V<S> &above, std::string_view name, std::optional<std::string_view> root, Mem *m) {
   if (above.size() == 1 && (name == "r-recommendation" || name == "data")) return S(" (X.660 A.3.2)", m);
+  if (!above.empty() && above[0] == "2") return S(name == "country" ? " (X.660 A.5.5)" : " (X.660 A.5.4)", m);
   if (!root || arc_number(V<S>(m), *root, m) == above[0]) return S(m);
   S why(", beneath ", m);
   put_repr(why, *root);

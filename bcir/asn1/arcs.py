@@ -4,8 +4,9 @@ may use them.
 A rule of text writes an OBJECT IDENTIFIER as X.680's `XMLObjectIdentifierValue` (32.3; X.697 32), whose
 components are apart by full stops: a number, `name(number)`, or a name alone. The last is for the arcs
 that X.660 names itself, in its Annex A and nowhere else (X.680 32.7), so a reader needs no more than
-that table. A RELATIVE-OID has the first two (33.3): nothing says there where in the tree it begins.
-The value notation has the same table (32.3).
+that table; and some that it names have their number beside the name all the same (`number_needed`). A
+RELATIVE-OID has the first two (33.3): nothing says there where in the tree it begins. The value notation
+has the same table (32.3).
 
 An OID-IRI and a RELATIVE-OID-IRI are written as Unicode labels apart by solidi (34.3, 35.3; X.697 34, 35),
 which are the value but for the white-space that may be between them (`xml_iri`)."""
@@ -18,7 +19,7 @@ from string import ascii_lowercase
 from .tags import Asn1Error
 from .values import decimal_integer, is_number_form
 
-#: The names of arcs, by the arcs before them (X.660 A.2.3, A.2.4, A.3.2, A.3.3.1 and A.4.2).
+#: The names of arcs, by the arcs before them (X.660 A.2.3, A.2.4, A.3.2, A.3.3.1, A.4.2, A.5.4 and A.5.5).
 ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
     (): {"itu-t": 0, "ccitt": 0, "iso": 1, "joint-iso-itu-t": 2, "joint-iso-ccitt": 2},
     (0,): {
@@ -37,6 +38,14 @@ ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
         "member-body": 2,
         "identified-organization": 3,
     },
+    (2,): {"country": 16, "registration-procedures": 17},
+    (2, 17): {
+        "module": 1,
+        "document-types": 2,
+        "asn-1": 3,
+        "international-md": 5,
+        "international-organization": 6,
+    },
 }
 
 #: `name`, or `name(number)`: an `identifier` of X.680 12.3 and what may follow it at once.
@@ -54,10 +63,13 @@ def arc_number(name: str, above) -> int | None:
 
 def number_needed(name: str, above, root: str | None) -> str | None:
     """Why the arc that X.660 calls `name` beneath the arcs `above` does not go by that alone, or None where it
-    does. `root` is what the first of those was called before its number, if it was: a name of the root's arcs
-    that X.660 did not give them at first, as `itu-r` for 0, lets no name beneath it stand alone."""
+    does. Of each table of arcs but those beneath joint-iso-itu-t it says whether the names may. `root` is what the
+    first of the arcs was called before its number, if it was: a name of the root's arcs that X.660 did not give
+    them at first, as `itu-r` for 0, lets no name beneath it stand alone."""
     if len(above) == 1 and name in ("r-recommendation", "data"):
         return " (X.660 A.3.2)"
+    if above and above[0] == 2:
+        return f" (X.660 {'A.5.5' if name == 'country' else 'A.5.4'})"
     if root is not None and ARC_NAMES[()].get(root) != above[0]:
         return (
             f", beneath {root!a}, a name that arc of the root did not have at first (X.660 A.6.2)"

@@ -289,6 +289,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — PORT-9: the names that X.660 has beneath `joint-iso-itu-t` are those arcs, and no value's**
+  (`bcir/asn1/arcs.py`, `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_x680_rules.py`, `asn1_x693_rows.py`, `asn1_x697_rows.py`).
+  - The table of arcs had none beneath 2. X.660 names `country(16)` and `registration-procedures(17)` there, and five
+    beneath the latter (A.5.4, A.5.5). In `{joint-iso-itu-t country 840}` a value `country` of the module was taken for the
+    arc, which X.680 32.8 rules out. X.660 does not say of these that they may stand without their number, as it says of
+    the others that it names, so they are told to have it, as `data(9)` beneath 0 is.
+  - **Faults.** `asn1-x680.json` (X6-77, X6-78), `cpp-asn1-lower.json` (OI-12, OI-13), all RED.
+
 - **2026-12-28 — PORT-9: what a definition leads to is worked out once** (`bcir/frontends/asn1/lower.py`,
   `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_expansion_fixtures.py`, `asn1_x681_rules.py`, `asn1_x683_rules.py`).
   - A selection, COMPONENTS OF and the at-notation of a table follow a type to the component list that it is in the end.

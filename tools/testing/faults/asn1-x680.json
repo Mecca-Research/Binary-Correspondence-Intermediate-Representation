@@ -547,6 +547,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "            if not isinstance(held, ast.TypeRef):  # as",
    "new": "            if not isinstance(held, (ast.TypeRef, ast.SelectionType)):  # as"
+  },
+  {
+   "label": "X6-77 a name of an arc beneath joint-iso-itu-t taken for a value of the module",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/arcs.py",
+   "old": "    (2,): {\"country\": 16, \"registration-procedures\": 17},\n",
+   "new": ""
+  },
+  {
+   "label": "X6-78 a name of an arc beneath joint-iso-itu-t that stands alone",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/arcs.py",
+   "old": "    if above and above[0] == 2:\n",
+   "new": "    if above and above[0] == 3:\n"
   }
  ]
 }
