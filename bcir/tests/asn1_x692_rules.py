@@ -495,6 +495,9 @@ LINK = (
     Text("18.1.3", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { b | A } a #INT ::= b b #BOOL ::= b", "contains itself"),
     Text("18.1.3", "A #ENCODINGS ::= { a } COMPLETED BY A a #INT ::= " + _INT, "contains itself"),
     Text("18.1.3", "A {< REFERENCE:r >} #ENCODINGS ::= { a | A {< r >} } a #INT ::= " + _INT, "contains itself"),
+    # a set whose dummy is not known yet is no set that contains itself when it is asked for again
+    Text("18.1.3", "A {< #ENCODINGS:X >} #ENCODINGS ::= { X } a {< #ENCODINGS:X >} #INT ::= { ENCODE WITH A {< X >} } B #ENCODINGS ::= { b } "
+         "b #INT ::= " + _INT + " c #INT ::= a {< B >}"),
     Text("18.1.5", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { b } a #INT ::= " + _INT + " b #BOOL ::= " + _SPACE),
     Text("18.1.5", "A {< REFERENCE:r >} #ENCODINGS ::= { r }", "r is no encoding object"),
     Text("18.1.7", "A #ENCODINGS ::= { a | b } a #INT ::= " + _INT + " b #INT ::= " + _INT, "two objects of the class #INT"),

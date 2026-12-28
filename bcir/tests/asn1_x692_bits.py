@@ -227,9 +227,6 @@ def row(components: str, text: str, objects: str = "", encoded: str = "") -> str
     )
 
 
-_NIB = "nib #INT ::= { ENCODING { ENCODING-SPACE SIZE 4 ENCODING positive-int } } "
-_NIBBLED = "nib #INT ::= { ALIGNED TO nibble PADDING one ENCODING { ENCODING-SPACE SIZE 4 ENCODING positive-int } }"
-
 #: An element of its own class behind others.
 _FOUR = "ENCODING-SPACE SIZE 4 ENCODING positive-int"
 
@@ -381,6 +378,24 @@ def _filled(pads: str = "") -> str:
         text.replace("{ load }", "{ load | outer }")
         + f" outer #OUTER ::= {{ PADDING POST-PADDING {pads} }}"
     )
+
+
+_OF = "OPTIONAL-ENCODING #OPTIONAL"
+_OUT = "there #OPTIONAL ::= { PRESENCE DETERMINED BY container USING OUTER }"
+
+
+#: A structure within itself as long as there are bits.
+_ONWARD = dock(
+    f"#Load ::= #CONCATENATION {{ f #BOOL, n #Load {_OF} }} {_OUT} {_LINE}", "there | line"
+)
+
+
+def chained(depth: int, last: bool = False) -> dict:
+    """A Load within a Load, and so on."""
+    value = {"f": last}
+    for _ in range(depth):
+        value = {"f": True, "n": value}
+    return value
 
 
 PARTS = (
@@ -560,6 +575,27 @@ PARTS = (
            ({"p": False, "v": 7, "w": 1}, "0 01"), ({"p": True, "v": 5, "w": 1}, "1 0101 01")), (({"p": False,
                    "v": 5, "w": 1}, "what tells it says False, and it is True"),),
           types="Load ::= SEQUENCE { p BOOLEAN, v INTEGER (0..15) DEFAULT 7, w INTEGER (0..3) }"),
+    # 22.5.2.10: behind what the end of the encoding says is absent stands nothing, whatever its padding could be
+    Coded("22.5.2.10", dock(f"#Load ::= #CONCATENATION {{ p #BOOL, a #INT (1..15) {_OF}, b #BOOL {_OF} }} {_OUT} {_LINE} four #INT ::= {{ "
+                            f"ENCODING {{ {_FOUR} }} }}", "there | line | four"),
+          (({"p": True}, "1"), ({"p": True, "a": 5, "b": True}, "1 0101 1")),
+          unwritten=(({"p": True, "b": True}, "something stands behind what its end ends"),
+                     ({"p": True, "a": 5}, "does not tell the value from another one"))),
+    # what an element that is not there had in it has ended nothing
+    Coded("22.5.2.10", dock(f"#Load ::= #CONCATENATION {{ p #BOOL, a #Part {_OF} }} #Part ::= #CONCATENATION {{ x #BOOL, y #INT (1..15) "
+                            f"{_OF}, z #INT (1..15) }} {_OUT} {_LINE} three #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE 3 ENCODING "
+                            f"positive-int }} }}", "there | line | three"),
+          (({"p": True}, "1"), ({"p": True, "a": {"x": True, "y": 5, "z": 2}}, "1 1 101 010"))),
+    # an element that is within itself where it begins has no encoding that ends, and is not there
+    Coded("22.5.4.3", dock(f"#Load ::= #CONCATENATION {{ p #BOOL, t #T {_OF} }} #T ::= #CONCATENATION {{ a #T {_OF}, b #T {_OF} }} {_OUT} "
+                           f"{_LINE}", "there | line"),
+          (({"p": True}, "1"),), unwritten=(({"p": True, "t": {}}, "no bits do not tell that it is there"),)),
+    # a bound that is reached does not say that an element is not there
+    Coded("22.5.4.3", _ONWARD,
+          ((chained(7, True), "1" * 8), (chained(63, True), "1" * 64)),
+          unwritten=((chained(2, True), "does not tell the value from another one"),
+                     (chained(64, True), "is within itself deeper than 64 levels")),
+          unread=(("1" * 65 + "0" * 7, "is within itself deeper than 64 levels"),)),
 )  # fmt: skip
 
 _HANDLED = 'EXHIBITS HANDLE "kind" AT { 0..1 } AS '
@@ -1022,14 +1058,6 @@ WHOLES = (
                           "PER-BASIC-UNALIGNED }", "load"),
           (({"v": {"x": 5, "y": -1}}, "100 10000000 10100000 10000000 11111111", {"n": 4, "v": {"x": 5, "y": -1}}),)),
 )  # fmt: skip
-
-
-def chained(depth: int) -> dict:
-    """A Load within a Load, and so on."""
-    value = {"f": False}
-    for _ in range(depth):
-        value = {"f": True, "n": value}
-    return value
 
 
 _CHAIN = "Load ::= SEQUENCE { f BOOLEAN, n Load OPTIONAL }"
@@ -1532,6 +1560,16 @@ _LINKED = (
 )
 
 
+def beside_each_other(many: int) -> str:
+    """Components of which each has a class and an object of its own."""
+    parts = ", ".join(f"c{i} #C{i}" for i in range(many))
+    named = " ".join(f"#C{i} ::= #BOOL o{i} #C{i} ::= {{ ENCODING-SPACE }}" for i in range(many))
+    return dock(
+        f"#Load ::= #CONCATENATION {{ {parts} }} {_LINE} {named}",
+        " | ".join(("line", *(f"o{i}" for i in range(many)))),
+    )
+
+
 def boxes(depth: int) -> str:
     """A boolean in a structure of one component, and that one's constructor in another such structure, and so on."""
     row = "".join(
@@ -1706,8 +1744,9 @@ SWAPS = (
                            "#BOOLEAN }, v #E } list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPLACE COMPONENT WITH #Flagged "
                            "REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY flag-to-be-set USING more } }", "list"),
           unwritten=(([1, 2], "#Load.*.h.x: no value is given for it, and nothing sets it"),), read=(("0 1 001 1 0 010", [1, 2]),)),
-    # 17.1.4: definitions within one another
+    # 17.1.4: definitions within one another, and any number of them beside each other
     Coded("17.1.4", boxes(30), ((True, "1"),)),
+    Coded("17.1.4", beside_each_other(70), (({f"c{i}": i % 3 > 0 for i in range(70)}, "011" * 23 + "0"),)),
 )  # fmt: skip
 
 
@@ -1750,6 +1789,13 @@ def _marked(name: str, bit: str) -> str:
     )
 
 
+#: A structure within itself that has two options in each place.
+_EITHER = dock(
+    f"{_HOW} load #Load ::= {{ OPTIONS {{ near, far }} WITH how }} #Marked {{< #V >}} ::= #CONCATENATION {{ m #PAD, v #V }} "
+    f"line #CONCATENATION ::= {{ ENCODING-SPACE }} {_marked('near', '0')} {_marked('far', '1')} bit #Count ::= {{ ENCODING {{ "
+    "ENCODING-SPACE SIZE 1 ENCODING positive-int } }",
+    "load | bit",
+)
 _NESTED = (
     "Count ::= INTEGER (0..3) Load ::= SEQUENCE { c Count, d CHOICE { none NULL, more Load } }"
 )
@@ -1810,9 +1856,7 @@ OPTIONS = (
            ({"c": 1, "d": ("more", {"c": 2, "d": ("none", NULL)})}, "011 001 1 001 010 0 0 000"),
            ({"c": 4, "d": ("more", {"c": 4, "d": ("none", NULL)})}, "100100 100100 1 010 100100 0 000")),
           types="Count ::= INTEGER Load ::= SEQUENCE { c Count, d CHOICE { none NULL, more Load } }"),
-    Coded("17.7.6", dock(f"{_HOW} load #Load ::= {{ OPTIONS {{ near, far }} WITH how }} #Marked {{< #V >}} ::= #CONCATENATION {{ m "
-                         f"#PAD, v #V }} line #CONCATENATION ::= {{ ENCODING-SPACE }} {_marked('near', '0')} {_marked('far', '1')} "
-                         "bit #Count ::= { ENCODING { ENCODING-SPACE SIZE 1 ENCODING positive-int } }", "load | bit"),
+    Coded("17.7.6", _EITHER,
           ((linked(0, 1), "0 1 0"), (linked(2, 0), "0 1 1 0 1 1 0 0 0")),
           ((linked(3, 2), "no option of 2 encodes"), (linked(12, 2), "given up for others more than 1000 times")),
           read=(("1 1 1 0 0 0", linked(1, 0)),), types=_NESTED),
@@ -2156,7 +2200,15 @@ WAYS = (
         "HANDLE \"tag\" }".replace("{ ENCODING-SPACE SIZE 3 }", "{ ENCODING-SPACE SIZE 3 EXHIBITS HANDLE \"tag\" AT { 0..2 } AS "
                                    "tag:any }"),
         "#A{i} ::= #A{j}", "#A{i} ::= [#TAG(5)] #BOOL", "load | t", ("a", True), "10110000", _BY_NAMES),
+    Way("22.6.2.10", "#Load ::= #CONCATENATION { n #INT (0..7), v #ALTERNATIVES { a #A0, b [#TAG(5)] #BOOL } } how {< "
+        "REFERENCE:r >} #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY field-to-be-set USING r ORDER tag } load #Load ::= { ENCODE "
+        "STRUCTURE { v { ENCODE STRUCTURE { STRUCTURED WITH how {< n >} } WITH PER-BASIC-UNALIGNED } } WITH PER-BASIC-UNALIGNED }",
+        "#A{i} ::= #A{j}", "#A{i} ::= [#TAG(6)] #BOOL", "load", {"n": 1, "v": ("a", True)}, "00110000", _BY_NAMES),
+    Way("18.2.3", f"#Load ::= #CHOICE {{ a #A0, b #BOOLEAN }} {_TWO}", "#A{i} ::= #A{j}", "#A{i} ::= #INTEGER (0..3)", "two",
+        ("a", 2), "11000000", _BY_NAMES),
     # 17.1.4: an object that is another one, or that applies the set which has another one
+    Way("17.1.7", "#Load ::= #A0 load #Load ::= given given #BOOL ::= { ENCODING-SPACE }", "#A{i} ::= #A{j}", "#A{i} ::= #BOOL",
+        "load", True, "10000000", _BY_NAMES),
     Way("17.1.4", "#Load ::= #BOOL", "o{i} #Load ::= o{j}", "o{i} #Load ::= {{ ENCODING-SPACE }}", "o0", True, "10000000", _BY_NAMES),
     Way("17.3", "#Load ::= #BOOL", "o{i} #Load ::= {{ ENCODE WITH S{i} }} S{i} #ENCODINGS ::= {{ o{j} }}",
         "o{i} #Load ::= {{ ENCODING-SPACE }}", "o0", True, "10000000", "encodes it by itself, without an end"),

@@ -192,9 +192,13 @@ class Planner:
     def codec(self, cls: Cls, encodings: Encodings) -> Codec:
         """The codec for the values of the structure `cls` by the objects of a set."""
         self._kept.append(encodings)
-        op = self._by_set(self.spec.place(cls), encodings, cls.name)
-        whole = self._whole(op, encodings)
-        self._settle()
+        try:
+            op = self._by_set(self.spec.place(cls), encodings, cls.name)
+            whole = self._whole(op, encodings)
+            self._settle()
+        except EcnError:
+            self.__init__(self.spec)  # nothing that was begun is to be taken for an operation
+            raise
         return Codec(whole, cls.name)
 
     def _later(self, fn, *args) -> None:
@@ -330,12 +334,8 @@ class Planner:
                 )
             self._kept.append((one, node, encodings, inside, component))
             self._ops[key], self._steps = _OPEN, self._steps + 1
-            try:
-                held = self._made(one, node, encodings, name, component, inside)
-            finally:
-                self._steps -= 1
-                del self._ops[key]
-            self._ops[key] = held
+            held = self._ops[key] = self._made(one, node, encodings, name, component, inside)
+            self._steps -= 1
         return held
 
     def _made(self, one: Obj, node: Node, encodings, name: str, component, inside) -> Op:

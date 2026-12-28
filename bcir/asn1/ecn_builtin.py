@@ -54,6 +54,7 @@ from .schema import (
     BER,
     DER,
     TEXT,
+    BoundReached,
     Carrier,
     Choice,
     Component,
@@ -307,7 +308,7 @@ class Leaf(Op):
 
 
 class _Unreadable(Exception):
-    """What a value has in it is no encoding of what the type says is there."""
+    """What a value has in it is no encoding of what the type says is there: the type's name, and the refusal."""
 
 
 def _strictly(rule: Carrier | None) -> Carrier | None:
@@ -320,7 +321,7 @@ def _strictly(rule: Carrier | None) -> Carrier | None:
             try:
                 return read(kind, given)
             except Asn1Error as error:
-                raise _Unreadable(f"{getattr(kind, 'name', kind)}: {error}") from None
+                raise _Unreadable(getattr(kind, "name", kind), error) from None
 
         return None if read is None else decode
 
@@ -336,9 +337,12 @@ def _contained(name: str, kind, value, rule: Carrier):
     where nothing tells the type: they are those of the message's own rule, to read and to write."""
     try:
         return as_contained(kind, value, _strictly(rule))
-    except _Unreadable as error:
+    except _Unreadable as unreadable:
+        of, error = unreadable.args
+        if isinstance(error, BoundReached):
+            raise error from None
         raise EcnError(
-            f"{name}: what it contains is no encoding by {rule.name} of {error}"
+            f"{name}: what it contains is no encoding by {rule.name} of {of}: {error}"
         ) from None
 
 

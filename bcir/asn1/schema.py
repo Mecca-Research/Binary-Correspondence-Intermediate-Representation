@@ -58,6 +58,11 @@ MAX_RECURSION = DEFAULT_MAX_DEPTH
 _RECURSION_LEVEL = contextvars.ContextVar("bcir_asn1_recursion_level", default=0)
 
 
+class BoundReached(Asn1Error):
+    """A message has reached a bound of BCIR's own, which says nothing of a value in it. Who takes a refusal for an
+    answer, as that an element is not there, lets this one pass."""
+
+
 def through(rail: str, reference: "Reference", fn, *args, **kwargs):
     """`fn(*args, **kwargs)` one level deeper into the recursive `reference`, refused past
     MAX_RECURSION: the one guard every rail takes when it passes through a `Reference`
@@ -66,7 +71,7 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
     manager: it runs once per level of every recursive value."""
     level = _RECURSION_LEVEL.get()
     if level >= MAX_RECURSION:
-        raise Asn1Error(
+        raise BoundReached(
             f"{rail}: {reference.target_name} recurses deeper than {MAX_RECURSION} levels, "
             f"the bound every rail keeps on a recursive type (the BER reader's nesting bound)"
         )
@@ -149,7 +154,7 @@ def empty_element(rail: str, kind, many: int = 1) -> None:
     message = _MESSAGE.get()
     message.empty += many
     if message.empty > MAX_EMPTY_ELEMENTS:
-        raise Asn1Error(
+        raise BoundReached(
             f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
             f"that take no bits, or characters that take none, the bound this decoder keeps on them"
         )

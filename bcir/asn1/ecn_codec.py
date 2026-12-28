@@ -18,8 +18,9 @@ until it is refused, or until a complaint made within it is there in the last ti
 
 What a hostile encoding can cost. No size, count or pointer that an encoding says is believed beyond its last bit; what
 takes no bits is counted for the whole message (`schema.empty_element`), a component as well as an element of a list; a
-structure within itself is held to the nesting that every rail has (`schema.through`); and what is read only to see
-whether it can be is read `MAX_TRIES` times.
+structure within itself is held to the nesting that every rail has (`schema.through`); and an element is read only to
+see whether it is there as often as elements stand within one another, since behind one that is not nothing stands
+(`Reader.tried`). A bound that is reached is an answer to nothing (`schema.BoundReached`).
 
 Readings, where the text leaves something open or says two things:
 
@@ -57,6 +58,7 @@ from .schema import (
     _told,
     _whole_octets,
     as_contained,
+    BoundReached,
     choice_parts,
     contained_value,
     empty_element,
@@ -83,14 +85,12 @@ from .values import BitString
 #: How often a value is gone over before its lengths count as ones that never settle. Each level of lengths whose own
 #: size depends on their value takes one time more.
 MAX_TURNS = 100
-#: How often one message may be read, or one value written, only to see whether it can be.
-MAX_TRIES = 10_000
 #: How often a value is gone over from the start because options are given up for the next ones (17.7).
 MAX_CHOICES = 1000
 
 
-class TooDeep(EcnError):
-    """A value within itself deeper than every rail has it. No other option, and no other time over it, changes that."""
+class Exceeded(EcnError, BoundReached):
+    """A bound on what one value may cost to write or to read."""
 
 
 class _Missing:
@@ -242,7 +242,7 @@ def in_octets(name: str, fn, *args):
     What stands in a string and nothing tells the type of may have none."""
     try:
         return fn(*args)
-    except EcnError:
+    except (EcnError, BoundReached):
         raise
     except Asn1Error as error:
         raise EcnError(f"{name}: what it contains has no octets by BER: {error}") from None
@@ -256,9 +256,8 @@ class _Run:
         self.env: dict[object, dict[Want, Spot]] = {}
         #: How many elements there were, the whole encoding, and the unit that #OUTER fills it up to.
         self.count, self.outer, self.unit = 0, outer, unit
-        #: How many encodings were tried in the message, and what is at work in it, with the level of nesting that it
-        #: was entered at last, the runs around this one counted.
-        self.tries: list[int] = [0] if around is None else around.tries
+        #: What is at work in the message, with the level of nesting that it was entered at last, the runs around this one
+        #: counted.
         self._open: dict[Op, int] = {} if around is None else around._open
         #: The SEQUENCE or SET value at work, whose components may tell the types of others (X.682 10.7).
         self.enclosing: Enclosing | None = None if around is None else around.enclosing
@@ -279,7 +278,7 @@ class _Run:
         level, last = _RECURSION_LEVEL.get(), self._open.get(op)
         again = last == level
         if again and level >= MAX_RECURSION:
-            raise TooDeep(
+            raise Exceeded(
                 f"{op.name} is within itself deeper than {MAX_RECURSION} levels, the bound every rail keeps on a "
                 f"recursive type"
             )
@@ -310,13 +309,6 @@ class _Run:
         """The value of the container `spot` ends here."""
         if spot.closed not in (None, (self.count, pos)):
             raise EcnError(f"{name}: something stands behind what its end ends (X.692 22.4.2.7)")
-
-    def attempt(self, op: Op) -> None:
-        self.tries[0] += 1
-        if self.tries[0] > MAX_TRIES:
-            raise EcnError(
-                f"{op.name}: more than {MAX_TRIES} encodings are tried: a bound of BCIR's own"
-            )
 
 
 @dataclass(eq=False)
@@ -390,7 +382,7 @@ class Writer(_Run):
         self._choice = _Choice(here, len(op.members), op.name, self._choice)
         try:
             return op.members[i].op.encode(self, value, pos, way, spot)
-        except TooDeep:
+        except BoundReached:
             raise
         except Asn1Error as error:
             if not self._leave(self._choice):
@@ -535,6 +527,9 @@ class Reader(_Run):
         self._bits, self._base = bits, 0
         #: The bits as octets, by the bit of an octet that the first of them is.
         self._octets: dict[int, bytes] = {}
+        #: The elements that are read only to see whether they are there, and what was closed since the first of them.
+        self._trying: set[tuple[Op, int, int]] = set()
+        self._closed: list[tuple[Spot, object]] = []
 
     def bits(self, start: int, stop: int) -> str:
         return self._bits[start - self._base : stop - self._base]
@@ -588,17 +583,35 @@ class Reader(_Run):
         """Whether the bits from `pos` on may be what #OUTER added to fill its last unit (25.3.4)."""
         return told is not None and told.outer and end - pos < self.unit
 
+    def close(self, told: Told, name: str, pos: int | None = None) -> None:
+        if self._trying:
+            container = self.container(told, name)
+            self._closed.append((container, container.closed))
+        super().close(told, name, pos)
+
     def tried(self, op: Op, pos: int, end: int, fn, *args) -> tuple[object, int] | None:
-        """`fn(*args)`, an element for which there may be too few bits, or None where there is none: those from `pos` on
-        are the ones that #OUTER adds. Any others are an element that is damaged."""
-        self.attempt(op)
-        count = self.count
+        """`fn(*args)`, an element by `op` for which there may be too few bits, or None where there is none: those from
+        `pos` on are the ones that #OUTER adds. Any others are an element that is damaged. Behind an element that the end
+        of the encoding said is not there stands none (22.5.2.10, 22.7.2.8), so none is tried."""
+        here = op, pos, end
+        if self.outer.closed is not None:
+            return None
+        if here in self._trying:
+            raise EcnError(f"{op.name}: it is within itself, and no bit stands between")
+        closed = len(self._closed)
+        self._trying.add(here)
         try:
             return fn(*args)
+        except BoundReached:
+            raise
         except Asn1Error:
             if self.bits(pos, end) != repeated(self.says.fill, end - pos):
                 raise
-        self.count = count
+        finally:
+            self._trying.remove(here)
+        while len(self._closed) > closed:
+            container, before = self._closed.pop()
+            container.closed = before
         return None
 
     def turned(self, start: int, bits: str, fn, *args):
@@ -2036,6 +2049,8 @@ class OfTold:
             by = self._by(told, references)
             try:  # as `Contained` within it: its octets would be read again on each level
                 return as_contained(told, read(by), TEXT)
+            except BoundReached:
+                raise
             except Asn1Error as error:
                 raise EcnError(
                     f"{self.name}: what it contains is no encoding of {told.name}: {error}"
@@ -2309,7 +2324,7 @@ class Whole:
                 bits = run.element(self.op, value, 0)
                 run.ended(run.outer, self.op.name, len(bits))
             except Asn1Error as error:
-                if not run.left or isinstance(error, TooDeep):
+                if not run.left:
                     raise  # else it may be so because of the option that is given up
             last = bits is not None and run.said == known and run.moved == shifts
             if last and not run.gives_way():
@@ -2322,13 +2337,15 @@ class Whole:
                     f"{self.op.name}: the lengths in it do not settle, as one changes another"
                 )
             if choices > MAX_CHOICES:
-                raise EcnError(
+                raise Exceeded(
                     f"{self.op.name}: options are given up for others more than {MAX_CHOICES} times: a bound of BCIR's own"
                 )
 
     def _comes_back(self, value, bits: str, around: Writer | None) -> None:
         try:
             same = self.op.same(value, self._read(bits, True, around)[0])
+        except BoundReached:
+            raise
         except Asn1Error as error:
             raise EcnError(
                 f"{self.op.name}: the encoding does not tell the value: {error}"
