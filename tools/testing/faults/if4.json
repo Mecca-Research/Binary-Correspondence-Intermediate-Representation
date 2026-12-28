@@ -224,8 +224,8 @@
       "label": "IF4-G7 cgen writing a RELATIVE-OID packed as an OBJECT IDENTIFIER",
       "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
       "path": "bcir/asn1/cgen.py",
-      "old": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_relative_oid(value)\n",
-      "new": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_oid(value)\n"
+      "old": "    return CONTENTS_CODECS[k.asn1.universal][0](value)\n",
+      "new": "    return CONTENTS_CODECS[Universal.OBJECT_IDENTIFIER][0](value)\n"
     },
     {
       "label": "IF4-G8 cgen refusing OBJECT IDENTIFIER again",

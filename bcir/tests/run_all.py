@@ -483,6 +483,7 @@ _MODULES = [
     "bcir.tests.test_asn1_imports",
     "bcir.tests.test_asn1_pdv",
     "bcir.tests.test_asn1_time_types",
+    "bcir.tests.test_asn1_cgen_iri",
     "bcir.tests.test_asn1_real_bases",
     "bcir.tests.test_asn1_real_constraints",
     "bcir.tests.test_asn1_canonical_text",

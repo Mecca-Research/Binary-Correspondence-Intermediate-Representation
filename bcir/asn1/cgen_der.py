@@ -1047,7 +1047,7 @@ class DerEmitter(_Emitter):
                 + done
                 + f"    {lv} = ({k.ctype}){d};\n  }}\n"
             )
-        if k.kind == "oid":  # 8.19.1, 8.20.1: primitive; viewed in the input once checked
+        if k.kind == "oid":  # 8.19 to 8.22: primitive; viewed in the input once checked
             return (
                 f"  if ({cur}.constructed) return P_E_MALFORMED;\n"
                 f"  {lv}.p = {cur}.content;\n  {lv}.n = {cur}.content_len;\n"

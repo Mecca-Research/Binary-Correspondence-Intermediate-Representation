@@ -32,6 +32,8 @@ memory, and a difference in their cost is a difference of encoding rule -- never
   input -- zero copy -- and UPER, whose strings start at any bit, copies into the arena.
 * REAL: `float` or `double` where its constraint fits IEEE 754 binary32 or binary64 (X.696 12.2,
   12.3); any other REAL is `P_octets`, its contents octets of X.690 8.5 in 11.3's one spelling.
+* OBJECT IDENTIFIER, RELATIVE-OID, OID-IRI, RELATIVE-OID-IRI: `prefix_octets`, the contents octets of
+  X.690 8.19 to 8.22, which of an IRI are its text in UTF-8.
 * SEQUENCE: a struct, `has_<name>` before each OPTIONAL component. One with a DEFAULT holds its
   value always; but where the components beside it tell the type of an open type in the DEFAULT,
   which is then another value by each key and by some none, it has a `has_<name>` too. NULL is
@@ -106,6 +108,7 @@ import re
 from dataclasses import dataclass, field
 
 from .tags import Asn1Error, Universal
+from .values import CONTENTS_CODECS
 
 #: How many recursive references one value may pass through in a generated decoder. The
 #: Python rails allow `schema.MAX_RECURSION`; a C decoder recursing on attacker-chosen depth
@@ -906,17 +909,18 @@ class CModel:
             return CType("time", kind)
         if u == Universal.REAL:
             return self._real(kind, hint)
-        if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-            # Carried as its X.690 contents octets (`P_octets`), the octets every rule here sends
-            # after a length (X.696 §21 and §22, X.691 §24 and §25): a decoder hands back a
-            # slice it has checked, an encoder checks the slice it is given, and no arc is ever
-            # narrowed to a C integer -- the plan twin's OID wrapped at 32 bits (IF-3).
+        if u in CONTENTS_CODECS:
+            # An OBJECT IDENTIFIER, a RELATIVE-OID, an OID-IRI or a RELATIVE-OID-IRI is carried as its
+            # X.690 contents octets (`P_octets`), those that every rule here sends after a length (X.696
+            # 21 to 24, X.691 24 to 27): a decoder hands back a slice it has checked, an encoder checks
+            # the slice it is given, and no arc is ever narrowed to a C integer -- the plan twin's OID
+            # wrapped at 32 bits (IF-3). Those of an IRI are its text, in UTF-8 (X.690 8.21, 8.22).
             return CType("oid", kind)
         raise Asn1Error(
             f"cgen: {hint} is a {getattr(kind, 'name', '') or Universal(u).name}; "
             f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, BIT STRING, OCTET "
-            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, REAL, the restricted character string and "
-            f"the useful time primitives"
+            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, their IRIs, REAL, the restricted character "
+            f"string and the useful time primitives"
         )
 
     def _real(self, kind, hint: str) -> CType:
@@ -1407,6 +1411,55 @@ static int P_oid_ok(const uint8_t *p, size_t n) {
     }
   }
   return 1;
+}
+
+/* RFC 3987 2.2: the characters of a Unicode label (X.660 7.5.2), as bcir.asn1.values._label_character. */
+static int P_label_char(uint32_t c) {
+  if (c < 0x80u)
+    return (c >= 48u && c <= 57u) || (c >= 65u && c <= 90u) || (c >= 97u && c <= 122u) ||
+           c == 45u || c == 46u || c == 95u || c == 126u;
+  if (c < 0x10000u)
+    return (c >= 0xA0u && c <= 0xD7FFu) || (c >= 0xF900u && c <= 0xFDCFu) || (c >= 0xFDF0u && c <= 0xFFEFu);
+  return (c & 0xFFFFu) <= 0xFFFDu && (c < 0xE0000u || (c >= 0xE1000u && c < 0xF0000u));
+}
+
+/* The text of an OID-IRI, which begins at the root with a solidus (`root`), or of a RELATIVE-OID-IRI, as
+ * bcir.asn1.values.iri_violation reads them, over valid UTF-8: arcs apart by solidi, none empty (X.680 34.3,
+ * 35.3), each a number with no leading zero (12.26) or a Unicode label, which no hyphen begins or ends and which
+ * has no two as its third and fourth characters (12.27, X.660 7.5). From the root the first is 0, 1, 2 or a
+ * label, and beneath 0, 1, ITU-T and ISO a number is 39 at the most (X.660 7.6). Nonzero when it is one. */
+static int P_iri_ok(const uint8_t *p, size_t n, int root) {
+  size_t at = root ? 1u : 0u, arc;
+  int forty = 0;
+  if (n == 0u || (p[0] == 47u) != (root != 0)) return 0;
+  for (arc = 0u;; arc++) {
+    size_t i = at, c = 0u; /* `c` characters of the arc are behind `i` */
+    int number = 1, hyphen = 0;
+    while (i < n && p[i] != 47u) {
+      uint32_t cp = p[i++];
+      if (cp >= 0x80u) {
+        unsigned more = cp >= 0xF0u ? 3u : cp >= 0xE0u ? 2u : 1u;
+        cp &= 0x3Fu >> more;
+        while (more-- != 0u) cp = cp << 6 | (p[i++] & 0x3Fu);
+      }
+      if (!P_label_char(cp)) return 0;
+      if (cp < 48u || cp > 57u) number = 0;
+      if (cp == 45u && c == 3u && hyphen) return 0;
+      hyphen = cp == 45u;
+      c++;
+    }
+    if (c == 0u || p[at] == 45u || hyphen) return 0;
+    if (number && c > 1u && p[at] == 48u) return 0;
+    if (root && arc == 0u) {
+      if (number && (c > 1u || p[at] > 50u)) return 0;
+      forty = number ? p[at] < 50u
+                     : (c == 3u && memcmp(p + at, "ISO", 3u) == 0) || (c == 5u && memcmp(p + at, "ITU-T", 5u) == 0);
+    } else if (forty && arc == 1u && number && (c > 2u || (c == 2u && p[at] > 51u))) {
+      return 0;
+    }
+    if (i == n) return 1;
+    at = i + 1u;
+  }
 }
 """
 
@@ -5078,7 +5131,7 @@ class _Emitter:
                 f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 f"  w->p += {lv}.n;\n"
             )
-        if k.kind == "oid":  # X.696 §21, §22: a length, then X.690's contents octets
+        if k.kind == "oid":  # X.696 21 to 24: a length, then X.690's contents octets
             return (
                 _oid_check(k, lv, "P_E_VALUE")
                 + f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
@@ -5362,7 +5415,7 @@ class _Emitter:
                     ),
                 )
             )
-        if k.kind == "oid":  # X.691 §24, §25: an unconstrained length, then the contents octets
+        if k.kind == "oid":  # X.691 24 to 27: an unconstrained length, then the contents octets
             return _oid_check(k, lv, "P_E_VALUE") + self._octets_put(lv)
         if (
             k.kind == "real"
@@ -6227,8 +6280,14 @@ def _to_told(m: CMember) -> str:
 
 
 def _oid_check(k: CType, lv: str, status: str) -> str:
-    """The contents octets held to X.690 8.19.2/8.20.2 as the oracle reads them (`P_oid_ok`)."""
-    return f"  if (!P_oid_ok({lv}.p, {lv}.n)) return {status};\n"
+    """The contents octets held to X.690 8.19 to 8.22 as the oracle reads them (`P_oid_ok`, `P_iri_ok`)."""
+    if k.asn1.universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
+        return f"  if (!P_oid_ok({lv}.p, {lv}.n)) return {status};\n"
+    root = int(k.asn1.universal == Universal.OID_IRI)
+    return (
+        f"  if ({lv}.p == NULL || !bcir_utf8_valid({lv}.p, {lv}.n) || !P_iri_ok({lv}.p, {lv}.n, {root}))"
+        f" return {status};\n"
+    )
 
 
 def _value_octets(k: CType, value) -> bytes:
@@ -6319,12 +6378,11 @@ def _time_check(k: CType, lv: str, status: str, basic: bool = False) -> str:
 
 
 def _oid_octets(k: CType, value) -> bytes:
-    """A Python OBJECT IDENTIFIER or RELATIVE-OID value as the contents octets cgen's C carries."""
-    from .values import encode_oid, encode_relative_oid
-
-    if k.asn1.universal == Universal.RELATIVE_OID:
-        return encode_relative_oid(value)
-    return encode_oid(value)
+    """A Python OBJECT IDENTIFIER, RELATIVE-OID or IRI as the contents octets cgen's C carries. The text of
+    an IRI is taken as it is, for an encoder to refuse."""
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    return CONTENTS_CODECS[k.asn1.universal][0](value)
 
 
 def _byte_rule_width(k: CType):

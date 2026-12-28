@@ -289,6 +289,15 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C has OID-IRI and RELATIVE-OID-IRI** (`bcir/asn1/{cgen,cgen_der}.py`,
+  `bcir/tests/test_asn1_cgen_iri.py`).
+  - Every rule sends the text in UTF-8 behind a length (X.690 8.21, 8.22, X.691 26, 27, X.696 23, 24), and the C has it
+    as it has the contents octets of an OBJECT IDENTIFIER: a view of the input, or a copy where PER has it at any bit.
+  - A text is held to what an IRI is before it is written and once it is read, as the oracle holds it: arcs apart by
+    solidi, numbers without a zero in front, labels by X.660 7.5, and the numbers that there are at the root and beneath
+    0 and 1 by 7.6. The tests ask of each ASCII character whether a label has it, and of both ends of each range beyond.
+  - **Faults.** `cgen-iri.json` (27), all RED.
+
 - **2026-12-28 — IF-4: a DURATION is at its DEFAULT in each of its notations** (`bcir/asn1/schema.py`,
   `bcir/tests/test_asn1_one_value.py`).
   - `P0Y1M` and `P1M` are one value, which is encoded in one way (X.690 11.9.1, X.691 32.6.3, X.696 29.4.4). The oracle
