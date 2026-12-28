@@ -3,6 +3,7 @@
 from collections import Counter
 
 from bcir.hosted.training.reasoning import SearchBudget
+from bcir.hosted.training.unicode_idna import Options
 from db import relational
 from slm import prealign_data, record_profile as rp
 from unicode import generation as g, repertoire_checks as checks, verified_search
@@ -18,7 +19,7 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
         count=spec.count,
         decompositions=norm,
         cyrillic=True,
-        arabic=spec in (rp.ARABIC, rp.SYRIAC),
+        arabic=spec in (rp.ARABIC, rp.SYRIAC, rp.THAANA),
     )
     order(snap.catalog, list(by_cp.values()), source.collator, primaries=primary, ignorables=zero)
     require(
@@ -33,6 +34,7 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
         rp.HEBREW: ("Hebr", {"Hebr": 88}),
         rp.ARABIC: ("Arab", {"Arab": 1382, "Zyyy": 10, "Zinh": 12}),
         rp.SYRIAC: ("Syrc", {"Syrc": 88}),
+        rp.THAANA: ("Thaa", {"Thaa": 50}),
     }[spec]
     require(Counter(by_cp[cp]["script"] for cp in added) == expected, "block and script coverage")
     selected = relational.resolve_selection(snap.catalog, ["script=" + script])
@@ -49,7 +51,7 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
         )
     profile = checks.tokenizer(by_cp, prior)
     prealign_data.rtl_inputs(by_cp, source, script, profile)
-    checks.boundaries(samples)
+    segmenter = checks.boundaries(samples)
     display = source.security.display
     for text in samples:
         raw = text.encode()
@@ -73,11 +75,11 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
                 SearchBudget(1, 2, 64, 128),
             )
             require(result.answer == good and result.generation == snap.digest, policy)
-    return source, snap, by_cp
+    return source, snap, by_cp, segmenter
 
 
 def hebrew(directory, differential, order):
-    source, snap, rows = _stage(
+    source, snap, rows, _ = _stage(
         directory,
         rp.HEBREW,
         (3926, 1765, 251, 3220, 9225, 96638, 470277),
@@ -129,7 +131,7 @@ def _pages(directory, snap, tail):
 
 
 def arabic(directory, differential, order):
-    source, snap, rows = _stage(
+    source, snap, rows, _ = _stage(
         directory,
         rp.ARABIC,
         (5710, 2103, 408, 3772, 11291, 120892, 676448),
@@ -170,7 +172,7 @@ def arabic(directory, differential, order):
 
 
 def syriac(directory, differential, order):
-    source, snap, rows = _stage(
+    source, snap, rows, _ = _stage(
         directory,
         rp.SYRIAC,
         (5710, 2155, 437, 3849, 11691, 124100, 686662),
@@ -232,3 +234,94 @@ def syriac(directory, differential, order):
     )
     _pages(directory, snap, 1057)
     checks.reject_relabel(directory, snap, rp.ARABIC)
+
+
+def thaana(directory, differential, order):
+    source, snap, rows, segmenter = _stage(
+        directory,
+        rp.THAANA,
+        (5710, 2205, 437, 3891, 11970, 125635, 692229),
+        differential,
+        order,
+        ("ދިވެހި", "ހައް (BC17)", "ރާއްޖެ 12", "ޱި", "ހަާއް", "\u07a6ހ", "ހް (אב) ١٢"),
+        (
+            ("collate", "ހާ", "ހަ", "ހާ"),
+            ("security", "އް", "އް", "އަ"),
+            ("idna", "ދިވެހި.mv", "ދa.mv", "ދިވެހި.mv"),
+        ),
+    )
+    letters = (*range(0x780, 0x7A6), 0x7B1)
+    signs = range(0x7A6, 0x7B1)
+    require(
+        not checks.outside(g.records.THAANA_BLOCKS, "Thaa")
+        and {cp for cp, r in rows.items() if r["script"] == "Thaa"} == {*letters, *signs}
+        and not rows.keys() & set(range(0x7B2, 0x7C0)),
+        "Thaana assignment",
+    )
+    for group, category, bidi in ((letters, "Lo", "AL"), (signs, "Mn", "NSM")):
+        require(
+            all(
+                (rows[cp]["general_category"], rows[cp]["bidi_class"], rows[cp]["ccc"])
+                == (category, bidi, 0)
+                for cp in group
+            ),
+            "Thaana properties",
+        )
+
+    engine = source.security
+    display = engine.display
+    # All ten dependent vowels and sukun have CCC zero. GB9 keeps each with
+    # its base even when a chunk ends midway through a UTF-8 scalar.
+    for mark in signs:
+        refuse(engine.check_identifier, chr(mark) + "ހ")
+        for cp in letters:
+            syllable = chr(cp) + chr(mark)
+            text = syllable + "އް"
+            raw = text.encode()
+            for split in range(len(raw) + 1):
+                chunks = (raw[:split], raw[split:])
+                require(
+                    list(segmenter.utf8_boundaries(chunks, kind="grapheme"))
+                    == [(0, 0), (2, 4), (4, 8)]
+                    and list(segmenter.utf8_boundaries(chunks, kind="word")) == [(0, 0), (4, 8)],
+                    "Thaana grapheme or word split",
+                )
+            line = display.line(text)
+            require(
+                line.visual == "އް" + syllable
+                and line.spans == ((4, 6), (6, 8), (0, 2), (2, 4))
+                and display.forms(text) == (None,) * 4,
+                "Thaana mark detached in display",
+            )
+
+    require(
+        list(segmenter.boundaries(["\u07a6ހ"], kind="grapheme")) == [(0, 0), (1, 2), (2, 4)]
+        and list(segmenter.boundaries(["ހަާއް"], kind="grapheme")) == [(0, 0), (3, 6), (5, 10)]
+        and display.line("ހައް (BC17)").visual == "(BC17) އްހަ"
+        and tuple(rp.raw_alignment("ހައް")) == (((0, 2),), ((2, 4),), ((4, 6),), ((6, 8),)),
+        "Thaana logical origins",
+    )
+    require(
+        engine.check_identifier("ދިވެހި") == "Single Script"
+        and not engine.confusable("ހަ", "ހާ")
+        and not engine.confusable("އް", "އ")
+        and rp.nfc_lf("ހަާ") != rp.nfc_lf("ހާަ"),
+        "Thaana spelling distinction",
+    )
+    refuse(engine.check_identifier, "ހa")
+    # Check RFC 5893 on the decoded label too. A final NSM inherits the
+    # preceding letter, whereas an initial mark cannot start a label.
+    options = Options(
+        use_std3_ascii_rules=True, check_hyphens=True, check_bidi=True, check_joiners=True
+    )
+    domain = "ދިވެހި.mv"
+    ace = "xn--hqbpi0jcw.mv"
+    require(
+        source.idna.to_ascii(domain, options, verify_dns_length=True) == ace
+        and source.idna.to_unicode(ace, options) == (domain, False),
+        "Thaana IDNA round trip",
+    )
+    for bad in ("\u07a6ހ", "ހa", "ހ1١", "ހ\u200dހ"):
+        refuse(source.idna.to_ascii, bad + ".mv", options, verify_dns_length=True)
+    _pages(directory, snap, 1107)
+    checks.reject_relabel(directory, snap, rp.SYRIAC)

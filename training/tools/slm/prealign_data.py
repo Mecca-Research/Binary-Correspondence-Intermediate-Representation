@@ -198,6 +198,11 @@ RTL_PINS = {
         "d63d4c9213d447a893e9545d0931da9d20ff2e931cf8cd1d429c2ca47da1e8bb",
         "f9b7d97d55e2063c1a4501d84a05df113ff17ebf4d300cefbbfe5f5965ff9182",
     ),
+    "Thaa": Pins(
+        "547384df4fff6ecb173fa28c38a02b536b0a66f10b93aad337c413986b450bf9",
+        "aa69c7317a9249d831df0208e85c5e2c7896ca1ea0e23bb9134b99941e9ffd15",
+        "abcddc385cb31bd5fc84d37233ab215f536066f928cda3cc363e304a507c7be1",
+    ),
 }
 
 

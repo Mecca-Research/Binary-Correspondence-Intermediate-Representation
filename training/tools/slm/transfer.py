@@ -150,6 +150,10 @@ BIDIRECTIONAL = ("יפוبابA", "بابיפוA", "Aיפוباب", "Aبابיפ
 SYRIAC = ("ܒ\u0730\u0731ܐ", "ܐܘܪܗܝ", "ܢܨܝܒܝܢ", "ܕܐ", "ܪܐ", "ܫܠܡܐ", "ܒࡨܐ", "ࡠܐ")
 
 
+# Marked Thaana labels. The two vowel lengths and sukun remain distinct in NFC.
+THAANA = ("ދިވެހި", "މާލެ", "އައްޑޫ", "ރާއްޖެ", "ހަ", "ހާ", "ފުވައްމުލައް", "ޱި")
+
+
 def _fields(language, i):
     suffix = f"{i:02}"
     if language == "Latin":
@@ -183,6 +187,9 @@ def _fields(language, i):
     if language == "Syriac":
         key = SYRIAC[i // 2] + suffix
         return key, key.replace("\u0730\u0731", "\u0731\u0730"), "ܠܡܐܢܐ", "ܐܬܪܐ", ("ܫܡܫܐ", "ܣܗܪܐ")
+    if language == "Thaana":
+        key = THAANA[i // 2] + suffix
+        return key, key, "ބަނދަރު", "އަތޮޅު", ("އިރު", "ހަނދު")
     raise ValueError("unknown transfer panel")
 
 

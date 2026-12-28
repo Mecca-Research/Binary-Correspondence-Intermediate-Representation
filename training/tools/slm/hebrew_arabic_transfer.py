@@ -1,4 +1,4 @@
-"""Replay the frozen RTL study through Arabic, optionally extending it through Syriac."""
+"""Replay the frozen RTL study through Arabic, Syriac or Thaana."""
 
 from __future__ import annotations
 
@@ -12,11 +12,12 @@ import torch
 from bcir.hosted.training.stages import _module_digest
 from slm import armenian_georgian_transfer as ag, cyrillic_transfer as ct, greek_transfer as gt
 from slm import record_profile as rp, transfer as t
-from unicode import hebrew_arabic_notices as notices, syriac_notices
+from unicode import hebrew_arabic_notices as notices, syriac_notices, thaana_notices
 from unicode.lookup_checks import require
 
 PREVIOUS = "63fa00e7e2053f88187bd898a75c3e342c02e98e69c952056fd97e01a2bae039"
 ARABIC_MANIFEST = "f1808cbb37d8b52402418165870f846a74864f752764c75146e65a1f6e226635"
+SYRIAC_MANIFEST = "7e956a045a3a3cb01bde79927a744fa9ac3fa0405fd69e51250823f21e8bcb66"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -47,12 +48,19 @@ def compare_control(archive, dest, receipt, *, panels, folders, expected):
     return total
 
 
-def run(studies, out, repo, *, syriac=False):
-    stages = (*STAGES, rp.SYRIAC) if syriac else STAGES
-    panels = (*PANELS, "Syriac") if syriac else PANELS
-    scripts = (*SCRIPTS, "Syrc") if syriac else SCRIPTS
-    first_profile = (0, 1, 2, 2, 3, 4, 4, 5, 6, 6) + ((7,) if syriac else ())
-    rtl_filters = (("hebrew", 5), ("arabic", 6)) + ((("syriac", 7),) if syriac else ())
+def run(studies, out, repo, *, syriac=False, thaana=False):
+    extensions = []
+    if syriac or thaana:
+        extensions.append((rp.SYRIAC, "Syriac", "Syrc", syriac_notices.PANELS))
+    if thaana:
+        extensions.append((rp.THAANA, "Thaana", "Thaa", thaana_notices.PANELS))
+    stages = STAGES + tuple(ext[0] for ext in extensions)
+    panels = PANELS + tuple(ext[1] for ext in extensions)
+    scripts = SCRIPTS + tuple(ext[2] for ext in extensions)
+    first_profile = (0, 1, 2, 2, 3, 4, 4, 5, 6, 6) + tuple(range(len(STAGES), len(stages)))
+    rtl_filters = (("hebrew", 5), ("arabic", 6)) + tuple(
+        (ext[1].lower(), i) for i, ext in enumerate(extensions, len(STAGES))
+    )
     folders = ("passages", "cyrillic", "armenian", "georgian")
     torch.set_num_threads(1)
     greek = studies / "bcir-uc9-greek-transfer"
@@ -61,9 +69,12 @@ def run(studies, out, repo, *, syriac=False):
     ct.check_archive(cyrillic, ag.CYRILLIC_MANIFEST)
     previous = studies / "bcir-uc9-armenian-georgian"
     ct.check_archive(previous, PREVIOUS)
-    if syriac:
+    if extensions:
         arabic = studies / "bcir-uc9-hebrew-arabic"
         ct.check_archive(arabic, ARABIC_MANIFEST)
+    if thaana:
+        syriac_archive = studies / "bcir-uc9-syriac"
+        ct.check_archive(syriac_archive, SYRIAC_MANIFEST)
     reader = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     out.mkdir(parents=True, exist_ok=False)
     report = dict(
@@ -74,8 +85,10 @@ def run(studies, out, repo, *, syriac=False):
         georgian_manifest=PREVIOUS,
         mkl_cbwr=os.environ.get("MKL_CBWR"),
     )
-    if syriac:
+    if extensions:
         report["arabic_manifest"] = ARABIC_MANIFEST
+    if thaana:
+        report["syriac_manifest"] = SYRIAC_MANIFEST
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for index, spec in enumerate(stages):
@@ -87,19 +100,26 @@ def run(studies, out, repo, *, syriac=False):
             probes = ct.prose(root / tag, dest, repo, spec, greek, baseline)
             probes.update(ag.extra_notices(root / tag, dest, spec, baseline))
             probes.update(ag.extra_notices(root / tag, dest, spec, baseline, panels=notices.PANELS))
-            if syriac:
-                probes.update(
-                    ag.extra_notices(root / tag, dest, spec, baseline, panels=syriac_notices.PANELS)
+            for _, _, _, extra in extensions:
+                probes.update(ag.extra_notices(root / tag, dest, spec, baseline, panels=extra))
+            if extensions and spec in STAGES:
+                receipt["arabic_control"] = compare_control(
+                    arabic / "results",
+                    dest,
+                    receipt,
+                    panels=PANELS,
+                    folders=(*folders, "hebrew", "arabic"),
+                    expected=5764,
                 )
-                if spec in STAGES:
-                    receipt["arabic_control"] = compare_control(
-                        arabic / "results",
-                        dest,
-                        receipt,
-                        panels=PANELS,
-                        folders=(*folders, "hebrew", "arabic"),
-                        expected=5764,
-                    )
+            if thaana and spec != rp.THAANA:
+                receipt["syriac_control"] = compare_control(
+                    syriac_archive / "results",
+                    dest,
+                    receipt,
+                    panels=(*PANELS, "Syriac"),
+                    folders=(*folders, "hebrew", "arabic", "syriac"),
+                    expected=6393,
+                )
             receipt["probes"] = probes
             if spec in ag.STAGES:
                 receipt["georgian_control"] = compare_control(
@@ -142,8 +162,12 @@ if __name__ == "__main__":
     parser.add_argument("studies", type=Path, help="Modular-AI/BCIR Model Training")
     parser.add_argument("out", type=Path)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3])
-    parser.add_argument(
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument(
         "--syriac", action="store_true", help="compare all seven controls and add Syriac"
     )
+    profile.add_argument(
+        "--thaana", action="store_true", help="compare all eight controls and add Thaana"
+    )
     args = parser.parse_args()
-    run(args.studies, args.out, args.repo, syriac=args.syriac)
+    run(args.studies, args.out, args.repo, syriac=args.syriac, thaana=args.thaana)

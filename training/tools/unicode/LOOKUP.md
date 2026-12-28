@@ -261,8 +261,9 @@ if answer.status == "ambiguous":
   Arabic U+061B, U+061F and U+06D4, and Syriac U+0700–U+0702 delimit
   excerpts when followed by whitespace. U+060C separates terms within
   a passage. Retrieval, quoted order and source spans always use
-  logical text. The display
-  permutation and mirrored glyphs never replace the captured bytes.
+  logical text. The display permutation and mirrored glyphs never
+  replace the captured bytes. [Thaana notices](thaana_notices.py) keep
+  short and long vowels distinct. Omitting sukun changes the search key.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

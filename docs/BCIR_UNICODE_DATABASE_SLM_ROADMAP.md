@@ -187,7 +187,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Hebrew | complete | [Hebrew](../training/UNICODE_LANGREF.md#144-uc-9-hebrew) adds 88 records, both bidi suites, mirroring, logical source spans and display comparisons. |
 | UC-9 Arabic | complete | [Arabic](../training/UNICODE_LANGREF.md#145-uc-9-arabic) adds 1,404 records, two bounded DER tables, contextual joining, native replay and a [seven-profile comparison](../training/tools/slm/UC9_HEBREW_ARABIC.md). |
 | UC-9 Syriac | complete | [Two blocks](../training/UNICODE_LANGREF.md#146-uc-9-syriac) add 88 rows. [Replay and SLM-7 measurements](../training/tools/slm/UC9_SYRIAC.md) cover the eight profiles, logical citations, Alaph, Dalath Rish and separate table fits. |
-| UC-9 Thaana | next | Admit assigned Thaana scalars. Check dependent vowel marks, grapheme breaks and logical RTL citations against eight frozen controls. |
+| UC-9 Thaana | complete | [50 assigned characters](../training/UNICODE_LANGREF.md#147-uc-9-thaana) bring the catalog to 5,203. [Nine profiles and SLM-7 fits](../training/tools/slm/UC9_THAANA.md) cover vowel signs, sukun, logical source ranges and held-out pairs. |
+| UC-9 NKo | next | Check RTL digits, tone marks, joining and literal citations against all nine controls. |
 | UC-9 remaining scripts | queued | Continue in script order. Check both DER ceilings at each stage. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
@@ -207,10 +208,10 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Thaana.** Repeat the [eight-profile comparison](../training/tools/slm/UC9_SYRIAC.md)
-with the same reader. Check Thaana vowel signs and sukun at grapheme
-and UTF-8 boundaries. Retain the logical order and byte ranges of source
-captures. The Syriac profile leaves 3,039 record slots and 361,914 bytes
+**Next build — UC-9 NKo.** Repeat the [nine-profile comparison](../training/tools/slm/UC9_THAANA.md)
+with the same reader. Check NKo digits, combining tone marks, joining
+and IDNA. Retain the logical order and byte ranges of source captures.
+The Thaana profile leaves 2,989 record slots and 356,347 bytes
 under the two-page and 1 MiB limits. Reissue projection and
 scalar feature pins. Check every shared row by ID, confusables and
 byte spans, then compare fixed-reader outcomes. Require zero unauthorized
@@ -239,7 +240,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-all seven UC-9 generations fixed for Thaana comparisons. Driver work
+all eight UC-9 generations fixed for NKo comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke
