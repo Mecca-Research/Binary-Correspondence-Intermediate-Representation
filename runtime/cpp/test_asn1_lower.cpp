@@ -305,8 +305,8 @@ void test_the_oracles_census() {
   one.flags = BCIR_AL_ABSENT;  // read without it: refused where a type needs what it has, and compiled where none does
   one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= SEQUENCE { x X }\nEND\n"};
   CHECK(run_census(one) ==
-        "M \"s/M\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"module M: type 'X' is imported "
-        "from Nowhere, which is not available\"}\n");
+        "M \"s/M\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"module M: 'X' is imported from "
+        "Nowhere, which is not available\"}\n");
   one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= NULL\nEND\n"};
   CHECK(run_census(one).find("M \"s/M\" {\"status\": \"compiled\", \"types\": 1, ") == 0);
   Case bad;  // a syntax refusal is the parse stage's, at the oracle's position
@@ -325,7 +325,7 @@ void test_the_oracles_census() {
         "ModuleNode(name=\"M\",oid=null,tag_default=\"EXPLICIT\",extensibility_implied=false,imports=[],exports=null,"
         "assignments=[TypeAssignment(name=\"T\",type=Constrained(inner=Builtin(name=\"INTEGER\",named=[],"
         "extensible=false,extension_named=[]),constraints=[ValueRange(lower=0,upper=7,lower_open=false,"
-        "upper_open=false)]))],iri=null,exported_templates=[])");
+        "upper_open=false)]),value_set=false)],iri=null,instructions=[],exported_templates=[])");
   CHECK(bcir_asn1_ast_key("M", 1, "k", nullptr, out.data(), out.size(), &len) == BCIR_AF_ERR_SYNTAX);
   CHECK(std::string(out.data(), len) == "k:1:2: expected 'DEFINITIONS', found ''");
 }

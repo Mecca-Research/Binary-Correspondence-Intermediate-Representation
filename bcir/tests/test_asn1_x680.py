@@ -211,21 +211,21 @@ def test_an_object_identifier_value_is_its_arcs():
         "arc OBJECT IDENTIFIER ::= { base rel }"
     )
     rows = (
-        ("OBJECT IDENTIFIER", "{ iso standard 8571 application-context (1) }", (1, 0, 8571, 1)),
+        ("OBJECT IDENTIFIER", "{ iso standard 10646 collections (2) }", (1, 0, 10646, 2)),
         ("OBJECT IDENTIFIER", "{ joint-iso-itu-t 999 3 }", (2, 999, 3)),
         ("OBJECT IDENTIFIER", "{ itu-t recommendation q 1 }", (0, 0, 17, 1)),
         ("OBJECT IDENTIFIER", "{ iso member-body us(840) 113549 }", (1, 2, 840, 113549)),
         ("OBJECT IDENTIFIER", "{ base 3 n x(n) rel }", (1, 2, 3, 5, 5, 5, 6)),
         ("OBJECT IDENTIFIER", "{ arc 7 }", (1, 2, 5, 6, 7)),
-        ("RELATIVE-OID", "{ firstgroup(4) room(3) n }", (4, 3, 5)),
+        ("RELATIVE-OID", "{ floor(6) door(2) n }", (6, 2, 5)),
         ("RELATIVE-OID", "{ rel 7 rel }", (5, 6, 7, 5, 6)),
     )
     for governor, text, arcs in rows:
         assert tuple(_value(governor, text, beside)) == arcs, text
     kinds = _module("O ::= OBJECT IDENTIFIER\nR ::= RELATIVE-OID").types
-    oid, rel = _value("OBJECT IDENTIFIER", "{ 2 999 3 }"), _value("RELATIVE-OID", "{ 8571 3 2 }")
+    oid, rel = _value("OBJECT IDENTIFIER", "{ 2 999 3 }"), _value("RELATIVE-OID", "{ 10646 5 1 }")
     assert encode_tlv(kinds["O"].encode(oid)).hex() == "0603883703"
-    assert encode_tlv(kinds["R"].encode(rel)).hex() == "0d04c27b0302"
+    assert encode_tlv(kinds["R"].encode(rel)).hex() == "0d04d3160501"
     for text, words in (
         ("{ iso nonsense 1 }", "'nonsense'"),
         ("{ base arc 7 }", "arc"),  # an OBJECT IDENTIFIER stands first or not at all (32.3)

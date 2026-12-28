@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import tempfile
 
-from bcir.asn1 import cgen, schema
+from bcir.asn1 import cgen, oer, schema
 from bcir.asn1.admit import violations
 from bcir.asn1.cgen_der import DER
 from bcir.asn1.codec import NULL, Oid, RelativeOid, Strictness, decode_one, encode_tlv
@@ -20,10 +20,11 @@ from bcir.asn1.encode_plan import compile_encode_plan
 from bcir.asn1.layout import encoded_bits_fit, layout
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Choice, Component, OpenType
-from bcir.asn1.tags import Asn1Error
+from bcir.asn1.schema import Choice, Component, OpenType, Primitive
+from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_c_codecs import held
 
 CANONICAL, BASIC = OerRules.CANONICAL, OerRules.BASIC
 #: The compiled plan's rules that write a tag.
@@ -156,9 +157,8 @@ _WORKED = (
     # 29: a DATE's year is an INTEGER with no bounds, its month and day an octet each; a DURATION is
     # eight OPTIONAL components, in the order years, months, weeks, days, ..., the fraction.
     ("29.2.3", "Da", "2010-01-31", "02 07da 01 1f"),
-    ("29.2.3", "Da", "0000-01-01", "01 00 01 01"),
+    ("29.2.3", "Da", "1582-01-01", "02 062e 01 01"),
     ("29.2.3", "Da", "9999-12-31", "02 270f 0c 1f"),
-    ("29.2.3", "Da", "0128-02-29", "02 0080 02 1d"),
     ("29.3.5", "To", "00:00:00", "00 00 00"),
     ("29.3.5", "To", "24:00:00", "18 00 00"),
     ("29.3.5", "To", "23:59:60", "17 3b 3c"),
@@ -203,6 +203,9 @@ _REFUSED = (
     ("29.2.3", "Da", "02 2710 01 01", "four digits"),
     ("29.2.3", "Da", "01 ff 01 01", "four digits"),
     ("29.2.3", "Da", "02 07e7 02 1d", "DATE"),
+    ("29.2.3", "Da", "02 062d 0c 1f", "from 1582 on"),  # a year of Year=Proleptic (X.680 Table 6)
+    ("29.2.3", "Da", "01 00 01 01", "from 1582 on"),
+    ("29.1.5", "Dt", "02 062d 0c 1f 18 00 00", "from 1582 on"),
     ("29.2.3", "Da", "02 07da 0d 01", "1..12"),
     ("29.3.5", "To", "18 00 01", "TIME-OF-DAY"),
     ("29.3.5", "To", "17 3c 00", "0..59"),
@@ -282,6 +285,21 @@ def test_an_alternative_that_shows_no_tag_is_refused():
     assert "shows no tag for a CHOICE to begin with" in asked, asked
 
 
+def test_a_choice_in_any_number_of_choices_shows_its_tag_in_each():
+    """An untagged CHOICE has the tags of its alternatives (X.680 29.3), so each that is round another writes the tag
+    chosen there once more (20.1), however many there are: the oracle looked for it 64 deep."""
+    for many in (2, 64, 100):
+        kind, value = Primitive(Universal.BOOLEAN, "BOOLEAN"), True
+        for k in range(many):
+            kind, value = Choice((Component("a", kind),), name=f"C{k}"), ("a", value)
+        octets = b"\x01" * many + b"\xff"
+        for rules in (CANONICAL, BASIC):
+            assert encode_oer(kind, value, rules=rules) == octets, many
+            assert decode_oer(kind, octets, rules=rules) == value, many
+        assert encoded_bits_fit(layout(kind, "coer"), octets), many
+        held({"T": kind}, ("coer",), {"T": [value]})
+
+
 def test_a_tag_number_no_decoder_reads_is_not_written():
     """X.680 sets no bound on a tag number and every octet decoder here has one, 32 bits, so a larger
     one was written by BER and by OER and read back by neither. Each rail that writes a tag refuses it
@@ -328,6 +346,32 @@ def test_a_message_has_a_bound_on_list_elements_that_take_no_octets():
             said = _refused(decode_per, _octets("02 33 32"), types["QQ"], variant=variant)
             assert "more than 100 list elements that take no bits" in said, said
     finally:
+        schema.MAX_EMPTY_ELEMENTS = saved
+
+
+def test_a_list_is_counted_no_further_than_its_elements_may_go():
+    """17.2's quantity has as many octets as its sender writes, and a step of a loop that counts to such a number takes
+    as long as the number is: 2^20 steps to one of 16 KiB were six seconds. The loop ends one step behind the octets
+    that are left and the elements that take none, where the list is refused; one that has them all is read."""
+    types, counted = _types(), []
+    many = compile_module(_module("AUTOMATIC TAGS", "B ::= SEQUENCE OF BOOLEAN"), "x696").module
+    saved, schema.MAX_EMPTY_ELEMENTS = schema.MAX_EMPTY_ELEMENTS, 100
+    oer.range = lambda *of: counted.append(of[-1]) or range(*of)
+    try:
+        for octets in (1, 8, 127, 70_000):
+            size = bytes([octets]) if octets < 128 else b"\x83" + octets.to_bytes(3, "big")
+            for rules in (CANONICAL, BASIC):
+                said = _refused(decode_oer, types["Q"], size + b"\xff" * octets, rules=rules)
+                assert "more than 100 list elements that take no bits" in said, (octets, said)
+        assert counted == [101] * 8, [end.bit_length() for end in counted]
+        for rules in (CANONICAL, BASIC):
+            assert (
+                decode_oer(many.types["B"], b"\1\xfa" + b"\xff" * 250, rules=rules) == [True] * 250
+            )
+        said = _refused(decode_oer, many.types["B"], b"\x08" + b"\xff" * 250)
+        assert counted[-1] == 242 + 101 and "truncated" in said, (counted, said)
+    finally:
+        del oer.range
         schema.MAX_EMPTY_ELEMENTS = saved
 
 

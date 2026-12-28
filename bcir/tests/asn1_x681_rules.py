@@ -169,6 +169,40 @@ CLASSES = (
             ("INTEGER", 1, 1, ", ...", "S: S.1 and S.2 have one value in &id"),
         )
     ),
+    # a value has one object in whichever of its forms (X.690 11.2.2, 11.5 to 11.9): of a local time nothing says that it
+    # is another, and what no rule makes one is two
+    *(
+        (
+            "9.7",
+            f"KLS ::= CLASS {{ &id {of} UNIQUE, &n INTEGER }}\n"
+            f"S KLS ::= {{ {{&id {one}, &n 1}} | {{&id {other}, &n 2}} }}",
+            "S: S.1 and S.2 have one value in &id, which is UNIQUE (X.681 9.7)" if same else None,
+        )
+        for of, one, other, same in (
+            ("GeneralizedTime", '"2026122812Z"', '"20261228130000.0+01"', True),
+            ("GeneralizedTime", '"2026122812"', '"202612281200"', False),
+            ("CHOICE { t UTCTime, n INTEGER }", 't:"2612281200Z"', 't:"261228120000Z"', True),
+            ("CHOICE { t UTCTime, n INTEGER }", 't:"2612281200Z"', 't:"261228120001Z"', False),
+            ("DURATION", '"P1Y0M2D"', '"P1Y2D"', True),
+            ("SEQUENCE { a INTEGER, b INTEGER DEFAULT 5 }", "{a 1}", "{a 1, b 5}", True),
+            ("SEQUENCE { a INTEGER, b INTEGER DEFAULT 5 }", "{a 1}", "{a 1, b 6}", False),
+            ("SET OF INTEGER", "{1, 2}", "{2, 1}", True),
+            ("SEQUENCE OF INTEGER", "{1, 2}", "{2, 1}", False),
+            ("BIT STRING {one(0), two(1)}", "'1'B", "'1000'B", True),
+            ("BIT STRING", "'1'B", "'1000'B", False),
+        )
+    ),
+    # which waits for a type that is still being built, and for the DEFAULTs in it
+    *(
+        (
+            "9.7",
+            "Tree ::= SEQUENCE { v INTEGER DEFAULT one, kids SEQUENCE OF Tree DEFAULT {} }\n"
+            "KLS ::= CLASS { &id Tree UNIQUE, &T }\none INTEGER ::= 1\n"
+            f"S KLS ::= {{ {{&id {{v 2, kids {{{{v 1}}}}}}, &T Tree}} | {{&id {{v 2, kids {{{kid}}}}}, &T NULL}} }}",
+            "S: S.1 and S.2 have one value in &id" if same else None,
+        )
+        for kid, same in (("{}", True), ("{v 3}", False))
+    ),
     # and by its notation, where only that tells a value set: one with a type in it, or whose parts may wait for one
     (
         "9.7",
@@ -666,6 +700,7 @@ SYNTAX = (
 )
 
 _KNM = "KLS ::= CLASS { &n INTEGER, &m INTEGER OPTIONAL, &o KLS OPTIONAL, &O KLS OPTIONAL }\n"
+_KID = "KID ::= CLASS { &id INTEGER UNIQUE, &T, &v &T OPTIONAL }\n"
 #: Objects with a value of the type that uses them: %s are the objects, and what a component of the type is.
 _OWN = (
     "KLV ::= CLASS { &n INTEGER OPTIONAL, &v T OPTIONAL }\n%s\nT ::= SEQUENCE { a INTEGER, b %s }"
@@ -840,6 +875,28 @@ OBJECTS = (
         _KNM + "KLT ::= CLASS { &l KLS OPTIONAL }\nBare KLT ::= {{}}\nS KLT ::= {Bare.&l}",
         "S: Bare.&l is an object set of KLS, not of KLT (X.681 12.10)",
     ),
+    # an object that is written in place says no less than one with a name: all of it is held to its class, whichever of
+    # its fields the type around it takes
+    *(
+        ("11.4", _KID + body % "&id 1, &T Gone", "type 'Gone' is referenced but never assigned")
+        for body in (
+            "U ::= SEQUENCE { b KID.&id ({ {%s} }) }",
+            "U ::= INTEGER (KID.&id ({ {%s} }))",
+            "U ::= SEQUENCE OF KID.&id ({ {&id 2, &T NULL} | {%s}, ... })",
+            "P {X} ::= SEQUENCE { a X, b KID.&id ({ {%s} }) }\nU ::= P {INTEGER}",
+            "P {KID : X} ::= SEQUENCE { b KID.&id ({X}) }\nU ::= P { { {%s} } }",
+            "P {KID : x} ::= SEQUENCE { b INTEGER (x.&id) }\nU ::= P { {%s} }",
+            "U ::= SEQUENCE { b KID.&id ({ {&id 2, &T SEQUENCE { c KID.&id ({ {%s} }) }} }) }",
+            "KLS ::= CLASS { &o KID }\nU ::= SEQUENCE { b INTEGER (KLS.&o.&id ({ {&o {%s}} })) }",
+        )
+    ),
+    (
+        "11.4",
+        _KID + "U ::= SEQUENCE { b KID.&id ({ {&id 1, &T INTEGER, &v TRUE} }) }",
+        "KID.1.&v: a BOOLEAN value is not a",
+    ),
+    ("11.4", _KID + "U ::= SEQUENCE { b KID.&id ({ {&id 1, &T INTEGER, &v 5} }) }", None),
+    ("11.4", _KID + "U ::= SEQUENCE { b KID.&id ({ {&id 1, &T U} }) OPTIONAL }", None),
 )
 
 _ROWS = "KLS ::= CLASS { &id INTEGER UNIQUE, &T, &v &T OPTIONAL, &Vs &T OPTIONAL, &o KLT OPTIONAL, &O KLT OPTIONAL }\n"
@@ -855,6 +912,19 @@ FIELDS = (
         "KLS ::= CLASS { &v SEQUENCE { a INTEGER, next KLS.&v OPTIONAL } }\no KLS ::= { &v { a 1, next { a 2 } } }\n"
         "T ::= SEQUENCE { t KLS.&v ({{&v {a 1}}}) }",
         None,
+    ),
+    # a name of the type is one of the field to a table's column, and of the CHOICE that the field has to a selection
+    *(
+        (
+            "14.1",
+            "KLS ::= CLASS { &c CHOICE { a NULL, b INTEGER } UNIQUE, &T }\nS KLS ::= { {&c a : NULL, &T NULL} }\n"
+            f"{names}T ::= SEQUENCE {{ i {last}, v KLS.&T ({{S}}{{@i}}) }}\nU ::= b < {last}",
+            None,
+        )
+        for names, last in (
+            ("A ::= KLS.&c ({S})\n", "A"),
+            ("A ::= KLS.&c ({S})\nB ::= A\n", "B"),
+        )
     ),
     # X.208's ANY, no value of which is told from another
     (
@@ -1030,6 +1100,23 @@ FROM_OBJECTS = tuple(
             "full.&Vs: a variable-type value set field of an object gives nothing",
         ),
         ("15.5", "U ::= full.&T", None),
+        # one type by two names, each of which is said where it is meant
+        *(
+            (
+                "15.5",
+                f"one ALL-KINDS ::= {{&T {kind}}}\ntwo ALL-KINDS ::= one\n"
+                f"U ::= {first}\nW ::= b < two.&T",
+                f"W: {said}",
+            )
+            for kind, first, said in (
+                ("CHOICE { a NULL }", "a < one.&T", "two.&T has no alternative 'b'"),
+                (
+                    "SEQUENCE { a NULL }",
+                    "SEQUENCE { COMPONENTS OF one.&T }",
+                    "b < two.&T needs a CHOICE type",
+                ),
+            )
+        ),
         ("15.5", "U ::= INTEGER (0..7, ... ! full.&T : 5)", None),
         ("15.5", "s SMALL ::= full.&o\nv INTEGER ::= s.&n\nw INTEGER ::= full.&o.&n", None),
         ("15.5", "S SMALL ::= {full.&Os}\nV INTEGER ::= {S.&n}\nW INTEGER ::= {full.&Os.&n}", None),
@@ -1761,7 +1848,7 @@ NO_SETS = (
     (
         "a class that its module has not",
         (_module("Their", "T ::= INTEGER"), _module("Mine", "KLS ::= NOSUCH", "NOSUCH FROM Their")),
-        {"Mine": "class KLS: 'NOSUCH' is no information object class (X.681 9.2)"},
+        {"Mine": "class KLS: 'NOSUCH' is imported from Their, which does not offer it"},
     ),
     (
         "an object of no type",
@@ -1950,6 +2037,17 @@ NOT_AT_HAND = tuple(
         ("KLS ::= CLASS { &n INTEGER DEFAULT far }", None),
         ("KLS ::= CLASS { &V INTEGER }\no KLS ::= { &V {0..far} }", None),
         (_KLT + "o KLT ::= { &T SEQUENCE { a [far] INTEGER, b OBJECT IDENTIFIER DEFAULT {far 5} } }", None),
+        # an object in place, of which that type is not what the one around it takes, and of which it is
+        (_KID + "U ::= SEQUENCE { a KID.&id ({ {&id 1, &T Far} }) }", None),
+        (_KID + "P {KID : X} ::= SEQUENCE { a KID.&id ({X}) }\nU ::= P { { {&id 1, &T Far} } }", None),
+        (
+            _KID + "U ::= SEQUENCE { a KID.&T ({ {&id 1, &T Far} }) }",
+            "'Far' is imported from Gone, which is not available",
+        ),
+        (
+            _KID + "U ::= SEQUENCE { a KID.&id ({ {&id 1, &T Far} }), b KID.&T ({ {&id 1, &T Far} }) }",
+            "'Far' is imported from Gone, which is not available",
+        ),
         # a parameterized one, which only that module says that it is
         (_KLN + "o KLN ::= { &n far {5} }", None),
         (_KLT + "o KLT ::= { &T Far {INTEGER} }", None),
@@ -1968,14 +2066,30 @@ NOT_AT_HAND = tuple(
         ),
         (
             _KLT + "o KLT ::= { &T SEQUENCE { v KLT.&T ({S}) } }\nS KLT ::= { o | {&T Far} }\nU ::= SEQUENCE { u KLT.&T ({S}) }",
-            "type 'Far' is imported from Gone, which is not available",
+            "'Far' is imported from Gone, which is not available",
         ),
         # a value nothing uses, and its own type, which waits for another object that has the value
         (
             "KLU ::= CLASS { &n INTEGER, &u SEQUENCE { n INTEGER } }\nq KLU ::= {&n 5, &u v}\nw INTEGER ::= q.&n\n"
             "v SEQUENCE { n INTEGER, p In {NULL} OPTIONAL } ::= {n 1}\nIn {X} ::= SEQUENCE { x X, e ENUMERATED { a (w) }, "
             "i INTEGER (CONSTRAINED BY {In {NULL} : {x NULL, e a, i far}}) OPTIONAL }",
-            "v.p[In].i.i: DEFAULT 'far' is neither",
+            "q.&u: 'v' is a value of v, which is none of KLU.&u: the two definitions are apart at p (X.680 C.6.1)",
+        ),
+        *(
+            (
+                f"KLU ::= CLASS {{ &n INTEGER, &u SEQUENCE {{ n INTEGER, p In {{NULL}} OPTIONAL }} }}\nq KLU ::= {{&n 5, &u v}}\n"
+                f"w INTEGER ::= q.&n\nv SEQUENCE {{ n INTEGER, p In {{NULL}} OPTIONAL }} ::= {{n 1}}\n{used}"
+                f"In {{X}} ::= SEQUENCE {{ x X, e ENUMERATED {{ a (w) }}, "
+                f"i INTEGER (CONSTRAINED BY {{In {{NULL}} : {{x NULL, e a, i far}}}}) OPTIONAL }}",
+                words,
+            )
+            for used, words in (
+                ("", None),
+                (  # which is of the object, and that is used whole
+                    "U ::= INTEGER (0..w)\n",
+                    "KLU.&u.p[In].i.i: 'far' is imported from Gone, which is not available",
+                ),
+            )
         ),
         # what is wrong in itself is so whatever the other module says
         ("KLS ::= CLASS { &o FAR, &n INTEGER, &n BOOLEAN }", "class KLS has two fields &n"),
@@ -1990,12 +2104,52 @@ NOT_AT_HAND = tuple(
             )
             for tag, words in ((1, "o.&T: 'a' and 'b' share the tag [CONTEXT 1] (X.680 25.6)"), (2, None))
         ),
-        ("U ::= SEQUENCE { a FAR.&T }", "information object class 'FAR' is referenced but never defined"),
-        (_KLT + "U ::= SEQUENCE { a KLT.&T ({Fars}) }", "U.a: 'Fars' is not an information object set"),
-        (_KLT + "S KLT ::= { {&T Far} }\nU ::= SEQUENCE { a KLT.&T ({S}) }", "type 'Far' is imported from Gone, which is not available"),
-        ("U ::= SEQUENCE { a INTEGER DEFAULT far }", "U.a: DEFAULT 'far' is neither an enumeration item of INTEGER"),
-        (_KLN + "o KLN ::= { &n far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is referenced with actual parameters but is not"),
-        (_KLP + "o KLP ::= { far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is referenced with actual parameters but is not"),
+        ("U ::= SEQUENCE { a FAR.&T }", "U.a: 'FAR' is imported from Gone, which is not available"),
+        (_KLT + "U ::= SEQUENCE { a KLT.&T ({Fars}) }", "U.a: 'Fars' is imported from Gone, which is not available"),
+        (_KLT + "S KLT ::= { {&T Far} }\nU ::= SEQUENCE { a KLT.&T ({S}) }", "'Far' is imported from Gone, which is not available"),
+        *(
+            (f"U ::= {used}", f"{where}: '{'Far' if 'Far' in used else 'far'}' is imported from Gone, which is not available")
+            for used, where in (
+                ("Far", "module Mine"),
+                ("Far {INTEGER}", "U"),
+                ("a < Far", "U"),
+                ("SEQUENCE { COMPONENTS OF Far }", "U"),
+                ("[far] INTEGER", "U"),
+                ("INTEGER (0..far)", "U"),
+                ("INTEGER { a(far) }", "U"),
+                ("ENUMERATED { a(far) }", "U"),
+                ("OCTET STRING (SIZE (far))", "U"),
+                ("OCTET STRING (CONTAINING INTEGER ENCODED BY far)", "U ENCODED BY"),
+                ("SEQUENCE { a INTEGER DEFAULT far }", "U.a"),
+                ("SEQUENCE { a OBJECT IDENTIFIER DEFAULT {far 5} }", "U.a"),
+            )
+        ),
+        (_KLN + "o KLN ::= { &n far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is imported from Gone, which is not available"),
+        (_KLP + "o KLP ::= { far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is imported from Gone, which is not available"),
+        # a value nothing uses is asked for no more than an object is, nor is what its own type needs
+        ("v INTEGER ::= far", None),
+        ("v Far ::= 5", None),
+        ("v Gone.Far ::= 5", None),
+        ("v INTEGER (0..far) ::= 3", None),
+        ("v OBJECT IDENTIFIER ::= {far 5}", None),
+        ("v SEQUENCE { a Far, b INTEGER } ::= {a 5, b TRUE}", None),
+        ("v SEQUENCE { a KLT.&T ({S}) } ::= {a NULL : NULL}\nS KLT ::= { {&T Far} }\n" + _KLT, None),
+        ("v INTEGER ::= w\nw INTEGER ::= far", None),
+        (_KLN + "v INTEGER ::= far\no KLN ::= {&n v}", None),
+        ("v INTEGER ::= far\nU ::= INTEGER (0..v)", "v: 'far' is imported from Gone, which is not available"),
+        ("v INTEGER ::= w\nw INTEGER ::= far\nU ::= INTEGER (0..v)", "w: 'far' is imported from Gone, which is not available"),
+        (_KLN + "v INTEGER ::= far\no KLN ::= {&n v}\nU ::= INTEGER (o.&n)", "v: 'far' is imported from Gone, which is not available"),
+        ("KLS ::= FAR\nv KLS ::= 5\nU ::= INTEGER (0..v)", "module Mine: KLS is another name for FAR, whose module is not available"),
+        # nor is what an encoding instruction names which no type of the module has
+        ("ENCODING-CONTROL JER [NAME AS far] ENUMERATED", None),
+        (
+            "U ::= SEQUENCE { a ENUMERATED {b} }\nENCODING-CONTROL JER [NAME AS far] ENUMERATED",
+            "module Mine: a JER NAME: 'far' is imported from Gone, which is not available",
+        ),
+        # but what is wrong with it whatever that module says is so for it too
+        ("v INTEGER ::= far\nw INTEGER ::= TRUE", "w: a BOOLEAN value"),
+        ("v SEQUENCE { a Far, a INTEGER } ::= {a 5}", "'a' names two components"),
+        ("v INTEGER ::= {far 5}", "v: "),
         (
             _KLP + "o KLP ::= { far {1 | 2} }\nU ::= INTEGER (o.&n)",
             "o: far is of a module that is not available, which alone says whether the braces after it are its actual parameters",
@@ -2003,8 +2157,8 @@ NOT_AT_HAND = tuple(
         # but where nothing else than actual parameters may come after a name, what does not read as one is wrong
         (_KLN + "o KLN ::= { &n far {5} 7 }", "is not an object: o<actual>:1:16: expected '}', found '7'"),
         # and so what a name in capitals is, a type here and not a class
-        ("NUN ::= NUM\nNUM ::= Far\nv NUN ::= {a 1}", "type 'Far' is imported from Gone, which is not available"),
-        ("Num ::= FAR", "type 'FAR' is imported from Gone, which is not available"),
+        ("NUN ::= NUM\nNUM ::= Far\nv NUN ::= {a 1}", "'Far' is imported from Gone, which is not available"),
+        ("Num ::= FAR", "'FAR' is imported from Gone, which is not available"),
         # another name for one of that module, by any more in between, is no more at hand than that one is
         ("KLA ::= KLS\nKLS ::= FAR", None),
         ("KLA ::= KLS\nKLS ::= Gone.FAR", None),
@@ -2012,7 +2166,7 @@ NOT_AT_HAND = tuple(
         ("KLS ::= FAR\nKLB ::= CLASS { &o KLS }\no KLB ::= { &o {&id 1} }", None),
         ("KLS ::= FAR\nU ::= SEQUENCE { a KLS.&T }", "U.a: KLS is another name for FAR, whose module is not available"),
         ("KLA ::= KLS\nKLS ::= Gone.FAR\nU ::= SEQUENCE { a KLA }", "module Mine: KLA is another name for Gone.FAR, whose module"),
-        ("KLS ::= FAR\nv KLS ::= 5", "module Mine: KLS is another name for FAR, whose module is not available"),
+        ("KLS ::= FAR\nv KLS ::= 5", None),
         ("Num ::= KLS\nKLS ::= FAR", "module Mine: KLS is another name for FAR, whose module is not available"),
     )
 )  # fmt: skip
@@ -2028,12 +2182,14 @@ NOT_AT_HAND_BY_NAME = (
     (_KLN + "o KLN ::= {&n Gone.far {5}}", None),
     (_KLT + "o KLT ::= {&T Gone.Far {INTEGER}}", None),
     (_KLP + "o KLP ::= {Gone.far {1 | 2}}", None),
-    ("U ::= SEQUENCE { a Gone.Far }", "U.a: external reference Gone.Far is not available"),
+    ("U ::= SEQUENCE { a Gone.Far }", "U.a: 'Gone.Far' is of Gone, which is not available"),
     (
         "KLS ::= Gone.FAR\nU ::= SEQUENCE { a KLS.&id }",
         "KLS is another name for Gone.FAR, whose module is not available",
     ),
-    ("U ::= INTEGER (0..Gone.far)", "'Gone.far'"),
+    ("U ::= INTEGER (0..Gone.far)", "U: 'Gone.far' is of Gone, which is not available"),
+    ("v INTEGER ::= Gone.far", None),
+    ("v Gone.Far ::= 5\nw INTEGER ::= 5", None),
     (_KLP + "o KLP ::= {Gone.far {1 | 2}}\nU ::= INTEGER (o.&n)", "o: Gone.far is of a module that is not available"),
 )  # fmt: skip
 
@@ -2045,7 +2201,7 @@ NOT_AT_HAND_SETS = (
             _module("Their", "U ::= SEQUENCE { a Far, t T OPTIONAL }", "T FROM Mine Far FROM Gone"),
             _module("Mine", "T ::= SEQUENCE { u U OPTIONAL }", "U FROM Their"),
         ),
-        {"Their": "type 'Far' is imported from Gone, which is not available", "Mine": _WHICH},
+        {"Their": "'Far' is imported from Gone, which is not available", "Mine": _WHICH},
     ),
     (  # the table of a type of Their is no less Their's need where an object of Mine, which needs none, is what is read
         "an object that has such a type of another module",
@@ -2058,7 +2214,69 @@ NOT_AT_HAND_SETS = (
             ),
             _module("Mine", "T ::= INTEGER\no KLT ::= {&id 5, &T U}", "KLT, U FROM Their"),
         ),
-        {"Their": "type 'Far' is imported from Gone, which is not available", "Mine": ""},
+        {"Their": "'Far' is imported from Gone, which is not available", "Mine": ""},
+    ),
+    (  # and that is Their's need, though it is a value of Mine, which none has, for which it may be read first
+        "a value of a type of another module, which needs what is not at hand",
+        (
+            _module(
+                "Their",
+                _KLT + "S KLT ::= {{&T Far}}\nU ::= SEQUENCE { a KLT.&T ({S}) OPTIONAL, t T OPTIONAL }",
+                "T FROM Mine Far FROM Gone",
+            ),
+            _module("Mine", "T ::= INTEGER\nv U ::= {t 5}", "U FROM Their"),
+        ),
+        {"Their": "'Far' is imported from Gone, which is not available", "Mine": ""},  # which may come upon it, or not
+    ),
+    (
+        "a name that two modules pass on to one another",
+        (
+            _module("Their", "KLN ::= CLASS { &n INTEGER }", "far FROM Mine"),
+            _module("Mine", "U ::= INTEGER (0..far)", "KLN, far FROM Their"),
+        ),
+        {"Mine": "U: 'far' is imported from Their, which does not offer it", "Their": _WHICH},
+    ),
+    (
+        "a name that a module makes itself, though it lists it in IMPORTS too",
+        (
+            _module("Their", "FAR ::= CLASS { &id INTEGER }", "FAR FROM Gone"),
+            _module("Mine", "U ::= SEQUENCE { a FAR }", "FAR FROM Their"),
+        ),
+        {"Mine": "type 'FAR' is imported from Their, which does not offer it"},
+    ),
+    (
+        "a name that a module has from two, and so passes on from neither",
+        (
+            _module("Their", "KLN ::= CLASS { &n INTEGER }", "far FROM Gone far FROM Away"),
+            _module("Mine", "U ::= INTEGER (0..far)", "far FROM Their"),
+        ),
+        {"Mine": "U: 'far' is imported from Their, which does not offer it"},
+    ),
+    (
+        "a name that a module has from one that is not at hand, and does not export",
+        (
+            ("Their", "Their DEFINITIONS ::= BEGIN EXPORTS KLN; IMPORTS far FROM Gone; KLN ::= CLASS { &n INTEGER } END\n"),
+            _module("Mine", "U ::= INTEGER (0..far)", "far FROM Their"),
+        ),
+        {"Mine": "U: 'far' is imported from Their, which does not offer it"},
+    ),
+    *(  # what a module at hand passes on from one that is not: a type, a value, a class, an object set and a template
+        (
+            f"a name that a module passes on: {used}",
+            (
+                _module("Their", "KLN ::= CLASS { &n INTEGER }", "Far, far, FAR, Fars, Fat{} FROM Gone"),
+                _module("Mine", f"T ::= INTEGER\n{used}", "KLN, Far, far, FAR, Fars, Fat{} FROM Their"),
+            ),
+            {"Mine": f"{where} is of Gone, which is not available"} if where else {},
+        )
+        for used, where in (
+            ("U ::= SEQUENCE { a Far }", "module Mine: 'Far'"),
+            ("U ::= INTEGER (0..far)", "U: 'far'"),
+            ("U ::= SEQUENCE { a FAR.&T }", "U.a: 'FAR'"),
+            ("U ::= INTEGER (KLN.&n ({Fars}))", "'Fars'"),
+            ("U ::= Fat {INTEGER}", "U: 'Fat'"),
+            ("v INTEGER ::= far", ""),
+        )
     ),
     (
         "an object that only another module's type needs",
@@ -2066,7 +2284,7 @@ NOT_AT_HAND_SETS = (
             _module("Their", f"{_KLT}o KLT ::= {{&T Far}}\nU ::= T", "T FROM Mine Far FROM Gone"),
             _module("Mine", "T ::= SEQUENCE { a o.&T }", "o FROM Their"),
         ),
-        {"Mine": "module Their: type 'Far' is imported from Gone, which is not available", "Their": _WHICH},
+        {"Mine": "module Their: 'Far' is imported from Gone, which is not available", "Their": _WHICH},
     ),
     (
         "an object that only another module's object needs",

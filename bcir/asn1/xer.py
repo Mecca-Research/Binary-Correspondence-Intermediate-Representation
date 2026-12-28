@@ -75,6 +75,7 @@ from .schema import (
     from_contents,
     holds_default,
     insertion_point,
+    one_message,
     open_octets,
     opened,
     own_contents,
@@ -1087,6 +1088,7 @@ def _document_name(name: str | None, kind: Asn1Type, names: XerTypeNames | None)
     return xml_type_name(kind, names) if name is None else _name_given(name)
 
 
+@one_message
 def encode_xer(
     kind: Asn1Type,
     value,
@@ -1486,6 +1488,7 @@ def _decode_choice(node: Element, kind: Choice, opts: _Opts) -> tuple:
     return element.name, element.whole
 
 
+@one_message
 def decode_xer(
     data: bytes | str,
     kind: Asn1Type,

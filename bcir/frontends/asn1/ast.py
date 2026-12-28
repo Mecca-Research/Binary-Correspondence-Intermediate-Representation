@@ -242,6 +242,35 @@ class Tagged:
 
 
 @dataclass(frozen=True)
+class JerInstruction:
+    """A JER encoding instruction (X.697 9.1): what `keyword` names, or `NOT` that. A NAME has one change, of no
+    identifier, and a TEXT one for each identifier it names, `ALL` among them; what comes in its place is a value, or
+    one of the five keywords of 16.1.1 as a string. A negated one has none (16.1.2, 18.1.2)."""
+
+    keyword: str
+    negated: bool = False
+    changes: tuple[tuple[str | None, object], ...] = ()
+
+
+@dataclass(frozen=True)
+class Prefixed:
+    """A type under an encoding prefix (X.680 31.3), `[JER: instruction] Type`: the type it is without, to every
+    encoding rule but JER."""
+
+    instruction: JerInstruction
+    inner: object
+
+
+@dataclass(frozen=True)
+class TargetedInstruction:
+    """An item of a JER encoding control section (X.697 11.1): an instruction, and which types it is for, each target as
+    the notation writes it (12.1.4)."""
+
+    instruction: JerInstruction
+    targets: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Constrained:
     """A type with one or more X.680 clause 51 subtype constraints applied.
 
@@ -626,6 +655,9 @@ class ChoiceType:
 class TypeAssignment:
     name: str
     type: object
+    #: Whether it is written as a value set, `Name Type ::= { ... }` (X.680 16.6): the type under a constraint, and no
+    #: TypeAssignment to what assigns instructions to the types of those (X.697 12.2.2).
+    value_set: bool = False
 
 
 @dataclass(frozen=True)
@@ -663,9 +695,12 @@ class ModuleNode:
     #: The module's OID-IRI after its object identifier (X.680 13.1): the same node by its labels.
     iri: str | None = None
     #: The encoding instructions passed over, as (line, reference): those of an encoding reference
-    #: X.680 Annex E does not list, which a tool warns about and ignores (31.3.2, 54.4). No part of
-    #: what the module says to the encodings known here, so of no comparison either.
+    #: X.680 Annex E does not list, which a tool warns about and ignores (31.3.2, 54.4), and XER's,
+    #: which BASIC-XER and CXER ignore (X.693 8, 9). No part of what the module says to the encodings
+    #: known here, so of no comparison either.
     ignored: tuple[tuple[int, str], ...] = field(default=(), compare=False)
+    #: The items of its JER encoding control section (X.680 54, X.697 11).
+    instructions: tuple[TargetedInstruction, ...] = ()
     #: Those of `exports` written `Name {}`, each of a parameterized assignment (X.683 9.1).
     exported_templates: tuple[str, ...] = ()
     #: The modules that its external references name, where it has no IMPORTS clause to say which it
@@ -674,6 +709,17 @@ class ModuleNode:
 
     def type_assignments(self) -> dict[str, object]:
         return {a.name: a.type for a in self.assignments if isinstance(a, TypeAssignment)}
+
+    def passed_over(self) -> list[str]:
+        """What a program tells its user of `ignored`: a line for each encoding reference, from the first line of the
+        module's that has it."""
+        first: dict = {}
+        for line, reference in self.ignored:
+            first.setdefault(reference, line)
+        return [
+            f"{line}: the {reference} encoding instructions of the module are passed over: no rule here has a use for them"
+            for reference, line in first.items()
+        ]
 
     def value_assignments(self) -> dict[str, ValueAssignment]:
         return {a.name: a for a in self.assignments if isinstance(a, ValueAssignment)}
@@ -708,6 +754,7 @@ __all__ = [
     "Constrained",
     "ExtensionMarker",
     "IntValue",
+    "JerInstruction",
     "ModuleNode",
     "NamedNumber",
     "NullValue",
@@ -721,6 +768,7 @@ __all__ = [
     "OidValue",
     "OpenTypeNode",
     "PreLowered",
+    "Prefixed",
     "RefValue",
     "SequenceOfType",
     "SequenceType",
@@ -730,6 +778,7 @@ __all__ = [
     "StrValue",
     "SymbolsFromModule",
     "Tagged",
+    "TargetedInstruction",
     "TypeAssignment",
     "TypeRef",
     "type_called",

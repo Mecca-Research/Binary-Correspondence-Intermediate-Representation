@@ -11,7 +11,7 @@
   "bcir.tests.test_asn1_x693:test_a_real_of_base_2_comes_back_as_one_of_base_10",
   "bcir.tests.test_asn1_x693:test_a_later_versions_text_is_read_and_held_to_its_spelling",
   "bcir.tests.test_asn1_x693:test_a_value_that_cxer_has_no_text_of_is_refused_where_it_stands",
-  "bcir.tests.test_asn1_x693:test_the_instructions_of_extended_xer_are_refused_in_a_module",
+  "bcir.tests.test_asn1_x693:test_the_instructions_of_extended_xer_say_nothing_to_these_rules",
   "bcir.tests.test_asn1_xer:test_the_prolog_is_the_callers_choice_and_none_of_cxers",
   "bcir.tests.test_asn1_xer:test_the_text_of_a_real_and_of_a_string",
   "bcir.tests.test_asn1_xer:test_a_record_is_the_elements_that_its_types_name",
@@ -890,11 +890,11 @@
    "new": "CANONICAL_XER_OID: tuple[int, ...] = (2, 1, 5, 2)\n"
   },
   {
-   "label": "XR-122 the instructions of EXTENDED-XER passed over in a module",
-   "expects": "test_the_instructions_of_extended_xer_are_refused_in_a_module",
+   "label": "XR-122 the instructions of EXTENDED-XER refused in a module",
+   "expects": "test_the_instructions_of_extended_xer_say_nothing_to_these_rules",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "_ENCODING_INSTRUCTIONS = {\"XER\": \"X.693\", ",
-   "new": "_ENCODING_INSTRUCTIONS = {"
+   "old": "_REFUSED_INSTRUCTIONS = {\"PER\": \"X.695\"}\n",
+   "new": "_REFUSED_INSTRUCTIONS = {\"PER\": \"X.695\", \"XER\": \"X.693\"}\n"
   },
   {
    "label": "XR-123 what is in an element of a later version in the opposite order",
@@ -1005,29 +1005,36 @@
    "label": "XR-138 a reference under a constraint as the name of a value",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
-   "new": "        if isinstance(node, (ast.Tagged, ast.Constrained)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, (ast.Tagged, ast.Prefixed, ast.Constrained)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
   },
   {
    "label": "XR-139 a reference under a tag called by the built-in type",
    "expects": "test_a_type_is_called_what_it_is_written_as_in_every_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
    "new": "        if isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
+  },
+  {
+   "label": "XR-175 a reference under an encoding instruction called by the built-in type",
+   "expects": "test_a_type_is_called_what_it_is_written_as_in_every_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
   },
   {
    "label": "XR-140 an actual parameter of another module called by the built-in type",
    "expects": "test_a_type_of_another_module_has_its_reference_alone_for_a_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
-   "new": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        else:\n            return \"\"\n"
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        else:\n            return \"\"\n"
   },
   {
    "label": "XR-141 a dummy called by the built-in type",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
-   "new": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
   },
   {
    "label": "XR-142 the types of an object called by the reference under a constraint",

@@ -23,7 +23,7 @@
    "label": "SB-140 a value of a NULL not held to its constraint",
    "expects": "test_each_value_has_the_verdict_of_its_clause",
    "path": "bcir/asn1/admit.py",
-   "old": "        found = len(self.out)\n        self.within(kind, value, path, f\"{value!r:.80}\")\n",
+   "old": "        found = len(self.out)\n        self.within(kind, value, path, value_shown(value))\n",
    "new": "        found = len(self.out)\n        if u != Universal.NULL:\n            self.within(kind, value, path, f\"{value!r:.80}\")\n"
   },
   {
@@ -492,7 +492,7 @@
    "label": "SB-202 an instruction on a type is none on it under a constraint",
    "expects": "test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
    "path": "bcir/asn1/jer.py",
-   "old": "            target = getattr(target, \"parent\", None)\n",
+   "old": "            target = None if category is Name else getattr(target, \"parent\", None)\n",
    "new": "            target = None\n"
   },
   {

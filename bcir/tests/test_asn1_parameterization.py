@@ -262,7 +262,9 @@ def test_a_contained_subtype_and_a_value_set_constrain_like_their_definitions():
         assert module.types[name].constraint is not None, name
         _same_octets(literal.types[name], module.types[name], (1, 2, 3))
     assert (
-        print_module(parse_module(_module("  Valid INTEGER ::= {1 | 2 | 3}\n"))).count("Valid ::=")
+        print_module(parse_module(_module("  Valid INTEGER ::= {1 | 2 | 3}\n"))).count(
+            "Valid INTEGER ::="
+        )
         == 1
     )
 

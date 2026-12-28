@@ -314,22 +314,22 @@
    "label": "JR-41 an encoder that takes any final instructions (6.6)",
    "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
    "path": "bcir/asn1/jer.py",
-   "old": "        instructions.hold(kind)\n    with in_force(instructions):\n",
-   "new": "        pass\n    with in_force(instructions):\n"
+   "old": "    instructions = _instructions_of(kind, instructions)\n    with in_force(instructions):\n        return _encode(",
+   "new": "    with in_force(instructions):\n        return _encode("
   },
   {
-   "label": "JR-42 a decoder that takes any final instructions (6.6)",
+   "label": "JR-42 a codec that takes any final instructions (6.6)",
    "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
    "path": "bcir/asn1/jer.py",
-   "old": "        instructions.hold(kind)\n    try:  # \u00a77.6.2\n",
-   "new": "        pass\n    try:  # \u00a77.6.2\n"
+   "old": "    instructions.hold(kind)\n    return instructions\n",
+   "new": "    return instructions\n"
   },
   {
    "label": "JR-43 a plan compiled of any final instructions (6.6)",
    "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
    "path": "bcir/asn1/jer_plan.py",
-   "old": "            instructions.hold(kind)\n",
-   "new": "            pass\n"
+   "old": "        instructions = _instructions_of(kind, instructions)\n",
+   "new": "        instructions = instructions\n"
   },
   {
    "label": "JR-44 a type held to its instructions once, whatever is assigned to it later",
@@ -510,7 +510,7 @@
    "label": "JR-69 a TEXT for an item that the type has not (18.1.1)",
    "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
    "path": "bcir/asn1/jer.py",
-   "old": "    if unknown:\n        raise Asn1Error(\n            f\"JER: a TEXT",
+   "old": "    if unknown and not instruction.targeted:\n        raise Asn1Error(\n            f\"JER: a TEXT",
    "new": "    if False:\n        raise Asn1Error(\n            f\"JER: a TEXT"
   },
   {
@@ -663,14 +663,14 @@
   {
    "label": "JR-91 CAPITALIZED raising every letter (16.1.5.1)",
    "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
-   "path": "bcir/asn1/jer.py",
+   "path": "bcir/asn1/jer_instructions.py",
    "old": "        return identifier[:1].upper() + identifier[1:]\n",
    "new": "        return identifier.upper()\n"
   },
   {
    "label": "JR-92 LOWERCAMELCASED raising the first letter (16.1.5.5)",
    "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
-   "path": "bcir/asn1/jer.py",
+   "path": "bcir/asn1/jer_instructions.py",
    "old": "    raise_next = keyword is NameKeyword.UPPERCAMELCASED\n",
    "new": "    raise_next = True\n"
   },
@@ -839,7 +839,7 @@
    "label": "JR-118 an instruction on a type lost on what a tag or a constraint makes of it (9.9)",
    "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
    "path": "bcir/asn1/jer.py",
-   "old": "            target = getattr(target, \"parent\", None)\n",
+   "old": "            target = None if category is Name else getattr(target, \"parent\", None)\n",
    "new": "            target = None\n"
   },
   {
@@ -860,8 +860,8 @@
    "label": "JR-121 a NAME on a type handed on to what is made of it (9.9)",
    "expects": "test_a_type_that_stands_in_its_own_definition_has_the_instructions_of_what_it_is_made_of",
    "path": "bcir/asn1/jer.py",
-   "old": "            if category in given or category is Name:\n",
-   "new": "            if category in given:\n"
+   "old": "            target = None if category is Name else getattr(target, \"parent\", None)\n",
+   "new": "            target = getattr(target, \"parent\", None)\n"
   },
   {
    "label": "JR-122 an instruction on a type taken where the front end has a reference to another under a tag",
@@ -939,6 +939,27 @@
    "path": "bcir/asn1/jer.py",
    "old": "        if universal not in TIME_TYPES:  # \u00a734, \u00a735\n            text = xml_iri(text)\n",
    "new": ""
+  },
+  {
+   "label": "JR-132 a time that DER has no text of written in a string",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return _encode(kind.contains, contained_value(kind, value), replace(opts, held=True))\n",
+   "new": "    return _encode(kind.contains, contained_value(kind, value), opts)\n"
+  },
+  {
+   "label": "JR-133 a time that DER has no text of written in an open type",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return _encode(*typed, replace(opts, held=True))\n",
+   "new": "    return _encode(*typed, opts)\n"
+  },
+  {
+   "label": "JR-134 a time in BASIC-JER as it is, wherever it stands",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if number not in TIME_TYPES or (kept and not held):\n",
+   "new": "    if number not in TIME_TYPES or kept:\n"
   },
   {
    "label": "JR-135 the refusal of an enumeration's number with all of its digits",

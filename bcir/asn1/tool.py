@@ -25,26 +25,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .codec import Strictness
+from .schema import BER, DER, as_contained, decode_x690, encode_x690, one_message
 from .tags import Asn1Error
-
-
-def _der_encode(kind, value) -> bytes:
-    from .tlv import encode_tlv
-
-    return encode_tlv(kind.encode(value))
-
-
-def _x690_decode(strictness):
-    def decode(kind, data: bytes):
-        from .der import require_der
-        from .tlv import decode_one
-
-        tlv = decode_one(data)
-        if strictness is Strictness.DER:
-            require_der(tlv, schema=True)
-        return kind.decode(tlv, strictness=strictness)
-
-    return decode
 
 
 def _rules() -> dict:
@@ -52,8 +34,8 @@ def _rules() -> dict:
 
     A = per.PerVariant.ALIGNED
     return {
-        "der": (_der_encode, _x690_decode(Strictness.DER), True),
-        "ber": (None, _x690_decode(Strictness.BER), False),
+        "der": (encode_x690, decode_x690, True),
+        "ber": (None, lambda k, b: decode_x690(k, b, strictness=Strictness.BER), False),
         "coer": (
             lambda k, v: oer.encode_oer(k, v),
             lambda k, b: oer.decode_oer(k, b, rules=oer.OerRules.CANONICAL),
@@ -147,7 +129,6 @@ def carrier(rule: str):
     from .oer import carrier as oer
     from .per import PerRules, PerVariant
     from .per import carrier as per
-    from .schema import BER, DER
 
     _rule(rule)
     return {
@@ -161,10 +142,9 @@ def carrier(rule: str):
     }.get(rule, BER)
 
 
+@one_message
 def transcode(kind, data: bytes, source: str, target: str, name: str | None = None) -> bytes:
     """`data`, an encoding under `source`, as the encoding of the same value under `target`."""
-    from .schema import as_contained
-
     value = decode(kind, data, source, name)
     return encode(kind, as_contained(kind, value, carrier(source)), target, name)
 

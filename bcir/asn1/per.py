@@ -8,7 +8,8 @@ structural ways that shape this whole module:
    So a `Component(tag=N)` in our schema contributes nothing to a PER encoding, and a PER
    encoding is not self-delimiting without the type (§7.2).
 2. **Bits, not octets.** The unit of composition is a *field-list* of bit-fields (§10.5).
-   Only the outermost value is padded out to an octet boundary (§11.1.3/§11.1.4).
+   Only the outermost value is padded out to an octet boundary (§11.1.3/§11.1.4), and in the
+   UNALIGNED variant not even that where a BIT STRING contains it (§11.1.3.2).
 3. **Constraints choose the encoding.** A PER-visible constraint (§10.3) is not a
    validation rule here, it is the *width*. `INTEGER (0..255)` occupies exactly eight bits
    with no length determinant; the same type with no constraint costs a length determinant
@@ -41,9 +42,10 @@ few do. What a decoder of BASIC-PER reads, clause by clause:
   §11.7.4, §11.8.2), the one-octet length below 128 (§11.9.3.6), the largest fragments first
   (§11.9.3.8), the short forms of a normally small number up to 63 (§11.6.1) and of a normally small
   length up to 64 (§11.9.3.4), the extension bit of a value that is in the root (§13.1, §16.6, §17.3,
-  §20.4, §30.4), REAL's one spelling (§15.2, X.690 §11.3), and padding of 0 bits (§11.1, §11.2). Here
-  a longer spelling is a second spelling of one value under BASIC-PER as well, so every PER decoder
-  refuses it: this one, the C twin (`runtime/c/bcir_per.c`) and the generated codecs (`cgen.py`).
+  §20.4, §30.4), REAL's one spelling (§15.2, X.690 §11.3), padding of 0 bits (§11.1, §11.2) and none
+  for what a BIT STRING contains under UNALIGNED (§11.1.3.2). Here a longer spelling is a second
+  spelling of one value under BASIC-PER as well, so every PER decoder refuses it: this one, the C twin
+  (`runtime/c/bcir_per.c`) and the generated codecs (`cgen.py`).
 """
 
 from __future__ import annotations
@@ -58,6 +60,7 @@ from .constraints import (
     real_violation_of,
     root_size_bounds,
     root_value_bounds,
+    size_ranges,
 )
 from .pdv import external_violation
 from .schema import (
@@ -76,6 +79,7 @@ from .schema import (
     addition_defaults,
     additions_violation,
     choice_parts,
+    comparable,
     empty_element,
     finished,
     flat_components,
@@ -84,7 +88,6 @@ from .schema import (
     one_message,
     open_octets,
     opened,
-    placed,
     require_components,
     require_items,
     resolve,
@@ -98,12 +101,16 @@ from .per_time import PER_TIMES
 from .tags import Tag, Universal
 from .values import (
     CONTENTS_CODECS,
+    BitString,
     char_admitted,
     contents_octets,
     contents_value,
+    padding_set,
     set_of_key,
     set_of_order_break,
+    value_shown,
     time_violation,
+    trimmed_bits,
 )
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
@@ -195,7 +202,7 @@ class BitWriter:
         if width < 0:
             raise Asn1Error("PER: negative bit-field width")
         if width and (value < 0 or value >> width):
-            raise Asn1Error(f"PER: value {value} does not fit in {width} bits")
+            raise Asn1Error(f"PER: value {value_shown(value)} does not fit in {width} bits")
         self.bits += [value >> shift & 1 for shift in range(width - 1, -1, -1)]
 
     def put_octets(self, data: bytes) -> None:
@@ -231,22 +238,24 @@ class BitWriter:
         packed = bytes(bits).translate(_DIGITS) + b"0" * (-len(bits) % 8)
         return int(packed, 2).to_bytes(len(packed) // 8, "big")
 
+    def to_bit_string(self) -> BitString:
+        """§11.1.3.2: the complete encoding in an ASN.1 bit string, in the UNALIGNED variant: the bits
+        of the fields with no padding, and a single 0 bit where there are none."""
+        return BitString(self.to_bytes(), -max(1, len(self.bits)) % 8)
+
 
 class BitReader:
-    """The decoding counterpart of `BitWriter`, over a fixed octet string."""
+    """The decoding counterpart of `BitWriter`, over a fixed octet string, or the first `size` bits of one."""
 
-    __slots__ = ("data", "marks", "pos", "variant")
+    __slots__ = ("_limit", "data", "marks", "pos", "variant")
 
-    def __init__(self, data: bytes, variant: PerVariant) -> None:
+    def __init__(self, data: bytes, variant: PerVariant, size: int | None = None) -> None:
         self.data = data
         self.pos = 0
         #: As in a `BitWriter`.
         self.marks: list[tuple[int, int]] = []
         self.variant = variant
-
-    @property
-    def _limit(self) -> int:
-        return len(self.data) * 8
+        self._limit = len(data) * 8 if size is None else size
 
     def get_bit(self) -> int:
         if self.pos >= self._limit:
@@ -315,8 +324,8 @@ def _minimal_unsigned(data: bytes, clause: str) -> int:
     """
     if len(data) > 1 and data[0] == 0:
         raise Asn1Error(
-            f"PER {clause}: {data.hex()} spells {int.from_bytes(data, 'big')} in more than "
-            f"the minimum number of octets (a leading zero octet)"
+            f"PER {clause}: {value_shown(data)} spells {value_shown(int.from_bytes(data, 'big'))} "
+            f"in more than the minimum number of octets (a leading zero octet)"
         )
     return int.from_bytes(data, "big")
 
@@ -330,9 +339,10 @@ def _minimal_signed(data: bytes) -> int:
     if len(data) > 1 and (
         (data[0] == 0x00 and data[1] < 0x80) or (data[0] == 0xFF and data[1] >= 0x80)
     ):
+        number = int.from_bytes(data, "big", signed=True)
         raise Asn1Error(
-            f"PER 11.8.2: {data.hex()} spells {int.from_bytes(data, 'big', signed=True)} in "
-            f"more than the minimum number of octets (a first octet that only repeats the sign)"
+            f"PER 11.8.2: {value_shown(data)} spells {value_shown(number)} in more than the minimum "
+            f"number of octets (a first octet that only repeats the sign)"
         )
     return int.from_bytes(data, "big", signed=True)
 
@@ -354,7 +364,7 @@ def _two_octet_length(first: int, reader: BitReader) -> int:
 def _encode_constrained(writer: BitWriter, value: int, lower: int, upper: int) -> None:
     """§11.5: a constrained whole number, in whichever of the five cases applies."""
     if value < lower or value > upper:
-        raise Asn1Error(f"PER: {value} outside the constrained range {lower}..{upper}")
+        raise Asn1Error(f"PER: {value_shown(value)} outside the constrained range {lower}..{upper}")
     range_ = upper - lower + 1  # §11.5.3
     if range_ == 1:  # §11.5.4: empty bit-field
         return
@@ -406,7 +416,7 @@ def _decode_constrained(reader: BitReader, lower: int, upper: int) -> int:
     # decoded to 3, a number the type does not contain, at a trust boundary.
     if offset >= range_:
         raise Asn1Error(
-            f"PER 11.5.3: constrained value offset {offset} is outside the range's "
+            f"PER 11.5.3: constrained value offset {value_shown(offset)} is outside the range's "
             f"{range_} values (a bit pattern no conforming encoder produces)"
         )
     return lower + offset
@@ -439,7 +449,7 @@ def _decode_normally_small(reader: BitReader) -> int:
 def _encode_semi_constrained(writer: BitWriter, value: int, lower: int) -> None:
     """§11.7: offset from `lower` in the minimum octets, with a length determinant."""
     if value < lower:
-        raise Asn1Error(f"PER: {value} is below the lower bound {lower}")
+        raise Asn1Error(f"PER: {value_shown(value)} is below the lower bound {lower}")
     offset = value - lower
     _encode_number_octets(writer, offset.to_bytes(max(1, (offset.bit_length() + 7) // 8), "big"))
 
@@ -700,6 +710,14 @@ def _alphabet_of(kind: Primitive) -> str | None:
     return default_alphabet(kind.universal)
 
 
+def _bits_a_character(count: int, variant: PerVariant) -> int:
+    """§30.5.2: the bits that each character of an alphabet of `count` takes. In the UNALIGNED variant the
+    fewest that tell them apart, which for one character is none; in the ALIGNED one the least power of two
+    that is no less, which for one character is 1."""
+    fewest = bits_for_range(count)
+    return 1 << max(0, fewest - 1).bit_length() if variant is PerVariant.ALIGNED else fewest
+
+
 def char_bits_for(
     universal: int, alphabet: str | None, variant: PerVariant
 ) -> tuple[int, dict[str, int], dict[int, str]]:
@@ -717,17 +735,13 @@ def char_bits_for(
     low, high = _KNOWN_MULTIPLIER[universal]
     if alphabet is None:
         count = high - low + 1
-        bits = bits_for_range(count)
-        if variant is PerVariant.ALIGNED:
-            bits = 1 << max(0, (bits - 1).bit_length()) if bits else 0
+        bits = _bits_a_character(count, variant)
         if high <= (1 << bits) - 1:
             return bits, {}, {}
         forward = {chr(low + i): i for i in range(count)}
         return bits, forward, {v: k for k, v in forward.items()}
     count = len(alphabet)
-    bits = bits_for_range(count)
-    if variant is PerVariant.ALIGNED and bits:
-        bits = 1 << max(0, (bits - 1).bit_length())
+    bits = _bits_a_character(count, variant)
     if max(ord(ch) for ch in alphabet) <= (1 << bits) - 1:
         return bits, {}, {}
     forward = {ch: index for index, ch in enumerate(alphabet)}
@@ -897,7 +911,9 @@ def _encode_integer_root(writer: BitWriter, value: int, low, high) -> None:
     if low is not None and high is not None:
         if low == high:
             if value != low:  # §13.2.1: single value, no field
-                raise Asn1Error(f"PER: {value} is not the single permitted value {low}")
+                raise Asn1Error(
+                    f"PER: {value_shown(value)} is not the single permitted value {low}"
+                )
             return
         _encode_constrained(writer, value, int(low), int(high))
     elif low is not None:
@@ -944,11 +960,18 @@ def _decode_integer(reader: BitReader, kind: Primitive) -> int:
         # reading it here too gave every root value a second spelling (cgen's C refused it).
         if (low is None or value >= low) and (high is None or value <= high):
             raise Asn1Error(
-                f"PER 13.1: {value} is inside {kind.name}'s root, yet the extension bit is set; "
+                f"PER 13.1: {value_shown(value)} is inside {kind.name}'s root, yet the extension bit is set; "
                 f"a value inside the root takes the root form"
             )
         return value
-    return _decode_integer_root(reader, low, high)
+    value = _decode_integer_root(reader, low, high)
+    # A greatest without a least gives the field no width (13.2.4), so a value past it fits there too; the bit in
+    # front says that it is outside the root. A type without that bit leaves such a value to the checker.
+    if extensible and high is not None and value > high:
+        raise Asn1Error(
+            f"PER 13.1: {value_shown(value)} is outside {kind.name}'s root, yet the extension bit is not set"
+        )
+    return value
 
 
 def _encode_octets(writer: BitWriter, kind, data: bytes) -> None:
@@ -1060,6 +1083,8 @@ def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
     out: list[str] = []
 
     def consume(count: int) -> None:
+        if not bits:  # an alphabet of one in UNALIGNED PER: the count is all there is of them
+            empty_element("PER", kind, count)
         if characters_aligned(lower, upper, bits):
             reader.align()
         for _ in range(count):
@@ -1088,8 +1113,6 @@ def _put_bit_range(writer: BitWriter, value, start: int, stop: int) -> None:
 def _bits_value(raw: int, count: int):
     """`count` bits read as one number, as the `BitString` the rest of the oracle carries:
     the bits in the leading octets, the padding of the last one zero."""
-    from .values import BitString
-
     if not count:
         return BitString(b"", 0)
     pad = (-count) % 8
@@ -1104,8 +1127,6 @@ def _encode_bits(writer: BitWriter, kind: Primitive, value) -> None:
     any other is a length determinant counting BITS, the bits octet-aligned in the ALIGNED
     variant and fragmented in 16K-bit blocks (§16.11, §11.9). A type with a NamedBitList sends
     the fewest trailing 0 bits its SIZE allows, and none when it has none (§16.2, §16.3)."""
-    from .values import BitString, padding_set
-
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):  # one predicate: every encoder refuses it, none clears it
@@ -1131,8 +1152,34 @@ def _encode_bits(writer: BitWriter, kind: Primitive, value) -> None:
 
 
 def _decode_bits(reader: BitReader, kind: Primitive, rules: PerRules):
-    canonical = "CANONICAL-PER (X.691 16.2, 16.3)" if rules is PerRules.CANONICAL else None
-    return settled_bits(kind, _read_bits(reader, kind), canonical)
+    """A BIT STRING. With a NamedBitList a sender by CANONICAL-PER has the fewest 0 bits at the end that the SIZE
+    allows (16.2, 16.3), and with BASIC-PER as many as it likes: the value at the type's own fewest. Where the
+    SIZE has a marker, the sender's version of the type may have other additions than ours (X.680 7.1, 7.3), and
+    what some version sends is read, by either rule set, as the bits that came."""
+    value = _read_bits(reader, kind)
+    settled = settled_bits(kind, value)
+    if settled == value or _of_a_version(kind, value):
+        return value
+    if rules is PerRules.CANONICAL:
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits, and CANONICAL-PER (X.691 16.2, 16.3) carries a BIT STRING "
+            f"with a NamedBitList in the {settled.bit_length} that hold its value within its SIZE"
+        )
+    return settled
+
+
+def _of_a_version(kind: Primitive, value) -> bool:
+    """Whether some version of `kind`, whose SIZE has a marker, sends `value` in the bits that it has: unless a
+    smaller size holds it that each version with values of so many bits has. That is a size of the root; and
+    where so many bits are no size that we know, any of ours, since the sender's version is a later one and has
+    them all. A size that is an addition of ours says nothing about the others."""
+    if not _size_bounds(kind)[2]:
+        return False
+    sent, needed = value.bit_length, trimmed_bits(value).bit_length
+    runs = size_ranges(kind.constraint)
+    if any(low <= sent and (high is None or sent <= high) for low, high in runs):
+        runs = size_ranges(kind.constraint, additions=False)
+    return not any(max(low, needed) < sent for low, high in runs if high is None or needed <= high)
 
 
 def _read_bits(reader: BitReader, kind: Primitive):
@@ -1213,7 +1260,9 @@ def _encode_primitive(
                 writer.put_bit(1)
                 _encode_normally_small(writer, additions.index(value))
                 return
-            raise Asn1Error(f"{kind.name}: {value} is not an enumeration value of this type")
+            raise Asn1Error(
+                f"{kind.name}: {value_shown(value)} is not an enumeration value of this type"
+            )
         index = indices[value]
         if kind.enum_extensible:  # §14.3
             writer.put_bit(0)
@@ -1317,8 +1366,8 @@ def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerR
             additions = _enum_additions(kind)
             if index >= len(additions):
                 raise Asn1Error(
-                    f"{kind.name}: enumeration addition {index} is one a newer version added; this "
-                    f"version has {len(additions)}"
+                    f"{kind.name}: enumeration addition {value_shown(index)} is one a newer "
+                    f"version added; this version has {len(additions)}"
                 )
             return additions[index]
         index = _decode_constrained(reader, 0, len(indices) - 1)
@@ -1393,12 +1442,12 @@ _OTHER_STRINGS = frozenset(
 )
 
 
-def _supplied(comp: Component, value: dict, rules: PerRules, rule: Carrier) -> bool:
-    """Whether a component's encoding is present, applying the §19.5 DEFAULT rule."""
+def _supplied(comp: Component, value: dict, rules: PerRules) -> bool:
+    """Whether a component's encoding is present, of a `comparable` value, applying the §19.5 DEFAULT rule."""
     if comp.group is not None:
         # §19.9: a version bracket none of whose members is there is itself an addition that is
         # not there.
-        return any(_supplied(member, value, rules, rule) for member in comp.group)
+        return any(_supplied(member, value, rules) for member in comp.group)
     if comp.name not in value:
         return False
     if comp.has_default and (rules is PerRules.CANONICAL or not _is_composite(comp.type)):
@@ -1406,7 +1455,7 @@ def _supplied(comp: Component, value: dict, rules: PerRules, rule: Carrier) -> b
         # bit is zero and no field is emitted: under CANONICAL-PER whatever its type, and under
         # BASIC-PER where the type is simple. Of a composite type BASIC-PER leaves it to the
         # sender, which is exactly the implementation freedom §7.5 removes.
-        return not holds_default(comp, value[comp.name], rule)
+        return not holds_default(comp, value[comp.name])
     return True
 
 
@@ -1508,13 +1557,16 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown components {unknown}")
     rule = carrier(writer.variant, rules)
-    value = placed(kind, value, rule)
-    violation = additions_violation(kind, value, rule=rule)
+    value, left_out = comparable(kind, value, rule), set()
+    violation = additions_violation(kind, value, left_out=left_out)
     violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
+    # What is at its DEFAULT behind a mandatory addition that is absent is absent, on BASIC-PER too, which leaves
+    # a DEFAULT of a composite type to the sender (§19.5): there with it, it would be of no version (X.680 25.15).
+    value = {name: held for name, held in value.items() if name not in left_out}
 
-    flags = [_supplied(comp, value, rules, rule) for comp in additions]
+    flags = [_supplied(comp, value, rules) for comp in additions]
     present_additions = [comp for comp, here in zip(additions, flags) if here]
     if kind.extensible:  # §19.1
         writer.put_bit(1 if present_additions else 0)
@@ -1524,7 +1576,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     present: dict[str, bool] = {}
     for comp in root:
         if comp.optional or comp.has_default:
-            present[comp.name] = _supplied(comp, value, rules, rule)
+            present[comp.name] = _supplied(comp, value, rules)
         elif comp.name not in value:
             raise Asn1Error(f"{kind.name}: missing component {comp.name!r}")
     _encode_presence(writer, list(present.values()))
@@ -1604,11 +1656,33 @@ def _decode_components(
     return out, later
 
 
+def _encode_complete(kind, value, variant: PerVariant, rules: PerRules) -> bytes:
+    """The complete PER encoding of a value of `kind` (X.691 11.1)."""
+    writer = BitWriter(variant)
+    _encode(writer, kind, value, rules)
+    return writer.to_bytes()
+
+
 def _decode_complete(octets: bytes, kind, variant: PerVariant, rules: PerRules):
     """`octets` as one complete PER encoding of `kind` (X.691 11.1), as an open type holds it."""
     reader = BitReader(octets, variant)
     value = _decode(reader, kind, rules)
     _check_complete(reader, octets, "PER 11.2")
+    return value
+
+
+def _decode_bit_string(bits: BitString, kind, variant: PerVariant, rules: PerRules):
+    """`bits` as the complete encoding of `kind` that an ASN.1 bit string contains, in the UNALIGNED
+    variant (§11.1.3.2): that of the fields and no bit more, whichever the rules, or one 0 bit."""
+    size = bits.bit_length
+    reader = BitReader(bits.octets, variant, size)
+    value = _decode(reader, kind, rules)
+    used = reader.pos
+    if size != (used or 1) or (used == 0 and reader.get_bit()):
+        raise Asn1Error(
+            f"PER 11.1.3.2: the encoding that a bit string contains has no padding, and is one 0 bit "
+            f"where it has no fields: here it is {used} of {size} bits"
+        )
     return value
 
 
@@ -1813,7 +1887,8 @@ def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
         _decode_length_and_payload(reader, 0, None, consume)
         if index >= len(additions):
             raise Asn1Error(
-                f"{kind.name}: extension alternative {index} is unknown to this version"
+                f"{kind.name}: extension alternative {value_shown(index)} is unknown to this "
+                f"version"
             )
         comp = additions[index]
         wrapper = b"".join(chunks)
@@ -1882,6 +1957,7 @@ def _decode(reader: BitReader, kind: Asn1Type, rules: PerRules):
     raise Asn1Error(f"PER: no decoding for schema type {type(kind).__name__}")
 
 
+@one_message
 def encode_per(
     kind: Asn1Type,
     value,
@@ -1890,11 +1966,10 @@ def encode_per(
     rules: PerRules = PerRules.CANONICAL,
 ) -> bytes:
     """Encode `value` as a complete PER encoding of `kind` (§11.1)."""
-    writer = BitWriter(variant)
-    _encode(writer, kind, value, rules)
-    return writer.to_bytes()
+    return _encode_complete(kind, value, variant, rules)
 
 
+@one_message
 def decode_per(
     data: bytes,
     kind: Asn1Type,
@@ -1912,24 +1987,31 @@ def decode_per(
     if not isinstance(data, (bytes, bytearray)):
         raise Asn1Error("PER: expected bytes")
     reader = BitReader(bytes(data), variant)
-
-    def message():
-        value = _decode(reader, kind, rules)
-        _check_complete(reader, bytes(data), "PER")
-        return finished(kind, value, carrier(variant, rules))
-
-    return one_message(message)
+    value = _decode(reader, kind, rules)
+    _check_complete(reader, bytes(data), "PER")
+    return finished(kind, value, carrier(variant, rules))
 
 
 def _as_carrier(variant: PerVariant, rules: PerRules) -> Carrier:
     def encode(kind, value) -> bytes:
-        return encode_per(kind, value, variant=variant, rules=rules)
+        return _encode_complete(kind, value, variant, rules)
 
     def decode(kind, octets: bytes):
         return in_message(_decode_complete, octets, kind, variant, rules)
 
+    def encode_bits(kind, value) -> BitString:
+        writer = BitWriter(variant)
+        _encode(writer, kind, value, rules)
+        return writer.to_bit_string()
+
+    def decode_bits(kind, bits: BitString):
+        return in_message(_decode_bit_string, bits, kind, variant, rules)
+
     omits = "CANONICAL-PER omits it (X.691 19.5)" if rules is PerRules.CANONICAL else ""
-    return Carrier(f"{rules.name}-PER, {variant.name}", encode, decode, omits=omits)
+    made = Carrier(f"{rules.name}-PER, {variant.name}", encode, decode, omits=omits)
+    if variant is PerVariant.ALIGNED:  # §11.1.4 pads wherever the encoding is
+        return made
+    return made._replace(encode_bits=encode_bits, decode_bits=decode_bits)
 
 
 _CARRIERS = {(v, r): _as_carrier(v, r) for v in PerVariant for r in PerRules}
@@ -1939,7 +2021,7 @@ CARRIERS = {rules_oid(r, v): one for (v, r), one in _CARRIERS.items()}
 
 def carrier(variant: PerVariant, rules: PerRules) -> Carrier:
     """How this rule has one value inside another's encoding: an open type's (§11.2), and what a
-    string contains."""
+    string contains (§11.1.1)."""
     return _CARRIERS[variant, rules]
 
 
@@ -1961,7 +2043,7 @@ def _check_complete(reader: BitReader, data: bytes, where: str) -> None:
         if len(data) != 1 or data[0] != 0:
             raise Asn1Error(
                 f"{where} 11.1.4: the complete encoding of an empty field-list is exactly "
-                f"one zero octet; got {data!r}"
+                f"one zero octet; got {value_shown(data)}"
             )
         return
     consumed_octets = (reader.pos + 7) // 8

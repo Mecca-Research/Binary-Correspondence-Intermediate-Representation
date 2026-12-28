@@ -17,7 +17,7 @@ from bcir.asn1.schema import Component, Contained, Primitive, Reference, Sequenc
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.values import BitString
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
-from bcir.frontends.asn1 import Asn1SyntaxError, compile_module, lower_modules
+from bcir.frontends.asn1 import compile_module, lower_modules
 from bcir.frontends.asn1.parser import parse_module
 from bcir.tests.asn1_x693_rows import (
     APART,
@@ -337,20 +337,31 @@ def test_a_real_of_base_2_comes_back_as_one_of_base_10():
     assert read == {"r": 2.5} and type(read["r"]) is float
 
 
-def test_the_instructions_of_extended_xer_are_refused_in_a_module():
-    """X.680 31.3 and 54, X.693 13 to 15: what gives a type another encoding than BASIC-XER's has a place in a module,
-    and a compiler that passed over one would take the module for another."""
-    for text in (
-        'M DEFINITIONS ::= BEGIN T ::= [XER: NAME AS "x"] INTEGER END',
-        'M DEFINITIONS XER INSTRUCTIONS ::= BEGIN T ::= [NAME AS "x"] INTEGER END',
-        'M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL XER NAME T AS "x" END',
-    ):
-        try:
-            compile_module(text, "x693")
-        except Asn1SyntaxError as error:
-            assert "XER encoding instructions (X.693) are not supported" in str(error), text
-        else:
-            raise AssertionError(text)
+def test_the_instructions_of_extended_xer_say_nothing_to_these_rules():
+    """X.693 8 and 9 have no word on encoding instructions, which clause 10 and those after it give EXTENDED-XER alone. So
+    a module with them has the BASIC-XER and the CXER that it has without, and it says which of them it has, at each
+    line (X.680 31.3.2 NOTE 2, 54.4 NOTE 1)."""
+    plain = "T ::= SEQUENCE {\na INTEGER,\nb SEQUENCE OF B,\nc UTF8String\n}\nB ::= INTEGER"
+    prefixed = (
+        plain.replace("a INTEGER", "a [XER: ATTRIBUTE] INTEGER")
+        .replace("OF B", 'OF [XER: NAME AS "bit"] B')
+        .replace("c UTF8", "c [5] [XER: WHITESPACE REPLACE] UTF8")
+    )
+    value = {"a": 5, "b": [1, 2], "c": " x"}
+    text = document("<a>5</a><b><B>1</B><B>2</B></b><c> x</c>")
+    for lines, header, body in (
+        ((), "", plain),
+        ((3, 4, 5), "", prefixed),
+        ((3, 4, 5), "XER INSTRUCTIONS ", prefixed.replace("[XER: ", "[").replace("[5]", "[TAG: 5]")),
+        ((8,), "", plain + '\nENCODING-CONTROL XER NAME T.a AS "x" GLOBAL-DEFAULTS MODIFIED-ENCODINGS'),
+    ):  # fmt: skip
+        source = f"M DEFINITIONS {header}AUTOMATIC TAGS ::= BEGIN\n{body}\nEND"
+        node, kind = parse_module(source, "M"), compile_module(source, "M").module.types["T"]
+        assert [line for line, reference in node.ignored if reference == "XER"] == list(lines), body
+        assert encode_xer(kind, value, name="T").decode() == text, body
+        assert decode_xer(text, kind, name="T") == value, body
+        assert decode_xer(text.replace("5", " 5 "), kind, name="T", rules=BASIC) == value, body
+        assert encode_xer(kind, value, name="T", rules=BASIC).decode() == text, body
 
 
 def test_a_default_that_has_itself_in_it_has_no_cxer():

@@ -53,7 +53,7 @@ from .schema import (
     Contained,
     Enclosing,
     Unread,
-    _contents_rule,
+    contents_rule,
     _told,
     _whole_octets,
     as_contained,
@@ -659,8 +659,9 @@ class Op:
 
     #: Whether the place has a value of its own, which has to be given or to be set.
     carries = True
-    #: Whether X.691 11.1 says how it stands alone: where its set has no object for #OUTER, one of PER's own encodes it.
-    complete = False
+    #: Whether X.691 11.1 says how it stands alone, being encoded by an object of PER's own whose set has none for #OUTER:
+    #: how many bits it is filled up to a multiple of where a bit string contains it (11.1.3.2, 11.1.4), else 0.
+    complete = 0
 
     @property
     def target_name(self) -> str:
@@ -1919,7 +1920,7 @@ class Containing(Op):
     whole: Whole | None = None
 
     @property
-    def complete(self) -> bool:
+    def complete(self) -> int:
         return self.op.complete
 
     def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
@@ -1934,7 +1935,7 @@ class Containing(Op):
     def _within(self, value):
         """What the string contains. The octets of a value are BER's, or those of the rules after ENCODED BY where the
         object has others in their place."""
-        own = _contents_rule(self.kind, TEXT)
+        own = contents_rule(self.kind, TEXT)
         octets = _whole_octets(value)
         if own is TEXT or octets is None:
             return contained_value(self.kind, value)
@@ -2346,8 +2347,9 @@ class Codec:
     def __init__(self, whole: Whole, name: str):
         self.whole, self.name = whole, name
 
+    @one_message
     def bits(self, value) -> str:
-        return one_message(self.whole.write, value)
+        return self.whole.write(value)
 
     def encode(self, value) -> bytes:
         out = self.bits(value)
@@ -2357,9 +2359,10 @@ class Codec:
             )
         return octets_of(out)
 
+    @one_message
     def read(self, bits: str) -> tuple[object, int]:
         """The value that the bits begin with, and how many of them are its encoding (25.3.5 d)."""
-        value, used = one_message(self.whole.read, bits)
+        value, used = self.whole.read(bits)
         return _without_resolved(value), used
 
     def decode(self, data: bytes):

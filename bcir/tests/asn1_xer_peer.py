@@ -7,9 +7,9 @@ some sender of BASIC-XER may. So a rule of clause 9 is a question to a text here
 
 It shares the types with the rail (`bcir.asn1.schema`), and the conversions of a leaf's text (`values`, `arcs`), which
 have tests of their own. A string that contains a value has `Contained` of it, and so has an open type that a component
-beside it tells its type; for one that something farther off tells, this peer has no answer (`Unknown`). As in the JER
-peer, the contents of a string are held to the rail's own value of one, which is their DER: a GeneralizedTime in there
-that does not say how far it is from UTC has none (X.690 11.7.1).
+beside it tells its type; for one that something farther off tells, this peer has no answer (`Unknown`). The rail's own
+value of either is its DER, and what has none is refused there (`_held`): a GeneralizedTime that does not say how far it
+is from UTC (X.690 11.7.1), what a later version added, and an open type of other octets than those of a value.
 """
 
 from __future__ import annotations
@@ -290,7 +290,6 @@ class Peer:
         self.loose = (
             False  # whether the text that was read last has something that CXER does not write
         )
-        self.contents = 0  # how many strings are round what is read
 
     def _called(self, kind, reference: str) -> str:
         """The name of a value that no identifier names: the `reference` that its type is (X.680 14.2, 26.10), or
@@ -321,7 +320,7 @@ class Peer:
 
     def read(self, text: str):
         """The value whose encoding `text` is, as BASIC-XER reads it."""
-        self.loose, self.contents = False, 0
+        self.loose = False
         return self._document(text, self.types[self.name], self.name)
 
     def canonical(self, text: str) -> bool:
@@ -469,8 +468,7 @@ class Peer:
         if _of(kind, *_INSTANTS):  # 9.10, 9.11
             try:
                 self.loose |= canonical_time(kind.universal, value) != value
-            except Asn1Error:
-                _refuse_unless(not self.contents, "a time that has no DER")
+            except Asn1Error:  # a local time, which has none
                 self.loose = True
         return value
 
@@ -488,8 +486,15 @@ class Peer:
         self.loose |= digits.upper() != text  # 9.4
         return bytes.fromhex(digits)
 
+    def _held(self, kind, value) -> Contained:
+        """`value`, which a string or an open type contains."""
+        try:
+            tool.encode(kind, value, "der")
+        except Asn1Error:
+            raise Refused("a value that has no DER") from None
+        return Contained(value)
+
     def _containing(self, kind, text: str) -> Contained:
-        self.contents += 1
         name = self._called(kind.contains, kind.reference)
         if "<" in text:
             value = self._typed(name, kind.contains, self._one(text))
@@ -500,8 +505,7 @@ class Peer:
                 octets = octets.octets
             value = self._document(octets.decode(), kind.contains, name)
             self.loose = True
-        self.contents -= 1
-        return Contained(value)
+        return self._held(kind.contains, value)
 
     def _typed(self, name: str, kind, part: Part):
         """A value in the tags of its own type (X.680 16.2)."""
@@ -526,7 +530,7 @@ class Peer:
             names, one = [self._called(told, each) for each in references], self._one(text)
             _refuse_unless(one.name in names, f"<{one.name}> for one of {names}")
             self.loose |= one.name != names[0]
-            return Contained(self._inside(told, one))
+            return self._held(told, self._inside(told, one))
         octets = self._digits(kind, text)
         _refuse_unless(octets, "an open type of nothing")
         self.loose = True  # 9.12

@@ -4,11 +4,13 @@ constraints of X.682 and the parameterization of X.683.
 Production names in the comments are the Recommendations' own, so this file can be read against
 the standard's grammar rather than against a paraphrase of it.
 
-WHAT IS REFUSED, LOUDLY. The encoding instructions of X.693 (XER), X.695 (PER) and X.697 (JER)
-raise `Asn1SyntaxError` naming the Recommendation that defines them: each changes what those rules
-write. A front-end that silently skipped them would produce a type model that disagrees with the
-module -- which is the one outcome a schema compiler must never have. A constraint whose value set
-the model does not evaluate is kept as its text (`_constraint`).
+WHAT IS REFUSED, LOUDLY. PER's encoding instructions (X.695) raise `Asn1SyntaxError` naming the
+Recommendation: they change what PER writes. A front end that silently skipped them would produce a
+type model that disagrees with the module -- which is the one outcome a schema compiler must never
+have. JER's (X.697) are read, and those that change nothing any rule here writes, XER's (X.693 8, 9)
+and those of an encoding reference unknown to X.680 (31.3.2), are passed over and named in
+`ast.ModuleNode.ignored`. A constraint whose value set the model does not evaluate is kept as its
+text (`_constraint`).
 """
 
 from __future__ import annotations
@@ -70,10 +72,26 @@ _SIMPLE_BUILTINS = {
     "RELATIVE-OID",
 }
 
-#: The encoding references of X.680 Annex E, and X.697's, with the Recommendation that defines each
-#: one's instructions. Those change what its encoding rules write, so an instruction is refused by
-#: name; TAG, the other reference Annex E lists, is a tag's own.
-_ENCODING_INSTRUCTIONS = {"XER": "X.693", "PER": "X.695", "JER": "X.697"}
+#: The encoding reference whose instructions are refused by name, and the Recommendation that says how one is defined:
+#: X.695 has none of its own that a type can be given, and one that PER does not know is an error (X.691 9.3.1). Of the
+#: others of X.680 Annex E, TAG is a tag's own, JER's are read (X.697), and XER's change nothing that BASIC-XER or CXER
+#: writes, which pass over them (X.693 8, 9).
+_REFUSED_INSTRUCTIONS = {"PER": "X.695"}
+
+#: X.697 9.1's instructions, by their keywords.
+_JER_INSTRUCTIONS = frozenset({"ARRAY", "BASE64", "NAME", "OBJECT", "TEXT", "UNWRAPPED"})
+#: X.697 16.1.1's Keyword: what is done to an identifier in place of a new name for it.
+_JER_KEYWORDS = frozenset(
+    {"CAPITALIZED", "UPPERCAMELCASED", "UPPERCASED", "LOWERCAMELCASED", "LOWERCASED"}
+)
+#: X.697 12.3.1's BuiltInTypeIdentification.
+_JER_BUILT_IN = (
+    ("CHOICE",),
+    ("ENUMERATED",),
+    ("OCTET", "STRING"),
+    ("SEQUENCE",),
+    ("SET", "OF"),
+)
 
 #: The restricted character string types and their universal numbers (X.680 Table 1): the
 #: types a 1988 module may restate, and import, before its compilers knew them.
@@ -186,8 +204,9 @@ class Parser:
         self.types_seen: set[str] = set()
         #: The encoding reference of a `[...]` that names none (X.680 13.5).
         self.default_reference = "TAG"
-        #: The encoding instructions passed over (`ast.ModuleNode.ignored`).
-        self.ignored: list[tuple[int, str]] = []
+        #: The encoding instructions passed over (`ast.ModuleNode.ignored`), by the token each begins with: what is
+        #: read in one way and then in another passes over them again.
+        self.ignored: dict[int, tuple[int, str]] = {}
         #: Whether the module's extension additions so far are all brackets with a version number, or
         #: none of them is (X.680 25.16); None before the first.
         self.versioned: bool | None = None
@@ -296,9 +315,9 @@ class Parser:
                 self.types_seen.add(assignment.name)
             module.assignments.append(assignment)
         module.externals = self._external_references(self.tokens[body : self.index], name, imports)
-        self._encoding_control_sections()
+        module.instructions = self._encoding_control_sections(imports or ())
         self.expect("reserved", "END")
-        module.ignored = tuple(self.ignored)
+        module.ignored = tuple(said for _, said in sorted(self.ignored.items()))
         return module
 
     def _definitive_identification(self) -> tuple[ast.OidValue | None, str | None]:
@@ -345,12 +364,13 @@ class Parser:
             )
         return token.text
 
-    def _ignore_instructions(self, reference: str, at: Token, ends: tuple[str, ...]) -> None:
-        """Pass over the encoding instructions of `reference` to the first item of `ends`. Those of a
-        reference X.680 Annex E lists are refused by name; one it does not list says nothing to the
-        encoding rules known here, and a tool warns about it and ignores what it governs (31.3.2
-        NOTE 2, 54.4 NOTE 1)."""
-        standard = _ENCODING_INSTRUCTIONS.get(reference)
+    def _ignore_instructions(self, reference: str, start: int, ends: tuple[str, ...]) -> None:
+        """Pass over the encoding instructions of `reference`, which token `start` begins, to the first item of
+        `ends`. PER's are refused by name. XER's say nothing to BASIC-XER and CXER (X.693 8, 9), nor
+        does a reference that X.680 Annex E does not list to any encoding rule known here: a tool warns
+        about it and ignores what it governs (31.3.2 NOTE 2, 54.4 NOTE 1)."""
+        at = self.tokens[start]
+        standard = _REFUSED_INSTRUCTIONS.get(reference)
         if standard:
             raise self.error(
                 f"{reference} encoding instructions ({standard}) are not supported", at
@@ -362,24 +382,110 @@ class Parser:
                     f"the {reference} encoding instruction that begins here has no end", at
                 )
             self.take()
-        self.ignored.append((at.line, reference))
+        self.ignored[start] = at.line, reference
 
-    def _encoding_control_sections(self) -> None:
+    def _jer_instruction(self) -> ast.JerInstruction:
+        """X.697 9.1's EncodingInstruction, from its keyword to the `]` after it."""
+        negated = self.accept("typereference", "NOT") is not None
+        word = self.current
+        if word.kind not in ("typereference", "reserved") or word.text not in _JER_INSTRUCTIONS:
+            raise self.error(
+                f"expected a JER encoding instruction (X.697 9.1), found {word.text!a}"
+            )
+        self.take()
+        changes: list[tuple[str | None, object]] = []
+        # A negated one is its keyword alone (16.1.2, 18.1.2).
+        if word.text == "NAME" and not negated:
+            self.expect("typereference", "AS")
+            changes.append((None, self._jer_name()))
+        elif word.text == "TEXT" and not negated:
+            changed: set[str] = set()
+            while not changes or self.accept("punct", ","):
+                at = self.current
+                identifier = (self.accept("reserved", "ALL") or self.expect("identifier")).text
+                self.expect("typereference", "AS")
+                new = self._jer_name()
+                if identifier in changed:
+                    raise self.error(f"a TEXT changes {identifier} twice (X.697 18.2.2)", at)
+                if identifier == "ALL" and not isinstance(new, str):
+                    raise self.error("a TEXT changes ALL by a keyword (X.697 18.2.2)", at)
+                changed.add(identifier)
+                changes.append((identifier, new))
+        self.expect_punct("]")
+        return ast.JerInstruction(word.text, negated, tuple(changes))
+
+    def _jer_name(self):
+        """What a NAME or a TEXT has after AS (X.697 16.1.1, 18.1.1): a keyword, as the word it is, or a character
+        string's value, which may be a reference to one (9.5)."""
+        found = self.current
+        if self.at("typereference") and found.text in _JER_KEYWORDS:
+            return self.take().text
+        if not (
+            found.kind in ("cstring", "identifier") or self.at_punct("{") or self._external_value()
+        ):
+            raise self.error(
+                f"expected a keyword of X.697 16.1.1 or a character string, found {found.text!a}"
+            )
+        return self.parse_value()
+
+    def _jer_section(self, imports) -> tuple[ast.TargetedInstruction, ...]:
+        """X.697 11.1: what a JER encoding control section gives the types of its module, one item or more."""
+        items: list[ast.TargetedInstruction] = []
+        while not items or self.at_punct("["):
+            self.expect_punct("[")
+            instruction = self._jer_instruction()
+            targets = [self._jer_target(imports)]
+            while self.accept("punct", ","):
+                targets.append(self._jer_target(imports))
+            items.append(ast.TargetedInstruction(instruction, tuple(targets)))
+        return tuple(items)
+
+    def _jer_target(self, imports) -> str:
+        """X.697 12.1.4's Targets: ALL, the types of the module's own type assignments; a built-in type, wherever it
+        stands; or ALL IMPORTS FROM a module that IMPORTS names (12.4.2)."""
+        if self.accept("reserved", "ALL"):
+            if not self.accept("reserved", "IMPORTS"):
+                return "ALL"
+            self.expect("reserved", "FROM")
+            module = self._module_reference()
+            if all(module.text != group.module for group in imports):
+                raise self.error(
+                    f"ALL IMPORTS FROM {module.text}, and the module takes nothing from "
+                    f"{module.text} in its IMPORTS (X.697 12.4.2)",
+                    module,
+                )
+            return f"ALL IMPORTS FROM {module.text}"
+        for words in _JER_BUILT_IN:
+            if all(self.at_word(word, offset) for offset, word in enumerate(words)):
+                self.index += len(words)
+                return " ".join(words)
+        raise self.error(
+            f"expected ALL or one of CHOICE, ENUMERATED, OCTET STRING, SEQUENCE and SET OF (X.697 12.1.4), "
+            f"found {self.current.text!a}"
+        )
+
+    def _encoding_control_sections(self, imports) -> tuple[ast.TargetedInstruction, ...]:
         """X.680 54.1: after the assignments, the encoding instructions the module gives its types,
-        one section for each encoding reference."""
+        one section for each encoding reference; JER's are what is returned."""
         read: set[str] = set()
+        instructions: tuple[ast.TargetedInstruction, ...] = ()
         while self.at_word("ENCODING-CONTROL"):
-            at = self.take()
+            start = self.index
+            self.take()
             reference = self._encoding_reference()
             if reference == "TAG" or reference in read:
                 raise self.error(
                     f"{reference} has "
                     + ("no" if reference == "TAG" else "one")
                     + " encoding control section (X.680 54.2, 54.3)",
-                    at,
+                    self.tokens[start],
                 )
             read.add(reference)
-            self._ignore_instructions(reference, at, ("END", "ENCODING-CONTROL"))
+            if reference == "JER":
+                instructions = self._jer_section(imports)
+            else:
+                self._ignore_instructions(reference, start, ("END", "ENCODING-CONTROL"))
+        return instructions
 
     def parse_module_body_header(self, name: str):
         """EXPORTS, None where the module exports everything (X.680 13.14), the names it writes with
@@ -635,7 +741,8 @@ class Parser:
             # type whose values are the set. It is a constrained type, and lowered as one.
             value_type = self.parse_type()
             self.expect_punct("::=")
-            return ast.TypeAssignment(name, ast.Constrained(value_type, (self._value_set(),)))
+            held = ast.Constrained(value_type, (self._value_set(),))
+            return ast.TypeAssignment(name, held, value_set=True)
         self.take()
         if self.at_word("CLASS"):
             self.classes_seen.add(name)
@@ -898,7 +1005,8 @@ class Parser:
                 values = self._value_set()
             except Asn1SyntaxError:
                 raise problem from None
-        return ast.TypeAssignment(name, ast.Constrained(ast.type_called(object_class), (values,)))
+        held = ast.Constrained(ast.type_called(object_class), (values,))
+        return ast.TypeAssignment(name, held, value_set=True)
 
     def _braced(self) -> ast.BracedActual:
         start = self.index
@@ -1243,8 +1351,26 @@ class Parser:
         to survive is the token sequence, not the author's whitespace. Re-lexing this
         string yields the same tokens, so the law holds without the parser having to keep
         byte offsets.
+
+        The text is read again by itself, so a prefix in it that leaves its encoding reference to the module's
+        default (X.680 31.3.3) is written with it.
         """
-        return render_tokens(self.tokens[start:stop])
+        written: list[Token] = []
+        for at in range(start, stop):
+            token = self.tokens[at]
+            written.append(token)
+            if token.kind != "punct" or token.text != "[":
+                continue
+            named, colon = self.tokens[at + 1], self.tokens[min(at + 2, stop - 1)]
+            reference = self.default_reference
+            if named.kind == "typereference" and colon.kind == "punct" and colon.text == ":":
+                reference = named.text
+            elif reference != "TAG":
+                written.append(Token("typereference", reference, token.line, token.column))
+                written.append(Token("punct", ":", token.line, token.column))
+            if reference not in ("TAG", "JER", *_REFUSED_INSTRUCTIONS):
+                self.ignored[at] = token.line, reference
+        return render_tokens(written)
 
     # --- clauses 16-31: types ---------------------------------------------------------
 
@@ -1446,14 +1572,18 @@ class Parser:
     def parse_tagged_type(self):
         """X.680 31.1.5's PrefixedType: a tag, `[ EncodingReference Class ClassNumber ]` with IMPLICIT or
         EXPLICIT before the type (31.2.1), or the encoding instruction of an encoding reference that
-        is not TAG (31.3.1). One that names no reference has the module's default."""
-        opening = self.expect_punct("[")
+        is not TAG (31.3.1). One that names no reference has the module's default (13.5)."""
+        start = self.index
+        self.expect_punct("[")
         reference = self.default_reference
         if self.at("typereference") and self.at_punct(":", 1):
             reference = self._encoding_reference()
             self.take()
+        if reference == "JER":
+            instruction = self._jer_instruction()
+            return ast.Prefixed(instruction, self.parse_type())
         if reference != "TAG":
-            self._ignore_instructions(reference, opening, ("]",))
+            self._ignore_instructions(reference, start, ("]",))
             self.take()
             return self.parse_type()
         tag_class = ""

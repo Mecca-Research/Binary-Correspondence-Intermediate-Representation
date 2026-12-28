@@ -47,10 +47,10 @@ from .ecn_codec import (
 )
 from .ecn_generated import _CLASS_OF, _PDV_UNIVERSAL
 from .ecn_notation import EcnError, Range
-from .ecn_structure import MAX_CHAIN
 from .ecn_transforms import bits_of, octets_of
 from .pdv import _BY_UNIVERSAL
 from .per import BitReader, BitWriter, PerRules, PerVariant
+from .ecn_structure import MAX_CHAIN
 from .schema import (
     BER,
     DER,
@@ -314,13 +314,20 @@ def _strictly(rule: Carrier | None) -> Carrier | None:
     if rule is None:
         return None
 
-    def decode(kind, data: bytes):
-        try:
-            return rule.decode(kind, data)
-        except Asn1Error as error:
-            raise _Unreadable(f"{getattr(kind, 'name', kind)}: {error}") from None
+    def strictly(read):
+        def decode(kind, given):
+            try:
+                return read(kind, given)
+            except Asn1Error as error:
+                raise _Unreadable(f"{getattr(kind, 'name', kind)}: {error}") from None
 
-    return rule._replace(decode=decode, contents=_strictly(rule.contents))
+        return None if read is None else decode
+
+    return rule._replace(
+        decode=strictly(rule.decode),
+        decode_bits=strictly(rule.decode_bits),
+        contents=_strictly(rule.contents),
+    )
 
 
 def _contained(name: str, kind, value, rule: Carrier):
@@ -338,15 +345,11 @@ class View(BitReader):
     """The bits of a message between two positions, for a decoder of PER. Its positions are those of the message, which
     count from the alignment point."""
 
-    __slots__ = ("_run", "_end")
+    __slots__ = ("_run",)
 
     def __init__(self, run: Reader, pos: int, end: int, variant: PerVariant):
-        super().__init__(b"", variant)
-        self.pos, self._run, self._end = pos, run, end
-
-    @property
-    def _limit(self) -> int:
-        return self._end
+        super().__init__(b"", variant, end)
+        self.pos, self._run = pos, run
 
     def get_bit(self) -> int:
         return self.get_bits(1)
@@ -359,14 +362,19 @@ def _text(bits: list[int]) -> str:
     return bytes(bits).translate(per._DIGITS).decode("ascii")
 
 
+def _filled(variant: PerVariant) -> int:
+    """How many bits a complete encoding within a bit string is a multiple of."""
+    return 8 if variant is PerVariant.ALIGNED else 1
+
+
 @dataclass(eq=False)
 class PerLeaf(Leaf):
     variant: PerVariant = PerVariant.UNALIGNED
     rules: PerRules = PerRules.BASIC
 
     @property
-    def complete(self) -> bool:
-        return bool(self.place)
+    def complete(self) -> int:
+        return _filled(self.variant) if self.place else 0
 
     def _written(self, value, pos: int) -> str:
         if self.holds:
@@ -487,7 +495,9 @@ class Addition:
 class _Opened:
     """What the constructors of PER have in common where another object encodes a part, or a reference leads to one."""
 
-    complete = True
+    @property
+    def complete(self) -> int:
+        return _filled(self.variant)
 
     def _put_enclosed(self, run: Writer, whole: Whole, value, pos: int) -> str:
         return _coded(self.variant, pos, _enclosed, octets_of(run.complete(whole, value)))
@@ -557,16 +567,33 @@ class PerParts(_Opened, Concatenation):
         return [i for i in self.root if self.members[i].mapped]
 
     def _supplied(self, i: int, value: dict) -> bool:
-        """X.691 19.5: whether an optional component is written."""
-        member = self.members[i]
-        if member.component is None:
-            return member.name in value
-        return per._supplied(member.component, value, self.rules, TEXT)
+        """X.691 19.5: whether an optional component is written. BASIC-PER writes a composite one at its DEFAULT."""
+        member, comp = self.members[i], self.members[i].component
+        if member.name not in value:
+            return False
+        if comp is None or (self.rules is PerRules.BASIC and per._is_composite(comp.type)):
+            return True
+        return not member.is_default(value[member.name])
+
+    def _of_a_version(self, value: dict) -> dict:
+        """The value without the additions that some version cannot have there: those with a mandatory one lacking beside
+        them in their bracket, or before them in a SEQUENCE (X.680 25.13, 25.15). They are at their DEFAULT."""
+        lacking, out = False, value
+        for one in self.additions:
+            parts = [self.members[i].component for i in one.parts]
+            there = [comp.optional or comp.has_default or comp.name in value for comp in parts]
+            missing = not all(there)
+            if lacking or missing:
+                names = {comp.name for comp in parts}
+                out = {name: held for name, held in out.items() if name not in names}
+            lacking |= missing and isinstance(self.kind, Sequence)
+        return out
 
     def _all(self, way: Way, run: Writer, value: dict, at: int) -> str:
         violation = additions_violation(self.kind, value, rule=TEXT)
         if violation:
             raise EcnError(f"{self.name}: {violation}")
+        value = self._of_a_version(value)
         later = [any(self._supplied(i, value) for i in one.parts) for one in self.additions]
         sent = {i: self._supplied(i, value) for i in self._mapped}
         out = "1" if any(later) else "0" if self.kind.extensible else ""

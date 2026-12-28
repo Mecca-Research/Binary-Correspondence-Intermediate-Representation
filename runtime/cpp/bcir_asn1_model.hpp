@@ -2580,6 +2580,27 @@ struct Unit : Obj {
   S itself;                         // where it needs itself
 };
 
+// The JER encoding instructions (X.697 8.5) by the words of their notation, in whose order the inventory has them.
+inline constexpr std::string_view kJerWords[] = {"ARRAY", "BASE64", "NAME", "OBJECT", "TEXT", "UNWRAPPED"};
+inline constexpr std::size_t kJerKinds = 6, kJerName = 2;
+// What an instruction that a module writes is to the types that it is given to (jer_instructions.py): one of `kind`, or, with
+// `off`, that there is none of it (X.697 13.2). What a NAME or a TEXT changes: the identifier `of`, or ALL, and of a NAME
+// nothing, `to` a string or by a keyword, which is that.
+struct Jer : Obj {
+  struct Change {
+    S of, to;
+    bool keyword;
+  };
+  Jer(std::size_t of, bool taken_off, Mem *m) : kind(of), off(taken_off), changes(m) {}
+  std::size_t kind;
+  bool off;
+  V<Change> changes;
+};
+// An instruction of each kind, nullptr where nothing is said of it.
+struct JerSet : Obj {
+  const Jer *of[kJerKinds] = {};
+};
+
 struct Ty : Obj {
   Ty(TK kind, Mem *m)
       : k(kind), name(m), tags(m), table_values(m), encoded_by(m), enumeration(m), enum_extension(m), numbers(m),
@@ -2634,6 +2655,9 @@ struct Ty : Obj {
   bool has_field = false, has_value_field = false;
   S field;        // the type field
   S value_field;  // the value field whose type that field has (X.681 9.8)
+  // The JER encoding instructions that it has of its module in the end, but for a NAME, which is a component's
+  // (`Asn1Type.final_instructions`); nullptr where none was given.
+  const JerSet *instructions = nullptr;
 };
 
 struct Comp : Obj {
@@ -2652,6 +2676,7 @@ struct Comp : Obj {
   bool extension = false;
   bool has_group = false;
   V<Comp *> group;
+  const Jer *called = nullptr;  // the NAME that its module gives it (`Component.instructions`)
 };
 
 struct Row : Obj {
@@ -2681,7 +2706,7 @@ enum class A : std::uint8_t {
   ParameterizedAssignment, ParameterizedRef, ContentsConstraint, UserConstraint, TableConstraint, BracedActual,
   SetOperation, ObjectSetSpec, PreLowered, DummyType, SequenceOfType, SetOfType, ComponentNode, SelectionType, ComponentsOf, ExtensionMarker,
   ExtensionGroup, SequenceType, SetType, ChoiceType, TypeAssignment, ValueAssignment, SymbolsFromModule, ModuleNode,
-  Constraint, ObjectFieldRef,
+  Constraint, ObjectFieldRef, Prefixed, JerInstruction, JerChange, TargetedInstruction,
 };
 
 // What a dummy reference stands for (X.683 8.3-8.4), and a PreLowered actual's kind.
@@ -2714,10 +2739,12 @@ inline const char *pk_name(PK k) {
 //   waits), of a value set c1(governor), of an object a dummy names s(its name) |
 //   DummyType c1 s2?h2(its key, once that is asked for) | SequenceOfType/SetOfType c1 s?h1 |
 //   ComponentNode s c1 f1 c2 f2, and included inside around for the IncludedComponent | SelectionType s c1 | ComponentsOf c1 |
-//   ExtensionGroup l1 n?hn | SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
+//   ExtensionGroup l1 n?hn | SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 f1 | ValueAssignment s c1 c2 |
 //   SymbolsFromModule ss s c1, s2?h2 or c2(defined_value) s3?h3 l1(templates) |
 //   ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 l3(exported_templates), c2 a list of each of its externals as a
-//   SymbolsFromModule of none | Constraint con | ObjectFieldRef as FieldValue
+//   SymbolsFromModule of none, with its instructions in l2 | Constraint con | ObjectFieldRef as FieldValue |
+//   Prefixed c2(instruction) c1 | JerInstruction s f1 l1, each a JerChange s?h1 s2(keyword)?h2 c1(value) |
+//   TargetedInstruction c1 ss
 // A `number` is n?hn as the notation writes it, or c2: the RefValue or ParameterizedRef of the value that gives it, or the
 // PreLowered one a template's dummy stands for. An object is a Name, a BracedActual, an ObjectFieldRef, a ParameterizedRef
 // or a PreLowered. `bound` is the PreLowered value or object that a template's dummy of that name stands for in an instance.
@@ -2910,6 +2937,30 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n->c1 = from_node(x->p, pool);
       n->s2 = x->c;
       n->h2 = !x->c.empty();
+      return n;
+    case T::Prefixed:
+      n = lnode(A::Prefixed, pool);
+      n->c2 = from_node(x->q, pool);
+      n->c1 = from_node(x->p, pool);
+      return n;
+    case T::Instr:
+      n = lnode(A::JerInstruction, pool);
+      n->s = x->a;
+      n->f1 = x->f;
+      from_list(x->xs, n->l1, pool);
+      return n;
+    case T::Change:
+      n = lnode(A::JerChange, pool);
+      n->s = x->a;
+      n->h1 = !x->a.empty();
+      n->s2 = x->b;
+      n->h2 = !x->p;
+      n->c1 = from_node(x->p, pool);
+      return n;
+    case T::Targeted:
+      n = lnode(A::TargetedInstruction, pool);
+      n->c1 = from_node(x->q, pool);
+      for (const S &w : x->ss) n->ss.push_back(w);
       return n;
     case T::Constrained:
       n = lnode(A::Constrained, pool);
@@ -3129,6 +3180,7 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::TypeAssignment, pool);
       n->s = x->a;
       n->c1 = from_node(x->p, pool);
+      n->f1 = x->f;
       return n;
     case T::ValueAssign:
       n = lnode(A::ValueAssignment, pool);
@@ -3205,6 +3257,7 @@ inline LNode *from_module(const Module &mod, Pool &pool) {
     n->c2->l1.push_back(lnode(A::SymbolsFromModule, pool));
     n->c2->l1.back()->s = w;
   }
+  from_list(mod.instructions, n->c2->l2, pool);
   return n;
 }
 
@@ -3331,6 +3384,23 @@ inline void put_key(S &out, const LNode *x) {
       open("Tagged"), key_str(out, "tag_class", x->s), comma(), key_number(out, x), comma(),
           key_node(out, "inner", x->c1), comma(), key_str(out, "mode", x->s2, x->h2);
       break;
+    case A::Prefixed: open("Prefixed"), key_node(out, "instruction", x->c2), comma(), key_node(out, "inner", x->c1); break;
+    case A::JerInstruction:
+      open("JerInstruction"), key_str(out, "keyword", x->s), comma(), key_bool(out, "negated", x->f1), comma(),
+          key_list(out, "changes", x->l1);
+      break;
+    case A::JerChange:  // a pair, and no object of a class
+      out.push_back('[');
+      if (x->h1) put_json(out, x->s);
+      else out += "null";
+      comma();
+      if (x->h2) put_json(out, x->s2);
+      else put_key(out, x->c1);
+      out.push_back(']');
+      return;
+    case A::TargetedInstruction:
+      open("TargetedInstruction"), key_node(out, "instruction", x->c1), comma(), key_strs(out, "targets", x->ss);
+      break;
     case A::DummyType: {
       LNode *dummy = const_cast<LNode *>(x);  // made by the lowering, which keeps the key with it
       if (!x->h2) {
@@ -3419,7 +3489,10 @@ inline void put_key(S &out, const LNode *x) {
     case A::SequenceType: open("SequenceType"), key_list(out, "components", x->l1); break;
     case A::SetType: open("SetType"), key_list(out, "components", x->l1); break;
     case A::ChoiceType: open("ChoiceType"), key_list(out, "alternatives", x->l1); break;
-    case A::TypeAssignment: open("TypeAssignment"), key_str(out, "name", x->s), comma(), key_node(out, "type", x->c1); break;
+    case A::TypeAssignment:
+      open("TypeAssignment"), key_str(out, "name", x->s), comma(), key_node(out, "type", x->c1), comma(),
+          key_bool(out, "value_set", x->f1);
+      break;
     case A::ValueAssignment:
       open("ValueAssignment"), key_str(out, "name", x->s), comma(), key_node(out, "type", x->c1), comma(),
           key_node(out, "value", x->c2);
@@ -3436,7 +3509,7 @@ inline void put_key(S &out, const LNode *x) {
           key_str(out, "tag_default", x->s2), comma(), key_bool(out, "extensibility_implied", x->f1), comma(),
           key_list(out, "imports", x->l1), comma(), key_strs(out, "exports", x->ss, x->hss), comma(),
           key_list(out, "assignments", x->l2), comma(), key_str(out, "iri", x->s3, x->h3), comma(),
-          key_list(out, "exported_templates", x->l3);
+          key_list(out, "instructions", x->c2->l2), comma(), key_list(out, "exported_templates", x->l3);
       break;
   }
   out.push_back(')');

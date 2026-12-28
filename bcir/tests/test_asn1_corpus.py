@@ -475,7 +475,7 @@ def test_a_module_is_read_without_one_that_is_not_there_only_where_that_is_asked
     assert said == {
         "Fine": ("compiled", "compiled"),
         "Idle": (gone, "compiled"),
-        "Needs": (gone, "module Needs: type 'Far' is imported from Gone, which is not available"),
+        "Needs": (gone, "module Needs: 'Far' is imported from Gone, which is not available"),
         "Uses": ("imports Idle (s/Idle), which is refused", "compiled"),
         "Lost": ("imports Needs (s/Needs), which is refused",) * 2,
     }
@@ -491,7 +491,9 @@ def test_a_module_is_read_without_one_that_is_not_there_only_where_that_is_asked
     )
     for order in (texts, texts[::-1]):
         rows = C.census([C.Module("s", text.split()[0], text) for text in order], absent=True)
-        assert "T.n.n: DEFAULT 'far' is neither" in rows["s/Left"].get("message", ""), rows
+        assert "T.n.n: 'far' is imported from Gone, which is not available" in rows["s/Left"].get(
+            "message", ""
+        ), rows
         assert rows["s/Right"]["status"] == "refused", rows
 
 
@@ -525,11 +527,11 @@ def test_a_module_without_imports_takes_from_those_that_it_names():
             "User": "imports Wrong (s/Wrong), which is refused",
             "Idle": gone,
             "Needs": gone,
-            "Asks": "T: external reference Shut.T is not available",
+            "Asks": "T: 'Shut.T' is of Shut, which does not offer it",
         }
         assert plain["s/Mid"]["digest"] == plain["s/Same"]["digest"]
         assert read["s/Idle"]["types"] == 1
-        assert "Gone.Ty is not available" in read["s/Needs"]["message"]
+        assert "T: 'Gone.Ty' is of Gone, which is not available" == read["s/Needs"]["message"]
     named = [parse_module(module.text, module.name).externals for module in given[:4]]
     assert named == [("Wrong",), (), ("Low",), ()]
     both = "IMPORTS A FROM N; T ::= N.A"  # one with an IMPORTS clause takes from those that it lists there
@@ -590,7 +592,7 @@ def test_a_class_field_type_resolves_where_the_class_is_written():
     ]
     rows = C.census([C.Module("s", n, t) for n, t in broken])
     # a class is held to X.681 in the module it is written in, whether that module uses it or not
-    want = "module Containers: type 'Crit' is imported from Common, which does not offer it"
+    want = "module Containers: 'Crit' is imported from Common, which does not offer it"
     assert rows["s/Containers"]["message"] == want, rows
     assert rows["s/Contents"]["message"] == "imports Containers (s/Containers), which is refused"
     # a field type read before it is built is read where the class is written too: Containers'

@@ -1,0 +1,276 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_forms:_CC",
+  "--require",
+  "bcir.tests.asn1_c_codecs:BOTH",
+  "bcir.tests.test_asn1_cgen_forms:test_a_null_is_a_root_and_a_default",
+  "bcir.tests.test_asn1_cgen_forms:test_a_list_of_elements_that_take_no_bits_is_its_count",
+  "bcir.tests.test_asn1_cgen_forms:test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+  "bcir.tests.test_asn1_cgen_forms:test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper",
+  "bcir.tests.test_asn1_cgen_forms:test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
+  "bcir.tests.test_asn1_cgen_forms:test_a_string_and_a_default_of_no_octets_are_c_without_a_warning",
+  "bcir.tests.test_asn1_cgen_forms:test_der_has_no_form_for_an_extensible_size_and_reads_every_count",
+  "bcir.tests.test_asn1_cgen_forms:test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
+  "bcir.tests.test_asn1_cgen_forms:test_a_decoder_says_whether_a_default_told_beside_it_is_a_value",
+  "bcir.tests.test_asn1_cgen_forms:test_a_default_in_a_version_bracket_has_the_octets_of_its_rule",
+  "bcir.tests.test_asn1_cgen_forms:test_what_this_compiler_does_not_build_is_refused_by_name",
+  "bcir.tests.test_asn1_cgen_forms:test_no_compiler_warns_of_what_takes_no_bits"
+ ],
+ "faults": [
+  {
+   "label": "CF1 a NULL that is at its DEFAULT written",
+   "expects": "test_a_null_is_a_root_and_a_default",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    return _eq_member(emitter.m, m, lv, default) or \"1\"",
+   "new": "    return _eq_member(emitter.m, m, lv, default) or \"0\""
+  },
+  {
+   "label": "CF2 DER's encoder of a NULL with a parameter that nothing uses",
+   "expects": "test_no_compiler_warns_of_what_takes_no_bits",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "                + _unused(\"v\", enc)\n",
+   "new": ""
+  },
+  {
+   "label": "CF3 DER's decoder of a NULL with a parameter that nothing uses",
+   "expects": "test_no_compiler_warns_of_what_takes_no_bits",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "if (st != P_OK) return st;\\n\" + _unused(\"v\", dec) + dec",
+   "new": "if (st != P_OK) return st;\\n\" + dec"
+  },
+  {
+   "label": "CF4 any number of list elements that take no bits read",
+   "expects": "test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            then = self._claim(n) + then\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "CF5 the elements of a fragment that take no bits not counted",
+   "expects": "test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            checks += self._claim(chunk)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "CF6 the NULLs of a fragment not counted",
+   "expects": "test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (c > *r->empty) return P_E_LIMIT;\n    *r->empty -= c;\n    all += c;\n",
+   "new": "    all += c;\n"
+  },
+  {
+   "label": "CF7 the elements of a list in fragments that take no bits not counted",
+   "expects": "test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (c > *r->empty) return P_E_LIMIT; /* @empty */\n",
+   "new": ""
+  },
+  {
+   "label": "CF8 a typed sink of elements without bits with a cursor that nothing reads",
+   "expects": "test_no_compiler_warns_of_what_takes_no_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                + _unused(\"r\", body)\n",
+   "new": ""
+  },
+  {
+   "label": "CF9 what takes no bits in an open type counted from the start",
+   "expects": "test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{'rin->empty' if whole is None else '&empty'}",
+   "new": "{'&(size_t){P_MAX_EMPTY}' if whole is None else '&empty'}"
+  },
+  {
+   "label": "CF10 the C with another bound on what takes no bits than the oracle",
+   "expects": "test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+   "path": "bcir/asn1/cgen.py",
+   "old": ".replace(\"@MAXEMPTY@\", str(MAX_EMPTY_ELEMENTS))",
+   "new": ".replace(\"@MAXEMPTY@\", str(MAX_EMPTY_ELEMENTS + 1))"
+  },
+  {
+   "label": "CF11 a list of NULLs in fragments held to no SIZE",
+   "expects": "test_a_list_of_elements_that_take_no_bits_is_its_count",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (k->ext ? inside == outside : !inside) return P_E_MALFORMED;\n  *n = all;\n",
+   "new": "  (void)inside;\n  (void)outside;\n  *n = all;\n"
+  },
+  {
+   "label": "CF12 a list of NULLs written with its first length alone",
+   "expects": "test_a_list_of_elements_that_take_no_bits_is_its_count",
+   "path": "bcir/asn1/cgen.py",
+   "old": "}} while (piece >= 16384u);",
+   "new": "}} while (0);"
+  },
+  {
+   "label": "CF13 any number of characters that take no bits read",
+   "expects": "test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return self._claim(count, reader)\n",
+   "new": "        return \"\"\n"
+  },
+  {
+   "label": "CF14 the index of 256 alternatives or items written in a field of bits",
+   "expects": "test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self.aligned and count > 255:\n            bit = ",
+   "new": "        if self.aligned and count > 256:\n            bit = "
+  },
+  {
+   "label": "CF15 the index of 256 alternatives or items read from a field of bits",
+   "expects": "test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self.aligned and count > 255:\n            return self._cnum_get(t, count - 1)\n",
+   "new": "        if self.aligned and count > 256:\n            return self._cnum_get(t, count - 1)\n"
+  },
+  {
+   "label": "CF16 no extension bit before an index in octets",
+   "expects": "test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return st;\\n\" if extensible else \"\"\n            return bit + self._cnum_put(index, count - 1)\n",
+   "new": "return st;\\n\" if extensible else \"\"\n            return self._cnum_put(index, count - 1)\n"
+  },
+  {
+   "label": "CF17 the place of another number for an enumerator",
+   "expects": "test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (t[mid] == v) return (long)mid;\n",
+   "new": "    if (t[mid] == v) return (long)lo;\n"
+  },
+  {
+   "label": "CF18 a number below 0 taken for an enumerator",
+   "expects": "test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    return f\"(uint64_t){lv}\" if k.ctype == \"int64_t\" else lv\n",
+   "new": "    return lv\n"
+  },
+  {
+   "label": "CF19 a DEFAULT of no octets that is a NULL in a comparison",
+   "expects": "test_a_string_and_a_default_of_no_octets_are_c_without_a_warning",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    nothing = '(const uint8_t *)\"\"'\n",
+   "new": "    nothing = \"NULL\"\n"
+  },
+  {
+   "label": "CF20 room asked for no octets",
+   "expects": "test_a_string_and_a_default_of_no_octets_are_c_without_a_warning",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return \"\" if n == 0 or getattr(self, \"_hoisted\", False) else f\"  P_NEED(w, {n});\\n\"",
+   "new": "return \"\" if getattr(self, \"_hoisted\", False) else f\"  P_NEED(w, {n});\\n\""
+  },
+  {
+   "label": "CF21 no octets looked for in the input",
+   "expects": "test_a_string_and_a_default_of_no_octets_are_c_without_a_warning",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return \"\" if n == 0 or getattr(self, \"_hoisted\", False) else f\"  P_HAVE(r, {n});\\n\"",
+   "new": "return \"\" if getattr(self, \"_hoisted\", False) else f\"  P_HAVE(r, {n});\\n\""
+  },
+  {
+   "label": "CF22 an extensible SIZE held to its root in DER",
+   "expects": "test_der_has_no_form_for_an_extensible_size_and_reads_every_count",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            self._held_to(self._ends(c), \"n\", \"P_E_MALFORMED\"),\n",
+   "new": "            self._held_to(self._count_bounds(c)[:2], \"n\", \"P_E_MALFORMED\"),\n"
+  },
+  {
+   "label": "CF23 a DEFAULT told by any key",
+   "expects": "test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        test += [f\"v->{g.field} == {_c_int(value)}\" for g, value in zip(m.told_by, key)]\n",
+   "new": ""
+  },
+  {
+   "label": "CF24 a DEFAULT told by a key that is not there",
+   "expects": "test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        test = [f\"v->has_{g.field}\" for g in m.told_by[: len(key)] if g.optional]\n",
+   "new": "        test = []\n"
+  },
+  {
+   "label": "CF25 a DEFAULT that is told and is not there left out of what is read",
+   "expects": "test_a_decoder_says_whether_a_default_told_beside_it_is_a_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{{\\n{_to_told(m)}    }}\"\n                    f\" else if",
+   "new": "{{\\n    }}\"\n                    f\" else if"
+  },
+  {
+   "label": "CF26 a DEFAULT that is told and is there read by the canonical rules",
+   "expects": "test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{self._second(f'd != NULL && {same}')}",
+   "new": "{'0'}"
+  },
+  {
+   "label": "CF27 a DEFAULT that is told written",
+   "expects": "test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        + f\"  return y != NULL && ({same});\\n}}\\n\"\n",
+   "new": "        + f\"  return 0 && y != NULL && ({same});\\n}}\\n\"\n"
+  },
+  {
+   "label": "CF28 DER with a DEFAULT by the key beside it",
+   "expects": "test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    for key in m.told_keys if rule != \"der\" else ((),):\n",
+   "new": "    for key in m.told_keys:\n"
+  },
+  {
+   "label": "CF29 DER without a DEFAULT that is told and is not there",
+   "expects": "test_a_decoder_says_whether_a_default_told_beside_it_is_a_value",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        if m.told_by:  # the schema's octets",
+   "new": "        if False:  # the schema's octets"
+  },
+  {
+   "label": "CF30 a DEFAULT in a version bracket in DER's octets under every rule",
+   "expects": "test_a_default_in_a_version_bracket_has_the_octets_of_its_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                            self._default(m, seen, f\"{hint}.{g.name}\", kind)\n",
+   "new": "                            self._default(m, g, f\"{hint}.{g.name}\", kind)\n"
+  },
+  {
+   "label": "CF31 a component of a version bracket not known to its type",
+   "expects": "test_a_default_in_a_version_bracket_has_the_octets_of_its_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                        m.comp = seen  # a bracket's member as",
+   "new": "                        m.comp = g  # a bracket's member as"
+  },
+  {
+   "label": "CF32 as many OPTIONAL components as PER sends in fragments",
+   "expects": "test_what_this_compiler_does_not_build_is_refused_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(asked, 1 << 16, \"OPTIONAL and DEFAULT components\", \"19.3\")",
+   "new": "(asked, 1 << 17, \"OPTIONAL and DEFAULT components\", \"19.3\")"
+  },
+  {
+   "label": "CF33 as many additions as PER sends in fragments",
+   "expects": "test_what_this_compiler_does_not_build_is_refused_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(len(slots), 1 << 14, \"extension additions\", \"19.8\")",
+   "new": "(len(slots), 1 << 15, \"extension additions\", \"19.8\")"
+  },
+  {
+   "label": "CF34 named bits of more than the oracle widens",
+   "expects": "test_what_this_compiler_does_not_build_is_refused_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if least > MAX_NAMED_BITS:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CF35 a DEFAULT that two components tell apart from one another",
+   "expects": "test_what_this_compiler_does_not_build_is_refused_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if len(ways) != 1:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CF36 a DEFAULT that is told of a type that may grow",
+   "expects": "test_what_this_compiler_does_not_build_is_refused_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self.passes_over(CMember(m.name, m.kind)):\n",
+   "new": "        if False:\n"
+  }
+ ]
+}

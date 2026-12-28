@@ -60,6 +60,7 @@ from bcir.tests import (
     asn1_x682_rules,
     asn1_x683_rules,
     asn1_x693_rows,
+    asn1_x697_notation,
     test_asn1_definitions,
     test_asn1_order,
     test_asn1_time_types,
@@ -523,6 +524,34 @@ def test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order():
     assert seen["compiled"] >= 60 and seen["refused"] >= 60, seen
 
 
+def test_the_cpp_census_is_the_oracles_over_encoding_instructions():
+    """X.697 8 to 13: what each type of a module ends with, which the inventory has: the rows, the modules made at
+    random, those spelled out and those without a single instruction, in two orders each."""
+    exe = _build()
+    if exe is None:
+        return
+    cases, rng = [], random.Random(36)
+    for _, modules in asn1_x697_notation.sets(80):
+        taken = [asn1_corpus.Module("s", name, text) for name, text in modules]
+        cases += [(taken, None), (rng.sample(taken, len(taken)), None)]
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 1500 and seen.get("refused", 0) >= 150, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_mutants_of_encoding_instructions():
+    exe = _build()
+    if exe is None:
+        return
+    cases, rng = [], random.Random(37)
+    for _, modules in asn1_x697_notation.sets(25):
+        for k, (name, text) in enumerate(modules):
+            for _, mutant in fx.mutants(name, text, rng, 5):
+                changed = [*modules[:k], (name, mutant), *modules[k + 1 :]]
+                cases.append(([asn1_corpus.Module("s", *one) for one in changed], None))
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= len(cases) // 2, seen
+
+
 def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():
     """The modules of the rules of X.680 to X.683, their assignments the other way round and shuffled: the oracle's
     verdict is the same (its own tests ask), and the twin's words are the oracle's for each order."""
@@ -558,8 +587,8 @@ def test_the_cpp_census_is_the_oracles_over_each_text_of_a_time():
 
 
 def test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another():
-    """Modules whose assignments lead to one another (`asn1_order_gen`), in three orders each, and definitions that
-    lead back to themselves (`test_asn1_order`) in every one."""
+    """Modules whose assignments lead to one another (`asn1_order_gen`), in three orders each, definitions that lead back to
+    themselves (`test_asn1_order`) in every one, and those that do so along a chain, a long one too."""
     exe = _build()
     if exe is None:
         return
@@ -571,6 +600,10 @@ def test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another():
     for body, _ in test_asn1_order.CIRCLES:
         orders = lf.orders(body.split("\n"), 120, random.Random(1))
         cases += [_single("c", og.wrapped("\n".join(order))) for order in orders]
+    for what, many in itertools.product(og.LONG_WAYS, (2, 70)):
+        lines = og.long_way(what, many)
+        orders = lines, lines[::-1], lines[::2] + lines[1::2]
+        cases += [_single("w", og.wrapped("\n".join(order))) for order in orders]
     seen = _parity(exe, cases)
     assert seen.get("compiled", 0) >= 300 and seen.get("refused", 0) >= 300, seen
 
@@ -842,7 +875,7 @@ _IF3_REFUSED = (  # (the set, the class it is used through, what its refusal say
     (
         "S ALG ::= { Lib.NoSuch, ... }",
         "ALG",
-        "S: 'Lib.NoSuch' is not an information object set (X.681 12)",
+        "S: 'Lib.NoSuch' is of Lib, which does not offer it",
     ),
     (
         "S CAP ::= { holder.&id }",

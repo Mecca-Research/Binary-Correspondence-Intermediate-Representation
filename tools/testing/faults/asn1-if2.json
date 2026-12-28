@@ -423,8 +423,8 @@
    "label": "I2-55 a reference to itself followed",
    "expects": "test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if step in seen:\n            raise Asn1SemanticError(\n                f\"{label}: {name} is defined only",
-   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: {name} is defined only"
+   "old": "            if step in seen:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} is defined only as a reference to itself, so it is not {what} type\"\n                )\n",
+   "new": "            if step in seen:\n                end, named = _Body(node, owner, name, instances), None\n                break\n"
   },
   {
    "label": "I2-56 an unsatisfiable constraint met while lowering a crash",

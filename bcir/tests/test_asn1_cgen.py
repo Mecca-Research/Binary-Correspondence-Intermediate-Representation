@@ -68,9 +68,10 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
     values that use it, and the parity test would report an unexplained byte."""
     head = "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
     cases = {
-        "is a NULL": "S ::= NULL",
-        "REAL": "S ::= SEQUENCE { a REAL }",
-        "SEQUENCE OF NULL": "S ::= SEQUENCE OF NULL",
+        "S is a TIME": "S ::= TIME",
+        "S_a is a TIME": "S ::= SEQUENCE { a TIME OPTIONAL }",
+        "S_item is a TIME": "S ::= SEQUENCE OF TIME",
+        "S needs more than 64 bits": "S ::= INTEGER (0..18446744073709551616)",
     }
     for name, body in cases.items():
         assert name in _refusal(head + body + "\nEND", "S"), name
@@ -824,11 +825,12 @@ def test_a_value_is_refused_where_c_has_the_octets_that_contain_it():
         assert "= {0x05};" in ValueWriter(writer.m).define("v", root, of(octets)), root
 
 
-def test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet():
-    """X.690's octets show neither the SIZE of a character string nor its permitted alphabet
-    (X.680 51.5, 51.7). The codec asks for both, as for the size of an OCTET STRING, and so refuses
-    what `admit` does: characters are counted, not octets, and under an extension marker a later
-    version may have more of them, or others."""
+def test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule():
+    """X.690's octets show neither the SIZE of a character string nor its permitted alphabet (X.680
+    51.5, 51.7), COER's no more than the one size of some (X.696 27.2), and PER's both of a
+    known-multiplier string alone (X.691 30.6). The codec asks for both under each rule, as for the
+    size of an OCTET STRING, and so refuses what `admit` does: characters are counted, not octets, and
+    under an extension marker a later version may have more of them, or others."""
     from bcir.asn1.admit import violations
 
     kinds = (
@@ -837,12 +839,15 @@ def test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet():
         ("PrintableString (SIZE (1..3))", ("A", "ABC"), ("", "ABCD")),
         ("PrintableString (SIZE (2..MAX))", ("AB", "A" * 200), ("", "A")),
         ("UTF8String (SIZE (1..3))", ("abc", "\u00e9\u20ac\U00010348"), ("", "abcd")),
+        ("UTF8String (SIZE (2..MAX))", ("ab", "\u20ac" * 3), ("", "\u00e9", "\U00010348")),
         (
             'UTF8String (FROM ("a".."z" | "\u00e9" | "\u20ac" | "\U00010348"))',
             ("z\u20ac\u00e9\U00010348",),
             ("A", "\u00e8", "\u20ad", "\U00010349"),
         ),
         ("BMPString (SIZE (2))", ("a\u20ac",), ("a", "a\u20acb")),
+        ("BMPString (SIZE (2..3))", ("a\u20ac", "\u20ac" * 3), ("a", "a\u20acbc")),
+        ('UniversalString (FROM ("a" | "\U00010348"))', ("\U00010348a",), ("b", "\u0348")),
         ("TeletexString (SIZE (0..2))", ("", "a\u00e9"), ("a\u00e9b",)),
         ("IA5String (SIZE (2..3, ...))", ("", "ab", "abcd"), ()),
         ('IA5String (FROM ("a".."b", ...))', ("ab", "c"), ()),
@@ -855,15 +860,30 @@ def test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet():
         for at, (body, known, others) in enumerate(kinds)
         for value in known + others
     ]
-    run = _schema_codec(text, "T", ["der"], [value for _body, value, _held in given], sanitize=True)
+    rules = {"der": ["der", "der!"], COER: [COER], UPER: [UPER], APER: [APER]}
+    values = [value for _body, value, _held in given]
+    run = _schema_codec(text, "T", list(rules), values, sanitize=True)
     if run is None:
         return
     for at, (body, value, held) in enumerate(given):
         assert "..." in body or held is not bool(violations(kind, value)), (body, value)
-        octets = tool.encode(kind, value, "der").hex()
-        got = run([f"enc der {at}"] + [f"dec {rule} {_ARENA} {octets}" for rule in ("der", "der!")])
-        want = [f"OK {octets}"] + [f"OK 0 {octets}"] * 2 if held else ["ERR 4", "ERR 3", "ERR 3"]
-        assert got == want, (body, value, got)
+        for rule, readers in rules.items():
+            try:
+                octets = tool.encode(kind, value, rule).hex()
+            except Asn1Error:  # what the rule sees of it has no octets
+                assert not held and rule != "der", (rule, body, value)
+                octets = None
+            got = run([f"enc {rule} {at}"])
+            assert got == ([f"OK {octets}"] if held else ["ERR 4"]), (rule, body, value, got)
+            if octets is not None:
+                for line in run([f"dec {reader} {_ARENA} {octets}" for reader in readers]):
+                    said = line.split()[:1] + line.split()[2:] if held else line.split()
+                    assert said == (["OK", octets] if held else ["ERR", "3"]), (
+                        rule,
+                        body,
+                        value,
+                        line,
+                    )
 
 
 def test_a_preamble_wider_than_one_bit_read_is_written_in_pieces():
@@ -935,7 +955,8 @@ def test_a_count_of_empty_elements_is_bounded_by_its_size_not_the_input():
     """A one-enumerator ENUMERATED and a single-value INTEGER encode in no bits under UPER, so
     ten of them take only the count's four bits. The decoder bounded a count by the input left
     as if each element took a bit, and refused these valid encodings as truncated; an empty
-    element's count is bounded by its SIZE instead, and without one the type is refused."""
+    element's count is bounded by its SIZE instead, and all of them by what a whole message may
+    stand for (`test_asn1_cgen_forms`)."""
     from bcir.asn1.per import encode_per
 
     text = _HEAD + (
@@ -950,8 +971,6 @@ def test_a_count_of_empty_elements_is_bounded_by_its_size_not_the_input():
     assert run(["enc uper 0"]) == ["OK " + want]
     (dec,) = run([f"dec uper {_ARENA} {want}"])
     assert dec.split()[0] == "OK" and dec.split()[2] == want, dec
-    unbounded = _HEAD + "S ::= SEQUENCE { l SEQUENCE OF ENUMERATED { y } }\nEND"
-    assert "zero bits" in _refusal(unbounded, "S", rules=(UPER,))
 
 
 def test_the_byte_rule_holds_a_strings_size_as_coer_does():
@@ -1416,24 +1435,30 @@ def test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule():
 
 
 def test_a_default_no_constant_can_hold_is_refused_by_name():
-    """A DEFAULT that is an open type, or holds one, told by a component beside it, whose value it
-    depends on; and a value that leaves out a component for a DEFAULT with an open type, written for no
-    rule."""
+    """A DEFAULT with an open type that a component beside it tells the type of is a constant for each key
+    (`test_asn1_cgen_forms`), and is refused where a generated decoder reads no key: from an enumerator, a
+    number past 64 bits, and a component inside of one beside the DEFAULT. A value that leaves out a component
+    for a DEFAULT with an open type is written for a rule, and for none it is refused."""
     from bcir.asn1.cgen import CModel, ValueWriter
 
-    told = "R ::= SEQUENCE { id C.&id ({Rows}), v C.&Type ({Rows}{@id}) DEFAULT INTEGER : 5 }"
-    held = (
-        "R ::= SEQUENCE { id C.&id ({Rows}), l SEQUENCE OF C.&Type ({Rows}{@id})"
-        " DEFAULT {INTEGER : 5} }"
+    keyed = """K ::= CLASS { &id Key UNIQUE, &Type }
+    Keyed K ::= { {&id one, &Type INTEGER} | {&id two, &Type BOOLEAN} }
+    Key ::= ENUMERATED { one, two }
+    """
+    enumerator = (
+        "R ::= SEQUENCE { id K.&id ({Keyed}), v K.&Type ({Keyed}{@id}) DEFAULT INTEGER : 5 }"
     )
-    for body in (told, held):
+    inside = """R ::= SEQUENCE { in SEQUENCE { id C.&id ({Rows}) },
+      l SEQUENCE OF C.&Type ({Rows}{@in.id}) DEFAULT {INTEGER : 5} }"""
+    number = "R ::= SEQUENCE { id C.&id ({Rows}), v C.&Type ({Rows}{@id}) DEFAULT INTEGER : 5 }"
+    for body, wide in ((keyed + enumerator, False), (inside, False), (number, True)):
         types = _types(_OPEN_HEAD + body + "\nEND")
         try:
-            generate(types, ["R"], prefix="t_", rules=[COER])
+            generate(types, ["R"], prefix="t_", rules=[COER], wide=wide)
         except Asn1Error as refusal:
-            assert "a DEFAULT with an open type whose type a component beside it tells" in str(
+            assert "whose type is told by a component that this compiler reads no key from" in str(
                 refusal
-            )
+            ), refusal
         else:
             raise AssertionError(f"generated: {body}")
     text = _OPEN_DEFAULTS["INTEGER"][0].replace("<<", "").replace(">>", "")

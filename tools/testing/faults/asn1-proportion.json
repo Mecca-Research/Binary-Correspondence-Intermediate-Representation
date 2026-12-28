@@ -225,6 +225,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        for index in way:\n            index.makers[name] = module\n        return module\n",
    "new": "        for index in way:\n            del index.makers[name]\n        return module\n"
+  },
+  {
+   "label": "PR-32 what a definition leads to gone along again for each that asks",
+   "expects": "test_chains_of_definitions_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            known = owner._ends.get((id(node), field))\n",
+   "new": "            known = None\n"
+  },
+  {
+   "label": "PR-33 what a definition leads to kept for the first on the way alone",
+   "expects": "test_chains_of_definitions_are_read_in_proportion",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for owner, node, before in reversed(passed):\n",
+   "new": "        for owner, node, before in passed[:1]:\n"
   }
  ]
 }

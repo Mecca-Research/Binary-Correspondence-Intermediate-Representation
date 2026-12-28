@@ -50,8 +50,8 @@
    "label": "CB6 C refusing under BASIC-PER 0 bits at the end of named bits",
    "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
    "path": "bcir/asn1/cgen.py",
-   "old": "        other = \"return P_E_MALFORMED;\"\n        if self.basic:\n",
-   "new": "        other = \"return P_E_MALFORMED;\"\n        if False:\n"
+   "old": "        t = self.t()\n        other = \"return P_E_MALFORMED;\"\n        if self.basic:\n",
+   "new": "        t = self.t()\n        other = \"return P_E_MALFORMED;\"\n        if False:\n"
   },
   {
    "label": "CB7 C keeping the 0 bits that BASIC-PER has at the end of named bits",
@@ -92,15 +92,15 @@
    "label": "CB12 C reading an open type of BASIC-PER by the canonical rules",
    "expects": "test_every_spelling_a_sender_chooses_is_the_one_value_to_basic_per_and_refused_by_canonical_per",
    "path": "bcir/asn1/cgen.py",
-   "old": "{r}.nbytes = {octets}.n;{self._begins(r, basic='rin->basic')}",
-   "new": "{r}.nbytes = {octets}.n;{self._begins(r)}"
+   "old": "{r}.nbytes = {octets}.n;{self._begins(r)}\\n\"\n",
+   "new": "{r}.nbytes = {octets}.n;{self._begins(r)} {r}.basic = 0;\\n\"\n"
   },
   {
    "label": "CB13 C reading an addition of BASIC-PER by the canonical rules",
    "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
    "path": "bcir/asn1/cgen.py",
-   "old": "f\"{self._begins(t, basic='rin->basic')}\\n\"",
-   "new": "f\"{self._begins(t)}\\n\""
+   "old": "            + f\"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};\"\n            f\"{self._begins(t)}\\n\"\n",
+   "new": "            + f\"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};\"\n            f\"{self._begins(t)} {t}.basic = 0;\\n\"\n"
   },
   {
    "label": "CB14 a reader of BASIC-PER asked for of no rule of X.691",
@@ -120,8 +120,8 @@
    "label": "CB16 the oracle refusing under BASIC-PER 0 bits at the end of named bits",
    "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
    "path": "bcir/asn1/per.py",
-   "old": "(X.691 16.2, 16.3)\" if rules is PerRules.CANONICAL else None\n",
-   "new": "(X.691 16.2, 16.3)\"\n"
+   "old": "    if rules is PerRules.CANONICAL:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER",
+   "new": "    if True:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER"
   },
   {
    "label": "CB17 the oracle refusing under BASIC-PER a component sent at its DEFAULT",

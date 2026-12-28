@@ -331,6 +331,7 @@ _NAMES = (
         ("itu-r(0).recommendation.24.660", "recommendation(0), beneath 'itu-r'"),
         ("itu-t.r-recommendation.24.660", "written with its number, r-recommendation(5) (X.660 A.3.2)"),
         ("itu-t.data.24.660", "written with its number, data(9) (X.660 A.3.2)"),
+        ("joint-iso-itu-t.country.840", "written with its number, country(16) (X.660 A.5.5)"),
     )),
     Row("9.9", "T ::= RELATIVE-OID", RelativeOid((8601, 3, 2)), "8601.3.2", ("8601.pci(3).2", " 8601.3.2"), _each(
         "is no component of an XMLRelativeOIDValue", "iso.3.2", "8601.03.2", "8601. 3.2", "",
@@ -665,6 +666,9 @@ WRITTEN = (
     ("X.680 14.1", "Small", "Small"),
     ("X.680 14.1", "Upto {5}", "INTEGER"),  # which is no reference to a type of the name Upto
     ("X.680 26.10.1", "[5] [6] Fob", "Fob"),
+    ("X.680 26.10.1", '[JER: NAME AS "x"] Fob', "Fob"),  # a PrefixedType too (31.1.5)
+    ("X.680 26.10.1", "[6] [XER: LIST] [JER: NAME AS UPPERCASED] Foo", "Foo"),
+    ("X.680 26.10.2", "[JER: NAME AS UPPERCASED] Foo (1..5)", "INTEGER"),
     ("X.680 26.10.2", "Foo (1..5)", "INTEGER"),
     ("X.680 26.10.2", "[5] Small (1..5)", "INTEGER"),
     ("X.680 26.10.2", "[5] INTEGER (1..5)", "INTEGER"),

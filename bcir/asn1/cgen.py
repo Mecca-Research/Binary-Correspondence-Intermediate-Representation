@@ -30,18 +30,32 @@ memory, and a difference in their cost is a difference of encoding rule -- never
 * OCTET STRING: `prefix_octN` (an `N`-octet array in a struct) when the SIZE is fixed, else
   `prefix_octets`, a `(pointer, length)` view. A byte-aligned decoder points the view INTO the
   input -- zero copy -- and UPER, whose strings start at any bit, copies into the arena.
-* SEQUENCE: a struct, `has_<name>` before each OPTIONAL component.
-* SEQUENCE OF: `{ size_t n; T *v; }`, the elements contiguous.
+* REAL: `float` or `double` where its constraint fits IEEE 754 binary32 or binary64 (X.696 12.2,
+  12.3); any other REAL is `P_octets`, its contents octets of X.690 8.5 in 11.3's one spelling.
+* OBJECT IDENTIFIER, RELATIVE-OID, OID-IRI, RELATIVE-OID-IRI: `prefix_octets`, the contents octets of
+  X.690 8.19 to 8.22, which of an IRI are its text in UTF-8.
+* DATE, TIME-OF-DAY, DATE-TIME: a struct of the numbers that the value notation has, and of a DATE-TIME
+  the other two. DURATION: a struct of its elements, `has_<name>` for each that is there, and of how many
+  digits a fraction has and which (`number_of_digits`, 0 where there is none, and `fractional_value`). A
+  zero element that is not the last is written by no rule, and what is read has none (X.690 11.9.1).
+* SEQUENCE: a struct, `has_<name>` before each OPTIONAL component. One with a DEFAULT holds its
+  value always; but where the components beside it tell the type of an open type in the DEFAULT,
+  which is then another value by each key and by some none, it has a `has_<name>` too. NULL is
+  nothing but the `has_<name>` of an OPTIONAL one, and a root that is one a struct without a value.
+* SEQUENCE OF: `{ size_t n; T *v; }`, the elements contiguous; of NULL `{ size_t n; }`.
 * CHOICE: `{ uint32_t tag; union { ... } u; }`, `tag` the alternative's index in definition
   order, named by `PREFIX_<Type>_<alternative>` constants.
 * A recursive reference (`schema.Reference`, the front end's back-edge) is a POINTER, so every
   struct has a finite size.
+* A name is the module's with `_` for `-`, and with a `_` behind it where C has a meaning of its own for
+  that, or the file: a component `int`, or `has-a` beside an OPTIONAL `a`. A type's is numbered then.
 
 **No heap.** A decoder takes a caller's arena (`prefix_arena`, a bump allocator over caller
 memory, which may start at any address) for the three things that need storage beyond the
 struct -- SEQUENCE OF elements, recursion targets, and UPER's unaligned strings -- and never
 calls an allocator. Running out is a status, not a crash. Recursion is bounded by
-`PREFIX_MAX_DEPTH`.
+`PREFIX_MAX_DEPTH`, and what a message may say without a bit for it -- the elements of a
+`SEQUENCE OF NULL`, under UPER the characters of an alphabet of one -- by `PREFIX_MAX_EMPTY` in all.
 
 **Total and canonical.** Every decoder is a trust-boundary decoder: every read is bounds-
 checked, every count is checked against what the input can hold before anything is allocated,
@@ -64,11 +78,17 @@ chooses by the entry point, not by an argument that could be passed wrong, and a
 without `basic` has neither. The encoders write the canonical form alone, so a relay that must send
 a message on as it came keeps the octets.
 
-**Refusal is at generation time.** A construct this compiler does not translate -- DEFAULT,
-extension additions, a SET, a character string -- raises `Asn1Error` naming it, when the C is
-generated. A codec that silently skipped a construct would disagree with the oracle on exactly
-the values that use it, and the parity test would report an unexplained byte rather than the
-missing feature it is.
+**Refusal is at generation time.** A construct this compiler does not translate -- a TIME, a
+DEFAULT of a recursive type, a SEQUENCE whose presence bits PER sends in fragments -- raises
+`Asn1Error` naming it, when the C is generated. A codec that silently skipped a construct would
+disagree with the oracle on exactly the values that use it, and the parity test would report an
+unexplained byte rather than the missing feature it is.
+
+**What a BIT STRING contains is bits.** The struct has the string, and no codec opens it. The octets of
+`prefix_<rule>_encode_T` are what a contents constraint (X.682 11) asks for, but under UPER, where the
+encoding in a BIT STRING has no padding (X.691 11.1.3.2). So a root that a BIT STRING of the module
+contains has `prefix_uper_encode_bits_T` and `prefix_uper_decode_bits_T` too, with a number of bits in
+the place of the number of octets.
 
 The rules:
 
@@ -91,13 +111,31 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from .schema import Primitive
 from .tags import Asn1Error, Universal
+from .values import (
+    CONTENTS_CODECS,
+    DURATION_ELEMENTS,
+    MAX_DECIMAL_DIGITS,
+    canonical_time,
+    duration_parts,
+)
 
 #: How many recursive references one value may pass through in a generated decoder. The
 #: Python rails allow `schema.MAX_RECURSION`; a C decoder recursing on attacker-chosen depth
 #: needs a bound on its own stack, and a certificate signed by a certificate signed by a
 #: certificate is already further than any security envelope goes.
 MAX_DEPTH = 8
+
+
+#: How many values are told apart by an expression that names each of them. C11 5.2.4.1 promises 63 levels
+#: of parentheses, and a compiler may stop at not many more.
+_FEW = 63
+
+
+def _enum_word(k: "CType", lv: str) -> str:
+    """An enumerator `lv` as an unsigned number: one below 0 is then past every enumeration that starts at 0."""
+    return f"(uint64_t){lv}" if k.ctype == "int64_t" else lv
 
 
 def _enum_literal(k: "CType", n: int) -> str:
@@ -127,10 +165,19 @@ def _sizes_of(k: "CType") -> tuple:
     return size_ranges(k.asn1.constraint)
 
 
-def _least_size(k: "CType", n: str) -> str:
-    """C that raises `n`, a count of bits, to the least of `k`'s sizes that holds as many: what
+def _oer_sizes(k: "CType") -> tuple:
+    """The same for what COER sends of named bits (X.696 31.6, `oer._sent_bits`): one range, and none of a SIZE with a
+    marker."""
+    from .constraints import effective_size_constraint
+
+    low, high = effective_size_constraint(k.asn1.constraint)
+    return ((low or 0, high),)
+
+
+def _least_size(runs: tuple, n: str) -> str:
+    """C that raises `n`, a count of bits, to the least size of `runs` that holds as many: what
     `constraints.size_carrying` answers."""
-    out, runs = "", _sizes_of(k)
+    out = ""
     if len(runs) == 1:
         low = runs[0][0]
         return f"  if ({n} < {low}u) {n} = {low}u;\n" if low else ""
@@ -215,6 +262,71 @@ def _default_value(m: "CMember", rule):
         ) from untold
 
 
+def _is_key(g: "CMember | None") -> bool:
+    """Whether a generated decoder reads a table's key from the member `g`: a mandatory or OPTIONAL INTEGER
+    of the extension root."""
+    return (
+        g is not None
+        and g.addition is None
+        and not g.default
+        and not g.pointer
+        and g.kind.kind == "int"
+    )
+
+
+def _keys_of(kind, ranges) -> dict[tuple, list]:
+    """The rows of the open type `kind`'s table by the values that they have for the components that tell its
+    type, C integers within `ranges`: a row with another is one that no decoded INTEGER equals."""
+    matches: dict[tuple, list] = {}
+    for row in kind.table.rows:
+        key = tuple(row.get(column) for column in kind.governing_fields)
+        if all(type(v) is int and low <= v <= high for v, (low, high) in zip(key, ranges)):
+            matches.setdefault(key, []).append(row)
+    return matches
+
+
+def _open_types(kind, depth: int = 0):
+    """Each open type in `kind` whose type components tell, with how many SEQUENCE and SET types of `kind` are
+    around it. A type of its own name is a scope that none outside of tells (`schema._levels`)."""
+    from .schema import (
+        Choice,
+        OpenType,
+        Primitive,
+        Sequence,
+        SequenceOf,
+        Set,
+        SetOf,
+        flat_components,
+    )
+
+    if isinstance(kind, OpenType):
+        if kind.table is not None and kind.field is not None and kind.governing:
+            yield kind, depth
+    elif isinstance(kind, Primitive):
+        yield from () if kind.contains is None else _open_types(kind.contains, depth)
+    elif isinstance(kind, (SequenceOf, SetOf)):
+        yield from _open_types(kind.element, depth)
+    elif isinstance(kind, Choice):
+        for alt in flat_components(kind.alternatives):
+            yield from _open_types(alt.type, depth)
+    elif isinstance(kind, (Sequence, Set)):
+        for comp in flat_components(kind.components):
+            yield from _open_types(comp.type, depth + 1)
+
+
+def _told_default(m: "CMember", rule, siblings: dict) -> dict:
+    """The DEFAULT of `m` that the components beside it tell the type of, as `rule` has it beside `siblings`: by
+    its name, with what is read of it by that of `.resolved`, and nothing where the type has no such value."""
+    from .schema import _default_here
+
+    if rule is None:
+        raise Asn1Error(f"cgen: the DEFAULT of {m.name} is each rule's own: name the rule")
+    try:
+        return _default_here(m.default_in, m.comp, siblings, _carrier(rule))
+    except Asn1Error:
+        return {}
+
+
 def _leaves_open(k: "CType", value) -> bool:
     """Whether a value of `k` leaves out a component whose DEFAULT has an open type in it."""
     if k.kind == "seq":
@@ -277,16 +389,24 @@ class CMember:
     contained: list = field(default_factory=list)
     keys: list = field(default_factory=list)
     governing: tuple = ()
+    #: The INTEGER components beside it that tell the type of an open type in its DEFAULT, and the
+    #: keys of the table's rows. The DEFAULT is another value by each key, and by one whose type has no
+    #: such value it is none: so C holds the member as an OPTIONAL one, without `has_` where it was left
+    #: out and is told no value (`CModel._told`).
+    told_by: tuple = ()
+    told_keys: tuple = ()
+    #: Its name in C, where that is not `_c_ident` of its own (`CModel._apart`).
+    renamed: str = ""
 
     @property
     def field(self) -> str:
-        return _c_ident(self.name)
+        return self.renamed or _c_ident(self.name)
 
 
 @dataclass
 class CType:
-    """One C representation. `kind` is one of: seq, choice, seqof, octfix, octvar, int, enum,
-    bool, null. `asn1` is the (resolved) schema type it represents."""
+    """One C representation. `kind` is one of: seq, choice, seqof, octfix, octvar, int, bigint, enum,
+    bool, null, real, bigreal, oid, str, time, bits. `asn1` is the (resolved) schema type it represents."""
 
     kind: str
     asn1: object
@@ -306,11 +426,69 @@ class CType:
     bounds: str = ""
     #: real: whether NOT-A-NUMBER is a value of the type.
     has_nan: bool = False
+    #: bigreal: what its constraint lets through (`constraints.RealSeen`), None where that is every REAL.
+    seen: object = None
+    #: octfix: `extensible` where a SIZE with a marker is applied to the type of one size; and whether that one is
+    #: outside of its root, which is empty then.
+    outside: bool = False
 
     @property
     def is_struct(self) -> bool:
         return self.kind in ("seq", "choice", "seqof", "octfix")
 
+    @property
+    def counted(self) -> bool:
+        """Whether it is a list of NULLs, which is their number and nothing else."""
+        return self.kind == "seqof" and self.element.kind.kind == "null"
+
+    @property
+    def sorted(self) -> bool:
+        """Whether it is a SET OF whose elements a canonical encoding has in an order: NULLs have one."""
+        return self.kind == "seqof" and self.setof and not self.counted
+
+
+#: The kinds whose C value is `P_octets`: a pointer and a number of octets.
+_AS_OCTETS = ("octvar", "oid", "str", "time", "bigint", "bigreal")
+
+#: The numbers of a DATE and of a TIME-OF-DAY, each with its digits, in the order of their notations.
+_DATE_NUMBERS = (("year", 4), ("month", 2), ("day", 2))
+_CLOCK_NUMBERS = (("hours", 2), ("minutes", 2), ("seconds", 2))
+
+
+@dataclass(frozen=True)
+class _Time:
+    """One of the useful time types that X.680 38.4 gives a notation of one width: its C type, a struct of these
+    numbers, for no encoding has them as they stand there."""
+
+    #: The struct's name, which is the kind of the C type.
+    name: str
+    members: str
+    numbers: tuple[tuple[str, int], ...]
+    #: The notation, by `str.format` over the numbers.
+    notation: str
+
+
+_TIMES = {
+    Universal.DATE: _Time(
+        "date", "uint16_t year; uint8_t month, day;", _DATE_NUMBERS, "{:04}-{:02}-{:02}"
+    ),
+    Universal.TIME_OF_DAY: _Time(
+        "time_of_day", "uint8_t hours, minutes, seconds;", _CLOCK_NUMBERS, "{:02}:{:02}:{:02}"
+    ),
+    Universal.DATE_TIME: _Time(
+        "date_time",
+        "{P}date date; {P}time_of_day time;",
+        (
+            *((f"date.{n}", d) for n, d in _DATE_NUMBERS),
+            *((f"time.{n}", d) for n, d in _CLOCK_NUMBERS),
+        ),
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+    ),
+}
+_TIME_OF = {time.name: time for time in _TIMES.values()}
+_TIME_KINDS = (*_TIME_OF, "duration")
+#: The kinds that a byte rule has no encoding for.
+_BEYOND_A_BYTE_RULE = ("oid", "str", "time", "bits", "real", "bigint", "bigreal", *_TIME_KINDS)
 
 #: C11's keywords, which an ASN.1 identifier may spell (`Payload ::= CHOICE { signed ... }`).
 _C_KEYWORDS = frozenset(
@@ -340,7 +518,7 @@ class CModel:
         self._by_id: dict[int, CType] = {}
         self._names: set[str] = set()
         self.order: list[CType] = []  # struct types, each after everything it holds by value
-        self._fixed: dict[int, CType] = {}
+        self._fixed: dict[tuple, CType] = {}
         self._defaults: list[CMember] = []  # every DEFAULT member, its constant numbered by place
         self._wrappers: dict[int, CType] = {}  # a primitive root's codec type, by its C type
         self.nonfinite = False  # a REAL has an infinity or NOT-A-NUMBER: C's INFINITY and NAN
@@ -354,29 +532,30 @@ class CModel:
         """The C type root `name`'s codec takes: its own when it is constructed. A primitive root
         (`CMSVersion ::= INTEGER`, `Digest ::= OCTET STRING`) takes a struct of one member,
         `value`: a SEQUENCE of one mandatory component and no extension marker has no preamble
-        (X.696 16.2, X.691 19.2), so its encoding under COER and UPER is the primitive's own,
-        and the root reuses every struct path the constructed roots take. A NULL root has no
-        member to hold and is refused (an empty struct is not C)."""
-        held = self._held(self.ctype_of(self.types[name], name), name)
-        if held is None:
-            raise Asn1Error(
-                f"cgen: root {name} is a NULL, which has no C value to name a codec for"
-            )
-        return held
+        (X.696 16.2, X.691 19.2), so its encoding under COER and PER is the primitive's own,
+        and the root reuses every struct path the constructed roots take. A NULL's struct has what
+        that of a SEQUENCE without components has, a member that says nothing: C has no empty one."""
+        return self._held(self.ctype_of(self.types[name], name), name)
 
-    def _held(self, c: CType, name: str) -> "CType | None":
+    def _held(self, c: CType, name: str) -> CType:
         """`c` as a codec takes it: its own struct when constructed, a struct of one `value`
-        member (named for `name`, once per C type) when primitive, None for a NULL."""
+        member (named for `name`, once per C type) when primitive."""
         if c.kind in ("seq", "choice", "seqof"):
             return c
-        if c.kind == "null":
-            return None
         wrapper = self._wrappers.get(id(c))
         if wrapper is None:
             wrapper = CType("seq", None, cname=self._fresh(name), wrapper=True)
             wrapper.members.append(CMember("value", c))
             self._wrappers[id(c)] = wrapper
         return wrapper
+
+    def held(self):
+        """Every C type of the model: each struct's own, and those of what it holds."""
+        for c in self.order:
+            yield c
+            yield from (m.kind for m in c.members)
+            if c.element is not None:
+                yield c.element.kind
 
     def codec_roots(self) -> list[tuple[str, "CType"]]:
         """(root name, C type) once per distinct C type: two roots that name one type
@@ -405,6 +584,16 @@ class CModel:
             name, n = f"{base}_{n}", n + 1
         self._names.add(name)
         return name
+
+    @staticmethod
+    def _apart(c: CType) -> None:
+        """A component of `c` that is named as the `has_` of another, `has-a` beside an OPTIONAL `a`, has a `_`
+        behind its name in C. The shorter name is given first, for no `has_` is of a name longer than its own."""
+        taken: set[str] = set()
+        for m in sorted(c.members, key=lambda m: len(m.name)):
+            while m.field in taken:
+                m.renamed = m.field + "_"
+            taken |= {m.field, f"has_{m.field}"} if m.optional else {m.field}
 
     # -- the mapping ---------------------------------------------------------------------------
 
@@ -449,13 +638,14 @@ class CModel:
                     # of one bit per slot, then each present slot as an open type. A version
                     # bracket is one slot, encoded as the SEQUENCE of its members.
                     group = comp.group
-                    for g in group if group is not None else (comp,):
+                    for g, seen in zip(group, comp.flat) if group is not None else ((comp, comp),):
                         m = self._member(g, f"{c.cname}_{g.name}")
+                        m.comp = seen  # a bracket's member as `schema` knows it (`Component.flat`)
                         m.addition = c.additions
                         m.in_group = group is not None
                         m.mandatory = not (g.optional or g.has_default)
                         if g.has_default:
-                            self._default(m, g, f"{hint}.{g.name}", kind)
+                            self._default(m, seen, f"{hint}.{g.name}", kind)
                         else:
                             m.optional = True  # an older version's encoding leaves it out
                         c.members.append(m)
@@ -465,7 +655,11 @@ class CModel:
                 if comp.has_default:
                     self._default(m, comp, f"{hint}.{comp.name}", kind)
                 c.members.append(m)
+            self._apart(c)
             self._contained(c)
+            for m in c.members:
+                if m.default_in is kind and not m.default:
+                    self._told(c, m, f"{hint}.{m.name}")
             return c
         if isinstance(kind, Choice):
             c = CType("choice", kind, cname=self._fresh(hint), extensible=bool(kind.extensible))
@@ -480,11 +674,6 @@ class CModel:
             self._by_id[id(kind)] = c
             element = self._member_of_type(kind.element, f"{c.cname}_item", "item")
             element.recursive, element.pointer = element.pointer, False
-            if element.kind.kind == "null":
-                raise Asn1Error(
-                    f"cgen: {c.cname} is a SEQUENCE OF NULL, whose count no input "
-                    f"bounds; this compiler refuses it"
-                )
             c.element = element
             return c
         if isinstance(kind, Primitive):
@@ -510,28 +699,105 @@ class CModel:
         in (and refuses as a second spelling when present and equal)."""
         from .schema import has_open_default, waits
 
-        if m.pointer or m.kind.kind == "null":
+        if m.pointer:
             raise Asn1Error(
-                f"cgen: {where} has a DEFAULT of a {'recursive' if m.pointer else 'NULL'} type, "
-                f"which this compiler does not build"
+                f"cgen: {where} has a DEFAULT of a recursive type, which this compiler does not build"
             )
+        m.default_sym = f"{self.prefix}dflt_{len(self._defaults)}"
+        self._defaults.append(m)
         if waits(comp.type):
-            raise Asn1Error(
-                f"cgen: {where} has a DEFAULT with an open type whose type a component beside it "
-                f"tells, which this compiler does not build"
-            )
+            m.optional, m.default_in = True, holder
+            return
         m.default = True
         m.default_value = comp.default
         if has_open_default(holder, comp) or _leaves_open(m.kind, comp.default):
             m.default_in = holder
-        m.default_sym = f"{self.prefix}dflt_{len(self._defaults)}"
-        self._defaults.append(m)
+
+    def _told(self, c: CType, m: CMember, where: str) -> None:
+        """The components of `c` that tell the type of each open type in the DEFAULT of its member `m`
+        (X.682 10.19), and the keys that its table has for them. A generated decoder reads a key where an
+        open type of its own is resolved by one (`_contained`), and of no other component: a DEFAULT that
+        waits for one is refused."""
+        by_name = {x.name: x for x in c.members}
+        ways: dict[tuple, dict] = {}
+        for one, depth in _open_types(m.comp.type):
+            levels = one.governing_levels or (0,) * len(one.governing)
+            if all(level < depth for level in levels):
+                continue  # a component in the DEFAULT itself tells it
+            way = [path[0] for path in one.governing] if set(levels) == {depth} else [None]
+            by = [by_name.get(name) for name in way]
+            if any(len(path) != 1 for path in one.governing) or not all(map(_is_key, by)):
+                raise Asn1Error(
+                    f"cgen: {where} has a DEFAULT with an open type whose type is told by a component that "
+                    f"this compiler reads no key from: it reads one from a mandatory or OPTIONAL INTEGER that "
+                    f"C has as a number, in the extension root beside the DEFAULT"
+                )
+            keys = ways.setdefault(tuple(way), {})
+            keys.update(dict.fromkeys(_keys_of(one, [_ctype_range(g.kind.ctype) for g in by])))
+        if len(ways) != 1:
+            raise Asn1Error(
+                f"cgen: {where} has a DEFAULT with open types whose types are told by different components "
+                f"beside it, which is a value for every pair of keys: this compiler builds one for each key"
+            )
+        if self.passes_over(CMember(m.name, m.kind)):
+            raise Asn1Error(
+                f"cgen: {where} has a DEFAULT that components beside it tell the type of, and a type that a "
+                f"later version may add to: this compiler does not tell such an addition from the DEFAULT"
+            )
+        ((way, keys),) = ways.items()
+        m.told_by, m.told_keys = tuple(by_name[name] for name in way), tuple(keys)
 
     @property
     def open_defaults(self) -> bool:
         """Whether a DEFAULT has an open type in it, so that what a member at its DEFAULT holds is
         another value by each rule."""
         return any(m.default_in is not None for m in self._defaults)
+
+    @functools.cached_property
+    def in_bit_strings(self) -> set[int]:
+        """The C types, by `id`, of the roots that a BIT STRING of the types given contains (X.682 11) in
+        UNALIGNED PER: by the string's own rule, or by that which it names. The string may be in what a table or a
+        type constraint has for an open type, and contain the root by an inner type constraint."""
+        from .constraints import types_in
+        from .per import BASIC_PER_UNALIGNED_OID, CANONICAL_PER_UNALIGNED_OID
+        from .schema import (
+            Choice,
+            OpenType,
+            Primitive,
+            Sequence,
+            SequenceOf,
+            Set,
+            SetOf,
+            flat_components,
+            resolve,
+        )
+
+        def bare(kind) -> int:
+            kind = resolve(kind)
+            return id(kind.unconstrained or kind)
+
+        rules = (None, BASIC_PER_UNALIGNED_OID, CANONICAL_PER_UNALIGNED_OID)
+        found, seen, todo = set(), set(), list(self.types.values())
+        while todo:
+            kind = resolve(todo.pop())
+            if id(kind) in seen:
+                continue
+            seen.add(id(kind))
+            for string, inside, encoded_by in _contents(kind):
+                todo.append(inside)
+                if string.universal == Universal.BIT_STRING and encoded_by in rules:
+                    found.add(bare(inside))
+            if isinstance(kind, OpenType):
+                todo += types_in(kind.constraint)
+                if kind.table is not None and kind.field is not None:
+                    todo += kind.table.column(kind.field)
+            elif isinstance(kind, (SequenceOf, SetOf)):
+                todo.append(kind.element)
+            elif isinstance(kind, Choice):
+                todo += [alt.type for alt in flat_components(kind.alternatives)]
+            elif isinstance(kind, (Sequence, Set)):
+                todo += [comp.type for comp in flat_components(kind.components)]
+        return {id(self.root_type(name)) for name in self.roots if bare(self.types[name]) in found}
 
     @functools.cached_property
     def counts_later(self) -> bool:
@@ -573,7 +839,7 @@ class CModel:
         from .schema import OpenType, Reference, _one_type, resolve
 
         by_name = {m.name: m for m in c.members}
-        fields = {m.field for m in c.members}
+        fields = {f for m in c.members for f in (m.field, f"has_{m.field}")}
         for m in c.members:
             if m.addition is not None or m.comp is None or m.pointer or m.kind.kind != "octvar":
                 continue
@@ -589,30 +855,13 @@ class CModel:
             for at, path in enumerate(kind.governing):
                 here = len(path) == 1 and not (kind.governing_levels and kind.governing_levels[at])
                 g = by_name.get(path[0]) if here else None
-                if (
-                    g is None
-                    or g is m
-                    or g.addition is not None
-                    or g.default
-                    or g.pointer
-                    or g.kind.kind != "int"
-                ):
+                if not _is_key(g):
                     governing = []
                     break
                 governing.append(g)
             if not governing:
                 continue
-            low_high = [_ctype_range(g.kind.ctype) for g in governing]
-            matches: dict[tuple, list] = {}
-            for row in kind.table.rows:
-                key = []
-                for column, (low, high) in zip(kind.governing_fields, low_high):
-                    cell = row.get(column)
-                    if type(cell) is not int or not low <= cell <= high:
-                        break  # a row no decoded INTEGER of this C type can equal
-                    key.append(cell)
-                else:
-                    matches.setdefault(tuple(key), []).append(row)
+            matches = _keys_of(kind, [_ctype_range(g.kind.ctype) for g in governing])
             sels: dict[int, int] = {}
             for key, rows in matches.items():
                 held = _one_type(rows, kind.field)
@@ -629,8 +878,10 @@ class CModel:
 
     def _contained_type(self, kind, hint: str) -> "CType | None":
         """The C type a contained value decodes into: its own when constructed, a struct of one
-        `value` member when primitive (as a primitive root's, `root_type`), None for NULL."""
-        return self._held(self.ctype_of(kind, hint), self._named(kind) or hint)
+        `value` member when primitive (as a primitive root's, `root_type`), None for NULL, of which
+        `_sel` says all there is."""
+        c = self.ctype_of(kind, hint)
+        return None if c.kind == "null" else self._held(c, self._named(kind) or hint)
 
     def _member(self, comp, hint: str) -> CMember:
         m = self._member_of_type(comp.type, hint, comp.name)
@@ -647,6 +898,7 @@ class CModel:
     def _primitive(self, kind, hint: str) -> CType:
         from .constraints import Extensible
         from .oer import _fixed_size
+        from .per import _size_bounds
 
         u = kind.universal
         if u == Universal.NULL:
@@ -676,9 +928,12 @@ class CModel:
         if u == Universal.OCTET_STRING:
             size = _fixed_size(kind)
             if size is not None:
-                if size not in self._fixed:
-                    self._fixed[size] = CType("octfix", None, cname=f"oct{size}", size=size)
-                return self._fixed[size]
+                low, high, grows = _size_bounds(kind)
+                shape = {"size": size, "extensible": grows, "outside": _no_value(low, high)}
+                key = tuple(shape.values())
+                if key not in self._fixed:
+                    self._fixed[key] = CType("octfix", None, cname=f"oct{size}", **shape)
+                return self._fixed[key]
             return CType("octvar", kind)
         if u in _CGEN_STRINGS:
             # A restricted character string, carried as its X.690 contents octets (`P_octets`,
@@ -689,41 +944,56 @@ class CModel:
             # The bits as `P_bits` -- the octets holding them and their number, `n` in BITS --
             # with the bits past the last zero: a value with one set is no value
             # (values.padding_set), and every encoder refuses it.
-            return CType("bits", kind)
+            from .values import MAX_NAMED_BITS
+
+            c = CType("bits", kind)
+            least = max((low for low, _high in _sizes_of(c)), default=0) if kind.named_bits else 0
+            if least > MAX_NAMED_BITS:
+                raise Asn1Error(
+                    f"cgen: {hint} has a NamedBitList and a SIZE of {least} bits and more, to which a value "
+                    f"of fewer is widened (X.691 16.3): that is done to {MAX_NAMED_BITS} bits here"
+                )
+            return c
         if u in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
             # X.680 46.1 and 47.1: VisibleString underneath, held to DER's spelling (X.690
             # 11.7, 11.8) on the canonical rules every codec here writes: an encoder refuses another
             # text of the instant, which is its caller's to spell (`values.canonical_time`).
             return CType("time", kind)
+        if u in _TIMES or u == Universal.DURATION:
+            return self._time(kind)
         if u == Universal.REAL:
             return self._real(kind, hint)
-        if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-            # Carried as its X.690 contents octets (`P_octets`), the octets every rule here sends
-            # after a length (X.696 §21 and §22, X.691 §24 and §25): a decoder hands back a
-            # slice it has checked, an encoder checks the slice it is given, and no arc is ever
-            # narrowed to a C integer -- the plan twin's OID wrapped at 32 bits (IF-3).
+        if u in CONTENTS_CODECS:
+            # An OBJECT IDENTIFIER, a RELATIVE-OID, an OID-IRI or a RELATIVE-OID-IRI is carried as its
+            # X.690 contents octets (`P_octets`), those that every rule here sends after a length (X.696
+            # 21 to 24, X.691 24 to 27): a decoder hands back a slice it has checked, an encoder checks
+            # the slice it is given, and no arc is ever narrowed to a C integer -- the plan twin's OID
+            # wrapped at 32 bits (IF-3). Those of an IRI are its text, in UTF-8 (X.690 8.21, 8.22).
             return CType("oid", kind)
         raise Asn1Error(
             f"cgen: {hint} is a {getattr(kind, 'name', '') or Universal(u).name}; "
             f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, BIT STRING, OCTET "
-            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, REAL within IEEE 754 bounds, the restricted "
-            f"character string and the useful time primitives"
+            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, their IRIs, REAL, the restricted character "
+            f"string and the useful time types"
         )
+
+    def _time(self, kind) -> CType:
+        time = _TIMES.get(kind.universal)
+        name = time.name if time else "duration"
+        return CType(name, kind, cname=name, ctype=f"{self.prefix}{name}")
 
     def _real(self, kind, hint: str) -> CType:
         """A REAL whose effective constraint fits IEEE 754 binary32 or binary64 (X.696 12.2, 12.3)
-        as a C float or double, held to that constraint as the other rails hold it
-        (`constraints.real_seen`); any other REAL has values no C scalar holds."""
-        from .constraints import ieee_width, real_seen
+        as a C float or double, and any other, which has values that no C scalar holds, as its contents
+        octets; either held to that constraint as the other rails hold it (`constraints.real_seen`)."""
+        from .constraints import RealSeen, ieee_width, real_seen
 
         width = ieee_width(kind.constraint)
-        if width is None:
-            raise Asn1Error(
-                f"cgen: {hint} is a REAL; this compiler translates a REAL only where what X.696 8.2 "
-                f"sees of its constraint is within IEEE 754 binary32's or binary64's bounds (12.2, "
-                f"12.3), whose values a C float or double holds exactly"
-            )
         seen = real_seen(kind.constraint)
+        if width is None:
+            return CType(
+                "bigreal", kind, seen=None if seen == RealSeen(listed=seen.listed) else seen
+            )
         held = sum(bit for key, bit in _REAL_HELD.items() if key in seen.specials)
         self.nonfinite = self.nonfinite or bool(seen.specials & {"inf", "-inf", "nan"})
         (mlo, mhi), (elo, ehi) = (
@@ -764,9 +1034,8 @@ class CModel:
         module definable at all."""
         seen: set[int] = set()
         ordered: list[CType] = []
-        for c in self._fixed.values():
-            seen.add(id(c))
-            ordered.append(c)
+        seen.update(map(id, self._fixed.values()))
+        ordered += {c.cname: c for c in self._fixed.values()}.values()
 
         later: list[CType] = []
 
@@ -847,6 +1116,11 @@ _PRELUDE = r"""
 #ifndef P_MAX_DEPTH
 #define P_MAX_DEPTH @MAXDEPTH@
 #endif
+/* How many list elements and characters that take no bits one message may have: nothing in it bounds
+ * how many it claims. */
+#ifndef P_MAX_EMPTY
+#define P_MAX_EMPTY @MAXEMPTY@u
+#endif
 
 static void *P_alloc(P_arena *a, size_t count, size_t size, size_t align) {
   size_t at, bytes;
@@ -912,6 +1186,43 @@ static long P_alpha_index(const uint32_t *t, size_t n, uint32_t cp) {
   return -1;
 }
 
+/* A character string, whose octets are its type's, held to an alphabet: `width` octets a character, or UTF-8's
+ * for 0. */
+static int P_str_among(const uint8_t *p, size_t n, unsigned width, const uint32_t *t, size_t letters) {
+  size_t i = 0;
+  while (i < n) {
+    uint32_t cp;
+    if (width) {
+      cp = P_cp_at(p + i, 0u, width);
+      i += width;
+    } else {
+      cp = p[i] < 0x80u ? p[i] : p[i] < 0xE0u ? p[i] & 0x1Fu : p[i] < 0xF0u ? p[i] & 0x0Fu : p[i] & 7u;
+      for (i++; i < n && (p[i] & 0xC0u) == 0x80u; i++) cp = (cp << 6) | (p[i] & 0x3Fu);
+    }
+    if (P_alpha_index(t, letters, cp) < 0) return 0;
+  }
+  return 1;
+}
+
+/* `low` to `high` characters in UTF-8's octets, one to four each: they are counted where `n` does not tell. */
+static int P_utf8_held(const uint8_t *p, size_t n, size_t low, size_t high) {
+  size_t i, count = 0;
+  if (n / 4u >= low && n <= high) return 1;
+  for (i = 0; i < n; i++) count += (p[i] & 0xC0u) != 0x80u;
+  return count >= low && count <= high;
+}
+
+/* The place of `v` among an enumeration's numbers (its table sorted ascending), or -1. */
+static long P_enum_index(const int64_t *t, size_t n, int64_t v) {
+  size_t lo = 0, hi = n;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2u;
+    if (t[mid] == v) return (long)mid;
+    if (t[mid] < v) lo = mid + 1u; else hi = mid;
+  }
+  return -1;
+}
+
 /* X.690 11.8 / 11.7: DER's UTCTime is YYMMDDHHMMSSZ, its GeneralizedTime YYYYMMDDHHMMSS[.f]Z
  * with no trailing fractional zero -- values.py's _UTCTIME_DER and _GENTIME_DER, ASCII digits --
  * and its digits name an instant (values.py's time_violation): month 1..12, the day within its
@@ -930,21 +1241,24 @@ static unsigned P_days_in(unsigned year, unsigned mo) {
   return days[mo - 1u] +
          (mo == 2u && year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u) ? 1u : 0u);
 }
+static int P_day_ok(unsigned year, unsigned mo, unsigned d) {
+  return mo >= 1u && mo <= 12u && d >= 1u && d <= P_days_in(year, mo);
+}
 /* `fields` two-digit fields from the month: month, day, hour (3), minute (4), second (5) --
- * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3). */
-static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields) {
-  unsigned mo = P_two(p), d = P_two(p + 2);
-  if (mo < 1u || mo > 12u || d < 1u || d > P_days_in(year, mo)) return 0;
+ * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3) -- and a second up to `last`:
+ * a UTCTime's 59 (47.3 b) 2), or the leap second that a GeneralizedTime has too. */
+static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields, unsigned last) {
+  if (!P_day_ok(year, P_two(p), P_two(p + 2))) return 0;
   return P_two(p + 4) <= 23u && (fields < 4u || P_two(p + 6) <= 59u) &&
-         (fields < 5u || P_two(p + 8) <= 59u);
+         (fields < 5u || P_two(p + 8) <= last);
 }
 static int P_utc_ok(const uint8_t *p, size_t n) {
   if (n != 13u || !P_digits(p, 12u) || p[12] != 90u) return 0;
-  return P_calendar_ok(P_two(p) < 50u ? 2000u + P_two(p) : 1900u + P_two(p), p + 2, 5u);
+  return P_calendar_ok(P_two(p) < 50u ? 2000u + P_two(p) : 1900u + P_two(p), p + 2, 5u, 59u);
 }
 static int P_gen_ok(const uint8_t *p, size_t n) {
   if (n < 15u || !P_digits(p, 14u) || p[n - 1u] != 90u) return 0;
-  if (!P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 5u)) return 0;
+  if (!P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 5u, 60u)) return 0;
   if (n == 15u) return 1;
   if (p[14] != 46u || n < 17u) return 0;
   return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;
@@ -964,7 +1278,7 @@ static int P_utc_ber_ok(const uint8_t *p, size_t n) {
   if ((n != 11u && n != 13u && n != 15u && n != 17u) || !P_digits(p, k)) return 0;
   if (n - k == 1u ? p[k] != 90u : !P_zone_ok(p + k, n - k)) return 0;
   yy = P_two(p);
-  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u);
+  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u, 59u);
 }
 static int P_gen_ber_ok(const uint8_t *p, size_t n) {
   size_t i = 10u, d = 0u;
@@ -978,7 +1292,7 @@ static int P_gen_ber_ok(const uint8_t *p, size_t n) {
     if (i == f) return 0;
   }
   if (!P_zone_ok(p + i, n - i)) return 0;
-  return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u));
+  return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u), 60u);
 }
 /* The time that one of the two took, with a year of `y` digits, as DER spells the instant it names
  * (X.690 11.7, 11.8; values.py's _in_utc): in the arena, where that is another text. A local time that
@@ -989,13 +1303,17 @@ static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
   const size_t end = *n;
   size_t i = y + 6u, k, sign, nf;
   unsigned unit = 3600u, carry = 0u, year = P_two(p), mo = P_two(p + y), d = P_two(p + y + 2u);
-  long s = (long)P_two(p + y + 4u) * 3600L;
+  long m = (long)P_two(p + y + 4u) * 60L; /* minutes: a clock is whole ones ahead */
+  unsigned s = 0u;                        /* and a leap second the 60th of its own by every clock */
   uint8_t *out;
   if (y == 2u ? P_utc_ok(p, end) : P_gen_ok(p, end)) return P_OK;
   year = y == 2u ? year + (year < 50u ? 2000u : 1900u) : year * 100u + P_two(p + 2);
   for (; i < end && p[i] >= 48u && p[i] <= 57u; i += 2u) { /* the minute, the second */
     unit /= 60u;
-    s += (long)(P_two(p + i) * unit);
+    if (unit == 60u)
+      m += (long)P_two(p + i);
+    else
+      s = P_two(p + i);
   }
   sign = i; /* of a fraction, whose digits are of the last of these there is */
   if (i < end && (p[i] == 46u || p[i] == 44u))
@@ -1003,9 +1321,9 @@ static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
   nf = i - sign;
   if (i == end) return P_OK;
   if (p[i] != 90u) { /* UTC is the local time less what follows it */
-    long ahead = (long)P_two(p + i + 1u) * 3600L;
-    if (end - i == 5u) ahead += (long)P_two(p + i + 3u) * 60L;
-    s += p[i] == 45u ? ahead : -ahead;
+    long ahead = (long)P_two(p + i + 1u) * 60L;
+    if (end - i == 5u) ahead += (long)P_two(p + i + 3u);
+    m += p[i] == 45u ? ahead : -ahead;
   }
   out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);
   if (out == NULL) return P_E_LIMIT;
@@ -1016,9 +1334,10 @@ static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
   while (nf > 1u && out[y + 9u + nf] == 48u) nf--;
   if (nf == 1u) nf = 0u; /* a fraction of zero */
   if (nf != 0u) out[y + 10u] = 46u;
-  s += (long)carry;
-  if (s < 0L) { /* the day before */
-    s += 86400L;
+  m += (long)(carry / 60u);
+  s += carry % 60u;
+  if (m < 0L) { /* the day before */
+    m += 1440L;
     if (--d == 0u) {
       if (--mo == 0u) {
         if (year == 0u) return P_OK;
@@ -1027,8 +1346,8 @@ static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
       }
       d = P_days_in(year, mo);
     }
-  } else if (s >= 86400L) { /* the day after */
-    s -= 86400L;
+  } else if (m >= 1440L) { /* the day after */
+    m -= 1440L;
     if (++d > P_days_in(year, mo)) {
       d = 1u;
       if (++mo > 12u) {
@@ -1038,8 +1357,7 @@ static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
     }
   }
   {
-    const unsigned f[7] = {year / 100u, year % 100u, mo, d, (unsigned)(s / 3600L),
-                           (unsigned)(s / 60L % 60L), (unsigned)(s % 60L)};
+    const unsigned f[7] = {year / 100u, year % 100u, mo, d, (unsigned)(m / 60L), (unsigned)(m % 60L), s};
     for (k = y == 2u ? 1u : 0u, i = 0u; k < 7u; k++) {
       out[i++] = (uint8_t)(48u + f[k] / 10u);
       out[i++] = (uint8_t)(48u + f[k] % 10u);
@@ -1050,6 +1368,18 @@ static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
   *n = y + 11u + nf;
   return P_OK;
 }
+
+/* The numbers of a DATE and of a TIME-OF-DAY, held to the calendar and to the clock as values.time_violation
+ * holds them: the years 1582 to 9999, 24 hours in 24:00:00 alone, the midnight that a day ends with, and a 60th
+ * second, a leap second's (X.680 38.4.1, 38.4.2 and Table 6, X.691 32.3.7). */
+static int P_date_ok(const P_date *v) {
+  return v->year >= 1582u && v->year <= 9999u && P_day_ok(v->year, v->month, v->day);
+}
+static int P_time_of_day_ok(const P_time_of_day *v) {
+  if (v->hours == 24u) return v->minutes == 0u && v->seconds == 0u;
+  return v->hours <= 23u && v->minutes <= 59u && v->seconds <= 60u;
+}
+static int P_date_time_ok(const P_date_time *v) { return P_date_ok(&v->date) && P_time_of_day_ok(&v->time); }
 
 /* X.690 11.6's order, which X.696 31.8 and CANONICAL-PER take for a SET OF: two encodings compared as
  * octet strings, the shorter padded at its trailing end with zeros. <0, 0 or >0. */
@@ -1231,7 +1561,190 @@ static int P_oid_ok(const uint8_t *p, size_t n) {
   }
   return 1;
 }
+
+/* RFC 3987 2.2: the characters of a Unicode label (X.660 7.5.2), as bcir.asn1.values._label_character. */
+static int P_label_char(uint32_t c) {
+  if (c < 0x80u)
+    return (c >= 48u && c <= 57u) || (c >= 65u && c <= 90u) || (c >= 97u && c <= 122u) ||
+           c == 45u || c == 46u || c == 95u || c == 126u;
+  if (c < 0x10000u)
+    return (c >= 0xA0u && c <= 0xD7FFu) || (c >= 0xF900u && c <= 0xFDCFu) || (c >= 0xFDF0u && c <= 0xFFEFu);
+  return (c & 0xFFFFu) <= 0xFFFDu && (c < 0xE0000u || (c >= 0xE1000u && c < 0xF0000u));
+}
+
+/* The text of an OID-IRI, which begins at the root with a solidus (`root`), or of a RELATIVE-OID-IRI, as
+ * bcir.asn1.values.iri_violation reads them, over valid UTF-8: arcs apart by solidi, none empty (X.680 34.3,
+ * 35.3), each a number with no leading zero (12.26) or a Unicode label, which no hyphen begins or ends and which
+ * has no two as its third and fourth characters (12.27, X.660 7.5). From the root the first is 0, 1, 2 or a
+ * label, and beneath 0, 1, ITU-T and ISO a number is 39 at the most (X.660 7.6). Nonzero when it is one. */
+static int P_iri_ok(const uint8_t *p, size_t n, int root) {
+  size_t at = root ? 1u : 0u, arc;
+  int forty = 0;
+  if (n == 0u || (p[0] == 47u) != (root != 0)) return 0;
+  for (arc = 0u;; arc++) {
+    size_t i = at, c = 0u; /* `c` characters of the arc are behind `i` */
+    int number = 1, hyphen = 0;
+    while (i < n && p[i] != 47u) {
+      uint32_t cp = p[i++];
+      if (cp >= 0x80u) {
+        unsigned more = cp >= 0xF0u ? 3u : cp >= 0xE0u ? 2u : 1u;
+        cp &= 0x3Fu >> more;
+        while (more-- != 0u) cp = cp << 6 | (p[i++] & 0x3Fu);
+      }
+      if (!P_label_char(cp)) return 0;
+      if (cp < 48u || cp > 57u) number = 0;
+      if (cp == 45u && c == 3u && hyphen) return 0;
+      hyphen = cp == 45u;
+      c++;
+    }
+    if (c == 0u || p[at] == 45u || hyphen) return 0;
+    if (number && c > 1u && p[at] == 48u) return 0;
+    if (root && arc == 0u) {
+      if (number && (c > 1u || p[at] > 50u)) return 0;
+      forty = number ? p[at] < 50u
+                     : (c == 3u && memcmp(p + at, "ISO", 3u) == 0) || (c == 5u && memcmp(p + at, "ITU-T", 5u) == 0);
+    } else if (forty && arc == 1u && number && (c > 2u || (c == 2u && p[at] > 51u))) {
+      return 0;
+    }
+    if (i == n) return 1;
+    at = i + 1u;
+  }
+}
 """
+
+
+def _elements(text: str, join: str = "", of=DURATION_ELEMENTS) -> str:
+    """C's `text` once for each element of a DURATION, whose name is in the place of `@`."""
+    return join.join(text.replace("@", element) for element in of)
+
+
+_OF_A_CLOCK = DURATION_ELEMENTS[4:]
+_BUT_WEEKS = tuple(e for e in DURATION_ELEMENTS if e != "weeks")
+
+#: A DURATION (X.680 38.4.4) and its notation, which X.690 has without the `P` (8.26.5.2).
+_DURATION_IO = (
+    r"""
+/* How many decimal digits `v` has. */
+static unsigned P_decimals(uint64_t v) {
+  unsigned n = 1u;
+  while (v > 9u) { v /= 10u; n++; }
+  return n;
+}
+/* The octets that X.690 8.26.5.2 has of a DURATION. */
+static size_t P_duration_size(const P_duration *d) {
+  size_t n = d->number_of_digits != 0u ? 1u + (size_t)d->number_of_digits : 0u;
+"""
+    + _elements("  if (d->has_@) n += P_decimals(d->@) + 1u;\n")
+    + f"  return n + ({_elements('d->has_@', ' || ', _OF_A_CLOCK)});\n}}\n"
+    + r"""/* `*d`, the DURATION `v` as each encoding has it, without its zero elements but the last (X.690 11.9.1 d), X.691
+ * 32.6.3, X.696 29.4.4). P_E_VALUE where it is none: with no element, with weeks beside another (X.691 32.6.2), or
+ * with a fraction of more digits than it says (32.6.5). P_E_LIMIT where it is past what this codec carries: a number
+ * past 2^63 - 1, or a notation of more than @MOST@ characters, as on the other rails. */
+static int P_duration_held(const P_duration *v, P_duration *d) {
+  uint64_t most = v->fractional_value;
+  int less = 0; /* whether an element of less significance is there */
+"""
+    + f"  if (!v->has_weeks == !({_elements('v->has_@', ' || ', _BUT_WEEKS)})) return P_E_VALUE;\n"
+    + r"""  if (v->number_of_digits == 0u ? most != 0u : P_decimals(most) > v->number_of_digits) return P_E_VALUE;
+  *d = *v;
+"""
+    + _elements(
+        "  if (!d->has_@) {\n    d->@ = 0u;\n  } else {\n    if (d->@ > most) most = d->@;\n"
+        "    d->has_@ = !less || d->@ != 0u;\n    less = 1;\n  }\n",
+        of=DURATION_ELEMENTS[::-1],
+    )
+    + r"""  if (most > (uint64_t)INT64_MAX || v->number_of_digits >= @MOST@u) return P_E_LIMIT;
+  return P_duration_size(d) >= @MOST@u ? P_E_LIMIT : P_OK;
+}
+static int P_duration_is(const P_duration *x, const P_duration *y) {
+"""
+    + "  return x->number_of_digits == y->number_of_digits && x->fractional_value == y->fractional_value &&\n         "
+    + _elements("x->has_@ == y->has_@ && x->@ == y->@", " &&\n         ")
+    + r""";
+}
+/* Whether two DURATIONs are one, which is whether they have one encoding. */
+static int P_duration_same(const P_duration *x, const P_duration *y) {
+  P_duration a, b;
+  return P_duration_held(x, &a) == P_OK && P_duration_held(y, &b) == P_OK && P_duration_is(&a, &b);
+}
+/* `v` in `n` digits, with zeros in front; the place behind them. */
+static uint8_t *P_decimal_put(uint8_t *p, uint64_t v, size_t n) {
+  size_t i;
+  for (i = n; i-- != 0u; v /= 10u) p[i] = (uint8_t)(48u + v % 10u);
+  return p + n;
+}
+/* The P_duration_size octets of `d`, which P_duration_held gave. */
+static void P_duration_put(const P_duration *d, uint8_t *p) {
+"""
+    + "".join(
+        (
+            f"  if ({_elements('d->has_@', ' || ', _OF_A_CLOCK)}) *p++ = 'T';\n"
+            if e == "hours"
+            else ""
+        )
+        + f"  if (d->has_{e}) {{\n    p = P_decimal_put(p, d->{e}, P_decimals(d->{e}));\n    *p++ = '{c}';\n  }}\n"
+        for e, c in zip(DURATION_ELEMENTS, "YMWDHMS")
+    )
+    + r"""  if (d->number_of_digits != 0u) { /* between the last number and its designator */
+    const uint8_t last = p[-1];
+    p[-1] = '.';
+    p = P_decimal_put(p, d->fractional_value, (size_t)d->number_of_digits);
+    *p = last;
+  }
+}
+/* The number whose digits begin at `*i`, which is behind them then. Of one past 2^63 - 1 `*past` is set. */
+static uint64_t P_decimal_get(const uint8_t *p, size_t n, size_t *i, int *past) {
+  uint64_t v = 0u;
+  for (; *i < n && P_digits(p + *i, 1u); ++*i) {
+    const uint64_t digit = p[*i] - 48u;
+    if (v > ((uint64_t)INT64_MAX - digit) / 10u) *past = 1; else v = v * 10u + digit;
+  }
+  return v;
+}
+/* The DURATION of the contents octets `p` (X.690 8.26.5), in each notation that X.680 38.3.6 has of it, which is
+ * what BER sends: with a comma for the stop, and with zero elements, which it has no more. */
+static int P_duration_get(const uint8_t *p, size_t n, P_duration *d) {
+  static const char designator[] = "YMWDHMS";
+  uint64_t of[7] = {0u};
+  unsigned there = 0u, at = 0u, end = 4u; /* the elements that may still come, up to a `T` those of a day */
+  size_t i = 0u;
+  int past = 0, st;
+  P_duration read;
+  memset(&read, 0, sizeof read);
+  if (n >= @MOST@u) return P_E_LIMIT;
+  while (i < n) {
+    size_t from;
+    if (p[i] == 'T' && end == 4u) {
+      at = 4u;
+      end = 7u;
+      i++;
+    }
+    from = i;
+    const uint64_t v = P_decimal_get(p, n, &i, &past);
+    if (i == from || (p[from] == '0' && i - from > 1u)) return P_E_MALFORMED;
+    if (i < n && (p[i] == '.' || p[i] == ',')) { /* the last one's alone */
+      from = ++i;
+      read.fractional_value = P_decimal_get(p, n, &i, &past);
+      read.number_of_digits = i - from;
+      if (i == from || i + 1u != n) return P_E_MALFORMED;
+    }
+    while (at < end && (i == n || designator[at] != p[i])) at++;
+    if (at == end) return P_E_MALFORMED;
+    of[at] = v;
+    there |= 1u << at++;
+    i++;
+  }
+"""
+    + "".join(
+        f"  read.has_{e} = (uint8_t)(there >> {at} & 1u);\n  read.{e} = of[{at}];\n"
+        for at, e in enumerate(DURATION_ELEMENTS)
+    )
+    + r"""  st = P_duration_held(&read, d);
+  if (st == P_OK && past) st = P_E_LIMIT;
+  return st == P_E_VALUE ? P_E_MALFORMED : st;
+}
+"""
+).replace("@MOST@", str(MAX_DECIMAL_DIGITS))
 
 _BYTE_IO = r"""
 /* --- octet-aligned I/O (COER and the byte rule) --------------------------------------------- */
@@ -1324,17 +1837,16 @@ static void P_real_split(uint64_t b, uint64_t *m, int *e, int *neg) {
 
 /* Whether S x M x 2^E (M odd) is M' x 2^E' for some M' within [mlo, mhi] and E' within [elo, ehi]:
  * every other spelling is M x 2^k, E - k for k >= 0, and |M'| grows with k, so the least k that
- * brings E within ehi is the only one to try. Every bound is past 2^53 by nothing (X.696 12.3). */
+ * brings E within ehi and |M'| up to the least of its sign is the only one to try. Every bound is
+ * past 2^53 by nothing (X.696 12.3). */
 static int P_real_admit(uint64_t m, int e, int neg, int64_t mlo, int64_t mhi, int elo, int ehi) {
+  const int64_t least = neg ? -mhi : mlo, most = neg ? -mlo : mhi; /* of M', its sign left out */
   int k = e > ehi ? e - ehi : 0, bits = 0;
   uint64_t t = m;
-  int64_t s;
-  if (e - k < elo) return 0;
   while (t) { bits++; t >>= 1; }
   if (bits + k > 62) return 0;
-  s = (int64_t)(m << k);
-  if (neg) s = -s;
-  return s >= mlo && s <= mhi;
+  while ((int64_t)(m << k) < least) k++;
+  return e - k >= elo && (int64_t)(m << k) <= most;
 }
 
 /* Whether `v` is a value of the type. */
@@ -1496,6 +2008,206 @@ static int P_real_get_ber(const uint8_t *p, size_t n, double *v, unsigned held, 
   if (e < -100000 || e > 100000) return P_E_MALFORMED;
   if (!P_real_admit(m, (int)e, neg, mlo, mhi, elo, ehi)) return P_E_MALFORMED;
   *v = P_real_make(m, (int)e, neg);
+  return P_OK;
+}
+
+/* A REAL whose constraint fits neither format is its X.690 contents octets in C, spelled as 11.3 has it:
+ * none for plus zero, 8.5.9's octet for minus zero, an infinity or NOT-A-NUMBER, 11.3.1's binary form for a
+ * number of base 2 and 11.3.2's characters for one of base 10. Of base 2 it is a number that a binary64
+ * holds; of base 10 the digits may be any number, and the exponent is within 10^17 of zero. */
+typedef struct {
+  unsigned base, which; /* 2 or 10; or 0, and `which` is what P_real_ok's `held` has for the value */
+  int minus, bits;
+  int64_t e;            /* a number is S x M x base^e with M no multiple of the base, and M is */
+  uint64_t m;           /* `m`, `bits` long, in base 2, */
+  const uint8_t *digit; /* and `digits` characters from `digit` on in base 10 */
+  size_t digits;
+} P_number;
+
+/* The value that `n` octets are the one spelling of. */
+static int P_number_get(const uint8_t *p, size_t n, P_number *x) {
+  static const uint8_t which[4] = {4u, 8u, 16u, 2u};
+  size_t i = 1u;
+  uint64_t t;
+  int below;
+  memset(x, 0, sizeof *x);
+  if (n == 0u) {
+    x->which = 1u;
+    return P_OK;
+  }
+  if (p == NULL) return P_E_MALFORMED;
+  if ((p[0] & 0xC0u) == 0x40u) {
+    if (n != 1u || p[0] > 0x43u) return P_E_MALFORMED;
+    x->which = which[p[0] & 3u];
+    return P_OK;
+  }
+  if (p[0] & 0x80u) {
+    if (p[0] & 0x3Cu) return P_E_MALFORMED; /* another base than 2, or an F */
+    if (p[0] & 2u) return P_E_LIMIT;        /* an exponent of three octets or more */
+    if (p[0] & 1u) {
+      if (n < 4u) return P_E_MALFORMED;
+      x->e = (int16_t)(uint16_t)((p[1] << 8) | p[2]);
+      if (x->e >= -128 && x->e <= 127) return P_E_MALFORMED;
+      i = 3u;
+    } else {
+      if (n < 3u) return P_E_MALFORMED;
+      x->e = (int8_t)p[1];
+      i = 2u;
+    }
+    if (p[i] == 0u || !(p[n - 1u] & 1u)) return P_E_MALFORMED;
+    if (n - i > 7u) return P_E_LIMIT;
+    for (; i < n; i++) x->m = (x->m << 8) | p[i];
+    for (t = x->m; t != 0u; t >>= 1) x->bits++;
+    if (x->bits > 53 || x->e < -1074 || x->e + x->bits > 1024) return P_E_LIMIT;
+    x->base = 2u;
+    x->minus = (p[0] & 0x40u) != 0u;
+    return P_OK;
+  }
+  if (p[0] != 3u) return P_E_MALFORMED;
+  if (n > 1u && p[1] == '-') {
+    x->minus = 1;
+    i++;
+  }
+  x->digit = p + i;
+  while (i < n && P_digits(p + i, 1u)) i++;
+  x->digits = (size_t)(p + i - x->digit);
+  if (x->digits == 0u || x->digit[0] == '0' || p[i - 1u] == '0') return P_E_MALFORMED;
+  if (n - i < 3u || p[i] != '.' || p[i + 1u] != 'E') return P_E_MALFORMED;
+  i += 2u;
+  x->base = 10u;
+  if (n - i == 2u && p[i] == '+' && p[i + 1u] == '0') return P_OK;
+  below = p[i] == '-';
+  if (below) i++;
+  if (i == n || p[i] == '0' || !P_digits(p + i, n - i)) return P_E_MALFORMED;
+  if (n - i > 18u) return P_E_LIMIT;
+  for (; i < n; i++) x->e = 10 * x->e + (p[i] - '0');
+  if (x->e > 100000000000000000) return P_E_LIMIT;
+  if (below) x->e = -x->e;
+  return P_OK;
+}
+static int P_number_ok(const uint8_t *p, size_t n) {
+  P_number x;
+  return P_number_get(p, n, &x);
+}
+
+/* What a constraint says of such a REAL (X.696 8.2): `held` as P_real_ok has it, and M'x base^E' for some
+ * M' and E' within its bounds. `bases`, 1 for 2 and 2 for 10, are those of the numbers with a plus and of
+ * those with a minus; `low` and `high` hold their M', the sign left out, and are NULL where nothing does. */
+typedef struct { size_t bits; uint64_t top; int more; const char *digits; size_t length; } P_extent;
+typedef struct {
+  unsigned held, bases[2];
+  const P_extent *low[2], *high[2]; /* its bits, the first 64, if a 1 is after them; its digits */
+  int64_t elo, ehi;
+} P_number_of;
+
+/* How often M is multiplied by its base to be `b` at least (`up`), or can be to be `b` at most: -1 where M
+ * is more. The digits of M x base^k are M's and zeros, so the two are compared at one length. */
+static int64_t P_number_times(const P_number *x, const P_extent *b, int up) {
+  int64_t k = x->base == 2u ? (int64_t)b->bits - x->bits : (int64_t)b->length - (int64_t)x->digits;
+  int c;
+  if (k < 0) return up ? 0 : -1;
+  if (x->base == 2u) {
+    const uint64_t top = x->m << (64 - x->bits);
+    c = top != b->top ? (top < b->top ? -1 : 1) : b->more ? -1 : 0;
+  } else {
+    c = memcmp(x->digit, b->digits, x->digits);
+    if (c == 0 && strspn(b->digits + x->digits, "0") != (size_t)k) c = -1;
+  }
+  return up ? k + (c < 0) : k - (c > 0);
+}
+/* As `P_number_ok`, and whether the value is one that `k` lets through. Every spelling of a number is M x base^i,
+ * e - i for an i >= 0: `first` to `last` are those that have both within their bounds. */
+static int P_number_in(const uint8_t *p, size_t n, const P_number_of *k) {
+  P_number x;
+  int64_t first = 0, last = INT64_MAX;
+  int st = P_number_get(p, n, &x);
+  if (st != P_OK) return st;
+  if (x.base == 0u) return k->held & x.which ? P_OK : P_E_MALFORMED;
+  if (!(k->bases[x.minus] & (x.base == 2u ? 1u : 2u))) return P_E_MALFORMED;
+  if (k->low[x.minus] != NULL) first = P_number_times(&x, k->low[x.minus], 1);
+  if (k->high[x.minus] != NULL) last = P_number_times(&x, k->high[x.minus], 0);
+  if (x.e - k->ehi > first) first = x.e - k->ehi;
+  if (x.e - k->elo < last) last = x.e - k->elo;
+  return first <= last ? P_OK : P_E_MALFORMED;
+}
+
+/* X.690 8.5.8 as BER reads it, a number of ISO 6093 in the form that the first octet names, spelled as 11.3.2
+ * has it: its digits without the zeros before and after them, FULL STOP, E and the exponent. */
+static int P_number_text(const uint8_t *p, size_t n, P_arena *a, const uint8_t **out, size_t *len) {
+  static const uint8_t minus_zero = 0x43u;
+  uint8_t tail[20], *to;
+  size_t i = 1u, from, whole, all, tens = 0u, first = 0u, last = 0u, k, t = sizeof tail;
+  int minus, below = 0;
+  int64_t e = 0;
+  uint64_t u;
+  if (p[0] == 0u || p[0] > 3u) return P_E_MALFORMED;
+  while (i < n && p[i] == ' ') i++;
+  minus = i < n && p[i] == '-';
+  if (minus || (i < n && p[i] == '+')) i++;
+  from = i;
+  while (i < n && P_digits(p + i, 1u)) i++;
+  whole = all = i - from;
+  if (p[0] != 1u) {
+    if (i == n || (p[i] != '.' && p[i] != ',')) return P_E_MALFORMED;
+    for (i++; i < n && P_digits(p + i, 1u); i++) all++;
+  }
+  if (all == 0u) return P_E_MALFORMED;
+  if (p[0] == 3u) {
+    if (i == n || (p[i] != 'E' && p[i] != 'e')) return P_E_MALFORMED;
+    i++;
+    below = i < n && p[i] == '-';
+    if (below || (i < n && p[i] == '+')) i++;
+    if (i == n || !P_digits(p + i, n - i)) return P_E_MALFORMED;
+    while (i < n && p[i] == '0') i++;
+    tens = n - i;
+    for (; i < n; i++)
+      if (tens <= 18u) e = 10 * e + (p[i] - '0');
+  }
+  if (i != n) return P_E_MALFORMED;
+  for (k = 0u; k < all; k++) /* a digit after the FULL STOP or COMMA is one place further on */
+    if (p[from + k + (k >= whole)] != '0') {
+      if (last == 0u) first = k;
+      last = k + 1u;
+    }
+  if (last == 0u) { /* a zero has no base: 8.5.2, 8.5.3 */
+    *out = &minus_zero;
+    *len = minus ? 1u : 0u;
+    return P_OK;
+  }
+  e = (below ? -e : e) + (int64_t)whole - (int64_t)last;
+  if (tens > 18u || e > 100000000000000000 || e < -100000000000000000) return P_E_LIMIT;
+  u = e < 0 ? (uint64_t)-e : (uint64_t)e;
+  do { tail[--t] = (uint8_t)('0' + u % 10u); u /= 10u; } while (u != 0u);
+  if (e <= 0) tail[--t] = e == 0 ? '+' : '-';
+  *len = 3u + (minus ? 1u : 0u) + (last - first) + (sizeof tail - t);
+  to = (uint8_t *)P_alloc(a, *len, 1u, 1u);
+  if (to == NULL) return P_E_LIMIT;
+  *out = to;
+  *to++ = 3u;
+  if (minus) *to++ = '-';
+  for (k = first; k < last; k++) *to++ = p[from + k + (k >= whole)];
+  *to++ = '.';
+  *to++ = 'E';
+  memcpy(to, tail + t, sizeof tail - t);
+  return P_OK;
+}
+/* X.690 8.5 as BER reads it, in 11.3's spelling: the octets as they came where they have it, and else in
+ * the arena. */
+static int P_number_ber(const uint8_t *p, size_t n, P_arena *a, const uint8_t **out, size_t *len) {
+  uint8_t *to;
+  double v;
+  int st;
+  *out = p;
+  *len = n;
+  if (P_number_ok(p, n) == P_OK) return P_OK;
+  if (!(p[0] & 0xC0u)) return P_number_text(p, n, a, out, len);
+  if (!(p[0] & 0x80u)) return P_E_MALFORMED;
+  st = P_real_get_ber(p, n, &v, 3u, -9007199254740991, 9007199254740991, -1074, 971); /* a binary64 */
+  if (st != P_OK) return st;
+  to = (uint8_t *)P_alloc(a, 10u, 1u, 1u);
+  if (to == NULL) return P_E_LIMIT;
+  *out = to;
+  *len = P_real_put(v, to);
   return P_OK;
 }
 """
@@ -2106,6 +2818,10 @@ static P_COLD int P_list_more(P_pr *r, P_arena *a, const P_list_of *k, uint8_t *
   }
   /* a count the input cannot hold reserves nothing: an element takes `bits` at least */
   if (k->bits != 0u && c > (r->len - r->pos) / k->bits) return P_E_TRUNC;
+  if (k->bits == 0u) { /* @empty */
+    if (c > *r->empty) return P_E_LIMIT; /* @empty */
+    *r->empty -= c; /* @empty */
+  } /* @empty */
   l->count += c;
   if ((!l->last || l->held == NULL) && v + had * k->size == a->base + a->used &&
       c <= (a->cap - a->used) / k->size) {
@@ -2143,6 +2859,22 @@ static P_COLD int P_list_first(P_pr *r, P_arena *a, const P_list_of *k, int outs
   *n = 0u;
   *items = P_list_array(a, l, 0u, k);
   return *items == NULL ? P_E_LIMIT : P_list_more(r, a, k, items, n, &i);
+}
+/* A list of NULLs from 16K of them: its fragments are lengths alone, and it is the sum. */
+static P_COLD int P_list_nulls(P_pr *r, const P_list_of *k, int outside, size_t *n) {
+  size_t c, all = 0u;
+  int last = 0, small = 0, inside;
+  while (!last) {
+    int st = P_get_frag(r, &c, &last, &small);
+    if (st != P_OK) return st;
+    if (c > *r->empty) return P_E_LIMIT;
+    *r->empty -= c;
+    all += c;
+  }
+  inside = all >= k->low && all <= k->high; /* by the form 20.4 gives it */
+  if (k->ext ? inside == outside : !inside) return P_E_MALFORMED;
+  *n = all;
+  return P_OK;
 }
 /* An open type a newer version added: its fragments skipped, octet by octet count. */
 static int P_skip_frag(P_pr *r) {
@@ -2235,7 +2967,11 @@ static P_COLD int P_put_piece_a(P_pw *w, size_t *left, size_t *n) {
 }
 static P_COLD int P_list_more_a(P_pr *r, P_arena *a, const P_list_of *k, uint8_t **items, size_t *n,
                                  size_t *i) {
-  int st = P_ralign(r);
+  P_list *l;
+  int st;
+  memcpy(&l, *items - sizeof l, sizeof l);
+  if (l->last) return P_DONE; /* what follows the list stands behind its last bit */
+  st = P_ralign(r);
   return st != P_OK ? st : P_list_more(r, a, k, items, n, i);
 }
 static int P_skip_frag_a(P_pr *r) {
@@ -2423,12 +3159,18 @@ class _Emitter:
         self.keeps_marks = False
         #: Whether this rule's decoder reads BASIC-PER too, as its reader's `basic` says (`generate`).
         self.basic = False
+        #: Whether this file's readers count what takes no bits (`empties`; `generate`).
+        self.counts_empty = False
         #: The views `_settle` made, each with the count of the caller's own bits when its size may
         #: pass them (None when it never does).
         self._settled: dict[str, str | None] = {}
+        #: The functions of the time types that this file has: what each does, and of which kind.
+        self._timed: set[tuple[str, str]] = set()
 
-    def fn(self, verb: str, c: CType) -> str:
-        return f"{self.P}{self.rname}_{verb}_{c.cname}"
+    def fn(self, verb: str, c: CType, part: str = "") -> str:
+        """The name of the function that has `c` in this rule, or of a `part` of what that does: behind two `_`,
+        which no name of a type or a component has in it (X.680 12.2, 12.3)."""
+        return f"{self.P}{self.rname}_{verb}_{c.cname}" + (part and f"__{part}")
 
     def t(self) -> str:
         self._tmp += 1
@@ -2453,6 +3195,11 @@ class _Emitter:
     def _alpha_tables(self) -> list[str]:
         """The constants the bodies named, for a file to define before them."""
         kinds = list(self.__dict__.get("_list_kinds", {}).values())
+        kinds += [
+            f"static const int64_t {sym}[{len(numbers)}] = {{{', '.join(map(_c_int, numbers))}}};"
+            for numbers, sym in self.__dict__.get("_enums", {}).items()
+        ]
+        kinds += [_number_of(sym, seen) for seen, sym in self.__dict__.get("_numbers", {}).items()]
         return kinds + [
             f"static const uint32_t {sym}[{len(t)}] = {{{', '.join(f'{c}u' for c in t)}}};"
             for t, sym in self.__dict__.get("_alphas", {}).items()
@@ -2461,9 +3208,30 @@ class _Emitter:
     @property
     def sorts(self) -> bool:
         """Whether this rule's encoders put a SET OF in its order through the library's table (`P_set`)."""
+        return self.rule in (COER, UPER, APER) and any(c.sorted for c in self.m.structs())
+
+    @property
+    def empties(self) -> bool:
+        """Whether the elements of some list, or under UPER the characters of some string, take no bits in this
+        rule (or no octets: COER). Nothing in a message bounds how many of those it claims, so a decoder
+        counts them over the whole of it, with its open types, and refuses more than
+        `schema.MAX_EMPTY_ELEMENTS` as the oracle does."""
         return self.rule in (COER, UPER, APER) and any(
-            c.kind == "seqof" and c.setof for c in self.m.structs()
+            self._min_bits(c.element) == 0
+            if c.kind == "seqof"
+            else self.per and c.kind == "str" and _str_shape(c, self.aligned)[2] == 0
+            for c in self.m.held()
         )
+
+    @staticmethod
+    def _claim(n: str, reader: str = "rin") -> str:
+        """`n` elements or characters that take no bits, counted against what the message may still have."""
+        return f"  if ({n} > *{reader}->empty) return P_E_LIMIT;\n  *{reader}->empty -= {n};\n"
+
+    @property
+    def _allowed(self) -> str:
+        """The local of a public decoder that counts them down (`_begins`)."""
+        return "  size_t empty = P_MAX_EMPTY;\n" if self.counts_empty else ""
 
     @property
     def marks(self) -> bool:
@@ -2514,7 +3282,8 @@ class _Emitter:
                 )
                 out.append(
                     f"int {pub_d}(const uint8_t *in, size_t len, {T} *v, {self.P}arena *a) {{\n"
-                    f"  {self.R} r;\n  int st;\n  r.p = in; r.end = in + len;{self._begins('r')}\n"
+                    f"  {self.R} r;\n  int st;\n{self._allowed}"
+                    f"  r.p = in; r.end = in + len;{self._begins('r', whole='0')}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
                     f"  return r.p == r.end ? P_OK : P_E_MALFORMED; /* nothing may follow */\n}}\n"
                 )
@@ -2522,11 +3291,7 @@ class _Emitter:
                 out.append(
                     f"int {pub_e}(const {T} *v, uint8_t *out, size_t cap, size_t *len) {{\n"
                     f"  {self.W} w;\n  int st;\n"
-                    + self._whole(
-                        c,
-                        "  w.p = out; w.end = out + cap; w.start = out; w.acc = 0; w.n = 0;"
-                        f"{self._begins('w', False)}\n  st = {enc}(&w, v, 0u);\n",
-                    )
+                    + self._whole(c, self._written(c))
                     + "  if (st == P_OK) st = P_pw_finish(&w);\n  if (st != P_OK) return st;\n"
                     "  *len = (size_t)(w.p - out);\n  return P_OK;\n}\n"
                 )
@@ -2541,18 +3306,73 @@ class _Emitter:
                     )
                 out.append(
                     f"{own} {{\n"
-                    f"  {self.R} r;\n  int st;\n  size_t used;\n"
+                    f"  {self.R} r;\n  int st;\n  size_t used;\n{self._allowed}"
                     f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
                     f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;"
-                    f"{self._begins('r', basic=basic)}\n"
+                    f"{self._begins('r', whole=basic)}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
                     f"{_PER_END}  return P_OK;\n}}\n" + given
                 )
+                out += self._bit_codecs(c)
         return out
 
     def basic_entry(self, c: CType) -> str:
         """The name of the entry point that reads BASIC-PER."""
         return f"{self.P}{self.rname}_decode_basic_{c.cname}"
+
+    def bit_entries(self, c: CType) -> dict[str, str]:
+        """The entry points for what a BIT STRING contains, where one contains the root `c`, and their
+        prototypes: an encoder, a decoder and, with `basic`, one of BASIC-PER."""
+        if self.rule != UPER or id(c) not in self.m.in_bit_strings:
+            return {}
+        T, stem = f"{self.P}{c.cname}", f"{self.P}{self.rname}"
+        name = f"{stem}_encode_bits_{c.cname}"
+        out = {name: f"int {name}(const {T} *v, uint8_t *out, size_t cap, size_t *bits)"}
+        for how in ("decode", "decode_basic") if self.basic else ("decode",):
+            name = f"{stem}_{how}_bits_{c.cname}"
+            out[name] = f"int {name}(const uint8_t *in, size_t bits, {T} *v, {self.P}arena *a)"
+        return out
+
+    def _bit_codecs(self, c: CType) -> list[str]:
+        """The functions of `bit_entries`. A decoder reads whole octets, and what it has read has to end with
+        the last of `bits`: the bits after that one are none of the encoding, whatever they are."""
+        named = self.bit_entries(c)
+        if not named:
+            return []
+        encoder, *decoders = named.values()
+        own = decoders[0].replace("_decode_bits_", "_root_bits_").replace("int ", "static int ", 1)
+        own, whole = (own[:-1] + ", int basic)", "basic") if self.basic else (decoders[0], "0")
+        out = [
+            f"{encoder} {{\n  {self.W} w;\n  int st;\n  size_t n = 0u;\n"
+            "  if (cap > SIZE_MAX / 8u) cap = SIZE_MAX / 8u; /* `bits` holds the number of them */\n"
+            + self._whole(c, self._written(c))
+            + "  if (st == P_OK) {\n    n = 8u * (size_t)(w.p - out) + w.n;\n"
+            "    st = P_pw_finish(&w);\n  }\n  if (st != P_OK) return st;\n"
+            "  *bits = n != 0u ? n : 1u; /* 11.1.3.2: no padding, and one 0 bit for a value of none */\n"
+            "  return P_OK;\n}\n",
+            f"{own} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{self._allowed}"
+            f"  if (bits > SIZE_MAX - 7u) return P_E_LIMIT;\n"
+            f"  r.base = in; r.pos = 0; r.nbytes = (bits + 7u) / 8u; r.len = 8u * r.nbytes;"
+            f"{self._begins('r', whole=whole)}\n"
+            f"  st = {self.fn('dec', c)}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
+            "  used = r.pos == 0u ? 1u : r.pos; /* 11.1.3.2, as above */\n"
+            "  if (used != bits) return used > bits ? P_E_TRUNC : P_E_MALFORMED;\n"
+            "  return r.pos == 0u && in[0] >= 0x80u ? P_E_MALFORMED : P_OK;\n}\n",
+        ]
+        if self.basic:
+            root = own[len("static int ") : own.index("(")]
+            out += (
+                f"{takes} {{\n  return {root}(in, bits, v, a, {i});\n}}\n"
+                for i, takes in enumerate(decoders)
+            )
+        return out
+
+    def _written(self, c: CType) -> str:
+        """A PER writer over all of `out`, and `c` written with it."""
+        return (
+            "  w.p = out; w.end = out + cap; w.start = out; w.acc = 0; w.n = 0;"
+            f"{self._begins('w', False)}\n  st = {self.fn('enc', c)}(&w, v, 0u);\n"
+        )
 
     def _whole(self, c: CType, written: str) -> str:
         """`written`, which writes a message of `c` from its first octet on; and where the message can hold
@@ -2562,7 +3382,7 @@ class _Emitter:
             return written
         held: dict = {}
         _struct_closure(c, held)
-        if not any(k.kind == "seqof" and k.setof for k in held.values()):
+        if not any(k.sorted for k in held.values()):
             return "  w.sort = 0;\n" + written
         return (
             f"  for (w.sort = 0; w.sort < 2; w.sort++) {{\n{_indent(written)}"
@@ -2582,8 +3402,10 @@ class _Emitter:
         c = self.m.root_type(name)
         _check_sink(c, name, sink)
         R, P = self.R, self.P
-        inner = f"{P}{self.rname}_dec_into_{c.cname}"
+        inner = self.fn("dec_into", c)
         public = f"{P}{self.rname}_decode_{c.cname}_into"
+        if any(other.cname == f"{c.cname}_into" for _name, other in self.m.codec_roots()):
+            public += "_"  # the decoder of a root `T-into`
         proto = (
             f"int {public}(const uint8_t *in, size_t len, {sink} *dst, size_t cap, "
             f"size_t *count);\n"
@@ -2602,22 +3424,23 @@ class _Emitter:
                 f"static {'P_APART ' if extra is not None else ''}int {name}({R} *rin, {sink} *dst, "
                 f"size_t cap, size_t *count{extra or ''}) {{\n"
                 f"  int st = P_OK;\n  {R} rs = *rin;\n  {R} *r = &rs;\n  size_t i;\n"
+                + _unused("r", body)
                 + body
                 + "".join(f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec"))
                 + "  *count = n;\n  (void)i;\n  return st;\n}\n"
             )
             return _aligned_calls(text) if self.aligned else text
 
-        long, body = None, ""
+        long, rest, body = None, self.fn("dec_into", c, "long"), ""
         if self._free_count(c):  # PER's fragments, one after another into the caller's array
             ext = self._count_bounds(c)[2]
             back = "".join(f"rin->{f} = rs.{f}; " for f in self._mutable("dec"))
             long = {
-                x: f"{back}\nreturn {inner}_long(rin, dst, cap, count{f', {x}' if x else ''});\n"
+                x: f"{back}\nreturn {rest}(rin, dst, cap, count{f', {x}' if x else ''});\n"
                 for x in ("", "0", "1")
             }
             body = function(
-                f"{inner}_long",
+                rest,
                 ", int outside" if ext else "",
                 f"  {sink} *items;\n"
                 + self._pieces(
@@ -2652,16 +3475,17 @@ class _Emitter:
         (X.691 11.1) -- and `done` once all of it holds."""
         if self.byte:
             return (
-                f"{signature} {{\n  {self.R} r;\n  int st;\n{locals_}"
-                f"  r.p = in; r.end = in + len;{self._begins('r')}\n"
+                f"{signature} {{\n  {self.R} r;\n  int st;\n{self._allowed}{locals_}"
+                f"  r.p = in; r.end = in + len;{self._begins('r', whole='0')}\n"
                 f"  st = {call};\n  if (st != P_OK) return st;\n"
                 f"  if (r.p != r.end) return P_E_MALFORMED; /* nothing may follow */\n"
                 f"{done}  return P_OK;\n}}\n"
             )
         return (
-            f"{signature} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{locals_}"
+            f"{signature} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{self._allowed}{locals_}"
             f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
-            f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;{self._begins('r')}\n"
+            f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;"
+            f"{self._begins('r', whole='0')}\n"
             f"  st = {call};\n  if (st != P_OK) return st;\n{_PER_END}"
             f"{done}  return P_OK;\n}}\n"
         )
@@ -2740,6 +3564,8 @@ class _Emitter:
         it differs from its default (X.696 31.9, X.691 19.5), any other always."""
         if m.default:
             return f"!({_default_eq(self, m, f'{base}{m.field}')})"
+        if m.told_by:
+            return f"{base}has_{m.field} && !{_default_sym(m, self.rule)}_at(v)"
         if m.optional:
             return f"{base}has_{m.field}"
         return "1"
@@ -2816,7 +3642,7 @@ class _Emitter:
             n = (len(bits) + 7) // 8
             out.append(f"  P_NEED(w, {n});\n")
             for k in range(n):
-                parts = [f"({b} << {7 - (i % 8)})" for i, b in enumerate(bits) if i // 8 == k]
+                parts = [f"({b} << {7 - i})" for i, b in enumerate(bits[8 * k : 8 * k + 8])]
                 out.append(f"  w->p[{k}] = (uint8_t)({' | '.join(parts)});\n")
             out.append(f"  w->p += {n};\n")
         else:
@@ -2860,7 +3686,10 @@ class _Emitter:
         """A static function of its own holding `body` -- one addition slot's or extension
         alternative's encoding, which goes inside an open type -- over the parent's struct `v`,
         so it can run on a cursor of its own (the open type's), and its name."""
-        name = f"{self.fn(direction, c)}_{tag}"
+        return self._function(direction, c, self.fn(direction, c, tag), body)
+
+    def _function(self, direction: str, c: CType, name: str, body: str) -> str:
+        """The static function `name` that holds `body` over a `c`, and the name."""
         T = f"{self.P}{c.cname}"
         if direction == "enc":
             sig = f"static int {name}({self.W} *win, const {T} *v, unsigned depth)"
@@ -2937,7 +3766,7 @@ class _Emitter:
         """The DEFAULT component `m`, there or not as the flag `d_` that was read says."""
         return (
             f"  if (d_{m.field}) {{\n{_indent(self._dec_default(m))}"
-            f"  }} else {{\n    v->{m.field} = {_default_sym(m, self.rule)};\n  }}\n"
+            f"  }} else {{\n{_indent(_to_default(m, self.rule))}  }}\n"
         )
 
     def _enc_seq(self, c: CType) -> str:
@@ -2954,6 +3783,17 @@ class _Emitter:
                 f"  const unsigned {f} = ({' || '.join(f'({self._present(m)})' for m in slot)})"
                 f" ? 1u : 0u;\n"
             )
+        if self.per:
+            asked = sum(m.optional or m.default for m in root)
+            for count, most, what, clause in (
+                (asked, 1 << 16, "OPTIONAL and DEFAULT components", "19.3"),
+                (len(slots), 1 << 14, "extension additions", "19.8"),
+            ):
+                if count >= most:
+                    raise Asn1Error(
+                        f"cgen: {c.cname} has {count} {what}, whose presence bits PER sends in fragments "
+                        f"(X.691 {clause}): this compiler builds fewer than {most}"
+                    )
         out.append(self._external_held(c, "P_E_VALUE"))
         if slots:
             out.append(f"  const unsigned x_any = {' | '.join(flags)};\n")
@@ -2994,7 +3834,7 @@ class _Emitter:
                 f"P_NEED(w, {1 + nb});\n*w->p++ = {-n % 8}u;\n"
             )
             for k in range(nb):
-                parts = [f"({f} << {7 - (i % 8)})" for i, f in enumerate(flags) if i // 8 == k]
+                parts = [f"({f} << {7 - i})" for i, f in enumerate(flags[8 * k : 8 * k + 8])]
                 out.append(f"*w->p++ = (uint8_t)({' | '.join(parts)});\n")
         else:  # 19.8: a normally small length, then the bits
             if n <= 64:
@@ -3134,21 +3974,25 @@ class _Emitter:
             f"const uint8_t *{b} = NULL;\nsize_t {n} = 0u;\n{self.R} {t};\n"
             + self._octets_get(b, n)
             + f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};"
-            f"{self._begins(t, basic='rin->basic')}\n"
+            f"{self._begins(t)}\n"
             f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
             f"st = P_complete(&{t});\nif (st != P_OK) return st;\n" + self._later_too(t)
         )
 
-    def _begins(self, cursor: str, reader: bool = True, basic: str = "0") -> str:
+    def _begins(self, cursor: str, reader: bool = True, whole: "str | None" = None) -> str:
         """What `cursor`, which begins an encoding of its own, is given beside its place. A reader has
         passed over no addition of a later version: the count is there only in a file whose codecs ask
         for it (`CModel.counts_later`), and is the caller's reader's: a decoder writes it through `rin`,
         so that the local copy of the cursor stays the cursor alone. No padding of this encoding is
-        to be marked, until an element of a SET OF begins (`marks`). And it is read by the rules of the
-        encoding around it: `basic`, where the file has readers of BASIC-PER."""
-        later = f" {cursor}.later = 0u;" if reader and self.m.counts_later else ""
-        rules = f" {cursor}.basic = {basic};" if reader and self.basic else ""
-        return later + rules + (f" {cursor}.mark = 0u;" if self.keeps_marks else "")
+        to be marked, until an element of a SET OF begins (`marks`). The encoding around it says by which
+        rules it is read (`basic`) and counts what takes no bits in it (`empties`); a `whole` message has
+        none around it, and `whole` says by which rules that is read."""
+        out = f" {cursor}.later = 0u;" if reader and self.m.counts_later else ""
+        if reader and self.basic:
+            out += f" {cursor}.basic = {'rin->basic' if whole is None else whole};"
+        if reader and self.counts_empty:
+            out += f" {cursor}.empty = {'rin->empty' if whole is None else '&empty'};"
+        return out + (f" {cursor}.mark = 0u;" if self.keeps_marks else "")
 
     def _later_too(self, reader: str) -> str:
         """What the open type's `reader` passed over, the one around it has passed over."""
@@ -3176,9 +4020,7 @@ class _Emitter:
         for slot in slots:
             for m in slot:
                 out.append(
-                    f"  v->{m.field} = {_default_sym(m, self.rule)};\n"
-                    if m.default
-                    else f"  v->has_{m.field} = 0u;\n"
+                    _to_default(m, self.rule) if m.default else f"  v->has_{m.field} = 0u;\n"
                 )
         if targets:
             out.append(self._get_bits(targets))
@@ -3194,6 +4036,14 @@ class _Emitter:
             out.append("  if (x_ext) {\n" + _indent(self._dec_additions(c, slots)) + "  }\n")
         out.append(self._external_held(c, "P_E_MALFORMED"))
         out += [self._resolve(m) for m in root if m.keys]  # X.682 10.19, once every sibling is read
+        for m in c.members:  # and their DEFAULTs: the one left out given, the one there refused
+            if m.told_by:
+                same = _eq_member(self.m, m, f"v->{m.field}", f"d->{m.field}")
+                out.append(
+                    f"  {{\n    const {self.P}{c.cname} *d = {_default_sym(m, self.rule)}(v);\n"
+                    f"    if (d != NULL && !v->has_{m.field}) {{\n{_to_told(m)}    }}"
+                    f" else if ({self._second(f'd != NULL && {same}')}) return P_E_MALFORMED;\n  }}\n"
+                )
         return "".join(out)
 
     def _key_test(self, m: CMember, key: tuple) -> str:
@@ -3254,7 +4104,7 @@ class _Emitter:
         else:
             cursor = (
                 f"{self.R} {r};\n{r}.base = {octets}.p; {r}.pos = 0u; {r}.len = 8u * {octets}.n; "
-                f"{r}.nbytes = {octets}.n;{self._begins(r, basic='rin->basic')}\n"
+                f"{r}.nbytes = {octets}.n;{self._begins(r)}\n"
             )
             whole = f"if ({cs} == P_OK) {cs} = P_complete(&{r});\n"
         return (
@@ -3409,12 +4259,25 @@ class _Emitter:
             comp.name: i for i, comp in enumerate(ext)
         }
 
+    def _index_put(self, index: str, count: int, extensible: bool) -> str:
+        """The root's extension bit, where there is one, and `index`, a whole number of 0..`count` - 1 that
+        X.691 14.2 and 23.6 encode by 11.5: one field with the bit, or from 256 values on in aligned PER
+        octets of its own (11.5.7.2, 11.5.7.3)."""
+        if self.aligned and count > 255:
+            bit = "  st = P_put(w, 0u, 1u);\n  if (st != P_OK) return st;\n" if extensible else ""
+            return bit + self._cnum_put(index, count - 1)
+        bits = (count - 1).bit_length() + extensible
+        return f"  st = P_put(w, {index}, {bits}u);\n  if (st != P_OK) return st;\n" if bits else ""
+
+    def _index_get(self, t: str, count: int) -> str:
+        """`_index_put`'s number read back into `t`, whose extension bit was read; `t` past the last is
+        the caller's to refuse."""
+        if self.aligned and count > 255:
+            return self._cnum_get(t, count - 1)
+        bits = (count - 1).bit_length()
+        return f"  st = P_get(r, {bits}u, &{t});\n  if (st != P_OK) return st;\n" if bits else ""
+
     def _enc_choice(self, c: CType) -> str:
-        if self.aligned and sum(1 for m in c.members if not m.ext_alt) > 255:
-            raise Asn1Error(
-                f"cgen: {c.cname} has more than 255 root alternatives, whose APER index takes "
-                f"X.691 11.5.7's octet-aligned form, which this compiler does not build"
-            )
         out = ["  switch (v->tag) {\n"]
         root_index, ext_index = self._per_index(c) if self.per else ({}, {})
         n_root = sum(1 for m in c.members if not m.ext_alt)
@@ -3461,13 +4324,8 @@ class _Emitter:
                         + "    }\n    break;\n"
                     )
                     continue
-                width = (n_root - 1).bit_length() if n_root > 1 else 0  # 23.5-23.7
-                total = width + (1 if c.extensible else 0)
-                if total:
-                    out.append(
-                        f"    st = P_put(w, {root_index[m.name]}u, {total}u);\n"
-                        f"    if (st != P_OK) return st;\n"
-                    )
+                # 23.5-23.7
+                out.append(_indent(self._index_put(f"{root_index[m.name]}u", n_root, c.extensible)))
             else:
                 codes = self._codes(c)
                 if m.name not in codes or m.ext_alt:
@@ -3524,7 +4382,6 @@ class _Emitter:
                     + f"  if ({o} != {t}) return P_E_MALFORMED;\n}}\n"
                 )
         elif self.per:
-            width = (n_root - 1).bit_length() if n_root > 1 else 0
             root_index, ext_index = self._per_index(c)
             out.append(f"  {{\n    uint64_t {t} = 0u;\n")
             if c.extensible:
@@ -3538,8 +4395,7 @@ class _Emitter:
                     "      default: return P_E_LIMIT; /* an alternative a newer version added */\n"
                     "      }\n    } else {\n"
                 )
-            if width:
-                out.append(f"    st = P_get(r, {width}u, &{t});\n    if (st != P_OK) return st;\n")
+            out.append(_indent(self._index_get(t, n_root)))
             out.append(f"    switch ({t}) {{\n")
             for i, m in enumerate(c.members):
                 if not m.ext_alt:
@@ -3604,20 +4460,37 @@ class _Emitter:
             return 0, None, False
         return low, high, ext
 
-    def _root_high(self, c: CType):
-        """The SIZE's own upper bound, for the checks a value is held to: §11.9's `ub` from
-        `_count_bounds` is None at or past 64K, where a length's range forgets it, and the
-        generated C then let a count past `SIZE (0..70000)` through (IF-4a). None for the form
-        outside an extensible SIZE's root, which no bound holds."""
-        from .per import _size_root
+    def _ends(self, k: CType) -> tuple:
+        """The fewest and the most elements, characters, octets or bits that a value of `k` has: the ends of its
+        SIZE, whose greatest §11.9's `ub` from `_sizes` forgets at 64K. Past the root of a SIZE with a marker they are
+        those of the type that it is applied to, which no version of it has a value outside of (X.680 50.7); so they are
+        where a rule does not tell the root from what is past it."""
+        from .constraints import effective_size_constraint
+        from .per import _size_bounds, _size_root
 
-        return None if self._size_mode.get(id(c)) == "ext" else _size_root(c.asn1)[1]
+        if self._size_mode.get(id(k)) == "root" or not _size_bounds(k.asn1)[2]:
+            return _size_root(k.asn1)
+        low, high = effective_size_constraint(k.asn1.constraint)
+        return low or 0, high
+
+    def _held_to(self, ends: tuple, count: str, status: str) -> str:
+        """C that answers `status` for a `count` outside of `ends`."""
+        low, high = ends
+        tests = [f"{count} < {low}u"] if low else []
+        tests += [f"{count} > {high}u"] if high is not None else []
+        return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
 
     def _inside_root(self, k: CType, count: str) -> str:
         """C true when `count` lies in `k`'s SIZE root (`per._size_inside`)."""
         from .per import _size_root
 
-        low, high = _size_root(k.asn1)
+        return self._within(_size_root(k.asn1), count)
+
+    def _within(self, ends: tuple, count: str) -> str:
+        """C true when `count` lies within `ends`."""
+        low, high = ends
+        if _no_value(low, high):
+            return "0"
         tests = ([f"{count} >= {low}u"] if low else []) + (
             [f"{count} <= {high}u"] if high is not None else []
         )
@@ -3633,13 +4506,15 @@ class _Emitter:
 
         if not self.per or id(k) in self._size_mode or not _size_bounds(k.asn1)[2]:
             return None
-        forms = {}
-        for mode in ("root", "ext"):
+        rootless, forms = _no_value(*_size_bounds(k.asn1)[:2]), {}
+        for mode in ("ext",) if rootless else ("root", "ext"):
             self._size_mode[id(k)] = mode
             try:
                 forms[mode] = gen(k, lv)
             finally:
                 del self._size_mode[id(k)]
+        if rootless:
+            return self._outside_bit(direction) + forms["ext"]
         inside = self._inside_root(k, count)
         if direction == "enc":
             return (
@@ -3659,30 +4534,38 @@ class _Emitter:
             + "    }\n  }\n"
         )
 
+    def _outside_bit(self, direction: str) -> str:
+        """The extension bit of a type whose root holds no value: a one, before every value."""
+        if direction == "enc":
+            return "  st = P_put(w, 1u, 1u);\n  if (st != P_OK) return st;\n"
+        x = self.t()
+        return (
+            f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n    if (st != P_OK) return st;\n"
+            f"    if ({x} == 0u) return P_E_MALFORMED; /* the root holds no value */\n  }}\n"
+        )
+
     def _enc_seqof(self, c: CType) -> str:
         low, high, ext = self._count_bounds(c)
         if ext and not (self.per or self.rule == COER):
             raise Asn1Error(
                 f"cgen: {c.cname} has an extensible SIZE, which {self.rname} has no way to spell"
             )
-        out = ["  size_t i;\n"]
-        if c.setof:
+        out = ["" if c.counted else "  size_t i;\n"]
+        if c.counted:
+            pass
+        elif c.setof:
             out.append("  P_set set;\n  const int many = v->n > 1u; /* fewer have one order */\n")
             if self._free_count(c):  # a length's elements, and if another length follows them
                 out.append("  size_t stop = 0u;\n  int more = 0;\n")
         elif self._free_count(c):  # a fragment's elements, read as the list, and what follows them
             out.append(f"  struct {{ {self.P}{c.cname} list; size_t left; }} part;\n")
-        out.append("  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n")
-        root_high = self._root_high(c)
-        if ext:
-            pass  # a count outside the root is a value of the type (X.682's extensibility)
-        else:
-            if low:
-                out.append(f"  if (v->n < {low}u) return P_E_VALUE;\n")
-            if root_high is not None:
-                out.append(f"  if (v->n > {root_high}u) return P_E_VALUE;\n")
+        if not c.counted:
+            out.append("  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n")
+        out.append(self._held_to(self._ends(c), "v->n", "P_E_VALUE"))
         if self.rule == COER:  # 17.2: the quantity, whatever the SIZE
             out.append("  st = P_oer_put_uvar(w, (uint64_t)v->n);\n  if (st != P_OK) return st;\n")
+        elif self.per and ext and _no_value(low, high):
+            out.append(self._outside_bit("enc") + self._list_put_length(c, 0, None))
         elif self.per and ext:  # 20.4: the extension bit, then the root's length or a free one
             out.append(
                 f"  if ({self._inside_root(c, 'v->n')}) {{\n    st = P_put(w, 0u, 1u);\n"
@@ -3718,6 +4601,8 @@ class _Emitter:
                 "      if (st != P_OK) return st;\n    }\n  }\n"
             )
             return "".join(out)
+        if c.counted:  # a NULL has nothing to write
+            return "".join(out)
         if c.setof:
             out.append(self._enc_sorted(c))
             return "".join(out)
@@ -3749,11 +4634,17 @@ class _Emitter:
         from 16K elements that of the first fragment (11.9.3.8)."""
         if high is not None:
             return self._per_put_length("v->n", low, high)
-        begin = (
-            "  st = P_put_frag(w, v->n, &stop);\n  if (st != P_OK) return st;\n  more = 1;\n"
-            if c.setof
-            else "  part.list = *v;\n  part.left = v->n;\n  v = &part.list;\n" + self._next_part()
-        )
+        if c.counted:  # every fragment at once
+            piece = self._sync_call("P_put_piece({cur}, &left, &piece)", "enc")
+            begin = f"  size_t left = v->n, piece;\n  do {{\n{_indent(piece)}  }} while (piece >= 16384u);\n"
+        elif c.setof:
+            begin = (
+                "  st = P_put_frag(w, v->n, &stop);\n  if (st != P_OK) return st;\n  more = 1;\n"
+            )
+        else:
+            begin = (
+                "  part.list = *v;\n  part.left = v->n;\n  v = &part.list;\n" + self._next_part()
+            )
         return (
             "  st = P_put_ulen(w, v->n);\n  if (P_RARE(st != P_OK)) {\n"
             "    if (st != P_E_LIMIT) return st;\n" + _indent(begin) + "  }\n"
@@ -3796,8 +4687,11 @@ class _Emitter:
         )
 
     def _dec_seqof(self, c: CType) -> str:
-        low, high, _ext = self._count_bounds(c)
-        root_high = self._root_high(c)
+        ends = self._ends(c)
+        if c.counted and not isinstance(self.rule, ByteRule):
+            return self._seqof_count(
+                c, "v->n", {x: self._nulls(c, x or "0") for x in ("", "0", "1")}
+            )
         elem = self._ctype_decl(c.element)
         out = ["  size_t i;\n"]
         if isinstance(self.rule, ByteRule):
@@ -3836,10 +4730,8 @@ class _Emitter:
                     f"    size_t n;\n    if (body_len % {size}u != 0u) return P_E_MALFORMED;\n"
                     f"    n = (size_t)(body_len / {size}u);\n"
                 )
-                if low:  # the SIZE bounds, on the count, before anything is allocated for it
-                    out.append(f"    if (n < {low}u) return P_E_MALFORMED;\n")
-                if root_high is not None:
-                    out.append(f"    if (n > {root_high}u) return P_E_MALFORMED;\n")
+                # the SIZE bounds, on the count, before anything is allocated for it
+                out.append(_indent(self._held_to(ends, "n", "P_E_MALFORMED")))
                 out.append(
                     "    v->n = n;\n    v->v = NULL;\n    if (n) {\n"
                     f"      v->v = ({elem} *)P_alloc(a, n, sizeof({elem}), _Alignof({elem}));\n"
@@ -3876,11 +4768,7 @@ class _Emitter:
                 "      v->v = items;\n    }\n"
                 "    r->p = sub.end;\n  }\n"
             )
-            if low:
-                out.append(f"  if (v->n < {low}u) return P_E_MALFORMED;\n")
-            if root_high is not None:
-                out.append(f"  if (v->n > {root_high}u) return P_E_MALFORMED;\n")
-            out.append("  (void)i;\n")
+            out.append(self._held_to(ends, "v->n", "P_E_MALFORMED") + "  (void)i;\n")
             return "".join(out)
         free = self._free_count(c)
         room = (
@@ -3965,16 +4853,31 @@ class _Emitter:
     def _list_of(self, c: CType, elem: str) -> str:
         """The constants of `c` a fragmented list is read with (`P_list_of`): its element's size,
         alignment and fewest bits, and its SIZE's root."""
-        low, high = (self._count_bounds(c)[0], self._root_high(c))
-        ext = self._count_bounds(c)[2]
+        from .per import _size_root
+
+        (low, high), ext = _size_root(c.asn1), self._count_bounds(c)[2]
         held = self.__dict__.setdefault("_list_kinds", {})
-        name = f"{self.fn('dec', c)}_of"
+        name = self.fn("dec", c, "of")
         held[name] = (
             f"static const P_list_of {name} = {{sizeof({elem}), _Alignof({elem}), "
             f"{self._min_bits(c.element)}u, {low}u, "
             f"{'SIZE_MAX' if high is None else f'{high}u'}, {int(ext)}}};"
         )
         return name
+
+    def _nulls(self, c: CType, outside: str) -> str:
+        """The fragments of a list of NULLs, all of them (`P_list_nulls`)."""
+        if not self._free_count(c):
+            return ""
+        of = self._list_of(c, "uint8_t")
+        return self._sync_call(
+            f"P_list_nulls({{cur}}, &{of}, {outside}, &v->n)", "dec"
+        ) + self._past_type(c, "v->n")
+
+    def _past_type(self, c: CType, n: str) -> str:
+        """The whole count of a list that came in fragments, held to `_ends` where its SIZE has a marker: the library
+        holds it to the root alone (`P_list_more`)."""
+        return self._held_to(self._ends(c), n, "P_E_MALFORMED") if self._count_bounds(c)[2] else ""
 
     def _first_piece(self, c: CType, elem: str, outside: str, flag: bool) -> str:
         """The first of a list's fragments (11.9.3.8), its elements to be read (`P_list_first`)."""
@@ -4003,28 +4906,29 @@ class _Emitter:
             + "if (st == P_OK) {\n"
             f"  v->v = ({elem} *)(void *){items};\n  v->n = {n};\n  {on.format(i=i)}\n  continue;\n}}\n"
             "if (st != P_DONE) return st;\nst = P_OK;\n"
+            + self._past_type(c, "v->n").replace("  if", "if", 1)
         )
 
     def _pieces(self, c: CType, n: str, chunk: str, piece: str) -> str:
         """Every fragment of a list (11.9.3.8), `piece`'s code run for each: `chunk` elements after
         the `n` before them, each count held to the SIZE and to the input left before `piece` sees
         it. The whole count is left in `n`, held to the SIZE when the last length has come."""
-        low, _high, ext = self._count_bounds(c)
-        root_high = self._root_high(c)
+        low, high = self._ends(c)
         n1, l1, s1 = (self.t() for _ in range(3))
         checks = ""
-        if ext:  # a count in the root after the bit is a second spelling of it, and one outside it
-            # without the bit no value (20.4)
+        # 20.4: a count in the root after the bit is a second spelling of it, and one outside it
+        # without the bit no value.
+        if self._count_bounds(c)[2]:
             inside = self._inside_root(c, f"({n} + {chunk})")
             checks = f"  if (last && (outside != 0) == ({inside})) return P_E_MALFORMED;\n"
-        else:
-            if root_high is not None:
-                checks += f"  if ({chunk} > {root_high}u - {n}) return P_E_MALFORMED;\n"
-            if low > 16384:
-                checks += f"  if (last && {n} + {chunk} < {low}u) return P_E_MALFORMED;\n"
-        self._count_bound(c, None if ext else root_high)
+        if high is not None:
+            checks += f"  if ({chunk} > {high}u - {n}) return P_E_MALFORMED;\n"
+        if low > 16384:
+            checks += f"  if (last && {n} + {chunk} < {low}u) return P_E_MALFORMED;\n"
         if self._min_bits(c.element):
             checks += f"  if ({chunk} > r->len - r->pos) return P_E_TRUNC;\n"
+        else:
+            checks += self._claim(chunk)
         return (
             f"  size_t {n} = 0u, {chunk};\n  int last = 0, small = 0;\n  while (!last) {{\n"
             # the length through locals of its own: the loop's stay out of memory
@@ -4034,18 +4938,6 @@ class _Emitter:
             + _indent(checks + piece)
             + f"    {n} += {chunk};\n  }}\n"
         )
-
-    def _count_bound(self, c: CType, most) -> None:
-        """A hostile count must not reserve arena memory the input cannot fill. An element of at
-        least one bit (PER) or one octet (COER) bounds a count by the input left. One that can
-        encode in no bits bounds nothing -- ten empty elements are a valid encoding of a count of
-        ten -- so only the SIZE's upper bound `most` can, and without one the type is refused at
-        generation."""
-        if self._min_bits(c.element) == 0 and most is None:
-            raise Asn1Error(
-                f"cgen: {c.cname}'s element can encode in zero bits, so a count "
-                f"is not bounded by the input; this compiler refuses it"
-            )
 
     def _group_shape(self, c: CType):
         """IF-5c's proof that SEQUENCE OF `c`'s elements are one fixed-width field each, read as
@@ -4128,39 +5020,47 @@ class _Emitter:
 
     def _seqof_count(self, c: CType, n: str, long: "dict | None" = None, then: str = "") -> str:
         """A SEQUENCE OF's count read into `n` (X.696 17.2's quantity, X.691 20.6's length), held
-        to the SIZE and, where an element takes at least one bit, to the input left, and `then` run.
-        `long` is what the first header of a list in fragments (11.9.3.8) does instead, by the
-        extension bit before it: "0" or "1", or "" where a SIZE has none."""
+        to the SIZE, and `then` run. A hostile count reserves no arena memory that the input cannot
+        fill: elements of at least one bit (PER) or one octet (COER) are held to the input left, and
+        those of none, ten of which are a valid encoding of a count of ten, to what one message may
+        have of them (`empties`). `long` is what the first header of a list in fragments (11.9.3.8) does
+        instead, by the extension bit before it: "0" or "1", or "" where a SIZE has none."""
+        from .per import _size_root
+
         low, high, ext = self._count_bounds(c)
-        root_high = self._root_high(c)
-        sizes = (f"  if ({n} < {low}u) return P_E_MALFORMED;\n" if low else "") + (
-            f"  if ({n} > {root_high}u) return P_E_MALFORMED;\n" if root_high is not None else ""
-        )
+        ever = self._held_to(self._ends(c), n, "P_E_MALFORMED")
         long = long or {}
-        self._count_bound(c, None if ext and self.per else root_high)
         if self._min_bits(c.element):
             left = "(size_t)(r->end - r->p)" if self.rule == COER else "r->len - r->pos"
             then = f"  if ({n} > {left}) return P_E_TRUNC;\n" + then
+        else:
+            then = self._claim(n) + then
         if self.rule == COER:
             t = self.t()
             return (
                 f"  {{\n    uint64_t {t};\n    st = P_oer_get_uvar(r, &{t});\n"
                 f"    if (st != P_OK) return st;\n"
                 f"    if ({t} > (uint64_t)SIZE_MAX) return P_E_LIMIT;\n"
-                f"    {n} = (size_t){t};\n  }}\n" + ("" if ext else sizes) + then
+                f"    {n} = (size_t){t};\n  }}\n" + ever + then
             )
+        if ext and _no_value(low, high):
+            outside = self._list_get_length(n, 0, None, long["1"], ever + then)
+            return self._outside_bit("dec") + outside
         if ext:  # 20.4: the bit; a free count outside the root, the root's length inside it
             x = self.t()
             inside = f"  if ({self._inside_root(c, n)}) return P_E_MALFORMED;\n"
+            root = self._held_to(_size_root(c.asn1), n, "P_E_MALFORMED")
             return (
                 f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n"
                 f"    if (st != P_OK) return st;\n    if ({x}) {{\n"
-                + _indent(_indent(self._list_get_length(n, 0, None, long["1"], inside + then)))
+                + _indent(
+                    _indent(self._list_get_length(n, 0, None, long["1"], inside + ever + then))
+                )
                 + "    } else {\n"
-                + _indent(_indent(self._list_get_length(n, low, high, long["0"], sizes + then)))
+                + _indent(_indent(self._list_get_length(n, low, high, long["0"], root + then)))
                 + "    }\n  }\n"
             )
-        return self._list_get_length(n, low, high, long.get("", ""), sizes + then)
+        return self._list_get_length(n, low, high, long.get("", ""), ever + then)
 
     def _list_get_length(self, n: str, low: int, high, long: str, then: str) -> str:
         """`_list_put_length` read back into `n` and `then` run, or `long` where a fragment's header
@@ -4179,12 +5079,12 @@ class _Emitter:
     # IF-5c: a run of fixed-size fields checked once -------------------------------------------
 
     def _need(self, n) -> str:
-        """An encoder's space test for `n` octets, or nothing inside a run tested as one."""
-        return "" if getattr(self, "_hoisted", False) else f"  P_NEED(w, {n});\n"
+        """An encoder's space test for `n` octets, or nothing inside a run tested as one, or for none."""
+        return "" if n == 0 or getattr(self, "_hoisted", False) else f"  P_NEED(w, {n});\n"
 
     def _have(self, n) -> str:
-        """A decoder's truncation test for `n` octets, or nothing inside a run tested as one."""
-        return "" if getattr(self, "_hoisted", False) else f"  P_HAVE(r, {n});\n"
+        """A decoder's truncation test for `n` octets, or nothing inside a run tested as one, or for none."""
+        return "" if n == 0 or getattr(self, "_hoisted", False) else f"  P_HAVE(r, {n});\n"
 
     def _fixed_octets(self, m: CMember):
         """The octets every encoding of member `m` takes under this byte rule -- a BOOLEAN's
@@ -4258,11 +5158,10 @@ class _Emitter:
 
     def _min_bits(self, m: CMember) -> int:
         """A lower bound on the bits of any encoding of `m` under this rule, and zero EXACTLY
-        when some value of it encodes in no bits at all -- the one fact a count's bound turns
-        on. UPER spells several such values: a single-value INTEGER, a one-enumerator
-        ENUMERATED, a one-alternative CHOICE of one, a SIZE-fixed count of them (13.2.1, 14.2,
-        23.4, 20.5). This used to answer 1 for every one of those, so a SEQUENCE OF them
-        refused its own valid encodings as truncated."""
+        when a value of it encodes in no bits at all -- the one fact a count's bound turns
+        on, and every value does then, for an encoding of none is how any other begins. UPER has
+        several such types: a single-value INTEGER, a one-enumerator ENUMERATED, a one-alternative
+        CHOICE of one, a SIZE-fixed count of them (13.2.1, 14.2, 23.4, 20.5)."""
         from .per import _size_bounds, _value_bounds
 
         k = m.kind
@@ -4271,7 +5170,16 @@ class _Emitter:
         if k.kind == "null":
             return 0
         if k.kind == "octfix":
-            return 8 * k.size
+            return 8 * k.size + (self.per and k.extensible)
+        if k.kind in _TIME_KINDS:  # with a year, or with one element, that needs the fewest
+            days, clock = (15, 17) if self.per else (40, 24)
+            some = 13 if self.per else 24
+            return {
+                "date": days,
+                "time_of_day": clock,
+                "date_time": days + clock,
+                "duration": some,
+            }[k.kind]
         if k.kind == "seq":
             if k.extensible or any(x.optional or x.default for x in k.members):
                 return 1 if self.per else 8  # the preamble
@@ -4284,7 +5192,7 @@ class _Emitter:
                 return fixed if self.per else 8 * ((fixed + 7) // 8)
             return 1 if self.per else 8  # a length determinant
         if k.kind == "str":
-            width, fixed, bits, _table, _renumbered = _str_shape(k)
+            width, fixed, bits, _table, _renumbered = _str_shape(k, self.aligned)
             if fixed is not None and ((not self.per) or fixed < 65536):
                 return 8 * fixed * width if (not self.per) else fixed * bits
             return 1 if self.per else 8  # a length determinant
@@ -4301,8 +5209,10 @@ class _Emitter:
             return 1
         if k.kind in ("octvar", "seqof"):
             low, high, ext = _size_bounds(k.asn1)
-            if not ext and high is not None and low == high:  # no length on the wire
-                return 8 * low if k.kind == "octvar" else low * self._min_bits(k.element)
+            if not ext and low == high:  # no length on the wire (11.9's bounds: `high` below 64K)
+                if k.kind == "octvar":
+                    return 8 * low
+                return low and low * self._min_bits(k.element)
             return 1
         return 1  # BOOLEAN
 
@@ -4418,13 +5328,146 @@ class _Emitter:
         k = m.kind
         if k.kind in ("seq", "choice", "seqof", "octfix"):
             return f"{self.P}{k.cname}"
-        if k.kind in ("octvar", "oid", "str", "time", "bigint"):
+        if k.kind in _AS_OCTETS:
             return f"{self.P}octets"
         if k.kind == "bits":
             return f"{self.P}bits"
         if k.kind == "null":
             return "uint8_t"
         return k.ctype
+
+    # the useful time types: the SEQUENCEs of small numbers that X.691 32.1.2 and X.696 29.1 put in their places,
+    # as `per_time` and `oer_time` have them -------------------------------------------------------------------
+
+    def _time_call(self, direction: str, k: CType, lv: str) -> str:
+        """The time `lv`, by the function of its type, made where the first asks for it."""
+        name = self.fn(direction, k)
+        if (direction, k.kind) not in self._timed:
+            self._timed.add((direction, k.kind))
+            self._function(direction, k, name, self._time_body(direction, k))
+        arena = ", a" if direction == "dec" else ""
+        return self._sync_call(f"{name}({{cur}}, &{lv}{arena}, depth)", direction)
+
+    def _time_body(self, direction: str, k: CType) -> str:
+        """The numbers of a DATE or of a TIME-OF-DAY, or a DATE-TIME as the one and then the other, held to the
+        calendar and the clock before the first is written and once the last is read."""
+        if k.kind == "date_time":
+            parts = (("date", Universal.DATE), ("time", Universal.TIME_OF_DAY))
+            return "".join(
+                self._time_call(direction, self.m._time(Primitive(universal, name)), f"v->{name}")
+                for name, universal in parts
+            )
+        if k.kind == "duration":
+            return getattr(self, f"_{direction}_duration")()
+        status = "P_E_VALUE" if direction == "enc" else "P_E_MALFORMED"
+        held = f"  if (!P_{k.kind}_ok(v)) return {status};\n"
+        out = []
+        number = getattr(self, f"_{direction}_prim_{self._family()}")
+        for part in self._time_types()[k.asn1.universal].components:
+            if part.name == "year":
+                out.append(getattr(self, f"_{direction}_year")(part.type))
+            else:
+                out.append(number(CType("int", part.type, ctype="uint8_t"), f"v->{part.name}"))
+        return held + "".join(out) if direction == "enc" else "".join(out) + held
+
+    def _enc_duration(self) -> str:
+        """A DURATION as the SEQUENCE of X.691 32.6.1 or of X.696 29.4.1: which elements it has and whether the last
+        has a fraction, then their numbers, and of a fraction how many digits there are and which."""
+        *elements, (_name, _there, fraction) = parts = self._duration_parts()
+        out = [
+            "  P_duration held;\n  st = P_duration_held(v, &held);\n  if (st != P_OK) return st;\n  v = &held;\n",
+            self._put_bits([f"({there} ? 1u : 0u)" for _name, there, _numbers in parts]),
+        ]
+        number = getattr(self, f"_enc_prim_{self._family()}")
+        for _name, there, numbers in parts:
+            code = "".join(number(kind, f"v->{field}") for field, kind in numbers)
+            out.append(f"  if ({there}) {{\n{_indent(code)}  }}\n")
+        return "".join(out)
+
+    def _dec_duration(self) -> str:
+        """`_enc_duration` read back: what is a DURATION, with no zero element but the last."""
+        parts = self._duration_parts()
+        targets = [f"v->has_{name}" for name, _there, _numbers in parts[:-1]] + ["part"]
+        out = [
+            "  P_duration held;\n  uint8_t part = 0u;\n  memset(v, 0, sizeof *v);\n",
+            self._get_bits(targets),
+        ]
+        number = getattr(self, f"_dec_prim_{self._family()}")
+        for target, (_name, _there, numbers) in zip(targets, parts):
+            code = "".join(number(kind, f"v->{field}") for field, kind in numbers)
+            if target == "part":
+                code += "  if (v->number_of_digits == 0u) return P_E_MALFORMED;\n"
+            out.append(f"  if ({target}) {{\n{_indent(code)}  }}\n")
+        if self.per:
+            numbers = " | ".join(
+                f"v->{field}" for _n, _t, fields in parts for field, _kind in fields
+            )
+            out.append(
+                f"  if (({numbers}) > (uint64_t)INT64_MAX) return P_E_MALFORMED; /* one is negative */\n"
+            )
+        return "".join(out) + (
+            "  st = P_duration_held(v, &held);\n  if (st != P_OK) return st == P_E_VALUE ? P_E_MALFORMED : st;\n"
+            "  if (!P_duration_is(&held, v)) return P_E_MALFORMED;\n"
+        )
+
+    def _duration_parts(self) -> list[tuple[str, str, list]]:
+        """The components of that SEQUENCE: the name of each, whether it is there, and its numbers, each as its field
+        in the struct and its type."""
+        out = []
+        for part in self._time_types()[Universal.DURATION].components:
+            numbers = [part] if isinstance(part.type, Primitive) else part.type.components
+            there = f"v->has_{part.name}" if numbers[0] is part else "v->number_of_digits != 0u"
+            fields = [(_c_ident(n.name), CType("int", n.type, ctype="uint64_t")) for n in numbers]
+            out.append((part.name, there, fields))
+        return out
+
+    def _time_types(self) -> dict:
+        """What this rule has in the place of each time type."""
+        from .oer_time import OER_TIMES
+        from .per_time import PER_TIMES
+
+        return (PER_TIMES if self.per else OER_TIMES).types
+
+    def _enc_year(self, kind) -> str:
+        """A DATE's year: a whole number (X.696 29.2.3), and in PER one of the alternatives of X.691 32.2.3, the
+        first that has it."""
+        if not self.per:
+            return "  st = P_oer_put_svar(w, (int64_t)v->year);\n  if (st != P_OK) return st;\n"
+        each = []
+        for at, (low, high) in enumerate(_year_ranges(kind)):
+            code = self._index_put(f"{at}u", len(kind.alternatives), False)
+            code += self._per_int_root("v->year", low, high)
+            test = "" if low is None else f"if (v->year >= {low}u && v->year <= {high}u) "
+            each.append(f"{test}{{\n{_indent(code)}  }}")
+        return "  " + " else ".join(each) + "\n"
+
+    def _dec_year(self, kind) -> str:
+        """`_enc_year` read back: a year of four digits, and in PER in the alternative that has it."""
+        t = self.t()
+        whole = "P_get_svar" if self.per else "P_oer_get_svar"
+        ranges = _year_ranges(kind) if self.per else []
+        near = [ends for ends in ranges if ends[0] is not None]
+        others = f"{t} < 0 || {t} > 9999"
+        if near:  # they are next to each other
+            others += f" || ({t} >= {min(low for low, _ in near)} && {t} <= {max(high for _, high in near)})"
+        # A number that no C integer holds is no year either.
+        rest = (
+            f"  {{\n    int64_t {t};\n    st = {whole}(r, &{t});\n"
+            f"    if (st != P_OK) return st == P_E_LIMIT ? P_E_MALFORMED : st;\n"
+            f"    if ({others}) return P_E_MALFORMED;\n    v->year = (uint16_t){t};\n  }}\n"
+        )
+        if not self.per:
+            return rest
+        i = self.t()
+        out = f"  {{\n    uint64_t {i} = 0u;\n" + _indent(self._index_get(i, len(ranges))) + "    "
+        for at, (low, high) in enumerate(ranges):
+            if low is None:
+                out += f"{{\n{_indent(_indent(rest))}    }}\n  }}\n"
+            else:
+                year = CType("int", None, ctype="uint16_t")
+                code = self._per_int_root_dec(year, "v->year", low, high)
+                out += f"if ({i} == {at}u) {{\n{_indent(_indent(code))}    }} else "
+        return out
 
     def _enc_member(self, m: CMember, lv: str) -> str:
         k = m.kind
@@ -4478,7 +5521,7 @@ class _Emitter:
             return ""
         if k.kind == "bits":  # X.696 13
             if k.asn1.named_bits and lv not in self._settled:
-                return self._settle(k, lv, self._enc_prim_coer)
+                return self._settle(k, lv, self._enc_prim_coer, _oer_sizes(k))
             out = self._size_check(k, lv, "P_E_VALUE") + self._bits_check(lv)
             fixed = _fixed_size(k.asn1)
             if fixed is not None:  # 13.1: the bits padded to an octet, nothing else
@@ -4497,31 +5540,36 @@ class _Emitter:
                 f"    {self._bits_copy(lv, t)};\n    w->p += {t};\n  }}\n"
             )
         if k.kind in ("str", "time"):  # X.696 27 (and 25 via VisibleString for the times)
+            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             check = (
-                _str_check(k, lv, "P_E_VALUE")
+                self._str_held(k, lv, "P_E_VALUE", fixed is not None)
                 if k.kind == "str"
                 else _time_check(k, lv, "P_E_VALUE")
             )
-            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + check
             if fixed is not None:  # 27.2: a fixed known-multiplier string has no length
                 n = fixed * width
+                out += f"  if ({lv}.n != {n}u) return P_E_VALUE;\n"
                 return out + (
-                    f"  if ({lv}.n != {n}u) return P_E_VALUE;\n  P_NEED(w, {n}u);\n"
-                    f"  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n  w->p += {lv}.n;\n"
+                    f"  P_NEED(w, {n}u);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
+                    f"  w->p += {lv}.n;\n"
+                    if n
+                    else ""
                 )
             return out + (
                 f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
                 f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 f"  w->p += {lv}.n;\n"
             )
-        if k.kind == "oid":  # X.696 §21, §22: a length, then X.690's contents octets
+        if k.kind == "oid":  # X.696 21 to 24: a length, then X.690's contents octets
             return (
                 _oid_check(k, lv, "P_E_VALUE")
                 + f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
                 + f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 + f"  w->p += {lv}.n;\n"
             )
+        if k.kind in _TIME_KINDS:  # X.696 29
+            return self._time_call("enc", k, lv)
         if k.kind == "real":  # X.696 12.2, 12.3: IEEE 754 binary32 or binary64, network order
             t = self.t()
             bits = "uint32_t" if k.size == 4 else "uint64_t"
@@ -4565,6 +5613,13 @@ class _Emitter:
                 f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\n"
                 f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
                 f"  P_NEED(w, {lv}.n);\n  memcpy(w->p, {lv}.p, {lv}.n);\n  w->p += {lv}.n;\n"
+            )
+        if k.kind == "bigreal":  # X.696 12.4: a length, then the contents octets
+            return (
+                f"  if ({self._number(k, lv)} != P_OK) return P_E_VALUE;\n"
+                f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
+                f"  w->p += {lv}.n;\n"
             )
         if k.kind == "int":
             width, signed = _integer_form(k.asn1)
@@ -4617,21 +5672,19 @@ class _Emitter:
                 f"    {lv}.n = ({t} - 1u) * 8u - r->p[0];\n    {lv}.p = r->p + 1;\n"
                 f"    r->p += {t};\n  }}\n"
                 + self._size_check(k, lv, "P_E_MALFORMED")
-                + self._settled_check(k, lv)
+                + self._settled_check(k, lv, _oer_sizes(k))
             )
         if k.kind in ("str", "time"):  # zero copy, checked as the oracle's decode_string reads it
+            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             check = (
-                _str_check(k, lv, "P_E_MALFORMED")
+                self._str_held(k, lv, "P_E_MALFORMED", fixed is not None)
                 if k.kind == "str"
                 else _time_check(k, lv, "P_E_MALFORMED")
             )
-            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
             if fixed is not None:
                 n = fixed * width
-                return (
-                    f"  P_HAVE(r, {n}u);\n  {lv}.p = r->p;\n  {lv}.n = {n}u;\n  r->p += {n}u;\n"
-                    + check
-                )
+                have = f"  P_HAVE(r, {n}u);\n" if n else ""
+                return have + f"  {lv}.p = r->p;\n  {lv}.n = {n}u;\n  r->p += {n}u;\n" + check
             return (
                 f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n" + check
@@ -4642,6 +5695,8 @@ class _Emitter:
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
                 + _oid_check(k, lv, "P_E_MALFORMED")
             )
+        if k.kind in _TIME_KINDS:  # X.696 29
+            return self._time_call("dec", k, lv)
         if k.kind == "real":  # X.696 12.2, 12.3; 31.1: canonical, so NOT-A-NUMBER has one spelling
             u = self.t()
             bits = "uint32_t" if k.size == 4 else "uint64_t"
@@ -4692,11 +5747,15 @@ class _Emitter:
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
                 + self._size_check(k, lv, "P_E_MALFORMED")
             )
-        if k.kind == "bigint":  # zero copy, and the fewest octets or no canonical encoding
+        if k.kind in ("bigint", "bigreal"):  # zero copy, and the one canonical spelling
             return (
                 f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
-                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
+                + (
+                    f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
+                    if k.kind == "bigint"
+                    else f"  st = {self._number(k, lv)};\n  if (st != P_OK) return st;\n"
+                )
             )
         if k.kind == "int":
             width, signed = _integer_form(k.asn1)
@@ -4749,7 +5808,7 @@ class _Emitter:
             return ""
         if k.kind == "bits":  # X.691 16: the bits and never the padding
             if k.asn1.named_bits and lv not in self._settled:
-                return self._settle(k, lv, self._enc_prim_uper)
+                return self._settle(k, lv, self._enc_prim_uper, _sizes_of(k))
             both = self._ext_size(k, lv, "enc", self._enc_prim_uper, f"{lv}.n")
             if both is not None:
                 return both
@@ -4790,8 +5849,10 @@ class _Emitter:
                     ),
                 )
             )
-        if k.kind == "oid":  # X.691 §24, §25: an unconstrained length, then the contents octets
+        if k.kind == "oid":  # X.691 24 to 27: an unconstrained length, then the contents octets
             return _oid_check(k, lv, "P_E_VALUE") + self._octets_put(lv)
+        if k.kind in _TIME_KINDS:  # X.691 32
+            return self._time_call("enc", k, lv)
         if (
             k.kind == "real"
         ):  # X.691 15: X.690 11.3.1's contents octets after an unconstrained length
@@ -4806,28 +5867,17 @@ class _Emitter:
             return f"  st = P_put(w, {lv} ? 1u : 0u, 1u);\n  if (st != P_OK) return st;\n"
         if k.kind == "enum":  # 14: the index among the root, sorted by number
             numbers = sorted(n for _name, n in k.asn1.enumeration)
-            if self.aligned and len(numbers) > 255:
-                raise Asn1Error(
-                    f"cgen: {k.asn1.name} has more than 255 enumerators, whose APER index takes "
-                    f"X.691 11.5.7's octet-aligned form, which this compiler does not build"
-                )
-            width = (len(numbers) - 1).bit_length() if len(numbers) > 1 else 0
-            index = self._enum_index_expr(numbers, lv, k)
-            total = width + (1 if k.extensible else 0)
-            root = (
-                f"  st = P_put(w, (uint64_t)({index}), {total}u);\n  if (st != P_OK) return st;\n"
-                if total
-                else ""
-            )
+            index = f"(uint64_t)({self._enum_index_expr(k, numbers, lv)})"
+            root = self._index_put(index, len(numbers), k.extensible)
             additions = _enum_additions(k)
             if not additions:
                 return self._enum_check(k, lv) + root
             # 14.3: an addition is the extension bit, then its index among the additions as a
             # normally small number (11.6), as the oracle writes it (`per._enum_additions`)
             x = self.t()
-            pick = "UINT64_MAX"
-            for i, n in reversed(list(enumerate(additions))):
-                pick = f"({lv} == {_enum_literal(k, n)} ? {i}u : {pick})"
+            pick = self._enum_index_expr(k, additions, lv, "UINT64_MAX")
+            if len(additions) > _FEW:
+                pick = f"(uint64_t)(int64_t){pick}"
             return (
                 f"  if ({self._enum_in(k, numbers, lv)}) {{\n"
                 + _indent(root)
@@ -4840,13 +5890,15 @@ class _Emitter:
                 f"      st = P_put_uvar(w, {x});\n      if (st != P_OK) return st;\n    }}\n  }}\n"
             )
         if k.kind == "octfix":  # 17.6/17.7: no length below 64K; UNALIGNED never aligns
-            if k.size >= 65536:  # 17.8 with 11.9.3.8: fragments, whose counts add up to the SIZE
-                return self._align_if(True) + self._sync_call(
-                    f"P_put_long({{cur}}, {lv}.b, {k.size}u)", "enc"
-                )
-            return self._align_if(k.size > 2) + (
-                f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
-            )
+            bit = self._outside_bit("enc") if k.outside else ""
+            if k.extensible and not k.outside:  # 17.3
+                bit = "  st = P_put(w, 0u, 1u);\n  if (st != P_OK) return st;\n"
+            # 17.8 with 11.9.3.8: fragments, whose counts add up to the SIZE; and what is outside of the root
+            if k.size >= 65536 or k.outside:
+                long = self._sync_call(f"P_put_long({{cur}}, {lv}.b, {k.size}u)", "enc")
+                return bit + self._align_if(True) + long
+            put = f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            return bit + self._align_if(k.size > 2) + put
         if k.kind == "octvar":
             both = self._ext_size(k, lv, "enc", self._enc_prim_uper, f"{lv}.n")
             if both is not None:
@@ -4869,6 +5921,9 @@ class _Emitter:
                 + self._align_if(True, f"{lv}.n")
                 + f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
             )
+        if k.kind == "bigreal":  # 15.1: an unconstrained length, then the contents octets
+            held = f"  if ({self._number(k, lv)} != P_OK) return P_E_VALUE;\n"
+            return held + self._octets_put(lv)
         if k.kind == "bigint":  # 12.2.6, 11.8: an unconstrained length (APER's aligned by
             # `_aligned_calls`, as every such length is), then the octets
             return f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\n" + self._octets_put(
@@ -4878,14 +5933,22 @@ class _Emitter:
             (low, high), ext = _value_bounds(k.asn1)
             out = []
             if ext:  # 13.1: one bit, then the root form inside the root, unconstrained outside
+                beyond = (
+                    self._int_beyond(k, f"(int64_t){lv}", "P_E_VALUE")
+                    + self._outside_bit("enc")
+                    + f"  st = P_put_svar(w, (int64_t){lv});\n  if (st != P_OK) return st;\n"
+                )
+                if k.ctype == "uint64_t":  # and no more than what is carried there
+                    out.append(f"  if ({lv} > (uint64_t)INT64_MAX) return P_E_LIMIT;\n")
+                if _no_value(low, high):
+                    return "".join(out) + beyond
                 out.append(
                     f"  if ({_root_test(f'(int64_t){lv}', low, high, k)}) {{\n"
                     f"    st = P_put(w, 0u, 1u);\n    if (st != P_OK) return st;\n"
                     + _indent(self._per_int_root(lv, low, high))
-                    + f"  }} else {{\n    st = P_put(w, 1u, 1u);\n"
-                    f"    if (st != P_OK) return st;\n"
-                    f"    st = P_put_svar(w, (int64_t){lv});\n"
-                    f"    if (st != P_OK) return st;\n  }}\n"
+                    + "  } else {\n"
+                    + _indent(beyond)
+                    + "  }\n"
                 )
                 return "".join(out)
             return self._int_check(k, lv) + self._per_int_root(lv, low, high)
@@ -4894,14 +5957,6 @@ class _Emitter:
     def _time_bits(self) -> int:
         """A time's VisibleString character: 7 bits, 8 under APER (X.691 30.5.2's power of two)."""
         return 8 if self.aligned else 7
-
-    def _str_counts(self, k: CType):
-        """UPER's SIZE for a string's CHARACTERS (X.691 30.5.6/30.5.7, via 11.9): (lb, ub) for the
-        length, and the root's own upper bound the count is held to."""
-        from .per import _size_bounds, _size_root
-
-        low, high, _ext = self._sizes(k)
-        return low, high, self._root_high(k)
 
     def _enc_str_uper(self, k: CType, lv: str) -> str:
         """X.691 30: a known-multiplier string's characters in `b` bits each -- renumbered into
@@ -4912,21 +5967,16 @@ class _Emitter:
 
         width, _fixed, bits, table, renumbered = _str_shape(k, self.aligned)
         u = int(k.asn1.universal)
-        out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + _str_check(
-            k, lv, "P_E_VALUE"
-        )
+        out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
         if width == 0:
-            return out + self._octets_put(lv)
+            return out + self._str_held(k, lv, "P_E_VALUE") + self._octets_put(lv)
+        out += _str_check(k, lv, "P_E_VALUE")
         both = self._ext_size(k, lv, "enc", self._enc_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
-        low, high, root_high = self._str_counts(k)
+        low, high, _ext = self._sizes(k)  # of its CHARACTERS (30.5.6, 30.5.7)
         count = f"({lv}.n / {width}u)"
-        tests = [f"{count} < {low}u"] if low else []
-        if root_high is not None:
-            tests.append(f"{count} > {root_high}u")
-        if tests:
-            out += f"  if ({' || '.join(tests)}) return P_E_VALUE;\n"
+        out += self._held_to(self._ends(k), count, "P_E_VALUE")
         if table is not None:
             sym = self._alpha_sym(table)
         else:
@@ -4946,7 +5996,7 @@ class _Emitter:
                     f"    if (!P_char_admitted({u}u, cp){member}) return P_E_VALUE;\n"
                     f"    st = P_put(w, cp, {bits}u);\n"
                 )
-            # one character in the alphabet has no bits, and is only held to it
+            # the one of an alphabet of one has no bits in UPER, and is only held to it
             return text + ("    if (st != P_OK) return st;\n" if bits else "")
 
         if high is None:  # 30.5.7 with 11.9.3.8: aligned in APER by each length's octets
@@ -4964,10 +6014,9 @@ class _Emitter:
             count, _each_char(count, code(f"{lv}.p")), f"{name}({{cur}}, {lv}.p, {count})"
         )
 
-    def _chars_get(self, lv: str, bits: int, width: int, decode, most) -> str:
+    def _chars_get(self, lv: str, bits: int, width: int, decode) -> str:
         """`_chars_put` read back: `decode(p)` holds the character whose `bits` bits are in `raw` to
-        its alphabet and puts it at `c` of `p`, in `width` octets. An alphabet of one character
-        takes no bits, so its count is held to the SIZE's `most` rather than to the input."""
+        its alphabet and puts it at `c` of `p`, in `width` octets."""
 
         def chars(into: str, count: str) -> str:
             return (
@@ -4980,14 +6029,9 @@ class _Emitter:
 
         t, n = self.t(), self.t()
 
-        def bound(count: str, before: str = "") -> str:
-            if bits:
-                return f"  if ({count} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
-            return f"  if ({count} > {most}u{before}) return P_E_MALFORMED;\n"
-
         name = self._chars_long(
             "get",
-            bound("units", f" - *n / {width}u")
+            self._chars_held("units", bits, "r")
             + f"  t = (uint8_t *)P_alloc(a, units, {width}u, 1u);\n  if (t == NULL) return P_E_LIMIT;\n"
             "  if (*p == NULL) *p = t;\n" + chars("t", "units") + f"  *n += units * {width}u;\n",
         )
@@ -4996,7 +6040,7 @@ class _Emitter:
             + _indent(
                 self._get_free(
                     n,
-                    bound(n) + f"  {{\n    uint8_t *{t} = NULL;\n"
+                    self._chars_held(n, bits) + f"  {{\n    uint8_t *{t} = NULL;\n"
                     f"    if ({n}) {{\n      {t} = (uint8_t *)P_alloc(a, {n}, {width}u, 1u);\n"
                     f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
                     + _indent(chars(t, n))
@@ -5007,6 +6051,13 @@ class _Emitter:
             + "  }\n"
         )
 
+    def _chars_held(self, count: str, bits: int, reader: str = "rin") -> str:
+        """`count` characters of `bits` bits each, held to the input left before any room is made for them;
+        those of an alphabet of one, which take none in UPER, to what one message may have."""
+        if bits:
+            return f"  if ({count} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
+        return self._claim(count, reader)
+
     def _dec_str_uper(self, k: CType, lv: str) -> str:
         from .per import characters_aligned
 
@@ -5014,16 +6065,11 @@ class _Emitter:
         u = int(k.asn1.universal)
         t = self.t()
         if width == 0:  # 30.6: copied, an unaligned field has no octet slice to point at
-            return self._octets_get(f"{lv}.p", f"{lv}.n") + _str_check(k, lv, "P_E_MALFORMED")
+            return self._octets_get(f"{lv}.p", f"{lv}.n") + self._str_held(k, lv, "P_E_MALFORMED")
         both = self._ext_size(k, lv, "dec", self._dec_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
-        low, high, root_high = self._str_counts(k)
-        if bits == 0 and root_high is None:
-            raise Asn1Error(
-                f"cgen: {k.asn1.name}'s alphabet has one character, so its characters take no "
-                f"bits and a count is not bounded by the input; this compiler refuses it"
-            )
+        low, high, _ext = self._sizes(k)
         sym = self._alpha_sym(table) if table is not None else None
         if renumbered:
             decode = (
@@ -5041,26 +6087,17 @@ class _Emitter:
             return "      uint32_t cp;\n" + decode + f"      P_cp_put({into}, c, {width}u, cp);\n"
 
         if high is None:  # 30.5.7 with 11.9.3.8: aligned in APER by each length's octets
-            cnt = f"({lv}.n / {width}u)"
-            tests = [f"{cnt} < {low}u"] if low else []
-            if root_high is not None:
-                tests.append(f"{cnt} > {root_high}u")
-            check = f"  if ({' || '.join(tests)}) return P_E_MALFORMED;\n" if tests else ""
-            return self._chars_get(lv, bits, width, put_cp, root_high) + check
+            check = self._held_to(self._ends(k), f"({lv}.n / {width}u)", "P_E_MALFORMED")
+            return self._chars_get(lv, bits, width, put_cp) + check
         cnt = f"{t}n"
         out = f"  {{\n    size_t {cnt} = 0, c;\n    uint8_t *{t} = NULL;\n"
         if low == high:
             out += f"    {cnt} = {high}u;\n"
         else:
             out += _indent(_indent(self._per_get_length(cnt, low, high)))
-        tests = [f"{cnt} < {low}u"] if low else []
-        if root_high is not None:
-            tests.append(f"{cnt} > {root_high}u")
-        if tests:
-            out += f"    if ({' || '.join(tests)}) return P_E_MALFORMED;\n"
+        out += _indent(self._held_to(self._ends(k), cnt, "P_E_MALFORMED"))
         out += _indent(self._ralign_if(characters_aligned(low, high, bits), cnt))
-        if bits:
-            out += f"    if ({cnt} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
+        out += _indent(self._chars_held(cnt, bits))
         return out + (
             f"    if ({cnt}) {{\n"
             f"      {t} = (uint8_t *)P_alloc(a, {cnt}, {width}u, 1u);\n"
@@ -5093,7 +6130,7 @@ class _Emitter:
         if k.kind == "bits":  # copied: an unaligned run has no octet slice to point at
             both = self._ext_size(k, lv, "dec", self._dec_prim_uper, f"{lv}.n")
             if both is not None:
-                return both + self._settled_check(k, lv)
+                return both + self._settled_check(k, lv, _sizes_of(k))
             low, high, _ext = self._sizes(k)
             if high is not None and low == high:
                 out = f"  {lv}.n = {high}u;\n" + self._ralign_if(high > 16)
@@ -5113,7 +6150,7 @@ class _Emitter:
                 f"    {lv}.p = {t};\n  }}\n"
             )
             if id(k) not in self._size_mode:
-                check += self._settled_check(k, lv)
+                check += self._settled_check(k, lv, _sizes_of(k))
             if out is None:
                 long = f"P_get_long_bits({{cur}}, a, &{lv}.p, &{lv}.n)"
                 return self._get_free(f"{lv}.n", run, long) + check
@@ -5129,10 +6166,11 @@ class _Emitter:
                     "      if (!P_char_admitted(26u, (uint32_t)raw)) return P_E_MALFORMED;\n"
                     f"      {into}[c] = (uint8_t)raw;\n"
                 ),
-                None,
             ) + _time_check(k, lv, "P_E_MALFORMED", self.basic)
         if k.kind == "oid":  # copied: an unaligned field has no octet slice to point at
             return self._octets_get(f"{lv}.p", f"{lv}.n") + _oid_check(k, lv, "P_E_MALFORMED")
+        if k.kind in _TIME_KINDS:  # X.691 32
+            return self._time_call("dec", k, lv)
         if k.kind == "real":  # X.691 15: copied, since an unaligned field has no octet slice
             c, n, d = self.t(), self.t(), self.t()
             return (
@@ -5150,7 +6188,6 @@ class _Emitter:
             )
         if k.kind == "enum":
             numbers = sorted(n for _name, n in k.asn1.enumeration)
-            width = (len(numbers) - 1).bit_length() if len(numbers) > 1 else 0
             out = [f"  {{\n    uint64_t {t} = 0;\n"]
             if k.extensible:  # 14.3: the bit first; an addition by its normally small index
                 additions = _enum_additions(k)
@@ -5166,8 +6203,7 @@ class _Emitter:
                     + "      default: return P_E_LIMIT; /* an enumerator a newer version added */\n"
                     "      }\n    } else {\n"
                 )
-            if width:
-                out.append(f"    st = P_get(r, {width}u, &{t});\n    if (st != P_OK) return st;\n")
+            out.append(_indent(self._index_get(t, len(numbers))))
             out.append(f"    switch ({t}) {{\n")
             for i, n in enumerate(numbers):
                 out.append(f"    case {i}u: {lv} = {_enum_literal(k, n)}; break;\n")
@@ -5177,13 +6213,19 @@ class _Emitter:
             out.append("  }\n")
             return "".join(out)
         if k.kind == "octfix":
-            if k.size >= 65536:  # 17.8 with 11.9.3.8, straight into the value's own octets
-                return self._ralign_if(True) + self._sync_call(
-                    f"P_get_long_into({{cur}}, {lv}.b, {k.size}u)", "dec"
+            bit = self._outside_bit("dec") if k.outside else ""
+            # A bit that is set announces another size, and no version has one.
+            if k.extensible and not k.outside:
+                x = self.t()
+                bit = (
+                    f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n    if (st != P_OK) return st;\n"
+                    f"    if ({x} != 0u) return P_E_MALFORMED;\n  }}\n"
                 )
-            return self._ralign_if(k.size > 2) + (
-                f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
-            )
+            if k.size >= 65536 or k.outside:  # 17.8, 11.9.3.8: straight into the value's own octets
+                long = self._sync_call(f"P_get_long_into({{cur}}, {lv}.b, {k.size}u)", "dec")
+                return bit + self._ralign_if(True) + long
+            get = f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            return bit + self._ralign_if(k.size > 2) + get
         if k.kind == "octvar":  # copied: an unaligned string has no octet slice to point at
             both = self._ext_size(k, lv, "dec", self._dec_prim_uper, f"{lv}.n")
             if both is not None:
@@ -5217,6 +6259,11 @@ class _Emitter:
                 + f"    {lv}.p = {t};\n  }}\n"
                 + self._size_check(k, lv, "P_E_MALFORMED")
             )
+        if k.kind == "bigreal":  # copied, as an unaligned octet string is
+            return (
+                self._octets_get(f"{lv}.p", f"{lv}.n")
+                + f"  st = {self._number(k, lv)};\n  if (st != P_OK) return st;\n"
+            )
         if k.kind == "bigint":  # copied, as an unaligned octet string is
             return (
                 self._octets_get(f"{lv}.p", f"{lv}.n")
@@ -5225,14 +6272,29 @@ class _Emitter:
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
             if ext:
-                u = self.t()
+                beyond = (
+                    f"  st = P_get_svar(r, &{t});\n  if (st != P_OK) return st;\n"
+                    + self._int_beyond(k, t, "P_E_MALFORMED")
+                )
+                if _no_value(low, high):
+                    return (
+                        self._outside_bit("dec")
+                        + f"  {{\n    int64_t {t};\n"
+                        + _indent(beyond)
+                        + f"    {lv} = ({k.ctype}){t};\n  }}\n"
+                    )
+                u, past = self.t(), ""
+                # A greatest without a least gives the root's form no width (13.2.4).
+                if low is None and high is not None:
+                    past = f"  if ({lv} > {_c_int(high)}) return P_E_MALFORMED;\n"
                 return (
                     f"  {{\n    uint64_t {u};\n    st = P_get(r, 1u, &{u});\n"
                     f"    if (st != P_OK) return st;\n    if ({u} == 0u) {{\n"
                     + _indent(_indent(self._per_int_root_dec(k, lv, low, high)))
+                    + _indent(_indent(past))
                     + f"    }} else {{\n      int64_t {t};\n"
-                    f"      st = P_get_svar(r, &{t});\n      if (st != P_OK) return st;\n"
-                    f"      /* inside the root a value MUST take the root form */\n"
+                    + _indent(_indent(beyond))
+                    + f"      /* inside the root a value MUST take the root form */\n"
                     f"      if ({_root_test(t, low, high, k)}) return P_E_MALFORMED;\n"
                     f"      {lv} = ({k.ctype}){t};\n    }}\n  }}\n"
                 )
@@ -5285,7 +6347,7 @@ class _Emitter:
     def _enc_prim_byte(self, k: CType, lv: str) -> str:
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits", "real", "bigint"):
+        if k.kind in _BEYOND_A_BYTE_RULE:
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -5325,7 +6387,7 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits", "real", "bigint"):
+        if k.kind in _BEYOND_A_BYTE_RULE:
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -5368,12 +6430,50 @@ class _Emitter:
 
     # checks -----------------------------------------------------------------------------------
 
+    def _str_held(self, k: CType, lv: str, status: str, sized: bool = False) -> str:
+        """A string's contents octets held to its type (`_str_check`), and to the SIZE and the alphabet of its
+        constraint, as PER holds a known-multiplier string to them: `sized` where the caller holds it to the one
+        size it has."""
+        from .constraints import type_alphabet
+
+        u = int(k.asn1.universal)
+        width = _CGEN_STRINGS[u] or int(u not in _UTF8_STRINGS)  # no other type is UTF-8
+        low, high = ends = (0, None) if sized else self._ends(k)
+        out = _str_check(k, lv, status)
+        if width:
+            out += self._held_to(ends, f"{lv}.n" if width == 1 else f"({lv}.n / {width}u)", status)
+        elif low or high is not None:
+            most = "SIZE_MAX" if high is None else f"{high}u"
+            out += f"  if (!P_utf8_held({lv}.p, {lv}.n, {low}u, {most})) return {status};\n"
+        letters = type_alphabet(u, k.asn1.constraint)
+        if letters is not None:
+            table = f"{self._alpha_sym(tuple(sorted(map(ord, letters))))}, {len(letters)}u"
+            out += f"  if (!P_str_among({lv}.p, {lv}.n, {width}u, {table})) return {status};\n"
+        return out
+
+    def _number(self, k: CType, lv: str) -> str:
+        """The C call that holds the octets `lv` to X.690 11.3's spelling and to `k`'s constraint."""
+        if k.seen is None:
+            return f"P_number_ok({lv}.p, {lv}.n)"
+        numbers = self.__dict__.setdefault("_numbers", {})
+        sym = numbers.setdefault(k.seen, f"{self.P}{self.rname}_real{len(numbers)}")
+        return f"P_number_in({lv}.p, {lv}.n, &{sym})"
+
     def _enum_check(self, k: CType, lv: str, status: str = "P_E_VALUE") -> str:
         numbers = sorted(n for _name, n in k.asn1.enumeration)
-        if numbers == list(range(len(numbers))) and k.ctype != "int64_t":
-            return f"  if ({lv} >= {len(numbers)}u) return {status};\n"
+        if numbers == list(range(len(numbers))):
+            return f"  if ({_enum_word(k, lv)} >= {len(numbers)}u) return {status};\n"
+        if len(numbers) > _FEW:
+            return f"  if ({self._enum_found(numbers, lv)} < 0) return {status};\n"
         cases = " && ".join(f"{lv} != {_enum_literal(k, n)}" for n in numbers)
         return f"  if ({cases}) return {status};\n"
+
+    def _enum_found(self, numbers: list[int], lv: str) -> str:
+        """C for the place of `lv` among `numbers`, or -1: an enumeration of more than a few is a table,
+        written once per file and rule."""
+        tables = self.__dict__.setdefault("_enums", {})
+        sym = tables.setdefault(tuple(numbers), f"{self.P}{self.rname}_enum{len(tables)}")
+        return f"P_enum_index({sym}, {len(numbers)}u, (int64_t){lv})"
 
     @staticmethod
     def _nsmall_get(t: str) -> str:
@@ -5391,17 +6491,21 @@ class _Emitter:
 
     def _enum_in(self, k: CType, numbers: list[int], lv: str) -> str:
         """C true when `lv` is one of the root's `numbers` (`_enum_check`'s test, the other way)."""
-        if numbers == list(range(len(numbers))) and k.ctype != "int64_t":
-            return f"{lv} < {len(numbers)}u"
+        if numbers == list(range(len(numbers))):
+            return f"{_enum_word(k, lv)} < {len(numbers)}u"
+        if len(numbers) > _FEW:
+            return f"{self._enum_found(numbers, lv)} >= 0"
         return " || ".join(f"{lv} == {_enum_literal(k, n)}" for n in numbers)
 
-    def _enum_index_expr(self, numbers: list[int], lv: str, k: CType | None = None) -> str:
-        if numbers == list(range(len(numbers))) and (k is None or k.ctype != "int64_t"):
+    def _enum_index_expr(self, k: CType, numbers: list[int], lv: str, none: str = "0u") -> str:
+        """C for the place of `lv` among `numbers`, `none` for one that is not there."""
+        if numbers == list(range(len(numbers))) and none == "0u":
             return lv
-        expr = "0u"
+        if len(numbers) > _FEW:
+            return self._enum_found(numbers, lv)
+        expr = none
         for i, n in reversed(list(enumerate(numbers))):
-            literal = _enum_literal(k, n) if k is not None else f"{n}u"
-            expr = f"({lv} == {literal} ? {i}u : {expr})"
+            expr = f"({lv} == {_enum_literal(k, n)} ? {i}u : {expr})"
         return expr
 
     def _int_check(self, k: CType, lv: str, status: str = "P_E_VALUE") -> str:
@@ -5426,6 +6530,15 @@ class _Emitter:
             return ""
         return f"  if ({' || '.join(tests)}) return {status};\n"
 
+    def _int_beyond(self, k: CType, t: str, status: str) -> str:
+        """An `int64_t` that is not in the root of an extensible INTEGER, held to the type that the constraint with
+        the marker is applied to: `INTEGER (0..255) (3, ...)` has no number past 255 in any version (X.680 50.7),
+        and is a `uint8_t`."""
+        low, high = k.asn1.constraint.value_bounds()
+        tests = [f"{t} < {_c_int(low)}"] if low is not None and low > -(1 << 63) else []
+        tests += [f"{t} > {_c_int(high)}"] if high is not None and high < (1 << 63) - 1 else []
+        return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
+
     def _int_range_from(self, k: CType, t: str, *, signed: bool, offset: int = 0) -> str:
         """After a variable-size read: the value must fit the C type (else LIMIT)."""
         lo, hi = _ctype_range(k.ctype)
@@ -5442,30 +6555,33 @@ class _Emitter:
         return ""
 
     # a BIT STRING with a NamedBitList: the one value its trailing 0 bits leave it, at the least
-    # SIZE that carries it (X.680 22.7, X.691 16.2, 16.3; schema.settled_bits) -------------------
+    # size that carries it (X.680 22.7, X.691 16.2, 16.3, X.696 31.6; schema.settled_bits) -------
 
-    def _settle(self, k: CType, lv: str, gen) -> str:
-        """`gen(k, s)` for `s`, a view of the caller's `lv` at that size. Only `s.n` can pass the
-        bits `lv` holds, and then what writes `s` writes 0 bits after them (`_bits_have`)."""
+    def _settle(self, k: CType, lv: str, gen, runs: tuple) -> str:
+        """`gen(k, s)` for `s`, a view of the caller's `lv` at the least size of `runs`. Only `s.n` can pass
+        the bits `lv` holds, and then what writes `s` writes 0 bits after them (`_bits_have`)."""
         s = self.t()
-        self._settled[s] = f"{lv}.n" if any(low for low, _ in _sizes_of(k)) else None
+        self._settled[s] = f"{lv}.n" if any(low for low, _ in runs) else None
         return (
             _bits_check(lv)
             + f"  {{\n    {self.P}bits {s};\n    {s}.p = {lv}.p;\n"
             + f"    {s}.n = P_bits_trim({lv}.p, {lv}.n);\n"
-            + _indent(_least_size(k, f"{s}.n"))
+            + _indent(_least_size(runs, f"{s}.n"))
             + _indent(gen(k, s))
             + "  }\n"
         )
 
-    def _settled_check(self, k: CType, lv: str) -> str:
-        """A canonical decoder reads that one size and no other (X.691 16.2, 16.3). One of BASIC-PER reads
-        the others too, as the one value."""
+    def _settled_check(self, k: CType, lv: str, runs: tuple) -> str:
+        """A canonical decoder reads that one size of `runs` and no other. One of BASIC-PER reads the others too,
+        as the one value. What the caller has is of the type's own sizes, whatever was sent, but for what another
+        version of the type sends in PER (`_versions_check`)."""
         from .per import _size_bounds
 
-        runs = _sizes_of(k)
-        fixed = len(runs) == 1 and runs[0][0] == runs[0][1] and not _size_bounds(k.asn1)[2]
-        if fixed or not k.asn1.named_bits:  # one size, and it was read
+        if not k.asn1.named_bits:
+            return ""
+        if self.per and _size_bounds(k.asn1)[2]:
+            return self._versions_check(k, lv)
+        if len(runs) == 1 and runs[0][0] == runs[0][1]:  # one size, and it was read
             return ""
         t = self.t()
         other = "return P_E_MALFORMED;"
@@ -5474,10 +6590,52 @@ class _Emitter:
                 "{\n      if (!rin->basic) return P_E_MALFORMED;\n"
                 f"      st = P_bits_resize(a, &{lv}, {t});\n      if (st != P_OK) return st;\n    }}"
             )
+        sent, own = _least_size(runs, t), _least_size(_sizes_of(k), t)
+        if own != sent:
+            own += f"  st = P_bits_resize(a, &{lv}, {t});\n  if (st != P_OK) return st;\n"
         return (
             f"  {{\n    size_t {t} = P_bits_trim({lv}.p, {lv}.n);\n"
-            + _indent(_least_size(k, t))
-            + f"    if ({t} != {lv}.n) {other}\n  }}\n"
+            + _indent(sent)
+            + f"    if ({t} != {lv}.n) {other}\n"
+            + ("" if own == sent else _indent(own))
+            + "  }\n"
+        )
+
+    def _versions_check(self, k: CType, lv: str) -> str:
+        """The same of a SIZE with a marker in PER, by `per._of_a_version`: the least size of the sender's version, whose
+        additions may be others than ours. The caller has the bits that came where a version sends them."""
+        from .constraints import size_ranges
+
+        root = size_ranges(k.asn1.constraint, additions=False)
+        more = size_ranges(k.asn1.constraint)[len(root) :]
+        if not (root or more):
+            return ""
+        need, s, fewer = self.t(), self.t(), self.t()
+
+        def fewer_of(runs: tuple) -> str:
+            tops = [high for _, high in runs]
+            held = "" if None in tops else f"{need} <= {max(tops)}u && "
+            return (
+                f"  {s} = {need};\n{_least_size(runs, s)}  if ({held}{s} < {lv}.n) {fewer} = 1;\n"
+            )
+
+        out = fewer_of(root) if root else ""
+        if more:  # a size that is none of ours is of a later version, and that has all of ours
+            ours = " || ".join(f"({self._within(run, f'{lv}.n')})" for run in (*root, *more))
+            out += f"  if (!({ours})) {{\n{_indent(fewer_of(more))}  }}\n"
+        other = "return P_E_MALFORMED;"
+        if self.basic:
+            other = (
+                f"{{\n    if (!rin->basic) return P_E_MALFORMED;\n    {s} = {need};\n"
+                + _indent(_least_size((*root, *more), s))
+                + f"    st = P_bits_resize(a, &{lv}, {s});\n    if (st != P_OK) return st;\n  }}"
+            )
+        return (
+            f"  {{\n    const size_t {need} = P_bits_trim({lv}.p, {lv}.n);\n    size_t {s};\n"
+            f"    int {fewer} = 0;\n"
+            + _indent(out)
+            + _indent(f"  if ({fewer}) {other}\n")
+            + "  }\n"
         )
 
     def _bits_check(self, lv: str) -> str:
@@ -5497,16 +6655,7 @@ class _Emitter:
         return f"if ({octets}) memcpy(w->p, {lv}.p, {octets})"
 
     def _size_check(self, k: CType, lv: str, status: str) -> str:
-        low, _high, ext = self._sizes(k)
-        if ext:
-            return ""
-        high = self._root_high(k)  # the SIZE's own bound, not §11.9's (None at or past 64K)
-        tests = []
-        if low:
-            tests.append(f"{lv}.n < {low}u")
-        if high is not None:
-            tests.append(f"{lv}.n > {high}u")
-        return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
+        return self._held_to(self._ends(k), f"{lv}.n", status)
 
 
 #: The C types a typed sink may be (IF-5c).
@@ -5552,17 +6701,36 @@ def _default_eq(emitter: "_Emitter", m: CMember, lv: str) -> str:
     default = _default_sym(m, emitter.rule)
     if m.kind.kind == "bool":
         return f"(({lv}) != 0u) == (({default}) != 0u)"
-    return _eq_member(emitter.m, m, lv, default)
+    return _eq_member(emitter.m, m, lv, default) or "1"  # a NULL, which has one value
+
+
+def _to_default(m: CMember, rule) -> str:
+    """C that gives a decoder's `v` the DEFAULT of `m`: nothing for a NULL, of which the struct holds
+    nothing."""
+    return "" if m.kind.kind == "null" else f"  v->{m.field} = {_default_sym(m, rule)};\n"
+
+
+def _to_told(m: CMember) -> str:
+    """C that gives a decoder's `v` the DEFAULT of `m` that the components beside it tell, `d`'s."""
+    fields = [f"has_{m.field}", m.field] + ([f"{m.field}_sel"] if m.keys else [])
+    fields += [f"{m.field}_val"] if any(t is not None for t in m.contained) else []
+    return "".join(f"      v->{f} = d->{f};\n" for f in fields)
 
 
 def _oid_check(k: CType, lv: str, status: str) -> str:
-    """The contents octets held to X.690 8.19.2/8.20.2 as the oracle reads them (`P_oid_ok`)."""
-    return f"  if (!P_oid_ok({lv}.p, {lv}.n)) return {status};\n"
+    """The contents octets held to X.690 8.19 to 8.22 as the oracle reads them (`P_oid_ok`, `P_iri_ok`)."""
+    if k.asn1.universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
+        return f"  if (!P_oid_ok({lv}.p, {lv}.n)) return {status};\n"
+    root = int(k.asn1.universal == Universal.OID_IRI)
+    return (
+        f"  if ({lv}.p == NULL || !bcir_utf8_valid({lv}.p, {lv}.n) || !P_iri_ok({lv}.p, {lv}.n, {root}))"
+        f" return {status};\n"
+    )
 
 
 def _value_octets(k: CType, value) -> bytes:
     """A Python value of a variable-octets kind as the octets its C value holds."""
-    from .values import canonical_time, encode_string
+    from .values import canonical_time, encode_real, encode_string
 
     if k.kind == "octvar":
         return bytes(value)
@@ -5570,6 +6738,8 @@ def _value_octets(k: CType, value) -> bytes:
         return int(value).to_bytes(
             max(1, (int(value) + (int(value) < 0)).bit_length() // 8 + 1), "big", signed=True
         )
+    if k.kind == "bigreal":
+        return encode_real(value)
     if k.kind == "oid":
         return _oid_octets(k, value)
     if k.kind == "str":
@@ -5661,13 +6831,20 @@ def _time_loose(k: CType, lv: str, status: str) -> str:
     )
 
 
-def _oid_octets(k: CType, value) -> bytes:
-    """A Python OBJECT IDENTIFIER or RELATIVE-OID value as the contents octets cgen's C carries."""
-    from .values import encode_oid, encode_relative_oid
+def _year_ranges(kind) -> list[tuple]:
+    """The least and the greatest year of each alternative of PER's CHOICE (X.691 32.2.3); None and None for the
+    last, which has the rest."""
+    from .per import _value_bounds
 
-    if k.asn1.universal == Universal.RELATIVE_OID:
-        return encode_relative_oid(value)
-    return encode_oid(value)
+    return [_value_bounds(one.type)[0] for one in kind.alternatives]
+
+
+def _oid_octets(k: CType, value) -> bytes:
+    """A Python OBJECT IDENTIFIER, RELATIVE-OID or IRI as the contents octets cgen's C carries. The text of
+    an IRI is taken as it is, for an encoder to refuse."""
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    return CONTENTS_CODECS[k.asn1.universal][0](value)
 
 
 def _byte_rule_width(k: CType):
@@ -5695,6 +6872,53 @@ def _ctype_range(ctype: str) -> tuple[int, int]:
     if ctype.startswith("u"):
         return 0, (1 << bits) - 1
     return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+
+
+def _number_of(sym: str, seen) -> str:
+    """The C constant `sym` (`P_number_of`) of what a REAL's constraint lets through, `seen`."""
+    from .values import integer_text
+
+    parts, ends = [], {}
+
+    def extent(value: int) -> str:
+        if value not in ends:
+            bits = value.bit_length()
+            top = value >> (bits - 64) if bits > 64 else value << (64 - bits)
+            more = int(bits > 64 and value & ((1 << (bits - 64)) - 1) != 0)
+            text = integer_text(value) if bases & 2 else ""
+            ends[value] = f"&{sym}_{len(ends)}"
+            parts.append(
+                f"static const P_extent {ends[value][1:]} = "
+                f'{{{bits}u, {top}ULL, {more}, "{text}", {len(text)}u}};\n'
+            )
+        return ends[value]
+
+    low, high = seen.mantissa
+    bases = sum(bit for base, bit in ((2, 1), (10, 2)) if seen.base[0] <= base <= seen.base[1])
+    signs = []  # each sign's bases, and the least and the most of its mantissas without it
+    for least, most in (
+        (low, high),
+        (None if high is None else -high, None if low is None else -low),
+    ):
+        some = seen.numbers and (most is None or most > 0)
+        signs.append(
+            (
+                f"{bases if some else 0}u",
+                "NULL" if not some or least is None or least <= 1 else extent(least),
+                "NULL" if not some or most is None else extent(most),
+            )
+        )
+    held = sum(bit for key, bit in _REAL_HELD.items() if key in seen.specials)
+    # An exponent of a value here is within 10^17 of zero, so a bound past 2^62 is as good as one there.
+    far = 1 << 62
+    elo, ehi = (
+        default if end is None else max(-far, min(far, end))
+        for end, default in zip(seen.exponent, (-far, far))
+    )
+    fields = ", ".join(f"{{{', '.join(each)}}}" for each in zip(*signs))
+    return "".join(parts) + (
+        f"static const P_number_of {sym} = {{{held}u, {fields}, {_c_int(elo)}, {_c_int(ehi)}}};"
+    )
 
 
 def _c_int(value: int) -> str:
@@ -5733,6 +6957,11 @@ def _bit_chunks(bits: list) -> list[list]:
     return [bits[i : i + _BITS_PER_CALL] for i in range(0, len(bits), _BITS_PER_CALL)]
 
 
+def _no_value(low, high) -> bool:
+    """Whether `low` to `high`, the bounds of a root, hold nothing, as those of `(3 ^ 4, ..., 3)` do."""
+    return low is not None and high is not None and low > high
+
+
 def _root_test(var: str, low, high, k: "CType") -> str:
     """The C test that `var`, an `int64_t`, lies in an extensible INTEGER's root (X.691 13.1).
 
@@ -5768,10 +6997,22 @@ def _type_decls(model: CModel) -> str:
         f"typedef struct {{ const uint8_t *p; size_t n; }} {P}bits; /* n: bits */\n",
         f"typedef struct {{ uint8_t *base; size_t cap; size_t used; }} {P}arena;\n",
     ]
+    held = {c.kind for c in model.held()}
+    for time in _TIMES.values():  # a DATE-TIME has the other two in it
+        if time.name in held or "date_time" in held:
+            out.append(f"typedef struct {{ {time.members.replace('{P}', P)} }} {P}{time.name};\n")
+    if "duration" in held:
+        out.append(
+            "/* A DURATION: the elements that it has, and as many digits behind the stop of the last of them as\n"
+            f" * `number_of_digits` says, 0 where there is no stop. */\ntypedef struct {{\n"
+            f"  uint8_t {_elements('has_@', ', ')};\n  uint64_t {', '.join(DURATION_ELEMENTS)};\n"
+            f"  uint64_t number_of_digits, fractional_value;\n}} {P}duration;\n"
+        )
     for c in model.structs():
         out.append(f"typedef struct {P}{c.cname} {P}{c.cname};\n")
+    constants: set[str] = set()
     for c in model.structs():
-        out.append(_struct_def(model, c))
+        out.append(_struct_def(model, c, constants))
     return "".join(out)
 
 
@@ -5783,31 +7024,32 @@ def _member_decl(model: CModel, m: CMember) -> str:
     if k.kind in ("seq", "choice", "seqof", "octfix"):
         star = "*" if m.pointer else ""
         return f"{P}{k.cname} {star}{m.field};"
-    if k.kind in ("octvar", "oid", "str", "time", "bigint"):
+    if k.kind in _AS_OCTETS:
         return f"{P}octets {m.field};"
     if k.kind == "bits":
         return f"{P}bits {m.field};"
     return f"{k.ctype} {m.field};"
 
 
-def _struct_def(model: CModel, c: CType) -> str:
+def _struct_def(model: CModel, c: CType, constants: set[str]) -> str:
+    """The struct of `c`, behind its constants. `constants` are the names of those that the file has, for
+    `a-b` of the CHOICE `S-c` and `b` of the CHOICE `S-c-a` would have one."""
     P = model.prefix
+
+    def constant(name: str, value: int) -> str:
+        name = f"{P.upper()}{c.cname}_{name}"
+        while name in constants:
+            name += "_"
+        constants.add(name)
+        return f"#define {name} {value}u\n"
+
     if c.kind == "octfix":
-        return f"struct {P}{c.cname} {{ uint8_t b[{c.size}]; }};\n"
+        unused = "" if c.size else " /* C has no array of none */"
+        return f"struct {P}{c.cname} {{ uint8_t b[{c.size or 1}];{unused} }};\n"
+    if c.counted:
+        return f"struct {P}{c.cname} {{ size_t n; }};\n"
     if c.kind == "seqof":
-        elem = c.element
-        k = elem.kind
-        if k.kind in ("seq", "choice", "seqof", "octfix"):
-            et = f"{P}{k.cname}"
-        elif k.kind in ("octvar", "oid", "str", "time", "bigint"):
-            et = f"{P}octets"
-        elif k.kind == "bits":
-            et = f"{P}bits"
-        elif k.kind == "null":
-            raise Asn1Error(f"cgen: {c.cname} is a SEQUENCE OF NULL")
-        else:
-            et = k.ctype
-        return f"struct {P}{c.cname} {{ size_t n; {et} *v; }};\n"
+        return f"struct {P}{c.cname} {{ size_t n; {_member_ctype(model, c.element)} *v; }};\n"
     if c.kind == "seq":
         lines = []
         consts = []
@@ -5825,14 +7067,12 @@ def _struct_def(model: CModel, c: CType) -> str:
                     lines.append(f"  union {{ {alts} }} {m.field}_val;")
                 for sel, t in enumerate(m.contained, 1):
                     name = t.cname if t is not None else "NULL_"
-                    consts.append(f"#define {P.upper()}{c.cname}_{m.field}_{name} {sel}u\n")
+                    consts.append(constant(f"{m.field}_{name}", sel))
         if not lines:
             lines.append("  uint8_t empty_;")
         return "".join(consts) + f"struct {P}{c.cname} {{\n" + "\n".join(lines) + "\n};\n"
     if c.kind == "choice":
-        consts = "".join(
-            f"#define {P.upper()}{c.cname}_{m.field} {i}u\n" for i, m in enumerate(c.members)
-        )
+        consts = "".join(constant(m.field, i) for i, m in enumerate(c.members))
         lines = [f"    {d}" for d in (_member_decl(model, m) for m in c.members) if d]
         if not lines:
             lines.append("    uint8_t empty_;")
@@ -5876,6 +7116,8 @@ def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
                 cond = _eq_member(model, m, f"x->u.{m.field}", f"y->u.{m.field}")
                 body.append(f"  case {i}u: return {cond or '1'};\n")
             body.append("  default: return 0;\n  }\n")
+        elif c.counted:
+            body.append("  if (x->n != y->n) return 0;\n")
         else:
             cond = _eq_member(model, c.element, "x->v[i]", "y->v[i]")
             body.append(
@@ -5892,6 +7134,8 @@ def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
                     f"      if ({own}) a++;\n      if ({other}) b++;\n    }}\n"
                     "    if (a != b) return 0;\n  }\n"
                 )
+        if not body:  # every value of it is one
+            body.append("  (void)x;\n  (void)y;\n")
         out.append(
             f"{lead} {P}eq_{c.cname}(const {P}{c.cname} *x, const {P}{c.cname} *y) "
             f"{{\n" + "".join(body) + "  return 1;\n}\n"
@@ -5919,12 +7163,50 @@ def _eq_contained(model: CModel, m: CMember, octets: str) -> str:
     )
 
 
+def _contents(kind):
+    """Each contents constraint that the type `kind` has: the string it is on, the type that this contains and the
+    rules it names. That is `kind` itself, or by an inner type constraint a string in it (X.680 51.8)."""
+    from .constraints import Containing, WithComponent, WithComponents, parts_of
+    from .schema import (
+        Choice,
+        Primitive,
+        Sequence,
+        SequenceOf,
+        Set,
+        SetOf,
+        flat_components,
+        resolve,
+    )
+
+    if isinstance(kind, Primitive) and kind.contains is not None:
+        yield kind, kind.contains, kind.encoded_by
+    todo = [(kind, kind.constraint)] if getattr(kind, "constraint", None) is not None else []
+    while todo:
+        on, held = todo.pop()
+        on = resolve(on)
+        if isinstance(held, Containing):
+            if isinstance(on, Primitive) and held.type is not None:
+                yield on, held.type, held.encoded_by
+        elif isinstance(held, WithComponents) and isinstance(on, (Sequence, Set, Choice)):
+            parts = on.alternatives if isinstance(on, Choice) else on.components
+            types = {part.name: part.type for part in flat_components(parts)}
+            todo += [
+                (types[name], inner)
+                for name, inner, _word in held.components
+                if inner is not None and name in types
+            ]
+        elif isinstance(held, WithComponent) and isinstance(on, (SequenceOf, SetOf)):
+            todo.append((on.element, held.inner))
+        elif held is not None:
+            todo += [(on, part) for part in parts_of(held)]
+
+
 def _member_ctype(model: CModel, m: CMember) -> str:
     """Member `m`'s C type as a declaration spells it (the emitter's `_ctype_decl`)."""
     k = m.kind
     if k.kind in ("seq", "choice", "seqof", "octfix"):
         return f"{model.prefix}{k.cname}"
-    if k.kind in ("octvar", "oid", "str", "time", "bigint"):
+    if k.kind in _AS_OCTETS:
         return f"{model.prefix}octets"
     if k.kind == "bits":
         return f"{model.prefix}bits"
@@ -5954,14 +7236,9 @@ def _default_constants(model: CModel, equality: bool, rules) -> str:
     if not model._defaults:
         return ""
 
-    class _Writer(ValueWriter):
-        def _sym(self) -> str:
-            self._n += 1
-            return f"{self.m.prefix}dfl{self._n}"
-
-    writer = _Writer(model)
+    writer = _DefaultWriter(model, None, f"{model.prefix}dfl")
     consts = []
-    for m in model._defaults:
+    for m in (m for m in model._defaults if m.default and m.kind.kind != "null"):
         for rule in rules[:1] if m.default_in is None else rules:
             writer.rule = rule
             writer.resolves = rule != "der"  # as the decoders do: DER's leaves the octets
@@ -5973,9 +7250,51 @@ def _default_constants(model: CModel, equality: bool, rules) -> str:
     needs: dict = {}
     for m in model._defaults:
         _struct_closure(m.kind, needs)
+        for t in m.contained if m.told_by else ():
+            if t is not None:
+                _struct_closure(t, needs)
     if needs and not equality:
         text += _eq_functions(model, only=needs, static=True)
+    for c in model.structs():
+        for m in (m for m in c.members if m.told_by):
+            text += "".join(_told_constants(model, c, m, rule) for rule in rules)
     return text
+
+
+def _told_constants(model: CModel, c: CType, m: CMember, rule) -> str:
+    """The DEFAULT of `m`, a member of `c`, that the components beside it tell the type of, as `rule` has
+    it: a constant for each key that it is a value by, the function `<sym>` that finds the one for `v`, NULL
+    where there is none, and `<sym>_at`, whether `v` is at it."""
+    sym, T = _default_sym(m, rule), f"{model.prefix}{c.cname}"
+
+    writer = _DefaultWriter(model, rule, f"{sym}_v")
+    held = CMember("v", CType("seq", c.asn1, members=[m]))
+    out, tests = [], []
+    # Of DER's codec, which resolves nothing, the DEFAULT is the schema's octets by every key.
+    for key in m.told_keys if rule != "der" else ((),):
+        beside = {g.name: value for g, value in zip(m.told_by, key)}
+        value = _told_default(m, rule, beside)
+        if m.name not in value:
+            continue
+        held.kind.members = [*m.told_by[: len(key)], m]
+        name = f"{sym}_{len(tests)}"
+        out.append(f"static const {T} {name} = {writer._init(held, {**beside, **value})};\n")
+        test = [f"v->has_{g.field}" for g in m.told_by[: len(key)] if g.optional]
+        test += [f"v->{g.field} == {_c_int(value)}" for g, value in zip(m.told_by, key)]
+        tests.append((" && ".join(test), name))
+    found = "".join(f"  {f'if ({test}) ' if test else ''}return &{name};\n" for test, name in tests)
+    if not any(test for test, _ in tests):
+        found = "  (void)v;\n" + found
+    if all(test for test, _ in tests):  # none of them is the DEFAULT by every key
+        found += "  return NULL;\n"
+    same = _eq_member(model, m, f"x->{m.field}", f"y->{m.field}")
+    same = _eq_contained(model, m, same) if m.keys else same
+    return (
+        "".join(writer.decls + out)
+        + f"static const {T} *{sym}(const {T} *v) {{\n{found}}}\n"
+        + f"static int {sym}_at(const {T} *x) {{\n  const {T} *y = {sym}(x);\n"
+        + f"  return y != NULL && ({same});\n}}\n"
+    )
 
 
 def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
@@ -5985,8 +7304,12 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         return ""
     if k.kind == "octfix":
         return f"memcmp({a}.b, {b}.b, {k.size}) == 0"
-    if k.kind in ("octvar", "oid", "str", "time", "bigint"):
+    if k.kind in _AS_OCTETS:
         return f"{a}.n == {b}.n && ({a}.n == 0u || memcmp({a}.p, {b}.p, {a}.n) == 0)"
+    if k.kind in _TIME_OF:
+        return " && ".join(f"{a}.{n} == {b}.{n}" for n, _digits in _TIME_OF[k.kind].numbers)
+    if k.kind == "duration":
+        return f"P_duration_same(&{a}, &{b})"
     if k.kind == "real":
         return f"P_real_same({a}, {b})"
     if k.kind == "bits" and k.asn1.named_bits:
@@ -6015,6 +7338,8 @@ class ValueWriter:
 
     #: Whether `<name>.resolved` in a value, which a decoder puts there, names the contained value too.
     resolves = False
+    #: What points to no octets.
+    nothing = "NULL"
 
     def __init__(self, model: CModel, rule=None):
         self.m = model
@@ -6066,10 +7391,15 @@ class ValueWriter:
             return f"&{sym}"
         if k.kind == "seq":
             parts = []
+            for mm in k.members:  # what is left out has its DEFAULT, as a decoder gives it
+                if mm.told_by and mm.name not in value:
+                    value = {**value, **_told_default(mm, self.rule, value)}
             for mm in k.members:
                 if mm.optional:
                     parts.append(f".has_{mm.field} = {1 if mm.name in value else 0}")
-                held = value[mm.name] if mm.name in value else _default_value(mm, self.rule)
+                held = value.get(mm.name)
+                if mm.default and mm.name not in value:
+                    held = _default_value(mm, self.rule)
                 if isinstance(held, Contained) and mm.keys:
                     parts += self._contained(mm, value, held.value)
                 elif (mm.name in value or mm.default) and mm.kind.kind != "null":
@@ -6084,12 +7414,14 @@ class ValueWriter:
             if mm.kind.kind == "null":
                 return f"{{.tag = {index}u}}"
             return f"{{.tag = {index}u, .u.{mm.field} = {self._init(mm, inner)}}}"
+        if k.counted:
+            return f"{{{len(value)}u}}"
         if k.kind == "seqof":
             items = list(value)
             if not items:
                 return "{0, NULL}"
             sym = self._sym()
-            et = _struct_def(self.m, k).split("{ size_t n; ")[1].split(" *v;")[0]
+            et = _member_ctype(self.m, k.element)
             body = ", ".join(self._init(k.element, item) for item in items)
             self.decls.append(f"static {et} {sym}[] = {{{body}}};\n")
             return f"{{{len(items)}u, {sym}}}"
@@ -6097,25 +7429,42 @@ class ValueWriter:
             data = bytes(value)
             if len(data) != k.size:  # C fills what an array is not given with zeros
                 raise Asn1Error(f"cgen: {m.name} has {k.size} octets, not {len(data)}")
-            return "{{" + ", ".join(f"0x{b:02x}" for b in data) + "}}"
+            return "{{" + (", ".join(f"0x{b:02x}" for b in data) or "0") + "}}"
         if k.kind == "bits":
             data = bytes(value.octets)
             if not data:
-                return "{NULL, 0u}"
+                return f"{{{self.nothing}, 0u}}"
             sym = self._sym()
             self.decls.append(
                 f"static const uint8_t {sym}[] = {{{', '.join(f'0x{b:02x}' for b in data)}}};\n"
             )
             return f"{{{sym}, {value.bit_length}u}}"
-        if k.kind in ("octvar", "oid", "str", "time", "bigint"):
+        if k.kind in _AS_OCTETS:
             data = _value_octets(k, value)
             if not data:
-                return "{NULL, 0u}"
+                return f"{{{self.nothing}, 0u}}"
             sym = self._sym()
             self.decls.append(
                 f"static const uint8_t {sym}[] = {{{', '.join(f'0x{b:02x}' for b in data)}}};\n"
             )
             return f"{{{sym}, {len(data)}u}}"
+        if k.kind in _TIME_OF:
+            time, numbers = _TIME_OF[k.kind], [int(n) for n in re.findall("[0-9]+", value)]
+            if len(numbers) != len(time.numbers) or time.notation.format(*numbers) != value:
+                raise Asn1Error(f"cgen: {m.name} is {value!a}, which is no notation of its type")
+            of = dict(zip((n for n, _digits in time.numbers), numbers))
+            return "{" + ", ".join(f".{n} = {v}u" for n, v in of.items()) + "}"
+        if k.kind == "duration":
+            # As a decoder gives it, which a DEFAULT is for one that is not there: no zero element but the last.
+            parts = duration_parts(canonical_time(Universal.DURATION, value))
+            of = {element: int(digits) for element, digits, _fraction in parts}
+            fraction = parts[-1][2]
+            if fraction:
+                of |= {"number_of_digits": len(fraction), "fractional_value": int(fraction)}
+            if max(of.values()) >> 64:
+                raise Asn1Error(f"cgen: {m.name} is {value!a:.80}, which its C type does not hold")
+            there = [f".has_{element} = 1" for element, _digits, _fraction in parts]
+            return "{" + ", ".join(there + [f".{n} = {v}u" for n, v in of.items()]) + "}"
         if k.kind == "real" and not math.isfinite(value):  # <math.h>'s macros, no libm
             return "NAN" if value != value else "INFINITY" if value > 0 else "-INFINITY"
         if k.kind == "real":  # C99's hexadecimal floating constant: the value exactly
@@ -6130,6 +7479,22 @@ class ValueWriter:
                 _c_int(int(value)) if k.kind == "int" or k.ctype == "int64_t" else f"{int(value)}u"
             )
         raise Asn1Error(f"cgen: no initializer for {k.kind}")  # pragma: no cover
+
+
+class _DefaultWriter(ValueWriter):
+    """`ValueWriter` for the constants of DEFAULTs. One of no octets points to some all the same: compilers warn
+    of a NULL in the comparison with it, whose length says that it is not looked at."""
+
+    nothing = '(const uint8_t *)""'
+
+    def __init__(self, model: CModel, rule, symbol: str):
+        super().__init__(model, rule)
+        self.resolves = rule != "der"  # as the decoders do: DER's leaves the octets
+        self._symbol = symbol
+
+    def _sym(self) -> str:
+        self._n += 1
+        return f"{self._symbol}{self._n}"
 
 
 # --- the whole file ---------------------------------------------------------------------------
@@ -6167,17 +7532,20 @@ def generate(
     decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c).
     `wide` carries every unconstrained INTEGER as its octets (`P_octets`), with no 64-bit bound.
     `basic` gives every PER rule a second decoder, `<rule>_decode_basic_<T>`, that reads BASIC-PER."""
-    if not prefix or not prefix.replace("_", "").isalnum():
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", prefix):
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
     from .cgen_der import DER, DER_IO, DerEmitter
+    from .schema import MAX_EMPTY_ELEMENTS
 
     model = CModel(types, roots, prefix, wide=wide)
     emitters = [DerEmitter(model) if rule == DER else _Emitter(model, rule) for rule in rules]
     der = any(isinstance(e, DerEmitter) for e in emitters)
     marks = any(e.marks for e in emitters)
+    empties = {e.R for e in emitters if e.empties}
     for e in emitters:
         e.keeps_marks = marks and e.per
         e.basic = basic and e.per
+        e.counts_empty = e.R in empties
     if basic and not any(e.basic for e in emitters):
         raise Asn1Error("cgen: a reader of BASIC-PER is of a PER rule, and none of `rules` is one")
     names = [e.rname for e in emitters]
@@ -6187,7 +7555,7 @@ def generate(
     # A codec's entry points are named for, and take, the root's C type: a primitive root
     # (`CMSVersion ::= INTEGER`) generated `int prefix_coer_encode_(const prefix_ *v, ...)`,
     # C that does not compile (IF-3's cgen differential found 82 such roots). Each takes its
-    # one-member struct now (`CModel.root_type`, IF-4f); a NULL root is refused there.
+    # one-member struct now (`CModel.root_type`, IF-4f).
     entry = []
     proto = []
     for e in emitters:
@@ -6210,6 +7578,9 @@ def generate(
                 proto.append(
                     proto[-1].replace(f"_decode_{c.cname}(", f"_decode_basic_{c.cname}(", 1)
                 )
+            in_bits = e.bit_entries(c)
+            entry += in_bits
+            proto += [f"{signature};\n" for signature in in_bits.values()]
     sink_bodies = []  # IF-5c: the typed sinks' entry points, declared with the rest
     for name, sink in (sinks or {}).items():
         if name not in model.roots:
@@ -6247,6 +7618,12 @@ def generate(
             " * a time in another of X.680's ways, which it holds as `decode` would have it, if it says how far it\n"
             " * is from UTC. The encoder writes one spelling, so what was read is not always written as it came. */\n"
         )
+    if any(e.rule == UPER for e in emitters) and model.in_bit_strings:
+        statuses += (
+            "/* `encode_bits` and `decode_bits` are for a type that a BIT STRING contains. Its encoding there is not\n"
+            " * padded to octets, and is one 0 bit for a value that takes none (X.691 11.1.3.2). `bits` is how many\n"
+            " * there are, from the highest one of the first octet on. */\n"
+        )
     if equality:
         proto += [
             f"int {prefix}eq_{c.cname}(const {prefix}{c.cname} *x, const {prefix}{c.cname} *y);\n"
@@ -6263,12 +7640,17 @@ def generate(
         + f"#endif /* {guard} */\n"
     )
     library = _PRELUDE.replace("P_arena", f"{prefix}arena").replace("@MAXDEPTH@", str(MAX_DEPTH))
-    library += _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
+    library = library.replace("@MAXEMPTY@", str(MAX_EMPTY_ELEMENTS))
+    library += _DURATION_IO + _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
     if model.counts_later:
         library = _with_fields(library, "size_t later", "P_br", "P_pr")
     if any(e.basic for e in emitters):
         library = _with_fields(library, "int basic", "P_pr")
-    library = _marking(library, marks)
+    library = _with_fields(library, "size_t *empty", *sorted(empties))
+    library = _tagged(library, "empty", "P_pr" in empties)
+    library = _tagged(library, "mark", marks)
+    if marks:
+        library = _with_fields(library, "size_t mark", "P_pw", "P_pr")
     if any(e.sorts for e in emitters):
         library = _with_fields(library, "int sort", "P_bw", "P_pw")
     if der:
@@ -6303,13 +7685,15 @@ def generate(
     text = _used_helpers(library, code) + code
     # The runtime helpers are spelled with a `P_` stem; give them this file's prefix so two
     # generated files link together.
-    text = (
-        text.replace("P_bw", f"{prefix}bw")
-        .replace("P_br", f"{prefix}br")
-        .replace("P_pw", f"{prefix}pw")
-        .replace("P_pr", f"{prefix}pr")
-    )
     text = _rename_helpers(text, prefix, up)
+    if prefix == up:  # the constants', which the names of the types have too then
+        constants = set(re.findall(r"^#define (\w+)", header + text, re.M))
+        for c in model.structs():
+            if prefix + c.cname in constants:
+                raise Asn1Error(
+                    f"cgen: with the prefix {prefix!r} a type and a constant are both called "
+                    f"{prefix}{c.cname}: one with a small letter in it keeps them apart"
+                )
     header_name = f"{prefix}codec.h"
     source = (
         f'/* Generated by bcir.asn1.cgen -- do not edit. */\n#include "{header_name}"\n'
@@ -6325,13 +7709,13 @@ def generate(
     )
 
 
-def _marking(library: str, marks: bool) -> str:
-    """`library` with what its bit cursors do to keep where a first padding to an octet begins
-    (`_Emitter.marks`: the lines tagged `@mark`, and the cursors' `mark`), or without it."""
-    if not marks:
-        return "".join(line for line in library.splitlines(True) if "@mark */" not in line)
-    library = _with_fields(library, "size_t mark", "P_pw", "P_pr")
-    return library.replace(" /* @mark */", "").replace(": @mark */", " */")
+def _tagged(library: str, tag: str, kept: bool) -> str:
+    """`library` with its lines tagged `@tag`, or without them: `mark` is on what its bit cursors do to
+    keep where a first padding to an octet begins (`_Emitter.marks`), and `empty` on what the reader of a
+    fragmented list does to count elements that take none (`_Emitter.empties`)."""
+    if not kept:
+        return "".join(line for line in library.splitlines(True) if f"@{tag} */" not in line)
+    return library.replace(f" /* @{tag} */", "").replace(f": @{tag} */", " */")
 
 
 def _with_fields(library: str, field: str, *cursors: str) -> str:
@@ -6394,7 +7778,7 @@ def _used_helpers(library: str, code: str) -> str:
     def uses(text: str) -> set[str]:
         # What a comment names keeps nothing: an entry point's comment that mentioned a helper
         # kept it in a file that never called it, and -Wunused-function failed the build (IF-5b).
-        return set(re.findall(r"\bP_[A-Za-z0-9_]+\b", re.sub(r"/\*.*?\*/", " ", text, flags=re.S)))
+        return set(_LIBRARY_NAME.findall(re.sub(r"/\*.*?\*/", " ", text, flags=re.S)))
 
     names = [defines(text) for text in chunks]
     defined = set().union(*names)
@@ -6419,13 +7803,21 @@ def current_is_open(lines: list[str]) -> bool:
     return depth > 0
 
 
-def _rename_helpers(text: str, prefix: str, up: str) -> str:
+#: A name of the library's, in the text of a file: with the stem at its start, and no member of a struct, which
+#: is behind a `.` or `->` and is the module's own (the value that a type `P-row` selects is `v->x_val.P_row`).
+_LIBRARY_NAME = re.compile(r"(?<!\.)(?<!->)\bP_[A-Za-z0-9_]+\b")
 
-    # Every macro the library spells `P_UPPER` (statuses, bounds, P_HOT, the byte-swap words)
-    # takes the upper-case prefix, every function and type the lower-case one: nothing the
-    # generated file defines leaks an unprefixed name into the program that includes it.
-    text = re.sub(r"\bP_([A-Z][A-Z0-9_]*)\b", lambda m: f"{up}{m.group(1)}", text)
-    return re.sub(r"\bP_([a-z][A-Za-z0-9_]*)\b", lambda m: f"{prefix}{m.group(1)}", text)
+
+def _rename_helpers(text: str, prefix: str, up: str) -> str:
+    """`text` with the file's prefix on every name of the library's: the upper-case one on every macro that it
+    spells `P_UPPER` (statuses, bounds, P_HOT, the byte-swap words), the lower-case one on every function and
+    type. Nothing that the generated file defines leaks an unprefixed name into the program that includes it."""
+
+    def renamed(m) -> str:
+        name = m.group()[2:]
+        return (up if name == name.upper() else prefix) + name
+
+    return _LIBRARY_NAME.sub(renamed, text)
 
 
 __all__ = [

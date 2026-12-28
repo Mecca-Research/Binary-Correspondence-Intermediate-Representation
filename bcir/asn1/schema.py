@@ -37,7 +37,15 @@ from .codec import Strictness, from_tlv, require_null, to_tlv
 from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
-from .values import TIME_TYPES, BitString, padding_set, set_of_key, trimmed_bits, widened_bits
+from .values import (
+    TIME_TYPES,
+    BitString,
+    padding_set,
+    set_of_key,
+    trimmed_bits,
+    value_shown,
+    widened_bits,
+)
 
 #: How many times one value may pass through a recursive type reference, on every encoding
 #: rule and in both directions. A recursive type admits values of any depth; a codec that
@@ -69,42 +77,119 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
         _RECURSION_LEVEL.reset(token)
 
 
-#: How many list elements that take no bits of it one message may have. A NULL, an empty SEQUENCE and,
-#: in PER, any type of one value are encoded as nothing, so nothing a peer sends bounds how many of
-#: them it claims: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, and in PER a `SIZE (60000)`
-#: list of such lists is 3.6 billion elements in no bits at all. One bound for the whole message,
-#: since a bound on each list is multiplied by however many lists the message has.
-MAX_EMPTY_ELEMENTS = 1 << 20
+class _Message:
+    """The message that is being written or read: what all that is in it has taken of a bound together."""
 
-_EMPTY_ELEMENTS = contextvars.ContextVar("bcir_asn1_empty_elements", default=None)
+    __slots__ = ("empty", "inner", "texts")
+
+    def __init__(self) -> None:
+        #: The list elements and the characters that took no bits of it (`empty_element`).
+        self.empty = 0
+        #: The texts being written now that strings contain, each a part of the one before, and how many octets
+        #: those have had that were a part of another (`text_within`).
+        self.texts = self.inner = 0
 
 
-def one_message(fn, *args, **kwargs):
-    """`fn(*args, **kwargs)`, a decoder of one message, with one count of its empty list elements
-    (`empty_element`). A rail's entry point calls it and nothing inside the message does, so every list
-    of the message is under the one count."""
-    token = _EMPTY_ELEMENTS.set([0])
+_MESSAGE: contextvars.ContextVar = contextvars.ContextVar("bcir_asn1_message", default=None)
+
+
+def in_message(fn, *args, **kwargs):
+    """`fn(*args, **kwargs)`, which writes or reads a value inside another's encoding, within the message that
+    is being written or read; and where there is none, a type's own method having been called, within one of
+    its own."""
+    if _MESSAGE.get() is not None:
+        return fn(*args, **kwargs)
+    token = _MESSAGE.set(_Message())
     try:
         return fn(*args, **kwargs)
     finally:
-        _EMPTY_ELEMENTS.reset(token)
+        _MESSAGE.reset(token)
 
 
-def in_message(fn, *args):
-    """`fn(*args)`, a decoder of a value inside another's encoding: under the count of the message that
-    is being decoded, where one is, and under one of its own where the octets come alone."""
-    return one_message(fn, *args) if _EMPTY_ELEMENTS.get() is None else fn(*args)
+def one_message(fn):
+    """`fn`, which writes or reads a whole message, as its callers have it. All that is in the message is under
+    one set of bounds (`_Message`), and one that nests deeper than the interpreter's stack has room for is
+    refused by name.
+
+    How much room there is depends on where the call comes from, and on nothing in the message: a
+    `RecursionError` says nothing of a value. So no handler on its way may take it for an answer, as
+    `holds_default` takes a refusal, or what a decoder gives would depend on its caller; and it becomes a
+    refusal here alone, where all of the message is undone. Within a message `fn` is the codec of a value in
+    it and lets it pass, as a type's own `encode` and `decode` do, of which the codecs are made."""
+
+    @functools.wraps(fn)
+    def called(*args, **kwargs):
+        if _MESSAGE.get() is not None:
+            return fn(*args, **kwargs)
+        try:
+            return in_message(fn, *args, **kwargs)
+        except RecursionError:
+            names = [each.name for each in (*args, *kwargs.values()) if isinstance(each, Asn1Type)]
+            raise Asn1Error(f"{(names or ['ASN.1'])[0]}: {TOO_DEEP}") from None
+
+    return called
 
 
-def empty_element(rail: str, kind) -> None:
-    """Count one element of the list `kind` that took no bits, refused past MAX_EMPTY_ELEMENTS."""
-    count = _EMPTY_ELEMENTS.get()
-    count[0] += 1
-    if count[0] > MAX_EMPTY_ELEMENTS:
+#: What a message is refused with that the interpreter's stack has no room for.
+TOO_DEEP = "the value nests deeper than the stack of this interpreter has room for"
+
+#: How many list elements, and in UNALIGNED PER characters of strings, that take no bits of it one message
+#: may have. A NULL, an empty SEQUENCE and, in PER, any type of one value, and in its UNALIGNED variant each
+#: character of an alphabet of one, are encoded as nothing, so nothing a peer sends bounds how many it claims:
+#: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, in PER a `SIZE (60000)` list of such lists is
+#: 3.6 billion elements in no bits at all, and `IA5String (FROM ("a"))` has 64K characters in an octet.
+#: One bound for the whole message, since a bound on each list is multiplied by however many lists the
+#: message has.
+MAX_EMPTY_ELEMENTS = 1 << 20
+
+
+def empty_element(rail: str, kind, many: int = 1) -> None:
+    """Count `many` elements of the list, or characters of the string, `kind` that take no bits, refused
+    past MAX_EMPTY_ELEMENTS."""
+    message = _MESSAGE.get()
+    message.empty += many
+    if message.empty > MAX_EMPTY_ELEMENTS:
         raise Asn1Error(
             f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
-            f"that take no bits, the bound this decoder keeps on them"
+            f"that take no bits, or characters that take none, the bound this decoder keeps on them"
         )
+
+
+def elements_to_read(count: int, octets: int) -> int:
+    """How far to count the elements of a list that says it has `count` of them, with `octets` behind that. Each of them
+    takes an octet or is an `empty_element`, so with one more than the octets and the empty ones there may be the list is
+    refused, and the number that its sender wrote is not what a loop counts to: a step of `range` takes as long as its
+    end is, and a quantity of 16 KiB was six seconds."""
+    return min(count, octets + MAX_EMPTY_ELEMENTS + 1)
+
+
+#: How many octets the texts may have, in one message, that strings contain within the text that another string
+#: contains. A rule of text writes the octets of a string as digits, two for each or, of a BIT STRING in XER, eight,
+#: and what a string contains may be such a text (X.682 11.4, 11.6). So each string doubles the text in it, and of n
+#: of them, each in the next, the outermost has 2^n times the text of the innermost, for a value and in every other
+#: rule an encoding that grows by a few octets with each.
+MAX_INNER_TEXT = 1 << 22
+
+
+def text_within(kind: "Primitive", write, *args) -> bytes:
+    """`write(*args)`, the text that a value of the string type `kind` contains, held to MAX_INNER_TEXT."""
+    message = _MESSAGE.get()
+    if message is None:
+        return in_message(text_within, kind, write, *args)
+    message.texts += 1
+    try:
+        text = write(*args)
+    finally:
+        message.texts -= 1
+    if message.texts:
+        message.inner += len(text)
+        if message.inner > MAX_INNER_TEXT:
+            raise Asn1Error(
+                f"{kind.name}: the texts that strings contain, within the text that another string contains, have "
+                f"more than {MAX_INNER_TEXT} octets in this message, the bound this encoder keeps on them: each "
+                f"string doubles the text in it, whose octets it has as digits"
+            )
+    return text
 
 
 class _NoDefault:
@@ -205,6 +290,17 @@ class Component:
     #: the module whose text has it (`LoweredModule.index`), the module written before it, or None, and the name,
     #: which is "" for a type that is written in full.
     notation: tuple | None = field(default=None, repr=False, compare=False)
+    #: The NAME that its module gives it, by its category, or None (`jer_instructions`): one of the type written here,
+    #: which no type that is referred to by its name passes on (X.697 9.9, 16.1.3).
+    instructions: dict | None = field(default=None, repr=False, compare=False)
+
+    @reprlib.recursive_repr()
+    def __repr__(self) -> str:
+        """A dataclass's repr, with a NAME shown only where there is one (`Asn1Type.__repr__`)."""
+        shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
+        if self.instructions:
+            shown.append(f"instructions={list(self.instructions.values())!r}")
+        return f"Component({', '.join(shown)})"
 
     def __post_init__(self) -> None:
         if self.group is not None:
@@ -384,6 +480,7 @@ def additions_violation(
     later: bool = False,
     rule: "Carrier | None" = None,
     around: "Enclosing | None" = None,
+    left_out: "set[str] | None" = None,
 ) -> str | None:
     """Why the extension additions in `value` are those of no version of the SEQUENCE or SET `kind`,
     or None. Every rule asks it of the value an encoder is given and of the one a decoder returns.
@@ -398,7 +495,10 @@ def additions_violation(
     An addition is there when it has a value other than its DEFAULT -- PER's §19.5 reading
     (`_supplied`), and the one a decoder can apply to its finished value, since a DEFAULT it fills
     in, the component's own object, never counts. `rule` is as in `holds_default`, and `around` what
-    is around `kind`, for the types that the components there tell."""
+    is around `kind`, for the types that the components there tell.
+
+    `left_out` is given the names of those that were asked about and are at their DEFAULT: an encoder
+    writes none of them, and asks about none again."""
     if not isinstance(value, dict):
         return None
     lacking = None  # the first mandatory addition to a SEQUENCE the value is without
@@ -417,6 +517,8 @@ def additions_violation(
                     continue
                 told = _all_told(kind, value, rule, around) if told is None else told
                 if holds_default(member, told[member.name], rule):
+                    if left_out is not None:
+                        left_out.add(member.name)
                     continue
                 if lacking is not None:
                     return (
@@ -590,7 +692,7 @@ def holds_default(comp: "Component", value, rule: "Carrier | None" = None) -> bo
     canonical text rules each ask before omitting a component: the one predicate for it (laws.md
     L14). DER is canonical, so two values are one exactly when their DER is one. `rule` is the one
     that the octets in `value` are of, an open type's and a string's contents, where that is not DER,
-    of which they are in the DEFAULT.
+    of which they are in the DEFAULT; and None for a value that is `comparable` as it is.
 
     Comparing the Python objects answered it wrongly both ways, and each wrong answer was DER this
     module's own strict decoder refuses (X.690 11.5), or a value lost. Unequal objects that are one
@@ -607,7 +709,7 @@ def holds_default(comp: "Component", value, rule: "Carrier | None" = None) -> bo
             return False
     try:
         return _beside_default(comp, value)[0]
-    except (Asn1Error, RecursionError):
+    except Asn1Error:
         return False  # a value outside its type, for the caller's own encoder to refuse
 
 
@@ -629,7 +731,7 @@ def _beside_default(comp: "Component", value) -> tuple[bool, Tlv | None]:
     if want is None:
         try:
             want = encode_tlv(comp.type.encode(default))
-        except (Asn1Error, RecursionError):  # a type the DER rail does not carry
+        except Asn1Error:  # a type the DER rail does not carry
             return type(value) is type(default) and _plain(value) == _plain(default), None
         object.__setattr__(comp, "_default_der", want)
     tlv = comp.type.encode(value)
@@ -718,8 +820,21 @@ class Asn1Type:
     tags: tuple = ()
     #: The type this one is but for a constraint that no encoding rule sees (`subtype`), or None.
     unconstrained: "Asn1Type | None" = None
-    #: The type that a tag or a constraint makes this one of (`derived`), or None.
+    #: The type that a tag, a constraint or an encoding instruction makes this one of (`derived`), or None.
     parent: "Asn1Type | None" = None
+    #: The JER encoding instructions that its module gives this type and not `parent`, by their categories, with None for
+    #: one that it takes off; or None (`jer_instructions`). To every other rule the type is what it is without them.
+    instructions: dict | None = None
+
+    def final_instructions(self) -> dict:
+        """The JER encoding instructions that the type has of its module, by their categories: its own, and what it has
+        of the types that it is made of (X.697 9.9, 13.1)."""
+        final, of = {}, self
+        while of is not None:
+            for category, instruction in (of.instructions or {}).items():
+                final.setdefault(category, instruction)
+            of = of.parent
+        return {category: given for category, given in final.items() if given is not None}
 
     @property
     def _made_of(self) -> tuple:
@@ -760,9 +875,10 @@ class Asn1Type:
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
         """A dataclass's repr, with `tags`, a BIT STRING's `named_bits`, the `trailing` root
-        components of a SEQUENCE, the names of a list's items and what a constraint or a table
-        constraint says of a constructed type shown only when there are some: a type without them reprs
-        as it did before types carried any, and `certified.py` digests it."""
+        components of a SEQUENCE, the names of a list's items, what a constraint or a table
+        constraint says of a constructed type and the encoding instructions shown only when there are
+        some: a type without them reprs as it did before types carried any, and `certified.py` digests
+        it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
         if getattr(self, "named_bits", False):
             shown.append("named_bits=True")
@@ -785,6 +901,9 @@ class Asn1Type:
             shown.append(f"table_values={self.table_values!r}")
         if self.tags:
             shown.append(f"tags={self.tags!r}")
+        instructions = self.final_instructions().values()
+        if instructions:  # whatever the order they were given in (X.697 9.8)
+            shown.append(f"instructions={sorted(instructions, key=repr)!r}")
         return f"{type(self).__qualname__}({', '.join(shown)})"
 
     def require_tag(self, tlv: Tlv) -> None:
@@ -817,6 +936,26 @@ class Asn1Type:
 
 class IncompleteReference(Asn1Error):
     """A recursive reference asked about before the type it names was finished."""
+
+
+class Way:
+    """A way along references, from each to what it names. It ends at a type, or comes back to where it has been, for
+    definitions may lead in a circle: that is what is asked here, and never how many steps there were, for a module may have
+    a chain of any length. One place is kept in mind, and after twice as many steps each time a later one (Brent)."""
+
+    __slots__ = ("_mark", "_left", "_stretch")
+
+    def __init__(self) -> None:
+        self._mark, self._left, self._stretch = None, 0, 1
+
+    def on(self, kind) -> bool:
+        """Whether the way goes on at `kind`, which it has come to: not where it is back there."""
+        if kind is self._mark:
+            return False
+        if self._left == 0:
+            self._mark, self._left, self._stretch = kind, self._stretch, 2 * self._stretch
+        self._left -= 1
+        return True
 
 
 class Reference(Asn1Type):
@@ -873,8 +1012,8 @@ class Reference(Asn1Type):
     def untagged_tag(self) -> Tag:
         """The tag that what it names begins with. An IMPLICIT one on the way there is constructed where what
         it is on is (X.690 8.14.4), so only a type or an EXPLICIT tag ends the way."""
-        shown, kind = None, self
-        for _ in range(MAX_RECURSION):
+        shown, kind, way = None, self, Way()
+        while way.on(kind):
             kind = kind.defined()
             if not isinstance(kind, Reference) or any(explicit for *_, explicit in kind.tags):
                 below = kind.base_tag()
@@ -956,11 +1095,20 @@ def subtype(kind: Asn1Type, constraint) -> Asn1Type:
     return made
 
 
+def instructed(kind: Asn1Type, instructions: dict) -> Asn1Type:
+    """`kind` with the JER encoding `instructions` that its module gives it (`Asn1Type.instructions`), which no other
+    encoding rule sees: to those it is `kind` still, as under a constraint of that kind (`subtype`)."""
+    made = derived(kind)
+    made.unconstrained = kind.unconstrained or kind
+    made.instructions = instructions
+    return made
+
+
 def _shown_by(kind: Asn1Type) -> Asn1Type:
     """The type whose tag an encoding of `kind` begins with: `kind` itself, or what a reference
     without a tag of its own names."""
-    first = kind
-    for _ in range(MAX_RECURSION):
+    first, way = kind, Way()
+    while way.on(kind):
         if not isinstance(kind, Reference) or kind.tags:
             return kind
         kind = kind.defined()
@@ -969,10 +1117,13 @@ def _shown_by(kind: Asn1Type) -> Asn1Type:
 
 def resolve(kind: Asn1Type) -> Asn1Type:
     """The type `kind` names, through any chain of references (every rail's one predicate)."""
-    for _ in range(MAX_RECURSION):
+    if not isinstance(kind, Reference):
+        return kind
+    way = Way()
+    while way.on(kind):
+        kind = kind.resolved()
         if not isinstance(kind, Reference):
             return kind
-        kind = kind.resolved()
     raise Asn1Error("a chain of type references never reaches a type -- a reference cycle")
 
 
@@ -1179,29 +1330,22 @@ def enumerator_violation(kind: "Primitive", value: int) -> str | None:
         return None
     if value in kind.told("root numbers", lambda: frozenset(n for _name, n in kind.enumeration)):
         return None
-    return f"{kind.name}: {value} names none of its enumerators (X.680 20)"
+    return f"{kind.name}: {value_shown(value)} names none of its enumerators (X.680 20)"
 
 
-def settled_bits(kind: "Primitive", value, canonical: str | None = None):
+def settled_bits(kind: "Primitive", value):
     """The value that stands for every one a BIT STRING with a NamedBitList has that differs from
     it in trailing 0 bits alone: the shortest its SIZE allows. PER writes that one (X.691 16.2,
     16.3), and a DER decoder, which reads none of those bits, hands it back (X.690 11.2.2 NOTE 1);
-    every rail reads it, so one value is one value whichever rule carried it. A value of any other
-    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse.
-    `canonical` names the rule a decoder reads under, which writes that value and no other: read
-    under one, any other is a second spelling, and refused."""
+    every rail reads it, so one value is one value whichever rule carried it. (What PER carried from
+    another version of the type keeps that one's bits: `per._decode_bits`.) A value of any other
+    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse."""
     if not (kind.named_bits and isinstance(value, BitString)) or padding_set(value):
         return value
     from .constraints import size_carrying
 
     short = trimmed_bits(value)
-    settled = widened_bits(short, size_carrying(kind.constraint, short.bit_length))
-    if canonical and settled != value:
-        raise Asn1Error(
-            f"{kind.name}: {value.bit_length} bits, and {canonical} carries a BIT STRING with a "
-            f"NamedBitList in the {settled.bit_length} that hold its value within its SIZE"
-        )
-    return settled
+    return widened_bits(short, size_carrying(kind.constraint, short.bit_length))
 
 
 #: The two types whose value is the `str` of an IRI's path (X.680 34.3, 35.3), which only the
@@ -1521,8 +1665,8 @@ class Sequence(Asn1Type):
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        value = placed(self, value, DER)
-        violation = additions_violation(self, value)
+        value, left_out = placed(self, value, DER), set()
+        violation = additions_violation(self, value, left_out=left_out)
         violation = violation or _external_violation(self, value)
         if violation:
             raise Asn1Error(violation)
@@ -1532,6 +1676,8 @@ class Sequence(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
+            if comp.name in left_out:
+                continue
             child = _component_der(comp, value[comp.name])
             if child is not None:
                 children.append(child)
@@ -1691,8 +1837,8 @@ class Set(Asn1Type):
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        value = placed(self, value, DER)
-        violation = additions_violation(self, value)
+        value, left_out = placed(self, value, DER), set()
+        violation = additions_violation(self, value, left_out=left_out)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -1701,6 +1847,8 @@ class Set(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
+            if comp.name in left_out:
+                continue
             child = _component_der(comp, value[comp.name])
             if child is not None:
                 children.append(child)
@@ -1896,6 +2044,10 @@ class Carrier(NamedTuple):
     #: Of a rule whose text has the name of its type (X.693 8.3.1): the rule for a type that is written as this
     #: type reference (`Primitive.reference`).
     called: "Callable[[str], Carrier] | None" = None
+    #: Of a rule whose encoding is no whole number of octets where a BIT STRING contains it (X.691 11.1.3.2):
+    #: the bits of a value there, and the value of such bits.
+    encode_bits: "Callable[[Asn1Type, object], BitString] | None" = None
+    decode_bits: "Callable[[Asn1Type, BitString], object] | None" = None
 
 
 def _der_of(kind, value) -> bytes:
@@ -2299,7 +2451,7 @@ def _due(level: int | None, depth: int, beyond: bool) -> bool:
     return level is not None and (level > depth if beyond else level == depth)
 
 
-def _contents_rule(kind: Primitive, rule: Carrier) -> Carrier | None:
+def contents_rule(kind: Primitive, rule: Carrier) -> Carrier | None:
     """The rule of what a string contains: the one after ENCODED BY (X.682 11.6), None where that is
     not one BCIR has, or else that of the string (11.4)."""
     if kind.encoded_by is None:
@@ -2572,24 +2724,30 @@ def _open(kind, value, around, rule: Carrier):
 
 def _open_contents(kind: Primitive, value, around, rule: Carrier):
     """`_open`, of a string with a contents constraint (X.682 11.4, 11.6)."""
-    own = _contents_rule(kind, rule)
+    own = contents_rule(kind, rule)
     if isinstance(value, Unread):  # a text rule's, which has the value itself
         read = value.read(kind.contains, (kind.reference,))
         inside = _open_beyond(kind.contains, read, around, rule)[0]
         value = _as_string(kind, rule.encode(kind.contains, inside))
-    octets = _whole_octets(value)
-    if own is None or octets is None:
+    if own is None:
         return value, None, _UNTOLD
     try:
-        _octets, typed, state = read_contents(kind, octets, around, own)
+        _given, typed, state = read_contents(kind, value, around, own)
     except Asn1Error:
         return value, None, _UNTOLD
     return value, typed, max(state, _READ)
 
 
-def read_contents(kind: Primitive, octets: bytes, around: Enclosing | None, own: Carrier):
-    """What `octets`, an encoding by `own` in a string with a contents constraint, hold: as `_open` has
+def read_contents(kind: Primitive, value, around: Enclosing | None, own: Carrier):
+    """What `value`, of a string with a contents constraint, holds, an encoding by `own`: as `_open` has
     it, with what the components `around` the string tell of it."""
+    if own.decode_bits is not None and kind.universal == Universal.BIT_STRING:
+        if not isinstance(value, BitString):
+            raise Asn1Error(f"{kind.name}: expected a BitString, got {type(value).__name__}")
+        return _open_beyond(kind.contains, own.decode_bits(kind.contains, value), around, own)
+    octets = _whole_octets(value)
+    if octets is None:
+        raise Asn1Error(f"{kind.name}: a CONTAINING string holds whole octets (X.682 11.4)")
     if own.read is None:
         return _open_beyond(kind.contains, own.decode(kind.contains, octets), around, own)
     value, hold = own.read(kind.contains, octets)
@@ -2603,7 +2761,7 @@ def _as_string(kind: Primitive, octets: bytes):
 
 
 def _whole_octets(value) -> bytes | None:
-    """The octets of a string that contains an encoding; None of bits that are no octets (11.4)."""
+    """The octets of a string that contains an encoding by a rule of octets; None of bits that are none."""
     if isinstance(value, BitString):
         return None if value.unused else value.octets
     return bytes(value) if isinstance(value, (bytes, bytearray)) else None
@@ -2700,13 +2858,12 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
             return value
         return value if told is None else Contained(as_contained(told, typed, rule, depth))
     if isinstance(kind, Primitive) and own_contents(kind):
-        own, octets = rule.contents or rule, _whole_octets(value)
-        if octets is not None:
-            try:
-                given = read_contents(kind, octets, around, own)[0]
-            except Asn1Error:
-                return value
-            return Contained(as_contained(kind.contains, given, own, depth, around=around))
+        own = rule.contents or rule
+        try:
+            given = read_contents(kind, value, around, own)[0]
+        except Asn1Error:
+            return value
+        return Contained(as_contained(kind.contains, given, own, depth, around=around))
     return value
 
 
@@ -2724,7 +2881,7 @@ def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
         own = rule.contents or rule
         if _levels(kind.contains).level is None:
             return Contained(as_contained(kind.contains, typed, own, depth, around=around))
-        inner = read_contents(kind, _whole_octets(given), around, own)[0]
+        inner = read_contents(kind, given, around, own)[0]
         return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))
     if isinstance(kind, (SequenceOf, SetOf)):
         return [_wrapped(kind.element, g, t, rule, depth, around) for g, t in zip(given, typed)]
@@ -2744,6 +2901,21 @@ def placed(kind, values, rule: Carrier):
     if not isinstance(values, dict) or not _plan(kind).held:
         return values
     return _place_in(kind, values, 0, None, rule, False)
+
+
+def comparable(kind, values: dict, rule: Carrier) -> dict:
+    """`placed`, for a rule that is not DER, with each component that has a DEFAULT as `holds_default` compares it
+    and the encoder then writes it: with the octets of `rule` for what a string in it contains. Those are
+    made here, once: made for the question and again to be written, they would be made 2^n times for n
+    strings that have a DEFAULT, each in the one before."""
+    values = out = placed(kind, values, rule)
+    for comp in flat_components(kind.components):
+        if comp.has_default and comp.name in values:
+            made = _place_all(comp.type, values[comp.name], rule)
+            if made is not values[comp.name]:
+                out = dict(values) if out is values else out
+                out[comp.name] = made
+    return out
 
 
 def _all_told(kind, values: dict, rule: Carrier | None, around: Enclosing | None) -> dict:
@@ -2815,7 +2987,7 @@ def _place(kind, value, around, rule: Carrier, name: str):
     if isinstance(kind, (SequenceOf, SetOf, Choice)):
         return _each(kind, value, lambda of, inner: _place(of, inner, around, rule, name))
     if isinstance(kind, Primitive) and kind.contains is not None:
-        own = _contents_rule(kind, rule)
+        own = contents_rule(kind, rule)
         if own is None or not _levels(kind.contains).waits:
             return value
         if rule.text and own_contents(kind) and not isinstance(value, Contained):
@@ -2957,7 +3129,7 @@ def _as_octets(kind: OpenType, given) -> bytes:
 
 def string_octets(kind: Primitive, value, rule: Carrier):
     """The value of a string that is given as `Contained`, what its contents constraint says it
-    contains: the octets of that by the rule the string is written with (X.682 11.4), or by the one
+    contains: the encoding of that by the rule the string is written with (X.682 11.4), or by the one
     after ENCODED BY (11.6). Any other `value` is the string's own."""
     if not isinstance(value, Contained):
         return value
@@ -2966,13 +3138,17 @@ def string_octets(kind: Primitive, value, rule: Carrier):
             f"{kind.name}: a Contained value is one of an open type, or of a string whose "
             f"constraint says what it contains (X.682 11)"
         )
-    own = _contents_rule(kind, rule)
+    own = contents_rule(kind, rule)
     if own is None:
         raise Asn1Error(
             f"{kind.name}: ENCODED BY {{{' '.join(map(str, kind.encoded_by))}}} is no encoding rule "
             f"of BCIR's: give the octets (X.682 11.6)"
         )
-    return _as_string(kind, (own.written or own.encode)(kind.contains, value.value))
+    if own.encode_bits is not None and kind.universal == Universal.BIT_STRING:
+        return own.encode_bits(kind.contains, value.value)
+    if own.written is None:
+        return _as_string(kind, own.encode(kind.contains, value.value))
+    return _as_string(kind, text_within(kind, own.written, kind.contains, value.value))
 
 
 def _sorted_set_of(children: list[Tlv]) -> list[Tlv]:
@@ -3147,6 +3323,24 @@ def _strip_tag(comp: Component, tlv: Tlv) -> Tlv:
     )
 
 
+@one_message
+def encode_x690(kind: Asn1Type, value) -> bytes:
+    """The DER of `value`, a value of `kind`: BER has no encoder, DER being the one spelling of it."""
+    return _der_of(kind, value)
+
+
+@one_message
+def decode_x690(kind: Asn1Type, data: bytes, *, strictness: Strictness = Strictness.DER):
+    """The value of `kind` of which `data` is the DER, or a BER encoding."""
+    tlv = decode_one(data)
+    if strictness is Strictness.DER:
+        from .der import require_der
+
+        # The schema tells a SET (10.3) from a SET OF (11.6); the walk checks the rest.
+        require_der(tlv, schema=True)
+    return kind.decode(tlv, strictness=strictness)
+
+
 @dataclass
 class Module:
     """A named collection of types, with the OID that identifies it on the wire."""
@@ -3156,21 +3350,18 @@ class Module:
     types: dict[str, Asn1Type] = field(default_factory=dict)
 
     def encode(self, type_name: str, value) -> bytes:
-        return encode_tlv(self.types[type_name].encode(value))
+        return encode_x690(self.types[type_name], value)
 
     def decode(self, type_name: str, data: bytes, *, strictness: Strictness = Strictness.DER):
-        tlv = decode_one(data)
-        if strictness is Strictness.DER:
-            from .der import require_der
-
-            # The schema tells a SET (10.3) from a SET OF (11.6); the walk checks the rest.
-            require_der(tlv, schema=True)
-        return self.types[type_name].decode(tlv, strictness=strictness)
+        return decode_x690(self.types[type_name], data, strictness=strictness)
 
 
 __all__ = [
     "MAX_RECURSION",
     "Asn1Type",
+    "decode_x690",
+    "encode_x690",
+    "one_message",
     "as_contained",
     "Choice",
     "choice_parts",
@@ -3189,6 +3380,7 @@ __all__ = [
     "Set",
     "SetOf",
     "resolve",
+    "comparable",
     "holds_default",
     "selected_type",
     "settled_bits",

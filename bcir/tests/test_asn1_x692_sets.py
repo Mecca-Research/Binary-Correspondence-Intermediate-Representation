@@ -34,7 +34,9 @@ _SETS = (*_RULES, "CER")
 _SEEDS = 24
 #: Two types without an encoding class (11.2.2) have others in their place, and an open type a DEFAULT less.
 _CLASSLESS = (("RELATIVE-OID-IRI", "RELATIVE-OID"), ("OID-IRI", "OBJECT IDENTIFIER"))
-#: Objects that say what X.691 says: with one in it, a type is encoded part by part, and no longer as one.
+#: Objects that say what X.691 says: with one in it, a type is encoded part by part, and no longer as one. Where one of
+#: them encodes all that a bit string contains, 25.1.8 has that filled up to an octet, and X.691 11.1.3.2 leaves it as it
+#: is: no type of `_cases` has such a string.
 _SAME = "flag #BOOLEAN ::= { ENCODING-SPACE } nil #NULL ::= { ENCODING-SPACE } "
 
 

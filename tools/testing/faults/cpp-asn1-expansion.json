@@ -1556,6 +1556,62 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "    counted([&] { return type(x, where); }, true);\n",
    "new": "    counted([&] { return type(x, where); });\n"
+  },
+  {
+   "label": "CEX-221 the strings of an encoding instruction counted for the module that writes it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        true);\n    made->changes = std::move(changes);\n",
+   "new": "        false);\n    made->changes = std::move(changes);\n"
+  },
+  {
+   "label": "CEX-222 what a definition leads to gone along again for each that asks",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          known != ends.end() && led.instances + known->second->instances <= kMaxInstanceDepth) {\n",
+   "new": "          known != ends.end() && led.instances < 0) {\n"
+  },
+  {
+   "label": "CEX-223 what a definition leads to kept for the first on the way alone",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (auto each = passed.rbegin(); each != passed.rend(); ++each) {\n",
+   "new": "    for (auto each = passed.empty() ? passed.rend() : passed.rend() - 1; each != passed.rend(); ++each) {\n"
+  },
+  {
+   "label": "CEX-224 a part of the way that has been gone before not held to the 64 instances",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          known != ends.end() && led.instances + known->second->instances <= kMaxInstanceDepth) {\n",
+   "new": "          known != ends.end()) {\n"
+  },
+  {
+   "label": "CEX-225 the instances before a definition counted into what it leads to",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "S(named, m_), end.instances - each->instances, end.around};",
+   "new": "S(named, m_), end.instances, end.around};"
+  },
+  {
+   "label": "CEX-226 a definition that was on the way to a selection's type taken for a circle behind it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      seen->erase({each->owner, each->held});\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-227 a type by two names told by the first of them",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "Body kept{end.node, end.owner, S(named, m_),",
+   "new": "Body kept{end.node, end.owner, S(end.name, m_),"
+  },
+  {
+   "label": "CEX-228 what a name leads to for a table's column taken for what a selection asks of it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      const auto &ends = field ? led.owner->field_ends_ : led.owner->ends_;\n",
+   "new": "      const auto &ends = led.owner->field_ends_.contains(led.body) ? led.owner->field_ends_ : led.owner->ends_;\n"
   }
  ]
 }

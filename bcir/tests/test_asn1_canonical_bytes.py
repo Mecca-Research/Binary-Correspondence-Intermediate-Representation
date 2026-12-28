@@ -417,7 +417,8 @@ def test_int_to_chars_inverts_over_the_clauses_repertoire_only() -> None:
 
 # --- X.690 11.5, 11.6; X.691 19.5, 22.1; X.696 31.8, 31.9: each part is encoded once ---------
 
-#: A SET OF in a SET OF; one of open types, and one in a string; and a DEFAULT in a DEFAULT.
+#: A SET OF in a SET OF; one of open types, and one in a string; a DEFAULT in a DEFAULT; and a string with a
+#: DEFAULT in what such a string contains, in the root and in a version bracket.
 _NESTED = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
 KLT ::= CLASS { &id INTEGER UNIQUE, &Type }
 S KLT ::= { {&id 1, &Type Open} | {&id 2, &Type INTEGER} }
@@ -425,6 +426,8 @@ Sets ::= SET OF Sets
 Open ::= SEQUENCE { id KLT.&id ({S}), v SET OF KLT.&Type ({S}{@id}) }
 Held ::= SET OF OCTET STRING (CONTAINING Held)
 Plain ::= SEQUENCE { d CHOICE { a SEQUENCE { a INTEGER }, d Plain } DEFAULT a:{a 5} }
+Root ::= SEQUENCE { d OCTET STRING (CONTAINING CHOICE { a NULL, d Root }) DEFAULT '8000'H }
+Added ::= SEQUENCE { ..., [[ d BIT STRING (CONTAINING CHOICE { a NULL, d Added }) DEFAULT '8000'H ]] }
 Z KLT ::= { {&id 1, &Type Told} | {&id 2, &Type INTEGER} }
 Told ::= SEQUENCE { id KLT.&id ({Z}), o OCTET STRING (CONTAINING SEQUENCE {
   id KLT.&id ({Z}), v KLT.&Type ({Z}{@.id}), w KLT.&Type ({Z}{@..id}) }) }
@@ -448,6 +451,8 @@ def _nested(name: str, depth: int):
         within = Contained(_nested(name, depth - 1) if depth else 5)
         held = {"id": 1 if depth else 2, "v": within, "w": Contained(6)}
         return {"id": 2, "o": Contained(held)}
+    if name in ("Root", "Added"):
+        return {"d": Contained(("d", _nested(name, depth - 1)))} if depth else {}
     return {"d": ("d", _nested(name, depth - 1)) if depth else ("a", {"a": 1})}
 
 
@@ -471,7 +476,7 @@ def test_a_part_is_encoded_once_however_deep_it_stands() -> None:
     """Ten levels take at most four times what five take, each being compared as often as it is deep; they took
     thirty-two times that while each level encoded its parts again. So it is with what is read again."""
     kinds = compile_module(_NESTED, "nested").module.types
-    for name in ("Sets", "Open", "Held", "Plain", "Told"):
+    for name in ("Sets", "Open", "Held", "Plain", "Told", "Root", "Added"):
         kind = kinds[name]
         for rule in tool.RULE_NAMES:
             costs = {}
@@ -512,6 +517,31 @@ def test_a_default_is_encoded_once_however_many_defaults_it_stands_in() -> None:
                 data, costs[levels] = _calls(tool.encode, kind, value, rule)
                 assert canonical(kind, tool.decode(kind, data, rule)) == canonical(kind, value)
         assert costs[10] < 4 * costs[5], (rule, costs)
+
+
+def test_an_addition_behind_one_that_is_absent_is_compared_with_its_default_once() -> None:
+    """`a` may be there without the mandatory `m` before it as long as it is at its DEFAULT, and is left out then
+    (X.680 25.13, 25.15). Whether it is was asked at each level twice."""
+    for made_of in ("SEQUENCE", "SET"):
+        costs: dict = {}
+        for levels in (5, 10):
+            lines = [
+                f"T{k} ::= {made_of} {{ n INTEGER, ..., [[ m BOOLEAN, a T{k + 1} DEFAULT {{n 0}} ]] }}"
+                for k in range(levels)
+            ]
+            text = "\n".join([*lines, f"T{levels} ::= {made_of} {{ n INTEGER }}"])
+            module = compile_module(f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{text}\nEND", "chain")
+            kind, value = module.module.types["T0"], {"n": 0}
+            for _ in range(levels):
+                value = {"n": 0, "a": value}
+            for rule in tool.RULE_NAMES:
+                if rule == "ber":  # which is read alone
+                    continue
+                tool.encode(kind, value, rule)  # the first works out what the type keeps
+                data, costs[rule, levels] = _calls(tool.encode, kind, value, rule)
+                assert data == tool.encode(kind, {"n": 0}, rule), (made_of, rule, data)
+        for rule in {rule for rule, _levels in costs}:
+            assert costs[rule, 10] < 4 * costs[rule, 5], (made_of, rule, costs)
 
 
 def test_the_octets_of_a_default_that_a_component_tells_are_made_once() -> None:

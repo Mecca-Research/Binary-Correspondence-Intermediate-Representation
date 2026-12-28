@@ -818,6 +818,27 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "    return isinstance(node, ast.DummyType) or getattr(node, \"dummy\", False)\n",
    "new": "    return isinstance(node, ast.DummyType)\n"
+  },
+  {
+   "label": "PM-114 a part of the way that has been gone before not held to the 64 instances",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if known is not None and instances + known[0].instances <= _MAX_INSTANCE_DEPTH:\n",
+   "new": "            if known is not None:\n"
+  },
+  {
+   "label": "PM-115 the instances before a definition counted into what it leads to",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            kept = end._replace(name=named, instances=end.instances - before)\n",
+   "new": "            kept = end._replace(name=named)\n"
+  },
+  {
+   "label": "PM-116 a definition that was on the way to a selection's type taken for a circle behind it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            seen.discard((id(owner), id(node)))\n",
+   "new": ""
   }
  ]
 }

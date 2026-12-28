@@ -52,6 +52,17 @@ SIZES = (
         "and of one that is still being read where it is named",
         "T ::= [1] EXPLICIT SEQUENCE { a U OPTIONAL }\nU ::= [2] EXPLICIT T",
     ),
+    (3, "each encoding instruction before a type", "T ::= [JER: ARRAY] [JER: NOT ARRAY] NULL"),
+    (
+        2,
+        "and none that the module gives its types apart from them",
+        'T ::= SEQUENCE { a NULL } ENCODING-CONTROL JER [ARRAY] ALL, SEQUENCE [NAME AS "x"] SEQUENCE',
+    ),
+    (
+        15,
+        "nor the strings of one, which are only looked at",
+        'v UTF8String ::= "abcdefghij"\nT ::= SEQUENCE { a [JER: NAME AS v] NULL }',
+    ),
     (
         9,
         "each component that is another type's",
@@ -249,6 +260,11 @@ SIZES = (
     ),
     (8, "a value from an object", f"{_C}\no C ::= {{ 1 NULL }}\nv INTEGER ::= o.&n"),
     (7, "a type from an object", f"{_C}\no C ::= {{ 1 NULL }}\nT ::= o.&T"),
+    (
+        9,
+        "an object written in place, with a type that no field's use asks for",
+        f"{_C}\nT ::= C.&n ({{ {{ 1 SEQUENCE {{ a NULL, b NULL }} }} }})",
+    ),
     (
         8,
         "a list of it: what an element of it is called is looked up, and no type",
@@ -1657,6 +1673,34 @@ CHAINS = {
     "COMPONENTS OF": (
         "A1000 ::= SEQUENCE { a NULL }",
         lambda j, k: f"A{k} ::= SEQUENCE {{ COMPONENTS OF A{j} }}",
+    ),
+    "types and a selection of each": (
+        "A1000 ::= CHOICE { a NULL }",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= a < A{k}",
+    ),
+    "selections and a selection of each": (
+        "A1000 ::= CHOICE { b NULL }",
+        lambda j, k: f"A{k} ::= a < CHOICE {{ a A{j} }}\nB{k} ::= b < A{k}",
+    ),
+    "types and a selection of each as an object's": (
+        f"{_K}\nA1000 ::= CHOICE {{ a NULL }}",
+        lambda j, k: f"A{k} ::= A{j}\no{k} K ::= {{ &id {k}, &T A{k} }}\nB{k} ::= a < o{k}.&T",
+    ),
+    "types and the components of each": (
+        "A1000 ::= SEQUENCE { a NULL }",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ COMPONENTS OF A{k}, b NULL }}",
+    ),
+    "types of an instance and the components of each": (
+        "P {X} ::= SEQUENCE { a X }\nA1000 ::= P {NULL}",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ COMPONENTS OF A{k}, b NULL }}",
+    ),
+    "types and a table's row by a component of each": (
+        f"{_K}\nS K ::= {{ {{ &id 1, &T NULL }} }}\nA1000 ::= SEQUENCE {{ i K.&id ({{S}}) }}",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ a A{k}, v K.&T ({{S}}{{@a.i}}) }}",
+    ),
+    "types and a table's row by each": (
+        f"{_K}\nS K ::= {{ {{ &id 1, &T NULL }} }}\nA1000 ::= K.&id ({{S}})",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ i A{k}, v K.&T ({{S}}{{@i}}) }}",
     ),
 }
 

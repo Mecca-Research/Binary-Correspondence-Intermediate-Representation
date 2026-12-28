@@ -1,0 +1,134 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_time_types:_CC",
+  "bcir.tests.test_asn1_time_types:test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+  "bcir.tests.test_asn1_time_types:test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+  "bcir.tests.test_asn1_time_types:test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+  "bcir.tests.test_asn1_time_types:test_random_times_and_identifiers_come_back_on_every_rail",
+  "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar"
+ ],
+ "faults": [
+  {
+   "label": "YS1 a DATE of the proleptic calendar taken",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "            or int(m[1]) < _FIRST_BASIC_YEAR\n            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))\n        ):\n",
+   "new": "            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))\n        ):\n"
+  },
+  {
+   "label": "YS2 a DATE-TIME of the proleptic calendar taken",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "            or int(m[1]) < _FIRST_BASIC_YEAR\n            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))\n            or not _clock_ok(",
+   "new": "            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))\n            or not _clock_ok("
+  },
+  {
+   "label": "YS3 1582 a year of the proleptic calendar",
+   "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+   "path": "bcir/asn1/values.py",
+   "old": "_FIRST_BASIC_YEAR = 1582\n",
+   "new": "_FIRST_BASIC_YEAR = 1583\n"
+  },
+  {
+   "label": "YS4 a GeneralizedTime without a leap second",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/values.py",
+   "old": "            and (ss is None or int(ss) <= 60)\n",
+   "new": "            and (ss is None or int(ss) <= 59)\n"
+  },
+  {
+   "label": "YS5 a second after a leap second",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/values.py",
+   "old": "            and (ss is None or int(ss) <= 60)\n",
+   "new": "            and (ss is None or int(ss) <= 61)\n"
+  },
+  {
+   "label": "YS6 a UTCTime with a leap second",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/values.py",
+   "old": "            and (ss is None or int(ss) <= 59)\n",
+   "new": "            and (ss is None or int(ss) <= 60)\n"
+  },
+  {
+   "label": "YS7 the first year of a DATE not drawn",
+   "expects": "test_random_times_and_identifiers_come_back_on_every_rail",
+   "path": "bcir/asn1/generate.py",
+   "old": "_BASIC_YEARS = (1582, ",
+   "new": "_BASIC_YEARS = (1581, "
+  },
+  {
+   "label": "YS8 no leap second drawn",
+   "expects": "test_random_times_and_identifiers_come_back_on_every_rail",
+   "path": "bcir/asn1/generate.py",
+   "old": "            s = 60  # a leap second",
+   "new": "            s = 59  # a leap second"
+  },
+  {
+   "label": "YS9 the runtime's DER checker without a leap second",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "p + 4, 60u)) return 0;\n",
+   "new": "p + 4, 59u)) return 0;\n"
+  },
+  {
+   "label": "YS10 the runtime's DER checker with a second after it",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "p + 4, 60u)) return 0;\n",
+   "new": "p + 4, 61u)) return 0;\n"
+  },
+  {
+   "label": "YS11 the runtime's DER checker with a leap second in a UTCTime",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "yy, p + 2, 59u);\n",
+   "new": "yy, p + 2, 60u);\n"
+  },
+  {
+   "label": "YS12 the generated C without a leap second",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/cgen.py",
+   "old": "p + 4, 5u, 60u)) return 0;\n",
+   "new": "p + 4, 5u, 59u)) return 0;\n"
+  },
+  {
+   "label": "YS13 the generated C with a second after it",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/cgen.py",
+   "old": "p + 4, 5u, 60u)) return 0;\n",
+   "new": "p + 4, 5u, 61u)) return 0;\n"
+  },
+  {
+   "label": "YS14 the generated C with a leap second in a UTCTime",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/cgen.py",
+   "old": "p + 2, 5u, 59u);\n",
+   "new": "p + 2, 5u, 60u);\n"
+  },
+  {
+   "label": "YS15 the generated C's BER without a leap second",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/cgen.py",
+   "old": "3u + (unsigned)(d / 2u), 60u);\n",
+   "new": "3u + (unsigned)(d / 2u), 59u);\n"
+  },
+  {
+   "label": "YS16 the generated C's BER with a second after it",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/cgen.py",
+   "old": "3u + (unsigned)(d / 2u), 60u);\n",
+   "new": "3u + (unsigned)(d / 2u), 61u);\n"
+  },
+  {
+   "label": "YS17 the generated C's BER with a leap second in a UTCTime",
+   "expects": "test_a_generalized_time_has_a_leap_second_and_a_utc_time_none",
+   "path": "bcir/asn1/cgen.py",
+   "old": "k == 12u ? 5u : 4u, 59u);\n",
+   "new": "k == 12u ? 5u : 4u, 60u);\n"
+  }
+ ]
+}

@@ -1238,7 +1238,7 @@ REFERENCES = (
     (
         "9.4",
         "A ::= Gone.T {INTEGER}",
-        "'Gone.T' is referenced with actual parameters but is not a parameterized assignment",
+        "A: 'Gone.T' is of Gone, which is not available",
     ),
     (
         "9.5",
@@ -1574,6 +1574,14 @@ _DEEP = (
     ),
 )
 _ENDLESS = "nests 64 templates"
+
+
+def _on_the_way(name: str, first: str, many: int) -> str:
+    """The template `I` and, from `name`0, which is `first`, to `name`<many>, an instance of it for each one before."""
+    links = "".join(f"{name}{k} ::= I {{{name}{k - 1}}}\n" for k in range(1, many + 1))
+    return f"I {{X}} ::= [1] X\n{name}0 ::= {first}\n{links}"
+
+
 #: Bounds of the front end's own, each at the last it takes and the first it does not.
 BOUNDS = (
     *(
@@ -1585,6 +1593,37 @@ BOUNDS = (
     *(
         ("9.7", "T {X} ::= SEQUENCE { x X }\nB ::= " + "T {" * depth + "NULL" + "}" * depth, words)
         for depth, words in ((64, None), (65, _ENDLESS))
+    ),
+    # those on the way to what a selection is of count, though a part of the way has been gone before
+    *(
+        (
+            "9.7",
+            _on_the_way("A", "CHOICE { a NULL }", depth)
+            + "".join(f"B{k} ::= a < A{k}\n" for k in range(depth + 1)),
+            words,
+        )
+        for depth, words in ((64, None), (65, f"B65: instantiating I {_ENDLESS}"))
+    ),
+    # and so do as many as are behind the alternative
+    *(
+        (
+            "9.7",
+            _on_the_way("A", "CHOICE { a [0] CHOICE { b NULL }, c NULL }", 24)
+            + _on_the_way("C", "CHOICE { d A24 }", 41).partition("\n")[2]
+            + f"T ::= d < C41\nU ::= a < d < C{depth}",
+            words,
+        )
+        for depth, words in ((40, None), (41, f"U: instantiating I {_ENDLESS}"))
+    ),
+    # a definition may be on the way twice, and is no circle for that
+    *(
+        (
+            "9.7",
+            _on_the_way("B", "C", depth)
+            + f"C ::= I {{D}}\nD ::= CHOICE {{ b B{depth}, c NULL }}\nT ::= c < b < C",
+            words,
+        )
+        for depth, words in ((62, None), (63, f"T: instantiating I {_ENDLESS}"))
     ),
     # a value's instances, and the objects' of X.681's bound
     *(

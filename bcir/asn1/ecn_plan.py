@@ -111,7 +111,7 @@ from .schema import (
     Sequence,
     Set,
     SetOf,
-    _contents_rule,
+    contents_rule,
     _plan,
     derived,
     flat_components,
@@ -234,7 +234,7 @@ class Planner:
     def _outermost(op: Op, encodings: Encodings) -> Whole:
         found = encodings.objects.get(BUILT["#OUTER"])
         if found is None:
-            return Whole(op, Outer(), op.complete)
+            return Whole(op, Outer(), bool(op.complete))
         for _ in range(MAX_STEPS):
             found = found.base()
             body = found.body()
@@ -549,14 +549,16 @@ class Planner:
         if end.encoded_by is not None:
             if given is None or not given.override:
                 return
-            if waits(op.kind) or _contents_rule(op.kind, TEXT) is None:
+            if waits(op.kind) or contents_rule(op.kind, TEXT) is None:
                 raise EcnError(
                     f"{op.name}: BCIR has other encodings in the place of those by ENCODED BY only where it knows these, "
                     f"and nothing around the string tells a type in it (X.692 22.11.2.2)"
                 )
         around = encodings if given is None else given.encodings
         inner = self._by_set(end.contents, around, f"{op.name}(contents)")
-        op.whole = self._whole(inner, around, True)
+        op.whole = whole = self._whole(inner, around, True)
+        if whole.strict and op.kind.universal == Universal.BIT_STRING:
+            op.whole = Whole(inner, Outer(unit=inner.complete), True)
 
     def _per_element(self, op: PerList, at: Node, encodings, inside) -> None:
         if isinstance(op.kind, SetOf) and op.rules is PerRules.CANONICAL:

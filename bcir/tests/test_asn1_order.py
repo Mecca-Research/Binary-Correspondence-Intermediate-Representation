@@ -339,6 +339,19 @@ CIRCLES = (
 )  # fmt: skip
 
 
+def test_a_way_back_of_any_length_leads_where_a_short_one_does():
+    """What leads back to itself along a chain of definitions (`LONG_WAYS`) is what a short chain leads back to, in any order:
+    how many definitions there are on the way says nothing."""
+    for what in og.LONG_WAYS:
+        for many in (2, 70):
+            lines, said = og.long_way(what, many), set()
+            shuffled = random.Random(what).sample(lines, len(lines))
+            for order in (lines, lines[::-1], lines[::2] + lines[1::2], shuffled):
+                types = compile_module(og.wrapped("\n".join(order)), "way").module.types
+                said.add(repr([lf.meaning(types[name], 5) for name in ("A0", "A1", "Z")]))
+            assert len(said) == 1, (what, many)
+
+
 def test_a_circle_is_told_as_one_wherever_it_is_entered():
     for body, wanted in CIRCLES:
         said = set()

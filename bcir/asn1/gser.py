@@ -55,10 +55,12 @@ from . import schema
 from .codec import NULL, Asn1Error, Oid, RelativeOid, require_null
 from .pdv import external_violation
 from .values import (
+    TIME_TYPES,
     BitString,
     base2_parts,
     base10_parts,
     base10_value,
+    canonical_time,
     decimal_integer,
     exact_binary64,
     integer_text,
@@ -128,10 +130,15 @@ def _real_text(x: float | Decimal) -> str:
     return f"{{ mantissa {'-' * negative}{mantissa}, base 2, exponent {exponent} }}"
 
 
+@schema.one_message
 def encode_gser(kind, value) -> bytes:
     """The GSER text of `value`, a value of `kind`, as UTF-8 octets."""
+    return _text(kind, value, 0)
+
+
+def _text(kind, value, depth: int, held: bool = False) -> bytes:
     out: list = []
-    _write(kind, value, out, 0)
+    _write(kind, value, out, depth, held)
     return "".join(out).encode("utf-8")
 
 
@@ -141,7 +148,9 @@ def _external_violation(kind, value: dict) -> str | None:
     return external_violation(kind, value, schema.BER)
 
 
-def _write(kind, value, out: list, depth: int) -> None:
+def _write(kind, value, out: list, depth: int, held: bool = False) -> None:
+    """The text of `value` at the end of `out`. `held` says that it is in an open type or in a string with a contents
+    constraint, whose values have the DER of what they hold."""
     if depth > MAX_DEPTH:
         raise Asn1Error(f"a GSER value nests past {MAX_DEPTH} levels")
     kind = _kind(kind)
@@ -154,7 +163,7 @@ def _write(kind, value, out: list, depth: int) -> None:
                 f"{kind.name}: GSER writes an open type as its specific type, and the table "
                 f"selects none for the governing values given (X.682 10.19)"
             )
-        _write(*typed, out, depth + 1)
+        _write(*typed, out, depth + 1, True)
         return
     if isinstance(kind, (schema.Sequence, schema.Set)):
         components = schema.flat_components(kind.components)
@@ -177,7 +186,7 @@ def _write(kind, value, out: list, depth: int) -> None:
             ):
                 continue
             inner: list = []
-            _write(comp.type, value[comp.name], inner, depth + 1)
+            _write(comp.type, value[comp.name], inner, depth + 1, held)
             parts.append(f"{comp.name} {''.join(inner)}")
         out.append("{ " + ", ".join(parts) + " }" if parts else "{ }")
         return
@@ -186,7 +195,7 @@ def _write(kind, value, out: list, depth: int) -> None:
         parts = []
         for item in schema.require_items(kind, value):
             inner = []
-            _write(element, item, inner, depth + 1)
+            _write(element, item, inner, depth + 1, held)
             parts.append("".join(inner))
         out.append("{ " + ", ".join(parts) + " }" if parts else "{ }")
         return
@@ -195,7 +204,7 @@ def _write(kind, value, out: list, depth: int) -> None:
         for alt in kind.alternatives:
             if alt.name == name:
                 out.append(f"{name}:")
-                _write(alt.type, inner_value, out, depth + 1)
+                _write(alt.type, inner_value, out, depth + 1, held)
                 return
         raise Asn1Error(f"CHOICE has no alternative {name!r}")
     u = _universal(kind)
@@ -231,6 +240,10 @@ def _write(kind, value, out: list, depth: int) -> None:
         problem = text_violation(u, value)
         if problem:
             raise Asn1Error(f"{kind.name}: {problem}")
+        if held and u in TIME_TYPES:
+            canonical_time(
+                u, value
+            )  # which refuses a time that DER has no text of, as the reader does
         out.append('"' + value.replace('"', '""') + '"')
     elif u in _X680_2008:
         raise Asn1Error(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
@@ -243,9 +256,8 @@ def _octets(kind, value, depth: int):
     11.4), or the octets of the rules that ENCODED BY names (11.6)."""
     if not schema.own_contents(kind):
         return schema.string_octets(kind, value, schema.TEXT)
-    inner: list = []
-    _write(kind.contains, schema.contained_value(kind, value), inner, depth + 1)
-    octets = "".join(inner).encode("utf-8")
+    inside = schema.contained_value(kind, value)
+    octets = schema.text_within(kind, _text, kind.contains, inside, depth + 1, True)
     return octets if _universal(kind) == 4 else BitString(octets, 0)
 
 
@@ -571,6 +583,7 @@ def _bits(bits: str) -> BitString:
     return BitString(octets, (-n) % 8)
 
 
+@schema.one_message
 def decode_gser(data: bytes, kind):
     """The value of `kind` that the GSER text `data` writes, all of it; `Asn1Error` otherwise."""
     return schema.finished(kind, read_document(data, kind)[0], schema.TEXT)
@@ -583,10 +596,7 @@ def read_document(data: bytes, kind) -> tuple[object, Callable[[object], None]]:
         raise Asn1Error("GSER is read from octets")
     if len(data) > MAX_INPUT:
         raise Asn1Error(f"a GSER text past {MAX_INPUT} octets")
-    try:
-        return _read(bytes(data), kind, 0), lambda value: None
-    except RecursionError:  # pragma: no cover - MAX_DEPTH stops it first
-        raise Asn1Error("a GSER value nests too deeply") from None
+    return _read(bytes(data), kind, 0), lambda value: None
 
 
 def _read(data: bytes, kind, depth: int):

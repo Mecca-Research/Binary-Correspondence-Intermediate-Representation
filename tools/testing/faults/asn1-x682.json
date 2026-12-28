@@ -418,7 +418,7 @@
    "label": "TK-57 a field's class followed to the type the field has",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if field and isinstance(node, ast.OpenTypeNode) and self._class(node.object_class or \"\"):\n            return _Body(node, self, name, instances)\n",
+   "old": "            if (\n                field\n                and isinstance(node, ast.OpenTypeNode)\n                and owner._class(node.object_class or \"\")\n            ):\n                end, named = _Body(node, owner, name, instances), None\n                break\n",
    "new": ""
   },
   {
@@ -488,15 +488,15 @@
    "label": "TK-67 what is around a constrained type forgotten",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            built = self._type(node.inner, label, around)\n",
-   "new": "            built = self._type(node.inner, label)\n"
+   "old": "            built = self._type(node.inner, label, around)\n            self._hold_contents(",
+   "new": "            built = self._type(node.inner, label)\n            self._hold_contents("
   },
   {
    "label": "TK-68 what is around a SEQUENCE forgotten",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            comps, ext, trailing = self._components(node, label, around)\n            return self._held_tags(Sequence(",
-   "new": "            comps, ext, trailing = self._components(node, label)\n            return self._held_tags(Sequence("
+   "old": "            comps, ext, trailing = self._components(node, label, around)\n            built = self._held_tags(Sequence(",
+   "new": "            comps, ext, trailing = self._components(node, label)\n            built = self._held_tags(Sequence("
   },
   {
    "label": "TK-69 what is around a SET forgotten",

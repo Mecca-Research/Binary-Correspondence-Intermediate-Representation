@@ -24,7 +24,9 @@
   "bcir.tests.test_asn1_x683:test_modules_say_one_thing_in_any_order",
   "bcir.tests.test_asn1_x683:test_modules_that_are_none_are_refused_in_any_order",
   "bcir.tests.test_asn1_x680:test_no_order_of_the_assignments_makes_a_module_legal_or_not",
-  "bcir.tests.test_asn1_order:test_what_waits_without_need_is_what_it_is_at_once"
+  "bcir.tests.test_asn1_order:test_what_waits_without_need_is_what_it_is_at_once",
+  "bcir.tests.test_asn1_order:test_a_way_back_of_any_length_leads_where_a_short_one_does",
+  "bcir.tests.test_asn1_recursion:test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is"
  ],
  "faults": [
   {
@@ -479,15 +481,15 @@
    "label": "OR-122 a name leads away only from a module that has an IMPORTS clause",
    "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if says is None and spelled and at._is_absent(name):\n",
-   "new": "                if says is None and spelled and at.node.imports and at._is_absent(name):\n"
+   "old": "                if says is None and spelled and at._absent(name) is not None:\n",
+   "new": "                if says is None and spelled and at.node.imports and at._absent(name) is not None:\n"
   },
   {
    "label": "OR-123 a type's name leads away as a class's does",
    "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if says is None and spelled and at._is_absent(name):\n",
-   "new": "                if says is None and at._is_absent(name):\n"
+   "old": "                if says is None and spelled and at._absent(name) is not None:\n",
+   "new": "                if says is None and at._absent(name) is not None:\n"
   },
   {
    "label": "OR-124 a type under another name for what is not at hand taken for a class",
@@ -733,6 +735,69 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        outer, shared.inside = shared.inside, unit.inside\n",
    "new": "        outer = shared.inside\n        shared.inside = (unit.inside[0], outer[1])\n"
+  },
+  {
+   "label": "OR-163 what a type still being read is, looked for 64 constraints deep",
+   "expects": "test_a_way_back_of_any_length_leads_where_a_short_one_does",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        way = Way()\n        while way.on(built):\n            if built.tags:  # a tagged type has",
+   "new": "        for _ in range(64):\n            if built.tags:  # a tagged type has"
+  },
+  {
+   "label": "OR-164 the type of a DEFAULT looked for 64 constraints deep",
+   "expects": "test_a_way_back_of_any_length_leads_where_a_short_one_does",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    way = Way()\n    with contextlib.suppress(Asn1Error):\n        while isinstance(built, Reference) and way.on(built):\n            built = built.defined()\n",
+   "new": "    with contextlib.suppress(Asn1Error):\n        for _ in range(64):\n            if not isinstance(built, Reference):\n                break\n            built = built.defined()\n"
+  },
+  {
+   "label": "OR-165 the names in front of an instance counted as instances",
+   "expects": "test_a_way_back_of_any_length_leads_where_a_short_one_does",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    made = sum(len(key) == 3 for key in seen)\n                    found = self._partly_bound(node) if made < _MAX_INSTANCE_DEPTH else None\n",
+   "new": "                    found = self._partly_bound(node) if len(seen) < _MAX_INSTANCE_DEPTH else None\n"
+  },
+  {
+   "label": "OR-166 the type that a chain of references names looked for 64 deep",
+   "expects": "test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "    way = Way()\n    while way.on(kind):\n        kind = kind.resolved()\n",
+   "new": "    for _ in range(MAX_RECURSION):\n        kind = kind.resolved()\n"
+  },
+  {
+   "label": "OR-167 the tag that a chain of references has looked for 64 deep",
+   "expects": "test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        shown, kind, way = None, self, Way()\n        while way.on(kind):\n",
+   "new": "        shown, kind = None, self\n        for _ in range(MAX_RECURSION):\n"
+  },
+  {
+   "label": "OR-168 what a chain of references shows looked for 64 deep",
+   "expects": "test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "    first, way = kind, Way()\n    while way.on(kind):\n",
+   "new": "    first = kind\n    for _ in range(MAX_RECURSION):\n"
+  },
+  {
+   "label": "OR-169 whether a tag over a chain of references is EXPLICIT looked for 64 deep",
+   "expects": "test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    way = Way()\n    while way.on(built):\n        if built.tags:  # a tagged CHOICE has",
+   "new": "    for _ in range(64):\n        if built.tags:  # a tagged CHOICE has"
+  },
+  {
+   "label": "OR-170 a chain of references followed for 64 steps as far as it leads",
+   "expects": "test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    way = Way()\n    with contextlib.suppress(Asn1Error):\n        while isinstance(built, Reference) and way.on(built):\n            built = built.resolved()\n",
+   "new": "    with contextlib.suppress(Asn1Error):\n        for _ in range(64):\n            if not isinstance(built, Reference):\n                break\n            built = built.resolved()\n"
+  },
+  {
+   "label": "OR-171 a way that is given up after 64 places",
+   "expects": "test_a_way_back_of_any_length_leads_where_a_short_one_does",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if kind is self._mark:\n            return False\n",
+   "new": "        if kind is self._mark or self._stretch > 64:\n            return False\n"
   }
  ]
 }

@@ -13,7 +13,8 @@
   "bcir.tests.test_asn1_x696:test_the_compiled_plan_writes_the_same_octets",
   "bcir.tests.test_asn1_x696:test_the_generated_codec_reads_and_writes_the_same_octets",
   "bcir.tests.test_asn1_cgen:test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule",
-  "bcir.tests.test_c_oer:test_a_set_unused_bit_of_the_preamble_is_malformed"
+  "bcir.tests.test_c_oer:test_a_set_unused_bit_of_the_preamble_is_malformed",
+  "bcir.tests.test_asn1_x696:test_a_choice_in_any_number_of_choices_shows_its_tag_in_each"
  ],
  "faults": [
   {
@@ -274,6 +275,13 @@
    "path": "runtime/c/bcir_oer.c",
    "old": "    if ((data[pos + at / 8u] >> (7u - (at % 8u))) & 1u)\n      return fail(diag, BCIR_OER_MALFORMED, pos + at / 8u, 0);",
    "new": "    if (((data[pos + at / 8u] >> (7u - (at % 8u))) & 1u) > 1u)\n      return fail(diag, BCIR_OER_MALFORMED, pos + at / 8u, 0);"
+  },
+  {
+   "label": "OQ-1 the tag of a CHOICE in CHOICEs looked for 64 deep",
+   "expects": "test_a_choice_in_any_number_of_choices_shows_its_tag_in_each",
+   "path": "bcir/asn1/oer.py",
+   "old": "    tag = alt.outer_tag()\n    if tag is not None:\n        return tag\n    kind = resolve(alt.type)\n    if isinstance(kind, Choice):\n        name, value = choice_parts(kind, value)\n        return _outermost_tag(_alternative(kind, name), value)\n    raise Asn1Error(",
+   "new": "    for _ in range(64):\n        tag = alt.outer_tag()\n        if tag is not None:\n            return tag\n        kind = resolve(alt.type)\n        if not isinstance(kind, Choice):\n            break\n        name, value = choice_parts(kind, value)\n        alt = _alternative(kind, name)\n    raise Asn1Error("
   }
  ]
 }

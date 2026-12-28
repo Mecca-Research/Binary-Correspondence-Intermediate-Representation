@@ -774,6 +774,7 @@ ROWS = (
         ('"itu-t.r-recommendation.24.660"', "written with its number, r-recommendation(5) (X.660 A.3.2)"),
         ('"itu-r(0).recommendation.24.660"', "recommendation(0), beneath 'itu-r'"),  # A.6.2
         ('"ccitt(0).data.24.660"', "written with its number, data(9) (X.660 A.3.2)"),
+        ('"joint-iso-itu-t.country.840"', "written with its number, country(16) (X.660 A.5.5)"),
         ('"itu-t.question.x.660"', "XMLObjectIdentifierValue"),  # the letters are recommendations'
         ('"itu-t.recommendation.x.x"', "XMLObjectIdentifierValue"),
     )),
@@ -924,6 +925,24 @@ _TEN = "T ::= REAL (WITH COMPONENTS {..., base (10)})"
 _LEFT_OUT = f"T ::= SEQUENCE {{ c {_SOME} OPTIONAL }}\n{_NULLABLE}"
 
 NO_VALUE = (
+    # What a string or an open type holds has its DER in a value, and there is none of a time without a canonical text: BCIR
+    # refuses that one, as the decoder does, where X.697 lets it be.
+    NoValue(
+        "24.4", "T ::= BIT STRING (CONTAINING GeneralizedTime)", Contained("202612281234"), "11.7.1"
+    ),
+    NoValue(
+        "25.4",
+        "T ::= OCTET STRING (CONTAINING SEQUENCE { t GeneralizedTime })",
+        Contained({"t": "9999123123-01"}),
+        "11.7.1",
+    ),
+    NoValue(
+        "41",
+        "T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }\nCL ::= CLASS { &id INTEGER UNIQUE, &V }\n"
+        "S CL ::= { {&id 1, &V GeneralizedTime} }",
+        {"i": 1, "v": Contained("202612281234")},
+        "11.7.1",
+    ),
     # An item is its identifier or its number, and nothing that a number compares equal to.
     NoValue("22.2", _ON, True, "expected int or str, got bool"),
     NoValue("22.2", _ON, 1.0, "expected int or str, got float"),

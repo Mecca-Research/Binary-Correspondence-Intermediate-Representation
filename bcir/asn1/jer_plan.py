@@ -61,6 +61,7 @@ from .jer import (
     _flatten,
     _has_containing,
     _instruction,
+    _instructions_of,
     _json_kinds,
     _member_name,
     _Opts,
@@ -617,12 +618,11 @@ def compile_plan(
     structure and mean different things.
     """
     octets = source.encode("utf-8") if isinstance(source, str) else bytes(source)
+    try:  # a dispatch by names or by kinds has to have one answer
+        instructions = _instructions_of(kind, instructions)
+    except Asn1Error as error:
+        raise _fail(JerErrorCode.SCHEMA, detail=str(error)) from None
     opts = _Opts(rules, instructions)
-    if instructions is not None:  # a dispatch by names or by kinds has to have one answer
-        try:
-            instructions.hold(kind)
-        except Asn1Error as error:
-            raise _fail(JerErrorCode.SCHEMA, detail=str(error)) from None
     root = _compile_node(kind, opts, ancestors={id(resolve(kind)): "."})
     return JerSchemaPlan(
         module=module,

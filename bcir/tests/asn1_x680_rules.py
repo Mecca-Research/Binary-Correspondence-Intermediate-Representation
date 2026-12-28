@@ -22,6 +22,7 @@ def module(body: str, tags: str = "AUTOMATIC TAGS") -> str:
 _BRACKET = (
     "a version bracket holds extension additions, which come after the first extension marker"
 )
+_LISTED = "lists strings, characters by their cells and value references (X.680 41.8)"
 _CELLS = "a UniversalString, UTF8String or BMPString one is {group, plane, row, cell} and an IA5String one"
 _LATER = (
     "can each begin with a tag this version does not name, so nothing tells them apart (X.680 52.7)"
@@ -108,6 +109,9 @@ NOTATION = (
     ("16.7", "T INTEGER ::= { 0..7, ..., 8..15 }\nU ::= INTEGER (T)", None),
     # one unknown is passed by
     ("54", "M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL ABC x y z END", None),
+    # and so are XER's, for which there is no rule here that has a use (X.693 8, 9)
+    ("31.3", 'T ::= [XER: NAME AS "x"] INTEGER', None),
+    ("54", "M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL XER [LIST] ALL END", None),
 )
 
 #: The simple types and tags (X.680 19 to 24, 31).
@@ -179,7 +183,7 @@ SIMPLE = (
         "BIT STRING gives 'a' and 'b' the one value 1 (X.680 22)",
     ),
     ("22.5", "T ::= BIT STRING { a(1), a(2) }", "BIT STRING names 'a' twice (X.680 22)"),
-    ("22.9", "T ::= SEQUENCE { e BIT STRING { a(1) } DEFAULT a }", "T.e: DEFAULT 'a' is neither"),
+    ("22.9", "T ::= SEQUENCE { e BIT STRING { a(1) } DEFAULT a }", "T.e: 'a' is neither"),
     ("22.9", "a BIT STRING ::= '01'B\nT ::= BIT STRING { a(1) } (a)", None),
     ("22.12", "v BIT STRING ::= 'AB'H", None),
     (
@@ -441,6 +445,7 @@ LISTS = (
         "a < T selects itself (X.680 30)",
     ),
     ("30.1", "T ::= CHOICE { a a < T }", "T.a (a < T): a < T selects itself (X.680 30)"),
+    ("30.1", "T ::= CHOICE { a A, b NULL }\nA ::= SEQUENCE OF a < T", None),
     (
         "30.1",
         "C ::= CHOICE { a SEQUENCE { y a < C } }\nT ::= a < C",
@@ -808,7 +813,7 @@ VALUES = (
     ),
     (
         "32.3",
-        "v OBJECT IDENTIFIER ::= {iso standard 8571}\nw OBJECT IDENTIFIER ::= {itu-t recommendation q 1}",
+        "v OBJECT IDENTIFIER ::= {iso standard 10646}\nw OBJECT IDENTIFIER ::= {itu-t recommendation q 1}",
         None,
     ),
     (
@@ -831,6 +836,31 @@ VALUES = (
         "32.8",
         "a INTEGER ::= 7\ndata INTEGER ::= 5\nv OBJECT IDENTIFIER ::= {itu-t recommendation a data}\n"
         "w OBJECT IDENTIFIER ::= {itu-t question a data}\nx OBJECT IDENTIFIER ::= {itu-t data(9) r-recommendation(5)}",
+        None,
+    ),
+    # Nor does it say of those beneath 2 that they may stand alone (A.5.4, A.5.5).
+    *(
+        (
+            clause,
+            f"{value}v OBJECT IDENTIFIER ::= {{{above} {name} 840}}",
+            f"v: object identifier arc '{name}' is written with its number, {name}({number}) (X.660 {of})",
+        )
+        for clause, value, above, name, number, of in (
+            ("32.7", "", "joint-iso-itu-t", "country", 16, "A.5.5"),
+            ("32.8", "country INTEGER ::= 17\n", "2", "country", 16, "A.5.5"),
+            ("32.8", "", "joint-iso-ccitt", "registration-procedures", 17, "A.5.4"),
+            ("32.8", "module INTEGER ::= 7\n", "2 17", "module", 1, "A.5.4"),
+            ("32.7", "", "2 registration-procedures(17)", "document-types", 2, "A.5.4"),
+            ("32.7", "", "2 17", "asn-1", 3, "A.5.4"),
+            ("32.7", "", "2 17", "international-md", 5, "A.5.4"),
+            ("32.7", "", "2 17", "international-organization", 6, "A.5.4"),
+        )
+    ),
+    (
+        "32.8",
+        "country INTEGER ::= 7\nmodule INTEGER ::= 5\nv OBJECT IDENTIFIER ::= {2 country(16) 840 country}\n"
+        "w OBJECT IDENTIFIER ::= {joint-iso-itu-t module}\nx OBJECT IDENTIFIER ::= {iso member-body country}\n"
+        "y OBJECT IDENTIFIER ::= {2 16 module}\nz OBJECT IDENTIFIER ::= {2 17 module(1) module}",
         None,
     ),
     # A name that an arc of the root was given later (A.6.2) is before its number, and then each arc beneath it has its own.
@@ -902,10 +932,19 @@ VALUES = (
     ("41.8", 'a IA5String ::= "x"\nv IA5String ::= {a, "bc", {1, 2}}', None),
     ("41.8", "v PrintableString ::= {4, 1}", _CELLS),
     ("41.8", "v IA5String ::= {0, 0, 0, 65}", _CELLS),
-    (
-        "41.8",
-        'v IA5String ::= {"a", 5}',
-        "lists strings, characters by their cells and value references (X.680 41.8)",
+    *(
+        ("41.8", f'v {kind} ::= {written}\nw {kind} ::= "w"', words)
+        for kind, written, words in (
+            ("IA5String", '{w, "bc", {1, 2}}', None),
+            ("UTF8String", '{{0, 0, 0, 65}, w, "bc"}', None),
+            ("IA5String", '{"a", 5}', _LISTED),
+            ("IA5String", "{}", _LISTED),
+            # a list is no part of a list
+            ("UTF8String", '{"a", {"b"}}', _LISTED),
+            ("UTF8String", "{{w}}", _LISTED),
+            ("UTF8String", '{"a", {}}', _LISTED),
+            ("IA5String", '{"a", {1, 2, w}}', _LISTED),
+        )
     ),
     ("41.12", "v UniversalString ::= {128, 0, 0, 0}", _CELLS),
     ("41.14", "v IA5String ::= {8, 1}", _CELLS),
@@ -1021,6 +1060,27 @@ S ::= SEQUENCE { identification [0] CHOICE {
             ("KLB ::= CLASS { &b B }\no KLB ::= {&b a}", "o.&b: 'a' is a value of A"),
         )
     ),
+    # Year=Basic is 1582 to 9999 (Table 6), and a GeneralizedTime alone of the two older types has a leap second
+    ("38.4.1", 'a DATE ::= "1582-01-01"\nb DATE ::= "9999-12-31"', None),
+    ("38.4.1", 'a DATE ::= "1581-12-31"', "'1581-12-31' is not a DATE"),
+    (
+        "38.4.3",
+        'a DATE-TIME ::= "1582-01-01T00:00:00"\nb DATE-TIME ::= "9999-12-31T24:00:00"',
+        None,
+    ),
+    ("38.4.3", 'a DATE-TIME ::= "1581-12-31T24:00:00"', "'1581-12-31T24:00:00' is not a DATE-TIME"),
+    (
+        "46.3",
+        'a GeneralizedTime ::= "20161231235960Z"\nb GeneralizedTime ::= "20260101120060.5+01"',
+        None,
+    ),
+    (
+        "46.3",
+        'a GeneralizedTime ::= "20161231235961Z"',
+        "names no instant of the calendar (X.680 46.3)",
+    ),
+    ("47.3", 'a UTCTime ::= "161231235959Z"', None),
+    ("47.3", 'a UTCTime ::= "161231235960Z"', "names no instant of the calendar (X.680 47.3)"),
 )
 
 #: What a constraint names is a value of the type it is applied to, in its extension root (X.680 50.8, 50.10, 50.11): the
@@ -1989,6 +2049,22 @@ NAMES = (
 
 #: Legal notation the front end refuses by name.
 UNREAD = (
+    # the characters between the quotes of an IRI are its labels and solidi, and no lexical items with space between them
+    (
+        "34.3",
+        'v OID-IRI ::= "/ISO /Registration_Authority"\nT ::= INTEGER',
+        "the arc 'ISO ' is not a Unicode label (X.680 12.27)",
+    ),
+    (
+        "34.3",
+        'v RELATIVE-OID-IRI ::= "a--b--/c"\nT ::= INTEGER',
+        "the arc 'a--b--' is not a Unicode label: a hyphen begins it or ends it",
+    ),
+    # a type that contains itself by a selection of the alternative that it is, and has no name to lead back to
+    *(
+        ("30.1", f"T ::= CHOICE {{ a {kind}, b NULL }}", "a < T selects itself (X.680 30)")
+        for kind in ("SEQUENCE OF a < T", "SEQUENCE { n INTEGER, y a < T OPTIONAL }")
+    ),
     # GeneralizedTime is a VisibleString under a tag, and so of one built-in type with it
     (
         "51.3.2",
@@ -2000,16 +2076,7 @@ UNREAD = (
         "T ::= GeneralizedTime (VisibleString)",
         "not a subtype of GeneralizedTime (X.680 51.3)",
     ),
-    # one time written in two ways, in a DEFAULT with parts or in a constraint within a constraint
-    (
-        "C.3.2.5 f",
-        """S ::= SEQUENCE { t GeneralizedTime }
-A ::= SEQUENCE { s S DEFAULT {t "20260101120000.50Z"} }
-B ::= SEQUENCE { s S DEFAULT {t "20260101120000.5Z"} }
-a A ::= {}
-T ::= SEQUENCE { x B DEFAULT a }""",
-        "T.x: 'a' is a value of A, which is none of B: the two definitions are apart at s (X.680 C.6.1)",
-    ),
+    # one time written in two ways in a constraint within a constraint
     (
         "C.3.2.5 f",
         """S ::= SEQUENCE { t GeneralizedTime }
@@ -2062,11 +2129,7 @@ T ::= SEQUENCE { x B DEFAULT a }""",
         "T ::= OCTET STRING (CONTAINING INTEGER)\nv T ::= CONTAINING 5",
         "this compiler does not write one",
     ),
-    (
-        "31.3",
-        'T ::= [XER: NAME AS "x"] INTEGER',
-        "XER encoding instructions (X.693) are not supported",
-    ),
+    ("31.3", "T ::= [PER: WORD8] INTEGER", "PER encoding instructions (X.695) are not supported"),
     (
         "54",
         "M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL PER x END",
@@ -2185,7 +2248,7 @@ DEFINITIONS = (
     ("C.3.2.2 c", _AUTO, "ENUMERATED { x, ... }", "ENUMERATED { x }", "x", "..."),
     ("C.3.2.2 d", _AUTO, "SEQUENCE { s BIT STRING { p(0), q(1) } }", "SEQUENCE { s BIT STRING { q(1), p(0) } }", "{s {q}}", None),
     ("C.3.2.2 d", _AUTO, "SEQUENCE { s BIT STRING { p(0) } }", "SEQUENCE { s BIT STRING }", "{s {p}}", "s"),
-    ("C.3.2.2 e", _AUTO, "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {iso standard 8571} }", "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {1 0 8571} }", "{}", None),
+    ("C.3.2.2 e", _AUTO, "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {iso standard 10646} }", "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {1 0 10646} }", "{}", None),
     ("C.3.2.2 f", _AUTO, "SEQUENCE { o RELATIVE-OID DEFAULT {n(4) 5} }", "SEQUENCE { o RELATIVE-OID DEFAULT {4 5} }", "{}", None),
     ("C.3.2.2 g", _AUTO, "SEQUENCE { i INTEGER, ..., j NULL, ..., k BOOLEAN }", "SEQUENCE { i INTEGER, k BOOLEAN, ..., j NULL }", "{i 1, k TRUE}", None),
     ("C.3.2.2 g", _AUTO, "SEQUENCE { i INTEGER, ..., ..., k BOOLEAN }", "SEQUENCE { i INTEGER, k BOOLEAN, ... }", "{i 1, k TRUE}", None),
@@ -2220,6 +2283,8 @@ DEFINITIONS = (
     ("C.3.2.5 d", _AUTO, "SEQUENCE { s OCTET STRING DEFAULT 'A B'H }", "SEQUENCE { s OCTET STRING DEFAULT 'AB'H }", "{}", None),
     ("C.3.2.5 e", _AUTO, "SEQUENCE { r REAL DEFAULT {mantissa 4, base 2, exponent 0} }", "SEQUENCE { r REAL DEFAULT {mantissa 1, base 2, exponent 2} }", "{}", None),
     ("C.3.2.5 f", _AUTO, 'SEQUENCE { t GeneralizedTime DEFAULT "20260101120000.50Z" }', 'SEQUENCE { t GeneralizedTime DEFAULT "20260101120000.5Z" }', "{}", None),
+    ("C.3.2.5 f", _AUTO, 'SEQUENCE { s S DEFAULT {t "20260101120000.50Z"} }', 'SEQUENCE { s S DEFAULT {t "20260101120000.5Z"} }', "{}", None, "S ::= SEQUENCE { t GeneralizedTime }"),
+    ("C.3.2.5 f", _AUTO, 'SEQUENCE { s S DEFAULT {t "20260101120000.50Z"} }', 'SEQUENCE { s S DEFAULT {t "20260101120000Z"} }', "{}", "s", "S ::= SEQUENCE { t GeneralizedTime }"),
     ("C.3.2.5 g", _AUTO, "SEQUENCE { s UTF8String DEFAULT {0, 0, 0, 97} }", 'SEQUENCE { s UTF8String DEFAULT "a" }', "{}", None),
     ("C.3.2.6", _AUTO, "SEQUENCE { r REAL DEFAULT 1.50 }", "SEQUENCE { r REAL DEFAULT {mantissa 15, base 10, exponent -1} }", "{}", None),
     ("C.3.2.6", _AUTO, "SEQUENCE { r REAL DEFAULT 2 }", "SEQUENCE { r REAL DEFAULT {mantissa 1, base 2, exponent 1} }", "{}", "r"),

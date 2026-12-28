@@ -1073,6 +1073,12 @@ TYPES = (
                        "field-to-be-used USING r } Rest #ENCODINGS ::= { load } COMPLETED BY PER-BASIC-UNALIGNED", "load"),
           ((chained(3), "1 1 1 0"), (chained(65), "1" * 65 + "0")), ((chained(66), "is within itself deeper than 64 levels"),),
           (("1" * 66 + "0" * 6, "is within itself deeper than 64 levels"),), types=_CHAIN),
+    # 18.2.4: no version of PER's extensible type has the additions behind a mandatory one that is not there (X.680 25.15)
+    Coded("18.2.4", dock(_TWO, "two"), (({"a": True}, "0 10", {"a": True, "c": [True]}), ({"a": True, "c": [True]}, "0 10"),
+                                        ({"a": True, "b": False, "c": [True]},
+                                         "1 10 0000001 11 00000001 01000000 00000010 00000001 10000000")),
+          unwritten=(({"a": True, "c": [False]}, "b"),),
+          types="Load ::= SEQUENCE { a BOOLEAN, ..., b BOOLEAN, c SEQUENCE OF BOOLEAN DEFAULT { TRUE } }"),
 )  # fmt: skip
 
 
@@ -1409,6 +1415,11 @@ def _unplanned(clause: str, row: Coded, refused: str) -> Unplanned:
 _RESET = "o #OUTER ::= { PADDING MULTIPLE OF octet }"
 _WIDE = "CONTENTS-ENCODING { wide } COMPLETED BY PER-BASIC-UNALIGNED"
 
+_THREE = "i #INTEGER ::= { ENCODING { ENCODING-SPACE SIZE 3 ENCODING positive-int } }"
+_NOTHING = "nil #NULL ::= { ENCODING-SPACE SIZE 0 }"
+_ALIGNED = " COMPLETED BY PER-BASIC-ALIGNED"
+_BIT = "Load ::= SEQUENCE {{ v BIT STRING (CONTAINING {}), w BOOLEAN }}"
+
 CONTENTS = (
     # 13.2.10.6 d: the set that is being applied
     containing("", (({"n": 1, "v": _HELD}, "001 10110000", {"n": 1, "v": _HAS}), ({"n": 1, "v": _HAS}, "001 10110000")),
@@ -1466,6 +1477,25 @@ CONTENTS = (
     containing(f"{_WIDE} OVERRIDE TRUE", (({"n": 3, "v": Contained({"a": True, "w": Contained(True)})}, "011 111 00000001 11100000 "
                                            "00000", {"n": 3, "v": b"\x80\xc0\x00"}),), _BY_PER, "SEQUENCE { a BOOLEAN, w OCTET STRING "
                                         "(CONTAINING BOOLEAN) }"),
+    # 25.1.8: what a bit string contains stands alone as PER has it where PER's own object encodes it (X.691 11.1.3.2, 11.1.4)
+    Coded("25.1.8", dock(_THREE, "i"), (({"v": Contained({"a": True, "n": 2}), "w": True}, "00000100 1 010 1",
+                                         {"v": BitString(b"\x30\x06\x80\x01\xff\x81\x01\x02", 0), "w": True}),),
+          unread=(("00000101 1 010 0 1", "1 bits stand behind what it contains"),),
+          types=_BIT.format("SEQUENCE { a BOOLEAN, n INTEGER (0..3) }")),
+    Coded("25.1.8", dock(_THREE, "i", _ALIGNED), (({"v": Contained({"a": True, "n": 2}), "w": True}, "00001000 1 010 0000 1",
+                                                   {"v": BitString(b"\x30\x06\x80\x01\xff\x81\x01\x02", 0), "w": True}),),
+          unread=(("00000100 1 010 1", "ends within its padding"),), types=_BIT.format("SEQUENCE { a BOOLEAN, n INTEGER (0..3) }")),
+    Coded("25.1.8", dock(_NOTHING, "nil"), (({"v": Contained({"n": NULL}), "w": True}, "00000001 0 1",
+                                             {"v": BitString(b"\x30\x02\x80\x00", 0), "w": True}),),
+          unread=(("00000000 1", "ends within its padding"), ("00000001 1 1", "its padding has a bit that is no zero")),
+          types=_BIT.format("SEQUENCE { n NULL }")),
+    Coded("25.1.8", dock(_NOTHING, "nil", _ALIGNED), (({"v": Contained({"n": NULL}), "w": True}, "00001000 00000000 1",
+                                                       {"v": BitString(b"\x30\x02\x80\x00", 0), "w": True}),),
+          types=_BIT.format("SEQUENCE { n NULL }")),
+    # and as an object for #OUTER without a word in it says where another object does
+    Coded("25.1.8", dock(_TWO, "two"), (({"v": Contained(True), "w": True}, "00001000 10 000000 10",
+                                         {"v": BitString(b"\x01\x01\xff", 0), "w": True}),),
+          unread=(("00000010 10 10", "ends within its padding"),), types=_BIT.format("BOOLEAN")),
 )  # fmt: skip
 
 # 22.1: what stands in the place of another structure. #Marked has a pad of two bits before that, #Flagged a bit that says

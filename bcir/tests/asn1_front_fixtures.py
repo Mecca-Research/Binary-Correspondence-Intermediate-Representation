@@ -389,7 +389,7 @@ CONSTRUCTS = (
     ("a module named by another's value", "M { N.oid 5 } DEFINITIONS ::= BEGIN END"),
     (
         "a module's IRI",
-        'M { iso standard 8571 } "/ISO/Standard/8571/\u65e5\u672c" DEFINITIONS ::= BEGIN END',
+        'M { iso standard 10646 } "/ISO/Standard/10646/\u65e5\u672c" DEFINITIONS ::= BEGIN END',
     ),
     ("a module's IRI of no solidus", 'M { 1 0 5 } "ISO/5" DEFINITIONS ::= BEGIN END'),
     ("a module's IRI alone", 'M "/ISO/5" DEFINITIONS ::= BEGIN END'),
@@ -653,8 +653,8 @@ NO_SYNTAX = frozenset(
     of nothing | a CHOICE of a marker first | a CHOICE with a root after its additions | an enumeration of
     nothing | an enumeration of a marker first | an enumeration of two markers | named numbers of nothing | a
     named bit below zero | named bits of nothing | COMPONENTS OF in a CHOICE | COMPONENTS OF in a CHOICE's
-    bracket | an encoding control section | one of XER | two of one reference | one of TAG | one of a reference
-    with a lower-case letter | one that has no end | an assignment after one | one of JER | an XER instruction |
+    bracket | an encoding control section | two of one reference | one of TAG | one of a reference
+    with a lower-case letter | one that has no end | an assignment after one |
     a PER instruction | an instruction with no end | one with a bracket inside | one with a version bracket's
     end | a reference of a lower-case letter | a tag of no number | encoding control as a type | CLASS as a type
     | a useful class assigned | the other | no object in a set of an alias | no object of an alias | no object of

@@ -641,8 +641,8 @@ class Lexer {
 // --- the tree (ast.py, as much of it as printing reads) --------------------------------------------------------------
 
 enum class T : std::uint8_t {
-  // types
-  TypeRef, Builtin, Tagged, Constrained, ParamRef, Open, SeqOf, SetOf, Seq, Set, Choice, Selection,
+  // types; a Prefixed (X.680 31.3) is the type `p` under the encoding prefix with the instruction `q`
+  TypeRef, Builtin, Tagged, Prefixed, Constrained, ParamRef, Open, SeqOf, SetOf, Seq, Set, Choice, Selection,
   // component-list items
   Comp, Marker, Group, CompsOf,
   // values: what `parse_value` reads (ast.VALUES), then an item of a braced one
@@ -654,10 +654,15 @@ enum class T : std::uint8_t {
   // `a`, the text of its constraint in `ss` where it has one, and its presence word `b` (`parse_component_constraints`);
   // a CComp without a name is what constrains every element of a list (`parse_item_constraint`)
   CComps, CComp,
+  // a JER encoding instruction (X.697 9.1): its keyword `a`, with `f` where it is negated, and its changes `xs`, each of an
+  // identifier `a` or `ALL`, none in a NAME, to the keyword `b` or, where that is empty, the value `p`; and an item of an
+  // encoding control section (11.1): the instruction `q` for the targets `ss`, each as it is written
+  Instr, Change, Targeted,
   // the rest; the number of a NamedNum, an Arc and a Tagged is `b`, and with `h` the name of the value that gives it, or
   // where that is an instance of a parameterized one its ParamRef `q`; an Import has its symbols in `ss`, those written
   // `Name {}` in `xs` (each an ActName) and a DefinedValue after the module's name in `b`, or a ParamRef `q`; a
-  // ParamAssign has in `ys` the text of each exception specification in it (X.680 53, each an ActBraced)
+  // ParamAssign has in `ys` the text of each exception specification in it (X.680 53, each an ActBraced); a TypeAssign
+  // with `f` is written as a value set (X.680 16.6), and its type is that under one constraint
   NamedNum, Arc, ActName, ActBraced, Table, Field,
   TypeAssign, ValueAssign, ClassAssign, ObjAssign, ParamAssign, Import,
   // X.681: an object set's assignment; `ref.&field[.&field...]` where a type, an object or a set's element stands (15.1:
@@ -1008,7 +1013,8 @@ constexpr const char *kAlone =
 
 struct Module {
   explicit Module(Mem *m)
-      : name(m), iri(m), tag_default(m), exports(m), exported_templates(m), externals(m), imports(m), assignments(m) {}
+      : name(m), iri(m), tag_default(m), exports(m), exported_templates(m), externals(m), imports(m), assignments(m),
+        instructions(m) {}
   S name;
   Node *oid = nullptr;
   S iri;  // the OID-IRI after the object identifier (X.680 13.1), empty where there is none
@@ -1020,6 +1026,7 @@ struct Module {
   V<S> externals;  // the modules its external references name, where it has no IMPORTS clause (X.680 13.17)
   V<Node *> imports;
   V<Node *> assignments;
+  V<Node *> instructions;  // the items of its JER encoding control section (X.680 54, X.697 11)
 };
 
 class Parser {
@@ -1094,7 +1101,7 @@ class Parser {
       mod.assignments.push_back(a);
     }
     external_references(from, i_, mod);
-    encoding_control_sections();
+    encoding_control_sections(mod);
     expect_word("END");
     return mod;
   }
@@ -1366,23 +1373,102 @@ class Parser {
     return S(token.text, m_);
   }
   // `_ignore_instructions`: past the encoding instructions of `reference` to a prefix's `]` or, of a `section`, to the
-  // next one or END. Those of a reference X.680 Annex E lists are refused by name; one it does not list says nothing to
-  // the encoding rules known here and is passed over (31.3.2 NOTE 2, 54.4 NOTE 1).
+  // next one or END. PER's are refused by name: X.695 has none that a type can be given, and one that PER does not know is
+  // an error (X.691 9.3.1). XER's say nothing to BASIC-XER and CXER (X.693 8, 9), nor does a reference that X.680 Annex E
+  // does not list to any encoding rule known here (31.3.2 NOTE 2, 54.4 NOTE 1).
   void ignore_instructions(std::string_view reference, const Tok &from, bool section) {
-    std::string_view standard = reference == "XER"   ? "X.693"
-                                : reference == "PER" ? "X.695"
-                                : reference == "JER" ? "X.697"
-                                                     : "";
-    if (!standard.empty())
-      fail_at(text_of(m_, {reference, " encoding instructions (", standard, ") are not supported"}), from);
+    if (reference == "PER") fail_at("PER encoding instructions (X.695) are not supported", from);
     while (!(section ? at_word("END") || at_word("ENCODING-CONTROL") : at_punct("]"))) {
       if (at_kind(K::End) || (!section && (at_punct("[") || at_punct("[[") || at_punct("]]"))))
         fail_at(text_of(m_, {"the ", reference, " encoding instruction that begins here has no end"}), from);
       take();
     }
   }
-  // `_encoding_control_sections`: X.680 54.1's, after the assignments, one for each encoding reference.
-  void encoding_control_sections() {
+  // `_jer_instruction`: X.697 9.1's EncodingInstruction, from its keyword to the `]` after it. A negated one is its keyword
+  // alone (16.1.2, 18.1.2).
+  Node *jer_instruction() {
+    Node *made = node(T::Instr);
+    if (at_kind(K::TypeRef) && cur().text == "NOT") {
+      made->f = true;
+      take();
+    }
+    const Tok &word = cur();
+    if ((word.kind != K::TypeRef && word.kind != K::Reserved) ||
+        !in(word.text, {"ARRAY", "BASE64", "NAME", "OBJECT", "TEXT", "UNWRAPPED"}))
+      expected("a JER encoding instruction (X.697 9.1)");
+    made->a = take().text;
+    if (made->a == "NAME" && !made->f) {
+      as_new(made);
+    } else if (made->a == "TEXT" && !made->f) {
+      std::pmr::unordered_set<std::string_view> changed(m_);
+      do {
+        const Tok &of = cur();
+        if (!at_word("ALL")) expect(K::Ident);
+        else take();
+        const Node *change = as_new(made, of.text);
+        if (!changed.insert(of.text).second)
+          fail_at(text_of(m_, {"a TEXT changes ", of.text, " twice (X.697 18.2.2)"}), of);
+        if (of.text == "ALL" && change->p) fail_at("a TEXT changes ALL by a keyword (X.697 18.2.2)", of);
+      } while (accept_punct(","));
+    }
+    expect_punct("]");
+    return made;
+  }
+  // `_jer_name`, after its AS: what the instruction `made` has in place of `identifier` (X.697 16.1.1, 18.1.1): a keyword,
+  // or a character string's value, which may be a reference to one (9.5).
+  Node *as_new(Node *made, std::string_view identifier = {}) {
+    if (!at_kind(K::TypeRef) || cur().text != "AS") expected("'AS'");
+    take();
+    Node *change = node(T::Change);
+    change->a = identifier;
+    if (at_kind(K::TypeRef) &&
+        in(cur().text, {"CAPITALIZED", "UPPERCAMELCASED", "UPPERCASED", "LOWERCAMELCASED", "LOWERCASED"})) {
+      change->b = take().text;
+    } else {
+      if (!at_kind(K::CStr) && !at_kind(K::Ident) && !at_punct("{") && !external_value())
+        expected("a keyword of X.697 16.1.1 or a character string");
+      change->p = parse_value();
+    }
+    made->xs.push_back(change);
+    return change;
+  }
+  // `_jer_section`: X.697 11.1: what a JER encoding control section gives the types of its module, one item or more.
+  void jer_section(Module &mod) {
+    do {
+      expect_punct("[");
+      Node *item = node(T::Targeted);
+      item->q = jer_instruction();
+      do jer_target(mod, item->ss);
+      while (accept_punct(","));
+      mod.instructions.push_back(item);
+    } while (at_punct("["));
+  }
+  // `_jer_target`: X.697 12.1.4's Targets: ALL, the types of the module's own type assignments; a built-in type, wherever it
+  // stands; or ALL IMPORTS FROM a module that IMPORTS names (12.4.2).
+  void jer_target(const Module &mod, V<S> &targets) {
+    if (accept_word("ALL")) {
+      targets.push_back(S("ALL", m_));
+      if (!accept_word("IMPORTS")) return;
+      expect_word("FROM");
+      const Tok &from = module_reference();
+      if (std::none_of(mod.imports.begin(), mod.imports.end(), [&](const Node *g) { return g->a == from.text; }))
+        fail_at(text_of(m_, {"ALL IMPORTS FROM ", from.text, ", and the module takes nothing from ", from.text,
+                             " in its IMPORTS (X.697 12.4.2)"}),
+                from);
+      targets.back() = text_of(m_, {"ALL IMPORTS FROM ", from.text});
+      return;
+    }
+    for (std::string_view word : {"CHOICE", "ENUMERATED", "SEQUENCE"})
+      if (accept_word(word)) return targets.push_back(S(word, m_));
+    for (const auto &[one, other] : {std::pair{"OCTET", "STRING"}, std::pair{"SET", "OF"}})
+      if (at_word(one) && at_word(other, 1)) {
+        targets.push_back(text_of(m_, {take().text, " ", take().text}));
+        return;
+      }
+    expected("ALL or one of CHOICE, ENUMERATED, OCTET STRING, SEQUENCE and SET OF (X.697 12.1.4)");
+  }
+  // `_encoding_control_sections`: X.680 54.1's, after the assignments, one for each encoding reference; JER's are kept.
+  void encoding_control_sections(Module &mod) {
     std::pmr::set<S, std::less<>> read(m_);
     while (at_word("ENCODING-CONTROL")) {
       const Tok &section = take();
@@ -1391,7 +1477,8 @@ class Parser {
       if (tag || read.count(reference))
         fail_at(text_of(m_, {reference, tag ? " has no" : " has one", " encoding control section (X.680 54.2, 54.3)"}),
                 section);
-      ignore_instructions(reference, section, true);
+      if (reference == "JER") jer_section(mod);
+      else ignore_instructions(reference, section, true);
       read.insert(std::move(reference));
     }
   }
@@ -1606,6 +1693,7 @@ class Parser {
     Node *ta = node(T::TypeAssign);
     ta->a = name;
     if (!at_punct("::=")) {  // X.680 15.6 a ValueSetTypeAssignment: a constrained type, and lowered as one
+      ta->f = true;
       Node *c = node(T::Constrained);
       c->p = parse_type();
       expect_punct("::=");
@@ -1850,6 +1938,7 @@ class Parser {
     }
     Node *ta = node(T::TypeAssign);
     ta->a = name;
+    ta->f = true;
     ta->p = node(T::Constrained);
     ta->p->p = type_called(object_class);
     ta->p->xs.push_back(values);
@@ -2239,6 +2328,8 @@ class Parser {
             {located(text_of(m_, {"an at-notation in ", what, " is not read by this compiler (X.682 10.10)"}), tk_[k])}};
   }
 
+  // `_raw_span`: the tokens as text that is read again by itself, so with the encoding reference of a prefix that leaves
+  // it to the module's default (X.680 31.3.3).
   S raw_span(std::size_t start, std::size_t stop) {
     S out(m_);
     bool first = true;
@@ -2265,6 +2356,12 @@ class Parser {
       } else {
         out += t.text;
       }
+      if (default_reference_ == "TAG" || t.kind != K::Punct || t.text != "[") continue;
+      const Tok &colon = tk_[std::min(k + 2, stop - 1)];
+      if (tk_[k + 1].kind == K::TypeRef && colon.kind == K::Punct && colon.text == ":") continue;
+      out += ' ';
+      out += default_reference_;
+      out += " :";
     }
     return out;
   }
@@ -2492,6 +2589,12 @@ class Parser {
     if (at_kind(K::TypeRef) && at_punct(":", 1)) {
       reference = encoding_reference();
       take();
+    }
+    if (reference == "JER") {
+      Node *n = node(T::Prefixed);
+      n->q = jer_instruction();
+      n->p = parse_type();
+      return n;
     }
     if (reference != "TAG") {
       ignore_instructions(reference, opening, false);

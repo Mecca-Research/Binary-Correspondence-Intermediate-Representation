@@ -1570,12 +1570,12 @@ def _additions(constraint: Constraint | None) -> Constraint | None:
     return None
 
 
-def size_ranges(constraint: Constraint | None) -> tuple:
+def size_ranges(constraint: Constraint | None, *, additions: bool = True) -> tuple:
     """The (low, high) runs of sizes `constraint`'s effective size constraint holds: the extension
-    root's in order, then its additions'."""
+    root's in order, then its additions', or the root's alone without `additions`."""
     return tuple(
         (low or 0, high)
-        for part in (constraint, _additions(constraint))
+        for part in (constraint, _additions(constraint) if additions else None)
         if part is not None
         for low, high in _per_seen(part, "size").held
     )

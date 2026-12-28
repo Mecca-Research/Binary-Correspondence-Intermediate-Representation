@@ -47,7 +47,6 @@ from .constraints import (
 from .oer_time import OER_TIMES
 from .pdv import external_violation
 from .schema import (
-    MAX_RECURSION,
     Asn1Type,
     Carrier,
     Choice,
@@ -63,6 +62,8 @@ from .schema import (
     addition_defaults,
     additions_violation,
     choice_parts,
+    comparable,
+    elements_to_read,
     empty_element,
     enumerator_violation,
     finished,
@@ -72,7 +73,6 @@ from .schema import (
     one_message,
     open_octets,
     opened,
-    placed,
     require_components,
     require_items,
     resolve,
@@ -90,7 +90,10 @@ from .values import (
     padding_set,
     set_of_key,
     set_of_order_break,
+    value_shown,
     time_violation,
+    trimmed_bits,
+    widened_bits,
 )
 
 #: X.696 §32.2 — the object identifiers that name these encoding rules.
@@ -311,7 +314,7 @@ def _value_violation(kind, value: int) -> str | None:
         low, high = effective_value_constraint(getattr(kind, "constraint", None))
         if (low is not None and value < low) or (high is not None and value > high):
             return (
-                f"{kind.name}: {value} is outside {low}..{high}, the constraint its OER "
+                f"{kind.name}: {value_shown(value)} is outside {low}..{high}, the constraint its OER "
                 f"encoding is shaped by (X.696 10.3/10.4)"
             )
     elif kind.universal == Universal.ENUMERATED:
@@ -369,7 +372,7 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
             return value.to_bytes(width, "big", signed=signed)
         except OverflowError:
             raise Asn1Error(
-                f"{kind.name}: {value} does not fit the {width}-octet "
+                f"{kind.name}: {value_shown(value)} does not fit the {width}-octet "
                 f"{'signed' if signed else 'unsigned'} word its constraint selected "
                 f"(X.696 10.3/10.4)"
             ) from None
@@ -460,11 +463,23 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
         fields = OER_TIMES.components(universal, value)
-        return encode_value(OER_TIMES.types[universal], fields, rules=rules)
+        return _encode_value(OER_TIMES.types[universal], fields, rules)
 
     if universal == Universal.TIME:  # §29.1.1: the rows its property settings choose
         raise Asn1Error(time_violation(universal, value))
     raise Asn1Error(f"OER: no encoding for universal type {universal}")
+
+
+def _sent_bits(kind: Primitive, value):
+    """A value of named bits in as many bits as OER sends it in: the fewest that hold it, and no fewer than the
+    effective size constraint has (§13.2.4, §31.6). That one is a range (§8.2.8) and knows nothing of a SIZE with a
+    marker (§8.2.2 g); PER's is a set of sizes. Three bits of a type with `SIZE (2 | 5)` are three here and five
+    there, and one bit under `SIZE (8, ...)` is one here."""
+    if not kind.named_bits:
+        return value
+    least, _ = effective_size_constraint(kind.constraint)
+    short = trimmed_bits(value)
+    return widened_bits(short, max(least or 0, short.bit_length))
 
 
 def _encode_bitstring(kind: Primitive, value) -> bytes:
@@ -478,7 +493,7 @@ def _encode_bitstring(kind: Primitive, value) -> bytes:
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.696 13.2.2, 13.3.3)")
-    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
+    value = _sent_bits(kind, settled_bits(kind, value))  # X.680 22.7
     octets = bytes(value.octets)
     fixed = _fixed_size(kind)
     if fixed is not None:
@@ -708,22 +723,27 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
         raise Asn1Error(
             f"{kind.name}: {value.bit_length} bits is outside its SIZE (X.696 13.3)", offset
         )
-    canonical = "CANONICAL-OER" if rules is OerRules.CANONICAL else None
-    return settled_bits(kind, value, canonical), end
+    if rules is OerRules.CANONICAL and _sent_bits(kind, value) != value:
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits, and CANONICAL-OER carries the value of a BIT STRING with a "
+            f"NamedBitList in {_sent_bits(kind, value).bit_length} (X.696 31.6)",
+            offset,
+        )
+    return settled_bits(kind, value), end
 
 
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------
 
 
-def _supplied(comp: Component, value: dict, rule: Carrier) -> bool:
-    """Whether a component's encoding is present. §31.9's DEFAULT rule applies on both rule
+def _supplied(comp: Component, value: dict) -> bool:
+    """Whether a component's encoding is present, of a `comparable` value. §31.9's DEFAULT rule applies on both rule
     sets here, as it always has on this rail's encoder (COER out); a version bracket is
     present when any of its members is (X.696 16.5, as X.691 19.9 says it for PER)."""
     if comp.group is not None:
-        return any(_supplied(member, value, rule) for member in comp.group)
+        return any(_supplied(member, value) for member in comp.group)
     if comp.name not in value:
         return False
-    return not holds_default(comp, value[comp.name], rule)
+    return not holds_default(comp, value[comp.name])
 
 
 def _bits_to_octets(bits: list[int]) -> bytes:
@@ -766,13 +786,13 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
     rule = _CARRIERS[rules]
-    value = placed(kind, value, rule)
-    violation = additions_violation(kind, value, rule=rule)
+    value = comparable(kind, value, rule)
+    violation = additions_violation(kind, value)
     violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
 
-    flags = [1 if _supplied(comp, value, rule) else 0 for comp in additions]
+    flags = [1 if _supplied(comp, value) else 0 for comp in additions]
     present_additions = [comp for comp, here in zip(additions, flags) if here]
     if present_additions and not kind.extensible:  # pragma: no cover - the lowering guards it
         raise Asn1Error(f"{kind.name}: extension additions on a non-extensible type")
@@ -789,11 +809,11 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
             continue
         if comp.optional or comp.has_default:  # §16.2.3: one bit per OPTIONAL/DEFAULT root
             # §31.9: a DEFAULT component is encoded as ABSENT when it equals its default.
-            here = _supplied(comp, value, rule)
+            here = _supplied(comp, value)
             bits.append(1 if here else 0)
             if not here:
                 continue
-        body += encode_value(comp.type, value[comp.name], rules=rules)
+        body += _encode_value(comp.type, value[comp.name], rules)
 
     # §16.2.4: no bits, no preamble; otherwise zero-padded to whole octets.
     out = (_bits_to_octets(bits) if bits else b"") + bytes(body)
@@ -806,7 +826,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     bitmap = _bits_to_octets(flags)
     out += encode_length(1 + len(bitmap)) + bytes([(-len(flags)) % 8]) + bitmap
     for comp in present_additions:  # §16.5: each present addition as an open type (§30)
-        inner = encode_value(comp.type, _addition_value(comp, value), rules=rules)
+        inner = _encode_value(comp.type, _addition_value(comp, value), rules)
         out += encode_length(len(inner)) + inner
     return out
 
@@ -953,15 +973,12 @@ def _outermost_tag(alt: Component, value) -> Tag:
     has none of its own: its outermost tag is that of ITS chosen alternative, so the tag is there
     twice (NOTE 3), here and where the inner CHOICE begins."""
     tag = alt.outer_tag()
-    for _ in range(MAX_RECURSION):
-        if tag is not None:
-            return tag
-        kind = resolve(alt.type)
-        if not isinstance(kind, Choice):
-            break
+    if tag is not None:
+        return tag
+    kind = resolve(alt.type)
+    if isinstance(kind, Choice):
         name, value = choice_parts(kind, value)
-        alt = _alternative(kind, name)
-        tag = alt.outer_tag()
+        return _outermost_tag(_alternative(kind, name), value)
     raise Asn1Error(
         f"alternative {alt.name!r} shows no tag for a CHOICE to begin with (X.680 29.3)"
     )
@@ -1028,14 +1045,13 @@ def _decode_choice(kind: Choice, data: bytes, offset: int, rules: OerRules):
 # --- the public entry points ------------------------------------------------------------
 
 
-def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL) -> bytes:
-    """Encode one value of `kind`. Emits CANONICAL-OER unless told otherwise."""
+def _encode_value(kind: Asn1Type, value, rules: OerRules) -> bytes:
     if isinstance(kind, Primitive):
         return _encode_primitive(kind, value, rules)
 
     if isinstance(kind, (SequenceOf, SetOf)):  # §17 / §19
         items = require_items(kind, value)
-        encoded = [encode_value(kind.element, item, rules=rules) for item in items]
+        encoded = [_encode_value(kind.element, item, rules) for item in items]
         if isinstance(kind, SetOf) and rules is OerRules.CANONICAL:
             # §31.8: ascending order as octet strings, the shorter zero-padded for the
             # comparison only -- the padding never appears in the encoding.
@@ -1061,7 +1077,7 @@ def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL)
         chosen, payload = choice_parts(kind, value)
         alt = _alternative(kind, chosen)
         tag = encode_tag(_outermost_tag(alt, payload))
-        inner = encode_value(alt.type, payload, rules=rules)
+        inner = _encode_value(alt.type, payload, rules)
         if alt.extension:
             # §20.2: an extension alternative's value is an OPEN TYPE, so a decoder of an older
             # version can skip what it cannot read. Writing it bare (as this rail did) made the
@@ -1070,10 +1086,17 @@ def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL)
         return tag + inner
 
     if isinstance(kind, Reference):  # a recursive definition: the shared resolve and bound
-        return through("OER", kind, encode_value, kind.resolved(), value, rules=rules)
+        return through("OER", kind, _encode_value, kind.resolved(), value, rules)
     raise Asn1Error(f"no OER encoding for {type(kind).__name__}")
 
 
+@one_message
+def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL) -> bytes:
+    """Encode one value of `kind`. Emits CANONICAL-OER unless told otherwise."""
+    return _encode_value(kind, value, rules)
+
+
+@one_message
 def decode_value(
     kind: Asn1Type, data: bytes, offset: int = 0, *, rules: OerRules = OerRules.BASIC
 ) -> tuple[object, int]:
@@ -1083,17 +1106,13 @@ def decode_value(
     Pass `rules=OerRules.CANONICAL` at a trust boundary that stores or digests what it
     receives, since otherwise a peer picks the digest by picking a spelling.
     """
-
-    def message():
-        value, end = _decode_value(kind, data, offset, rules)
-        return finished(kind, value, _CARRIERS[rules]), end
-
-    return one_message(message)
+    value, end = _decode_value(kind, data, offset, rules)
+    return finished(kind, value, _CARRIERS[rules]), end
 
 
 def _as_carrier(rules: OerRules) -> Carrier:
     def encode(kind, value) -> bytes:
-        return encode_value(kind, value, rules=rules)
+        return _encode_value(kind, value, rules)
 
     def decode(kind, octets: bytes):
         return in_message(_decode_whole, kind, octets, rules)
@@ -1128,7 +1147,7 @@ def _decode_value(kind: Asn1Type, data: bytes, offset: int, rules: OerRules) -> 
             raise Asn1Error(f"{kind.name}: truncated quantity field (X.696 17.2)", offset)
         if rules is OerRules.CANONICAL:
             _require_fewest(data, cursor, end, False, f"{kind.name}'s quantity")
-        count = int.from_bytes(data[cursor:end], "big")
+        count = elements_to_read(int.from_bytes(data[cursor:end], "big"), len(data) - end)
         cursor = end
         items = []
         previous = None
@@ -1165,9 +1184,10 @@ def _decode_value(kind: Asn1Type, data: bytes, offset: int, rules: OerRules) -> 
     raise Asn1Error(f"no OER decoding for {type(kind).__name__}")
 
 
+@one_message
 def encode_oer(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL) -> bytes:
     """§8.5.2: the complete encoding of an outermost type."""
-    return encode_value(kind, value, rules=rules)
+    return _encode_value(kind, value, rules)
 
 
 def decode_oer(kind: Asn1Type, data: bytes, *, rules: OerRules = OerRules.BASIC) -> object:

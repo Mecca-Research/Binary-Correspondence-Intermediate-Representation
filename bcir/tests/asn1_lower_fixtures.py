@@ -32,7 +32,7 @@ from bcir.frontends.asn1.printer import print_module
 TIMES = {
     "UTCTime": ('"991231235959Z"', '"9912312359Z"', '"859906210627Z"'),
     "GeneralizedTime": ('"20260102030405Z"', '"20260102030405.5Z"', '"20261302030405Z"'),
-    "DATE": ('"2024-02-29"', '"0000-01-01"', '"2023-02-29"'),
+    "DATE": ('"2024-02-29"', '"1582-01-01"', '"2023-02-29"'),
     "TIME-OF-DAY": ('"24:00:00"', '"23:59:60"', '"24:00:01"'),
     "DATE-TIME": ('"2020-12-31T24:00:00"', '"1999-01-01T00:00:00"', '"2020-12-32T00:00:00"'),
     "DURATION": ('"P1Y2M3DT4H5M6S"', '"PT0,25H"', '"P1X"'),
@@ -178,7 +178,7 @@ class LowerGen:
         if kind == "oid":
             return self.oid_value()
         if kind == "roid":
-            return self.rng.choice(["{ 8571 3 2 }", "{ 0 }"])
+            return self.rng.choice(["{ 10646 5 1 }", "{ 0 }"])
         if kind == "embedded":
             data = "string-value" if self.base.get(key) == "CHARACTER STRING" else "data-value"
             which = self.rng.choice(
@@ -1187,23 +1187,35 @@ IMPORT_REFUSALS = (
         "T ::= SEQUENCE { a TyK, b TyN }",
         "type 'TyK' is referenced but never assigned",
     ),
-    ("TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
-    ("Ty FROM K TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
-    ("Ty FROM Gone", "T ::= Ty", "type 'Ty' is imported from Gone, which is not available"),
-    (None, "T ::= Gone.Ty", "external reference Gone.Ty is not available"),
-    (None, "T ::= K.Gone", "external reference K.Gone is not available"),
-    (None, "T ::= SEQUENCE { COMPONENTS OF K.Gone }", "no type K.Gone is visible"),
+    ("TyK FROM N", "T ::= TyK", "module M: 'TyK' is imported from N, which does not offer it"),
+    (
+        "Ty FROM K TyK FROM N",
+        "T ::= TyK",
+        "module M: 'TyK' is imported from N, which does not offer it",
+    ),
+    ("Ty FROM Gone", "T ::= Ty", "module M: 'Ty' is imported from Gone, which is not available"),
+    (None, "T ::= Gone.Ty", "T: 'Gone.Ty' is of Gone, which is not available"),
+    (None, "T ::= K.Gone", "T: 'K.Gone' is of K, which does not offer it"),
+    (
+        None,
+        "T ::= SEQUENCE { COMPONENTS OF K.Gone }",
+        "T: 'K.Gone' is of K, which does not offer it",
+    ),
     (
         None,
         "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { K.gone 9 } }",
-        "arc 'K.gone' names no value",
+        "T.a: 'K.gone' is of K, which does not offer it",
     ),
-    (None, "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }", "DEFAULT 'K.gone' is neither"),
-    (None, "T ::= K.Gone { NULL }", "'K.Gone' is referenced with actual parameters"),
+    (
+        None,
+        "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }",
+        "T.a: 'K.gone' is of K, which does not offer it",
+    ),
+    (None, "T ::= K.Gone { NULL }", "T: 'K.Gone' is of K, which does not offer it"),
     (
         "CLS, gone FROM K",
         "S CLS ::= { K.gone }\nT ::= SEQUENCE { t CLS.&Type ({S}) }",
-        "'K.gone' is not an information object",
+        "S: 'K.gone' is of K, which does not offer it",
     ),
     # an external reference names another module (14.6), and what IMPORTS lists from it where M has the clause
     (
@@ -1255,18 +1267,38 @@ IMPORT_REFUSALS = (
         "WITH DESCENDANTS selects by the object identifier of K, and",
     ),
     # a module that lists what it EXPORTS offers nothing else (13.13 b, 13.16 b)
-    ("Hid FROM Shut", "T ::= Hid", "type 'Hid' is imported from Shut, which does not offer it"),
+    (
+        "Hid FROM Shut",
+        "T ::= Hid",
+        "module M: 'Hid' is imported from Shut, which does not offer it",
+    ),
     ("Ty FROM Shut", "T ::= Hid", "type 'Hid' is referenced but never assigned"),
-    ("hid FROM Shut", "T ::= INTEGER (0..hid)", "'hid'"),
-    ("HID FROM Shut", "T ::= SEQUENCE { i HID.&id }", "'HID'"),
-    (None, "T ::= Shut.Hid", "external reference Shut.Hid is not available"),
-    ("TyK FROM Shut", "T ::= TyK", "type 'TyK' is imported from Shut, which does not offer it"),
-    ("top FROM Shut", "T ::= INTEGER (0..top)", "'top'"),
+    (
+        "hid FROM Shut",
+        "T ::= INTEGER (0..hid)",
+        "T: 'hid' is imported from Shut, which does not offer it",
+    ),
+    (
+        "HID FROM Shut",
+        "T ::= SEQUENCE { i HID.&id }",
+        "T.i: 'HID' is imported from Shut, which does not offer it",
+    ),
+    (None, "T ::= Shut.Hid", "T: 'Shut.Hid' is of Shut, which does not offer it"),
+    (
+        "TyK FROM Shut",
+        "T ::= TyK",
+        "module M: 'TyK' is imported from Shut, which does not offer it",
+    ),
+    (
+        "top FROM Shut",
+        "T ::= INTEGER (0..top)",
+        "T: 'top' is imported from Shut, which does not offer it",
+    ),
     # an object identifier no module has leaves the name to decide, but not for a selection
     (
         "Ty FROM Gone { 1 3 9 }",
         "T ::= Ty",
-        "type 'Ty' is imported from Gone, which is not available",
+        "module M: 'Ty' is imported from Gone, which is not available",
     ),
     (
         "Ty FROM Two { 1 3 3 } WITH SUCCESSORS",
@@ -1290,7 +1322,11 @@ IMPORT_REFUSALS = (
         "T is assigned twice in this module",
     ),
     ("Ty FROM K", "T {X} ::= SEQUENCE { x X }\nT ::= NULL", "T is assigned twice in this module"),
-    ("Ty, top FROM Both", "T ::= Ty", "type 'Ty' is imported from Both, which does not offer it"),
+    (
+        "Ty, top FROM Both",
+        "T ::= Ty",
+        "module M: 'Ty' is imported from Both, which does not offer it",
+    ),
     ("Ty, top FROM Both", "T ::= INTEGER (0..top)", "'top'"),
 )
 #: Beside K, N and M in every refusal: one that imports the same names from two others, and X.680 13 lets it pass
@@ -2153,10 +2189,11 @@ def _cell(value) -> str:
     return _said(value) if isinstance(value, c.Constraint) else repr(value)
 
 
-def meaning(kind, depth: int = 8, over: tuple = ()):
+def meaning(kind, depth: int = 8, over: tuple = (), instructed: bool = True):
     """What a lowered type is, `depth` types deep, but for the names its parts were built under, for which of two types a
     tag was written with, and for a tag that an IMPLICIT one stands in place of (X.680 31.2.7): `over` holds those of the
-    component it is."""
+    component it is. Where it is not to be `instructed`, its encoding instructions are left out: what it is to every
+    rule but JER."""
     if depth == 0:
         return "..."
     held = [*over]
@@ -2169,6 +2206,7 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
         layer = explicit or bool(tags and tags.pop(0)[2])
         tags.insert(0, (int(cls), number, layer))
     out = [type(kind).__name__, tags]
+    out.append(sorted(map(repr, kind.final_instructions().values())) if instructed else None)
     out.append(_said(getattr(kind, "constraint", None)))
     for name in (
         "universal", "enumeration", "enum_extension", "enum_extensible", "named_bits", "numbers", "encoded_by",
@@ -2192,21 +2230,22 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
             out.append(sorted(cells))
     for name in ("contains", "element"):
         inner = getattr(kind, name, None)
-        out.append(None if inner is None else meaning(inner, depth - 1))
+        out.append(None if inner is None else meaning(inner, depth - 1, (), instructed))
     table = getattr(kind, "table", None)
     if table is not None:
         out.append((table.object_class, table.extensible))
         for row in table.rows:
             cells = (
-                (f, meaning(v, depth - 1) if isinstance(v, Asn1Type) else _cell(v))
+                (f, meaning(v, depth - 1, (), instructed) if isinstance(v, Asn1Type) else _cell(v))
                 for f, v in row.items()
             )
             out.append(sorted(cells))
     for comp in getattr(kind, "components", None) or getattr(kind, "alternatives", None) or ():
         tag = () if comp.tag is None else ((comp.tag_class, comp.tag, comp.explicit),)
         default = repr(comp.default) if comp.has_default else None
-        flags = (comp.optional, comp.extension, bool(comp.group), default)
-        out.append((comp.name, flags, meaning(comp.type, depth - 1, tag)))
+        called = repr(comp.instructions) if instructed else None
+        flags = (comp.optional, comp.extension, bool(comp.group), default, called)
+        out.append((comp.name, flags, meaning(comp.type, depth - 1, tag, instructed)))
     return out
 
 
