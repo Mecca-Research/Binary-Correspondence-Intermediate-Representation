@@ -62,9 +62,6 @@ class Cls:
             self._node = self._give()
         return self._node
 
-    def _endless(self) -> EcnError:
-        return EcnError(f"the class {self} is defined by names alone, without an end (X.692 16.1)")
-
     def category(self) -> str:
         """The category of the class (16.1.14, 16.2.2): that of what a tag stands before for a class with tags, and
         `structure` for a constructor with its components."""
@@ -78,7 +75,7 @@ class Cls:
             if node.parts is not None:
                 return "structure"
             cls = node.cls
-        raise self._endless()
+        raise EcnError(f"the class {self} is defined by names alone, without an end (X.692 16.1)")
 
 
 class Part:
@@ -178,8 +175,8 @@ class Node:
                 return node
             node = node.beneath()
             if node is None:
-                return None
-        raise self.cls._endless()
+                break
+        return None
 
     def beneath(self) -> Node | None:
         """The place with what its class stands for (13.2.10.7), None where the class is primitive."""

@@ -6,7 +6,17 @@
   "bcir.tests.test_asn1_x692:test_a_module_printed_and_read_back_is_itself",
   "bcir.tests.test_asn1_x692:test_a_text_one_item_away_is_a_module_or_refused",
   "bcir.tests.test_asn1_x692:test_a_refusal_says_where_the_text_is_wrong",
-  "bcir.tests.test_asn1_x692:test_a_text_of_several_modules_gives_them_in_order"
+  "bcir.tests.test_asn1_x692:test_a_text_of_several_modules_gives_them_in_order",
+  "bcir.tests.test_asn1_x692:test_each_rule_of_the_names_gives_its_verdict",
+  "bcir.tests.test_asn1_x692:test_actual_parameters_have_bounds",
+  "bcir.tests.test_asn1_x692:test_modules_that_are_not_at_hand_are_named",
+  "bcir.tests.test_asn1_x692:test_types_generate_the_structures_of_clause_11",
+  "bcir.tests.test_asn1_x692:test_an_error_of_a_specification_says_which_assignment_has_it",
+  "bcir.tests.test_asn1_x692:test_a_set_holds_one_object_of_each_class",
+  "bcir.tests.test_asn1_x692:test_a_reference_of_a_structure_within_itself_means_the_right_one",
+  "bcir.tests.test_asn1_x692:test_the_built_in_sets_share_the_objects_of_the_simple_classes",
+  "bcir.tests.test_asn1_x692:test_the_structure_of_a_recursive_type_is_a_finite_graph",
+  "bcir.tests.test_asn1_x692:test_a_renames_clause_generates_the_structures_of_clause_15"
  ],
  "faults": [
   {
@@ -596,6 +606,762 @@
    "path": "bcir/asn1/ecn_classes.py",
    "old": "BOUNDED = frozenset((\"#INT\", \"#INTEGER\", \"#ENUMERATED\"))",
    "new": "BOUNDED = frozenset((\"#INT\", \"#INTEGER\"))"
+  },
+  {
+   "label": "XE-85 a component of a component that is not there (17.5.18)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{'.'.join(names[: i + 1])} is no component (X.692 17.5.18)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-86 components of a class that has none (17.5.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "    raise EcnError(\n        f\"{node.cls} is no structure of alternatives, of components or of repeated elements (X.692 17.5.2)\"\n    )\n",
+   "new": "    pass\n"
+  },
+  {
+   "label": "XE-87 actual parameters within one another without a bound (17.1.4, 18.1.3)",
+   "expects": "test_actual_parameters_have_bounds",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        raise EcnError(\n            f\"actual parameters stand within one another {MAX_DEPTH} deep: a definition without an end \"\n            f\"(X.692 17.1.4, 18.1.3)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-88 an object defined by names in a circle (17.1.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        raise EcnError(f\"{self} is defined by names alone, without an end (X.692 17.1.4)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-89 one name defined twice (14.12)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise LinkError(f\"{self.name}: {one.name} is defined twice (X.692 14.12)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-90 two modules of the lists of one name (A.1, 13.16 b)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"two modules here are called {called} (X.692 A.1, 13.16 b)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-91 two modules of the lists with one identifier (A.1, 13.16 b)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"two modules here have the identifier of {called} (X.692 A.1, 13.16 b)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-92 a class imported by the name of a third module (15.1.10)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(\n                        f\"{symbol.module}.{symbol.name} is imported by its name alone (X.692 15.1.10)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-93 a name imported twice from one module",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(f\"{symbol.name} is imported from {called} twice\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-94 a new class that no assignment says is one (15.2.5)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"no assignment here says `{name} ::=` the class it is a new name of (X.692 15.2.5)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-95 a name imported and defined (14.12)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{name} is imported and defined (X.692 14.12)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-96 a structure exported by both clauses (10.4.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"{symbol.name} is exported by the renames clause, not by this one (X.692 10.4.4)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-97 a name exported that is not here once (A.1, 13.13)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"{symbol.name} is exported and neither defined here nor imported once (X.692 A.1, 13.13)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-98 a name exported from a module that has it not (A.1, 13.13)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{symbol.module}.{symbol.name} is no name here (X.692 A.1, 13.13)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-99 the structure of an ASN.1 type exported by another module (14.7)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"{symbol.name} is the structure of an ASN.1 type, which no other module exports (X.692 14.7)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-100 a structure generated and defined under one name (14.12)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"{name} is generated by the renames clause and defined (X.692 14.12)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-101 braces for the parameters of what has none (C.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{name} {{< >}} is imported from {called}, where it has no parameters (X.692 C.3)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-102 a structure of a type that the ASN.1 module has not (14.11)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"{called} has no type that generates {name} (X.692 14.11)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-103 the implicit structure beside the one that renaming made of it (15.1.7)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{name} of {called} is not there to import: the renames clause has made another (X.692 15.1.7)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-104 a name imported from a link module (14.10)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{self.name} is a link module, which nothing is imported from (X.692 14.10)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-105 a name imported in a circle",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"{name} is imported in a circle: {' from '.join((*asking, self.name))}\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-106 one of two structures of one name offered (15.1.5)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{self.name} generates {name} from {' and from '.join(m for m, _ in made)}, so it offers neither \"\n                f\"(X.692 15.1.5)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-107 a name that is not exported (10.4.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"{self.name} does not export {name} (X.692 10.4.2, 10.4.6, 10.4.8)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-108 a name passed on that is not there once (A.1, 13.16 a)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{self.name} neither defines {name} nor imports it once (X.692 A.1, 13.16 a)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-109 an implicit structure passed on by an encoding definition module (10.4.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{name} is imported from {self.name}, but only {lists[0]} offers it (X.692 10.4.2)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-110 a name of two modules without its module (10.6.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"more than one {name} is here: its module is to be named (X.692 10.6.3)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-111 a name that nothing defines (14.12)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"{name} is neither defined nor imported here (X.692 14.12)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-112 one of two generated structures of one name (15.1.9)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{ref} is more than one structure: its ASN.1 module is to be named (X.692 15.1.9)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-113 a module written before a name that needs none (10.6.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{ref} is written without its module, being the only {name} here (X.692 10.6.3)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-114 a name of a module that it was not imported from (10.6.1)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        raise EcnError(f\"{ref} is not imported from {called} (X.692 10.6.1, 10.6.3)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-115 a set that contains itself (18.1.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"the set {where} contains itself (X.692 18.1.3)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-116 a dummy parameter with actual ones (C.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{ref.name} is a dummy parameter and takes none itself (X.692 C.3)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-117 actual parameters for a class that takes none (C.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{ref.name} takes no parameters (X.692 C.3)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-118 another number of actual parameters (C.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{ref.name} takes {wanted or 'no'} parameters, and {len(given or ())} are given (X.692 C.3)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-119 a value doubled without a bound (BCIR's bound)",
+   "expects": "test_actual_parameters_have_bounds",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"a value of more than {MAX_ITEMS} items is made of dummy parameters\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-120 STRUCTURE where no structure is encoded (C.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\"STRUCTURE stands where no structure is being encoded (X.692 C.4)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-121 STRUCTURE of alternatives (17.5.20)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\"STRUCTURE names no structure of alternatives (X.692 17.5.20)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-122 a component of a dummy that is no reference (C.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{'.'.join(names)} is no reference to a component (X.692 C.4)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-123 a reference to a component that is nowhere (17.5.16)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        raise EcnError(\n            f\"no component around this text is called {names[0]} (X.692 17.2.5, 17.5.16)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-124 a class that is no tag before an element (16.2.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{cls} is not of the tag category (X.692 16.2.4)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-125 a class that is no bit-field as a field (16.2.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{cls} is no field of a structure (X.692 16.2.3)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-126 a class that is no optionality beside a component (16.5.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(f\"{optional} is not of the optionality category (X.692 16.5.2)\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-127 a list of objects where one stands (C.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"{tree} is a list of objects or a class, where one object stands (X.692 C.4)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-128 an object of another class (17.1.6)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        raise EcnError(\n            f\"{out} is of the class {out.cls}, which {governor.cls} does not lead to (X.692 17.1.6)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-129 an object where a set of them stands (C.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{tree} is no set of encoding objects (X.692 C.4)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-130 a reference as a member of a set (18.1.5)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(f\"{ref} is no encoding object (X.692 18.1.5)\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-131 two objects of one class in a set (18.1.7)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(f\"two objects of the class {cls} are in a set (X.692 18.1.7)\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-132 an object of an encoding procedure in a set (18.1.7)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(f\"{one} is of the class {cls}, which no set has (X.692 18.1.7)\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-133 a reference that tells options apart (17.7.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(f\"{tree.alternatives} is no encoding object (X.692 17.7.3)\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-134 options told apart by an object of another category (17.7.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(f\"{how} is not of the alternatives category (X.692 17.7.3)\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-135 defined syntax for a class that has none (17.2.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"{governor.cls} has no defined syntax (X.692 17.2.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-136 values mapped from or to a class that has none (17.4.2, 17.4.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{cls} has no values to map (X.692 {clause})\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-137 an encoding for a tag that is not there (17.5.12)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"{what} has no tag, and an encoding for one is given (X.692 17.5.12)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-138 USE-SET without a set (17.5.6)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(\n                        f\"{what} has USE-SET, and there is no set (X.692 17.5.6, 17.5.13)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-139 a component that nothing encodes (17.5.10)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(\n                        f\"{part.name or 'the element'} has no encoding, and there is no set (X.692 17.5.10)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-140 OPTIONAL-ENCODING for a component that is mandatory (17.5.9)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(\n                    f\"{what} has OPTIONAL-ENCODING if, and only if, it is optional (X.692 17.5.9)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-141 a tag that nothing encodes (17.5.12)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"{what} has a tag, which nothing encodes (X.692 17.5.12)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-142 a component out of its place, or one that is not there (17.5.8)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{given[0].name or 'an encoding without a name'} is no component here, or not in its place \"\n                f\"(X.692 17.5.8, 17.5.11)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-143 a constructor that nothing encodes (17.5.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"nothing encodes {constructor.cls} itself (X.692 17.5.3)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-144 a tag before the structure that nothing encodes (17.5.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"nothing encodes the tag of {governor.cls} (X.692 17.5.3)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-145 two modules of one name (14.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise LinkError(f\"two modules are called {tree.name} (X.692 14.4)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-146 two modules of one identifier (14.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise LinkError(f\"{tree.name} has the identifier of another module (X.692 14.4)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-147 two link modules (12.1.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise LinkError(\"two link modules are given, where there is one (X.692 12.1.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-148 a dummy parameter of a type that is not read (C.1)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"a dummy parameter of the type {governor} is not read (X.692 C.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-149 an application to a structure that no type generates (12.2.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(\n                        f\"{cls} is no structure that an ASN.1 type generates (X.692 12.2.2)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-150 a type that is encoded twice (12.2.5)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                    raise EcnError(\n                        f\"the type {'.'.join(cls.source)} is encoded twice (X.692 12.2.5)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-151 a successor that is not there (X.680 13.16)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "                raise EcnError(f\"no module has the identifier that {source.name} is imported by\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-152 a module that is not at hand (A.1, 13.16)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(f\"the module {source.name} is not at hand (X.692 A.1, 13.16)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-153 an object imported from an ASN.1 module (14.11)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"{name} is no class, and an ASN.1 module offers nothing else (X.692 14.11)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-154 a module asked for that is not there",
+   "expects": "test_modules_that_are_not_at_hand_are_named",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise EcnError(\n                f\"there is no such module among {', '.join(sorted(self.modules)) or 'none'}\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-155 two ASN.1 modules of one name (14.4)",
+   "expects": "test_modules_that_are_not_at_hand_are_named",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                raise EcnError(f\"two ASN.1 modules are called {module.node.name} (X.692 14.4)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-156 a type whose module is not at hand (11.4.2)",
+   "expects": "test_modules_that_are_not_at_hand_are_named",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                raise EcnError(\n                    f\"the module that assigns the type {name} is not at hand (X.692 11.4.2)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-157 a type without an encoding class (1, 11.2.2)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                raise EcnError(f\"{kind.name} has no encoding class (X.692 1, 11.2.2)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-158 a structure beneath EXTERNAL (11.4.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "        raise EcnError(\n            f\"no object of the class {name} is there, and BCIR reads no structure beneath it: its values here are \"\n            f\"those of X.690 8.18.1, not those of the associated type (X.692 11.4.3)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-159 a renames clause of a module that is not at hand (15.1.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                raise EcnError(\n                    f\"the renames clause names {generation.source.name}, which is no ASN.1 module at hand \"\n                    f\"(X.692 15.1.2)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-160 two generations from one module in a clause",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                raise EcnError(f\"the renames clause generates from {module.node.name} twice\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-161 a new class assigned as another one (15.2.5)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                    raise EcnError(\n                        f\"{new} is assigned as something else than {wanted}, whose name it changes (X.692 15.2.5)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-162 a renamed class that no structure has (15.2.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                raise EcnError(\n                    f\"{ref} is no class of a generated structure, so no name change has it (X.692 15.2.2)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-163 two regions with a part in common (15.3.5)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                    raise EcnError(\n                        f\"two regions of a list have {_path(one)} in common (X.692 15.3.5)\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-164 a region excluded that is not included (15.3.7)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            raise EcnError(\n                f\"a region is excluded that {change.original} AS {change.new} does not include (X.692 15.3.7)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-165 every region excluded (15.3.7)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            raise EcnError(\n                f\"{change.original} AS {change.new} excludes all that it includes (X.692 15.3.7)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-166 a class renamed that no type generates (15.2.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            raise EcnError(\n                f\"{module.node.name} refers to no type that generates {ref} (X.692 15.2.3)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-167 a class renamed by a name that two have (15.2.3)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            raise EcnError(f\"{ref} is written without its module here (X.692 15.2.3)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-168 a region of a structure that is not generated (15.3.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            raise EcnError(\n                f\"{ref} names no structure that {module.node.name} generates (X.692 15.3.2)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-169 a region called by a built-in name (15.3.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            raise EcnError(f\"{ref} is written without its module here (X.692 15.3.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-170 a region of a component that is not there (15.3.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                raise EcnError(\n                    f\"{'.'.join((str(ref), *region.path[: i + 1]))} is no component that the structure itself has \"\n                    f\"(X.692 15.3.4)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-171 one place renamed twice (15.2.2)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            raise EcnError(f\"{cls} is renamed at one place as {names} (X.692 15.2.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-172 a class defined by names in a circle (16.1)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_structure.py",
+   "old": "        raise EcnError(f\"the class {self} is defined by names alone, without an end (X.692 16.1)\")\n",
+   "new": "        return \"structure\"\n"
+  },
+  {
+   "label": "XE-173 an error without the assignment that has it",
+   "expects": "test_an_error_of_a_specification_says_which_assignment_has_it",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            raise LinkError(f\"{where}: {error}\") from None",
+   "new": "            raise LinkError(str(error)) from None"
+  },
+  {
+   "label": "XE-174 a component looked for in depth before breadth (17.5.17)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            for path, part in level:\n                if part.name == names[0]:\n                    return self._on(path, part.node, names)\n            level = [one for path, part in level for one in _named(path, _untagged(part.node))]",
+   "new": "            path, part = level.pop(0)\n            if part.name == names[0]:\n                return self._on(path, part.node, names)\n            level = [*_named(path, _untagged(part.node)), *level]"
+  },
+  {
+   "label": "XE-175 a second set that replaces the objects of the first (13.2.3)",
+   "expects": "test_a_set_holds_one_object_of_each_class",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "{**second.objects, **first.objects}",
+   "new": "{**first.objects, **second.objects}"
+  },
+  {
+   "label": "XE-176 one frame for a structure and for the one within it (17.5.15)",
+   "expects": "test_a_reference_of_a_structure_within_itself_means_the_right_one",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        while (held := self._frames.get((id(tree), id(node), turn))) in scope.uses and held:\n            turn += 1\n",
+   "new": "        held = self._frames.get((id(tree), id(node), turn))\n"
+  },
+  {
+   "label": "XE-177 the simple classes with an object of their own in each built-in set (18.2.5)",
+   "expects": "test_the_built_in_sets_share_the_objects_of_the_simple_classes",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            held = self._sets[rule] = self.interned({**own, **simple.objects}, rule)",
+   "new": "            each = {cls: Standard(rule, cls) for cls in simple.objects}\n            held = self._sets[rule] = self.interned({**own, **each}, rule)"
+  },
+  {
+   "label": "XE-178 the first module of a family taken as its latest (X.680 13.16)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "name = max(found)[1] if found else None",
+   "new": "name = min(found)[1] if found else None"
+  },
+  {
+   "label": "XE-179 an object's class told by the name that a chain ends at (17.1.7)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "            if out.cls.dummy or governor.leads(out.cls) is not None:",
+   "new": "            if out.cls.dummy or governor.cls.category() == out.cls.category():"
+  },
+  {
+   "label": "XE-180 a type written in full where its text names it (11.4.2 c)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "        if name:\n            home = _known",
+   "new": "        if False:\n            home = _known"
+  },
+  {
+   "label": "XE-181 a structure without the tag that the text writes (11.4.2 b)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "        if number is not None:\n            return Node(BUILT[\"#TAG\"]",
+   "new": "        if False:\n            return Node(BUILT[\"#TAG\"]"
+  },
+  {
+   "label": "XE-182 the bounds of a type left out (11.3.4.3 c)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "        return {\"bounds\": None if low is None and high is None else Range(low, high)}",
+   "new": "        return {}"
+  },
+  {
+   "label": "XE-183 the bounds of an enumeration left out (11.3.4.4 a)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "        return {\"bounds\": Range(min(numbers), max(numbers))} if numbers else {}",
+   "new": "        return {}"
+  },
+  {
+   "label": "XE-184 the size of a string left out (11.3.4.3 c)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "    if kind.universal in (Universal.BIT_STRING, Universal.OCTET_STRING):\n        return {\"size\": _size(kind)}\n",
+   "new": ""
+  },
+  {
+   "label": "XE-185 a component with a DEFAULT taken as mandatory (11.3.4.3 e)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "(comp.optional or comp.has_default)",
+   "new": "comp.optional"
+  },
+  {
+   "label": "XE-186 the additions of a version bracket kept as one (11.3.4.4 c)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            for comp in one.group if one.group is not None else (one,):",
+   "new": "            for comp in (one,):"
+  },
+  {
+   "label": "XE-187 the contents of a string forgotten (11.3.4.3 d)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "        contained = getattr(kind, \"contains\", None)\n        contents = None",
+   "new": "        contained = None\n        contents = None"
+  },
+  {
+   "label": "XE-188 a structure made anew at each place of a type (11.3.4.2 a)",
+   "expects": "test_the_structure_of_a_recursive_type_is_a_finite_graph",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            held = self._full[id(kind)] = kind, self._written_out(module, kind)",
+   "new": "            held = kind, self._written_out(module, kind)"
+  },
+  {
+   "label": "XE-189 a reference within a generated structure to the implicit one (15.1.14)",
+   "expects": "test_a_renames_clause_generates_the_structures_of_clause_15",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "        return changed[0] if changed else self._led(cls, module)",
+   "new": "        return changed[0] if changed else cls"
+  },
+  {
+   "label": "XE-190 a class renamed in an excluded structure (15.3.8)",
+   "expects": "test_a_renames_clause_generates_the_structures_of_clause_15",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            if (name,) in excluded:\n                inside = False\n",
+   "new": ""
+  },
+  {
+   "label": "XE-191 a class renamed in an excluded component (15.3.8)",
+   "expects": "test_a_renames_clause_generates_the_structures_of_clause_15",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "            deeper += [(r[1:], False) for r in excluded if r[0] == name and len(r) > 1]\n",
+   "new": ""
+  },
+  {
+   "label": "XE-192 the tag of a parameterized type's definition forgotten (11.3.4.2 a)",
+   "expects": "test_types_generate_the_structures_of_clause_11",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, ast.ParameterizedRef) and id(node) in self._known_instances:\n            _, template, owner, bindings = self._known_instances[id(node)]\n            return owner._instance_body(template, bindings), owner\n",
+   "new": ""
   }
  ]
 }

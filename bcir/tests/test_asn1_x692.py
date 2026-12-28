@@ -465,9 +465,9 @@ def test_the_structure_of_a_recursive_type_is_a_finite_graph():
             if node is None or id(node) in seen:
                 continue
             seen[id(node)] = node
+            assert len(seen) < 60, types
             waiting += [node.element, node.contents, node.beneath()]
             waiting += [part.node for part in node.parts or ()]
-        assert len(seen) < 60, (types, len(seen))
 
 
 def test_a_renames_clause_generates_the_structures_of_clause_15():

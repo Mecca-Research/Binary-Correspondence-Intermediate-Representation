@@ -471,6 +471,8 @@ LINK = (
          "parts.x is no component"),
     Text("17.5.18", "a #Crane ::= { ENCODE STRUCTURE { hook USE-SET OPTIONAL-ENCODING o {< load.x >} } WITH DER } " + _THERE,
          "is no structure of alternatives, of components"),
+    Text("17.5.17", "#Beam ::= #SEQUENCE { a #SEQUENCE { at #INT }, at #SEQUENCE { x #INT }, b #INT } a #Beam ::= { ENCODE STRUCTURE { "
+         "b c {< at.x >} } WITH DER } c {< REFERENCE:r >} #INT ::= " + _SPACE),
     Text("17.5.19", "a #Parts ::= { ENCODE STRUCTURE { } WITH { o {< number >} } COMPLETED BY DER } " + _THERE, "is called number"),
     Text("17.5.19", "#Row ::= #REPETITION { #CONCATENATION { more #BOOL } } a #Row ::= { ENCODE STRUCTURE { } WITH { o {< more >} } "
          "COMPLETED BY DER } " + _THERE),
