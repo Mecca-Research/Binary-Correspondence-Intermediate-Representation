@@ -6,12 +6,16 @@
 - `("enc", rule, i)`, the i-th of `values`, each a pair of a root and a value, written: `OK <hex>`;
 - `("dec", rule, root, octets)`, `octets` read as a value of `root`, and what was read written again:
   `OK <hex>`, or `UNWRITABLE <status>` where the encoder refuses it. Where `probes` has a C expression for the
-  root, over `v`, the value that was read, its number stands behind.
+  root, over `v`, the value that was read, its number stands behind;
+- `("into", rule, root, octets)`, `octets` read as a list into the array of the C type that `sinks` has for the
+  root: `OK <count> <sum>`, of its elements.
 
 `ERR <status>` is a refusal. A decoder is given a struct filled with 0xA5, so that a field it leaves unset shows,
 and its input in a block of the input's own size, so that a sanitizer sees a read past it. A reading rule may have
 no encoder of its own, and is written again by the canonical one: `buper` and `baper`, BASIC-PER, by `uper` and
 `aper` (`basic`), and `der!`, DER alone, beside `der`, which reads BER.
+
+`held` asks the C and the oracle the same: values, what they are written as, and damaged copies of that.
 
 `bcir.tests.test_asn1_cgen._schema_codec` is the same for one root, with arenas, probes and mutated values.
 """
@@ -19,10 +23,16 @@ no encoder of its own, and is written again by the canonical one: `buper` and `b
 from __future__ import annotations
 
 import os
+import random
 import subprocess
 import tempfile
+from collections import Counter
 
+from bcir.asn1 import tool
+from bcir.asn1.admit import violations
 from bcir.asn1.cgen import CModel, ValueWriter, generate
+from bcir.asn1.schema import RESOLVED_SUFFIX, as_contained
+from bcir.asn1.tags import Asn1Error
 from bcir.toolchain import host_c_compiler
 
 _RUNTIME_C = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c"))
@@ -45,6 +55,7 @@ int main(void) {
     size_t len = 0, n = 0;
     const char *what = "ERR";
     char probed[24] = "";
+    unsigned long long sum = 0;
     int st;
     if (line[0] == 'e') {
       if (k >= sizeof VALUES / sizeof *VALUES || i >= sizeof ENC / sizeof *ENC) return 4;
@@ -52,7 +63,7 @@ int main(void) {
     } else {
       uint8_t *in, *value;
       P_arena a;
-      if (line[0] != 'd' || i >= sizeof DEC / sizeof *DEC || k >= sizeof SIZES / sizeof *SIZES || *at++ != ' ') return 4;
+      if (i >= sizeof DEC / sizeof *DEC || k >= sizeof SIZES / sizeof *SIZES || *at++ != ' ') return 4;
       in = malloc(strlen(at) / 2 + 1);
       value = malloc(SIZES[k]);
       if (in == NULL || value == NULL) return 3;
@@ -62,8 +73,14 @@ int main(void) {
       if (in == NULL) return 3;
       memset(value, 0xA5, SIZES[k]);
       a.base = room; a.cap = sizeof room; a.used = 0;
-      st = DEC[i].read[k](in, n, value, &a);
-      if (st == 0) {
+      if (line[0] == 'i') {
+        st = INTO[i][k](in, n, &len, &sum);
+        if (st == 0) printf("OK %lu %llu\n", (unsigned long)len, sum);
+        len = 0;
+      } else {
+        st = DEC[i].read[k](in, n, value, &a);
+      }
+      if (st == 0 && line[0] == 'd') {
         if (PROBES[k] != NULL) snprintf(probed, sizeof probed, " %llu", PROBES[k](value));
         st = ENC[DEC[i].writes][k](value, out, LINE, &len);
         what = "UNWRITABLE";
@@ -71,10 +88,8 @@ int main(void) {
       free(in);
       free(value);
     }
-    if (st != 0) {
-      printf("%s %d\n", what, st);
-      continue;
-    }
+    if (st != 0) printf("%s %d\n", what, st);
+    if (st != 0 || line[0] == 'i') continue;
     printf("OK ");
     for (k = 0; k < len; k++) printf("%02x", out[k]);
     puts(probed);
@@ -90,14 +105,21 @@ class Codecs:
 
     def __init__(
         self, types, roots, rules, values=(), *, probes=None, basic=False, wide=False, sanitize=False,
-        cc=None,
+        cc=None, level="-O1", sinks=None,
     ) -> None:  # fmt: skip
         self.roots, self.rules = list(roots), list(rules)
         self.reads = self.rules + [
             r for r, (of, _) in READS.items() if of in self.rules and (basic or of == "der")
         ]
+        self.sinks = dict(sinks or {})
         self.source = generate(
-            types, self.roots, rules=self.rules, prefix="t_", basic=basic, wide=wide
+            types,
+            self.roots,
+            rules=self.rules,
+            prefix="t_",
+            basic=basic,
+            wide=wide,
+            sinks=self.sinks,
         )
         model = CModel(types, self.roots, "t_", wide=wide)
         self._tmp = tempfile.TemporaryDirectory()
@@ -114,7 +136,7 @@ class Codecs:
             ) as fh:
                 fh.write(body)
         built = subprocess.run(
-            [cc or host_c_compiler(), "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", *(SANITIZE if sanitize else ()),
+            [cc or host_c_compiler(), "-std=c11", level, "-Wall", "-Wextra", "-Werror", *(SANITIZE if sanitize else ()),
              "-I", self._tmp.name, "-I", _RUNTIME_C, *(os.path.join(self._tmp.name, f) for f in files if f.endswith(".c")),
              *(os.path.join(_RUNTIME_C, f) for f in self.source.links), "-o", self._binary],
             capture_output=True, text=True, timeout=1200,
@@ -155,6 +177,22 @@ class Codecs:
         out.append(
             f"static const size_t SIZES[] = {{{', '.join(f'sizeof(t_{T})' for T in names)}}};\n"
         )
+        for at, rule in enumerate(self.rules):
+            out += (
+                f"static int s{at}_{i}(const uint8_t *in, size_t n, size_t *count, unsigned long long *sum) {{\n"
+                f"  static {self.sinks[root]} to[ROOM / sizeof({self.sinks[root]})];\n  size_t k;\n"
+                f"  int st = t_{rule}_decode_{names[i]}_into(in, n, to, sizeof to / sizeof *to, count);\n"
+                f"  for (k = 0; st == 0 && k < *count; k++) *sum += (unsigned long long)to[k];\n  return st;\n}}\n"
+                for i, root in enumerate(self.roots) if root in self.sinks
+            )  # fmt: skip
+        rows = ",\n".join(
+            f"{{{', '.join(f's{at}_{i}' if root in self.sinks else 'NULL' for i, root in enumerate(self.roots))}}}"
+            for at in range(len(self.rules))
+        )
+        out.append(
+            f"static int (*const INTO[][{len(names)}])(const uint8_t *, size_t, size_t *, unsigned long long *) = "
+            f"{{\n{rows}}};\n"
+        )
         asked = {self.roots.index(root): test for root, test in probes.items()}
         out += (
             f"static unsigned long long p{i}(const void *of) "
@@ -183,9 +221,8 @@ class Codecs:
                 lines.append(f"e{self.rules.index(rule)} {rest[0]}")
             else:
                 root, octets = rest
-                lines.append(
-                    f"d{self.reads.index(rule)} {self.roots.index(root)} {octets.hex() or '-'}"
-                )
+                letter, at = ("d", self.reads.index(rule)) if what == "dec" else ("i", self.rules.index(rule))  # fmt: skip
+                lines.append(f"{letter}{at} {self.roots.index(root)} {octets.hex() or '-'}")
         ran = subprocess.run(
             [self._binary], input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=1200,
             env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"),
@@ -196,3 +233,130 @@ class Codecs:
             f"{lines[len(answers)][:200] if len(answers) < len(lines) else 'its end'}: {ran.stderr[-2000:]}"
         )
         return answers
+
+
+def sanitized() -> dict:
+    """What `Codecs` and `held` take for C under ASan and UBSan, with a compiler that has both."""
+    from bcir.tests.test_gen_c import _sanitizing_compiler
+
+    cc = _sanitizing_compiler(SANITIZE)
+    assert cc, "no compiler here runs a program under ASan and UBSan; the thorough tier needs one"
+    return {"sanitize": True, "cc": cc}
+
+
+def _objected(kind, value) -> str:
+    """ "no", "yes", or "maybe": what the constraint checker says of `value`. Of one that a later version may
+    add, which every decoder reads, it says of an enumerator that it is in neither the root nor the additions,
+    and of a value past the root of a constraint with an extension marker that it is outside the constraint,
+    in the words that it has for one that no version has."""
+    found = [f for f in violations(kind, value) if "is in neither its root or additions" not in f]
+    return "no" if not found else "maybe" if all(", ..." in one for one in found) else "yes"
+
+
+def _written(kind, value, reading: str, writing: str) -> str:
+    """`value`, which came by `reading`, as `writing` has it. DER's codec resolves no open type: what BER's reader
+    found in one stays the octets that came, and is refused where they are no DER."""
+    try:
+        if writing != "der":
+            value = as_contained(kind, value, tool.carrier(reading))
+        return "OK " + tool.encode(kind, value, writing).hex()
+    except Asn1Error:
+        return "UNWRITABLE"
+
+
+def _past_64_bits(value) -> bool:
+    """Whether a number in `value` is past what a C integer holds; one in what an open type was read as is not in
+    question, since that stays octets then."""
+    if isinstance(value, dict):
+        return any(_past_64_bits(v) for k, v in value.items() if not k.endswith(RESOLVED_SUFFIX))
+    if isinstance(value, (list, tuple)):
+        return any(map(_past_64_bits, value))
+    return isinstance(value, int) and not -(1 << 63) <= value < 1 << 63
+
+
+def oracles(kind, octets: bytes, reading: str, holds: bool = True) -> tuple[str, ...]:
+    """The answers that the oracle has for `octets` read under `reading`. The generated C holds a value to its
+    constraint: under BER and DER, where the oracle leaves that to `admit`, what that objects to is refused, and under
+    COER it may be (`holds`; a table's constraint is held by neither). It has a status of its own, a limit, for a
+    number past 64 bits, and in the decoder of DER alone for what a later version added."""
+    writing = READS.get(reading, (reading,))[0]
+    given = {"der": "ber", "der!": "der"}.get(reading, reading)
+    try:
+        value = tool.decode(kind, octets, given)
+    except Asn1Error:
+        return ("ERR",)
+    objected = _objected(kind, value) if holds and writing in ("der", "coer") else "no"
+    if objected == "yes" and writing == "der":
+        return ("ERR",)
+    said = _written(kind, value, given, writing)
+    if reading == "der!" and said != "OK " + octets.hex():
+        said = "ERR 5"
+    answers = (said,) if objected == "no" else ("ERR", said)
+    return (*answers, "ERR 5") if _past_64_bits(value) else answers
+
+
+def damaged(octets: bytes, rng: random.Random) -> bytes:
+    """`octets` cut off, with one after them, or with bits or octets of them changed."""
+    how = rng.randrange(4)
+    if how == 0:
+        return octets[: rng.randrange(len(octets))] if octets else b"\0"
+    if how == 1 or not octets:
+        return octets + bytes([rng.randrange(256)])
+    out = bytearray(octets)
+    for _ in range(rng.randint(1, 3)):
+        at = rng.randrange(len(out))
+        out[at] = out[at] ^ 1 << rng.randrange(8) if how == 2 else rng.randrange(256)
+    return bytes(out)
+
+
+def held(types, rules, values, *, copies=0, extra=(), holds=True, **how) -> Counter:
+    """The generated C and the oracle asked alike under every one of `rules`: of `values`, {root: [value, ...]}, what
+    each is written as; of that, and of `copies` damaged copies of it, what is read; and of `extra`, (root, rule,
+    octets), what is read. The first answer that is not the oracle's is raised; what is returned are the numbers of
+    answers, by rule and by what they are: of the written, `(rule, "wrote")` and `(rule, "refused")`, and of the read,
+    `(reading, "OK")`, `(reading, "ERR")` and `(reading, "UNWRITABLE")`. Without a C compiler they are the oracle's."""
+    given = [(root, value) for root, each in values.items() for value in each]
+    rng, asks, wants = random.Random(7), [], []
+    reads = {rule: [rule, *(r for r, (of, _) in READS.items() if of == rule)] for rule in rules}
+
+    def read(rule, root, octets) -> None:
+        for reading in reads[rule]:
+            asks.append(("dec", reading, root, octets))
+            wants.append(oracles(types[root], octets, reading, holds))
+
+    for rule in rules:
+        for i, (root, value) in enumerate(given):
+            try:
+                octets = tool.encode(types[root], value, rule)
+                said = (f"OK {octets.hex()}",)
+                if holds and rule in ("der", "coer"):
+                    objected = _objected(types[root], value)
+                    if objected != "no":
+                        said = ("ERR", *said) if rule == "coer" or objected == "maybe" else ("ERR",)
+                        octets = octets if objected == "maybe" else None
+            except Asn1Error:
+                octets, said = None, ("ERR",)
+            asks.append(("enc", rule, i))
+            wants.append(said)
+            for copy in range(0 if octets is None else copies + 1):
+                read(rule, root, damaged(octets, rng) if copy else octets)
+    for root, rule, octets in extra:
+        read(rule, root, octets)
+    if host_c_compiler() is None:
+        return Counter(_kind(ask, want[0]) for ask, want in zip(asks, wants))
+    basic = any(rule in ("uper", "aper") for rule in rules)
+    codecs = Codecs(types, list(values), rules, given, basic=basic, **how)
+    seen = Counter()
+    for ask, want, got in zip(asks, wants, codecs.ask(asks)):
+        if not any(got == one or " " not in one and got.startswith(one + " ") for one in want):
+            of = given[ask[2]] if ask[0] == "enc" else ask[3].hex()
+            raise AssertionError(
+                (*ask[:3], str(of)[:300], "C", got[:300], "oracle", str(want)[:300])
+            )
+        seen[_kind(ask, got)] += 1
+    return seen
+
+
+def _kind(ask, answer: str) -> tuple[str, str]:
+    word = answer.split()[0]
+    return ask[1], word if ask[0] == "dec" else {"OK": "wrote"}.get(word, "refused")

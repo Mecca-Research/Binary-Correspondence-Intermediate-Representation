@@ -65,13 +65,6 @@
    "new": ";\n"
   },
   {
-   "label": "TC8 a NULL's codec looked for",
-   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
-   "path": "tools/asn1/codecs.py",
-   "old": "            if getattr(resolve(kind), \"universal\", None) == Universal.NULL:\n",
-   "new": "            if False:\n"
-  },
-  {
    "label": "TC9 the constraints of a value read by BER not asked",
    "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
    "path": "tools/asn1/codecs.py",
@@ -180,8 +173,8 @@
    "label": "TC24 a type without a C type passed over",
    "expects": "test_a_protocol_of_which_nothing_is_held_is_a_finding",
    "path": "tools/asn1/codecs.py",
-   "old": "                row.findings.append(f\"{root}: no codec: {exc}\")\n",
-   "new": "                pass\n"
+   "old": "            row.findings.append(f\"{root}: no codec: {exc}\")\n",
+   "new": "            pass\n"
   },
   {
    "label": "TC25 a refusal of the emitter's or of the compiler's a traceback",

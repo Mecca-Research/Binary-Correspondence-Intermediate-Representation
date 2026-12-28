@@ -17,12 +17,12 @@ CRMF, SCVP -- not from a hand-picked fixture, which is how they found what they 
 * the plan rail wrote every negative power of two one octet too long, and a CONTAINING octet
   string's JER as hex.
 
-**The census.** What a rule or rail refuses is pinned, by construct, in `ORACLE_CENSUS`,
-`PLAN_CENSUS` and `CGEN_CENSUS` below: an unclassified refusal fails, and so does a census entry
-no value reaches any more -- moving the census is a deliberate edit, the way IF-1's census moved
-for IF-2. The census is IF-4's and IF-5's list. A refusal is the only excuse: a value a rule
-decodes differently from the value it encoded, a decoder that refuses its own encoder's output,
-and a crash fail wherever they occur.
+**The census.** What a rule or rail refuses is pinned, by construct, in `ORACLE_CENSUS` and
+`PLAN_CENSUS` below: an unclassified refusal fails, and so does a census entry no value reaches any
+more -- moving the census is a deliberate edit, the way IF-1's census moved for IF-2. The census is
+IF-4's and IF-5's list; the compiled backend refuses no type of the corpus. A refusal is the only
+excuse: a value a rule decodes differently from the value it encoded, a decoder that refuses its own
+encoder's output, and a crash fail wherever they occur.
 
 Tiers: the oracle and plan-rail differentials are pure Python and run in every tier; the C rails
 (the plan emitter's twin and the codecs cgen compiles) need a C compiler, so they return in the
@@ -719,28 +719,6 @@ def _c_twin_limit(label: str, value) -> bool:
     return (wide_oid and label != "jer") or (big_int and "per" in label)
 
 
-#: What cgen refuses to generate over the corpus, by construct: IF-4's list for the compiled
-#: backend. Read from cgen's own refusals.
-CGEN_CENSUS = frozenset({"NULL element", "NULL root"})
-
-_CGEN_CONSTRUCTS = (
-    ("SET/SET OF", r"is a SET/SET OF"),
-    ("DEFAULT", r"has a DEFAULT"),
-    ("open type", r"(open type|OPEN TYPE|OpenType)"),
-    ("extension addition", r"extension addition"),
-    ("extension alternative", r"extension alternative"),
-    ("NULL element", r"SEQUENCE OF NULL"),
-    ("NULL root", r"is a NULL, which has no C value to name a codec for"),
-)
-
-
-def _cgen_construct(message: str) -> str | None:
-    found = re.search(r"is an? ([A-Z][\w -]*?); this compiler translates", message)
-    if found:
-        return found.group(1)
-    return next((label for label, pattern in _CGEN_CONSTRUCTS if re.search(pattern, message)), None)
-
-
 def _fits(model, root: str, value) -> bool:
     """Whether `value` is representable in cgen's C model of `root`: an INTEGER past its C
     scalar (an unconstrained INTEGER is `int64_t`; a certificate serial number may be 160 bits)
@@ -835,14 +813,13 @@ def _codecs_round_trip(group: int) -> None:
     held to the oracle on every generated value its C model can hold: the oracle's octets out, a
     decode that re-encodes to exactly them back. DER's decoder reads BER (`ber`) and DER alone
     (`der`): each value's DER respelled in BER (`_ber_respell`) is read by both as the oracle reads
-    it under BER and under DER. What cgen refuses to compile is pinned by construct
-    (`CGEN_CENSUS`)."""
+    it under BER and under DER. There is no type of the corpus that cgen refuses to compile."""
     from bcir.asn1.cgen import APER, COER, UPER, CModel, ValueWriter, generate
     from bcir.asn1.cgen_der import DER
     from bcir.asn1.schema import Module
 
     by_module: dict = {}
-    refused = set()
+    refused = []
     chosen = sorted({key for key, _name, _kind in _corpus()})[group::_CODEC_GROUPS]
     for key, name, kind in _corpus():
         if key not in chosen:
@@ -851,10 +828,10 @@ def _codecs_round_trip(group: int) -> None:
         try:
             generate(types, [name], prefix="t_", rules=[COER, UPER, APER, DER])
         except Asn1Error as exc:
-            refused.add(_cgen_construct(str(exc)) or f"unclassified: {str(exc)[:160]}")
+            refused.append((key, name, str(exc)))
             continue
         by_module.setdefault(key, []).append(name)
-    assert refused <= CGEN_CENSUS, sorted(refused - CGEN_CENSUS)
+    assert not refused, refused[:6]
     assert sum(len(v) for v in by_module.values()) >= 10, by_module
     if _CC is None:
         return
@@ -1313,23 +1290,17 @@ def test_jer_carries_the_der_octets_of_a_teletex_string_as_text():
     assert jer.decode_jer(b'"E974E9"', kind) == "été"
 
 
-def test_cgen_names_a_primitive_roots_codec_and_refuses_a_null_one():
+def test_cgen_names_a_primitive_roots_codec_for_its_struct():
     """A primitive root had no C type to name its entry points after, and a fixed-size OCTET
     STRING root called a helper nothing wrote: both generated C that does not compile, and the
-    generator reported success. A primitive root's codec takes its one-member struct now
-    (IF-4f, `CModel.root_type`); a NULL root has no C value and is refused by name."""
+    generator reported success. A primitive root's codec takes its one-member struct, and a NULL's
+    one with a member that says nothing (`CModel.root_type`)."""
     from bcir.asn1.cgen import COER, generate
 
-    for text in ("T ::= INTEGER (0..7)", "T ::= OCTET STRING (SIZE (16))"):
+    for text in ("T ::= INTEGER (0..7)", "T ::= OCTET STRING (SIZE (16))", "T ::= NULL"):
         out = generate({"T": _type(text)}, ["T"], prefix="t_", rules=[COER])
         assert "int t_coer_encode_T(const t_T *v," in out.header, text
         assert "struct t_T {" in out.header + out.source, text
-    try:
-        generate({"T": _type("T ::= NULL")}, ["T"], prefix="t_", rules=[COER])
-    except Asn1Error as exc:
-        assert "is a NULL" in str(exc), exc
-    else:
-        raise AssertionError("a NULL root was generated")
 
 
 def test_the_c_twin_refuses_what_it_cannot_hold_and_writes_an_unsigned_top_bit():

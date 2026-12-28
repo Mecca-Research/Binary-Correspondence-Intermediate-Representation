@@ -68,9 +68,10 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
     values that use it, and the parity test would report an unexplained byte."""
     head = "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
     cases = {
-        "is a NULL": "S ::= NULL",
-        "REAL": "S ::= SEQUENCE { a REAL }",
-        "SEQUENCE OF NULL": "S ::= SEQUENCE OF NULL",
+        "S is a TIME": "S ::= TIME",
+        "S_a is a TIME": "S ::= SEQUENCE { a TIME OPTIONAL }",
+        "S_item is a TIME": "S ::= SEQUENCE OF TIME",
+        "S needs more than 64 bits": "S ::= INTEGER (0..18446744073709551616)",
     }
     for name, body in cases.items():
         assert name in _refusal(head + body + "\nEND", "S"), name
@@ -931,7 +932,8 @@ def test_a_count_of_empty_elements_is_bounded_by_its_size_not_the_input():
     """A one-enumerator ENUMERATED and a single-value INTEGER encode in no bits under UPER, so
     ten of them take only the count's four bits. The decoder bounded a count by the input left
     as if each element took a bit, and refused these valid encodings as truncated; an empty
-    element's count is bounded by its SIZE instead, and without one the type is refused."""
+    element's count is bounded by its SIZE instead, and all of them by what a whole message may
+    stand for (`test_asn1_cgen_forms`)."""
     from bcir.asn1.per import encode_per
 
     text = _HEAD + (
@@ -946,8 +948,6 @@ def test_a_count_of_empty_elements_is_bounded_by_its_size_not_the_input():
     assert run(["enc uper 0"]) == ["OK " + want]
     (dec,) = run([f"dec uper {_ARENA} {want}"])
     assert dec.split()[0] == "OK" and dec.split()[2] == want, dec
-    unbounded = _HEAD + "S ::= SEQUENCE { l SEQUENCE OF ENUMERATED { y } }\nEND"
-    assert "zero bits" in _refusal(unbounded, "S", rules=(UPER,))
 
 
 def test_the_byte_rule_holds_a_strings_size_as_coer_does():
@@ -1412,24 +1412,30 @@ def test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule():
 
 
 def test_a_default_no_constant_can_hold_is_refused_by_name():
-    """A DEFAULT that is an open type, or holds one, told by a component beside it, whose value it
-    depends on; and a value that leaves out a component for a DEFAULT with an open type, written for no
-    rule."""
+    """A DEFAULT with an open type that a component beside it tells the type of is a constant for each key
+    (`test_asn1_cgen_forms`), and is refused where a generated decoder reads no key: from an enumerator, a
+    number past 64 bits, and a component inside of one beside the DEFAULT. A value that leaves out a component
+    for a DEFAULT with an open type is written for a rule, and for none it is refused."""
     from bcir.asn1.cgen import CModel, ValueWriter
 
-    told = "R ::= SEQUENCE { id C.&id ({Rows}), v C.&Type ({Rows}{@id}) DEFAULT INTEGER : 5 }"
-    held = (
-        "R ::= SEQUENCE { id C.&id ({Rows}), l SEQUENCE OF C.&Type ({Rows}{@id})"
-        " DEFAULT {INTEGER : 5} }"
+    keyed = """K ::= CLASS { &id Key UNIQUE, &Type }
+    Keyed K ::= { {&id one, &Type INTEGER} | {&id two, &Type BOOLEAN} }
+    Key ::= ENUMERATED { one, two }
+    """
+    enumerator = (
+        "R ::= SEQUENCE { id K.&id ({Keyed}), v K.&Type ({Keyed}{@id}) DEFAULT INTEGER : 5 }"
     )
-    for body in (told, held):
+    inside = """R ::= SEQUENCE { in SEQUENCE { id C.&id ({Rows}) },
+      l SEQUENCE OF C.&Type ({Rows}{@in.id}) DEFAULT {INTEGER : 5} }"""
+    number = "R ::= SEQUENCE { id C.&id ({Rows}), v C.&Type ({Rows}{@id}) DEFAULT INTEGER : 5 }"
+    for body, wide in ((keyed + enumerator, False), (inside, False), (number, True)):
         types = _types(_OPEN_HEAD + body + "\nEND")
         try:
-            generate(types, ["R"], prefix="t_", rules=[COER])
+            generate(types, ["R"], prefix="t_", rules=[COER], wide=wide)
         except Asn1Error as refusal:
-            assert "a DEFAULT with an open type whose type a component beside it tells" in str(
+            assert "whose type is told by a component that this compiler reads no key from" in str(
                 refusal
-            )
+            ), refusal
         else:
             raise AssertionError(f"generated: {body}")
     text = _OPEN_DEFAULTS["INTEGER"][0].replace("<<", "").replace(">>", "")

@@ -289,6 +289,44 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C has every type of the grammar corpus and of 3GPP's protocols: a NULL for a
+  root, what takes no bits, an index past 255, a DEFAULT that a component beside it tells, and a REAL that is no
+  `float` or `double`** (`bcir/asn1/{cgen,cgen_der,per,schema}.py`, `bcir/tests/{asn1_c_codecs,
+  test_asn1_cgen_forms}.py`).
+  - **What was refused by name and is built**, each under COER, both variants of PER, and DER out and BER in:
+    - A type that is a NULL, as 53 of 3GPP's are, has a codec, whose value is a struct that says nothing. A component
+      of type NULL may have a DEFAULT: that is its one value, so it is never written.
+    - A list whose elements take no bits is its count (X.691 20), and nothing in the input holds the count to anything.
+      All such lists of one message have 2^20 elements at most, as on the oracle, and the characters of an alphabet of
+      one count with them.
+    - Aligned PER writes an index among 256 alternatives or enumerators in an aligned octet, and among more in two
+      (X.691 11.5.7.2, 11.5.7.3).
+    - X.690 has nothing for a SIZE's extension marker (8.10, 8.12): every count of such a list is written and read.
+    - A REAL whose constraint fits neither binary32 nor binary64 is its contents octets, in X.690 11.3's one spelling:
+      of base 2 what a binary64 holds, of base 10 any digits. Its special values, base, mantissa and exponent are held to
+      the constraint, and BER's reader takes every form of 8.5.
+    - A DEFAULT with an open type, whose type a component beside it tells, is another value by each key, and none by a
+      key that tells another type. `has_` says which. In DER, where an open type stays octets, it is one value.
+  - **What was neither built nor refused, and is refused by name now:** 65,536 OPTIONAL and DEFAULT components, whose
+    presence bits were written without the length that X.691 19.3 gives them; 16,384 additions, where every value was
+    `P_E_LIMIT` (19.8); and named bits whose SIZE begins past the 2^24 bits that the oracle widens a value to.
+  - **What was wrong**, each with the smallest input that shows it:
+    - On the oracle, 1,001 octets, a thousand `C4` and one `00`, were 65,536,000 characters of `IA5String (FROM ("a"))`,
+      and 45 seconds.
+    - `REAL (WITH COMPONENTS { mantissa (64), base (2), exponent (0..10) })` refused 64.0 in C, under every rule: the
+      constraint was asked of the odd mantissa 1 and its exponent 6, and not of any M x 2^E that the number is.
+    - A DEFAULT with an open type had DER's octets under every rule inside of a version bracket, `02 01 05` for 5 where
+      COER has `01 05`.
+    - `OCTET STRING DEFAULT ''H` and `IA5String (SIZE (0))` were C that clang or gcc warns of, and `-Werror` refuses; so
+      was the sink of a list, of 16K elements and more, whose elements take no bits.
+  - **What is refused by name still** is in the interface roadmap's row for IF-4.
+  - **What holds it.** Encodings written by hand from the clauses, on the oracle and in the C, and beside them values,
+    damaged octets and spellings that a peer may choose, asked of both. IF-1's corpus has no type that is refused, so
+    its census of refusals is gone. Of 3GPP's protocols 21,645 types are held to the oracle, with 43,284 values and
+    396,423 damaged strings, and nothing is found. And the C of six of them under every rule (S1AP, SLmAP, XnAP, LPP, MAP
+    and the supplementary services) is line for line what it was, but for one empty line.
+  - **Faults.** `cgen-forms.json` (36), `cgen-real.json` (31) and `per-characters.json` (2), all RED.
+
 - **2026-12-28 — IF-4, IF-5: the generated C reads BASIC-PER, which is what a peer sends, and writes
   CANONICAL-PER** (`bcir/asn1/{cgen,cgen_der,per}.py`, `tools/asn1/codecs.py`, `bcir/tests/{asn1_per_sender,
   asn1_c_codecs,test_asn1_per_basic}.py`).

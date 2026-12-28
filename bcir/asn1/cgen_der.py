@@ -32,7 +32,7 @@ type's lengths as the oracle's `encode_tlv` does. It accepts what the oracle's B
 accepts, held to the constraints the C type carries as every cgen decoder is (a value outside
 them is no value of the type: the oracle's DER rail leaves that to `admit.py`): the least and the
 greatest value of a number, the least and the greatest size of a string or a list, a character
-string's alphabet.
+string's alphabet, and the mantissa, base and exponent of a REAL. An extension marker leaves none.
 """
 
 from __future__ import annotations
@@ -53,6 +53,8 @@ from .cgen import (
     _oid_check,
     _str_check,
     _time_check,
+    _to_default,
+    _to_told,
     _unused,
 )
 from .schema import flat_components, insertion_point
@@ -595,6 +597,7 @@ class DerEmitter(_Emitter):
         self._tmp = 0
         self._xhelpers = []
         self._size_mode = {}  # X.690 sees no PER SIZE extensibility: never set here
+        self.counts_empty = False  # an element takes two octets at least
         #: Each member's schema type and component, for its tags: an element's has no component.
         self._types: dict[int, tuple] = {}
         for c in model.structs():
@@ -690,12 +693,14 @@ class DerEmitter(_Emitter):
             T = f"{self.P}{c.cname}"
             P = self.P
             root = f"{P}der_root_{c.cname}"
+            enc, dec = self._enc_tlv(m, lv), self._dec_tlv(m, lv, "x", matched=False)
             out.append(
                 f"int {P}der_encode_{c.cname}(const {T} *v, uint8_t *out, size_t cap, "
                 f"size_t *len) {{\n"
                 f"  P_bw ws;\n  P_bw *w = &ws;\n  int st = P_OK;\n  unsigned depth = 0u;\n"
                 f"  (void)depth;\n  ws.p = out;\n  ws.end = out + cap;\n"
-                + self._enc_tlv(m, lv)
+                + _unused("v", enc)
+                + enc
                 + "  *len = (size_t)(ws.p - out);\n  return st;\n}\n"
             )
             out.append(
@@ -707,9 +712,7 @@ class DerEmitter(_Emitter):
                 f"  bs.d = in;\n  bs.n = len;\n  bs.later = later;\n"
                 f"  /* exactly one encoding: whatever follows it is malformed (X.690 12.1) */\n"
                 f"  st = P_ber_st(bcir_asn1_decode_exact(in, len, &x));\n"
-                f"  if (st != P_OK) return st;\n"
-                + self._dec_tlv(m, lv, "x", matched=False)
-                + "  return P_OK;\n}\n"
+                f"  if (st != P_OK) return st;\n" + _unused("v", dec) + dec + "  return P_OK;\n}\n"
             )
             out.append(
                 f"int {P}der_decode_{c.cname}(const uint8_t *in, size_t len, {T} *v, "
@@ -839,6 +842,11 @@ class DerEmitter(_Emitter):
                 + f"  st = P_der_bits(w, {lit}, {n}u, {lv}.p, {lv}.n);\n"
                 + done
             )
+        if k.kind == "bigreal":  # 8.5 under 11.3: primitive, its contents octets
+            return (
+                f"  if ({self._number(k, lv)} != P_OK) return P_E_VALUE;\n"
+                f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.p, {lv}.n);\n" + done
+            )
         if k.kind == "real":  # 8.5 under 11.3.1: primitive, the contents octets P_real_put spells
             c, z = self.t(), self.t()
             return (
@@ -918,24 +926,27 @@ class DerEmitter(_Emitter):
             out.append("  P_der_sort(set_at, w->p, 1);\n")
         return "".join(out)
 
-    def _der_enc_seqof(self, c: CType) -> str:
+    def _list_bounds(self, c: CType) -> tuple:
+        """The fewest and the most elements a value of the list `c` has. With an extension marker in its
+        SIZE that is any number: X.690 has no form that tells the root's from another."""
         low, _high, ext = self._count_bounds(c)
-        if ext:
-            raise Asn1Error(
-                f"cgen: {c.cname} has an extensible SIZE, which this compiler does not build"
-            )
-        high = self._root_high(c)
-        out = ["  size_t i;\n  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n"]
+        return (0, None) if ext else (low, self._root_high(c))
+
+    def _der_enc_seqof(self, c: CType) -> str:
+        low, high = self._list_bounds(c)
+        out = ["  size_t i;\n"]
+        if not c.counted:
+            out.append("  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n")
         if low:
             out.append(f"  if (v->n < {low}u) return P_E_VALUE;\n")
         if high is not None:
             out.append(f"  if (v->n > {high}u) return P_E_VALUE;\n")
-        if c.setof:
+        if c.sorted:
             out.append("  uint8_t *const set_at = w->p;\n")
         out.append("  for (i = 0; i < v->n; i++) {\n")
         out.append(_indent(self._enc_tlv(c.element, "v->v[i]")))
         out.append("  }\n")
-        if c.setof:  # 11.6
+        if c.sorted:  # 11.6
             out.append("  P_der_sort(set_at, w->p, 0);\n")
         return "".join(out)
 
@@ -1071,6 +1082,14 @@ class DerEmitter(_Emitter):
                 + f"    {lv} = ({k.ctype}){t};\n  }}\n"
                 + check
             )
+        if k.kind == "bigreal":  # 8.5: primitive; every spelling BER permits, kept as 11.3 has it
+            held = "" if k.seen is None else f"  st = {self._number(k, lv)};\n" + done
+            return (
+                f"  if ({cur}.constructed) return P_E_MALFORMED;\n"
+                f"  st = P_number_ber({cur}.content, {cur}.content_len, a, &{lv}.p, &{lv}.n);\n"
+                + done
+                + held
+            )
         if k.kind == "real":  # 8.5: primitive; every binary spelling BER permits is read
             d = self.t()
             return (
@@ -1121,9 +1140,14 @@ class DerEmitter(_Emitter):
             return read + _time_ber_check(k, lv, "P_E_MALFORMED")
         raise Asn1Error(f"cgen: no BER decoding for {k.kind}")  # pragma: no cover
 
-    def _absent(self, m: CMember) -> str:
+    def _absent(self, c: CType, m: CMember) -> str:
         if m.default:
-            return f"    v->{m.field} = {_default_sym(m, DER)};\n"
+            return _indent(_to_default(m, DER))
+        if m.told_by:  # the schema's octets, DER's, whatever the components beside it are
+            return (
+                f"    {{\n      const {self.P}{c.cname} *d = {_default_sym(m, DER)}(v);\n"
+                f"{_to_told(m)}    }}\n"
+            )
         if m.optional:
             return f"    v->has_{m.field} = 0u;\n"
         return "    return P_E_MALFORMED;\n"
@@ -1191,7 +1215,7 @@ class DerEmitter(_Emitter):
                 + "    }\n    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n  }\n"
             )
             for i, m in enumerate(c.members):
-                out.append(f"  if (!{seen[i]}) {{\n{self._absent(m)}  }}\n")
+                out.append(f"  if (!{seen[i]}) {{\n{self._absent(c, m)}  }}\n")
         else:  # 8.9.2: in the definition's order
             members = self._textual(c)
             later = insertion_point(c.asn1) if c.extensible else -1
@@ -1203,7 +1227,7 @@ class DerEmitter(_Emitter):
                     + _indent(self._found(m, "c"))
                     + "    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n"
                     + "  } else {\n"
-                    + self._absent(m)
+                    + self._absent(c, m)
                     + "  }\n"
                 )
             if later == len(members):
@@ -1219,11 +1243,9 @@ class DerEmitter(_Emitter):
         return "".join(out)
 
     def _der_dec_seqof(self, c: CType) -> str:
-        low, _high, _ext = self._count_bounds(c)
-        high = self._root_high(c)
-        elem = self._ctype_decl(c.element)
+        low, high = self._list_bounds(c)
         out = [
-            "  bcir_asn1_tlv c;\n  size_t i, n = 0u;\n  int more;\n",
+            f"  bcir_asn1_tlv c;\n  size_t {'' if c.counted else 'i, '}n = 0u;\n  int more;\n",
             "  if (!t->constructed) return P_E_MALFORMED;\n",
             # Counted first, so the array is allocated once and exactly; each element is an
             # encoding of two octets at least, so the input bounds the count.
@@ -1235,12 +1257,16 @@ class DerEmitter(_Emitter):
             out.append(f"  if (n < {low}u) return P_E_MALFORMED;\n")
         if high is not None:
             out.append(f"  if (n > {high}u) return P_E_MALFORMED;\n")
-        out.append(
-            f"  v->n = n;\n  v->v = NULL;\n  if (n) {{\n"
-            f"    v->v = ({elem} *)P_alloc(a, n, sizeof({elem}), _Alignof({elem}));\n"
-            f"    if (v->v == NULL) return P_E_LIMIT;\n  }}\n"
-            "  more = P_ber_first(b, t, &c);\n  for (i = 0; more == P_OK; i++) {\n"
-        )
+        if c.counted:
+            out.append("  v->n = n;\n  more = P_ber_first(b, t, &c);\n  while (more == P_OK) {\n")
+        else:
+            elem = self._ctype_decl(c.element)
+            out.append(
+                f"  v->n = n;\n  v->v = NULL;\n  if (n) {{\n"
+                f"    v->v = ({elem} *)P_alloc(a, n, sizeof({elem}), _Alignof({elem}));\n"
+                f"    if (v->v == NULL) return P_E_LIMIT;\n  }}\n"
+                "  more = P_ber_first(b, t, &c);\n  for (i = 0; more == P_OK; i++) {\n"
+            )
         out.append(_indent(self._dec_tlv(c.element, "v->v[i]", "c", matched=False)))
         out.append("    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n  }\n")
         return "".join(out)

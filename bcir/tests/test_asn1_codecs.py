@@ -115,8 +115,8 @@ def _types(text: str, *names: str) -> dict:
 
 def test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle():
     """Written, read, spelled in another way and damaged octets alike on both, with the open types read as
-    values: nothing is found, and there was something of each to find. A NULL has no codec, and nothing else is
-    without one. The thorough tier runs the C under ASan and UBSan."""
+    values: nothing is found, and there was something of each to find, of a type that is a NULL as of another.
+    The thorough tier runs the C under ASan and UBSan."""
     tool = _tool()
     if tool is None or _CC is None:
         return
@@ -135,9 +135,8 @@ def test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle():
         types = _types(text)
         row = tool.check(name, types, rule, cc=cc, seeds=6, damaged=6, flags=flags)
         assert not row.findings, (name, row.findings[:3])
-        nulls = [n for n in types if n == "Nothing" and name == "relay"]
-        assert row.no_codec == nulls and not row.no_value, (row.no_codec, row.no_value)
-        assert row.types == len(types) - len(nulls) and row.values == 6 * row.types, row.text()
+        assert row.types == len(types) and not row.no_value, row.text()
+        assert row.values == 6 * row.types, row.text()
         # each damaged copy by both decoders, and of another spelling one copy, and it by the strict one
         assert row.damaged == 2 * 6 * row.values + 3 * row.respelled, row.text()
         assert row.damaged > row.read > 20 and row.respelled > 5, row.text()
@@ -262,20 +261,21 @@ def test_lengths_that_ber_allows_are_other_octets_of_the_same_value():
 
 
 def test_a_protocol_of_which_nothing_is_held_is_a_finding():
-    """No type, a NULL alone, a type that has no C type and one that the emitter does not build, and a compiler
-    that does not start: each is said, and none of them is a run without findings."""
+    """No type, a type without a value alone, one that has no C type and one that the emitter does not build, and
+    a compiler that does not start: each is said, and none of them is a run without findings."""
     tool = _tool()
     if tool is None or _CC is None:
         return
-    many = ", ".join(f"a{n}" for n in range(256))
-    text = f"""T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
-    None ::= NULL Real ::= REAL Many ::= ENUMERATED {{ {many} }} END"""
+    text = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    KIND ::= CLASS { &id INTEGER UNIQUE, &Value OPTIONAL } Known KIND ::= { {&id 1} }
+    None ::= SEQUENCE { id KIND.&id ({Known}), value KIND.&Value ({Known}{@id}) }
+    Time ::= TIME Far ::= INTEGER (0..18446744073709551615, ...) END"""
     absent = os.path.join(_ROOT, "no-such-compiler")
     for types, cc, finding in (
         ({}, _CC, "nothing is held: 0 values, 0 damaged"),
         (_types(text, "None"), _CC, "nothing is held: 0 values, 0 damaged"),
-        (_types(text, "Real"), _CC, "Real: no codec: cgen: "),
-        (_types(text, "Many"), _CC, "not held to the end: Asn1Error: cgen: "),
+        (_types(text, "Time"), _CC, "Time: no codec: cgen: "),
+        (_types(text, "Far"), _CC, "not held to the end: Asn1Error: cgen: "),
         (_types(_RELAY, "Node"), absent, "not held to the end: FileNotFoundError: "),
     ):
         row = tool.check("own", types, "baper", cc=cc)

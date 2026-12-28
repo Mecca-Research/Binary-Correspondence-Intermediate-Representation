@@ -21,7 +21,7 @@ from bcir.asn1.schema import as_contained
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import Codecs
+from bcir.tests.asn1_c_codecs import Codecs, sanitized
 from bcir.tests.asn1_per_sender import BEYOND, LEFT, Sender
 from bcir.toolchain import host_c_compiler
 
@@ -334,20 +334,9 @@ def _spellings(count: int, damaged: int, sanitize: bool = False) -> None:
     } == LEFT | BEYOND, seen
     if _CC is None:
         return
-    how = {"basic": True, "sanitize": sanitize, "cc": _compiler(sanitize)}
-    codecs = Codecs(types, _ROOTS, [cgen.UPER, cgen.APER], values, **how)
+    how = sanitized() if sanitize else {}
+    codecs = Codecs(types, _ROOTS, [cgen.UPER, cgen.APER], values, basic=True, **how)
     _alike(requests, wanted, codecs.ask(requests))
-
-
-def _compiler(sanitize: bool):
-    if not sanitize:
-        return _CC
-    from bcir.tests.asn1_c_codecs import SANITIZE
-    from bcir.tests.test_gen_c import _sanitizing_compiler
-
-    cc = _sanitizing_compiler(SANITIZE)
-    assert cc, "no compiler here runs a program under ASan and UBSan; the thorough tier needs one"
-    return cc
 
 
 def test_every_spelling_a_sender_chooses_is_the_one_value_to_basic_per_and_refused_by_canonical_per():

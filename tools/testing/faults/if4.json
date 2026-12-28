@@ -315,8 +315,8 @@
       "label": "IF4-D3 cgen leaving an absent DEFAULT unfilled",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "            f\"  }} else {{\\n    v->{m.field} = {_default_sym(m, self.rule)};\\n  }}\\n\"\n",
-      "new": "            f\"  }} else {{\\n    (void){_default_sym(m, self.rule)};\\n  }}\\n\"\n"
+      "old": "            f\"  }} else {{\\n{_indent(_to_default(m, self.rule))}  }}\\n\"\n",
+      "new": "            f\"  }}\\n\"\n"
     },
     {
       "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",
