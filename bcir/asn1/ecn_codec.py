@@ -967,14 +967,21 @@ class Box(Placed):
                 f"{self.name}: {unused} bits of its space are unused, and not as many as is told"
             )
 
-    def _least(self, bits: int, at: int, stop: int) -> None:
-        """23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4: a space that varies has the fewest units that hold its value."""
-        if not self.unit or self.told is None or self.option or self.told.by == CONTAINER:
-            return
-        needed = -(-(bits + self.more) // self.unit)
-        if stop - at != needed * self.unit:
+    def _made(self, run: Reader, bits: int, at: int, stop: int) -> bool:
+        """Whether an encoder makes this space for a value of so many bits: one that varies has the fewest units that
+        hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds."""
+        if not self.unit or self.told is None or self.option:
+            return True
+        last = at + self._units(bits) * self.unit
+        return last == stop or (last < stop and run.is_padding(self.told, last, stop))
+
+    def _units(self, bits: int) -> int:
+        return -(-(bits + self.more) // self.unit)
+
+    def _least(self, run: Reader, bits: int, at: int, stop: int) -> None:
+        if not self._made(run, bits, at, stop):
             raise EcnError(
-                f"{self.name}: its space has {(stop - at) // self.unit} units, where {needed} hold its value"
+                f"{self.name}: its space has {(stop - at) // self.unit} units, where {self._units(bits)} hold its value"
             )
 
 
@@ -1046,7 +1053,7 @@ class Number(Box):
         if not bits:
             raise EcnError(f"{self.name}: a number stands in no bits")
         number = from_bits(bits[::-1] if self.backwards else bits, self.signed)
-        self._least(len(to_bits(number, self.signed)), at, stop)
+        self._least(run, len(to_bits(number, self.signed)), at, stop)
         return number, stop
 
     def _unused(self, run: Reader) -> int:
@@ -1121,7 +1128,7 @@ class Blank(Box):
                 raise EcnError(f"{self.name}: the encoding ends within it")
         elif stop - at < size and not (self.filled and self.fixed is not None):
             raise EcnError(f"{self.name}: its space of {stop - at} bits does not hold its pattern")
-        self._least(size, at, stop)
+        self._least(run, size, at, stop)
         if not self.filled:
             self._spare(run, stop - at - size)
         return self.value, stop
@@ -1156,21 +1163,17 @@ class Truth(Box):
 
     def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         """23.3.4.2: the value whose pattern stands in a space that an encoder makes for it."""
-        stop = self._extent(run, at, end)
-        exact = self.told is not None and not self.option and self.told.by != CONTAINER
-        fits = []
+        stop, fits = self._extent(run, at, end), []
         for value in (True, False):
             size = len(self._bits_of(value))
-            least = -(-size // self.unit) * self.unit
-            last = at + least if stop is None else stop
-            if last > end or last - at < least or (exact and last - at > least):
+            last = at + self._units(size) * self.unit if stop is None else stop
+            if last > end or last - at < size or not self._made(run, size, at, last):
                 continue
             if self._has(run, at, last, size, value):
                 fits.append((value, last))
         if len(fits) != 1:
-            raise EcnError(
-                f"{self.name}: its bits are {'both' if fits else 'neither'} TRUE and FALSE"
-            )
+            said = "can be TRUE and FALSE" if fits else "are neither TRUE nor FALSE"
+            raise EcnError(f"{self.name}: its bits {said}")
         return fits[0]
 
     def _has(self, run: Reader, at: int, last: int, size: int, value: bool) -> bool:
@@ -1244,7 +1247,7 @@ class Around(Box):
 
         if stop is not None:
             out = self._inside(run, at, stop, value)
-            self._least(size, at, stop)
+            self._least(run, size, at, stop)
             return out, stop
         out, unit = value(at + self._lead(run), None), self.unit or 1
         stop = at + -(-size // unit) * unit
@@ -1728,12 +1731,7 @@ class Repetition(Around):
         """How many elements there are, where a field says so or their number is fixed."""
         count = self.count
         if self.unit == 0 and self.told is not None:
-            told = run.number_of(self.told, self.name)
-            if count not in (None, told):
-                raise EcnError(
-                    f"{self.name}: {told} elements are told, where there are always {count}"
-                )
-            count = told
+            count = run.number_of(self.told, self.name)
         self._hold(count)
         return count
 

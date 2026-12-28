@@ -79,16 +79,17 @@ _CANONICAL = " COMPLETED BY PER-CANONICAL-UNALIGNED"
 _LINE = "line #CONCATENATION ::= { ENCODING-SPACE } "
 _ROW = "line #SEQUENCE ::= { ENCODING-SPACE } "
 _T3 = "t #TAG ::= { ENCODING-SPACE SIZE 3 } "
+_PAIR = f"TRUE-PATTERN bits:'1'B FALSE-PATTERN bits:'10'B VALUE-PADDING JUSTIFIED left:0 {_FREE}"
 _SAID = "there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY field-to-be-used USING r } "
 
 SCALARS = (
     # 23.3: a boolean
     Coded("23.3.1.2", one("#BOOL", "ENCODING-SPACE"), ((True, "1"), (False, "0"))),
     Coded("23.3.2.5", one("#BOOLEAN", "ENCODING-SPACE TRUE-PATTERN bits:'10'B"), ((True, "10"), (False, "0")),
-          unread=(("", "neither TRUE and FALSE"), ("11", "neither TRUE and FALSE"))),
+          unread=(("", "neither TRUE nor FALSE"), ("11", "neither TRUE nor FALSE"))),
     Coded("23.3.3.1", one("#BOOL", f"{_BYTE} TRUE-PATTERN octets:'FF'H FALSE-PATTERN octets:'00'H"),
           ((True, "11111111"), (False, "00000000")), ((1, "a boolean is needed"),),
-          (("11111110", "neither TRUE and FALSE"),)),
+          (("11111110", "neither TRUE nor FALSE"),)),
     Coded("22.8.3.4", one("#BOOL", f"{_BYTE} TRUE-PATTERN bits:'11'B FALSE-PATTERN bits:'00'B VALUE-PADDING "
                                    f"JUSTIFIED left:3 PRE-PADDING pattern PATTERN bits:'10'B {_FREE}"),
           ((True, "101 11 000"), (False, "101 00 000"))),
@@ -101,9 +102,18 @@ SCALARS = (
                                      "FALSE-PATTERN any-of-length:2"),
           (({"v": True}, "011 000", {"n": 3, "v": True}), ({"v": False}, "010 00", {"n": 2, "v": False})),
           (({"n": 2, "v": True}, "the value given is 2, and what it tells is 3"),),
-          (("001 0", "neither TRUE and FALSE"), ("100 0000", "neither TRUE and FALSE"))),
+          (("001 0", "neither TRUE nor FALSE"), ("100 0000", "neither TRUE nor FALSE"))),
     Coded("21.10.9", one("#BOOL", "ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'101'B FALSE-PATTERN different:any"),
           ((True, "101"), (False, "010"))),
+    Coded("23.3.2.7", one("#BOOL", "ENCODING-SPACE SIZE 3"),
+          unwritten=((True, "2 bits of its space are unused, and no VALUE-PADDING"),), unread=(("100", "neither TRUE nor FALSE"),)),
+    # a space that the end of the encoding ends is no larger than the value needs, and what #OUTER adds stands behind it
+    Coded("25.2.3", dock(f"#Load ::= #BOOL load #BOOL ::= {{ ENCODING-SPACE {_VARIES} DETERMINED BY container USING OUTER {_PAIR} }} "
+                         "outer #OUTER ::= { PADDING MULTIPLE OF bit }", "load | outer"), ((True, "1"), (False, "10")),
+          unread=(("11", "neither TRUE nor FALSE"), ("100", "neither TRUE nor FALSE"))),
+    Coded("23.3.2.6", one("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY container USING OUTER {_PAIR}"),
+          unwritten=((True, "its bits can be TRUE and FALSE"), (False, "its bits can be TRUE and FALSE")),
+          unread=(("10000000", "its bits can be TRUE and FALSE"),)),
     # 23.6, 23.7: an integer, by the first conditional encoding that its bounds let be used
     Coded("23.7.3.3", number("#INT (0..255)", "ENCODING-SPACE SIZE 4 ENCODING positive-int"),
           ((0, "0000"), (5, "0101"), (15, "1111")),
@@ -188,14 +198,14 @@ SCALARS = (
                   "leaves 3"))),
     Coded("22.8.3.5", after("#BOOL", f"{_BYTE} VALUE-PADDING JUSTIFIED left:3 POST-PADDING one UNUSED BITS USING r"),
           (({"v": True}, "111 000 1 1111", {"n": 7, "v": True}), ({"v": False}, "111 000 0 1111", {"n": 7, "v": False})),
-          unread=(("110 000 1 1111", "neither TRUE and FALSE"),)),
+          unread=(("110 000 1 1111", "neither TRUE nor FALSE"),)),
     Coded("22.8.2.1", one("#BOOL", f"{_BYTE} TRUE-PATTERN bits:'10101'B FALSE-PATTERN bits:'0'B VALUE-PADDING JUSTIFIED left:3 {_FREE}"),
           ((True, "000 10101"), (False, "000 0 0000"))),
     Coded("22.4.3.7", one("#BOOL", f"ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF nibble VALUE-PADDING JUSTIFIED left:0 "
                                    f"POST-PADDING one {_FREE}"),
-          ((True, "1111"), (False, "0111")), unread=(("111", "neither TRUE and FALSE"),)),
+          ((True, "1111"), (False, "0111")), unread=(("111", "neither TRUE nor FALSE"),)),
     Coded("22.4.3.3", after("#BOOL", f"ENCODING-SPACE {_VARIES} MULTIPLE OF nibble USING r VALUE-PADDING JUSTIFIED left:0 {_FREE}"),
-          (({"v": True}, "001 1000", {"n": 1, "v": True}),), unread=(("010 10000000", "neither TRUE and FALSE"),)),
+          (({"v": True}, "001 1000", {"n": 1, "v": True}),), unread=(("010 10000000", "neither TRUE nor FALSE"),)),
     Coded("22.4.3.4", after("#BOOL", "ENCODING-SPACE SIZE encoder-option-with-determinant MULTIPLE OF nibble USING r VALUE-PADDING "
                                      f"JUSTIFIED left:0 {_FREE}"),
           (({"v": True}, "001 1000", {"n": 1, "v": True}),), (({"n": 2, "v": True}, "the value given is 2, and what it tells is 1"),),
@@ -398,7 +408,35 @@ def chained(depth: int, last: bool = False) -> dict:
     return value
 
 
+def ended(parts: str, text: str, component: str) -> str:
+    """A structure `s` in a space of its own, whose size `n` tells. The end of that is `r` for one of its components."""
+    return dock(
+        f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box }} #Box ::= #CONCATENATION {{ {parts} }} {text} "
+        f"box {{< REFERENCE:r >}} #Box ::= {{ ENCODE STRUCTURE {{ {component} {{< STRUCTURE >}} STRUCTURED WITH long {{< r >}} }} "
+        f"WITH PER-BASIC-UNALIGNED }} long {{< REFERENCE:r >}} #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} USING r }} "
+        "load #Load ::= { ENCODE STRUCTURE { s box {< n >} } WITH PER-BASIC-UNALIGNED }",
+        "load",
+    )
+
+
+_TO_THE_END = f"ENCODING-SPACE {_VARIES} DETERMINED BY container USING r"
+
 PARTS = (
+    # 22.4.4.3: what stands at the end of a container takes the rest of it, which is no more than an encoder gives it
+    Coded("22.4.2.7", ended("a #Item, b #INT (0..3)", item(f"ENCODING {{ {_TO_THE_END} ENCODING positive-int }}", "#INT", "r"), "a item"),
+          unwritten=(({"s": {"a": 5, "b": 1}}, "something stands behind what its end ends"),),
+          unread=(("0101 101 01", "past the end"),)),
+    Coded("23.7.3.9", ended("a #INT (0..3), v #Item", item(f"ENCODING {{ {_TO_THE_END} ENCODING positive-int }}", "#INT", "r"), "v item"),
+          (({"s": {"a": 1, "v": 5}}, "0101 01 101", {"n": 5, "s": {"a": 1, "v": 5}}),),
+          unread=(("0111 01 00101", "its space has 5 units, where 3 hold its value"),)),
+    Coded("23.8.4.2", ended("a #INT (0..3), v #Item", item(f"{_TO_THE_END} NULL-PATTERN bits:'101'B VALUE-PADDING JUSTIFIED left:0 "
+                                                           f"{_FREE}", "#NUL", "r"), "v item"),
+          (({"s": {"a": 1}}, "0101 01 101", {"n": 5, "s": {"a": 1, "v": NULL}}),),
+          unread=(("0110 01 1010", "its space has 4 units, where 3 hold its value"),)),
+    Coded("23.5.3.2", ended("a #INT (0..3), v #Item", built("#CONCATENATION", "b #BOOL", f"{_TO_THE_END} VALUE-PADDING JUSTIFIED left:0 "
+                                                            f"{_FREE}"), "v item"),
+          (({"s": {"a": 1, "v": {"b": True}}}, "0011 01 1", {"n": 3, "s": {"a": 1, "v": {"b": True}}}),),
+          unread=(("0100 01 10", "its space has 2 units, where 1 hold its value"),)),
     # 22.5, 23.11: what tells that an optional component is there
     Coded("22.5.3.1", row(f"p #BOOL, v #INT (0..15) {_MAY}, w #BOOL", f"{_THERE} {{ PRESENCE USING r }}", "",
                           "v USE-SET OPTIONAL-ENCODING there {< p >}"),
@@ -747,6 +785,10 @@ LISTS = (
           (([1, 2], "2 elements stand where 3 do"),), (("0001 0010", "truncated encoding"),)),
     Coded("22.7.3.2", several(f"REPETITION-SPACE SIZE 3 {_AS}", size="(SIZE (2..4))"), (([1, 2, 3], "0001 0010 0011"),),
           (([1, 2, 3, 4], "4 elements stand where 3 do"),)),
+    Coded("22.7.4.3", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE SIZE variable-with-determinant {_AS} DETERMINED BY "
+                          "field-to-be-used USING r", size="(SIZE (2))"), "", "v item {< n >}"),
+          (({"n": 2, "v": [1, 2]}, "010 0001 0010"),), (({"n": 3, "v": [1, 2]}, "what tells it says 3, and it is 2"),),
+          (("011 0001 0010 0011", "3 elements are outside the bounds of its class"),)),
     Coded("22.7.3.1", several("REPETITION-SPACE SIZE 2 MULTIPLE OF octet VALUE-PADDING JUSTIFIED left:0 POST-PADDING one "
                               f"{_FREE}", size="(SIZE (3))"), (([1, 2, 3], "0001 0010 0011 1111"),)),
     Coded("22.7.3.1", several("REPETITION-SPACE SIZE 2 MULTIPLE OF octet", size="(SIZE (4))"),
@@ -1123,7 +1165,7 @@ OPENED = (
                       ({"a": True}, "the component b is missing"), ({"b": 5, "c": True, "e": True}, "without its mandatory component 'd'")),
            unread=(("1 0 101 0000001 10 00000010 10000000 00000000", "1 octets stand behind it in its open type"),
                    ("1 0 101 0000001 01 00000001 01000000", "'d' is present without 'c'"),
-                   ("1 0 101 0000001 10 00000001 11000000", "neither TRUE and FALSE"),
+                   ("1 0 101 0000001 10 00000001 11000000", "neither TRUE nor FALSE"),
                    ("1 0 101 0000001 10 00000001 10100000", "its padding has a bit that is no zero"))),
     beside("SEQUENCE { b BOOLEAN, ... }", (({"b": True}, "0 10"),),
            read=(("1 10 0000000 1 00000001 11111111", {"b": True}), ("1 10 0000001 01 00000000", {"b": True}))),
@@ -1152,7 +1194,7 @@ OPENED = (
     # 20: the number of elements, where the type does not fix it
     beside("SEQUENCE (SIZE (0..3)) OF BOOLEAN", (([True, False], "10 10 01"), ([], "00"))),
     beside("SEQUENCE (SIZE (2)) OF BOOLEAN", (([True, False], "10 01"),), unwritten=(([True], "1 unit(s) is outside"),)),
-    beside("SEQUENCE OF BOOLEAN", (([True, False], "00000010 10 01"),), unread=(("00000010 10 11", "neither TRUE and FALSE"),)),
+    beside("SEQUENCE OF BOOLEAN", (([True, False], "00000010 10 01"),), unread=(("00000010 10 11", "neither TRUE nor FALSE"),)),
     beside("SEQUENCE (SIZE (1..2, ...)) OF BOOLEAN", (([True], "0 0 10"), ([True, False, True], "1 00000011 10 01 10")),
            unread=(("1 00000010 10 01", "yet the extension bit is set"),)),
     beside("SET OF BOOLEAN", (([True, False], "00000010 10 01"),)),
@@ -1451,11 +1493,11 @@ CONTENTS = (
                unwritten=(({"n": 2, "v": _HELD}, "what tells it says 2, and it is 1"),
                           ({"n": 1, "v": _HAS[:-1]}, "remain"), ({"n": 1, "v": Contained({"a": 5})}, "b")),
                unread=(("001 10110100", "its padding has a bit that is no zero"),
-                       ("001 10100000", "neither TRUE and FALSE"),
+                       ("001 10100000", "neither TRUE nor FALSE"),
                        ("010 10110000 00000000", "8 bits stand behind what it contains"))),
     # c: the set of the object
     containing(_WIDE, (({"n": 1, "v": _HELD}, "001 10111100", {"n": 1, "v": _HAS}),),
-               unread=(("001 10110000", "neither TRUE and FALSE"),)),
+               unread=(("001 10110000", "neither TRUE nor FALSE"),)),
     # a: what ENCODED BY says, whose octets are the value; b: OVERRIDE has the object's set in their place
     containing("", (({"n": 1, "v": _HELD}, "001 10110000", {"n": 1, "v": _PACKED}), ({"n": 1, "v": b"\xff"}, "001 11111111")), _BY_PER),
     containing(_WIDE, (({"n": 1, "v": _PACKED}, "001 10110000"),), _BY_PER),
