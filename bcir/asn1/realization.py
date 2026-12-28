@@ -35,10 +35,12 @@ import subprocess
 import tempfile
 from dataclasses import asdict, dataclass
 
+from .identity import schema_identity
 from .tags import Asn1Error
 
-#: Bumped when a realization record's shape changes in a way an older reader would misread.
-REALIZATION_VERSION = 1
+#: Bumped when a realization record's shape changes in a way an older reader would misread, or what a
+#: field of it says: 2 has the identities of the types in its schema digest, 1 had their reprs.
+REALIZATION_VERSION = 2
 
 #: The selection candidates a generated codec realizes, and cgen's rule for each.
 GENERATED_RULES = {
@@ -93,10 +95,10 @@ class ReplayVerdict:
 
 
 def schema_digest(types: dict, roots) -> str:
-    """The schema's identity, as `certified.select_certified` digests one type -- its repr --
-    over every root, in order."""
+    """The schema's identity: that of each root's type, which a certificate has for one type too
+    (`identity.schema_identity`), with the name that the codec has for it, in their order."""
     return hashlib.sha256(
-        "\n".join(f"{name}={types[name]!r}" for name in roots).encode()
+        "\n".join(f"{name}={schema_identity(types[name])}" for name in roots).encode()
     ).hexdigest()
 
 

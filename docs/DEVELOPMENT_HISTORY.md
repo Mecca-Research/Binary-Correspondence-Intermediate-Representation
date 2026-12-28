@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, IF-6: a certificate is for one schema** (`bcir/asn1/{identity,certified,realization,schema,xer}.py`;
+  `test_certificate_identity.py`).
+  - A certificate says for which schema a rule was chosen, and the record of a generated codec for which one the codec is.
+    Both had a digest of the type's `repr`. That says nothing of the names of numbers and bits, and it names what leads
+    back to a type and does not show it. So a certificate for `SEQUENCE { i INTEGER, n T OPTIONAL }`, which is `T`,
+    held for the type whose `n` is `T (WITH COMPONENTS {..., n ABSENT})` too. And one type had several digests, by the
+    order of its module's lines, for `repr` shows where they enter a circle.
+  - `identity.schema_identity` is one digest for all types that are one and have the same encoding instructions, and
+    another for every other type. A type that leads to no circle has the digest of what it is and of its parts' digests.
+    The parts of a circle are sorted by what they lead to until no sort is split any more, which takes time in proportion
+    to what there is: 0.6 s for the largest message of TS 38.331, with 31,652 parts.
+  - `REALIZATION_VERSION` is 2. A record with a digest of the old kind is refused by its version.
+  - Beside it: a list that gives its items a name was compared by the type reference of the items too, which XER does not
+    show then. `schema.item_identifier` says it once for XER and for the comparison.
+  - **Faults.** `certificate-identity.json` (20) and `asn1-told-types.json` (TY-38), all RED.
 - **2026-12-28 — IF-4, PORT-9: a type constraint tells an open type its type, and what makes two types one**
   (`bcir/asn1/{schema,constraints,admit,generate,jer,xer,gser,cgen}.py`, `bcir/frontends/asn1/{lower,corpus}.py`,
   `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp}`; `test_asn1_x682_codecs.py`, `test_asn1_x682_values.py`).

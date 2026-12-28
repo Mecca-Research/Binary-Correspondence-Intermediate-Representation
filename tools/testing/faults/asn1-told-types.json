@@ -277,6 +277,13 @@
    "path": "bcir/frontends/asn1/corpus.py",
    "old": "                out += f\"<{_said(element.reference)}{self._sub(element.type)}>\"\n",
    "new": "                out += f\"<{self._sub(element.type)}>\"\n"
+  },
+  {
+   "label": "TY-38 the type reference of items that a list gives a name of their own compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(one, (SequenceOf, SetOf)) and item_identifier(one):\n",
+   "new": "        if False:\n"
   }
  ]
 }

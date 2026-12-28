@@ -243,9 +243,9 @@
   {
    "label": "X6-33 an identifier that names a NULL item",
    "expects": "test_xer_names_a_lists_items_as_the_type_notation_does",
-   "path": "bcir/asn1/xer.py",
-   "old": "if kind.identifier and getattr(target, \"universal\", None) != Universal.NULL:",
-   "new": "if kind.identifier:"
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not kind.identifier or getattr(resolve(kind.element), \"universal\", None) == Universal.NULL:\n",
+   "new": "    if not kind.identifier:\n"
   },
   {
    "label": "X6-34 the root's own tags unread past an addition",

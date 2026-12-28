@@ -1,0 +1,154 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_certificate_identity:test_no_order_of_a_modules_lines_changes_an_identity",
+  "bcir.tests.test_certificate_identity:test_a_certificate_for_one_type_is_none_for_another",
+  "bcir.tests.test_certificate_identity:test_one_type_has_one_identity_however_it_is_written",
+  "bcir.tests.test_certificate_identity:test_an_identity_is_one_exactly_where_the_types_are",
+  "bcir.tests.test_certificate_identity:test_the_sorts_of_a_circle_are_those_that_no_round_splits",
+  "bcir.tests.test_certificate_identity:test_an_identity_shows_no_host"
+ ],
+ "faults": [
+  {
+   "label": "ID-1 a certificate with the digest of its type's repr",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/certified.py",
+   "old": "        schema_digest=schema_identity(kind),\n",
+   "new": "        schema_digest=hashlib.sha256(repr(kind).encode()).hexdigest(),\n"
+  },
+  {
+   "label": "ID-2 a codec's record with the digest of its types' reprs",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/realization.py",
+   "old": "{schema_identity(types[name])}",
+   "new": "{types[name]!r}"
+  },
+  {
+   "label": "ID-3 a codec's record that does not say which name a type has",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/realization.py",
+   "old": "f\"{name}={schema_identity(types[name])}\"",
+   "new": "schema_identity(types[name])"
+  },
+  {
+   "label": "ID-4 the tags of a type left out",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "            said.append(_text(tags))\n",
+   "new": ""
+  },
+  {
+   "label": "ID-5 the tag of a component left out",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "numbered(one.type, tag_over(one))",
+   "new": "numbered(one.type)"
+  },
+  {
+   "label": "ID-6 a type taken for the same under other tags",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "        place = id(one), tags\n",
+   "new": "        place = id(one)\n"
+  },
+  {
+   "label": "ID-7 the encoding instructions of types left out",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "            made = (*made, *one.final_instructions().values())",
+   "new": "            pass"
+  },
+  {
+   "label": "ID-8 the encoding instructions of components left out",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "            made = (*made, *(one.instructions or {}).values())\n",
+   "new": ""
+  },
+  {
+   "label": "ID-9 a thing told by itself and not by its parts",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "        told[number] = _digest(texts[number], *(told[part] for part in parts[number]))\n",
+   "new": "        told[number] = _digest(texts[number])\n"
+  },
+  {
+   "label": "ID-10 the parts that lead to no circle left out of what is in one",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "        number: _digest(texts[number], *(told[part] or \"\" for part in parts[number]))\n",
+   "new": "        number: _digest(texts[number])\n"
+  },
+  {
+   "label": "ID-11 the place of the part that leads to a circle left out",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "*(told[part] or \"\" for part in parts[number])",
+   "new": "*(told[part] for part in parts[number] if told[part])"
+  },
+  {
+   "label": "ID-12 what leads to what in a circle left out",
+   "expects": "test_a_certificate_for_one_type_is_none_for_another",
+   "path": "bcir/asn1/identity.py",
+   "old": "        said.append(f\"{own[number]}{[order[sort[part]] for part in on[number]]}\")\n",
+   "new": "        said.append(own[number])\n"
+  },
+  {
+   "label": "ID-13 a circle that is written twice over told from one",
+   "expects": "test_one_type_has_one_identity_however_it_is_written",
+   "path": "bcir/asn1/identity.py",
+   "old": "    sort = _sorted(own, on)\n",
+   "new": "    sort = {number: number for number in own}\n"
+  },
+  {
+   "label": "ID-14 the sorts of a circle by their texts alone",
+   "expects": "test_the_sorts_of_a_circle_are_those_that_no_round_splits",
+   "path": "bcir/asn1/identity.py",
+   "old": "    todo = set(range(len(sorts)))\n",
+   "new": "    todo = set()\n"
+  },
+  {
+   "label": "ID-15 one of two sorts forgotten where the whole was still to be looked at",
+   "expects": "test_the_sorts_of_a_circle_are_those_that_no_round_splits",
+   "path": "bcir/asn1/identity.py",
+   "old": "new if k in todo or len(some) <= len(sorts[k]) else k",
+   "new": "new if len(some) <= len(sorts[k]) else k"
+  },
+  {
+   "label": "ID-16 the places of the parts of a thing taken for one",
+   "expects": "test_the_sorts_of_a_circle_are_those_that_no_round_splits",
+   "path": "bcir/asn1/identity.py",
+   "old": "leading.setdefault(at, set())",
+   "new": "leading.setdefault(0, set())"
+  },
+  {
+   "label": "ID-17 the larger part of a sort looked at again and again",
+   "expects": "test_the_sorts_of_a_circle_are_those_that_no_round_splits",
+   "path": "bcir/asn1/identity.py",
+   "old": "                todo.add(new if k in todo or len(some) <= len(sorts[k]) else k)\n",
+   "new": "                todo.update((k, new))\n"
+  },
+  {
+   "label": "ID-18 a character shown as this version of Python shows it",
+   "expects": "test_an_identity_shows_no_host",
+   "path": "bcir/asn1/identity.py",
+   "old": "        return ascii(what)",
+   "new": "        return repr(what)"
+  },
+  {
+   "label": "ID-19 a number in digits, of which Python writes only so many",
+   "expects": "test_an_identity_shows_no_host",
+   "path": "bcir/asn1/identity.py",
+   "old": "        return hex(what)\n",
+   "new": "        return str(what)\n"
+  },
+  {
+   "label": "ID-20 a thing of no known kind shown as Python shows it",
+   "expects": "test_an_identity_shows_no_host",
+   "path": "bcir/asn1/identity.py",
+   "old": "    raise Asn1Error(f\"a {type(what).__name__} in a type has no text to know it by\")\n",
+   "new": "    return ascii(what)\n"
+  }
+ ]
+}

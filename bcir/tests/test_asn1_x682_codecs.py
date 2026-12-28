@@ -328,11 +328,14 @@ _OF_TWO_OBJECTS = (
     ("Five", "[5] EXPLICIT Body", {"f": {"f": {}}}),
     ("KLT.&Type (SEQUENCE { x INTEGER })", "KLT.&Type (SEQUENCE { x Num })", C({"x": 1})),
     ("INTEGER (S.&id)", "INTEGER (Like.&id)", 2),
+    ("SEQUENCE OF n Num", "SEQUENCE OF n INTEGER", [1, 2]),
     ("Rec", "Third", None),
     ("INTEGER", "INTEGER (0..7)", None),
     ("Pair", "[5] Pair", None),
     ("[5] EXPLICIT Rec", "[5] IMPLICIT Rec", None),
     ("SEQUENCE OF Num", "SEQUENCE OF INTEGER", None),
+    ("SEQUENCE OF n Num", "SEQUENCE OF m Num", None),
+    ("SEQUENCE OF n Nil", "SEQUENCE OF n NULL", None),
     ("SEQUENCE OF Num", "SET OF Num", None),
     ("SEQUENCE { x INTEGER }", "SEQUENCE { y INTEGER }", None),
     ("SEQUENCE { x INTEGER }", "SEQUENCE { x INTEGER, ... }", None),
@@ -368,6 +371,7 @@ def test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called():
             "Twice ::= SEQUENCE { r SEQUENCE { r Twice OPTIONAL } OPTIONAL }\n"
             "Third ::= SEQUENCE { r SEQUENCE { r SEQUENCE { r Third } OPTIONAL } OPTIONAL }\n"
             "Pair ::= SEQUENCE { x INTEGER, y BOOLEAN DEFAULT TRUE }\nNum ::= INTEGER\nSmall ::= INTEGER (0..7)\n"
+            "Nil ::= NULL\n"
             "Five ::= [5] EXPLICIT SEQUENCE { f [6] IMPLICIT Five OPTIONAL }\n"
             "Body ::= SEQUENCE { f [6] EXPLICIT Body OPTIONAL }\n"
             "Some ::= SEQUENCE { a INTEGER OPTIONAL, b INTEGER OPTIONAL }\n"

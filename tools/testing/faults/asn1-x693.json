@@ -711,8 +711,8 @@
    "label": "XR-96 an item by its type where the list names it",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/xer.py",
-   "old": "    if kind.identifier and getattr(",
-   "new": "    if False and getattr("
+   "old": "    if (identifier := item_identifier(kind)) is not None:\n",
+   "new": "    if (identifier := None) is not None:\n"
   },
   {
    "label": "XR-97 an item by its built-in type where the notation has a reference",

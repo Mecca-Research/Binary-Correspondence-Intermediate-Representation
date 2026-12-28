@@ -1943,7 +1943,8 @@ strings that lie between.
   holds to it, and tells the codecs nothing.
 - **Two types are one** if they are made of the same, under the same tags and constraints, and what
   leads back to the one leads back to the other. What a type is called says nothing. But `SEQUENCE OF
-  Num` and `SEQUENCE OF INTEGER` are two, since XER shows the name (X.680 §26.10).
+  Num` and `SEQUENCE OF INTEGER` are two, since XER shows the name (X.680 §26.10), and `SEQUENCE OF n
+  Num` and `SEQUENCE OF n INTEGER` are one, since it shows `n`.
 
 - **A decoder** gives the octets as they arrived, and what they say beside them, under
   `<name>.resolved`. **An encoder** takes the octets, or a value as `Contained(value)`.
@@ -2091,6 +2092,11 @@ cost table names measurements rather than a string. On this host both of the sel
 are answered, and the two axes disagree — COER wins encode while CANONICAL-PER-ALIGNED wins
 schema-directed decode. A single-row table would have hidden that, which is the reason there
 are two.
+
+A certificate is for one schema. Its `schema_digest` is the type's identity
+(`identity.schema_identity`): the same for two types exactly if they are one (§17.3) and their
+modules give them the same encoding instructions. What a type is called, the order of a module's
+assignments, and where a type that leads back to itself is entered say nothing in it.
 
 ### 17.7 The C twins' contract
 

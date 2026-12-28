@@ -75,6 +75,7 @@ from .schema import (
     from_open,
     holds_default,
     insertion_point,
+    item_identifier,
     one_message,
     open_octets,
     opened,
@@ -1040,11 +1041,9 @@ def _stands_alone(kind: Asn1Type) -> bool:
 
 
 def _item_name(kind, names: XerTypeNames | None) -> str:
-    """The tag name of a list's items: the identifier written before the element's type (X.680 §26.9), or that of the
-    type (§26.10). A NULL has no delimited item, only `<NonParameterizedTypeName/>`, so an identifier never names it."""
-    target = resolve(kind.element)
-    if kind.identifier and getattr(target, "universal", None) != Universal.NULL:
-        return kind.identifier
+    """The tag name of a list's items: the identifier that names them, or the name of their type."""
+    if (identifier := item_identifier(kind)) is not None:
+        return identifier
     return element_name(kind.element, kind.reference, names)
 
 

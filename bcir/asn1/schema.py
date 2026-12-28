@@ -199,13 +199,13 @@ class _NoDefault:
 
     A class with a fixed `__repr__` rather than a bare `object()`, because this value is
     reachable from `repr(schema)` -- it is the default of `Component.default`, so every
-    SEQUENCE and CHOICE component that does not declare a DEFAULT carries it -- and
-    `bcir.asn1.certified` builds a certificate's `schema_digest` as
-    `sha256(repr(kind))`. A bare `object()` reprs as `<object object at 0x7f...>`, so that
-    digest was a function of where CPython happened to place one sentinel in the heap:
-    three runs of the same program over the same schema produced three different
-    certificates. Stable within a process, which is why no test caught it, and different
-    on every run, which is the opposite of what a content address is for.
+    SEQUENCE and CHOICE component that does not declare a DEFAULT carries it. A bare
+    `object()` reprs as `<object object at 0x7f...>`, so a certificate's `schema_digest`,
+    which was that of the type's repr then (`identity.schema_identity` now), was a function
+    of where CPython happened to place one sentinel in the heap: three runs of the same
+    program over the same schema produced three different certificates. Stable within a
+    process, which is why no test caught it, and different on every run, which is the
+    opposite of what a content address is for.
 
     It is compared by identity, so there is one: a copy of a component, or one unpickled, that
     came with a sentinel of its own would have that for its DEFAULT.
@@ -2342,7 +2342,10 @@ def made_of(one) -> tuple[object, tuple]:
         names = tuple(sorted(one))
         return (type(one), names), (*(one[name] for name in names), getattr(one, "names", None))
     if is_dataclass(one):
-        return type(one), tuple(getattr(one, name) for name in _compared(type(one)))
+        of = _compared(type(one))
+        if isinstance(one, (SequenceOf, SetOf)) and item_identifier(one):
+            of = tuple(name for name in of if name != "reference")
+        return type(one), tuple(getattr(one, name) for name in of)
     return (type(one), one), ()
 
 
@@ -2355,6 +2358,15 @@ def _compared(of: type) -> tuple[str, ...]:
     written = {Component: ("type", "tag", "tag_class", "explicit"), FromObjects: ("text",)}
     skip = written.get(of, ("name", "tags") if issubclass(of, Asn1Type) else ())
     return tuple(f.name for f in fields(of) if f.compare and f.name not in skip)
+
+
+def item_identifier(kind) -> str | None:
+    """The identifier written before the type of a list's items where it is the name of an item in XER (X.680 26.9), or
+    None where that of the type is (26.10): a NULL has no delimited item, only `<NonParameterizedTypeName/>`, so an
+    identifier never names it."""
+    if not kind.identifier or getattr(resolve(kind.element), "universal", None) == Universal.NULL:
+        return None
+    return kind.identifier
 
 
 def asked_once(known: dict, one: Asn1Type, other: Asn1Type, also=None) -> bool:
