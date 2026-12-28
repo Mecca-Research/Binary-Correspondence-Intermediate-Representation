@@ -46,6 +46,7 @@ from .ecn_codec import (
     Number,
     Op,
     Open,
+    Options,
     Padding,
     Pointer,
     Presence,
@@ -325,7 +326,7 @@ class Planner:
                 name, encode, self._by_object(body.decode, node, encodings, name, component, inside)
             )
         if isinstance(body, Chosen):
-            raise EcnError(f"{name}: BCIR does not read the options of an encoder (X.692 17.7)")
+            return self._options(body, node, encodings, name, component, inside)
         if isinstance(body, Mapped):
             raise EcnError(f"{name}: BCIR does not map values (X.692 19)")
         assert isinstance(body, (Written, NonEcn))
@@ -698,6 +699,8 @@ class Planner:
                 waiting.append(one.op)
             elif isinstance(one, Both):
                 waiting += [one.op, one.other]
+            elif isinstance(one, Options):
+                waiting += [member.op for member in one.members]
         return out
 
     # References and determinants (17.5.15, 21.3 to 21.7).
@@ -1260,6 +1263,32 @@ class Planner:
         self._later(fill)
         return op
 
+    def _options(self, body: Chosen, node: Node, encodings, name: str, component, inside) -> Op:
+        """17.7: each option is told by its handle, as the alternatives of an instance of #ALTERNATIVES are."""
+        how = body.alternatives.base()
+        if not isinstance(how.body(), (Written, NonEcn)):
+            raise EcnError(
+                f"{name}: BCIR reads the options of an encoder where the object behind WITH is one by defined syntax, "
+                f"which {how} is not (X.692 17.7.3)"
+            )
+        d = read(how)
+        if d.replace:
+            raise EcnError(f"{name}: {how} has a REPLACE, and options have none (X.692 17.7.3)")
+        if d.by.by != HANDLE:
+            raise EcnError(f"{name}: {how} tells the options by no handle (X.692 17.7.3)")
+        op = Options(name, **self._placed(d, name))
+
+        def fill() -> None:
+            members = [
+                Member(str(one), self._by_object(one, node, encodings, name, component, inside))
+                for one in body.objects
+            ]
+            op.members = tuple(members)
+            self._last.append(lambda: self._shown_by_all(op, members, d.by.handle))
+
+        self._later(fill)
+        return op
+
     # Replacement (22.1).
 
     @staticmethod
@@ -1414,11 +1443,11 @@ class Planner:
     # Handles (13.2.12, 22.9).
 
     @staticmethod
-    def _shown(op: Op, handle: str, name: str) -> Shown:
+    def _shown(op: Op, handle: str, name: str, option: str | None = None) -> Shown:
         shown = op.shows()
         if shown is None or shown.name != handle:
             raise EcnError(
-                f"{name}: {op.name} does not exhibit the handle {handle!a}, which tells it "
+                f"{name}: {option or op.name} does not exhibit the handle {handle!a}, which tells it "
                 f"(X.692 13.2.12, 21.5.7, 21.6.6, 21.7.10)"
             )
         return shown
@@ -1435,7 +1464,8 @@ class Planner:
         """21.6.6, 22.10.2.1: a handle that tells each of the parts from the others."""
         ranges: list = []
         for member in members:
-            member.shown = self._shown(member.op, handle, op.name)
+            option = member.name if isinstance(op, Options) else None
+            member.shown = self._shown(member.op, handle, op.name, option)
             ranges += member.shown.ranges
         self._apart(ranges, op.name)
 

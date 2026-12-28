@@ -26,6 +26,7 @@ _TABLES = (
     rows.OPENED,
     rows.TOLD,
     rows.CONTENTS,
+    rows.OPTIONS,
     rows.SWAPS,
 )
 
@@ -96,7 +97,8 @@ def test_a_specification_that_no_value_could_be_encoded_by_is_refused():
 def test_a_damaged_encoding_is_that_of_another_value_or_refused():
     """Each bit turned over, each end cut off and a bit more: an error of the codec's own, or a value that comes back
     from an encoding of it. Two things a decoder takes that no encoder writes: a pointer that leads further than it has
-    to (22.3.4.5), and a handle that is none of the object's values where nothing is told by it (22.9.4.1)."""
+    to (22.3.4.5), and a handle that is none of the object's values where nothing is told by it (22.9.4.1). And the
+    decoder of an ENCODE-DECODE may take what the encoder has nothing for (17.6)."""
 
     def again(codec: Codec, value):
         return codec.read(codec.bits(value))[0]
@@ -115,4 +117,5 @@ def test_a_damaged_encoding_is_that_of_another_value_or_refused():
                         continue
                     said = _refusal(again, codec, value)
                     free = "and what it tells is" in said or "none of its values" in said
+                    free |= "DECODE AS IF" in row.text and "no option of" in said
                     assert free or said == f"taken: {value!r}", (row.clause, row.text, one, said)

@@ -1439,7 +1439,8 @@ def _read(obj: Obj) -> Defined:
         raise EcnError(
             f"{obj} is defined outside ECN, by a notation that BCIR does not read (X.692 17.8)"
         )
-    assert isinstance(body, Written)
+    if not isinstance(body, Written):
+        raise EcnError(f"{obj}: BCIR reads an object of its class by defined syntax (X.692 17.2)")
     r, c, category = _Reader(obj), Cursor(body.items), body.category
     if category == "#TRANSFORM":
         return _transform(r, c)

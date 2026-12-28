@@ -1044,6 +1044,109 @@ def swap(structure: str) -> str:
                 "PER-BASIC-UNALIGNED } load #Load ::= { REPLACE STRUCTURE WITH #Other ENCODED BY other }", "load")  # fmt: skip
 
 
+#: A number in three bits, the first of them 0, or in six behind a bit 1.
+_SMALL = "small #INT ::= { ENCODING { ENCODING-SPACE SIZE 3 ENCODING positive-int EXHIBITS HANDLE \"form\" AT {0} AS bits:'0'B } }"
+_WIDER = (
+    "wide #INT ::= { ENCODING { ENCODING-SPACE SIZE 6 TRANSFORMS { { INT-TO-INT increment:32 } } ENCODING positive-int "
+    "EXHIBITS HANDLE \"form\" AT {0} AS bits:'1'B } }"
+)
+_HOW = 'how #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle HANDLE "form" }'
+_FORMS = f"{_SMALL} {_WIDER} {_HOW}"
+
+
+def options(names: str = "small, wide", cls: str = "#INT", more: str = _FORMS) -> str:
+    """An encoder may choose from these."""
+    return one(cls, f"OPTIONS {{ {names} }} WITH how", more)
+
+
+def linked(depth: int, last: int) -> dict:
+    """A value within itself, `last` in the innermost one."""
+    value = {"c": last, "d": ("none", NULL)}
+    for _ in range(depth):
+        value = {"c": 1, "d": ("more", value)}
+    return value
+
+
+def _marked(name: str, bit: str) -> str:
+    """A structure behind a bit that tells the option."""
+    return (
+        f"{name} #CONCATENATION ::= {{ REPLACE STRUCTURE WITH #Marked ENCODED BY {name}-by }} {name}-by {{< #V, "
+        f"#ENCODINGS:Now >}} #Marked {{< #V >}} ::= {{ ENCODE STRUCTURE {{ m {name}-bit, v line STRUCTURED WITH {{ "
+        f"ENCODING-SPACE EXHIBITS HANDLE \"form\" AT {{0}} AS bits:'{bit}'B }} }} WITH Now }} {name}-bit #PAD ::= {{ "
+        f"ENCODING-SPACE SIZE 1 PAD-PATTERN bits:'{bit}'B }}"
+    )
+
+
+_NESTED = (
+    "Count ::= INTEGER (0..3) Load ::= SEQUENCE { c Count, d CHOICE { none NULL, more Load } }"
+)
+
+OPTIONS = (
+    # 17.7: what an encoder may choose from
+    Coded("17.7.6", options(), ((0, "000"), (3, "011"), (4, "100100"), (31, "111111")),
+          ((32, "no option of 2 encodes the value (X.692 17.7.6); by the last one, #Load: 7 bits do not fit into its "
+                "space of 6"), (-1, "its handle is 0, none of its values"), ("a", "an integer is needed")),
+          (("", "no handle tells which option"), ("10010", "longer than the encoding")), (("100 001", 1),)),
+    Coded("17.7.6", options("wide, small"), ((0, "100000"), (4, "100100")), read=(("011", 3),)),
+    Coded("17.7.5", options("small, rest", more=f"{_SMALL} {_HOW} rest #INT ::= {{ OPTIONS {{ ten, eleven }} WITH other }} ten "
+                            "#INT ::= { ENCODING { ENCODING-SPACE SIZE 5 TRANSFORMS { { INT-TO-INT increment:16 } } ENCODING "
+                            "positive-int EXHIBITS HANDLE \"more\" AT {1} AS bits:'0'B } } eleven #INT ::= { ENCODING { "
+                            "ENCODING-SPACE SIZE 7 TRANSFORMS { { INT-TO-INT increment:96 } } ENCODING positive-int EXHIBITS "
+                            "HANDLE \"more\" AT {1} AS bits:'1'B } } other #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle "
+                            "HANDLE \"more\" EXHIBITS HANDLE \"form\" AT {0} AS bits:'1'B }"),
+          ((3, "0 11"), (4, "10 100"), (7, "10 111"), (8, "11 01000"), (31, "11 11111")),
+          ((32, "no option of 2 encodes"),), (("1", "no handle tells"),), (("11 00001", 1), ("10 001", 1))),
+    Coded("17.7.3", dock(f"#Load ::= #CONCATENATION {{ p #BOOL, v #Item }} #Item ::= #INT {_SMALL} {_WIDER} item #Item ::= {{ "
+                         "OPTIONS { small, wide } WITH { ALIGNED TO NEXT octet PADDING one ALTERNATIVE DETERMINED BY handle "
+                         "HANDLE \"form\" } }", "item"),
+          (({"p": False, "v": 2}, "0 1111111 010"), ({"p": True, "v": 9}, "1 1111111 101001"))),
+    Coded("17.7.3", after("#INT", "OPTIONS { small, wide } WITH how {< r >}", "#INT (0..15)", f"{_SMALL} {_WIDER} how {{< "
+                          "REFERENCE:p >} #ALTERNATIVES ::= { START-POINTER p ALTERNATIVE DETERMINED BY handle HANDLE "
+                          "\"form\" }"),
+          (({"v": 2}, "0100 010", {"n": 4, "v": 2}), ({"v": 9}, "0100 101001", {"n": 4, "v": 9})),
+          read=(("0110 11 101001", {"n": 6, "v": 9}),)),
+    # what one element takes says nothing of the next one, and a field is set by any of its options
+    Coded("17.7.6", dock(f"#Load ::= #SEQUENCE-OF {{ #Item }} (SIZE (0..7)) #Item ::= #INT {_FORMS} item #Item ::= {{ OPTIONS {{ "
+                         "small, wide } WITH how }", "item"),
+          (([1, 9, 3], "011 001 101001 011"), ([9] * 5, "101" + " 101001" * 5), ([], "000")),
+          (([1, 9, 32], "no option of 2 encodes"),)),
+    Coded("17.7.6", dock(f"#Load ::= #CONCATENATION {{ n #INT, v #Text }} #Text ::= #OCTETS {_FORMS} len #INT ::= {{ OPTIONS {{ "
+                         "small, wide } WITH how } text {< REFERENCE:r >} #Text ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE "
+                         "variable-with-determinant MULTIPLE OF bit USING r ENCODER-TRANSFORMS { { INT-TO-INT divide:8 } } } } load "
+                         "#Load ::= { ENCODE STRUCTURE { n len, v text {< n >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"v": b"\x01" * 3}, "011" + " 00000001" * 3, {"n": 3, "v": b"\x01" * 3}),
+           ({"v": b"\x01" * 4}, "100100" + " 00000001" * 4, {"n": 4, "v": b"\x01" * 4})),
+          (({"v": b"\x01" * 32}, "no option of 2 encodes"),)),
+    # an option of a constructor has the components that a text encodes; within itself, each has its own
+    Coded("17.7.6", dock("#Load ::= #CONCATENATION { a #INT (0..3), b #INT (0..3) } close #CONCATENATION ::= { ENCODING-SPACE "
+                         "EXHIBITS HANDLE \"form\" AT {0} AS bits:'0'B } apart #CONCATENATION ::= { ENCODING-SPACE "
+                         f"SIZE self-delimiting-values MULTIPLE OF 6 VALUE-PADDING JUSTIFIED left:0 {_FREE} EXHIBITS HANDLE \"form\" AT {{0}} AS bits:'1'B }} "
+                         f"two #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE 2 ENCODING positive-int }} }} {_HOW} load #Load ::= {{ ENCODE "
+                         "STRUCTURE { a two STRUCTURED WITH { OPTIONS { close, apart } WITH how } } WITH PER-BASIC-UNALIGNED }",
+                         "load"),
+          (({"a": 1, "b": 2}, "0110"), ({"a": 2, "b": 1}, "10 01 00")), (({"a": 4, "b": 1}, "outside the bounds"),)),
+    Coded("17.7.6", dock(f"{_SMALL} {_WIDER} {_HOW} number #Count ::= {{ OPTIONS {{ small, wide }} WITH how }} load #Load ::= {{ OPTIONS {{ near, far "
+                         "} WITH how } near #CONCATENATION ::= { REPLACE STRUCTURE WITH #Near ENCODED BY near-by } #Near {< #V >} ::= "
+                         "#CONCATENATION { n #INT, v #V } near-by {< #V, #ENCODINGS:Now >} #Near {< #V >} ::= { ENCODE STRUCTURE { "
+                         "n small, v sized {< n >} STRUCTURED WITH { ENCODING-SPACE EXHIBITS HANDLE \"form\" AT {0} AS bits:'0'B } } "
+                         "WITH Now } far #CONCATENATION ::= { REPLACE STRUCTURE WITH #Near ENCODED BY far-by } far-by {< #V, #ENCODINGS:Now "
+                         ">} #Near {< #V >} ::= { ENCODE STRUCTURE { n wide, v sized {< n >} STRUCTURED WITH { ENCODING-SPACE EXHIBITS "
+                         "HANDLE \"form\" AT {0} AS bits:'1'B } } WITH Now } sized {< REFERENCE:r >} #CONCATENATION ::= { ENCODING-SPACE "
+                         f"{_VARIES} MULTIPLE OF 5 USING r VALUE-PADDING JUSTIFIED left:0 {_FREE} }}", "load | number"),
+          (({"c": 1, "d": ("none", NULL)}, "001 001 0 0"), ({"c": 4, "d": ("none", NULL)}, "010 100100 0 000"),
+           ({"c": 1, "d": ("more", {"c": 2, "d": ("none", NULL)})}, "011 001 1 001 010 0 0 000"),
+           ({"c": 4, "d": ("more", {"c": 4, "d": ("none", NULL)})}, "100100 100100 1 010 100100 0 000")),
+          types="Count ::= INTEGER Load ::= SEQUENCE { c Count, d CHOICE { none NULL, more Load } }"),
+    Coded("17.7.6", dock(f"{_HOW} load #Load ::= {{ OPTIONS {{ near, far }} WITH how }} #Marked {{< #V >}} ::= #CONCATENATION {{ m "
+                         f"#PAD, v #V }} line #CONCATENATION ::= {{ ENCODING-SPACE }} {_marked('near', '0')} {_marked('far', '1')} "
+                         "bit #Count ::= { ENCODING { ENCODING-SPACE SIZE 1 ENCODING positive-int } }", "load | bit"),
+          ((linked(0, 1), "0 1 0"), (linked(2, 0), "0 1 1 0 1 1 0 0 0")),
+          ((linked(3, 2), "no option of 2 encodes"), (linked(12, 2), "given up for others more than 1000 times")),
+          read=(("1 1 1 0 0 0", linked(1, 0)),), types=_NESTED),
+    Coded("17.7.6", one("#INT", "ENCODE-DECODE { OPTIONS { small } WITH how } DECODE AS IF { OPTIONS { small, wide } WITH how }", _FORMS),
+          ((3, "011"),), ((4, "no option of 1 encodes"),), (), (("100100", 4),)),
+)  # fmt: skip
+
 UNPLANNED = (
     # 13.2: no object, or none that ends
     Unplanned("13.2.10.8", plain("#CONCATENATION { p #PAD } n #NUL ::= { ENCODING-SPACE }"), "#Load.p: "),
@@ -1051,6 +1154,18 @@ UNPLANNED = (
     Unplanned("17.1.4", dock("#Load ::= #BOOL load #Load ::= { ENCODE WITH Dock }", "load"), "encodes it by itself, without an end"),
     Unplanned("17.1.4", dock("#Load ::= #CONCATENATION { a #BOOL } load #Load ::= { ENCODE WITH Other } Other #ENCODINGS ::= { "
                              "other } other #Load ::= { ENCODE WITH Dock }", "load"), "encodes it by itself, without an end"),
+    # 17.7: the options of an encoder
+    Unplanned("17.7.4", options("small, small"), "one number of the handle means two elements"),
+    Unplanned("17.7.4", options("small, bare", more=f"{_FORMS} bare #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE 6 }} }}"),
+              "Yard.bare does not exhibit the handle 'form'"),
+    Unplanned("17.7.3", after("#INT", "OPTIONS { small, wide } WITH how {< r >}", "#INT (0..1)", f"{_SMALL} {_WIDER} how {{< "
+                              "REFERENCE:p >} #ALTERNATIVES ::= { ALTERNATIVE USING p }"), "tells the options by no handle"),
+    Unplanned("17.7.3", options(more=f"{_SMALL} {_WIDER} how #ALTERNATIVES ::= {{ REPLACE STRUCTURE WITH #In ENCODED BY in }} #In "
+                                "{< #V >} ::= #CONCATENATION { v #V } in {< #V >} #In {< #V >} ::= { ENCODE STRUCTURE { STRUCTURED "
+                                "WITH line } WITH PER-BASIC-UNALIGNED } line #CONCATENATION ::= { ENCODING-SPACE }"),
+              "has a REPLACE, and options have none"),
+    Unplanned("17.7.3", options(more=f"{_SMALL} {_WIDER} how #ALTERNATIVES ::= {{ ENCODE WITH PER-BASIC-UNALIGNED }}"),
+              "BCIR reads the options of an encoder where the object behind WITH is one by defined syntax"),
     # 18.2.5: what the built-in sets have for the simple classes
     Unplanned("18.2.5.1", plain("#INT (0..MAX)") + " n #NUL ::= { ENCODING-SPACE }", "#INT has not both bounds"),
     Unplanned("18.2.5.3", plain("#OCTETS (SIZE (1..2))") + " n #NUL ::= { ENCODING-SPACE }", "has not a single size"),

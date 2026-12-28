@@ -13,6 +13,9 @@ a value several times. A field that nothing has said yet takes no bits; what sta
 next time that is there. The encoding stands once a time says what the time before did. What is wrong only as long as
 the lengths are (`Writer.complain`) counts in that last time alone. Lengths that never settle are refused.
 
+Of the options that an object gives (17.7), an encoder takes the first that has an encoding for the value: each stands
+until it is refused, or until a complaint made within it is there in the last time as well.
+
 What a hostile encoding can cost. No size, count or pointer that an encoding says is believed beyond its last bit; what
 takes no bits is counted for the whole message (`schema.empty_element`), a component as well as an element of a list; a
 structure within itself is held to the nesting that every rail has (`schema.through`); and what is read only to see
@@ -42,6 +45,8 @@ from .ecn_defined import CONTAINER, FLAG_USED, HANDLE, POINTER, USED, Align, Han
 from .ecn_notation import EcnError
 from .ecn_transforms import Chain, bits_of, from_bits, octets_of, sized_bits, to_bits, within
 from .schema import (
+    _RECURSION_LEVEL,
+    MAX_RECURSION,
     TEXT,
     Contained,
     Enclosing,
@@ -78,6 +83,12 @@ from .values import BitString
 MAX_TURNS = 100
 #: How often one message may be read, or one value written, only to see whether it can be.
 MAX_TRIES = 10_000
+#: How often a value is gone over from the start because options are given up for the next ones (17.7).
+MAX_CHOICES = 1000
+
+
+class TooDeep(EcnError):
+    """A value within itself deeper than every rail has it. No other option, and no other time over it, changes that."""
 
 
 class _Missing:
@@ -243,9 +254,10 @@ class _Run:
         self.env: dict[object, dict[Want, Spot]] = {}
         #: How many elements there were, the whole encoding, and the unit that #OUTER fills it up to.
         self.count, self.outer, self.unit = 0, outer, unit
-        #: How many encodings were tried in the message, and what is at work in it, the runs around this one counted.
+        #: How many encodings were tried in the message, and what is at work in it, with the level of nesting that it
+        #: was entered at last, the runs around this one counted.
         self.tries: list[int] = [0] if around is None else around.tries
-        self._open: set[Op] = set() if around is None else around._open
+        self._open: dict[Op, int] = {} if around is None else around._open
         #: The SEQUENCE or SET value at work, whose components may tell the types of others (X.682 10.7).
         self.enclosing: Enclosing | None = None if around is None else around.enclosing
 
@@ -260,14 +272,23 @@ class _Run:
         return spot, wanted
 
     def deeper(self, op: Op, fn, *args):
-        """`fn(*args)`, a part of the constructor `op`: within itself one level of nesting deeper."""
-        if op in self._open:
-            return through("ECN", op, fn, *args)
-        self._open.add(op)
+        """`fn(*args)`, a part of the constructor `op`. Within itself it is one level of nesting deeper, unless one that
+        stands between the two has counted that level already, as each `Reference` of the other rails counts one."""
+        level, last = _RECURSION_LEVEL.get(), self._open.get(op)
+        again = last == level
+        if again and level >= MAX_RECURSION:
+            raise TooDeep(
+                f"{op.name} is within itself deeper than {MAX_RECURSION} levels, the bound every rail keeps on a "
+                f"recursive type"
+            )
+        self._open[op] = level + 1 if again else level
         try:
-            return fn(*args)
+            return through("ECN", op, fn, *args) if again else fn(*args)
         finally:
-            self._open.discard(op)
+            if last is None:
+                del self._open[op]
+            else:
+                self._open[op] = last
 
     def attempt(self, op: Op) -> None:
         self.tries[0] += 1
@@ -277,10 +298,33 @@ class _Run:
             )
 
 
+@dataclass(eq=False)
+class _Lasting:
+    """What lasts for all times over a value: the numbers of the elements, the encodings within it that are complete by
+    themselves, and which of its options an element has, each by the number of the element."""
+
+    names: dict[tuple, int] = field(default_factory=dict)
+    made: dict[int, str] = field(default_factory=dict)
+    taken: dict[int, int] = field(default_factory=dict)
+
+    def number(self, *place) -> int:
+        """The number of an element, by that of the one around it and its place there."""
+        return self.names.setdefault(place, len(self.names))
+
+
+@dataclass(frozen=True)
+class _Choice:
+    """An element that has `many` options (17.7), by its number, and the one around it that has some."""
+
+    number: int
+    many: int
+    name: str
+    around: _Choice | None
+
+
 class Writer(_Run):
     """One time over a value. `known` has what the time before said of the fields that determinants set, by the number of
-    the element, and `shifts` how many bits it had before the values that lean to the right. `names` gives the numbers,
-    and `made` has the encodings within this one that are complete by themselves: both last for all times."""
+    the element, and `shifts` how many bits it had before the values that lean to the right."""
 
     def __init__(
         self,
@@ -288,36 +332,86 @@ class Writer(_Run):
         shifts: dict,
         start: int,
         unit: int,
-        names: dict,
-        made: dict,
+        lasting: _Lasting,
         around: Writer | None = None,
     ):
         super().__init__(Spot(-1, start, bounded=True), unit, around)
         self.known, self.said = known, {}
         self.shifts, self.moved = shifts, {}
-        self.names, self.made = names, made
+        self.lasting = lasting
         self.given: dict[int, tuple[str, object]] = {}
-        self.complaints: list[Asn1Error] = []
         self.unknown: list[str] = []
+        #: What is wrong as things are, and the element with options that was at work then.
+        self.complaints: list[tuple[Asn1Error, _Choice | None]] = []
+        self._choice: _Choice | None = None
+        #: The elements whose option was given up in this time.
+        self.left: set[int] = set()
         #: The element at work and the next one in it.
         self._in, self._next = -1, 0
         #: Whether a reader could take something for something else, which only reading it tells.
         self.doubt = False
 
-    def complain(self, text: str) -> None:
-        self.complaints.append(EcnError(text))
+    def complain(self, error: str | Asn1Error) -> None:
+        if isinstance(error, str):
+            error = EcnError(error)
+        self.complaints.append((error, self._choice))
 
     def _named(self) -> int:
         """The number of the next element, the same each time that the value is gone over."""
-        return self.names.setdefault((self._in, self._next), len(self.names))
+        return self.lasting.number(self._in, self._next)
+
+    def option(self, op: Options, value, pos: int, way: Way, spot: Spot) -> str:
+        """The bits of an element by the option that it has as yet. Where that has none for the value, the next time takes
+        the next one. The parts of the element have other numbers in each."""
+        here = self._in  # an option that has options itself is no element of its own
+        i = self.lasting.taken.setdefault(here, 0)
+        held = self._in, self._next, self._choice
+        self._in, self._next = self.lasting.number(here, 0, i), 0
+        self._choice = _Choice(here, len(op.members), op.name, self._choice)
+        try:
+            return op.members[i].op.encode(self, value, pos, way, spot)
+        except TooDeep:
+            raise
+        except Asn1Error as error:
+            if not self._leave(self._choice):
+                raise self._none_left(error, self._choice) from None
+            return ""
+        finally:
+            self._in, self._next, self._choice = held
+
+    def _leave(self, choice: _Choice | None) -> bool:
+        """Whether an element has another option for the next time: this one, or the nearest around it."""
+        taken = self.lasting.taken
+        while choice is not None:
+            if choice.number in self.left:
+                return True
+            if taken[choice.number] + 1 < choice.many:
+                taken[choice.number] += 1
+                self.left.add(choice.number)
+                return True
+            choice = choice.around
+        return False
+
+    def gives_way(self) -> bool:
+        """Whether other options are to be tried, as what was wrong with some is wrong in the last time, too."""
+        for _error, choice in self.complaints:
+            self._leave(choice)
+        return bool(self.left)
+
+    @staticmethod
+    def _none_left(error: Asn1Error, choice: _Choice) -> EcnError:
+        return EcnError(
+            f"{choice.name}: no option of {choice.many} encodes the value (X.692 17.7.6); by the last one, {error}"
+        )
 
     def complete(self, whole: Whole, value) -> str:
         """An encoding within this one that is complete by itself. The fields of this one are not in reach of it."""
         number = self._named()
         self._next += 1
-        if number not in self.made:
-            self.made[number] = whole.write(value, 0, self)
-        return self.made[number]
+        made = self.lasting.made
+        if number not in made:
+            made[number] = whole.write(value, 0, self)
+        return made[number]
 
     def element(self, op: Op, value, pos: int, way: Way = ()) -> str:
         """The bits of `value` by `op`, which starts at `pos` or, aligned, behind it."""
@@ -346,7 +440,7 @@ class Writer(_Run):
         try:
             return op.encode(self, value, pos, way, spot)
         except Asn1Error as error:
-            self.complaints.append(error)
+            self.complain(error)
             return ""
 
     def say(self, told: Told, what, name: str) -> None:
@@ -401,8 +495,8 @@ class Writer(_Run):
 
     def check(self) -> None:
         """What counts in the last time: fields with a value, and the one that they were to have."""
-        if self.complaints:
-            raise self.complaints[0]
+        for error, choice in self.complaints[:1]:
+            raise error if choice is None else self._none_left(error, choice)
         if self.unknown:
             raise EcnError(
                 f"{self.unknown[0]}: no value is given for it, and nothing sets it (X.692 21.3)"
@@ -931,7 +1025,7 @@ class Tag(Number):
             raise EcnError(
                 f"{self.name}: a handle of tag:any is known only where the tag has a fixed size (X.692 22.9.1.9)"
             )
-        bits = self._written(Writer({}, {}, 0, 1, {}, {}), self.number, 0, Spot(0, 0))
+        bits = self._written(Writer({}, {}, 0, 1, _Lasting()), self.number, 0, Spot(0, 0))
         if self.handle.positions[-1] >= len(bits):
             raise EcnError(f"{self.name}: its handle has a bit behind its end (X.692 22.9.3.1)")
         number = int("".join(bits[at] for at in self.handle.positions), 2)
@@ -1486,6 +1580,33 @@ class Alternatives(Placed):
         if name != read[0]:
             return False
         return next(m.op for m in self.members if m.name == name).same(inner, read[1])
+
+
+@dataclass(eq=False)
+class Options(Placed):
+    """17.7: what an encoder may choose from, each with a handle that tells it. An encoder takes the first that has an
+    encoding for the value, and a decoder all."""
+
+    members: tuple[Member, ...] = ()
+
+    @property
+    def carries(self) -> bool:
+        return any(member.op.carries for member in self.members)
+
+    def beneath(self, i: int) -> tuple[Op, ...]:
+        return tuple(one for member in self.members for one in member.op.beneath(i))
+
+    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+        return run.deeper(self, run.option, self, value, at, way, spot)
+
+    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+        for member in self.members:
+            if run.shows(member.shown, at, end):
+                return run.deeper(self, member.op.decode, run, at, end, way, spot)
+        raise EcnError(f"{self.name}: no handle tells which option stands here (X.692 17.7.3)")
+
+    def same(self, given, read) -> bool:
+        return any(member.op.same(given, read) for member in self.members)
 
 
 @dataclass(eq=False)
@@ -2101,18 +2222,7 @@ class Whole:
     strict: bool = False
 
     def write(self, value, start: int = 0, around: Writer | None = None) -> str:
-        known, shifts, names, made = {}, {}, {}, {}
-        for _ in range(MAX_TURNS):
-            run = Writer(known, shifts, start, self.outer.unit, names, made, around)
-            bits = run.element(self.op, value, start)
-            run.ended(run.outer, start + len(bits), self.op.name)
-            if run.said == known and run.moved == shifts:
-                break
-            known, shifts = run.said, run.moved
-        else:
-            raise EcnError(
-                f"{self.op.name}: the lengths in it do not settle, as one changes another"
-            )
+        run, bits = self._settled(value, start, around)
         run.check()
         unit = self.outer.unit
         if self.strict and not bits:
@@ -2128,6 +2238,33 @@ class Whole:
         if run.doubt or (padding and run.outer.closed is not None):
             self._comes_back(value, out, start, around)
         return out
+
+    def _settled(self, value, start: int, around: Writer | None) -> tuple[Writer, str]:
+        """The time over the value that says what the one before did, and its bits."""
+        known, shifts, lasting = {}, {}, _Lasting()
+        turns, choices = 0, 0
+        while True:
+            run, bits = Writer(known, shifts, start, self.outer.unit, lasting, around), None
+            try:
+                bits = run.element(self.op, value, start)
+                run.ended(run.outer, start + len(bits), self.op.name)
+            except Asn1Error as error:
+                if not run.left or isinstance(error, TooDeep):
+                    raise  # else it may be so because of the option that is given up
+            last = bits is not None and run.said == known and run.moved == shifts
+            if last and not run.gives_way():
+                return run, bits
+            known, shifts, turns = run.said, run.moved, turns + 1
+            if run.left:
+                turns, choices = 0, choices + 1
+            if turns == MAX_TURNS:
+                raise EcnError(
+                    f"{self.op.name}: the lengths in it do not settle, as one changes another"
+                )
+            if choices == MAX_CHOICES:
+                raise EcnError(
+                    f"{self.op.name}: options are given up for others more than {MAX_CHOICES} times: a bound of BCIR's own"
+                )
 
     def _comes_back(self, value, bits: str, start: int, around: Writer | None) -> None:
         try:
