@@ -1700,38 +1700,49 @@ class Held(Placed):
 
 @dataclass(eq=False)
 class Replaced(Op):
-    """22.1: the structure that `op` encodes in the place of an element, which stands in it where `names` lead. `needs`
-    says that this element has a value of its own, and `whole` that the structure stands for its absence, too. `flag` is
-    the key of the structure for what flags in it refer to, and what of it is wanted (22.7.2.7)."""
+    """22.1: the structure of `place`, which `op` encodes, in the place of an element, which stands in it where `names`
+    lead. `needs` says that this element has a value of its own, and `whole` that the structure is there without it, too:
+    the first `absent` names lead to what may lack it. `flag` is the key of the structure for a flag in it, and what of it
+    is wanted (22.7.2.7)."""
 
     op: Op | None = None
     names: tuple[str, ...] = ()
+    place: object = None
     needs: bool = True
     whole: bool = False
+    absent: int | None = None
     flag: tuple[object, Want] | None = None
 
     @property
     def carries(self) -> bool:
         return self.needs and not self.whole
 
-    def _way(self, run: _Run, way: Way) -> Way:
-        if any(want.next for _, want in way):
-            raise EcnError(
-                f"{self.name}: a reference leads into it, where another structure stands (X.692 22.1.3)"
-            )
-        return () if self.flag is None else ((run.env[self.flag[0]], self.flag[1]),)
+    def _way(self, run: _Run) -> Way:
+        if self.flag is None:
+            return ()
+        there = run.env[self.flag[0]]
+        there.clear()  # what the element before this one had
+        return ((there, self.flag[1]),)
 
     def _around(self, value):
         """The value of the structure that has this one for the element."""
-        for name in reversed(self.names):
-            value = {} if value is MISSING else {name: value}
+        names = self.names
+        if value is MISSING:
+            if self.whole and self.absent is None:
+                raise EcnError(
+                    f"{self.name} is absent, and the structure in its place always has it (X.692 22.1.3.3, 22.1.3.4)"
+                )
+            value = {} if names else MISSING
+            names = names[: self.absent if self.whole else -1]
+        for name in reversed(names):
+            value = {name: value}
         return value
 
     def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
-        return self.op.encode(run, self._around(value), pos, self._way(run, way), spot)
+        return self.op.encode(run, self._around(value), pos, self._way(run), spot)
 
     def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
-        value, after = self.op.decode(run, pos, end, self._way(run, way), spot)
+        value, after = self.op.decode(run, pos, end, self._way(run), spot)
         for name in self.names:
             value = MISSING if value is MISSING else value.get(name, MISSING)
         if value is MISSING and self.carries:
@@ -1745,6 +1756,11 @@ class Replaced(Op):
 
     def shows(self) -> Shown | None:
         return self.op.shows()
+
+    def beneath(self, i: int) -> tuple[Op, ...]:
+        raise EcnError(
+            f"{self.name}: a reference leads into it, where another structure stands (X.692 22.1.3)"
+        )
 
 
 @dataclass(eq=False)

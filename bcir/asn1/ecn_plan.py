@@ -7,6 +7,10 @@ place and an object that come again give the same operation, so that a structure
 definition has beneath a component is planned after the definition itself, from a list and not on the interpreter's
 stack.
 
+What an object replaces (22.1) keeps its value: the structure in its place is planned around a hidden class that stands for
+it, and the operation puts the value where that class is and takes it from there. It has one such place, which is reached
+through concatenations and tags alone.
+
 Whatever the specification alone decides is decided here and refused here: a class that no object encodes (13.2.10.8), a
 reference to what is no field or no container, transforms that give another thing than the field has, conditions that no
 encoding of a list meets, handles that are not exhibited or not told apart (13.2.12)."""
@@ -43,6 +47,7 @@ from .ecn_codec import (
     Pointer,
     Presence,
     Repetition,
+    Replaced,
     Shown,
     String,
     Symbol,
@@ -69,7 +74,9 @@ from .ecn_defined import (
     Align,
     Defined,
     Determinant,
+    Inner,
     Outer,
+    Swap,
     meets,
     read,
 )
@@ -94,12 +101,16 @@ from .ecn_spec import (
 from .ecn_structure import BUILT, MAX_CHAIN, Cls, Node, Part
 from .ecn_transforms import Chain, Kind, Source, chain, overlap, to_bits
 from .per import PerRules
-from .schema import Primitive, SetOf, flat_components, resolve, split_root
+from .schema import Primitive, SetOf, derived, flat_components, resolve, split_root
 from .tags import Universal
 from .values import text_violation
 
 #: How many definitions may lead to one another without a component between them: a bound of BCIR's own.
 MAX_STEPS = 64
+#: How many structures one plan puts in the place of others, and how many parts one of them is gone through for what it
+#: replaces: bounds of BCIR's own.
+MAX_SWAPS = 1 << 15
+MAX_WALK = 10_000
 
 _OPEN = object()
 _NONE = (None, None, None)
@@ -156,6 +167,10 @@ class Planner:
         self._types: dict[int, Corresponding] = {}
         self._handles: dict[str, tuple[tuple[int, ...], int]] = {}
         self._steps = 0
+        #: The classes that stand for what is replaced (22.1.3.4), how many times a structure stood for one, and within
+        #: how many such structures the planner is.
+        self._covers: dict[tuple[int, int], Cls] = {}
+        self._swaps = self._deep = 0
 
     def codec(self, cls: Cls, encodings: Encodings) -> Codec:
         """The codec for the values of the structure `cls` by the objects of a set."""
@@ -164,6 +179,16 @@ class Planner:
         whole = self._whole(op, encodings)
         self._settle()
         return Codec(whole, cls.name)
+
+    def _later(self, fn, *args) -> None:
+        """What is planned once the plan is out of the operation at hand."""
+        deep = self._deep
+
+        def run() -> None:
+            self._deep = deep
+            fn(*args)
+
+        self._todo.append(run)
 
     def _settle(self) -> None:
         while True:
@@ -230,7 +255,9 @@ class Planner:
     def _where(error: EcnError, name: str) -> EcnError:
         """An error that says where it is."""
         text = str(error)
-        return error if text.startswith("#") else EcnError(f"{name}: {text}")
+        if text.startswith("#"):
+            return error
+        return EcnError(f"{name if len(name) < 200 else f'{name[:100]}...{name[-60:]}'}: {text}")
 
     def _by_object(
         self,
@@ -372,23 +399,24 @@ class Planner:
     def _leaf(self, found: Standard, at: Node, encodings, name: str, component) -> Leaf:
         kind = self._kind(found, at, encodings)
         holds = holds_octets(kind)
-        place = found, at, encodings, component
+        place, bounded = (found, at, encodings, component), at.kind is None
         if found.rule in PER:
-            return PerLeaf(name, kind, place, None, holds, *PER[found.rule])
+            return PerLeaf(name, kind, place, None, holds, bounded, *PER[found.rule])
         leaf = CerLeaf if found.rule == "CER" else BerLeaf
-        return leaf(name, kind, place, None, holds, component, found.rule != "BER")
+        return leaf(name, kind, place, None, holds, bounded, component, found.rule != "BER")
 
     def _kind(self, found: Standard, at: Node, encodings):
         """The ASN.1 type of a place that a built-in set encodes, or the one that it corresponds to (18.2.3)."""
-        if at.kind is not None:
-            return at.kind
+        return at.kind if at.kind is not None else self._types_of(found, encodings).of(at)[0]
+
+    def _types_of(self, found: Standard, encodings) -> Corresponding:
         types = self._types.get(id(encodings))
         if types is None:
             per = found.rule in PER
             types = self._types[id(encodings)] = Corresponding(
                 lambda node: encodings.find(node)[0], per, per
             )
-        return types.of(at)[0]
+        return types
 
     def _simple(self, at: Node, encodings, name: str, inside) -> Op:
         """18.2.5: the classes that all built-in sets encode alike, as PER-BASIC-UNALIGNED does."""
@@ -401,7 +429,7 @@ class Planner:
             self._kept.append((at, encodings, inside))
             op = self._ops[key] = Concatenation(name)
             self._frame(op, inside)
-            self._todo.append(lambda: self._members(op, at, encodings, inside, None))
+            self._later(self._members, op, at, encodings, inside, None)
             return op
         if cls == "#INT":
             bounds = at.bounds
@@ -416,7 +444,7 @@ class Planner:
                 raise EcnError(f"{name}: {cls} has not a single size (X.692 18.2.5.3)")
             named = {"#CHARS": "#UTF8String", "#OCTETS": "#OCTET-STRING", "#BITS": "#BIT-STRING"}
             kind = primitive_type(named[cls], size=size)
-        return PerLeaf(name, kind)
+        return PerLeaf(name, kind, bounded=True)
 
     def _opened(self, found: Standard, at: Node, encodings, name: str, component, inside) -> Op:
         """What a built-in set says of a constructor whose parts another object encodes, or a reference names."""
@@ -430,14 +458,14 @@ class Planner:
                 f"{name}: BCIR has {found.rule} encode {at.cls} only with all that is in it (X.692 18.2.4)"
             )
         self._kept.append((found, at, encodings, inside, component))
-        kind = resolve(self._kind(found, at, encodings))
+        kind = resolve(self._types_of(found, encodings).opened(at))
         make = {"concatenation": PerParts, "alternatives": PerChoice, "repetition": PerList}
         variant, rules = PER[found.rule]
         op = make[category](name, kind=kind, variant=variant, rules=rules)
         self._ops[key] = op
         self._frame(op, inside)
         fill = self._per_element if category == "repetition" else self._per_parts
-        self._todo.append(lambda: fill(op, at, encodings, inside))
+        self._later(fill, op, at, encodings, inside)
         return op
 
     def _per_element(self, op: PerList, at: Node, encodings, inside) -> None:
@@ -456,18 +484,17 @@ class Planner:
         members = []
         for part, piece in zip(at.parts, pieces):
             label = f"{op.name}.{part.name}"
-            inner = self._component(part.node, piece, around, label, part.component)
-            how, mapped = None, False
             if part.optional is not None:
                 found = self._optionality(part, piece[2], around)
-                mapped = isinstance(found, Standard) and found.rule in PER
-                if not mapped and part.name in added:
+                if isinstance(found, Standard) and found.rule in PER:
+                    inner = self._component(part.node, piece, around, label, part.component)
+                    members.append(Member(part.name, inner, None, part.component, mapped=True))
+                    continue
+                if part.name in added:
                     raise EcnError(
                         f"{label}: PER tells the presence of an extension addition itself (X.691 19.7)"
                     )
-                if not mapped:
-                    how = self._presence(part, found, label, inner)
-            members.append(Member(part.name, inner, how, part.component, mapped=mapped))
+            members.append(self._member(part, piece, around, label))
         numbers = {part.name: i for i, part in enumerate(at.parts)}
         op.members = tuple(members)
         op.root = tuple(numbers[one.name] for one in root)
@@ -599,12 +626,21 @@ class Planner:
             node = part.node
         return node, part, way
 
-    def _told(self, how: Determinant, source: str, name: str, own: bool = False) -> Told:
+    def _told(
+        self,
+        how: Determinant,
+        source: str,
+        name: str,
+        own: bool = False,
+        element: Frame | None = None,
+    ) -> Told:
         """A determinant that tells a number or a truth, as `source` says. `own` asks for an auxiliary field where the
-        field is set (22.4.2.3, 22.5.2.6)."""
+        field is set (22.4.2.3, 22.5.2.6). `element` is the structure that replaces each of the repeated ones."""
         if how.by in (HANDLE, POINTER, PATTERN):
             return Told(how.by)
         using = how.using
+        if isinstance(using, Inner):
+            using = Reference(element, using.path)
         if using.dummy:
             raise EcnError(f"{name}: the REFERENCE {using.dummy} stands for nothing yet")
         if using.frame is None:
@@ -615,11 +651,12 @@ class Planner:
         if how.by == CONTAINER:
             self._holds_it(node, name)
             return Told(CONTAINER, using.frame, want)
-        if "repetition" in way and how.by not in (FLAG_SET, FLAG_USED):
+        flag = how.by in (FLAG_SET, FLAG_USED)
+        if "repetition" in way and not flag:
             raise EcnError(
                 f"{name}: what tells it is a component of a repeated element (X.692 17.2.5)"
             )
-        if "repetition" not in way and how.by in (FLAG_SET, FLAG_USED):
+        if flag and "repetition" not in way and using.frame is not element:
             raise EcnError(f"{name}: its flag is no field of the repeated element (X.692 22.7.2.7)")
         if own and how.by == SET and part.component is not None:
             raise EcnError(
@@ -688,7 +725,7 @@ class Planner:
 
     def _written(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         if d.swapped:
-            raise EcnError(f"{name}: BCIR does not replace a structure (X.692 22.1)")
+            return self._swapped(d, node, encodings, name, inside)
         make = {
             "alternatives": self._alternatives,
             "bitstring": self._string,
@@ -766,7 +803,7 @@ class Planner:
         low, high = (None, None) if end.bounds is None else (end.bounds.low, end.bounds.high)
         d = self._chosen(d, low, high, name)
         if d.swapped:
-            return self._written(d, node, encodings, name, inside)
+            return self._swapped(d, node, encodings, name, inside)
         made = None
         if d.transforms:
             made = chain(d.transforms, Source(Kind("integer"), (low, high)))
@@ -802,13 +839,16 @@ class Planner:
 
     # Strings and repetitions.
 
-    def _repeated(self, d: Defined, name: str, low: int, high: int | None) -> dict:
-        """What tells the end of a repetition by a conditional encoding (22.7): the arguments of a `Repetition`."""
+    def _repeated(
+        self, d: Defined, name: str, low: int, high: int | None, element: Frame | None = None
+    ) -> dict:
+        """What tells the end of a repetition by a conditional encoding (22.7): the arguments of a `Repetition`.
+        `element` is the structure that replaces each of its elements."""
         space, count = d.space, low if low == high else None
         how = None if space.determinant is None else space.determinant.by
         flag = None
         if how in (FLAG_SET, FLAG_USED):
-            flag = self._told(space.determinant, "boolean", name)
+            flag = self._told(space.determinant, "boolean", name, element=element)
         inside = how in (FLAG_SET, FLAG_USED, PATTERN, HANDLE, NOT_NEEDED)
         out = self._box(d, name, told=not inside, own=False)
         if flag is not None:
@@ -872,18 +912,41 @@ class Planner:
         low, high = self._sizes(at)
         d = self._chosen(d, low, high, name)
         if d.swapped:
-            return self._written(d, node, encodings, name, inside)
-        op = Repetition(name, **self._repeated(d, name, low, high))
+            return self._swapped(d, node, encodings, name, inside)
+        frame = None
+        if d.replace:
+            self._unlisted(inside, name)
+            if d.replace[0].head is not None:
+                raise EcnError(
+                    f"{name}: BCIR inserts at the head of a concatenation alone, as no clause says where one for each "
+                    f"element would stand (X.692 22.1.3.6)"
+                )
+            cover = self._cover(at.parts[0].node)
+            frame = Frame(d.replace[0].instance(cover).node())
+        op = Repetition(name, **self._repeated(d, name, low, high, frame))
         self._frame(op, inside)
 
         def fill() -> None:
-            op.op = self._element(op, at, encodings, inside)
+            if frame is None:
+                op.op = self._element(op, at, encodings, inside)
+            else:
+                label = f"{name}.{at.parts[0].name or '*'}"
+                op.op = self._instead(d.replace[0], at.parts[0].node, None, encodings, label)
+                self._flagged(op, frame)
             if op.ends == HANDLE:
                 handle = d.space.determinant.handle
                 self._last.append(lambda: setattr(op, "shown", self._shown(op.op, handle, name)))
 
-        self._todo.append(fill)
+        self._later(fill)
         return op
+
+    def _flagged(self, op: Repetition, frame: Frame) -> None:
+        """22.7.2.7: that the flag of a repetition is found in the structure that replaces its elements."""
+        want = self._wants.get(frame)
+        if want is not None:
+            op.op.flag = frame, want
+            op.frames += ((frame, None),)
+            self._framed.append((op.op.op, want))
 
     def _string(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         """23.2, 23.4, 23.9."""
@@ -891,7 +954,7 @@ class Planner:
         low, high = self._sizes(end)
         one = self._chosen(d, low, high, name)
         if one.swapped:
-            return self._written(one, node, encodings, name, inside)
+            return self._swapped(one, node, encodings, name, inside)
         if end.contents is not None:
             raise EcnError(f"{name}: BCIR does not encode what a string contains so (X.692 22.11)")
         made, width = None, {"bitstring": 1, "octetstring": 8}.get(d.category, 0)
@@ -936,11 +999,8 @@ class Planner:
     def _concatenation(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         """23.5."""
         at = constructed(node)[1]
-        if d.align is not None and all(part.optional is not None for part in at.parts):
-            raise EcnError(
-                f"{name} is aligned, and it can have no bits, as none of its components is always there "
-                f"(X.692 22.10.2.7)"
-            )
+        if d.replace:
+            self._unlisted(inside, name)
         box = self._box(d, name)
         each = self._before_each(d.align, d.order.aligned)
         op = Concatenation(name, **box, order=d.order.order, each=each)
@@ -950,7 +1010,7 @@ class Planner:
             )
         self._leans(d, name, "told" in box, False)
         self._frame(op, inside)
-        self._todo.append(lambda: self._members(op, at, encodings, inside, d))
+        self._later(self._members, op, at, encodings, inside, d)
         return op
 
     def _members(self, op, at: Node, encodings, inside, d: Defined | None) -> None:
@@ -960,20 +1020,60 @@ class Planner:
         members = []
         for part, piece in zip(at.parts, pieces):
             label = f"{op.name}.{part.name}"
-            inner = self._component(part.node, piece, around, label, part.component)
-            how = None
-            if part.optional is not None:
-                if d is None:
-                    raise EcnError(
-                        f"{label}: a built-in set has no encoding for an optional component of a #CONCATENATION "
-                        f"(X.692 18.2.5.4)"
-                    )
-                how = self._presence(part, self._optionality(part, piece[2], around), label, inner)
-            number = _tag_of(part.node) if op.order == "tag" else None
-            members.append(Member(part.name, inner, how, part.component, number))
+            if part.optional is not None and d is None:
+                raise EcnError(
+                    f"{label}: a built-in set has no encoding for an optional component of a #CONCATENATION "
+                    f"(X.692 18.2.5.4)"
+                )
+            swap = self._swap_of(d, part)
+            head = self._head(op, swap, around, label) if swap and swap.head else None
+            members.append(self._member(part, piece, around, label, swap, head, op.order == "tag"))
+        if d is not None and d.align is not None and all(member.optional for member in members):
+            raise EcnError(
+                f"{op.name} is aligned, and it can have no bits, as none of its components is always there "
+                f"(X.692 22.10.2.7)"
+            )
         self._distinct(op, members)
         op.members = tuple(members)
         self._last.append(lambda: self._told_apart(op, d))
+
+    @staticmethod
+    def _swap_of(d: Defined | None, part: Part) -> Swap | None:
+        """22.1.1.7: what an object for a concatenation puts in the place of a component."""
+        mine = "components", "others" if part.optional is None else "optionals"
+        found = () if d is None else (one for one in d.replace if one.what in mine)
+        return next(iter(found), None)
+
+    def _member(
+        self,
+        part: Part,
+        piece: tuple,
+        around,
+        name: str,
+        swap: Swap | None = None,
+        head: Reference | None = None,
+        tagged: bool = False,
+    ) -> Member:
+        """A component by what a text has for it, `piece`, or by the set `around`: itself, or the structure that its
+        constructor or its optionality puts in its place."""
+        told, there = None, part.optional is None
+        if swap is None and not there:
+            told = self._tells(part, self._optionality(part, piece[2], around), name)
+            if told.replace:
+                swap = told.replace[0]
+                if any(isinstance(one, Obj) for one in piece[:2]):
+                    raise EcnError(
+                        f"{name}: an object is given for it, and the one for its optionality puts another structure "
+                        f"in its place (X.692 23.11.3.2)"
+                    )
+        if swap is None:
+            inner = self._component(part.node, piece, around, name, part.component)
+            how = None if there else self._presence(told, name, inner)
+            number = _tag_of(part.node) if tagged else None
+            return Member(part.name, inner, how, part.component, number)
+        inner = self._instead(swap, part.node, part.component, around, name, not there, head)
+        number = _tag_of(inner.place) if tagged else None
+        return Member(part.name, inner, None, part.component, number, whole=not there)
 
     @staticmethod
     def _distinct(op: Op, members: list[Member]) -> None:
@@ -990,8 +1090,9 @@ class Planner:
             raise EcnError("nothing encodes its optionality (X.692 17.5.10)")
         return encodings.find(part.optional)[1]
 
-    def _presence(self, part: Part, found: Obj | Standard, name: str, op: Op) -> Presence:
-        """23.11: what an object says of the presence of a component, which `op` encodes."""
+    @staticmethod
+    def _tells(part: Part, found: Obj | Standard, name: str) -> Defined:
+        """23.11: what an object says of the optionality of a component."""
         for _ in range(MAX_STEPS):
             if isinstance(found, Standard):
                 raise EcnError(
@@ -1005,9 +1106,10 @@ class Planner:
             found = body.encodings.find(part.optional)[1]
         if not isinstance(body, (Written, NonEcn)):
             raise EcnError(f"{name}: {found} is no defined syntax, as BCIR asks for an optionality")
-        d = read(found)
-        if d.replace:
-            raise EcnError(f"{name}: BCIR does not replace a structure (X.692 22.1)")
+        return read(found)
+
+    def _presence(self, d: Defined, name: str, op: Op) -> Presence:
+        """22.5: what tells the presence of a component, which `op` encodes."""
         by = self._told(d.by, "boolean", name, own=True)
         how = Presence(name, by, d.align, self._pointer(d, name))
         if d.by.by == HANDLE:
@@ -1027,16 +1129,165 @@ class Planner:
             members = []
             for part, piece in zip(at.parts, pieces):
                 label = f"{name}.{part.name}"
-                inner = self._component(part.node, piece, around, label, part.component)
-                number = _tag_of(part.node) if d.by_tag else None
-                members.append(Member(part.name, inner, None, part.component, number))
+                members.append(self._member(part, piece, around, label, tagged=d.by_tag))
             self._distinct(op, members)
             op.members = tuple(members)
             if d.by.by == HANDLE:
                 self._last.append(lambda: self._shown_by_all(op, members, d.by.handle))
 
-        self._todo.append(fill)
+        self._later(fill)
         return op
+
+    # Replacement (22.1).
+
+    @staticmethod
+    def _unlisted(inside: Structured | None, name: str) -> None:
+        """17.5.4: that no text has encodings for the parts of a constructor whose own object replaces something."""
+        if inside is not None and any(piece != _NONE for piece in inside.parts):
+            raise EcnError(
+                f"{name}: its components have encodings here, and its object puts something in their place (X.692 17.5.4)"
+            )
+
+    def _cover(self, node: Node, component=None) -> Cls:
+        """The hidden class of 22.1.3.4, which leads to a place and which nobody has an object for. It does for the name
+        of 22.1.3.1 as well: a set has for it what it has for that."""
+        key = id(node), id(component)
+        held = self._covers.get(key)
+        if held is None:
+            self._kept.append((node, component))
+            name, home = node.cls.name, "replaced"
+            held = self._covers[key] = Cls(
+                name, home, lambda: _by_itself(node, component), depth=self._deep
+            )
+        return held
+
+    def _swapped(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
+        """22.1.3.1, 22.1.3.2: another structure in the place of all that an object is for."""
+        if d.category == "tag":
+            raise EcnError(f"{name}: BCIR puts no structure in the place of a tag (X.692 22.1.3.1)")
+        self._unlisted(inside, name)
+        return self._instead(d.replace[0], node, None, encodings, name)
+
+    def _instead(
+        self,
+        swap: Swap,
+        node: Node,
+        component,
+        encodings,
+        name: str,
+        whole: bool = False,
+        head: Reference | None = None,
+    ) -> Replaced:
+        """The structure of `swap` in the place of `node`, by the object that is given for it or by the set (22.1.3.8).
+        It stands for the absence of the element as well where it is `whole`."""
+        self._swaps += 1
+        if self._swaps > MAX_SWAPS:
+            raise EcnError(
+                f"{name}: more than {MAX_SWAPS} structures are put in the place of others: a bound of BCIR's own"
+            )
+        cover, deep = self._cover(node, component), self._deep
+        cls = swap.instance(cover)
+        place, self._deep = self.spec.place(cls), cls.depth
+        try:
+            names, absent = self._stands(place, cover, name)
+            if swap.encoding is None:
+                op = self._by_set(place, encodings, name)
+            else:
+                if encodings is None and swap.asks:
+                    raise EcnError(f"{name}: no set is applied here (X.692 22.1.3.7 c)")
+                op = self._by_object(swap.encoded(cover, encodings, head), place, None, name)
+            if names:
+                self._opened_up(op)
+        finally:
+            self._deep = deep
+        category = node.cls.category()
+        if category == "structure":
+            category = constructed(node)[1].cls.category()
+        needs = category not in ("concatenation", "null", "pad")
+        made = Replaced(name, op, names, place, needs, whole, absent)
+        self._last.append(lambda: self._founded(made))
+        return made
+
+    def _opened_up(self, op: Op) -> None:
+        """What a set of PER has as one in the place of another structure, part by part: nobody gives the other parts a
+        value, and those of a null or a pad need none."""
+        for leaf in self._leaves(op):
+            if isinstance(leaf, PerLeaf) and leaf.opened is None:
+                leaf.opened = self._opened(*leaf.place[:3], leaf.name, leaf.place[3], None)
+
+    @staticmethod
+    def _stands(place: Node, cover: Cls, name: str) -> tuple[tuple[str, ...], int | None]:
+        """Where the class `cover` stands in the structure of `place`: the names that lead to it, and how many of them
+        lead to what may be without it. Its value has to be told by one component (22.1.3.5)."""
+        found: list = []
+        waiting: list = [(place, (), None, True)]
+        for _ in range(MAX_WALK):
+            if not waiting or len(found) > 1:
+                break
+            at, names, absent, plain = waiting.pop()
+            if at.cls is cover:
+                found.append((names, absent) if plain else None)
+            elif at.element is not None:
+                waiting.append((at.element, names, absent, plain))
+            elif at.parts is not None:
+                plain = plain and at.cls.category() == "concatenation"
+                for part in at.parts:
+                    lacks = absent
+                    if absent is None and part.optional is not None:
+                        lacks = len(names)
+                    waiting.append((part.node, (*names, part.name), lacks, plain))
+            elif at.cls.depth > cover.depth:  # none other has it for a parameter
+                below = at.beneath()
+                if below is not None:
+                    waiting.append((below, names, absent, plain))
+        else:
+            raise EcnError(
+                f"{name}: {place.cls} has more than {MAX_WALK} parts: a bound of BCIR's own"
+            )
+        if len(found) != 1 or found[0] is None:
+            raise EcnError(
+                f"{name}: what {place.cls} replaces has to be one of its components, or of theirs, for BCIR to give it "
+                f"its value (X.692 22.1.2.3, 22.1.3.5)"
+            )
+        return found[0]
+
+    @staticmethod
+    def _founded(op: Replaced) -> None:
+        """17.1.4: that the value does not come to `op` again within the structure that `op` has for it."""
+        waiting, seen = [(op.op, op.names)], set()
+        while waiting:
+            at, names = waiting.pop()
+            if at is op and not names:
+                raise EcnError(f"{op.name}: its encoding is defined by itself (X.692 17.1.4)")
+            if (id(at), names) in seen:
+                continue
+            seen.add((id(at), names))
+            if isinstance(at, (Tagged, Held)):
+                waiting.append((at.op, names))
+            elif isinstance(at, Both):
+                waiting += [(at.op, names), (at.other, names)]
+            elif isinstance(at, Replaced):
+                waiting.append((at.op, at.names + names))
+            elif isinstance(at, Leaf):
+                if at.opened is not None:
+                    waiting.append((at.opened, names))
+            elif isinstance(at, Concatenation) and names:
+                waiting += [(one.op, names[1:]) for one in at.members if one.name == names[0]]
+
+    def _head(self, op: Concatenation, swap: Swap, encodings, name: str) -> Reference:
+        """22.1.3.6: the structure that is inserted before all components, for the one called `name`."""
+        if op.order != "textual":
+            raise EcnError(
+                f"{name}: BCIR inserts at the head only where the components stand in the order of the text "
+                f"(X.692 22.1.3.6)"
+            )
+        place = self.spec.place(swap.head)
+        frame = Frame(Node(BUILT["#CONCATENATION"], parts=(Part("head", place),)))
+        want = self._wants.setdefault(frame, Want()).to((0,))
+        inner = self._by_set(place, encodings, f"{name} (head)")
+        op.heads += ((frame, want, Member("head", inner)),)
+        op.frames += ((frame, None),)
+        return Reference(frame, (0,))
 
     # Handles (13.2.12, 22.9).
 
@@ -1097,6 +1348,17 @@ class Planner:
         while isinstance(op, (Tagged, Held)):
             op = op.op
         return op.shown if isinstance(op, Repetition) and op.ends == HANDLE else None
+
+
+def _by_itself(node: Node, component) -> Node:
+    """The place of a component as that of a type of its own, which has the tag of the component."""
+    if component is None or component.tag is None:
+        return node
+    if node.element is not None:
+        return Node(node.cls, number=node.number, element=_by_itself(node.element, component))
+    kind = resolve(node.kind)
+    tag = component.tag_class, component.tag, component.explicit
+    return node.typed(derived(kind, tags=(tag, *kind.tags)))
 
 
 def _checker(end: Node):

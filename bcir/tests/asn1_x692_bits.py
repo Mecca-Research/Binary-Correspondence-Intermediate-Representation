@@ -45,6 +45,11 @@ def dock(text: str, objects: str, more: str = " COMPLETED BY PER-BASIC-UNALIGNED
     return f"{text} Dock #ENCODINGS ::= {{ {objects} }}{more}"
 
 
+def plain(structure: str, more: str = " COMPLETED BY PER-BASIC-UNALIGNED") -> str:
+    """A structure that a built-in set has all of."""
+    return dock(f"#Load ::= {structure} none #NUL ::= {{ ENCODING-SPACE }}", "none", more)
+
+
 def one(cls: str, syntax: str, more: str = "") -> str:
     """An object of defined syntax for the class of #Load itself."""
     return dock(f"#Load ::= {cls} {more} load #Load ::= {{ {syntax} }}", "load")
@@ -615,18 +620,196 @@ OPENED = (
           (({"f": True, "a": 5}, "0 1 101"), ({"f": False, "b": 3}, "1 0 011"), ({"f": True, "a": 5, "b": 3}, "1 1 101 011")),
           (({"f": False, "a": 5}, "what tells it says False, and it is True"),),
           types="Load ::= SEQUENCE { f BOOLEAN, a INTEGER (0..7) OPTIONAL, b INTEGER (0..7) OPTIONAL }"),
+    # 18.2.3: a constructor of PER that no type gave, around what no type could have
+    Coded("18.2.3", dock("#Load ::= #SEQUENCE { a #BOOL, p #PAD, b #Own, c #INT (0..7) } #Own ::= #INT (0..3) own #Own ::= { ENCODING { "
+                         "ENCODING-SPACE SIZE 4 } } pad #PAD ::= { ENCODING-SPACE SIZE 2 PAD-PATTERN bits:'10'B }", "own | pad"),
+          (({"a": True, "b": 1, "c": 5}, "1 10 0001 101"),), (({"a": True, "b": 4, "c": 5}, "4 is outside"),)),
+    Coded("18.2.3", plain("#SEQUENCE { a #BOOL OPTIONAL-ENCODING #OPTIONAL, b #INT (0..7) }"),
+          (({"a": True, "b": 5}, "1 1 101"), ({"b": 5}, "0 101"))),
+    Coded("18.2.3", plain("#CHOICE { a [#TAG(1)] #BOOL, b [#TAG(0)] #INT (0..7) }"), ((("a", True), "1 1"), (("b", 5), "0 101"))),
+    Coded("18.2.3", plain("#SET { a #SEQUENCE { x #BOOL }, b #INTEGER (0..7) }"), (({"a": {"x": True}, "b": 5}, "101 1"),)),
+    Coded("18.2.3", plain("#SEQUENCE-OF { #SEQUENCE-OF { #BOOL } (SIZE (2)) } (SIZE (0..3))"),
+          (([[True, False], [False, True]], "10 10 01"),), (([[True]], "outside"),)),
+    # a class's bounds that X.691 does not see
+    Coded("18.2.5.3", plain("#CHARS (SIZE (2))"), (("ab", "00000010 01100001 01100010"),), (("abc", "outside the constraint (SIZE"),),
+          (("00000001 01100001", "outside the constraint (SIZE"),)),
+    Coded("18.2.3", plain("#INTEGER (0..7)", " COMPLETED BY BER"), ((7, "00000010 00000001 00000111"),),
+          ((8, "outside the constraint (0..7)"),), (("00000010 00000001 00001000", "outside the constraint (0..7)"),)),
 )  # fmt: skip
+
+# 22.1: what stands in the place of another structure. #Marked has a pad of two bits before that, #Flagged a bit that says
+# whether it is there, and #Counted a number of three bits that its own object sets.
+_SWAPS = (
+    "#Marked {< #E >} ::= #CONCATENATION { mark #PAD, held #E } mark #PAD ::= { ENCODING-SPACE SIZE 2 PAD-PATTERN bits:'10'B } "
+    "marked {< #E >} #Marked {< #E >} ::= { ENCODE STRUCTURE { mark mark } WITH PER-BASIC-UNALIGNED } "
+    "marked-by {< #E, #ENCODINGS:Set >} #Marked {< #E >} ::= { ENCODE STRUCTURE { mark mark STRUCTURED WITH line } WITH Set } "
+    "line #CONCATENATION ::= { ENCODING-SPACE } #There ::= #OPTIONAL "
+    "#Flagged {< #E >} ::= #CONCATENATION { flag #BOOL, held #E OPTIONAL-ENCODING #There } "
+    "there {< REFERENCE:r >} #There ::= { PRESENCE DETERMINED BY field-to-be-set USING r } "
+    "flagged {< #E, #ENCODINGS:Set >} #Flagged {< #E >} ::= { ENCODE STRUCTURE { held USE-SET OPTIONAL-ENCODING "
+    "there {< flag >} STRUCTURED WITH line } WITH Set } #Counted {< #E >} ::= #CONCATENATION { count #INT (0..7), held #E } "
+)
+_MARKED = "REPLACE STRUCTURE WITH #Marked ENCODED BY marked"
+
+
+def swapped(load: str, objects: str = "load") -> str:
+    return dock(f"{load} {_SWAPS}", objects)
+
+
+def counted(held: str) -> str:
+    """The object of #Counted whose text for what it holds is `held`."""
+    return f"counted {{< #E >}} #Counted {{< #E >}} ::= {{ ENCODE STRUCTURE {{ held {held} }} WITH PER-BASIC-UNALIGNED }}"
+
+
+def replaced(words: str) -> str:
+    """A concatenation of a component that is always there and one that may lack, with a replacement."""
+    return swapped("#Load ::= #CONCATENATION { a #INT (0..15), b #INT (0..7) OPTIONAL-ENCODING #Maybe } #Maybe ::= #OPTIONAL "
+                   f"maybe #Maybe ::= {{ PRESENCE DETERMINED BY container USING OUTER }} load #CONCATENATION ::= {{ REPLACE {words} "
+                   "ENCODING-SPACE }", "load | maybe")  # fmt: skip
+
+
+#: An optional component that a pointer of six bits leads to, which stands before all components.
+_POINTED = (
+    "#Pointed {< #E >} ::= #CONCATENATION { held #E OPTIONAL-ENCODING #There } #Ptr ::= #INT (0..63) "
+    "leads {< REFERENCE:r >} #There ::= { ALIGNED TO ANY octet START-POINTER r PRESENCE DETERMINED BY pointer } "
+    "pointed {< #E, REFERENCE:r, #ENCODINGS:Set >} #Pointed {< #E >} ::= { ENCODE STRUCTURE { held USE-SET OPTIONAL-ENCODING "
+    "leads {< r >} STRUCTURED WITH line } WITH Set } "
+    "load #CONCATENATION ::= { REPLACE OPTIONALS WITH #Pointed ENCODED BY pointed INSERT AT HEAD #Ptr ENCODING-SPACE }"
+)
+_LINKED = (
+    "#Linked {< #E >} ::= #CONCATENATION { more #BOOL, held #E } list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPLACE COMPONENT "
+    "WITH #Linked REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY flag-to-be-set USING more } }"
+)
+
+SWAPS = (
+    # 22.1.3.1: a field, by its name
+    Coded("22.1.3.1", swapped(f"#Load ::= #BOOL load #Load ::= {{ {_MARKED} }}"), ((True, "10 1"), (False, "10 0")),
+          ((1, "expected bool"),), (("10", "truncated"),), (("01 1", True),)),
+    Coded("22.1.3.1", swapped(f"#Load ::= #NUL load #Load ::= {{ {_MARKED} }}"), ((NULL, "10"),)),
+    Coded("22.1.3.1", swapped(f"#Load ::= #CHARS (SIZE (1)) load #Load ::= {{ REPETITION-ENCODING {{ {_MARKED} }} }}"),
+          (("a", "10 00000001 01100001"),), (("ab", "outside"),), (("10 00000010 01100001 01100001", "outside"),)),
+    Coded("23.7.2.5", swapped("#Load ::= #CONCATENATION { a #INT (0..15), b #INT (0..255) } i #INT ::= { ENCODINGS { { IF "
+                              f"test-upper-bound less-than 100 {_MARKED} }}, {{ ELSE ENCODING-SPACE SIZE 8 ENCODING positive-int }} }} }}",
+                              "i"), (({"a": 5, "b": 9}, "10 0101 00001001"),), (({"a": 16, "b": 9}, "16 outside"),)),
+    # a length before an octet string, and a number before a list: fields that nobody gives a value (22.1.2.6)
+    Coded("22.1.1.7", swapped("#Load ::= #OCTETS load #Load ::= { REPETITION-ENCODING { REPLACE STRUCTURE WITH #Counted ENCODED BY "
+                              f"counted }} }} {counted('sized {< count >}')} sized {{< REFERENCE:r >}} #OCTETS ::= {{ REPETITION-ENCODING {{ "
+                              "REPETITION-SPACE SIZE variable-with-determinant MULTIPLE OF octet DETERMINED BY field-to-be-set USING r } }"),
+          ((b"", "000"), (b"\x01\x02", "010 00000001 00000010")), ((bytes(8), "8 outside the constrained range 0..7"),),
+          (("011 00000001 00000010", "longer than the encoding"),)),
+    Coded("22.1.3.2", swapped("#Load ::= #SEQUENCE-OF { #INT (0..15) } load #Load ::= { ENCODE STRUCTURE { STRUCTURED WITH list } WITH "
+                              "PER-BASIC-UNALIGNED } list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPLACE STRUCTURE WITH #Counted ENCODED BY counted } } "
+                              f"{counted('{ ENCODE STRUCTURE { STRUCTURED WITH some {< count >} } WITH PER-BASIC-UNALIGNED }')} some "
+                              "{< REFERENCE:r >} #REPETITION ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
+                              "MULTIPLE OF repetitions DETERMINED BY field-to-be-set USING r } }"),
+          (([], "000"), ([1, 2, 3], "011 0001 0010 0011")), (([0] * 8, "8 outside"),), (("010 0001", "truncated"),)),
+    # a constructor, with all that is in it
+    Coded("22.1.3.2", swapped("#Load ::= #CONCATENATION { a #INT (0..15), b #BOOL } load #CONCATENATION ::= { REPLACE STRUCTURE WITH #Counted "
+                              f"ENCODED BY counted }} {counted('{ ENCODE STRUCTURE { STRUCTURED WITH long {< count >} } WITH PER-BASIC-UNALIGNED }')} "
+                              "long {< REFERENCE:r >} #CONCATENATION ::= { ENCODING-SPACE SIZE variable-with-determinant USING r }"),
+          (({"a": 5, "b": True}, "101 0101 1"),), (({"a": 5}, "no value is given for it"),),
+          (("110 0101 1 0", "belong to nothing in it"), ("100 0101 1", "truncated"))),
+    Coded("22.1.3.2", swapped("#Load ::= #ALTERNATIVES { a #INT (0..15), b #BOOL } load #ALTERNATIVES ::= { REPLACE STRUCTURE WITH #Counted "
+                              f"ENCODED BY counted }} {counted('{ ENCODE STRUCTURE { STRUCTURED WITH which {< count >} } WITH PER-BASIC-UNALIGNED }')} "
+                              "which {< REFERENCE:r >} #ALTERNATIVES ::= { ALTERNATIVE USING r }"),
+          ((("a", 5), "000 0101"), (("b", True), "001 1")), unread=(("010 1", "there is no alternative 2"),)),
+    # 22.1.1.7 b to e: components, each with its absence
+    Coded("22.1.1.7", replaced("ALL COMPONENTS WITH #Flagged ENCODED BY flagged"),
+          (({"a": 5, "b": 2}, "1 0101 1 010"), ({"a": 5}, "1 0101 0")), (({"b": 2}, "no value is given for it"),),
+          (("0 1 010", "has no value for it"),)),
+    Coded("22.1.1.8", replaced("COMPONENT WITH #Flagged ENCODED BY flagged"), (({"a": 5, "b": 2}, "1 0101 1 010"),)),
+    Coded("22.1.1.7", replaced("OPTIONALS WITH #Flagged ENCODED BY flagged"), (({"a": 5, "b": 2}, "0101 1 010"), ({"a": 5}, "0101 0"))),
+    Coded("22.1.1.7", replaced("NON-OPTIONALS WITH #Marked ENCODED BY marked"),
+          (({"a": 5, "b": 2}, "10 0101 010"), ({"a": 5}, "10 0101"))),
+    Coded("22.1.1.7", replaced("NON-OPTIONALS WITH #Marked ENCODED BY marked AND OPTIONALS WITH #Flagged ENCODED BY flagged"),
+          (({"a": 5, "b": 2}, "10 0101 1 010"), ({"a": 5}, "10 0101 0"))),
+    Coded("22.1.3.4", replaced("OPTIONALS WITH #Marked ENCODED BY marked"), (({"a": 5, "b": 2}, "0101 10 010"),),
+          (({"a": 5}, "is absent, and the structure in its place always has it"),)),
+    # without ENCODED BY, the set encodes the structure (22.1.3.8)
+    Coded("22.1.3.8", swapped("#Load ::= #CONCATENATION { a #INT (0..15), b #BOOL } #Pair {< #E >} ::= #Two { mark #PAD, held #E } #Two ::= "
+                              "#CONCATENATION two #Two ::= { ENCODING-SPACE } load #CONCATENATION ::= { REPLACE COMPONENT WITH #Pair "
+                              "ENCODING-SPACE }", "load | two | mark"), (({"a": 5, "b": True}, "10 0101 10 1"),)),
+    Coded("22.1.3.8", swapped("#Load ::= #CONCATENATION { a #INTEGER (0..15) } #Pair {< #E >} ::= #SEQUENCE { none #NULL, mark #PAD, held #E } "
+                              "load #CONCATENATION ::= { REPLACE COMPONENT WITH #Pair ENCODING-SPACE }", "load | mark"),
+          (({"a": 5}, "10 0101"),)),
+    # 22.1.3.6: one head for each component that is replaced, before them all. A pointer counts from its own start
+    Coded("22.1.3.6", swapped("#Load ::= #CONCATENATION { a #INT (0..15) OPTIONAL-ENCODING #OPTIONAL, c #INT (0..255), b #INT (0..15) "
+                              f"OPTIONAL-ENCODING #OPTIONAL }} {_POINTED}"),
+          (({"a": 5, "b": 3, "c": 255}, "010000 011010 0000 0101 11111111 0000 0011"), ({"c": 1}, "000000 000000 00000001"),
+           ({"b": 3, "c": 1}, "000000 010010 00000001 0000 0011"), ({"a": 9, "c": 1}, "010000 000000 0000 1001 00000001")),
+          unread=(("001011 000000 0000 1001 00000001", "leads backwards"), ("010000 001010 0000 0101 00000001", "leads backwards"),
+                  ("111111 000000 00000001", "ends before it"))),
+    # 22.1.3.3: a component by the object for its optionality
+    Coded("22.1.3.3", swapped("#Load ::= #CONCATENATION { a #INT (0..15) OPTIONAL-ENCODING #Maybe, b #BOOL } #Maybe ::= #OPTIONAL maybe #Maybe "
+                              "::= { REPLACE STRUCTURE WITH #Flagged ENCODED BY flagged } load #CONCATENATION ::= { ENCODING-SPACE }",
+                              "load | maybe"), (({"a": 5, "b": True}, "1 0101 1"), ({"b": True}, "0 1"))),
+    Coded("22.1.3.3", swapped("maybe #OPTIONAL ::= { REPLACE STRUCTURE WITH #Flagged ENCODED BY flagged }", "maybe"),
+          (({"a": 5, "b": 3, "c": False}, "0 1 0101 0011 1 0"), ({"b": 3, "c": True}, "0 0 0011 0"),
+           ({"b": 3}, "0 0 0011 0", {"b": 3, "c": True})), read=(("0 0 0011 1 1", {"b": 3, "c": True}),),
+          types="Load ::= SEQUENCE { a INTEGER (0..15) OPTIONAL, b INTEGER (0..15), c BOOLEAN DEFAULT TRUE, ... }"),
+    # an element deeper in the structure, and the absence of what it is in
+    Coded("22.1.3.5", swapped("#Load ::= #CONCATENATION { a #INT (0..15) OPTIONAL-ENCODING #Maybe, b #BOOL } #Maybe ::= #OPTIONAL maybe #Maybe "
+                              "::= { REPLACE STRUCTURE WITH #Boxed ENCODED BY boxed } load #CONCATENATION ::= { ENCODING-SPACE } "
+                              "#Boxed {< #E >} ::= #CONCATENATION { flag #BOOL, box #Box {< #E >} OPTIONAL-ENCODING #There } "
+                              "#Box {< #E >} ::= #CONCATENATION { none #NUL, held #E, tail #PAD } tail #PAD ::= { ENCODING-SPACE PAD-PATTERN "
+                              "bits:'01'B } boxed {< #E >} #Boxed {< #E >} ::= { ENCODE STRUCTURE { box USE-SET OPTIONAL-ENCODING "
+                              "there {< flag >} STRUCTURED WITH line } WITH { tail } COMPLETED BY PER-BASIC-UNALIGNED }", "load | maybe"),
+          (({"a": 5, "b": True}, "1 0101 01 1"), ({"b": True}, "0 1"))),
+    # structures within structures, and a type within itself
+    Coded("22.1.4", swapped(f"#Load ::= #BOOL inner #BOOL ::= {{ {_MARKED} }} outer {{< #E >}} #Marked {{< #E >}} ::= {{ ENCODE STRUCTURE {{ mark "
+                            "mark, held inner } WITH PER-BASIC-UNALIGNED } load #Load ::= { REPLACE STRUCTURE WITH #Marked ENCODED BY outer }"),
+          ((True, "10 10 1"),)),
+    Coded("22.1.4", swapped("maybe #OPTIONAL ::= { REPLACE STRUCTURE WITH #Flagged ENCODED BY flagged }", "maybe"),
+          (({"n": 1}, "001 0"), ({"n": 1, "next": {"n": 2, "next": {"n": 3}}}, "001 1 010 1 011 0")),
+          types="Load ::= SEQUENCE { n INTEGER (0..7), next Load OPTIONAL }"),
+    # 22.7.2.7: a flag beside each element
+    Coded("22.7.2.7", dock(f"#Load ::= #SEQUENCE-OF {{ #INT (0..15) }} {_LINKED}", "list"),
+          (([7], "0 0111"), ([1, 2, 3], "1 0001 1 0010 0 0011")), (([], "no element with a flag that ends it"),),
+          (("1 0001", "truncated"),)),
+    Coded("22.7.2.7", dock(_LINKED.replace("#CONCATENATION", "#SEQUENCE").replace("#BOOL", "#BOOLEAN"), "list"),
+          (([[1, 2], [3]], "1 1 01 0 10 0 0 11"),), types="Load ::= SEQUENCE OF SEQUENCE OF INTEGER (0..3)"),
+    Coded("22.7.2.7", dock(_LINKED, "list"),
+          (([("n", 1), ("l", [("n", 2), ("n", 3)]), ("n", 0)], "1 0 01 1 1 1 0 10 0 0 11 0 0 00"),),
+          types="Load ::= SEQUENCE OF CHOICE { n INTEGER (0..3), l Load }"),
+    # the tags of a component go with it, those that BER has and those of the text (22.1.3.4)
+    Coded("22.1.3.4", swapped("held {< #E >} #Marked {< #E >} ::= { ENCODE STRUCTURE { mark mark } WITH DER } load #SEQUENCE ::= { REPLACE "
+                              "COMPONENT WITH #Marked ENCODED BY held ENCODING-SPACE }"),
+          (({"a": 5, "b": ("x", True), "c": 7, "d": True}, "10 10000000 00000001 00000101 10 10100001 00000011 10000000 00000001 11111111 "
+            "10 10000010 00000001 00000111 10 10100011 00000011 00000001 00000001 11111111"),),
+          types="Load ::= SEQUENCE { a INTEGER, b CHOICE { x BOOLEAN, y NULL }, c Three, d Nine } Three ::= [APPLICATION 3] INTEGER "
+                "Nine ::= [9] EXPLICIT BOOLEAN"),
+    Coded("22.10.2.4", swapped("#Load ::= #CONCATENATION { a [#TAG(2)] #BOOL, b [#TAG(1)] #INT (0..3) } #Same {< #E >} ::= #E tag #TAG ::= { "
+                               "ENCODING-SPACE SIZE 2 } load #CONCATENATION ::= { REPLACE COMPONENT WITH #Same ENCODING-SPACE CONCATENATION "
+                               "ORDER tag }", "load | tag"), (({"a": True, "b": 2}, "01 10 10 1"),)),
+    # 22.1.1.11: an object exhibits the handle that the one of the structure does
+    Coded("22.1.1.11", swapped("#Load ::= #ALTERNATIVES { a #A, b #B } #A ::= #INT (0..15) #B ::= #BOOL one {< #E >} #Marked {< #E >} ::= { ENCODE "
+                               "STRUCTURE { mark first STRUCTURED WITH one-line } WITH PER-BASIC-UNALIGNED } two {< #E >} #Marked {< #E >} ::= { "
+                               "ENCODE STRUCTURE { mark mark STRUCTURED WITH two-line } WITH PER-BASIC-UNALIGNED } first #PAD ::= { "
+                               "ENCODING-SPACE SIZE 2 PAD-PATTERN bits:'01'B } one-line #CONCATENATION ::= { ENCODING-SPACE EXHIBITS HANDLE "
+                               "\"kind\" AT { 0..1 } AS bits:'01'B } two-line #CONCATENATION ::= { ENCODING-SPACE EXHIBITS HANDLE \"kind\" AT "
+                               "{ 0..1 } AS bits:'10'B } a #A ::= { ENCODING { REPLACE STRUCTURE WITH #Marked ENCODED BY one } } b #B ::= { "
+                               "REPLACE STRUCTURE WITH #Marked ENCODED BY two } load #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle "
+                               "HANDLE \"kind\" }", "load | a | b"),
+          ((("a", 9), "01 1001"), (("b", True), "10 1")), unread=(("11 1001", "no handle tells its alternative"),)),
+)  # fmt: skip
+
+
+def swap(structure: str) -> str:
+    """A boolean with `structure` in its place, whose parameter is #E."""
+    return dock(f"#Load ::= #BOOL #Other {{< #E >}} ::= {structure} other {{< #E >}} #Other {{< #E >}} ::= {{ ENCODE STRUCTURE {{ }} WITH "
+                "PER-BASIC-UNALIGNED } load #Load ::= { REPLACE STRUCTURE WITH #Other ENCODED BY other }", "load")  # fmt: skip
+
 
 UNPLANNED = (
     # 13.2: no object, or none that ends
-    Unplanned("13.2.10.8", dock("#Load ::= #CONCATENATION { p #PAD } n #NUL ::= { ENCODING-SPACE }", "n"), "#Load.p: "),
+    Unplanned("13.2.10.8", plain("#CONCATENATION { p #PAD } n #NUL ::= { ENCODING-SPACE }"), "#Load.p: "),
     Unplanned("13.2.10.8", dock("#Load ::= #BOOL n #NUL ::= { ENCODING-SPACE }", "n", ""), "#Load: "),
     Unplanned("17.1.4", dock("#Load ::= #BOOL load #Load ::= { ENCODE WITH Dock }", "load"), "encodes it by itself, without an end"),
     Unplanned("17.1.4", dock("#Load ::= #CONCATENATION { a #BOOL } load #Load ::= { ENCODE WITH Other } Other #ENCODINGS ::= { "
                              "other } other #Load ::= { ENCODE WITH Dock }", "load"), "encodes it by itself, without an end"),
     # 18.2.5: what the built-in sets have for the simple classes
-    Unplanned("18.2.5.1", dock("#Load ::= #INT (0..MAX)", "n") + " n #NUL ::= { ENCODING-SPACE }", "#INT has not both bounds"),
-    Unplanned("18.2.5.3", dock("#Load ::= #OCTETS (SIZE (1..2))", "n") + " n #NUL ::= { ENCODING-SPACE }", "has not a single size"),
+    Unplanned("18.2.5.1", plain("#INT (0..MAX)") + " n #NUL ::= { ENCODING-SPACE }", "#INT has not both bounds"),
+    Unplanned("18.2.5.3", plain("#OCTETS (SIZE (1..2))") + " n #NUL ::= { ENCODING-SPACE }", "has not a single size"),
     Unplanned("18.2.5.4", dock(f"#Load ::= #CONCATENATION {{ a #BOOL {_MAY} }} #There ::= #OPTIONAL", "n") +
               " n #NUL ::= { ENCODING-SPACE }", "no encoding for an optional component of a #CONCATENATION"),
     Unplanned("18.2.4", dock("#Load ::= [#TAG(1)] #Item #Item ::= #INT i #Item ::= { ENCODING { ENCODING-SPACE SIZE 4 } }", "i",
@@ -667,7 +850,52 @@ UNPLANNED = (
     Unplanned("22.10.2.4", dock("#Load ::= #CONCATENATION { a [#TAG(1)] #BOOL, b #BOOL } line #CONCATENATION ::= { "
                                 "ENCODING-SPACE CONCATENATION ORDER tag }", "line"), "does not start with a tag"),
     Unplanned("22.10.2.7", dock(f"#Load ::= #CONCATENATION {{ a #BOOL {_MAY} }} #There ::= #OPTIONAL line #CONCATENATION ::= {{ "
-                                "ALIGNED TO octet ENCODING-SPACE }", "line"), "none of its components is always there"),
+                                "ALIGNED TO octet ENCODING-SPACE } there #There ::= { PRESENCE DETERMINED BY container USING OUTER }",
+                                "line | there"), "none of its components is always there"),
+    Unplanned("18.2.3", plain("#CHOICE { a #BOOL, b #INT (0..7) }"), "have not each one of its own"),
+    Unplanned("18.2.3", plain("#CHOICE { a #A, b #INTEGER } #A ::= #INTEGER"), "have not each one of its own"),
+    # 22.1: replacement
+    Unplanned("22.1.2.3", swap("#CONCATENATION { a #NUL }"), "has to be one of its components"),
+    Unplanned("22.1.2.3", swap("#CONCATENATION { a #E, b #E }"), "has to be one of its components"),
+    Unplanned("22.1.2.3", swap("#CONCATENATION { a #ALTERNATIVES { b #E, c #NUL } }"), "has to be one of its components"),
+    Unplanned("22.1.2.3", swap("#CONCATENATION { a #REPETITION { #E } }"), "has to be one of its components"),
+    Unplanned("22.1.3.1", swapped(f"#Load ::= [#TAG(1)] #BOOL tag #TAG ::= {{ {_MARKED} }}", "tag"), "in the place of a tag"),
+    Unplanned("17.5.4", swapped("#Load ::= #CONCATENATION { a #BOOL } two #BOOL ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'11'B "
+                                "FALSE-PATTERN bits:'00'B } all #CONCATENATION ::= { REPLACE COMPONENT WITH #Marked ENCODED BY marked "
+                                "ENCODING-SPACE } load #Load ::= { ENCODE STRUCTURE { a two STRUCTURED WITH all } }"),
+              "its components have encodings here"),
+    Unplanned("17.5.4", swapped(f"#Load ::= #CONCATENATION {{ a #BOOL }} whole #CONCATENATION ::= {{ {_MARKED} }} load #Load ::= {{ ENCODE "
+                                "STRUCTURE { a USE-SET STRUCTURED WITH whole } WITH PER-BASIC-UNALIGNED }"),
+              "its components have encodings here"),
+    Unplanned("17.5.4", swapped("#Load ::= #SEQUENCE-OF { a #BOOL } list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPLACE COMPONENT WITH #Marked "
+                                "ENCODED BY marked REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY container USING OUTER } } load "
+                                "#Load ::= { ENCODE STRUCTURE { a USE-SET STRUCTURED WITH list } WITH PER-BASIC-UNALIGNED }"),
+              "its components have encodings here"),
+    Unplanned("22.1.3.6", swapped("#Load ::= #SEQUENCE-OF { #BOOL } #Head ::= #INT (0..3) one {< #E, REFERENCE:r >} #Marked {< #E >} ::= { ENCODE "
+                                  "STRUCTURE { mark mark } WITH PER-BASIC-UNALIGNED } list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPLACE "
+                                  "COMPONENT WITH #Marked ENCODED BY one INSERT AT HEAD #Head REPETITION-SPACE SIZE "
+                                  "variable-with-determinant DETERMINED BY container USING OUTER } }", "list"),
+              "inserts at the head of a concatenation alone"),
+    Unplanned("22.1.3.6", swapped(f"#Load ::= #CONCATENATION {{ a [#TAG(1)] #BOOL {_MAY} }} "
+                                  f"{_POINTED.replace('ENCODING-SPACE }', 'ENCODING-SPACE CONCATENATION ORDER tag }')}"),
+              "only where the components stand in the order of the text"),
+    Unplanned("22.1.3.7", swapped("#Load ::= #BOOL inner #BOOL ::= { REPLACE STRUCTURE WITH #Marked ENCODED BY marked-by } outer {< #E >} "
+                                  "#Marked {< #E >} ::= { ENCODE STRUCTURE { mark mark, held inner STRUCTURED WITH line } } load #Load ::= { "
+                                  "REPLACE STRUCTURE WITH #Marked ENCODED BY outer }"), "#Load.held: no set is applied here"),
+    Unplanned("17.1.4", swapped("#Load ::= #CONCATENATION { a #BOOL } load #CONCATENATION ::= { REPLACE STRUCTURE WITH #Marked ENCODED BY "
+                                "marked-by }"), "its encoding is defined by itself"),
+    Unplanned("17.1.4", swapped("#Load ::= #CONCATENATION { a #BOOL } load #CONCATENATION ::= { REPLACE COMPONENT WITH #Marked ENCODING-SPACE }",
+                                "load | mark"), "64 deep: a definition without an end"),
+    Unplanned("22.1.3", swapped(f"#Load ::= #CONCATENATION {{ a #A, v #Item }} #A ::= #CONCATENATION {{ n #INT (0..7) }} #Item ::= #INT a #A ::= "
+                                f"{{ ENCODE STRUCTURE {{ STRUCTURED WITH whole }} WITH PER-BASIC-UNALIGNED }} whole #CONCATENATION ::= {{ {_MARKED} }} "
+                                "item {< REFERENCE:r >} #Item ::= { ENCODING { ENCODING-SPACE SIZE variable-with-determinant USING r } } load "
+                                "#Load ::= { ENCODE STRUCTURE { a a, v item {< a.n >} } WITH PER-BASIC-UNALIGNED }"),
+              "a reference leads into it, where another structure stands"),
+    Unplanned("23.11.3.2", swapped(f"#Load ::= #CONCATENATION {{ a #BOOL {_MAY} }} two #BOOL ::= {{ ENCODING-SPACE }} may #There ::= {{ REPLACE "
+                                   "STRUCTURE WITH #Flagged ENCODED BY flagged } load #Load ::= { ENCODE STRUCTURE { a two OPTIONAL-ENCODING may "
+                                   "STRUCTURED WITH line } WITH PER-BASIC-UNALIGNED }"), "an object is given for it"),
+    Unplanned("19.7", swapped("maybe #OPTIONAL ::= { REPLACE STRUCTURE WITH #Flagged ENCODED BY flagged }", "maybe"),
+              "PER tells the presence of an extension addition itself", types="Load ::= SEQUENCE { a NULL, ..., b BOOLEAN OPTIONAL }"),
     # 13.2.12, 22.9: handles
     Unplanned("13.2.12", dock("#Load ::= #ALTERNATIVES { a #A, b #BOOL } "
                               f"{_KINDS} load #ALTERNATIVES ::= {{ ALTERNATIVE DETERMINED BY handle HANDLE \"kind\" }}",

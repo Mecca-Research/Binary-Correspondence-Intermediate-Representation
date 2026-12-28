@@ -23,6 +23,7 @@ _TABLES = (
     rows.WHOLES,
     rows.TYPES,
     rows.OPENED,
+    rows.SWAPS,
 )
 
 

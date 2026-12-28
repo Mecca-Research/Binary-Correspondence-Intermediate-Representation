@@ -22,7 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import cer, per
-from .codec import Strictness
+from .admit import _Walk
+from .codec import NULL, Strictness
 from .constraints import Size, ValueRange
 from .der import require_der
 from .ecn_codec import (
@@ -43,6 +44,7 @@ from .ecn_codec import (
 )
 from .ecn_generated import _CLASS_OF, _PDV_UNIVERSAL
 from .ecn_notation import EcnError, Range
+from .ecn_structure import MAX_CHAIN
 from .ecn_transforms import bits_of, octets_of
 from .pdv import _BY_UNIVERSAL
 from .per import BitReader, BitWriter, PerRules, PerVariant
@@ -166,25 +168,52 @@ class Corresponding:
         called, registry = f"{at.cls}", {}
         self._made[id(at)] = Reference(called, registry)
         self._kept.append(at)
-        kind = registry[called] = self._constructed(at, deep + 1)
+        kind = registry[called] = self._constructed(at, lambda node: self.of(node, deep + 1))
         self._made[id(at)] = kind
         return kind
 
-    def _constructed(self, at, deep: int):
+    def opened(self, at):
+        """The type of a constructor whose parts the set may leave to other objects. All that counts of what they are is
+        their tags, where these give an order."""
+        return at.kind if at.kind is not None else self._constructed(at, self._leading)
+
+    def _constructed(self, at, tell):
+        """The type of a constructor, `tell` saying the type of a part and the number of the tag before it."""
         if at.cls.name in ("#SEQUENCE-OF", "#SET-OF"):
-            element, _ = self.of(at.parts[0].node, deep)
+            element, _ = tell(at.parts[0].node)
             limits = None if at.size is None else Size(_limited(at.size))
             made = SequenceOf if at.cls.name == "#SEQUENCE-OF" else SetOf
             return made(element, constraint=limits)
         parts = []
         for part in at.parts:
-            kind, number = self.of(part.node, deep)
+            kind, number = tell(part.node)
             there = part.optional is not None
             parts.append(Component(part.name, kind, tag=number, optional=there))
         if at.cls.name == "#SEQUENCE":
             return Sequence(tuple(parts))
         self._ordered(at, parts)
         return Set(tuple(parts)) if at.cls.name == "#SET" else Choice(tuple(parts))
+
+    @staticmethod
+    def _leading(node):
+        """A type with the universal tag of what the names of a place lead to, or one without any, and the number of
+        the tag before it."""
+        for _ in range(MAX_CHAIN):
+            if node.element is not None:  # any type that a tag can stand before
+                return primitive_type("#NULL"), node.number
+            if node.kind is not None:
+                return node.kind, None
+            name = node.cls.name if node.cls.builtin else ""
+            if name in ("#SEQUENCE", "#SEQUENCE-OF"):
+                return Sequence(()), None
+            if name in ("#SET", "#SET-OF"):
+                return Set(()), None
+            if name in _UNIVERSAL or name in _PDV_UNIVERSAL or name == "#EXTERNAL":
+                return primitive_type(name), None
+            node = node.beneath() if node.parts is None else None
+            if node is None:
+                break
+        return OpenType(), None
 
     @staticmethod
     def _ordered(at, parts) -> None:
@@ -211,19 +240,46 @@ class Leaf(Op):
     opened: Op | None = None
     #: Whether its values have octets of others in them.
     holds: bool = False
+    #: Whether its bounds are those of classes, to which nothing but this holds a value where the rules do not see them.
+    bounded: bool = False
+
+    @property
+    def carries(self) -> bool:
+        return self._empty() is MISSING
+
+    def _empty(self):
+        """The value that nobody has to give: that of a null, and a structure's before its parts have theirs."""
+        if isinstance(self.kind, (Sequence, Set)):
+            return {}
+        null = isinstance(self.kind, Primitive) and self.kind.universal == Universal.NULL
+        return NULL if null else MISSING
 
     def beneath(self, i: int) -> tuple[Op, ...]:
         return self.opened.beneath(i)
 
     def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+        if value is MISSING:
+            value = self._empty()
         if self.opened is not None:
             return self.opened.encode(run, value, pos, way, spot)
-        return self._written(value, pos)
+        bits = self._written(value, pos)
+        self._hold(value)
+        return bits
 
     def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
         if self.opened is not None:
             return self.opened.decode(run, pos, end, way, spot)
-        return self._read(run, pos, end)
+        value, after = self._read(run, pos, end)
+        self._hold(value)
+        return value, after
+
+    def _hold(self, value) -> None:
+        """A value to the bounds of its classes."""
+        if self.bounded:
+            walk = _Walk(DER)
+            walk.check(self.kind, value, "", None)
+            if walk.out:
+                raise EcnError(f"{self.name}: {walk.out[0][0].removeprefix('<root>: ')}")
 
     def _shown(self, value, rule: Carrier):
         """A value that a decoder of `rule` gave, a whole message, with the octets of BER in it."""

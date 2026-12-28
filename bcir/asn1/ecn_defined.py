@@ -191,10 +191,13 @@ class Swap:
         home, one = self.structure
         return home.made(one, {one.parameters[0].name: cls})
 
-    def encoded(self, cls: Cls, encodings: Encodings, head: Reference | None) -> Obj | None:
+    @property
+    def asks(self) -> bool:
+        """Whether the object has the set that is applied for a parameter (22.1.2.5)."""
+        return any(p.governor == "ENCODINGS" for p in self.encoding[1].parameters)
+
+    def encoded(self, cls: Cls, encodings: Encodings | None, head: Reference | None) -> Obj:
         """The object for that structure (22.1.3.7)."""
-        if self.encoding is None:
-            return None
         home, one = self.encoding
         given = {None: cls, "ENCODINGS": encodings, "REFERENCE": head}
         return home.made(one, {p.name: given[p.governor] for p in one.parameters})

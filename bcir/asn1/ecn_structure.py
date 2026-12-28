@@ -173,6 +173,12 @@ class Node:
             contents=self._shared(2),
         )
 
+    def typed(self, kind) -> Node:
+        """This place with the values of another type, `kind`."""
+        out = self.at(self.cls)
+        out.kind = kind
+        return out
+
     def leads(self, cls: Cls) -> Node | None:
         """This place where de-referencing (13.2.10.7) has brought it to the class `cls`, None where it never does."""
         node = self
