@@ -852,6 +852,15 @@ class DerEmitter(_Emitter):
                 f"  if (!P_{k.kind}_ok(&{lv})) return P_E_VALUE;\n  {{\n    uint8_t {c}[{at}];\n{digits}"
                 f"    st = P_der_bytes(w, {lit}, {n}u, {c}, {at}u);\n" + done + "  }\n"
             )
+        if k.kind == "duration":  # 8.26.5: primitive, its notation without the `P`
+            d, size = self.t(), self.t()
+            return (
+                f"  {{\n    P_duration {d};\n    size_t {size};\n    st = P_duration_held(&{lv}, &{d});\n  "
+                + done
+                + f"    {size} = P_duration_size(&{d});\n    st = P_der_head(w, {lit}, {n}u, {size});\n  "
+                + done
+                + f"    P_NEED(w, {size});\n    P_duration_put(&{d}, w->p);\n    w->p += {size};\n  }}\n"
+            )
         nonnull = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
         if k.kind == "octvar":
             check = self._size_check(k, lv, "P_E_VALUE")
@@ -1074,6 +1083,11 @@ class DerEmitter(_Emitter):
             return (
                 f"  if ({cur}.constructed || {cur}.content_len != {at}u || !P_digits({cur}.content, {at}u))"
                 f" return P_E_MALFORMED;\n{numbers}  if (!P_{k.kind}_ok(&{lv})) return P_E_MALFORMED;\n"
+            )
+        if k.kind == "duration":  # 8.26.5: primitive; each spelling that BER has
+            return (
+                f"  if ({cur}.constructed) return P_E_MALFORMED;\n"
+                f"  st = P_duration_get({cur}.content, {cur}.content_len, &{lv});\n" + done
             )
         if k.kind == "oid":  # 8.19 to 8.22: primitive; viewed in the input once checked
             return (

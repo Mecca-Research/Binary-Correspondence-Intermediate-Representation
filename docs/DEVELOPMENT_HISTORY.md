@@ -289,6 +289,17 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C has DURATION, and with it each type of X.680 but TIME**
+  (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_cgen_duration.py`).
+  - A struct says which elements there are, their numbers, and how many digits a fraction has and which. One value has
+    one encoding: a zero element that is not the last is written by no rule, and read by none but BER, whose other
+    notations are read as well, a comma for the stop among them. Two structs are one value where they have one encoding,
+    which a DEFAULT asks too. What X.680 38.4.4 has not is refused both ways: weeks beside another element, no element,
+    a fraction of more digits than it says.
+  - The numbers of the C end at 2^63 - 1 by every rule, and a notation at 4,300 characters, as on the oracle. Past
+    either the status is `P_E_LIMIT`.
+  - **Faults.** `cgen-duration.json` (26), all RED.
+
 - **2026-12-28 — IF-4: the generated C has DATE, TIME-OF-DAY and DATE-TIME** (`bcir/asn1/{cgen,cgen_der}.py`,
   `bcir/tests/test_asn1_cgen_times.py`).
   - Each is a struct of its numbers. PER and OER send them as the small numbers of X.691 32.2 to 32.4 and X.696 29.2 and

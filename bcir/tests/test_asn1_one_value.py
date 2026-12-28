@@ -384,6 +384,7 @@ _DEFAULTS = (
     ("OBJECT IDENTIFIER DEFAULT {1 2 300}", (Oid((1, 2, 300)),), (Oid((1, 2, 301)), Oid((1, 2)))),
     ('UTCTime DEFAULT "261228000000Z"', ("261228000000Z",), ("261228000001Z",)),
     ('TIME-OF-DAY DEFAULT "24:00:00"', ("24:00:00",), ("00:00:00",)),
+    ('DURATION DEFAULT "P1Y0M2,50D"', ("P1Y2.50D", "P1Y0M2,50D"), ("P1Y2.5D", "P2.50D", "P1Y2D", "P1Y2M0.50D")),
 )  # fmt: skip
 _CANONICAL = ("der", "uper", "aper", "coer")
 #: Where a component stands: a type that has it among others, the values that these have, and what is written without it.

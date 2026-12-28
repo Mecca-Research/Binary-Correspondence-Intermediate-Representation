@@ -31,10 +31,12 @@ from __future__ import annotations
 import contextlib
 import os
 import random
+import re
 import shutil
 import subprocess
 import tempfile
 from collections import Counter
+from typing import NamedTuple
 
 from bcir.asn1 import tool
 from bcir.asn1.admit import violations
@@ -124,6 +126,12 @@ int main(void) {
   return ferror(stdin) || ferror(stdout) ? 3 : 0;
 }
 """
+
+
+class Given(NamedTuple):
+    """A value for `Codecs` that no notation has: C's initializer of its struct."""
+
+    init: str
 
 
 class Codecs:
@@ -247,14 +255,17 @@ class Codecs:
         )
         rows = ", ".join(f"p{i}" if i in asked else "NULL" for i in each)
         out.append(f"static unsigned long long (*const PROBES[])(const void *) = {{{rows}}};\n")
-        writer, decls = ValueWriter(model, self.rules[0]), ""
+        writer, given, decls = ValueWriter(model, self.rules[0]), "", ""
         for i, (root, value) in enumerate(values):
-            decls = writer.define(f"value{i}", root, value)
+            if isinstance(value, Given):
+                given += f"static const t_{model.root_type(root).cname} value{i} = {value.init};\n"
+            else:
+                decls = writer.define(f"value{i}", root, value)
         rows = ", ".join(
             f"{{{self.roots.index(root)}u, &value{i}}}" for i, (root, _) in enumerate(values)
         )
         out.append(
-            f"{decls}static const struct {{ unsigned root; const void *value; }} VALUES[] = "
+            f"{decls}{given}static const struct {{ unsigned root; const void *value; }} VALUES[] = "
             f"{{{rows or '{0u, NULL}'}}};\n"
         )
         return "".join(out) + _MAIN.replace("P_arena", "t_arena")
@@ -334,12 +345,14 @@ def _written(kind, value, reading: str, writing: str) -> str:
 
 
 def _past_64_bits(value) -> bool:
-    """Whether a number in `value` is past what a C integer holds; one in what an open type was read as is not in
-    question, since that stays octets then."""
+    """Whether a number in `value`, one in a DURATION's notation as well, is past what a C integer holds; one in what an
+    open type was read as is not in question, since that stays octets then."""
     if isinstance(value, dict):
         return any(_past_64_bits(v) for k, v in value.items() if not k.endswith(RESOLVED_SUFFIX))
     if isinstance(value, (list, tuple)):
         return any(map(_past_64_bits, value))
+    if isinstance(value, str) and re.fullmatch("P[0-9YMWDTHS.,]+", value):
+        return any(int(number) >> 63 for number in re.findall("[0-9]+", value))
     return isinstance(value, int) and not -(1 << 63) <= value < 1 << 63
 
 
