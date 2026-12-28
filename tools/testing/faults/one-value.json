@@ -1,0 +1,235 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_one_value:_CC",
+  "bcir.tests.test_asn1_one_value:test_named_bits_have_the_fewest_0_bits_behind_them",
+  "bcir.tests.test_asn1_one_value:test_only_a_reader_of_all_senders_takes_more_0_bits",
+  "bcir.tests.test_asn1_one_value:test_a_version_reads_the_named_bits_that_another_sends",
+  "bcir.tests.test_asn1_one_value:test_every_version_reads_what_every_other_sends",
+  "bcir.tests.test_asn1_one_value:test_the_named_bits_of_another_version_have_their_place_in_a_set",
+  "bcir.tests.test_asn1_one_value:test_a_bit_string_without_names_keeps_every_bit",
+  "bcir.tests.test_asn1_one_value:test_a_value_is_its_default_whichever_way_it_is_written_down",
+  "bcir.tests.test_asn1_one_value:test_an_addition_at_its_default_is_not_there_either"
+ ],
+ "faults": [
+  {
+   "label": "SA1 DER writes the 0 bits at the end of named bits",
+   "expects": "test_named_bits_have_the_fewest_0_bits_behind_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "            value = trimmed_bits(value)  # X.690 11.2.2\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "SA2 DER reads 0 bits at the end of named bits",
+   "expects": "test_only_a_reader_of_all_senders_takes_more_0_bits",
+   "path": "bcir/asn1/schema.py",
+   "old": "            if strictness is Strictness.DER and trimmed_bits(value) != value:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SA3 PER writes as many 0 bits as the caller has",
+   "expects": "test_named_bits_have_the_fewest_0_bits_behind_them",
+   "path": "bcir/asn1/per.py",
+   "old": "    value = settled_bits(kind, value)\n",
+   "new": ""
+  },
+  {
+   "label": "SA4 the 0 bits at the end of a string without names are taken away",
+   "expects": "test_a_bit_string_without_names_keeps_every_bit",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not (kind.named_bits and isinstance(value, BitString)) or padding_set(value):\n",
+   "new": "    if not isinstance(value, BitString) or padding_set(value):\n"
+  },
+  {
+   "label": "SA5 CANONICAL-PER reads any number of 0 bits",
+   "expects": "test_only_a_reader_of_all_senders_takes_more_0_bits",
+   "path": "bcir/asn1/per.py",
+   "old": "    if rules is PerRules.CANONICAL:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER",
+   "new": "    if False:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER"
+  },
+  {
+   "label": "SA6 BASIC-PER reads the fewest 0 bits alone",
+   "expects": "test_only_a_reader_of_all_senders_takes_more_0_bits",
+   "path": "bcir/asn1/per.py",
+   "old": "    if rules is PerRules.CANONICAL:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER",
+   "new": "    if True:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER"
+  },
+  {
+   "label": "SA7 a size between two of the type's is read as it came",
+   "expects": "test_only_a_reader_of_all_senders_takes_more_0_bits",
+   "path": "bcir/asn1/per.py",
+   "old": "    if not _size_bounds(kind)[2]:\n        return False\n    sent, needed",
+   "new": "    sent, needed"
+  },
+  {
+   "label": "SA8 PER reads the bits of no other version of a type",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/per.py",
+   "old": "    if settled == value or _of_a_version(kind, value):\n",
+   "new": "    if settled == value:\n"
+  },
+  {
+   "label": "SA9 PER reads bits that no version of a type sends",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/per.py",
+   "old": "    if not _size_bounds(kind)[2]:\n        return False\n    sent, needed",
+   "new": "    return _size_bounds(kind)[2]\n    sent, needed"
+  },
+  {
+   "label": "SA10 an addition of ours is taken to say that its sender has the others",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/per.py",
+   "old": "        runs = size_ranges(kind.constraint, additions=False)\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "SA11 a later version is not taken to have our additions",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/per.py",
+   "old": "    runs = size_ranges(kind.constraint)\n    if any(low <= sent",
+   "new": "    runs = size_ranges(kind.constraint, additions=False)\n    if any(low <= sent"
+  },
+  {
+   "label": "SA12 what another version sent is had in our own fewest bits",
+   "expects": "test_every_version_reads_what_every_other_sends",
+   "path": "bcir/asn1/per.py",
+   "old": "    if settled == value or _of_a_version(kind, value):\n        return value\n",
+   "new": "    if settled == value or _of_a_version(kind, value):\n        return settled\n"
+  },
+  {
+   "label": "SA13 the smallest size is an addition's where the root has one",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    for low, high in size_ranges(constraint):\n        if high is None or high >= count:\n",
+   "new": "    for low, high in sorted(size_ranges(constraint), key=lambda run: run[0]):\n        if high is None or high >= count:\n"
+  },
+  {
+   "label": "SA14 the C writes as many 0 bits as the caller has",
+   "expects": "test_named_bits_have_the_fewest_0_bits_behind_them",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            + f\"    {s}.n = P_bits_trim({lv}.p, {lv}.n);\\n\"\n",
+   "new": "            + f\"    {s}.n = {lv}.n;\\n\"\n"
+  },
+  {
+   "label": "SA15 the C writes named bits in fewer than the SIZE has",
+   "expects": "test_named_bits_have_the_fewest_0_bits_behind_them",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return f\"  if ({n} < {low}u) {n} = {low}u;\\n\" if low else \"\"\n",
+   "new": "        return \"\"\n"
+  },
+  {
+   "label": "SA16 the C reads any number of 0 bits by a canonical rule",
+   "expects": "test_only_a_reader_of_all_senders_takes_more_0_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            + f\"    if ({t} != {lv}.n) {other}\\n\"\n",
+   "new": "            + f\"    if (0) {other}\\n\"\n"
+  },
+  {
+   "label": "SA17 the C reads the fewest 0 bits alone by BASIC-PER",
+   "expects": "test_only_a_reader_of_all_senders_takes_more_0_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                \"{\\n      if (!rin->basic) return P_E_MALFORMED;\\n\"\n",
+   "new": "                \"{\\n      if (rin != NULL) return P_E_MALFORMED;\\n\"\n"
+  },
+  {
+   "label": "SA18 the C has the number of 0 bits that came by BASIC-PER",
+   "expects": "test_only_a_reader_of_all_senders_takes_more_0_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"      st = P_bits_resize(a, &{lv}, {t});\\n      if (st != P_OK) return st;\\n    }}\"\n",
+   "new": "                \"    }\"\n"
+  },
+  {
+   "label": "SA19 the C reads the bits of no other version of a type",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self.per and _size_bounds(k.asn1)[2]:\n            return self._versions_check(k, lv)\n",
+   "new": ""
+  },
+  {
+   "label": "SA20 the C reads bits that no version of a type sends",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            return self._versions_check(k, lv)\n",
+   "new": "            return \"\"\n"
+  },
+  {
+   "label": "SA21 the C takes an addition of ours to say that its sender has the others",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            out += f\"  if (!({ours})) {{\\n{_indent(fewer_of(more))}  }}\\n\"\n",
+   "new": "            out += fewer_of(more)\n"
+  },
+  {
+   "label": "SA22 the C does not take a later version to have our additions",
+   "expects": "test_a_version_reads_the_named_bits_that_another_sends",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if more:  # a size that is none of ours is of a later version, and that has all of ours\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SA23 the C has the bits that no version sends as they came by BASIC-PER",
+   "expects": "test_every_version_reads_what_every_other_sends",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                + f\"    st = P_bits_resize(a, &{lv}, {s});\\n    if (st != P_OK) return st;\\n  }}\"\n",
+   "new": "                + \"  }\"\n"
+  },
+  {
+   "label": "SA24 the elements of a set are placed by the encodings that our own version has",
+   "expects": "test_the_named_bits_of_another_version_have_their_place_in_a_set",
+   "path": "bcir/asn1/per.py",
+   "old": "                encodings.append(reader.octets_since(before))\n",
+   "new": "                encodings.append(encode_per(kind.element, out[-1], variant=reader.variant))\n"
+  },
+  {
+   "label": "SA25 a DEFAULT is told by Python's comparison",
+   "expects": "test_a_value_is_its_default_whichever_way_it_is_written_down",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if type(value) is type(default) and isinstance(value, (bool, int, str, bytes)):\n",
+   "new": "    if type(value) is type(default):\n"
+  },
+  {
+   "label": "SA26 PER sends an addition at its DEFAULT",
+   "expects": "test_an_addition_at_its_default_is_not_there_either",
+   "path": "bcir/asn1/per.py",
+   "old": "    if comp.has_default and (rules is PerRules.CANONICAL or not _is_composite(comp.type)):\n",
+   "new": "    if comp.has_default and not comp.extension and (rules is PerRules.CANONICAL or not _is_composite(comp.type)):\n"
+  },
+  {
+   "label": "SA27 the C reads an addition at its DEFAULT",
+   "expects": "test_an_addition_at_its_default_is_not_there_either",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if m.default:\n                return self._dec_default(m)\n",
+   "new": "            if m.default:\n                return self._dec_member(m, f\"v->{m.field}\")\n"
+  },
+  {
+   "label": "SA28 the C tells a DEFAULT of named bits by every bit",
+   "expects": "test_a_value_is_its_default_whichever_way_it_is_written_down",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  an = P_bits_trim(a, an);\n  bn = P_bits_trim(b, bn);\n",
+   "new": ""
+  },
+  {
+   "label": "SA29 the C compares a SET OF in its order",
+   "expects": "test_a_value_is_its_default_whichever_way_it_is_written_down",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                + (\"break;\\n\" if c.setof else \"return 0;\\n\")\n",
+   "new": "                + \"return 0;\\n\"\n"
+  },
+  {
+   "label": "SA30 the C compares two REALs as numbers",
+   "expects": "test_a_value_is_its_default_whichever_way_it_is_written_down",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return a != a ? b != b : memcmp(&a, &b, sizeof a) == 0;\n",
+   "new": "  return a == b;\n"
+  },
+  {
+   "label": "SA31 the C compares two CHOICEs by the alternative alone",
+   "expects": "test_a_value_is_its_default_whichever_way_it_is_written_down",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                body.append(f\"  case {i}u: return {cond or '1'};\\n\")\n",
+   "new": "                body.append(f\"  case {i}u: return ({cond or '1'}) | 1;\\n\")\n"
+  }
+ ]
+}

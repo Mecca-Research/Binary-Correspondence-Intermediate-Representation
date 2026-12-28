@@ -4090,7 +4090,11 @@ class _Emitter:
         """C true when `count` lies in `k`'s SIZE root (`per._size_inside`)."""
         from .per import _size_root
 
-        low, high = _size_root(k.asn1)
+        return self._within(_size_root(k.asn1), count)
+
+    def _within(self, ends: tuple, count: str) -> str:
+        """C true when `count` lies within `ends`."""
+        low, high = ends
         if _no_value(low, high):
             return "0"
         tests = ([f"{count} >= {low}u"] if low else []) + (
@@ -6005,11 +6009,15 @@ class _Emitter:
 
     def _settled_check(self, k: CType, lv: str, runs: tuple) -> str:
         """A canonical decoder reads that one size of `runs` and no other. One of BASIC-PER reads the others too,
-        as the one value. What the caller has is of the type's own sizes, whatever was sent."""
+        as the one value. What the caller has is of the type's own sizes, whatever was sent, but for what another
+        version of the type sends in PER (`_versions_check`)."""
         from .per import _size_bounds
 
-        fixed = len(runs) == 1 and runs[0][0] == runs[0][1] and not _size_bounds(k.asn1)[2]
-        if fixed or not k.asn1.named_bits:  # one size, and it was read
+        if not k.asn1.named_bits:
+            return ""
+        if self.per and _size_bounds(k.asn1)[2]:
+            return self._versions_check(k, lv)
+        if len(runs) == 1 and runs[0][0] == runs[0][1]:  # one size, and it was read
             return ""
         t = self.t()
         other = "return P_E_MALFORMED;"
@@ -6026,6 +6034,43 @@ class _Emitter:
             + _indent(sent)
             + f"    if ({t} != {lv}.n) {other}\n"
             + ("" if own == sent else _indent(own))
+            + "  }\n"
+        )
+
+    def _versions_check(self, k: CType, lv: str) -> str:
+        """The same of a SIZE with a marker in PER, by `per._of_a_version`: the least size of the sender's version, whose
+        additions may be others than ours. The caller has the bits that came where a version sends them."""
+        from .constraints import size_ranges
+
+        root = size_ranges(k.asn1.constraint, additions=False)
+        more = size_ranges(k.asn1.constraint)[len(root) :]
+        if not (root or more):
+            return ""
+        need, s, fewer = self.t(), self.t(), self.t()
+
+        def fewer_of(runs: tuple) -> str:
+            tops = [high for _, high in runs]
+            held = "" if None in tops else f"{need} <= {max(tops)}u && "
+            return (
+                f"  {s} = {need};\n{_least_size(runs, s)}  if ({held}{s} < {lv}.n) {fewer} = 1;\n"
+            )
+
+        out = fewer_of(root) if root else ""
+        if more:  # a size that is none of ours is of a later version, and that has all of ours
+            ours = " || ".join(f"({self._within(run, f'{lv}.n')})" for run in (*root, *more))
+            out += f"  if (!({ours})) {{\n{_indent(fewer_of(more))}  }}\n"
+        other = "return P_E_MALFORMED;"
+        if self.basic:
+            other = (
+                f"{{\n    if (!rin->basic) return P_E_MALFORMED;\n    {s} = {need};\n"
+                + _indent(_least_size((*root, *more), s))
+                + f"    st = P_bits_resize(a, &{lv}, {s});\n    if (st != P_OK) return st;\n  }}"
+            )
+        return (
+            f"  {{\n    const size_t {need} = P_bits_trim({lv}.p, {lv}.n);\n    size_t {s};\n"
+            f"    int {fewer} = 0;\n"
+            + _indent(out)
+            + _indent(f"  if ({fewer}) {other}\n")
             + "  }\n"
         )
 

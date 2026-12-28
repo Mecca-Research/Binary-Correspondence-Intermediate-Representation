@@ -474,6 +474,7 @@ _MODULES = [
     "bcir.tests.test_asn1_per_strictness",
     "bcir.tests.test_asn1_per_visibility",
     "bcir.tests.test_asn1_per_presence",
+    "bcir.tests.test_asn1_one_value",
     "bcir.tests.test_asn1_if4",
     "bcir.tests.test_asn1_if5",
     "bcir.tests.test_asn1_if6",

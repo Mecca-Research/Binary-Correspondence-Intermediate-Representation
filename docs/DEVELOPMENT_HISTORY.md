@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: CANONICAL-PER reads the named bits that another version of a type sends**
+  (`bcir/asn1/{per,schema,constraints,cgen}.py`, `bcir/tests/test_asn1_one_value.py`).
+  - Named bits are sent in the fewest that their SIZE allows (X.691 16.3), and that number is another one with other
+    additions behind a marker (X.680 6 b, 7.1). Both rails held a peer to the fewest of their own version. With
+    `BIT STRING {a(0)} (SIZE (2, ...))` they refused `80c0`, in which `(SIZE (2, ..., 1))` sends `{a}`; with
+    `(SIZE (2..4, ..., 9))` they refused five bits, `8284`, which `(SIZE (2..4, ...))` read.
+  - A decoder takes each number of bits now that some version sends, and the value has the bits that came. A size that
+    is not ours comes from a version with all of our additions, and one that only our additions have says nothing of the
+    others (X.680 7.3). What no version sends is refused as before, and read by BASIC-PER at our own fewest. The tests
+    write down every version of a type with small sizes and what each of them sends.
+  - The module holds the other half of a canonical rule too: whichever way a value is written down that is a
+    component's DEFAULT, a set in another order, a REAL, a CHOICE, a DEFAULT further in, it is not sent and not read, by
+    DER, PER and OER, on the oracle and in the generated C. Nothing was wrong there.
+  - **Faults.** `one-value.json` (31), all RED.
+
 - **2026-12-28 — IF-4: what PER sees of a constraint, the bits of components and fragments are held to the clauses**
   (`bcir/tests/{test_asn1_per_visibility,test_asn1_per_presence,test_asn1_per_fragments,asn1_per_reference,
   asn1_constraint_maker}.py`).

@@ -60,6 +60,7 @@ from .constraints import (
     real_violation_of,
     root_size_bounds,
     root_value_bounds,
+    size_ranges,
 )
 from .pdv import external_violation
 from .schema import (
@@ -108,6 +109,7 @@ from .values import (
     set_of_key,
     set_of_order_break,
     time_violation,
+    trimmed_bits,
 )
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
@@ -1142,8 +1144,34 @@ def _encode_bits(writer: BitWriter, kind: Primitive, value) -> None:
 
 
 def _decode_bits(reader: BitReader, kind: Primitive, rules: PerRules):
-    canonical = "CANONICAL-PER (X.691 16.2, 16.3)" if rules is PerRules.CANONICAL else None
-    return settled_bits(kind, _read_bits(reader, kind), canonical)
+    """A BIT STRING. With a NamedBitList a sender by CANONICAL-PER has the fewest 0 bits at the end that the SIZE
+    allows (16.2, 16.3), and with BASIC-PER as many as it likes: the value at the type's own fewest. Where the
+    SIZE has a marker, the sender's version of the type may have other additions than ours (X.680 7.1, 7.3), and
+    what some version sends is read, by either rule set, as the bits that came."""
+    value = _read_bits(reader, kind)
+    settled = settled_bits(kind, value)
+    if settled == value or _of_a_version(kind, value):
+        return value
+    if rules is PerRules.CANONICAL:
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits, and CANONICAL-PER (X.691 16.2, 16.3) carries a BIT STRING "
+            f"with a NamedBitList in the {settled.bit_length} that hold its value within its SIZE"
+        )
+    return settled
+
+
+def _of_a_version(kind: Primitive, value) -> bool:
+    """Whether some version of `kind`, whose SIZE has a marker, sends `value` in the bits that it has: unless a
+    smaller size holds it that each version with values of so many bits has. That is a size of the root; and
+    where so many bits are no size that we know, any of ours, since the sender's version is a later one and has
+    them all. A size that is an addition of ours says nothing about the others."""
+    if not _size_bounds(kind)[2]:
+        return False
+    sent, needed = value.bit_length, trimmed_bits(value).bit_length
+    runs = size_ranges(kind.constraint)
+    if any(low <= sent and (high is None or sent <= high) for low, high in runs):
+        runs = size_ranges(kind.constraint, additions=False)
+    return not any(max(low, needed) < sent for low, high in runs if high is None or needed <= high)
 
 
 def _read_bits(reader: BitReader, kind: Primitive):

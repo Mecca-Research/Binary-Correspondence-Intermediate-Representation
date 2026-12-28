@@ -1840,6 +1840,15 @@ that it has by itself, which begins at an octet boundary (X.691 11.1, 22.1). Ali
 element otherwise where it stands in a message, so on no rail are the bits compared as they stand
 there.
 
+**Named bits of another version.** A canonical rule has one encoding for a value, and its decoder takes no
+other. There is one exception, and only between versions of a type. CANONICAL-PER sends named bits in the
+fewest that the SIZE allows (X.691 §16.3), and the additions behind a marker in that SIZE differ from version
+to version (X.680 §7). So a decoder takes each number of bits that some version sends. The value has the bits
+that came, and is written again in the fewest that this version has. With `SIZE (4, ..., 1 | 2)` the value
+`{a}` may come in four bits, in two and in one, and is written in four. Three bits are refused: the sender
+of a size that is not ours has our additions too, and would have sent one. OER sees no SIZE with a marker, and
+DER has no 0 bits at the end, so neither needs this.
+
 **In the generated C** an open type is resolved by INTEGER components beside it, mandatory or
 OPTIONAL ones of the extension root. One that any other component tells is there as its octets. A
 DEFAULT is refused by name if an open type in it is told by a component outside of it. A string with a

@@ -1172,26 +1172,19 @@ def enumerator_violation(kind: "Primitive", value: int) -> str | None:
     return f"{kind.name}: {value} names none of its enumerators (X.680 20)"
 
 
-def settled_bits(kind: "Primitive", value, canonical: str | None = None):
+def settled_bits(kind: "Primitive", value):
     """The value that stands for every one a BIT STRING with a NamedBitList has that differs from
     it in trailing 0 bits alone: the shortest its SIZE allows. PER writes that one (X.691 16.2,
     16.3), and a DER decoder, which reads none of those bits, hands it back (X.690 11.2.2 NOTE 1);
-    every rail reads it, so one value is one value whichever rule carried it. A value of any other
-    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse.
-    `canonical` names the rule a decoder reads under, which writes that value and no other: read
-    under one, any other is a second spelling, and refused."""
+    every rail reads it, so one value is one value whichever rule carried it. (What PER carried from
+    another version of the type keeps that one's bits: `per._decode_bits`.) A value of any other
+    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse."""
     if not (kind.named_bits and isinstance(value, BitString)) or padding_set(value):
         return value
     from .constraints import size_carrying
 
     short = trimmed_bits(value)
-    settled = widened_bits(short, size_carrying(kind.constraint, short.bit_length))
-    if canonical and settled != value:
-        raise Asn1Error(
-            f"{kind.name}: {value.bit_length} bits, and {canonical} carries a BIT STRING with a "
-            f"NamedBitList in the {settled.bit_length} that hold its value within its SIZE"
-        )
-    return settled
+    return widened_bits(short, size_carrying(kind.constraint, short.bit_length))
 
 
 #: The two types whose value is the `str` of an IRI's path (X.680 34.3, 35.3), which only the
