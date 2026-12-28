@@ -1497,6 +1497,7 @@ class Sequence(Asn1Type):
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
         value = placed(self, value, DER)
         violation = additions_violation(self, value)
+        violation = violation or _external_violation(self, value)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -1551,6 +1552,7 @@ class Sequence(Asn1Type):
                 f"{self.name}: {len(children) - index} unexpected trailing component(s)", tlv.offset
             )
         violation = additions_violation(self, out, later=known > 0)
+        violation = violation or _external_violation(self, out)
         if violation:
             raise Asn1Error(violation, tlv.offset)
         return _hold_der_defaults(self, out, there, strictness, tlv.offset)
@@ -2644,7 +2646,8 @@ def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
         own = rule.contents or rule
         if _levels(kind.contains).level is None:
             return Contained(as_contained(kind.contains, typed, own, depth, around=around))
-        return Contained(_wrapped(kind.contains, typed, typed, own, depth, around))
+        inner = read_contents(kind, _whole_octets(given), around, own)[0]
+        return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))
     if isinstance(kind, (SequenceOf, SetOf)):
         return [_wrapped(kind.element, g, t, rule, depth, around) for g, t in zip(given, typed)]
     if isinstance(kind, Choice):
@@ -2957,6 +2960,13 @@ def _decode_component(comp: Component, child: Tlv, strictness: Strictness, there
     if comp.has_default and strictness is Strictness.DER:
         there[comp.name] = encode_tlv(tlv)
     return comp.type.decode(tlv, strictness=strictness)
+
+
+def _external_violation(kind: "Sequence", value: dict) -> str | None:
+    """`pdv.external_violation` as BER and DER have it."""
+    from .pdv import external_violation
+
+    return external_violation(kind, value, BER)
 
 
 def _hold_der_defaults(kind, out: dict, there: dict, strictness: Strictness, offset: int) -> dict:

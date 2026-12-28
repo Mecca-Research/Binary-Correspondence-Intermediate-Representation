@@ -34,7 +34,8 @@
   "bcir.tests.test_asn1_x682_codecs:test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types",
   "bcir.tests.test_asn1_x682_codecs:test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads",
   "bcir.tests.test_asn1_x682_values:test_a_generated_value_leaves_out_a_default_that_nothing_tells_the_type_of",
-  "bcir.tests.test_asn1_subtypes:test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is"
+  "bcir.tests.test_asn1_subtypes:test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
+  "bcir.tests.test_asn1_x682_codecs:test_a_string_whose_rule_is_named_keeps_its_octets_in_one_that_is_encoded_anew"
  ],
  "faults": [
   {
@@ -666,6 +667,13 @@
    "path": "bcir/asn1/schema.py",
    "old": "        return as_contained(kind.resolved(), value, rule, depth + 1)\n",
    "new": "        return as_contained(kind.resolved(), value, rule, depth)\n"
+  },
+  {
+   "label": "TV-91 a string's own value taken for its octets, within one that is encoded anew",
+   "expects": "test_a_string_whose_rule_is_named_keeps_its_octets_in_one_that_is_encoded_anew",
+   "path": "bcir/asn1/schema.py",
+   "old": "        inner = read_contents(kind, _whole_octets(given), around, own)[0]\n        return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))\n",
+   "new": "        return Contained(_wrapped(kind.contains, typed, typed, own, depth, around))\n"
   }
  ]
 }

@@ -59,6 +59,7 @@ from .constraints import (
     root_size_bounds,
     root_value_bounds,
 )
+from .pdv import external_violation
 from .schema import (
     Asn1Type,
     Carrier,
@@ -1509,6 +1510,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     rule = carrier(writer.variant, rules)
     value = placed(kind, value, rule)
     violation = additions_violation(kind, value, rule=rule)
+    violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
 
@@ -1562,6 +1564,7 @@ def _decode_sequence(reader: BitReader, kind, rules: PerRules) -> dict:
     there: dict[str, bytes] | None = {} if rules is PerRules.CANONICAL else None
     out, later = _decode_components(reader, kind, rules, there)
     violation = additions_violation(kind, out, later, rule)
+    violation = violation or external_violation(kind, out, rule)
     if violation:
         raise Asn1Error(violation)
     # §19.5's canonical rule: a DEFAULT component whose value IS the default shall be omitted, so its

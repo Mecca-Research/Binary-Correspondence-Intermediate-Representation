@@ -53,6 +53,7 @@ from decimal import Decimal
 
 from . import schema
 from .codec import NULL, Asn1Error, Oid, RelativeOid, require_null
+from .pdv import external_violation
 from .values import (
     BitString,
     base2_parts,
@@ -134,6 +135,12 @@ def encode_gser(kind, value) -> bytes:
     return "".join(out).encode("utf-8")
 
 
+def _external_violation(kind, value: dict) -> str | None:
+    """RFC 3641 §3.17 writes an EXTERNAL as X.690 8.18.1's SEQUENCE, whose sender may choose what holds
+    the data."""
+    return external_violation(kind, value, schema.BER)
+
+
 def _write(kind, value, out: list, depth: int) -> None:
     if depth > MAX_DEPTH:
         raise Asn1Error(f"a GSER value nests past {MAX_DEPTH} levels")
@@ -156,6 +163,7 @@ def _write(kind, value, out: list, depth: int) -> None:
             raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
         value = schema.placed(kind, value, schema.TEXT)
         violation = schema.additions_violation(kind, value)
+        violation = violation or _external_violation(kind, value)
         if violation:
             raise Asn1Error(violation)
         parts = []
@@ -417,6 +425,7 @@ class _Reader:
                 self.fail(f"{kind.name} lacks its mandatory component {c.name!r}")
         schema.opened(kind, out, schema.TEXT)
         violation = schema.additions_violation(kind, out)
+        violation = violation or _external_violation(kind, out)
         if violation:
             self.fail(violation)
         return out

@@ -64,7 +64,7 @@ from .admit import (
     violations,
 )
 from .codec import NULL, Oid, RelativeOid
-from .pdv import reference_violation
+from .pdv import external_violation
 from .schema import (
     DER,
     Asn1Type,
@@ -825,7 +825,7 @@ class _Gen:
                 continue
             left -= 1
             broken = additions_violation(kind, out, rule=self.rule, around=around)
-            broken = broken or reference_violation(kind, out)
+            broken = broken or external_violation(kind, out)  # one that every rule writes
             for comp in related_defaults(kind):
                 if comp.name not in out:
                     here = Enclosing(kind, out, around)

@@ -2720,6 +2720,21 @@ class _Emitter:
             return "".join(out)
         return "  {\n" + _indent("".join(out)) + "  }\n"
 
+    def _external_held(self, c: CType, status: str) -> str:
+        """`pdv.external_violation` over the struct `v`, where `c` is an EXTERNAL: a reference is there
+        (X.690 8.18.4), and by PER and OER whole octets are not in `arbitrary` (X.691 29.7, X.696 26.2)."""
+        from .pdv import pdv_name
+
+        if pdv_name(c.asn1) != "EXTERNAL":
+            return ""
+        direct, indirect, _descriptor, encoding = c.members
+        bits = next(i for i, m in enumerate(encoding.kind.members) if m.name == "arbitrary")
+        out = f"  if (!v->has_{direct.field} && !v->has_{indirect.field}) return {status};\n"
+        if self.per or self.rule == COER:
+            data = f"v->{encoding.field}"
+            out += f"  if ({data}.tag == {bits}u && {data}.u.arbitrary.n % 8u == 0u) return {status};\n"
+        return out
+
     def _put_bits(self, bits: list[str]) -> str:
         """`bits` (C expressions, each 0 or 1) written as a COER preamble -- MSB first, padded
         with zero bits to octets (X.696 16.2) -- or as UPER bits (X.691 19.2)."""
@@ -2866,6 +2881,7 @@ class _Emitter:
                 f"  const unsigned {f} = ({' || '.join(f'({self._present(m)})' for m in slot)})"
                 f" ? 1u : 0u;\n"
             )
+        out.append(self._external_held(c, "P_E_VALUE"))
         if slots:
             out.append(f"  const unsigned x_any = {' | '.join(flags)};\n")
             out.append(self._additions_held(c, "P_E_VALUE", flags))
@@ -3103,6 +3119,7 @@ class _Emitter:
         out += self._with_runs(root, code_of, "dec")
         if c.extensible:
             out.append("  if (x_ext) {\n" + _indent(self._dec_additions(c, slots)) + "  }\n")
+        out.append(self._external_held(c, "P_E_MALFORMED"))
         out += [self._resolve(m) for m in root if m.keys]  # X.682 10.19, once every sibling is read
         return "".join(out)
 

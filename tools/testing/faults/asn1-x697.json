@@ -751,20 +751,6 @@
    "new": "            if name == never:\n"
   },
   {
-   "label": "JR-105 an EXTERNAL without a reference (X.691 29.4)",
-   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
-   "path": "bcir/asn1/jer.py",
-   "old": "        or reference_violation(kind, value)\n",
-   "new": ""
-  },
-  {
-   "label": "JR-106 whole octets in the arbitrary bits of an EXTERNAL (X.691 29.7)",
-   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
-   "path": "bcir/asn1/jer.py",
-   "old": "        or alignment_violation(kind, value)\n",
-   "new": ""
-  },
-  {
    "label": "JR-107 whole octets of an EXTERNAL that BER has as bits written as another value",
    "expects": "test_a_value_is_the_same_one_through_json",
    "path": "bcir/asn1/pdv.py",
@@ -924,6 +910,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        return derived(built, tags=tags)\n",
    "new": "        return replace(built, tags=tags)\n"
+  },
+  {
+   "label": "JR-105 an EXTERNAL without a reference (X.691 29.4)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    return reference_violation(kind, value) or alignment_violation(kind, value, rule)\n",
+   "new": "    return alignment_violation(kind, value, rule)\n"
+  },
+  {
+   "label": "JR-106 whole octets in the arbitrary bits of an EXTERNAL (X.691 29.7)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    return reference_violation(kind, value) or alignment_violation(kind, value, rule)\n",
+   "new": "    return reference_violation(kind, value)\n"
   }
  ]
 }
