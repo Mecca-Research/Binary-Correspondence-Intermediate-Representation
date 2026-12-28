@@ -86,7 +86,7 @@
       "old": "  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u);\n",
       "new": "  return yy < 100u;\n",
       "expects": "test_cgens_der_decoders_give_the_oracles_verdict_on_damaged_input",
-      "path": "bcir/asn1/cgen_der.py"
+      "path": "bcir/asn1/cgen.py"
     },
     {
       "label": "IF5-B12 a string segment of any tag",

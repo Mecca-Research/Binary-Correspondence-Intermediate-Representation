@@ -1375,9 +1375,9 @@ jobs:
           bcir.tests.test_asn1_3gpp:test_both_front_ends_say_the_same_of_every_fetched_module
 
       - name: The generated C of every protocol, held to the oracle on random values
-        # Every type of every module that compiles, under the rule that its specification encodes it by:
-        # written, read, and read from damaged octets. By the runner image's clang at -O0, the one way in
-        # which the largest protocols compile within a minute.
+        # Every type of every module that compiles, for the rule that its specification names: written in
+        # the canonical form, and read as a peer may spell it, by that form's own decoder, and damaged. By
+        # the runner image's clang at -O0, the one way in which the largest protocols compile within a minute.
         run: python3 tools/asn1/codecs.py --sources build/asn1-sources --jobs 4
 
       - name: The generated C of the smaller protocols by gcc, under ASan and UBSan

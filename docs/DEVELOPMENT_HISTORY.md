@@ -289,6 +289,38 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, IF-5: the generated C reads BASIC-PER, which is what a peer sends, and writes
+  CANONICAL-PER** (`bcir/asn1/{cgen,cgen_der,per}.py`, `tools/asn1/codecs.py`, `bcir/tests/{asn1_per_sender,
+  asn1_c_codecs,test_asn1_per_basic}.py`).
+  - **Where the two rule sets differ**, read clause by clause in X.691 (02/2021), and listed in `per.py`. A sender of
+    BASIC-PER may send a component of a composite type that is at its DEFAULT (19.5), and the elements of a SET OF in
+    any order (22.2), and has no other choice. What else BCIR's reader of BASIC-PER takes is fixed for both: 0 bits at
+    the end of named bits (16.2, 16.3), a component of a simple type sent at its DEFAULT (19.5), the extension bit over
+    no addition (19.1), an empty version bracket (19.9), and a time that X.680 admits and DER does not spell (10.6.5).
+    Each says one value and no other, and each is read. The longer forms of numbers, lengths and extensions are refused
+    by both, as before.
+  - **The reader.** `cgen.generate(..., basic=True)` gives each PER rule a second decoder, `<rule>_decode_basic_<T>`,
+    beside `<rule>_decode_<T>`. Both are one function over one bit reader, whose flag is asked only where a test for the
+    canonical spelling has failed. An open type, an addition and an encoding in a string are read by the rule of the
+    encoding around them. A file generated without it is the C that it was, line for line, but that DER's checks of
+    times stand earlier in it. In one that has it the canonical decoder runs up to 1% more instructions with gcc 13, and
+    up to 1.6% with clang 23, over messages of S1AP, LPPa and RRC, and takes no more time than runs of one program
+    differ by.
+  - **What holds it.** A sender that puts a message together by the clauses, takes from the oracle only fields that no
+    choice is in, and makes each choice at random, inside of open types too. The oracle and the C, in both variants, read
+    each spelling as the one value. The canonical decoders refuse it, or leave it as octets where it is in an open type;
+    damaged octets are read or refused alike. And each clause has an encoding that was written by hand.
+  - **What was wrong.** The oracle wrote a time under BASIC-PER as it was given, `2402291200Z` for one: 10.6.5 holds both
+    rule sets to X.690 11.7 and 11.8. And what this history said on the same day of 3GPP's protocols, that BASIC-PER
+    leaves their senders a choice of the zero bits after named bits and of the spelling of a time, is not so: no type of
+    theirs has a choice. Yet the canonical decoder left an element whose open type held such a spelling as octets, and
+    said nothing.
+  - **3GPP's protocols.** `tools/asn1/codecs.py` reads each by the rule that its specification names, BASIC-PER or BER,
+    and by the canonical form's own decoder beside it. Of 43,178 values of 21,592 types in 24 protocols the C read
+    the canonical octets, 16,711 strings with choices in them and 395,575 damaged ones as the oracle does, and wrote
+    of each what the oracle writes; 59,263 open types were read as the values they hold.
+  - **Faults.** `cgen-basic.json` (22), and `asn1-codecs.json` anew (35), all RED.
+
 - **2026-12-28 — IF-1, IF-4, IF-5, PORT-9: 3GPP's protocols are in the grammar corpus, both front ends say the
   same of every module, and the generated C of each protocol is held to the oracle**
   (`bcir/frontends/threegpp.py`, `bcir/frontends/asn1/{spec,corpus}.py`, `bcir/asn1/{cgen,cgen_der}.py`,
@@ -333,10 +365,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **What is not held.** 53 types are a NULL, which has no codec, and in RNSAP, NBAP and PCAP the table for `Outcome`
     has no row to take a value from. RNSAP and NBAP keep their messages as octets in the PDU, since a procedure's key is a
     SEQUENCE there, and RRC what its OCTET STRINGs contain; the messages are held as types of their own. The operations
-    of MAP and CAP wait for ITU-T's modules. And the generated C reads the canonical form of PER alone. BASIC-PER, by
-    which these protocols are encoded, leaves a sender a choice in a few places, and a peer that uses it is refused
-    there: the zero bits that end a string of named bits, in 73 places of LPP and 7 of XnAP, and the spelling of a time,
-    in 13 of LPP and one of PCAP.
+    of MAP and CAP wait for ITU-T's modules. And the generated C reads the canonical form of PER alone, where these
+    protocols are in BASIC-PER, which the entry above takes up.
   - **CI.** The job `asn1-corpus` fetches the sources by their pins, derives the census anew, holds the C++ front end to
     it, and runs the generated C of all 24 protocols, that of the seven smallest under ASan and UBSan as well.
   - **Faults.** `asn1-3gpp.json` (69), `cgen-3gpp.json` (12) and `asn1-codecs.json` (32), all RED.

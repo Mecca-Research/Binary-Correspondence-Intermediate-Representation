@@ -1479,7 +1479,7 @@ sentence in a standard rather than a preference.
 |---|---|---|---|---|
 | **BER** | X.690 | in | complete for the supported type surface | — |
 | **DER** | X.690 | **out** | complete | — |
-| **BASIC-PER** aligned + unaligned | X.691 | in | complete; validated against Annex A.1–A.4 | — |
+| **BASIC-PER** aligned + unaligned | X.691 | in | complete, on the oracle and in the generated C (`cgen.generate(..., basic=True)`); validated against Annex A.1–A.4; `per.py` lists with their clauses the spellings that a reader takes | — |
 | **CANONICAL-PER** aligned + unaligned | X.691 | **out** | complete | — |
 | **BASIC-OER** | X.696 | in | complete; validated against Annex A | — |
 | **CANONICAL-OER** | X.696 | **out** | complete, both rails; `bcir_oer.c` is the schema-directed C twin | — |

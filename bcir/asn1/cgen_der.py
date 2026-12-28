@@ -431,49 +431,6 @@ static int P_ber_bits(const P_ber *b, const bcir_asn1_tlv *t, P_arena *a, P_bits
   out->p = buf;
   return P_OK;
 }
-/* A BIT STRING at `n` bits: its own trailing 0 bits gone, or 0 bits after them in a copy. */
-static int P_bits_resize(P_arena *a, P_bits *v, size_t n) {
-  if (n > v->n) {
-    size_t nb = (n >> 3) + ((n & 7u) != 0u);
-    uint8_t *buf = (uint8_t *)P_alloc(a, nb, 1u, 1u);
-    if (buf == NULL) return P_E_LIMIT;
-    P_bits_fill(buf, v->p, v->n, n);
-    v->p = buf;
-  }
-  v->n = n;
-  return P_OK;
-}
-/* X.680 47.3 and 46.3, the spellings BER admits (values.py's _UTCTIME_BER, _GENTIME_BER), and
- * the instant their digits name (values.time_violation): a zone of Z, +-hh or +-hhmm within
- * 23:59 -- a UTCTime's always Z or +-hhmm. */
-static int P_zone_ok(const uint8_t *p, size_t n) {
-  if (n == 0u) return 1;
-  if (n == 1u) return p[0] == 90u;
-  if ((p[0] != 43u && p[0] != 45u) || (n != 3u && n != 5u) || !P_digits(p + 1, n - 1u)) return 0;
-  return P_two(p + 1) <= 23u && (n == 3u || P_two(p + 3) <= 59u);
-}
-static int P_utc_ber_ok(const uint8_t *p, size_t n) {
-  size_t k = (n == 13u || n == 17u) ? 12u : 10u;
-  unsigned yy;
-  if ((n != 11u && n != 13u && n != 15u && n != 17u) || !P_digits(p, k)) return 0;
-  if (n - k == 1u ? p[k] != 90u : !P_zone_ok(p + k, n - k)) return 0;
-  yy = P_two(p);
-  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u);
-}
-static int P_gen_ber_ok(const uint8_t *p, size_t n) {
-  size_t i = 10u, d = 0u;
-  if (n < 10u || !P_digits(p, 10u)) return 0;
-  while (i + d < n && p[i + d] >= 48u && p[i + d] <= 57u) d++;
-  if (d != 0u && d != 2u && d != 4u) return 0; /* [mm[ss]] */
-  i += d;
-  if (i < n && (p[i] == 46u || p[i] == 44u)) { /* [.,] and a fraction's digits */
-    size_t f = ++i;
-    while (i < n && p[i] >= 48u && p[i] <= 57u) i++;
-    if (i == f) return 0;
-  }
-  if (!P_zone_ok(p + i, n - i)) return 0;
-  return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u));
-}
 /* An open type's encoding (X.681 14) spelled as the oracle's encode_tlv spells what decode_one
  * read: definite lengths in the fewest octets throughout, everything else as the sender chose
  * it. Measured -- the respelling's size, and whether it is the input's own octets -- ... */

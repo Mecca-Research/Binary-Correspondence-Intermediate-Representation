@@ -6,10 +6,11 @@
     python3 tools/asn1/codecs.py --sources DIR --only ts36459 --sanitize   # under ASan and UBSan
 
 `DIR` holds the corpus's fetched sources (`tools/asn1/corpus.py --sources DIR --fetch`). For each protocol
-of `PROTOCOLS`, `bcir.asn1.cgen` compiles every type of its modules under the rule that the specification
-encodes it by, not its PDUs alone: a PDU carries its messages and their elements in open types, and an open
-type whose octets do not decode stays octets, so a wrong element would not show in the PDU. What is held, of
-every type that has a value and a codec:
+of `PROTOCOLS`, `bcir.asn1.cgen` compiles every type of its modules for the rule that the specification
+names, BASIC-PER or BER, not its PDUs alone: a PDU carries its messages and their elements in open types, and
+an open type whose octets do not decode stays octets, so a wrong element would not show in the PDU. The C
+writes the canonical form, CANONICAL-PER or DER, and has two decoders: one of the rule that a peer writes by,
+and one of the canonical form alone. What is held, of every type that has a value and a codec:
 
 - **Out.** Random values (`bcir.asn1.generate`), given to the C encoder as C constants, are written as the
   oracle writes them. An open type is given as the value that it contains, and the encoder writes that.
@@ -18,12 +19,13 @@ every type that has a value and a codec:
 - **Damage.** Of octets that were changed, cut short or added to, the same: read by both, as many open types
   as values, and written again alike, or refused by both. Octets cut short are refused as cut short, and an
   octet after the value as malformed.
-- **BER.** What X.690 lets a sender choose, a length in more octets than it needs or indefinite, is read as
-  DER's, and by the decoder of DER alone refused.
+- **Other spellings.** What X.690 lets a sender of BER choose, a length in more octets than it needs or
+  indefinite, and each spelling that a reader of BASIC-PER has for the same value (`bcir.asn1.per` lists them,
+  `bcir.tests.asn1_per_sender` writes them, within open types too), is read as that value; and by the decoder
+  of the canonical form it is refused, or left in its open type as octets, as on the oracle.
 
-What is not held: a type that is a NULL, which no C value names; a type whose table has no row to take a
-value from; and the choices that BASIC-PER, by which these protocols are encoded, leaves to a sender. The
-generated C reads the canonical form alone, so another spelling is refused: each row counts the places.
+What is not held: a type that is a NULL, which no C value names; and a type whose table has no row to take a
+value from. What an OCTET STRING contains (X.682 11) is octets to the C, and its type is held on its own.
 
 Each protocol has a line, with the number of its findings, and each of the first of them one of its own. The
 exit code is 1 when there is one, and 2 when the check could not run: no compiler, or no sources.
@@ -49,43 +51,45 @@ if ROOT not in sys.path:
 
 from bcir.asn1 import cgen, schema, tool  # noqa: E402
 from bcir.asn1.admit import violations  # noqa: E402
-from bcir.asn1.constraints import SingleValue, Size  # noqa: E402
 from bcir.asn1.generate import GenerationRefused, random_value  # noqa: E402
 from bcir.asn1.length import encode_length  # noqa: E402
-from bcir.asn1.schema import Contained, as_octets, resolve  # noqa: E402
+from bcir.asn1.schema import Contained, as_contained, as_octets, resolve  # noqa: E402
 from bcir.asn1.tags import Asn1Error, Universal, encode_tag  # noqa: E402
 from bcir.asn1.tlv import decode_one  # noqa: E402
 from bcir.frontends.asn1 import corpus as C  # noqa: E402
+from bcir.tests.asn1_per_sender import BEYOND, LEFT, Sender  # noqa: E402
 
-#: Each protocol by its source in the corpus, and the rule its specification encodes it by, whose
-#: canonical form the generated codec writes and reads: aligned PER, unaligned PER, or BER.
+#: Each protocol by its source in the corpus, and the encoding rule that its specification names: BASIC-PER,
+#: aligned or unaligned, or BER.
 PROTOCOLS = {
-    "ts24080": "der",
-    "ts25413": "aper",
-    "ts25423": "aper",
-    "ts25433": "aper",
-    "ts25453": "aper",
-    "ts25469": "aper",
-    "ts29002": "der",
-    "ts29078": "der",
-    "ts33128": "der",
-    "ts36331": "uper",
-    "ts36413": "aper",
-    "ts36423": "aper",
-    "ts36443": "aper",
-    "ts36444": "aper",
-    "ts36455": "aper",
-    "ts36459": "aper",
-    "ts37355": "uper",
-    "ts37473": "aper",
-    "ts37483": "aper",
-    "ts38331": "uper",
-    "ts38413": "aper",
-    "ts38423": "aper",
-    "ts38455": "aper",
-    "ts38473": "aper",
+    "ts24080": "ber",
+    "ts25413": "baper",
+    "ts25423": "baper",
+    "ts25433": "baper",
+    "ts25453": "baper",
+    "ts25469": "baper",
+    "ts29002": "ber",
+    "ts29078": "ber",
+    "ts33128": "ber",
+    "ts36331": "buper",
+    "ts36413": "baper",
+    "ts36423": "baper",
+    "ts36443": "baper",
+    "ts36444": "baper",
+    "ts36455": "baper",
+    "ts36459": "baper",
+    "ts37355": "buper",
+    "ts37473": "baper",
+    "ts37483": "baper",
+    "ts38331": "buper",
+    "ts38413": "baper",
+    "ts38423": "baper",
+    "ts38455": "baper",
+    "ts38473": "baper",
 }
 
+#: The canonical form of each of these rules, which is what the generated C writes.
+_WRITES = {"ber": "der", "baper": "aper", "buper": "uper"}
 _RUNTIME = os.path.join(ROOT, "runtime", "c")
 _FLAGS = ("-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function")
 _SANITIZE = ("-fsanitize=address,undefined", "-fno-sanitize-recover=all")
@@ -109,7 +113,7 @@ class Row:
     opened: int = 0
     damaged: int = 0
     read: int = 0
-    choices: int = 0
+    respelled: int = 0
     source: int = 0
     seconds: float = 0.0
     no_codec: list = dataclasses.field(default_factory=list)
@@ -119,9 +123,9 @@ class Row:
     def text(self) -> str:
         return (
             f"{self.name} {self.rule}: {self.types} types, {self.values} values in {self.octets} octets, "
-            f"{self.opened} open types read as values, {self.damaged} damaged ({self.read} read), "
-            f"{self.source >> 10} KB of C, {self.seconds:.0f} s; no codec: {len(self.no_codec)}; "
-            f"no value: {', '.join(self.no_value) or 0}; a sender's choice: {self.choices}; "
+            f"{self.opened} open types read as values, {self.respelled} spelled in another way, "
+            f"{self.damaged} damaged ({self.read} read), {self.source >> 10} KB of C, {self.seconds:.0f} s; "
+            f"no codec: {len(self.no_codec)}; no value: {', '.join(self.no_value) or 0}; "
             f"findings: {len(self.findings)}"
         )
 
@@ -204,35 +208,6 @@ def _fits(k, value) -> bool:
     return True
 
 
-def _choices(types: dict, rule: str) -> int:
-    """How many parts of `types` BASIC-PER lets a sender spell in more ways than the one that CANONICAL-PER
-    has: named bits that no fixed SIZE counts (X.691 16.2, 16.3), a time in a syntax other than DER's, the
-    order of a SET OF, and a constructed component at its DEFAULT, sent or left out (19.5)."""
-    seen: set[int] = set()
-    found = 0
-    todo = list(types.values()) if rule != "der" else []
-    while todo:
-        kind = resolve(todo.pop())
-        if id(kind) in seen:
-            continue
-        seen.add(id(kind))
-        if isinstance(kind, schema.Primitive):
-            size = kind.constraint
-            fixed = isinstance(size, Size) and isinstance(size.inner, SingleValue)
-            found += kind.named_bits and not fixed
-            found += kind.universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME)
-        elif isinstance(kind, (schema.SequenceOf, schema.SetOf)):
-            found += isinstance(kind, schema.SetOf)
-            todo.append(kind.element)
-        elif isinstance(kind, (schema.Sequence, schema.Set)):
-            for part in schema.flat_components(kind.components):
-                found += part.has_default and not isinstance(resolve(part.type), schema.Primitive)
-                todo.append(part.type)
-        elif isinstance(kind, schema.Choice):
-            todo += [part.type for part in schema.flat_components(kind.alternatives)]
-    return found
-
-
 # --- the driver -----------------------------------------------------------------------------------------------------
 
 
@@ -307,8 +282,8 @@ _MAIN = r"""
 static int nibble(char c) {
   return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
-/* One line a request: `e V` writes value V; `d T HEX` reads a value of type T with decoder D from HEX, `-` for
-   none, and writes it again. */
+/* One line a request: `e V` writes value V; `d T HEX` reads a value of type T from HEX, `-` for none, as a peer
+   may write it, and writes it again; and `d!T HEX` reads the canonical form alone. */
 int main(void) {
   static char line[LINE];
   uint8_t *out = malloc(LINE), *room = malloc(ROOM);
@@ -361,8 +336,9 @@ def _driver(
     model, source, rule: str, roots: list[str], decls: str, values: list[tuple[int, str]]
 ) -> str:
     """The C program that reads and writes values of `roots` as its standard input asks."""
-    P = model.prefix
-    counters, names = _counters(model, P) if rule != "der" else ("", {})
+    P, writes = model.prefix, _WRITES[rule]
+    peers, strict = ("decode", "decode_der") if rule == "ber" else ("decode_basic", "decode")
+    counters, names = _counters(model, P) if rule != "ber" else ("", {})
     out = ["#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n"]
     out.append(f'#include "{source.header_name}"\n')
     out.append("#define LINE (1u << 22)\n#define ROOM (1u << 26)\n" + counters)
@@ -372,16 +348,12 @@ def _driver(
         T = model.root_type(root).cname
         out.append(
             f"static int e{i}(const void *v, uint8_t *o, size_t c, size_t *n) "
-            f"{{ return {P}{rule}_encode_{T}((const {P}{T} *)v, o, c, n); }}\n"
-            f"static int d{i}(const uint8_t *in, size_t n, void *v, {P}arena *a) "
-            f"{{ return {P}{rule}_decode_{T}(in, n, ({P}{T} *)v, a); }}\n"
+            f"{{ return {P}{writes}_encode_{T}((const {P}{T} *)v, o, c, n); }}\n"
         )
-        strict = f"d{i}"
-        if rule == "der":
-            strict = f"s{i}"
+        for name, entry in (("d", peers), ("s", strict)):
             out.append(
-                f"static int s{i}(const uint8_t *in, size_t n, void *v, {P}arena *a) "
-                f"{{ return {P}der_decode_der_{T}(in, n, ({P}{T} *)v, a); }}\n"
+                f"static int {name}{i}(const uint8_t *in, size_t n, void *v, {P}arena *a) "
+                f"{{ return {P}{writes}_{entry}_{T}(in, n, ({P}{T} *)v, a); }}\n"
             )
         opened = "none"
         if T in names:
@@ -389,7 +361,7 @@ def _driver(
             out.append(
                 f"static unsigned long o{i}(const void *v) {{ return {names[T]}((const {P}{T} *)v); }}\n"
             )
-        rows.append(f"{{e{i}, d{i}, {strict}, {opened}, sizeof({P}{T})}}")
+        rows.append(f"{{e{i}, d{i}, s{i}, {opened}, sizeof({P}{T})}}")
     out.append(
         "static const struct {\n  int (*enc)(const void *, uint8_t *, size_t, size_t *);\n"
         f"  int (*dec)(const uint8_t *, size_t, void *, {P}arena *);\n"
@@ -443,33 +415,33 @@ def _respelled(data: bytes, rng: random.Random) -> bytes:
     return spell(decode_one(data))
 
 
-def _oracle(model, root: str, data: bytes, reading: str, rule: str) -> str:
-    """What the C is to say of `data`, in the driver's words: read under `reading` and written again under
-    `rule` as the oracle does, or `ERR`, with the status where it is known.
+def _oracle(model, root: str, data: bytes, reading: str) -> str:
+    """What the C is to say of `data`, in the driver's words: read under `reading` and written again in the
+    canonical form as the oracle does, or `ERR`, with the status where it is known.
 
     The generated decoders hold each value to the constraints of its type, which the oracle's X.690 decoders
     leave to `admit`: there its word is asked as well. Two things that the oracle reads are past what C
     reads: a number that its C type does not hold, and in DER, where no value of this version has one, an
-    addition of a later version. And BER has octets that DER has none for, a time in another syntax or what
-    is no DER in an open type: they are read, and what was read is refused by the encoder."""
-    kind, c = model.types[root], model.root_type(root)
+    addition of a later version. And BER and BASIC-PER are read where the canonical form has no octets, for a
+    time in another syntax, or in BER for what is no DER in an open type: the encoder refuses what was read."""
+    kind, c, writes = model.types[root], model.root_type(root), _WRITES.get(reading, reading)
     try:
         value = tool.decode(kind, data, reading)
     except Asn1Error:
         return "ERR"
-    if rule == "der" and any(_LATER not in found for found in violations(kind, value)):
+    if writes == "der" and any(_LATER not in found for found in violations(kind, value)):
         return "ERR"
     held = {"value": value} if c.wrapper else value
     if not _fits(c, held):
         return f"ERR {_LIMIT}"
     typed = _typed(c, held)
     try:
-        again = tool.encode(kind, typed["value"] if c.wrapper else typed, rule)
+        again = tool.encode(kind, typed["value"] if c.wrapper else typed, writes)
     except Asn1Error:
         return f"UNWRITABLE ERR {_VALUE}"
     if reading == "der" and again != data:
         return f"ERR {_LIMIT}"
-    return f"OK {_opened(c, held) if rule != 'der' else 0} {again.hex()}"
+    return f"OK {_opened(c, held) if writes != 'der' else 0} {again.hex()}"
 
 
 class _Questions:
@@ -477,8 +449,9 @@ class _Questions:
     `damaged` copies of each value's octets."""
 
     def __init__(self, row: Row, model, seeds: int, damaged: int, damage) -> None:
-        self.row, self.model, self.rule, self.damage = row, model, row.rule, damage
-        self.writer = cgen.ValueWriter(model, row.rule)
+        self.row, self.model, self.damage = row, model, damage
+        self.rule, self.writes = row.rule, _WRITES[row.rule]
+        self.writer = cgen.ValueWriter(model, self.writes)
         self.values: list[tuple[int, str]] = []  # each value's root and its C constant's name
         self.lines: list[str] = []
         self.answers: list[tuple[str, str, str]] = []  # the root, what was asked, and the answer
@@ -498,26 +471,26 @@ class _Questions:
 
     def _value(self, at: int, root: str, seed: int, value, rng, damaged: int) -> None:
         row, kind = self.row, self.model.types[root]
-        want = tool.encode(kind, value, self.rule)
+        want = tool.encode(kind, value, self.writes)
         row.values += 1
         row.octets += len(want)
-        octets = as_octets(kind, value, tool.carrier(self.rule))
+        octets = as_octets(kind, value, tool.carrier(self.writes))
         if self._constant(at, root, value) or self._constant(at, root, octets):
             asked = f"e {len(self.values) - 1}"
             self._ask(asked, root, f"seed {seed}: written", f"OK 0 {want.hex()}")
         else:
             row.findings.append(f"{root}: seed {seed}: C has no constant of it")
         reads = [("whole", want)] + [self.damage(want, rng) for _ in range(damaged)]
-        if self.rule == "der":
-            reads.append(("respelled", _respelled(want, rng)))
+        how, other = self._respelled(kind, value, want, rng)
+        if other != want:
+            row.respelled += 1
+            reads += [(how, other), ("respelled and damaged", self.damage(other, rng)[1])]
         for how, data in reads:
-            decoders = (
-                (("d ", "ber"), ("d!", "der")) if self.rule == "der" else (("d ", self.rule),)
-            )
-            for op, reading in decoders:
-                answer = _oracle(self.model, root, data, reading, self.rule)
+            for op, reading in (("d ", self.rule), ("d!", self.writes)):
+                answer = _oracle(self.model, root, data, reading)
                 if how == "whole" or (how == "respelled" and op == "d "):
-                    if answer.split()[-1] != want.hex():
+                    said = answer.split()[-1] if how == "whole" else self._meant(kind, data)
+                    if said != want.hex():
                         row.findings.append(
                             f"{root}: seed {seed}: the oracle does not read its {how} octets"
                         )
@@ -530,6 +503,24 @@ class _Questions:
                     answer = f"ERR {_TRUNC if how == 'cut' else _MALFORMED}"
                 asked = f"seed {seed}: {how} {op.strip()} {data.hex()[:120]}"
                 self._ask(f"{op}{at} {data.hex() or '-'}", root, asked, answer)
+
+    def _respelled(self, kind, value, want: bytes, rng) -> tuple[str, bytes]:
+        """`value` as a peer may write it, and what that is: a time in another syntax is no more the same octets
+        when it is written again."""
+        if self.rule == "ber":
+            return "respelled", _respelled(want, rng)
+        octets, taken = Sender(self.writes, rng, LEFT | BEYOND).message(kind, value)
+        return "timed" if any(name.startswith("10.6.5") for name in taken) else "respelled", octets
+
+    def _meant(self, kind, data: bytes) -> str:
+        """What a peer's `data` says, in the canonical form and as the oracle has read it. Not as C has: an open
+        type whose type C's tables do not tell is octets in C, and is written again as it came."""
+        try:
+            value = tool.decode(kind, data, self.rule)
+            value = as_contained(kind, value, tool.carrier(self.rule))
+            return tool.encode(kind, value, self.writes).hex()
+        except Asn1Error:
+            return "ERR"
 
     def _constant(self, at: int, root: str, value) -> bool:
         """`value` as a C constant: not where C has no type for what an open type contains, whose octets are
@@ -556,8 +547,11 @@ def _held(row: Row, types: dict, cc: str, seeds: int, damaged: int, flags, damag
             else:
                 row.findings.append(f"{root}: no codec: {exc}")
     model = cgen.CModel(types, roots, "t_", wide=True)
-    source = cgen.generate(types, roots, rules=[row.rule], prefix="t_", wide=True)
-    row.types, row.source, row.choices = len(roots), len(source.source), _choices(types, row.rule)
+    basic = row.rule != "ber"
+    source = cgen.generate(
+        types, roots, rules=[_WRITES[row.rule]], prefix="t_", wide=True, basic=basic
+    )
+    row.types, row.source = len(roots), len(source.source)
     asked = _Questions(row, model, seeds, damaged, damage)
     if not asked.lines:
         return  # which is a finding: nothing is held
@@ -605,9 +599,9 @@ def check(
     damage=_damage,
     tamper=lambda text: text,
 ) -> Row:
-    """The codecs of `types` under `rule`, held to the oracle: `seeds` values of each type, and `damaged`
-    copies of each value's octets. For the tests of this check itself, `damage` says what a copy is, and
-    `tamper` changes the generated C."""
+    """The codecs of `types` for `rule`, `ber`, `baper` or `buper`, held to the oracle: `seeds` values of each
+    type, and `damaged` copies of each value's octets. For the tests of this check itself, `damage` says what a
+    copy is, and `tamper` changes the generated C."""
     started = time.monotonic()
     row = Row(name, rule)
     try:

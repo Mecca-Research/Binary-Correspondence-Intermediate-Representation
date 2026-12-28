@@ -273,7 +273,7 @@
       "label": "IF4-T2 cgen's SET OF decoder reading any order",
       "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
       "path": "bcir/asn1/cgen.py",
-      "old": "            f\"      if ({test}P_cmp_own(r->base, &e, &prev) < 0) return P_E_MALFORMED;\\n\"\n",
+      "old": "            f\"      if ({self._second(f'{test}P_cmp_own(r->base, &e, &prev) < 0')}) return P_E_MALFORMED;\\n\"\n",
       "new": "            \"      (void)P_cmp_own(r->base, &e, &prev);\\n\"\n"
     },
     {
@@ -301,7 +301,7 @@
       "label": "IF4-D1 cgen reading a DEFAULT's second spelling",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "            return code + f\"  if ({eq}) return P_E_MALFORMED;\\n\"\n",
+      "old": "            return code + f\"  if ({self._second(eq)}) return P_E_MALFORMED;\\n\"\n",
       "new": "            return code\n"
     },
     {
@@ -656,7 +656,7 @@
     },
     {
       "label": "IF4-X2 cgen reading a set extension bit over an empty bitmap",
-      "old": "        out.append(\"if (!x_any) return P_E_MALFORMED;\\n\")\n",
+      "old": "        out.append(f\"if ({self._second('!x_any')}) return P_E_MALFORMED;\\n\")\n",
       "new": "        out.append(\"(void)x_any;\\n\")\n",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
@@ -670,8 +670,8 @@
     },
     {
       "label": "IF4-X4 cgen reading a version bracket at its defaults",
-      "old": "            out.append(f\"  if (!({' || '.join(targets)})) return P_E_MALFORMED;\\n\")\n",
-      "new": "            pass\n",
+      "old": "            nothing = self._second(f\"!({' || '.join(targets)})\")\n",
+      "new": "            nothing = \"0\"\n",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },
