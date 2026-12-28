@@ -45,8 +45,10 @@ add native punctuation, folded forms and literal lookalike tests on
 five frozen generations. [Hebrew and Arabic](tools/slm/UC9_HEBREW_ARABIC.md)
 add two generations, native sentence boundaries and logical byte citations.
 [Syriac](tools/slm/UC9_SYRIAC.md) checks both DER pages, replays the
-seven earlier profiles and adds a timetable with marked names. Keep all
-eight controls for Thaana.
+seven earlier profiles and adds a timetable with marked names.
+[Thaana](tools/slm/UC9_THAANA.md) reaches 5,203 rows in two DER tables.
+Its 125,635-byte manifest contains 3,891 of 11,970 possible joint cells.
+Keep all nine controls for NKo.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

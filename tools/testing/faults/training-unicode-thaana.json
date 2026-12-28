@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "thaana"
+  ],
+  "faults": [
+    {
+      "expects": "thaana",
+      "label": "shift the Thaana block ordinal",
+      "new": "(16,), THAANA_ADDITIONS",
+      "old": "(15,), THAANA_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "thaana",
+      "label": "break before a dependent vowel or sukun",
+      "new": "or g == \"ZWJ\"  # GB9",
+      "old": "or g in (\"Extend\", \"ZWJ\")  # GB9",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "thaana",
+      "label": "detach sukun during RTL display",
+      "new": "points[visual[i]] in self.marks and points[visual[i]] != 0x7B0",
+      "old": "points[visual[i]] in self.marks",
+      "path": "training/tools/unicode/rtl.py"
+    },
+    {
+      "expects": "thaana",
+      "label": "allow both digit sets in one RTL label",
+      "new": "",
+      "old": "and not {\"EN\", \"AN\"} <= seen",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    }
+  ]
+}

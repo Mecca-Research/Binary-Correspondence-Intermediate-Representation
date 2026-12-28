@@ -11,7 +11,8 @@
 > add separate profiles and literal lookalike tests. [Hebrew and Arabic](tools/slm/UC9_HEBREW_ARABIC.md)
 > bring the comparison to seven frozen profiles. [Syriac](tools/slm/UC9_SYRIAC.md)
 > adds an eighth and a separate direct SLM-7 feature study on three RTL scripts.
-> Keep the reader frozen for UC-9 Thaana.
+> [Thaana](tools/slm/UC9_THAANA.md) adds the ninth profile and nine matched
+> SLM-7 fits. Keep the reader frozen for UC-9 NKo.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI

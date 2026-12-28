@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Syriac
+# Unicode database reference — UC-1a through UC-9 Thaana
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1311,6 +1311,32 @@ The [Syriac comparison](tools/slm/UC9_SYRIAC.md) keeps the seven prior
 profiles and tests literal names, combining marks and logical byte spans.
 The identifier policy continues to reject restricted Syriac identifiers.
 
+## 14.7 UC-9 Thaana
+
+| Additional block | Records |
+|---|---:|
+| Thaana | 50 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-v1`
+for `g-d8a3d1194d92af72`. U+0780–U+07B1 have script Thaa. The remaining
+14 positions through U+07BF are unassigned. The catalog contains 5,203
+records in global scalar order. Its two DER tables hold 4,096 and 1,107
+rows in 692,229 bytes total.
+
+The 39 letters are non-joining with bidi class AL. U+07A6–U+07AF are
+dependent vowels and U+07B0 is sukun. These eleven nonspacing marks
+have canonical combining class zero, bidi class NSM and grapheme break
+class Extend. UAX #29 GB9 keeps the mark with the preceding letter.
+In `ހައް` the graphemes span UTF-8 bytes [0, 4) and [4, 8). The RTL
+display puts the second grapheme first and keeps each base before its
+mark. The original text, normalization origins and citations stay in
+logical order. Adjacent marks remain in input order under NFC.
+
+A leading mark has its own grapheme before a letter and cannot begin an
+identifier or DNS label. The strict IDNA conversion of `ދިވެހި.mv` is
+`xn--hqbpi0jcw.mv`. The [Thaana study](tools/slm/UC9_THAANA.md) checks
+literal vowel length and sukun in two revisions of captured notices.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1387,5 +1413,7 @@ table pins and category projection replay. Use trusted local inputs.
 | hebrew-arabic-notices | RTL delimiters, canonical equivalents, quoted order, denials and literal citations |
 | syriac | Two assigned ranges, earlier pins, Alaph and Dalath Rish, joining controls, display origins, policies and DER pages |
 | syriac-notices | Timetable revisions, native stops, canonical marks, ambiguity, scoped denials and byte citations |
+| thaana | All assigned letters and signs, grapheme and UTF-8 splits, display origins, IDNA, feature pins and DER pages |
+| thaana-notices | Literal vowel length and sukun, changed facts, disambiguation, denied access and cited byte ranges |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

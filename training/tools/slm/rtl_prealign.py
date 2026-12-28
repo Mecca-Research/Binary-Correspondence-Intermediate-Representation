@@ -1,4 +1,4 @@
-"""Matched direct SLM-7 table fits on Hebrew, Arabic and Syriac. No reader updates."""
+"""Matched direct SLM-7 table fits for RTL profiles. No reader updates."""
 
 from __future__ import annotations
 
@@ -40,13 +40,15 @@ def prepare(root, spec, script):
     return features, study.batch(fit), study.batch(held), targets
 
 
-def run(out):
+def run(out, *, thaana=False):
     out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     summary = []
     with tempfile.TemporaryDirectory() as tmp:
-        for spec, script in PROFILES:
+        # Preserve the original 27-run study as the default.
+        profiles = ((rp.THAANA, "Thaa"),) if thaana else PROFILES
+        for spec, script in profiles:
             dest = out / script
             dest.mkdir()
             rows, train, held, targets = prepare(Path(tmp), spec, script)
@@ -88,4 +90,6 @@ def run(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    run(parser.parse_args().out)
+    parser.add_argument("--thaana", action="store_true", help="run the nine Thaana fits only")
+    args = parser.parse_args()
+    run(args.out, thaana=args.thaana)
