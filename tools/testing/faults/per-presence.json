@@ -44,7 +44,7 @@
    "label": "BT5 a bracket is there where nothing of it is",
    "expects": "test_a_bracket_has_the_bits_of_a_root",
    "path": "bcir/asn1/per.py",
-   "old": "        return any(_supplied(member, value, rules, rule) for member in comp.group)\n",
+   "old": "        return any(_supplied(member, value, rules) for member in comp.group)\n",
    "new": "        return True\n"
   },
   {

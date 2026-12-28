@@ -64,6 +64,7 @@ from .schema import (
     addition_defaults,
     additions_violation,
     choice_parts,
+    comparable,
     empty_element,
     enumerator_violation,
     finished,
@@ -73,7 +74,6 @@ from .schema import (
     one_message,
     open_octets,
     opened,
-    placed,
     require_components,
     require_items,
     resolve,
@@ -735,15 +735,15 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------
 
 
-def _supplied(comp: Component, value: dict, rule: Carrier) -> bool:
-    """Whether a component's encoding is present. §31.9's DEFAULT rule applies on both rule
+def _supplied(comp: Component, value: dict) -> bool:
+    """Whether a component's encoding is present, of a `comparable` value. §31.9's DEFAULT rule applies on both rule
     sets here, as it always has on this rail's encoder (COER out); a version bracket is
     present when any of its members is (X.696 16.5, as X.691 19.9 says it for PER)."""
     if comp.group is not None:
-        return any(_supplied(member, value, rule) for member in comp.group)
+        return any(_supplied(member, value) for member in comp.group)
     if comp.name not in value:
         return False
-    return not holds_default(comp, value[comp.name], rule)
+    return not holds_default(comp, value[comp.name])
 
 
 def _bits_to_octets(bits: list[int]) -> bytes:
@@ -786,13 +786,13 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
     rule = _CARRIERS[rules]
-    value = placed(kind, value, rule)
-    violation = additions_violation(kind, value, rule=rule)
+    value = comparable(kind, value, rule)
+    violation = additions_violation(kind, value)
     violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
 
-    flags = [1 if _supplied(comp, value, rule) else 0 for comp in additions]
+    flags = [1 if _supplied(comp, value) else 0 for comp in additions]
     present_additions = [comp for comp, here in zip(additions, flags) if here]
     if present_additions and not kind.extensible:  # pragma: no cover - the lowering guards it
         raise Asn1Error(f"{kind.name}: extension additions on a non-extensible type")
@@ -809,7 +809,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
             continue
         if comp.optional or comp.has_default:  # §16.2.3: one bit per OPTIONAL/DEFAULT root
             # §31.9: a DEFAULT component is encoded as ABSENT when it equals its default.
-            here = _supplied(comp, value, rule)
+            here = _supplied(comp, value)
             bits.append(1 if here else 0)
             if not here:
                 continue

@@ -79,6 +79,7 @@ from .schema import (
     addition_defaults,
     additions_violation,
     choice_parts,
+    comparable,
     empty_element,
     finished,
     flat_components,
@@ -87,7 +88,6 @@ from .schema import (
     one_message,
     open_octets,
     opened,
-    placed,
     require_components,
     require_items,
     resolve,
@@ -1436,12 +1436,12 @@ _OTHER_STRINGS = frozenset(
 )
 
 
-def _supplied(comp: Component, value: dict, rules: PerRules, rule: Carrier) -> bool:
-    """Whether a component's encoding is present, applying the §19.5 DEFAULT rule."""
+def _supplied(comp: Component, value: dict, rules: PerRules) -> bool:
+    """Whether a component's encoding is present, of a `comparable` value, applying the §19.5 DEFAULT rule."""
     if comp.group is not None:
         # §19.9: "If all components values of the ExtensionAdditionGroup are missing then
         # the ExtensionAdditionGroup shall be encoded as a missing extension addition."
-        return any(_supplied(member, value, rules, rule) for member in comp.group)
+        return any(_supplied(member, value, rules) for member in comp.group)
     if comp.name not in value:
         return False
     if comp.has_default and (rules is PerRules.CANONICAL or not _is_composite(comp.type)):
@@ -1449,7 +1449,7 @@ def _supplied(comp: Component, value: dict, rules: PerRules, rule: Carrier) -> b
         # bit is zero and no field is emitted: under CANONICAL-PER whatever its type, and under
         # BASIC-PER where the type is simple. Of a composite type BASIC-PER leaves it to the
         # sender, which is exactly the implementation freedom §7.5 removes.
-        return not holds_default(comp, value[comp.name], rule)
+        return not holds_default(comp, value[comp.name])
     return True
 
 
@@ -1551,13 +1551,16 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown components {unknown}")
     rule = carrier(writer.variant, rules)
-    value = placed(kind, value, rule)
-    violation = additions_violation(kind, value, rule=rule)
+    value, left_out = comparable(kind, value, rule), set()
+    violation = additions_violation(kind, value, left_out=left_out)
     violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
+    # What is at its DEFAULT behind a mandatory addition that is absent is absent, on BASIC-PER too, which leaves
+    # a DEFAULT of a composite type to the sender (§19.5): there with it, it would be of no version (X.680 25.15).
+    value = {name: held for name, held in value.items() if name not in left_out}
 
-    flags = [_supplied(comp, value, rules, rule) for comp in additions]
+    flags = [_supplied(comp, value, rules) for comp in additions]
     present_additions = [comp for comp, here in zip(additions, flags) if here]
     if kind.extensible:  # §19.1
         writer.put_bit(1 if present_additions else 0)
@@ -1567,7 +1570,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     present: dict[str, bool] = {}
     for comp in root:
         if comp.optional or comp.has_default:
-            present[comp.name] = _supplied(comp, value, rules, rule)
+            present[comp.name] = _supplied(comp, value, rules)
         elif comp.name not in value:
             raise Asn1Error(f"{kind.name}: missing component {comp.name!r}")
     _encode_presence(writer, list(present.values()))

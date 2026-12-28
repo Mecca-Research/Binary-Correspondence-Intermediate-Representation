@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: an encoder asks once whether a component is at its DEFAULT** (`bcir/asn1/schema.py`, `oer.py`,
+  `per.py`; `test_asn1_canonical_bytes.py`, `test_asn1_per_basic.py`).
+  - A string with a contents constraint is compared with its DEFAULT by its octets. OER and PER made those for the
+    question and once more to write them, so n strings, each in what the one before contains, took 2^n steps, and 3^n in
+    a version bracket. 53 octets received, of
+    `D ::= SEQUENCE { b OCTET STRING (CONTAINING D) DEFAULT '00'H, c BOOLEAN }`, took ten seconds to be written by another
+    rule. The octets are made once now (`schema.comparable`), compared and written.
+  - DER asked twice whether an addition behind an absent mandatory one is at its DEFAULT, as it may be there only then:
+    2^n for n types of a schema, each in the next, and every rule compares by DER. An encoder is told which are now.
+  - BASIC-PER wrote such an addition where its type is a composite one, for a DEFAULT of those is left to the sender: `b` in
+    `SEQUENCE { c BOOLEAN, ..., a BOOLEAN, b SEQUENCE { d BOOLEAN } DEFAULT { d FALSE } }` without `a`, `c0a02000`, which a
+    version that has `a` alone refuses (X.680 25.15). It leaves it out, `40`.
+  - The generated C has none of this: a string is octets there and a DEFAULT a constant.
+  - **Faults.** `default-once.json` (7), all RED.
+
 - **2026-12-28 — IF-4: no name of a module meets one that the generated C makes** (`bcir/asn1/cgen.py`,
   `bcir/tests/test_asn1_cgen_names.py`).
   - The generator has functions for an addition, `..._S_x0`, and for an added alternative, `..._C_a1`. A constructed

@@ -256,6 +256,37 @@ END"""
 _ROOTS = ("Relay", "Field", "Kinds", "Item", "Pick")
 
 
+def test_an_addition_at_its_default_is_not_sent_where_a_mandatory_one_before_it_is_absent():
+    """X.691 19.5 leaves a DEFAULT of a composite type to a sender of BASIC-PER, and the oracle sends one that it is
+    given. But no version of the type has `b` and not `a` (X.680 25.13, 25.15), and the one that has `a` alone
+    refuses such an encoding, so `b` stays out with it. The octets are written out by hand."""
+    given = {"c": True, "b": {"d": False}}
+    for added in ("a BOOLEAN, b SEQUENCE { d BOOLEAN } DEFAULT { d FALSE }", "a BOOLEAN"):
+        lines = f"T ::= SEQUENCE {{ c BOOLEAN, ..., {added} }} V ::= SEQUENCE {{ c BOOLEAN, ..., [[ {added} ]] }}"
+        module = compile_module(f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN {lines} END", "m").module
+        if "DEFAULT" in added:
+            kinds = module.types
+            for name in "TV":
+                for _canonical, basic in _VARIANTS:
+                    assert tool.encode(kinds[name], given, basic) == b"\x40", (name, basic)
+            whole = {**given, "a": True}
+            assert tool.encode(kinds["T"], whole, "buper").hex() == "c0e030002000"
+            assert tool.encode(kinds["T"], whole, "baper").hex() == "c0e001800100"
+            assert tool.encode(kinds["V"], whole, "buper").hex() == "c0407000"
+            assert tool.encode(kinds["V"], whole, "baper").hex() == "c04001c0"
+        else:  # the version before
+            older = module.types["T"]
+            for _canonical, basic in _VARIANTS:
+                assert tool.decode(older, b"\x40", basic) == {"c": True}
+            for octets, basic in (("c0a02000", "buper"), ("c0a00100", "baper")):
+                try:
+                    tool.decode(older, bytes.fromhex(octets), basic)
+                except Asn1Error as refusal:
+                    assert "25.15" in str(refusal), refusal
+                else:
+                    raise AssertionError(f"{octets} has `b` without `a`, and {basic} read it")
+
+
 def test_a_sender_that_takes_no_choice_writes_canonical_per():
     """What `Sender` puts together by itself is what the oracle writes, which holds the one to the other."""
     types = _types(_RELAY)

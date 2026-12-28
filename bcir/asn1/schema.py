@@ -382,6 +382,7 @@ def additions_violation(
     later: bool = False,
     rule: "Carrier | None" = None,
     around: "Enclosing | None" = None,
+    left_out: "set[str] | None" = None,
 ) -> str | None:
     """Why the extension additions in `value` are those of no version of the SEQUENCE or SET `kind`,
     or None. Every rule asks it of the value an encoder is given and of the one a decoder returns.
@@ -396,7 +397,10 @@ def additions_violation(
     An addition is there when it has a value other than its DEFAULT -- PER's §19.5 reading
     (`_supplied`), and the one a decoder can apply to its finished value, since a DEFAULT it fills
     in, the component's own object, never counts. `rule` is as in `holds_default`, and `around` what
-    is around `kind`, for the types that the components there tell."""
+    is around `kind`, for the types that the components there tell.
+
+    `left_out` is given the names of those that were asked about and are at their DEFAULT: an encoder
+    writes none of them, and asks about none again."""
     if not isinstance(value, dict):
         return None
     lacking = None  # the first mandatory addition to a SEQUENCE the value is without
@@ -415,6 +419,8 @@ def additions_violation(
                     continue
                 told = _all_told(kind, value, rule, around) if told is None else told
                 if holds_default(member, told[member.name], rule):
+                    if left_out is not None:
+                        left_out.add(member.name)
                     continue
                 if lacking is not None:
                     return (
@@ -588,7 +594,7 @@ def holds_default(comp: "Component", value, rule: "Carrier | None" = None) -> bo
     canonical text rules each ask before omitting a component: the one predicate for it (laws.md
     L14). DER is canonical, so two values are one exactly when their DER is one. `rule` is the one
     that the octets in `value` are of, an open type's and a string's contents, where that is not DER,
-    of which they are in the DEFAULT.
+    of which they are in the DEFAULT; and None for a value that is `comparable` as it is.
 
     Comparing the Python objects answered it wrongly both ways, and each wrong answer was DER this
     module's own strict decoder refuses (X.690 11.5), or a value lost. Unequal objects that are one
@@ -1491,8 +1497,8 @@ class Sequence(Asn1Type):
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        value = placed(self, value, DER)
-        violation = additions_violation(self, value)
+        value, left_out = placed(self, value, DER), set()
+        violation = additions_violation(self, value, left_out=left_out)
         violation = violation or _external_violation(self, value)
         if violation:
             raise Asn1Error(violation)
@@ -1502,6 +1508,8 @@ class Sequence(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
+            if comp.name in left_out:
+                continue
             child = _component_der(comp, value[comp.name])
             if child is not None:
                 children.append(child)
@@ -1659,8 +1667,8 @@ class Set(Asn1Type):
         unknown = unknown_components(components, require_components(self, value))
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        value = placed(self, value, DER)
-        violation = additions_violation(self, value)
+        value, left_out = placed(self, value, DER), set()
+        violation = additions_violation(self, value, left_out=left_out)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -1669,6 +1677,8 @@ class Set(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
+            if comp.name in left_out:
+                continue
             child = _component_der(comp, value[comp.name])
             if child is not None:
                 children.append(child)
@@ -2673,6 +2683,21 @@ def placed(kind, values, rule: Carrier):
     return _place_in(kind, values, 0, None, rule, False)
 
 
+def comparable(kind, values: dict, rule: Carrier) -> dict:
+    """`placed`, for a rule that is not DER, with each component that has a DEFAULT as `holds_default` compares it
+    and the encoder then writes it: with the octets of `rule` for what a string in it contains. Those are
+    made here, once: made for the question and again to be written, they would be made 2^n times for n
+    strings that have a DEFAULT, each in the one before."""
+    values = out = placed(kind, values, rule)
+    for comp in flat_components(kind.components):
+        if comp.has_default and comp.name in values:
+            made = _place_all(comp.type, values[comp.name], rule)
+            if made is not values[comp.name]:
+                out = dict(values) if out is values else out
+                out[comp.name] = made
+    return out
+
+
 def _all_told(kind, values: dict, rule: Carrier | None, around: Enclosing | None) -> dict:
     """`placed`, with what the components further out, `around`, tell as well: `values` as they are for
     a rule that needs no type to read them, None, or where a value has none here."""
@@ -3118,6 +3143,7 @@ __all__ = [
     "Set",
     "SetOf",
     "resolve",
+    "comparable",
     "holds_default",
     "selected_type",
     "settled_bits",
