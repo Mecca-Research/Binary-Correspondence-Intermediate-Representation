@@ -567,38 +567,22 @@ def test_an_unknown_member_of_a_text_encoding():
             assert not taken or said == {"a": 5, "b": True}, (name, text, said)
 
 
-def test_an_unknown_alternative_or_item_is_told_by_name():
-    """An alternative or an enumeration item a newer version added has no name here, and no rail has a value for one
-    yet but the rules that carry an ENUMERATED's number, which they hand on, and XER, whose element says its own name
-    (X.693 8.6.3, 8.6.4)."""
+def test_an_unknown_alternative_or_item_is_told_by_name_in_a_text():
+    """An alternative or an enumeration item a newer version added has no name here. XER gives the element, which says
+    its own name (X.693 8.6.3, 8.6.4), and JER has no value for one; the rules of octets have (`test_asn1_later_versions`)."""
     old = _types({"C": "CHOICE { a INTEGER, ... }", "E": "ENUMERATED { a, ... }"})
     new = _types({"C": "CHOICE { a INTEGER, ..., k INTEGER }", "E": "ENUMERATED { a, ..., k }"})
-    values = {"C": ("k", 7), "E": 1}
-    known = {("E", rule): 1 for rule in ("coer", "der", "ber")}
-    known |= {
-        (name, rule): said
-        for rule in ("xer", "cxer")
-        for name, said in (("C", ("k", "<k>7</k>")), ("E", "k"))
-    }
-    for (name, value), (rule, (encode, decode)) in itertools.product(
-        values.items(), _RULES.items()
+    for name, value, element, words in (
+        ("C", ("k", 7), ("k", "<k>7</k>"), "matches no alternative"),
+        ("E", 1, "k", "is not an enum"),
     ):
-        if rule == "gser":
-            continue
-        taken, said = _tried(decode, old[name], encode(new[name], value))
-        if (name, rule) in known:
-            assert taken and said == known[name, rule], (name, rule, said)
-        else:
-            assert not taken, (name, rule, said)
-            assert any(
-                w in str(said)
-                for w in (
-                    "unknown to this version",
-                    "a newer version added",
-                    "matches no alternative",
-                    "is not an enum",
-                )
-            ), (name, rule, said)
+        for rule in ("xer", "cxer", "jer"):
+            encode, decode = _RULES[rule]
+            taken, said = _tried(decode, old[name], encode(new[name], value))
+            if rule == "jer":
+                assert not taken and words in str(said), (name, said)
+            else:
+                assert taken and said == element, (name, rule, said)
 
 
 # --- X.691 21, 23.2; X.696 18.2: the order additions leave -----------------------------------------------------------------

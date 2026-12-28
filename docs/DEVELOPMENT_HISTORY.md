@@ -289,6 +289,29 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by PER, OER and
+  BER** (`bcir/asn1/{schema,per,oer,admit}.py`; `test_asn1_later_versions.py`, `tools/asn1/codecs.py`).
+  - X.680 6 lets no decoder signal an error at an alternative or an item of a later version, and lets a relay send it on
+    in the transfer syntax that it came in, so that one that does not know it loses nothing between two that do (7.1).
+    The oracle refused such a value. It has a `schema.Later` in it now: what tells the addition in the encoding, and of
+    an alternative the octets that it came in. What a canonical rule had, the basic one of its variant writes too, and
+    not the other way about. DER writes what BER had, for it holds that to what the octets show.
+  - In BER a tag that no component has is that of the one untagged CHOICE there which a later version may add to. X.680
+    25.6, 25.7, 25.15, 27.3, 29.3 and 52.7 leave it no other place, and an encoder writes none where a reader would take
+    it for another component. A type is asked for that where a tag has no name here and nowhere else, because the front
+    end writes values beside types that it has not read yet.
+  - The octets of the tests are worked by hand, and pycrate and Erlang/OTP have the same of them. Over random types in
+    two versions, and over the 24 protocols of 3GPP that the generated C is held to, each with one part more wherever a
+    type may have one, a value of the later version comes back as it was sent. Of the protocols these are 43,284 values,
+    3,918 of them with an alternative or an item that this version has no name for.
+  - `as_contained` and `transcode` ended in an AttributeError at such an alternative beside strings that contain values,
+    which XER had one for already.
+  - CMS took whoever was not named by issuer and serial number for one named by a key identifier. A signer or a
+    recipient that a later version names is not found.
+  - The generated C has no value for one, and its answer stays `E_LIMIT`.
+  - **Faults.** `asn1-later.json` (52), `asn1-codecs.json` (TC36 to TC45), `cms.json` (CM-13, CM-14, CE-4), and those that
+    were anchored anew, all RED.
+
 - **2026-12-28 — IF-4: an open type that is all of an untagged CHOICE is read where the CHOICE is**
   (`bcir/asn1/schema.py`; `test_asn1_x682_codecs.py`).
   - An untagged open type may be the one alternative of a CHOICE (X.681 14.2 b), and as a component such a CHOICE begins

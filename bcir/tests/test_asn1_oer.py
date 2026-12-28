@@ -18,7 +18,7 @@ from bcir.asn1.oer import (
     encode_oer,
     encode_tag,
 )
-from bcir.asn1.schema import Choice, Component, Primitive, Sequence, SequenceOf, Set, SetOf
+from bcir.asn1.schema import Choice, Component, Later, Primitive, Sequence, SequenceOf, Set, SetOf
 from bcir.asn1.tags import Asn1Error, Tag, TagClass, Universal
 from bcir.tests.asn1_loan import DESK, LENT, VISITS
 
@@ -972,21 +972,17 @@ def test_choice_encodes_the_outermost_tag_then_the_value():
         assert decode_oer(kind, encode_oer(kind, value)) == value
 
 
-def test_an_extension_alternative_is_an_open_type_and_an_unknown_one_is_refused():
+def test_an_extension_alternative_is_an_open_type_whether_it_is_known_or_not():
     """§20.2: an alternative after the `...` carries a length, so a decoder of an older
     version can step over it. The rail used to write it bare (`81 07`), leaving every octet
-    after it unreadable to such a decoder. A tag no version known here defines is refused by
-    name -- the PER rail's posture (X.691 23.8): a CHOICE has one value and this type has no
-    name for it."""
+    after it unreadable to such a decoder. One that this version has no name for is its tag
+    and the octets of its open type (X.680 6)."""
     t = _extensible_types()
     assert encode_oer(t["C"], ("x", 7)) == bytes.fromhex("8007")
     assert encode_oer(t["C"], ("y", 7)) == bytes.fromhex("810107")
     assert decode_oer(t["C"], bytes.fromhex("810107")) == ("y", 7)
-    try:
-        decode_oer(t["C0"], bytes.fromhex("810107"))
-        raise AssertionError("an unknown extension alternative decoded")
-    except Asn1Error as exc:
-        assert "unknown to this version" in str(exc), exc
+    unknown = Later("BASIC-OER", Tag(TagClass.CONTEXT, 1))
+    assert decode_oer(t["C0"], bytes.fromhex("810107")) == (unknown, b"\x07")
     # A length that disagrees with the alternative's own encoding is not skipped past.
     try:
         decode_oer(t["C"], bytes.fromhex("81020700"))

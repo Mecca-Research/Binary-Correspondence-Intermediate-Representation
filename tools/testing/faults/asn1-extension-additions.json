@@ -13,7 +13,6 @@
   "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_passes_over_an_unknown_addition_where_it_stands",
   "bcir.tests.test_asn1_extension_additions:test_the_first_unknown_addition_is_told_from_the_optional_run_before_it",
   "bcir.tests.test_asn1_extension_additions:test_an_unknown_member_of_a_text_encoding",
-  "bcir.tests.test_asn1_extension_additions:test_an_unknown_alternative_or_item_is_told_by_name",
   "bcir.tests.test_asn1_extension_additions:test_the_root_is_sorted_and_the_additions_are_not",
   "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_keeps_the_same_order",
   "bcir.tests.test_asn1_extension_additions:test_what_a_decoder_passes_over_is_no_part_of_the_type",
@@ -259,13 +258,6 @@
    "path": "bcir/asn1/schema.py",
    "old": "        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives if not alt.extension\n",
    "new": "        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives\n"
-  },
-  {
-   "label": "EA-35 an enumeration item of a later version refused where its number is carried",
-   "expects": "test_an_unknown_alternative_or_item_is_told_by_name",
-   "path": "bcir/asn1/schema.py",
-   "old": "    if kind.enum_extensible or not kind.enumeration:\n        return None",
-   "new": "    if not kind.enumeration:\n        return None"
   },
   {
    "label": "EA-36 every type shown with its count of components after a second marker",

@@ -56,36 +56,36 @@
    "label": "OC-1 an untagged CHOICE's tag written once",
    "expects": "test_each_value_has_the_octets_its_clause_gives",
    "path": "bcir/asn1/oer.py",
-   "old": "        tag = encode_tag(_outermost_tag(alt, payload))\n",
-   "new": "        tag = encode_tag(_outermost_tag(alt, payload)) if alt.outer_tag() else b\"\"\n"
+   "old": "        tag = encode_tag(outermost)\n",
+   "new": "        tag = encode_tag(outermost) if alt.outer_tag() else b\"\"\n"
   },
   {
    "label": "OC-2 the inner CHOICE's tag another than the outer's",
    "expects": "test_octets_no_value_has_are_refused_under_both_rules",
    "path": "bcir/asn1/oer.py",
-   "old": "            if (again.cls, again.number) != (tag.cls, tag.number):\n",
-   "new": "            if False:\n"
+   "old": "        if (again.cls, again.number) != (tag.cls, tag.number):\n",
+   "new": "        if False:\n"
   },
   {
    "label": "OC-3 the tag's class ignored where the two are compared",
    "expects": "test_octets_no_value_has_are_refused_under_both_rules",
    "path": "bcir/asn1/oer.py",
-   "old": "            if (again.cls, again.number) != (tag.cls, tag.number):\n",
-   "new": "            if again.number != tag.number:\n"
+   "old": "        if (again.cls, again.number) != (tag.cls, tag.number):\n",
+   "new": "        if again.number != tag.number:\n"
   },
   {
    "label": "OC-4 octets after an extension alternative's value inside its open type",
    "expects": "test_octets_no_value_has_are_refused_under_both_rules",
    "path": "bcir/asn1/oer.py",
-   "old": "        if cursor != len(octets):\n            raise Asn1Error(\n                f\"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r}",
-   "new": "        if False:\n            raise Asn1Error(\n                f\"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r}"
+   "old": "    if cursor != len(octets):\n        raise Asn1Error(\n            f\"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r}",
+   "new": "    if False:\n        raise Asn1Error(\n            f\"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r}"
   },
   {
-   "label": "OC-5 a later version's addition to the inner CHOICE called unknown to none",
-   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
-   "path": "bcir/asn1/oer.py",
-   "old": "    return kind.extensible or any(\n        alt.outer_tag() is None\n",
-   "new": "    return kind.extensible or any(\n        False\n        and alt.outer_tag() is None\n"
+   "label": "OC-5 a later version's addition to the inner CHOICE is no limit of the C's",
+   "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return kind.extensible or later_in(kind) is not None\n",
+   "new": "    return kind.extensible\n"
   },
   {
    "label": "OC-6 the alternative's index given for a tag it does not show",
@@ -280,7 +280,7 @@
    "label": "OQ-1 the tag of a CHOICE in CHOICEs looked for 64 deep",
    "expects": "test_a_choice_in_any_number_of_choices_shows_its_tag_in_each",
    "path": "bcir/asn1/oer.py",
-   "old": "    tag = alt.outer_tag()\n    if tag is not None:\n        return tag\n    kind = resolve(alt.type)\n    if isinstance(kind, Choice):\n        name, value = choice_parts(kind, value)\n        return _outermost_tag(_alternative(kind, name), value)\n    raise Asn1Error(",
+   "old": "    tag = alt.outer_tag()\n    if tag is not None:\n        return tag\n    kind = resolve(alt.type)\n    if isinstance(kind, Choice):\n        name, value = choice_parts(kind, value)\n        if isinstance(name, Later):\n            return name.key\n        return _outermost_tag(_alternative(kind, name), value)\n    raise Asn1Error(",
    "new": "    for _ in range(64):\n        tag = alt.outer_tag()\n        if tag is not None:\n            return tag\n        kind = resolve(alt.type)\n        if not isinstance(kind, Choice):\n            break\n        name, value = choice_parts(kind, value)\n        alt = _alternative(kind, name)\n    raise Asn1Error("
   }
  ]

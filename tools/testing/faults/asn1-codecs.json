@@ -12,7 +12,9 @@
   "bcir.tests.test_asn1_codecs:test_a_protocol_of_which_nothing_is_held_is_a_finding",
   "bcir.tests.test_asn1_codecs:test_the_command_line_says_what_was_held",
   "bcir.tests.test_asn1_codecs:test_every_protocol_whose_modules_compile_is_held",
-  "bcir.tests.test_asn1_codecs:test_ci_holds_the_c_of_every_protocol"
+  "bcir.tests.test_asn1_codecs:test_ci_holds_the_c_of_every_protocol",
+  "bcir.tests.test_asn1_codecs:test_a_next_version_whose_values_this_one_loses_is_found",
+  "bcir.tests.test_asn1_codecs:test_a_next_version_has_one_part_more_wherever_a_type_may"
  ],
  "faults": [
   {
@@ -68,15 +70,15 @@
    "label": "TC9 the constraints of a value read by BER not asked",
    "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
    "path": "tools/asn1/codecs.py",
-   "old": "    if writes == \"der\" and any(_LATER not in found for found in violations(kind, value)):\n",
-   "new": "    if False:\n"
+   "old": "    if writes == \"der\":\n        for found in violations(kind, value):\n",
+   "new": "    if False:\n        for found in violations(kind, value):\n"
   },
   {
    "label": "TC10 a later version's enumerator taken for a violation",
    "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
    "path": "tools/asn1/codecs.py",
-   "old": "any(_LATER not in found for found in violations(kind, value))",
-   "new": "violations(kind, value)"
+   "old": "            if not any(words in found for words in OF_LATER):\n                return \"ERR\"\n",
+   "new": "            if True:\n                return \"ERR\"\n"
   },
   {
    "label": "TC11 a number past its C type taken for one that C reads",
@@ -252,6 +254,76 @@
    "path": "tools/asn1/codecs.py",
    "old": "answer.split()[-1] if how == \"whole\" else self._meant(kind, data)",
    "new": "answer.split()[-1]"
+  },
+  {
+   "label": "TC36 no value of a next version sent on",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "            for seed in range(seeds if later is not None and root in later else 0):\n",
+   "new": "            for seed in range(0):\n"
+  },
+  {
+   "label": "TC37 what a next version has of a value that was sent on not compared",
+   "expects": "test_a_next_version_whose_values_this_one_loses_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "        if have != canonical(theirs, known(ours, value)):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TC38 a value of a next version that this one does not send on passed over",
+   "expects": "test_a_next_version_whose_values_this_one_loses_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "            row.findings.append(f\"{root}: seed {seed}: of the next version, not sent on: {exc}\")\n",
+   "new": ""
+  },
+  {
+   "label": "TC39 the C not asked for a value of a next version",
+   "expects": "test_a_next_version_whose_values_this_one_loses_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "        self._ask(f\"d {at} {octets.hex() or '-'}\", root, asked, answer)\n\n    def _respelled",
+   "new": "\n    def _respelled"
+  },
+  {
+   "label": "TC40 a type that the next version has not passed over",
+   "expects": "test_the_command_line_says_what_was_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "            if later is not None and root not in later:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TC41 a protocol's own types taken for those of its next version",
+   "expects": "test_the_command_line_says_what_was_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "later=_NEXT.get(name, {})",
+   "new": "later=_LOWERED.get(name, {})"
+  },
+  {
+   "label": "TC42 a module's next version is the module",
+   "expects": "test_a_next_version_has_one_part_more_wherever_a_type_may",
+   "path": "tools/asn1/codecs.py",
+   "old": "        return dataclasses.replace(module, text=later_version(module.text))\n",
+   "new": "        return module\n"
+  },
+  {
+   "label": "TC43 a value of a next version counted without what is in it",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "        row.later += any(words in one for one in found for words in OF_LATER)\n",
+   "new": ""
+  },
+  {
+   "label": "TC44 no alternative added by the next version",
+   "expects": "test_a_next_version_has_one_part_more_wherever_a_type_may",
+   "path": "bcir/tests/asn1_random_schemas.py",
+   "old": "            each.insert(last, ast.ComponentNode(\"laterAlternative\", kind))\n",
+   "new": ""
+  },
+  {
+   "label": "TC45 no item added by the next version",
+   "expects": "test_a_next_version_has_one_part_more_wherever_a_type_may",
+   "path": "bcir/tests/asn1_random_schemas.py",
+   "old": "            held[\"extension_named\"] += (ast.NamedNumber(\"laterItem\", number),)\n",
+   "new": ""
   }
  ]
 }

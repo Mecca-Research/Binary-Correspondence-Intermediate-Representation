@@ -108,7 +108,9 @@ def encode(module: str, name: str, value) -> bytes:
 class Signer:
     index: int
     version: int
-    sid: tuple  # ('issuerAndSerialNumber', (Name, serial)) or ('subjectKeyIdentifier', bytes)
+    #: ('issuerAndSerialNumber', (Name, serial)), ('subjectKeyIdentifier', bytes), or what a later
+    #: version has there, a `schema.Later` and its octets: that names nobody whom this one can find.
+    sid: tuple
     digest: str | None
     signature_algorithm: x509.AlgorithmId
     signed_attributes: bytes | None  # their DER as a SET (what is signed), or None
@@ -206,7 +208,7 @@ def read_signed(der: bytes) -> SignedMessage:
             expected_version = 1
         else:
             sid = (kind, bytes(sid_value))
-            expected_version = 3
+            expected_version = 3 if kind == "subjectKeyIdentifier" else int(si["version"])
         if int(si["version"]) != expected_version:
             problem = f"a SignerInfo with a {kind} is version {expected_version} (§5.3)"
         # Behind version, sid and digestAlgorithm (§5.3): a key identifier in the sid is a [0] as well.
@@ -248,7 +250,7 @@ def _find_signer(signer: Signer, certs) -> x509.Certificate | None:
             name, serial = value
             if cert.issuer.matches(name) and cert.serial == serial:
                 return cert
-        elif cert.subject_key_id == value:
+        elif kind == "subjectKeyIdentifier" and cert.subject_key_id == value:
             return cert
     return None
 

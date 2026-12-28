@@ -41,7 +41,7 @@ from bcir.asn1.per import (
     decode_per,
     encode_per,
 )
-from bcir.asn1.schema import Choice, Component, Contained, Primitive, Sequence
+from bcir.asn1.schema import Choice, Component, Contained, Later, Primitive, Sequence
 from bcir.asn1.tags import Universal
 from bcir.asn1.tlv import encode_tlv
 from bcir.asn1.values import Asn1Error, BitString
@@ -143,7 +143,7 @@ def test_an_enumeration_extension_item_is_not_a_root_value() -> None:
     an addition is the extension bit ONE and its index among the additions as a normally small
     number (§11.6): `b` is `1 0 000000`, `c(5)` the index 1; a root value keeps the bit ZERO and
     its root index. An index past this version's additions is one a newer version added, and is
-    refused rather than read as some enumerator; so is a value in neither list.
+    read as that, and not as some enumerator; a value in neither list is refused.
     """
     module = compile_module(
         "M DEFINITIONS ::= BEGIN E ::= ENUMERATED { a(0), z(9), ..., b(10), c(15) } END"
@@ -161,10 +161,8 @@ def test_an_enumeration_extension_item_is_not_a_root_value() -> None:
             assert (
                 decode_per(encode_per(kind, value, variant=variant), kind, variant=variant) == value
             )
-        assert "newer version" in _refused(
-            lambda v=variant: decode_per(b"\x82", kind, variant=v),
-            "an addition this version does not have, read as one",
-        )
+        unknown = Later(f"CANONICAL-PER, {variant.name}", 2)
+        assert decode_per(b"\x82", kind, variant=variant) == unknown
         assert "not an enumeration value" in _refused(
             lambda v=variant: encode_per(kind, 3, variant=v), "a value in neither list encoded"
         )
@@ -361,13 +359,14 @@ def test_a_number_of_thousands_of_digits_is_refused_as_any_other() -> None:
                     assert told(tool.decode, types[text], octets, rule) == want, (bits, rule, text)
 
 
-def test_the_index_of_an_addition_is_refused_whatever_its_length() -> None:
+def test_the_index_of_an_addition_is_read_and_shown_whatever_its_length() -> None:
     """X.691 14.3 and 23.8: an enumerator or an alternative that another version added comes as its index, a normally
-    small number (11.6), which has as many octets as its sender writes."""
+    small number (11.6), which has as many octets as its sender writes. It is sent on as it came, and a refusal and what
+    Python shows of it have it in no more digits than Python writes."""
     module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {}\nEND"
-    for text, own, contents, why in (
-        ("ENUMERATED { a, ..., b }", 1, "", "one a newer version added"),
-        ("CHOICE { a NULL, ..., b NULL }", ("b", NULL), " | 00000001 00000000", "unknown to this"),
+    for text, own, contents in (
+        ("ENUMERATED { a, ..., b }", 1, ""),
+        ("CHOICE { a NULL, ..., b NULL }", ("b", NULL), " | 00000001 00000000"),
     ):
         kind = compile_module(module.format(text), "<index>").module.types["T"]
         for rule in ("uper", "buper", "aper", "baper"):
@@ -376,5 +375,10 @@ def test_the_index_of_an_addition_is_refused_whatever_its_length() -> None:
             for octets in (1, 8, 9, 127, 128, 1_785, 1_786, 16_000):
                 size = f"{octets:08b}" if octets < 128 else f"{0x8000 | octets:016b}"
                 sent = in_octets(f"1 1 | {size} {'1' * 8 * octets}{contents}", aligned)
-                said = _refused(partial(tool.decode, kind, sent, rule), f"{text}, {octets}, {rule}")
-                assert why in said and len(said) < 300, (text, octets, rule, said[:400])
+                got = tool.decode(kind, sent, rule)
+                unknown = Later(tool.carrier(rule).name, (1 << 8 * octets) - 1)
+                assert got == ((unknown, b"\0") if contents else unknown), (text, octets, rule)
+                assert tool.encode(kind, got, rule) == sent, (text, octets, rule)
+                assert len(repr(got)) < 2 * octets + 100, (text, octets, rule)
+                said = _refused(partial(tool.encode, kind, got, "der"), f"{text}, {octets}, {rule}")
+                assert "the transfer syntax it came in" in said and len(said) < 300, said[:400]

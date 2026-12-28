@@ -453,12 +453,24 @@ def insertion_point(kind) -> int:
 
 
 def _hold_later(child: Tlv, strictness: Strictness) -> None:
-    """An addition of a later version, passed over: this version knows no type to hold it to, and
-    under DER it is still DER as far as an encoding shows without one."""
+    """What a later version added: this version knows no type to hold it to, and under DER it is
+    still DER as far as an encoding shows without one."""
     if strictness is Strictness.DER:
         from .der import require_der
 
         require_der(child, schema=True)
+
+
+def _der_tlv(what: str, octets: bytes) -> Tlv:
+    """`octets`, an encoding of a type that is not known here, for an encoder of DER to write as they are: refused with
+    `what` they are to be where they are not DER, as far as an encoding shows that without its type."""
+    from .der import der_violations
+
+    tlv = decode_one(octets)
+    bad = der_violations(tlv, schema=True)
+    if bad:
+        raise Asn1Error(f"{what}'s DER, and these are not: {bad[0]}")
+    return tlv
 
 
 def _as_component(comp: Component, *, member: bool = False) -> Component:
@@ -590,6 +602,94 @@ def _marks(comp: Component) -> list:
     for alt in kind.alternatives:
         found += [mark for mark in _marks(alt) if mark not in found]
     return found
+
+
+def _added_to(comp: Component) -> bool:
+    """Whether `comp` can begin with a tag that this version does not name: it is an untagged CHOICE, and a later
+    version adds to it, or to such a one among its alternatives."""
+    kind = _shown_by(comp.type) if comp.tag is None else None
+    return isinstance(kind, Choice) and not kind.tags and _UNNAMED in _shown_tags(comp).each
+
+
+def later_in(kind: "Choice") -> Component | None:
+    """The alternative of `kind` that has what begins with a tag of none of them: the untagged CHOICE to which a later
+    version adds, None where there is none."""
+    return kind.told("later in", lambda: next(filter(_added_to, kind.alternatives), None))
+
+
+def open_ended(kind: "Choice") -> bool:
+    """Whether a tag that no alternative of `kind` has can be one a later version added: to `kind`, or to an
+    untagged CHOICE that is one of its alternatives (X.680 29.3, 52.7)."""
+    return kind.extensible or later_in(kind) is not None
+
+
+def _instead_of(flat, at: int) -> list[Component]:
+    """The components that an encoding of a SEQUENCE without `flat[at]` can have in its place: those after it, as far
+    as the first root component that has to be there. An addition is there only with each mandatory one before it, a
+    version bracket's members among them (X.680 25.13, 25.15)."""
+
+    def mandatory(comp: Component) -> bool:
+        written = comp.origin or comp
+        return not (written.optional or written.has_default)
+
+    found, lacking = [], False
+    for comp in flat[at:]:
+        if comp.extension and lacking:
+            continue
+        found.append(comp)
+        if mandatory(comp):
+            if not comp.extension:
+                break
+            lacking = True
+    return found[1:]
+
+
+def _instead(kind, comp: Component, tag: Tag) -> Component | None:
+    """The other component of `kind`, a SEQUENCE, SET or CHOICE, that begins with `tag` and that an encoding can have
+    where `comp` would be. Where `comp` can begin with a tag that this version does not name (`_added_to`), each one
+    that is none of theirs is its own: X.680 25.6, 25.7, 27.3 and 29.3 keep their tags apart from those that it has in
+    any version, and 52.7 has nothing that a later version adds among them."""
+
+    def others():
+        flat = kind.alternatives if isinstance(kind, Choice) else flat_components(kind.components)
+        at = [member.name for member in flat].index(comp.name)
+        return _instead_of(flat, at) if isinstance(kind, Sequence) else flat[:at] + flat[at + 1 :]
+
+    there = kind.told(f"instead of {comp.name}", others)
+    return next((other for other in there if _begins(other, tag)), None)
+
+
+def _is_in_place(kind, comp: Component, tag: Tag) -> bool:
+    """Whether what begins with `tag`, where an encoding of `kind` can have `comp`, is that: by its tag, or, of a tag
+    that this version does not name, by its place (`_instead`)."""
+    return _begins(comp, tag) or (_added_to(comp) and _instead(kind, comp, tag) is None)
+
+
+def _is_later(value) -> bool:
+    """Whether the encoding of `value` can begin with an alternative that a later version added: it is of a CHOICE that
+    has one (`Later`), or that has such a value for an alternative of its own."""
+    while True:
+        if isinstance(value, tuple) and len(value) == 2:
+            name, value = value
+        elif isinstance(value, dict) and len(value) == 1:
+            ((name, value),) = value.items()
+        else:
+            return False
+        if isinstance(name, Later):
+            return True
+
+
+def hold_place(kind, comp: Component, value, tag: Tag) -> None:
+    """Refuse the `value` that an encoder has for `comp`, whose encoding begins with `tag`, where a decoder would have
+    another component of `kind` there: an alternative that a later version added elsewhere, with a tag that is another's
+    here (X.680 52.7). Of any other value nothing is asked, for one is written while the types beside it are read
+    (`IncompleteReference`): a DEFAULT, or what a module has in an open type."""
+    taken = _instead(kind, comp, tag) if _is_later(value) else None
+    if taken is not None:
+        raise Asn1Error(
+            f"{kind.name}: {comp.name!r} has an alternative that a later version added, with the tag {tag}, and here "
+            f"that is {taken.name!r} (X.680 52.7)"
+        )
 
 
 def _hold_distinct(name: str, run, clause: str) -> None:
@@ -743,6 +843,96 @@ def _component_der(comp: "Component", value) -> Tlv | None:
     """What DER writes for `comp` at `value`: nothing where that is its DEFAULT (X.690 11.5)."""
     same, tlv = _beside_default(comp, value) if comp.has_default else (False, None)
     return None if same else _apply_tag(comp, comp.type.encode(value) if tlv is None else tlv)
+
+
+@dataclass(frozen=True, repr=False)
+class Later:
+    """What a later version of a type added to it, as a decoder of this version has it (X.680 6, 7.2): an item of an
+    ENUMERATED, or the alternative that a CHOICE has. The value of that is the pair `(Later, octets)`, where one that
+    this version names is the pair of a name and a value: the octets that the encoding has for the alternative, which
+    are its TLV in BER and DER, and in OER and PER those of the open type that holds it.
+
+    `key` is what tells it from the others in the encoding: its tag in BER, DER and OER, by class and number, and its
+    index among the additions in PER. An item that BER, DER or OER sends is its number, as each other is. `syntax` is
+    the transfer syntax that it was read in, which is the one that it can be sent on in (`hold_later`)."""
+
+    syntax: str
+    key: object
+
+    def __post_init__(self) -> None:
+        if isinstance(self.key, Tag) and self.key.constructed:
+            object.__setattr__(self, "key", Tag(self.key.cls, self.key.number))
+
+    def __repr__(self) -> str:
+        """All of it: a peer can send an index of more digits than Python writes, which is hexadecimal here."""
+        key = self.key
+        if isinstance(key, int) and key.bit_length() > 64:
+            key = hex(key)
+        elif not isinstance(key, Tag):
+            key = repr(key)
+        return f"Later({self.syntax!r}, {key})"
+
+    def __str__(self) -> str:
+        key = f"addition {value_shown(self.key)}" if isinstance(self.key, int) else str(self.key)
+        return f"{key} under {self.syntax}"
+
+    def canonical(self) -> "Later":
+        """This one where the canonical rule of its variant has read it. With the same octets it is the same value."""
+        return Later(_canonical_of(self.syntax), self.key)
+
+
+def _canonical_of(syntax: str) -> str:
+    return "DER" if syntax == "BER" else syntax.replace("BASIC-", "CANONICAL-")
+
+
+def _sends_on(read: str, syntax: str) -> bool:
+    """Whether what a decoder of the transfer syntax `read` had no name for may be written in `syntax`: in the same
+    one (X.680 6, last paragraph), and what a canonical rule sent by the basic rule of its variant too, of which it is
+    an encoding. Not the other way about: nothing here can hold the octets of a type that is not known to a canonical
+    rule, and two spellings of one value would make two canonical encodings of it. BER's alone show in their tags
+    what DER asks of what it passes over (`_hold_later`), and are held to that where they are written (`_der_tlv`)."""
+    return read in (syntax, _canonical_of(syntax)) or (read, syntax) == ("BER", "DER")
+
+
+#: What tells an addition from the others in an encoding, by the type of its `Later.key`; None is an item's number.
+_TOLD_BY = {None: "its number", int: "its index among the additions", Tag: "its tag"}
+
+
+def hold_later(kind, later: Later, syntax: str, key: type | None = None, ours=()) -> None:
+    """Refuse `later`, given to the encoder of `syntax` as a value of the ENUMERATED `kind` or in one of the CHOICE
+    `kind`, where it is no addition of a version after this one, or came in another transfer syntax. An addition is told
+    by a `key` there, None where an item is a number like any other, and `ours` are those of this version."""
+    if not (kind.extensible if isinstance(kind, Choice) else kind.enum_extensible):
+        why = "the type has no extension marker, and so no version adds to it (X.680 6)"
+    elif not _sends_on(later.syntax, syntax):
+        why = f"what has no name here is sent on in the transfer syntax it came in, not in {syntax} (X.680 6)"
+    elif key is None or type(later.key) is not key:
+        why = f"{syntax} tells an addition by {_TOLD_BY[key]}"
+    elif later.key in ours:
+        why = "it is one that this version has a name for"
+    else:
+        return
+    raise Asn1Error(f"{kind.name}: {later}: {why}")
+
+
+def later_octets(kind, octets) -> bytes:
+    """The `octets` beside a `Later` in a value of the CHOICE `kind`, once they are seen to be octets."""
+    if not isinstance(octets, (bytes, bytearray)):
+        raise Asn1Error(
+            f"{kind.name}: the value of an alternative that a later version added is the octets it came in, not "
+            f"{type(octets).__name__}"
+        )
+    return bytes(octets)
+
+
+def tags_named(kind: "Choice") -> frozenset:
+    """The tags, by class and number, that this version of the CHOICE `kind` has."""
+
+    def tags() -> frozenset:
+        shown = (tag for alt in kind.alternatives for tag in alt.expected_tags())
+        return frozenset(Tag(tag.cls, tag.number) for tag in shown)
+
+    return kind.told("tags named", tags)
 
 
 def choice_parts(kind, value) -> tuple[str, object]:
@@ -1283,6 +1473,8 @@ class Primitive(Asn1Type):
             value = string_octets(self, value, DER)
         if self.named_bits and isinstance(value, BitString) and not padding_set(value):
             value = trimmed_bits(value)  # X.690 11.2.2
+        if isinstance(value, Later) and self.universal == Universal.ENUMERATED:
+            hold_later(self, value, "DER")
         tlv = to_tlv(value)
         if tlv.tag.is_universal and tlv.tag.number == self.universal:
             tlv = tlv
@@ -1532,20 +1724,13 @@ class OpenType(Asn1Type):
                 )
             tlv = known[0].encode(known[1])
             return _with_own_tags(self, tlv) if self.tags else tlv
-        tlv = decode_one(_as_octets(self, given))
         # DER out is DER inside an open type too: octets a sender chose -- `01 01 01` for TRUE,
         # an indefinite length, a constructed string -- were written as given (lengths respelled
         # by encode_tlv, nothing else), a second spelling of the contained value. Refused by the
         # walk's rules a schema-free reader can see (`schema=True`: a universal SET may close a
         # SET or a SET OF); a contained value given as `Contained` is written as DER already.
-        from .der import der_violations
-
-        bad = der_violations(tlv, schema=True)
-        if bad:
-            raise Asn1Error(
-                f"{self.name}: an open type's octets are the contained value's DER, and these "
-                f"are not: {bad[0]}"
-            )
+        what = f"{self.name}: an open type's octets are the contained value"
+        tlv = _der_tlv(what, _as_octets(self, given))
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> bytes:
@@ -1680,8 +1865,10 @@ class Sequence(Asn1Type):
             if comp.name in left_out:
                 continue
             child = _component_der(comp, value[comp.name])
-            if child is not None:
-                children.append(child)
+            if child is None:
+                continue
+            hold_place(self, comp, value[comp.name], child.tag)
+            children.append(child)
         tlv = Tlv(self.untagged_tag(), b"", children)
         return _with_own_tags(self, tlv) if self.tags else tlv
 
@@ -1702,7 +1889,7 @@ class Sequence(Asn1Type):
                 known = index
                 index = _after_additions(self, children, index, flat, at, strictness)
                 known = index - known
-            if index < len(children) and _matches_any(children[index], comp):
+            if index < len(children) and _is_in_place(self, comp, children[index].tag):
                 out[comp.name] = _decode_component(comp, children[index], strictness, there)
                 index += 1
             elif comp.has_default:
@@ -1851,8 +2038,10 @@ class Set(Asn1Type):
             if comp.name in left_out:
                 continue
             child = _component_der(comp, value[comp.name])
-            if child is not None:
-                children.append(child)
+            if child is None:
+                continue
+            hold_place(self, comp, value[comp.name], child.tag)
+            children.append(child)
         # §10.3: by tag (X.680 8.6), an untagged CHOICE by its chosen alternative's. Sorted as
         # a SET OF's octets (§11.6) instead, `[1] INTEGER` (81) went before `[0] SEQUENCE` (A0).
         children.sort(key=lambda c: (int(c.tag.cls), c.tag.number))
@@ -1875,7 +2064,7 @@ class Set(Asn1Type):
         flat = flat_components(self.components)
         for comp in flat:
             for position, child in enumerate(remaining):
-                if _matches_any(child, comp):
+                if _is_in_place(self, comp, child.tag):
                     out[comp.name] = _decode_component(comp, child, strictness, there)
                     del remaining[position]
                     break
@@ -1917,7 +2106,8 @@ class Choice(Asn1Type):
       be explicit, and `Component` is checked for that here.
 
     Values are `(alternative_name, value)` pairs -- a bare value would be ambiguous
-    whenever two alternatives accept the same Python type.
+    whenever two alternatives accept the same Python type. Of an alternative that a later
+    version added the pair is of what tells it and its octets (`Later`).
     """
 
     alternatives: tuple[Component, ...]
@@ -1987,10 +2177,18 @@ class Choice(Asn1Type):
 
     def encode(self, value) -> Tlv:
         chosen, payload = choice_parts(self, value)
-        alt = self.named().get(chosen)
-        if alt is None:
-            raise Asn1Error(f"{self.name}: {chosen!r} is not an alternative")
-        tlv = _apply_tag(alt, alt.type.encode(payload))
+        if isinstance(chosen, Later):
+            hold_later(self, chosen, "DER", Tag, tags_named(self))
+            what = f"{self.name}: {chosen}: the octets are the alternative"
+            tlv = _der_tlv(what, later_octets(self, payload))
+            if Tag(tlv.tag.cls, tlv.tag.number) != chosen.key:
+                raise Asn1Error(f"{self.name}: {chosen}: its octets begin with {tlv.tag}")
+        else:
+            alt = self.named().get(chosen)
+            if alt is None:
+                raise Asn1Error(f"{self.name}: {chosen!r} is not an alternative")
+            tlv = _apply_tag(alt, alt.type.encode(payload))
+            hold_place(self, alt, payload, tlv.tag)
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> tuple:
@@ -1999,7 +2197,15 @@ class Choice(Asn1Type):
         for alt in self.alternatives:
             if _matches_any(tlv, alt):
                 return (alt.name, alt.type.decode(_strip_tag(alt, tlv), strictness=strictness))
-        raise Asn1Error(f"{self.name}: {tlv.tag} matches no alternative (X.680 29.1)", tlv.offset)
+        if self.extensible:
+            _hold_later(tlv, strictness)
+            return Later(strictness.name, tlv.tag), encode_tlv(tlv)
+        alt = later_in(self)
+        if alt is None:
+            raise Asn1Error(
+                f"{self.name}: {tlv.tag} matches no alternative (X.680 29.1)", tlv.offset
+            )
+        return alt.name, alt.type.decode(tlv, strictness=strictness)
 
 
 @dataclass(frozen=True)
@@ -2667,7 +2873,7 @@ def _open_below(kind, value, depth: int, around, rule: Carrier, beyond: bool) ->
     elif isinstance(kind, Choice):
         name, inner = value
         alt = _named(kind.alternatives, name)
-        if alt is not None:  # XER hands on one that it does not know (X.693 8.6.3)
+        if alt is not None:  # and not one that a later version added (`Later`)
             _open_below(alt.type, inner, depth, around, rule, beyond)
 
 
@@ -2888,6 +3094,8 @@ def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
         return [_wrapped(kind.element, g, t, rule, depth, around) for g, t in zip(given, typed)]
     if isinstance(kind, Choice):
         alt = _named(kind.alternatives, given[0])
+        if alt is None:  # as in `_open_below`
+            return given
         return given[0], _wrapped(alt.type, given[1], typed[1], rule, depth, around)
     return as_contained(kind, given, rule, depth, around=around)
 
@@ -3169,6 +3377,11 @@ def _matches(tlv: Tlv, expected: Tag) -> bool:
 
 
 def _matches_any(tlv: Tlv, comp: Component) -> bool:
+    return _begins(comp, tlv.tag)
+
+
+def _begins(comp: Component, tag: Tag) -> bool:
+    """Whether an encoding of `comp` can begin with `tag`, one of those that this version names."""
     # An untagged open type accepts ANY tag: the schema does not fix its contained type,
     # so there is nothing to compare against (X.681 14). This is what lets
     # `parameters ANY OPTIONAL` sit at the end of AlgorithmIdentifier and absorb whatever
@@ -3179,8 +3392,8 @@ def _matches_any(tlv: Tlv, comp: Component) -> bool:
             return True
         if isinstance(kind, Choice) and not kind.tags:
             each = _shown_tags(comp).each
-            return _ANY in each or Tag(tlv.tag.cls, tlv.tag.number) in each
-    return any(_matches(tlv, tag) for tag in comp.expected_tags())
+            return _ANY in each or Tag(tag.cls, tag.number) in each
+    return any(tag.cls is one.cls and tag.number == one.number for one in comp.expected_tags())
 
 
 def _after_additions(kind, children, index: int, flat, at: int, strictness: Strictness) -> int:
@@ -3374,8 +3587,10 @@ __all__ = [
     "DefaultToRead",
     "derived",
     "IncompleteReference",
+    "Later",
     "Module",
     "OpenType",
+    "open_ended",
     "Primitive",
     "Reference",
     "Sequence",

@@ -1,0 +1,391 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_asn1_later_versions:test_what_a_later_version_added_is_told_and_sent_on_as_it_came",
+  "bcir.tests.test_asn1_later_versions:test_the_generated_codec_has_a_status_for_one_and_no_value",
+  "bcir.tests.test_asn1_later_versions:test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+  "bcir.tests.test_asn1_later_versions:test_a_type_that_could_not_tell_whose_a_tag_is_does_not_compile",
+  "bcir.tests.test_asn1_later_versions:test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+  "bcir.tests.test_asn1_later_versions:test_a_writer_of_der_holds_to_it_what_ber_let_a_sender_choose",
+  "bcir.tests.test_asn1_later_versions:test_an_encoder_takes_only_what_a_later_version_can_have_added",
+  "bcir.tests.test_asn1_later_versions:test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
+  "bcir.tests.test_asn1_later_versions:test_a_value_is_written_beside_a_type_that_is_not_known_yet",
+  "bcir.tests.test_asn1_later_versions:test_the_checker_says_that_it_is_no_value_of_this_version",
+  "bcir.tests.test_asn1_later_versions:test_two_of_them_are_one_value_where_their_octets_are",
+  "bcir.tests.test_asn1_later_versions:test_it_is_at_no_default_and_a_set_of_has_it_by_its_octets",
+  "bcir.tests.test_asn1_later_versions:test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
+  "bcir.tests.test_asn1_later_versions:test_no_alternative_and_no_item_is_lost_between_two_systems_of_a_later_version",
+  "bcir.tests.test_asn1_later_versions:test_whose_a_tag_is_does_not_depend_on_what_a_later_version_added",
+  "bcir.tests.test_asn1_later_versions:test_one_costs_what_its_octets_do_wherever_it_stands",
+  "bcir.tests.test_asn1_later_versions:test_it_stays_as_it_came_beside_what_a_string_contains"
+ ],
+ "faults": [
+  {
+   "label": "LV1 an enumeration item of a later version refused where its number is carried",
+   "expects": "test_what_a_later_version_added_is_told_and_sent_on_as_it_came",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if kind.enum_extensible or not kind.enumeration:\n        return None",
+   "new": "    if not kind.enumeration:\n        return None"
+  },
+  {
+   "label": "LV2 a tag told with whether it is constructed, which is no part of what it is",
+   "expects": "test_what_a_later_version_added_is_told_and_sent_on_as_it_came",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(self.key, Tag) and self.key.constructed:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "LV3 what a basic rule read written as canonical",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return read in (syntax, _canonical_of(syntax)) or (read, syntax) == (\"BER\", \"DER\")\n",
+   "new": "    return _canonical_of(read) == _canonical_of(syntax)\n"
+  },
+  {
+   "label": "LV4 what a canonical rule read refused by the basic one of its variant",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return read in (syntax, _canonical_of(syntax)) or (read, syntax) == (\"BER\", \"DER\")\n",
+   "new": "    return read == syntax or (read, syntax) == (\"BER\", \"DER\")\n"
+  },
+  {
+   "label": "LV5 what BER read refused by the one writer that there is for it",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return read in (syntax, _canonical_of(syntax)) or (read, syntax) == (\"BER\", \"DER\")\n",
+   "new": "    return read in (syntax, _canonical_of(syntax))\n"
+  },
+  {
+   "label": "LV6 sent on in any transfer syntax",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "    elif not _sends_on(later.syntax, syntax):\n",
+   "new": "    elif False:\n"
+  },
+  {
+   "label": "LV7 UNALIGNED and ALIGNED taken for one transfer syntax",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return \"DER\" if syntax == \"BER\" else syntax.replace(\"BASIC-\", \"CANONICAL-\")\n",
+   "new": "    return \"DER\" if syntax == \"BER\" else syntax.replace(\"BASIC-\", \"CANONICAL-\").replace(\"UNAL\", \"AL\")\n"
+  },
+  {
+   "label": "LV8 PER's alternative said to have come by the canonical rules",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/per.py",
+   "old": "            return Later(carrier(reader.variant, rules).name, index), _held_open(kind, wrapper)\n",
+   "new": "            return Later(carrier(reader.variant).name, index), _held_open(kind, wrapper)\n"
+  },
+  {
+   "label": "LV9 PER's item said to have come by the canonical rules",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/per.py",
+   "old": "                return Later(carrier(reader.variant, rules).name, index)\n",
+   "new": "                return Later(carrier(reader.variant).name, index)\n"
+  },
+  {
+   "label": "LV10 OER's alternative said to have come by the canonical rules",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/oer.py",
+   "old": "            return (Later(_CARRIERS[rules].name, tag), octets), end\n",
+   "new": "            return (Later(\"CANONICAL-OER\", tag), octets), end\n"
+  },
+  {
+   "label": "LV11 the octets of an alternative that BER read written as DER whatever they are",
+   "expects": "test_a_writer_of_der_holds_to_it_what_ber_let_a_sender_choose",
+   "path": "bcir/asn1/schema.py",
+   "old": "            tlv = _der_tlv(what, later_octets(self, payload))\n",
+   "new": "            tlv = decode_one(later_octets(self, payload))\n"
+  },
+  {
+   "label": "LV12 an alternative that DER's decoder does not know not held to DER",
+   "expects": "test_a_writer_of_der_holds_to_it_what_ber_let_a_sender_choose",
+   "path": "bcir/asn1/schema.py",
+   "old": "            _hold_later(tlv, strictness)\n            return Later(strictness.name, tlv.tag), encode_tlv(tlv)\n",
+   "new": "            return Later(strictness.name, tlv.tag), encode_tlv(tlv)\n"
+  },
+  {
+   "label": "LV13 one written at a type that no version adds to",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not (kind.extensible if isinstance(kind, Choice) else kind.enum_extensible):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "LV14 a key of any type taken for the one that the rule tells it by",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/schema.py",
+   "old": "    elif key is None or type(later.key) is not key:\n",
+   "new": "    elif key is None or not isinstance(later.key, key):\n"
+  },
+  {
+   "label": "LV15 an addition of this version written as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/schema.py",
+   "old": "    elif later.key in ours:\n",
+   "new": "    elif False:\n"
+  },
+  {
+   "label": "LV16 OER writes an alternative of this version as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/oer.py",
+   "old": "            hold_later(kind, chosen, _CARRIERS[rules].name, Tag, tags_named(kind))\n",
+   "new": "            hold_later(kind, chosen, _CARRIERS[rules].name, Tag)\n"
+  },
+  {
+   "label": "LV17 PER writes an alternative of this version as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/per.py",
+   "old": "        ours = range(len(additions))\n",
+   "new": "        ours = ()\n"
+  },
+  {
+   "label": "LV18 PER writes an item of this version as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/per.py",
+   "old": "            ours = range(len(_enum_additions(kind)))\n",
+   "new": "            ours = ()\n"
+  },
+  {
+   "label": "LV19 octets that begin with another tag than the one that tells them",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/schema.py",
+   "old": "            if Tag(tlv.tag.cls, tlv.tag.number) != chosen.key:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "LV20 what is no octets written as some",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not isinstance(octets, (bytes, bytearray)):\n        raise Asn1Error(\n            f\"{kind.name}: the value of an alternative",
+   "new": "    if False:\n        raise Asn1Error(\n            f\"{kind.name}: the value of an alternative"
+  },
+  {
+   "label": "LV21 an open type of no octets taken by PER for an encoding",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/per.py",
+   "old": "    if not octets:\n        raise Asn1Error(\n            f\"{kind.name}: the open type of an extension alternative is empty",
+   "new": "    if False:\n        raise Asn1Error(\n            f\"{kind.name}: the open type of an extension alternative is empty"
+  },
+  {
+   "label": "LV22 a tag that this version does not name is the CHOICE's though it is another component's",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return _begins(comp, tag) or (_added_to(comp) and _instead(kind, comp, tag) is None)\n",
+   "new": "    return _begins(comp, tag) or _added_to(comp)\n"
+  },
+  {
+   "label": "LV23 a tag that this version does not name is no CHOICE's among other components",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return _begins(comp, tag) or (_added_to(comp) and _instead(kind, comp, tag) is None)\n",
+   "new": "    return _begins(comp, tag)\n"
+  },
+  {
+   "label": "LV24 a CHOICE with a tag of its own takes one that it does not name",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if comp.tag is not None:  # which is what it begins with, whatever its type may be\n",
+   "new": "    if comp.tag is not None and not isinstance(_shown_by(comp.type), Choice):\n"
+  },
+  {
+   "label": "LV25 a component taken for what is there though one that has to be before it is not",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "            if not comp.extension:\n                break\n            lacking = True\n",
+   "new": "            lacking = True\n"
+  },
+  {
+   "label": "LV26 an addition taken for what is there though a mandatory one before it is not",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if comp.extension and lacking:\n            continue\n        found.append(comp)\n",
+   "new": "        found.append(comp)\n"
+  },
+  {
+   "label": "LV27 a mandatory addition taken for one that may be absent",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "        written = comp.origin or comp\n        return not (written.optional or written.has_default)\n\n    found, lacking",
+   "new": "        written = comp\n        return not (written.optional or written.has_default)\n\n    found, lacking"
+  },
+  {
+   "label": "LV28 a component of a SET taken for the CHOICE's that stands beside it",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return _instead_of(flat, at) if isinstance(kind, Sequence) else flat[:at] + flat[at + 1 :]\n",
+   "new": "        return _instead_of(flat, at) if isinstance(kind, Sequence) else ()\n"
+  },
+  {
+   "label": "LV29 no alternative of a CHOICE has what a later version added to it",
+   "expects": "test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/schema.py",
+   "old": "        alt = later_in(self)\n        if alt is None:\n",
+   "new": "        alt = None\n        if alt is None:\n"
+  },
+  {
+   "label": "LV30 no alternative of a CHOICE has what a later version added to it, by OER",
+   "expects": "test_what_a_later_version_added_is_told_and_sent_on_as_it_came",
+   "path": "bcir/asn1/oer.py",
+   "old": "        alt = later_in(kind)\n",
+   "new": "        alt = None\n"
+  },
+  {
+   "label": "LV31 a SEQUENCE written with an alternative that is another component to a reader",
+   "expects": "test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
+   "path": "bcir/asn1/schema.py",
+   "old": "            hold_place(self, comp, value[comp.name], child.tag)\n            children.append(child)\n        tlv = Tlv(self.untagged_tag(), b\"\", children)\n",
+   "new": "            children.append(child)\n        tlv = Tlv(self.untagged_tag(), b\"\", children)\n"
+  },
+  {
+   "label": "LV32 a SET written with an alternative that is another component to a reader",
+   "expects": "test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
+   "path": "bcir/asn1/schema.py",
+   "old": "            hold_place(self, comp, value[comp.name], child.tag)\n            children.append(child)\n        # §10.3",
+   "new": "            children.append(child)\n        # §10.3"
+  },
+  {
+   "label": "LV33 a CHOICE written with an alternative that is another one to a reader",
+   "expects": "test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
+   "path": "bcir/asn1/schema.py",
+   "old": "            hold_place(self, alt, payload, tlv.tag)\n",
+   "new": ""
+  },
+  {
+   "label": "LV34 a CHOICE written by OER with an alternative that is another one to a reader",
+   "expects": "test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
+   "path": "bcir/asn1/oer.py",
+   "old": "        hold_place(kind, alt, payload, outermost)\n",
+   "new": ""
+  },
+  {
+   "label": "LV35 the checker has no words of its own for an alternative of a later version",
+   "expects": "test_the_checker_says_that_it_is_no_value_of_this_version",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], Later):\n            self.fail(",
+   "new": "        if False:\n            self.fail("
+  },
+  {
+   "label": "LV36 the checker has no words of its own for an item of a later version",
+   "expects": "test_the_checker_says_that_it_is_no_value_of_this_version",
+   "path": "bcir/asn1/admit.py",
+   "old": "            if isinstance(value, Later):\n                self.fail(",
+   "new": "            if False:\n                self.fail("
+  },
+  {
+   "label": "LV37 an alternative that came by a basic rule another value than by the canonical one",
+   "expects": "test_two_of_them_are_one_value_where_their_octets_are",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return Later(_canonical_of(self.syntax), self.key)\n",
+   "new": "        return self\n"
+  },
+  {
+   "label": "LV38 the octets of an alternative that a later version added compared as they are held",
+   "expects": "test_two_of_them_are_one_value_where_their_octets_are",
+   "path": "bcir/asn1/admit.py",
+   "old": "            return value[0].canonical(), bytes(octets) if isinstance(octets, bytearray) else octets\n",
+   "new": "            return value[0].canonical(), octets\n"
+  },
+  {
+   "label": "LV39 what stands beside a string's contents asked for a type that it has not",
+   "expects": "test_it_stays_as_it_came_beside_what_a_string_contains",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if alt is None:  # as in `_open_below`\n            return given\n",
+   "new": ""
+  },
+  {
+   "label": "LV40 an open type with one in it looked for as a value of the C's",
+   "expects": "test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
+   "path": "bcir/tests/asn1_c_codecs.py",
+   "old": "        if has_later(value.value):\n            return came\n",
+   "new": ""
+  },
+  {
+   "label": "LV41 a tag of this version's told with whether it is constructed",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return frozenset(Tag(tag.cls, tag.number) for tag in shown)\n",
+   "new": "        return frozenset(shown)\n"
+  },
+  {
+   "label": "LV42 what BER's decoder does not know held to DER",
+   "expects": "test_a_writer_of_der_holds_to_it_what_ber_let_a_sender_choose",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if strictness is Strictness.DER:\n        from .der import require_der\n\n        require_der(child, schema=True)\n\n\ndef _der_tlv",
+   "new": "    if True:\n        from .der import require_der\n\n        require_der(child, schema=True)\n\n\ndef _der_tlv"
+  },
+  {
+   "label": "LV43 each CHOICE goes over the alternative that it hands down",
+   "expects": "test_one_costs_what_its_octets_do_wherever_it_stands",
+   "path": "bcir/asn1/schema.py",
+   "old": "                return (alt.name, alt.type.decode(_strip_tag(alt, tlv), strictness=strictness))\n",
+   "new": "                _hold_later(tlv, Strictness.DER)\n                return (alt.name, alt.type.decode(_strip_tag(alt, tlv), strictness=strictness))\n"
+  },
+  {
+   "label": "LV44 the C of PER calls an alternative of a later version malformed",
+   "expects": "test_the_generated_codec_has_a_status_for_one_and_no_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    \"      default: return P_E_LIMIT; /* an alternative a newer version added */\\n\"\n",
+   "new": "                    \"      default: return P_E_MALFORMED; /* an alternative a newer version added */\\n\"\n"
+  },
+  {
+   "label": "LV45 the C of DER calls an alternative of a later version malformed",
+   "expects": "test_the_generated_codec_has_a_status_for_one_and_no_value",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        unknown = \"P_E_LIMIT\" if c.extensible else \"P_E_MALFORMED\"\n        out = [\"  const bcir_asn1_tlv x = *t;\\n\"]\n",
+   "new": "        unknown = \"P_E_MALFORMED\"\n        out = [\"  const bcir_asn1_tlv x = *t;\\n\"]\n"
+  },
+  {
+   "label": "LV46 a value that a later version alone has said to have nothing of it",
+   "expects": "test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
+   "path": "bcir/tests/asn1_c_codecs.py",
+   "old": "        return any(has_later(v) for name, v in value.items() if not name.endswith(RESOLVED_SUFFIX))\n",
+   "new": "        return any(has_later(v) for name, v in value.items())\n"
+  },
+  {
+   "label": "LV47 no alternative added to a random type by its later version",
+   "expects": "test_no_alternative_and_no_item_is_lost_between_two_systems_of_a_later_version",
+   "path": "bcir/tests/asn1_random_schemas.py",
+   "old": "        if marked and self.every:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "LV48 no item added to a random type by its later version",
+   "expects": "test_no_alternative_and_no_item_is_lost_between_two_systems_of_a_later_version",
+   "path": "bcir/tests/asn1_random_schemas.py",
+   "old": "        items = {2: _ITEMS} if self.every else {}\n",
+   "new": "        items = {}\n"
+  },
+  {
+   "label": "LV49 a writer asks for each value whose its tag is",
+   "expects": "test_a_value_is_written_beside_a_type_that_is_not_known_yet",
+   "path": "bcir/asn1/schema.py",
+   "old": "    taken = _instead(kind, comp, tag) if _is_later(value) else None\n",
+   "new": "    taken = _instead(kind, comp, tag)\n"
+  },
+  {
+   "label": "LV50 a reader asks each component what it can begin with, there or not",
+   "expects": "test_a_value_is_written_beside_a_type_that_is_not_known_yet",
+   "path": "bcir/asn1/schema.py",
+   "old": "        flat = flat_components(self.components)\n        later = insertion_point(self) if self.extensible else -1\n",
+   "new": "        flat = flat_components(self.components)\n        [_added_to(comp) for comp in flat]\n        later = insertion_point(self) if self.extensible else -1\n"
+  },
+  {
+   "label": "LV51 an alternative of a later version not looked for in a mapping",
+   "expects": "test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
+   "path": "bcir/asn1/schema.py",
+   "old": "        elif isinstance(value, dict) and len(value) == 1:\n            ((name, value),) = value.items()\n        else:\n            return False\n",
+   "new": "        else:\n            return False\n"
+  },
+  {
+   "label": "LV52 an alternative of a later version looked for in the outermost CHOICE only",
+   "expects": "test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(name, Later):\n            return True\n",
+   "new": "        return isinstance(name, Later)\n"
+  }
+ ]
+}

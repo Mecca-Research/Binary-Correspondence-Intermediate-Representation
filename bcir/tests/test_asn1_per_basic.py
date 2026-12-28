@@ -21,7 +21,7 @@ from bcir.asn1.schema import as_contained
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import Codecs, sanitized
+from bcir.tests.asn1_c_codecs import Codecs, has_later, in_c, sanitized
 from bcir.tests.asn1_per_sender import BEYOND, LEFT, Sender
 from bcir.toolchain import host_c_compiler
 
@@ -123,14 +123,17 @@ def _types(text: str) -> dict:
 
 def _read(kind, octets: bytes, reading: str, writing: str) -> str:
     """What reading `octets` under `reading` comes to, in the words of `Codecs.ask`: the value written again
-    under `writing`, an open type's from the value it was read as; and of a BIT STRING, how many bits it is."""
+    under `writing`, an open type's from the value it was read as; and of a BIT STRING, how many bits it is. The C
+    has a status for what a later version added and no value, so an open type with that in it stays as it came."""
     try:
         value = tool.decode(kind, octets, reading)
     except Asn1Error:
         return "ERR"
+    if has_later(value):
+        return "ERR 5"
     bits = f" {value.bit_length}" if isinstance(value, BitString) else ""
     try:
-        value = as_contained(kind, value, tool.carrier(writing))
+        value = in_c(as_contained(kind, value, tool.carrier(writing)), value)
         return f"OK {tool.encode(kind, value, writing).hex()}{bits}"
     except Asn1Error:
         return "UNWRITABLE 4"

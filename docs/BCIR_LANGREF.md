@@ -1664,7 +1664,33 @@ the insertion point, after the last addition this version names and before a sec
 is refused as out of place. Two rules make the reading certain. The first addition a later version
 adds after a run of OPTIONAL or DEFAULT components shares no tag with that run (X.680 §25.6,
 §52.7), so an element with such a tag is a component of this version out of place. And under DER an
-addition passed over must itself be DER.
+addition passed over must itself be DER. It has no place in a value: every decoder passes it over, but GSER's, which
+refuses it, and what is written again is without it.
+
+**What a later version added to a CHOICE or an ENUMERATED is told, and sent on.** X.680 §6 lets no decoder signal an
+error at it, and lets a system send it on in the transfer syntax that it came in, so that of three systems, of which
+the one in the middle has an earlier version, the last has what the first one sent (§7.1). In a value it is a
+`schema.Later`: the name of that syntax, and what tells the addition there, which is its tag in BER, DER and OER and
+its index among the additions in PER. The value of a CHOICE is then the pair of that and the octets that the
+alternative came in, its TLV or what its open type holds, and costs what they do. An item of an ENUMERATED is the
+`Later` itself in PER. In BER, DER and OER it is its number, as every other item is.
+
+- **Whose a tag is that no component has** (X.680 §52.7). An untagged CHOICE that is extensible may begin with any tag
+  in a later version. What is added to it is distinct from whatever could be in its place, of a SEQUENCE (§25.6, §25.7,
+  §25.15), of a SET (§27.3) and of a CHOICE (§29.3), so there such a tag is that CHOICE's, and one that a component has
+  is the component's (`schema.hold_place`). A type with two places for it does not compile (§52.7.4).
+- **What an encoder takes** (`schema.hold_later`). It writes what came in its own transfer syntax, and refuses
+  what came in another by name, `transcode` with it. UNALIGNED and ALIGNED are two. What a canonical rule had, the basic
+  rule of its variant may write too, since it is an encoding of that one as well. The other way it may not: of a type
+  that is not known nobody can say that its octets are canonical, and two spellings of a value would become two canonical
+  encodings of it. DER writes what BER read, for it can hold the octets to what they show of DER, as its decoder does.
+  A type without a marker has none, and neither a key that this version has a name for, nor a tag that is another
+  component's in that place, is one.
+- **What the rest of the model says of it.** The checker says that a later version added it, in words of its own,
+  and that it is no value of this one. It is at no DEFAULT and selects no row of a table, two of them are one value where
+  their octets are, and `generate` makes none.
+- **The generated C has no value for one.** Its decoder's status is `E_LIMIT`; where an untagged CHOICE is one of
+  other components, DER's C calls a tag of none of them malformed.
 
 **A SET's components and a CHOICE's alternatives.** Canonical PER and OER send a SET's components,
 and number a CHOICE's alternatives, by the tags of the extension root alone (X.680 §8.6); the
