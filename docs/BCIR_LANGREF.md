@@ -1381,6 +1381,15 @@ refuse any other:
 - an alternative that is an untagged CHOICE has no tag of its own, so the tag its value begins with
   is there twice, once for each CHOICE, and the two are the same (§20.1 NOTE 3).
 
+**What OER sees of a SIZE is one range**, from the shortest length that the constraint leaves to the longest
+(X.696 §8.2.8), and nothing of a SIZE with an extension marker (§8.2.2 g). PER sees a set of sizes, and the
+marker beside it (X.691 §10.3.10). Two things follow from the range:
+
+- a string has no length determinant where the range is one number (§13.2, §14.1, §27.2);
+- CANONICAL-OER sends a value of named bits in the fewest bits that lie in it (§31.6). With named bits `a`, `b`
+  and `c`, the value `{c}` of a type with `SIZE (2 | 5)` is `001` there, `02 05 20`, and PER sends five bits. A
+  reader has the five, which are a size of the type (X.690 §11.2.2 NOTE 1).
+
 **What JER leaves to the sender.** BCIR's JER is held to X.697 (02/2021) clause by clause by
 `bcir/tests/asn1_x697_rows.py`: for each rule a type, a value, its canonical text, other texts that a sender may
 write, and texts that are no encoding of the type.

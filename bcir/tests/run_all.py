@@ -464,6 +464,7 @@ _MODULES = [
     "bcir.tests.test_gen_cli",
     "bcir.tests.test_c_asn1_streampack",
     "bcir.tests.test_asn1_oer",
+    "bcir.tests.test_asn1_oer_sizes",
     "bcir.tests.test_asn1_cgen",
     "bcir.tests.test_asn1_cgen_forms",
     "bcir.tests.test_cgen_ecn",

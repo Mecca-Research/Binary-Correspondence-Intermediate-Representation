@@ -289,6 +289,16 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — COER sends named bits in the fewest that the range of X.696 8.2.8 has** (`bcir/asn1/{oer,cgen}.py`,
+  `bcir/tests/test_asn1_oer_sizes.py`).
+  - OER's effective size constraint is one range, and a SIZE with a marker is no part of it (8.2.2 g). Both rails took
+    PER's sizes for 31.6, so of named bits with `SIZE (2 | 5)` the value `001` was written as `020320` and the
+    conforming `020520` refused, and with `SIZE (8, ...)` the value `1` was `020080` and not `020780`. The value that a
+    reader hands on stays at a size of the type.
+  - The rest of 8.2 was right: which constraint of a series keeps its marker, and what an intersection, a union and an
+    EXCEPT are seen as. The new module has a row for each case, where it decides whether a string has a length.
+  - **Faults.** `oer-sizes.json` (14), all RED.
+
 - **2026-12-28 — IF-4: the generated C has the types whose extension root has no value** (`bcir/asn1/cgen.py`,
   `bcir/tests/test_asn1_per_roots.py`).
   - Set arithmetic may leave a root nothing, as in `INTEGER (3 ^ 4, ..., 3)` or `OCTET STRING (SIZE (3 ^ 4, ...))`. The

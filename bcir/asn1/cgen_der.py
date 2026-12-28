@@ -51,6 +51,7 @@ from .cgen import (
     _indent,
     _least_size,
     _oid_check,
+    _sizes_of,
     _str_check,
     _time_check,
     _to_default,
@@ -1098,7 +1099,7 @@ class DerEmitter(_Emitter):
                 s = self.t()
                 settle = (
                     f"  {{\n    size_t {s} = P_bits_trim({lv}.p, {lv}.n);\n"
-                    + _indent(_least_size(k, s))
+                    + _indent(_least_size(_sizes_of(k), s))
                     + f"    st = P_bits_resize(a, &{lv}, {s});\n"
                     + done
                     + "  }\n"

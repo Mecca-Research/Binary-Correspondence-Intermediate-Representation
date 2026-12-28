@@ -149,10 +149,19 @@ def _sizes_of(k: "CType") -> tuple:
     return size_ranges(k.asn1.constraint)
 
 
-def _least_size(k: "CType", n: str) -> str:
-    """C that raises `n`, a count of bits, to the least of `k`'s sizes that holds as many: what
+def _oer_sizes(k: "CType") -> tuple:
+    """The same for what COER sends of named bits (X.696 31.6, `oer._sent_bits`): one range, and none of a SIZE with a
+    marker."""
+    from .constraints import effective_size_constraint
+
+    low, high = effective_size_constraint(k.asn1.constraint)
+    return ((low or 0, high),)
+
+
+def _least_size(runs: tuple, n: str) -> str:
+    """C that raises `n`, a count of bits, to the least size of `runs` that holds as many: what
     `constraints.size_carrying` answers."""
-    out, runs = "", _sizes_of(k)
+    out = ""
     if len(runs) == 1:
         low = runs[0][0]
         return f"  if ({n} < {low}u) {n} = {low}u;\n" if low else ""
@@ -4968,7 +4977,7 @@ class _Emitter:
             return ""
         if k.kind == "bits":  # X.696 13
             if k.asn1.named_bits and lv not in self._settled:
-                return self._settle(k, lv, self._enc_prim_coer)
+                return self._settle(k, lv, self._enc_prim_coer, _oer_sizes(k))
             out = self._size_check(k, lv, "P_E_VALUE") + self._bits_check(lv)
             fixed = _fixed_size(k.asn1)
             if fixed is not None:  # 13.1: the bits padded to an octet, nothing else
@@ -5117,7 +5126,7 @@ class _Emitter:
                 f"    {lv}.n = ({t} - 1u) * 8u - r->p[0];\n    {lv}.p = r->p + 1;\n"
                 f"    r->p += {t};\n  }}\n"
                 + self._size_check(k, lv, "P_E_MALFORMED")
-                + self._settled_check(k, lv)
+                + self._settled_check(k, lv, _oer_sizes(k))
             )
         if k.kind in ("str", "time"):  # zero copy, checked as the oracle's decode_string reads it
             check = (
@@ -5251,7 +5260,7 @@ class _Emitter:
             return ""
         if k.kind == "bits":  # X.691 16: the bits and never the padding
             if k.asn1.named_bits and lv not in self._settled:
-                return self._settle(k, lv, self._enc_prim_uper)
+                return self._settle(k, lv, self._enc_prim_uper, _sizes_of(k))
             both = self._ext_size(k, lv, "enc", self._enc_prim_uper, f"{lv}.n")
             if both is not None:
                 return both
@@ -5572,7 +5581,7 @@ class _Emitter:
         if k.kind == "bits":  # copied: an unaligned run has no octet slice to point at
             both = self._ext_size(k, lv, "dec", self._dec_prim_uper, f"{lv}.n")
             if both is not None:
-                return both + self._settled_check(k, lv)
+                return both + self._settled_check(k, lv, _sizes_of(k))
             low, high, _ext = self._sizes(k)
             if high is not None and low == high:
                 out = f"  {lv}.n = {high}u;\n" + self._ralign_if(high > 16)
@@ -5592,7 +5601,7 @@ class _Emitter:
                 f"    {lv}.p = {t};\n  }}\n"
             )
             if id(k) not in self._size_mode:
-                check += self._settled_check(k, lv)
+                check += self._settled_check(k, lv, _sizes_of(k))
             if out is None:
                 long = f"P_get_long_bits({{cur}}, a, &{lv}.p, &{lv}.n)"
                 return self._get_free(f"{lv}.n", run, long) + check
@@ -5974,28 +5983,27 @@ class _Emitter:
         return ""
 
     # a BIT STRING with a NamedBitList: the one value its trailing 0 bits leave it, at the least
-    # SIZE that carries it (X.680 22.7, X.691 16.2, 16.3; schema.settled_bits) -------------------
+    # size that carries it (X.680 22.7, X.691 16.2, 16.3, X.696 31.6; schema.settled_bits) -------
 
-    def _settle(self, k: CType, lv: str, gen) -> str:
-        """`gen(k, s)` for `s`, a view of the caller's `lv` at that size. Only `s.n` can pass the
-        bits `lv` holds, and then what writes `s` writes 0 bits after them (`_bits_have`)."""
+    def _settle(self, k: CType, lv: str, gen, runs: tuple) -> str:
+        """`gen(k, s)` for `s`, a view of the caller's `lv` at the least size of `runs`. Only `s.n` can pass
+        the bits `lv` holds, and then what writes `s` writes 0 bits after them (`_bits_have`)."""
         s = self.t()
-        self._settled[s] = f"{lv}.n" if any(low for low, _ in _sizes_of(k)) else None
+        self._settled[s] = f"{lv}.n" if any(low for low, _ in runs) else None
         return (
             _bits_check(lv)
             + f"  {{\n    {self.P}bits {s};\n    {s}.p = {lv}.p;\n"
             + f"    {s}.n = P_bits_trim({lv}.p, {lv}.n);\n"
-            + _indent(_least_size(k, f"{s}.n"))
+            + _indent(_least_size(runs, f"{s}.n"))
             + _indent(gen(k, s))
             + "  }\n"
         )
 
-    def _settled_check(self, k: CType, lv: str) -> str:
-        """A canonical decoder reads that one size and no other (X.691 16.2, 16.3). One of BASIC-PER reads
-        the others too, as the one value."""
+    def _settled_check(self, k: CType, lv: str, runs: tuple) -> str:
+        """A canonical decoder reads that one size of `runs` and no other. One of BASIC-PER reads the others too,
+        as the one value. What the caller has is of the type's own sizes, whatever was sent."""
         from .per import _size_bounds
 
-        runs = _sizes_of(k)
         fixed = len(runs) == 1 and runs[0][0] == runs[0][1] and not _size_bounds(k.asn1)[2]
         if fixed or not k.asn1.named_bits:  # one size, and it was read
             return ""
@@ -6006,10 +6014,15 @@ class _Emitter:
                 "{\n      if (!rin->basic) return P_E_MALFORMED;\n"
                 f"      st = P_bits_resize(a, &{lv}, {t});\n      if (st != P_OK) return st;\n    }}"
             )
+        sent, own = _least_size(runs, t), _least_size(_sizes_of(k), t)
+        if own != sent:
+            own += f"  st = P_bits_resize(a, &{lv}, {t});\n  if (st != P_OK) return st;\n"
         return (
             f"  {{\n    size_t {t} = P_bits_trim({lv}.p, {lv}.n);\n"
-            + _indent(_least_size(k, t))
-            + f"    if ({t} != {lv}.n) {other}\n  }}\n"
+            + _indent(sent)
+            + f"    if ({t} != {lv}.n) {other}\n"
+            + ("" if own == sent else _indent(own))
+            + "  }\n"
         )
 
     def _bits_check(self, lv: str) -> str:

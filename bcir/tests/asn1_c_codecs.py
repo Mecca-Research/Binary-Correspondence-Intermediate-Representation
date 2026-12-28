@@ -403,6 +403,15 @@ def held(types, rules, values, *, copies=0, extra=(), holds=True, **how) -> Coun
     return seen
 
 
+def refuses(kind, octets: bytes, rule: str) -> bool:
+    """Whether the oracle reads no value of `kind` in `octets`."""
+    try:
+        tool.decode(kind, octets, rule)
+    except Asn1Error:
+        return True
+    return False
+
+
 def in_octets(fields: str, aligned: bool) -> bytes:
     """The complete encoding by PER that has `fields`, bits with spaces between them: at a `|` the ALIGNED variant goes
     on at the start of an octet, and no bits at all are one 0 bit (X.691 11.1)."""
@@ -433,13 +442,9 @@ def by_hand(types, rows, *, refused=(), **how) -> None:
                 asks.append(("dec", rule, root, want))
                 wants.append(f"OK {want.hex()}")
     for root, rule, octets in refused:
-        try:
-            read = tool.decode(types[root], octets, rule)
-        except Asn1Error:
-            asks.append(("dec", rule, root, octets))
-            wants.append("ERR 3")
-            continue
-        raise AssertionError((rule, str(types[root])[:200], octets.hex(), str(read)[:80]))
+        assert refuses(types[root], octets, rule), (rule, str(types[root])[:200], octets.hex())
+        asks.append(("dec", rule, root, octets))
+        wants.append("ERR 3")
     if host_c_compiler() is None:
         return
     rules = [*dict.fromkeys(READS.get(ask[1], (ask[1],))[0] for ask in asks)]

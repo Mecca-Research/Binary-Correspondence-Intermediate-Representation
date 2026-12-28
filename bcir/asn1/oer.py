@@ -92,6 +92,8 @@ from .values import (
     set_of_key,
     set_of_order_break,
     time_violation,
+    trimmed_bits,
+    widened_bits,
 )
 
 #: X.696 §32.2 — the object identifiers that name these encoding rules.
@@ -468,6 +470,18 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     raise Asn1Error(f"OER: no encoding for universal type {universal}")
 
 
+def _sent_bits(kind: Primitive, value):
+    """A value of named bits in as many bits as OER sends it in: the fewest that hold it, and no fewer than the
+    effective size constraint has (§13.2.4, §31.6). That one is a range (§8.2.8) and knows nothing of a SIZE with a
+    marker (§8.2.2 g); PER's is a set of sizes. Three bits of a type with `SIZE (2 | 5)` are three here and five
+    there, and one bit under `SIZE (8, ...)` is one here."""
+    if not kind.named_bits:
+        return value
+    least, _ = effective_size_constraint(kind.constraint)
+    short = trimmed_bits(value)
+    return widened_bits(short, max(least or 0, short.bit_length))
+
+
 def _encode_bitstring(kind: Primitive, value) -> bytes:
     """X.696 §13. A fixed size (the effective size constraint a single value) is the bits
     padded with zero bits to an octet boundary and nothing else (§13.2); any other is a
@@ -479,7 +493,7 @@ def _encode_bitstring(kind: Primitive, value) -> bytes:
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.696 13.2.2, 13.3.3)")
-    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
+    value = _sent_bits(kind, settled_bits(kind, value))  # X.680 22.7
     octets = bytes(value.octets)
     fixed = _fixed_size(kind)
     if fixed is not None:
@@ -709,8 +723,13 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
         raise Asn1Error(
             f"{kind.name}: {value.bit_length} bits is outside its SIZE (X.696 13.3)", offset
         )
-    canonical = "CANONICAL-OER" if rules is OerRules.CANONICAL else None
-    return settled_bits(kind, value, canonical), end
+    if rules is OerRules.CANONICAL and _sent_bits(kind, value) != value:
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits, and CANONICAL-OER carries the value of a BIT STRING with a "
+            f"NamedBitList in {_sent_bits(kind, value).bit_length} (X.696 31.6)",
+            offset,
+        )
+    return settled_bits(kind, value), end
 
 
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------
