@@ -632,8 +632,8 @@ merged work. Check #838 for work in progress before starting an IF slice.
    PER and OER gaps first, then cgen). IF-12 (ABNF) is expanded into ten slices with GSER as its
    ASN.1 bridge (the interface roadmap's §3.1) and waits for IF-4 to IF-7. BCIR-GEN's first milestone (the phase's Stage G, GEN-0 to GEN-5) has
    landed; its GEN-6 and ABNF importer go ahead of IF-12. PORT-9 (the ASN.1 host compiler in C++) has landed: the lexer, parser and printer, then the
-   lowering and IF-1's census. The ITU-T and 3GPP corpus waits as IF-1S, deferred. Each slice is one PR with its slice id in the title and
-   RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
+   lowering and IF-1's census. Of IF-1S, 3GPP's modules are in the corpus; the ITU-T's wait, deferred.
+   Each slice is one PR with its slice id in the title and RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).
 2. **Parallel offline foundation, §3.1.** UC-1a through UC-8b provide block lookup, immutable Latin-stage
