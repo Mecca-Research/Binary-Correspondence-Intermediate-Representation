@@ -1346,8 +1346,9 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
   rules and GSER keep the text of a GeneralizedTime and a UTCTime, and a decoder of a basic rule gives the
   text that it read of those two; of a DURATION it gives the canonical text. A GeneralizedTime that does
   not say how far it is from UTC, or that is in UTC of a year without four digits, has no canonical text
-  (§11.7.1), and the encoders that write one refuse it by name. A component that is absent is read as the
-  DEFAULT's own text.
+  (§11.7.1), and the encoders that write one refuse it by name. So do all three rules of text, XER, JER and
+  GSER, where such a time is in an open type or in a string with a contents constraint: the value there has the
+  DER of what it holds. A component that is absent is read as the DEFAULT's own text.
 - An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
   EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
 - An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, XER, JER
@@ -1474,8 +1475,9 @@ standard needs a reading, BCIR has this one:
   (§7.6.2).
 - Refused by name, though legal: a TIME, as on every rule; an open type whose type nothing tells, since JSON has
   no place for octets of an unknown type (§41), and with it a `single-ASN1-type` in an EXTERNAL; an alternative
-  that a later version added to a choice; and in a string that is the text of what it contains, a time that
-  DER has no text of, because the value has DER's octets there. An encoder cannot know that octets
+  that a later version added to a choice; and in an open type and a string with a contents constraint, by the
+  encoder as by the decoder, a time that DER has no text of, because the value has DER's octets there. After ENCODED
+  BY a string has the octets of the rule that is named, and may have such a time. An encoder cannot know that octets
   are the JER of one ASN.1 value, where X.691 §29.6 asks for `single-ASN1-type`, and writes them as they are
   given.
 

@@ -14,7 +14,8 @@
   "bcir.tests.test_asn1_time_types:test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
   "bcir.tests.test_asn1_time_types:test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
   "bcir.tests.test_asn1_time_types:test_a_component_at_its_default_is_left_out_whatever_text_of_the_time_it_is",
-  "bcir.tests.test_asn1_time_types:test_the_generated_ber_decoder_has_a_time_as_der_writes_it"
+  "bcir.tests.test_asn1_time_types:test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+  "bcir.tests.test_asn1_time_types:test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read"
  ],
  "faults": [
   {
@@ -457,6 +458,48 @@
    "path": "bcir/asn1/cgen.py",
    "old": "  m += (long)(carry / 60u);\n",
    "new": ""
+  },
+  {
+   "label": "TT-64 GSER writing a time that DER has no text of in an open type",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "        _write(*typed, out, depth + 1, True)\n",
+   "new": "        _write(*typed, out, depth + 1, held)\n"
+  },
+  {
+   "label": "TT-65 GSER writing a time that DER has no text of in a string",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "_text, kind.contains, inside, depth + 1, True)",
+   "new": "_text, kind.contains, inside, depth + 1)"
+  },
+  {
+   "label": "TT-66 GSER writing such a time in a component of what a string holds",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "value[comp.name], inner, depth + 1, held)",
+   "new": "value[comp.name], inner, depth + 1)"
+  },
+  {
+   "label": "TT-67 GSER writing such a time in a list that a string holds",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "_write(element, item, inner, depth + 1, held)",
+   "new": "_write(element, item, inner, depth + 1)"
+  },
+  {
+   "label": "TT-68 GSER writing such a time in a choice that a string holds",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "_write(alt.type, inner_value, out, depth + 1, held)",
+   "new": "_write(alt.type, inner_value, out, depth + 1)"
+  },
+  {
+   "label": "TT-69 GSER refusing such a time where it stands alone",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "        if held and u in TIME_TYPES:\n",
+   "new": "        if u in TIME_TYPES:\n"
   }
  ]
 }

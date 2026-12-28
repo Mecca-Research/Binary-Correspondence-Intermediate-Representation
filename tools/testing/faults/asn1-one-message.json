@@ -110,8 +110,8 @@
    "label": "MD-14 the text of a string within a GSER string's not counted",
    "expects": "test_the_texts_within_the_texts_that_strings_contain_have_a_bound",
    "path": "bcir/asn1/gser.py",
-   "old": "schema.text_within(kind, _text, kind.contains, inside, depth + 1)",
-   "new": "_text(kind.contains, inside, depth + 1)"
+   "old": "schema.text_within(kind, _text, kind.contains, inside, depth + 1, True)",
+   "new": "_text(kind.contains, inside, depth + 1, True)"
   },
   {
    "label": "MD-15 a document within the limits that the stack ends in fails as the interpreter does",

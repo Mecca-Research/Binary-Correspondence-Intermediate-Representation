@@ -78,7 +78,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import Enum
 from itertools import repeat
@@ -609,6 +609,8 @@ class _Opts:
     instructions: JerInstructions | None = None
     #: Of a CANONICAL decode, and of the text that its document is held to (`spelling`).
     read: Read | None = field(default=None, compare=False)
+    #: Whether this is in an open type or a string with a contents constraint, of which a value has the DER.
+    held: bool = False
 
 
 #: §23.2 Table 2 — the four real values that are JSON strings rather than numbers.
@@ -794,7 +796,7 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         return _string(_hex(encode_string(universal, value)))
 
     if universal in _TIME_STRINGS:  # §40 with §7.4.5
-        return _string(_time_text(kind, value, opts.rules))
+        return _string(_time_text(kind, value, opts.rules, opts.held))
 
     raise Asn1Error(f"JER: no encoding for UNIVERSAL {int(universal)} in this rail")
 
@@ -810,12 +812,16 @@ def _held_text(kind: Primitive, value) -> str:
     return value
 
 
-def _time_text(kind: Primitive, value, rules: JerRules) -> str:
+def _time_text(kind: Primitive, value, rules: JerRules, held: bool = False) -> str:
     """The notation of a `_TIME_STRINGS` value, held to its type: under CANONICAL what X.690 §11 writes of the time that
-    it names (`values.canonical_time`), and under BASIC the text of a UTCTime or a GeneralizedTime as it is."""
+    it names (`values.canonical_time`), and under BASIC the text of a UTCTime or a GeneralizedTime as it is, which in
+    what an open type or a string holds is one of a time that DER has a text of, as the decoder has it."""
     text, number = _held_text(kind, value), kind.universal
     kept = rules is JerRules.BASIC and number in (Universal.UTC_TIME, Universal.GENERALIZED_TIME)
-    return text if kept or number not in TIME_TYPES else canonical_time(number, text)
+    if number not in TIME_TYPES or (kept and not held):
+        return text
+    canonical = canonical_time(number, text)
+    return text if kept else canonical
 
 
 def _enumeration_identifier(kind: Primitive, value) -> str:
@@ -960,7 +966,7 @@ def _encode_contained(kind: Primitive, value, opts: "_Opts", node) -> str:
     if found:
         of, inside, at = found
         return _encode(of, inside, opts, at)
-    return _encode(kind.contains, contained_value(kind, value), opts)
+    return _encode(kind.contains, contained_value(kind, value), replace(opts, held=True))
 
 
 def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
@@ -1235,7 +1241,7 @@ def _encode_open_type(kind: OpenType, value, opts: "_Opts", node=None) -> str:
     typed = typed_value(kind, value)
     if typed is None:
         raise _no_type(kind)
-    return _encode(*typed, opts)
+    return _encode(*typed, replace(opts, held=True))
 
 
 def _no_type(kind: OpenType) -> Asn1Error:

@@ -289,6 +289,13 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: BASIC-JER and GSER write no time that they cannot read** (`bcir/asn1/{jer,gser}.py`; `test_asn1_time_types.py`,
+  `asn1_x697_rows.py`).
+  - A GeneralizedTime of a local clock, or of a year that has not four digits in UTC, has no DER (X.690 11.7.1). BASIC-JER
+    and GSER keep its text where it stands alone. In an open type, or in a string with a contents constraint, the value
+    beside the text is DER, so that both refused to read what they had written. They refuse to write it now, as XER did.
+  - **Faults.** `asn1-time-types.json` (TT-64 to TT-69), `asn1-x697.json` (JR-132 to JR-134), all RED.
+
 - **2026-12-28 — IF-4: how much stack is left changes no encoding, and a message that is too deep is refused** (`bcir/asn1/{schema,
   admit,oer,per,xer,jer,gser,jer_bounded,tool}.py`; `test_asn1_one_message.py`).
   - A value nests at most 64 levels of a recursive type, but one level may have any number of types. At 27 levels of a

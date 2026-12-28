@@ -924,6 +924,24 @@ _TEN = "T ::= REAL (WITH COMPONENTS {..., base (10)})"
 _LEFT_OUT = f"T ::= SEQUENCE {{ c {_SOME} OPTIONAL }}\n{_NULLABLE}"
 
 NO_VALUE = (
+    # What a string or an open type holds has its DER in a value, and there is none of a time without a canonical text: BCIR
+    # refuses that one, as the decoder does, where X.697 lets it be.
+    NoValue(
+        "24.4", "T ::= BIT STRING (CONTAINING GeneralizedTime)", Contained("202612281234"), "11.7.1"
+    ),
+    NoValue(
+        "25.4",
+        "T ::= OCTET STRING (CONTAINING SEQUENCE { t GeneralizedTime })",
+        Contained({"t": "9999123123-01"}),
+        "11.7.1",
+    ),
+    NoValue(
+        "41",
+        "T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }\nCL ::= CLASS { &id INTEGER UNIQUE, &V }\n"
+        "S CL ::= { {&id 1, &V GeneralizedTime} }",
+        {"i": 1, "v": Contained("202612281234")},
+        "11.7.1",
+    ),
     # An item is its identifier or its number, and nothing that a number compares equal to.
     NoValue("22.2", _ON, True, "expected int or str, got bool"),
     NoValue("22.2", _ON, 1.0, "expected int or str, got float"),

@@ -23,12 +23,12 @@ from bcir.asn1.admit import same_value, violations
 from bcir.asn1.codec import Strictness
 from bcir.asn1.encode_plan import compile_encode_plan
 from bcir.asn1.generate import random_value
-from bcir.asn1.gser import encode_gser
+from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import JerRules, decode_jer, encode_jer
 from bcir.asn1.layout import encoded_bits_fit, layout
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Component, Primitive, Reference, Sequence
+from bcir.asn1.schema import Component, Contained, Primitive, Reference, Sequence
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.asn1.tool import decode as decoded
@@ -656,6 +656,58 @@ def modules(count: int, seed: int) -> list[str]:
             f'v T ::= {{ a 1, t "{other}" }}',
         )
     ]
+
+
+def test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read():
+    """What an open type holds, or a string with a contents constraint, has its DER in a value of a rule of text, and
+    such a time has none: the rule refuses to write it there, as it refuses to read it, though the basic form of the
+    rule keeps the text where a time stands alone. BASIC-OER holds octets of its own there, and a string with ENCODED
+    BY those of the rule that is named."""
+    rules = {*_RULES, *_RULES.values(), "gser"} - {"ber"}  # BCIR writes DER for BER
+    kept, own = {"boer", "xer", "jer", "gser"}, {"boer"}
+    places = (  # what `H` stands in, a value of it, and the rules that write such a time there
+        ("H", lambda held: held, kept),
+        ("OCTET STRING (CONTAINING H)", Contained, own),
+        ("BIT STRING (CONTAINING H)", Contained, own),
+        (
+            "SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }",
+            lambda held: {"i": 1, "v": Contained(held)},
+            own,
+        ),
+        ("OCTET STRING (CONTAINING H ENCODED BY {2 1 5 0})", Contained, rules),  # BASIC-XER
+    )
+    kinds = (
+        ("GeneralizedTime", lambda text: text),
+        ("SEQUENCE { g GeneralizedTime }", lambda text: {"g": text}),
+        ("SEQUENCE OF GeneralizedTime", lambda text: [text]),
+        ("CHOICE { g GeneralizedTime }", lambda text: ("g", text)),
+        ("OCTET STRING (CONTAINING GeneralizedTime ENCODED BY {2 1 5 0})", Contained),
+    )
+
+    def written(kind, value, rule: str) -> bytes:
+        return encode_gser(kind, value) if rule == "gser" else encoded(kind, value, rule)
+
+    def read(kind, octets: bytes, rule: str):
+        return decode_gser(octets, kind) if rule == "gser" else decoded(kind, octets, rule)
+
+    for place, around, by in places:
+        for body, holding in kinds:
+            types = "CL ::= CLASS { &id INTEGER UNIQUE, &V } S CL ::= { {&id 1, &V H} }"
+            kind = _type(f"T ::= {place} H ::= {body} {types}")
+            for text, why in _NO_TEXT:
+                value = around(holding(text))
+                for rule in rules:
+                    if rule in by or "ENCODED" in body:
+                        octets = written(kind, value, rule)
+                        back = read(kind, octets, rule)
+                        assert written(kind, back, rule) == octets, (place, body, text, rule)
+                    else:
+                        assert why in _refused(written, kind, value, rule), (
+                            place,
+                            body,
+                            text,
+                            rule,
+                        )
 
 
 def test_a_module_names_a_time_by_any_of_its_texts():
