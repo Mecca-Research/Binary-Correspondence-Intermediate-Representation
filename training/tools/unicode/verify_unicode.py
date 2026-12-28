@@ -59,8 +59,11 @@ from unicode import (
     fusion_checks,
     greek_checks,
     lookup_checks,
+    nko_notices,
     projection_checks,
     rag_checks,
+    syriac_notices,
+    thaana_notices,
     verified_search,
 )
 
@@ -2997,6 +3000,18 @@ CHECKS = {
         hebrew_arabic_checks.arabic, differential=check_differential, order=check_uca_order
     ),
     "hebrew-arabic-notices": hebrew_arabic_notices.check,
+    "syriac": partial(
+        hebrew_arabic_checks.syriac, differential=check_differential, order=check_uca_order
+    ),
+    "syriac-notices": syriac_notices.check,
+    "thaana": partial(
+        hebrew_arabic_checks.thaana, differential=check_differential, order=check_uca_order
+    ),
+    "thaana-notices": thaana_notices.check,
+    "nko": partial(
+        hebrew_arabic_checks.nko, differential=check_differential, order=check_uca_order
+    ),
+    "nko-notices": nko_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

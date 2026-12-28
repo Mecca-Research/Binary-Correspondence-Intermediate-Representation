@@ -1676,6 +1676,8 @@ _USES_OF = (
     "MINE ::= ~KLS {Num}\nMine MINE ::= {{&id 1, &v TRUE}}"
 )
 _BOX = "Box {X} ::= SEQUENCE { x X }"
+_MAYBE = "P {X} ::= SEQUENCE { a INTEGER, x X OPTIONAL }"
+_INCLUDES = "T ::= SEQUENCE { COMPONENTS OF P {[5] SEQUENCE { b BOOLEAN }}, s BOOLEAN }"
 #: Modules that import from one another, the last of each their user; read in any order, each says one thing.
 SETS = (
     (
@@ -2015,6 +2017,13 @@ SETS = (
                 "U ::= SEQUENCE { COMPONENTS OF b < C, q [1] a < Q {CHOICE { n NULL }} }",
                 "S, C, P, Q FROM Lib",
             ),
+        ),
+    ),
+    (  # X.680 25.10 NOTE 1: the tag that T's automatic tagging gives it is over a dummy
+        "a dummy's component that another type includes",
+        (
+            _module("Lib", _MAYBE),
+            _module("Mine", _INCLUDES, "P FROM Lib"),
         ),
     ),
 )

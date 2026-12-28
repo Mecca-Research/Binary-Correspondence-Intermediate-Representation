@@ -289,6 +289,25 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, PORT-9: an actual that leads back is read once, and what COMPONENTS OF has in place is a type
+  like any other, on both front ends** (`bcir/frontends/asn1/{ast,lower}.py`, `runtime/cpp/bcir_asn1_lower.cpp`,
+  `runtime/cpp/bcir_asn1_model.hpp`).
+  - **How it was found.** The thorough tier puts off readings of modules by chance, and one module of CI's came to
+    another size for it. The type that it hands to a template of another module leads back to the type that has the
+    instance, and nothing that we drew at random had such an actual written in place. Now something does
+    (`asn1_order_gen.ActualGen`), and it showed four more faults.
+  - **A wrong tag.** Lib has `P {X} ::= SEQUENCE { a INTEGER, x X OPTIONAL }`, and M, under AUTOMATIC TAGS,
+    `T ::= SEQUENCE { COMPONENTS OF P {[5] SEQUENCE { b BOOLEAN }}, s BOOLEAN }`. The tag that T gives `x` is over
+    a dummy and so EXPLICIT (X.680 25.10 NOTE 1, 31.2.7 c). It was IMPLICIT and took the place of `[5]`, so T had
+    another encoding by every rule that writes tags. With both in one module it was right.
+  - **A type held to no rule.** What COMPONENTS OF has written in place, in full, as a selection or as an instance,
+    is a type itself (25.5). Two of its components could share a tag, and an addition, which is not taken over,
+    could name what is nowhere. Both are refused by name now, as they are of a type that has a name.
+  - **Counted twice, in some orders.** What a module stands for was more where an actual was asked for again while
+    it was read, where something only asked what a type is that was not read yet, and where a DEFAULT was taken
+    over from another module. By a few types at most, but the bound is said to be the same in every order.
+  - **Faults.** EX-92 to EX-96, PM-112 and PM-113, X6-74 to X6-76, CEX-216 to CEX-220, LB-1 to LB-6.
+
 - **2026-12-28 — IF-4: the records that the ASN.1 tests write, and the sentences beside the code, are our own**
   (`bcir/tests/asn1_loan.py`, `bcir/asn1/`, `runtime/`).
   - **The records.** The tests of PER, OER, XER, JER, DER and the selection had modules, values and octets of the

@@ -386,6 +386,37 @@ LISTS = (
         "T ::= SEQUENCE { COMPONENTS OF b < C }\nC ::= CHOICE { a NULL, b SET { i INTEGER } }",
         "T: COMPONENTS OF b < C needs a SEQUENCE type (X.680 25.5)",
     ),
+    # the type that is included is one by itself, held to the rules of its own tags and additions, whatever it is written as
+    (
+        "25.5",
+        "T ::= SEQUENCE { x NULL, COMPONENTS OF SEQUENCE { a INTEGER OPTIONAL, b INTEGER OPTIONAL, c [2] NULL } }",
+        "T.(inline): 'a' and 'b' share the tag INTEGER (X.680 25.6)",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { x NULL, COMPONENTS OF a < CHOICE { a SEQUENCE { a INTEGER OPTIONAL, b INTEGER, c [2] NULL } } }",
+        "'a' and 'b' share the tag INTEGER (X.680 25.6)",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { x NULL, COMPONENTS OF SEQUENCE { a INTEGER, ..., b Gone } }",
+        "type 'Gone' is referenced but never assigned",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { x NULL, COMPONENTS OF P {INTEGER} }\nP {X} ::= SEQUENCE { a X OPTIONAL, b INTEGER OPTIONAL, c [2] NULL }",
+        "T[P]: 'a' and 'b' share the tag INTEGER (X.680 25.6)",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { x NULL, COMPONENTS OF P {BOOLEAN} }\nP {X} ::= SEQUENCE { a X OPTIONAL, b INTEGER OPTIONAL, c [2] NULL }",
+        None,
+    ),
+    (
+        "27.2",
+        "T ::= SET { x NULL, COMPONENTS OF SET { a INTEGER, b INTEGER, c [2] NULL } }",
+        "T.(inline): 'a' and 'b' share the tag INTEGER (X.680 27.3)",
+    ),
     (
         "25.5",
         "T ::= SEQUENCE { a SEQUENCE { COMPONENTS OF b < C } }\nC ::= CHOICE { b SEQUENCE { c b < C } }",

@@ -17,7 +17,8 @@
   "bcir.tests.test_asn1_x692:test_the_built_in_sets_share_the_objects_of_the_simple_classes",
   "bcir.tests.test_asn1_x692:test_the_structure_of_a_recursive_type_is_a_finite_graph",
   "bcir.tests.test_asn1_x692:test_a_renames_clause_generates_the_structures_of_clause_15",
-  "bcir.tests.test_asn1_x692:test_a_type_that_another_module_writes_has_the_structure_generated_there"
+  "bcir.tests.test_asn1_x692:test_a_type_that_another_module_writes_has_the_structure_generated_there",
+  "bcir.tests.test_asn1_order:test_an_actual_that_leads_back_is_read_once"
  ],
  "faults": [
   {
@@ -1391,6 +1392,13 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "                node, owner = owner._written_there(node, label)\n",
    "new": "                node, _ = owner._written_there(node, label)\n"
+  },
+  {
+   "label": "XE-197 the number of an actual's tag asked of the type that has it (11.3.4.2 a)",
+   "expects": "test_an_actual_that_leads_back_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, ast.PreLowered):  # an actual, which has it before the type is read\n            return node.tag and node.tag[1]\n",
+   "new": ""
   }
  ]
 }

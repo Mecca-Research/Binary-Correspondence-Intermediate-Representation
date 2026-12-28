@@ -526,6 +526,27 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "    if not isinstance(built, Primitive) or built.universal == Universal.BIT_STRING:\n        return None\n",
    "new": "    if not isinstance(built, Primitive):\n        return None\n"
+  },
+  {
+   "label": "X6-74 the type that COMPONENTS OF has in place held to no rule",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for held in included:\n            if not isinstance(held, ast.TypeRef):",
+   "new": "        for held in ():\n            if not isinstance(held, ast.TypeRef):"
+  },
+  {
+   "label": "X6-75 nor the instance that it has",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not isinstance(held, ast.TypeRef):  # as",
+   "new": "            if not isinstance(held, (ast.TypeRef, ast.ParameterizedRef)):  # as"
+  },
+  {
+   "label": "X6-76 nor a selection",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not isinstance(held, ast.TypeRef):  # as",
+   "new": "            if not isinstance(held, (ast.TypeRef, ast.SelectionType)):  # as"
   }
  ]
 }

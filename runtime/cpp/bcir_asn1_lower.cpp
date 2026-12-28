@@ -1245,7 +1245,7 @@ template <class Nodes> V<const LNode *> unbracketed(const Nodes &nodes, Mem *m) 
 // `_is_dummy(node)`: whether the type a tag is written over is a dummy reference, constrained or not.
 bool is_dummy(const LNode *x) {
   while (x && x->k == A::Constrained) x = x->c1;
-  return x && x->k == A::DummyType;
+  return x && (x->k == A::DummyType || (x->k == A::PreLowered && x->pk == PK::Type && x->f1));
 }
 // `_reference_name(node)`: the type reference a node is written as under its tags and constraints, or the empty string.
 std::string_view reference_name(const LNode *x) {
@@ -3785,7 +3785,8 @@ class Lowerer : public Obj {
       contents = contents || (c && c->k == A::ContentsConstraint);
     }
     V<const LNode *> before(m_);
-    if (contents || (applied && built->k == TK::Forward)) reads_as(x->c1, V<SeenKey>(m_), true, &before);
+    if (contents || (applied && built->k == TK::Forward))
+      counted([&] { return reads_as(x->c1, V<SeenKey>(m_), true, &before); }, true);
     for (const LNode *c : before) held = held || (c && c->k == A::ContentsConstraint);
     if (contents) held = held || applied > 1 || !before.empty() || built->constraint;
     if (applied && held) refuse(one_constraint(label));
@@ -6899,9 +6900,8 @@ class Lowerer : public Obj {
       pre->has_tag = p.tagged;
       pre->tag_cls = p.cls;
       pre->tag_num = p.number;
-      pre->unbuilt = true;
-      pre->s4 = label;
-      pre->mode = p.mode;
+      pre->unbuilt = run_.pool.make<Unit>(where, m_);
+      pre->unbuilt->read = action([this, pre, held = S(label, m_), mode = p.mode] { build_actual(pre, held, mode); });
       pre->c2 = const_cast<LNode *>(p.inner);
       pre->owner = this;
       pre->s3 = reference_name(n);
@@ -6938,19 +6938,23 @@ class Lowerer : public Obj {
 
   // `_built_actual`: `actual` with the type it is, which the lowerer that wrote it builds when it is first asked for: by
   // then the reference it is an actual of is known for the instance it denotes. It counts for itself, and not with what
-  // asks first, which may have to wait for something else.
+  // asks first, which may have to wait for something else. It is read once: an instance that it leads to and that has it for
+  // an actual too, the first or another one, waits for it.
   const LNode *built_actual(const LNode *actual) {
     if (!actual->unbuilt) return actual;
     LNode *held = const_cast<LNode *>(actual);
-    Lowerer *owner = static_cast<Lowerer *>(actual->owner);
-    const Ty *built = counted([&] {
-      const Ty *made = owner->type(actual->c2, actual->s4);
-      if (actual->has_tag) held->tag_explicit = owner->explicit_(actual->mode, made, actual->c2);
-      return made;
-    });
-    held->ty = built;
-    held->unbuilt = false;
+    held->ty = asked(held->unbuilt, cat(m_, {held->unbuilt->name, " is defined in terms of itself (X.680 3.8.61)"}))->type;
+    held->unbuilt = nullptr;
     return actual;
+  }
+  // `_build_actual`: the type that `actual` is read, which this module writes, tagged as `mode` says.
+  void build_actual(LNode *actual, std::string_view label, int mode) {
+    Unit *unit = actual->unbuilt;
+    unit->inside = nowhere(instances_made());
+    doing(unit, [&] {
+      unit->type = type(actual->c2, label);
+      if (actual->has_tag) actual->tag_explicit = explicit_(mode, unit->type, actual->c2);
+    });
   }
 
   // `_instance_key`: `Name{actual,...}`, what an instance of a template is, by what its dummies are bound to.
@@ -7238,6 +7242,11 @@ class Lowerer : public Obj {
                   long *trailing = nullptr) {
     const bool automatic = automatic_tags(x->l1, label, x->k), choice = x->k == A::ChoiceType;
     const V<const LNode *> nodes = expanded(x, label, shared_->inside);
+    for (const LNode *item : unbracketed(x->l1, m_))
+      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef)  // as what has a name is by its assignment
+        later(action([this, held = item->c1, where = S(label, m_), instances = instances_made()] {
+          hold_included(held, where, instances);
+        }));
     // `_component_entries`
     Items items(m_);
     for (const LNode *item : unbracketed(nodes, m_))
@@ -7309,6 +7318,15 @@ class Lowerer : public Obj {
     }
     if (trailing) *trailing = after;
     return markers > 0 || node->f1;
+  }
+
+  // `_hold_included`: the type `x`, which COMPONENTS OF includes the components of, held to what a type has to be, which it
+  // is itself: its additions and the tags that its components have there are not those that are included (X.680 25.5).
+  void hold_included(const LNode *x, std::string_view label, int instances) {
+    S where(label, m_);
+    if (x->k != A::ParameterizedRef) where += ".(inline)";
+    Reading reading(*shared_, nowhere(instances));
+    counted([&] { return type(x, where); }, true);
   }
 
   // The items of the component list `x` as they are written, with those that COMPONENTS OF includes, read `inside` what
@@ -7511,6 +7529,7 @@ class Lowerer : public Obj {
     pre->c2 = const_cast<LNode *>(p.inner);
     pre->owner = this;
     pre->s2 = cat(m_, {node->s, ":", where});
+    pre->f1 = is_dummy(item->c1);
     if (p.tagged) {
       pre->has_tag = true;
       pre->tag_cls = p.cls;
@@ -7524,9 +7543,9 @@ class Lowerer : public Obj {
       default_of(item->c2, built, where, v, unread);
       LNode *d = lnode(A::PreLowered, run_.pool);
       d->pk = PK::Value;
+      d->f1 = true;
       d->val = const_cast<Val *>(v);
       d->held = const_cast<Unit *>(unread);
-      if (v) d->s2 = key_of(v, m_);
       out->c2 = d;
     }
     out->c1 = pre;
@@ -7624,7 +7643,7 @@ class Lowerer : public Obj {
       definition = *a;
     }
     next.push_back(key);
-    return reads_as(definition, std::move(next), body);
+    return counted([&] { return reads_as(definition, std::move(next), body); }, true);
   }
   // `_reads_as`: what the syntax `x` denotes in this module, read without building anything: the type at the end of its
   // references as it is written, or as it was built where it is already; none for one that has no end, or is refused where
@@ -7785,7 +7804,8 @@ class Lowerer : public Obj {
   // `_default`: the DEFAULT `x` of a component of the type `built`: its value, `held`, or, where it needs what is still being
   // read, the reading of it, `unread`.
   void default_of(const LNode *x, const Ty *built, std::string_view label, const Val *&held, const Unit *&unread) {
-    if (x->k == A::PreLowered && x->pk == PK::Value && !x->val) {  // another module's, which waits there
+    if (x->k == A::PreLowered && x->pk == PK::Value && x->f1) {  // which another module has read, or is to
+      held = x->val;
       unread = static_cast<const Unit *>(x->held);
       return;
     }

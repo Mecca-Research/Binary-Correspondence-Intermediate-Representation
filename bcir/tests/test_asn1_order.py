@@ -5,7 +5,8 @@ one needs not read yet, and what it does then must not show: that it goes on wit
 circle was entered at another place, was seen as a module that compiled in one order of its lines and was refused in
 another, or compiled to another type. The rows of each Recommendation's rules are asked in several orders beside them
 (`test_asn1_x680` and the three after it); here are modules that no one wrote (`asn1_order_gen`), in one piece, cut in two,
-and cut in three of which one is missing, and those by which a defect was found.
+and cut in three of which one is missing, small ones with each of their readings put off in its turn, and those by which a
+defect was found.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from bcir.frontends.asn1 import compile_module, corpus, lower_modules
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.lower import Asn1SemanticError
 from bcir.frontends.asn1.parser import parse_module
+from bcir.tests import asn1_expansion_fixtures as ef
 from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests import asn1_order_gen as og
 from bcir.tests import asn1_subtype_gen as sg
@@ -114,22 +116,29 @@ def test_a_module_cut_in_two_is_what_it_is_in_one_piece():
     assert 0 < more < asked / 10, (more, asked)
 
 
+def _a_share(share: float, seed: int):
+    """For `_put_off`: `share` of them, by chance."""
+    rng = random.Random(seed)
+    return lambda number: rng.random() < share
+
+
 @contextlib.contextmanager
-def _put_off(share: float, seed: int):
-    """While modules are read, `share` of what may have to wait for something waits once, for nothing. (Not a type that an
-    object has: it may turn out that it has none, X.681 15.13, so nobody asks for it early but who cannot do without.)
-    What is put off is read inside the question that comes to it, some calls deeper than in its turn, so the 64 instances
-    in one another that the front end allows are given twice the calls that this Python allows them as a rule."""
+def _put_off(waits):
+    """While modules are read, what may have to wait for something waits once, for nothing, if `waits` says so of its number
+    among all that was come to. (Not a type that an object has: it may turn out that it has none, X.681 15.13, so nobody
+    asks for it early but who cannot do without.) What is put off is read inside the question that comes to it, some calls
+    deeper than in its turn, so the 64 instances in one another that the front end allows are given twice the calls that
+    this Python allows them as a rule. What was come to is what this gives."""
     lowering = importlib.import_module("bcir.frontends.asn1.lower")
-    rng, met, cls = random.Random(seed), set(), lowering.Lowerer
+    met, cls = {}, lowering.Lowerer
     tried, read_type = cls._tried, cls._type
     nothing = lowering._Unit("nothing", done=True)
 
     def wait_once(unit) -> None:
         if unit not in met:
-            met.add(unit)
+            met[unit] = len(met)
             assert len(met) < 10_000, "a module of a few lines whose reading has no end"
-            if rng.random() < share:
+            if waits(met[unit]):
                 raise lowering._Wait(nothing, "")
 
     def first_put_off(self, unit, what) -> bool:
@@ -148,7 +157,7 @@ def _put_off(share: float, seed: int):
     cls._tried, cls._type = first_put_off, type_put_off
     sys.setrecursionlimit(2 * calls)
     try:
-        yield
+        yield met
     finally:
         cls._tried, cls._type = tried, read_type
         sys.setrecursionlimit(calls)
@@ -179,7 +188,7 @@ def test_what_waits_without_need_is_what_it_is_at_once():
     for at, texts in enumerate(_drawn_modules()):
         said = _what(texts)
         for share in (0.4 if at % 2 else 1.0,) if _MANY == 1 else (0.2, 0.4, 0.7, 1.0):
-            with _put_off(share, at):
+            with _put_off(_a_share(share, at)):
                 assert _what(texts) == said, (at, share, *(text for _, text in texts))
         asked, refused = asked + 1, refused + (said == _REFUSED)
     _some_of_each(asked, refused)
@@ -190,12 +199,56 @@ def test_a_type_is_called_what_it_is_written_as_in_every_order():
     tells is said where it is written, whether what that names is read by then or not."""
     names = ["" if name == "INTEGER" else name.lstrip("_") for _, _, name in WRITTEN]
     for at, order in enumerate(lf.orders(written(), 40 * _MANY, random.Random(0))):
-        with _put_off((0.0, 0.4, 1.0)[at % 3], at):
+        with _put_off(_a_share((0.0, 0.4, 1.0)[at % 3], at)):
             types = compile_module(og.wrapped("\n".join(order)), "names").module.types
         parts = [resolve(alt.type).reference for alt in types["T"].alternatives]
         assert parts == [name for name in names for _ in "ls"], (at, order, parts)
         rows = types["U"].components[1].type.table.rows
         assert [row.names["&V"] for row in rows] == names, (at, order, rows)
+
+
+def test_each_reading_may_have_to_wait():
+    """The same of small modules that take from one another, with each of their readings the one that waits."""
+    sets = [
+        (what, [(name, ef.module(lines, name)) for name, (_, lines) in modules.items()])
+        for what, modules in (*ef.TOGETHER.items(), *ef.TAKEN.items())
+    ]
+    for rules in (asn1_x681_rules, asn1_x682_rules, asn1_x683_rules):
+        sets += [(what, list(modules)) for what, modules in rules.SETS]
+    seen = 0
+    for what, texts in sets:
+        said = _what(texts)
+        assert said != _REFUSED, what
+        with _put_off(lambda number: False) as met:
+            assert _what(texts) == said, what
+        for one in range(len(met)):
+            with _put_off(one.__eq__):
+                assert _what(texts) == said, (what, one)
+        seen += len(met)
+    assert seen > 600, seen
+
+
+def test_an_actual_that_leads_back_is_read_once():
+    """A type that is written in place as an actual is read by the module that writes it, once the template asks for it, which
+    another module may have. It may lead back to the type that has the instance, and is asked for again then, while it is
+    read. The modules are what the one is that has all of it, in every order of the assignments and whatever is put off,
+    and they stand for as much."""
+    asked = refused = 0
+    for at, gen in enumerate(og.actual_modules(120 * _MANY, seed=7)):
+        rng, sizes = random.Random(at), set()
+        _, said = _what([("M", gen.module())])
+        for turn, order in enumerate(lf.orders(list(gen.lines), 3, rng)[:3]):
+            two = gen.two(order, named=turn % 2 == 1)
+            two = two[::-1] if turn % 2 else two
+            size, what = _what(two)
+            sizes.add(size)
+            assert what == said, (at, turn, gen.module(), *(text for _, text in two))
+            share = rng.choice((0.3, 0.6, 1.0))
+            with _put_off(_a_share(share, at)):
+                assert _what(two) == (size, what), (at, turn, share, *(text for _, text in two))
+        assert len(sizes) == 1, (at, sizes, *(text for _, text in gen.two()))
+        asked, refused = asked + 1, refused + (said is None)
+    _some_of_each(asked, refused)
 
 
 def test_what_two_modules_miss_of_a_third_is_no_matter_of_their_order():

@@ -106,7 +106,11 @@ to natural passages and ambiguous queries. [UC-9 Cyrillic](../training/tools/slm
 checks mixed-script lookalikes in identifiers, queries and evidence.
 [Armenian and Georgian](../training/tools/slm/UC9_ARMENIAN_GEORGIAN.md)
 repeat the comparison with two more catalogs. [Hebrew and Arabic](../training/tools/slm/UC9_HEBREW_ARABIC.md)
-add logical RTL citations and display checks. Syriac comes next. Cross-service epoch binding
+add logical RTL citations and display checks. [Syriac](../training/tools/slm/UC9_SYRIAC.md)
+adds word-final Alaph and an eighth binding. [Thaana](../training/tools/slm/UC9_THAANA.md)
+tests logical UTF-8 ranges and access denials across nine bindings.
+[NKo](../training/tools/slm/UC9_NKO.md) checks RTL digits and tone order
+across ten bindings. Devanagari comes next. Cross-service epoch binding
 remains open for AIS-1.
 
 A **knowledge epoch** is one DER record binding the generations that every result in it read:

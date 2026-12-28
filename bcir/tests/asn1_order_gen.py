@@ -492,6 +492,107 @@ class LinkGen:
         return f"{name} {{{actual}, {given}}}" if form in ("int", "rec") else f"{name} {{{given}}}"
 
 
+class ActualGen(LinkGen):
+    """Types with instances of templates whose actuals are types written in place, most of which lead back to the type that
+    has the instance: by what they include, a component, what a string contains or what a constraint names. Where the
+    templates are in a module of their own (`two`), an actual is read by the module that writes it once the one of the
+    template asks for it, and so perhaps while it is being read."""
+
+    def __init__(self, rng: random.Random):
+        self.rng = rng
+        self.tags = rng.choice((*["AUTOMATIC TAGS"] * 3, "IMPLICIT TAGS", "EXPLICIT TAGS"))
+        self.types = [f"T{k}" for k in range(rng.randint(1, 3))]
+        #: How many dummies each template has.
+        self.templates = {f"P{k}": rng.choice((1, 1, 1, 1, 2)) for k in range(rng.randint(2, 4))}
+        self.templates |= {name: 1 for name in ("p0", "o0") if rng.random() < 0.4}
+        self.lines = {"KB": "KB ::= CLASS { &Type }"} if "o0" in self.templates else {}
+        self.lines["C"] = f"C ::= CHOICE {{ q {self._one('NULL', *self.types)}, w [1] NULL }}"
+        #: The actuals so far: one text may stand for two dummies.
+        self.actuals: list[str] = []
+        for name in self.templates:
+            self.lines[name] = self._template(name)
+        for name in self.types:
+            self.lines[name] = f"{name} ::= {self._record()}"
+
+    def two(self, order=None, named: bool = False) -> list[tuple[str, str]]:
+        """The types in M, and the templates in N."""
+        return self.cut({name for name in self.lines if name[0] in "TC"}, order, named)
+
+    def _template(self, name: str) -> str:
+        if name == "p0":
+            return f"p0 {{X}} INTEGER (CONSTRAINED BY {{X}}) ::= {self._one('3', '5')}"
+        if name == "o0":
+            return f"o0 {{X}} KB ::= {{&Type {self._one('X', 'X', '[4] X', 'SEQUENCE OF X')}}}"
+        bodies = [
+            "SEQUENCE { a INTEGER, x X OPTIONAL }",
+            "SEQUENCE { x X }",
+            "SEQUENCE OF X",
+            "SET OF X",
+            "CHOICE { x X, n [9] NULL }",
+            "X (CONSTRAINED BY {})",
+            "[3] X",
+            "[3] EXPLICIT X",
+            "SEQUENCE { COMPONENTS OF X }",
+            "SEQUENCE { k [8] INTEGER, COMPONENTS OF X }",
+            f"SEQUENCE {{ t [7] {self._one(*self.types)} OPTIONAL, x X }}",
+        ]
+        others = [each for each in self.templates if each[0] == "P" and each > name]
+        if others:  # none hands its dummy to itself, by any way
+            other = self._one(*others)
+            handed = self._one("X", "X", "SEQUENCE OF X", "SEQUENCE { z X OPTIONAL }")
+            made = f"{other} {{{', '.join([handed] * self.templates[other])}}}"
+            bodies += [f"SEQUENCE {{ x {made} OPTIONAL, y [6] X OPTIONAL }}"] * 4 + [made] * 2
+        body = self._one(*bodies)
+        if self.templates[name] == 1:
+            return f"{name} {{X}} ::= {body}"
+        return f"{name} {{X, Y}} ::= SEQUENCE {{ x [0] {body}, y [1] Y OPTIONAL }}"
+
+    def _instance(self, depth: int = 0) -> str:
+        name = self._one(*(each for each in self.templates if each != "p0"))
+        given = ", ".join(self._actual(depth) for _ in range(self.templates[name]))
+        return f"{name} {{{given}}}" + ".&Type" * (name == "o0")
+
+    def _actual(self, depth: int = 0) -> str:
+        if self.actuals and self._chance(0.5):
+            return self._one(*self.actuals)
+        some = self._one(*self.types)
+        options = [
+            *[f"SEQUENCE {{ COMPONENTS OF {some} }}"] * 2,
+            f"SEQUENCE {{ c {some} OPTIONAL }}",
+            f"SEQUENCE OF {some}",
+            f"[5] SEQUENCE {{ COMPONENTS OF {some} }}",
+            f"[5] EXPLICIT {some}",
+            f"CHOICE {{ t {some}, n [1] NULL }}",
+            f"OCTET STRING (CONTAINING {some})",
+            some,
+            "q < C",
+            "INTEGER",
+        ]
+        if depth < 2:
+            options += [self._instance(depth + 1)] * 2
+            if "p0" in self.templates:
+                bound = f"INTEGER (0..p0 {{{self._actual(depth + 1)}}})"
+                options += [f"SEQUENCE {{ COMPONENTS OF {some}, m [2] {bound} OPTIONAL }}"] * 2
+        self.actuals.append(self._one(*options))
+        return self.actuals[-1]
+
+    def _record(self) -> str:
+        lines = []
+        for at, name in enumerate("rsu"[: self.rng.randint(1, 3)]):
+            tag = "" if self.tags == "AUTOMATIC TAGS" else f"[{10 + at}] "
+            made = self._instance()
+            forms = [f"{name} {tag}{made} OPTIONAL"] * 8
+            forms += [f"COMPONENTS OF {made}", f"{name} {tag}SEQUENCE OF {made} OPTIONAL"]
+            if "p0" in self.templates:
+                number = f"p0 {{{self._actual()}}}"
+                forms += [
+                    f"{name} {tag}INTEGER (0..{number}) OPTIONAL",
+                    f"{name} {tag}INTEGER DEFAULT {number}",
+                ]
+            lines.append(self._one(*forms))
+        return f"{self._one('SEQUENCE', 'SEQUENCE', 'SET')} {{ {', '.join(lines)} }}"
+
+
 def wrapped(body: str, name: str = "M", tags: str = "AUTOMATIC TAGS") -> str:
     return f"{name} DEFINITIONS {tags} ::= BEGIN\n{body}\nEND\n"
 
@@ -500,3 +601,9 @@ def link_modules(count: int, seed: int, strays: float = 0.005, back: float = 0.0
     """`count` modules, of which each is the same whatever `count` is."""
     for k in range(count):
         yield LinkGen(random.Random(f"{seed}.{k}"), strays, back)
+
+
+def actual_modules(count: int, seed: int):
+    """`count` modules whose actuals lead back (`ActualGen`), of which each is the same whatever `count` is."""
+    for k in range(count):
+        yield ActualGen(random.Random(f"actual.{seed}.{k}"))

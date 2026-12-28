@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "syriac"
+  ],
+  "faults": [
+    {
+      "expects": "syriac",
+      "label": "shift the Supplement ordinal",
+      "new": "(13, 18), SYRIAC_ADDITIONS",
+      "old": "(13, 19), SYRIAC_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "syriac",
+      "label": "collapse Dalath Rish into ordinary nonjoining",
+      "new": "return \"final-nonjoining\"",
+      "old": "return \"final-dalath-rish\"",
+      "path": "training/tools/unicode/rtl.py"
+    },
+    {
+      "expects": "syriac",
+      "label": "apply final forms inside a word",
+      "new": "and right in (\"U\", \"D\")",
+      "old": "and right == \"U\"",
+      "path": "training/tools/unicode/rtl.py"
+    }
+  ]
+}

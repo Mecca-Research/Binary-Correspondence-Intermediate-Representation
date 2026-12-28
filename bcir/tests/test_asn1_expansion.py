@@ -5,7 +5,7 @@ constraints than any machine holds. The front end counts what it makes, and refu
 (`lower._MAX_EXPANSION`). The count is a matter of the definitions and not of how they came to be read: it is as much in
 every order of the assignments, and for modules that are read together as much in every order of those too. And it bounds
 the work, because what is not counted is done once: a definition that is long and means no more than it says is read in
-steps in proportion to its length. That is held here without a clock, by the lines that Python runs.
+steps in proportion to its length. That is held here without a clock, by the lines of this package that Python runs.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ lowering = importlib.import_module(
 )  # the package has a function of that name
 
 _MANY = 4 if os.environ.get("BCIR_THOROUGH") == "1" else 1
+#: Where the code of this package is.
+_PACKAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "")
 
 
 @contextlib.contextmanager
@@ -172,12 +174,21 @@ def test_a_module_is_refused_exactly_where_it_passes_the_bound():
     assert min(seen.values()) > 100 * _MANY, seen
 
 
+@functools.cache
+def _is_ours(source: str) -> bool:
+    return os.path.abspath(source).startswith(_PACKAGE)
+
+
 def _work(call) -> int:
-    """How much `call` is, on any machine: the lines that Python runs, and the calls and returns."""
+    """How much `call` is, on any machine: the lines of this package that Python runs, and the calls and returns. (Those
+    of its own library are no measure: `decimal` is some lines for each digit in a Python that was built without libmpdec,
+    and none in another.)"""
     steps = 0
 
     def step(frame, event, arg):
         nonlocal steps
+        if not _is_ours(frame.f_code.co_filename):
+            return None
         steps += 1
         return step
 

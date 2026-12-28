@@ -57,6 +57,22 @@ SIZES = (
         "each component that is another type's",
         "T ::= SEQUENCE { a NULL, COMPONENTS OF U }\nU ::= SEQUENCE { b NULL, c NULL }",
     ),
+    (
+        7,  # three uses of A, which is one, in one type, and once more the two that are taken over
+        "and nothing more for the type that they are written in, if it has no name",
+        "T ::= SEQUENCE { COMPONENTS OF SEQUENCE { a A, b A }, c A }\nA ::= INTEGER",
+    ),
+    (
+        7,  # V, the types of x and W, the actual and what &T is; the field of the object; and the object, named once
+        "a tag says nothing of what the type that it is over is, if that is not read yet",
+        "K ::= CLASS { &T OPTIONAL }\no {X} K ::= { &T X }\nV ::= SEQUENCE { x [1] W OPTIONAL }\nW ::= o {V}.&T",
+    ),
+    (
+        8,
+        "nor does a constraint",
+        "K ::= CLASS { &T OPTIONAL }\no {X} K ::= { &T X }\n"
+        "V ::= SEQUENCE { x W (CONSTRAINED BY {}) OPTIONAL }\nW ::= o {V}.&T",
+    ),
     (5, "a type selected from a choice", "T ::= b < A\nA ::= CHOICE { a NULL, b INTEGER }"),
     # instances
     (0, "a template that nothing uses", "P {X} ::= SEQUENCE { a X }"),
@@ -691,6 +707,8 @@ TOGETHER = {
 }
 
 
+#: An actual that leads back to the type that has the instance: it is asked for again while it is read.
+_BACK = "SEQUENCE { COMPONENTS OF T }"
 _K = (
     "K ::= CLASS { &id INTEGER UNIQUE, &v Big OPTIONAL, &T }",
     "Big ::= SEQUENCE { a INTEGER, b BOOLEAN }",
@@ -764,6 +782,54 @@ TAKEN = {
         "Via": (1, ("IMPORTS R FROM By;", "V ::= NULL")),
         "M": (5, ("IMPORTS R FROM Via;", "T ::= R {NULL}")),
         "N": (5, ("IMPORTS R FROM By;", "T ::= R {NULL}")),
+    },
+    "an actual that leads back": {
+        "Lib": (0, ("R {X} ::= SEQUENCE { r X }",)),
+        "M": (8, ("IMPORTS R FROM Lib;", f"T ::= SEQUENCE {{ r R {{{_BACK}}} OPTIONAL }}")),
+    },
+    "an actual that leads back, for two templates": {
+        "Lib": (0, ("R {X} ::= SEQUENCE { r X }", "Q {X} ::= SET { q X }")),
+        "M": (
+            14,
+            (
+                "IMPORTS R, Q FROM Lib;",
+                f"T ::= SEQUENCE {{ r R {{{_BACK}}} OPTIONAL, q Q {{{_BACK}}} OPTIONAL }}",
+            ),
+        ),
+    },
+    "an actual that leads back, for a type and for an object": {
+        "Lib": (
+            0,
+            (
+                "K ::= CLASS { &Type }",
+                "o {X} K ::= {&Type X}",
+                "R {X} ::= X (CONSTRAINED BY {})",
+            ),
+        ),
+        "M": (
+            25,
+            (
+                "IMPORTS o, R FROM Lib;",
+                f"T ::= SEQUENCE {{ r [0] SEQUENCE OF R {{o {{{_BACK}}}.&Type}} OPTIONAL, "
+                f"s [1] R {{{_BACK}}} OPTIONAL }}",
+            ),
+        ),
+    },
+    "the DEFAULT of a type that is included by another module's template": {
+        "Lib": (
+            0,
+            (
+                "R {X} ::= SEQUENCE { COMPONENTS OF X }",
+                "n {X} INTEGER (CONSTRAINED BY {X}) ::= 3",
+            ),
+        ),
+        "M": (
+            20,
+            (
+                "IMPORTS R, n FROM Lib;",
+                "T ::= SEQUENCE { r INTEGER DEFAULT n {SEQUENCE OF T}, s R {[5] EXPLICIT T} OPTIONAL }",
+            ),
+        ),
     },
     "a template of modules that take from one another": {
         "Lib": (1, ("IMPORTS O FROM Other;", "R {X} ::= SEQUENCE { r X }", "L ::= O")),

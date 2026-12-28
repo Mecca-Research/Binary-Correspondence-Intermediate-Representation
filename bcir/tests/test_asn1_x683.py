@@ -513,6 +513,18 @@ def test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type():
     assert forms == {True: 156, False: 312}
 
 
+def test_a_dummy_that_another_type_includes_is_tagged_as_one():
+    """X.680 25.10 NOTE 1 and 31.2.7 c: the tag that automatic tagging gives a component of a dummy's type is EXPLICIT, also
+    where COMPONENTS OF takes the component over, of a template of the module or of another one."""
+    modules = dict(x683.SETS)["a dummy's component that another type includes"]
+    alone = ("Mine", x683.module(f"{x683._MAYBE}\n{x683._INCLUDES}", A).replace("M ", "Mine ", 1))
+    for given in ((alone,), modules, modules[::-1]):
+        lowered = _LOWER.lower_modules({name: parse_module(text, name) for name, text in given})
+        kind = lowered["Mine"].module.types["T"]
+        octets = encode_tlv(kind.encode({"a": 1, "x": {"b": True}, "s": True})).hex()
+        assert octets == "300d800101a105a5038001ff8201ff", len(given)
+
+
 def test_an_instance_of_each_other_kind_is_what_its_assignment_makes():
     """9.2's other references: values, classes, objects and object sets, of the module's templates and of another's."""
     for what in (
