@@ -2547,7 +2547,8 @@ def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
         own = rule.contents or rule
         if _levels(kind.contains).level is None:
             return Contained(as_contained(kind.contains, typed, own, depth, around=around))
-        return Contained(_wrapped(kind.contains, typed, typed, own, depth, around))
+        inner = read_contents(kind, _whole_octets(given), around, own)[0]
+        return Contained(_wrapped(kind.contains, inner, typed, own, depth, around))
     if isinstance(kind, (SequenceOf, SetOf)):
         return [_wrapped(kind.element, g, t, rule, depth, around) for g, t in zip(given, typed)]
     if isinstance(kind, Choice):

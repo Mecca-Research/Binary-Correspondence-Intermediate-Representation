@@ -664,6 +664,33 @@ B ::= OCTET STRING (CONTAINING KLT.&Type)
                 assert transcode(kind, data, source, target) == other, (source, target)
 
 
+def test_a_string_whose_rule_is_named_keeps_its_octets_in_one_that_is_encoded_anew():
+    """ENCODED BY names the rule of the inner string (X.682 11.6), and the outer one has none and so the rule it is
+    itself written with (11.4). The inner string's own value was taken for its octets, in a component of a SEQUENCE:
+    DER's `3010800e030c001f1f083230323030313032` of `A` had an encoding under no rule."""
+    der = "ENCODED BY {2 1 1}"
+    types = _types(f"""A ::= SEQUENCE {{ n OCTET STRING (CONTAINING BIT STRING (CONTAINING DATE {der})) }}
+B ::= SEQUENCE {{ n OCTET STRING (CONTAINING Named) }}
+Named ::= OCTET STRING (CONTAINING OCTET STRING (CONTAINING INTEGER {der}))
+D ::= SEQUENCE {{ n OCTET STRING (CONTAINING SEQUENCE OF OCTET STRING (CONTAINING INTEGER {der})) }}
+E ::= SEQUENCE {{ n SEQUENCE OF OCTET STRING (CONTAINING CHOICE {{ m OCTET STRING (CONTAINING INTEGER {der}) }}) }}
+F ::= SEQUENCE {{ id KLT.&id ({{S}}), n OCTET STRING (CONTAINING CHOICE {{
+  x OCTET STRING (CONTAINING KLT.&Type ({{S}}{{@id}}) {der}), y OCTET STRING (CONTAINING KLT.&Type ({{S}}{{@id}})) }}) }}
+""")
+    for name, value in (
+        ("A", {"n": C(C("2020-01-02"))}),
+        ("B", {"n": C(C(C(5)))}),
+        ("D", {"n": C([C(5), C(300)])}),
+        ("E", {"n": [C(("m", C(5))), C(("m", C(300)))]}),
+        ("F", {"id": 1, "n": C(("x", C(C(300))))}),
+        ("F", {"id": 2, "n": C(("y", C(C(True))))}),
+    ):
+        octets = _holds(types[name], value)
+        if name != "F":  # DER's octets of 5, of 300 or of the day are there whatever is round them
+            inner = b"\x1f\x1f\x0820200102" if name == "A" else b"\x02\x01\x05"
+            assert all(inner in octets[rule] for rule in ("der", "coer", "aper")), (name, octets)
+
+
 # --- a DEFAULT with an open type or a string in it -------------------------------------------------------------------
 
 _DEFAULTS = """OB ::= SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@.id}), o INTEGER OPTIONAL }
