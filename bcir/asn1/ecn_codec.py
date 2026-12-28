@@ -81,7 +81,7 @@ from .schema import (
 from .schema import _plain as _without_resolved
 from .tags import Universal
 from .tlv import Asn1Error
-from .values import BitString
+from .values import BitString, value_shown
 
 #: How often a value is gone over before its lengths count as ones that never settle. Each level of lengths whose own
 #: size depends on their value takes one time more.
@@ -462,7 +462,9 @@ class Writer(_Run):
         if told.used:
             got = self.asked(told, name)
             if got is not None and got != what:
-                self.complain(f"{name}: what tells it says {got}, and it is {what} (X.692 21.3.5)")
+                self.complain(
+                    f"{name}: what tells it says {value_shown(got)}, and it is {value_shown(what)} (X.692 21.3.5)"
+                )
             return
         try:
             value = what if told.chain is None else told.chain.apply(what)
@@ -473,7 +475,9 @@ class Writer(_Run):
             value = bitstring(value)
         held = self.said.setdefault(spot.number, value)
         if held != value:
-            self.complain(f"{name}: one field is set to {held!a} and to {value!a} (X.692 21.3.4)")
+            self.complain(
+                f"{name}: one field is set to {value_shown(held)} and to {value_shown(value)} (X.692 21.3.4)"
+            )
 
     def asked(self, told: Told, name: str):
         """What the field says that an encoder uses, None as long as it has no value."""
@@ -507,7 +511,8 @@ class Writer(_Run):
         for number, (name, value) in self.given.items():
             if number in self.said and _plain(self.said[number]) != _plain(value):
                 raise EcnError(
-                    f"{name}: the value given is {value!a}, and what it tells is {self.said[number]!a} "
+                    f"{name}: the value given is {value_shown(value)}, and what it tells is "
+                    f"{value_shown(self.said[number])} "
                     f"(X.692 21.3.4)"
                 )
 
@@ -567,7 +572,7 @@ class Reader(_Run):
         """What a determinant tells that is no negative number."""
         out = self.heard(told, name)
         if out < 0:
-            raise EcnError(f"{name}: what tells its size says {out}")
+            raise EcnError(f"{name}: what tells its size says {value_shown(out)}")
         return out
 
     def container(self, told: Told, name: str) -> Spot:
@@ -784,7 +789,7 @@ class Placed(Op):
         number = int("".join(bits[at] for at in positions), 2)
         if self.handle.ranges is not None and not within(number, self.handle.ranges):
             run.complain(
-                f"{self.name}: its handle is {number}, none of its values (X.692 22.9.3.1)"
+                f"{self.name}: its handle is {value_shown(number)}, none of its values (X.692 22.9.3.1)"
             )
 
     def shows(self) -> Shown | None:
@@ -915,7 +920,9 @@ class Box(Placed):
         else:
             total = run.number_of(self.told, self.name) * self.unit
         if not at <= at + total <= end:
-            raise EcnError(f"{self.name}: its space of {total} bits is longer than the encoding")
+            raise EcnError(
+                f"{self.name}: its space of {value_shown(total)} bits is longer than the encoding"
+            )
         return at + total
 
     def _inside(self, run: Reader, at: int, stop: int, fn):
@@ -1002,9 +1009,9 @@ class Number(Box):
         if (self.low is not None and value < self.low) or (
             self.high is not None and value > self.high
         ):
-            raise EcnError(f"{self.name}: {value} is outside the bounds of its class")
+            raise EcnError(f"{self.name}: {value_shown(value)} is outside the bounds of its class")
         if self.numbers is not None and value not in self.numbers:
-            raise EcnError(f"{self.name}: {value} is no value of its type")
+            raise EcnError(f"{self.name}: {value_shown(value)} is no value of its type")
 
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         if not isinstance(value, int) or isinstance(value, bool):
@@ -1060,7 +1067,8 @@ class Number(Box):
         told = super()._unused(run)
         if told is not None and told != self.pads.aside:
             raise EcnError(
-                f"{self.name}: {told} bits are unused, where JUSTIFIED leaves {self.pads.aside} (X.692 23.7.3.7)"
+                f"{self.name}: {value_shown(told)} bits are unused, where JUSTIFIED leaves {self.pads.aside} "
+                f"(X.692 23.7.3.7)"
             )
         return self.pads.aside
 
@@ -1080,7 +1088,9 @@ class Tag(Number):
     def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         number, stop = self._read(run, at, end)
         if number != self.number:
-            raise EcnError(f"{self.name}: the tag {number} stands where {self.number} is")
+            raise EcnError(
+                f"{self.name}: the tag {value_shown(number)} stands where {self.number} is"
+            )
         return MISSING, stop
 
     def _numbers(self) -> tuple[tuple[int, int], ...]:
@@ -1111,7 +1121,9 @@ class Blank(Box):
 
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         if value is not MISSING and value != self.value:
-            raise EcnError(f"{self.name}: {value!a} is given, and it has no value but {self.value}")
+            raise EcnError(
+                f"{self.name}: {value_shown(value)} is given, and it has no value but {self.value}"
+            )
         if not self.filled:
             return self._filled(run, self.pattern, at, spot)
         if self.fixed is not None:
@@ -1634,7 +1646,7 @@ class Alternatives(Placed):
         else:
             index = run.number_of(self.by, self.name)
             if index >= len(self.members):
-                raise EcnError(f"{self.name}: there is no alternative {index}")
+                raise EcnError(f"{self.name}: there is no alternative {value_shown(index)}")
             i = self._index()[index]
         member = self.members[i]
         value, after = _within(self, run, way, spot, self._read, run, member.op, at, end, i)
@@ -1701,10 +1713,12 @@ class Repetition(Around):
 
     def _hold(self, count: int) -> None:
         if count < self.low or (self.high is not None and count > self.high):
-            raise EcnError(f"{self.name}: {count} elements are outside the bounds of its class")
+            raise EcnError(
+                f"{self.name}: {value_shown(count)} elements are outside the bounds of its class"
+            )
         if self.count not in (None, count):
             raise EcnError(
-                f"{self.name}: {count} elements stand where {self.count} do (X.692 22.7.3.2)"
+                f"{self.name}: {value_shown(count)} elements stand where {self.count} do (X.692 22.7.3.2)"
             )
 
     def _total(self, run: Writer, needed: int, at: int, spot: Spot) -> int:

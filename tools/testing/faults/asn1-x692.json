@@ -1428,14 +1428,14 @@
    "label": "XE-201 a negative number as a positive-int (24.8.12)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "        if value < 0:\n            raise EcnError(f\"{value} is negative, and a positive-int is to be made of it\")\n        return f\"{value:b}\"\n",
+   "old": "        if value < 0:\n            raise EcnError(\n                f\"{value_shown(value)} is negative, and a positive-int is to be made of it\"\n            )\n        return f\"{value:b}\"\n",
    "new": "        return f\"{abs(value):b}\"\n"
   },
   {
    "label": "XE-202 a number that does not fit, written longer (24.8.16)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "    if size and len(out) > size:\n        raise EcnError(f\"{value} does not fit into {size} bits (X.692 24.8.16)\")\n",
+   "old": "    if size and len(out) > size:\n        raise EcnError(f\"{value_shown(value)} does not fit into {size} bits (X.692 24.8.16)\")\n",
    "new": ""
   },
   {
@@ -1463,7 +1463,7 @@
    "label": "XE-206 a number too long for its characters, written longer (24.7.12)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "    if step.size and len(out) > step.size:\n        raise EcnError(f\"{out} does not fit into {step.size} characters (X.692 24.7.12)\")\n",
+   "old": "    if step.size and len(out) > step.size:\n        raise EcnError(\n            f\"{value_shown(out)} does not fit into {step.size} characters (X.692 24.7.12)\"\n        )\n",
    "new": ""
   },
   {
@@ -1477,21 +1477,21 @@
    "label": "XE-208 a list's value that is not in it, taken as it is (24.10.10.4)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "        if source == value:\n            return result\n    raise EcnError(f\"{value!a} is not in the list (X.692 {clause})\")\n",
+   "old": "        if source == value:\n            return result\n    raise EcnError(f\"{value_shown(value)} is not in the list (X.692 {clause})\")\n",
    "new": "        if source == value:\n            return result\n    return value\n"
   },
   {
    "label": "XE-209 a number in no source of a mapping, taken as it is (24.3.10)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "    raise EcnError(f\"{value} is in no source of the mapping (X.692 24.3.10)\")\n",
+   "old": "    raise EcnError(f\"{value_shown(value)} is in no source of the mapping (X.692 24.3.10)\")\n",
    "new": "    return value\n"
   },
   {
    "label": "XE-210 a number that is neither true nor false, taken as false (24.6.8)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "    if step.true is not None and step.false is not None:\n        raise EcnError(f\"{value} is neither true nor false (X.692 24.6.8)\")\n",
+   "old": "    if step.true is not None and step.false is not None:\n        raise EcnError(f\"{value_shown(value)} is neither true nor false (X.692 24.6.8)\")\n",
    "new": ""
   },
   {
@@ -1505,14 +1505,14 @@
    "label": "XE-212 a character beyond the last one that there is (24.10.11.3)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "    if ord(char) > step.number:\n        raise EcnError(f\"{char!a} is not among the characters here (X.692 24.10.11.3)\")\n",
+   "old": "    if ord(char) > step.number:\n        raise EcnError(f\"{value_shown(char)} is not among the characters here (X.692 24.10.11.3)\")\n",
    "new": ""
   },
   {
    "label": "XE-213 the number of no character (24.11.5)",
    "expects": "test_each_transform_gives_its_result_and_takes_it_back",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "    if code > step.number:\n        raise EcnError(f\"{code} is no number of a character here (X.692 24.10.11.3, 24.11.5)\")\n",
+   "old": "    if code > step.number:\n        raise EcnError(\n            f\"{value_shown(code)} is no number of a character here (X.692 24.10.11.3, 24.11.5)\"\n        )\n",
    "new": ""
   },
   {
@@ -1610,29 +1610,29 @@
    "label": "XE-227 subtract:lower-bound behind another transform (24.3.9)",
    "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "        if not first or kind.many or low is None:\n",
+   "old": "        if not first or low is None:\n",
    "new": "        if low is None:\n"
   },
   {
    "label": "XE-228 a mapping of several numbers to one, reversible (Table 6)",
    "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "kind, single and distinct and not kind.many\n",
-   "new": "kind, distinct and not kind.many\n"
+   "old": "kind, single and distinct\n",
+   "new": "kind, distinct\n"
   },
   {
    "label": "XE-229 a mapping with one result for two sources, reversible (Table 6)",
    "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "kind, single and distinct and not kind.many\n",
-   "new": "kind, single and not kind.many\n"
+   "old": "kind, single and distinct\n",
+   "new": "kind, single\n"
   },
   {
    "label": "XE-230 a remainder that is reversible (Table 6)",
    "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "\"divide\": not kind.many, \"modulo\": False}",
-   "new": "\"divide\": not kind.many, \"modulo\": True}"
+   "old": "kind, t.how != \"modulo\"\n",
+   "new": "kind, True\n"
   },
   {
    "label": "XE-231 fixed-to-max of a class without an upper bound (24.7.8)",
@@ -1708,8 +1708,8 @@
    "label": "XE-241 patterns of two sizes in a composite of bits (24.12.5)",
    "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
    "path": "bcir/asn1/ecn_transforms.py",
-   "old": "    if kind.many and (kind.size != 1 or len(codes[0]) != len(codes[1])):\n",
-   "new": "    if kind.many and kind.size != 1:\n"
+   "old": "    if kind.many and len(codes[0]) != len(codes[1]):\n",
+   "new": "    if False:\n"
   },
   {
    "label": "XE-242 TRUE-IS of several numbers, reversible (24.6.9)",

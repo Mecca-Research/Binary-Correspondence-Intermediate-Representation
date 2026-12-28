@@ -77,6 +77,7 @@ from .schema import (
 )
 from .tags import Universal
 from .tlv import Asn1Error, Tlv, decode_tlv, encode_tlv
+from .values import value_shown
 
 #: The variant and the rules of each set of PER.
 PER = {
@@ -767,7 +768,7 @@ class PerChoice(_Opened, Alternatives):
             bits = _from_enclosed(reader)
             if number >= len(self.additions):
                 raise EcnError(
-                    f"{self.name}: the alternative {number} of a later version is not known"
+                    f"{self.name}: the alternative {value_shown(number)} of a later version is not known"
                 )
             one = self.additions[number]
             value = self._take_enclosed(run, one.whole, bits, self.name)

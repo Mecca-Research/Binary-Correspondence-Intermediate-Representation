@@ -138,10 +138,10 @@ class Limits:
         if (self.low is not None and number < self.low) or (
             self.high is not None and number > self.high
         ):
-            what = value if size is None else f"a size of {number}"
+            what = value_shown(value) if size is None else f"a size of {number}"
             raise EcnError(f"{what} is outside the bounds of its class")
         if self.numbers is not None and number not in self.numbers:
-            raise EcnError(f"{number} is no value of its type")
+            raise EcnError(f"{value_shown(number)} is no value of its type")
         problem = self._problem(value) if self.category == "characterstring" else None
         if problem:
             raise EcnError(problem)
@@ -564,7 +564,7 @@ class _Ordered:
             raise EcnError(f"{value_shown(value)} is no value of {what} (X.692 19.5.6)")
         if other.count is not None and rank >= other.count:
             raise EcnError(
-                f"{value_shown(value)} is value {rank + 1} in its order, where the other has {other.count} "
+                f"{value_shown(value)} is value {value_shown(rank + 1)} in its order, where the other has {other.count} "
                 f"(X.692 19.5.11, 19.5.12)"
             )
         return other.at(rank)
@@ -850,7 +850,7 @@ class _Distributed:
         self.limits.hold(value)
         name = self._field(value)
         if name is None:
-            raise EcnError(f"{value} is mapped to no field (X.692 19.6.9)")
+            raise EcnError(f"{value_shown(value)} is mapped to no field (X.692 19.6.9)")
         return (name, value) if self.chosen else {name: value}
 
     def back(self, value):
@@ -860,7 +860,7 @@ class _Distributed:
         name, number = there[0]
         if self._field(number) != name:
             raise EcnError(
-                f"{number} stands in the field {name}, and is not mapped to it (X.692 19.6.11)"
+                f"{value_shown(number)} stands in the field {name}, and is not mapped to it (X.692 19.6.11)"
             )
         self.limits.hold(number)
         return number
@@ -891,7 +891,7 @@ class _ToBits:
         self.limits.hold(value)
         i = bisect_right(self.forward, value, key=lambda one: one[0]) - 1
         if i < 0 or value > self.forward[i][1]:
-            raise EcnError(f"{value} is mapped to no bitstring (X.692 19.7.9)")
+            raise EcnError(f"{value_shown(value)} is mapped to no bitstring (X.692 19.7.9)")
         return self._bits(value, *self.forward[i])
 
     @staticmethod
@@ -903,7 +903,7 @@ class _ToBits:
         number, ranges = int(bits, 2) if bits else 0, self.backward.get(len(bits), [])
         i = bisect_right(ranges, number, key=lambda one: one[0]) - 1
         if i < 0 or number > ranges[i][1]:
-            raise EcnError(f"no integer is mapped to the bits {bits!a} (X.692 19.7.9)")
+            raise EcnError(f"no integer is mapped to the bits {value_shown(bits)} (X.692 19.7.9)")
         out = ranges[i][2] + number - ranges[i][0]
         self.limits.hold(out)
         return out

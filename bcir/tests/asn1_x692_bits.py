@@ -73,6 +73,9 @@ def after(cls: str, syntax: str, first: str = "#INT (0..7)", more: str = "") -> 
 _BYTE = "ENCODING-SPACE SIZE 8"
 _VARIES = "SIZE variable-with-determinant"
 _FREE = "UNUSED BITS DETERMINED BY not-needed"
+#: As many units as an encoder likes, of which ours takes the fewest, with the value at their beginning.
+_MOST = "SIZE encoder-option-with-determinant MULTIPLE OF nibble USING r"
+_LEFT = f"VALUE-PADDING JUSTIFIED left:0 {_FREE}"
 
 _TWO = "two #BOOLEAN ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'01'B }"
 _CANONICAL = " COMPLETED BY PER-CANONICAL-UNALIGNED"
@@ -82,6 +85,14 @@ _ROW = "line #SEQUENCE ::= { ENCODING-SPACE } "
 _T3 = "t #TAG ::= { ENCODING-SPACE SIZE 3 } "
 _PAIR = f"TRUE-PATTERN bits:'1'B FALSE-PATTERN bits:'10'B VALUE-PADDING JUSTIFIED left:0 {_FREE}"
 _SAID = "there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY field-to-be-used USING r } "
+
+
+def by_table(*pairs: tuple[int, int]) -> str:
+    """An integer from 2 to 5 for which others stand, in as many bits as the greatest of these needs."""
+    table = ", ".join(f"{{ source {{ {one} }}, result {other} }}" for one, other in pairs)
+    return number("#INT (2..5)", "IF bounded-without-negatives ENCODING-SPACE SIZE fixed-to-max TRANSFORMS { { INT-TO-INT "
+                                 f"mapping:{{ {table} }} }} }} ENCODING positive-int")  # fmt: skip
+
 
 SCALARS = (
     # 23.3: a boolean
@@ -137,6 +148,11 @@ SCALARS = (
                            "{ { INT-TO-INT subtract:lower-bound }, { INT-TO-INT divide:4 } } ENCODING positive-int"),
           ((20, "0000000"), (24, "0000001"), (300, "1000110")), ((22, "does not come back"),),
           (("1000111", "outside the bounds"),)),
+    # behind a mapping, those of the numbers within the bounds of the class
+    Coded("21.2.8", by_table((1, 1000), (2, 100), (3, 1), (4, 0), (5, 60), (6, 2000)),
+          ((2, "1100100"), (3, "0000001"), (5, "0111100"))),
+    Coded("21.2.8", by_table((1, 1000), (2, 60), (5, 100), (6, 2000)), ((2, "0111100"), (5, "1100100")),
+          ((3, "is in no source of the mapping"),)),
     Coded("23.7.2.2", one("#INT (100..115)", "ENCODINGS { { IF test-lower-bound greater-than-or-equal-to 200 "
                           "ENCODING-SPACE SIZE 1 ENCODING positive-int }, { IF-ALL { test-lower-bound, test-range, "
                           "bounded-without-negatives } { equal-to, less-than } { 100, 16 } ENCODING-SPACE SIZE 4 "
@@ -209,8 +225,9 @@ SCALARS = (
           ((True, "1111"), (False, "0111")), unread=(("111", "neither TRUE nor FALSE"),)),
     Coded("22.4.3.3", after("#BOOL", f"ENCODING-SPACE {_VARIES} MULTIPLE OF nibble USING r VALUE-PADDING JUSTIFIED left:0 {_FREE}"),
           (({"v": True}, "001 1000", {"n": 1, "v": True}),), unread=(("010 10000000", "neither TRUE nor FALSE"),)),
-    Coded("22.4.3.4", after("#BOOL", "ENCODING-SPACE SIZE encoder-option-with-determinant MULTIPLE OF nibble USING r VALUE-PADDING "
-                                     f"JUSTIFIED left:0 {_FREE}"),
+    Coded("22.4.3.4", after("#NUL", f"ENCODING-SPACE {_MOST} NULL-PATTERN bits:'1'B {_LEFT}"),
+          (({"v": NULL}, "001 1000", {"n": 1, "v": NULL}),), read=(("010 10000000", {"n": 2, "v": NULL}),)),
+    Coded("22.4.3.4", after("#BOOL", f"ENCODING-SPACE {_MOST} {_LEFT}"),
           (({"v": True}, "001 1000", {"n": 1, "v": True}),), (({"n": 2, "v": True}, "the value given is 2, and what it tells is 1"),),
           read=(("010 10000000", {"n": 2, "v": True}),)),
     Coded("22.4.3.6", one("#BOOL", f"ENCODING-SPACE {_VARIES} MULTIPLE OF nibble DETERMINED BY container USING OUTER VALUE-PADDING "
@@ -739,6 +756,9 @@ PARTS = (
           unwritten=((chained(2, True), "does not tell the value from another one"),
                      (chained(64, True), "is within itself deeper than 64 levels")),
           unread=(("1" * 65 + "0" * 7, "is within itself deeper than 64 levels"),)),
+    Coded("23.15.3.7", row("n #INT (0..7), v [#TAG(5)] #BOOL", f"t {{< REFERENCE:r >}} #TAG ::= {{ ENCODING-SPACE {_MOST} }}", "",
+                           "v [t {< n >}] USE-SET"),
+          (({"v": True}, "001 0101 1", {"n": 1, "v": True}),), read=(("010 00000101 1", {"n": 2, "v": True}),)),
 )  # fmt: skip
 
 _HANDLED = 'EXHIBITS HANDLE "kind" AT { 0..1 } AS '
@@ -1045,6 +1065,9 @@ LISTS = (
     Coded("22.12.3", several("REPETITION-SPACE SIZE variable-with-determinant MULTIPLE OF nibble DETERMINED BY container USING OUTER "
                              "BIT-REVERSAL reverse-bits-in-units",
                              "#INT (0..15)"), (([1, 2], "1000 0100"),)),
+    Coded("23.14.3.5", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE {_MOST} {_LEFT}", "#INT (0..3)", "(SIZE (1))"), "",
+                           "v item {< n >}"),
+          (({"v": [2]}, "001 1000", {"n": 1, "v": [2]}),), read=(("010 10000000", {"n": 2, "v": [2]}),)),
 )  # fmt: skip
 
 
@@ -1059,6 +1082,21 @@ def text(
 _CHAR = "{ CHAR-TO-BITS AS iso10646 SIZE 8 }"
 _FIXED = f"REPETITION-SPACE SIZE self-delimiting-values {_AS}"
 _ENDED = "REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY "
+
+
+def by_size(cls: str, size: str, first: str = "") -> str:
+    """A string of a fixed size by its bits alone, one that may be empty up to the end of the encoding, and no other."""
+    ways = f"{{ IF fixed-size {_FIXED} }}, {{ IF ub-with-zero-lb {_ENDED} container USING OUTER }}"
+    return one(cls, f"{first} REPETITION-ENCODINGS {{ {ways} }}", size)
+
+
+#: Strings of eight bits and a null that the first two of them tell apart.
+_KIND = 'EXHIBITS HANDLE "kind" AT { 0..1 } AS number:'
+_SHOWN = (
+    f"a #OCTETS ::= {{ REPETITION-ENCODING {{ {_FIXED} }} {_KIND}0 }} b #BITS ::= {{ REPETITION-ENCODING {{ {_FIXED} }} {_KIND}1 }} "
+    f"c #CHARS ::= {{ TRANSFORMS {{ {_CHAR} }} REPETITION-ENCODING {{ {_FIXED} }} {_KIND}2 }} "
+    f"n #NUL ::= {{ ENCODING-SPACE NULL-PATTERN bits:'11001100'B {_KIND}3 }}"
+)
 
 STRINGS = (
     # 23.2: a bitstring
@@ -1118,6 +1156,29 @@ STRINGS = (
                            "}", "load"), (("abd", "01100001 01100010 01100100"),), (("abe", "'e'"),),
                                (("01100001 01100101", "101 is no number of a character here"),), types='Load ::= IA5String (FROM '
                                    '("a".."d"))'),
+    Coded("23.14.3.5", after("#BITS (SIZE (3))", f"REPETITION-ENCODING {{ REPETITION-SPACE {_MOST} {_LEFT} }}"),
+          (({"v": BitString(b"\xa0", 5)}, "001 1010", {"n": 1, "v": BitString(b"\xa0", 5)}),),
+          read=(("010 10100000", {"n": 2, "v": BitString(b"\xa0", 5)}),)),
+    Coded("23.4.4.3 a", text("#CHARS", _ENDED + "pattern PATTERN bits:'00000000'B", _CHAR, first="VALUE-REVERSAL TRUE"),
+          (("ab", "01100010 01100001 00000000"), ("", "00000000"))),
+    # the first repetition encoding whose condition the size of the class meets
+    Coded("23.2.4.3", by_size("#BITS", "(SIZE (3))"), ((BitString(b"\xa0", 5), "101"),)),
+    Coded("23.2.4.3", by_size("#BITS", "(SIZE (0..16))"), ((BitString(b"\xaa", 0), "10101010"), (BitString(b"", 0), ""))),
+    Coded("23.9.4.3", by_size("#OCTETS", "(SIZE (2))"), ((b"\x01\x02", "00000001 00000010"),)),
+    Coded("23.9.4.3", by_size("#OCTETS", "(SIZE (0..2))"), ((b"\x01", "00000001"), (b"", ""))),
+    Coded("23.4.4.3", by_size("#CHARS", "(SIZE (1))", f"TRANSFORMS {{ {_CHAR} }}"), (("a", "01100001"),)),
+    Coded("23.4.4.3", by_size("#CHARS", "(SIZE (0..1))", f"TRANSFORMS {{ {_CHAR} }}"), (("a", "01100001"), ("", ""))),
+    # what a string shows, and a null and a pad beside it
+    Coded("22.9.3.1", dock(f"#Load ::= #ALTERNATIVES {{ a #OCTETS (SIZE (1)), b #BITS (SIZE (8)), c #CHARS (SIZE (1)), n #NUL }} {_SHOWN} "
+                           "which #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle HANDLE \"kind\" }", "a | b | c | n | which"),
+          ((("a", b"\x05"), "00000101"), (("b", BitString(b"\x41", 0)), "01000001"), (("c", "\x81"), "10000001"), (("n", NULL), "11001100")),
+          ((("a", b"\x85"), "its handle is 2, none of its values"), (("b", BitString(b"\x05", 0)), "its handle is 0, none of its values"),
+           (("c", "a"), "its handle is 1, none of its values")), read=(("11111111", ("n", NULL)),)),
+    Coded("22.10.3.3", dock(f"#Load ::= #CONCATENATION {{ p #PAD, a #OCTETS (SIZE (1)) }} {_SHOWN} p #PAD ::= {{ ENCODING-SPACE SIZE 8 "
+                            f"PAD-PATTERN bits:'1100'B {_KIND}3 }} mix #CONCATENATION ::= {{ ENCODING-SPACE CONCATENATION ORDER random HANDLE "
+                            "\"kind\" }", "p | a | mix"),
+          (({"a": b"\x05"}, "11001100 00000101"),), unread=(("00000101 00000110", "stands twice"),),
+          read=(("00000101 11001100", {"a": b"\x05"}),)),
 )  # fmt: skip
 
 WHOLES = (
@@ -1453,6 +1514,17 @@ OPENED = (
           (({"a": True, "b": False}, "00110000 00000110 10000010 00000001 11111111 00000001 00000001 00000000"),), types="Two ::= [2] BOOLEAN"),
     Coded("18.2.3", plain("#INTEGER (0..7)", " COMPLETED BY BER"), ((7, "00000010 00000001 00000111"),),
           ((8, "outside the constraint (0..7)"),), (("00000010 00000001 00001000", "outside the constraint (0..7)"),)),
+    # an open type whose type nothing tells has a space, a pointer and a structure in its place as any class has them
+    Coded("23.10.4.3", after("#OPEN-TYPE", f"ENCODING-SPACE {_VARIES} MULTIPLE OF octet DETERMINED BY field-to-be-set USING r"),
+          (({"v": b"\x12\x34"}, "010 00010010 00110100", {"n": 2, "v": b"\x12\x34"}),)),
+    Coded("22.3.3.1", after("#OPEN-TYPE", "ALIGNED TO ANY nibble PADDING one START-POINTER r MULTIPLE OF 3 ENCODING-SPACE SIZE 1 MULTIPLE OF "
+                                          "octet BIT-REVERSAL reverse-half-units"),
+          (({"v": b"\x12"}, "100 111111111 00100001", {"n": 4, "v": b"\x12"}),)),
+    Coded("22.8.3.3", row("n #INT (0..7), u #INT (0..15), v #OPEN-TYPE", "open {< REFERENCE:s, REFERENCE:u >} #OPEN-TYPE ::= { ENCODING-SPACE "
+                          f"{_VARIES} MULTIPLE OF 12 USING s VALUE-PADDING JUSTIFIED right:0 PRE-PADDING one UNUSED BITS USING u BIT-REVERSAL "
+                          "reverse-bits-in-half-units }", "", "v open {< n, u >}"),
+          (({"v": b"\x12"}, "001 0100 001111 010010", {"n": 1, "u": 4, "v": b"\x12"}),
+           ({"v": b"\x12\x34\x56"}, "010 0000 001000 110001 100010 011010", {"n": 2, "u": 0, "v": b"\x12\x34\x56"}))),
 )  # fmt: skip
 
 # An open type whose type the component `id` tells, and what a set or an object of its own says of it.
@@ -2032,6 +2104,16 @@ SWAPS = (
     # 17.1.4: definitions within one another, and any number of them beside each other
     Coded("17.1.4", boxes(30), ((True, "1"),)),
     Coded("17.1.4", beside_each_other(70), (({f"c{i}": i % 3 > 0 for i in range(70)}, "011" * 23 + "0"),)),
+    # 22.1.1.7 e: two replacements, each with heads of its own
+    Coded("22.1.3.6", swapped("#Load ::= #CONCATENATION { a #INT (0..15), b #INT (0..7) OPTIONAL-ENCODING #OPTIONAL } #One ::= #INT (0..3) "
+                              "#Sized {< #E >} ::= #CONCATENATION { held #E } sized {< #E, REFERENCE:r, #ENCODINGS:Set >} #Sized {< #E >} ::= { "
+                              "ENCODE STRUCTURE { STRUCTURED WITH long {< r >} } WITH Set } long {< REFERENCE:r >} #CONCATENATION ::= { "
+                              "ENCODING-SPACE SIZE variable-with-determinant MULTIPLE OF nibble USING r } " + _POINTED.replace(
+                                  "REPLACE", "REPLACE NON-OPTIONALS WITH #Sized ENCODED BY sized INSERT AT HEAD #One AND")),
+          (({"a": 5, "b": 3}, "01 001110 0101 0000 011"), ({"a": 5}, "01 000000 0101"))),
+    Coded("22.1.3.1", swapped("#Load ::= #OPEN-TYPE load #Load ::= { REPLACE STRUCTURE WITH #Counted ENCODED BY counted } sized {< REFERENCE:r "
+                              ">} #OPEN-TYPE ::= { ENCODING-SPACE SIZE variable-with-determinant MULTIPLE OF octet USING r } "
+                              f"{counted('sized {< count >}')}"), ((b"\x12\x34", "010 00010010 00110100"), (b"", "000"))),
 )  # fmt: skip
 
 
@@ -2326,9 +2408,12 @@ UNPLANNED = (
               "its end is told by what stands in them"),
     Unplanned("22.8.4.1", one("#OPEN-TYPE", f"ENCODING-SPACE SIZE 16 VALUE-PADDING JUSTIFIED right:0 {_FREE}"),
               "its unused bits have to be told"),
+    Unplanned("21.2.8", by_table((1, 1000), (6, 2000)), "a mapping has no result for a number from 2 to 5"),
     # 23: conditions, tags
     Unplanned("23.6.3", one("#INT (0..5)", "ENCODINGS { { IF test-lower-bound equal-to 1 ENCODING-SPACE SIZE 1 } }"),
               "meet the condition of no encoding of the list"),
+    *(Unplanned(clause, by_size(cls, "(SIZE (1..3))", first), "meet the condition of no encoding of the list")
+      for clause, cls, first in (("23.2.4.3", "#BITS", ""), ("23.4.4.3", "#CHARS", f"TRANSFORMS {{ {_CHAR} }}"), ("23.9.4.3", "#OCTETS", ""))),
     Unplanned("23.15.3", dock("#Load ::= [#TAG] #BOOL t #TAG ::= { ENCODING-SPACE SIZE 4 }", "t"), "has no number to encode"),
     Unplanned("22.9.1.9", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..7), v #ALTERNATIVES {{ a [#TAG(2)] #BOOL }} }} t {{< REFERENCE:r "
                                f">}} #TAG ::= {{ ENCODING-SPACE {_VARIES} USING r EXHIBITS "
@@ -2484,6 +2569,58 @@ UNPLANNED = (
     Unplanned("21.5.7", row(f"a #A {_MAY}, b #B {_MAY}, d #A", f"{_KINDS} #There ::= #OPTIONAL there #There ::= {{ PRESENCE DETERMINED BY "
                             f"handle HANDLE \"kind\" }}", "a | b | there"),
               "one number of the handle means two elements"),
+)  # fmt: skip
+
+
+class Long(NamedTuple):
+    """A number of more digits than Python writes, which an encoding has or somebody gives, and what a refusal shows."""
+
+    clause: str
+    text: str
+    #: The bits that are read, or the value that is given.
+    value: object
+    said: str
+
+
+_LONG = 1 << 20000
+#: A number of 20000 bits behind the count of these: the least one, and the greatest power of two.
+_LEAST, _MOST_OF_ALL = (format(20000, "016b") + bits.ljust(20000, "0") for bits in ("1", "01"))
+_WIDE = f"wide {{< REFERENCE:r >}} #INT ::= {{ ENCODING {{ ENCODING-SPACE {_VARIES} USING r }} }} "
+
+
+def _by_a_long_one(cls: str, syntax: str, built: bool = False) -> str:
+    """An element `v` that the field `m` tells something, which is as long as the field `n` says."""
+    how = (
+        "{ ENCODE STRUCTURE { STRUCTURED WITH what {< m >} } WITH PER-BASIC-UNALIGNED }"
+        if built
+        else "what {< m >}"
+    )
+    return row(f"n #INT (0..65535), m #INT, v {cls}", f"{_WIDE} what {{< REFERENCE:r >}} {cls.split()[0]} ::= {{ {syntax} }}",
+               "", f"m wide {{< n >}}, v {how}")  # fmt: skip
+
+
+_TOLD = f"ENCODING-SPACE {_VARIES} USING r"
+LONG = (
+    Long("23.7.4", after("#INT (0..MAX)", f"ENCODING {{ {_TOLD} }}", "#INT (0..65535)"), _LEAST,
+         "a number of 20000 bits is outside the bounds of its class"),
+    Long("23.7.3", after("#INT (0..MAX)", f"ENCODING {{ {_TOLD} }}", "#INT (0..65535)"), {"v": -_LONG},
+         "a number of 20001 bits is outside the bounds of its class"),
+    Long("23.15.4", row("n #INT (0..65535), v [#TAG(5)] #BOOL", f"t {{< REFERENCE:r >}} #TAG ::= {{ {_TOLD} }}", "", "v [t {< n >}] USE-SET"),
+         _LEAST, "the tag a number of 20000 bits stands where 5 is"),
+    Long("22.4.4.2", _by_a_long_one("#BOOL", _TOLD), _LEAST, "what tells its size says a number of 20000 bits"),
+    Long("22.4.4.2", _by_a_long_one("#BOOL", _TOLD), _MOST_OF_ALL, "its space of a number of 19999 bits bits is longer"),
+    Long("22.4.3.8", _by_a_long_one("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY field-to-be-used USING r"), {"m": _LONG, "v": True},
+         "what tells it says a number of 20001 bits, and it is 1"),
+    Long("21.3.4", _by_a_long_one("#BOOL", _TOLD), {"m": _LONG, "v": True}, "the value given is a number of 20001 bits, and what"),
+    Long("22.3.4", _by_a_long_one("#BOOL", "START-POINTER r ENCODING-SPACE"), _MOST_OF_ALL, "the encoding ends before it"),
+    Long("22.6.4", _by_a_long_one("#ALTERNATIVES { a #BOOL, b #NUL }", "ALTERNATIVE USING r", True), _MOST_OF_ALL,
+         "there is no alternative a number of 19999 bits"),
+    Long("22.7.4", _by_a_long_one("#REPETITION { #BOOL } (SIZE (0..3))", f"REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} MULTIPLE OF "
+                                  "repetitions USING r }", True), _MOST_OF_ALL, "a number of 19999 bits elements are outside the bounds"),
+    Long("22.8.4", _by_a_long_one("#INT", "ENCODING { ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED left:2 UNUSED BITS USING r }"),
+         _MOST_OF_ALL + "00000000", "a number of 19999 bits bits are unused"),
+    Long("24.3.10", _by_a_long_one("#BOOL", f"{_TOLD} ENCODER-TRANSFORMS {{ {{ INT-TO-INT mapping:{{ {{ source {{ 1 }}, result 2 }} }} }} }}"),
+         _MOST_OF_ALL, "a number of 19999 bits is not in the list"),
 )  # fmt: skip
 
 

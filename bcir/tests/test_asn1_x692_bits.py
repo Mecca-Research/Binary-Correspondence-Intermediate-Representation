@@ -110,6 +110,16 @@ def test_bits_that_are_no_encoding_are_refused():
                 assert part in said, (row.clause, row.text, text, said)
 
 
+def test_a_refusal_shows_a_number_of_any_length():
+    """Python writes no number of more than 4300 digits, and what refuses one is a refusal all the same (laws.md L1)."""
+    for row in (*rows.LONG, *maps.LONG):
+        codec = _codec(row.text)
+        said = _refusal(
+            *((codec.read,) if isinstance(row.value, str) else (codec.bits,)), row.value
+        )
+        assert row.said in said, (row.clause, row.text, said)
+
+
 def test_a_specification_that_no_value_could_be_encoded_by_is_refused():
     for row in (*rows.UNPLANNED, *maps.UNPLANNED):
         said = _refusal(_codec, row.text, row.types)

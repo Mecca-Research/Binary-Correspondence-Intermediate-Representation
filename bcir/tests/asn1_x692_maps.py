@@ -22,6 +22,7 @@ from bcir.tests.asn1_x692_bits import (
     _VARIES,
     _WIDER,
     Coded,
+    Long,
     Unplanned,
     Way,
     dock,
@@ -514,6 +515,22 @@ FIELDS = (
 
 _ORDER = "ORDERED VALUES"
 _EIGHT = "Load ::= INTEGER (0..7)"
+
+_ANY_NUMBER = "#Load ::= #INT (MIN..MAX)"
+_TO_THE_END = (
+    "ENCODING { ENCODING-SPACE SIZE variable-with-determinant DETERMINED BY container USING OUTER }"
+)
+#: Numbers of more digits than Python writes, given or read.
+LONG = (
+    Long("19.4", onto("#INT (0..100)", "TRANSFORMS { { INT-TO-INT increment:1 } }", "#Load ::= #INT (0..MAX)"), -(1 << 20000),
+         "a number of 20001 bits is outside the bounds"),
+    Long("19.6.9", onto("#CHOICE { a #INT (0..9) }", "DISTRIBUTION { 0..9 TO a }", _ANY_NUMBER), 1 << 20000,
+         "a number of 20001 bits is mapped to no field"),
+    Long("19.7.9", onto("#BITS (SIZE (1))", "TO BITS { 0..1 TO '0'B..'1'B }", _ANY_NUMBER), 1 << 20000,
+         "a number of 20001 bits is mapped to no bitstring"),
+    Long("19.5.11", onto("#INT (0..MAX)", "ORDERED VALUES", f"#Load ::= #INT (0..100) all #Other ::= {{ {_TO_THE_END} }}", encoded="all"),
+         "01" + "0" * 19998, "a number of 19999 bits is value a number of 19999 bits in its order, where the other has 101"),
+)  # fmt: skip
 
 UNPLANNED = (
     # 19.4
