@@ -22,7 +22,7 @@ below.
 
 | package | modules | with a C twin | with a C++ twin | with an MLIR twin | with any twin | on a timed hot path |
 |---|---:|---:|---:|---:|---:|---:|
-| `bcir` | 22 | 5 | 0 | 0 | 5 | 0 |
+| `bcir` | 23 | 5 | 0 | 0 | 5 | 0 |
 | `bcir.abi` | 14 | 11 | 0 | 0 | 11 | 2 |
 | `bcir.asn1` | 71 | 11 | 1 | 0 | 12 | 0 |
 | `bcir.cms` | 5 | 0 | 0 | 0 | 0 | 0 |
@@ -31,7 +31,7 @@ below.
 | `bcir.contract` | 9 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.crypto` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.etl` | 5 | 4 | 0 | 0 | 4 | 0 |
-| `bcir.formats` | 8 | 0 | 0 | 0 | 0 | 0 |
+| `bcir.formats` | 9 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.frontends` | 69 | 13 | 2 | 0 | 15 | 1 |
 | `bcir.gem` | 18 | 5 | 4 | 5 | 13 | 6 |
 | `bcir.gen` | 12 | 0 | 0 | 0 | 0 | 0 |
@@ -41,11 +41,11 @@ below.
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.net` | 5 | 0 | 0 | 0 | 0 | 0 |
-| `bcir.pkix` | 5 | 0 | 0 | 0 | 0 | 0 |
+| `bcir.pkix` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.smime` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.tls` | 5 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **446** | **67** | **17** | **21** | **102** | **13** |
+| **all** | **449** | **67** | **17** | **21** | **102** | **13** |
 
 ## Hot paths
 
@@ -198,7 +198,7 @@ The oracle modules no unit on any rail mirrors: the semantics, the research and 
 generators the migration proposal keeps in Python (its §8.1), and the candidates for the
 next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md)).
 
-- `bcir` (17): `bcir`, `bcir._artifact_json`, `bcir._collector`, `bcir.api`, `bcir.bench`, `bcir.channel_plugin`, `bcir.clang_compare`, `bcir.examples`, `bcir.perf_budget`, `bcir.performance_audit`, `bcir.registry_tool`, `bcir.run`, `bcir.signal_registry`, `bcir.signal_table`, `bcir.silicon`, `bcir.telemetry_replay`, `bcir.toolchain`
+- `bcir` (18): `bcir`, `bcir._artifact_json`, `bcir._collector`, `bcir.api`, `bcir.bench`, `bcir.channel_plugin`, `bcir.clang_compare`, `bcir.examples`, `bcir.perf_budget`, `bcir.performance_audit`, `bcir.refusals`, `bcir.registry_tool`, `bcir.run`, `bcir.signal_registry`, `bcir.signal_table`, `bcir.silicon`, `bcir.telemetry_replay`, `bcir.toolchain`
 - `bcir.abi` (3): `bcir.abi`, `bcir.abi.embed`, `bcir.abi.q8_tables`
 - `bcir.asn1` (59): `bcir.asn1.admit`, `bcir.asn1.arcs`, `bcir.asn1.artifact_bundle`, `bcir.asn1.calibration`, `bcir.asn1.certified`, `bcir.asn1.cgen`, `bcir.asn1.cgen_der`, `bcir.asn1.cgen_ecn`, `bcir.asn1.codec`, `bcir.asn1.constraints`, `bcir.asn1.contents`, `bcir.asn1.control_plane`, `bcir.asn1.der`, `bcir.asn1.dialect`, `bcir.asn1.ecn`, `bcir.asn1.ecn_bcir`, `bcir.asn1.ecn_classes`, `bcir.asn1.ecn_defined`, `bcir.asn1.ecn_encode`, `bcir.asn1.ecn_generated`, `bcir.asn1.ecn_link`, `bcir.asn1.ecn_mapping`, `bcir.asn1.ecn_notation`, `bcir.asn1.ecn_param`, `bcir.asn1.ecn_spec`, `bcir.asn1.ecn_structure`, `bcir.asn1.ecn_syntax`, `bcir.asn1.ecn_transforms`, `bcir.asn1.encode_plan`, `bcir.asn1.execution_plan`, `bcir.asn1.generate`, `bcir.asn1.graph`, `bcir.asn1.gser`, `bcir.asn1.identity`, `bcir.asn1.its_native`, `bcir.asn1.its_security`, `bcir.asn1.its_study`, `bcir.asn1.jer`, `bcir.asn1.jer_bounds`, `bcir.asn1.jer_instructions`, `bcir.asn1.layout`, `bcir.asn1.length`, `bcir.asn1.manifest`, `bcir.asn1.native_bench`, `bcir.asn1.oer_time`, `bcir.asn1.pdv`, `bcir.asn1.per_time`, `bcir.asn1.program`, `bcir.asn1.realization`, `bcir.asn1.selection`, `bcir.asn1.simd_hosts`, `bcir.asn1.spelling`, `bcir.asn1.staged`, `bcir.asn1.surface`, `bcir.asn1.tags`, `bcir.asn1.tlv`, `bcir.asn1.tool`, `bcir.asn1.unicode_record`, `bcir.asn1.values`
 - `bcir.cms` (5): `bcir.cms`, `bcir.cms.enveloped`, `bcir.cms.keys`, `bcir.cms.modules`, `bcir.cms.signed`
@@ -207,7 +207,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir.contract` (9): `bcir.contract`, `bcir.contract.asn1_bridge`, `bcir.contract.cbind`, `bcir.contract.document`, `bcir.contract.jsontext`, `bcir.contract.model`, `bcir.contract.providers`, `bcir.contract.registry`, `bcir.contract.service`
 - `bcir.crypto` (6): `bcir.crypto`, `bcir.crypto.hacl`, `bcir.crypto.intree`, `bcir.crypto.policy`, `bcir.crypto.provider`, `bcir.crypto.vectors`
 - `bcir.etl` (1): `bcir.etl`
-- `bcir.formats` (8): `bcir.formats`, `bcir.formats.cbor`, `bcir.formats.cddl`, `bcir.formats.msgpack`, `bcir.formats.protobuf`, `bcir.formats.sdxf`, `bcir.formats.xdr`, `bcir.formats.xml10`
+- `bcir.formats` (9): `bcir.formats`, `bcir.formats.cbor`, `bcir.formats.cddl`, `bcir.formats.msgpack`, `bcir.formats.protobuf`, `bcir.formats.sdxf`, `bcir.formats.xdr`, `bcir.formats.xml10`, `bcir.formats.xsd_regex`
 - `bcir.frontends` (54): `bcir.frontends`, `bcir.frontends.abnf`, `bcir.frontends.abnf.binding`, `bcir.frontends.abnf.corpus`, `bcir.frontends.abnf.framing`, `bcir.frontends.abnf.grammar`, `bcir.frontends.abnf.native`, `bcir.frontends.abnf.reader`, `bcir.frontends.abnf.recognize`, `bcir.frontends.abnf.sample`, `bcir.frontends.asn1`, `bcir.frontends.asn1.__main__`, `bcir.frontends.asn1.ast`, `bcir.frontends.asn1.defined_syntax`, `bcir.frontends.asn1.lexer`, `bcir.frontends.asn1.parser`, `bcir.frontends.asn1.printer`, `bcir.frontends.asn1.spec`, `bcir.frontends.cfront`, `bcir.frontends.cfront.__main__`, `bcir.frontends.cfront.abi`, `bcir.frontends.cfront.cast`, `bcir.frontends.cfront.cfuzz`, `bcir.frontends.cfront.cparse`, `bcir.frontends.cfront.cperf`, `bcir.frontends.cfront.ctype_model`, `bcir.frontends.cfront.emit`, `bcir.frontends.cfront.linkflags`, `bcir.frontends.cfront.lower`, `bcir.frontends.cfront.pipeline`, `bcir.frontends.cfront.stdheaders`, `bcir.frontends.csn1`, `bcir.frontends.csn1.codec`, `bcir.frontends.csn1.corpus`, `bcir.frontends.csn1.independent`, `bcir.frontends.csn1.notation`, `bcir.frontends.csn1.spec`, `bcir.frontends.devices`, `bcir.frontends.devices.uart_model`, `bcir.frontends.map`, `bcir.frontends.models`, `bcir.frontends.models.assess_tool`, `bcir.frontends.models.assessment`, `bcir.frontends.models.decoder_gem`, `bcir.frontends.models.execution_plan`, `bcir.frontends.models.hf_ingest`, `bcir.frontends.models.inventory`, `bcir.frontends.models.manifest`, `bcir.frontends.models.model_microbench`, `bcir.frontends.models.quantized`, `bcir.frontends.models.safetensors_io`, `bcir.frontends.models.weights_io`, `bcir.frontends.rop`, `bcir.frontends.threegpp`
 - `bcir.gem` (5): `bcir.gem`, `bcir.gem.concurrency`, `bcir.gem.delta_chain`, `bcir.gem.delta_pack`, `bcir.gem.execution_plan`
 - `bcir.gen` (12): `bcir.gen`, `bcir.gen.__main__`, `bcir.gen.analysis`, `bcir.gen.automata`, `bcir.gen.cemit`, `bcir.gen.compiler`, `bcir.gen.gir`, `bcir.gen.lexer`, `bcir.gen.lr`, `bcir.gen.notation`, `bcir.gen.parser`, `bcir.gen.regex`
@@ -217,7 +217,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir.make` (6): `bcir.make`, `bcir.make.__main__`, `bcir.make.grammar`, `bcir.make.laws`, `bcir.make.plan`, `bcir.make.run`
 - `bcir.model` (2): `bcir.model`, `bcir.model.opcodes`
 - `bcir.net` (5): `bcir.net`, `bcir.net.dns`, `bcir.net.http`, `bcir.net.packets`, `bcir.net.pcap`
-- `bcir.pkix` (5): `bcir.pkix`, `bcir.pkix.modules`, `bcir.pkix.path`, `bcir.pkix.suites`, `bcir.pkix.x509`
+- `bcir.pkix` (6): `bcir.pkix`, `bcir.pkix.modules`, `bcir.pkix.path`, `bcir.pkix.pem`, `bcir.pkix.suites`, `bcir.pkix.x509`
 - `bcir.smime` (3): `bcir.smime`, `bcir.smime.mime`, `bcir.smime.smime`
 - `bcir.tls` (5): `bcir.tls`, `bcir.tls.engine`, `bcir.tls.record`, `bcir.tls.schedule`, `bcir.tls.wire`
 - `bcir.verify` (4): `bcir.verify.alias`, `bcir.verify.delta`, `bcir.verify.poison`, `bcir.verify.structural_corpus`
