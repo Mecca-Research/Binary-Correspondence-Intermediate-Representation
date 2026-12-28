@@ -638,6 +638,7 @@ class Lowerer:
         #: The components of each structure an at-notation has led into, or its alternatives, by their
         #: names, and by the identity of its notation, which is kept (`_items_of`).
         self._read_items: dict[int, tuple] = {}
+        self._ends: dict[tuple[int, bool], tuple] = {}
         #: What each reference with actual parameters read here is an instance of, by the reference
         #: itself, which is kept: known before the types of its actuals are built, which may lead back to it.
         self._known_instances: dict[int, tuple] = {}
@@ -4318,7 +4319,7 @@ class Lowerer:
         items = self._items_of(body.node, body.name)
         return _Level(body.node, body.name, items, item.name, body.around)
 
-    def _alternative(self, node: ast.SelectionType, label: str, instances: int, seen: tuple = ()):
+    def _alternative(self, node: ast.SelectionType, label: str, instances: int, seen=None):
         """The alternative a selection names, as its CHOICE writes it, and that CHOICE."""
         body = self._written(node.type, label, instances, "a CHOICE", seen)
         if not isinstance(body.node, ast.ChoiceType):
@@ -4338,66 +4339,93 @@ class Lowerer:
         label: str,
         instances: int,
         what: str = "a SEQUENCE or SET",
-        seen: tuple = (),
+        seen: set | None = None,
         name: str | None = None,
-        around: _Level | None = None,
         field: bool = False,
     ) -> _Body:
         """The SEQUENCE, SET or CHOICE that COMPONENTS OF, a selection or an at-notation names, as it is written:
         an inline type, or what a reference leads to, whatever kind it is of (X.680 14, 16.3): the name of a type of
         this module or of one it imports, an instance of a parameterized type (X.683 9.2), a type given for a dummy,
         the type of a field (X.681 14, 15) and that of an alternative. A tag and a constraint are not the body's.
-        `name` is the last of the references gone through, which are `seen`, `instances` how many of
-        parameterized types led here, and `around` what `node` is written in. With `field` a field of a
-        class, `CLASS.&field`, is what is looked for, and not the type it has."""
-        node = _beneath(node)
-        while isinstance(node, ast.PreLowered) and node.written is not None:
-            node, owner = node.written
-            if owner is not self:
-                return owner._written(node, label, instances, what, seen, name, around, field)
+        `name` is the last of the references gone through, which are `seen`, and `instances` how many of
+        parameterized types led here. With `field` a field of a class, `CLASS.&field`, is what is looked for, and not
+        the type it has. Each definition keeps what it leads to (`_ends`), so that of n uses of a chain of n
+        definitions one alone goes along it."""
+        seen, passed, owner, around = set() if seen is None else seen, [], self, None
+        while True:
             node = _beneath(node)
-        if isinstance(node, (ast.SequenceType, ast.SetType, ast.ChoiceType)):
-            return _Body(node, self, name or "(inline)", instances, around)
-        if field and isinstance(node, ast.OpenTypeNode) and self._class(node.object_class or ""):
-            return _Body(node, self, name, instances)
-        body, owner, through, around = None, self, False, None
+            while isinstance(node, ast.PreLowered) and node.written is not None:
+                node, owner = node.written
+                node = _beneath(node)
+            if isinstance(node, (ast.SequenceType, ast.SetType, ast.ChoiceType)):
+                end, named = _Body(node, owner, name or "(inline)", instances, around), None
+                break
+            if (
+                field
+                and isinstance(node, ast.OpenTypeNode)
+                and owner._class(node.object_class or "")
+            ):
+                end, named = _Body(node, owner, name, instances), None
+                break
+            led = owner._led_to(node, label, instances, what, seen)
+            if led is None or led[1] is None:  # a builtin type, or an open one
+                named = led and led[0]
+                if named is None and name is None:
+                    raise Asn1SemanticError(f"{label}: {what} type is needed here")
+                end = _Body(node, owner, named or name, instances)
+                break
+            name, node, owner, instances, around = led
+            known = owner._ends.get((id(node), field))
+            if known is not None and instances + known[0].instances <= _MAX_INSTANCE_DEPTH:
+                end, named = known[0], known[0].name or name
+                end = end._replace(name=named, instances=instances + end.instances)
+                break
+            step = (id(owner), id(node))
+            if step in seen:
+                raise Asn1SemanticError(
+                    f"{label}: {name} is defined only as a reference to itself, so it is not {what} type"
+                )
+            seen.add(step)
+            passed.append((owner, node, instances))
+        for owner, node, before in reversed(passed):
+            seen.discard((id(owner), id(node)))
+            kept = end._replace(name=named, instances=end.instances - before)
+            owner._ends[id(node), field] = kept, node
+            named = end.name
+        return end
+
+    def _led_to(self, node, label: str, instances: int, what: str, seen: set) -> tuple | None:
+        """The definition that `node`, a type this module writes, leads to: what it is called, the type as it is written there
+        (None for an open type), the lowerer that reads it, how many instances led there and what is around it. None for a
+        type that leads to none."""
         if isinstance(node, ast.TypeRef):
-            name, body = node.name, self.assignments.get(node.name)
-            if node.module is not None or body is None:
-                found = self._elsewhere(_reference(node), ast.TypeAssignment)
-                if found is None:
-                    missing = f"{label}: {what} type is needed here, and no type {_reference(node)} is visible"
-                    raise self._unknown(_reference(node), label, missing)
-                body, owner = found[0].type, found[1]
-        elif isinstance(node, ast.ParameterizedRef):
-            name, through = f"{_reference(node)}{{...}}", True
+            body = None if node.module is not None else self.assignments.get(node.name)
+            if body is not None:
+                return node.name, body, self, instances, None
+            found = self._elsewhere(_reference(node), ast.TypeAssignment)
+            if found is None:
+                missing = f"{label}: {what} type is needed here, and no type {_reference(node)} is visible"
+                raise self._unknown(_reference(node), label, missing)
+            return node.name, found[0].type, found[1], instances, None
+        if isinstance(node, ast.ParameterizedRef):
             if instances >= _MAX_INSTANCE_DEPTH:
                 raise _endless(label, node.name)
             template, owner, bindings = self._instance(node, ast.TypeAssignment, "a type", label)
             body = owner._instance_body(template, bindings)
-        elif isinstance(node, ast.ObjectFieldRef) or getattr(node, "field", None) is not None:
+            return f"{_reference(node)}{{...}}", body, owner, instances + 1, None
+        if isinstance(node, ast.ObjectFieldRef) or getattr(node, "field", None) is not None:
             held = node.object if isinstance(node, ast.ObjectFieldRef) else node.object_class
             fields = node.fields if isinstance(node, ast.ObjectFieldRef) else (node.field,)
             through = isinstance(held, ast.ParameterizedRef)
-            name = ".".join((f"{_reference(held)}{{...}}" if through else str(held), *fields))
             if through and instances >= _MAX_INSTANCE_DEPTH:
                 raise _endless(label, held.name)
-            body, owner = self._written_as(node, label)
-        elif isinstance(node, ast.SelectionType):
+            name = ".".join((f"{_reference(held)}{{...}}" if through else str(held), *fields))
+            return name, *self._written_as(node, label), instances + through, None
+        if isinstance(node, ast.SelectionType):
             item, held = self._alternative(node, label, instances, seen)
-            name, body, owner = f"{node.name} < {held.name}", item.type, held.owner
-            instances, around = held.instances, held.owner._among_alternatives(item, held)
-        if body is None:  # a builtin type, or an open one
-            if name is None:
-                raise Asn1SemanticError(f"{label}: {what} type is needed here")
-            return _Body(node, self, name, instances)
-        step = (id(owner), id(body))
-        if step in seen:
-            raise Asn1SemanticError(
-                f"{label}: {name} is defined only as a reference to itself, so it is not {what} type"
-            )
-        seen = (*seen, step)
-        return owner._written(body, label, instances + through, what, seen, name, around, field)
+            around = held.owner._among_alternatives(item, held)
+            return f"{node.name} < {held.name}", item.type, held.owner, held.instances, around
+        return None
 
     def _pre_lowered_component(self, item: ast.IncludedComponent, label: str) -> ast.ComponentNode:
         """A component this module wrote, lowered here for a list another module includes it in:

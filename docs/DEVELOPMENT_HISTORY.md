@@ -289,6 +289,19 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — PORT-9: what a definition leads to is worked out once** (`bcir/frontends/asn1/lower.py`,
+  `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_expansion_fixtures.py`, `asn1_x681_rules.py`, `asn1_x683_rules.py`).
+  - A selection, COMPONENTS OF and the at-notation of a table follow a type to the component list that it is in the end.
+    Each did so for itself, so that n uses of a chain of n definitions took n² steps, and the Python front end copied
+    the way behind it at each: it took some four seconds for 17 KB of text. A definition keeps what it leads to now, as
+    LangRef §17.3 says of all that is not counted.
+  - It keeps how many instances of templates are on the way as well. No more than 64 may be, which a selection holds of
+    the whole way, whoever has gone a part of it before. So the verdict is still the same in every order.
+  - Written down with it: a selection of an alternative within that alternative's own type is refused, though legal,
+    where this type has no name (X.680 30).
+  - **Faults.** `asn1-proportion.json` (PR-32, PR-33), `asn1-x681.json` (OB-134, OB-135), `asn1-x683.json` (PM-114 to
+    PM-116), `cpp-asn1-expansion.json` (CEX-222 to CEX-228), all RED.
+
 - **2026-12-28 — PORT-9: a value of a UNIQUE field is one object's in whichever of its forms** (`bcir/frontends/asn1/lower.py`,
   `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_x681_rules.py`).
   - Both front ends compared the values of an identifier field as they were written, so an object set could have one object

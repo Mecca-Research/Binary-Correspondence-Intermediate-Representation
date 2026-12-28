@@ -913,6 +913,19 @@ FIELDS = (
         "T ::= SEQUENCE { t KLS.&v ({{&v {a 1}}}) }",
         None,
     ),
+    # a name of the type is one of the field to a table's column, and of the CHOICE that the field has to a selection
+    *(
+        (
+            "14.1",
+            "KLS ::= CLASS { &c CHOICE { a NULL, b INTEGER } UNIQUE, &T }\nS KLS ::= { {&c a : NULL, &T NULL} }\n"
+            f"{names}T ::= SEQUENCE {{ i {last}, v KLS.&T ({{S}}{{@i}}) }}\nU ::= b < {last}",
+            None,
+        )
+        for names, last in (
+            ("A ::= KLS.&c ({S})\n", "A"),
+            ("A ::= KLS.&c ({S})\nB ::= A\n", "B"),
+        )
+    ),
     # X.208's ANY, no value of which is told from another
     (
         "14.1",
@@ -1087,6 +1100,23 @@ FROM_OBJECTS = tuple(
             "full.&Vs: a variable-type value set field of an object gives nothing",
         ),
         ("15.5", "U ::= full.&T", None),
+        # one type by two names, each of which is said where it is meant
+        *(
+            (
+                "15.5",
+                f"one ALL-KINDS ::= {{&T {kind}}}\ntwo ALL-KINDS ::= one\n"
+                f"U ::= {first}\nW ::= b < two.&T",
+                f"W: {said}",
+            )
+            for kind, first, said in (
+                ("CHOICE { a NULL }", "a < one.&T", "two.&T has no alternative 'b'"),
+                (
+                    "SEQUENCE { a NULL }",
+                    "SEQUENCE { COMPONENTS OF one.&T }",
+                    "b < two.&T needs a CHOICE type",
+                ),
+            )
+        ),
         ("15.5", "U ::= INTEGER (0..7, ... ! full.&T : 5)", None),
         ("15.5", "s SMALL ::= full.&o\nv INTEGER ::= s.&n\nw INTEGER ::= full.&o.&n", None),
         ("15.5", "S SMALL ::= {full.&Os}\nV INTEGER ::= {S.&n}\nW INTEGER ::= {full.&Os.&n}", None),

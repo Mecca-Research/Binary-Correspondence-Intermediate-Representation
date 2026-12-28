@@ -445,6 +445,7 @@ LISTS = (
         "a < T selects itself (X.680 30)",
     ),
     ("30.1", "T ::= CHOICE { a a < T }", "T.a (a < T): a < T selects itself (X.680 30)"),
+    ("30.1", "T ::= CHOICE { a A, b NULL }\nA ::= SEQUENCE OF a < T", None),
     (
         "30.1",
         "C ::= CHOICE { a SEQUENCE { y a < C } }\nT ::= a < C",
@@ -2033,6 +2034,11 @@ UNREAD = (
         "34.3",
         'v RELATIVE-OID-IRI ::= "a--b--/c"\nT ::= INTEGER',
         "the arc 'a--b--' is not a Unicode label: a hyphen begins it or ends it",
+    ),
+    # a type that contains itself by a selection of the alternative that it is, and has no name to lead back to
+    *(
+        ("30.1", f"T ::= CHOICE {{ a {kind}, b NULL }}", "a < T selects itself (X.680 30)")
+        for kind in ("SEQUENCE OF a < T", "SEQUENCE { n INTEGER, y a < T OPTIONAL }")
     ),
     # GeneralizedTime is a VisibleString under a tag, and so of one built-in type with it
     (

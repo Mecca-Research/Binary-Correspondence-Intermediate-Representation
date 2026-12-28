@@ -5726,7 +5726,7 @@ class Lowerer : public Obj {
   // has a value or a value set, constrained by the object set `held`. That field.
   S hold_referenced(const LNode *item, std::string_view name, const XClass *cls, const XSet *held,
                     std::string_view said) {
-    Body body = written_body(item->c1, said, 0, "a field's", nullptr, name, nullptr, true);
+    Body body = written_body(item->c1, said, 0, "a field's", nullptr, name, true);
     const LNode *x = body.node;
     const XClass *of = x->k == A::OpenTypeNode && x->h2 ? body.owner->class_named(x->s2) : nullptr;
     if (!of)
@@ -7676,22 +7676,22 @@ class Lowerer : public Obj {
   // the module that wrote it.
   const Ty *selection(const LNode *x, std::string_view label) {
     const Inside *inside = shared_->inside;
-    std::pair<const LNode *, Body> found = alternative(x, label, inside ? inside->instances : 0, nullptr);
+    std::pair<const LNode *, Body> found = alternative(x, label, inside ? inside->instances : 0);
     const Body &body = found.second;
     S chosen = cat(m_, {x->s, " < ", body.name});
     Reading reading(*shared_,
                     step(inside, body, found.first, cat(m_, {label, ": ", chosen, " selects itself (X.680 30)"})));
     return body.owner->type(found.first->c1, cat(m_, {label, " (", chosen, ")"}), in_a_choice(found.first, body));
   }
-  // The types a reference has been followed through, each as it is written, and the lowerer of what writes it.
-  struct Passed {
-    const Passed *before;
-    const Lowerer *owner;
-    const LNode *held;
+  struct End : Obj {
+    explicit End(Body &&held) : body(std::move(held)) {}
+    const Body body;
   };
+  // The types a reference is being followed through, each as it is written, with the lowerer of what writes it.
+  using Seen = std::pmr::set<std::pair<const void *, const void *>>;
   // `_alternative`: the alternative a selection names, as its CHOICE writes it, and that CHOICE.
   std::pair<const LNode *, Body> alternative(const LNode *x, std::string_view label, int instances,
-                                             const Passed *seen) {
+                                             Seen *seen = nullptr) {
     Body body = written_body(x->c1, label, instances, "a CHOICE", seen);
     if (body.node->k != A::ChoiceType)
       refuse(cat(m_, {label, ": ", x->s, " < ", body.name, " needs a CHOICE type (X.680 30.2)"}));
@@ -7704,71 +7704,109 @@ class Lowerer : public Obj {
   // inline type, or what a reference leads to, whatever kind it is of (X.680 14, 16.3): the name of a type of this module
   // or of one it imports, an instance of a parameterized type (X.683 9.2), a type given for a dummy, the type of a field
   // (X.681 14, 15) and that of an alternative. A tag and a constraint are not the body's. `name` is the last of the
-  // references gone through, which are `seen`, `instances` how many of parameterized types led here, and `around` what `x`
-  // is written in. With `field` a field of a class, `CLASS.&field`, is what is looked for, and not the type it has.
-  Body written_body(const LNode *x, std::string_view label, int instances, const char *what,
-                    const Passed *seen = nullptr, std::string_view name = {}, const Level *around = nullptr,
-                    bool field = false) {
+  // references gone through, which are `seen`, and `instances` how many of parameterized types led here. With `field` a
+  // field of a class, `CLASS.&field`, is what is looked for, and not the type it has. Each definition keeps what it leads
+  // to (`ends_`), so that of n uses of a chain of n definitions one alone goes along it.
+  Body written_body(const LNode *x, std::string_view label, int instances, const char *what, Seen *seen = nullptr,
+                    std::string_view name = {}, bool field = false) {
     Deep deep(run_.depth);
-    x = beneath(x, &run_.pool);
-    while (x && x->k == A::PreLowered && x->c2) {
-      Lowerer *by = static_cast<Lowerer *>(x->owner);
-      if (by != this) return by->written_body(x->c2, label, instances, what, seen, name, around, field);
-      x = beneath(x->c2, &run_.pool);
-    }
-    if (x && (x->k == A::SequenceType || x->k == A::SetType || x->k == A::ChoiceType))
-      return Body{x, this, S(name.empty() ? std::string_view("(inline)") : name, m_), instances, around};
-    if (field && x && x->k == A::OpenTypeNode && x->h2 && class_named(x->s2))
-      return Body{x, this, S(name, m_), instances, nullptr};
-    around = nullptr;
-    const LNode *body = nullptr;
-    Lowerer *owner = this;
-    S called(name, m_);
-    bool through = false;
-    if (x && x->k == A::TypeRef) {
-      called = x->s;
-      if (const LNode *const *own = x->h2 ? nullptr : index->types.find(x->s)) {
-        body = *own;
-      } else {
-        S asked = reference(x);
-        Found found = elsewhere(asked, A::TypeAssignment);
-        if (!found.first)
-          unknown(asked, label, cat(m_, {label, ": ", what, " type is needed here, and no type ", asked, " is visible"}));
-        body = found.first->c1;
-        owner = found.second;
+    Seen own(m_);
+    if (!seen) seen = &own;
+    struct Passed {
+      Lowerer *owner;
+      const LNode *held;
+      int instances;
+    };
+    V<Passed> passed(m_);
+    Led led{S(name, m_), x, this, instances, nullptr};
+    Body end{nullptr, nullptr, S(m_), 0, nullptr};
+    S named(m_);  // what a reference behind the last one that is passed is called, if there is one
+    while (true) {
+      const LNode *at = beneath(led.body, &run_.pool);
+      while (at && at->k == A::PreLowered && at->c2) {
+        led.owner = static_cast<Lowerer *>(at->owner);
+        at = beneath(at->c2, &run_.pool);
       }
-    } else if (x && x->k == A::ParameterizedRef) {
-      called = cat(m_, {reference(x), "{...}"});
-      through = true;
+      Lowerer *by = led.owner;
+      if (at && (at->k == A::SequenceType || at->k == A::SetType || at->k == A::ChoiceType)) {
+        end = Body{at, by, S(led.name.empty() ? std::string_view("(inline)") : led.name, m_), led.instances, led.around};
+        break;
+      }
+      if (field && at && at->k == A::OpenTypeNode && at->h2 && by->class_named(at->s2)) {
+        end = Body{at, by, S(led.name, m_), led.instances, nullptr};
+        break;
+      }
+      Led to = by->led_to(at, label, led.instances, what, *seen);
+      if (!to.body) {  // a builtin type, or an open one
+        named = to.name;
+        if (named.empty() && led.name.empty()) refuse(cat(m_, {label, ": ", what, " type is needed here"}));
+        end = Body{at, by, S(named.empty() ? led.name : named, m_), led.instances, nullptr};
+        break;
+      }
+      led = std::move(to);
+      const auto &ends = field ? led.owner->field_ends_ : led.owner->ends_;
+      if (const auto known = ends.find(led.body);
+          known != ends.end() && led.instances + known->second->instances <= kMaxInstanceDepth) {
+        const Body &kept = *known->second;
+        named = kept.name.empty() ? led.name : kept.name;
+        end = Body{kept.node, kept.owner, S(named, m_), led.instances + kept.instances, kept.around};
+        break;
+      }
+      if (!seen->emplace(led.owner, led.body).second)
+        refuse(cat(m_, {label, ": ", led.name, " is defined only as a reference to itself, so it is not ", what, " type"}));
+      passed.push_back({led.owner, led.body, led.instances});
+    }
+    for (auto each = passed.rbegin(); each != passed.rend(); ++each) {
+      seen->erase({each->owner, each->held});
+      auto &ends = field ? each->owner->field_ends_ : each->owner->ends_;
+      Body kept{end.node, end.owner, S(named, m_), end.instances - each->instances, end.around};
+      ends.insert_or_assign(each->held, &run_.pool.make<End>(std::move(kept))->body);
+      named = end.name;
+    }
+    return end;
+  }
+  // `_led_to`: the definition that `x`, a type this module writes, leads to: what it is called, the type as it is written
+  // there (none for an open type), the lowerer that reads it, how many instances led there and what is around it. No name
+  // for a type that leads to none.
+  struct Led {
+    S name;
+    const LNode *body;
+    Lowerer *owner;
+    int instances;
+    const Level *around;
+  };
+  Led led_to(const LNode *x, std::string_view label, int instances, const char *what, Seen &seen) {
+    if (x && x->k == A::TypeRef) {
+      if (const LNode *const *own = x->h2 ? nullptr : index->types.find(x->s))
+        return Led{S(x->s, m_), *own, this, instances, nullptr};
+      S asked = reference(x);
+      Found found = elsewhere(asked, A::TypeAssignment);
+      if (!found.first)
+        unknown(asked, label, cat(m_, {label, ": ", what, " type is needed here, and no type ", asked, " is visible"}));
+      return Led{S(x->s, m_), found.first->c1, found.second, instances, nullptr};
+    }
+    if (x && x->k == A::ParameterizedRef) {
       if (instances >= kMaxInstanceDepth) endless(label, x->s);
       Instance of = instance(x, A::TypeAssignment, "a type", label);
-      owner = of.owner;
-      body = owner->instance_body(of.assignment, *of.bindings);
-    } else if (x && (x->k == A::ObjectFieldRef || (x->k == A::OpenTypeNode && x->h3))) {
+      const LNode *body = of.owner->instance_body(of.assignment, *of.bindings);
+      return Led{cat(m_, {reference(x), "{...}"}), body, of.owner, instances + 1, nullptr};
+    }
+    if (x && (x->k == A::ObjectFieldRef || (x->k == A::OpenTypeNode && x->h3))) {
       const LNode *held = x->k == A::ObjectFieldRef ? x->c1 : nullptr;  // an instance of a parameterized object or set
-      through = held != nullptr;
-      called = held ? cat(m_, {reference(held), "{...}"}) : S(x->k == A::ObjectFieldRef ? x->s : x->s2, m_);
+      if (held && instances >= kMaxInstanceDepth) endless(label, held->s);
+      S called = held ? cat(m_, {reference(held), "{...}"}) : S(x->k == A::ObjectFieldRef ? x->s : x->s2, m_);
       if (x->k == A::OpenTypeNode) called += cat(m_, {".", x->s3});
       else for (const S &field : x->ss) called += cat(m_, {".", field});
-      if (through && instances >= kMaxInstanceDepth) endless(label, held->s);
-      std::tie(body, owner) = written_as(x, label);
-    } else if (x && x->k == A::SelectionType) {
-      std::pair<const LNode *, Body> found = alternative(x, label, instances, seen);
-      called = cat(m_, {x->s, " < ", found.second.name});
-      body = found.first->c1;
-      owner = found.second.owner;
-      instances = found.second.instances;
-      around = in_a_choice(found.first, found.second);
+      const auto [body, owner] = written_as(x, label);
+      return Led{std::move(called), body, owner, instances + (held != nullptr), nullptr};
     }
-    if (!body) {  // a builtin type, or an open one
-      if (called.empty()) refuse(cat(m_, {label, ": ", what, " type is needed here"}));
-      return Body{x, this, std::move(called), instances, nullptr};
+    if (x && x->k == A::SelectionType) {
+      std::pair<const LNode *, Body> found = alternative(x, label, instances, &seen);
+      const Body &held = found.second;
+      return Led{cat(m_, {x->s, " < ", held.name}), found.first->c1, held.owner, held.instances,
+                 in_a_choice(found.first, held)};
     }
-    for (const Passed *at = seen; at; at = at->before)
-      if (at->owner == owner && at->held == body)
-        refuse(cat(m_, {label, ": ", called, " is defined only as a reference to itself, so it is not ", what, " type"}));
-    const Passed step{seen, owner, body};
-    return owner->written_body(body, label, instances + through, what, &step, called, around, field);
+    return Led{S(m_), nullptr, this, instances, nullptr};
   }
 
   // `_pre_lowered_component`: a component this module wrote, lowered here for a list another module includes it in, its
@@ -8788,6 +8826,7 @@ class Lowerer : public Obj {
   OMap<const JerSet *> targeted_;
   std::pmr::unordered_map<const JerSet *, std::pmr::unordered_map<const Ty *, const Ty *>> imported_as_{m_};
   std::pmr::unordered_map<const LNode *, const Items *> read_items_{m_};  // `items_of`, by the component list
+  std::pmr::unordered_map<const LNode *, const Body *> ends_{m_}, field_ends_{m_};  // `_ends`, without and with `field`
   // The lowerers of modules lowered already, for what is read of them for this one (`child`).
   mutable std::pmr::unordered_map<const Lowered *, Lowerer *> children_{m_};
   OMap<Unit *> type_units_;  // the readings of this module's types, by name

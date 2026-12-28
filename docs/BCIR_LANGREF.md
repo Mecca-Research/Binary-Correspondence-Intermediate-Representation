@@ -1682,7 +1682,9 @@ same table lists what is declared instead of checked, in three parts.
 - **Refused by name, though legal** (`UNREAD`): the XML value notation of a value assignment
   (§16.2), `CONTAINING` as a value (§22.9, §23.3), a value of EXTERNAL (§37.7), the encoding instructions
   of PER (§31.3, §54), white space or a comment within an IRI (§34.3), a constraint on EMBEDDED PDV other
-  than a user-defined one (§36.5), GeneralizedTime contained in VisibleString and the other way round
+  than a user-defined one (§36.5), a selection of an alternative within the type of that alternative where the
+  type is written in place, so that it has no name to lead back to itself by (§30), GeneralizedTime contained
+  in VisibleString and the other way round
   (§51.3.2), two definitions that are one but for a time written in two ways in an inner type constraint
   (§C.3.2.5 f), a string type that is left no character, whose one value is the empty string (§51.7), a
   subtype that names itself in its own inner type constraint, `MIN<` or `<MAX` on a type whose values come

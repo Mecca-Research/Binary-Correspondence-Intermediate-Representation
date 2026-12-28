@@ -1674,6 +1674,34 @@ CHAINS = {
         "A1000 ::= SEQUENCE { a NULL }",
         lambda j, k: f"A{k} ::= SEQUENCE {{ COMPONENTS OF A{j} }}",
     ),
+    "types and a selection of each": (
+        "A1000 ::= CHOICE { a NULL }",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= a < A{k}",
+    ),
+    "selections and a selection of each": (
+        "A1000 ::= CHOICE { b NULL }",
+        lambda j, k: f"A{k} ::= a < CHOICE {{ a A{j} }}\nB{k} ::= b < A{k}",
+    ),
+    "types and a selection of each as an object's": (
+        f"{_K}\nA1000 ::= CHOICE {{ a NULL }}",
+        lambda j, k: f"A{k} ::= A{j}\no{k} K ::= {{ &id {k}, &T A{k} }}\nB{k} ::= a < o{k}.&T",
+    ),
+    "types and the components of each": (
+        "A1000 ::= SEQUENCE { a NULL }",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ COMPONENTS OF A{k}, b NULL }}",
+    ),
+    "types of an instance and the components of each": (
+        "P {X} ::= SEQUENCE { a X }\nA1000 ::= P {NULL}",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ COMPONENTS OF A{k}, b NULL }}",
+    ),
+    "types and a table's row by a component of each": (
+        f"{_K}\nS K ::= {{ {{ &id 1, &T NULL }} }}\nA1000 ::= SEQUENCE {{ i K.&id ({{S}}) }}",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ a A{k}, v K.&T ({{S}}{{@a.i}}) }}",
+    ),
+    "types and a table's row by each": (
+        f"{_K}\nS K ::= {{ {{ &id 1, &T NULL }} }}\nA1000 ::= K.&id ({{S}})",
+        lambda j, k: f"A{k} ::= A{j}\nB{k} ::= SEQUENCE {{ i A{k}, v K.&T ({{S}}{{@i}}) }}",
+    ),
 }
 
 

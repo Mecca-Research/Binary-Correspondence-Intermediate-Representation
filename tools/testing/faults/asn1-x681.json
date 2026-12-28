@@ -838,7 +838,7 @@
    "label": "OB-118 an included component governs no column",
    "expects": "test_an_included_component_governs_a_column_as_one_written_there",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        while isinstance(node, ast.PreLowered) and node.written is not None:\n            node, owner = node.written\n            if owner is not self:\n                return owner._written(node, label, instances, what, seen, name, around, field)\n            node = _beneath(node)\n",
+   "old": "            while isinstance(node, ast.PreLowered) and node.written is not None:\n                node, owner = node.written\n                node = _beneath(node)\n",
    "new": ""
   },
   {
@@ -945,6 +945,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "    try:\n        return encode_tlv(kind.encode(value))\n    except Asn1Error:\n        return _key(value)\n",
    "new": "    return encode_tlv(kind.encode(value))\n"
+  },
+  {
+   "label": "OB-134 a type by two names told by the first of them",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            kept = end._replace(name=named, instances=end.instances - before)\n",
+   "new": "            kept = end._replace(instances=end.instances - before)\n"
+  },
+  {
+   "label": "OB-135 what a name leads to for a table's column taken for what a selection asks of it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            known = owner._ends.get((id(node), field))\n",
+   "new": "            known = owner._ends.get((id(node), field), owner._ends.get((id(node), not field)))\n"
   }
  ]
 }
