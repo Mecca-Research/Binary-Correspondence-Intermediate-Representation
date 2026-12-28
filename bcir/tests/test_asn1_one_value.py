@@ -383,6 +383,7 @@ _DEFAULTS = (
     ('BMPString DEFAULT "KL"', ("KL",), ("K", "LK")),
     ("OBJECT IDENTIFIER DEFAULT {1 2 300}", (Oid((1, 2, 300)),), (Oid((1, 2, 301)), Oid((1, 2)))),
     ('UTCTime DEFAULT "261228000000Z"', ("261228000000Z",), ("261228000001Z",)),
+    ('TIME-OF-DAY DEFAULT "24:00:00"', ("24:00:00",), ("00:00:00",)),
 )  # fmt: skip
 _CANONICAL = ("der", "uper", "aper", "coer")
 #: Where a component stands: a type that has it among others, the values that these have, and what is written without it.

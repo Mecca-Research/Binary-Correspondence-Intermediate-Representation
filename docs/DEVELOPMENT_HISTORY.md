@@ -289,6 +289,16 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C has DATE, TIME-OF-DAY and DATE-TIME** (`bcir/asn1/{cgen,cgen_der}.py`,
+  `bcir/tests/test_asn1_cgen_times.py`).
+  - Each is a struct of its numbers. PER and OER send them as the small numbers of X.691 32.2 to 32.4 and X.696 29.2 and
+    29.3, a year in the one alternative that has it, and X.690 as digits. The types that stand in the place of a time
+    are those of the oracle (`per_time.py`, `oer_time.py`), and the code for their numbers is that of any INTEGER.
+  - The numbers are held to the calendar, whose years are 1582 to 9999, and to the clock, on the way out and on the way
+    in. The rows of the tests have years at both ends of each alternative, the last day of each month in leap years and
+    in others, 24:00:00 and a 60th second, with octets and fields worked out by hand.
+  - **Faults.** `cgen-times.json` (31), all RED.
+
 - **2026-12-28 — IF-4: the generated C has OID-IRI and RELATIVE-OID-IRI** (`bcir/asn1/{cgen,cgen_der}.py`,
   `bcir/tests/test_asn1_cgen_iri.py`).
   - Every rule sends the text in UTF-8 behind a length (X.690 8.21, 8.22, X.691 26, 27, X.696 23, 24), and the C has it

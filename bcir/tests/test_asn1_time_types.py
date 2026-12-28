@@ -396,12 +396,12 @@ def test_time_is_refused_by_name_and_so_is_a_rail_that_has_no_rule_for_the_rest(
                        (DURATION, "P1Y"), (IRI, "/a"), (RELATIVE_IRI, "a"), (TIME, "2010")):  # fmt: skip
         assert "RFC 3641 predates" in _refused(encode_gser, kind, text)
         assert "no leaf rule" in _refused(compile_encode_plan, kind, module="M", type_name="T")
-        # The generated C has the IRIs, and a byte rule none.
-        iri = kind in (IRI, RELATIVE_IRI)
-        rules = [] if iri else [cgen.COER, cgen.UPER, cgen.APER, "der"]
+        # The generated C has all but two, and a byte rule none.
+        none = kind in (TIME, DURATION)
+        rules = [cgen.COER, cgen.UPER, cgen.APER, "der"] if none else []
         for rule in [*rules, cgen.ByteRule("b", {})]:
             asked = _refused(cgen.generate, {"T": kind}, ["T"], rules=[rule], prefix="t_")
-            assert (f"has no {kind.name}" if iri else f"T is a {kind.name}") in asked, asked
+            assert (f"T is a {kind.name}" if none else f"has no {kind.name}") in asked, asked
 
 
 def _main() -> int:

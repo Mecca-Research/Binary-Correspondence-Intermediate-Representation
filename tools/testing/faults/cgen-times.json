@@ -1,0 +1,235 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_times:_CC",
+  "bcir.tests.test_asn1_cgen_times:test_a_date_has_its_year_in_the_alternative_that_holds_it",
+  "bcir.tests.test_asn1_cgen_times:test_a_date_is_a_day_of_the_calendar",
+  "bcir.tests.test_asn1_cgen_times:test_a_year_has_one_alternative_and_four_digits",
+  "bcir.tests.test_asn1_cgen_times:test_a_time_of_day_is_a_time_of_the_clock",
+  "bcir.tests.test_asn1_cgen_times:test_a_date_time_is_the_one_and_then_the_other",
+  "bcir.tests.test_asn1_cgen_times:test_the_octets_of_x690_are_the_digits_and_nothing_else",
+  "bcir.tests.test_asn1_cgen_times:test_a_time_stands_wherever_a_type_does",
+  "bcir.tests.test_asn1_cgen_times:test_a_list_of_the_shortest_is_read"
+ ],
+ "faults": [
+  {
+   "label": "TI1 the C has a month of 0 or of 13",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;\n",
+   "new": "  if (mo > 13u || d < 1u || d > days[(mo + 11u) % 12u]) return 0;\n"
+  },
+  {
+   "label": "TI2 the C has a day of 0",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;\n",
+   "new": "  if (mo < 1u || mo > 12u || d > days[mo - 1u]) return 0;\n"
+  },
+  {
+   "label": "TI3 the C has 31 days in every month",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};",
+   "new": "static const unsigned char days[12] = {31, 29, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31};"
+  },
+  {
+   "label": "TI4 the C has a 29th of February in every year",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return mo != 2u || d != 29u || (year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u));\n",
+   "new": "  return year <= 9999u;\n"
+  },
+  {
+   "label": "TI5 the C has a 29th of February in every year that four divides",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u))",
+   "new": "year % 4u == 0u"
+  },
+  {
+   "label": "TI6 the C has no 29th of February in a year that 100 divides",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u))",
+   "new": "(year % 4u == 0u && year % 100u != 0u)"
+  },
+  {
+   "label": "TI7 the C writes a year of five digits",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return v->year >= 1582u && v->year <= 9999u && P_day_ok(",
+   "new": "return v->year >= 1582u && P_day_ok("
+  },
+  {
+   "label": "TI8 the C has 24 hours and some minutes",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (v->hours == 24u) return v->minutes == 0u && v->seconds == 0u;\n",
+   "new": "  if (v->hours == 24u) return v->seconds == 0u;\n"
+  },
+  {
+   "label": "TI9 the C has 24 hours and some seconds",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (v->hours == 24u) return v->minutes == 0u && v->seconds == 0u;\n",
+   "new": "  if (v->hours == 24u) return v->minutes == 0u;\n"
+  },
+  {
+   "label": "TI10 the C has no midnight at the end of a day",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (v->hours == 24u) return v->minutes == 0u && v->seconds == 0u;\n",
+   "new": ""
+  },
+  {
+   "label": "TI11 the C has no leap second",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "v->minutes <= 59u && v->seconds <= 60u;",
+   "new": "v->minutes <= 59u && v->seconds <= 59u;"
+  },
+  {
+   "label": "TI12 the C has a 61st second",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "v->minutes <= 59u && v->seconds <= 60u;",
+   "new": "v->minutes <= 59u && v->seconds <= 61u;"
+  },
+  {
+   "label": "TI13 the C has a 60th minute",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "v->minutes <= 59u && v->seconds <= 60u;",
+   "new": "v->minutes <= 60u && v->seconds <= 60u;"
+  },
+  {
+   "label": "TI14 the C holds the date of a DATE-TIME alone",
+   "expects": "test_a_date_time_is_the_one_and_then_the_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{ return P_date_ok(&v->date) && P_time_of_day_ok(&v->time); }",
+   "new": "{ return P_date_ok(&v->date); }"
+  },
+  {
+   "label": "TI15 the C writes a time that is none",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return held + \"\".join(out) if direction == \"enc\" else \"\".join(out) + held\n",
+   "new": "        return \"\".join(out) if direction == \"enc\" else \"\".join(out) + held\n"
+  },
+  {
+   "label": "TI16 the C reads a time that is none",
+   "expects": "test_a_time_of_day_is_a_time_of_the_clock",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return held + \"\".join(out) if direction == \"enc\" else \"\".join(out) + held\n",
+   "new": "        return held + \"\".join(out) if direction == \"enc\" else \"\".join(out)\n"
+  },
+  {
+   "label": "TI17 the C writes the first year of an alternative in another one",
+   "expects": "test_a_date_has_its_year_in_the_alternative_that_holds_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"if (v->year >= {low}u && v->year <= {high}u) \"",
+   "new": "f\"if (v->year > {low}u && v->year <= {high}u) \""
+  },
+  {
+   "label": "TI18 the C writes the last year of an alternative in another one",
+   "expects": "test_a_date_has_its_year_in_the_alternative_that_holds_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"if (v->year >= {low}u && v->year <= {high}u) \"",
+   "new": "f\"if (v->year >= {low}u && v->year < {high}u) \""
+  },
+  {
+   "label": "TI19 the C has one alternative for every year",
+   "expects": "test_a_date_has_its_year_in_the_alternative_that_holds_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        for at, (low, high) in enumerate(_year_ranges(kind)):\n",
+   "new": "        for at, (low, high) in [(3, (None, None))]:\n"
+  },
+  {
+   "label": "TI20 the C has a year of the proleptic calendar",
+   "expects": "test_a_date_is_a_day_of_the_calendar",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return v->year >= 1582u && v->year <= 9999u && P_day_ok(",
+   "new": "return v->year <= 9999u && P_day_ok("
+  },
+  {
+   "label": "TI21 the C reads a year in the alternative for the rest that another one has",
+   "expects": "test_a_year_has_one_alternative_and_four_digits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if near:  # they are next to each other\n",
+   "new": "        if False:  # they are next to each other\n"
+  },
+  {
+   "label": "TI22 the C reads a year below 0",
+   "expects": "test_a_year_has_one_alternative_and_four_digits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        others = f\"{t} < 0 || {t} > 9999\"\n",
+   "new": "        others = f\"{t} > 9999\"\n"
+  },
+  {
+   "label": "TI23 the C reads a year of more digits than four",
+   "expects": "test_a_year_has_one_alternative_and_four_digits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        others = f\"{t} < 0 || {t} > 9999\"\n",
+   "new": "        others = f\"{t} < 0\"\n"
+  },
+  {
+   "label": "TI24 the C has a year past 63 bits for one that it has no number for",
+   "expects": "test_a_year_has_one_alternative_and_four_digits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"    if (st != P_OK) return st == P_E_LIMIT ? P_E_MALFORMED : st;\\n\"\n",
+   "new": "            f\"    if (st != P_OK) return st;\\n\"\n"
+  },
+  {
+   "label": "TI25 the C reads digits of any number",
+   "expects": "test_the_octets_of_x690_are_the_digits_and_nothing_else",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "f\"  if ({cur}.constructed || {cur}.content_len != {at}u || !P_digits(",
+   "new": "f\"  if ({cur}.constructed || {cur}.content_len < {at}u || !P_digits("
+  },
+  {
+   "label": "TI26 the C reads what is no digit",
+   "expects": "test_the_octets_of_x690_are_the_digits_and_nothing_else",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": " || !P_digits({cur}.content, {at}u))\"\n                f\" return P_E_MALFORMED;\\n{numbers}",
+   "new": ")\"\n                f\" return P_E_MALFORMED;\\n{numbers}"
+  },
+  {
+   "label": "TI27 the C compares a time with its DEFAULT by its last number",
+   "expects": "test_a_time_stands_wherever_a_type_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "for n, _digits in _TIME_OF[k.kind].numbers)\n    if k.kind",
+   "new": "for n, _digits in _TIME_OF[k.kind].numbers[-1:])\n    if k.kind"
+  },
+  {
+   "label": "TI28 the C compares a time with its DEFAULT without its last number",
+   "expects": "test_a_time_stands_wherever_a_type_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "for n, _digits in _TIME_OF[k.kind].numbers)\n    if k.kind",
+   "new": "for n, _digits in _TIME_OF[k.kind].numbers[:-1])\n    if k.kind"
+  },
+  {
+   "label": "TI29 the C has no list of the shortest dates of PER",
+   "expects": "test_a_list_of_the_shortest_is_read",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(15, 17) if self.per else (40, 24)",
+   "new": "(16, 17) if self.per else (40, 24)"
+  },
+  {
+   "label": "TI30 the C has no list of the shortest times of day of PER",
+   "expects": "test_a_list_of_the_shortest_is_read",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(15, 17) if self.per else (40, 24)",
+   "new": "(15, 18) if self.per else (40, 24)"
+  },
+  {
+   "label": "TI31 the C begins the years with 1583",
+   "expects": "test_a_date_has_its_year_in_the_alternative_that_holds_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return v->year >= 1582u && v->year <= 9999u && P_day_ok(",
+   "new": "return v->year >= 1583u && v->year <= 9999u && P_day_ok("
+  }
+ ]
+}
