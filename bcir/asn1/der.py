@@ -24,7 +24,13 @@ from dataclasses import dataclass
 
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import Tlv
-from .values import decode_generalizedtime, decode_utctime, real_der_violation
+from .values import (
+    decode_generalizedtime,
+    decode_utctime,
+    real_der_violation,
+    set_of_key,
+    set_of_order_break,
+)
 
 
 @dataclass(frozen=True)
@@ -107,10 +113,7 @@ def set_of_ordered(children) -> bool:
     trailing zero octets for the comparison only."""
     if len(children) < 2:
         return True
-    encoded = [_reencode(child) for child in children]
-    width = max(len(e) for e in encoded)
-    padded = [e.ljust(width, b"\x00") for e in encoded]
-    return all(a <= b for a, b in zip(padded, padded[1:]))
+    return set_of_order_break(_reencode(child) for child in children) is None
 
 
 def _walk(tlv: Tlv, out: list[Violation], schema: bool = False) -> None:
@@ -258,8 +261,7 @@ def to_der(tlv: Tlv) -> Tlv:
     if tlv.tag.is_universal and tlv.tag.number == Universal.SET:
         from .tlv import encode_tlv
 
-        width = max((len(encode_tlv(c)) for c in children), default=0)
-        children = sorted(children, key=lambda c: encode_tlv(c).ljust(width, b"\x00"))
+        children = sorted(children, key=lambda c: set_of_key(encode_tlv(c)))
     return Tlv(tlv.tag, b"", children, offset=tlv.offset)
 
 

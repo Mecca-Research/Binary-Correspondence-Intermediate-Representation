@@ -33,9 +33,10 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from decimal import Decimal
-from functools import reduce
+from functools import cache, cached_property, wraps
 
 from .tags import Asn1Error, Universal
 from .values import (
@@ -48,6 +49,7 @@ from .values import (
     real_key,
     real_notation,
     real_order,
+    type_characters,
 )
 
 #: An effective constraint: (lower, upper), where None means "no finite bound".
@@ -122,6 +124,16 @@ def _both(a: Ranges, b: Ranges) -> Ranges:
     return tuple(found)
 
 
+def _all(sets) -> Ranges:
+    """The integers in all of `sets`, half of them and the other half: one after another, a set of many ranges would
+    be gone through for each of the others."""
+    sets = tuple(sets)
+    if len(sets) < 2:
+        return sets[0] if sets else EVERY
+    half = len(sets) // 2
+    return _both(_all(sets[:half]), _all(sets[half:]))
+
+
 def _hull(ranges: Ranges) -> Bounds:
     """The smallest range holding all of `ranges`: for the empty set 1..0, which holds nothing."""
     return (ranges[0][0], ranges[-1][1]) if ranges else (1, 0)
@@ -175,6 +187,20 @@ class ValueReference:
         return self.name
 
 
+def _kept(method):
+    """`method` of a constraint worked out once: what a constraint leaves a value is asked of it wherever it is a part, as
+    it is of each that is written after it (X.680 50.11), and for each type that has it."""
+    name = f"_{method.__name__}"
+
+    @wraps(method)
+    def told(self):
+        if name not in self.__dict__:
+            self.__dict__[name] = method(self)
+        return self.__dict__[name]
+
+    return told
+
+
 class Constraint:
     """Base of the constraint model. Subclasses describe a set of permitted values."""
 
@@ -194,9 +220,37 @@ class Constraint:
         """The (lower, upper) bounds this constraint imposes on a value's SIZE."""
         return _hull(self.sizes())
 
-    def alphabet(self) -> frozenset[str] | None:
-        """The permitted characters, or None when the constraint does not restrict them."""
+    def characters(self) -> Ranges | None:
+        """The code points of the permitted characters, or None when the constraint does not restrict them."""
         return None
+
+    def alphabet(self) -> frozenset[str] | None:
+        """The permitted characters, one by one, or None when the constraint does not restrict them."""
+        return _spelled_out(self.characters())
+
+    @property
+    def look_ups(self) -> int:
+        """How many times something is looked up at most to say whether one value is permitted, or one character: once for
+        all the single values and the ranges of a union, and as often for each of the other parts it has, or that an
+        intersection or an exclusion has."""
+        return 1
+
+    @cached_property
+    def _letters(self) -> "_AnyCharacter":
+        return _AnyCharacter((self,))
+
+    @cached_property
+    def _told(self) -> bool:
+        return _characters_told(self)
+
+    @cached_property
+    def _seen(self) -> "RealSeen":
+        return _real_seen(self) or _ANY_REAL
+
+    @cached_property
+    def bases(self) -> frozenset[int]:
+        """The bases a number of a REAL under this constraint may have, by its value set (`real_bases`)."""
+        return _bases_of(self)
 
     def permits(self, value) -> bool:  # pragma: no cover - abstract
         raise NotImplementedError
@@ -282,11 +336,15 @@ class ValueRange(Constraint):
         if self == ValueRange():
             return True
         if isinstance(value, (float, Decimal)):
-            low, high = _real_ends((self,))
+            low, high = self._places
             return low <= _place(value) <= high
         if isinstance(value, bool) or not isinstance(value, int):
             return False
         return any(_within(bounds, value) for bounds in self.values())
+
+    @cached_property
+    def _places(self) -> tuple:
+        return _real_ends((self,))
 
     def __str__(self) -> str:
         low = "MIN" if self.lower is None else _render(self.lower)
@@ -312,6 +370,15 @@ class Size(Constraint):
         size = size_of(value)
         return size is not None and self.inner.permits(size)
 
+    @property
+    def look_ups(self) -> int:
+        return self.inner.look_ups
+
+    @cached_property
+    def _has_characters(self) -> bool:
+        """Whether one of the sizes is that of a string with a character."""
+        return any(most is None or most > 0 for _least, most in _integers(self.inner, False))
+
     def __str__(self) -> str:
         return f"(SIZE {self.inner})"
 
@@ -325,13 +392,18 @@ class PermittedAlphabet(Constraint):
     def value_bounds(self) -> Bounds:
         return UNBOUNDED
 
-    def alphabet(self) -> frozenset[str] | None:
-        return _alphabet_of(self.inner)
+    @_kept
+    def characters(self) -> Ranges | None:
+        return _characters_of(self.inner)
 
     def permits(self, value) -> bool:
         return isinstance(value, str) and all(
             character_admitted(self.inner, ch) is not False for ch in set(value)
         )
+
+    @property
+    def look_ups(self) -> int:
+        return self.inner.look_ups
 
     def __str__(self) -> str:
         return f"(FROM {self.inner})"
@@ -350,23 +422,155 @@ class Union(Constraint):
 
     parts: tuple[Constraint, ...]
 
+    @_kept
     def values(self) -> Ranges:
         return _either(part.values() for part in self.parts)
 
+    @_kept
     def sizes(self) -> Ranges:
         return _either(part.sizes() for part in self.parts)
 
-    def alphabet(self) -> frozenset[str] | None:
-        found = [part.alphabet() for part in self.parts]
-        if any(item is None for item in found):
-            return None
-        return frozenset().union(*found)
+    @_kept
+    def characters(self) -> Ranges | None:
+        found = [part.characters() for part in self.parts]
+        return None if any(item is None for item in found) else _either(found)
 
     def permits(self, value) -> bool:
-        return any(part.permits(value) for part in self.parts)
+        return self._any.permits(value)
+
+    @cached_property
+    def _any(self) -> _AnyOf:
+        return _AnyOf(self.parts)
+
+    @property
+    def look_ups(self) -> int:
+        return self._any.look_ups
 
     def __str__(self) -> str:
         return "(" + " | ".join(_inner(p, (Union, Extensible)) for p in self.parts) + ")"
+
+
+class _AnyOf:
+    """Whether any of some constraints permits a value: which looks the value up among the single values and the ranges,
+    whatever union or column of objects they are in, and asks only what is left, `others`. Each of n values a constraint
+    names was asked of each of the m its parent has."""
+
+    def __init__(self, parts):
+        #: The single values, those that are no REALs among them, the keys of those that are, and those not to be
+        #: looked up, with parts.
+        self._listed, self._plain, self._reals, self._unlisted = set(), set(), set(), []
+        self._ranges, self.others, self._every = [], [], False
+        waiting = list(reversed(parts))
+        while waiting:
+            part = waiting.pop()
+            if isinstance(part, Union):
+                waiting.extend(reversed(part.parts))
+            elif isinstance(part, FromObjects) and not part.extensible:
+                waiting.extend(
+                    cell if isinstance(cell, Constraint) else SingleValue(cell)
+                    for cell in reversed(part.column)
+                )
+            elif isinstance(part, (Extensible, FromObjects)):
+                self._every = True  # by `Extensible.permits`; or there may be more objects
+            elif isinstance(part, ValueRange):
+                self._ranges.append(part)
+            elif not isinstance(part, SingleValue):
+                self.others.append(part)
+            elif not _has_hash(part.value):
+                self._unlisted.append(part)
+            else:
+                self._listed.add(part.value)
+                if isinstance(part.value, (float, Decimal)):
+                    self._reals.add(real_key(part.value))
+                else:
+                    self._plain.add(part.value)
+        self._every = self._every or ValueRange() in self._ranges
+        #: `Constraint.look_ups` of the union of them.
+        self.look_ups = 1 + sum(part.look_ups for part in self.others)
+
+    def permits(self, value) -> bool:
+        if self._every:
+            return True
+        if isinstance(value, (float, Decimal)):
+            found = real_key(value) in self._reals or value in self._plain
+            found = found or _in_one_of(self._real_spans, _place(value))
+        else:
+            found = _has_hash(value) and value in self._listed
+            if not found and isinstance(value, int) and not isinstance(value, bool):
+                found = _in_one_of(self._spans, value)
+        return found or any(part.permits(value) for part in (*self._unlisted, *self.others))
+
+    @cached_property
+    def _spans(self) -> tuple[list, list]:
+        return _in_order(
+            (-math.inf if low is None else low, math.inf if high is None else high)
+            for part in self._ranges
+            for low, high in part.values()
+        )
+
+    @cached_property
+    def _real_spans(self) -> tuple[list, list]:
+        return _in_order(_real_ends((part,)) for part in self._ranges)
+
+
+class _AnyCharacter:
+    """`character_admitted` of any of some elements: which looks the character up among those that they write, and asks
+    only what is left."""
+
+    def __init__(self, parts):
+        spans, self._others = [], []
+        waiting = list(reversed(parts))
+        while waiting:
+            part = waiting.pop()
+            if isinstance(part, Union):
+                waiting.extend(reversed(part.parts))
+            elif isinstance(part, Extensible):
+                waiting.extend(one for one in (part.additions, part.root) if one is not None)
+            elif isinstance(part, PermittedAlphabet):  # what a contained subtype has
+                waiting.append(part.inner)
+            elif isinstance(part, SingleValue):
+                if isinstance(part.value, str):
+                    spans.extend((ord(ch), ord(ch)) for ch in set(part.value))
+            elif not isinstance(part, ValueRange):
+                self._others.append(part)
+            elif part.lower is None and part.upper is None:  # every value of the parent type
+                spans.append((0, math.inf))
+            elif all(isinstance(end, str) and len(end) == 1 for end in (part.lower, part.upper)):
+                spans.append((ord(part.lower) + part.lower_open, ord(part.upper) - part.upper_open))
+        self._spans = _in_order(spans)
+
+    def admitted(self, ch: str) -> bool | None:
+        if _in_one_of(self._spans, ord(ch)):
+            return True
+        return any_of(character_admitted(part, ch) for part in self._others)
+
+
+def _has_hash(value) -> bool:
+    """Whether `value` can be looked up: a value with parts is a list or a dict, or holds one."""
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _in_order(spans) -> tuple[list, list]:
+    """Closed ranges as the lists of their lower and of their upper ends, ascending, those that meet made one. Nothing is
+    found in one that ends before it begins."""
+    lows, highs = [], []
+    for low, high in sorted(spans):
+        if highs and low <= highs[-1]:
+            highs[-1] = max(highs[-1], high)
+        else:
+            lows.append(low)
+            highs.append(high)
+    return lows, highs
+
+
+def _in_one_of(spans: tuple[list, list], place) -> bool:
+    lows, highs = spans
+    at = bisect_right(lows, place)
+    return at > 0 and place <= highs[at - 1]
 
 
 @dataclass(frozen=True)
@@ -375,23 +579,25 @@ class Intersection(Constraint):
 
     parts: tuple[Constraint, ...]
 
+    @_kept
     def values(self) -> Ranges:
-        return reduce(_both, (part.values() for part in self.parts), EVERY)
+        return _all(part.values() for part in self.parts)
 
+    @_kept
     def sizes(self) -> Ranges:
-        return reduce(_both, (part.sizes() for part in self.parts), EVERY)
+        return _all(part.sizes() for part in self.parts)
 
-    def alphabet(self) -> frozenset[str] | None:
-        found = [part.alphabet() for part in self.parts if part.alphabet() is not None]
-        if not found:
-            return None
-        result = found[0]
-        for item in found[1:]:
-            result &= item
-        return result
+    @_kept
+    def characters(self) -> Ranges | None:
+        found = [item for item in (part.characters() for part in self.parts) if item is not None]
+        return _all(found) if found else None
 
     def permits(self, value) -> bool:
         return all(part.permits(value) for part in self.parts)
+
+    @cached_property
+    def look_ups(self) -> int:
+        return sum(part.look_ups for part in self.parts)
 
     def __str__(self) -> str:
         return (
@@ -464,14 +670,23 @@ class Except(Constraint):
     def sizes(self) -> Ranges:
         return EVERY if self.base is None else self.base.sizes()
 
-    def alphabet(self) -> frozenset[str] | None:
-        return None if self.base is None else self.base.alphabet()
+    def characters(self) -> Ranges | None:
+        return None if self.base is None else self.base.characters()
 
     def permits(self, value) -> bool:
         if self.base is not None and not self.base.permits(value):
             return False
+        return self._left_out is None or not self._left_out.permits(value)
+
+    @cached_property
+    def _left_out(self) -> Constraint | None:
+        """What is excluded, None where the model does not evaluate it."""
         excluded = without_extension(self.excluded)
-        return not is_modelled(excluded) or not excluded.permits(value)
+        return excluded if is_modelled(excluded) else None
+
+    @cached_property
+    def look_ups(self) -> int:
+        return sum(part.look_ups for part in (self.base, self._left_out) if part is not None)
 
     def __str__(self) -> str:
         base = "ALL" if self.base is None else _element(self.base)
@@ -575,28 +790,37 @@ class WithComponents(Unevaluated):
         return f"(WITH COMPONENTS {{{', '.join(parts)}}})"
 
 
-def elements(constraint: Constraint | None) -> tuple[Constraint, ...]:
-    """Every element of `constraint`, at any depth, each before those it is made of, in the order written."""
+def parts_of(constraint: Constraint | None) -> tuple:
+    """What `constraint` is made of, in the order written; None in place of what is not there."""
     if isinstance(constraint, (Union, Intersection)):
-        parts = constraint.parts
-    elif isinstance(constraint, Extensible):
-        parts = (constraint.root, constraint.additions)
-    elif isinstance(constraint, Except):
-        parts = (constraint.base, constraint.excluded)
-    elif isinstance(constraint, (Size, PermittedAlphabet, WithComponent)):
-        parts = (constraint.inner,)
-    elif isinstance(constraint, WithComponents):
-        parts = tuple(inner for _name, inner, _word in constraint.components)
-    else:
-        parts = ()
-    below = tuple(element for part in parts for element in elements(part))
-    return below if constraint is None else (constraint, *below)
+        return constraint.parts
+    if isinstance(constraint, Extensible):
+        return (constraint.root, constraint.additions)
+    if isinstance(constraint, Except):
+        return (constraint.base, constraint.excluded)
+    if isinstance(constraint, (Size, PermittedAlphabet, WithComponent)):
+        return (constraint.inner,)
+    if isinstance(constraint, WithComponents):
+        return tuple(inner for _name, inner, _word in constraint.components)
+    return ()
+
+
+def elements(constraint: Constraint | None):
+    """Every element of `constraint`, at any depth, each before those it is made of, in the order written, and as often as
+    it is written out: the inner type constraint of a type is one with that of each type which contains it, twice in
+    `WITH COMPONENTS {a (T), b (T)}`, and a front end that reads such a constraint bounds how much it stands for."""
+    waiting = [constraint]
+    while waiting:
+        one = waiting.pop()
+        if one is not None:
+            yield one
+            waiting.extend(reversed(parts_of(one)))
 
 
 def types_in(constraint: Constraint | None) -> tuple:
-    """The types whose values the elements of `constraint` hold, by type constraints and contents
-    constraints."""
-    return tuple(one.type for one in elements(constraint) if isinstance(one, OfType) and one.type)
+    """The types whose values the elements of `constraint` hold, by type constraints and contents constraints."""
+    held = (one.type for one in elements(constraint) if isinstance(one, OfType))
+    return tuple(kind for kind in held if kind)
 
 
 @dataclass(frozen=True)
@@ -611,7 +835,15 @@ class FromObjects(Unmodelled):
     extensible: bool = False
 
     def permits(self, value) -> bool:
-        return self.extensible or any(cell_admits(cell, value) for cell in self.column)
+        return self.extensible or self._any.permits(value)
+
+    @cached_property
+    def _any(self) -> _AnyOf:
+        return _AnyOf((self,))
+
+    @property
+    def look_ups(self) -> int:
+        return self._any.look_ups
 
 
 def cell_admits(cell, value) -> bool:
@@ -655,35 +887,19 @@ def character_admitted(inner, ch: str) -> bool | None:
 
     Excluding "Q" from "A".."Z" takes the Q away, and from "QR" takes nothing: "QR" still has it. So what an
     intersection or an exclusion leaves is told by its characters only where `_characters_told` says so."""
-    if isinstance(inner, Extensible):
-        parts = (inner.root, inner.additions)
-        return any_of(character_admitted(part, ch) for part in parts if part is not None)
-    if isinstance(inner, Union):
-        return any_of(character_admitted(part, ch) for part in inner.parts)
     if isinstance(inner, Intersection):
         left = all_of(character_admitted(part, ch) for part in inner.parts)
-        return None if left and not _characters_told(inner) else left
+        return None if left and not inner._told else left
     if isinstance(inner, Except):
         base = inner.base is None or character_admitted(inner.base, ch)
         excluded = character_admitted(inner.excluded, ch)
-        if excluded and not _characters_told(inner):
+        if excluded and not inner._told:
             excluded = None
         return all_of((base, not_so(excluded)))
-    if isinstance(inner, SingleValue):
-        return isinstance(inner.value, str) and ch in inner.value
-    if isinstance(inner, ValueRange):
-        low, high = inner.lower, inner.upper
-        if low is None and high is None:
-            return True  # every value of the parent type: a contained subtype with no constraint
-        if not (isinstance(low, str) and isinstance(high, str) and len(low) == len(high) == 1):
-            return False
-        start = ord(low) + (1 if inner.lower_open else 0)
-        stop = ord(high) - (1 if inner.upper_open else 0)
-        return start <= ord(ch) <= stop
     if isinstance(inner, Size):
-        return any(most is None or most > 0 for _least, most in _integers(inner.inner, False))
-    if isinstance(inner, PermittedAlphabet):
-        return character_admitted(inner.inner, ch)  # what a contained subtype has
+        return inner._has_characters
+    if isinstance(inner, (SingleValue, ValueRange, Union, Extensible, PermittedAlphabet)):
+        return inner._letters.admitted(ch)
     return None
 
 
@@ -807,7 +1023,7 @@ def _integers(constraint: Constraint | None, later: bool) -> Ranges:
     if isinstance(constraint, Union):
         return _either(_integers(part, later) for part in constraint.parts)
     if isinstance(constraint, Intersection):
-        return reduce(_both, (_integers(part, later) for part in constraint.parts), EVERY)
+        return _all(_integers(part, later) for part in constraint.parts)
     if isinstance(constraint, Except):
         return _without(_integers(constraint.base, later), _integers(constraint.excluded, later))
     if isinstance(constraint, Extensible):
@@ -939,7 +1155,7 @@ def _real_seen(constraint: Constraint | None) -> RealSeen | None:
     else:
 
         def joined(name: str) -> Bounds:
-            return _hull(reduce(_both, (_held(getattr(part, name)) for part in seen), EVERY))
+            return _hull(_all(_held(getattr(part, name)) for part in seen))
 
         numbers = all(part.numbers for part in seen)
         specials = frozenset.intersection(*(part.specials for part in seen))
@@ -954,7 +1170,7 @@ def _real_seen(constraint: Constraint | None) -> RealSeen | None:
 def real_seen(constraint: Constraint | None) -> RealSeen:
     """What an encoding sees of a REAL's constraint. The codecs hold a value to this much of it, as
     they hold an INTEGER to its bounds: the rest is the constraint checker's (`admit`)."""
-    return _real_seen(constraint) or _ANY_REAL
+    return _ANY_REAL if constraint is None else constraint._seen
 
 
 def real_violation_of(constraint: Constraint | None, value) -> str | None:
@@ -974,6 +1190,10 @@ def real_violation_of(constraint: Constraint | None, value) -> str | None:
 def real_bases(constraint: Constraint | None) -> frozenset[int]:
     """The bases a number of a REAL of `constraint` may have, by its value set: what decides whether
     a realnumber written for it is a base-2 value (X.680 21.8)."""
+    return frozenset((2, 10)) if constraint is None else constraint.bases
+
+
+def _bases_of(constraint: Constraint) -> frozenset[int]:
     if isinstance(constraint, RealComponents):
         return frozenset(constraint.spellings()[1])
     if isinstance(constraint, SingleValue):
@@ -982,14 +1202,14 @@ def real_bases(constraint: Constraint | None) -> frozenset[int]:
         named = "*" in real_key(constraint.value)
         return frozenset((10 if isinstance(constraint.value, Decimal) else 2,) if named else ())
     if isinstance(constraint, Union):
-        return frozenset().union(*(real_bases(part) for part in constraint.parts))
+        return frozenset().union(*(part.bases for part in constraint.parts))
     if isinstance(constraint, Intersection):
-        return frozenset.intersection(*(real_bases(part) for part in constraint.parts))
+        return frozenset.intersection(*(part.bases for part in constraint.parts))
     if isinstance(constraint, Except):
         return real_bases(constraint.base)
     if isinstance(constraint, Extensible):
-        added = frozenset() if constraint.additions is None else real_bases(constraint.additions)
-        return real_bases(constraint.root) | added
+        added = frozenset() if constraint.additions is None else constraint.additions.bases
+        return constraint.root.bases | added
     return frozenset((2, 10))
 
 
@@ -1101,7 +1321,7 @@ def _per_seen(constraint: Constraint | None, dimension: str) -> _Seen:
         held = [part.held for part in seen]
         if isinstance(constraint, Union):
             return _Seen(_either(held), extensible, True, sized)
-        return _Seen(reduce(_both, held), extensible, True, sized)
+        return _Seen(_all(held), extensible, True, sized)
     if dimension == "value" and isinstance(constraint, (SingleValue, ValueRange)):
         return _Seen(constraint.values())
     return _INVISIBLE
@@ -1262,17 +1482,27 @@ def _render(value) -> str:
     return str(value)
 
 
-def _alphabet_of(constraint: Constraint) -> frozenset[str] | None:
-    """The characters a constraint admits, when it is written as characters.
+def _spelled_out(characters: Ranges | None) -> frozenset[str] | None:
+    """The characters of some ranges of code points, one by one: a million of them for `FROM ("a"..MAX)` on a
+    UTF8String, so only for who needs each."""
+    if characters is None:
+        return None
+    return frozenset(chr(code) for low, high in characters for code in range(low, high + 1))
+
+
+def _characters_of(constraint: Constraint) -> Ranges | None:
+    """The code points of the characters a constraint admits, when it is written as characters.
 
     A `FROM` constraint's inner element set is written in the *parent string's* value
     notation, so `FROM ("A".."Z")` is a ValueRange over one-character strings, not over
     integers — which is why this walks the constraint rather than reading bounds.
     """
     if isinstance(constraint, SingleValue):
-        return frozenset(constraint.value) if isinstance(constraint.value, str) else None
+        if not isinstance(constraint.value, str):
+            return None
+        return _either(((ord(ch), ord(ch)),) for ch in set(constraint.value))
     if isinstance(constraint, PermittedAlphabet):  # FROM (FROM (...)): the inner one's characters
-        return _alphabet_of(constraint.inner)
+        return _characters_of(constraint.inner)
     if isinstance(constraint, ValueRange):
         low, high = constraint.lower, constraint.upper
         if low is None and high is None and not (constraint.lower_open or constraint.upper_open):
@@ -1288,25 +1518,18 @@ def _alphabet_of(constraint: Constraint) -> frozenset[str] | None:
             return None  # §51.4.4 NOTE requires size-1 endpoints
         start = ord(low) + (1 if constraint.lower_open else 0)
         stop = ord(high) - (1 if constraint.upper_open else 0)
-        return frozenset(chr(code) for code in range(start, stop + 1))
+        return ((start, stop),) if start <= stop else ()
     if isinstance(constraint, Union):
-        found = [_alphabet_of(part) for part in constraint.parts]
-        if any(item is None for item in found):
-            return None
-        return frozenset().union(*found)
+        found = [_characters_of(part) for part in constraint.parts]
+        return None if any(item is None for item in found) else _either(found)
     if isinstance(constraint, Intersection):
         if any(_marked(part) for part in constraint.parts):
             return None  # an intersection with an extensible part is extensible: not visible
-        found = [_alphabet_of(part) for part in constraint.parts]
+        found = [_characters_of(part) for part in constraint.parts]
         found = [item for item in found if item is not None]
-        if not found:
-            return None
-        result = found[0]
-        for item in found[1:]:
-            result &= item
-        return result
+        return _all(found) if found else None
     if isinstance(constraint, Except):
-        return None if constraint.base is None else _alphabet_of(constraint.base)
+        return None if constraint.base is None else _characters_of(constraint.base)
     return None
 
 
@@ -1373,8 +1596,10 @@ def size_carrying(constraint: Constraint | None, count: int) -> int:
 
 def _no_character(constraint: Constraint, universal: int | None) -> bool:
     """Whether a permitted alphabet leaves a string no character, of the type `universal` where one is given."""
-    letters = constraint.alphabet() if universal is None else type_alphabet(universal, constraint)
-    return letters is not None and not letters
+    left = constraint.characters()
+    if left is not None and universal is not None:
+        left = _both(left, type_characters(universal))
+    return left is not None and not left
 
 
 def is_unsatisfiable(constraint: Constraint | None, universal: int | None = None) -> bool:
@@ -1400,7 +1625,7 @@ def is_unsatisfiable(constraint: Constraint | None, universal: int | None = None
     if isinstance(constraint, Size):
         low, _ = constraint.size_bounds()
         if low is not None and low < 0:
-            return True  # a negative length is unsatisfiable
+            return True  # made by hand, as R24 holds it: a front end refuses the size (`size_below_zero`)
     if _no_character(constraint, universal) and not _both(constraint.sizes(), ((0, 0),)):
         return True
     if isinstance(constraint, Intersection):
@@ -1525,10 +1750,8 @@ def type_alphabet(universal: int, constraint: Constraint | None) -> frozenset[st
     alone does not know the type. `PrintableString (FROM (" ".."1"))` has the 11 PrintableString
     characters between its ends, four bits each. Counting the 18 code points there gave five,
     which no conforming peer reads, and sent `#`, which no PrintableString holds."""
-    letters = None if constraint is None else constraint.alphabet()
-    if letters is None:
-        return None
-    return frozenset(ch for ch in letters if char_admitted(universal, ord(ch)))
+    letters = None if constraint is None else constraint.characters()
+    return None if letters is None else _spelled_out(_both(letters, type_characters(universal)))
 
 
 #: The string types whose characters X.680 relates (Annex B), fewest first: each one's are among
@@ -1569,21 +1792,13 @@ def _least_and_greatest(parent: Constraint | None, where: str) -> Bounds:
     if parent is None:
         return UNBOUNDED
     root = without_extension(parent)
-    low, high = root.value_bounds()
-    if (low, high) == UNBOUNDED:
-        return UNBOUNDED
     if not is_modelled(root):
         raise Asn1Error(
             f"{where}: `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the values of "
             f"(X.680 51.4)"
         )
-    # The root is a union of intervals, each ending at a value it names or beside one it excludes.
-    ends = [n for end in _named(root) for n in (end - 1, end, end + 1) if root.permits(n)]
-    return (
-        (None if low is None else min(ends), None if high is None else max(ends))
-        if ends
-        else (low, high)
-    )
+    held = _integers(root, False)
+    return _hull(held) if held else root.value_bounds()
 
 
 def _least_and_greatest_real(parent: Constraint | None, where: str) -> tuple:
@@ -1616,6 +1831,19 @@ def closed_ends(
     below 0 (51.5); both were read as 0 to 5. Of a REAL, MIN is MINUS-INFINITY and MAX is NOT-A-NUMBER (51.4.2
     NOTE). An end in a FROM that is not one character is refused here, before anything counts from it."""
 
+    @cache
+    def ends() -> tuple:
+        real = universal == Universal.REAL
+        return (_least_and_greatest_real if real else _least_and_greatest)(parent, where)
+
+    @cache
+    def characters() -> tuple:
+        before = None if parent is None else without_extension(parent).characters()
+        before = None if before is None else _both(before, type_characters(universal))
+        if before:
+            return chr(before[0][0]), chr(before[-1][1])
+        return first_and_last(universal)
+
     def go(node, inside: str):
         if isinstance(node, PermittedAlphabet):
             inner = go(node.inner, "alphabet")
@@ -1628,12 +1856,7 @@ def closed_ends(
             above = node.upper is None and node.upper_open
             if not (below or above):
                 return node
-            if universal == Universal.REAL:
-                least, greatest = _least_and_greatest_real(parent, where)
-            elif inside == "size":
-                least, greatest = 0, None
-            else:
-                least, greatest = _least_and_greatest(parent, where)
+            least, greatest = (0, None) if inside == "size" else ends()
             return ValueRange(
                 least if below else node.lower,
                 greatest if above else node.upper,
@@ -1651,10 +1874,7 @@ def closed_ends(
                 return node
             if node == ValueRange():
                 return node  # every character
-            first, last = first_and_last(universal)
-            before = None if parent is None else type_alphabet(universal, without_extension(parent))
-            if before:
-                first, last = min(before), max(before)
+            first, last = characters()
             if last is None and node.upper is None:
                 raise Asn1Error(
                     f"{where}: MAX in a UniversalString's permitted alphabet is the last of 2^32 "
@@ -1726,6 +1946,25 @@ def outside_root(parent: Constraint | None, later: Constraint | None, added=lamb
     return None
 
 
+def reaches_below_zero(parts) -> bool:
+    """Whether what is in every one of the integer constraints `parts` begins, or ends, below zero."""
+    together = serial(parts)
+    held = () if together is None else together.values()
+    return any(end is not None and end < 0 for run in held for end in run)
+
+
+def size_below_zero(constraint: Constraint | None) -> int | None:
+    """The first size below zero that `constraint` writes, or None: what is in a SIZE is a constraint on an
+    INTEGER (0..MAX) (X.680 51.5.3), and names only what that has (50.8). One on a component, or on the
+    elements of a list, is held where the constraint on that is read."""
+    if isinstance(constraint, Size):
+        return next((size for size in written(constraint.inner) if size < 0), None)
+    if isinstance(constraint, (WithComponent, WithComponents)):
+        return None
+    found = (size_below_zero(part) for part in parts_of(constraint))
+    return next((size for size in found if size is not None), None)
+
+
 def require_satisfiable(
     constraint: Constraint | None, where: str, universal: int | None = None
 ) -> None:
@@ -1788,6 +2027,7 @@ __all__ = [
     "is_unsatisfiable",
     "not_so",
     "outside_root",
+    "parts_of",
     "references",
     "require_satisfiable",
     "resolve_references",

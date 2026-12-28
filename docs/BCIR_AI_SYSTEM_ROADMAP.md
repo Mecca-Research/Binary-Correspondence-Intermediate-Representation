@@ -99,7 +99,15 @@ Bind the request's principal, purpose, admission time and eligibility proof
 to the lookup receipt. Use these in cache isolation and recheck current
 authority at delivery. A historical epoch permits verification only.
 The [source registry](../training/TRAINING_LANGREF.md#source-registry)
-supplies an offline input to this design. It does not implement AIS-1.
+supplies an offline input to this design. [Offline RAG](../training/tools/slm/SLM67_RESULTS.md)
+now checks captured revisions, byte spans and fresh authority on replay.
+The [UC-9 Greek replay](../training/tools/slm/UC9_RESULTS.md) extends this
+to natural passages and ambiguous queries. [UC-9 Cyrillic](../training/tools/slm/UC9_CYRILLIC.md)
+checks mixed-script lookalikes in identifiers, queries and evidence.
+[Armenian and Georgian](../training/tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+repeat the comparison with two more catalogs. [Hebrew and Arabic](../training/tools/slm/UC9_HEBREW_ARABIC.md)
+add logical RTL citations and display checks. Syriac comes next. Cross-service epoch binding
+remains open for AIS-1.
 
 A **knowledge epoch** is one DER record binding the generations that every result in it read:
 

@@ -28,17 +28,20 @@ from bcir.tests import asn1_subtype_gen as sg
 from bcir.tests import asn1_x680_rules, asn1_x681_rules, asn1_x682_rules, asn1_x683_rules
 
 _MANY = 8 if os.environ.get("BCIR_THOROUGH") == "1" else 1
-_REFUSED = "refused"
+_REFUSED = 0, None  # `_what` of modules that are none
 
 
 def _what(texts: list[tuple[str, str]]):
-    """What modules that import from one another are: `_REFUSED`, or the meaning of each type by its name."""
+    """What modules that import from one another are: `_REFUSED`, or how much their definitions stand for together (which
+    of them is counted something that two ask for is a matter of which asks first), and the meaning of each type by its
+    name."""
     try:
         lowered = lower_modules({name: parse_module(text, name) for name, text in texts})
     except (Asn1SemanticError, Asn1SyntaxError):
         return _REFUSED
     types = {name: kind for one in lowered.values() for name, kind in one.module.types.items()}
-    return {name: lf.meaning(types[name], 6) for name in sorted(types)}
+    size = sum(one.size for one in lowered.values())
+    return size, {name: lf.meaning(types[name], 6) for name in sorted(types)}
 
 
 def _some_of_each(asked: int, refused: int) -> None:
@@ -61,23 +64,29 @@ def test_no_order_of_the_assignments_shows_in_what_a_module_is():
 
 def test_a_module_cut_in_two_is_what_it_is_in_one_piece():
     """The modules import from each other, or name each other without that (X.680 13.17), so that neither can be read before
-    the other is. Where they are none, one of them is told what is wrong with it, and not only that the other is refused."""
-    asked = refused = 0
+    the other is. Where they are none, one of them is told what is wrong with it, and not only that the other is refused.
+    What they stand for together is as much in every order, whichever way they name each other, and is what it is in one
+    piece, but for an actual that one hands to a template of the other: the two read that each for itself."""
+    asked = refused = more = 0
     for at, gen in enumerate(og.link_modules(200 * _MANY, seed=122)):
         rng, names = random.Random(at), list(gen.lines)
-        said = _what([("M", gen.module())])
-        first = {name for name in names if rng.random() < 0.5}
+        whole, said = _what([("M", gen.module())])
+        first, sizes = {name for name in names if rng.random() < 0.5}, set()
         for turn, order in enumerate(lf.orders(names, 4, rng)[:4]):
             two = gen.cut(first, order, named=turn % 2 == 1)
             two = two[::-1] if turn % 2 else two
-            assert _what(two) == said, (at, turn, *(text for _, text in two))
+            size, what = _what(two)
+            sizes.add(size)
+            assert what == said, (at, turn, *(text for _, text in two))
             if turn < 2:
                 rows = corpus.census([corpus.Module("s", *each) for each in two], ["s"])
                 stages = {row.get("stage") for row in rows.values()}
-                assert (stages == {None}) == (said != _REFUSED), (at, turn, rows)
+                assert (stages == {None}) == bool(size), (at, turn, rows)
                 assert stages == {None} or stages & {"parse", "lower"}, (at, turn, rows)
-        asked, refused = asked + 1, refused + (said == _REFUSED)
+        assert len(sizes) == 1 and whole <= size <= 2 * whole, (at, whole, sizes)
+        asked, refused, more = asked + 1, refused + (not size), more + (size > whole)
     _some_of_each(asked, refused)
+    assert 0 < more < asked / 10, (more, asked)
 
 
 @contextlib.contextmanager
@@ -168,8 +177,8 @@ def test_what_two_modules_miss_of_a_third_is_no_matter_of_their_order():
             what = {name: rows[f"s/{name}"]["status"] for name in "MN"}, _what(two)
             said = what if said is None else said
             assert what == said, (at, turn, *(text for _, text in two))
-            assert (said[1] == _REFUSED) == (_REFUSED in said[0].values()), (at, turn, said[0])
-        seen[sum(status == _REFUSED for status in said[0].values())] += 1
+            assert (said[1] == _REFUSED) == ("refused" in said[0].values()), (at, turn, said[0])
+        seen[sum(status == "refused" for status in said[0].values())] += 1
     assert min(seen[refused] for refused in range(3)) > sum(seen.values()) / 10, seen
 
 

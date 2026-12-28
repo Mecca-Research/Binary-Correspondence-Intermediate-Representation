@@ -12,10 +12,12 @@
 //     otherwise;
 //   - on OK, one row per module in input order, keyed `source/name` as given; each row compiled with a type count
 //     and a digest, or refused at a stage the census names (parse, lower, import, or a crash its oracle would meet);
-//     a module's inventory lines follow its row only where it compiled and only when asked for, the rows are the same
-//     either way, and a compiled row's digest is SHA-256 of its inventory's lines;
+//     what a module stands for, within the bound of 2^19, and its inventory's lines follow its row only where it
+//     compiled and only when asked for, the rows are the same either way, and a compiled row's digest is SHA-256 of its
+//     inventory's lines;
 //   - read without the modules that are not there, one that compiled is what it was;
-//   - modules of whole assignments compile, or do not, whatever the order of those: here the opposite one;
+//   - modules of whole assignments compile, or do not, whatever the order of those, and stand for as much together:
+//     here the opposite one;
 //   - a module `bcir_asn1_ast_key` refuses is refused at the parse stage with the same words, and one it reads is not;
 //   - a buffer one octet short is CAPACITY with the length reported and nothing written;
 //   - an allocation refused is NOMEM with nothing written, or the same answer where the run needed fewer, and
@@ -339,6 +341,7 @@ std::string json_escaped(const std::string &text) {
 
 struct Row {
   std::string key, json;
+  long long size = -1;  // what the module stands for (`N`), -1 where the row does not say
   std::vector<std::string> inventory;
 };
 
@@ -349,13 +352,25 @@ std::vector<Row> rows_of(const std::string &out, bool inventories) {
       std::size_t space = line.find(' ', 2);
       while (space != std::string::npos && line[space - 1] != '"') space = line.find(' ', space + 1);
       HOLD(space != std::string::npos);
-      rows.push_back({line.substr(2, space - 2), line.substr(space + 1), {}});
+      rows.push_back({line.substr(2, space - 2), line.substr(space + 1), -1, {}});
+    } else if (starts(line, "N ")) {
+      HOLD(inventories && !rows.empty() && rows.back().size < 0 && rows.back().inventory.empty());
+      HOLD(line.size() > 2 && line.size() < 9 && line.find_first_not_of("0123456789", 2) == std::string::npos);
+      rows.back().size = std::atoll(line.c_str() + 2);
+      HOLD(rows.back().size <= 1 << 19 && (line == "N 0" || line[2] != '0'));
     } else {
       HOLD(inventories && starts(line, "I ") && !rows.empty());
       rows.back().inventory.push_back(line.substr(2));
     }
   }
   return rows;
+}
+
+// What the modules of `rows` stand for together.
+long long together(const std::vector<Row> &rows) {
+  long long sum = 0;
+  for (const Row &r : rows) sum += r.size;
+  return sum;
 }
 
 struct Tally {
@@ -400,18 +415,22 @@ int one_input(const std::uint8_t *data, std::size_t size) {
     for (std::size_t k = 2; k < size; ++k)
       assignments = assignments && data[k] != kRaw && (data[k] == kNext || whole(data[k] % kPieceCount));
     if (assignments) {
-      Answer turned = run(modules_of(data, size, true), 0);
+      Answer turned = run(modules_of(data, size, true), BCIR_AL_INVENTORY);
       HOLD(turned.status == BCIR_AF_OK || turned.status == BCIR_AF_ERR_DEPTH);
       if (turned.status == BCIR_AF_OK) {
-        std::vector<Row> others = rows_of(turned.out, false);
+        std::vector<Row> others = rows_of(turned.out, true);
         HOLD(others.size() == rows.size());
+        bool all = true;
         for (std::size_t j = 0; j < rows.size(); ++j) {
           auto verdict = [](const std::string &json) {  // compiled, and to how many types; or refused
             return json.substr(0, starts(json, "{\"status\": \"compiled\"") ? json.find(", \"digest\"") : 20);
           };
           HOLD(verdict(others[j].json) == verdict(rows[j].json));
-          tally.turned += starts(rows[j].json, "{\"status\": \"compiled\"");
+          const bool compiled = starts(rows[j].json, "{\"status\": \"compiled\"");
+          tally.turned += compiled;
+          all = all && compiled;
         }
+        HOLD(!all || together(others) == together(rows));  // a refused one leaves what it had read uncounted
       }
     }
     for (std::size_t j = 0; j < rows.size(); ++j) {
@@ -426,10 +445,10 @@ int one_input(const std::uint8_t *data, std::size_t size) {
         std::string joined;
         for (std::size_t i = 0; i < r.inventory.size(); ++i) joined += (i ? "\n" : "") + r.inventory[i];
         HOLD(field(r.json, "digest") == hex_sha256(joined));
-        HOLD(k.status == BCIR_AF_OK);
+        HOLD(k.status == BCIR_AF_OK && r.size >= static_cast<long long>(r.inventory.empty() ? 0 : 1));
         continue;
       }
-      HOLD(starts(r.json, "{\"status\": \"refused\", \"stage\": \"") && r.inventory.empty());
+      HOLD(starts(r.json, "{\"status\": \"refused\", \"stage\": \"") && r.inventory.empty() && r.size < 0);
       std::string stage = field(r.json, "stage");
       HOLD(!field(r.json, "message").empty());
       if (stage == "parse") {

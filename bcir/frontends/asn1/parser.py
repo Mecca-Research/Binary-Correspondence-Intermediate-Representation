@@ -20,7 +20,7 @@ from bcir.asn1.tags import Universal
 from bcir.asn1.values import iri_violation
 
 from . import ast
-from .defined_syntax import NO_LITERAL, after, first, is_field
+from .defined_syntax import NO_LITERAL, After, first, is_field
 from .lexer import Asn1SyntaxError, Token, tokenize
 
 #: Distinguishes "this endpoint is MIN/MAX" (None) from "a value only its type can read" --
@@ -151,6 +151,8 @@ class Parser:
         ]
         self.index = 0
         self.source = source
+        #: Where each brace of the text is closed, by the place of the token that opens it (`_closing`).
+        self._closed: dict[int, int] | None = None
         #: Whether the inner type constraint being read holds a general constraint (`_holds_general`).
         self._general = False
         #: Whether a name is one of a parameterized assignment, for an object in the syntax of its class,
@@ -900,7 +902,7 @@ class Parser:
 
     def _braced(self) -> ast.BracedActual:
         start = self.index
-        self._skip_balanced("{", "}")
+        self._skip_braces()
         self._hold_kept(start, "braces")
         return ast.BracedActual(self._raw_span(start, self.index))
 
@@ -1024,16 +1026,10 @@ class Parser:
         ):
             at = 3
         if self.at_punct("{", at):
-            depth = 0
-            while True:
-                token = self.peek(at)
-                if token.kind == "end":
-                    return ()
-                at += 1
-                if token.kind == "punct":
-                    depth += {"{": 1, "}": -1}.get(token.text, 0)
-                    if not depth:
-                        break
+            closed = self._closing(self.index + at)
+            if closed is None:
+                return ()
+            at = closed + 1 - self.index
         fields = []
         while self.at_punct(".", at) and self.peek(at + 1).kind == "fieldreference":
             fields.append(self.peek(at + 1).text)
@@ -1047,14 +1043,16 @@ class Parser:
         self.expect_punct("{")
         settings: list[ast.FieldSetting] = []
         if syntax:
-            self._defined_syntax(fields, syntax, [], settings)
+            self._defined_syntax(fields, syntax, None, settings)
         elif not self.at_punct("}"):
+            seen: set[str] = set()
             while True:
                 token = self.expect("fieldreference")
                 if token.text not in fields:
                     raise self.error(f"{token.text} is no field of the class (X.681 11.5)", token)
-                if any(setting.name == token.text for setting in settings):
+                if token.text in seen:
                     raise self.error(f"{token.text} is set twice (X.681 11.5)", token)
+                seen.add(token.text)
                 value = self._setting(fields[token.text].kind)
                 settings.append(ast.FieldSetting(token.text, value))
                 if not self.accept("punct", ","):
@@ -1062,14 +1060,16 @@ class Parser:
         self.expect_punct("}")
         return tuple(settings)
 
-    def _defined_syntax(self, fields: dict, items: list, follow: list, settings: list) -> None:
-        """Read what `items` of a syntax ask for, where `follow` can come after them (X.681 11.6)."""
+    def _defined_syntax(
+        self, fields: dict, items: list, around: After | None, settings: list
+    ) -> None:
+        """Read what `items` of a syntax ask for, which are a group at the place `around` (X.681 11.6)."""
         for index, item in enumerate(items):
             if isinstance(item, list):
-                rest = after(items, index, follow)
-                if self._begins(fields, item, rest):
+                place = After(items, index, around)
+                if self._begins(fields, item, place):
                     before, token = len(settings), self.current
-                    self._defined_syntax(fields, item, rest, settings)
+                    self._defined_syntax(fields, item, place, settings)
                     if len(settings) == before:
                         raise self.error(
                             f"{token.text} is written without a setting of its optional group "
@@ -1093,16 +1093,15 @@ class Parser:
             return token.text
         return None
 
-    def _begins(self, fields: dict, group: list, follow: list) -> bool:
+    def _begins(self, fields: dict, group: list, place: After) -> bool:
         """X.681 10.10: whether an optional group is there, since the next item can be its first. A word
         the syntax has there is that word, and not a type's name in a setting (10.6 NOTE)."""
         begin, _ = first(group)
         word = self._literal()
         if word in begin:
             return True
-        return word not in follow and any(
-            self._starts(fields[item].kind) for item in begin if is_field(item)
-        )
+        settings = any(self._starts(fields[item].kind) for item in begin if is_field(item))
+        return settings and not (word and place.can_be(word))
 
     def _starts(self, kind: str) -> bool:
         """Whether the next item can be the first of a setting of a field of that kind: a set is in
@@ -1790,7 +1789,7 @@ class Parser:
             )
         # Leave the cursor after the closing brace regardless of which reading parsed.
         self.index = start
-        self._skip_balanced("{", "}")
+        self._skip_braces()
         return ast.BracedValue(items, arcs, named)
 
     def _try_named_list(self, start: int):
@@ -2263,18 +2262,28 @@ class Parser:
             return constraints.ValueReference(name)
         return _UNREAD
 
-    def _skip_balanced(self, opener: str, closer: str) -> None:
-        depth = 0
-        while self.current.kind != "end":
-            if self.at_punct(opener):
-                depth += 1
-            elif self.at_punct(closer):
-                depth -= 1
-                if depth == 0:
-                    self.take()
-                    return
-            self.take()
-        raise self.error(f"unterminated {opener}")
+    def _closing(self, opened: int) -> int | None:
+        """The place of the token that closes the brace opened at `opened`, None where the text ends before.
+        What is in braces is read in each way that it may be meant, so braces within one another are asked for
+        any number of times: all are matched once."""
+        if self._closed is None:
+            self._closed, within = {}, []
+            for at, token in enumerate(self.tokens):
+                if token.kind != "punct":
+                    continue
+                if token.text == "{":
+                    within.append(at)
+                elif token.text == "}" and within:
+                    self._closed[within.pop()] = at
+        return self._closed.get(opened)
+
+    def _skip_braces(self) -> None:
+        """Past the braces that open here."""
+        closed = self._closing(self.index)
+        if closed is None:
+            self.index = len(self.tokens) - 1
+            raise self.error("unterminated {")
+        self.index = closed + 1
 
 
 def _holds_general(constraint) -> bool:

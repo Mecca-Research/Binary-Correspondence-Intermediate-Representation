@@ -1401,8 +1401,9 @@ def test_a_bit_strings_padding_is_no_value_on_any_rail():
     constraint checker refused it, JER wrote it into its hex (`"81"` of 4 bits, a second
     spelling under CANONICAL-JER, which read it back), and the BER decoder handed it back set,
     a value no encoder then wrote. One predicate (`values.padding_set`): every encoder and the
-    checker refuse it, every canonical decoder and BASIC-OER, whose clauses 13.2.2 and 13.3.3 have
-    no other form, refuse the octets, and BER (8.6.2.4) and BASIC-JER clear it."""
+    checker refuse it, every canonical decoder refuses the octets, and so do BASIC-OER and BASIC-JER,
+    whose clauses (X.696 13.2.2 and 13.3.3, X.697 24.2.1) leave a sender no other form; BER clears it
+    (8.6.2.4)."""
     from bcir.asn1 import admit, jer, xer
     from bcir.asn1.codec import encode_tlv
     from bcir.asn1.schema import Primitive
@@ -1432,13 +1433,11 @@ def test_a_bit_strings_padding_is_no_value_on_any_rail():
         ("COER", lambda: oer.decode_oer(kind, bytes.fromhex("020481"), rules=COER)),
         ("BOER", lambda: oer.decode_oer(kind, bytes.fromhex("020481"), rules=BOER)),
         ("CJER", lambda: jer.decode_jer(hexed, kind)),
-    ):
-        _refused(read, f"{rule} reading a set padding bit")
-    for rule, read in (
-        ("BER", lambda: from_tlv(decode_one(bytes.fromhex("03020481")), strictness=Strictness.BER)),
         ("JER", lambda: jer.decode_jer(hexed, kind, rules=jer.JerRules.BASIC)),
     ):
-        assert read() == clear, rule
+        _refused(read, f"{rule} reading a set padding bit")
+    ber = decode_one(bytes.fromhex("03020481"))
+    assert from_tlv(ber, strictness=Strictness.BER) == clear
 
 
 def test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail():

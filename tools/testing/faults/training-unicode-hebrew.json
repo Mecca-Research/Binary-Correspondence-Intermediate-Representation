@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "hebrew"
+  ],
+  "faults": [
+    {
+      "expects": "hebrew",
+      "label": "admit unassigned Hebrew positions",
+      "new": "\"Hebrew\": 112",
+      "old": "\"Hebrew\": 88",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "hebrew",
+      "label": "drop RTL mirror substitution",
+      "new": "points[j]",
+      "old": "self.mirrors.get(points[j], points[j])",
+      "path": "training/tools/unicode/rtl.py"
+    },
+    {
+      "expects": "hebrew",
+      "label": "mix visual and source coordinates",
+      "new": "tuple(zip(offsets, offsets[1:]))",
+      "old": "tuple((offsets[j], offsets[j + 1]) for j in visual)",
+      "path": "training/tools/unicode/rtl.py"
+    }
+  ]
+}

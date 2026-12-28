@@ -1,0 +1,24 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "prealign"
+  ],
+  "faults": [
+    {
+      "label": "case alignment must come from the record",
+      "old": "2 * int(case_pair)",
+      "new": "0 * int(case_pair)",
+      "path": "training/tools/slm/prealign_data.py",
+      "expects": "prealign"
+    },
+    {
+      "label": "a pretrained checkpoint cannot parent prealignment",
+      "old": "elif stage == \"prealign\":\n            valid = parents == [\"tokenizer\"]",
+      "new": "elif stage == \"prealign\":\n            valid = True",
+      "path": "bcir/hosted/training/pipeline.py",
+      "expects": "prealign"
+    }
+  ]
+}

@@ -59,6 +59,7 @@ from .constraints import (
     root_size_bounds,
     root_value_bounds,
 )
+from .pdv import external_violation
 from .schema import (
     Asn1Type,
     Carrier,
@@ -100,6 +101,7 @@ from .values import (
     char_admitted,
     contents_octets,
     contents_value,
+    set_of_key,
     set_of_order_break,
     time_violation,
 )
@@ -1510,6 +1512,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     rule = carrier(writer.variant, rules)
     value = placed(kind, value, rule)
     violation = additions_violation(kind, value, rule=rule)
+    violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
 
@@ -1563,6 +1566,7 @@ def _decode_sequence(reader: BitReader, kind, rules: PerRules) -> dict:
     there: dict[str, bytes] | None = {} if rules is PerRules.CANONICAL else None
     out, later = _decode_components(reader, kind, rules, there)
     violation = additions_violation(kind, out, later, rule)
+    violation = violation or external_violation(kind, out, rule)
     if violation:
         raise Asn1Error(violation)
     # §19.5's canonical rule: a DEFAULT component whose value IS the default shall be omitted, so its
@@ -1694,9 +1698,8 @@ def _canonical_set_of(items: list, kind, variant: PerVariant, rules: PerRules) -
         one = BitWriter(variant)
         _encode(one, kind.element, item, rules)
         encoded.append((one.to_bytes(), one))
-    width = max((len(raw) for raw, _one in encoded), default=0)
     # `key=` rather than a plain sort: two elements with equal encodings have no order.
-    encoded.sort(key=lambda entry: entry[0].ljust(width, b"\x00"))
+    encoded.sort(key=lambda entry: set_of_key(entry[0]))
     return [one for _raw, one in encoded]
 
 

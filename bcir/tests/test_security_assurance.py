@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -993,6 +994,19 @@ def test_boundary_audit_records_symlinks_without_following() -> None:
         report = audit_boundaries(root)
         assert "tools/alias.py" in report.get("symlinks", [])
         assert report["state"] == "PASS", report["findings"]
+
+
+def test_no_download_names_the_project_to_its_host() -> None:
+    """A `User-Agent` is on record at the host with each file asked for: it says what the program does, and
+    nothing of whose it is."""
+    agents = {}
+    for tree in ("bcir", "tools", "training"):
+        for path in sorted((_ROOT / tree).rglob("*.py")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for agent in re.findall(r"""["']User-Agent["']\s*[:,]\s*f?["']([^"']*)""", text):
+                agents.setdefault(agent, []).append(path.relative_to(_ROOT).as_posix())
+    assert "corpus-fetch/1" in agents, agents  # there are some, and this finds them
+    assert not [one for one in agents.items() if "bcir" in one[0].lower()], agents
 
 
 def test_boundary_audit_unreadable_file_is_a_finding() -> None:

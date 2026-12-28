@@ -137,13 +137,12 @@ from .values import (
     decimal_integer,
     dotted_arcs,
     integer_text,
-    iri_violation,
     is_ascii_digits,
     is_number_form,
     oid_violation,
     padding_set,
     real_violation,
-    time_violation,
+    text_violation,
     trimmed_bits,
 )
 
@@ -462,11 +461,11 @@ _IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
 _NOTATIONS = _INSTANTS | _TIME_UNIVERSALS | _IRIS
 
 
-def _hold_notation(kind, universal: int, text: str) -> str:
-    """X.680 46.3/47.3, 38.4, 34.3 and 35.3: XER carries a time and an IRI as its value notation,
-    and held it to nothing on either side -- `991331235959Z` was read and written, while the octet
-    rails refused it."""
-    problem = (iri_violation if universal in _IRIS else time_violation)(universal, text)
+def _hold_notation(kind: Primitive, text: str) -> str:
+    """`text`, once it is a value of `kind` (`values.text_violation`): XER carries a string, a time
+    and an IRI as its characters, and the element could hold any, as `A` for a NumericString and
+    `991331235959Z` for a UTCTime, which the octet rails refuse."""
+    problem = text_violation(kind.universal, text)
     if problem:
         raise Asn1Error(f"{kind.name}: {problem}")
     return text
@@ -646,9 +645,9 @@ def _primitive_value(kind: Primitive, value, rules: XerRules, names: XerTypeName
     if universal in _NOTATIONS or universal in _STRING_UNIVERSALS:
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+        _hold_notation(kind, value)
         if universal in _STRING_UNIVERSALS:
             return escape_xmlcstring(value)  # X.680 §41.9
-        _hold_notation(kind, universal, value)
         if universal in _IRIS or (rules is XerRules.BASIC and universal in _INSTANTS):
             return value
         return _canonical_time(value, universal)
@@ -1360,7 +1359,7 @@ def _decode_primitive(
         return (Oid if universal == Universal.OBJECT_IDENTIFIER else RelativeOid)(arcs)
 
     if universal in _NOTATIONS:
-        body = _hold_notation(kind, universal, reader.read_plain_text(name))
+        body = _hold_notation(kind, reader.read_plain_text(name))
         if universal in _IRIS or (rules is XerRules.BASIC and universal in _INSTANTS):
             return body
         value = _canonical_time(body, universal)
@@ -1368,7 +1367,7 @@ def _decode_primitive(
         return value
 
     if universal in _STRING_UNIVERSALS:
-        return reader.read_string_text(name)  # X.680 §41.9
+        return _hold_notation(kind, reader.read_string_text(name))  # X.680 §41.9
 
     raise reader.error(f"no XMLValue notation for UNIVERSAL {int(universal)} in this rail")
 

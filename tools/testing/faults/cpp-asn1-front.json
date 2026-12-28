@@ -300,15 +300,8 @@
    "label": "AP10 the next enumeration number one an item already has",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        if (cmp(taken[at], next) == 0) next = plus_one(next);\n",
-   "new": "        if (cmp(taken[at], next) == 0) break;\n"
-  },
-  {
-   "label": "AP11 a negative enumeration's successor one more in magnitude",
-   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
-   "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "  int i = static_cast<int>(x.digits.size()) - 1;  // -(m) + 1 = -(m - 1)\n  while (x.digits[i] == '0') x.digits[i--] = '9';\n  --x.digits[i];",
-   "new": "  int i = static_cast<int>(x.digits.size()) - 1;  // -(m) + 1 = -(m - 1)\n  while (i >= 0 && x.digits[i] == '9') x.digits[i--] = '0';\n  if (i < 0) x.digits.insert(x.digits.begin(), '1');\n  else ++x.digits[i];"
+   "old": "        if (*taken[at] == next) add_one(next);\n",
+   "new": "        if (*taken[at] == next) break;\n"
   },
   {
    "label": "AP12 minus zero taken",
@@ -368,7 +361,7 @@
   },
   {
    "label": "AP20 a class alias not read",
-   "expects": "test_the_cpp_front_end_prints_the_corpus_as_the_oracle_does",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "    if (class_alias_ahead(name)) return class_alias(name);\n",
    "new": ""
@@ -559,8 +552,8 @@
    "label": "AP31 version numbers that do not ascend",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (numbered && cmp_mag(S(number, m_), before) <= 0)\n",
-   "new": "    if (numbered && cmp_mag(S(number, m_), before) <= -2)\n"
+   "old": "    if (numbered && cmp_digits(number, before) <= 0)",
+   "new": "    if (numbered && cmp_digits(number, before) <= -2)"
   },
   {
    "label": "AP32 a third extension marker taken",
@@ -594,7 +587,7 @@
    "label": "AP36 two encoding control sections of one reference taken",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      if (tag || std::find(read.begin(), read.end(), reference) != read.end())\n",
+   "old": "      if (tag || read.count(reference))\n",
    "new": "      if (tag)\n"
   },
   {
@@ -678,8 +671,8 @@
    "label": "AP48 the braces of an object without their bound",
    "expects": "test_the_depth_bound_is_declared_where_it_falls",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        if (++depth > BCIR_AF_MAX_DEPTH) throw TooDeep{};  // what reads the braces goes as deep\n",
-   "new": "        ++depth;\n"
+   "old": "    if (opened.height > BCIR_AF_MAX_DEPTH) throw TooDeep{};  // what reads the braces goes as deep\n",
+   "new": ""
   },
   {
    "label": "AP49 the braces of EXPORTS and IMPORTS lost",
@@ -699,7 +692,7 @@
    "label": "AP51 a dummy that hides a class, read as the class",
    "expects": "test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    dummies_ = dummies;\n",
+   "old": "    hidden_ = std::pmr::unordered_set<std::string_view>(dummies.begin(), dummies.end(), 0, m_);\n",
    "new": "    static_cast<void>(dummies);\n"
   },
   {
@@ -855,6 +848,20 @@
    "path": "runtime/cpp/bcir_asn1_print.hpp",
    "old": "bool keep = part->t == T::CUnion || (c->t == T::CInter && part->t == T::CInter);",
    "new": "bool keep = part->t == T::CUnion;"
+  },
+  {
+   "label": "CS-69 braces within one another to any depth",
+   "expects": "test_the_depth_bound_is_declared_where_it_falls",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (opened.height > BCIR_AF_MAX_DEPTH) throw TooDeep{};  // what reads the braces goes as deep\n",
+   "new": ""
+  },
+  {
+   "label": "CS-70 an addition's number below one before it",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    } else if (ascending && counts(number) && cmp_digits(*number, next) >= 0) {\n",
+   "new": "    } else if (ascending && counts(number)) {\n"
   }
  ]
 }

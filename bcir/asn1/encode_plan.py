@@ -2,7 +2,7 @@
 
 #682 established, against the oracle's own encoders, that a **schema-free** encode column is
 not the decode column's mirror: `encode_der` takes a value and no type, and every other
-encoder takes the type first, because X.697 §22.2 puts member *identifiers* in a JER document
+encoder takes the type first, because X.697 §27.3.2 puts member *identifiers* in a JER document
 and an identifier exists only in the schema. So a schema-free harness would yield a two-row
 table with JER missing — an unfinished implementation, not the law it is.
 
@@ -64,7 +64,6 @@ from .constraints import (
     root_value_bounds,
     type_alphabet,
 )
-from .pdv import refuse_pdv
 from .schema import Asn1Type, Choice, Primitive, Reference, Sequence, SequenceOf
 from .tags import Asn1Error, TagClass, Universal
 
@@ -229,8 +228,7 @@ class EncodeNode:
     #: The enumeration ROOT as `(identifier, number)` pairs, in source order. **Both halves
     #: are load-bearing and to different rules.** X.690 §8.4 and X.696 §11 encode the
     #: *number*, which the value stream already carries. X.697 §22.2 encodes the
-    #: *identifier* — "the identifier of the chosen enumeration item" — and says so
-    #: explicitly because it cannot be derived from the number. X.691 §14.1 encodes neither:
+    #: *identifier*, which cannot be derived from the number. X.691 §14.1 encodes neither:
     #: it encodes the value's INDEX into the root sorted ascending. One field, three
     #: readings, and a plan that carried only names could not serve the third.
     enumeration: tuple[tuple[str, int], ...] = ()
@@ -437,11 +435,6 @@ def _compile_untagged(kind: Asn1Type, path: str, depth: int) -> EncodeNode:
             contains=kind.contains is not None and kind.encoded_by is None,
         )
     if isinstance(kind, Sequence):
-        refuse_pdv(
-            kind,
-            f"{path}: one plan drives DER, OER, JER and PER, and the OER and JER encodings of "
-            f"{{}} are not carried here",
-        )
         return EncodeNode(
             kind="sequence",
             universal=int(Universal.SEQUENCE),
@@ -547,10 +540,10 @@ def _record_enumeration(kind: Primitive, path: str) -> tuple[tuple[str, int], ..
     """The enumeration root, refusing an ENUMERATED that has none.
 
     A bare ENUMERATED is encodable under X.690 and X.696, which read the *number* the value
-    already carries. It is NOT encodable under X.697 — §22.2 spells an enumerated value as
-    "the identifier of the chosen enumeration item", and no identifier can be derived from a
-    number — nor under X.691, whose §14.1 needs the whole root to compute an index. The
-    oracle's `encode_jer` refuses it for exactly that reason.
+    already carries. It is NOT encodable under X.697 — §22.2 spells an enumerated value as the
+    identifier of its item, and no identifier can be derived from a number — nor under X.691,
+    whose §14.1 needs the whole root to compute an index. The oracle's `encode_jer` refuses it
+    for exactly that reason.
 
     Version 3 compiled such a type happily and the JER emitter wrote the bare number: a
     document the oracle would not have produced and a JER decoder cannot map back. Refusing

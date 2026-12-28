@@ -657,7 +657,7 @@ def test_a_bracket_member_is_an_extension_addition_on_jer_array_and_canonical_xe
         assert decode_xer(encode_xer(t[name], value), t[name]) == value, name
     for name in ("AN", "PN"):
         try:
-            JerInstructions().assign(t[name], Array())
+            JerInstructions().assign(t[name], Array()).hold(t[name])
             raise AssertionError(f"{name}: ARRAY was assigned over a NULL extension component")
         except Asn1Error as error:
             assert "14.2" in str(error) and "'n' is a NULL" in str(error), (name, error)
@@ -672,30 +672,31 @@ END"""
 
 
 def test_a_bracket_member_separates_no_unwrapped_alternatives():
-    """X.697 §19.2.3 tells the object-producing alternatives of an UNWRAPPED choice apart by a
-    mandatory member name. A bracket's mandatory member is absent with its bracket, so it tells
-    nothing apart: `{"x":1}` is `U`'s `first` with its bracket absent as much as its `second`
-    without `z`, and the decoder reports the ambiguity. While `y` counted as mandatory, the
-    decoder read that object as `second` without a word, and refused `U2`'s `first` without its
-    bracket as matching nothing."""
-    from bcir.asn1.jer import JerInstructions, Unwrapped, decode_jer
+    """X.697 §19.2.3 tells the object-producing alternatives of an UNWRAPPED choice apart by a mandatory
+    member name, and has them be types with no extension marker. A bracket's mandatory member is absent with
+    its bracket, so it tells nothing apart: `{"x":1}` would be `U`'s `first` with its bracket absent as much
+    as its `second` without `z`. The names of `U2`'s two are apart, and what a later version adds to `first`
+    need not be. Neither choice is unwrapped: each of its values has the alternative's name around it."""
+    from bcir.asn1.jer import JerInstructions, Unwrapped, decode_jer, encode_jer
     from bcir.frontends.asn1 import compile_module
 
     t = compile_module(_UNWRAPPED_MODULE, "t.asn1").module.types
-    rows = (
-        ("U2", b'{"x":1}', ("first", {"x": 1})),
-        ("U2", b'{"x":1,"y":2}', ("first", {"x": 1, "y": 2})),
-        ("U2", b'{"w":3}', ("second", {"w": 3})),
-    )
-    for name, text, value in rows:
-        instructions = JerInstructions().assign(t[name], Unwrapped())
-        assert decode_jer(text, t[name], instructions=instructions) == value, (name, text)
-    unwrapped = JerInstructions().assign(t["U"], Unwrapped())
-    try:
-        got = decode_jer(b'{"x":1}', t["U"], instructions=unwrapped)
-        raise AssertionError(f"U: an object both alternatives read was decoded as {got}")
-    except Asn1Error as error:
-        assert "19.2.3" in str(error) and "['first', 'second']" in str(error), error
+    for name in ("U", "U2"):
+        unwrapped = JerInstructions().assign(t[name], Unwrapped())
+        for asked, given in (
+            (encode_jer, (t[name], ("first", {"x": 1}))),
+            (decode_jer, ("{}", t[name])),
+        ):
+            try:
+                got = asked(*given, instructions=unwrapped)
+                raise AssertionError(
+                    f"{name}: UNWRAPPED with an extensible alternative was taken: {got}"
+                )
+            except Asn1Error as error:
+                assert "'first' of" in str(error) and "with an extension marker" in str(error), (
+                    error
+                )
+        assert encode_jer(t[name], ("first", {"x": 1})) == b'{"first":{"x":1}}'
 
 
 _MANDATORY_ADDITIONS = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN

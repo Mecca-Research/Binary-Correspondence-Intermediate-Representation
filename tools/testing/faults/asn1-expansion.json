@@ -1,0 +1,654 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_expansion:test_what_the_definitions_of_a_module_stand_for",
+  "bcir.tests.test_asn1_expansion:test_what_has_to_wait_is_counted_once",
+  "bcir.tests.test_asn1_expansion:test_what_is_only_looked_at_is_held_to_the_bound_too",
+  "bcir.tests.test_asn1_expansion:test_what_is_read_for_a_module_counts_for_that_module",
+  "bcir.tests.test_asn1_expansion:test_the_bound_is_what_the_front_end_says_it_is",
+  "bcir.tests.test_asn1_expansion:test_it_is_as_much_in_every_order",
+  "bcir.tests.test_asn1_expansion:test_what_is_made_once_is_known_by_a_few_characters",
+  "bcir.tests.test_asn1_expansion:test_a_name_is_of_at_most_1024_characters",
+  "bcir.tests.test_asn1_expansion:test_what_is_taken_of_a_module_read_before_is_read_once"
+ ],
+ "faults": [
+  {
+   "label": "EX-1 a type of the notation not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(1)\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "EX-2 the parts of a value not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(_weight_of_a_value(value))\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "EX-3 the constraint of a type not counted again where it is constrained further",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._weigh(before)  # what each is applied to is a type too (X.680 50.8)\n",
+   "new": ""
+  },
+  {
+   "label": "EX-4 the elements of a constraint not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._weigh(closed)\n",
+   "new": ""
+  },
+  {
+   "label": "EX-5 what a constraint's values are looked up in not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._spend(parent.look_ups * sum(map(_weight_of_a_value, values)))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-6 the constraint of a contained subtype not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._weigh(constraint)\n            held = {id(made)",
+   "new": "            held = {id(made)"
+  },
+  {
+   "label": "EX-7 the components an inner type constraint goes through not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(len(parts))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-8 the components that COMPONENTS OF includes not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._spend(len(included))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-9 an object identifier value that begins another not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif isinstance(defined, Oid) and not (relative or at):\n                self._spend(_weight_of_a_value(defined))\n",
+   "new": "            elif isinstance(defined, Oid) and not (relative or at):\n"
+  },
+  {
+   "label": "EX-10 a relative object identifier value in another not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif isinstance(defined, RelativeOid) and (relative or len(arcs) > 1):\n                self._spend(_weight_of_a_value(defined))\n",
+   "new": "            elif isinstance(defined, RelativeOid) and (relative or len(arcs) > 1):\n"
+  },
+  {
+   "label": "EX-11 the numbers a type names not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(len(node.named) + len(node.extension_named))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-12 the items of an enumeration's additions not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(len(node.named) + len(node.extension_named))\n",
+   "new": "        self._spend(len(node.named))\n"
+  },
+  {
+   "label": "EX-13 the tags of a type not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._weigh(tagged)\n",
+   "new": ""
+  },
+  {
+   "label": "EX-14 the objects of a set in a set not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._spend(len(_objects_in(held)))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-15 the identifier fields that objects are held to not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(len(objects) * max(len(cls.unique) - 1, 0))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-16 the first identifier field counted, which every object is looked up by anyway",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(len(objects) * max(len(cls.unique) - 1, 0))\n",
+   "new": "        self._spend(len(objects) * len(cls.unique))\n"
+  },
+  {
+   "label": "EX-17 the objects at a link not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._spend(sum(len(_objects_in(cell)) for cell in cells))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-18 the objects taken from objects not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(sum(len(_objects_in(cell)) for cell in cells))\n        for obj in (",
+   "new": "        for obj in ("
+  },
+  {
+   "label": "EX-19 the cells of a table not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(asked + sum(map(len, filled)))\n",
+   "new": "        self._spend(asked)\n"
+  },
+  {
+   "label": "EX-20 what the rows of a table are made from not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(asked + sum(map(len, filled)))\n",
+   "new": "        self._spend(sum(map(len, filled)))\n"
+  },
+  {
+   "label": "EX-21 a column asked for that an object does not have not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            asked += 1 + len(names) + len(links)\n",
+   "new": "            asked += 1 + len(names)\n"
+  },
+  {
+   "label": "EX-22 the fields of an object not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(len(cls.fields))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-23 the components that a value is held to not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._spend(len(components))\n",
+   "new": ""
+  },
+  {
+   "label": "EX-24 the look-ups of one column's cells in another not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._spend(_look_ups(known) * _look_ups(cells))\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "EX-25 the cells of a column held to another counted as one look-up each",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return sum(cell.look_ups if isinstance(cell, _constraints.Constraint) else 1 for cell in cells)",
+   "new": "return len(cells)"
+  },
+  {
+   "label": "EX-26 an inner type constraint is as much as what it says of its parts",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            weight = 1 + sum(1 + _weight(part, known) for part in parts)\n",
+   "new": "            weight = 1 + sum(_weight(part, known) for part in parts)\n"
+  },
+  {
+   "label": "EX-27 what an inner type constraint says of a part not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            weight = 1 + sum(1 + _weight(part, known) for part in parts)\n",
+   "new": "            weight = 1 + len(parts)\n"
+  },
+  {
+   "label": "EX-28 a value in a constraint is one element whatever it is",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _weight_of_a_value(constraint.value)\n",
+   "new": "        return 1\n"
+  },
+  {
+   "label": "EX-29 the digits of a range's ends not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return 1 + sum(_digits(end) for end in ends if end is not None)\n",
+   "new": "        return 1\n"
+  },
+  {
+   "label": "EX-30 the cells of a constraint taken from objects are one element each",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            _weight(cell, known)\n            if isinstance(cell, _constraints.Constraint)\n            else _weight_of_a_value(cell)\n",
+   "new": "            1\n"
+  },
+  {
+   "label": "EX-31 a constraint kept as its text is one element whatever it says",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return 1 + len(constraint.text)\n",
+   "new": "        return 1\n"
+  },
+  {
+   "label": "EX-32 the arcs of ENCODED BY not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return 1 + len(constraint.encoded_by or ())\n",
+   "new": "        return 1\n"
+  },
+  {
+   "label": "EX-33 a union and an intersection are as much as their parts",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return 1 + sum(_weight(part, known) for part in _constraints.parts_of(constraint))\n",
+   "new": "    return sum(_weight(part, known) for part in _constraints.parts_of(constraint))\n"
+  },
+  {
+   "label": "EX-34 the parts of a union not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return 1 + sum(_weight(part, known) for part in _constraints.parts_of(constraint))\n",
+   "new": "    return 1\n"
+  },
+  {
+   "label": "EX-35 a tag is one whatever it is over",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return 1 + sum(explicit for kind in kinds for _, _, explicit in kind.tags)\n",
+   "new": "    return 1\n"
+  },
+  {
+   "label": "EX-36 the tags that an IMPLICIT one took the place of counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return 1 + sum(explicit for kind in kinds for _, _, explicit in kind.tags)\n",
+   "new": "    return 1 + sum(len(kind.tags) for kind in kinds)\n"
+  },
+  {
+   "label": "EX-37 the tags of what a reference stands for not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    while isinstance(kind, Reference):\n        kind = kind.resolved()\n        yield kind\n\n\ndef _weight_of",
+   "new": "    return\n\n\ndef _weight_of"
+  },
+  {
+   "label": "EX-38 the components of a value are one each",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return 1 + sum(map(_weight_of_a_value, value.values()))\n",
+   "new": "        return 1 + len(value)\n"
+  },
+  {
+   "label": "EX-39 the characters of a string not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return 1 + len(value)\n    if isinstance(value, (list, tuple))",
+   "new": "        return 1\n    if isinstance(value, (list, tuple))"
+  },
+  {
+   "label": "EX-40 the elements of a list are one each",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return 1 + sum(map(_weight_of_a_value, value))\n",
+   "new": "        return 1 + len(value)\n"
+  },
+  {
+   "label": "EX-41 the octets of a bit string not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return 1 + (len(value.octets) if isinstance(value, BitString) else _digits(value))\n",
+   "new": "    return 1 + (0 if isinstance(value, BitString) else _digits(value))\n"
+  },
+  {
+   "label": "EX-42 the digits of a number not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return digits if digits > 18 else 0\n",
+   "new": "    return 0\n"
+  },
+  {
+   "label": "EX-43 the digits of a real number not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        digits = len(number.as_tuple().digits)\n",
+   "new": "        digits = 0\n"
+  },
+  {
+   "label": "EX-44 a number of 18 digits counted by them",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return digits if digits > 18 else 0\n",
+   "new": "    return digits if digits > 17 else 0\n"
+  },
+  {
+   "label": "EX-45 a number of 19 digits is one like any other",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return digits if digits > 18 else 0\n",
+   "new": "    return digits if digits > 19 else 0\n"
+  },
+  {
+   "label": "EX-46 the least number of 19 digits is no long one",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    elif type(number) is int and not -_LONG < number < _LONG:\n",
+   "new": "    elif type(number) is int and not -_LONG <= number <= _LONG:\n"
+  },
+  {
+   "label": "EX-47 what waited counted at what was there of it",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    self._spend(there_now - weight)\n",
+   "new": "                    del there_now, weight\n"
+  },
+  {
+   "label": "EX-48 a constraint with an inner type constraint not counted again in the end",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if known or isinstance(held, Reference):  # with",
+   "new": "        if isinstance(held, Reference):  # with"
+  },
+  {
+   "label": "EX-49 a tagged reference not counted again in the end",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if known or isinstance(held, Reference):  # with",
+   "new": "        if known:  # with"
+  },
+  {
+   "label": "EX-50 what has to wait counted, and once more when it is read again",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            kept = False  # and nothing else is read again: not what is refused, passed over or left out\n",
+   "new": ""
+  },
+  {
+   "label": "EX-51 what is refused, passed over or left out not counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        except _Wait:\n            kept = False  # and nothing else is",
+   "new": "        except BaseException:\n            kept = False  # and nothing else is"
+  },
+  {
+   "label": "EX-52 what is only looked at counted as if it were read",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                with self._counted(again=True):\n",
+   "new": "                with self._counted():\n"
+  },
+  {
+   "label": "EX-53 what is only looked at held to no bound",
+   "expects": "test_what_is_only_looked_at_is_held_to_the_bound_too",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if count.again:\n                return count.amounts[whose]\n",
+   "new": "            if count.again:\n                return 0\n"
+  },
+  {
+   "label": "EX-54 what a reading adds after it ended not handed on to what it is part of",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        while count.kept and count.part_of is not None:\n",
+   "new": "        while False:\n"
+  },
+  {
+   "label": "EX-55 what is counted for a reading that was given up kept",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if count.kept is not False:\n            count.amounts",
+   "new": "        if True:\n            count.amounts"
+  },
+  {
+   "label": "EX-56 what a reading counted not handed on to what it is part of",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if kept:\n                    self.part_of.add(whose, amount)\n",
+   "new": ""
+  },
+  {
+   "label": "EX-57 a weight counted again in the end for what was given up",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if count.counts():\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "EX-58 what is part of a reading that was given up counted",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        while count is not None and count.kept is not False:\n            count = count.part_of\n        return count is None\n",
+   "new": "        return count.kept is not False\n"
+  },
+  {
+   "label": "EX-59 a thing read once counted as a part of what asks first",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with self._counted(unit.part_of), self._asking(unit.whose), anew():\n",
+   "new": "            with self._counted(self._shared.count), self._asking(unit.whose), anew():\n"
+  },
+  {
+   "label": "EX-60 a thing read once counted by nothing of its own",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with self._counted(unit.part_of), self._asking(unit.whose), anew():\n",
+   "new": "            with self._asking(unit.whose), anew():\n"
+  },
+  {
+   "label": "EX-61 what is put off not a part of what it is put off by",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        unit.read, unit.part_of = read, self._shared.count\n",
+   "new": "        unit.read = read\n"
+  },
+  {
+   "label": "EX-62 the actuals of an instance counted with what refers to it",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        with self._counted():\n            bindings = self._bound(owner, template, node, label)\n",
+   "new": "        bindings = self._bound(owner, template, node, label)\n"
+  },
+  {
+   "label": "EX-63 an object set written in place counted with what it is for",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                with self._counted():\n                    held = self._objects_of(node.spec, cls, cls.name, label)\n",
+   "new": "                held = self._objects_of(node.spec, cls, cls.name, label)\n"
+  },
+  {
+   "label": "EX-64 a setting counted with what asks for it first",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    with self._counted():\n                        kind = self._type_field(obj, f, where)\n                        made[where] = owner._read_as(f, node, kind, where)\n",
+   "new": "                    kind = self._type_field(obj, f, where)\n                    made[where] = owner._read_as(f, node, kind, where)\n"
+  },
+  {
+   "label": "EX-65 a type that is an actual counted with what asks for it first",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with self._counted():\n                built = owner._type(node, label)\n                tag = actual.tag and (*actual.tag[:2], owner._explicit(mode, built, node))\n",
+   "new": "            built = owner._type(node, label)\n            tag = actual.tag and (*actual.tag[:2], owner._explicit(mode, built, node))\n"
+  },
+  {
+   "label": "EX-66 everything counted for the module that reads it",
+   "expects": "test_what_is_read_for_a_module_counts_for_that_module",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        whose = self._shared.whose or self\n        if self._shared.count.add",
+   "new": "        whose = self\n        if self._shared.count.add"
+  },
+  {
+   "label": "EX-67 the bound one more than it says",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if self._shared.count.add(whose, amount) > _MAX_EXPANSION:\n",
+   "new": "        if self._shared.count.add(whose, amount) > _MAX_EXPANSION + 1:\n"
+  },
+  {
+   "label": "EX-68 a module at the bound refused",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if self._shared.count.add(whose, amount) > _MAX_EXPANSION:\n",
+   "new": "        if self._shared.count.add(whose, amount) >= _MAX_EXPANSION:\n"
+  },
+  {
+   "label": "EX-69 twice the bound",
+   "expects": "test_the_bound_is_what_the_front_end_says_it_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "_MAX_EXPANSION = 1 << 19\n",
+   "new": "_MAX_EXPANSION = 1 << 20\n"
+  },
+  {
+   "label": "EX-70 references with the same actuals written each read for itself",
+   "expects": "test_what_has_to_wait_is_counted_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            known = self._written_instances.get(written)\n",
+   "new": "            known = None\n"
+  },
+  {
+   "label": "EX-71 a type that is an actual read for each reference that has it",
+   "expects": "test_it_is_as_much_in_every_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if key not in self._type_actuals:\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "EX-72 what an object says read for each object",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        content = f\"{name} {obj.key}\"\n",
+   "new": "        content = f\"{name} {obj.key} {id(obj)}\"\n"
+  },
+  {
+   "label": "EX-73 the setting of one object taken for another's",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        content = f\"{name} {obj.key}\"\n",
+   "new": "        content = f\"{name}\"\n"
+  },
+  {
+   "label": "EX-74 a setting that is none left for what says the same",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                del self._shared.fields[content]  # it has another setting now, or none\n",
+   "new": ""
+  },
+  {
+   "label": "EX-75 a table with linked columns made for each use",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        wide = self._shared.wide.get((held.key, chains))\n",
+   "new": "        wide = None\n"
+  },
+  {
+   "label": "EX-76 a table with linked columns kept by its set's columns alone",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        wide = self._shared.wide.get((held.key, chains))\n        if wide is None:\n            wide = self._shared.wide[held.key, chains] = ",
+   "new": "        wide = self._shared.wide.get(chains)\n        if wide is None:\n            wide = self._shared.wide[chains] = "
+  },
+  {
+   "label": "EX-77 the key of an instance as long as what it is made of",
+   "expects": "test_what_is_made_once_is_known_by_a_few_characters",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return key if len(key) <= 64 else hashlib.sha256(key.encode(\"utf-8\")).hexdigest()\n",
+   "new": "    return key\n"
+  },
+  {
+   "label": "EX-78 a value looked up in an intersection once",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return sum(part.look_ups for part in self.parts)\n",
+   "new": "        return 1\n"
+  },
+  {
+   "label": "EX-79 a value looked up in what is excluded for nothing",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return sum(part.look_ups for part in (self.base, self._left_out) if part is not None)\n",
+   "new": "        return 1\n"
+  },
+  {
+   "label": "EX-80 a size looked up once",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return size is not None and self.inner.permits(size)\n\n    @property\n    def look_ups(self) -> int:\n        return self.inner.look_ups\n",
+   "new": "        return size is not None and self.inner.permits(size)\n\n    @property\n    def look_ups(self) -> int:\n        return 1\n"
+  },
+  {
+   "label": "EX-81 the end of a type's characters one short",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/asn1/values.py",
+   "old": "            ranges.append((low, after - 1))\n",
+   "new": "            ranges.append((low, after - 2))\n"
+  },
+  {
+   "label": "EX-82 a brace closed by the first that closes one",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                    self._closed[within.pop()] = at\n",
+   "new": "                    self._closed[within.pop(0)] = at\n"
+  },
+  {
+   "label": "EX-83 a name of any length read",
+   "expects": "test_a_name_is_of_at_most_1024_characters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "        if len(text) > MAX_NAME:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "EX-84 a name as long as the longest refused",
+   "expects": "test_a_name_is_of_at_most_1024_characters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "        if len(text) > MAX_NAME:\n",
+   "new": "        if len(text) >= MAX_NAME:\n"
+  },
+  {
+   "label": "EX-85 a name of 2048 characters read",
+   "expects": "test_a_name_is_of_at_most_1024_characters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "MAX_NAME = 1024\n",
+   "new": "MAX_NAME = 2048\n"
+  },
+  {
+   "label": "EX-86 a lowerer of a module lowered already for each way that leads to it",
+   "expects": "test_what_is_taken_of_a_module_read_before_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        children = self.lowered_for._children\n",
+   "new": "        children = self._children\n"
+  },
+  {
+   "label": "EX-87 a lowerer of a module lowered already for each name read of it",
+   "expects": "test_what_is_taken_of_a_module_read_before_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if id(module) not in children:\n",
+   "new": "        if children is not None:\n"
+  },
+  {
+   "label": "EX-88 the types of a module lowered already built again",
+   "expects": "test_what_is_taken_of_a_module_read_before_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            child.lowered_for, child.types = self.lowered_for, module.module.types\n",
+   "new": "            child.lowered_for = self.lowered_for\n"
+  },
+  {
+   "label": "EX-89 of the modules a name is passed on by the first alone known to have it",
+   "expects": "test_what_is_taken_of_a_module_read_before_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for index in way:\n            index.makers[name] = module\n        return module\n",
+   "new": "        for index in way[:1]:\n            index.makers[name] = module\n        return module\n"
+  },
+  {
+   "label": "EX-90 what makes a name sought no more once the group it is in is run",
+   "expects": "test_what_is_taken_of_a_module_read_before_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        module.index.makers.clear()\n",
+   "new": ""
+  },
+  {
+   "label": "EX-91 a module's size said before the others of its group are read",
+   "expects": "test_what_is_read_for_a_module_counts_for_that_module",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        module.size = lowerer.size\n",
+   "new": ""
+  }
+ ]
+}

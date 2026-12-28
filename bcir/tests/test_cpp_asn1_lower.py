@@ -47,6 +47,7 @@ from bcir.frontends.asn1 import corpus as asn1_corpus
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
+from bcir.tests import asn1_expansion_fixtures as ef
 from bcir.tests import asn1_front_fixtures as fx
 from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests import asn1_order_gen as og
@@ -98,14 +99,71 @@ _OK, _SYNTAX, _DEPTH = 0, 1, 4
 _BUILT: dict[str, str] = {}
 
 
-def _build() -> str | None:
-    """`test_asn1_lower` built as the gate builds it, or None without the compilers or a source checkout. One build per
-    process for the same sources (the key is their octets, so a fault the red sweep injects is built afresh)."""
+#: How many functions the C++ front end calls to read the modules of each FILE..., which stand there with a form feed
+#: between them, and how much it says they stand for together. The compiler has each function report that it is entered;
+#: this one's own do not.
+_COUNTER = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "bcir_asn1_lower.h"
+#define QUIET __attribute__((no_instrument_function))
+static unsigned long long calls;
+static char text[1 << 20], out[1 << 24];
+static bcir_asn1_module set[512];
+QUIET void __cyg_profile_func_enter(void *function, void *from) { (void)function, (void)from, ++calls; }
+QUIET void __cyg_profile_func_exit(void *function, void *from) { (void)function, (void)from; }
+int main(int count, char **files) {
+  for (int k = 1; k < count; ++k) {
+    FILE *file = fopen(files[k], "rb");
+    size_t len = 0, octets = file ? fread(text, 1, sizeof text, file) : 0;
+    if (!file || fclose(file)) return 1;
+    size_t many = 0, read = 0;
+    for (char *at = text, *next; at < text + octets; at = next + 1) {
+      next = memchr(at, '\f', octets - (size_t)(at - text));
+      if (!next) next = text + octets;
+      if (many == sizeof set / sizeof *set) return 1;
+      set[many++] = (bcir_asn1_module){"s", 1, at, strcspn(at, " "), at, (size_t)(next - at)};
+    }
+    calls = 0;
+    bcir_af_status s = bcir_asn1_census(set, many, NULL, 0, BCIR_AL_INVENTORY | BCIR_AL_ABSENT, NULL, out, sizeof out - 1, &len);
+    unsigned long long made = calls;
+    out[s == BCIR_AF_OK ? len : 0] = 0;
+    long long size = 0;
+    for (const char *each = out; (each = strstr(each, "\nN ")); ++read) size += strtoll(each += 3, NULL, 10);
+    printf("%llu %lld\n", made, read == many ? size : -1);
+  }
+  return 0;
+}
+"""
+
+
+def _reports_calls() -> tuple[str, ...]:
+    """The options with which a build has each function report that it is entered; `BCIR_AL_LONG_PART`, past which the
+    inventory gives a part by its digest, is low, so that this begins with a module of a few parts already."""
+    said = subprocess.run([_CXX, "--version"], capture_output=True, text=True, timeout=60).stdout
+    each = "-finstrument-functions-after-inlining" if "clang" in said else "-finstrument-functions"
+    return "-std=c++23", "-O0", each, "-DBCIR_AL_LONG_PART=64"
+
+
+def _compile(argv: list[str], what: str) -> None:
+    try:
+        built = subprocess.run(argv, capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AssertionError(f"{what} did not build: {exc}") from exc
+    assert built.returncode == 0, f"{what} did not build:\n{built.stderr[-3000:]}"
+
+
+def _build(counting: bool = False) -> str | None:
+    """`test_asn1_lower` built as the gate builds it or, `counting`, the front end under `_COUNTER`; None without the
+    compilers or a source checkout. One build per process for the same sources (the key is their octets, so a fault the
+    red sweep injects is built afresh)."""
     from bcir.tests.run_all import _is_source_checkout
 
     if _CXX is None or _CC is None or not _is_source_checkout():
         return None
-    key = hashlib.sha256(" ".join((_CXX, _CC, *_FLAGS)).encode())
+    flags = _reports_calls() if counting else _FLAGS
+    key = hashlib.sha256(" ".join((_CXX, _CC, *flags)).encode())
     for path in (
         *_INPUTS,
         *(os.path.join(_CPP, s) for s in _SOURCES),
@@ -118,22 +176,20 @@ def _build() -> str | None:
         return cached
     home = tempfile.mkdtemp(prefix="bcir-asn1-lower-")
     atexit.register(shutil.rmtree, home, True)
+    sources = [os.path.join(_C, source) for source in _C_SOURCES]
+    if counting:
+        sources.append(os.path.join(home, "counter.c"))
+        with open(sources[-1], "w", encoding="ascii", newline="\n") as fh:
+            fh.write(_COUNTER)
     objects = []
-    for source in _C_SOURCES:
-        obj = os.path.join(home, source + ".o")
-        argv = [_CC, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", _C, "-c"]
-        argv += [os.path.join(_C, source), "-o", obj]
-        built = subprocess.run(argv, capture_output=True, text=True, timeout=600)
-        assert built.returncode == 0, f"{source} did not build:\n{built.stderr[-3000:]}"
-        objects.append(obj)
-    exe = os.path.join(home, "test_asn1_lower" + (".exe" if os.name == "nt" else ""))
-    argv = [_CXX, *_FLAGS, "-I", _C, "-I", _CPP]
-    argv += [os.path.join(_CPP, s) for s in _SOURCES] + objects + ["-o", exe]
-    try:
-        built = subprocess.run(argv, capture_output=True, text=True, timeout=900)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AssertionError(f"test_asn1_lower did not build: {exc}") from exc
-    assert built.returncode == 0, f"test_asn1_lower did not build:\n{built.stderr[-3000:]}"
+    for source in sources:
+        objects.append(os.path.join(home, os.path.basename(source) + ".o"))
+        argv = [_CC, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", _C, "-I", _CPP, "-c"]
+        _compile([*argv, source, "-o", objects[-1]], source)
+    name = "counter" if counting else "test_asn1_lower"
+    exe = os.path.join(home, name + (".exe" if os.name == "nt" else ""))
+    units = [os.path.join(_CPP, s) for s in (_SOURCES[1:] if counting else _SOURCES)]
+    _compile([_CXX, *flags, "-I", _C, "-I", _CPP, *units, *objects, "-o", exe], name)
     _BUILT[key.hexdigest()] = exe
     return exe
 
@@ -145,17 +201,18 @@ def _hex(text: str) -> str:
     return text.encode("utf-8").hex() or "-"
 
 
-def _on_a_stack_of(octets: int):
-    """What a process does before it is another program, so that this one has no more of a stack; None where the host
-    does not say how much one has."""
+def _with_at_most(octets: int, of: str):
+    """What a process does before it is another program, so that this one has no more `of` a "STACK", or of memory all in
+    all ("AS"); None where the host does not say how much one has."""
     try:
         import resource
     except ImportError:
         return None
-    _soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    limit = getattr(resource, f"RLIMIT_{of}")
+    _soft, hard = resource.getrlimit(limit)
     if hard != resource.RLIM_INFINITY and hard < octets:
         return None
-    return functools.partial(resource.setrlimit, resource.RLIMIT_STACK, (octets, hard))
+    return functools.partial(resource.setrlimit, limit, (octets, hard))
 
 
 def _run(exe: str, lines: list[str], before=None) -> list[tuple[int, str]]:
@@ -190,38 +247,31 @@ def _census_line(modules: list, order: list[str] | None, absent: bool = False) -
     return " ".join(parts)
 
 
-def _parse(text: str) -> tuple[dict, dict]:
+def _parse(text: str) -> tuple[dict, dict[str, list[str]]]:
+    """Each module's row, and the lines under it."""
     rows: dict = {}
-    inventories: dict = {}
-    key = None
-    for line in text.split("\n"):
+    under: dict[str, list[str]] = {}
+    for line in text.split("\n")[:-1]:
         if line.startswith("M "):
             key, row = line[2:].split(" ", 1)
             key = json.loads(key)
-            rows[key] = json.loads(row)
-            inventories[key] = []
-        elif line.startswith("I "):
-            inventories[key].append(line[2:])
-    return rows, inventories
+            rows[key], under[key] = json.loads(row), []
+        else:
+            under[key].append(line)
+    return rows, under
 
 
 def _oracle(
     modules: list, order: list[str] | None, absent: bool = False
 ) -> tuple[dict, dict[str, list[str]]]:
-    """`census(modules, order)`, and every compiled module's `type_inventory` by its digest."""
-    inventories: dict[str, list[str]] = {}
-    digest = asn1_corpus.inventory_digest
-
-    def hook(lowered):
-        got = digest(lowered)
-        inventories[got] = list(asn1_corpus.type_inventory(lowered))
-        return got
-
-    asn1_corpus.inventory_digest = hook
-    try:
-        return asn1_corpus.census(modules, order, absent=absent), inventories
-    finally:
-        asn1_corpus.inventory_digest = digest
+    """`census(modules, order)`, and what stands under a compiled module's row and no other: how much its definitions
+    stand for, and its `type_inventory`."""
+    lowered: dict = {}
+    rows = asn1_corpus.census(modules, order, lowered, absent)
+    return rows, {
+        key: [f"N {made.size}", *(f"I {line}" for line in asn1_corpus.type_inventory(made))]
+        for key, made in lowered.items()
+    }
 
 
 def _spent(rows: dict) -> bool:
@@ -239,13 +289,13 @@ def _parity(
     got = _run(exe, [_census_line(mods, order, absent) for mods, order in cases])
     seen: dict[str, int] = {}
     for (mods, order), (status, text) in zip(cases, got):
-        want, inventories = _oracle(mods, order, absent)
+        want, below = _oracle(mods, order, absent)
         if status == _DEPTH and _spent(
             want
         ):  # past Python's stack: the ABI's own bound refuses the call whole
             continue
         assert status == _OK, (status, [m.key for m in mods])
-        rows, cxx_inventories = _parse(text)
+        rows, under = _parse(text)
         assert list(rows) == list(want), (
             list(rows),
             list(want),
@@ -253,14 +303,9 @@ def _parity(
         for key, row in want.items():
             seen[row["status"]] = seen.get(row["status"], 0) + 1
             mine = rows[key]
-            # an inventory is written under a compiled row and no other: a module refused after it lowered (its
-            # sibling's refusal) carries none
-            assert bool(cxx_inventories[key]) == (
-                mine["status"] == "compiled" and mine["types"] > 0
-            ), key
-            if mine == row and cxx_inventories[key] == inventories.get(row.get("digest"), []):
+            if mine == row and under[key] == below.get(key, []):
                 continue
-            lines = zip(cxx_inventories[key], inventories.get(row.get("digest"), []))
+            lines = itertools.zip_longest(under[key], below.get(key, []), fillvalue="nothing")
             apart = next(
                 (f"\n  C++    {a[:600]}\n  oracle {b[:600]}" for a, b in lines if a != b), ""
             )
@@ -869,7 +914,7 @@ def test_the_depth_bound_is_declared_where_it_falls():
         far[form] = _single("M", _written_within(form, depth))
     lines, stack = [_census_line(*each) for each in far.values()], None
     if platform.machine().lower() in ("x86_64", "amd64"):
-        stack = _on_a_stack_of(2 << 20)  # as bcir_asn1_lower.h declares
+        stack = _with_at_most(2 << 20, "STACK")  # as bcir_asn1_lower.h declares
     for form, (status, _) in zip(far, _run(exe, lines, stack)):
         assert status == _DEPTH, form
     for (
@@ -877,6 +922,102 @@ def test_the_depth_bound_is_declared_where_it_falls():
         each,
     ) in far.items():  # the oracle's census: a crash row, its interpreter's stack spent
         assert _spent(asn1_corpus.census(*each)), form
+
+
+def test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does():
+    """`asn1_expansion_fixtures`: each thing that is counted, what is written in two places or in two ways in some orders,
+    what has to wait in every order, what doubles, and what is long; and the number under a module's row is the oracle's
+    for each."""
+    exe = _build()
+    if exe is None:
+        return
+    lines = [body.split("\n") for _, _, body in ef.SIZES]
+    texts = [ef.module(each[::turn]) for each in lines for turn in (1, -1)]
+    for doubled in (*ef.DOUBLED.values(), *ef.NAMED_TWICE.values()):
+        texts += [ef.module(doubled(depth)[::turn]) for depth in (1, 4, 7) for turn in (1, -1)]
+    seen = _parity(exe, [_single("M", text) for text in texts])
+    assert seen == {"compiled": len(texts)}, seen
+    forms = [
+        text(12) for text in ef.wide().values()
+    ]  # one of them imports from a module that is not there
+    seen = _parity(exe, [_single("M", text) for text in forms], absent=True)
+    assert seen == {"compiled": len(forms)}, seen
+    sets = [modules for what in ef.ORDERS for modules in ef.in_orders(what, 6)]
+    sets += [modules for orders in ef.waiting().values() for modules in orders]
+    for modules in (*ef.TOGETHER.values(), *ef.TAKEN.values()):
+        texts = [(name, ef.module(lines, name)) for name, (_, lines) in modules.items()]
+        sets += [texts, texts[::-1]]
+    sets += [[("M", text)] for text in ef.with_a_part_near(asn1_corpus._LONG_PART)]
+    sets += [
+        [(text.split()[0], text) for text in form(3)]
+        for form in (*ef.LIBRARIES.values(), *ef.SETS.values())
+    ]
+    cases = [([asn1_corpus.Module("s", *each) for each in modules], None) for modules in sets]
+    seen = _parity(exe, cases)
+    assert seen == {"compiled": sum(map(len, sets))}, seen
+
+
+def test_the_cpp_census_refuses_what_stands_for_more_than_the_bound():
+    """At the bound itself, and at one more; and two dozen definitions that have the next one twice, each form of them in
+    two orders, and what is only looked at of so many, all in the oracle's words, which `test_asn1_expansion` has it say of
+    each at a lower bound. None of it takes the memory that what they stand for would."""
+    exe = _build()
+    if exe is None:
+        return
+    at, past = (_single("M", ef.standing_for(2**19 + more)) for more in (0, 1))
+    assert _parity(exe, [at, past]) == {"compiled": 1, "refused": 1}
+    cases = [
+        _single("M", ef.module(lines(24)[::turn]))
+        for lines in ef.DOUBLED.values()
+        for turn in (1, -1)
+    ]
+    cases.append(_single("M", ef.module(ef.looked_at(24))))
+    want, _ = _oracle(*past)
+    memory = _with_at_most(2 << 30, "AS")
+    for (status, text), (modules, _) in zip(
+        _run(exe, [_census_line(*each) for each in cases], memory), cases
+    ):
+        assert status == _OK and _parse(text)[0] == want, modules[0].text[:600]
+
+
+def test_the_cpp_census_reads_a_name_of_at_most_1024_characters():
+    exe = _build()
+    if exe is None:
+        return
+    named = [each for length in (1024, 1025) for each in ef.with_a_name_of(length)]
+    seen = _parity(exe, [_single(name, text) for _what, name, text, _where in named])
+    assert seen == {"compiled": len(named) // 2, "refused": len(named) // 2}, seen
+
+
+def test_the_cpp_census_reads_long_definitions_in_proportion():
+    """Each form of `asn1_expansion_fixtures.wide` with 32, 64 and 128 parts, and as many modules that take a definition
+    each from a library or pass a name on: from the second to the third it takes twice as many more calls as from the
+    first to the second, but for what is counted as more. Of what is not counted as more no form comes to 2.4 times, and
+    those that ask a constraint of each value of a long one take some 3,500 calls for each question that is counted, most
+    of them of the arithmetic on numbers of any length."""
+    exe = _build(counting=True)
+    if exe is None:
+        return
+    libraries = ef.LIBRARIES | {"that are not at hand": ef.not_at_hand}
+    sets = {name: (lambda n, form=form: "\f".join(form(n))) for name, form in libraries.items()}
+    forms = ef.wide() | {f"modules: {name}": text for name, text in sets.items()}
+    with tempfile.TemporaryDirectory() as tmp:
+        files = []
+        for text in forms.values():
+            for many in (32, 64, 128):
+                files.append(os.path.join(tmp, str(len(files))))
+                with open(files[-1], "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text(many))
+        run = subprocess.run([exe, *files], capture_output=True, text=True, timeout=1800)
+    assert run.returncode == 0, (run.returncode, run.stderr[-2000:])
+    said = [tuple(map(int, line.split())) for line in run.stdout.splitlines()]
+    assert len(said) == 3 * len(forms)
+    for at, name in enumerate(forms):
+        (calls, sizes) = zip(*said[3 * at : 3 * at + 3])
+        assert min(sizes) > 0, (name, sizes)
+        first, second = calls[1] - calls[0], calls[2] - calls[1]
+        counted = sizes[2] - sizes[1] - 2 * (sizes[1] - sizes[0])
+        assert second < 2.45 * first + 5000 * counted, (name, second / first, calls, sizes)
 
 
 def test_the_cpp_contracts_hold():

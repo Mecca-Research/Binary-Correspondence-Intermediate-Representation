@@ -8,7 +8,10 @@
   "bcir.tests.test_asn1_pdv:test_a_rail_that_would_write_another_type_refuses_each_by_name",
   "bcir.tests.test_asn1_pdv:test_an_external_says_what_its_data_value_is",
   "bcir.tests.test_asn1_pdv:test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused",
-  "bcir.tests.test_asn1_pdv:test_a_component_list_on_any_other_type_says_nothing_about_its_encoding"
+  "bcir.tests.test_asn1_pdv:test_a_component_list_on_any_other_type_says_nothing_about_its_encoding",
+  "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json",
+  "bcir.tests.test_asn1_pdv:test_the_write_plan_has_the_two_that_hold_no_open_type",
+  "bcir.tests.test_asn1_pdv:test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose"
  ],
  "faults": [
   {
@@ -82,18 +85,158 @@
    "new": "        return _decode_components("
   },
   {
-   "label": "PV-13 one of the three written in JER unread",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
-   "path": "bcir/asn1/jer.py",
-   "old": "        refuse_pdv(kind, _UNBUILT)\n        return _encode_components(",
-   "new": "        return _encode_components("
+   "label": "PV-13 an EXTERNAL's data that is whole octets written in JSON as bits",
+   "expects": "test_a_value_is_the_same_one_through_json",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    if not isinstance(encoding[1], BitString) or encoding[1].bit_length % 8:\n        return None\n",
+   "new": "    if isinstance(encoding[1], BitString):\n        return None\n"
   },
   {
-   "label": "PV-14 one of the three read in JER unread",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
+   "label": "PV-14 the write plan without the two that hold no open type",
+   "expects": "test_the_write_plan_has_the_two_that_hold_no_open_type",
+   "path": "bcir/asn1/encode_plan.py",
+   "old": "    if isinstance(kind, Sequence):\n        return EncodeNode(\n",
+   "new": "    if isinstance(kind, Sequence):\n        if kind.tags:\n            raise Asn1Error(f\"{path}: the write plan has no rule for {kind.name}\")\n        return EncodeNode(\n"
+  },
+  {
+   "label": "PV-15 DER writes an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        violation = violation or _external_violation(self, value)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-16 BER and DER read an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        violation = violation or _external_violation(self, out)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-17 OER writes an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/oer.py",
+   "old": "    violation = violation or external_violation(kind, value, rule)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-18 OER reads an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/oer.py",
+   "old": "    violation = violation or external_violation(kind, out, rule)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-19 PER writes an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/per.py",
+   "old": "    violation = violation or external_violation(kind, value, rule)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-20 PER reads an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/per.py",
+   "old": "    violation = violation or external_violation(kind, out, rule)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-21 GSER writes an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/gser.py",
+   "old": "        violation = violation or _external_violation(kind, value)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-22 GSER reads an EXTERNAL with no reference",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/gser.py",
+   "old": "        violation = violation or _external_violation(kind, out)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-23 JER asks nothing of an EXTERNAL",
+   "expects": "test_an_external_says_what_its_data_value_is",
    "path": "bcir/asn1/jer.py",
-   "old": "    refuse_pdv(kind, _UNBUILT)\n    if isinstance(kind, Primitive):\n",
-   "new": "    if isinstance(kind, Primitive):\n"
+   "old": "    violation = additions_violation(kind, value, later) or external_violation(kind, value)\n",
+   "new": "    violation = additions_violation(kind, value, later)\n"
+  },
+  {
+   "label": "PV-24 DER is held to the alternative of PER",
+   "expects": "test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    if rule is not None and rule.tlv and not rule.text:\n        return None\n",
+   "new": ""
+  },
+  {
+   "label": "PV-25 PER and OER are left the choice that BER has",
+   "expects": "test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    if rule is not None and rule.tlv and not rule.text:\n",
+   "new": "    if rule is not None and not rule.text:\n"
+  },
+  {
+   "label": "PV-26 GSER is held to the alternative of PER",
+   "expects": "test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose",
+   "path": "bcir/asn1/gser.py",
+   "old": "    return external_violation(kind, value, schema.BER)\n",
+   "new": "    return external_violation(kind, value)\n"
+  },
+  {
+   "label": "PV-27 the checker holds the octets of DER to the alternative of PER",
+   "expects": "test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose",
+   "path": "bcir/asn1/admit.py",
+   "old": "            external_violation(kind, value, self.rule),\n",
+   "new": "            external_violation(kind, value),\n"
+  },
+  {
+   "label": "PV-28 the generator gives an EXTERNAL that only DER writes",
+   "expects": "test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose",
+   "path": "bcir/asn1/generate.py",
+   "old": "            broken = broken or external_violation(kind, out)  # one that every rule writes\n",
+   "new": "            broken = broken or external_violation(kind, out, self.rule)\n"
+  },
+  {
+   "label": "PV-29 generated C writes an EXTERNAL that is none by PER and OER",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        out.append(self._external_held(c, \"P_E_VALUE\"))\n",
+   "new": ""
+  },
+  {
+   "label": "PV-30 generated C reads an EXTERNAL that is none by PER and OER",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        out.append(self._external_held(c, \"P_E_MALFORMED\"))\n",
+   "new": ""
+  },
+  {
+   "label": "PV-31 generated C writes an EXTERNAL that is none by DER",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        out = [self._additions_held(c, \"P_E_VALUE\"), self._external_held(c, \"P_E_VALUE\")]\n",
+   "new": "        out = [self._additions_held(c, \"P_E_VALUE\")]\n"
+  },
+  {
+   "label": "PV-32 generated C reads an EXTERNAL that is none by DER",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        out.append(self._external_held(c, \"P_E_MALFORMED\"))\n",
+   "new": ""
+  },
+  {
+   "label": "PV-33 generated C has whole octets as bits by PER and OER",
+   "expects": "test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self.per or self.rule == COER:\n            data = f\"v->{encoding.field}\"\n",
+   "new": "        if self.per:\n            data = f\"v->{encoding.field}\"\n"
+  },
+  {
+   "label": "PV-34 generated C holds DER to the alternative of PER",
+   "expects": "test_whole_octets_are_octet_aligned_but_where_a_sender_may_choose",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self.per or self.rule == COER:\n            data = f\"v->{encoding.field}\"\n",
+   "new": "        if out:\n            data = f\"v->{encoding.field}\"\n"
   }
  ]
 }

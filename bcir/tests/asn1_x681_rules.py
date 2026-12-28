@@ -402,6 +402,12 @@ CLASSES = (
         "KLS ::= CLASS { &o KLT }\nKLT ::= CLASS { &p KLS }",
         "KLT.&p, KLS.&o lead back to it, and none of them is OPTIONAL or given a DEFAULT",
     ),
+    # KLS, which is read through first, only leads to the class that has none, and that is the one said
+    (
+        "9.15",
+        "KLT ::= CLASS { &o KLS OPTIONAL, &p KLT }\nKLS ::= CLASS { &q KLT }",
+        "class KLT has no finite object: KLT.&p leads back to it, and is not OPTIONAL",
+    ),
     # and a class is as wrong where it is asked for again, having waited for a value that needed it
     *(
         (
@@ -454,6 +460,7 @@ SYNTAX = (
         _syntax("{ N &n }", fields="&n INTEGER, &m INTEGER OPTIONAL"),
         "its WITH SYNTAX leaves out &m",
     ),
+    ("10.9", _syntax("{ W }"), "its WITH SYNTAX leaves out &n"),
     ("10.9", _syntax("{ N &n [M &n] }", fields=_ONE), "its WITH SYNTAX has &n twice"),
     (
         "10.9",
@@ -476,6 +483,42 @@ SYNTAX = (
         "10.10",
         _syntax("{ [&s] N &n }", "{{1, 2} N 3}", "{N 3}", fields="&s Many OPTIONAL, &n INTEGER")
         + "\nMany ::= SEQUENCE OF INTEGER",
+        None,
+    ),
+    # and so is one that it asks for after the group which holds the type's
+    (
+        "10.10",
+        _syntax(
+            "{ [M &m [&T]] N &n }",
+            "{M 1 N 2}",
+            "{M 1 NULL N 2}",
+            "{N 1}",
+            fields="&m INTEGER OPTIONAL, &T OPTIONAL, &n INTEGER",
+        ),
+        None,
+    ),
+    # or that the one after the next begins with, where the next one can be absent; and no other is, though the group that
+    # is around the type's begins with it
+    (
+        "10.10",
+        _syntax(
+            "{ [&T] [M &m] [N &n] }",
+            "{N 1}",
+            "{M 1 N 2}",
+            "{N N 1}",
+            fields="&T OPTIONAL, &m INTEGER OPTIONAL, &n INTEGER OPTIONAL",
+        )
+        + "\nN ::= NULL",
+        "o2: '{ N N 1 }' is not an object: o2<actual>:1:5: expected a value, found 'N'",
+    ),
+    (
+        "10.10",
+        _syntax(
+            "{ [M &m [&T]] N &n }",
+            "{M 1 M N 2}",
+            fields="&m INTEGER OPTIONAL, &T OPTIONAL, &n INTEGER",
+        )
+        + "\nM ::= NULL",
         None,
     ),
     ("10.10", _syntax("{ N &n }", '{"N" 1}', fields=_ONE), "expected 'N' (X.681 11.4/11.6)"),
@@ -505,6 +548,13 @@ SYNTAX = (
         None,
     ),
     ("10.12 b", _syntax("{ [&n] [&m] }", fields=_BOTH), "a setting could be that of &n or of &m"),
+    # what comes after a group in a group is what comes after that one too
+    (
+        "10.12 b",
+        "KLT ::= CLASS { &n INTEGER }\n"
+        + _syntax("{ [&T [&n]] &o }", fields="&T OPTIONAL, &n INTEGER OPTIONAL, &o KLT"),
+        "a setting could be that of &n or of &o",
+    ),
     (
         "10.12 b",
         _syntax("{ [N &n [&m] [&p]] }", fields=_BOTH + ", &p INTEGER OPTIONAL"),
@@ -524,6 +574,22 @@ SYNTAX = (
         "10.12 b",
         _syntax("{ [&N] &n }", fields="&N INTEGER OPTIONAL, &n INTEGER"),
         "that of &N or of &n",
+    ),
+    # what is said is the first field that could be meant, of the first group that is none, before those in it
+    (
+        "10.12 b",
+        _syntax("{ [&p] [[&n] &m] }", fields=_BOTH + ", &p INTEGER OPTIONAL"),
+        "a setting could be that of &p or of &n",
+    ),
+    (
+        "10.12 b",
+        _syntax("{ [&n] [&m] [&p] }", fields=_BOTH + ", &p INTEGER OPTIONAL"),
+        "a setting could be that of &n or of &m",
+    ),
+    (
+        "10.12 b",
+        _syntax("{ [[&n] &m] [&p] }", fields=_BOTH + ", &p INTEGER OPTIONAL"),
+        "a setting could be that of &n or of &p",
     ),
     # NULL is a type and a value; but nothing that is a type is an object, or a set, which braces hold
     ("10.12 b", _syntax("{ [&T] &n }", fields="&T OPTIONAL, &n INTEGER"), "that of &T or of &n"),
@@ -633,6 +699,7 @@ OBJECTS = (
     ("11.5", _KNM + "o KLS ::= {&n 1, &n 2}", "&n is set twice"),
     ("11.5", _KNM + "o KLS ::= {&n 1, &x 2}", "&x is no field of the class"),
     ("11.5", _KNM + "o KLS ::= {&n 1 &m 2}", "expected '}', found '&m'"),
+    ("11.5", _KNM + "o KLS ::= {&n 1", "unterminated {"),
     (
         "11.2",
         "KLS ::= CLASS { &n INTEGER, &o KLS DEFAULT one }\none KLS ::= {&n 1}",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish and reopen an immutable Unicode Latin-stage character generation."""
+"""Publish and reopen an immutable Unicode character generation."""
 
 from __future__ import annotations
 
@@ -24,13 +24,13 @@ from db import engine
 catalog = engine.catalog()
 history = engine.load("generations")
 SCHEMA = "bcir-training/unicode-generation/v1"
-PROFILE = "latin-v5"
+PROFILE = records.LATIN_PROFILE
 PROFILES = {
     "latin-v1": (fetch.BASE_PROFILES, schema_unicode.LEGACY_TABLE),
     "latin-v2": (fetch.COLLATION_PROFILES, schema_unicode.COLLATION_TABLE),
     "latin-v3": (fetch.SECURITY_PROFILES, schema_unicode.SECURITY_TABLE),
     "latin-v4": (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE),
-    PROFILE: (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE),
+    **{p: (fetch.sources_for(p), schema_unicode.UNICODE_TABLE) for p in records.REPERTOIRES},
 }
 DEFAULT_ROOT = Path("build/training/unicode/generations")
 SIDECARS = {
@@ -50,6 +50,7 @@ class Snapshot:
     pins_sha256: str
     catalog: catalog.Catalog
     records_sha256: str | None
+    profile: str
 
 
 def _id(value: str) -> str:
@@ -90,7 +91,7 @@ def _profile(pins: bytes, db: catalog.Catalog, name: str = PROFILE) -> dict:
         "license": fetch.LICENSE,
         "sources": list(PROFILES[name][0]),
         "pins_sha256": hashlib.sha256(pins).hexdigest(),
-        "blocks": list(records.LATIN_BLOCKS),
+        "blocks": list(records.REPERTOIRES.get(name, records.LATIN_BLOCKS)),
         "ids_sha256": db.manifest["artifacts"]["ids"]["sha256"],
         "row_schema": build_unicode.ROW,
         "columns_sha256": db.manifest["columns_sha256"],
@@ -106,7 +107,7 @@ def _check_files(data: Path) -> str:
     profile = _read(data / "profile.json").get("profile")
     if not isinstance(profile, str) or profile not in PROFILES:
         raise ValueError("unknown Unicode profile")
-    if (profile == PROFILE) != (wire.FILE in files):
+    if (profile in records.REPERTOIRES) != (wire.FILE in files):
         raise ValueError("incompatible Unicode record inventory")
     _inventory(data / "pins", [f"{name}.json" for name in PROFILES[profile][0]])
     root = data / "catalog"
@@ -122,13 +123,13 @@ def _check_files(data: Path) -> str:
     if chunks.is_symlink() or not chunks.is_dir():
         raise ValueError("invalid Unicode rows directory")
     names = [p.name for p in catalog.chunk_files(chunks)]
-    if len(names) != len(records.LATIN_BLOCKS):
+    if len(names) != len(records.REPERTOIRES.get(profile, records.LATIN_BLOCKS)):
         raise ValueError("incomplete Unicode block partitions")
     _inventory(chunks, names)
     return profile
 
 
-def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None]:
+def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None, str]:
     profile_name = _check_files(data)
     sources, table = PROFILES[profile_name]
     if history.tree_digest(data, schema=SCHEMA) != digest:
@@ -155,7 +156,8 @@ def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None]:
             or hashlib.sha256(payloads[filename]).hexdigest() != entry["sha256"]
         ):
             raise ValueError(f"stale {name} sidecar")
-    if db.rows_total != sum(records.LATIN_BLOCKS.values()):
+    inventory = records.REPERTOIRES.get(profile_name, records.LATIN_BLOCKS)
+    if db.rows_total != sum(inventory.values()):
         raise ValueError("wrong character count")
     if [p.name for p in db.files] != [p.name for p in catalog.chunk_files(db.chunk_dir)]:
         raise ValueError("wrong character partition order")
@@ -165,12 +167,14 @@ def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None]:
     publication = db.set_dir / catalog.CATALOG_FILE
     expected = build_unicode.catalog_receipt(publication, db.rows_total, rows.hexdigest())
     records_sha256 = None
-    if profile_name == PROFILE:
+    if profile_name in records.REPERTOIRES:
+        if db.distinct("block") != {n.replace(" ", "-").lower(): c for n, c in inventory.items()}:
+            raise ValueError("wrong character block distribution")
         with (data / wire.FILE).open("rb") as stream:
             raw = stream.read(wire.der.MAX_BYTES + 1)
         records_sha256 = hashlib.sha256(raw).hexdigest()
         expected["records_sha256"] = records_sha256
-        if wire.projected_digest(raw) != rows.hexdigest():
+        if wire.projected_digest(raw, db.rows_total > wire.der.MAX_RECORDS) != rows.hexdigest():
             raise ValueError("Unicode DER and JSONL records disagree")
     if receipt != expected:
         raise ValueError("mismatched character receipt")
@@ -178,7 +182,7 @@ def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None]:
     profile = _profile(b"".join(pins), db, profile_name)
     if _read(data / "profile.json") != profile:
         raise ValueError("incompatible Unicode profile")
-    return profile["pins_sha256"], db, records_sha256
+    return profile["pins_sha256"], db, records_sha256, profile_name
 
 
 def open_generation(
@@ -212,7 +216,7 @@ def open_generation(
     if parent is not None and _id(parent) == generation_id:
         raise ValueError("self-parented Unicode generation")
     try:
-        pins, db, records_sha256 = _load(path / "data", digest)
+        pins, db, records_sha256, profile_name = _load(path / "data", digest)
         if ("records_sha256" in manifest) != (records_sha256 is not None) or manifest.get(
             "records_sha256"
         ) != records_sha256:
@@ -221,15 +225,23 @@ def open_generation(
         raise ValueError(f"invalid Unicode generation: {exc}") from exc
     if expected_pins is not None and pins != expected_pins:
         raise ValueError("unexpected Unicode source pins")
-    return Snapshot(generation_id, digest, parent, pins, db, records_sha256)
+    return Snapshot(
+        generation_id,
+        digest,
+        parent,
+        pins,
+        db,
+        records_sha256,
+        profile_name,
+    )
 
 
-def publish(root: Path = DEFAULT_ROOT) -> Snapshot:
+def publish(root: Path = DEFAULT_ROOT, *, profile: str = PROFILE) -> Snapshot:
     """Single-writer publish. Never mutate an existing generation or its parent link."""
-    return _publish(root, fetch.latin_input())
+    return _publish(root, fetch.character_input(profile))
 
 
-def _publish(root: Path, source: fetch.LatinInput) -> Snapshot:
+def _publish(root: Path, source: fetch.CharacterInput) -> Snapshot:
     root.mkdir(parents=True, exist_ok=True)
     pointer = root / history.CURRENT_FILE
     parent = (
@@ -244,12 +256,12 @@ def _publish(root: Path, source: fetch.LatinInput) -> Snapshot:
         catalog._publish(data, wire.FILE, raw)
         db = build_unicode.open_characters(data, receipt)
         (data / "pins").mkdir()
-        for name, raw in zip(fetch.LATIN_PROFILES, source.manifests, strict=True):
+        for name, raw in zip(fetch.sources_for(source.profile), source.manifests, strict=True):
             catalog._publish(data / "pins", f"{name}.json", raw)
-        profile = _profile(b"".join(source.manifests), db)
+        profile = _profile(b"".join(source.manifests), db, source.profile)
         _write(data / "profile.json", profile)
         digest = history.tree_digest(data, schema=SCHEMA)
-        _, staged_db, _ = _load(data, digest)
+        _, staged_db, _, _ = _load(data, digest)
         if staged_db.ids != [r.record_id for r in source.characters]:
             raise ValueError("generation does not contain the admitted repertoire in order")
         generation_id = f"g-{digest[: history.ID_DIGITS]}"
@@ -282,10 +294,13 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--publish", action="store_true")
     mode.add_argument("--verify", metavar="ID", nargs="?", const="CURRENT")
+    parser.add_argument("--profile", choices=records.REPERTOIRES, help="published repertoire")
     args = parser.parse_args(argv)
+    if args.profile and not args.publish:
+        parser.error("--profile selects a new publication only")
     try:
         if args.publish:
-            snap = publish(args.root)
+            snap = publish(args.root, profile=args.profile or PROFILE)
         else:
             snap = open_generation(args.root, None if args.verify == "CURRENT" else args.verify)
     except (OSError, ValueError, history.GenerationError, catalog.CatalogError) as error:

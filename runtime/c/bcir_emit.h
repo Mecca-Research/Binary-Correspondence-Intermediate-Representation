@@ -5,7 +5,7 @@
  * because a Python timing wearing a `measured` label is what J6's refusal exists to prevent.
  *
  * WHY A PLAN AT ALL. #682 established, against the oracle's own encoders, that only X.690
- * can be encoded without a type: X.697 22.2 puts member IDENTIFIERS in a JER document and an
+ * can be encoded without a type: X.697 27.3.2 puts member IDENTIFIERS in a JER document and an
  * identifier exists only in the schema. A schema-free encode harness would therefore produce
  * a two-row table with JER missing. Every emitter here is schema-directed, so the work being
  * compared is the same work.
@@ -17,7 +17,8 @@
  *
  * THE VALUE IS A NEUTRAL STREAM, identical for every candidate. Handing DER its own octets
  * and JER a typed object would measure the adapters rather than the encodings, which is the
- * error 2 warns about one level up.
+ * error 2 warns about one level up. `emit.flatten` writes it, and holds each value to its type
+ * there: that a string has only characters of its type (X.680 41.1) is asked there and not here.
  *
  * NO ALLOCATION, NO FLOATING POINT AND NO RECURSION. Every walk of the schema tree runs on an
  * explicit stack inside the walker's own frame, one frame per depth: the plan compiler and this
@@ -74,9 +75,9 @@ extern "C" {
  *
  * Version 5 adds the member's DEFAULT value in stream form, and is a bug fix in all three
  * emitters at once. X.690 11.5 forbids DER an encoding for a component equal to its default;
- * X.696 31.9 and X.697's CJER say the same. Versions 1-4 emitted it, because the neutral
- * value stream carries a presence flag and the rule is per-CANDIDATE -- plain BER leaves the
- * sender free -- so it cannot live in the stream. */
+ * X.696 31.9 has the same for CANONICAL-OER, and BCIR's canonical profile for JER. Versions
+ * 1-4 emitted it, because the neutral value stream carries a presence flag and the rule is
+ * per-CANDIDATE -- plain BER leaves the sender free -- so it cannot live in the stream. */
 #define BCIR_EMIT_PLAN_VERSION 5
 
 /* The deepest plan this reader will accept, matching the plan compiler's own limit. */

@@ -21,6 +21,8 @@ _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 H = "M DEFINITIONS ::= BEGIN\n"
 
+_ALIAS = "CLS ::= CLASS { &id INTEGER }\nALIAS ::= CLS\n"
+
 # Constructs by name: each line of a module below is one the front end reads, or refuses, in a way of its own.
 CONSTRUCTS = (
     ("repr escapes in a refusal", H + '"a\tb\nc\rd" END'),
@@ -35,7 +37,8 @@ CONSTRUCTS = (
         H + "T ::= ENUMERATED { a, b, c(0), ..., d }\nU ::= ENUMERATED { a, z(25), ..., d }\n"
         "V ::= ENUMERATED { a, b(3), c, ..., d, e(9), f }\nW ::= ENUMERATED { a(5), b(1), c, d, ..., e, f(9), g }\n"
         "X ::= ENUMERATED { a(18446744073709551615), b, ..., c(99999999999999999999), d }\n"
-        "Y ::= ENUMERATED { a(2), b(2), c(1), d, ..., e(1), f(0), g }\nEND",
+        "Y ::= ENUMERATED { a(2), b(2), c(1), d, ..., e(1), f(0), g }\n"
+        "Z ::= ENUMERATED { a, ..., b(9), c(4), d }\nEND",
     ),
     ("a signed zero is no number", H + "X ::= ENUMERATED { a(-0), b }\nEND"),
     (
@@ -316,6 +319,10 @@ CONSTRUCTS = (
     ),
     ("a value of ANY, and a value set of it", H + "x ANY ::= { a 1 }\nX ANY ::= { 1 | 2 }\nEND"),
     (
+        "a value set of ANY by the values' names",
+        H + "X ANY ::= { a }\nY ANY ::= { a | b, ... }\nEND",
+    ),
+    (
         "an open type's value of a tagged type",
         H + "v Values ::= [0] INTEGER : 5\nw Values ::= [APPLICATION 2] IMPLICIT BOOLEAN : TRUE\n"
         "x Values ::= INSTANCE OF TYPE-IDENTIFIER : y : 1\nEND",
@@ -506,6 +513,12 @@ CONSTRUCTS = (
         "a class alias and its object",
         H + "CLS ::= CLASS { &id INTEGER }\nALIAS ::= CLS\nobj ALIAS ::= { &id 1 }\nEND",
     ),
+    ("no object in a set of an alias", H + _ALIAS + "Set ALIAS ::= { 1 }\nEND"),
+    ("no object of an alias", H + _ALIAS + "obj ALIAS ::= { &id 1 } : 5\nEND"),
+    (
+        "no object of an alias as a DEFAULT",
+        H + _ALIAS + "K ::= CLASS { &obj ALIAS DEFAULT 5 }\nEND",
+    ),
     ("assignments on one line", H + "a INTEGER ::= 1 b INTEGER ::= 2 END"),
     (
         "object identifier arcs",
@@ -644,9 +657,10 @@ NO_SYNTAX = frozenset(
     with a lower-case letter | one that has no end | an assignment after one | one of JER | an XER instruction |
     a PER instruction | an instruction with no end | one with a bracket inside | one with a version bracket's
     end | a reference of a lower-case letter | a tag of no number | encoding control as a type | CLASS as a type
-    | a useful class assigned | the other | an object identifier arc of a string | a parameter list with a comma
-    past its last parameter | a field for a parameter | a type template with a value for its body | an
-    identifier where a type belongs | an unterminated block comment | an unterminated string | a bstring of
+    | a useful class assigned | the other | no object in a set of an alias | no object of an alias | no object of
+    an alias as a DEFAULT | an object identifier arc of a string | a parameter list with a comma past its last
+    parameter | a field for a parameter | a type template with a value for its body | an identifier where a type
+    belongs | an unterminated block comment | an unterminated string | a bstring of
     other digits | an hstring of other digits | an hstring of lower-case digits | a suffix of a lower-case
     letter | the other suffix in lower case | a quoted literal with no suffix | a leading zero | a lone
     ampersand and a field of no name | no END | white space X.680 does not name | a non-breaking hyphen in a

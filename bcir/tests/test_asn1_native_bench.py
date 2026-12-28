@@ -312,7 +312,7 @@ def test_only_the_x690_family_can_be_encoded_without_a_schema():
 
     X.690 is self-describing in *both* directions: a TLV tree carries its own tags and
     lengths, so `encode_der` takes a value and no type and a re-emit is the whole operation.
-    Every other candidate needs the type — X.697 §22.2 puts member identifiers in a JER
+    Every other candidate needs the type — X.697 §27.3.2 puts member identifiers in a JER
     document and identifiers live only in the schema.
     """
     free = {name for name, op in ENCODE_OPS.items() if op.schema_free}

@@ -35,6 +35,75 @@ LATIN_BLOCKS = {
 }
 
 
+# UC-9 is cumulative by Blocks.txt interval. Script is a separate, joined property.
+LATIN_PROFILE = "latin-v5"
+GREEK_PROFILE = "latin-greek-v1"
+GREEK_ADDITIONS = {
+    "Greek and Coptic": 135,
+    "Greek Extended": 233,
+    "Ancient Greek Numbers": 79,
+    "Ancient Greek Musical Notation": 70,
+}
+CYRILLIC_PROFILE = "latin-greek-cyrillic-v1"
+CYRILLIC_ADDITIONS = {
+    "Cyrillic": 256,
+    "Cyrillic Supplement": 48,
+    "Cyrillic Extended-C": 11,
+    "Cyrillic Extended-A": 32,
+    "Cyrillic Extended-B": 96,
+    "Cyrillic Extended-D": 63,
+}
+ARMENIAN_PROFILE = "latin-greek-cyrillic-armenian-v1"
+ARMENIAN_ADDITIONS = {"Armenian": 91}
+GEORGIAN_PROFILE = "latin-greek-cyrillic-armenian-georgian-v1"
+GEORGIAN_ADDITIONS = {"Georgian": 88, "Georgian Extended": 46, "Georgian Supplement": 40}
+HEBREW_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-v1"
+HEBREW_ADDITIONS = {"Hebrew": 88}
+ARABIC_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-v1"
+ARABIC_ADDITIONS = {
+    "Arabic": 256,
+    "Arabic Supplement": 48,
+    "Arabic Extended-B": 43,
+    "Arabic Extended-A": 96,
+    "Arabic Presentation Forms-A": 656,
+    "Arabic Presentation Forms-B": 141,
+    "Arabic Extended-C": 21,
+    "Arabic Mathematical Alphabetic Symbols": 143,
+}
+# Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
+BLOCKS = dict(
+    zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
+)
+BLOCKS.update(zip((7, 71, 167, 294), GREEK_ADDITIONS, strict=True))
+BLOCKS.update(zip((8, 9, 63, 102, 125, 303), CYRILLIC_ADDITIONS, strict=True))
+BLOCKS.update(zip((10,), ARMENIAN_ADDITIONS, strict=True))
+BLOCKS.update(zip((36, 64, 99), GEORGIAN_ADDITIONS, strict=True))
+BLOCKS.update(zip((11,), HEBREW_ADDITIONS, strict=True))
+BLOCKS.update(zip((12, 14, 20, 21, 155, 161, 212, 315), ARABIC_ADDITIONS, strict=True))
+
+
+def _ordered(counts):
+    # Insert new partitions in release order without changing older profiles.
+    return {name: counts[name] for _, name in sorted(BLOCKS.items()) if name in counts}
+
+
+GREEK_BLOCKS = _ordered(LATIN_BLOCKS | GREEK_ADDITIONS)
+CYRILLIC_BLOCKS = _ordered(GREEK_BLOCKS | CYRILLIC_ADDITIONS)
+ARMENIAN_BLOCKS = _ordered(CYRILLIC_BLOCKS | ARMENIAN_ADDITIONS)
+GEORGIAN_BLOCKS = _ordered(ARMENIAN_BLOCKS | GEORGIAN_ADDITIONS)
+HEBREW_BLOCKS = _ordered(GEORGIAN_BLOCKS | HEBREW_ADDITIONS)
+ARABIC_BLOCKS = _ordered(HEBREW_BLOCKS | ARABIC_ADDITIONS)
+REPERTOIRES = {
+    LATIN_PROFILE: LATIN_BLOCKS,
+    GREEK_PROFILE: GREEK_BLOCKS,
+    CYRILLIC_PROFILE: CYRILLIC_BLOCKS,
+    ARMENIAN_PROFILE: ARMENIAN_BLOCKS,
+    GEORGIAN_PROFILE: GEORGIAN_BLOCKS,
+    HEBREW_PROFILE: HEBREW_BLOCKS,
+    ARABIC_PROFILE: ARABIC_BLOCKS,
+}
+
+
 class CharacterRecord(NamedTuple):
     code_point: int
     block: str
@@ -102,11 +171,16 @@ def join(
     core_index: core.CoreIndex,
     prop_index: proplist.PropListIndex,
     case_index: casing.CaseIndex,
+    *,
+    profile: str = LATIN_PROFILE,
 ) -> tuple[CharacterRecord, ...]:
     """Join verified inputs in source order. Never restrict mapping targets to the stage."""
-    selected = [(lo, hi, name) for lo, hi, name in blocks if name in LATIN_BLOCKS]
-    if [name for _, _, name in selected] != list(LATIN_BLOCKS):
-        raise ValueError("Blocks.txt: missing or misordered Latin-stage block")
+    if profile not in REPERTOIRES:
+        raise ValueError("unknown character repertoire")
+    inventory = REPERTOIRES[profile]
+    selected = [(lo, hi, name) for lo, hi, name in blocks if name in inventory]
+    if [name for _, _, name in selected] != list(inventory):
+        raise ValueError("Blocks.txt: missing or misordered admitted block")
     candidates = {p: name for lo, hi, name in selected for p in range(lo, hi + 1)}
     result = []
     for base in ucd.expanded_rows(characters):
@@ -155,6 +229,6 @@ def join(
                 special=special,
             )
         )
-    if Counter(row.block for row in result) != LATIN_BLOCKS:
-        raise ValueError("UnicodeData.txt: incomplete Latin-stage repertoire")
+    if Counter(row.block for row in result) != inventory:
+        raise ValueError("UnicodeData.txt: incomplete character repertoire")
     return tuple(result)

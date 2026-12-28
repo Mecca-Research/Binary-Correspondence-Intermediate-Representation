@@ -46,6 +46,7 @@ from .constraints import (
     real_violation_of,
 )
 from .oer_time import OER_TIMES
+from .pdv import external_violation
 from .schema import (
     MAX_RECURSION,
     Asn1Type,
@@ -88,6 +89,7 @@ from .values import (
     contents_octets,
     contents_value,
     padding_set,
+    set_of_key,
     set_of_order_break,
     time_violation,
 )
@@ -767,6 +769,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     rule = _CARRIERS[rules]
     value = placed(kind, value, rule)
     violation = additions_violation(kind, value, rule=rule)
+    violation = violation or external_violation(kind, value, rule)
     if violation:
         raise Asn1Error(violation)
 
@@ -823,6 +826,7 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
     there: dict[str, bytes] | None = {} if rules is OerRules.CANONICAL else None
     out, cursor, later = _decode_components(kind, data, offset, rules, there)
     violation = additions_violation(kind, out, later, rule)
+    violation = violation or external_violation(kind, out, rule)
     if violation:
         raise Asn1Error(violation, cursor)
     # §31.9: under CANONICAL-OER "each component that is marked DEFAULT shall be encoded as absent if
@@ -1038,8 +1042,7 @@ def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL)
         if isinstance(kind, SetOf) and rules is OerRules.CANONICAL:
             # §31.8: ascending order as octet strings, the shorter zero-padded for the
             # comparison only -- the padding never appears in the encoding.
-            width = max((len(e) for e in encoded), default=0)
-            encoded.sort(key=lambda e: e.ljust(width, b"\x00"))
+            encoded.sort(key=set_of_key)
         # §17.2: the quantity field is a length determinant followed by the COUNT as a
         # variable-size unsigned number -- not a bare count, and not the byte length.
         count = _encode_var_unsigned(len(items))

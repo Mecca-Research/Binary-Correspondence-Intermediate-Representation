@@ -49,7 +49,13 @@ def load(directory):
     image = (directory / "unicode.bin").read_bytes()
     der = (directory / "records.der").read_bytes()
     check(build.sha(der) == receipt["records_sha256"], "DER receipt")
-    return native.NativeUnicode(lib, image, receipt["image_sha256"], der), image, der
+    return (
+        native.NativeUnicode(
+            lib, image, receipt["image_sha256"], der, generation=receipt["generation"]
+        ),
+        image,
+        der,
+    )
 
 
 def index_source(e):
@@ -131,8 +137,11 @@ def records(e, source, raw):
     )
     refuses(e.canonical_records, nested)
     check(e.canonical_records(nested, allow_ber=True) == raw, "nested BER")
-    values = wire.der.decode_records(raw)
-    check(len(values) == e._count.value == 2285, "catalog extent")
+    values = wire.der.decode_catalog(raw, paged=len(source.characters) > wire.der.MAX_RECORDS)
+    check(
+        len(values) == e._count.value == nt.unicode_profiles.pinned(e.generation).count,
+        "catalog extent",
+    )
     for i, (record, oracle) in enumerate(zip(source.characters, values, strict=True)):
         cp = record.code_point
         r = e.lookup(cp)
@@ -358,7 +367,7 @@ def layouts(e, image, der):
     starts = cold[50 : 50 + nt.WIDTH * cold[1] : nt.WIDTH]
     for bits in build.SHIFTS:
         data = build.layout(e.lib, cold, bits)
-        candidate = native.NativeUnicode(e.lib, data, build.sha(data))
+        candidate = native.NativeUnicode(e.lib, data, build.sha(data), generation=e.generation)
         for point in (0, 127, 128, 255, 0xD7FF, 0xE000, 0x10FFFF, *starts[::97]):
             if not 0xD800 <= point <= 0xDFFF:
                 check(candidate.lookup(point) == e.lookup(point), ("layout", bits, point))
@@ -368,9 +377,11 @@ def layouts(e, image, der):
         changed = nt.words(data)
         changed[i] ^= 0xFFFFFFFF
         buf = changed.tobytes()
-        refuses(native.NativeUnicode, e.lib, buf, build.sha(buf))
-    refuses(native.NativeUnicode, e.lib, image, "0" * 64)
-    refuses(native.NativeUnicode, e.lib, image, e.digest, der[:-1])
+        refuses(native.NativeUnicode, e.lib, buf, build.sha(buf), generation=e.generation)
+    refuses(native.NativeUnicode, e.lib, image, "0" * 64, generation=e.generation)
+    refuses(native.NativeUnicode, e.lib, image, e.digest, der[:-1], generation=e.generation)
+    if e.generation != nt.unicode_profiles.LATIN.generation:
+        refuses(native.NativeUnicode, e.lib, image, e.digest, der)
     codec = e.tokenizer(BytePairTokenizer(()))
     e.registry.setp("uc_tables[0]", 1)
     refuses(codec.encode, "ASCII")
@@ -412,13 +423,14 @@ def fault_control(directory):
             (directory / "unicode.bin").read_bytes(),
             receipt["image_sha256"],
             (directory / "records.der").read_bytes(),
+            generation=receipt["generation"],
         )
         probes(e)
 
 
 def run(directory):
     e, image, der = load(directory)
-    source = fetch.latin_input()
+    source = fetch.character_input(nt.unicode_profiles.pinned(e.generation).profile)
     probes(e)
     index_source(e)
     records(e, source, der)

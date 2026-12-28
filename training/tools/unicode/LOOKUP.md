@@ -225,3 +225,70 @@ for group in envelope projection; do
   python3 tools/testing/red_sweep.py --faults "tools/testing/faults/training-lookup-$group.json"
 done
 ```
+
+## Offline passages
+
+Use [documents.py](documents.py) for local UTF-8 prose and
+[offline_rag.py](offline_rag.py) for three-field TSV. Both require
+[validated registry captures](../../TRAINING_LANGREF.md#source-registry).
+Only a trusted service constructs the reader and keeps the catalog,
+authority and intermediate rankings. Give a client access to `ask`
+only. A captured URL is inert.
+
+With the repository root and `training/tools` on `PYTHONPATH`, a trusted
+publisher can take these steps with a validated revision and live clock.
+
+```python
+from bcir.hosted.training.unicode_profiles import GREEK
+from unicode import documents, lookup, offline_rag
+
+captures = [offline_rag.Capture(source, object_id, captured_bytes)]
+published = documents.publish(registry, org, captures, clock(), GREEK.generation)
+authority = lookup.Authority(registry, org, user, "retrieve", clock)
+reader = documents.Reader(published, authority)
+answer = reader.ask("When does the Aurora ferry depart?")
+if answer.status == "ambiguous":
+    # Only after the caller supplies the qualifier.
+    answer = reader.ask("When does the Aurora ferry depart?", qualifier="north")
+```
+
+- Each input must be a validated capture with searchable text. The local
+  reader accepts up to 1 MiB per document and 4,096 bytes per passage.
+  Oversized input, malformed UTF-8, control bytes outside TAB/CR/LF,
+  digest differences and empty captures fail publication. The batch
+  publishes through one compare-and-swap on the source registry.
+- ASCII sentence punctuation, U+0589, U+10FB, Hebrew sof pasuq U+05C3
+  and Arabic U+061B, U+061F and U+06D4 delimit excerpts when followed
+  by whitespace. U+060C separates terms within a passage. Retrieval,
+  quoted order and source spans always use logical text. The display
+  permutation and mirrored glyphs never replace the captured bytes.
+  Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
+  passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
+  original bytes. The citation carries source, object, revision and digest.
+  This is a simple prose splitter. Abbreviations, tables and code blocks
+  can break unexpectedly.
+- Unicode 17 NFC, full folding and UAX #29 word segmentation produce
+  search terms. Between folded Armenian letters, the medial question
+  mark U+055E drops out of the search key. The stored excerpt and byte
+  interval retain the original spelling. Identifier skeletons never
+  replace literal words. There is a small English and Greek stop list and alias
+  table, with limited English suffix handling. Quoted phrases and the
+  optional qualifier require consecutive folded words in order. For
+  example, `"Point Harbor"` and `"Harbor Point"` are different constraints.
+  Questions and qualifiers each have a 512-scalar limit.
+- Lexical term hashes and signed character-bigram projections each use
+  128 Q15 coordinates. The default hybrid adds exact squared distances.
+  A source mask applies before ranking. After DER replay the reader also
+  checks term support across **all admitted passages**, including any
+  below k. This costs a linear scan on small local collections.
+- `passage` returns a verbatim top-k excerpt. `ambiguous` means distinct
+  eligible passages meet the constraints. Ask the caller for a qualifier
+  and start a new request. Identical excerpts do not conflict. `abstain`
+  covers missing evidence, no permitted rows and a supporting passage
+  outside the ranking. Neither withheld outcome includes text or a
+  citation. A policy change during replay invalidates the request.
+- The DER digest certifies the ranked lookup. The question, literal
+  constraints and post-replay decision are logged separately in the
+  [evaluation](../slm/UC9_RESULTS.md). Word overlap supports passage
+  discovery only. It cannot determine entailment or certify a generated
+  answer. Source text stays data even when it contains instructions.

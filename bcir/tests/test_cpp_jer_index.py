@@ -29,10 +29,15 @@ from __future__ import annotations
 
 import os
 import random
-import shutil
 import subprocess
 import tempfile
 
+from bcir.asn1.jer_bounded import JerBoundedError, JerErrorCode, JerLimits, scan
+from bcir.tests.handoff_fixtures import cxx_compiler
+from bcir.toolchain import BuildFailed, host_c_compiler
+
+#: None in the quick tier, which hides the host's compilers.
+_CXX, _CC = cxx_compiler(), host_c_compiler()
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _C = os.path.join(_ROOT, "runtime", "c")
 _CPP = os.path.join(_ROOT, "runtime", "cpp")
@@ -48,19 +53,19 @@ _C_SOURCES = [os.path.join(_C, "bcir_jer.c"), os.path.join(_C, "bcir_runtime.c")
 #: place the index charges differently from the scalar rail.
 _WORK_CAPS = (0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 500, 5000)
 
+#: `bcir_jer_status`, which has the codes of the bounding pass in `JerErrorCode`'s order.
+_STATUS = {code: at for at, code in enumerate(JerErrorCode, 1)}
+_CHILDREN = (JerErrorCode.MEMBERS_EXCEEDED, JerErrorCode.ELEMENTS_EXCEEDED)
+
 
 def _available() -> bool:
-    have_cxx = shutil.which("clang++") or shutil.which("g++") or shutil.which("c++")
-    have_cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
-    return bool(have_cxx and have_cc)
+    return bool(_CXX and _CC)
 
 
 def _build(tmp: str) -> str:
-    cxx = shutil.which("clang++") or shutil.which("g++") or shutil.which("c++")
-    cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
     objects = []
-    for source, compiler, std in [(s, cxx, "-std=c++17") for s in _CXX_SOURCES] + [
-        (s, cc, "-std=c11") for s in _C_SOURCES
+    for source, compiler, std in [(s, _CXX, "-std=c++17") for s in _CXX_SOURCES] + [
+        (s, _CC, "-std=c11") for s in _C_SOURCES
     ]:
         obj = os.path.join(tmp, os.path.basename(source) + ".o")
         proc = subprocess.run(
@@ -83,13 +88,14 @@ def _build(tmp: str) -> str:
             capture_output=True,
             text=True,
         )
-        assert proc.returncode == 0, (
-            f"{os.path.basename(source)} must build warning-clean:\n{proc.stderr[:2000]}"
-        )
+        if proc.returncode:
+            what = f"the warning-clean build of {os.path.basename(source)}"
+            raise BuildFailed(what, proc.stderr)  # RED-VACUITY
         objects.append(obj)
     out = os.path.join(tmp, "test_jer_index")
-    proc = subprocess.run([cxx, *objects, "-o", out], capture_output=True, text=True)
-    assert proc.returncode == 0, f"the index rail must link:\n{proc.stderr[:2000]}"
+    proc = subprocess.run([_CXX, *objects, "-o", out], capture_output=True, text=True)
+    if proc.returncode:
+        raise BuildFailed("the index rail's link", proc.stderr)
     return out
 
 
@@ -211,6 +217,48 @@ def test_the_rebuilt_dispatch_answers_exactly_as_the_scalar_scan_does_at_every_t
     assert index * tiers_seen > 5000, (
         f"the sweep collapsed to {index} documents x {tiers_seen} tier(s)"
     )
+
+
+def test_a_ceiling_on_children_is_met_where_the_container_closes_at_every_tier():
+    """§4.3's `members` and `elements`, 0 among their values: a container of one child has no comma, so
+    that the last ceiling it can meet is at its closing bracket. Every tier says what the scalar scan
+    says, and that is what `jer_bounded.scan` says."""
+    if not _available():
+        return
+    documents = [octets for _label, octets in _corpus() if len(octets) < 200]
+    documents += [b"[0]", b"[[]]", b'[ {"a":[0]} ]', b"[:]", b"[,]", b"[1 2]", b"{ }"]
+    cases = [
+        (octets, members, elements)
+        for octets in documents
+        for members, elements in ((0, 9), (9, 0), (0, 0), (1, 1), (2, 1))
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = _drive(
+            _build(tmp),
+            [f"held {members} {elements} {raw.hex() or '-'}" for raw, members, elements in cases],
+        )
+    assert len(replies) == len(cases)
+    refused = 0
+    for (raw, members, elements), reply in zip(cases, replies):
+        where = f"{raw!r} with members<={members}, elements<={elements}"
+        scalar, *rebuilt = reply.split("|")
+        assert rebuilt, reply
+        for group in rebuilt:
+            assert scalar.split()[1:] == group.split(), f"{where}: {reply}"
+        status, offset, needed, nodes = (int(field) for field in scalar.split()[1:])
+        try:
+            want = scan(raw, JerLimits(members=members, elements=elements))
+        except JerBoundedError as error:
+            found = error.diagnostic
+            assert (status, offset, needed) == (
+                _STATUS[found.code],
+                found.offset,
+                found.needed or 0,
+            ), f"{where}: {reply}, Python {found}"
+            refused += found.code in _CHILDREN and raw[found.offset] in b"]}"
+        else:
+            assert (status, nodes) == (0, want), f"{where}: {reply}, Python {want} nodes"
+    assert refused > 20, f"only {refused} documents met a ceiling where a container closes"
 
 
 def test_the_sweep_actually_exercises_a_budget_failure_inside_a_bulk_charge():

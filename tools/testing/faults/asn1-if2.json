@@ -87,7 +87,7 @@
    "label": "I2-7 an optional group is present whatever the object says",
    "expects": "test_every_fieldspec_kind_and_nested_optional_groups",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "                if self._begins(fields, item, rest):\n",
+   "old": "                if self._begins(fields, item, place):\n",
    "new": "                if True:\n"
   },
   {
@@ -136,8 +136,8 @@
    "label": "I2-14 a value from an object stops at the first field",
    "expects": "test_sequence_choice_open_type_and_object_values",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        objects, extensible = _linked(held, node.fields[:-1])\n",
-   "new": "        objects, extensible = _linked(held, ())\n"
+   "old": "        objects, extensible = self._linked(held, node.fields[:-1])\n",
+   "new": "        objects, extensible = self._linked(held, ())\n"
   },
   {
    "label": "I2-15 a named bit list keeps no length",
@@ -150,7 +150,7 @@
    "label": "I2-16 an INTEGER's named numbers are not read in its own constraint",
    "expects": "test_named_bits_named_numbers_and_defined_object_identifier_components",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    return dict(built.enum_items() + built.numbers).get(name)\n",
+   "old": "    return built.named().get(name)\n",
    "new": "    return dict(built.enum_items()).get(name)\n"
   },
   {
@@ -192,8 +192,8 @@
    "label": "I2-22 a selection type drops the alternative's tag",
    "expects": "test_selection_types_are_the_alternative_as_written",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\", _in_a_choice(item, body))\n",
-   "new": "            return body.owner._type(_peel_tag(item.type)[0], f\"{label} ({chosen})\", _in_a_choice(item, body))\n"
+   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\", around)\n",
+   "new": "            return body.owner._type(_peel_tag(item.type)[0], f\"{label} ({chosen})\", around)\n"
   },
   {
    "label": "I2-23 an identifier after FROM M is always a symbol",
@@ -220,8 +220,8 @@
    "label": "I2-26 a re-exported type is not followed",
    "expects": "test_mutual_imports_re_exports_and_cross_module_dummy_governors",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    return _exported_type(\n        (getattr(module, \"imports\", None) or {}).get(sources[0]), name, via + (id(module),)\n    )\n",
-   "new": "    return None\n"
+   "old": "        maker = self._maker(module, name)\n        return maker.types[name] if maker is not None and name in maker.types else None\n",
+   "new": "        maker = module\n        return maker.types[name] if maker is not None and name in maker.types else None\n"
   },
   {
    "label": "I2-27 a dummy governor stays the dummy across modules",

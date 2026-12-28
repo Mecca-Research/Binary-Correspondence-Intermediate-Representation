@@ -1,5 +1,14 @@
 # B1 transformer and UC-8b input experiment
 
+For the subsequent hosted builds see [paired GQA and MPK](SLM45_RESULTS.md)
+and [offline transfer, verified reasoning and pre-alignment](SLM67_RESULTS.md).
+[UC-9 Greek and prose retrieval](UC9_RESULTS.md) keep the UC-8b reader frozen.
+[UC-9 Cyrillic](UC9_CYRILLIC.md) repeats both controls and adds Cyrillic
+and mixed-script panels. [Armenian and Georgian](UC9_ARMENIAN_GEORGIAN.md)
+add separate generations, two notice sets and a three-script lookalike
+panel. [Hebrew and Arabic](UC9_HEBREW_ARABIC.md) add RTL transfer,
+bidi verification and two bounded DER pages. UC-9 Syriac is next.
+
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when
 the tokenizer, training windows, weights at initialization and arithmetic

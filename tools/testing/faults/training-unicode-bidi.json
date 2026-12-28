@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "bidi"
+  ],
+  "faults": [
+    {
+      "expects": "bidi",
+      "label": "lose the isolate's surrounding direction",
+      "new": "stack.pop()",
+      "old": "matches[stack.pop()] = i",
+      "path": "training/tools/unicode/bidi.py"
+    },
+    {
+      "expects": "bidi",
+      "label": "treat an Arabic letter as left-to-right in W3",
+      "new": "t[i] = \"L\" if kind == \"AL\" else kind",
+      "old": "t[i] = \"R\" if kind == \"AL\" else kind",
+      "path": "training/tools/unicode/bidi.py"
+    },
+    {
+      "expects": "bidi",
+      "label": "omit canonical angle bracket equivalence",
+      "new": "partner",
+      "old": "0x3009 if partner == 0x232A else partner",
+      "path": "training/tools/unicode/bidi.py"
+    },
+    {
+      "expects": "bidi",
+      "label": "change explicit depth ceiling",
+      "new": "new <= 124",
+      "old": "new <= 125",
+      "path": "training/tools/unicode/bidi.py"
+    }
+  ]
+}

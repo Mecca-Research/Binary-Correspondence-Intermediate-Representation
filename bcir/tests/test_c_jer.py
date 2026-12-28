@@ -54,7 +54,6 @@ from __future__ import annotations
 import json
 import os
 import random
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -69,7 +68,9 @@ from bcir.asn1.jer_bounded import (
     frame,
     scan,
 )
+from bcir.toolchain import BuildFailed, host_c_compiler
 
+_CC = host_c_compiler()  # None in the quick tier, which hides the host's compilers
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _C = os.path.join(_ROOT, "runtime", "c")
 _SOURCES = ["bcir_jer.c", "test_jer.c", "bcir_runtime.c"]
@@ -99,15 +100,14 @@ _C_ONLY = {16: "OVERFLOW", 17: "SINK_REFUSED", 18: "INVALID"}
 
 
 def _build(tmp: str) -> str | None:
-    cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
-    if cc is None:
+    if _CC is None:
         return None
     out = os.path.join(tmp, "test_jer")
     proc = None
     for std in ("c23", "c2x", "c11"):
         proc = subprocess.run(
             [
-                cc,
+                _CC,
                 f"-std={std}",
                 "-O1",
                 "-Wall",
@@ -124,7 +124,7 @@ def _build(tmp: str) -> str | None:
         )
         if proc.returncode == 0:
             return out
-    raise AssertionError(f"the JER twin must build warning-clean:\n{proc.stderr[:3000]}")
+    raise BuildFailed("the JER twin's warning-clean build", proc.stderr)  # RED-VACUITY
 
 
 def _run(binary: str, lines: list[str]) -> list[str]:
@@ -442,6 +442,44 @@ def test_every_limit_is_reached_and_named_by_both_rails():
             assert _STATUS[int(got.split()[1])] is want, f"{want.value}: C said {got}"
 
 
+def test_each_limit_answers_alike_at_each_value_a_small_document_can_meet():
+    """Every limit tightened to 0, 1, 2 and so on, over the whole corpus: the scan names the code, the
+    octet and the capacity that the Python rail names, and the parser, for a document of the grammar,
+    those that the scan does. A ceiling of 0 on the elements is met by `[0]`, which has no comma, where
+    the array closes."""
+    fields = [field for field in JerLimits.__dataclass_fields__]
+    cases = [(raw, field, value) for raw in _DOCS for field in fields for value in range(6)]
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = _build(tmp)
+        if binary is None:
+            return
+        answers = _run(
+            binary, [f"under {field} {value} {_hex(raw)}" for raw, field, value in cases]
+        )
+    assert len(answers) == 2 * len(cases)
+    seen = set()
+    for (raw, field, value), scanned, parsed in zip(cases, answers[::2], answers[1::2]):
+        where = f"{raw!r} under {field}={value}"
+        try:
+            want = f"OK {scan(raw, JerLimits().tightened(**{field: value}))}"
+        except JerBoundedError as error:
+            found = error.diagnostic
+            status = next(number for number, code in _STATUS.items() if code is found.code)
+            want = f"ERR {status} {found.offset} {found.needed or 0}"
+            seen.add(found.code)
+        assert scanned == want, f"{where}: C scanned {scanned}, Python {want}"
+        if _reference(raw) is not None:
+            assert parsed == ("OK" if want.startswith("OK") else want), (
+                f"{where}: C parsed {parsed}"
+            )
+    assert {_STATUS[number] for number in range(1, len(fields) + 1)} <= seen, (
+        f"every limit is met: {seen}"
+    )
+    for raw, field in ((b"[1]", "elements"), (b'{"a":1}', "members")):
+        at = cases.index((raw, field, 0))
+        assert answers[2 * at] == f"ERR {4 if field == 'members' else 5} {len(raw) - 1} 1"
+
+
 def test_a_number_token_ceiling_and_a_work_ceiling_are_both_reachable():
     """`number_bytes` and `work` need documents the other limits do not trip first.
 
@@ -467,9 +505,8 @@ def test_a_number_token_ceiling_and_a_work_ceiling_are_both_reachable():
         else:
             raise AssertionError("the Python rail accepted an over-long number token")
         assert _STATUS[int(answers[0].split()[1])] is cases[0][1], answers[0]
-        # `work` cannot be driven through the driver's two fixed profiles, so it is checked
-        # on the Python rail alone -- the C rail's accounting is compared against it
-        # indirectly, by every WORK_EXCEEDED offset in the sweep above.
+        # The driver's two profiles leave a budget this document does not spend; the sweep of the
+        # limits above has the C rail's accounting at the small ones.
         try:
             scan(much_work, tight)
         except JerBoundedError as error:

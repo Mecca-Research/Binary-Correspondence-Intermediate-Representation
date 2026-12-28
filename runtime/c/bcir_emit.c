@@ -664,10 +664,11 @@ static int skip_node(emit_ctx *c, uint32_t node_index, uint32_t depth, size_t li
 /* Read a component's presence octet and apply the candidate's DEFAULT rule.
  *
  * X.690 11.5 forbids DER an encoding for a component whose value equals its default; X.696
- * 31.9 and X.697's CJER say the same. PLAIN BER DOES NOT -- 11 is titled "Restrictions on
- * BER employed by both CER and DER", so the freedom is BER's, which is why `omit_default` is
- * a parameter rather than a constant. The rule is therefore per-CANDIDATE and cannot live in
- * the format-neutral value stream, which carries only a presence flag.
+ * 31.9 has the same for CANONICAL-OER, and BCIR's canonical profile for JER, where X.697 has
+ * no rule. PLAIN BER DOES NOT: X.690's clause 11 restricts CER and DER, so the freedom is
+ * BER's, which is why `omit_default` is a parameter rather than a constant. The rule is
+ * therefore per-CANDIDATE and cannot live in the format-neutral value stream, which carries
+ * only a presence flag.
  *
  * When the rule applies and the value matches, the component's octets are CONSUMED and
  * discarded: the stream still describes it, and leaving it unread would leave a suffix
@@ -1646,7 +1647,7 @@ static int jer_node(emit_ctx *c, uint32_t root) {
           if (!put_int_decimal(c, data, byte)) return 0;
           break;
         case BCIR_EMIT_ENUMERATED: {
-          /* 22.2: the JSON string denotes "the identifier of the chosen enumeration item".
+          /* 22.2: the JSON string is the identifier of the item.
            * NOT the number -- X.690 8.4 encodes the number and X.697 deliberately does not,
            * which is why the plan carries the identifiers at all. Sharing this branch with
            * INTEGER emitted `4` where the standard requires `"red"`. */
@@ -1671,7 +1672,7 @@ static int jer_node(emit_ctx *c, uint32_t root) {
           put(c, 'n'); put(c, 'u'); put(c, 'l'); put(c, 'l');
           break;
         case BCIR_EMIT_OCTETSTRING:
-          /* 21: an OCTET STRING is an upper-case hexadecimal string. */
+          /* 25.3: an OCTET STRING is an upper-case hexadecimal string. */
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
           put(c, '"');
           for (i = 0; i < count; i++) {
@@ -1738,7 +1739,7 @@ static int jer_node(emit_ctx *c, uint32_t root) {
         if (present) {
           if (!t->first) put(c, ',');
           t->first = 0;
-          /* 22.2: the member's IDENTIFIER is what a JER document carries -- the whole reason this emitter
+          /* 27.3.2: the member's IDENTIFIER is what a JER document carries -- the reason this emitter
            * cannot be schema-free. */
           put_json_string(c, (const uint8_t *)m->name, m->name_len);
           put(c, ':');

@@ -14,6 +14,8 @@ arrive constructed, so their decoders take a `Tlv` rather than raw octets.
 
 from __future__ import annotations
 
+import functools
+import itertools
 import math
 import re
 from dataclasses import dataclass
@@ -578,8 +580,9 @@ def padding_set(value: BitString) -> bool:
     """Whether a bit past `value`'s last is set. No value has one: X.690 11.2.1, X.696 13 and
     X.697 24 write those bits zero, and a value carrying one is two values to the rails --
     DER and PER cleared it, OER and the constraint checker refused it, and JER wrote it into
-    its hex. Every encoder and the checker refuse it now (one predicate, laws.md L14); every
-    decoder hands back the bits with it clear, or, on a canonical rule, refuses the octets."""
+    its hex. Every encoder and the checker refuse it now (one predicate, laws.md L14). BER lets
+    a sender set one, and its decoder hands back the bits with it clear; every other decoder that
+    has such bits in its octets refuses them."""
     return bool(value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1))
 
 
@@ -616,20 +619,26 @@ def widened_bits(value: BitString, length: int) -> BitString:
     return BitString(octets, len(octets) * 8 - length)
 
 
+def set_of_key(octets) -> bytes:
+    """What a SET OF's elements are ordered by, each by its encoding: ascending as octet strings, the shorter
+    padded at its trailing end with zeros (X.690 11.6). That is the order of the octets without the zeros they
+    end with, since a longer one then has an octet that is none where the shorter has ended. Every element was
+    padded to the longest instead, and many short ones beside a long one took the product of the two."""
+    return bytes(octets).rstrip(b"\x00")
+
+
 def set_of_order_break(encodings) -> int | None:
-    """Where a SET OF's element encodings leave the canonical order, or None: ascending as octet
-    strings, the shorter padded at its trailing end with zeros -- X.690 §11.6's order, which
-    X.696 §31.8 and CANONICAL-PER take too. The index returned is the first element that sorts
-    below the one before it. One comparison for every canonical rail's decoder: OER held a SET
+    """Where a SET OF's element encodings leave the canonical order (`set_of_key`), or None -- X.690
+    §11.6's order, which X.696 §31.8 and CANONICAL-PER take too. The index returned is the first element
+    that sorts below the one before it. One comparison for every canonical rail's decoder: OER held a SET
     OF to it and PER held none, so CANONICAL-PER read `[2, 1]` as a second spelling of the
     `[1, 2]` it writes (IF-4c)."""
     previous = None
     for index, octets in enumerate(encodings):
-        if previous is not None:
-            pad = max(len(previous), len(octets))
-            if octets.ljust(pad, b"\x00") < previous.ljust(pad, b"\x00"):
-                return index
-        previous = octets
+        key = set_of_key(octets)
+        if previous is not None and key < previous:
+            return index
+        previous = key
     return None
 
 
@@ -1060,6 +1069,17 @@ def encode_string(tag_number: int, value: str) -> bytes:
         ) from exc
 
 
+def string_violation(number: int, value: str) -> str | None:
+    """Why `value` is no value of the restricted character string type `number`, or None where
+    `encode_string` has octets for it: the one predicate for it (laws.md L14), which a rule of text
+    has to ask, since it could write any character."""
+    try:
+        encode_string(number, value)
+    except Asn1Error as refused:
+        return str(refused)
+    return None
+
+
 def decode_string(tlv: Tlv, *, der: bool = False) -> str:
     """§8.23 with §8.23.6's "receivers are required to handle all permitted forms"."""
     number = tlv.tag.number
@@ -1162,6 +1182,22 @@ def char_admitted(number: int, code: int) -> bool:
     if number == Universal.UNIVERSAL_STRING:
         return code <= 0x10FFFF
     return True
+
+
+@functools.cache
+def type_characters(number: int) -> tuple[tuple[int, int], ...]:
+    """The code points `char_admitted` admits to restricted string type `number`, as ascending ranges."""
+    ends = [
+        0
+    ]  # where what is admitted changes: within the first 256 code points, and at each of these
+    ends += [*range(1, 257), 0xD800, 0xE000, 0xFFFE, 0x10000, 0x110000]
+    ranges: list[tuple[int, int]] = []
+    for low, after in itertools.pairwise(ends):
+        if char_admitted(number, low):
+            if ranges and ranges[-1][1] == low - 1:
+                low = ranges.pop()[0]
+            ranges.append((low, after - 1))
+    return tuple(ranges)
 
 
 #: The first and last character of each restricted string type whose characters are not every
@@ -1337,6 +1373,17 @@ def time_violation(universal: int, text: str) -> str | None:
         f"{Universal(universal).name}: its value set is built from X.680 38 property settings, "
         f"which this compiler does not model"
     )
+
+
+def text_violation(universal: int, text: str) -> str | None:
+    """Why `text` is no value of `universal`, a type whose values are `str`: a restricted character
+    string, an IRI or a time. JER, XER and GSER each ask it of what they write and of what they read;
+    the rules of octets have it from the codec of the contents octets that they share."""
+    if is_restricted_string(universal):
+        return string_violation(universal, text)
+    if universal in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
+        return iri_violation(universal, text)
+    return time_violation(universal, text)
 
 
 def duration_parts(text: str) -> tuple[tuple[str, str, str], ...] | None:
@@ -1523,6 +1570,8 @@ __all__ = [
     "integer_text",
     "iri_violation",
     "oid_violation",
+    "string_violation",
+    "text_violation",
     "time_violation",
     "trimmed_bits",
     "widened_bits",

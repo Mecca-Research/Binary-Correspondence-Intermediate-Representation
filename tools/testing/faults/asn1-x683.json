@@ -45,15 +45,15 @@
    "label": "PM-3 a name of two templates taken for none",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        except Asn1SemanticError:\n            return True\n        return any(\n            plain in item.templates",
-   "new": "        except Asn1SemanticError:\n            return False\n        return any(\n            plain in item.templates"
+   "old": "        except Asn1SemanticError:\n            return True\n        return any(module in",
+   "new": "        except Asn1SemanticError:\n            return False\n        return any(module in"
   },
   {
    "label": "PM-4 braces after a name in IMPORTS say nothing",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            plain in item.templates and module in (\"\", item.module) for item in self.node.imports\n",
-   "new": "            False for item in self.node.imports\n"
+   "old": "        return any(module in (\"\", each) for each in self.index.braced(plain))\n",
+   "new": "        return False\n"
   },
   {
    "label": "PM-5 a parameterized name without actuals only unknown",
@@ -472,29 +472,29 @@
    "label": "PM-64 types of one name in two modules make one instance",
    "expects": "test_modules_say_one_thing_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                key=f\"{here}:{_key(node)}\",\n",
-   "new": "                key=_key(node),\n"
+   "old": "            key = f\"{here}:{_brief(_key(node))}\"\n",
+   "new": "            key = _brief(_key(node))\n"
   },
   {
    "label": "PM-65 a value set of one text in two modules makes one instance",
    "expects": "test_a_name_in_an_actual_is_the_one_of_the_module_that_writes_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "return f\"{self._called}:{_key(actual if _told",
-   "new": "return f\"{_key(actual if _told"
+   "old": "return f\"{self._called}:{_brief(_key(actual if _told",
+   "new": "return f\"{_brief(_key(actual if _told"
   },
   {
    "label": "PM-66 an actual's tag dropped",
    "expects": "test_what_is_written_in_an_actual_is_tagged_as_its_module_says",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                tag=None if number is None else (cls, number, None),\n                reference=",
-   "new": "                tag=None,\n                reference="
+   "old": "                    tag=None if number is None else (cls, number, None),\n",
+   "new": "                    tag=None,\n"
   },
   {
    "label": "PM-67 an actual tagged as the template's module says",
    "expects": "test_what_is_written_in_an_actual_is_tagged_as_its_module_says",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                tag = (*actual.tag[:2], owner._explicit(mode, built, node))\n",
-   "new": "                tag = (*actual.tag[:2], self._explicit(mode, built, node))\n"
+   "old": "                tag = actual.tag and (*actual.tag[:2], owner._explicit(mode, built, node))\n",
+   "new": "                tag = actual.tag and (*actual.tag[:2], self._explicit(mode, built, node))\n"
   },
   {
    "label": "PM-68 an actual nothing asks for never built",

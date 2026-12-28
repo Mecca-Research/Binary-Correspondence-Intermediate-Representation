@@ -49,7 +49,7 @@ import math
 import random
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from functools import partial
+from functools import partial, reduce
 from typing import NamedTuple
 
 from . import constraints as _c
@@ -64,7 +64,7 @@ from .admit import (
     violations,
 )
 from .codec import NULL, Oid, RelativeOid
-from .pdv import reference_violation
+from .pdv import external_violation
 from .schema import (
     DER,
     Asn1Type,
@@ -99,7 +99,13 @@ from .schema import (
 )
 from .tags import Asn1Error, Universal
 from .tlv import encode_tlv
-from .values import DURATION_ELEMENTS, BitString, base10_value, duration_text
+from .values import (
+    DURATION_ELEMENTS,
+    BitString,
+    base10_value,
+    duration_text,
+    type_characters,
+)
 
 
 class GenerationRefused(Asn1Error):
@@ -188,6 +194,15 @@ def _repertoire(universal: int) -> list[str]:
     if universal == Universal.BMP_STRING:
         return [ch for ch in _WIDE if ord(ch) <= 0xFFFD]
     return list(_WIDE)
+
+
+def _nth_of(letters: _c.Ranges, at: int) -> str:
+    """The character `at` places after the first of some ranges of code points."""
+    for low, high in letters:
+        if at <= high - low:
+            return chr(low + at)
+        at -= high - low + 1
+    raise IndexError(at)
 
 
 #: What an inner type constraint says of a component that it says nothing of: no constraint on its
@@ -553,41 +568,33 @@ class _Gen:
         literal = self.pick_single(constraint, str)
         if literal is not None:
             return literal
-        alphabet = self.alphabet(constraint)
-        if alphabet is None:
-            alphabet = _repertoire(universal)
+        letters = self.characters(constraint)
+        if letters is None:
+            sample = _repertoire(universal)
+            count, nth = len(sample), sample.__getitem__
         else:
-            allowed = (
-                set(_repertoire(universal))
-                if universal
-                not in (
-                    Universal.UTF8_STRING,
-                    Universal.UNIVERSAL_STRING,
-                    Universal.GRAPHIC_STRING,
-                    Universal.GENERAL_STRING,
-                    Universal.OBJECT_DESCRIPTOR,
-                )
-                else None
-            )
-            alphabet = [ch for ch in alphabet if allowed is None or ch in allowed]
-        if not alphabet:
+            by_octets = universal in (Universal.TELETEX_STRING, Universal.VIDEOTEX_STRING)
+            own = ((0, 0xFF),) if by_octets else type_characters(universal)
+            letters = _c._both(letters, own)
+            count, nth = sum(high - low + 1 for low, high in letters), partial(_nth_of, letters)
+        if not count:
             return ""  # the one string there is without a character
         n = self.size(constraint, self.budget.length)
-        return "".join(alphabet[self.rng.randrange(len(alphabet))] for _ in range(n))
+        return "".join(nth(self.rng.randrange(count)) for _ in range(n))
 
-    def alphabet(self, constraint) -> list[str] | None:
-        """The characters a FROM in `constraint` permits (root or additions), sorted."""
-        found: list[frozenset] = []
+    def characters(self, constraint) -> _c.Ranges | None:
+        """The code points of the characters a FROM in `constraint` permits (root or additions)."""
+        found: list[_c.Ranges] = []
 
         def collect(c) -> None:
             if isinstance(c, _c.PermittedAlphabet):
                 inner = c.inner
                 pool = _c.without_extension(inner)
-                letters = _c._alphabet_of(pool)
+                letters = _c._characters_of(pool)
                 if isinstance(inner, _c.Extensible) and inner.additions is not None:
-                    more = _c._alphabet_of(_c.without_extension(inner.additions))
+                    more = _c._characters_of(_c.without_extension(inner.additions))
                     if letters is not None and more is not None:
-                        letters = letters | more
+                        letters = _c._either((letters, more))
                 if letters is not None:
                     found.append(letters)
             elif isinstance(c, (_c.Union, _c.Intersection)):
@@ -601,10 +608,9 @@ class _Gen:
         collect(constraint)
         if not found:
             return None
-        result = found[0]
-        for item in found[1:]:
-            result = result & item if isinstance(constraint, _c.Intersection) else result | item
-        return sorted(result)
+        if isinstance(constraint, _c.Intersection):
+            return reduce(_c._both, found)
+        return _c._either(found)
 
     def bits(self, constraint) -> BitString:
         n = self.size(constraint, self.budget.bits)
@@ -819,7 +825,7 @@ class _Gen:
                 continue
             left -= 1
             broken = additions_violation(kind, out, rule=self.rule, around=around)
-            broken = broken or reference_violation(kind, out)
+            broken = broken or external_violation(kind, out)  # one that every rule writes
             for comp in related_defaults(kind):
                 if comp.name not in out:
                     here = Enclosing(kind, out, around)

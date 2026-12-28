@@ -327,6 +327,60 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     and the supplementary services) is line for line what it was, but for one empty line.
   - **Faults.** `cgen-forms.json` (36), `cgen-real.json` (31) and `per-characters.json` (2), all RED.
 
+- **2026-12-28 — IF-4: BCIR's JER does what X.697 (02/2021) says, clause by clause**
+  (`bcir/asn1/{jer,arcs,pdv,values}.py`, `bcir/asn1/jer_{bounded,plan,bounds}.py`, `runtime/c/bcir_jer.c`,
+  `runtime/cpp/bcir_jer_index.cpp`).
+  - **How it is held.** `asn1_x697_rows.py` has a row for each clause: a type with its instructions, a value, the
+    canonical text, other texts that a sender may write, and texts that are no encoding of the type. `decode_jer`,
+    `decode_bounded` and a reader that has a plan's descriptor and nothing else answer each of them alike.
+  - **What a sender may write was refused**: `null` for a component that is absent (27.3.4), an array with the
+    elements of a later version (27.2.1) or without the `null` of a mandatory NULL at its end (27.2.2), a map with
+    two items of one key (30.3.1), line breaks in Base64 (25.2), and an object identifier with names in it (32).
+  - **What no sender may write was read**: white space among hexadecimal digits, Base64 that ends in bits that are
+    not zero, the object of a variable BIT STRING for one of a fixed size (24.1), a zero as `base10Value` (23.1.2),
+    `-0` as minus zero, and half of a surrogate pair.
+  - **CANONICAL-JER is one comparison.** A document is read as BASIC-JER, and the encoder writes the value again,
+    with what only a later version names in the one place where an encoder has it. If the two are not the same,
+    the document is refused at the first octet that differs. The checks for each option that the profile pins are
+    gone. A component that is at its DEFAULT but for what a later version put into it is read now, as on the
+    other canonical rules.
+  - **BASIC-JER wrote what an earlier version refuses.** `{a 1, c 5}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c
+    INTEGER DEFAULT 5 }` was `{"a":1,"c":5}`. The version that has `b` and no `c` refuses that, since something
+    follows a `b` that is not there (X.680 25.15). An addition at its DEFAULT is left out, as by BASIC-XER, PER
+    and OER.
+  - **EXTERNAL, EMBEDDED PDV and CHARACTER STRING** (36, 37, 39) were refused by name, and have the JSON of their
+    associated SEQUENCEs. An ObjectDescriptor is hexadecimal digits (38.2), and was text.
+  - **What a type may be told.** The restrictions on JER's encoding instructions (14.2 to 19.2) are on a type's
+    final ones (6.6). Most of them were asked where an instruction is given. Those of an UNWRAPPED choice were
+    asked by the decoder alone, of the one value at hand, and that no two members have one name (16.2) by the plan
+    compiler alone. All are asked once now, of the final instructions of a type and of every type in it (13.3.3),
+    before its first value.
+  - **An instruction was lost on what is made of a type.** With BASE64 on `A ::= OCTET STRING`, the text of
+    `SEQUENCE { x A, y A (SIZE (2)) }` was `{"x":"AQI=","y":"0102"}`. So it was under a tag, a contents constraint
+    and a table's column. ARRAY on `B ::= A (WITH COMPONENTS {..., b ABSENT})` made an array of each other A too. A
+    type now tells what a tag or a constraint made it of (`Asn1Type.parent`), and has the final instructions of
+    that until it is given its own (9.9, 13.1.2). What COMPONENTS OF, a selection and another instance of a
+    parameterized type build anew is still given its own, and LangRef says so.
+  - **A string has the characters of its type on the rules of text too.** JER, XER and GSER wrote and read `*` in a
+    NumericString and U+FFFE in a BMPString, and GSER any text for a UTCTime, where every rule of octets refuses.
+    `values.text_violation` is the one predicate.
+  - **A plan's descriptor said too little.** `DEFAULT 1` and `DEFAULT 2` had one descriptor, and so had an
+    IA5String and a NumericString. Version 3 has all that it takes to read a text of the type and to write the
+    canonical one, and `asn1_jer_peer.py` is a reader and a writer over it alone. An open type, an EXTERNAL and an
+    INSTANCE OF are refused when the plan is compiled.
+  - **Two ceilings let one child in.** The C reader and the hosted index asked `members` and `elements` at a comma
+    alone, so `[0]` passed with `elements` 0. They ask where a container closes.
+  - **A bound named a value that is none.** `jer_bounds.witness` gave 99 for `INTEGER (0..99 EXCEPT 50..99)`. It
+    refuses now where a constraint that the derivation does not follow leaves the value out, and `max_octets` is
+    said to be a bound there and not a maximum.
+  - **Evidence.** Of 2,500 random schemas, each in two versions and with random instructions, `decode_jer`,
+    `decode_bounded` and the peer agree on 44,025 texts that a sender may write, and under both rules on 330,045
+    that are one change away from a text. The plan emitter's JSON is `encode_jer`'s wherever it has a plan. The C
+    reader refuses what the bounded decoder refuses before it asks a type, at the same octet, and a minute of
+    fuzzing it under the sanitizers (1.67 million inputs) finds nothing.
+  - **Faults.** `asn1-x697.json` (129), `asn1-x697-plan.json` (40) and `asn1-x697-native.json` (11). Twenty-five
+    rows of nine older tables moved with the code. All RED.
+
 - **2026-12-28 — IF-4, IF-5: the generated C reads BASIC-PER, which is what a peer sends, and writes
   CANONICAL-PER** (`bcir/asn1/{cgen,cgen_der,per}.py`, `tools/asn1/codecs.py`, `bcir/tests/{asn1_per_sender,
   asn1_c_codecs,test_asn1_per_basic}.py`).
@@ -408,6 +462,64 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **CI.** The job `asn1-corpus` fetches the sources by their pins, derives the census anew, holds the C++ front end to
     it, and runs the generated C of all 24 protocols, that of the seven smallest under ASan and UBSan as well.
   - **Faults.** `asn1-3gpp.json` (69), `cgen-3gpp.json` (12) and `asn1-codecs.json` (32), all RED.
+
+- **2026-12-28 — IF-4, PORT-9: what the definitions of a module stand for has a bound, and is counted the same
+  in every order; the work to read a module is in proportion to it** (`bcir/frontends/asn1/`,
+  `bcir/asn1/{constraints,schema,values}.py`, `runtime/cpp/bcir_asn1_{model,parse,print}.hpp`,
+  `bcir_asn1_lower.cpp`).
+  - **Short modules had no end.** A line of a module may use the next one twice. Thirty such lines, of 800 to
+    2,800 octets, stand for more than any machine holds. Of fourteen ways to write them (actual parameters,
+    COMPONENTS OF, contained subtypes, value sets, alphabets, sizes, strings, object identifiers and others),
+    twelve still ran after 12 s on the front end as it was. Whoever may hand a module to a compiler could stop
+    it so.
+  - **What is built.** The front end counts the types, the values and the elements of constraints that it makes,
+    before it makes them. A module whose definitions stand for more than 524,288 of them is refused by name.
+    The largest protocol module that we know, 3GPP's NR RRC, comes to 46,846. The count is a matter of the
+    definitions alone. What is one is counted once, and what has to wait for something else is counted when it
+    has been read to its end. So a module is refused in every order of its assignments, or in none, and both
+    front ends count alike, to the one. LangRef 17.3 says what counts, and for which of several modules.
+  - **Other modules were read, slowly.** Names, tags, characters, enumeration items, ranges, rows and defined
+    syntax were searched for in lists, and what one type says was gone through again for each of its uses. So
+    the time grew with the square of the text. A library of 8,000 types used by 1,000 modules, 200 KB of text in
+    all, took the C++ census 21 s and 3.6 GB; it takes 0.2 s and 98 MB now. What is not counted is looked up and
+    not searched for, on both rails: constraints, components, classes, objects, tables, chains of definitions
+    and sets of modules. Alphabets are asked for each different character of a string, once.
+  - **A SET OF of many short elements beside a long one took their product in memory.** The Python codecs padded
+    every element to the longest one, to compare them as X.690 11.6 says. Reading 112,010 octets of DER took
+    1.3 GB. The octets without the zeros that they end with give the same order, and are the one key for it now
+    on every rail (111 MB, most of it the interpreter).
+  - **Found on the way, and right now.**
+    - A size below zero passed where it was an addition, excluded or cut off: `SIZE (0..5, ..., -1)`,
+      `SIZE (0..5 EXCEPT -1)`. A size is an INTEGER (0..MAX) (X.680 51.5.3). For the same reason `SIZE (N)`,
+      after `N ::= INTEGER (-1..3)`, is a legal one, of the sizes 0 to 3; it was refused.
+    - In `INTEGER (ALL EXCEPT (MIN..5)) (MIN<..10)` MIN is 6, the least value that is left (51.4.4), so 6 is
+      none of the type's. It was taken.
+    - An open end after values that are taken from the objects of an extensible set, as in
+      `INTEGER (S.&v) (MIN<..5)`, was read as if MIN were no bound, and the value that MIN is stayed in. Which value
+      that is cannot be known, since a later version may have more objects. It is refused by name now, as it was
+      for a REAL.
+    - A template, an object template, a value or a class that came to a module through two modules that import
+      from each other ended the Python census in an internal error, or counted for nobody.
+    - A name has at most 1,024 characters, where it could have any number.
+    - The tools that fetch the corpora and the pinned models named this project to each host they asked. They
+      give a neutral name now, and a test holds every download to that.
+  - **The inventory says a long part once.** The text by which one lowering is told from another wrote what types
+    share out for each of them, so it grew with the square of the module, or faster. What is longer than
+    1,024 octets stands in it once, and its digest where it is used. 23 of the 49 digests in the corpus census
+    moved for that alone: with the text as it was, none of them does.
+  - **Evidence.** `asn1_expansion_fixtures.py` has what every kind of definition counts, by hand; both front ends
+    are held to it, in other orders and with readings put off. Modules at the bound are read, and refused one
+    past it, whatever they are made of. For each kind of long part and each way to use it, each kind of chain and
+    each kind of set of modules, the steps of the Python front end are counted at three sizes, and the calls of the
+    C++ one: they may bend no more than the count does. A union of ranges, a defined syntax and the tags of a type
+    are held to what the clause says of them, over random ones. Random modules of links, objects, relations,
+    definitions and constraints are counted alike in every order and on both rails.
+  - **Faults.** 211 defects of the Python front end (`asn1-expansion.json`, `asn1-proportion.json`,
+    `asn1-look-ups.json` and five rows of `asn1-imports.json`) and 215 of the C++ one
+    (`cpp-asn1-expansion.json` and two rows of `cpp-asn1-front.json`) are each caught by the test that is named
+    for it. Lines that no test could tell from their absence had no effect, and are gone. Six older rows
+    of the C++ twin were caught by nothing any more: four have a case now, one points to the line that took the
+    place of its own, and one went with its code.
 
 - **2026-12-27 — IF-4, PORT-9: a value of one definition is a value of another only where the two are
   one, by X.680 (02/2021) Annex C** (`bcir/frontends/asn1/lower.py`, `bcir/asn1/constraints.py`,

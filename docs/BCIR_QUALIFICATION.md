@@ -93,8 +93,9 @@ prompt "The StreamPack" (5 ids), 48 new tokens. The report is `bcir.qualificatio
 | pack | 588,331 | 398,374 | 313,782 | 913,010 (refused) |
 
 The module itself is 2,803,187 octets of JER. The pack's JER is refused by the bounded JER
-reader: it needs 100,001 nodes, and X.697's §4.3 profile (`jer_bounded.py`) lets a caller tighten
-the maxima, never raise them. The JSON chain therefore qualifies a 12-token request of the same
+reader: it needs 100,001 nodes, and the reader's own limits (`jer_bounded.py`;
+[`BCIR_ASN1_JSON_ROADMAP.md`](BCIR_ASN1_JSON_ROADMAP.md) §4.3) are maxima that a caller may tighten
+and never raise. The JSON chain therefore qualifies a 12-token request of the same
 model: 884 claims, 273,777 JER octets -> 118,495 DER octets -> GEM, bit for bit, and the
 headline run's first 12 tokens.
 

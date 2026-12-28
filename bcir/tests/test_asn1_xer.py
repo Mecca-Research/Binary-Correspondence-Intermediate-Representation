@@ -563,8 +563,11 @@ def test_a_numeric_escape_is_basic_only():
 def test_a_character_outside_the_xmlcstring_repertoire_is_refused():
     """X.680 §12.15.1 with §41.10's NOTE — there is no spelling to fall back to."""
     kind = Primitive(Universal.UTF8_STRING, "UTF8String")
-    for character in ("\ud800", "￾", "￿"):
+    for character in ("\ufffe", "\uffff"):
         _refuses(lambda c=character: encode_xer(kind, "a" + c, name="T"), "12.15.1")
+    # a surrogate is no character at all, in XER or in any other rule
+    _refuses(lambda: encode_xer(kind, "a\ud800", name="T"), "surrogates not allowed")
+    _refuses(lambda: escape_xmlcstring("a\ud800"), "12.15.1")
 
 
 def test_white_space_is_stripped_around_a_number_and_kept_inside_a_string():

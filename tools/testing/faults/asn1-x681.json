@@ -95,7 +95,7 @@
    "label": "OB-11 a class with no finite object",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            _hold_finite(cls)\n",
+   "old": "            _hold_finite(cls, self._shared.finite)\n",
    "new": "            pass\n"
   },
   {
@@ -116,7 +116,7 @@
    "label": "OB-14 a field of a type that holds the open type of a field",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if f.type is not None and _has_field_type(self._fixed_type(cls, f)):\n",
+   "old": "            if f.type is not None and _has_field_type(\n                self._fixed_type(cls, f), self._shared.without_fields\n            ):\n",
    "new": "            if False:\n"
   },
   {
@@ -137,7 +137,7 @@
    "label": "OB-17 a syntax with a field twice",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "        if named.count(name) > 1:\n",
+   "old": "        if named[name] > 1:\n",
    "new": "        if False:\n"
   },
   {
@@ -151,64 +151,64 @@
    "label": "OB-19 an optional group of words alone",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "        if not any(isinstance(item, list) or is_field(item) for item in group):\n",
-   "new": "        if False:\n"
+   "old": "    if not any(isinstance(item, list) or is_field(item) for item in group):\n",
+   "new": "    if False:\n"
   },
   {
    "label": "OB-20 two settings that could be either field's",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "    return \"type\" not in kinds or kinds <= {\"type\", \"value\"}\n",
-   "new": "    return False\n"
+   "old": "        other = follow.field(_EITHER[fields[one].kind])\n",
+   "new": "        other = None\n"
   },
   {
    "label": "OB-21 a type and an object told apart by nothing",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "    return \"type\" not in kinds or kinds <= {\"type\", \"value\"}\n",
-   "new": "    return True\n"
+   "old": "        other = follow.field(_EITHER[fields[one].kind])\n",
+   "new": "        other = follow.field(_EITHER)\n"
   },
   {
    "label": "OB-22 a group that begins with a word before a setting",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "        if words and next_settings:\n",
-   "new": "        if False:\n"
+   "old": "    if setting:\n",
+   "new": "    if False:\n"
   },
   {
    "label": "OB-23 one word for a group and for what follows it",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "        again = next((word for word in words if word in rest), None)\n",
-   "new": "        again = None\n"
+   "old": "    again = next((word for word in words if follow.has(word)), None)\n",
+   "new": "    again = None\n"
   },
   {
    "label": "OB-24 what follows a group inside a group",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "        found = _ambiguity(fields, group, rest)\n",
-   "new": "        found = _ambiguity(fields, group, [])\n"
+   "old": "_ambiguity(fields, item, follow) or found\n",
+   "new": "_ambiguity(fields, item, None) or found\n"
   },
   {
-   "label": "OB-25 what follows a list whose rest may be absent",
+   "label": "OB-25 what follows a list whose rest may be absent no word of an object",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/defined_syntax.py",
-   "old": "    return found + follow if absent else found\n",
-   "new": "    return found\n"
+   "old": "            place = place.around\n",
+   "new": "            place = None\n"
   },
   {
    "label": "OB-26 a group present only for a word",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        return word not in follow and any(\n            self._starts(fields[item].kind) for item in begin if is_field(item)\n        )\n",
+   "old": "        return settings and not (word and place.can_be(word))\n",
    "new": "        return False\n"
   },
   {
    "label": "OB-27 a word of the syntax read as a type",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        return word not in follow and any(\n",
-   "new": "        return any(\n"
+   "old": "        return settings and not (word and place.can_be(word))\n",
+   "new": "        return settings\n"
   },
   {
    "label": "OB-28 a group with words and no setting",
@@ -277,8 +277,8 @@
    "label": "OB-37 an object without its type where that is another name for a recursive one",
    "expects": "test_an_object_has_a_recursive_type_under_any_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            cell = self._followed(obj.typed[where])\n",
-   "new": "            cell = obj.typed[where]\n"
+   "old": "            cell = self._followed(made[where])\n",
+   "new": "            cell = made[where]\n"
   },
   {
    "label": "OB-38 a field left out by information that is not alone",
@@ -361,8 +361,8 @@
    "label": "OB-49 a table with the columns of a link nothing names",
    "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                inner = [c.removeprefix(link + \".\") for c in chains if c.startswith(link + \".\")]\n",
-   "new": "                inner = [c.partition(\".\")[2] for c in chains]\n"
+   "old": "        (wanted.further if \".\" in rest else wanted.own).append(rest)\n    return links\n",
+   "new": "        (wanted.further if \".\" in rest else wanted.own).append(rest)\n    every = sorted({name for wanted in links.values() for name in wanted.own})\n    for wanted in links.values():\n        wanted.own = every\n    return links\n"
   },
   {
    "label": "OB-50 a row lost for a link that is not set",
@@ -375,8 +375,8 @@
    "label": "OB-51 a table not extensible for a set it is linked to",
    "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                extensible = extensible or getattr(cell, \"extensible\", False)\n                inner",
-   "new": "                inner"
+   "old": "                extensible = extensible or getattr(cell, \"extensible\", False)\n                more = []\n",
+   "new": "                more = []\n"
   },
   {
    "label": "OB-52 the rows of an object made before they are held to the bound",
@@ -487,8 +487,8 @@
    "label": "OB-67 information from a set some link reaches, taken as whole",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        extensible = extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n        objects = [",
-   "new": "        objects = ["
+   "old": "                extensible = extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n        return objects, extensible\n",
+   "new": "        return objects, extensible\n"
   },
   {
    "label": "OB-68 a value of a type that is not the field's",
@@ -676,8 +676,8 @@
    "label": "OB-94 an object whose own type names it, built without end",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                elif where not in obj.typed and unit.held_up() is None:\n",
-   "new": "                elif where not in obj.typed:\n"
+   "old": "                elif unit.held_up() is None:\n",
+   "new": "                else:\n"
   },
   {
    "label": "OB-95 a class whose field's type holds it, built without end",
@@ -697,8 +697,8 @@
    "label": "OB-97 a field left out that is asked for there",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                del obj.units[where]  # it has another setting now, or none\n                return self._cell(obj, name)\n",
-   "new": "                del obj.units[where]  # it has another setting now, or none\n                return None\n"
+   "old": "                return self._cell(obj, name)\n",
+   "new": "                return None\n"
   },
   {
    "label": "OB-98 a DEFAULT of nothing, taken again and again",
@@ -732,8 +732,8 @@
    "label": "OB-102 a link's columns under another link",
    "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                inner = [c.removeprefix(link + \".\") for c in chains if c.startswith(link + \".\")]\n",
-   "new": "                inner = [c.removeprefix(link + \".\") for c in chains]\n"
+   "old": "        wanted = links.setdefault(link, _Linked())\n",
+   "new": "        wanted = links.setdefault(next(iter(links), link), _Linked())\n"
   },
   {
    "label": "OB-103 the objects of an extensible set's fields, as all there are",
@@ -753,8 +753,8 @@
    "label": "OB-105 a link's extensible set on the way, as all there are",
    "expects": "test_a_set_has_the_objects_its_notation_gives_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        extensible = extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n        objects = [",
-   "new": "        objects = ["
+   "old": "                extensible = extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n        return objects, extensible\n",
+   "new": "        return objects, extensible\n"
   },
   {
    "label": "OB-106 one instance fewer than the bound",
@@ -802,8 +802,8 @@
    "label": "OB-113 a field set to nothing kept where another field has its type",
    "expects": "test_each_rule_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                _left_out(obj, f, problem)\n                del obj.units[where]",
-   "new": "                if f.kind != \"type\":\n                    raise\n                _left_out(obj, f, problem)\n                del obj.units[where]"
+   "old": "                _left_out(obj, f, problem)\n                del self._shared.fields[content]",
+   "new": "                if f.kind != \"type\":\n                    raise\n                _left_out(obj, f, problem)\n                del self._shared.fields[content]"
   },
   {
    "label": "OB-114 a value taken from an object that has none, of a type not set",

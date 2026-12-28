@@ -67,7 +67,7 @@ from .codec import NULL, Oid, RelativeOid
 from .constraints import all_of as _all
 from .constraints import any_of as _any
 from .constraints import not_so as _not
-from .pdv import reference_violation
+from .pdv import external_violation
 from .schema import (
     DER,
     MAX_RECURSION,
@@ -755,7 +755,7 @@ class _Walk:
             self.fail(path, f"{kind.name}: unknown component(s) {unknown}")
         for violation in (
             additions_violation(kind, value, rule=self.rule, around=around),
-            reference_violation(kind, value),
+            external_violation(kind, value, self.rule),
         ):
             if violation:
                 self.fail(path, violation)
