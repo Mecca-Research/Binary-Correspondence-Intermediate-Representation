@@ -12,6 +12,7 @@ import functools
 import os
 import random
 import tempfile
+from collections import Counter
 from typing import NamedTuple
 
 from bcir.asn1.admit import same_value
@@ -180,32 +181,60 @@ def test_each_text_that_a_sender_may_write_is_read_as_its_value_by_all():
     assert read > 2 * len(_cases()), read
 
 
-def test_an_earlier_version_reads_what_a_later_one_writes():
-    """X.680 25: what it does not name is passed over; and CANONICAL-JER, of either version, has one text."""
-    more = 0
+def _in_a_string(value) -> bool:
+    """Whether `value` has something of a later version in what a string contains."""
+    if isinstance(value, Contained):
+        return "Later(" in repr(value.value)
+    parts = value.values() if isinstance(value, dict) else value
+    return isinstance(value, (dict, list, tuple)) and any(map(_in_a_string, parts))
+
+
+def test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on():
+    """X.680 25: a component that it does not name is passed over. X.680 6 and 7.1: an alternative and an item have the
+    name and the text that came, so that the later version reads them again from what the earlier one writes of its value.
+    CANONICAL-JER, of either version, has one text."""
+    seen: Counter = Counter()
     for case in _cases():
         if case.earlier is None:
             continue
         r, options = random.Random(case.seed), {"instructions": case.instructions}
         for value in case.values:
             canonical, less = case.peer.write(value), known(case.earlier, value)
-            more += case.earlier_peer.write(less) != canonical
             for text in (canonical, case.peer.write(value, r)):
                 given = text.encode()
-                for got in (
+                found = (
                     _answer(decode_jer, given, case.earlier, rules=BASIC, **options),
                     _answer(
                         decode_bounded, given, case.earlier, rules=BASIC, limits=_WIDE, **options
                     ),
                     _answer(case.earlier_peer.read, text),
-                ):
-                    assert got and same_value(case.earlier, got[0], less), case.said(
-                        less, text, got
+                )
+                for got in found:
+                    assert got and same_value(case.earlier, got[0], found[0][0]), case.said(
+                        text, got, found[0]
                     )
-                own = text == canonical
-                said = _answer(decode_jer, given, case.earlier, **options) is not None
-                assert said == case.earlier_peer.canonical(text) == own, case.said(text, said)
-    assert more > _SEEDS // 4, more
+                told = "Later(" in repr(found[2])
+                assert told or same_value(case.earlier, found[2][0], less), case.said(less, found)
+                sent = encode_jer(case.earlier, found[0][0], rules=BASIC, **options)
+                back = _answer(decode_jer, sent, case.kind, rules=BASIC, **options)
+                assert back and same_value(case.kind, back[0], less), case.said(text, sent, back)
+                sent = case.earlier_peer.write(found[2][0])  # with the components passed over
+                back = _answer(case.peer.read, sent)
+                assert back and same_value(case.kind, back[0], value), case.said(text, sent, back)
+                said = _answer(decode_jer, given, case.earlier, **options)
+                assert (said is not None) == case.earlier_peer.canonical(text), case.said(text)
+                # A sender may have taken a choice in a part whose type the earlier version does not know.
+                assert (said is not None) == (text == canonical) or told, case.said(text, said)
+                assert said or text != canonical, case.said(text)
+                if said:
+                    again = encode_jer(case.earlier, said[0], **options).decode()
+                    assert again == case.peer.write(less), case.said(text, again)
+                    seen["as it came"] += again == text
+                    seen["less"] += again != text
+                seen["told"] += told
+                seen["in a string"] += _in_a_string(found[2])
+    assert seen["less"] > _SEEDS // 4 and seen["as it came"] > _SEEDS // 2, seen
+    assert seen["told"] > _SEEDS // 2 and seen["in a string"], seen
 
 
 def _near(case: _Case, r) -> list[bytes]:
@@ -305,8 +334,8 @@ def test_a_peer_refuses_a_descriptor_that_says_what_it_does_not_know():
     given = compile_plan(named["T"], module="M", type_name="T").serialize()
     load(given)
     for old, new in (
-        (b"plan-version 3", b"plan-version 4"),
-        (b"jer-plan/2", b"jer-plan/3"),
+        (b"plan-version 4", b"plan-version 5"),
+        (b"jer-plan/3", b"jer-plan/4"),
         (b"kind=bitstring", b"kind=bits"),
         (b"constraint=size=8..8", b"constraint=size=8..8;sorted"),
         (b" universal=3", b" universal=3 tag=1"),

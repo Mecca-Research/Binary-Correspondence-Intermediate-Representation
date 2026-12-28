@@ -850,11 +850,13 @@ class Later:
     """What a later version of a type added to it, as a decoder of this version has it (X.680 6, 7.2): an item of an
     ENUMERATED, or the alternative that a CHOICE has. The value of that is the pair `(Later, octets)`, where one that
     this version names is the pair of a name and a value: the octets that the encoding has for the alternative, which
-    are its TLV in BER and DER, and in OER and PER those of the open type that holds it.
+    are its TLV in BER and DER, in OER and PER those of the open type that holds it, in XER its element, and in JER
+    and GSER the text of its value.
 
-    `key` is what tells it from the others in the encoding: its tag in BER, DER and OER, by class and number, and its
-    index among the additions in PER. An item that BER, DER or OER sends is its number, as each other is. `syntax` is
-    the transfer syntax that it was read in, which is the one that it can be sent on in (`hold_later`)."""
+    `key` is what tells it from the others in the encoding: its tag in BER, DER and OER, by class and number, its
+    index among the additions in PER, and its name in XER, JER and GSER, None where a CHOICE has none in JER (X.697
+    31.2). An item that BER, DER or OER sends is its number, as each other is. `syntax` is the transfer syntax that it
+    was read in, which is the one that it can be sent on in (`hold_later`)."""
 
     syntax: str
     key: object
@@ -873,7 +875,11 @@ class Later:
         return f"Later({self.syntax!r}, {key})"
 
     def __str__(self) -> str:
-        key = f"addition {value_shown(self.key)}" if isinstance(self.key, int) else str(self.key)
+        key = self.key
+        if key is None:
+            key = "a value with no name"
+        elif not isinstance(key, Tag):
+            key = f"{'addition ' if isinstance(key, int) else ''}{value_shown(key)}"
         return f"{key} under {self.syntax}"
 
     def canonical(self) -> "Later":
@@ -895,7 +901,17 @@ def _sends_on(read: str, syntax: str) -> bool:
 
 
 #: What tells an addition from the others in an encoding, by the type of its `Later.key`; None is an item's number.
-_TOLD_BY = {None: "its number", int: "its index among the additions", Tag: "its tag"}
+_TOLD_BY = {
+    None: "its number",
+    int: "its index among the additions",
+    Tag: "its tag",
+    str: "its name",
+    type(None): "its value alone here (X.697 31.2)",
+}
+
+
+class OtherSyntax(Asn1Error):
+    """An encoder's refusal of what a later version added and another transfer syntax sent (`hold_later`)."""
 
 
 def hold_later(kind, later: Later, syntax: str, key: type | None = None, ours=()) -> None:
@@ -906,6 +922,7 @@ def hold_later(kind, later: Later, syntax: str, key: type | None = None, ours=()
         why = "the type has no extension marker, and so no version adds to it (X.680 6)"
     elif not _sends_on(later.syntax, syntax):
         why = f"what has no name here is sent on in the transfer syntax it came in, not in {syntax} (X.680 6)"
+        raise OtherSyntax(f"{kind.name}: {later}: {why}")
     elif key is None or type(later.key) is not key:
         why = f"{syntax} tells an addition by {_TOLD_BY[key]}"
     elif later.key in ours:
@@ -2219,7 +2236,8 @@ class Contained:
     no table names the type; given as `Contained`, its type is what its table selects for the
     components it is related to (`told_type`), and a value no row selects is refused by name rather
     than written in some rule's octets. A decoder hands the octets back with `<name>.resolved` beside
-    them (`opened`), which a transcoder wraps here (`as_contained`)."""
+    them (`opened`), which a transcoder wraps here (`as_contained`); one of a text rule, whose octets there
+    are DER's, hands back a value itself in which a later version added something (`_made`)."""
 
     value: object
 
@@ -2916,7 +2934,7 @@ def _open(kind, value, around, rule: Carrier):
         try:
             if value.octets is None:
                 typed = value.read(told, references)
-                return rule.encode(told, typed), typed, _READ
+                return _to_write(told, _made(told, typed, rule), rule), typed, _READ
             octets = value.octets(told)
             return octets, rule.decode(told, octets), _READ
         except Asn1Error as error:
@@ -2934,8 +2952,14 @@ def _open_contents(kind: Primitive, value, around, rule: Carrier):
     own = contents_rule(kind, rule)
     if isinstance(value, Unread):  # a text rule's, which has the value itself
         read = value.read(kind.contains, (kind.reference,))
-        inside = _open_beyond(kind.contains, read, around, rule)[0]
-        value = _as_string(kind, rule.encode(kind.contains, inside))
+        inside, typed, state = _open_beyond(kind.contains, read, around, rule)
+        written = _beside(kind, inside, around, BER, kind.name)
+        value = _as_string(kind, _made(kind.contains, inside, rule, written))
+        if isinstance(value, Contained):
+            return _to_write(kind.contains, value, rule, around), typed, max(state, _READ)
+    if isinstance(value, Contained):  # which a decoder of a text rule has read all of (`_made`)
+        _given, typed, state = _open_beyond(kind.contains, value.value, around, rule)
+        return _to_write(kind.contains, value, rule, around), typed, max(state, _READ)
     if own is None:
         return value, None, _UNTOLD
     try:
@@ -2963,8 +2987,30 @@ def read_contents(kind: Primitive, value, around: Enclosing | None, own: Carrier
     return given, typed, state
 
 
-def _as_string(kind: Primitive, octets: bytes):
-    return octets if kind.universal == Universal.OCTET_STRING else BitString(octets, 0)
+def _made(kind, value, rule: Carrier, written=_ABSENT):
+    """The octets that `rule` has for `value`, which a decoder of a text rule has read in an open type or a string, or
+    `Contained` where a later version added something in it. No other rule has octets of that, and the rule that sent
+    it sends it on (X.680 6). `written` is `value` with what the components around the string tell of it (`_beside`)."""
+    try:
+        return rule.encode(kind, value if written is _ABSENT else written)
+    except OtherSyntax:
+        return Contained(value)
+
+
+def _to_write(kind, made, rule: Carrier, around: Enclosing | None = None):
+    """`made`, for the place beside which the value itself is (`<name>.resolved`): the octets, or `Contained` of that
+    value as an encoder takes it (`as_contained`). The one that was read would have what it holds twice as well, and so
+    be 2^n times as long to show, or to compare, where n of them are in one another."""
+    if not isinstance(made, Contained):
+        return made
+    return Contained(as_contained(kind, made.value, rule, around=around))
+
+
+def _as_string(kind: Primitive, made):
+    """The value of the string `kind` whose octets are `made`, or that has what is `Contained`."""
+    if kind.universal == Universal.OCTET_STRING or isinstance(made, Contained):
+        return made
+    return BitString(made, 0)
 
 
 def _whole_octets(value) -> bytes | None:
@@ -3062,10 +3108,14 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
         try:
             typed = None if told is None else rule.decode(told, _as_octets(kind, value))
         except Asn1Error:
-            return value
+            return value  # which is no encoding of the type, or `Contained` as it is (`_to_write`)
         return value if told is None else Contained(as_contained(told, typed, rule, depth))
     if isinstance(kind, Primitive) and own_contents(kind):
         own = rule.contents or rule
+        if isinstance(
+            value, Contained
+        ):  # which a decoder of a text rule gives where nothing is around it
+            return Contained(as_contained(kind.contains, value.value, own, depth, around=around))
         try:
             given = read_contents(kind, value, around, own)[0]
         except Asn1Error:
@@ -3077,6 +3127,8 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
 def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
     """What `as_contained` gives for a component of type `kind` that its decoder read: `typed` is
     what stands in its `.resolved`, and `given` in its own place."""
+    if isinstance(given, Contained):  # as an encoder takes it (`_to_write`)
+        return given
     if isinstance(kind, Reference):
         return _wrapped(kind.resolved(), given, typed, rule, depth, around)
     if isinstance(kind, OpenType):
@@ -3294,11 +3346,26 @@ def own_contents(kind: Primitive) -> bool:
 
 def from_contents(kind: Primitive, read: Callable[["Asn1Type", tuple], object]):
     """The value of a string, for a decoder that `read`s what it contains (`Unread.read`): the octets of that
-    in DER, canonical and so the same for every spelling, or `Unread` where the components around the string
-    are needed to read it."""
+    in DER, canonical and so the same for every spelling, or the value itself where DER has none (`_made`), or
+    `Unread` where the components around the string are needed to read it."""
     if waits(kind):
         return Unread(read, lambda _error: None)
-    return string_octets(kind, Contained(read(kind.contains, (kind.reference,))), BER)
+    return _as_string(kind, _made(kind.contains, read(kind.contains, (kind.reference,)), BER))
+
+
+def held_component(comp: Component, held: bool, read: Callable[[bool], object]):
+    """The value of a component that is there, for a decoder of a text rule that `read`s it, `held` or not to what DER
+    has octets of: in an open type and in a string it is, whose value has them. DER leaves out a component at its
+    DEFAULT, so that one has octets there whatever that is."""
+    try:
+        return read(held)
+    except Asn1Error:
+        if not (held and comp.has_default):
+            raise
+        value = read(False)
+        if not holds_default(comp, value):
+            raise
+        return value
 
 
 def contained_value(kind: Primitive, value):

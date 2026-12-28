@@ -55,6 +55,11 @@ def _refusal(does, *args, **options) -> Asn1Error:
     raise AssertionError((args, options, got))
 
 
+def _of_later(value) -> bool:
+    """Whether something that a later version added is in `value`, at any depth."""
+    return "Later(" in repr(value)
+
+
 def _there(text: str, canonical: str) -> int:
     """The octet at which `text` first differs from `canonical`, or ends."""
     a, b = text.encode(), canonical.encode()
@@ -123,7 +128,7 @@ Holders HOLDER ::= { {1 T} }"""
 
 class Holder(NamedTuple):
     """A type that holds a T, with what makes a document of it from one of T and a value of it from one of T or from the
-    octets of that; and the octets of T that a value of it has."""
+    octets of that; and what a value of it has of T, its octets or a `Contained`."""
 
     name: str
     around: Callable[[str], str]
@@ -135,7 +140,8 @@ HOLDERS = (
     Holder("H1", lambda text: f"<H1>{text}</H1>", lambda held: held, lambda value: value),
     Holder("H1", lambda text: f"<H1>{text.encode().hex()}</H1>", lambda held: held, lambda value: value),
     Holder("H2", lambda text: f"<H2>{text}</H2>",
-           lambda held: BitString(held, 0) if isinstance(held, bytes) else held, lambda value: value.octets),
+           lambda held: BitString(held, 0) if isinstance(held, bytes) else held,
+           lambda value: value.octets if isinstance(value, BitString) else value),
     Holder("H3", lambda text: f"<H3><h>1</h><v>{text}</v></H3>", lambda held: {"h": 1, "v": held}, lambda value: value["v"]),
 )  # fmt: skip
 
@@ -150,7 +156,8 @@ def _der(kind, value) -> bytes | None:
 
 def test_an_open_type_or_a_string_holds_what_der_has_octets_of():
     """8.5, X.680 22.11, 23.4, X.682 11.4. What is held is read and written as a document of its own would be, and a value
-    has the DER of it. That what has none is refused there is BCIR's own, and the encoder does as the decoder."""
+    has the DER of it. That what has none is refused there is BCIR's own, and the encoder does as the decoder. What has
+    something of a later version in it is held as it was read, and is sent on (X.680 6)."""
     for clause, body, value, *texts in (
         *((row.clause, row.body, row.value, row.text, *row.others) for row in ROWS),
         *((row.clause, row.body, row.read, row.text) for row in VERSIONS),
@@ -161,13 +168,21 @@ def test_an_open_type_or_a_string_holds_what_der_has_octets_of():
         for name, around, put, kept in HOLDERS:
             kind, named = held[name], {"name": name, "rules": BASIC}
             documents = [around(document(text)) for text in texts]
+            if _of_later(value):
+                documents.append(encode_xer(kind, put(Contained(value)), **named).decode())
+                for text in documents:
+                    read = decode_xer(text, kind, **named)
+                    assert same_value(held["T"], kept(read).value, value), (clause, text, read)
+                    again = encode_xer(kind, read, **named).decode()
+                    assert again == documents[-1], (clause, text, again)
+                continue
             if octets is None:
                 for text in documents:
                     said = _refusal(decode_xer, text, kind, **named)
                     assert _OF_DER in str(said) and said.offset is not None, (clause, text, said)
                 said = _refusal(encode_xer, kind, put(Contained(value)), **named)
-                assert _OF_DER in str(said) or "is not an" in str(said), (clause, name, said)
-                continue  # what no encoder writes anywhere is not an alternative, or not an item
+                assert _OF_DER in str(said), (clause, name, said)
+                continue
             for given in (Contained(value), octets):
                 documents.append(encode_xer(kind, put(given), **named))
             for text in documents:
@@ -258,8 +273,9 @@ def test_a_string_that_is_encoded_by_xer_has_a_document_of_its_own():
 
 
 def test_a_later_versions_text_is_read_and_held_to_its_spelling():
-    """What this version does not name is passed over (8.6), and is CXER all the same: with a blank where BASIC-XER lets
-    a sender put one, beside a tag or before the end of one, the text is another one of the same value."""
+    """What this version does not name is passed over (8.6), or told as what a later one added, and is CXER all the same:
+    with a blank where BASIC-XER lets a sender put one, beside a tag or before the end of one, the text is another one of
+    the same value. An alternative and an item are sent on (X.680 6)."""
     for row in VERSIONS:
         kind, named = _type(row.body)
         sender, sent = _type(row.sender)
@@ -267,7 +283,11 @@ def test_a_later_versions_text_is_read_and_held_to_its_spelling():
         assert encode_xer(sender, row.value, **sent).decode() == text, row
         read = decode_xer(text, kind, rules=BASIC, **named)
         assert read == row.read or same_value(kind, read, row.read), (row, read)
-        assert decode_xer(text, kind, **named) == read, (row, read)
+        canonical = decode_xer(text, kind, **named)
+        assert canonical == read or same_value(kind, canonical, read), (row, canonical)
+        for rules, given in ((BASIC, read), (BASIC, canonical), (CANONICAL, canonical)):
+            again = encode_xer(kind, given, rules=rules, **named).decode()
+            assert (again == text) or not _of_later(row.read), (row, rules, again)
         controls = tuple(f"<{name}" for name in CONTROLS.values())
         for at in range(1, len(text)):
             ends = text.startswith("/>", at) or (text[at] == ">" and text[at - 1] != "/")

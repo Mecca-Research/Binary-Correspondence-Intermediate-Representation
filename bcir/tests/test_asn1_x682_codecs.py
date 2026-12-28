@@ -30,6 +30,7 @@ from bcir.asn1.schema import (
     Component,
     Contained,
     Enclosing,
+    Later,
     Primitive,
     Reference,
     Sequence,
@@ -1158,18 +1159,24 @@ def test_an_earlier_versions_message_lacks_additions_and_not_their_mandatory_one
                     assert encode(later, back, rule) == data, (body, rule)
 
 
-def test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types():
-    """X.693 8.6.3: BASIC-XER gives the element itself, where the CHOICE has an open type or a structure with one too."""
+def test_an_alternative_that_a_text_rule_does_not_know_is_handed_on_among_open_types():
+    """X.693 8.6.3, X.697 31.3: it is what came, also where the CHOICE has an open type or a structure with one too."""
     choice = "c CHOICE {{ v KLT.&Type ({{S}}{{@id}}), s SEQUENCE {{ v KLT.&Type ({{S}}{{@id}}) }}, ..., n NULL{} }}"
     ours, theirs = (
         _types(f"A ::= SEQUENCE {{ id KLT.&id ({{S}}), {choice.format(more)} }}")["A"]
         for more in ("", ", q SEQUENCE { w INTEGER }")
     )
-    back = decode(ours, encode(theirs, {"id": 1, "c": ("q", {"w": 5})}, "xer"), "xer")
-    assert back == {"id": 1, "c": ("q", "<q><w>5</w></q>")}
-    assert as_contained(ours, back, carrier("xer")) == back == as_octets(ours, back, carrier("xer"))
-    for rule in RULES:
-        assert "'q' is not an alternative" in _refusal(encode, ours, back, rule), rule
+    for its, text in (("xer", b"<q><w>5</w></q>"), ("jer", b'{"w":5}')):
+        sent = encode(theirs, {"id": 1, "c": ("q", {"w": 5})}, its)
+        back = decode(ours, sent, its)
+        assert back == {"id": 1, "c": (Later(f"BASIC-{its.upper()}", "q"), text)}
+        assert as_contained(ours, back, carrier(its)) == back == as_octets(ours, back, carrier(its))
+        for rule in RULES:
+            if rule == its:
+                assert encode(ours, back, rule) == sent, rule
+                continue
+            words = _refusal(encode, ours, back, rule)
+            assert "is sent on in the transfer syntax it came in, not in" in words, (rule, words)
 
 
 def test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads():

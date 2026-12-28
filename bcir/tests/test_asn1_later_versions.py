@@ -6,16 +6,19 @@ tells it in the encoding, and of an alternative the octets that it came in. So o
 and the last know a version that the one between them does not, the last has every such part as the first sent it
 (7.1).
 
-The octets below are worked by hand from X.690, X.691 and X.696 (02/2021). Two other implementations were given the
-same types in the earlier version, and have of each row what BCIR has: Erlang/OTP 25's asn1 application by BER and by
-both variants of PER, and pycrate 0.8.1 by OER and by PER, and by BER where the unknown one is not between other
-components, which its reader fails at. Neither reads the row whose CHOICE is an untagged alternative of another one,
-and neither has BER's rule for an untagged one that is OPTIONAL, in a SET or in a CHOICE: there the clauses alone
-speak.
+The octets below are worked by hand from X.690, X.691 and X.696 (02/2021), and the texts from X.693 and X.697 (02/2021)
+and RFC 3641. Two other implementations were given the same types in the earlier version, and have of each row of
+octets what BCIR has: Erlang/OTP 25's asn1 application by BER and by both variants of PER, and pycrate 0.8.1 by OER
+and by PER, and by BER where the unknown one is not between other components, which its reader fails at. Neither reads
+the row whose CHOICE is an untagged alternative of another one, and neither has BER's rule for an untagged one that is
+OPTIONAL, in a SET or in a CHOICE: there the clauses alone speak. Of the texts of JER pycrate has each alternative by
+its name and writes it again, and OTP has each item; either refuses what the other has. Of XER and JER there are two
+peers, written from the clauses alone, that have the same as BCIR (`test_asn1_xer_peer`, `test_asn1_jer_peer`).
 """
 
 from __future__ import annotations
 
+import itertools
 import os
 import random
 from collections import Counter
@@ -25,7 +28,9 @@ from bcir.asn1 import tool
 from bcir.asn1.admit import canonical, same_value, violations
 from bcir.asn1.codec import NULL, Strictness
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
+from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.schema import (
+    BER,
     RESOLVED_SUFFIX,
     Choice,
     Component,
@@ -37,6 +42,7 @@ from bcir.asn1.schema import (
     Set,
     SetOf,
     as_contained,
+    contained_value,
     flat_components,
     resolve,
 )
@@ -48,11 +54,19 @@ from bcir.tests.asn1_random_schemas import known, versions
 from bcir.tests.test_asn1_canonical_bytes import _calls
 from bcir.toolchain import host_c_compiler
 
-#: Each rule that a value is read by, and what it is called where a value has it.
+#: Each rule that a value is read by, first the ones whose encodings are octets and then those of text, and what it is
+#: called where a value has it.
 _RULES = ("der", "ber", "coer", "boer", "uper", "aper", "buper", "baper")
-SYNTAX = {rule: tool.carrier(rule).name for rule in _RULES}
-#: The canonical rule that has the octets of each other one's writer.
-OWN = {"ber": "der", "boer": "coer", "buper": "uper", "baper": "aper"}
+_TEXTS = {
+    "cxer": "CANONICAL-XER",
+    "xer": "BASIC-XER",
+    "cjer": "CANONICAL-JER",
+    "jer": "BASIC-JER",
+    "gser": "GSER",
+}
+SYNTAX = {rule: tool.carrier(rule).name for rule in _RULES} | _TEXTS
+#: The canonical rule that writes the rows below as each other one's writer does.
+OWN = {"ber": "der", "boer": "coer", "buper": "uper", "baper": "aper", "xer": "cxer", "jer": "cjer"}
 
 
 def _types(body: str, tags: str = "AUTOMATIC TAGS") -> dict:
@@ -72,6 +86,25 @@ def _tag(number: int, cls: TagClass = TagClass.CONTEXT, constructed: bool = Fals
     return Tag(cls, number, constructed)
 
 
+def _encode(kind, value, rule: str) -> bytes:
+    return encode_gser(kind, value) if rule == "gser" else tool.encode(kind, value, rule)
+
+
+def _decode(kind, octets: bytes, rule: str):
+    return decode_gser(octets, kind) if rule == "gser" else tool.decode(kind, octets, rule)
+
+
+def _carrier(rule: str):
+    return BER if rule == "gser" else tool.carrier(rule)
+
+
+def _transcode(kind, octets: bytes, source: str, target: str) -> bytes:
+    if "gser" not in (source, target):
+        return tool.transcode(kind, octets, source, target)
+    value = as_contained(kind, _decode(kind, octets, source), _carrier(source))
+    return _encode(kind, value, target)
+
+
 def _writes(rule: str) -> str:
     """The rule that writes what `rule` read: BER has no writer but DER."""
     return "der" if rule == "ber" else rule
@@ -85,8 +118,7 @@ def _refused(call, *args) -> str:
     raise AssertionError(f"{args}: accepted, giving {got!r}")
 
 
-# --- what is sent, what an earlier version has of it, and what it sends on
-# ----------------------------------------------
+# --- what is sent, what an earlier version has of it, and what it sends on ------------------------
 
 #: What stands in a value for the part that a later version added.
 _NEW = object()
@@ -192,7 +224,7 @@ def test_what_a_later_version_added_is_told_and_sent_on_as_it_came():
         for row in rows:
             body, more, value = row[:3]
             old, new = _both(body, more, tags)
-            for rule in SYNTAX:
+            for rule in _RULES:
                 if _octets(row, rule) is None:
                     assert rule in ("uper", "aper", "buper", "baper"), (rule, body)
                     continue
@@ -204,6 +236,120 @@ def test_what_a_later_version_added_is_told_and_sent_on_as_it_came():
                 assert tool.encode(old, got, _writes(rule)) == octets, where
                 read = tool.decode(new, octets, rule)
                 assert same_value(new, value, read, tool.carrier(rule)), where
+
+
+#: The same by the rules of text: a type, what a later version adds, a value of that one, and the value that the
+#: earlier one has. A name tells a part here (X.693 8.6.3, 8.6.4; X.697 22.1, 31.3; RFC 3641 3.7, 3.12), and of an
+#: alternative XER has the element, and JER and GSER the text of the value. By XER, JER and GSER is what is sent, and
+#: what of it `_NEW` has beside the name.
+_WRITTEN = (
+    ("CHOICE { a INTEGER, ...+ }", ", k INTEGER", ("k", 7), _NEW, "k",
+     ("<CHOICE><k>7</k></CHOICE>", "<k>7</k>"), ('{"k":7}', "7"), ("k:7", "7")),
+    ("CHOICE { a INTEGER, ...+ }", ", j NULL, [[ k BOOLEAN, l-2B SEQUENCE { x INTEGER, y BOOLEAN } ]]",
+     ("l-2B", {"x": 5, "y": True}), _NEW, "l-2B",
+     ("<CHOICE><l-2B><x>5</x><y><true/></y></l-2B></CHOICE>", "<l-2B><x>5</x><y><true/></y></l-2B>"),
+     ('{"l-2B":{"x":5,"y":true}}', '{"x":5,"y":true}'), ("l-2B:{ x 5, y TRUE }", "{ x 5, y TRUE }")),
+    ("CHOICE { a INTEGER, ...+ }", ", k NULL", ("k", NULL), _NEW, "k",
+     ("<CHOICE><k/></CHOICE>", "<k/>"), ('{"k":null}', "null"), ("k:NULL", "NULL")),
+    # What ends a value elsewhere is a part of this one, as each rule writes that.
+    ("SEQUENCE { c CHOICE { a INTEGER, ...+ }, g BOOLEAN }", ", k UTF8String",
+     {"c": ("k", 'a"</k>}, \\\u00e9'), "g": True}, {"c": _NEW, "g": True}, "k",
+     ('<SEQUENCE><c><k>a"&lt;/k&gt;}, \\\u00e9</k></c><g><true/></g></SEQUENCE>', '<k>a"&lt;/k&gt;}, \\\u00e9</k>'),
+     ('{"c":{"k":"a\\"</k>}, \\\\\u00e9"},"g":true}', '"a\\"</k>}, \\\\\u00e9"'),
+     ('{ c k:"a""</k>}, \\\u00e9", g TRUE }', '"a""</k>}, \\\u00e9"')),
+    ("SEQUENCE OF CHOICE { a INTEGER, ...+ }", ", k SEQUENCE OF OCTET STRING", [("a", 1), ("k", [b"", b"\x0a"])],
+     [("a", 1), _NEW], "k",
+     ("<SEQUENCE_OF><a>1</a><k><OCTET_STRING/><OCTET_STRING>0A</OCTET_STRING></k></SEQUENCE_OF>",
+      "<k><OCTET_STRING/><OCTET_STRING>0A</OCTET_STRING></k>"),
+     ('[{"a":1},{"k":["","0A"]}]', '["","0A"]'), ("{ a:1, k:{ ''H, '0A'H } }", "{ ''H, '0A'H }")),
+    ("CHOICE { a INTEGER, ..., b CHOICE { c INTEGER, ...+ } }", ", k INTEGER", ("b", ("k", 7)), ("b", _NEW), "k",
+     ("<CHOICE><b><k>7</k></b></CHOICE>", "<k>7</k>"), ('{"b":{"k":7}}', "7"), ("b:k:7", "7")),
+    ("CHOICE { a INTEGER, ...+ }", ", k CHOICE { x BOOLEAN, ..., y ENUMERATED { p, ..., q } }", ("k", ("y", 1)), _NEW,
+     "k", ("<CHOICE><k><y><q/></y></k></CHOICE>", "<k><y><q/></y></k>"), ('{"k":{"y":"q"}}', '{"y":"q"}'),
+     ("k:y:q", "y:q")),
+    ("ENUMERATED { a, ...+ }", ", k", 1, _NEW, "k",
+     ("<ENUMERATED><k/></ENUMERATED>", None), ('"k"', None), ("k", None)),
+    ("SEQUENCE OF ENUMERATED { a(5), ...+ }", ", k-9(9)", [5, 9], [5, _NEW], "k-9",
+     ("<SEQUENCE_OF><a/><k-9/></SEQUENCE_OF>", None), ('["a","k-9"]', None), ("{ a, k-9 }", None)),
+    ("SEQUENCE { e ENUMERATED { a, ...+ }, g BOOLEAN }", ", k", {"e": 1, "g": True}, {"e": _NEW, "g": True}, "k",
+     ("<SEQUENCE><e><k/></e><g><true/></g></SEQUENCE>", None), ('{"e":"k","g":true}', None),
+     ("{ e k, g TRUE }", None)),
+)  # fmt: skip
+
+
+def test_a_text_has_what_a_later_version_added_by_its_name():
+    """The same by the rules of text, whether basic or canonical: these texts are what each of the two writes."""
+    for body, more, value, has, name, xer, jer, gser in _WRITTEN:
+        old, new = _both(body, more)
+        for rule, syntax in _TEXTS.items():
+            text, part = {"xer": xer, "jer": jer, "ser": gser}[rule[-3:]]
+            octets, unknown = text.encode(), Later(syntax, name)
+            where = (rule, body, more, text)
+            assert _encode(new, value, rule) == octets, where
+            got = _decode(old, octets, rule)
+            want = _told(has, unknown if part is None else (unknown, part.encode()))
+            assert got == want, (*where, got)
+            assert _encode(old, got, rule) == octets, where
+            assert same_value(new, value, _decode(new, octets, rule)), where
+
+
+#: Texts of `SEQUENCE { c CHOICE { a INTEGER, ... }, e ENUMERATED { a, ... } }` that have more room than the ones that
+#: BCIR writes, or another spelling, with the text that `c` has of its `k` in them and what is sent on. XER and GSER
+#: pass that text on as it came, and JER the JSON value in the one spelling that BCIR has of it, digit for digit.
+_SPELLED = (
+    ("xer", "<SEQUENCE> <c> <k > <x></x ><y>&#55; </y></k> </c> <e> <k /> </e> </SEQUENCE>",
+     "<k > <x></x ><y>&#55; </y></k>", "<SEQUENCE><c><k > <x></x ><y>&#55; </y></k></c><e><k/></e></SEQUENCE>"),
+    ("jer", ' { "e" : "\\u006b" , "c" : { "\\u006b" : [ 1.50 , { "y" : "\\u0041" , "x" : -0 } ] } } ',
+     '[1.50,{"y":"A","x":-0}]', '{"c":{"k":[1.50,{"y":"A","x":-0}]},"e":"k"}'),
+    ("gser", "{  c k:{  x  5,y  { }},  e  k }", "{  x  5,y  { }}", "{ c k:{  x  5,y  { }}, e k }"),
+)  # fmt: skip
+
+
+def test_a_text_that_is_spelled_in_another_way_is_sent_on():
+    kind = _types("T ::= SEQUENCE { c CHOICE { a INTEGER, ... }, e ENUMERATED { a, ... } }")["T"]
+    for rule, text, part, again in _SPELLED:
+        unknown = Later(_TEXTS[rule], "k")
+        got = _decode(kind, text.encode(), rule)
+        assert got == {"c": (unknown, part.encode()), "e": unknown}, (rule, got)
+        assert _encode(kind, got, rule) == again.encode(), (rule, got)
+        assert _decode(kind, again.encode(), rule) == got, rule
+
+
+#: Every form that RFC 3641 3 gives a value, and none that it does not: what follows is the text of an alternative that
+#: nobody here has a type for.
+_GSER_VALUES = (
+    "7", "-7", "0", "TRUE", "FALSE", "NULL", "PLUS-INFINITY", "MINUS-INFINITY", "15E-1", "-1.5E3", "0.015E1", "1.5",
+    "red", "l-2B", "b:k:7", '""', '"a""}, "', "''H", "'0A'H", "'101'B", "{ }", "{}", "{ 1, { }, a:2 }", "{ red, blue }",
+    "{ a 1, b { c TRUE }, d e:{ } }", "{a  1,b 2}", '{ x "}", y k:"{" }', "{ mantissa 3, base 2, exponent -3 }",
+)  # fmt: skip
+_NO_GSER_VALUES = (
+    "", " 7", "7 ", "7 8", "01", "-0", "+7", "-1.5", "1.5E", "1.02.3", "TRUEX", "True", "a-", "a--b", "a b", "A", "k:",
+    "k: 7",
+    ":7", '"', '"a', '"a"b', "'0a'H", "'2'B", "'0A'", "'0A'X", "{", "}", "{ 1", "{ , }", "{ 1, }", "{ 1 2 }",
+    "{ 1 , 2 }", "{ a 1, b }", "{ a, b 1 }", "{ a 1 b 2 }", "{ A 1 }", "{ a 1 }}", "\u00e9", "7\n",
+)  # fmt: skip
+
+
+def test_a_gser_value_of_no_type_is_held_to_the_forms_that_there_are():
+    """RFC 3641 3: a reader goes past a value that it has no type for by its form alone, so that what is none is
+    refused, in a component and beside others too, and a writer takes the same ones."""
+    kind = _types("T ::= SEQUENCE { l SEQUENCE OF CHOICE { a INTEGER, ... }, z NULL }")["T"]
+    unknown = Later("GSER", "k")
+    for text in _GSER_VALUES:
+        octets, value = f"{{ l {{ k:{text}, a:1 }}, z NULL }}".encode(), (unknown, text.encode())
+        got = decode_gser(octets, kind)
+        assert got == {"l": [value, ("a", 1)], "z": NULL}, (text, got)
+        assert encode_gser(kind, got) == octets, text
+    for text in _NO_GSER_VALUES:
+        _refused(decode_gser, f"{{ l {{ k:{text}, a:1 }}, z NULL }}".encode(), kind)
+        said = _refused(encode_gser, kind, {"l": [(unknown, text.encode())], "z": NULL})
+        assert "its octets are no GSER value" in said, (text, said)
+    for octets in (b'"\xff"', b'{ a "\xc3" }'):  # a string is UTF-8 (3.2)
+        assert "is not UTF-8" in _refused(decode_gser, b"{ l { k:" + octets + b" }, z NULL }", kind)
+        assert "is not UTF-8" in _refused(encode_gser, kind, {"l": [(unknown, octets)], "z": NULL})
+    # What a later version added to a SEQUENCE is refused, though 3.13 would have it passed over.
+    more = _types("T ::= SEQUENCE { a NULL, ... }")["T"]
+    assert "T has no component 'k'" in _refused(decode_gser, b"{ a NULL, k 7 }", more)
 
 
 #: The rows of `_TAGGED` with an untagged CHOICE beside other components.
@@ -221,7 +367,7 @@ def test_the_generated_codec_has_a_status_for_one_and_no_value():
         # DER's codec has a decoder that reads BER, and one that holds what it reads to DER; and OER's is COER's.
         reads = {"ber": "der", "der": "der!", "boer": None}
         for at, (row, body) in enumerate(zip(rows, bodies)):
-            for rule in SYNTAX:
+            for rule in _RULES:
                 if reads.get(rule, rule) is None or _octets(row, rule) is None:
                     continue
                 octets, has = _octets(row, rule)
@@ -236,8 +382,7 @@ def test_the_generated_codec_has_a_status_for_one_and_no_value():
                 assert got == want, (*ask, got, want)
 
 
-# --- X.680 52.7: whose a tag is that this version does not name
-# ---------------------------------------------------------
+# --- X.680 52.7: whose a tag is that this version does not name -----------------------------------
 
 _C = "CHOICE { c [0] INTEGER, ... }"
 _ONE, _TWO = _tag(1), _tag(2)
@@ -354,13 +499,13 @@ def test_a_type_that_could_not_tell_whose_a_tag_is_does_not_compile():
         assert "begin with a tag this version does not name" in said, (body, said)
 
 
-# --- what a writer takes
-# ------------------------------------------------------------------------------------------------
+# --- what a writer takes --------------------------------------------------------------------------
 
 #: The rules that write what each has read and has no name for: the same transfer syntax (X.680 6), and of a canonical
 #: rule the basic one of its variant, which its encodings are of too. BER has no writer but DER.
 _SENDS = {"der": ("der",), "ber": ("der",), "coer": ("coer", "boer"), "boer": ("boer",), "uper": ("uper", "buper"),
-          "buper": ("buper",), "aper": ("aper", "baper"), "baper": ("baper",)}  # fmt: skip
+          "buper": ("buper",), "aper": ("aper", "baper"), "baper": ("baper",), "cxer": ("cxer", "xer"), "xer": ("xer",),
+          "cjer": ("cjer", "jer"), "jer": ("jer",), "gser": ("gser",)}  # fmt: skip
 
 
 def _own_types() -> dict:
@@ -372,6 +517,12 @@ def _own_types() -> dict:
     )
 
 
+#: What each rule says of a number that is no item of this version.
+_NO_ITEM = dict.fromkeys(("uper", "aper", "buper", "baper"), "1 is not an enumeration value")
+_NO_ITEM |= dict.fromkeys(("cxer", "xer", "cjer", "jer"), "1 names no enumeration item")
+_NO_ITEM["gser"] = "1 is no value of the enumeration"
+
+
 def test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other():
     """X.680 6: by the encoder, and by `transcode`, which is a reader and a writer of two rules. An item that has a
     number in the encoding is passed between those that have it so."""
@@ -379,25 +530,25 @@ def test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other():
     numbers, taken = ("der", "ber", "coer", "boer"), 0
     for read, sends in _SENDS.items():
         for name, value in (("C", ("k", 7)), ("E", 1)):
-            octets = tool.encode(types[name + "1"], value, OWN.get(read, read))
-            got = tool.decode(types[name], octets, read)
+            octets = _encode(types[name + "1"], value, OWN.get(read, read))
+            got = _decode(types[name], octets, read)
             for rule in writers:
                 carried = name == "E" and read in numbers and rule in numbers
                 if rule in sends or carried:
-                    want = tool.encode(types[name + "1"], value, rule)
-                    assert tool.encode(types[name], got, rule) == want, (read, rule, got)
-                    assert tool.transcode(types[name], octets, read, rule) == want, (read, rule)
+                    want = _encode(types[name + "1"], value, rule)
+                    assert _encode(types[name], got, rule) == want, (read, rule, got)
+                    assert _transcode(types[name], octets, read, rule) == want, (read, rule)
                     taken += 1
                     continue
                 words = "in the transfer syntax it came in, not in "
                 if name == "E" and read in numbers:
-                    words = "1 is not an enumeration value"
+                    words = _NO_ITEM[rule]
                 for said in (
-                    _refused(tool.encode, types[name], got, rule),
-                    _refused(tool.transcode, types[name], octets, read, rule),
+                    _refused(_encode, types[name], got, rule),
+                    _refused(_transcode, types[name], octets, read, rule),
                 ):
                     assert words in said, (read, rule, said)
-    assert taken == 11 + 4 * 3 + 6, taken
+    assert taken == 18 + 4 * 3 + 13, taken
 
 
 def test_a_writer_of_der_holds_to_it_what_ber_let_a_sender_choose():
@@ -463,6 +614,23 @@ def test_an_encoder_takes_only_what_a_later_version_can_have_added():
     ):  # fmt: skip
         said = _refused(tool.encode, types[name], value, rule)
         assert words in said, (name, value, rule, said)
+    for rule, syntax in _TEXTS.items():
+        k, text = Later(syntax, "k"), b"<k>7</k>" if rule in ("cxer", "xer") else b"7"
+        assert _encode(types["C"], (k, text), rule) == _encode(types["C1"], ("k", 7), rule), rule
+        for name, value, words in (
+            ("C0", (k, text), "no extension marker"),
+            ("E0", k, "no extension marker"),
+            ("C1", (k, text), "one that this version has a name for"),
+            ("E1", k, "one that this version has a name for"),
+            ("C", (Later(syntax, 1), text), "tells an addition by its name"),
+            ("E", Later(syntax, _ONE), "tells an addition by its name"),
+            ("C", (Later(syntax, None), text), "tells an addition by its name"),
+            ("C", (k, text.decode()), "is the octets it came in, not str"),
+            ("C", (k, 7), "is the octets it came in, not int"),
+            ("C", (k, Contained(7)), "is the octets it came in, not Contained"),
+        ):  # fmt: skip
+            said = _refused(_encode, types[name], value, rule)
+            assert words in said, (rule, name, value, said)
     for rule in ("uper", "aper", "buper", "baper"):
         octets = in_octets("1 0 000000 | 00000000", rule[-4:] == "aper")
         said = _refused(tool.decode, types["C"], octets, rule)
@@ -481,6 +649,50 @@ def test_an_encoder_takes_only_what_a_later_version_can_have_added():
     # OER has a NULL's encoding there, which is of no octets (X.696 15)
     assert tool.decode(types["C"], _hex("8100"), "coer") == (oer, b"")
     assert tool.encode(types["C"], (oer, bytearray()), "coer") == _hex("8100")
+
+
+def test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other():
+    """What a decoder of the same rules has for one, and nothing that says more or less: the octets go into the text as
+    they are, so that a second element or member in them would be another value."""
+    kinds = _types("C ::= CHOICE { a INTEGER, ... }\nE ::= ENUMERATED { a, ... }")
+    element, text = (
+        "its octets are the element <k> and nothing beside it",
+        "its octets are no JSON text",
+    )
+    gser, name = "its octets are no GSER value", "it is no identifier"
+    for rule, key, octets, words in (
+        ("xer", "k", "<j>7</j>", element), ("cxer", "k", "<k>7</k><k/>", "are no element of XER"),
+        ("xer", "k", " <k>7</k>", element), ("xer", "k", "<k>7</k>\n", element), ("xer", "k", "7", "are no element"),
+        ("xer", "k", "<k>7", "are no element"), ("xer", "k", "", "are no element"),
+        ("xer", "k", b"<k>\xff</k>", "are no element"),
+        ("xer", "k", '<?xml version="1.0" encoding="UTF-8"?><k/>', element),
+        ("cxer", "k", "<k> <x/></k>", "are the alternative's CXER"),
+        ("cxer", "k", "<k></k>", "are the alternative's CXER"),
+        ("cxer", "k", "<k>&#55;</k>", "are the alternative's CXER"),
+        ("xer", "K", "<K>7</K>", name), ("cxer", "k-", "<k->7</k->", name), ("xer", "k--2", "<k--2/>", name),
+        ("xer", "", "<k/>", name), ("cxer", "k><j", "<k/>", name),
+        ("jer", "k", "", text), ("jer", "k", "7 8", text), ("cjer", "k", '7,"j":8', text), ("jer", "k", "[7", text),
+        ("jer", "k", b'"\xff"', text), ("jer", "k", '{"x":1,}', text), ("jer", "k", "07", text),
+        ("cjer", "k", " 7", "are the alternative's CANONICAL-JER"),
+        ("cjer", "k", '"\\u0041"', "are the alternative's CANONICAL-JER"),
+        ("gser", "k", "7, k:8", gser), ("gser", "k", "", gser), ("gser", "k", "{ a 1", gser),
+        ("gser", "K", "7", name), ("gser", "k:j", "7", name), ("gser", "", "7", name), ("gser", "\u00e9", "7", name),
+    ):  # fmt: skip
+        octets = octets.encode() if isinstance(octets, str) else octets
+        said = _refused(_encode, kinds["C"], (Later(_TEXTS[rule], key), octets), rule)
+        assert words in said, (rule, key, octets, said)
+        if words is name:
+            said = _refused(_encode, kinds["E"], Later(_TEXTS[rule], key), rule)
+            assert words in said, (rule, key, said)
+    # A basic rule takes what the canonical one does not, and JER has one spelling of it (`_SPELLED`). What a string
+    # could have in it is canonical wherever nothing says that it is another type's.
+    for rule, octets, sent in (
+        ("xer", "<k> <x/></k>", "<CHOICE><k> <x/></k></CHOICE>"),
+        ("cxer", "<k> 7</k>", "<CHOICE><k> 7</k></CHOICE>"),
+        ("jer", ' "\\u0041"', '{"k":"A"}'),
+    ):
+        value = Later(_TEXTS[rule], "k"), octets.encode()
+        assert _encode(kinds["C"], value, rule) == sent.encode(), (rule, octets)
 
 
 def test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component():
@@ -528,8 +740,7 @@ def test_a_value_is_written_beside_a_type_that_is_not_known_yet():
         assert tool.decode(kind, _hex(octets), "der") == (name, value), name
 
 
-# --- what the rest of the model says of one
-# -----------------------------------------------------------------------------
+# --- what the rest of the model says of one -------------------------------------------------------
 
 
 def test_the_checker_says_that_it_is_no_value_of_this_version():
@@ -554,6 +765,17 @@ def test_the_checker_says_that_it_is_no_value_of_this_version():
     ):  # fmt: skip
         found = violations(kind, value, tool.carrier("uper"))
         assert found == said, found
+    # One that a text has is told there by its name, and in JER by nothing where its CHOICE has the instruction.
+    for key, called in (
+        (Later("CANONICAL-XER", "k"), "'k' under CANONICAL-XER"),
+        (Later("GSER", "k"), "'k' under GSER"),
+        (Later("BASIC-JER", None), "a value with no name under BASIC-JER"),
+    ):
+        found = violations(kind, {"l": [(key, b"7")], "e": key}, BER)
+        assert found == [
+            f".l[0]: T.l element: {called} is an alternative{why}",
+            f".e: ENUMERATED: {called} is an item{why}",
+        ], found
 
 
 def test_two_of_them_are_one_value_where_their_octets_are():
@@ -572,22 +794,34 @@ def test_two_of_them_are_one_value_where_their_octets_are():
     assert same_value(types["E"], uper, buper) and canonical(types["E"], buper) == uper
     for other in (aper, Later(SYNTAX["uper"], 4), 3):
         assert not same_value(types["E"], uper, other), other
+    for rule, basic in (("cxer", "xer"), ("cjer", "jer")):
+        one, two, alike = (
+            Later(_TEXTS[each], key) for each, key in ((rule, "k"), (rule, "j"), (basic, "k"))
+        )
+        assert same_value(types["E"], one, alike) and canonical(types["E"], alike) == one, rule
+        assert same_value(types["T"], [(one, b"7"), (two, b"7")], [(two, b"7"), (alike, b"7")]), (
+            rule
+        )
+        for other in (two, Later("GSER", "k"), 0):
+            assert not same_value(types["E"], one, other), (rule, other)
+        assert not same_value(types["T"], [(one, b"7")], [(one, b"8")]), rule
 
 
 def test_it_is_at_no_default_and_a_set_of_has_it_by_its_octets():
-    """X.691 19.5, X.690 11.5 and 11.6: it is written where a component has a DEFAULT, and in the order of any other."""
+    """X.691 19.5, X.690 11.5 and 11.6: it is written where a component has a DEFAULT, and in the order of any other.
+    The canonical rules of text put it in an order by its text (X.693 9.7.2)."""
     text = "T ::= SEQUENCE {{ e ENUMERATED {{ a, ...{0} }} DEFAULT a,\n"
     text += "c CHOICE {{ x NULL, ...{0} INTEGER }} DEFAULT x:NULL, s SET OF CHOICE {{ x [5] INTEGER, ...{1} }} }}"
     old = _types(text.format("", "").replace("... INTEGER", "..."))["T"]
     new = _types(text.format(", k", ", y [6] INTEGER, z [7] INTEGER"))["T"]
     value = {"e": 1, "c": ("k", 0), "s": [("z", 1), ("x", 2), ("y", 3), ("z", 0)]}
-    for rule in ("der", "coer", "uper", "aper"):
+    for rule in ("der", "coer", "uper", "aper", "cxer", "cjer"):
         octets = tool.encode(new, value, rule)
         got = tool.decode(old, octets, rule)
         assert {"e", "c", "s"} == set(got) and has_later(got["c"]), (rule, got)
         assert tool.encode(old, got, rule) == octets, (rule, got)
         mixed = {**got, "s": got["s"][::-1]}
-        assert tool.encode(old, mixed, rule) == octets, (rule, got)
+        assert mixed["s"] != got["s"] and tool.encode(old, mixed, rule) == octets, (rule, got)
 
 
 _TABLE = """KIND ::= CLASS { &id Key UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
@@ -630,8 +864,143 @@ def test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects():
     assert set(said) == {(rule, "OK") for rule in (*rules, "der!", "buper", "baper")}, said
 
 
-# --- X.680 7.1: from a later version to an earlier one and on to a later one
-# -------------------------------------------
+_HOLDS = """KIND ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
+Set KIND ::= { { ID 1 TYPE Pick } | { ID 2 TYPE Key }, ... }
+Key ::= ENUMERATED { one, two, ...%s }
+Pick ::= CHOICE { a INTEGER, ...%s }
+O ::= SEQUENCE { id KIND.&id ({Set}), v KIND.&T ({Set}{@id}) }
+S ::= SEQUENCE { s OCTET STRING (CONTAINING Pick), b BIT STRING (CONTAINING Key) }
+T ::= SEQUENCE { l SEQUENCE OF O, s S }"""
+
+
+def test_a_text_has_it_within_an_open_type_and_a_string_too():
+    """What those hold is DER's octets elsewhere in a value that a text rule has read, and DER has none of this
+    (X.680 6): it is there as it was read, `Contained`, and is written again where it was."""
+    old, new = _types(_HOLDS % ("", ""))["T"], _types(_HOLDS % (", three", ", k INTEGER"))["T"]
+    opened = [
+        {"id": 1, "v": Contained(("k", 7))},
+        {"id": 2, "v": Contained(2)},
+        {"id": 1, "v": Contained(("a", 5))},
+    ]
+    value = {"l": opened, "s": {"s": Contained(("k", 8)), "b": Contained(2)}}
+    for rule, syntax in _TEXTS.items():
+        text = _encode(new, value, rule)
+        got = _decode(old, text, rule)
+        seven, eight = (
+            (Later(syntax, "k"), b"<k>%d</k>" % n if "xer" in rule else b"%d" % n) for n in (7, 8)
+        )
+        three, five = Later(syntax, "three"), b"\x80\x01\x05"
+        want = [
+            {"id": 1, "v": Contained(seven)},
+            {"id": 2, "v": Contained(three)},
+            {"id": 1, "v": five},
+        ]
+        typed = [seven, three, ("a", 5)]
+        assert got["l"] == [{**one, "v" + RESOLVED_SUFFIX: of} for one, of in zip(want, typed)], (
+            rule,
+            got,
+        )
+        within = {"s": eight, "b": three}
+        there = {name: Contained(one) for name, one in within.items()}
+        there |= {name + RESOLVED_SUFFIX: one for name, one in within.items()}
+        assert got["s"] == there, (rule, got)
+        assert _encode(old, got, rule) == text, (rule, got)
+        assert same_value(new, value, _decode(new, text, rule)), rule
+        anew = as_contained(old, got, _carrier(rule))
+        want[2]["v"] = Contained(("a", 5))
+        assert anew == {"l": want, "s": {name: Contained(one) for name, one in within.items()}}, (
+            rule,
+            anew,
+        )
+        assert _encode(old, anew, rule) == text, (rule, anew)
+        for other in SYNTAX:
+            if other != "ber" and other not in _SENDS[rule]:
+                for call in (
+                    _refused(_encode, old, anew, other),
+                    _refused(_transcode, old, text, rule, other),
+                ):
+                    assert "in the transfer syntax it came in, not in " in call, (rule, other, call)
+
+
+_TIMES = """K ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
+S K ::= { { ID 1 TYPE H } }
+H ::= SEQUENCE { c CHOICE { a NULL, ...%s }, t GeneralizedTime, d GeneralizedTime DEFAULT "20261228123400" }
+V ::= SEQUENCE { i K.&id ({S}), v K.&T ({S}{@i}) }
+O ::= OCTET STRING (CONTAINING H)"""
+
+
+def _with(text: bytes, sent: bytes, written: bytes) -> bytes:
+    """`text` with `written` where it has `sent` once, itself or, by GSER, in the digits of what a string contains."""
+    if sent not in text:
+        return (
+            b"'%b'H"
+            % _with(bytes.fromhex(text[1:-2].decode()), sent, written).hex().upper().encode()
+        )
+    assert text.count(sent) == 1, text
+    return text.replace(sent, written)
+
+
+def test_a_time_that_der_has_no_text_of_is_refused_beside_one_too():
+    """X.690 11.7.1. Such a time has no octets in what an open type or a string holds, and is no value there by any
+    rule of text, whether or not the whole of it is octets here. DER leaves out a component at its DEFAULT, so that
+    one is there whatever time it is."""
+    old, new = _types(_TIMES % ""), _types(_TIMES % ", b NULL")
+    for rule, name, chosen in itertools.product(("xer", "jer", "gser"), "VO", "ab"):
+        held = Contained({"c": (chosen, NULL), "t": "20261228123400Z", "d": "20261228123401Z"})
+        text = _encode(new[name], held if name == "O" else {"i": 1, "v": held}, rule)
+        said = _refused(_decode, old[name], _with(text, b"28123400Z", b"28123400"), rule)
+        assert "11.7.1" in said, (rule, name, chosen, said)
+        got = _decode(old[name], _with(text, b"28123401Z", b"28123400"), rule)
+        there = got["v" + RESOLVED_SUFFIX] if name == "V" else contained_value(old[name], got)
+        assert there["d"] == "20261228123400", (rule, name, chosen, got)
+        assert ("Later(" in repr(got)) == (chosen == "b"), (rule, name, chosen, got)
+
+
+def test_an_open_type_that_der_has_one_in_is_digits_in_basic_xer():
+    """X.693 8.5 has an open type's value in digits too, which say nothing of the rules that the octets are of; so a
+    system that has DER of it sends that on. CXER has no digits (9.12), no other text rule has any there, and nothing
+    but an open type has this second form."""
+    old, new = _types(_HOLDS % ("", "")), _types(_HOLDS % (", three", ", k INTEGER"))
+    seven, two = {"id": 1, "v": Contained(("k", 7))}, {"id": 2, "v": Contained(2)}
+    sent_on, texts = "in the transfer syntax it came in, not in ", ("cxer", "cjer", "jer", "gser")
+    no_item = {rule: _NO_ITEM[rule].replace("1", "2", 1) for rule in (*texts, "xer")}
+    for value, octets, words in (
+        (seven, "810107", dict.fromkeys(texts, sent_on)),
+        (two, "0A0102", no_item),
+    ):
+        inner = f"<id>{value['id']}</id><v>{octets}</v>"
+        text = f"<SEQUENCE>{inner}</SEQUENCE>".encode()
+        sent = tool.encode(new["O"], value, "der")
+        for rule in ("der", "ber"):
+            assert _transcode(old["O"], sent, rule, "xer") == text, (rule, value)
+            assert _encode(old["O"], _decode(old["O"], sent, rule), "xer") == text, (rule, value)
+            for other in texts:
+                said = _refused(_transcode, old["O"], sent, rule, other)
+                assert words[other] in said, (rule, other, said)
+        # And from there it goes on, to a system that knows it.
+        got = _decode(old["O"], text, "xer")
+        assert got["v"] == _hex(octets) and _encode(old["O"], got, "xer") == text, got
+        assert _encode(old["O"], as_contained(old["O"], got, BER), "xer") == text, got
+        assert same_value(new["O"], value, _decode(new["O"], text, "xer")), text
+        assert words["cxer"] in _refused(_encode, old["O"], got, "cxer"), got
+        listed = {"l": [value], "s": {"s": Contained(("a", 1)), "b": Contained(0)}}
+        sent = tool.encode(new["T"], listed, "der")
+        assert inner.encode() in _transcode(old["T"], sent, "der", "xer"), value
+    # An index of PER and what is no part of an open type have no such form.
+    there = sent_on + "BASIC-XER"
+    for rule, name, value, words in (
+        ("uper", "O", seven, there),
+        ("aper", "O", two, there),
+        ("der", "S", {"s": Contained(("k", 7)), "b": Contained(0)}, there),
+        ("der", "S", {"s": Contained(("a", 7)), "b": Contained(2)}, no_item["xer"]),
+        ("der", "Pick", ("k", 7), there),
+        ("der", "Key", 2, no_item["xer"]),
+    ):
+        said = _refused(_transcode, old[name], _encode(new[name], value, rule), rule, "xer")
+        assert words in said, (rule, name, said)
+
+
+# --- X.680 7.1: from a later version to an earlier one and on to a later one ----------------------
 
 _SEEDS = 600 if os.environ.get("BCIR_THOROUGH") == "1" else 60
 _SMALL = Budget(depth=2, items=2, length=4, bits=12)
@@ -688,6 +1057,40 @@ def _relayed(old, new, value, seen: Counter, said) -> None:
         seen["written anew"] += anew != sent
 
 
+#: The same of the rules of text.
+_TEXT_RELAYS = (("cxer", "cxer", "cxer"), ("cxer", "cxer", "xer"), ("cxer", "xer", "xer"), ("cjer", "cjer", "cjer"),
+                ("cjer", "cjer", "jer"), ("cjer", "jer", "jer"), ("gser", "gser", "gser"))  # fmt: skip
+
+
+def _relayed_in_text(old, new, value, seen: Counter, said) -> None:
+    """The same by the rules of text. These read what a string contains too, so that what was added to a SEQUENCE in
+    there is passed over as elsewhere. GSER has no form of some types, and refuses a component that it cannot name."""
+    for writes, reads, again in _TEXT_RELAYS:
+        try:
+            text = _encode(new, value, writes)
+            got = _decode(old, text, reads)
+        except Asn1Error as refusal:
+            words = str(refusal)
+            assert reads == "gser" and (" no form" in words or "has no component" in words), (
+                *said,
+                value,
+                words,
+            )
+            seen["no text"] += 1
+            continue
+        sent = _encode(old, got, again)
+        first = as_contained(new, _decode(new, text, reads), _carrier(reads))
+        wanted, have = canonical(new, known(old, first)), _decode(new, sent, again)
+        assert canonical(new, have) == wanted, (
+            *said, reads, value, text.decode(), got, sent.decode(), have)  # fmt: skip
+        anew = _encode(old, as_contained(old, got, _carrier(reads)), again)
+        if anew != sent:  # a SET OF in an open type is in DER's order there, or in that of the text
+            assert again in ("xer", "jer", "gser"), (*said, reads, again, got)
+            assert canonical(new, _decode(new, anew, again)) == wanted, (*said, reads, again, got)
+        seen["texts"] += 1
+        seen[reads, "later"] += "Later(" in repr(got)
+
+
 def test_no_alternative_and_no_item_is_lost_between_two_systems_of_a_later_version():
     """Over random types in two versions (`asn1_random_schemas`), whose later one adds to each kind of type."""
     seen: Counter = Counter()
@@ -703,7 +1106,10 @@ def test_no_alternative_and_no_item_is_lost_between_two_systems_of_a_later_versi
                     continue
                 assert not has_later(value), value  # which is a value of no version (X.680 6)
                 _relayed(old[name], new[name], value, seen, (seed, *notation, name))
+                _relayed_in_text(old[name], new[name], value, seen, (seed, *notation, name))
     assert seen["alternatives"] > _SEEDS and seen["items"] > _SEEDS // 4, seen
+    assert min(seen[rule, "later"] for rule in _TEXTS) > _SEEDS // 4, seen
+    assert seen["texts"] > 8 * seen["no text"], seen
     assert seen["the same octets"] > seen["relays"] // 2, seen
     assert seen["written anew"] > _SEEDS // 6, seen
 
@@ -779,13 +1185,12 @@ def test_whose_a_tag_is_does_not_depend_on_what_a_later_version_added():
     assert seen["types"] > 4 * _SEEDS and seen["later"] > seen["relays"] // 9, seen
 
 
-# --- what one costs, and what stands beside it
-# -------------------------------------------------------------------------
+# --- what one costs, and what stands beside it ----------------------------------------------------
 
 
 def test_one_costs_what_its_octets_do_wherever_it_stands():
-    """It is octets, and no tree of what is in them, however many parts that has: BER's parser goes over them once, as
-    over any message, and OER and PER take them whole. A type that it stands deep in goes over none of them again."""
+    """It is octets, and no tree of what is in them, however many parts that has: OER and PER take them whole, and the
+    others go over them once, as over any message. A type that it stands deep in goes over none of them again."""
     texts = "R ::= CHOICE { r SEQUENCE OF R, ...%s }"
     old, new = (_types(texts % more)["R"] for more in ("", ", k SEQUENCE OF INTEGER"))
     for rule in SYNTAX:
@@ -795,32 +1200,214 @@ def test_one_costs_what_its_octets_do_wherever_it_stands():
             value = ("k", [7] * parts)
             for _ in range(depth):
                 value = ("r", [value])
-            sent = tool.encode(new, value, own)
-            got, reading = _calls(tool.decode, old, sent, rule)
-            octets, writing = _calls(tool.encode, old, got, _writes(rule))
+            sent = _encode(new, value, own)
+            got, reading = _calls(_decode, old, sent, rule)
+            octets, writing = _calls(_encode, old, got, _writes(rule))
             assert octets == sent, (rule, parts, depth)
             for _ in range(depth):
                 got = got[1][0]
             assert type(got[1]) is bytes and len(got[1]) > 2 * parts, (rule, parts, got[0])
             costs[parts, depth] = reading, writing
         for thousand, deep, twice in zip(costs[1000, 1], costs[1000, 20], costs[2000, 1]):
-            if own == "der":
-                assert twice < 2.1 * thousand and deep < 1.5 * thousand, (rule, costs)
-            else:
+            if own in ("coer", "uper", "aper"):
                 assert twice == thousand, (rule, costs)
+            else:
+                assert twice < 2.1 * thousand and deep < 1.5 * thousand, (rule, costs)
+
+
+def _within(depth: int, more: str):
+    """A CHOICE with `more`, in an open type or a string of a type that is in one itself, `depth` of them."""
+    text = "K ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }\n"
+    text += f"C0 ::= CHOICE {{ a INTEGER, ...{more} }}\n"
+    for at in range(depth):
+        text += f"""S{at} K ::= {{ {{ ID 1 TYPE C{at} }} }}
+C{at + 1} ::= SEQUENCE {{ i K.&id ({{S{at}}}), v K.&T ({{S{at}}}{{@i}}) OPTIONAL,
+  s OCTET STRING (CONTAINING C{at}) OPTIONAL }}\n"""
+    return _types(text)[f"C{depth}"]
+
+
+def test_one_that_a_text_has_within_others_costs_once_more_for_each_of_them():
+    """An open type or a string asks whether DER has what is in it, which has asked that of what is in itself: so the
+    cost of a message is as its length and its depth together, and no power of that. The same is so of the value that is
+    read, for whoever shows it or compares it with another: what an open type holds is there to be written, and beside
+    that as it was read (`<name>.resolved`)."""
+    for rule, name in itertools.product(_TEXTS, ("v", "s")):
+        if (rule, name) == ("gser", "s"):
+            continue  # whose text is twice as long in another one's, as the digits of it
+        costs = []
+        for depth in (4, 8, 16):
+            old, new = _within(depth, ""), _within(depth, ", k INTEGER")
+            value = ("k", 7)
+            for _ in range(depth):
+                value = {"i": 1, name: Contained(value)}
+            sent = _encode(new, value, rule)
+            got, reading = _calls(_decode, old, sent, rule)
+            octets, writing = _calls(_encode, old, got, rule)
+            shown = repr(got)
+            assert octets == sent and "Later(" in shown, (rule, depth, shown)
+            same, comparing = _calls(got.__eq__, _decode(old, sent, rule))
+            assert same is True, (rule, depth)
+            costs.append((reading, writing, len(shown), comparing))
+        for less, more in itertools.pairwise(costs):
+            most = (4 * less[0], 2.2 * less[1], 4 * less[2], 4 * less[3])
+            assert all(n < limit for n, limit in zip(more, most)), (rule, name, costs)
+
+
+def _k(rule: str, n: int) -> tuple:
+    """The alternative `k INTEGER` of the value `n`, the first that a later version has added to `CHOICE { a INTEGER, ... }`,
+    as this version has it by `rule`."""
+    own = OWN.get(rule, rule)
+    if rule in _TEXTS:
+        return Later(SYNTAX[rule], "k"), b"<k>%d</k>" % n if own == "cxer" else b"%d" % n
+    key = _ONE if own in ("der", "coer") else 0
+    return Later(SYNTAX[rule], key), (b"\x81" if own == "der" else b"") + bytes([1, n])
 
 
 def test_it_stays_as_it_came_beside_what_a_string_contains():
-    """Where the rest of a list is written anew of what its strings contain (`as_contained`)."""
-    text = "T ::= SEQUENCE { l SEQUENCE OF CHOICE { a OCTET STRING (CONTAINING INTEGER), ...%s } }"
-    old, new = (_types(text % more)["T"] for more in ("", ", k INTEGER"))
-    for rule, name in SYNTAX.items():
+    """Where the rest of a list is written anew of what its strings contain (`as_contained`), and so in what an open type
+    holds."""
+    text = """K ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
+S K ::= { { ID 1 TYPE L } }
+L ::= SEQUENCE OF CHOICE { a OCTET STRING (CONTAINING INTEGER), ...%s }
+T ::= SEQUENCE { l L }
+U ::= SET OF OCTET STRING (CONTAINING T)
+O ::= SEQUENCE { i K.&id ({S}), v K.&T ({S}{@i}) }"""
+    old, new = (_types(text % more) for more in ("", ", k INTEGER"))
+    value = [("a", Contained(5)), ("k", 7)]
+    for rule in SYNTAX:
         own = OWN.get(rule, rule)
-        octets = tool.encode(new, {"l": [("a", Contained(5)), ("k", 7)]}, own)
-        got = tool.decode(old, octets, rule)
-        key = _ONE if own in ("der", "coer") else 0
-        unknown = Later(name, key), _hex("810107" if own == "der" else "0107")
-        assert got["l" + RESOLVED_SUFFIX] == [("a", 5), unknown], (rule, got)
-        anew = as_contained(old, got, tool.carrier(rule))
-        assert anew == {"l": [("a", Contained(5)), unknown]}, (rule, anew)
-        assert tool.encode(old, anew, _writes(rule)) == octets, rule
+        octets = _encode(new["T"], {"l": value}, own)
+        got = _decode(old["T"], octets, rule)
+        assert got["l" + RESOLVED_SUFFIX] == [("a", 5), _k(rule, 7)], (rule, got)
+        anew = as_contained(old["T"], got, _carrier(rule))
+        assert anew == {"l": [("a", Contained(5)), _k(rule, 7)]}, (rule, anew)
+        assert _encode(old["T"], anew, _writes(rule)) == octets, rule
+        octets = _encode(new["U"], [Contained({"l": value})], own)
+        anew = as_contained(old["U"], _decode(old["U"], octets, rule), _carrier(rule))
+        assert anew == [Contained({"l": [("a", Contained(5)), _k(rule, 7)]})], (rule, anew)
+        assert _encode(old["U"], anew, _writes(rule)) == octets, rule
+        octets = _encode(new["O"], {"i": 1, "v": Contained(value)}, own)
+        got = _decode(old["O"], octets, rule)
+        anew = as_contained(old["O"], got, _carrier(rule))
+        assert anew == {"i": 1, "v": Contained([("a", Contained(5)), _k(rule, 7)])}, (rule, anew)
+        if rule in _TEXTS:  # no octets are there for the whole, which is as an encoder takes it
+            assert got["v"] == anew["v"], (rule, got)
+        assert _encode(old["O"], anew, _writes(rule)) == octets, rule
+
+
+#: Strings within what strings contain, the innermost with `C`, as the component `t`: its type, its value with the
+#: alternatives of `C` in it, and what a decoder has read there (`t.resolved`).
+_WITHIN = (
+    ("OCTET STRING (CONTAINING OCTET STRING (CONTAINING C))",
+     lambda one, _two: Contained(Contained(one)), lambda one, _two: one),
+    ("OCTET STRING (CONTAINING BIT STRING (CONTAINING OCTET STRING (CONTAINING C)))",
+     lambda one, _two: Contained(Contained(Contained(one))), lambda one, _two: one),
+    ("SEQUENCE OF BIT STRING (CONTAINING OCTET STRING (CONTAINING C))",
+     lambda one, two: [Contained(Contained(two)), Contained(Contained(one))], lambda one, two: [two, one]),
+    ("CHOICE { x OCTET STRING (CONTAINING BIT STRING (CONTAINING C)) }",
+     lambda one, _two: ("x", Contained(Contained(one))), lambda one, _two: ("x", one)),
+    ("OCTET STRING (CONTAINING SEQUENCE OF BIT STRING (CONTAINING C))",
+     lambda one, two: Contained([Contained(one), Contained(two)]), lambda one, two: [one, two]),
+    ("BIT STRING (CONTAINING CHOICE { x OCTET STRING (CONTAINING C) })",
+     lambda one, _two: Contained(("x", Contained(one))), lambda one, _two: ("x", one)),
+)  # fmt: skip
+
+
+def test_a_string_within_what_a_string_contains_has_one_as_any_other_value():
+    """What is read there is of one form, whether a later version added something in it or not, and the strings around it
+    are each written again."""
+    for string, value, there in _WITHIN:
+        text = f"C ::= CHOICE {{ a INTEGER, ...%s }}\nT ::= SEQUENCE {{ t {string} }}"
+        old, new = (_types(text % more)["T"] for more in ("", ", k INTEGER"))
+        for rule in SYNTAX:
+            for alternative, has in ((("k", 7), _k(rule, 7)), (("a", 5), ("a", 5))):
+                sent = _encode(new, {"t": value(alternative, ("a", 6))}, OWN.get(rule, rule))
+                got = _decode(old, sent, rule)
+                assert got["t" + RESOLVED_SUFFIX] == there(has, ("a", 6)), (string, rule, got)
+                anew = as_contained(old, got, _carrier(rule))
+                assert anew == {"t": value(has, ("a", 6))}, (string, rule, anew)
+                for each in (got, anew):
+                    assert _encode(old, each, _writes(rule)) == sent, (string, rule, each)
+
+
+_OUTSIDE = """K ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
+S K ::= { { ID 1 TYPE P }, ... }
+P ::= CHOICE { a INTEGER, ...%s }
+A ::= SEQUENCE { i K.&id ({S}), s OCTET STRING (CONTAINING SEQUENCE { v K.&T ({S}{@i}), c P }) }
+B ::= SEQUENCE { i K.&id ({S}), s BIT STRING (CONTAINING K.&T ({S}{@i})) }
+C ::= SEQUENCE { i K.&id ({S}), s OCTET STRING (CONTAINING SEQUENCE OF K.&T ({S}{@i})) }
+D ::= SEQUENCE { i K.&id ({S}), s OCTET STRING (CONTAINING SEQUENCE { t BIT STRING (CONTAINING D-1) }) }
+D-1 ::= SEQUENCE { c P }
+E ::= SEQUENCE { i K.&id ({S}), s SEQUENCE OF OCTET STRING (CONTAINING CHOICE { t K.&T ({S}{@i}), u P }) }
+F ::= SEQUENCE { i K.&id ({S}),
+  s OCTET STRING (CONTAINING SEQUENCE { t BIT STRING (CONTAINING SEQUENCE { v K.&T ({S}{@i}), c P }) }) }"""
+
+
+def test_a_string_has_one_whose_type_is_told_outside_of_it():
+    """An at-notation in what a string contains names a component around the string (X.682 10.10), so what the string
+    has is told there: its octets, or that it has none, are not made without that."""
+    old, new = (_types(_OUTSIDE % more) for more in ("", ", k INTEGER"))
+    five = Contained(("a", 5))
+    shapes = (
+        ("A", lambda k: Contained({"v": Contained(k(5)), "c": k(7)})),
+        ("A", lambda k: Contained({"v": Contained(k(5)), "c": ("a", 7)})),
+        ("A", lambda k: Contained({"v": five, "c": k(7)})),
+        ("B", lambda k: Contained(Contained(k(5)))),
+        ("C", lambda k: Contained([five, Contained(k(6))])),
+        ("D", lambda k: Contained({"t": Contained({"c": k(7)})})),
+        (
+            "E",
+            lambda k: [
+                Contained(("t", Contained(k(5)))),
+                Contained(("u", k(6))),
+                Contained(("t", five)),
+            ],
+        ),
+        ("F", lambda k: Contained({"t": Contained({"v": Contained(k(5)), "c": ("a", 7)})})),
+        ("F", lambda k: Contained({"t": Contained({"v": five, "c": k(7)})})),
+    )
+    for rule in SYNTAX:
+        for name, shape in shapes:
+            sent = _encode(new[name], {"i": 1, "s": shape(lambda n: ("k", n))}, OWN.get(rule, rule))
+            got = _decode(old[name], sent, rule)
+            assert _encode(old[name], got, _writes(rule)) == sent, (rule, name, got)
+            want = {"i": 1, "s": shape(partial(_k, rule))}
+            anew = as_contained(old[name], got, _carrier(rule))
+            assert anew == want, (rule, name, anew)
+            assert _encode(old[name], want, _writes(rule)) == sent, (rule, name)
+
+
+def test_a_list_has_one_beside_octets_that_are_no_value_of_the_type_told():
+    """X.681 12.9: such octets stay as they came, and what stands beside them is what it is. Of the text rules BASIC-XER
+    alone has a form for them, the digits."""
+    text = """K ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
+S K ::= { { ID 1 TYPE P } }
+P ::= SEQUENCE { c CHOICE { a INTEGER, ...%s }, s OCTET STRING (CONTAINING INTEGER) }
+T ::= SEQUENCE { i K.&id ({S}), l SEQUENCE OF K.&T ({S}{@i}) }"""
+    old, new = (_types(text % more)["T"] for more in ("", ", k INTEGER"))
+    none = b"\x05\x00"
+
+    def listed(alternative):
+        one, two = ({"c": c, "s": Contained(5)} for c in (alternative, ("a", 6)))
+        return {"i": 1, "l": [Contained(one), none, Contained(two)]}
+
+    for rule in (*_RULES, "xer"):
+        sent = _encode(new, listed(("k", 7)), _writes(rule))
+        got = _decode(old, sent, rule)
+        assert got["l"][1] == none and "l" + RESOLVED_SUFFIX not in got, (rule, got)
+        anew = as_contained(old, got, _carrier(rule))
+        assert anew == listed(_k(rule, 7)), (rule, anew)
+        for value in (got, anew):
+            assert _encode(old, value, _writes(rule)) == sent, (rule, value)
+
+
+def test_a_type_that_no_version_adds_to_has_no_such_part():
+    """X.680 6 is of the types with an extension marker. In one without, what this version cannot name is an error, by
+    every rule."""
+    types = _own_types()
+    for rule in SYNTAX:
+        own = OWN.get(rule, rule)
+        for name, value in (("C", ("k", 7)), ("E", 1)):
+            sent = _encode(types[name + "1"], value, own)
+            assert "Later(" in repr(_decode(types[name], sent, rule)) or name == "E", (rule, name)
+            _refused(_decode, types[name + "0"], sent, rule)

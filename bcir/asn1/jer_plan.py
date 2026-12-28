@@ -91,8 +91,8 @@ from .tags import Asn1Error, Universal
 #: so a descriptor produced by a different compiler is recognisable as such rather than
 #: silently trusted, and a reader refuses a version that it does not know (§5.1: unknown
 #: required descriptor features fail closed).
-PLAN_VERSION: int = 3
-PLAN_COMPILER: str = "bcir-asn1c/jer-plan/2"
+PLAN_VERSION: int = 4
+PLAN_COMPILER: str = "bcir-asn1c/jer-plan/3"
 
 #: §5.3's family/profile naming, which the MLIR attribute will mirror.
 FAMILY: str = "jer"
@@ -154,7 +154,8 @@ class PlanNode:
     kind: str
     #: Which JSON value kinds this node can produce (X.697 §19.2.2's discriminator). A
     #: decoder uses it to reject a wrongly-shaped value before looking at content, and an
-    #: unwrapped choice uses it to identify the alternative at all.
+    #: unwrapped choice uses it to identify the alternative at all. An `extensible` one has any
+    #: other kind too, of an alternative that a later version adds.
     json_kinds: tuple[str, ...]
     members: tuple[PlanMember, ...] = ()
     element: "PlanNode | None" = None
@@ -175,6 +176,9 @@ class PlanNode:
     #: `containing` (what the string contains may stand there itself, §24.4 and §25.4), and
     #: `encoded-by=ARCS` (what it contains is another rule's, and the octets are the value).
     constraint: str = ""
+    #: Whether a later version can add to the type: components to a sequence or a set, which a decoder passes
+    #: over (X.680 25), alternatives to a choice and items to an enumeration, of which it has the name and the
+    #: text (X.680 6, `schema.Later`).
     extensible: bool = False
     #: §5.1's "recursion bounds": the deepest JSON nesting a value of this type can reach, a
     #: value that nests nothing being 1, or None when a recursive type reaches any depth (bounded
@@ -419,6 +423,7 @@ def _compile_primitive(
         contents=contents,
         instructions=instructions,
         constraint=";".join(constraint),
+        extensible=kind.enum_extensible,
         max_depth=deepest,
         bounded_octets=longest,
         items=items,
@@ -711,10 +716,13 @@ def _trace(node: PlanNode, value, at: str, events: list[str], nodes: dict) -> No
             _trace(node.element, item, f"{at}[]", events, nodes)
     elif node.kind in ("choice", "unwrapped-choice"):
         chosen, payload = value
-        member = next(m for m in node.members if m.identifier == chosen)
-        here = _part(at, member.identifier)
-        events.append(f"alternative {here}")
-        _trace(member.node, payload, here, events, nodes)
+        member = next((m for m in node.members if m.identifier == chosen), None)
+        if member is None:  # one that a later version added (`schema.Later`)
+            events.append(f"later {at}")
+        else:
+            here = _part(at, member.identifier)
+            events.append(f"alternative {here}")
+            _trace(member.node, payload, here, events, nodes)
     else:
         events.append(f"value {at} {node.kind}")
     events.append(f"leave {at}")

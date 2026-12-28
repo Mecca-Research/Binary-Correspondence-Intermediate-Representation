@@ -149,8 +149,8 @@
       "label": "BK19 a type with an extension marker among the alternatives that JER's 19.2.3 tells apart by a name",
       "expects": "test_a_bracket_member_separates_no_unwrapped_alternatives",
       "path": "bcir/asn1/jer.py",
-      "old": "        if not _is_a(of, Sequence, Set) or of.extensible:\n",
-      "new": "        if not _is_a(of, Sequence, Set):\n"
+      "old": "    return _is_a(of, Sequence, Set) and not of.extensible\n",
+      "new": "    return _is_a(of, Sequence, Set)\n"
     },
     {
       "label": "MA1 a mandatory addition outside a bracket reads as written in the flat view",

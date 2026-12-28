@@ -7,10 +7,11 @@
   "bcir.tests.test_asn1_jer_plan:test_an_open_type_is_refused_because_a_static_plan_cannot_name_it",
   "bcir.tests.test_asn1_jer_plan:test_a_bound_is_that_of_the_longest_and_of_the_deepest_text",
   "bcir.tests.test_asn1_jer_plan:test_the_hash_and_the_descriptor_say_what_each_instruction_does",
+  "bcir.tests.test_asn1_jer_plan:test_the_trace_goes_on_behind_what_a_later_version_added",
   "bcir.tests.test_asn1_jer_peer:test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
   "bcir.tests.test_asn1_jer_peer:test_a_descriptor_is_enough_to_write_the_canonical_text_of_a_value",
   "bcir.tests.test_asn1_jer_peer:test_each_text_that_a_sender_may_write_is_read_as_its_value_by_all",
-  "bcir.tests.test_asn1_jer_peer:test_an_earlier_version_reads_what_a_later_one_writes",
+  "bcir.tests.test_asn1_jer_peer:test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on",
   "bcir.tests.test_asn1_jer_peer:test_a_text_that_is_near_to_an_encoding_is_read_or_refused_by_all"
  ],
  "faults": [
@@ -18,8 +19,8 @@
    "label": "JP-1 a descriptor under the version of another layout (5.1 of the JSON roadmap)",
    "expects": "test_a_descriptor_is_enough_to_write_the_canonical_text_of_a_value",
    "path": "bcir/asn1/jer_plan.py",
-   "old": "PLAN_VERSION: int = 3\n",
-   "new": "PLAN_VERSION: int = 2\n"
+   "old": "PLAN_VERSION: int = 4\n",
+   "new": "PLAN_VERSION: int = 3\n"
   },
   {
    "label": "JP-2 a DEFAULT without its value",
@@ -93,7 +94,7 @@
   },
   {
    "label": "JP-12 an extensible SEQUENCE as one that has no later version",
-   "expects": "test_an_earlier_version_reads_what_a_later_one_writes",
+   "expects": "test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on",
    "path": "bcir/asn1/jer_plan.py",
    "old": "        extensible=kind.extensible,\n        max_depth=None if deepest is None else deepest + 1,\n",
    "new": "        extensible=False,\n        max_depth=None if deepest is None else deepest + 1,\n"
@@ -293,6 +294,20 @@
    "path": "bcir/asn1/jer_plan.py",
    "old": "            tuple(sorted(_json_kinds(kind, opts))),\n            element=element,\n",
    "new": "            (\"array\",),\n            element=element,\n"
+  },
+  {
+   "label": "JP-41 an ENUMERATED that a later version adds to as one that none does (X.680 6)",
+   "expects": "test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "        extensible=kind.enum_extensible,\n",
+   "new": ""
+  },
+  {
+   "label": "JP-42 the trace of what a later version added as that of an alternative here (X.680 6)",
+   "expects": "test_the_trace_goes_on_behind_what_a_later_version_added",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "            events.append(f\"later {at}\")\n",
+   "new": "            events.append(f\"alternative {at}\")\n"
   }
  ]
 }

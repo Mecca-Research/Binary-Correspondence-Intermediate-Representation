@@ -289,6 +289,29 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
+  GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
+  - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the
+    element of XER, or the text of the value in JER and GSER, which the rule that read it writes again (X.680 6). XER
+    had given such a part as two plain strings that no encoder took, and JER and GSER had refused it. An encoder holds
+    what it is given to one element, one JSON value or one GSER value.
+  - A value that a text rule has read holds DER's octets of an open type and of what a string contains, and DER has none
+    of a part that XER, JER or GSER had no type for. There it holds the value itself, `Contained`, and the rule writes
+    it again. XER had refused that. It is as an encoder takes it, without the `.resolved` beside each part of it: with
+    that a value would hold what is in n open types, one in another, 2^n times. BASIC-XER writes as digits the open type
+    in which DER read such a part (X.693 8.5), and so does `transcode`; whatever else would take it to another syntax is
+    refused by name.
+  - Nothing names the alternative of JER's UNWRAPPED choice. One value of each JSON kind can be of an alternative here,
+    in a later version too (X.697 19.2.2), and an object is told by its members' names where 19.2.3 has it so.
+  - JER's descriptor says of an ENUMERATED whether a later version may add to it (its version is 4), for the peer that
+    has nothing else reads what one adds.
+  - The two peers, written from the clauses alone, relay such parts over random types in two versions and refuse what is
+    near to one as the rails do. pycrate 0.8.1 reads each JER text of the rows by the earlier version and writes it
+    again, but for an item, and OTP 25 reads the items. GSER has the rows and the grammar of RFC 3641 alone.
+  - **Faults.** `asn1-later.json` (LV53 to LV96), `asn1-x697.json` (JR-137 to JR-143), `asn1-x697-plan.json` (JP-41,
+    JP-42), and those that were anchored anew, all RED. XR-160 and XR-161 of `asn1-x693.json` were of the refusal, and
+    went with it.
+
 - **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by PER, OER and
   BER** (`bcir/asn1/{schema,per,oer,admit}.py`; `test_asn1_later_versions.py`, `tools/asn1/codecs.py`).
   - X.680 6 lets no decoder signal an error at an alternative or an item of a later version, and lets a relay send it on

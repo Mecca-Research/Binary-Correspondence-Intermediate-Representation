@@ -28,7 +28,16 @@ from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import JerRules, decode_jer, encode_jer
 from bcir.asn1.oer import decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Choice, Contained, Sequence, SequenceOf, Set, SetOf, flat_components
+from bcir.asn1.schema import (
+    Choice,
+    Contained,
+    Later,
+    Sequence,
+    SequenceOf,
+    Set,
+    SetOf,
+    flat_components,
+)
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
@@ -568,21 +577,22 @@ def test_an_unknown_member_of_a_text_encoding():
 
 
 def test_an_unknown_alternative_or_item_is_told_by_name_in_a_text():
-    """An alternative or an enumeration item a newer version added has no name here. XER gives the element, which says
-    its own name (X.693 8.6.3, 8.6.4), and JER has no value for one; the rules of octets have (`test_asn1_later_versions`)."""
+    """An alternative or an enumeration item that a newer version added is in each text by its name, which is what tells
+    it here (X.693 8.6.3, 8.6.4). It is sent on, and the newer version has it again (X.680 6, `test_asn1_later_versions`)."""
     old = _types({"C": "CHOICE { a INTEGER, ... }", "E": "ENUMERATED { a, ... }"})
     new = _types({"C": "CHOICE { a INTEGER, ..., k INTEGER }", "E": "ENUMERATED { a, ..., k }"})
-    for name, value, element, words in (
-        ("C", ("k", 7), ("k", "<k>7</k>"), "matches no alternative"),
-        ("E", 1, "k", "is not an enum"),
+    for rule, syntax, text in (
+        ("xer", "BASIC-XER", b"<k>7</k>"),
+        ("cxer", "CANONICAL-XER", b"<k>7</k>"),
+        ("jer", "CANONICAL-JER", b"7"),
+        ("gser", "GSER", b"7"),
     ):
-        for rule in ("xer", "cxer", "jer"):
-            encode, decode = _RULES[rule]
-            taken, said = _tried(decode, old[name], encode(new[name], value))
-            if rule == "jer":
-                assert not taken and words in str(said), (name, said)
-            else:
-                assert taken and said == element, (name, rule, said)
+        encode, decode = _RULES[rule]
+        added = Later(syntax, "k")
+        for name, value, told in (("C", ("k", 7), (added, text)), ("E", 1, added)):
+            read = decode(old[name], encode(new[name], value))
+            assert read == told, (name, rule, read)
+            assert decode(new[name], encode(old[name], read)) == value, (name, rule)
 
 
 # --- X.691 21, 23.2; X.696 18.2: the order additions leave -----------------------------------------------------------------

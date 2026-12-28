@@ -455,7 +455,7 @@
       "label": "IF4-E11 JER reading a time unchecked",
       "expects": "test_every_rail_holds_a_time_to_one_calendar",
       "path": "bcir/asn1/jer.py",
-      "old": "        return _time_text(kind, text, JerRules.BASIC)\n",
+      "old": "        return _time_text(kind, text, JerRules.BASIC, opts.held)\n",
       "new": "        return text\n"
     },
     {

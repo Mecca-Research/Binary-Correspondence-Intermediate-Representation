@@ -5,22 +5,34 @@
   "--require",
   "bcir.tests.test_asn1_cgen:_CC",
   "bcir.tests.test_asn1_later_versions:test_what_a_later_version_added_is_told_and_sent_on_as_it_came",
+  "bcir.tests.test_asn1_later_versions:test_a_text_has_what_a_later_version_added_by_its_name",
+  "bcir.tests.test_asn1_later_versions:test_a_text_that_is_spelled_in_another_way_is_sent_on",
+  "bcir.tests.test_asn1_later_versions:test_a_gser_value_of_no_type_is_held_to_the_forms_that_there_are",
   "bcir.tests.test_asn1_later_versions:test_the_generated_codec_has_a_status_for_one_and_no_value",
   "bcir.tests.test_asn1_later_versions:test_a_tag_that_no_component_has_is_the_one_choices_that_may_have_more",
   "bcir.tests.test_asn1_later_versions:test_a_type_that_could_not_tell_whose_a_tag_is_does_not_compile",
   "bcir.tests.test_asn1_later_versions:test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
   "bcir.tests.test_asn1_later_versions:test_a_writer_of_der_holds_to_it_what_ber_let_a_sender_choose",
   "bcir.tests.test_asn1_later_versions:test_an_encoder_takes_only_what_a_later_version_can_have_added",
+  "bcir.tests.test_asn1_later_versions:test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
   "bcir.tests.test_asn1_later_versions:test_an_encoder_refuses_one_where_its_tag_is_told_for_another_component",
   "bcir.tests.test_asn1_later_versions:test_a_value_is_written_beside_a_type_that_is_not_known_yet",
   "bcir.tests.test_asn1_later_versions:test_the_checker_says_that_it_is_no_value_of_this_version",
   "bcir.tests.test_asn1_later_versions:test_two_of_them_are_one_value_where_their_octets_are",
   "bcir.tests.test_asn1_later_versions:test_it_is_at_no_default_and_a_set_of_has_it_by_its_octets",
   "bcir.tests.test_asn1_later_versions:test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
+  "bcir.tests.test_asn1_later_versions:test_a_text_has_it_within_an_open_type_and_a_string_too",
+  "bcir.tests.test_asn1_later_versions:test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+  "bcir.tests.test_asn1_later_versions:test_an_open_type_that_der_has_one_in_is_digits_in_basic_xer",
   "bcir.tests.test_asn1_later_versions:test_no_alternative_and_no_item_is_lost_between_two_systems_of_a_later_version",
   "bcir.tests.test_asn1_later_versions:test_whose_a_tag_is_does_not_depend_on_what_a_later_version_added",
   "bcir.tests.test_asn1_later_versions:test_one_costs_what_its_octets_do_wherever_it_stands",
-  "bcir.tests.test_asn1_later_versions:test_it_stays_as_it_came_beside_what_a_string_contains"
+  "bcir.tests.test_asn1_later_versions:test_one_that_a_text_has_within_others_costs_once_more_for_each_of_them",
+  "bcir.tests.test_asn1_later_versions:test_it_stays_as_it_came_beside_what_a_string_contains",
+  "bcir.tests.test_asn1_later_versions:test_a_string_within_what_a_string_contains_has_one_as_any_other_value",
+  "bcir.tests.test_asn1_later_versions:test_a_string_has_one_whose_type_is_told_outside_of_it",
+  "bcir.tests.test_asn1_later_versions:test_a_list_has_one_beside_octets_that_are_no_value_of_the_type_told",
+  "bcir.tests.test_asn1_later_versions:test_a_type_that_no_version_adds_to_has_no_such_part"
  ],
  "faults": [
   {
@@ -386,6 +398,314 @@
    "path": "bcir/asn1/schema.py",
    "old": "        if isinstance(name, Later):\n            return True\n",
    "new": "        return isinstance(name, Later)\n"
+  },
+  {
+   "label": "LV53 what an open type or a string holds refused where a later version added something in it",
+   "expects": "test_a_text_has_it_within_an_open_type_and_a_string_too",
+   "path": "bcir/asn1/schema.py",
+   "old": "    except OtherSyntax:\n        return Contained(value)\n",
+   "new": "    except OtherSyntax:\n        raise\n"
+  },
+  {
+   "label": "LV54 the refusal of what another transfer syntax sent told from no other",
+   "expects": "test_a_text_has_it_within_an_open_type_and_a_string_too",
+   "path": "bcir/asn1/schema.py",
+   "old": "        raise OtherSyntax(f\"{kind.name}: {later}: {why}\")\n",
+   "new": "        raise Asn1Error(f\"{kind.name}: {later}: {why}\")\n"
+  },
+  {
+   "label": "LV55 a string that nothing is around left as it was read",
+   "expects": "test_it_stays_as_it_came_beside_what_a_string_contains",
+   "path": "bcir/asn1/schema.py",
+   "old": "            return Contained(as_contained(kind.contains, value.value, own, depth, around=around))\n",
+   "new": "            return value\n"
+  },
+  {
+   "label": "LV56 what a string in a string holds read as that string",
+   "expects": "test_a_string_within_what_a_string_contains_has_one_as_any_other_value",
+   "path": "bcir/asn1/schema.py",
+   "old": "        _given, typed, state = _open_beyond(kind.contains, value.value, around, rule)\n        return _to_write(kind.contains, value, rule, around), typed, max(state, _READ)\n",
+   "new": "        return _to_write(kind.contains, value, rule, around), value.value, _READ\n"
+  },
+  {
+   "label": "LV57 what an encoder takes made anew of what stands beside it",
+   "expects": "test_a_string_within_what_a_string_contains_has_one_as_any_other_value",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if isinstance(given, Contained):  # as an encoder takes it (`_to_write`)\n        return given\n",
+   "new": ""
+  },
+  {
+   "label": "LV58 the bits of a string made of a value that has none",
+   "expects": "test_a_text_has_it_within_an_open_type_and_a_string_too",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if kind.universal == Universal.OCTET_STRING or isinstance(made, Contained):\n",
+   "new": "    if kind.universal == Universal.OCTET_STRING:\n"
+  },
+  {
+   "label": "LV59 the octets of what a string has made without the components around it",
+   "expects": "test_a_string_has_one_whose_type_is_told_outside_of_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "        written = _beside(kind, inside, around, BER, kind.name)\n",
+   "new": "        written = inside\n"
+  },
+  {
+   "label": "LV60 an open type that is all of what a string has given as it is held",
+   "expects": "test_a_string_has_one_whose_type_is_told_outside_of_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(value, Contained):\n            return _to_write(kind.contains, value, rule, around), typed, max(state, _READ)\n",
+   "new": ""
+  },
+  {
+   "label": "LV61 BASIC-XER refuses an open type that it has DER's octets of",
+   "expects": "test_an_open_type_that_der_has_one_in_is_digits_in_basic_xer",
+   "path": "bcir/asn1/xer.py",
+   "old": "            if not (basic and _has_der(kind, value)):\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "LV62 CANONICAL-XER writes digits for an open type whose type it knows",
+   "expects": "test_an_open_type_that_der_has_one_in_is_digits_in_basic_xer",
+   "path": "bcir/asn1/xer.py",
+   "old": "            if not (basic and _has_der(kind, value)):\n",
+   "new": "            if not _has_der(kind, value):\n"
+  },
+  {
+   "label": "LV63 DER's octets asked for where it has none",
+   "expects": "test_an_open_type_that_der_has_one_in_is_digits_in_basic_xer",
+   "path": "bcir/asn1/xer.py",
+   "old": "            if not (basic and _has_der(kind, value)):\n",
+   "new": "            if not basic:\n"
+  },
+  {
+   "label": "LV64 an item's number that has no name here taken for one of no version",
+   "expects": "test_an_open_type_that_der_has_one_in_is_digits_in_basic_xer",
+   "path": "bcir/asn1/xer.py",
+   "old": "    raise (OtherSyntax if kind.enum_extensible else Asn1Error)(\n",
+   "new": "    raise Asn1Error(\n"
+  },
+  {
+   "label": "LV65 XER writes a name of this version as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/xer.py",
+   "old": "    hold_later(kind, later, opts.syntax, str, frozenset(ours))\n",
+   "new": "    hold_later(kind, later, opts.syntax, str)\n"
+  },
+  {
+   "label": "LV66 XER writes a name that is no identifier",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if not (re.fullmatch(_NAME, later.key) and _is_identifier(later.key)):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "LV67 XER writes another element than the one it is told by",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if node.name != name or node.whole != text:\n",
+   "new": "    if node.whole != text:\n"
+  },
+  {
+   "label": "LV68 XER writes what stands beside the element",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if node.name != name or node.whole != text:\n",
+   "new": "    if node.name != name:\n"
+  },
+  {
+   "label": "LV69 CANONICAL-XER writes an element that is no CXER",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/xer.py",
+   "old": "    elif opts.rules is XerRules.CANONICAL and text != canonical:\n",
+   "new": "    elif False:\n"
+  },
+  {
+   "label": "LV70 XER's alternative said to have come by the canonical rules",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return Later(opts.syntax, element.name), element.whole.encode(\"utf-8\")\n",
+   "new": "    return Later(\"CANONICAL-XER\", element.name), element.whole.encode(\"utf-8\")\n"
+  },
+  {
+   "label": "LV71 XER's item said to have come by the canonical rules",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return Later(opts.syntax, name)\n",
+   "new": "    return Later(\"CANONICAL-XER\", name)\n"
+  },
+  {
+   "label": "LV72 JER writes a name of this version as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/jer.py",
+   "old": "        ours = [] if unwrapped else [_member_name(opts, alt) for alt in _flatten(kind.alternatives)]\n",
+   "new": "        ours = []\n"
+  },
+  {
+   "label": "LV73 JER writes an item of this version as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/jer.py",
+   "old": "            hold_later(kind, value, opts.syntax, str, ours)\n",
+   "new": "            hold_later(kind, value, opts.syntax, str)\n"
+  },
+  {
+   "label": "LV74 CANONICAL-JER writes a value that is no canonical text",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if opts.rules is JerRules.CANONICAL and text != written:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "LV75 JER writes the text of one as it was given",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    else:\n        return written\n    raise Asn1Error(f\"{kind.name}: {later}: {why} (X.680 6)\")\n",
+   "new": "    else:\n        return text\n    raise Asn1Error(f\"{kind.name}: {later}: {why} (X.680 6)\")\n"
+  },
+  {
+   "label": "LV76 JER's alternative said to have come by the canonical rules",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return Later(opts.syntax, name), _written(item).encode(\"utf-8\")\n",
+   "new": "        return Later(\"CANONICAL-JER\", name), _written(item).encode(\"utf-8\")\n"
+  },
+  {
+   "label": "LV77 JER's item said to have come by the canonical rules",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "            return Later(opts.syntax, name)\n",
+   "new": "            return Later(\"CANONICAL-JER\", name)\n"
+  },
+  {
+   "label": "LV78 a member of any name taken where no version adds to the type",
+   "expects": "test_a_type_that_no_version_adds_to_has_no_such_part",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if kind.extensible:\n        return Later(opts.syntax, name), ",
+   "new": "    if True:\n        return Later(opts.syntax, name), "
+  },
+  {
+   "label": "LV79 a string taken for an item where no version adds to the type",
+   "expects": "test_a_type_that_no_version_adds_to_has_no_such_part",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if kind.enum_extensible:\n            return Later(opts.syntax, name)\n",
+   "new": "        if True:\n            return Later(opts.syntax, name)\n"
+  },
+  {
+   "label": "LV80 what an open type or a string holds in JER is not held to what DER has octets of",
+   "expects": "test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+   "path": "bcir/asn1/jer.py",
+   "old": "        value = _decode(inner, of, replace(opts, held=True))\n",
+   "new": "        value = _decode(inner, of, opts)\n"
+  },
+  {
+   "label": "LV81 a time that DER has no text of passed over by JER",
+   "expects": "test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return _time_text(kind, text, JerRules.BASIC, opts.held)\n",
+   "new": "        return _time_text(kind, text, JerRules.BASIC)\n"
+  },
+  {
+   "label": "LV82 a component at its DEFAULT held by JER to what DER has octets of",
+   "expects": "test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return held_component(comp, opts.held, read)\n",
+   "new": "    return read(opts.held)\n"
+  },
+  {
+   "label": "LV83 GSER writes a name of this version as one of a later one",
+   "expects": "test_an_encoder_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/gser.py",
+   "old": "    schema.hold_later(kind, later, \"GSER\", str, ours)\n",
+   "new": "    schema.hold_later(kind, later, \"GSER\", str)\n"
+  },
+  {
+   "label": "LV84 GSER writes a name that is no identifier",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/gser.py",
+   "old": "    if not _IDENT.fullmatch(later.key.encode(\"utf-8\", \"replace\")):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "LV85 GSER writes what stands beside the value",
+   "expects": "test_an_encoder_of_text_takes_the_text_of_one_alternative_and_no_other",
+   "path": "bcir/asn1/gser.py",
+   "old": "        r.any_value()\n        if r.i != len(r.d):\n",
+   "new": "        r.any_value()\n        if False:\n"
+  },
+  {
+   "label": "LV86 GSER takes an identifier where no version adds to the CHOICE",
+   "expects": "test_a_type_that_no_version_adds_to_has_no_such_part",
+   "path": "bcir/asn1/gser.py",
+   "old": "            if kind.extensible:\n                start = self.i\n",
+   "new": "            if True:\n                start = self.i\n"
+  },
+  {
+   "label": "LV87 GSER takes an identifier where no version adds to the ENUMERATED",
+   "expects": "test_a_type_that_no_version_adds_to_has_no_such_part",
+   "path": "bcir/asn1/gser.py",
+   "old": "            if kind.enum_extensible:\n                return schema.Later(\"GSER\", name)\n",
+   "new": "            if True:\n                return schema.Later(\"GSER\", name)\n"
+  },
+  {
+   "label": "LV88 what an open type holds in GSER is not held to what DER has octets of",
+   "expects": "test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+   "path": "bcir/asn1/gser.py",
+   "old": "            here, held, self.i, self.held = self.i, self.held, start, True\n",
+   "new": "            here, held, self.i = self.i, self.held, start\n"
+  },
+  {
+   "label": "LV89 what a string holds in GSER is not held to what DER has octets of",
+   "expects": "test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+   "path": "bcir/asn1/gser.py",
+   "old": "            kind, lambda of, _references: _read(value, of, depth + 1, held=True)\n",
+   "new": "            kind, lambda of, _references: _read(value, of, depth + 1)\n"
+  },
+  {
+   "label": "LV90 a time that DER has no text of passed over by GSER",
+   "expects": "test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+   "path": "bcir/asn1/gser.py",
+   "old": "            if self.held and u in TIME_TYPES:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "LV91 a component at its DEFAULT held by GSER to what DER has octets of",
+   "expects": "test_a_time_that_der_has_no_text_of_is_refused_beside_one_too",
+   "path": "bcir/asn1/gser.py",
+   "old": "        return schema.held_component(comp, around, read)\n",
+   "new": "        return read(around)\n"
+  },
+  {
+   "label": "LV92 values with names and values without passed over in one pair of braces",
+   "expects": "test_a_gser_value_of_no_type_is_held_to_the_forms_that_there_are",
+   "path": "bcir/asn1/gser.py",
+   "old": "                if named is not within[-1]:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "LV93 the end of a word not looked at",
+   "expects": "test_a_gser_value_of_no_type_is_held_to_the_forms_that_there_are",
+   "path": "bcir/asn1/gser.py",
+   "old": "|%b)(?=[ ,}]|\\Z)\"\n",
+   "new": "|%b)\"\n"
+  },
+  {
+   "label": "LV94 one identifier passed over before a value and no more",
+   "expects": "test_a_gser_value_of_no_type_is_held_to_the_forms_that_there_are",
+   "path": "bcir/asn1/gser.py",
+   "old": "            while name := _CHOSEN.match(self.d, self.i):\n",
+   "new": "            if name := _CHOSEN.match(self.d, self.i):\n"
+  },
+  {
+   "label": "LV95 a string that DER has no octets of has each part of the value twice as well",
+   "expects": "test_one_that_a_text_has_within_others_costs_once_more_for_each_of_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return _to_write(kind.contains, value, rule, around), typed, max(state, _READ)\n    if own is None:\n",
+   "new": "        return value, typed, max(state, _READ)\n    if own is None:\n"
+  },
+  {
+   "label": "LV96 an open type that DER has no octets of has each part of the value twice as well",
+   "expects": "test_one_that_a_text_has_within_others_costs_once_more_for_each_of_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return Contained(as_contained(kind, made.value, rule, around=around))\n",
+   "new": "    return made\n"
   }
  ]
 }
