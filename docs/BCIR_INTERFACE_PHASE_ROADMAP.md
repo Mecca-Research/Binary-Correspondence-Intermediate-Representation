@@ -151,9 +151,7 @@ rules unchanged. *3GPP's half landed 2026-12-28; the ITU-T's stays deferred.*
   them into files beside the document, and the manifest says which; a mark that is not known is refused.
   What is left: the modules of ITU-T and ETSI that the operations of MAP and CAP and the interfaces of
   Lawful Interception import (`pending`), and the RRC of UMTS (TS 25.331), whose archive holds a binary
-  Word document alone. The archive of charging (TS 32.298) holds none of its modules. And the generated C
-  reads PER's canonical form, where these protocols are in BASIC-PER, which lets a sender keep or drop the
-  zero bits that end a string of named bits: LPP has many, XnAP a few, the others none. The 28-series
+  Word document alone. The archive of charging (TS 32.298) holds none of its modules. The 28-series
   (telecom management) is YANG, JSON and XML rather than ASN.1. It belongs to a later peer-notation
   slice, not this corpus.
 - **Licensing.** ITU-T Recommendations and their module files are reference only and are never
@@ -167,8 +165,11 @@ rules unchanged. *3GPP's half landed 2026-12-28; the ITU-T's stays deferred.*
   - every new module compiles to a pinned type-inventory digest or is refused by a census rule.
 
   Of 3GPP's protocols the generated C is held to the oracle as well (`tools/asn1/codecs.py --sources
-  DIR`): every type of every module that compiles, under the rule that its specification encodes it by,
-  written, read, and read damaged. CI's job `asn1-corpus` runs both.
+  DIR`): every type of every module that compiles, for the rule that its specification names, which is
+  BASIC-PER, aligned or unaligned, or BER. The C writes that rule's canonical form, CANONICAL-PER or DER.
+  It has a decoder of the rule itself, for what a peer sends, and beside it one of the canonical form
+  alone. Each value is written, read, read in other spellings, and read damaged, by both. CI's job
+  `asn1-corpus` runs both checks.
 
   A front-end refusal the new sources reveal is an IF-2-style slice. It lands on the oracle and on
   its C++ twins (`runtime/cpp/bcir_asn1_front.cpp`, the parser and printer, and `bcir_asn1_lower.cpp`, the

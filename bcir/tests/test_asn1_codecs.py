@@ -2,9 +2,9 @@
 
 The tool holds the generated C of 3GPP's protocols to the oracle, out of sources that only CI fetches.
 Three modules here stand for the ways in which those protocols are written: messages of containers whose
-elements a table selects (aligned PER), messages with spare alternatives, contained encodings and version
-brackets (unaligned PER), and the arguments of operations (BER). Their C holds, and each kind of wrong C is
-found: of a check that cannot fail, a clean run over 3GPP's would say nothing.
+elements a table selects (BASIC-PER, aligned), messages with spare alternatives, contained encodings and
+version brackets (BASIC-PER, unaligned), and the arguments of operations (BER). Their C holds, and each kind
+of wrong C is found: of a check that cannot fail, a clean run over 3GPP's would say nothing.
 """
 
 from __future__ import annotations
@@ -114,9 +114,9 @@ def _types(text: str, *names: str) -> dict:
 
 
 def test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle():
-    """Written, read, and damaged octets alike on both, with the open types read as values: nothing is found,
-    and there was something of each to find. A NULL has no codec, and nothing else is without one. The
-    thorough tier runs the C under ASan and UBSan."""
+    """Written, read, spelled in another way and damaged octets alike on both, with the open types read as
+    values: nothing is found, and there was something of each to find. A NULL has no codec, and nothing else is
+    without one. The thorough tier runs the C under ASan and UBSan."""
     tool = _tool()
     if tool is None or _CC is None:
         return
@@ -128,9 +128,9 @@ def test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle():
         cc = _sanitizing_compiler(flags)
         assert cc, "the thorough tier needs a compiler that runs a program under ASan and UBSan"
     for name, text, rule in (
-        ("relay", _RELAY, "aper"),
-        ("bearer", _BEARER, "uper"),
-        ("service", _SERVICE, "der"),
+        ("relay", _RELAY, "baper"),
+        ("bearer", _BEARER, "buper"),
+        ("service", _SERVICE, "ber"),
     ):
         types = _types(text)
         row = tool.check(name, types, rule, cc=cc, seeds=6, damaged=6, flags=flags)
@@ -138,8 +138,9 @@ def test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle():
         nulls = [n for n in types if n == "Nothing" and name == "relay"]
         assert row.no_codec == nulls and not row.no_value, (row.no_codec, row.no_value)
         assert row.types == len(types) - len(nulls) and row.values == 6 * row.types, row.text()
-        copies = 2 * 6 + 1 if rule == "der" else 6  # of DER each is read twice, and one respelling
-        assert row.damaged == copies * row.values and row.damaged > row.read > 20, row.text()
+        # each damaged copy by both decoders, and of another spelling one copy, and it by the strict one
+        assert row.damaged == 2 * 6 * row.values + 3 * row.respelled, row.text()
+        assert row.damaged > row.read > 20 and row.respelled > 5, row.text()
         assert (row.opened > 20) == (name == "relay"), row.text()
 
 
@@ -185,7 +186,7 @@ def test_each_kind_of_wrong_c_is_found():
         ("Node", (r"\Z", "#error none\n"), None, "the generated C does not compile: "),
         ("Node", (read, r"\g<0>  a = NULL; v->value = (uint16_t)a->used;\n"), None, "ended with "),
     ):
-        found = _found(tool, _RELAY, "aper", [root], change, octets, seeds=8, damaged=8)
+        found = _found(tool, _RELAY, "baper", [root], change, octets, seeds=8, damaged=8)
         assert any(finding in line for line in found), (change, found[:3])
         assert all(line.startswith((f"{root}: ", "the generated C ")) for line in found), found
 
@@ -204,31 +205,31 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
     later = "30 06 80 01 AA 89 01 FF"  # an Arg with a component [9]
     hour = "18 0D" + b"2026122819,5Z".hex()  # a comma, and half an hour, which DER does not write
     for text, rule, root, octets, says, strict in (
-        (_SERVICE, "der", "Count", "02 01 06", "ERR", "ERR"),
-        (_SERVICE, "der", "Digits", "04 00", "ERR", "ERR"),
-        (_SERVICE, "der", "Pin", "12 03 30 38 32", "ERR", "ERR"),
-        (_SERVICE, "der", "Pin", "12 04 30 20 38 32", "ERR", "ERR"),
-        (_SERVICE, "der", "Reason", "0A 01 07", "OK 0 0a0107", "OK 0 0a0107"),
-        (_SERVICE, "der", "Reason", "0A 01 87", "ERR 5", "ERR 5"),
-        (_SERVICE, "der", "Arg", later, "OK 0 30038001aa", "ERR 5"),
-        (_SERVICE, "der", "When", hour, "UNWRITABLE ERR 4", "ERR"),
-        (one, "aper", "N", far, "ERR 5", ""),
+        (_SERVICE, "ber", "Count", "02 01 06", "ERR", "ERR"),
+        (_SERVICE, "ber", "Digits", "04 00", "ERR", "ERR"),
+        (_SERVICE, "ber", "Pin", "12 03 30 38 32", "ERR", "ERR"),
+        (_SERVICE, "ber", "Pin", "12 04 30 20 38 32", "ERR", "ERR"),
+        (_SERVICE, "ber", "Reason", "0A 01 07", "OK 0 0a0107", "OK 0 0a0107"),
+        (_SERVICE, "ber", "Reason", "0A 01 87", "ERR 5", "ERR 5"),
+        (_SERVICE, "ber", "Arg", later, "OK 0 30038001aa", "ERR 5"),
+        (_SERVICE, "ber", "When", hour, "UNWRITABLE ERR 4", "ERR"),
+        (one, "baper", "N", far, "ERR 5", ""),
         # A Ready with six additions, of which the second is there, and then the sixth too.
-        (_RELAY, "aper", "Done", "01 07 C000000A80 0112", "OK 1 0107c0000002800112", ""),
-        (_RELAY, "aper", "Done", "01 09 C000000A88 0112 01FF", "OK 1 0107c0000002800112", ""),
+        (_RELAY, "baper", "Done", "01 07 C000000A80 0112", "OK 1 0107c0000002800112", ""),
+        (_RELAY, "baper", "Done", "01 09 C000000A88 0112 01FF", "OK 1 0107c0000002800112", ""),
     ):
         types, data = _types(text, root), bytes.fromhex(octets)
         model = cgen.CModel(types, [root], "t_", wide=True)
-        got = tool._oracle(model, root, data, "ber" if rule == "der" else rule, rule)
+        got = tool._oracle(model, root, data, rule)
         assert got == says, (root, octets, got)
-        assert not strict or tool._oracle(model, root, data, "der", rule) == strict, (root, octets)
+        assert not strict or tool._oracle(model, root, data, "der") == strict, (root, octets)
         row = tool.check("own", types, rule, cc=_CC, damage=lambda *_, data=data: ("octets", data))
         assert not row.findings, (root, octets, row.findings[:3])
     # And the C is held to it: without the bounds of a Count, or without what tells a later version, it is found.
     bounds = r"if \(\(uint64_t\)v->value < 1u [^;]*\) return T_E_MALFORMED;"
-    found = _found(tool, _SERVICE, "der", ["Count"], (bounds, ""), "02 01 06")
+    found = _found(tool, _SERVICE, "ber", ["Count"], (bounds, ""), "02 01 06")
     assert any("C UNWRITABLE ERR 4, the oracle ERR" in line for line in found), found
-    found = _found(tool, _SERVICE, "der", ["Arg"], (r"if \(later\) return T_E_LIMIT;", ""), later)
+    found = _found(tool, _SERVICE, "ber", ["Arg"], (r"if \(later\) return T_E_LIMIT;", ""), later)
     assert any("d! " in line and "C ERR 3, the oracle ERR 5" in line for line in found), found
 
 
@@ -256,7 +257,7 @@ def test_lengths_that_ber_allows_are_other_octets_of_the_same_value():
         r"return n == len && memcmp\(s, in, len\) == 0 \? T_OK : T_E_MALFORMED;",
         "return T_OK;",
     )
-    found = _found(tool, _SERVICE, "der", ["Arg"], same)
+    found = _found(tool, _SERVICE, "ber", ["Arg"], same)
     assert any("respelled d! " in line and "C OK 0 " in line for line in found), found[:3]
 
 
@@ -277,40 +278,50 @@ def test_a_protocol_of_which_nothing_is_held_is_a_finding():
         (_types(text, "Many"), _CC, "not held to the end: Asn1Error: cgen: "),
         (_types(_RELAY, "Node"), absent, "not held to the end: FileNotFoundError: "),
     ):
-        row = tool.check("own", types, "aper", cc=cc)
+        row = tool.check("own", types, "baper", cc=cc)
         assert len(row.findings) == 1 and row.findings[0].startswith(finding), row.findings
 
 
-def test_the_places_where_basic_per_leaves_a_sender_a_choice_are_counted():
-    """Named bits that no fixed SIZE counts, a time, a SET OF, and a constructed component at its DEFAULT, each
-    once however often it is used, and none for the rule that reads all of BER."""
+_CHOICES = """Choices DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Bits ::= BIT STRING { a(0), b(1) } (SIZE (1..8))
+Kept ::= SEQUENCE { list SEQUENCE (SIZE (0..3)) OF Bits DEFAULT {}, set SET (SIZE (0..5)) OF INTEGER (0..9) }
+When ::= UTCTime
+END"""
+_STEPS = """Steps DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+STEP ::= CLASS { &key Key UNIQUE, &Value } WITH SYNTAX { KEY &key TYPE &Value }
+Key ::= SEQUENCE { code INTEGER (0..255), mode ENUMERATED { one, two } }
+Step ::= SEQUENCE { key STEP.&key ({Known}), value STEP.&Value ({Known}{@key}) }
+Known STEP ::= { { KEY { code 1, mode one } TYPE Load }, ... }
+Load ::= SEQUENCE { level INTEGER (0..7) DEFAULT 3, ... }
+END"""
+
+
+def test_the_spellings_a_peer_may_choose_are_read_and_c_that_does_not_read_them_is_found():
+    """A peer that writes BASIC-PER leaves 0 bits at the end of named bits, sends a list that is at its DEFAULT
+    and a set in any order, and the C reads the value and writes it canonically; the decoder of the canonical
+    form reads none of it, and what an open type has of it stays octets there. A time in another syntax is read,
+    and not written. An open type that a SEQUENCE tells is octets to the C, which writes them as they came. C
+    that has the two decoders' ways changed is found, and C that forgets in an open type which of them it is."""
     tool = _tool()
-    if tool is None:
+    if tool is None or _CC is None:
         return
-    text = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
-    Bits ::= BIT STRING { a (0), b (1) }
-    Sized ::= BIT STRING { a (0) } (SIZE (1..8))
-    Fixed ::= BIT STRING { a (0) } (SIZE (8))
-    Plain ::= BIT STRING (SIZE (1..8))
-    Times ::= SEQUENCE { a UTCTime, b GeneralizedTime OPTIONAL }
-    Some ::= SET OF INTEGER
-    List ::= SEQUENCE OF INTEGER
-    Kept ::= SEQUENCE { a List DEFAULT { 1 }, b INTEGER DEFAULT 2, c CHOICE { d Some } }
-    END"""
-    types = _types(text)
-    counts = {name: tool._choices({name: types[name]}, "aper") for name in types}
-    want = {
-        "Bits": 1,
-        "Sized": 1,
-        "Fixed": 0,
-        "Plain": 0,
-        "Times": 2,
-        "Some": 1,
-        "List": 0,
-        "Kept": 2,
-    }
-    assert counts == want, counts
-    assert tool._choices(types, "uper") == 6 and tool._choices(types, "der") == 0
+    for name, text, rule, opened in (
+        ("choices", _CHOICES, "buper", False),
+        ("steps", _STEPS, "baper", False),
+        ("relay", _RELAY, "baper", True),
+    ):
+        row = tool.check(name, _types(text), rule, cc=_CC, seeds=12, damaged=1)
+        assert not row.findings and row.respelled > 10, (row.text(), row.findings[:3])
+        assert bool(row.opened) == opened, row.text()
+    peers, own = r"(_root_Kept\(in, len, v, a, )1\)", r"(_root_Kept\(in, len, v, a, )0\)"
+    for text, root, change, finding in (
+        (_CHOICES, "Kept", (peers, r"\g<1>0)"), "respelled d "),
+        (_CHOICES, "Kept", (own, r"\g<1>1)"), "respelled d! "),
+        (_RELAY, "Start", (r"\.basic = rin->basic;", ".basic = 0;"), "respelled d "),
+        (_CHOICES, "When", (r"\(!rin->basic \|\| !t_utc_ber_ok\([^)]*\)\)", "1"), "timed d "),
+    ):
+        found = _found(tool, text, "baper", [root], change, seeds=30, damaged=1)
+        assert any(finding in line for line in found), (root, change, found[:3])
 
 
 def test_the_command_line_says_what_was_held():
@@ -339,11 +350,11 @@ def test_the_command_line_says_what_was_held():
     kept = dict(tool.PROTOCOLS), dict(tool._LOWERED)
     try:
         tool.PROTOCOLS.clear()
-        tool.PROTOCOLS.update(relay="aper", service="der", empty="aper")
+        tool.PROTOCOLS.update(relay="baper", service="ber", empty="baper")
         tool._LOWERED.update(relay=_types(_RELAY, "Ready"), service=_types(_SERVICE, "Count"))
         code, said = ran("--only", "relay", "service", "--jobs", "1")
         assert code == 0 and said[-1] == "asn1 codecs: PASS 2 protocols, 0 finding(s)", said
-        assert [line.split(":")[0] for line in said[:-1]] == ["relay aper", "service der"], said
+        assert [line.split(":")[0] for line in said[:-1]] == ["relay baper", "service ber"], said
         code, said = ran("--jobs", "1")
         assert code == 1 and said[-1] == "asn1 codecs: FAIL 3 protocols, 1 finding(s)", said
         assert "  - empty: nothing is held: 0 values, 0 damaged" in said, said
@@ -354,19 +365,16 @@ def test_the_command_line_says_what_was_held():
 
 
 def test_every_protocol_whose_modules_compile_is_held():
-    """The specifications of the corpus that have a module that compiles, no more and no fewer, each under a rule
-    that its codec is generated for."""
+    """The specifications of the corpus that have a module that compiles, no more and no fewer, each read by a
+    rule that its codec is generated for."""
     tool = _tool()
     if tool is None:
         return
     ours = {s["id"] for s in C.load_manifest()["sources"] if "3gpp.org" in s["url"]}
     rows = C.load_census()["all"]
     compiled = {key.split("/")[0] for key, row in rows.items() if row["status"] == "compiled"}
-    assert set(tool.PROTOCOLS) == ours & compiled and set(tool.PROTOCOLS.values()) == {
-        "der",
-        "aper",
-        "uper",
-    }
+    assert set(tool.PROTOCOLS) == ours & compiled
+    assert set(tool.PROTOCOLS.values()) == set(tool._WRITES) == {"ber", "baper", "buper"}
 
 
 def test_ci_holds_the_c_of_every_protocol():
@@ -390,4 +398,4 @@ def test_ci_holds_the_c_of_every_protocol():
     assert whole[:2] == sources and set(whole[2:]) <= {"--jobs", "4"}, whole
     assert sanitized[:2] == sources and "--sanitize" in sanitized, sanitized
     some = sanitized[sanitized.index("--only") + 1 :]
-    assert {tool.PROTOCOLS[name] for name in some} == {"der", "aper"}, some
+    assert {tool.PROTOCOLS[name] for name in some} == {"ber", "baper"}, some

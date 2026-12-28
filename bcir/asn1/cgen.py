@@ -51,6 +51,19 @@ peer choose the octets a digest is taken over (laws.md, Class A). The parity tes
 codec to the oracle: the same octets out, the same values back, and a refusal wherever the
 oracle refuses.
 
+**Canonical out; what a peer may write in, by an entry point of its own.** A protocol that names
+BER or BASIC-PER lets its peers choose among spellings, so beside the decoder of the canonical form
+there is one of that rule: `prefix_der_decode_T` reads BER, as `prefix_der_decode_der_T` does not,
+and with `generate(..., basic=True)` a `prefix_<rule>_decode_basic_T` for each PER rule reads
+BASIC-PER. `per.py` lists what that decoder reads, with the clauses of X.691. Both are one function
+over one bit reader, whose `basic` says which it is: a second copy would be as long as the codec and
+could disagree with the first. The flag is asked only where a test for the canonical spelling has
+failed, so octets in the canonical spelling cost what they did; and an open type, an extension
+addition and an encoding inside a string are read by the rule of the encoding around them. The caller
+chooses by the entry point, not by an argument that could be passed wrong, and a file generated
+without `basic` has neither. The encoders write the canonical form alone, so a relay that must send
+a message on as it came keeps the octets.
+
 **Refusal is at generation time.** A construct this compiler does not translate -- DEFAULT,
 extension additions, a SET, a character string -- raises `Asn1Error` naming it, when the C is
 generated. A codec that silently skipped a construct would disagree with the oracle on exactly
@@ -933,6 +946,37 @@ static int P_gen_ok(const uint8_t *p, size_t n) {
   if (p[14] != 46u || n < 17u) return 0;
   return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;
 }
+/* X.680 47.3 and 46.3, the spellings BER admits (values.py's _UTCTIME_BER, _GENTIME_BER), and
+ * the instant their digits name (values.time_violation): a zone of Z, +-hh or +-hhmm within
+ * 23:59 -- a UTCTime's always Z or +-hhmm. */
+static int P_zone_ok(const uint8_t *p, size_t n) {
+  if (n == 0u) return 1;
+  if (n == 1u) return p[0] == 90u;
+  if ((p[0] != 43u && p[0] != 45u) || (n != 3u && n != 5u) || !P_digits(p + 1, n - 1u)) return 0;
+  return P_two(p + 1) <= 23u && (n == 3u || P_two(p + 3) <= 59u);
+}
+static int P_utc_ber_ok(const uint8_t *p, size_t n) {
+  size_t k = (n == 13u || n == 17u) ? 12u : 10u;
+  unsigned yy;
+  if ((n != 11u && n != 13u && n != 15u && n != 17u) || !P_digits(p, k)) return 0;
+  if (n - k == 1u ? p[k] != 90u : !P_zone_ok(p + k, n - k)) return 0;
+  yy = P_two(p);
+  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u);
+}
+static int P_gen_ber_ok(const uint8_t *p, size_t n) {
+  size_t i = 10u, d = 0u;
+  if (n < 10u || !P_digits(p, 10u)) return 0;
+  while (i + d < n && p[i + d] >= 48u && p[i + d] <= 57u) d++;
+  if (d != 0u && d != 2u && d != 4u) return 0; /* [mm[ss]] */
+  i += d;
+  if (i < n && (p[i] == 46u || p[i] == 44u)) { /* [.,] and a fraction's digits */
+    size_t f = ++i;
+    while (i < n && p[i] >= 48u && p[i] <= 57u) i++;
+    if (i == f) return 0;
+  }
+  if (!P_zone_ok(p + i, n - i)) return 0;
+  return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u));
+}
 
 /* X.690 11.6's order, which X.696 31.8 and CANONICAL-PER take for a SET OF: two encodings compared as
  * octet strings, the shorter padded at its trailing end with zeros. <0, 0 or >0. */
@@ -1747,6 +1791,18 @@ static void P_bits_fill(uint8_t *to, const uint8_t *p, size_t have, size_t want)
   if (h) memcpy(to, p, h);
   if (n > h) memset(to + h, 0, n - h);
 }
+/* A BIT STRING at `n` bits: its own trailing 0 bits gone, or 0 bits after them in a copy. */
+static int P_bits_resize(P_arena *a, P_bits *v, size_t n) {
+  if (n > v->n) {
+    size_t nb = (n >> 3) + ((n & 7u) != 0u);
+    uint8_t *buf = (uint8_t *)P_alloc(a, nb, 1u, 1u);
+    if (buf == NULL) return P_E_LIMIT;
+    P_bits_fill(buf, v->p, v->n, n);
+    v->p = buf;
+  }
+  v->n = n;
+  return P_OK;
+}
 /* A BIT STRING's n bits, MSB first, and never its padding (X.691 16). */
 static inline P_HOT int P_put_bitrun(P_pw *w, const uint8_t *p, size_t n) {
   int st = P_put_octets(w, p, n >> 3);
@@ -2292,6 +2348,8 @@ class _Emitter:
         self._size_mode: dict[int, str] = {}
         #: Whether this file's bit cursors keep where a first padding begins (`marks`; `generate`).
         self.keeps_marks = False
+        #: Whether this rule's decoder reads BASIC-PER too, as its reader's `basic` says (`generate`).
+        self.basic = False
         #: The views `_settle` made, each with the count of the caller's own bits when its size may
         #: pass them (None when it never does).
         self._settled: dict[str, str | None] = {}
@@ -2302,6 +2360,13 @@ class _Emitter:
     def t(self) -> str:
         self._tmp += 1
         return f"t{self._tmp}"
+
+    def _second(self, test: str) -> str:
+        """`test`, the C condition that a value is spelled in a second way, as the condition to refuse it. A
+        reader of BASIC-PER refuses none of these, which `per.py` lists; it is asked for last, so that what
+        reads the canonical spelling never asks, and of the caller's cursor, so that the local one does not
+        carry it."""
+        return f"({test}) && !rin->basic" if self.basic else test
 
     # -- prototypes and bodies -----------------------------------------------------------------
 
@@ -2392,16 +2457,29 @@ class _Emitter:
                     + "  if (st == P_OK) st = P_pw_finish(&w);\n  if (st != P_OK) return st;\n"
                     "  *len = (size_t)(w.p - out);\n  return P_OK;\n}\n"
                 )
+                takes, given = f"const uint8_t *in, size_t len, {T} *v, {self.P}arena *a", ""
+                own, basic = f"int {pub_d}({takes})", "0"
+                if self.basic:  # one reader, told which of the two rule sets it reads
+                    root = f"{self.P}{self.rname}_root_{c.cname}"
+                    own, basic = f"static int {root}({takes}, int basic)", "basic"
+                    given = "".join(
+                        f"int {name}({takes}) {{\n  return {root}(in, len, v, a, {i});\n}}\n"
+                        for i, name in enumerate((pub_d, self.basic_entry(c)))
+                    )
                 out.append(
-                    f"int {pub_d}(const uint8_t *in, size_t len, {T} *v, {self.P}arena *a) {{\n"
+                    f"{own} {{\n"
                     f"  {self.R} r;\n  int st;\n  size_t used;\n"
                     f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
                     f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;"
-                    f"{self._begins('r')}\n"
+                    f"{self._begins('r', basic=basic)}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
-                    f"{_PER_END}  return P_OK;\n}}\n"
+                    f"{_PER_END}  return P_OK;\n}}\n" + given
                 )
         return out
+
+    def basic_entry(self, c: CType) -> str:
+        """The name of the entry point that reads BASIC-PER."""
+        return f"{self.P}{self.rname}_decode_basic_{c.cname}"
 
     def _whole(self, c: CType, written: str) -> str:
         """`written`, which writes a message of `c` from its first octet on; and where the message can hold
@@ -2749,7 +2827,8 @@ class _Emitter:
             else:
                 out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
         if len(targets) == len(slot):  # none is mandatory: one is there, and is not at its DEFAULT
-            out.append(f"  if (!({' || '.join(targets)})) return P_E_MALFORMED;\n")
+            nothing = self._second(f"!({' || '.join(targets)})")
+            out.append(f"  if ({nothing}) return P_E_MALFORMED;\n")
         return "".join(out)
 
     def _dec_default(self, m: CMember) -> str:
@@ -2759,11 +2838,11 @@ class _Emitter:
         sees by its octets (`schema.opened`)."""
         code, eq = self._dec_member(m, f"v->{m.field}"), _default_eq(self, m, f"v->{m.field}")
         if not self.m.passes_over(m):
-            return code + f"  if ({eq}) return P_E_MALFORMED;\n"
+            return code + f"  if ({self._second(eq)}) return P_E_MALFORMED;\n"
         before = self.t()
         return (
             f"  {{\n    const size_t {before} = rin->later;\n{_indent(code)}"
-            f"    if (rin->later == {before} && ({eq})) return P_E_MALFORMED;\n  }}\n"
+            f"    if ({self._second(f'rin->later == {before} && ({eq})')}) return P_E_MALFORMED;\n  }}\n"
         )
 
     def _dec_defaulted(self, m: CMember) -> str:
@@ -2966,19 +3045,21 @@ class _Emitter:
             f"const uint8_t *{b} = NULL;\nsize_t {n} = 0u;\n{self.R} {t};\n"
             + self._octets_get(b, n)
             + f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};"
-            f"{self._begins(t)}\n"
+            f"{self._begins(t, basic='rin->basic')}\n"
             f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
             f"st = P_complete(&{t});\nif (st != P_OK) return st;\n" + self._later_too(t)
         )
 
-    def _begins(self, cursor: str, reader: bool = True) -> str:
+    def _begins(self, cursor: str, reader: bool = True, basic: str = "0") -> str:
         """What `cursor`, which begins an encoding of its own, is given beside its place. A reader has
         passed over no addition of a later version: the count is there only in a file whose codecs ask
         for it (`CModel.counts_later`), and is the caller's reader's: a decoder writes it through `rin`,
-        so that the local copy of the cursor stays the cursor alone. And no padding of this encoding is
-        to be marked, until an element of a SET OF begins (`marks`)."""
+        so that the local copy of the cursor stays the cursor alone. No padding of this encoding is
+        to be marked, until an element of a SET OF begins (`marks`). And it is read by the rules of the
+        encoding around it: `basic`, where the file has readers of BASIC-PER."""
         later = f" {cursor}.later = 0u;" if reader and self.m.counts_later else ""
-        return later + (f" {cursor}.mark = 0u;" if self.keeps_marks else "")
+        rules = f" {cursor}.basic = {basic};" if reader and self.basic else ""
+        return later + rules + (f" {cursor}.mark = 0u;" if self.keeps_marks else "")
 
     def _later_too(self, reader: str) -> str:
         """What the open type's `reader` passed over, the one around it has passed over."""
@@ -3083,7 +3164,7 @@ class _Emitter:
         else:
             cursor = (
                 f"{self.R} {r};\n{r}.base = {octets}.p; {r}.pos = 0u; {r}.len = 8u * {octets}.n; "
-                f"{r}.nbytes = {octets}.n;{self._begins(r)}\n"
+                f"{r}.nbytes = {octets}.n;{self._begins(r, basic='rin->basic')}\n"
             )
             whole = f"if ({cs} == P_OK) {cs} = P_complete(&{r});\n"
         return (
@@ -3200,7 +3281,7 @@ class _Emitter:
                 f"    st = P_skip_frag(r);\n    if (st != P_OK) return st;\n    {passed}break;\n"
                 "  }\n}\n"
             )
-        out.append("if (!x_any) return P_E_MALFORMED;\n")
+        out.append(f"if ({self._second('!x_any')}) return P_E_MALFORMED;\n")
         held = self._additions_held(
             c, "P_E_MALFORMED", later="x_later" if told else None, brackets=False
         )
@@ -3785,7 +3866,7 @@ class _Emitter:
             + "      e.at = r->pos;\n"
             + decoded
             + f"      e.first = {'r->mark' if marks else 'SIZE_MAX'};\n      e.end = r->pos;\n"
-            f"      if ({test}P_cmp_own(r->base, &e, &prev) < 0) return P_E_MALFORMED;\n"
+            f"      if ({self._second(f'{test}P_cmp_own(r->base, &e, &prev) < 0')}) return P_E_MALFORMED;\n"
             "      prev = e;\n"
             + ("      if (outer != SIZE_MAX) r->mark = outer;\n" if marks else "")
             + "    }\n  }\n"
@@ -4959,7 +5040,7 @@ class _Emitter:
                     f"      {into}[c] = (uint8_t)raw;\n"
                 ),
                 None,
-            ) + _time_check(k, lv, "P_E_MALFORMED")
+            ) + _time_check(k, lv, "P_E_MALFORMED", self.basic)
         if k.kind == "oid":  # copied: an unaligned field has no octet slice to point at
             return self._octets_get(f"{lv}.p", f"{lv}.n") + _oid_check(k, lv, "P_E_MALFORMED")
         if k.kind == "real":  # X.691 15: copied, since an unaligned field has no octet slice
@@ -5288,7 +5369,8 @@ class _Emitter:
         )
 
     def _settled_check(self, k: CType, lv: str) -> str:
-        """A canonical decoder reads that one size and no other (X.691 16.2, 16.3)."""
+        """A canonical decoder reads that one size and no other (X.691 16.2, 16.3). One of BASIC-PER reads
+        the others too, as the one value."""
         from .per import _size_bounds
 
         runs = _sizes_of(k)
@@ -5296,10 +5378,16 @@ class _Emitter:
         if fixed or not k.asn1.named_bits:  # one size, and it was read
             return ""
         t = self.t()
+        other = "return P_E_MALFORMED;"
+        if self.basic:
+            other = (
+                "{\n      if (!rin->basic) return P_E_MALFORMED;\n"
+                f"      st = P_bits_resize(a, &{lv}, {t});\n      if (st != P_OK) return st;\n    }}"
+            )
         return (
             f"  {{\n    size_t {t} = P_bits_trim({lv}.p, {lv}.n);\n"
             + _indent(_least_size(k, t))
-            + f"    if ({t} != {lv}.n) return P_E_MALFORMED;\n  }}\n"
+            + f"    if ({t} != {lv}.n) {other}\n  }}\n"
         )
 
     def _bits_check(self, lv: str) -> str:
@@ -5458,11 +5546,13 @@ def _str_check(k: CType, lv: str, status: str) -> str:
     return f"  if (!P_str_ok({lv}.p, {lv}.n, {width}u, {u}u)) return {status};\n"
 
 
-def _time_check(k: CType, lv: str, status: str) -> str:
+def _time_check(k: CType, lv: str, status: str, basic: bool = False) -> str:
     """DER's spelling of a UTCTime or GeneralizedTime (X.690 11.8, 11.7): the one every
-    canonical rule writes, and so the only one a canonical decoder reads."""
-    fn = "P_utc_ok" if k.asn1.universal == Universal.UTC_TIME else "P_gen_ok"
-    return f"  if (!{fn}({lv}.p, {lv}.n)) return {status};\n"
+    canonical rule writes, and so the only one a canonical decoder reads. With `basic`, the reader
+    may be one of BASIC-PER, which reads each that X.680 admits."""
+    fn = "P_utc" if k.asn1.universal == Universal.UTC_TIME else "P_gen"
+    others = f" && (!rin->basic || !{fn}_ber_ok({lv}.p, {lv}.n))" if basic else ""
+    return f"  if (!{fn}_ok({lv}.p, {lv}.n){others}) return {status};\n"
 
 
 def _oid_octets(k: CType, value) -> bytes:
@@ -5964,11 +6054,13 @@ def generate(
     equality: bool = False,
     sinks=None,
     wide: bool = False,
+    basic: bool = False,
 ) -> CSource:
     """Compile `roots` (type names in `types`) to C for every rule in `rules`. `sinks` maps a
     root that is a SEQUENCE OF INTEGER to a C integer type: each PER and COER rule then also
     decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c).
-    `wide` carries every unconstrained INTEGER as its octets (`P_octets`), with no 64-bit bound."""
+    `wide` carries every unconstrained INTEGER as its octets (`P_octets`), with no 64-bit bound.
+    `basic` gives every PER rule a second decoder, `<rule>_decode_basic_<T>`, that reads BASIC-PER."""
     if not prefix or not prefix.replace("_", "").isalnum():
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
     from .cgen_der import DER, DER_IO, DerEmitter
@@ -5979,6 +6071,9 @@ def generate(
     marks = any(e.marks for e in emitters)
     for e in emitters:
         e.keeps_marks = marks and e.per
+        e.basic = basic and e.per
+    if basic and not any(e.basic for e in emitters):
+        raise Asn1Error("cgen: a reader of BASIC-PER is of a PER rule, and none of `rules` is one")
     names = [e.rname for e in emitters]
     if len(set(names)) != len(names):
         raise Asn1Error(f"cgen: two rules share a name: {names}")
@@ -6004,6 +6099,11 @@ def generate(
             if isinstance(e, DerEmitter):  # DER in, beside BER in
                 entry.append(f"{prefix}der_decode_der_{c.cname}")
                 proto += e.extra_prototypes(c)
+            if e.basic:  # BASIC-PER in, beside CANONICAL-PER in
+                entry.append(e.basic_entry(c))
+                proto.append(
+                    proto[-1].replace(f"_decode_{c.cname}(", f"_decode_basic_{c.cname}(", 1)
+                )
     sink_bodies = []  # IF-5c: the typed sinks' entry points, declared with the rest
     for name, sink in (sinks or {}).items():
         if name not in model.roots:
@@ -6032,6 +6132,15 @@ def generate(
             " * the output buffer behind what they write: sixteen octets for each element of a SET OF while it\n"
             " * is written, and its encoding once more while it is put in order. */\n"
         )
+    if any(e.basic for e in emitters):
+        statuses += (
+            "/* `decode_basic` is for octets of BASIC-PER (X.691): it reads what `decode` reads, and other\n"
+            " * spellings of a value that `decode` refuses as malformed. A sender may choose to send a component\n"
+            " * that is at its DEFAULT, and the elements of a SET OF in any order. And it is lenient in what a\n"
+            " * sender may not: 0 bits at the end of named bits, an extension bit with no addition after it, and\n"
+            " * a time in another of X.680's ways, which the encoder then refuses. The encoder writes one\n"
+            " * spelling, so what was read is not always written as it came. */\n"
+        )
     if equality:
         proto += [
             f"int {prefix}eq_{c.cname}(const {prefix}{c.cname} *x, const {prefix}{c.cname} *y);\n"
@@ -6051,6 +6160,8 @@ def generate(
     library += _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
     if model.counts_later:
         library = _with_fields(library, "size_t later", "P_br", "P_pr")
+    if any(e.basic for e in emitters):
+        library = _with_fields(library, "int basic", "P_pr")
     library = _marking(library, marks)
     if any(e.sorts for e in emitters):
         library = _with_fields(library, "int sort", "P_bw", "P_pw")

@@ -21,15 +21,29 @@ larger on the wire), UNALIGNED never pads (smaller, more bit-shifting). Both are
 The canonical/basic split follows the same "DER out, BER in" discipline the rest of the
 rail uses: BCIR emits CANONICAL-PER and accepts BASIC-PER. Per §7.5, CANONICAL-PER is a
 restriction of BASIC-PER's implementation-dependent choices, so every canonical encoding is
-already a legal basic one; the one place the two differ for our schemas is §19.5 (a DEFAULT
-component whose value equals the default must be absent under CANONICAL-PER).
+already a legal basic one. A rule holds for both unless its clause says otherwise (§7.10), and
+few do. What a decoder of BASIC-PER reads, clause by clause:
 
-The shortest-form rules are not among those choices. Each is a "shall" in its own clause:
-the minimum octets of a whole number (§11.5.7.4, §11.7.4, §11.8.2), the one-octet length
-below 128 (§11.9.3.6), and the short forms of a normally small number up to 63 (§11.6.1) and
-of a normally small length up to 64 (§11.9.3.4). A longer spelling is a second spelling of one
-value under BASIC-PER too, so both variants refuse it, on this rail and on the C twin
-(`runtime/c/bcir_per.c`), as the generated UPER codecs (`cgen.py`) already did.
+* **What BASIC-PER leaves to its sender**, who may take either spelling of the one value. A DEFAULT
+  component of a composite type (§3.7.5), sent at its default or left out (§19.5), the additions and
+  the members of a version bracket like the root's. The order of a SET OF's elements (§22.1, §22.2).
+  Both hold in an open type too, whose octets are a complete encoding (§11.2.1). Two more change no
+  spelling here: the escape sequences of the ISO 2022 strings (§30.6.1), which BCIR has none of, and
+  the transfer syntax of what an EMBEDDED PDV, an EXTERNAL or a CHARACTER STRING holds (§7.6), whose
+  octets are its value. The clauses of those three types (§28, §29, §31) leave a sender no choice.
+* **What is fixed for both, and read under BASIC-PER though a sender did not keep to it**, since it
+  says one value and no other: 0 bits at the end of a named bit string that §16.2 and §16.3 take
+  away, a DEFAULT of a simple type sent at its default (§19.5), the extension bit set over a bitmap
+  that names no addition (§19.1, §19.8 NOTE), a version bracket sent with no value in it (§19.9), and
+  a time that X.680 admits and X.690 §11.7 or §11.8 does not (§10.6.5 holds both rule sets to these).
+  No encoder here writes one of them, whichever the rules.
+* **What is fixed for both and refused by both.** The minimum octets of a whole number (§11.5.7.4,
+  §11.7.4, §11.8.2), the one-octet length below 128 (§11.9.3.6), the largest fragments first
+  (§11.9.3.8), the short forms of a normally small number up to 63 (§11.6.1) and of a normally small
+  length up to 64 (§11.9.3.4), the extension bit of a value that is in the root (§13.1, §16.6, §17.3,
+  §20.4, §30.4), REAL's one spelling (§15.2, X.690 §11.3), and padding of 0 bits (§11.1, §11.2). Here
+  a longer spelling is a second spelling of one value under BASIC-PER as well, so every PER decoder
+  refuses it: this one, the C twin (`runtime/c/bcir_per.c`) and the generated codecs (`cgen.py`).
 """
 
 from __future__ import annotations
@@ -1143,31 +1157,19 @@ def _read_bits(reader: BitReader, kind: Primitive):
 
 #: X.680 §46.1 and §47.1 define the two useful time types as `[UNIVERSAL n] IMPLICIT
 #: VisibleString`: PER encodes the VisibleString (§30's known-multiplier form, no PER-visible
-#: constraint), and CANONICAL-PER holds its spelling to DER's (X.690 §11.7, §11.8), the one
-#: spelling a value has.
+#: constraint), and holds its spelling to DER's (X.690 §11.7, §11.8), the one spelling a value
+#: has, under both rule sets (§10.6.5).
 _TIME_STRINGS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
 
 
-def _time_octets(kind: Primitive, value, rules: PerRules) -> bytes:
-    """A time value's octets: DER's spelling for CANONICAL-PER, X.680's syntax for BASIC."""
-    from .values import (
-        decode_generalizedtime,
-        decode_utctime,
-        encode_generalizedtime,
-        encode_utctime,
-    )
+def _time_octets(kind: Primitive, value) -> bytes:
+    """A time value's octets in DER's spelling, whichever the rules (§10.6.5)."""
+    from .values import encode_generalizedtime, encode_utctime
 
     if not isinstance(value, str):
         raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
-    utc = kind.universal == Universal.UTC_TIME
-    if rules is PerRules.CANONICAL:
-        return encode_utctime(value) if utc else encode_generalizedtime(value)
-    try:
-        octets = value.encode("ascii")
-    except UnicodeEncodeError:
-        raise Asn1Error(f"{kind.name}: {value!r} is not a time X.680 spells") from None
-    (decode_utctime if utc else decode_generalizedtime)(octets)  # X.680 §47.3, §46.3
-    return octets
+    write = encode_utctime if kind.universal == Universal.UTC_TIME else encode_generalizedtime
+    return write(value)
 
 
 def _visible(kind: Primitive) -> Primitive:
@@ -1257,7 +1259,7 @@ def _encode_primitive(
         )
         return
     if universal in _TIME_STRINGS:
-        _encode_known_multiplier(writer, _visible(kind), _time_octets(kind, value, rules).decode())
+        _encode_known_multiplier(writer, _visible(kind), _time_octets(kind, value).decode())
         return
     if universal in _KNOWN_MULTIPLIER:
         if not isinstance(value, str):
