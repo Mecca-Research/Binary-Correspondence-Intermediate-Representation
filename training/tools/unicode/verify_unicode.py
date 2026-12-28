@@ -61,6 +61,7 @@ from unicode import (
     lookup_checks,
     projection_checks,
     rag_checks,
+    syriac_notices,
     verified_search,
 )
 
@@ -2997,6 +2998,10 @@ CHECKS = {
         hebrew_arabic_checks.arabic, differential=check_differential, order=check_uca_order
     ),
     "hebrew-arabic-notices": hebrew_arabic_notices.check,
+    "syriac": partial(
+        hebrew_arabic_checks.syriac, differential=check_differential, order=check_uca_order
+    ),
+    "syriac-notices": syriac_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

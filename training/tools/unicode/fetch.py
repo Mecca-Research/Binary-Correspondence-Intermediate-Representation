@@ -402,7 +402,7 @@ def latin_input() -> CharacterInput:
 
 
 def sources_for(profile: str) -> tuple[str, ...]:
-    if profile in (records.HEBREW_PROFILE, records.ARABIC_PROFILE):
+    if profile in (records.HEBREW_PROFILE, records.ARABIC_PROFILE, records.SYRIAC_PROFILE):
         return (*LATIN_PROFILES, "rtl")
     return LATIN_PROFILES
 

@@ -80,10 +80,12 @@ def fit_router(emb, train, held, seed, steps):
 
 
 class Alignment(nn.Module):
-    def __init__(self, rows, tokenizer):
+    def __init__(self, rows, tokenizer, generation=rp.GENERATION):
         super().__init__()
         self.token = nn.Embedding(len(rows), WIDTH)
-        self.features = adapter(rows, tokenizer)
+        self.features = FeatureEmbedding(
+            WIDTH, rows, generation, tokenizer, tokenizer_generation=generation
+        )
         self.route = nn.Linear(WIDTH, 4)
         self.distances = nn.Linear(WIDTH, 3)
         self.records = nn.ModuleList(
@@ -96,8 +98,8 @@ class Alignment(nn.Module):
             values = self.features(
                 permutation[ids] if mode == "shuffled" else ids,
                 values,
-                generation=rp.GENERATION,
-                tokenizer=data.TOKENIZER,
+                generation=self.features.generation,
+                tokenizer=self.features.tokenizer,
             )
         diff = (values[:, 0] - values[:, 1]).abs()
         return self.route(diff), F.softplus(self.distances(diff)), values
@@ -150,10 +152,22 @@ def state_pin(model, optimizer):
     return tensor_mapping_digest(model.state_dict()), tensor_mapping_digest(moments)
 
 
-def fit(rows, train, held, seed, steps, mode, teacher, router_pin):
+def fit(
+    rows,
+    train,
+    held,
+    seed,
+    steps,
+    mode,
+    teacher,
+    router_pin,
+    *,
+    spec=rp.LATIN,
+    pins=data.LATIN_PINS,
+):
     def new():
         torch.manual_seed(seed)
-        model = Alignment(rows, data.TOKENIZER)
+        model = Alignment(rows, pins.tokenizer, spec.generation)
         return model, torch.optim.AdamW(model.parameters(), lr=0.02, weight_decay=0.01)
 
     model, opt = new()
@@ -165,10 +179,10 @@ def fit(rows, train, held, seed, steps, mode, teacher, router_pin):
         seed=seed,
         steps=steps,
         teacher=router_pin if teacher is not None else None,
-        tokenizer=data.TOKENIZER,
-        generation=rp.GENERATION,
-        targets=data.TARGETS,
-        primary=data.PRIMARY,
+        tokenizer=pins.tokenizer,
+        generation=spec.generation,
+        targets=pins.targets,
+        primary=pins.primary,
         width=WIDTH,
         lr=0.02,
         weight_decay=0.01,
@@ -212,11 +226,13 @@ def fit(rows, train, held, seed, steps, mode, teacher, router_pin):
     )
     ledger = TrainingPipelineLedger(
         [
-            PipelineStageRecord("data", (), rp.GENERATION, rp.RECORDS, "unicode"),
-            PipelineStageRecord("tokenizer", (rp.GENERATION,), data.TOKENIZER, data.TARGETS, "bpe"),
+            PipelineStageRecord("data", (), spec.generation, spec.records, "unicode"),
+            PipelineStageRecord(
+                "tokenizer", (spec.generation,), pins.tokenizer, pins.targets, "bpe"
+            ),
             PipelineStageRecord(
                 "prealign",
-                (data.TOKENIZER,),
+                (pins.tokenizer,),
                 pin,
                 sha256_text(canonical_json(result)),
                 "feature-embedding",

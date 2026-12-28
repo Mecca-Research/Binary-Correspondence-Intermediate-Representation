@@ -7,7 +7,9 @@ and [offline transfer, verified reasoning and pre-alignment](SLM67_RESULTS.md).
 and mixed-script panels. [Armenian and Georgian](UC9_ARMENIAN_GEORGIAN.md)
 add separate generations, two notice sets and a three-script lookalike
 panel. [Hebrew and Arabic](UC9_HEBREW_ARABIC.md) add RTL transfer,
-bidi verification and two bounded DER pages. UC-9 Syriac is next.
+bidi verification and two bounded DER pages. [Syriac](UC9_SYRIAC.md) adds
+an eighth profile and a separate SLM-7 experiment on Hebrew, Arabic and
+Syriac. UC-9 Thaana is next.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

@@ -146,6 +146,10 @@ ARABIC = ("أريحا", "القاهرة", "دِمَشْق", "عمان", "الق�
 BIDIRECTIONAL = ("יפוبابA", "بابיפוA", "Aיפוباب", "Aبابיפו")
 
 
+# Constructed labels. Include two combining classes, Dalath/Rish and Supplement letters.
+SYRIAC = ("ܒ\u0730\u0731ܐ", "ܐܘܪܗܝ", "ܢܨܝܒܝܢ", "ܕܐ", "ܪܐ", "ܫܠܡܐ", "ܒࡨܐ", "ࡠܐ")
+
+
 def _fields(language, i):
     suffix = f"{i:02}"
     if language == "Latin":
@@ -176,6 +180,9 @@ def _fields(language, i):
     if language == "Bidirectional":
         key = BIDIRECTIONAL[i // 4] + f"{i % 4:02}"
         return key, key, "נמל", "حي", ("שמש", "قمر")
+    if language == "Syriac":
+        key = SYRIAC[i // 2] + suffix
+        return key, key.replace("\u0730\u0731", "\u0731\u0730"), "ܠܡܐܢܐ", "ܐܬܪܐ", ("ܫܡܫܐ", "ܣܗܪܐ")
     raise ValueError("unknown transfer panel")
 
 

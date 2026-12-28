@@ -23,7 +23,8 @@
 > [UC-9 Armenian and Georgian](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
 > add two separate generations. [UC-9 Hebrew and Arabic](tools/slm/UC9_HEBREW_ARABIC.md)
 > add bidi conformance, Arabic joining contexts and bounded record pages.
-> Next is **UC-9 Syriac**. Keep all seven controls frozen. Rebind verifiers,
+> [UC-9 Syriac](tools/slm/UC9_SYRIAC.md) adds both Syriac blocks and checks final Alaph.
+> Next is **UC-9 Thaana**. Keep all eight controls frozen. Rebind verifiers,
 > record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
@@ -948,9 +949,15 @@ adds 1,404 records in eight blocks. Its 120,892-byte manifest records
 DER bytes in two tables under one digest. The [frozen replay](tools/slm/UC9_HEBREW_ARABIC.md)
 checks both stages against all five previous controls.
 
-**Next is UC-9 Syriac** with Syriac Supplement and script-specific
-joining groups. Check 3,127 remaining slots and 372,128 remaining
-bytes before admission. Continue with Thaana and NKo, then the
+**Syriac complete.** The [Syriac profile](UNICODE_LANGREF.md#146-uc-9-syriac)
+adds 88 records across Syriac and Syriac Supplement. Its 124,100-byte
+manifest records 3,849 of 11,691 possible joint cells. The 5,153 records
+occupy 686,662 DER bytes. The [comparison](tools/slm/UC9_SYRIAC.md)
+preserves all seven control catalogs, the reader and logical citations.
+
+**Next is UC-9 Thaana.** Check dependent vowels, grapheme boundaries,
+RTL order, IDNA, and source bytes. Measure against the 3,039 remaining
+record slots and 361,914 remaining bytes. Continue with NKo, then the
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross
