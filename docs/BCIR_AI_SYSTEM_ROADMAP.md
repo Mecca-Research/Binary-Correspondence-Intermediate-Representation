@@ -110,7 +110,9 @@ add logical RTL citations and display checks. [Syriac](../training/tools/slm/UC9
 adds word-final Alaph and an eighth binding. [Thaana](../training/tools/slm/UC9_THAANA.md)
 tests logical UTF-8 ranges and access denials across nine bindings.
 [NKo](../training/tools/slm/UC9_NKO.md) checks RTL digits and tone order
-across ten bindings. Devanagari comes next. Cross-service epoch binding
+across ten bindings. [Devanagari](../training/tools/slm/UC9_DEVANAGARI.md)
+checks conjuncts and logical source bytes across eleven bindings.
+Bengali comes next. Cross-service epoch binding
 remains open for AIS-1.
 
 A **knowledge epoch** is one DER record binding the generations that every result in it read:
