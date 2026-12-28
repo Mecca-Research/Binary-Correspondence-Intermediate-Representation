@@ -8,7 +8,8 @@
   "bcir.tests.test_asn1_per_roots:test_the_bit_in_front_is_so_of_a_root_past_64k_too",
   "bcir.tests.test_asn1_per_roots:test_the_c_has_no_value_for_what_no_version_of_a_type_has",
   "bcir.tests.test_asn1_per_roots:test_a_number_past_the_root_is_carried_in_64_bits",
-  "bcir.tests.test_asn1_per_roots:test_a_typed_array_takes_no_more_than_a_version_of_the_type_may_have"
+  "bcir.tests.test_asn1_per_roots:test_a_typed_array_takes_no_more_than_a_version_of_the_type_may_have",
+  "bcir.tests.test_asn1_per_roots:test_a_root_without_a_value_has_the_bit_in_front_of_every_value"
  ],
  "faults": [
   {
@@ -106,7 +107,7 @@
    "label": "RO14 a string of one size with a marker has no bit in front",
    "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
    "path": "bcir/asn1/cgen.py",
-   "old": "            if k.extensible:  # 17.3\n                bit = ",
+   "old": "            if k.extensible and not k.outside:  # 17.3\n                bit = ",
    "new": "            if False:\n                bit = "
   },
   {
@@ -129,6 +130,41 @@
    "path": "bcir/asn1/cgen_der.py",
    "old": "        low, high = self._ends(k)\n        letters",
    "new": "        low, high = 0, None\n        letters"
+  },
+  {
+   "label": "RO18 the bit in front says that a value is in a root that has none",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            return \"  st = P_put(w, 1u, 1u);\\n  if (st != P_OK) return st;\\n\"\n",
+   "new": "            return \"  st = P_put(w, 0u, 1u);\\n  if (st != P_OK) return st;\\n\"\n"
+  },
+  {
+   "label": "RO19 a bit that says so is passed over",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"    if ({x} == 0u) return P_E_MALFORMED; /* the root holds no value */\\n  }}\\n\"\n",
+   "new": "            \"  }\\n\"\n"
+  },
+  {
+   "label": "RO20 a string of one size is taken for one of a root without a value",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                shape = {\"size\": size, \"extensible\": grows, \"outside\": _no_value(low, high)}\n",
+   "new": "                shape = {\"size\": size, \"extensible\": grows, \"outside\": False}\n"
+  },
+  {
+   "label": "RO21 a string is read in the form of a root without a value",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        rootless, forms = _no_value(*_size_bounds(k.asn1)[:2]), {}\n",
+   "new": "        rootless, forms = False, {}\n"
+  },
+  {
+   "label": "RO22 a list is read in the form of a root without a value",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if ext and _no_value(low, high):\n            outside = ",
+   "new": "        if False:\n            outside = "
   }
  ]
 }

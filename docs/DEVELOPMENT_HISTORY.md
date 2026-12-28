@@ -289,6 +289,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C has the types whose extension root has no value** (`bcir/asn1/cgen.py`,
+  `bcir/tests/test_asn1_per_roots.py`).
+  - Set arithmetic may leave a root nothing, as in `INTEGER (3 ^ 4, ..., 3)` or `OCTET STRING (SIZE (3 ^ 4, ...))`. The
+    bit in front is 1 then with every value, and a 0 begins no encoding. The C compared with both ends of such a root,
+    which no value lies between: Clang does not compile that under `-Wall -Werror`. The string of the one size in
+    `OCTET STRING (SIZE (2)) (SIZE (2 ^ 3, ...))` was written without the bit and its length.
+  - **Faults.** `per-roots.json` (22), all RED.
+
 - **2026-12-28 — IF-4: the generated C has no value for what no version of a type with an extensible constraint has**
   (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_per_roots.py`).
   - A later version adds to a root only what the type has that the constraint is applied to (X.680 50.7, 50.8), and a C

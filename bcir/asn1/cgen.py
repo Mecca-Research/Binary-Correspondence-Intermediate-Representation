@@ -401,7 +401,9 @@ class CType:
     has_nan: bool = False
     #: bigreal: what its constraint lets through (`constraints.RealSeen`), None where that is every REAL.
     seen: object = None
-    #: octfix: `extensible` where a SIZE with a marker is applied to the type of one size.
+    #: octfix: `extensible` where a SIZE with a marker is applied to the type of one size; and whether that one is
+    #: outside of its root, which is empty then.
+    outside: bool = False
 
     @property
     def is_struct(self) -> bool:
@@ -841,12 +843,12 @@ class CModel:
         if u == Universal.OCTET_STRING:
             size = _fixed_size(kind)
             if size is not None:
-                grows = _size_bounds(kind)[2]
-                if (size, grows) not in self._fixed:
-                    self._fixed[size, grows] = CType(
-                        "octfix", None, cname=f"oct{size}", size=size, extensible=grows
-                    )
-                return self._fixed[size, grows]
+                low, high, grows = _size_bounds(kind)
+                shape = {"size": size, "extensible": grows, "outside": _no_value(low, high)}
+                key = tuple(shape.values())
+                if key not in self._fixed:
+                    self._fixed[key] = CType("octfix", None, cname=f"oct{size}", **shape)
+                return self._fixed[key]
             return CType("octvar", kind)
         if u in _CGEN_STRINGS:
             # A restricted character string, carried as its X.690 contents octets (`P_octets`,
@@ -4076,6 +4078,8 @@ class _Emitter:
         from .per import _size_root
 
         low, high = _size_root(k.asn1)
+        if _no_value(low, high):
+            return "0"
         tests = ([f"{count} >= {low}u"] if low else []) + (
             [f"{count} <= {high}u"] if high is not None else []
         )
@@ -4091,13 +4095,15 @@ class _Emitter:
 
         if not self.per or id(k) in self._size_mode or not _size_bounds(k.asn1)[2]:
             return None
-        forms = {}
-        for mode in ("root", "ext"):
+        rootless, forms = _no_value(*_size_bounds(k.asn1)[:2]), {}
+        for mode in ("ext",) if rootless else ("root", "ext"):
             self._size_mode[id(k)] = mode
             try:
                 forms[mode] = gen(k, lv)
             finally:
                 del self._size_mode[id(k)]
+        if rootless:
+            return self._outside_bit(direction) + forms["ext"]
         inside = self._inside_root(k, count)
         if direction == "enc":
             return (
@@ -4115,6 +4121,16 @@ class _Emitter:
             + f"      if ({inside}) return P_E_MALFORMED;\n    }} else {{\n"
             + _indent(_indent(forms["root"]))
             + "    }\n  }\n"
+        )
+
+    def _outside_bit(self, direction: str) -> str:
+        """The extension bit of a type whose root holds no value: a one, before every value."""
+        if direction == "enc":
+            return "  st = P_put(w, 1u, 1u);\n  if (st != P_OK) return st;\n"
+        x = self.t()
+        return (
+            f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n    if (st != P_OK) return st;\n"
+            f"    if ({x} == 0u) return P_E_MALFORMED; /* the root holds no value */\n  }}\n"
         )
 
     def _enc_seqof(self, c: CType) -> str:
@@ -4137,6 +4153,8 @@ class _Emitter:
         out.append(self._held_to(self._ends(c), "v->n", "P_E_VALUE"))
         if self.rule == COER:  # 17.2: the quantity, whatever the SIZE
             out.append("  st = P_oer_put_uvar(w, (uint64_t)v->n);\n  if (st != P_OK) return st;\n")
+        elif self.per and ext and _no_value(low, high):
+            out.append(self._outside_bit("enc") + self._list_put_length(c, 0, None))
         elif self.per and ext:  # 20.4: the extension bit, then the root's length or a free one
             out.append(
                 f"  if ({self._inside_root(c, 'v->n')}) {{\n    st = P_put(w, 0u, 1u);\n"
@@ -4614,6 +4632,9 @@ class _Emitter:
                 f"    if ({t} > (uint64_t)SIZE_MAX) return P_E_LIMIT;\n"
                 f"    {n} = (size_t){t};\n  }}\n" + ever + then
             )
+        if ext and _no_value(low, high):
+            outside = self._list_get_length(n, 0, None, long["1"], ever + then)
+            return self._outside_bit("dec") + outside
         if ext:  # 20.4: the bit; a free count outside the root, the root's length inside it
             x = self.t()
             inside = f"  if ({self._inside_root(c, n)}) return P_E_MALFORMED;\n"
@@ -5310,10 +5331,11 @@ class _Emitter:
                 f"      st = P_put_uvar(w, {x});\n      if (st != P_OK) return st;\n    }}\n  }}\n"
             )
         if k.kind == "octfix":  # 17.6/17.7: no length below 64K; UNALIGNED never aligns
-            bit = ""
-            if k.extensible:  # 17.3
+            bit = self._outside_bit("enc") if k.outside else ""
+            if k.extensible and not k.outside:  # 17.3
                 bit = "  st = P_put(w, 0u, 1u);\n  if (st != P_OK) return st;\n"
-            if k.size >= 65536:  # 17.8 with 11.9.3.8: fragments, whose counts add up to the SIZE
+            # 17.8 with 11.9.3.8: fragments, whose counts add up to the SIZE; and what is outside of the root
+            if k.size >= 65536 or k.outside:
                 long = self._sync_call(f"P_put_long({{cur}}, {lv}.b, {k.size}u)", "enc")
                 return bit + self._align_if(True) + long
             put = f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
@@ -5354,11 +5376,13 @@ class _Emitter:
             if ext:  # 13.1: one bit, then the root form inside the root, unconstrained outside
                 beyond = (
                     self._int_beyond(k, f"(int64_t){lv}", "P_E_VALUE")
-                    + "  st = P_put(w, 1u, 1u);\n  if (st != P_OK) return st;\n"
+                    + self._outside_bit("enc")
                     + f"  st = P_put_svar(w, (int64_t){lv});\n  if (st != P_OK) return st;\n"
                 )
                 if k.ctype == "uint64_t":  # and no more than what is carried there
                     out.append(f"  if ({lv} > (uint64_t)INT64_MAX) return P_E_LIMIT;\n")
+                if _no_value(low, high):
+                    return "".join(out) + beyond
                 out.append(
                     f"  if ({_root_test(f'(int64_t){lv}', low, high, k)}) {{\n"
                     f"    st = P_put(w, 0u, 1u);\n    if (st != P_OK) return st;\n"
@@ -5629,14 +5653,15 @@ class _Emitter:
             out.append("  }\n")
             return "".join(out)
         if k.kind == "octfix":
-            bit = ""
-            if k.extensible:  # a bit that is set announces another size, and no version has one
+            bit = self._outside_bit("dec") if k.outside else ""
+            # A bit that is set announces another size, and no version has one.
+            if k.extensible and not k.outside:
                 x = self.t()
                 bit = (
                     f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n    if (st != P_OK) return st;\n"
                     f"    if ({x} != 0u) return P_E_MALFORMED;\n  }}\n"
                 )
-            if k.size >= 65536:  # 17.8 with 11.9.3.8, straight into the value's own octets
+            if k.size >= 65536 or k.outside:  # 17.8, 11.9.3.8: straight into the value's own octets
                 long = self._sync_call(f"P_get_long_into({{cur}}, {lv}.b, {k.size}u)", "dec")
                 return bit + self._ralign_if(True) + long
             get = f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
@@ -5691,6 +5716,13 @@ class _Emitter:
                     f"  st = P_get_svar(r, &{t});\n  if (st != P_OK) return st;\n"
                     + self._int_beyond(k, t, "P_E_MALFORMED")
                 )
+                if _no_value(low, high):
+                    return (
+                        self._outside_bit("dec")
+                        + f"  {{\n    int64_t {t};\n"
+                        + _indent(beyond)
+                        + f"    {lv} = ({k.ctype}){t};\n  }}\n"
+                    )
                 u, past = self.t(), ""
                 # A greatest without a least gives the root's form no width (13.2.4).
                 if low is None and high is not None:
@@ -6268,6 +6300,11 @@ _BITS_PER_CALL = 57
 def _bit_chunks(bits: list) -> list[list]:
     """`bits`, in order, cut into the runs one P_put or P_get carries."""
     return [bits[i : i + _BITS_PER_CALL] for i in range(0, len(bits), _BITS_PER_CALL)]
+
+
+def _no_value(low, high) -> bool:
+    """Whether `low` to `high`, the bounds of a root, hold nothing, as those of `(3 ^ 4, ..., 3)` do."""
+    return low is not None and high is not None and low > high
 
 
 def _root_test(var: str, low, high, k: "CType") -> str:

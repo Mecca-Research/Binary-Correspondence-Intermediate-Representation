@@ -18,7 +18,7 @@ from bcir.asn1.codec import NULL
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import READS, Codecs, by_hand, in_octets, sanitized
+from bcir.tests.asn1_c_codecs import READS, Codecs, by_hand, held, in_octets, sanitized
 from bcir.toolchain import host_c_compiler
 
 _CC = host_c_compiler()
@@ -255,3 +255,51 @@ def test_a_typed_array_takes_no_more_than_a_version_of_the_type_may_have():
     if _CC is not None:
         codecs = Codecs(types, [root], (*_RULES, "coer"), sinks={root: "uint8_t"}, **_how())
         assert codecs.ask(asks) == wants
+
+
+# --- a root without a value ---------------------------------------------------------------------
+
+#: Constraints that no value of a root is left by.
+_ROOTLESS = """
+Number ::= INTEGER (3 ^ 4, ..., 3)                 Octets ::= OCTET STRING (SIZE (3 ^ 4, ..., 3))
+Bits ::= BIT STRING (SIZE (3 ^ 4, ...))            Named ::= BIT STRING { a(0), b(5) } (SIZE (3 ^ 4, ...))
+Text ::= IA5String (SIZE (3 ^ 4, ...))             List ::= SEQUENCE (SIZE (3 ^ 4, ..., 3)) OF BOOLEAN
+Set ::= SET (SIZE (3 ^ 4, ...)) OF INTEGER (0..5)  Nulls ::= SEQUENCE (SIZE (3 ^ 4, ...)) OF NULL
+Fixed ::= OCTET STRING (SIZE (2)) (SIZE (2 ^ 3, ...))
+In ::= SEQUENCE { a BOOLEAN, n Number, f Octets, l List, t Text }
+"""
+
+
+def test_a_root_without_a_value_has_the_bit_in_front_of_every_value():
+    """No value is in such a root, so the bit in front is 1 with each, and a 0 there begins no encoding."""
+    rows = (
+        ("Number", 3, "1 | 00000001 00000011"),
+        ("Octets", b"KLM", f"1 | 00000011 {_KLM[1]}"),
+        ("Fixed", b"KL", "1 | 00000010 01001011 01001100"),
+        ("Bits", BitString(b"\xa0", 5), "1 | 00000011 101"),
+        ("Named", BitString(b"\x84", 2), "1 | 00000110 100001"),
+        ("Text", "KLM", f"1 00000011 {_KLM[0]}", f"1 | 00000011 {_KLM[1]}"),
+        ("List", [True] * 3, "1 | 00000011 111"),
+        ("Set", [1, 5], "1 | 00000010 001 101"),
+        ("Nulls", [NULL] * 2, "1 | 00000010"),
+    )
+    module = f"T DEFINITIONS AUTOMATIC TAGS ::= BEGIN {_ROOTLESS} END"
+    types, refused = compile_module(module, "t").module.types, []
+    for root, _, *fields in rows:
+        for ends in (
+            "",
+            " 0",
+            " 00000000",
+            " 00000001",
+        ):  # a 0 in front, and each form of nothing behind it
+            for each in (_each(["0" + of[1:] for of in fields]), _each(["0" + ends])):
+                refused += [(root, rule, octets) for rule, octets in each.items()]
+    given = [(root, value, _each(fields)) for root, value, *fields in rows]
+    by_hand(types, given, refused=dict.fromkeys(refused), **_how())
+    values = {root: [value] for root, value, *_ in rows if root != "Fixed"}
+    values["In"] = [{"a": True, "n": -5, "f": b"KL", "l": [], "t": ""}]
+    values["List"] += [[], [True, False] * 10_000]
+    values["Named"] += [BitString(b"\x84\x00", 0)]  # the 0 bits at the end are no part of the value
+    held_types = {root: types[root] for root in values}
+    seen = held(held_types, _RULES, values, copies=40 if _THOROUGH else 8, **_how())
+    assert all(seen[rule, "OK"] > 12 and seen[rule, "ERR"] > 40 for rule in _RULES), seen
