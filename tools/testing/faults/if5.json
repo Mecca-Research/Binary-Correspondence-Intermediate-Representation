@@ -63,8 +63,8 @@
     },
     {
       "label": "IF5-A8 cgen's APER leaving a 3-octet fixed OCTET STRING unaligned",
-      "old": "            return self._align_if(k.size > 2) + (\n",
-      "new": "            return self._align_if(k.size > 3) + (\n",
+      "old": "            return bit + self._align_if(k.size > 2) + put\n",
+      "new": "            return bit + self._align_if(k.size > 3) + put\n",
       "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },

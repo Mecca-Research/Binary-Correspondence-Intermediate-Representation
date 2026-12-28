@@ -289,6 +289,18 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C has no value for what no version of a type with an extensible constraint has**
+  (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_per_roots.py`).
+  - A later version adds to a root only what the type has that the constraint is applied to (X.680 50.7, 50.8), and a C
+    type is as wide as that. PER's codec held nothing past the root: `INTEGER (0..255) (3, ...)` is a `uint8_t`, and
+    `81008000`, which is 256, was read as 0 and `80ff80`, -1, as 255. Sizes past the type's were read and written as
+    they came, under every rule; the oracle's decoder of OER refuses those of a BIT STRING (X.696 13.3). One method
+    says what a value is held to, `_Emitter._ends`.
+  - `OCTET STRING (SIZE (2)) (SIZE (2, ...))` has one size and a marker. The C had no extension bit for it and wrote
+    `KL` as `4b4c`, where X.691 17.3 has `25a600`.
+  - A number from 2^63 on in `INTEGER (0..MAX) (3, ...)` was written as a negative one, and is a limit now.
+  - **Faults.** `per-roots.json` (17), all RED.
+
 - **2026-12-28 — IF-4: a number past the root of an extensible INTEGER is read behind the extension bit alone, also
   where the root has no least number** (`bcir/asn1/{per,cgen}.py`, `bcir/tests/{test_asn1_per_roots,
   asn1_c_codecs}.py`).

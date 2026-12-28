@@ -401,6 +401,7 @@ class CType:
     has_nan: bool = False
     #: bigreal: what its constraint lets through (`constraints.RealSeen`), None where that is every REAL.
     seen: object = None
+    #: octfix: `extensible` where a SIZE with a marker is applied to the type of one size.
 
     @property
     def is_struct(self) -> bool:
@@ -448,7 +449,7 @@ class CModel:
         self._by_id: dict[int, CType] = {}
         self._names: set[str] = set()
         self.order: list[CType] = []  # struct types, each after everything it holds by value
-        self._fixed: dict[int, CType] = {}
+        self._fixed: dict[tuple, CType] = {}
         self._defaults: list[CMember] = []  # every DEFAULT member, its constant numbered by place
         self._wrappers: dict[int, CType] = {}  # a primitive root's codec type, by its C type
         self.nonfinite = False  # a REAL has an infinity or NOT-A-NUMBER: C's INFINITY and NAN
@@ -810,6 +811,7 @@ class CModel:
     def _primitive(self, kind, hint: str) -> CType:
         from .constraints import Extensible
         from .oer import _fixed_size
+        from .per import _size_bounds
 
         u = kind.universal
         if u == Universal.NULL:
@@ -839,9 +841,12 @@ class CModel:
         if u == Universal.OCTET_STRING:
             size = _fixed_size(kind)
             if size is not None:
-                if size not in self._fixed:
-                    self._fixed[size] = CType("octfix", None, cname=f"oct{size}", size=size)
-                return self._fixed[size]
+                grows = _size_bounds(kind)[2]
+                if (size, grows) not in self._fixed:
+                    self._fixed[size, grows] = CType(
+                        "octfix", None, cname=f"oct{size}", size=size, extensible=grows
+                    )
+                return self._fixed[size, grows]
             return CType("octvar", kind)
         if u in _CGEN_STRINGS:
             # A restricted character string, carried as its X.690 contents octets (`P_octets`,
@@ -933,9 +938,8 @@ class CModel:
         module definable at all."""
         seen: set[int] = set()
         ordered: list[CType] = []
-        for c in self._fixed.values():
-            seen.add(id(c))
-            ordered.append(c)
+        seen.update(map(id, self._fixed.values()))
+        ordered += {c.cname: c for c in self._fixed.values()}.values()
 
         later: list[CType] = []
 
@@ -4047,14 +4051,25 @@ class _Emitter:
             return 0, None, False
         return low, high, ext
 
-    def _root_high(self, c: CType):
-        """The SIZE's own upper bound, for the checks a value is held to: §11.9's `ub` from
-        `_count_bounds` is None at or past 64K, where a length's range forgets it, and the
-        generated C then let a count past `SIZE (0..70000)` through (IF-4a). None for the form
-        outside an extensible SIZE's root, which no bound holds."""
-        from .per import _size_root
+    def _ends(self, k: CType) -> tuple:
+        """The fewest and the most elements, characters, octets or bits that a value of `k` has: the ends of its
+        SIZE, whose greatest §11.9's `ub` from `_sizes` forgets at 64K. Past the root of a SIZE with a marker they are
+        those of the type that it is applied to, which no version of it has a value outside of (X.680 50.7); so they are
+        where a rule does not tell the root from what is past it."""
+        from .constraints import effective_size_constraint
+        from .per import _size_bounds, _size_root
 
-        return None if self._size_mode.get(id(c)) == "ext" else _size_root(c.asn1)[1]
+        if self._size_mode.get(id(k)) == "root" or not _size_bounds(k.asn1)[2]:
+            return _size_root(k.asn1)
+        low, high = effective_size_constraint(k.asn1.constraint)
+        return low or 0, high
+
+    def _held_to(self, ends: tuple, count: str, status: str) -> str:
+        """C that answers `status` for a `count` outside of `ends`."""
+        low, high = ends
+        tests = [f"{count} < {low}u"] if low else []
+        tests += [f"{count} > {high}u"] if high is not None else []
+        return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
 
     def _inside_root(self, k: CType, count: str) -> str:
         """C true when `count` lies in `k`'s SIZE root (`per._size_inside`)."""
@@ -4119,14 +4134,7 @@ class _Emitter:
             out.append(f"  struct {{ {self.P}{c.cname} list; size_t left; }} part;\n")
         if not c.counted:
             out.append("  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n")
-        root_high = self._root_high(c)
-        if ext:
-            pass  # a count outside the root is a value of the type (X.682's extensibility)
-        else:
-            if low:
-                out.append(f"  if (v->n < {low}u) return P_E_VALUE;\n")
-            if root_high is not None:
-                out.append(f"  if (v->n > {root_high}u) return P_E_VALUE;\n")
+        out.append(self._held_to(self._ends(c), "v->n", "P_E_VALUE"))
         if self.rule == COER:  # 17.2: the quantity, whatever the SIZE
             out.append("  st = P_oer_put_uvar(w, (uint64_t)v->n);\n  if (st != P_OK) return st;\n")
         elif self.per and ext:  # 20.4: the extension bit, then the root's length or a free one
@@ -4250,8 +4258,7 @@ class _Emitter:
         )
 
     def _dec_seqof(self, c: CType) -> str:
-        low, high, _ext = self._count_bounds(c)
-        root_high = self._root_high(c)
+        ends = self._ends(c)
         if c.counted and not isinstance(self.rule, ByteRule):
             return self._seqof_count(
                 c, "v->n", {x: self._nulls(c, x or "0") for x in ("", "0", "1")}
@@ -4294,10 +4301,8 @@ class _Emitter:
                     f"    size_t n;\n    if (body_len % {size}u != 0u) return P_E_MALFORMED;\n"
                     f"    n = (size_t)(body_len / {size}u);\n"
                 )
-                if low:  # the SIZE bounds, on the count, before anything is allocated for it
-                    out.append(f"    if (n < {low}u) return P_E_MALFORMED;\n")
-                if root_high is not None:
-                    out.append(f"    if (n > {root_high}u) return P_E_MALFORMED;\n")
+                # the SIZE bounds, on the count, before anything is allocated for it
+                out.append(_indent(self._held_to(ends, "n", "P_E_MALFORMED")))
                 out.append(
                     "    v->n = n;\n    v->v = NULL;\n    if (n) {\n"
                     f"      v->v = ({elem} *)P_alloc(a, n, sizeof({elem}), _Alignof({elem}));\n"
@@ -4334,11 +4339,7 @@ class _Emitter:
                 "      v->v = items;\n    }\n"
                 "    r->p = sub.end;\n  }\n"
             )
-            if low:
-                out.append(f"  if (v->n < {low}u) return P_E_MALFORMED;\n")
-            if root_high is not None:
-                out.append(f"  if (v->n > {root_high}u) return P_E_MALFORMED;\n")
-            out.append("  (void)i;\n")
+            out.append(self._held_to(ends, "v->n", "P_E_MALFORMED") + "  (void)i;\n")
             return "".join(out)
         free = self._free_count(c)
         room = (
@@ -4423,8 +4424,9 @@ class _Emitter:
     def _list_of(self, c: CType, elem: str) -> str:
         """The constants of `c` a fragmented list is read with (`P_list_of`): its element's size,
         alignment and fewest bits, and its SIZE's root."""
-        low, high = (self._count_bounds(c)[0], self._root_high(c))
-        ext = self._count_bounds(c)[2]
+        from .per import _size_root
+
+        (low, high), ext = _size_root(c.asn1), self._count_bounds(c)[2]
         held = self.__dict__.setdefault("_list_kinds", {})
         name = f"{self.fn('dec', c)}_of"
         held[name] = (
@@ -4439,7 +4441,14 @@ class _Emitter:
         if not self._free_count(c):
             return ""
         of = self._list_of(c, "uint8_t")
-        return self._sync_call(f"P_list_nulls({{cur}}, &{of}, {outside}, &v->n)", "dec")
+        return self._sync_call(
+            f"P_list_nulls({{cur}}, &{of}, {outside}, &v->n)", "dec"
+        ) + self._past_type(c, "v->n")
+
+    def _past_type(self, c: CType, n: str) -> str:
+        """The whole count of a list that came in fragments, held to `_ends` where its SIZE has a marker: the library
+        holds it to the root alone (`P_list_more`)."""
+        return self._held_to(self._ends(c), n, "P_E_MALFORMED") if self._count_bounds(c)[2] else ""
 
     def _first_piece(self, c: CType, elem: str, outside: str, flag: bool) -> str:
         """The first of a list's fragments (11.9.3.8), its elements to be read (`P_list_first`)."""
@@ -4468,25 +4477,25 @@ class _Emitter:
             + "if (st == P_OK) {\n"
             f"  v->v = ({elem} *)(void *){items};\n  v->n = {n};\n  {on.format(i=i)}\n  continue;\n}}\n"
             "if (st != P_DONE) return st;\nst = P_OK;\n"
+            + self._past_type(c, "v->n").replace("  if", "if", 1)
         )
 
     def _pieces(self, c: CType, n: str, chunk: str, piece: str) -> str:
         """Every fragment of a list (11.9.3.8), `piece`'s code run for each: `chunk` elements after
         the `n` before them, each count held to the SIZE and to the input left before `piece` sees
         it. The whole count is left in `n`, held to the SIZE when the last length has come."""
-        low, _high, ext = self._count_bounds(c)
-        root_high = self._root_high(c)
+        low, high = self._ends(c)
         n1, l1, s1 = (self.t() for _ in range(3))
         checks = ""
-        if ext:  # a count in the root after the bit is a second spelling of it, and one outside it
-            # without the bit no value (20.4)
+        # 20.4: a count in the root after the bit is a second spelling of it, and one outside it
+        # without the bit no value.
+        if self._count_bounds(c)[2]:
             inside = self._inside_root(c, f"({n} + {chunk})")
             checks = f"  if (last && (outside != 0) == ({inside})) return P_E_MALFORMED;\n"
-        else:
-            if root_high is not None:
-                checks += f"  if ({chunk} > {root_high}u - {n}) return P_E_MALFORMED;\n"
-            if low > 16384:
-                checks += f"  if (last && {n} + {chunk} < {low}u) return P_E_MALFORMED;\n"
+        if high is not None:
+            checks += f"  if ({chunk} > {high}u - {n}) return P_E_MALFORMED;\n"
+        if low > 16384:
+            checks += f"  if (last && {n} + {chunk} < {low}u) return P_E_MALFORMED;\n"
         if self._min_bits(c.element):
             checks += f"  if ({chunk} > r->len - r->pos) return P_E_TRUNC;\n"
         else:
@@ -4587,11 +4596,10 @@ class _Emitter:
         those of none, ten of which are a valid encoding of a count of ten, to what one message may
         have of them (`empties`). `long` is what the first header of a list in fragments (11.9.3.8) does
         instead, by the extension bit before it: "0" or "1", or "" where a SIZE has none."""
+        from .per import _size_root
+
         low, high, ext = self._count_bounds(c)
-        root_high = self._root_high(c)
-        sizes = (f"  if ({n} < {low}u) return P_E_MALFORMED;\n" if low else "") + (
-            f"  if ({n} > {root_high}u) return P_E_MALFORMED;\n" if root_high is not None else ""
-        )
+        ever = self._held_to(self._ends(c), n, "P_E_MALFORMED")
         long = long or {}
         if self._min_bits(c.element):
             left = "(size_t)(r->end - r->p)" if self.rule == COER else "r->len - r->pos"
@@ -4604,20 +4612,23 @@ class _Emitter:
                 f"  {{\n    uint64_t {t};\n    st = P_oer_get_uvar(r, &{t});\n"
                 f"    if (st != P_OK) return st;\n"
                 f"    if ({t} > (uint64_t)SIZE_MAX) return P_E_LIMIT;\n"
-                f"    {n} = (size_t){t};\n  }}\n" + ("" if ext else sizes) + then
+                f"    {n} = (size_t){t};\n  }}\n" + ever + then
             )
         if ext:  # 20.4: the bit; a free count outside the root, the root's length inside it
             x = self.t()
             inside = f"  if ({self._inside_root(c, n)}) return P_E_MALFORMED;\n"
+            root = self._held_to(_size_root(c.asn1), n, "P_E_MALFORMED")
             return (
                 f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n"
                 f"    if (st != P_OK) return st;\n    if ({x}) {{\n"
-                + _indent(_indent(self._list_get_length(n, 0, None, long["1"], inside + then)))
+                + _indent(
+                    _indent(self._list_get_length(n, 0, None, long["1"], inside + ever + then))
+                )
                 + "    } else {\n"
-                + _indent(_indent(self._list_get_length(n, low, high, long["0"], sizes + then)))
+                + _indent(_indent(self._list_get_length(n, low, high, long["0"], root + then)))
                 + "    }\n  }\n"
             )
-        return self._list_get_length(n, low, high, long.get("", ""), sizes + then)
+        return self._list_get_length(n, low, high, long.get("", ""), ever + then)
 
     def _list_get_length(self, n: str, low: int, high, long: str, then: str) -> str:
         """`_list_put_length` read back into `n` and `then` run, or `long` where a fragment's header
@@ -4727,7 +4738,7 @@ class _Emitter:
         if k.kind == "null":
             return 0
         if k.kind == "octfix":
-            return 8 * k.size
+            return 8 * k.size + (self.per and k.extensible)
         if k.kind == "seq":
             if k.extensible or any(x.optional or x.default for x in k.members):
                 return 1 if self.per else 8  # the preamble
@@ -5299,13 +5310,14 @@ class _Emitter:
                 f"      st = P_put_uvar(w, {x});\n      if (st != P_OK) return st;\n    }}\n  }}\n"
             )
         if k.kind == "octfix":  # 17.6/17.7: no length below 64K; UNALIGNED never aligns
+            bit = ""
+            if k.extensible:  # 17.3
+                bit = "  st = P_put(w, 0u, 1u);\n  if (st != P_OK) return st;\n"
             if k.size >= 65536:  # 17.8 with 11.9.3.8: fragments, whose counts add up to the SIZE
-                return self._align_if(True) + self._sync_call(
-                    f"P_put_long({{cur}}, {lv}.b, {k.size}u)", "enc"
-                )
-            return self._align_if(k.size > 2) + (
-                f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
-            )
+                long = self._sync_call(f"P_put_long({{cur}}, {lv}.b, {k.size}u)", "enc")
+                return bit + self._align_if(True) + long
+            put = f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            return bit + self._align_if(k.size > 2) + put
         if k.kind == "octvar":
             both = self._ext_size(k, lv, "enc", self._enc_prim_uper, f"{lv}.n")
             if both is not None:
@@ -5340,14 +5352,20 @@ class _Emitter:
             (low, high), ext = _value_bounds(k.asn1)
             out = []
             if ext:  # 13.1: one bit, then the root form inside the root, unconstrained outside
+                beyond = (
+                    self._int_beyond(k, f"(int64_t){lv}", "P_E_VALUE")
+                    + "  st = P_put(w, 1u, 1u);\n  if (st != P_OK) return st;\n"
+                    + f"  st = P_put_svar(w, (int64_t){lv});\n  if (st != P_OK) return st;\n"
+                )
+                if k.ctype == "uint64_t":  # and no more than what is carried there
+                    out.append(f"  if ({lv} > (uint64_t)INT64_MAX) return P_E_LIMIT;\n")
                 out.append(
                     f"  if ({_root_test(f'(int64_t){lv}', low, high, k)}) {{\n"
                     f"    st = P_put(w, 0u, 1u);\n    if (st != P_OK) return st;\n"
                     + _indent(self._per_int_root(lv, low, high))
-                    + f"  }} else {{\n    st = P_put(w, 1u, 1u);\n"
-                    f"    if (st != P_OK) return st;\n"
-                    f"    st = P_put_svar(w, (int64_t){lv});\n"
-                    f"    if (st != P_OK) return st;\n  }}\n"
+                    + "  } else {\n"
+                    + _indent(beyond)
+                    + "  }\n"
                 )
                 return "".join(out)
             return self._int_check(k, lv) + self._per_int_root(lv, low, high)
@@ -5356,14 +5374,6 @@ class _Emitter:
     def _time_bits(self) -> int:
         """A time's VisibleString character: 7 bits, 8 under APER (X.691 30.5.2's power of two)."""
         return 8 if self.aligned else 7
-
-    def _str_counts(self, k: CType):
-        """UPER's SIZE for a string's CHARACTERS (X.691 30.5.6/30.5.7, via 11.9): (lb, ub) for the
-        length, and the root's own upper bound the count is held to."""
-        from .per import _size_bounds, _size_root
-
-        low, high, _ext = self._sizes(k)
-        return low, high, self._root_high(k)
 
     def _enc_str_uper(self, k: CType, lv: str) -> str:
         """X.691 30: a known-multiplier string's characters in `b` bits each -- renumbered into
@@ -5382,13 +5392,9 @@ class _Emitter:
         both = self._ext_size(k, lv, "enc", self._enc_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
-        low, high, root_high = self._str_counts(k)
+        low, high, _ext = self._sizes(k)  # of its CHARACTERS (30.5.6, 30.5.7)
         count = f"({lv}.n / {width}u)"
-        tests = [f"{count} < {low}u"] if low else []
-        if root_high is not None:
-            tests.append(f"{count} > {root_high}u")
-        if tests:
-            out += f"  if ({' || '.join(tests)}) return P_E_VALUE;\n"
+        out += self._held_to(self._ends(k), count, "P_E_VALUE")
         if table is not None:
             sym = self._alpha_sym(table)
         else:
@@ -5481,7 +5487,7 @@ class _Emitter:
         both = self._ext_size(k, lv, "dec", self._dec_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
-        low, high, root_high = self._str_counts(k)
+        low, high, _ext = self._sizes(k)
         sym = self._alpha_sym(table) if table is not None else None
         if renumbered:
             decode = (
@@ -5499,11 +5505,7 @@ class _Emitter:
             return "      uint32_t cp;\n" + decode + f"      P_cp_put({into}, c, {width}u, cp);\n"
 
         if high is None:  # 30.5.7 with 11.9.3.8: aligned in APER by each length's octets
-            cnt = f"({lv}.n / {width}u)"
-            tests = [f"{cnt} < {low}u"] if low else []
-            if root_high is not None:
-                tests.append(f"{cnt} > {root_high}u")
-            check = f"  if ({' || '.join(tests)}) return P_E_MALFORMED;\n" if tests else ""
+            check = self._held_to(self._ends(k), f"({lv}.n / {width}u)", "P_E_MALFORMED")
             return self._chars_get(lv, bits, width, put_cp) + check
         cnt = f"{t}n"
         out = f"  {{\n    size_t {cnt} = 0, c;\n    uint8_t *{t} = NULL;\n"
@@ -5511,11 +5513,7 @@ class _Emitter:
             out += f"    {cnt} = {high}u;\n"
         else:
             out += _indent(_indent(self._per_get_length(cnt, low, high)))
-        tests = [f"{cnt} < {low}u"] if low else []
-        if root_high is not None:
-            tests.append(f"{cnt} > {root_high}u")
-        if tests:
-            out += f"    if ({' || '.join(tests)}) return P_E_MALFORMED;\n"
+        out += _indent(self._held_to(self._ends(k), cnt, "P_E_MALFORMED"))
         out += _indent(self._ralign_if(characters_aligned(low, high, bits), cnt))
         out += _indent(self._chars_held(cnt, bits))
         return out + (
@@ -5631,13 +5629,18 @@ class _Emitter:
             out.append("  }\n")
             return "".join(out)
         if k.kind == "octfix":
-            if k.size >= 65536:  # 17.8 with 11.9.3.8, straight into the value's own octets
-                return self._ralign_if(True) + self._sync_call(
-                    f"P_get_long_into({{cur}}, {lv}.b, {k.size}u)", "dec"
+            bit = ""
+            if k.extensible:  # a bit that is set announces another size, and no version has one
+                x = self.t()
+                bit = (
+                    f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n    if (st != P_OK) return st;\n"
+                    f"    if ({x} != 0u) return P_E_MALFORMED;\n  }}\n"
                 )
-            return self._ralign_if(k.size > 2) + (
-                f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
-            )
+            if k.size >= 65536:  # 17.8 with 11.9.3.8, straight into the value's own octets
+                long = self._sync_call(f"P_get_long_into({{cur}}, {lv}.b, {k.size}u)", "dec")
+                return bit + self._ralign_if(True) + long
+            get = f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            return bit + self._ralign_if(k.size > 2) + get
         if k.kind == "octvar":  # copied: an unaligned string has no octet slice to point at
             both = self._ext_size(k, lv, "dec", self._dec_prim_uper, f"{lv}.n")
             if both is not None:
@@ -5684,6 +5687,10 @@ class _Emitter:
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
             if ext:
+                beyond = (
+                    f"  st = P_get_svar(r, &{t});\n  if (st != P_OK) return st;\n"
+                    + self._int_beyond(k, t, "P_E_MALFORMED")
+                )
                 u, past = self.t(), ""
                 # A greatest without a least gives the root's form no width (13.2.4).
                 if low is None and high is not None:
@@ -5694,8 +5701,8 @@ class _Emitter:
                     + _indent(_indent(self._per_int_root_dec(k, lv, low, high)))
                     + _indent(_indent(past))
                     + f"    }} else {{\n      int64_t {t};\n"
-                    f"      st = P_get_svar(r, &{t});\n      if (st != P_OK) return st;\n"
-                    f"      /* inside the root a value MUST take the root form */\n"
+                    + _indent(_indent(beyond))
+                    + f"      /* inside the root a value MUST take the root form */\n"
                     f"      if ({_root_test(t, low, high, k)}) return P_E_MALFORMED;\n"
                     f"      {lv} = ({k.ctype}){t};\n    }}\n  }}\n"
                 )
@@ -5910,6 +5917,15 @@ class _Emitter:
             return ""
         return f"  if ({' || '.join(tests)}) return {status};\n"
 
+    def _int_beyond(self, k: CType, t: str, status: str) -> str:
+        """An `int64_t` that is not in the root of an extensible INTEGER, held to the type that the constraint with
+        the marker is applied to: `INTEGER (0..255) (3, ...)` has no number past 255 in any version (X.680 50.7),
+        and is a `uint8_t`."""
+        low, high = k.asn1.constraint.value_bounds()
+        tests = [f"{t} < {_c_int(low)}"] if low is not None and low > -(1 << 63) else []
+        tests += [f"{t} > {_c_int(high)}"] if high is not None and high < (1 << 63) - 1 else []
+        return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
+
     def _int_range_from(self, k: CType, t: str, *, signed: bool, offset: int = 0) -> str:
         """After a variable-size read: the value must fit the C type (else LIMIT)."""
         lo, hi = _ctype_range(k.ctype)
@@ -5981,16 +5997,7 @@ class _Emitter:
         return f"if ({octets}) memcpy(w->p, {lv}.p, {octets})"
 
     def _size_check(self, k: CType, lv: str, status: str) -> str:
-        low, _high, ext = self._sizes(k)
-        if ext:
-            return ""
-        high = self._root_high(k)  # the SIZE's own bound, not §11.9's (None at or past 64K)
-        tests = []
-        if low:
-            tests.append(f"{lv}.n < {low}u")
-        if high is not None:
-            tests.append(f"{lv}.n > {high}u")
-        return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
+        return self._held_to(self._ends(k), f"{lv}.n", status)
 
 
 #: The C types a typed sink may be (IF-5c).

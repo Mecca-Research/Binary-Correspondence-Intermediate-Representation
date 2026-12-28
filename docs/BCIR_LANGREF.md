@@ -1502,6 +1502,14 @@ encoding rule sees the later one. A general constraint does not: X.682's three k
 constraints, so `INTEGER (0..7, ...) (CONSTRAINED BY {})` is extensible still, and has its extension
 bit under PER (§50.11's NOTE; X.696 §8.2.3).
 
+**The generated C holds a value to the type that the constraint with the marker is applied to.** A later
+version adds to the root only what that type has (X.680 §50.7, §50.8), so no version of
+`INTEGER (0..255) (3, ...)`, a `uint8_t` in C, has 256, and none of `OCTET STRING (SIZE (2..9))
+(SIZE (4, ...))` has ten octets. The C writes no such value under any rule, and refuses the octets that say
+one. The oracle reads it, and leaves it to `admit.violations` as it does what a type without a marker does
+not have. A number past the root goes through 64 bits with a sign under PER: one past 2^63 - 1, which an
+unsigned type of C can have, is a limit (`E_LIMIT`).
+
 **Which extension additions a value may have.** A value of `SEQUENCE { a INTEGER, ..., b
 INTEGER }` without `b` is a value of the version before `b` was added. X.691 §19.8 and X.696
 §16.4 give each extension addition its own presence bit, so PER and OER carry that absence, and

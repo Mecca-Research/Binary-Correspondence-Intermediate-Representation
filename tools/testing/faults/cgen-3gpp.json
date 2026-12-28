@@ -72,8 +72,8 @@
    "label": "CG9 a string of a later version refused",
    "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
    "path": "bcir/asn1/cgen_der.py",
-   "old": "        if ext:  # a later version's string\n",
-   "new": "        if False:\n"
+   "old": "        low, high = self._ends(k)\n        letters",
+   "new": "        low, high = self._sizes(k)[:2]\n        letters"
   },
   {
    "label": "CG10 a relay's octets of an open type written over",

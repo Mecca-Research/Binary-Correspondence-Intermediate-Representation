@@ -168,8 +168,8 @@
    "label": "CF22 an extensible SIZE held to its root in DER",
    "expects": "test_der_has_no_form_for_an_extensible_size_and_reads_every_count",
    "path": "bcir/asn1/cgen_der.py",
-   "old": "        return (0, None) if ext else (low, self._root_high(c))\n",
-   "new": "        return (low, _high) if ext else (low, self._root_high(c))\n"
+   "old": "            self._held_to(self._ends(c), \"n\", \"P_E_MALFORMED\"),\n",
+   "new": "            self._held_to(self._count_bounds(c)[:2], \"n\", \"P_E_MALFORMED\"),\n"
   },
   {
    "label": "CF23 a DEFAULT told by any key",

@@ -826,7 +826,7 @@ class DerEmitter(_Emitter):
         if k.kind == "octfix":
             return f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.b, {k.size}u);\n" + done
         if k.kind == "bits" and k.asn1.named_bits:  # 11.2.2: no trailing 0 bit, whatever the SIZE
-            s, high = self.t(), None if self._sizes(k)[2] else self._root_high(k)
+            s, high = self.t(), self._ends(k)[1]
             return (
                 _bits_check(lv)
                 + f"  {{\n    size_t {s} = P_bits_trim({lv}.p, {lv}.n);\n"
@@ -874,10 +874,7 @@ class DerEmitter(_Emitter):
 
         u = int(k.asn1.universal)
         width = _CGEN_STRINGS[u] or int(u not in _UTF8_STRINGS)  # no other type is UTF-8
-        low, _high, ext = self._sizes(k)
-        high = self._root_high(k)
-        if ext:  # a later version's string
-            low, high = 0, None
+        low, high = self._ends(k)
         letters = type_alphabet(u, k.asn1.constraint)
         check = _str_check(k, lv, status)
         if not low and high is None and letters is None:
@@ -926,21 +923,11 @@ class DerEmitter(_Emitter):
             out.append("  P_der_sort(set_at, w->p, 1);\n")
         return "".join(out)
 
-    def _list_bounds(self, c: CType) -> tuple:
-        """The fewest and the most elements a value of the list `c` has. With an extension marker in its
-        SIZE that is any number: X.690 has no form that tells the root's from another."""
-        low, _high, ext = self._count_bounds(c)
-        return (0, None) if ext else (low, self._root_high(c))
-
     def _der_enc_seqof(self, c: CType) -> str:
-        low, high = self._list_bounds(c)
         out = ["  size_t i;\n"]
         if not c.counted:
             out.append("  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n")
-        if low:
-            out.append(f"  if (v->n < {low}u) return P_E_VALUE;\n")
-        if high is not None:
-            out.append(f"  if (v->n > {high}u) return P_E_VALUE;\n")
+        out.append(self._held_to(self._ends(c), "v->n", "P_E_VALUE"))
         if c.sorted:
             out.append("  uint8_t *const set_at = w->p;\n")
         out.append("  for (i = 0; i < v->n; i++) {\n")
@@ -1244,7 +1231,6 @@ class DerEmitter(_Emitter):
         return "".join(out)
 
     def _der_dec_seqof(self, c: CType) -> str:
-        low, high = self._list_bounds(c)
         out = [
             f"  bcir_asn1_tlv c;\n  size_t {'' if c.counted else 'i, '}n = 0u;\n  int more;\n",
             "  if (!t->constructed) return P_E_MALFORMED;\n",
@@ -1253,11 +1239,8 @@ class DerEmitter(_Emitter):
             "  more = P_ber_first(b, t, &c);\n",
             "  while (more == P_OK) {\n    n++;\n    more = P_ber_next(b, t, &c);\n  }\n",
             "  if (more > 0) return more;\n",
+            self._held_to(self._ends(c), "n", "P_E_MALFORMED"),
         ]
-        if low:
-            out.append(f"  if (n < {low}u) return P_E_MALFORMED;\n")
-        if high is not None:
-            out.append(f"  if (n > {high}u) return P_E_MALFORMED;\n")
         if c.counted:
             out.append("  v->n = n;\n  more = P_ber_first(b, t, &c);\n  while (more == P_OK) {\n")
         else:

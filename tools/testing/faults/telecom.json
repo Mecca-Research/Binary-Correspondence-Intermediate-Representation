@@ -191,8 +191,8 @@
   },
   {
    "label": "TC-26 COER holds a SEQUENCE OF to an extensible root",
-   "old": "        if ext:\n            pass  # a count outside the root is a value of the type (X.682's extensibility)\n",
-   "new": "        if False:\n            pass\n",
+   "old": "        out.append(self._held_to(self._ends(c), \"v->n\", \"P_E_VALUE\"))\n",
+   "new": "        out.append(self._held_to(self._count_bounds(c)[:2], \"v->n\", \"P_E_VALUE\"))\n",
    "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
    "path": "bcir/asn1/cgen.py"
   },
