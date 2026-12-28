@@ -92,8 +92,8 @@
     {
       "expects": "test_nothing_a_generated_file_defines_escapes_its_prefix",
       "label": "CG1 the generator's macros keep the library's unprefixed P_ spelling",
-      "new": "    text = re.sub(r\"\\bP_(OK|E_[A-Z]+|MAX_DEPTH|INTX_MAX|NEED|HAVE)\\b\", lambda m: f\"{up}{m.group(1)}\", text)\n",
-      "old": "    text = re.sub(r\"\\bP_([A-Z][A-Z0-9_]*)\\b\", lambda m: f\"{up}{m.group(1)}\", text)\n",
+      "new": "        known = re.fullmatch(r\"OK|E_[A-Z]+|MAX_DEPTH|INTX_MAX|NEED|HAVE\", name)\n        return (up if known else \"P_\" if name == name.upper() else prefix) + name\n",
+      "old": "        return (up if name == name.upper() else prefix) + name\n",
       "path": "bcir/asn1/cgen.py"
     },
     {

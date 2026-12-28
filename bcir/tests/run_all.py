@@ -467,6 +467,7 @@ _MODULES = [
     "bcir.tests.test_asn1_oer_sizes",
     "bcir.tests.test_asn1_cgen",
     "bcir.tests.test_asn1_cgen_forms",
+    "bcir.tests.test_asn1_cgen_names",
     "bcir.tests.test_cgen_ecn",
     "bcir.tests.test_its_security",
     "bcir.tests.test_asn1_constraints",

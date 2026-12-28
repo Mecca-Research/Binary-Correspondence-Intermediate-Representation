@@ -289,6 +289,22 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: no name of a module meets one that the generated C makes** (`bcir/asn1/cgen.py`,
+  `bcir/tests/test_asn1_cgen_names.py`).
+  - The generator has functions for an addition, `..._S_x0`, and for an added alternative, `..._C_a1`. A constructed
+    component `x0`, an alternative `a1` and a type `S-x0` have functions of those very names, and the C did not compile:
+    `S ::= SEQUENCE { z BOOLEAN, ..., x0 SEQUENCE OF BOOLEAN OPTIONAL }`. What is made for a part of a type is behind two
+    `_` now, which no name of X.680 has in it.
+  - The same held of other names. `has-a` beside an OPTIONAL `a` was a second member `has_a`, and is `has_a_`. The
+    constants of `a-b` in a CHOICE `S-c` and of `b` in a CHOICE `S-c-a` were one name, and the second has a `_` behind
+    it, as the array's decoder of `T` has beside a root `T-into`. Any name with `P_br`, `P_bw`, `P_pr` or `P_pw` in it,
+    such as `iP-prefix`, was taken for a part of the library and renamed in the source, not in the header; so was a type
+    `P-row` that a table selects.
+  - A prefix in capitals makes one name of a type and a constant (`T_S_c`), which is refused by name where it happens;
+    so is a prefix that begins with a digit. The functions of `equality` for `SEQUENCE {}` have no unused parameter.
+  - The C of S1AP and of LTE's RRC is the same as before but for the functions' names.
+  - **Faults.** `cgen-names.json` (12), all RED.
+
 - **2026-12-28 — IF-4: a character of an alphabet of one has its bit in ALIGNED PER** (`bcir/asn1/{per,cgen}.py`,
   `runtime/c/bcir_emit.c`).
   - X.691 30.5.2 gives such a character B = 0 bits in the UNALIGNED variant, and in the ALIGNED one B2, the least power

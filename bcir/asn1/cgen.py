@@ -41,6 +41,8 @@ memory, and a difference in their cost is a difference of encoding rule -- never
   order, named by `PREFIX_<Type>_<alternative>` constants.
 * A recursive reference (`schema.Reference`, the front end's back-edge) is a POINTER, so every
   struct has a finite size.
+* A name is the module's with `_` for `-`, and with a `_` behind it where C has a meaning of its own for
+  that, or the file: a component `int`, or `has-a` beside an OPTIONAL `a`. A type's is numbered then.
 
 **No heap.** A decoder takes a caller's arena (`prefix_arena`, a bump allocator over caller
 memory, which may start at any address) for the three things that need storage beyond the
@@ -379,10 +381,12 @@ class CMember:
     #: out and is told no value (`CModel._told`).
     told_by: tuple = ()
     told_keys: tuple = ()
+    #: Its name in C, where that is not `_c_ident` of its own (`CModel._apart`).
+    renamed: str = ""
 
     @property
     def field(self) -> str:
-        return _c_ident(self.name)
+        return self.renamed or _c_ident(self.name)
 
 
 @dataclass
@@ -527,6 +531,16 @@ class CModel:
         self._names.add(name)
         return name
 
+    @staticmethod
+    def _apart(c: CType) -> None:
+        """A component of `c` that is named as the `has_` of another, `has-a` beside an OPTIONAL `a`, has a `_`
+        behind its name in C. The shorter name is given first, for no `has_` is of a name longer than its own."""
+        taken: set[str] = set()
+        for m in sorted(c.members, key=lambda m: len(m.name)):
+            while m.field in taken:
+                m.renamed = m.field + "_"
+            taken |= {m.field, f"has_{m.field}"} if m.optional else {m.field}
+
     # -- the mapping ---------------------------------------------------------------------------
 
     def ctype_of(self, kind, hint: str) -> CType:
@@ -587,6 +601,7 @@ class CModel:
                 if comp.has_default:
                     self._default(m, comp, f"{hint}.{comp.name}", kind)
                 c.members.append(m)
+            self._apart(c)
             self._contained(c)
             for m in c.members:
                 if m.default_in is kind and not m.default:
@@ -763,7 +778,7 @@ class CModel:
         from .schema import OpenType, Reference, _one_type, resolve
 
         by_name = {m.name: m for m in c.members}
-        fields = {m.field for m in c.members}
+        fields = {f for m in c.members for f in (m.field, f"has_{m.field}")}
         for m in c.members:
             if m.addition is not None or m.comp is None or m.pointer or m.kind.kind != "octvar":
                 continue
@@ -2780,8 +2795,10 @@ class _Emitter:
         #: pass them (None when it never does).
         self._settled: dict[str, str | None] = {}
 
-    def fn(self, verb: str, c: CType) -> str:
-        return f"{self.P}{self.rname}_{verb}_{c.cname}"
+    def fn(self, verb: str, c: CType, part: str = "") -> str:
+        """The name of the function that has `c` in this rule, or of a `part` of what that does: behind two `_`,
+        which no name of a type or a component has in it (X.680 12.2, 12.3)."""
+        return f"{self.P}{self.rname}_{verb}_{c.cname}" + (part and f"__{part}")
 
     def t(self) -> str:
         self._tmp += 1
@@ -3013,8 +3030,10 @@ class _Emitter:
         c = self.m.root_type(name)
         _check_sink(c, name, sink)
         R, P = self.R, self.P
-        inner = f"{P}{self.rname}_dec_into_{c.cname}"
+        inner = self.fn("dec_into", c)
         public = f"{P}{self.rname}_decode_{c.cname}_into"
+        if any(other.cname == f"{c.cname}_into" for _name, other in self.m.codec_roots()):
+            public += "_"  # the decoder of a root `T-into`
         proto = (
             f"int {public}(const uint8_t *in, size_t len, {sink} *dst, size_t cap, "
             f"size_t *count);\n"
@@ -3040,16 +3059,16 @@ class _Emitter:
             )
             return _aligned_calls(text) if self.aligned else text
 
-        long, body = None, ""
+        long, rest, body = None, self.fn("dec_into", c, "long"), ""
         if self._free_count(c):  # PER's fragments, one after another into the caller's array
             ext = self._count_bounds(c)[2]
             back = "".join(f"rin->{f} = rs.{f}; " for f in self._mutable("dec"))
             long = {
-                x: f"{back}\nreturn {inner}_long(rin, dst, cap, count{f', {x}' if x else ''});\n"
+                x: f"{back}\nreturn {rest}(rin, dst, cap, count{f', {x}' if x else ''});\n"
                 for x in ("", "0", "1")
             }
             body = function(
-                f"{inner}_long",
+                rest,
                 ", int outside" if ext else "",
                 f"  {sink} *items;\n"
                 + self._pieces(
@@ -3295,7 +3314,7 @@ class _Emitter:
         """A static function of its own holding `body` -- one addition slot's or extension
         alternative's encoding, which goes inside an open type -- over the parent's struct `v`,
         so it can run on a cursor of its own (the open type's), and its name."""
-        name = f"{self.fn(direction, c)}_{tag}"
+        name = self.fn(direction, c, tag)
         T = f"{self.P}{c.cname}"
         if direction == "enc":
             sig = f"static int {name}({self.W} *win, const {T} *v, unsigned depth)"
@@ -4463,7 +4482,7 @@ class _Emitter:
 
         (low, high), ext = _size_root(c.asn1), self._count_bounds(c)[2]
         held = self.__dict__.setdefault("_list_kinds", {})
-        name = f"{self.fn('dec', c)}_of"
+        name = self.fn("dec", c, "of")
         held[name] = (
             f"static const P_list_of {name} = {{sizeof({elem}), _Alignof({elem}), "
             f"{self._min_bits(c.element)}u, {low}u, "
@@ -6406,8 +6425,9 @@ def _type_decls(model: CModel) -> str:
     ]
     for c in model.structs():
         out.append(f"typedef struct {P}{c.cname} {P}{c.cname};\n")
+    constants: set[str] = set()
     for c in model.structs():
-        out.append(_struct_def(model, c))
+        out.append(_struct_def(model, c, constants))
     return "".join(out)
 
 
@@ -6426,25 +6446,25 @@ def _member_decl(model: CModel, m: CMember) -> str:
     return f"{k.ctype} {m.field};"
 
 
-def _struct_def(model: CModel, c: CType) -> str:
+def _struct_def(model: CModel, c: CType, constants: set[str]) -> str:
+    """The struct of `c`, behind its constants. `constants` are the names of those that the file has, for
+    `a-b` of the CHOICE `S-c` and `b` of the CHOICE `S-c-a` would have one."""
     P = model.prefix
+
+    def constant(name: str, value: int) -> str:
+        name = f"{P.upper()}{c.cname}_{name}"
+        while name in constants:
+            name += "_"
+        constants.add(name)
+        return f"#define {name} {value}u\n"
+
     if c.kind == "octfix":
         unused = "" if c.size else " /* C has no array of none */"
         return f"struct {P}{c.cname} {{ uint8_t b[{c.size or 1}];{unused} }};\n"
     if c.counted:
         return f"struct {P}{c.cname} {{ size_t n; }};\n"
     if c.kind == "seqof":
-        elem = c.element
-        k = elem.kind
-        if k.kind in ("seq", "choice", "seqof", "octfix"):
-            et = f"{P}{k.cname}"
-        elif k.kind in _AS_OCTETS:
-            et = f"{P}octets"
-        elif k.kind == "bits":
-            et = f"{P}bits"
-        else:
-            et = k.ctype
-        return f"struct {P}{c.cname} {{ size_t n; {et} *v; }};\n"
+        return f"struct {P}{c.cname} {{ size_t n; {_member_ctype(model, c.element)} *v; }};\n"
     if c.kind == "seq":
         lines = []
         consts = []
@@ -6462,14 +6482,12 @@ def _struct_def(model: CModel, c: CType) -> str:
                     lines.append(f"  union {{ {alts} }} {m.field}_val;")
                 for sel, t in enumerate(m.contained, 1):
                     name = t.cname if t is not None else "NULL_"
-                    consts.append(f"#define {P.upper()}{c.cname}_{m.field}_{name} {sel}u\n")
+                    consts.append(constant(f"{m.field}_{name}", sel))
         if not lines:
             lines.append("  uint8_t empty_;")
         return "".join(consts) + f"struct {P}{c.cname} {{\n" + "\n".join(lines) + "\n};\n"
     if c.kind == "choice":
-        consts = "".join(
-            f"#define {P.upper()}{c.cname}_{m.field} {i}u\n" for i, m in enumerate(c.members)
-        )
+        consts = "".join(constant(m.field, i) for i, m in enumerate(c.members))
         lines = [f"    {d}" for d in (_member_decl(model, m) for m in c.members) if d]
         if not lines:
             lines.append("    uint8_t empty_;")
@@ -6531,6 +6549,8 @@ def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
                     f"      if ({own}) a++;\n      if ({other}) b++;\n    }}\n"
                     "    if (a != b) return 0;\n  }\n"
                 )
+        if not body:  # every value of it is one
+            body.append("  (void)x;\n  (void)y;\n")
         out.append(
             f"{lead} {P}eq_{c.cname}(const {P}{c.cname} *x, const {P}{c.cname} *y) "
             f"{{\n" + "".join(body) + "  return 1;\n}\n"
@@ -6774,7 +6794,7 @@ class ValueWriter:
             if not items:
                 return "{0, NULL}"
             sym = self._sym()
-            et = _struct_def(self.m, k).split("{ size_t n; ")[1].split(" *v;")[0]
+            et = _member_ctype(self.m, k.element)
             body = ", ".join(self._init(k.element, item) for item in items)
             self.decls.append(f"static {et} {sym}[] = {{{body}}};\n")
             return f"{{{len(items)}u, {sym}}}"
@@ -6868,7 +6888,7 @@ def generate(
     decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c).
     `wide` carries every unconstrained INTEGER as its octets (`P_octets`), with no 64-bit bound.
     `basic` gives every PER rule a second decoder, `<rule>_decode_basic_<T>`, that reads BASIC-PER."""
-    if not prefix or not prefix.replace("_", "").isalnum():
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", prefix):
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
     from .cgen_der import DER, DER_IO, DerEmitter
     from .schema import MAX_EMPTY_ELEMENTS
@@ -7021,13 +7041,15 @@ def generate(
     text = _used_helpers(library, code) + code
     # The runtime helpers are spelled with a `P_` stem; give them this file's prefix so two
     # generated files link together.
-    text = (
-        text.replace("P_bw", f"{prefix}bw")
-        .replace("P_br", f"{prefix}br")
-        .replace("P_pw", f"{prefix}pw")
-        .replace("P_pr", f"{prefix}pr")
-    )
     text = _rename_helpers(text, prefix, up)
+    if prefix == up:  # the constants', which the names of the types have too then
+        constants = set(re.findall(r"^#define (\w+)", header + text, re.M))
+        for c in model.structs():
+            if prefix + c.cname in constants:
+                raise Asn1Error(
+                    f"cgen: with the prefix {prefix!r} a type and a constant are both called "
+                    f"{prefix}{c.cname}: one with a small letter in it keeps them apart"
+                )
     header_name = f"{prefix}codec.h"
     source = (
         f'/* Generated by bcir.asn1.cgen -- do not edit. */\n#include "{header_name}"\n'
@@ -7112,7 +7134,7 @@ def _used_helpers(library: str, code: str) -> str:
     def uses(text: str) -> set[str]:
         # What a comment names keeps nothing: an entry point's comment that mentioned a helper
         # kept it in a file that never called it, and -Wunused-function failed the build (IF-5b).
-        return set(re.findall(r"\bP_[A-Za-z0-9_]+\b", re.sub(r"/\*.*?\*/", " ", text, flags=re.S)))
+        return set(_LIBRARY_NAME.findall(re.sub(r"/\*.*?\*/", " ", text, flags=re.S)))
 
     names = [defines(text) for text in chunks]
     defined = set().union(*names)
@@ -7137,13 +7159,21 @@ def current_is_open(lines: list[str]) -> bool:
     return depth > 0
 
 
-def _rename_helpers(text: str, prefix: str, up: str) -> str:
+#: A name of the library's, in the text of a file: with the stem at its start, and no member of a struct, which
+#: is behind a `.` or `->` and is the module's own (the value that a type `P-row` selects is `v->x_val.P_row`).
+_LIBRARY_NAME = re.compile(r"(?<!\.)(?<!->)\bP_[A-Za-z0-9_]+\b")
 
-    # Every macro the library spells `P_UPPER` (statuses, bounds, P_HOT, the byte-swap words)
-    # takes the upper-case prefix, every function and type the lower-case one: nothing the
-    # generated file defines leaks an unprefixed name into the program that includes it.
-    text = re.sub(r"\bP_([A-Z][A-Z0-9_]*)\b", lambda m: f"{up}{m.group(1)}", text)
-    return re.sub(r"\bP_([a-z][A-Za-z0-9_]*)\b", lambda m: f"{prefix}{m.group(1)}", text)
+
+def _rename_helpers(text: str, prefix: str, up: str) -> str:
+    """`text` with the file's prefix on every name of the library's: the upper-case one on every macro that it
+    spells `P_UPPER` (statuses, bounds, P_HOT, the byte-swap words), the lower-case one on every function and
+    type. Nothing that the generated file defines leaks an unprefixed name into the program that includes it."""
+
+    def renamed(m) -> str:
+        name = m.group()[2:]
+        return (up if name == name.upper() else prefix) + name
+
+    return _LIBRARY_NAME.sub(renamed, text)
 
 
 __all__ = [

@@ -131,7 +131,7 @@ class Codecs:
 
     def __init__(
         self, types, roots, rules, values=(), *, probes=None, basic=False, wide=False, sanitize=False,
-        cc=None, level="-O1", sinks=None,
+        cc=None, level="-O1", sinks=None, equality=False,
     ) -> None:  # fmt: skip
         self.roots, self.rules = list(roots), list(rules)
         self.reads = self.rules + [
@@ -146,6 +146,7 @@ class Codecs:
             basic=basic,
             wide=wide,
             sinks=self.sinks,
+            equality=equality,
         )
         model = CModel(types, self.roots, "t_", wide=wide)
         self._tmp = tempfile.TemporaryDirectory()
