@@ -680,6 +680,17 @@ ROWS = (
     Row("16.1.4", "T ::= CHOICE { a INTEGER, ..., [[b BOOLEAN]] }", ("b", True), '{"":true}', (), (
         ('{"b":true}', "'b' matches no alternative"),
     ), (("T.b", Name("")),)),
+    # A type inside itself has the JSON that it has outside, and so has one that is not the outermost.
+    Row("27.3.1", "T ::= SEQUENCE { n INTEGER, r R OPTIONAL }\nR ::= SEQUENCE { b BOOLEAN, r R OPTIONAL }",
+        {"n": 1, "r": {"b": True, "r": {"b": True, "r": {"b": False}}}},
+        '{"n":1,"r":{"b":true,"r":{"b":true,"r":{"b":false}}}}', (
+            '{"r":{"r":{"r":{"r":null,"b":false},"b":true},"b":true},"n":1}',
+        ), (('{"n":1,"r":{"b":true,"r":{"b":true,"r":{"n":2}}}}', "'n' matches no component"),)),
+    # A component at its DEFAULT is left out, or is there in the words that a TEXT has for it.
+    Row("27.3.2", "T ::= SEQUENCE { e E DEFAULT up, n INTEGER }\nE ::= ENUMERATED { up, down }", {"n": 1}, '{"n":1}', (
+        '{"e":"U","n":1}',
+        '{"e":null,"n":1}',
+    ), (('{"e":"up","n":1}', "'up' is no"),), (("E", Text((("up", "U"),))),)),
     # An instruction on a component whose type is the one that it stands in is one on that type.
     Row("27.2.1", "T ::= SEQUENCE { a INTEGER, t T OPTIONAL }", {"a": 1, "t": {"a": 2}}, "[1,[2]]", (
         "[1,[2,null]]",

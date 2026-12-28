@@ -30,7 +30,7 @@
   },
   {
    "label": "JP-3 a DEFAULT's text by the identifiers that a TEXT renames",
-   "expects": "test_each_text_that_a_sender_may_write_is_read_as_its_value_by_all",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
    "path": "bcir/asn1/jer_plan.py",
    "old": "            return _encode(comp.type, comp.default, _Opts(rules, opts.instructions))\n",
    "new": "            return _encode(comp.type, comp.default, _Opts(rules, None))\n"
@@ -261,7 +261,7 @@
   },
   {
    "label": "JP-36 a map that names each key once (30.3.1)",
-   "expects": "test_each_text_that_a_sender_may_write_is_read_as_its_value_by_all",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
    "path": "bcir/asn1/jer_plan.py",
    "old": "            duplicate_policy=\"keep\" if mapped else \"refuse\",\n",
    "new": "            duplicate_policy=\"refuse\",\n"
@@ -282,14 +282,14 @@
   },
   {
    "label": "JP-39 the way back of a recursive type to the root",
-   "expects": "test_a_descriptor_is_enough_to_write_the_canonical_text_of_a_value",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
    "path": "bcir/asn1/jer_plan.py",
    "old": "                \"ref\", tuple(sorted(_json_kinds(target, opts))), max_depth=None, ref=back\n",
    "new": "                \"ref\", tuple(sorted(_json_kinds(target, opts))), max_depth=None, ref=\".\"\n"
   },
   {
    "label": "JP-40 a list's JSON as an array, whatever an OBJECT says (30.1)",
-   "expects": "test_each_text_that_a_sender_may_write_is_read_as_its_value_by_all",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
    "path": "bcir/asn1/jer_plan.py",
    "old": "            tuple(sorted(_json_kinds(kind, opts))),\n            element=element,\n",
    "new": "            (\"array\",),\n            element=element,\n"
