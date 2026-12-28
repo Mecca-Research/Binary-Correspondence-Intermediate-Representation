@@ -128,8 +128,8 @@
       "label": "BK16 JER looks an instruction on a bracket member's copy up under the copy",
       "expects": "test_a_jer_instruction_on_a_bracket_member_reaches_it_through_the_flat_view",
       "path": "bcir/asn1/jer.py",
-      "old": "        return self._by_id.get(id(_filed_under(target)), {}).get(category)\n",
-      "new": "        return self._by_id.get(id(target), {}).get(category)\n"
+      "old": "        target = _filed_under(target)\n        while target is not None:\n",
+      "new": "        while target is not None:\n"
     },
     {
       "label": "BK17 the flat view is made afresh on every call",
