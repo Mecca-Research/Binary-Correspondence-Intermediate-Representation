@@ -53,7 +53,10 @@ Its 127,327-byte manifest contains 3,961 of 12,251 possible joint cells.
 The two DER tables use 699,064 bytes.
 [Devanagari](tools/slm/UC9_DEVANAGARI.md) reaches 5,435 rows in 62 parts across
 46 blocks. The 132,889-byte manifest records 4,109 of 12,935 possible joint cells.
-The DER tables use 719,469 bytes. Keep all eleven controls for Bengali.
+The DER tables use 719,469 bytes.
+[Bengali](tools/slm/UC9_BENGALI.md) reaches 5,531 rows in 63 parts across
+47 blocks. The 134,792-byte manifest contains 4,189 of 13,224 possible joint
+cells. DER takes 730,503 bytes. Keep all twelve controls for Gurmukhi.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

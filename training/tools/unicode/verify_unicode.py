@@ -59,6 +59,8 @@ from unicode import (
     fusion_checks,
     greek_checks,
     lookup_checks,
+    bengali_checks,
+    bengali_notices,
     devanagari_checks,
     devanagari_notices,
     nko_notices,
@@ -3023,6 +3025,10 @@ CHECKS = {
         devanagari_checks.check, differential=check_differential, order=check_uca_order
     ),
     "devanagari-notices": devanagari_notices.check,
+    "bengali": partial(
+        bengali_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "bengali-notices": bengali_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

@@ -13,6 +13,7 @@ from bcir.hosted.training.stages import _module_digest
 from slm import armenian_georgian_transfer as ag, cyrillic_transfer as ct, greek_transfer as gt
 from slm import record_profile as rp, transfer as t
 from unicode import (
+    bengali_notices,
     devanagari_notices,
     hebrew_arabic_notices as notices,
     nko_notices,
@@ -26,6 +27,7 @@ ARABIC_MANIFEST = "f1808cbb37d8b52402418165870f846a74864f752764c75146e65a1f6e226
 SYRIAC_MANIFEST = "7e956a045a3a3cb01bde79927a744fa9ac3fa0405fd69e51250823f21e8bcb66"
 THAANA_MANIFEST = "17e92345e692d8dea99ded2af7e4b34a7202fbb6ed4cc60b056e501b4bfaa6db"
 NKO_MANIFEST = "eb9f905b67748209da5b6f653f4eb03e25de8b3917110340abbbd545e2080a88"
+DEVANAGARI_MANIFEST = "d34571f94562dcaffd95591664a77ee7341bad57c2b8398823aad880d29073ed"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -56,16 +58,20 @@ def compare_control(archive, dest, receipt, *, panels, folders, expected):
     return total
 
 
-def run(studies, out, repo, *, syriac=False, thaana=False, nko=False, devanagari=False):
+def run(
+    studies, out, repo, *, syriac=False, thaana=False, nko=False, devanagari=False, bengali=False
+):
     # Each extension replays the complete study immediately preceding it.
     available = (
         (rp.SYRIAC, "Syriac", "Syrc", syriac_notices.PANELS),
         (rp.THAANA, "Thaana", "Thaa", thaana_notices.PANELS),
         (rp.NKO, "NKo", "Nkoo", nko_notices.PANELS),
         (rp.DEVANAGARI, "Devanagari", "Deva", devanagari_notices.PANELS),
+        (rp.BENGALI, "Bengali", "Beng", bengali_notices.PANELS),
     )
     count = max(
-        (i for i, enabled in enumerate((syriac, thaana, nko, devanagari), 1) if enabled), default=0
+        (i for i, enabled in enumerate((syriac, thaana, nko, devanagari, bengali), 1) if enabled),
+        default=0,
     )
     extensions = available[:count]
     stages = STAGES + tuple(ext[0] for ext in extensions)
@@ -88,6 +94,7 @@ def run(studies, out, repo, *, syriac=False, thaana=False, nko=False, devanagari
         ("syriac", "bcir-uc9-syriac", SYRIAC_MANIFEST, 6393),
         ("thaana", "bcir-uc9-thaana", THAANA_MANIFEST, 7022),
         ("nko", "bcir-uc9-nko", NKO_MANIFEST, 7651),
+        ("devanagari", "bcir-uc9-devanagari", DEVANAGARI_MANIFEST, 8280),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -182,6 +189,9 @@ if __name__ == "__main__":
     profile.add_argument(
         "--devanagari", action="store_true", help="compare all ten controls and add Devanagari"
     )
+    profile.add_argument(
+        "--bengali", action="store_true", help="compare all eleven controls and add Bengali"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -191,4 +201,5 @@ if __name__ == "__main__":
         thaana=args.thaana,
         nko=args.nko,
         devanagari=args.devanagari,
+        bengali=args.bengali,
     )
