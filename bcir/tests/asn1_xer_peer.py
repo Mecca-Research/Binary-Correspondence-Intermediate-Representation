@@ -370,7 +370,7 @@ class Peer:
         if isinstance(kind, (SequenceOf, SetOf)):
             return self._items(kind, text)
         if isinstance(kind, OpenType):
-            raise Unknown(kind.name)
+            return self._open(kind, text, {})
         if isinstance(kind, Choice) or _of(kind, Universal.BOOLEAN, Universal.ENUMERATED):
             return self._alone(kind, self._one(text))
         if _of(kind, Universal.REAL):
@@ -512,19 +512,14 @@ class Peer:
         _refuse_unless(part.name == name, f"<{part.name}> for <{name}>")
         return self._inside(kind, part)
 
-    def _open(self, kind: OpenType, part: Part, beside: dict):
+    def _open(self, kind: OpenType, text: str, beside: dict):
         """X.681 14.6."""
-        if not kind.governing or any(map(bool, kind.governing_levels)):
+        if kind.governing and not beside or any(map(bool, kind.governing_levels)):
+            raise Unknown(kind.name)
+        try:
+            told, references = told_type(kind, beside)
+        except (AttributeError, KeyError, ValueError):  # no table, no such component, no such row
             told = None
-            if kind.governing:
-                raise Unknown(kind.name)
-        else:
-            try:
-                told, references = told_type(kind, beside)
-            except (KeyError, ValueError):  # no such component, or no such row
-                told = None
-        self.loose |= part.blank or part.inside == ""
-        text = part.inside or ""
         if "<" in text:
             _refuse_unless(told is not None, "an open type of no type")
             names, one = [self._called(told, each) for each in references], self._one(text)
@@ -605,7 +600,10 @@ class Peer:
                 if comp.has_default:
                     value[name] = comp.default
         for comp, part in opens:
-            value[comp.name] = self._open(resolve(comp.type), part, value)
+            self.loose |= part.blank or part.inside == ""
+            value[comp.name] = self._open(
+                resolve(comp.type), part.inside or "", value or {"": None}
+            )
         _refuse_unless(not external_violation(kind, value), "no EXTERNAL")
 
         gone = shape.gone(names)
@@ -669,7 +667,7 @@ class Peer:
         """What stands between the tags of `value`."""
         kind = resolve(kind)
         if isinstance(kind, OpenType):
-            raise Unknown(kind.name)
+            return self._open_text(kind, value, {}, r)
         if isinstance(kind, (Sequence, Set)):
             return self._beside(self._parts_of(kind, value, r), r)
         if isinstance(kind, (SequenceOf, SetOf)):
@@ -738,6 +736,8 @@ class Peer:
         return r.sample(texts, len(texts)) if r and not shape.grows else texts
 
     def _open_text(self, kind: OpenType, value, beside: dict, r) -> str:
+        if kind.governing and not beside:
+            raise Unknown(kind.name)
         told, references = told_type(kind, beside)
         reference = r.choice(references) if r else references[0]
         if r and r.random() < 0.3:

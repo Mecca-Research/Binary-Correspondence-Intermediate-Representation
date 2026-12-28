@@ -72,8 +72,8 @@
    "label": "OD-9 an open type has the first of several types that its rows have",
    "expects": "test_an_open_type_that_no_component_beside_it_tells_stays_octets",
    "path": "bcir/asn1/cgen.py",
-   "old": "                held = _one_type(rows, kind.field)\n",
-   "new": "                held = rows[0].get(kind.field)\n"
+   "old": "                ways = kind.table.one_type(rows, kind.field)\n",
+   "new": "                ways = kind.table.types(rows, kind.field)\n"
   },
   {
    "label": "OD-10 an open type told by a component beside it that has the name of one further out",

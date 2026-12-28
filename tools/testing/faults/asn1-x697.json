@@ -370,8 +370,8 @@
    "label": "JR-49 the types of an open type's table not asked for their instructions (13.3.3)",
    "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
    "path": "bcir/asn1/jer.py",
-   "old": "        return list(kind.table.column(kind.field))\n",
-   "new": "        return []\n"
+   "old": "        return [*(kind.table.column(kind.field) if related else ()), *types_in(kind.constraint)]\n",
+   "new": "        return [*types_in(kind.constraint)]\n"
   },
   {
    "label": "JR-50 an instruction on a recursive reference filed apart from the type that it names",

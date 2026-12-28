@@ -262,11 +262,11 @@ _CHECKED = (
             (FIVE,),
             (TRUE,),
             (NUL, "<root>: ", "a value of none of the types its rows select"),
-            (C(5), "<root>: ", "a Contained value needs a table to name its type"),
+            (C(5), "<root>: ", "a Contained value needs a table or a constraint to name its type"),
         ],
     ),
     ("KLT.&Type ({X})", [(NUL,), (NUL[:1], "<root>: ", "are not one complete encoding")]),
-    ("KLT.&Type", [(NUL,), (C(5), "<root>: ", "needs a table to name its type")]),
+    ("KLT.&Type", [(NUL,), (C(5), "<root>: ", "needs a table or a constraint to name its type")]),
     # 11.1, 11.4: what a string contains
     (
         "OCTET STRING (CONTAINING INTEGER (0..99))",
@@ -647,6 +647,65 @@ def test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form():
             assert "in no row of its table" in violations(kind, {"a": form})[0], (text, form)
 
 
+#: The type that a value of an open type has, another that a type constraint names, a value, and whether it is one of the
+#: other too. One value of the model may be a value of either, and one string of octets an encoding by either under OER
+#: and PER, whose octets say nothing of their type; its tags in DER tell which types it is of.
+_OF_WHICH_TYPE = (
+    ("SEQUENCE OF INTEGER", "SET OF INTEGER", [1, 2], False),
+    ("SEQUENCE { x INTEGER }", "SET { x INTEGER }", {"x": 1}, False),
+    ("SEQUENCE { x INTEGER }", "SEQUENCE { x [5] INTEGER }", {"x": 1}, False),
+    ("SEQUENCE { x INTEGER }", "SEQUENCE { x INTEGER, y NULL OPTIONAL }", {"x": 1}, True),
+    ("OCTET STRING", "KLT.&Type", b"\2\1\5", True),
+    ("OCTET STRING", "KLT.&Type (INTEGER)", b"\2\1\5", False),
+    ("KLT.&Type (INTEGER)", "OCTET STRING", C(5), False),
+    ("IA5String", "UTF8String", "ab", False),
+    ("DATE", "TIME-OF-DAY", "2026-12-28", False),
+    ("INTEGER", "[5] INTEGER", 5, False),
+    ("INTEGER", "ENUMERATED { a(5) }", 5, False),
+    ("INTEGER", "INTEGER (0..7)", 5, True),
+    ("INTEGER", "INTEGER (0..7)", 9, False),
+    ("INTEGER (0..7)", "INTEGER", 5, True),
+    ("INTEGER (0..7)", "INTEGER (0..99)", 5, True),
+    ("SEQUENCE OF INTEGER (0..7)", "SEQUENCE OF INTEGER", [5, 0], True),
+    ("OCTET STRING (CONTAINING INTEGER)", "OCTET STRING", C(5), True),
+    (
+        "SEQUENCE { v KLT.&Type (BOOLEAN) }",
+        "SEQUENCE { v KLT.&Type (NULL) }",
+        {"v": C(True)},
+        False,
+    ),
+    (
+        "SEQUENCE { v KLT.&Type (BOOLEAN) }",
+        "SEQUENCE { v KLT.&Type (BOOLEAN | NULL) }",
+        {"v": C(True)},
+        True,
+    ),
+)
+
+
+def test_a_value_of_an_open_type_is_of_a_type_by_its_tags():
+    """X.680 51.6: a value of the type that a table or a constraint tells is one of another that a constraint names if it
+    has an encoding as that, by whatever rule it came."""
+    for told, other, value, one in _OF_WHICH_TYPE:
+        types = _types(f"""T ::= SEQUENCE {{ v KLT.&Type ({told}) (ALL EXCEPT ({other})) }}
+U ::= SEQUENCE {{ k KLR.&k ({{R}}), v KLR.&Type ({{R}}{{@k}}) ({other}) }}
+W ::= SEQUENCE {{ k KLR.&k ({{R}}), v KLR.&Type ({{R}}{{@k}}) }} (WITH COMPONENTS {{..., v ({other})}})
+KLR ::= CLASS {{ &k INTEGER UNIQUE, &Type }}
+R KLR ::= {{{{&k 1, &Type {told}}}}}""")
+        for name, given, right in (
+            ("T", {"v": C(value)}, not one),
+            ("U", {"k": 1, "v": C(value)}, one),
+            ("W", {"k": 1, "v": C(value)}, one),
+        ):
+            kind = types[name]
+            for rule in _RULES:
+                back = decode(kind, encode(kind, given, rule), rule)
+                for held, by in ((given, "der"), (back, rule)):
+                    said = violations(kind, held, carrier(by))
+                    assert (said == []) == right, (told, other, name, rule, held, said)
+                    assert right or "outside the constraint" in said[0], (told, other, rule, said)
+
+
 # --- the cost of several types ------------------------------------------------------------------------------------------------
 
 _SAME = """T ::= SEQUENCE { v KLP.&Type ({P}) }
@@ -762,6 +821,7 @@ _GENERATED = (
     ("SEQUENCE { id KLT.&id ({S}), o OCTET STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@..id}) DEFAULT BOOLEAN : TRUE }) }", 2),
     ("SEQUENCE { id KLM.&id ({M}), v KLM.&Type ({M}{@id}) }", 2),
     ("SEQUENCE { id INTEGER, v KLT.&Type ({S}) }", None),
+    ("SEQUENCE { v KLT.&Type } (WITH COMPONENTS {v (INTEGER)})", None),
     ("SEQUENCE { e H DEFAULT {id 2, v BOOLEAN : TRUE}, z NULL }  H ::= SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@id}) }", 2),
     ("SEQUENCE { o OCTET STRING (CONTAINING INTEGER (0..99)), b BIT STRING (CONTAINING T) OPTIONAL }", None),
 )  # fmt: skip

@@ -30,7 +30,7 @@
    "label": "SB-141 a value with parts not held to its constraint",
    "expects": "test_each_value_has_the_verdict_of_its_clause",
    "path": "bcir/asn1/admit.py",
-   "old": "            if kind.constraint is not None and len(self.out) == found:\n                self.within(kind, value, path, \"the value\")\n",
+   "old": "            if kind.constraint is not None and len(self.out) == found:\n                self.within(kind, self.told(kind, value, around), path, \"the value\")\n",
    "new": ""
   },
   {

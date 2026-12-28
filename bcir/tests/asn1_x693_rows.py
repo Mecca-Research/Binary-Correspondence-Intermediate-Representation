@@ -601,6 +601,18 @@ _WITHIN = (
     )),
     Row("X.681 14.11", f"T ::= SEQUENCE {{ i CL.&id ({{S}}), l SEQUENCE OF CL.&V ({{S}}{{@i}}) }}\n{_OPEN}",
         {"i": 1, "l": [Contained(5)]}, "<i>1</i><l><OPEN_TYPE><INTEGER>5</INTEGER></OPEN_TYPE></l>"),
+    # X.680 51.6: the type that a constraint on it names, by the reference that it is there, its tags aside (X.681 14.12).
+    Row("X.681 14.12", f"T ::= SEQUENCE {{ v CL.&V (Two), l SEQUENCE OF CL.&V ([7] Two), n CL.&V (INTEGER) OPTIONAL }}\n{_OPEN}",
+        {"v": Contained({"a": 5, "b": True}), "l": [Contained({"a": 6, "b": False})], "n": Contained(7)},
+        "<v><Two><a>5</a><b><true/></b></Two></v><l><OPEN_TYPE><Two><a>6</a><b><false/></b></Two></OPEN_TYPE></l>"
+        "<n><INTEGER>7</INTEGER></n>", (
+        "<v> <Two><a>5</a></Two></v><l><OPEN_TYPE><Two><a>6</a><b><false/></b></Two>\n</OPEN_TYPE></l><n><INTEGER>7</INTEGER></n>",
+    ), (
+        ("<v><SEQUENCE><a>5</a></SEQUENCE></v><l/>", "a value of the type here is in <Two>, and this is <SEQUENCE>"),
+        ("<v><a>5</a></v><l/>", "a value of the type here is in <Two>, and this is <a>"),
+        ("<v><Two><b><true/></b></Two></v><l/>", "mandatory component 'a' is missing"),
+        ("<v/><l/>", "no octets are the encoding of no value"),
+    )),
     # X.681 Annex C: the SEQUENCE of an INSTANCE OF.
     Row("X.681 C.7", "T ::= INSTANCE OF CL ({S})\nCL ::= TYPE-IDENTIFIER\nS CL ::= { {INTEGER IDENTIFIED BY {1 2 3}} }",
         {"type-id": Oid((1, 2, 3)), "value": Contained(5)},
@@ -962,6 +974,7 @@ NO_VALUE = (
     # (X.681 14.6), and a value for which nothing tells one, which has no octets either.
     NoValue("9.12", _TOLD, {"i": 4, "v": b"\x02\x01\x05"}, "nothing here tells which type that is", "<i>4</i><v>020105</v>"),
     NoValue("9.12", _TOLD, {"i": 1, "v": b"\x01\x01\xff"}, "expected INTEGER", "<i>1</i><v>0101FF</v>"),
+    NoValue("9.12", f"T ::= SEQUENCE {{ v CL.&V (Two) }}\n{_OPEN}", {"v": b"\x01\x01\xff"}, "expected SEQUENCE", "<v>0101FF</v>"),
     NoValue("8.5", _TOLD, {"i": 1, "v": b""}, "octets"),
     NoValue("8.5", _TOLD, {"i": 4, "v": Contained(5)}, "10.19"),
 )  # fmt: skip

@@ -563,13 +563,15 @@ def _compile_node(
         # The reason a *plan* cannot hold an open type is §41: it encodes AS its contained
         # type, and the table (X.682 §10.19) picks that from a sibling's value at decode
         # time, which a static descriptor does not have. JER offers no hexadecimal fallback
-        # the way XER's §8.5 does, so this is fail-closed per §5.1 rather than a gap.
+        # the way XER's §8.5 does, so this is fail-closed per §5.1 rather than a gap. A type that a
+        # constraint names (X.680 §51.6) is known beforehand, but a decoder has the octets of its value
+        # and the value beside them, of which a plan's answer has no form either.
         raise _fail(
             JerErrorCode.SCHEMA,
             path=at,
-            detail="41 encodes an open type AS its contained type, which is "
-            "chosen by a sibling's value at decode time; a static plan "
-            "cannot name it",
+            detail="41 encodes an open type AS its contained type, which a "
+            "sibling's value may choose at decode time; a static plan "
+            "has no node for one",
         )
     if isinstance(kind, Primitive):
         return _compile_primitive(kind, opts, at, depth, ancestors)

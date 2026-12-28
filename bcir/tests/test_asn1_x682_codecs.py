@@ -1,5 +1,5 @@
-"""X.682 on every encoding rule: an open type read once the component that tells its type is, and what a string with a
-contents constraint has in it.
+"""X.682 on every encoding rule: an open type read once the component that tells its type is, or by the type that its
+own constraint names (X.680 51.6), and what a string with a contents constraint has in it.
 
 A component relation constraint makes one component's type depend on another's value (X.682 10.19), which may stand after
 it, structures up, or in an alternative of a CHOICE; a contents constraint makes a string's octets an encoding, by the
@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import copy
 import dataclasses
+import itertools
 import pickle
 import re
 
@@ -23,7 +24,7 @@ from bcir.asn1.constraints import SingleValue, Size
 from bcir.asn1.contents import named as rule_named
 from bcir.asn1.generate import random_value
 from bcir.asn1.gser import decode_gser, encode_gser
-from bcir.asn1.jer import Base64, JerInstructions, JerRules, decode_jer, encode_jer
+from bcir.asn1.jer import Base64, JerInstructions, JerRules, Name, decode_jer, encode_jer
 from bcir.asn1.schema import (
     MAX_RECURSION,
     Choice,
@@ -42,7 +43,7 @@ from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import decode_one
 from bcir.asn1.tool import RULE_NAMES, carrier, decode, encode, transcode
 from bcir.asn1.values import BitString
-from bcir.frontends.asn1 import compile_module
+from bcir.frontends.asn1 import compile_module, lower_modules, parse_module
 from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests.asn1_x680_rules import module
 
@@ -296,6 +297,203 @@ J ::= SEQUENCE { n KLO.&n ({O}), v KLO.&Type ({O}{@n}) }
         ("A", {"id": 1}), ("F", {"id": 1}), ("G", {"h": {"id": 1}}), ("H", {"c": ("id", 1)}), ("I", {"id": 2}), ("J", {"n": 7})
     ):  # fmt: skip
         _holds(types[name], {**value, "v": C(5)}, {"v.resolved": 5})
+
+
+#: Two types that a component's value may have from two objects, and a value of the one that they are, or None where they
+#: are two: each of the same parts under the same tags and constraints, whatever it is called and whatever leads back to
+#: itself. The name of a list's items is one of its parts, since XML has it.
+_OF_TWO_OBJECTS = (
+    ("T", "T", {"k": 6, "v": C(True)}),
+    ("Rec", "Rec", {"r": {}}),
+    ("Rec", "SEQUENCE { r Rec OPTIONAL }", {"r": {"r": {}}}),
+    ("Rec", "Cer", {"r": {"r": {}}}),
+    ("Rec", "Twice", {"r": {"r": {"r": {}}}}),
+    ("SEQUENCE OF Rec", "SEQUENCE OF Rec", [{}, {"r": {}}]),
+    ("[5] Rec", "[5] Rec", {}),
+    ("Tagged", "[5] Rec", {"r": {}}),
+    ("OCTET STRING (CONTAINING Rec)", "OCTET STRING (CONTAINING Rec)", C({})),
+    ("Pair", "SEQUENCE { x INTEGER, y BOOLEAN DEFAULT TRUE }", {"x": 5, "y": False}),
+    ("INTEGER", "Num", 77),
+    ("INTEGER (0..7)", "Small", 5),
+    (
+        "SEQUENCE { x REAL DEFAULT NOT-A-NUMBER }",
+        "SEQUENCE { x REAL DEFAULT NOT-A-NUMBER }",
+        {"x": float("inf")},
+    ),
+    (
+        "SEQUENCE { i KLT.&id ({S}), v KLT.&Type ({S}{@i}) }",
+        "SEQUENCE { i KLT.&id ({S}), v KLT.&Type ({S}{@i}) }",
+        {"i": 2, "v": C(True)},
+    ),
+    ("Five", "[5] EXPLICIT Body", {"f": {"f": {}}}),
+    ("KLT.&Type (SEQUENCE { x INTEGER })", "KLT.&Type (SEQUENCE { x Num })", C({"x": 1})),
+    ("INTEGER (S.&id)", "INTEGER (Like.&id)", 2),
+    ("Rec", "Third", None),
+    ("INTEGER", "INTEGER (0..7)", None),
+    ("Pair", "[5] Pair", None),
+    ("[5] EXPLICIT Rec", "[5] IMPLICIT Rec", None),
+    ("SEQUENCE OF Num", "SEQUENCE OF INTEGER", None),
+    ("SEQUENCE OF Num", "SET OF Num", None),
+    ("SEQUENCE { x INTEGER }", "SEQUENCE { y INTEGER }", None),
+    ("SEQUENCE { x INTEGER }", "SEQUENCE { x INTEGER, ... }", None),
+    ("SEQUENCE { x INTEGER DEFAULT 5 }", "SEQUENCE { x INTEGER DEFAULT 6 }", None),
+    ("SEQUENCE { x REAL DEFAULT 0 }", "SEQUENCE { x REAL DEFAULT -0 }", None),
+    (
+        "SEQUENCE { i KLT.&id ({S}), v KLT.&Type ({S}{@i}) }",
+        "SEQUENCE { i KLT.&id ({S}), v KLT.&Type ({S}) }",
+        None,
+    ),
+    ("ENUMERATED { m, n }", "ENUMERATED { n, m }", None),
+    ("SEQUENCE { s Some DEFAULT {a 1} }", "SEQUENCE { s Some DEFAULT {b 1} }", None),
+    ("KLT.&Type (INTEGER)", "KLT.&Type (BOOLEAN)", None),
+    ("KLT.&Type (INTEGER)", "KLT.&Type (Num)", None),
+    ("INTEGER (S.&id)", "INTEGER (Other.&id)", None),
+    (
+        "SEQUENCE { i KLT.&id ({Like}), v KLT.&Type ({Like}{@i}) }",
+        "SEQUENCE { i KLT.&id ({Named}), v KLT.&Type ({Named}{@i}) }",
+        None,
+    ),
+)
+
+
+def test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called():
+    """X.682 10.19: where a component selects several objects, a value is of a type that one of them has. It leaves no
+    doubt where that is one type, and says nothing of the value where they are two."""
+    for one, other, value in _OF_TWO_OBJECTS:
+        lines = (
+            "KLK ::= CLASS { &k INTEGER, &n INTEGER, &Type }\n",
+            f"R KLK ::= {{ {{&k 5, &n 1, &Type {one}}} | {{&k 5, &n 2, &Type {other}}} | {{&k 6, &n 1, &Type BOOLEAN}} }}\n",
+            "T ::= SEQUENCE { k KLK.&k ({R}), v KLK.&Type ({R}{@k}) OPTIONAL }\n",
+            "Rec ::= SEQUENCE { r Rec OPTIONAL }\nCer ::= SEQUENCE { r Cer OPTIONAL }\nTagged ::= [5] Rec\n"
+            "Twice ::= SEQUENCE { r SEQUENCE { r Twice OPTIONAL } OPTIONAL }\n"
+            "Third ::= SEQUENCE { r SEQUENCE { r SEQUENCE { r Third } OPTIONAL } OPTIONAL }\n"
+            "Pair ::= SEQUENCE { x INTEGER, y BOOLEAN DEFAULT TRUE }\nNum ::= INTEGER\nSmall ::= INTEGER (0..7)\n"
+            "Five ::= [5] EXPLICIT SEQUENCE { f [6] IMPLICIT Five OPTIONAL }\n"
+            "Body ::= SEQUENCE { f [6] EXPLICIT Body OPTIONAL }\n"
+            "Some ::= SEQUENCE { a INTEGER OPTIONAL, b INTEGER OPTIONAL }\n"
+            "Like KLT ::= {{&id 1, &Type INTEGER} | {&id 2, &Type BOOLEAN} | {&id 3, &Type NULL}}\n"
+            "Named KLT ::= {{&id 1, &Type Num} | {&id 2, &Type BOOLEAN} | {&id 3, &Type NULL}}\n"
+            "Other KLT ::= {{&id 1, &Type INTEGER} | {&id 4, &Type BOOLEAN}}\n",
+        )
+        given = {"k": 5, "v": C(value)}
+        for order in itertools.permutations(lines):
+            kind = _types("".join(order))["T"]
+            if value is None:
+                _stays(kind, {"k": 5, "v": FIVE})
+                assert "no single row" in _refusal(encode, kind, given, "der"), (one, other, order)
+            else:
+                rules = RULES if order == lines else ("der", "aper")
+                _holds(kind, given, rules=rules, whole=not isinstance(value, Contained))
+                assert violations(kind, given) == [], (one, other, order)
+
+
+def test_a_type_is_one_with_the_same_type_of_another_module():
+    """Where a type is written says nothing of what it is: two objects have one, of which one takes it from the module
+    that defines it and the other has it in full."""
+    lib = """Lib DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Num ::= INTEGER
+List ::= SEQUENCE OF Num
+Several ::= SET OF Num
+Text ::= OCTET STRING (CONTAINING Num)
+Rec ::= SEQUENCE { n Num, r Rec OPTIONAL }
+END"""
+    for one, other, value in (
+        ("SEQUENCE OF Num", "List", [1, 2]),
+        ("SEQUENCE OF Num", "SEQUENCE OF Lib.Num", [1, 2]),
+        ("SET OF Num", "Several", [1, 2]),
+        ("OCTET STRING (CONTAINING Num)", "Text", C(5)),
+        ("SEQUENCE { n Num, r Rec OPTIONAL }", "Rec", {"n": 1, "r": {"n": 2}}),
+    ):
+        for first, second in ((one, other), (other, one)):
+            text = f"""M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+IMPORTS Num, List, Several, Text, Rec FROM Lib;
+KLK ::= CLASS {{ &k INTEGER, &n INTEGER, &Type }}
+R KLK ::= {{{{&k 5, &n 1, &Type {first}}} | {{&k 5, &n 2, &Type {second}}}}}
+T ::= SEQUENCE {{ k KLK.&k ({{R}}), v KLK.&Type ({{R}}{{@k}}) }}
+END"""
+            made = lower_modules(
+                {name: parse_module(t, name) for name, t in (("Lib", lib), ("M", text))}
+            )
+            kind = made["M"].module.types["T"]
+            _holds(kind, {"k": 5, "v": C(value)}, whole=not isinstance(value, Contained))
+
+
+def test_a_table_keeps_what_it_said_of_two_types_and_not_of_their_identities():
+    """A copy of a table has what that has worked out, and types of its own, of which one may have the identity that one
+    of the others had."""
+    table = (
+        _types("""T ::= SEQUENCE { k KLK.&k ({R}), v KLK.&Type ({R}{@k}) }
+KLK ::= CLASS { &k INTEGER, &n INTEGER, &Type }
+R KLK ::= {{&k 5, &n 1, &Type SEQUENCE { n INTEGER }} | {&k 5, &n 2, &Type SEQUENCE { n INTEGER }}
+  | {&k 5, &n 3, &Type SET { n INTEGER }}}""")["T"]
+        .components[1]
+        .type.table
+    )
+    assert [
+        len(table.types(rows, "&Type")) for rows in (table.rows, table.rows[:2], table.rows)
+    ] == [2, 1, 2]
+    for made in (table, copy.copy(table), copy.deepcopy(table), pickle.loads(pickle.dumps(table))):
+        one, same, other = (row["&Type"] for row in made.rows)
+        made.__dict__["_one"][id(one), id(other)] = one, same, True
+        made.__dict__["_one"][id(same), id(other)] = one, other, True
+        assert (
+            made.is_one(one, same) and not made.is_one(one, other) and not made.is_one(same, other)
+        )
+        assert (
+            len(made.one_type(made.rows[:2], "&Type")) == 2
+            and made.one_type(made.rows, "&Type") == ()
+        )
+
+
+#: As in `_OF_TWO_OBJECTS`, of one type to every rule but JSON's, which its encoding instructions make two.
+_INSTRUCTED = (
+    ("Hex", "Base", b"\1\2"),
+    ("SEQUENCE { a Hex }", "SEQUENCE { a Base }", {"a": b"\1\2"}),
+    ("SEQUENCE { a Hex }", 'SEQUENCE { a [JER: NAME AS "b"] Hex }', {"a": b"\1\2"}),
+    ("SEQUENCE OF Hex", "SEQUENCE OF [JER: BASE64] Hex", [b"\1"]),
+    ("[JER: ARRAY] SEQUENCE { a Hex }", "SEQUENCE { a Hex }", {"a": b"\1"}),
+)
+
+
+def test_a_type_that_its_objects_give_other_instructions_has_no_json():
+    """X.697 13.3.3: the instructions of the type that a table or a type constraint has are those its value is encoded
+    by. Where they are not one set nothing says which its text goes by, to who writes it or to who reads it."""
+    head = """KLK ::= CLASS { &k INTEGER, &n INTEGER, &Type }
+R KLK ::= { {&k 5, &n 1, &Type %s} | {&k 5, &n 2, &Type %s} }
+T ::= SEQUENCE { k KLK.&k ({R}), v KLK.&Type ({R}{@k}) }
+U ::= SEQUENCE { v KLK.&Type (%s) (%s) }
+Hex ::= OCTET STRING
+Base ::= [JER: BASE64] OCTET STRING"""
+    others = tuple(rule for rule in RULES if "jer" not in rule)
+    for one, other, value in _INSTRUCTED:
+        types = _types(head % (one, other, one, other))
+        for name, given in (("T", {"k": 5, "v": C(value)}), ("U", {"v": C(value)})):
+            kind = types[name]
+            _holds(kind, given, {"v.resolved": value}, others)
+            for rule in ("jer", "cjer"):
+                assert "13.3.3" in _refusal(encode, kind, given, rule), (one, name)
+                for of in (one, other):  # the text that the one or the other would have
+                    text = encode(_types(head % (of, of, of, of))[name], given, rule)
+                    assert "13.3.3" in _refusal(decode, kind, text, rule), (text, name)
+        for of in (one, other):
+            for name, given in (("T", {"k": 5, "v": C(value)}), ("U", {"v": C(value)})):
+                _holds(_types(head % (of, of, of, of))[name], given, {"v.resolved": value})
+    # and so where the caller of the codec gives them
+    types = _types(head % ("SEQUENCE { a Hex }", "SEQUENCE { a OCTET STRING }", "Hex", "Hex"))
+    kind, given = types["T"], {"k": 5, "v": C({"a": b"\1\2"})}
+    assert encode_jer(kind, given) == b'{"k":5,"v":{"a":"0102"}}'
+    rows = resolve(kind.components[1].type).table.rows
+    for named in (rows[:1], rows[1:], rows):
+        instructions = JerInstructions()
+        for row in named:
+            instructions.assign(row["&Type"].components[0], Name("b"))
+        if len(named) == 2:
+            text = encode_jer(kind, given, instructions=instructions)
+            assert text == b'{"k":5,"v":{"b":"0102"}}'
+            assert decode_jer(text, kind, instructions=instructions)["v.resolved"] == {"a": b"\1\2"}
+        else:
+            said = _refusal(encode_jer, kind, given, instructions=instructions)
+            assert "13.3.3" in said, said
 
 
 def test_what_is_told_in_a_list_is_read_beside_what_is_not():
@@ -795,6 +993,219 @@ F ::= SEQUENCE {{ id KLT.&id ({{S}}), n OCTET STRING (CONTAINING CHOICE {{
             assert all(inner in octets[rule] for rule in ("der", "coer", "aper")), (name, octets)
 
 
+# --- X.680 51.6: an open type whose own constraint names the type ----------------------------------------------------
+
+#: What the types of this part are written with.
+_MORE = """
+Num ::= INTEGER
+Few ::= INTEGER (0..7)
+Two ::= SEQUENCE { x INTEGER, y BOOLEAN OPTIONAL }
+few KLT ::= {&id 4, &Type Few}
+SX KLT ::= {a | b | few, ...}
+SY KLT ::= {{&id 1, &Type INTEGER} | {&id 2, &Type BOOLEAN}}
+"""
+
+#: A type, a value of it, what a decoder says beside the value, and its encodings: DER, COER, unaligned PER and aligned
+#: PER as octets, and CXER, CANONICAL-JER and GSER as text. Each is worked out by hand.
+_NAMED_BY_A_CONSTRAINT = (
+    (
+        "SEQUENCE { a KLT.&Type (OCTET STRING), b INTEGER }",
+        {"a": C(b"\x01\x02"), "b": 5}, {"a.resolved": b"\x01\x02"},
+        "3009" "a004" "04020102" "810105", "03" "020102" "0105", "03" "020102" "0105", "03" "020102" "0105",
+        "<SEQUENCE><a><OCTET_STRING>0102</OCTET_STRING></a><b>5</b></SEQUENCE>",
+        '{"a":"0102","b":5}', "{ a '0102'H, b 5 }",
+    ),
+    (  # an encoding of its own, which begins with the bit for `y`: aligned, the 5 begins with its second octet
+        "SEQUENCE { a KLT.&Type (Two), b INTEGER }",
+        {"a": C({"x": 5}), "b": 5}, {"a.resolved": {"x": 5}},
+        "300a" "a005" "3003800105" "810105", "03" "000105" "0105", "03" "008280" "0105", "03" "000105" "0105",
+        "<SEQUENCE><a><Two><x>5</x></Two></a><b>5</b></SEQUENCE>",
+        '{"a":{"x":5},"b":5}', "{ a { x 5 }, b 5 }",
+    ),
+    (
+        "KLT.&Type (INTEGER (0..7))", C(5), None,
+        "020105", "0105", "01" "a0", "01" "a0",
+        "<OPEN_TYPE><INTEGER>5</INTEGER></OPEN_TYPE>", "5", "5",
+    ),
+    (
+        "SEQUENCE OF KLT.&Type (Few)", [C(5), C(6)], None,
+        "3006" "020105" "020106", "0102" "0105" "0106", "02" "01a0" "01c0", "02" "01a0" "01c0",
+        "<SEQUENCE_OF><OPEN_TYPE><Few>5</Few></OPEN_TYPE><OPEN_TYPE><Few>6</Few></OPEN_TYPE></SEQUENCE_OF>",
+        "[5,6]", "{ 5, 6 }",
+    ),
+    (
+        "SEQUENCE { l SEQUENCE OF KLT.&Type (Few), n NULL }", {"l": [C(5), C(6)], "n": NULL}, {"l.resolved": [5, 6]},
+        "300a" "a006" "020105" "020106" "8100", "0102" "0105" "0106", "02" "01a0" "01c0", "02" "01a0" "01c0",
+        "<SEQUENCE><l><OPEN_TYPE><Few>5</Few></OPEN_TYPE><OPEN_TYPE><Few>6</Few></OPEN_TYPE></l><n/></SEQUENCE>",
+        '{"l":[5,6],"n":null}', "{ l { 5, 6 }, n NULL }",
+    ),
+    (  # a bit for the alternative, and the seven that bring the open type to an octet where that is aligned
+        "CHOICE { a KLT.&Type (Few), n NULL }", ("a", C(5)), None,
+        "a003" "020105", "80" "0105", "00d000", "00" "01a0",
+        "<CHOICE><a><Few>5</Few></a></CHOICE>", '{"a":5}', "a:5",
+    ),
+    (  # the type itself: a bit for `a` and an INTEGER of two octets around each, so that each is one bit further on
+        "SEQUENCE { a KLT.&Type (T) OPTIONAL, b INTEGER }",
+        {"a": C({"a": C({"b": 7}), "b": 6}), "b": 5}, None,
+        "3011" "a00c" "300a" "a005" "3003810107" "810106" "810105",
+        "80" "07" "80" "03" "000107" "0106" "0105", "83c0c020e0004180008280", "80" "07" "80" "03" "000107" "0106" "0105",
+        "<SEQUENCE><a><T><a><T><b>7</b></T></a><b>6</b></T></a><b>5</b></SEQUENCE>",
+        '{"a":{"a":{"b":7},"b":6},"b":5}', "{ a { a { b 7 }, b 6 }, b 5 }",
+    ),
+    (  # what a string contains is the whole encoding of an open type, which has a length under OER and PER
+        "SEQUENCE { o OCTET STRING (CONTAINING KLT.&Type (Few)) }", {"o": C(C(5))}, None,
+        "3005" "8003" "020105", "02" "0105", "02" "01a0", "02" "01a0",
+        "<SEQUENCE><o><OPEN_TYPE><Few>5</Few></OPEN_TYPE></o></SEQUENCE>", '{"o":{"containing":5}}', "{ o '35'H }",
+    ),
+)  # fmt: skip
+
+
+def test_a_constraint_that_names_a_type_tells_it_to_every_rule():
+    """X.680 51.6.2: every value of the open type is one of that type, so that none has to be told beside it."""
+    for body, value, read, *octets, xml, json, gser in _NAMED_BY_A_CONSTRAINT:
+        kind = _types(f"T ::= {body}{_MORE}")["T"]
+        made = _holds(kind, value, read)
+        by_hand = dict(zip(("der", "coer", "uper", "aper"), map(bytes.fromhex, octets)))
+        by_hand |= {"cxer": xml.encode(), "cjer": json.encode()}
+        for rule, data in by_hand.items():
+            assert made[rule] == data, (body, rule, made[rule])
+        assert encode_gser(kind, value) == gser.encode(), body
+        assert violations(kind, value) == [], body
+        for rule in RULES:
+            assert violations(kind, decode(kind, made[rule], rule), carrier(rule)) == [], rule
+
+
+#: Constraints by which each value of the open type is an INTEGER, with what an element of it is called in XML; and ones
+#: that leave its type open: to a later version, to several, to one that they do not name.
+_ONE_TYPE = {
+    "(INTEGER)": ("INTEGER",), "(Num)": ("Num",), "((INTEGER))": ("INTEGER",), "(INTEGER) (INTEGER)": ("INTEGER",),
+    "(INTEGER | Num)": ("INTEGER", "Num"), "(Num ^ INTEGER)": ("Num", "INTEGER"), "(INTEGER EXCEPT Few)": ("INTEGER",),
+    "(INTEGER) (ALL EXCEPT BOOLEAN)": ("INTEGER",), "(ALL EXCEPT BOOLEAN) (Num)": ("Num",),
+    "(INTEGER) (INTEGER, ...)": ("INTEGER",), "(INTEGER, ...) (Num)": ("INTEGER", "Num"), "({S}) (INTEGER)": ("INTEGER",),
+}  # fmt: skip
+_NO_ONE_TYPE = (
+    "", "({S})", "(INTEGER, ...)", "(INTEGER, ..., BOOLEAN)", "(INTEGER | BOOLEAN)", "(ALL EXCEPT BOOLEAN)",
+    "(INTEGER | (ALL EXCEPT BOOLEAN))", "(INTEGER) (INTEGER (0..99))", "(INTEGER | Few)",
+)  # fmt: skip
+
+
+def test_a_constraint_names_a_type_where_every_value_is_of_that_one():
+    """What a constraint says of a value is the checker's to say; which type a value has is told by it only where no value
+    that it lets through can be of another, in this version or in a later one (X.680 50.4)."""
+    for constraint, names in _ONE_TYPE.items():
+        kind = _types(f"T ::= KLT.&Type {constraint}{_MORE}")["T"]
+        _holds(kind, C(77))
+        for name in names:
+            text = f"<OPEN_TYPE><{name}>77</{name}></OPEN_TYPE>".encode()
+            assert decode(kind, text, "xer") == b"\x02\x01\x4d", (constraint, name)
+            if name == names[0]:
+                assert encode(kind, C(77), "cxer") == text, constraint
+        assert violations(kind, C(77)) == [], constraint
+        words = violations(kind, C(True))[-1]
+        assert "is outside the constraint" in words, (constraint, words)
+    for constraint in _NO_ONE_TYPE:
+        kind = _types(f"T ::= KLT.&Type {constraint}{_MORE}")["T"]
+        _stays(kind, FIVE)
+        for rule in RULES:
+            assert "51.6" in _refusal(encode, kind, C(5), rule), (constraint, rule)
+        assert "51.6" in _refusal(encode_gser, kind, C(5)), constraint
+        assert violations(kind, FIVE) == [], constraint
+        (words,) = violations(kind, C(5))
+        assert "a Contained value needs a table or a constraint" in words, (constraint, words)
+    # and of a constraint within an inner one, which is on the type outside, no decoder of the open type knows
+    kind = _types(
+        "T ::= Any (WITH COMPONENTS {v (INTEGER)})\nAny ::= SEQUENCE { v KLT.&Type, n NULL OPTIONAL }"
+    )["T"]
+    _stays(kind, {"v": FIVE})
+    assert violations(kind, {"v": FIVE}) == [] != violations(kind, {"v": b"\x01\x01\xff"})
+
+
+def test_a_table_tells_the_type_before_a_constraint_does():
+    """The object that a component selects says which type the value has, INTEGER (0..7) here, of three bits in PER, where
+    the constraint has INTEGER; the constraint's is the type where the table tells none: no such row, a component that is
+    not there, rows of two types."""
+    types = _types(f"""A ::= SEQUENCE {{ id KLT.&id ({{SX}}) OPTIONAL, v KLT.&Type ({{SX}}{{@id}}) (Num) }}
+B ::= SEQUENCE {{ id KLT.&id ({{SX}}), v KLT.&Type ({{SX}}{{@id}}) (Num) DEFAULT Num : 5 }}
+D ::= SEQUENCE {{ v KLT.&Type ({{SY}}) (Num) }}
+{_MORE}""")
+    for name, value, der, coer, aper, xml in (
+        ("A", {"id": 4, "v": C(5)}, "3008" "800104" "a103020105", "80" "0104" "0105", "80" "0104" "01a0", "<Few>5</Few>"),
+        ("A", {"id": 1, "v": C(5)}, "3008" "800101" "a103020105", "80" "0101" "020105", "80" "0101" "020105", "<INTEGER>5</INTEGER>"),
+        ("A", {"id": 9, "v": C(5)}, "3008" "800109" "a103020105", "80" "0109" "020105", "80" "0109" "020105", "<Num>5</Num>"),
+        ("A", {"v": C(5)}, "3005" "a103020105", "00" "020105", "00" "020105", "<Num>5</Num>"),
+        ("B", {"id": 4, "v": C(6)}, "3008" "800104" "a103020106", "80" "0104" "0106", "80" "0104" "01c0", "<Few>6</Few>"),
+        ("B", {"id": 9, "v": C(6)}, "3008" "800109" "a103020106", "80" "0109" "020106", "80" "0109" "020106", "<Num>6</Num>"),
+        ("D", {"v": C(5)}, "3005" "a003020105", "020105", "020105", "<Num>5</Num>"),
+    ):  # fmt: skip
+        kind = types[name]
+        made = _holds(kind, value, {"v.resolved": value["v"].value})
+        for rule, data in (("der", der), ("coer", coer), ("aper", aper)):
+            assert made[rule].hex() == data, (name, value, rule, made[rule].hex())
+        assert f"<v>{xml}</v>".encode() in made["cxer"], (name, value, made["cxer"])
+        found = violations(kind, value)
+        assert len(found) == (name == "A" and "id" not in value), (name, value, found)  # 10.18
+        for rule in RULES:  # its octets are by the type told, which is not the constraint's
+            back = decode(kind, made[rule], rule)
+            assert violations(kind, back, carrier(rule)) == found, (name, value, rule)
+    for value in (
+        {"id": 4},
+        {"id": 9},
+    ):  # the DEFAULT, by the type that is told of it in each place
+        _holds(types["B"], value, {"v.resolved": 5}, CANONICAL, whole=False)
+    # a value of the row's type that is none of the constraint's, and one of the constraint's that no row has
+    (words,) = violations(types["A"], {"id": 2, "v": C(True)})
+    assert words == ".v: KLT&Type: the value is outside the constraint (Num)", words
+    kind = _types(f"T ::= SEQUENCE {{ v KLT.&Type ({{SY}}) (OCTET STRING) }}{_MORE}")["T"]
+    (words,) = violations(kind, {"v": C(b"")})
+    assert "a value of none of the types its rows select" in words, words
+
+
+def test_a_default_of_an_open_type_that_a_constraint_gives_a_type():
+    """It is one value however it is given (X.680 25.12), so that a canonical rule leaves it out and refuses it where it
+    is there, in the octets that this rule has for it, and a decoder reads it in them."""
+    kind = _types(f"T ::= SEQUENCE {{ v KLT.&Type (Two) DEFAULT Two : {{x 5}}, n NULL }}{_MORE}")[
+        "T"
+    ]
+    short, there = {"n": NULL}, {"v": C({"x": 5}), "n": NULL}
+    for rule in RULES:
+        data = encode(kind, short, rule)
+        assert rule not in CANONICAL or encode(kind, there, rule) == data, rule
+        back = decode(kind, data, rule)
+        assert back["v.resolved"] == {"x": 5}, (rule, back)
+        assert canonical(kind, back, carrier(rule)) == canonical(kind, there), rule
+        assert violations(kind, back, carrier(rule)) == [], rule
+    for rule, given in (
+        ("der", "3009" "a005" "3003800105" "8100"), ("coer", "80" "03" "000105"), ("uper", "8180414000"),
+        ("aper", "80" "03" "000105"), ("cjer", b'{"v":{"x":5},"n":null}'.hex()),
+    ):  # fmt: skip
+        data = bytes.fromhex(given)
+        words = _refusal(decode, kind, data, rule)
+        assert "DEFAULT" in words or "CANONICAL-JER writes" in words, (rule, words)
+        assert decode(kind, data, BASIC[rule])["v.resolved"] == {"x": 5}, rule
+    _holds(kind, {"v": C({"x": 5, "y": False}), "n": NULL}, {"v.resolved": {"x": 5, "y": False}})
+
+
+def test_octets_that_are_none_of_the_type_that_a_constraint_names_are_no_message():
+    """The type is known without the message. So the text rules, which have a value to read, refuse one that is none of
+    it; by the others octets stay octets, as where a table tells the type, for the checker to say."""
+    kind = _types(f"T ::= SEQUENCE {{ v KLT.&Type (Two) }}{_MORE}")["T"]
+    for rule, text, words in (
+        ("jer", b'{"v":5}', "a JSON object"),
+        ("jer", b'{"v":{"x":true}}', "a JSON number"),
+        ("xer", b"<SEQUENCE><v><Num>5</Num></v></SEQUENCE>", "is in <Two>, and this is <Num>"),
+        ("xer", b"<SEQUENCE><v><Two><y><true/></y></Two></v></SEQUENCE>", "mandatory component 'x' is missing"),
+    ):  # fmt: skip
+        said = _refusal(decode, kind, text, rule)
+        assert words in said, (text, said)
+    said = _refusal(decode_gser, b"{ v { y TRUE } }", kind)
+    assert "mandatory component 'x'" in said, said
+    for rule in ("der", "coer", "uper", "aper"):
+        value = {"v": FIVE if rule == "der" else b"\xff"}
+        assert decode(kind, encode(kind, value, rule), rule) == value, rule
+        said = "".join(violations(kind, value, carrier(rule)))
+        assert "outside the constraint" in said, (rule, said)
+
+
 # --- a DEFAULT with an open type or a string in it -------------------------------------------------------------------
 
 _DEFAULTS = """OB ::= SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@.id}), o INTEGER OPTIONAL }
@@ -1045,13 +1456,17 @@ def test_octets_that_no_table_tells_the_type_of_are_not_at_a_default():
 
 
 #: Types with a DEFAULT in whose octets the type itself is, each with such a component by the name to be put there: in what a
-#: string contains, and in an open type that the module says is of another type than the table does.
+#: string contains, and in an open type that the module says is of another type than the table or the constraint on it does.
 _ENDLESS = (
     ("T ::= SEQUENCE {{ n INTEGER{} }}", ", {} OCTET STRING (CONTAINING T) DEFAULT '3003800101'H"),
     (
         "T ::= SEQUENCE {{ n KLT.&id ({{E}}){} }}\nU ::= SEQUENCE {{ n INTEGER }}\n"
         "E KLT ::= {{{{&id 1, &Type T}} | {{&id 2, &Type BOOLEAN}}}}",
         ", {} KLT.&Type ({{E}}{{@n}}) DEFAULT U : {{n 1}}",
+    ),
+    (
+        "T ::= SEQUENCE {{ n INTEGER{} }}\nU ::= SEQUENCE {{ n INTEGER }}",
+        ", {} KLT.&Type (T) DEFAULT U : {{n 1}}",
     ),
 )
 

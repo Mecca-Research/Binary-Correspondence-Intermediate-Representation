@@ -628,8 +628,8 @@
    "label": "OB-87 the first of two rows selected",
    "expects": "test_a_table_answers_for_a_value_set_as_for_its_values",
    "path": "bcir/asn1/schema.py",
-   "old": "    if not types or any(t is not types[0] and t != types[0] for t in types):\n",
-   "new": "    if not types:\n"
+   "old": "        return ways if all(self.is_one(way.type, ways[0].type) for way in ways) else ()\n",
+   "new": "        return ways\n"
   },
   {
    "label": "OB-88 a value dummy handed on refused",

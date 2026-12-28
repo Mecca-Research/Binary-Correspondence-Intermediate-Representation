@@ -67,12 +67,12 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
-    Unread,
     additions_violation,
     canonical_rank,
     contained_value,
     finished,
     from_contents,
+    from_open,
     holds_default,
     insertion_point,
     one_message,
@@ -88,7 +88,7 @@ from .schema import (
     through,
     typed_value,
     unknown_components,
-    waits,
+    ways_told,
 )
 
 # X.680 §25.1: a version bracket's members are each their own XML element (`flat_components`).
@@ -891,14 +891,15 @@ def _encode_open_type(kind: OpenType, value, opts: _Opts, node: Element | None =
         if opts.held and (why := _no_octets(kind, octets)):
             raise Asn1Error(f"{kind.name}: {why}")
         return _digits(kind, octets)
-    return _typed(element_name(typed[0], value.references[0], opts.names), *typed, opts.beneath())
+    name = element_name(typed[0], ways_told(kind, value)[0].reference, opts.names)
+    return _typed(name, *typed, opts.beneath())
 
 
 def _no_type(kind: OpenType) -> Asn1Error:
     clause = "8.4.5" if kind is SINGLE_ASN1_TYPE else "9.12"
     return Asn1Error(
         f"XER: {kind.name} is a value in the tags of its own type ({clause}), and nothing here tells "
-        f"which type that is (X.682 10.19)"
+        f"which type that is (X.682 10.19, X.680 51.6)"
     )
 
 
@@ -1326,8 +1327,8 @@ def _reader(node: Element, kind, inner: Element, opts: _Opts):
     """What reads `inner`, the element in `node` that has the value which `kind`, a string or an open type,
     holds, as one of the type that it is told. A CXER decode keeps note of it (`Read.inside`)."""
 
-    def read(of: Asn1Type, references: tuple):
-        names = [element_name(of, each, opts.names) for each in references]
+    def read(of: Asn1Type, ways: tuple):
+        names = [element_name(way.type, way.reference, opts.names) for way in ways]
         if inner.name not in names:
             raise _wrong(
                 inner, kind, f"a value of the type here is in <{names[0]}>, and this is {inner.tag}"
@@ -1356,8 +1357,8 @@ def _decode_contained(node: Element, kind: Primitive, opts: _Opts):
             raise _wrong(node, kind, "a complete encoding is whole octets (X.682 11.4)")
         octets = bits.octets
 
-    def read(of: Asn1Type, references: tuple):
-        name = element_name(of, *references, opts.names)
+    def read(of: Asn1Type, ways: tuple):
+        name = element_name(of, ways[0].reference, opts.names)
         try:
             inner = _document(octets, of, name)
             return _decode(inner, of, _Opts(XerRules.BASIC, opts.names).beneath())
@@ -1369,8 +1370,8 @@ def _decode_contained(node: Element, kind: Primitive, opts: _Opts):
 
 
 def _decode_open_type(node: Element, kind: OpenType, opts: _Opts):
-    """X.681 §14.6: a value in the tags of its type, which the components around the open type tell once they are
-    read, or the digits of octets, which stay what they are."""
+    """X.681 §14.6: a value in the tags of its type, which its constraint names or the components around the open
+    type tell once they are read, or the digits of octets, which stay what they are."""
     if not node.children and kind is not SINGLE_ASN1_TYPE:
         octets = _octets(node, kind, _text(node, kind))
         if not octets:
@@ -1385,9 +1386,7 @@ def _decode_open_type(node: Element, kind: OpenType, opts: _Opts):
             inner, kind, f"nothing here tells which type {inner.tag} has a value of (X.682 10.19)"
         )
 
-    if not waits(kind):
-        untold(None)
-    return Unread(_reader(node, kind, inner, opts), untold)
+    return from_open(kind, _reader(node, kind, inner, opts), untold)
 
 
 def _hold_unknown(element: Element, kind: Asn1Type) -> None:

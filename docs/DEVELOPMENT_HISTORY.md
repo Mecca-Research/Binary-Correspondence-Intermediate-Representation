@@ -289,6 +289,28 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, PORT-9: a type constraint tells an open type its type, and what makes two types one**
+  (`bcir/asn1/{schema,constraints,admit,generate,jer,xer,gser,cgen}.py`, `bcir/frontends/asn1/{lower,corpus}.py`,
+  `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp}`; `test_asn1_x682_codecs.py`, `test_asn1_x682_values.py`).
+  - `C.&Type (INTEGER)` restricts an open type to the values of INTEGER (X.680 51.6), and no codec asked it. Each rule
+    refused a value given as such, JER and GSER had no text for one at all, CXER none and BASIC-XER only digits, a
+    transcoder left the octets of the rule it read, and GSER's derived grammar said that no value is ever written. The
+    type of the selected row goes first; where a table tells none, the constraint does, if every value under it is of
+    one type. No type of the 185 modules that compile has such a constraint on an open type.
+  - Two objects that a value selects may have the same type. It was the same if Python found it equal, and that was wrong
+    both ways. A type that several objects have with other encoding instructions was written in the form of the first, so
+    a value had the JSON `"0102"` or `"AQI="` by the order of the objects; it is refused by name now (X.697 13.3.3). And
+    a type that leads back to itself, written in two objects, or a named type and the same written in place, counted as
+    two, so that nothing told the open type its type; so did a list or a string of one module and the same of another.
+    `schema.one_type` compares what types are made of (`made_of`), a component's tag as one over those of its type.
+  - The checker refused octets of OER and PER that a decoder had read, where a row's type and the constraint's have other
+    octets (`INTEGER (0..7)` and `INTEGER`), and took an OCTET STRING for an open type and a SET OF for a SEQUENCE OF,
+    which look alike in Python. Of which type a value is, it asks the tags of its DER.
+  - `OfType.reference` has the type reference that a type constraint names, on both front ends: the element's name in XER
+    (X.681 14.12). The inventory has it too, for `(N)` and `(N (CONSTRAINED BY {}))` read alike.
+  - The comparison is asked while the front end has the DER of a DEFAULT made too, when a type may not be there yet: it
+    tells nothing then. A first form of this slice made a legal module depend on the order of its lines there.
+  - **Faults.** `asn1-told-types.json` (37), all RED.
 - **2026-12-28 — IF-4, PORT-9: a chain of definitions is followed to its end, however long it is**
   (`bcir/asn1/{schema,oer}.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`;
   `asn1_order_gen.py`, `test_asn1_recursion.py`, `test_asn1_x696.py`).

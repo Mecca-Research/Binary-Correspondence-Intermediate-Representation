@@ -68,6 +68,7 @@ from .constraints import any_of as _any
 from .constraints import not_so as _not
 from .pdv import external_violation
 from .schema import (
+    BER,
     DER,
     MAX_RECURSION,
     Asn1Type,
@@ -85,6 +86,7 @@ from .schema import (
     Set,
     SetOf,
     additions_violation,
+    as_contained,
     contents_rule,
     default_told,
     flat_components,
@@ -297,8 +299,8 @@ class _Walk:
         self.depth = 0
         #: Whose the octets are, of open types and of contents, where the walk now is.
         self.rule = rule
-        #: Why octets are a value of none of several types, and where that was asked first (`typed`).
-        self.judged: dict[tuple, tuple[str, tuple[str, bool] | None]] = {}
+        #: Why a value is one of none of several types, and where that was asked first (`typed`), with the value.
+        self.judged: dict[tuple, tuple[str, tuple[str, bool] | None, object]] = {}
         #: Whether a value meets an inner type constraint, with the value, which is kept from being
         #: another's place while its place stands for it here (`parts_meet`).
         self.met: dict[tuple, tuple[object, bool | None]] = {}
@@ -387,8 +389,10 @@ class _Walk:
         key = (id(kind), id(value), self.rule)
         if key not in self.forms:
             self.forms[key] = value, kind, _form(kind, value, self.rule)
-        own = self.forms[key][2]
-        return own is not None and own == _form(kind, want, written(self.rule))
+        own, rule = self.forms[key][2], written(self.rule)
+        if isinstance(value, Placed):
+            want = Placed(want, value.told, rule)
+        return own is not None and own == _form(kind, want, rule)
 
     def parts_meet(self, constraint, value, kind: Asn1Type) -> bool | None:
         """Whether the parts of `value`, a value of `kind`, or the value that its octets are an encoding of,
@@ -426,25 +430,27 @@ class _Walk:
                 if alt.name == chosen:
                     yield self.part(inner, held, alt.type)
             return
+        here = Enclosing(kind, value, None, self.rule)
         for comp in flat_components(kind.components):
             inner, there = said[comp.name]
             yield there is None or there == (comp.name in value)
             if comp.name in value:
-                yield self.part(inner, value[comp.name], comp.type)
+                yield self.part(inner, value[comp.name], comp.type, here)
             elif comp.has_default and inner is not None:
                 kept, self.rule = self.rule, written(self.rule)
                 try:
-                    yield self.part(inner, comp.default, comp.type)
+                    yield self.part(inner, comp.default, comp.type, here)
                 finally:
                     self.rule = kept
 
-    def part(self, inner, value, kind: Asn1Type) -> bool | None:
+    def part(self, inner, value, kind: Asn1Type, around: Enclosing | None = None) -> bool | None:
         """Whether `value`, a component or an element of the type `kind`, meets the constraint `inner` that
         an inner type constraint has for it. It applies to the type's extension root alone (50.11);
         that the value is one of the type at all is said elsewhere."""
         if inner is None:
             return True
         kind = resolve(kind)
+        value = self.told(kind, value, around)
         own = getattr(kind, "constraint", None)
         if own is not None and self.admits(_c.without_extension(own), value, kind) is False:
             return False
@@ -455,8 +461,29 @@ class _Walk:
         found = self.found(lambda: self.check(kind, value, "", None))
         return not found or (False if any(sure for _said, sure in found) else None)
 
+    def told(self, kind: Asn1Type, value, around: Enclosing | None):
+        """An open type's `value` with the type that is told of it here: by PER and OER its octets are of that one, and
+        what a constraint on it names may be another."""
+        of = told_type(kind, around) if isinstance(kind, OpenType) else None
+        return value if of is None else Placed(value, of, self.rule)
+
     def is_of(self, of: Asn1Type, value) -> bool | None:
-        """Whether `value`, an open type's, is one of the type `of`."""
+        """Whether `value`, an open type's, is one of the type `of`. Of one that is told another type its encoding in
+        DER is asked, whose tags say which types it is of; its octets by another rule may be of any."""
+        if isinstance(value, Placed):
+            held = _inside(value.told, value.given, self.rule)
+            if held is None or value.told is of:
+                value = held or value.given
+            else:
+                try:
+                    octets = BER.encode(value.told, as_contained(value.told, held.value, self.rule))
+                except Asn1Error:  # a time that has no such text
+                    return self.is_one(of, held.value)
+                kept, self.rule = self.rule, BER
+                try:
+                    return self.is_of(of, octets)
+                finally:
+                    self.rule = kept
         if isinstance(value, Contained):
             return self.is_one(of, value.value)
         try:
@@ -525,7 +552,7 @@ class _Walk:
             else:
                 self.record(kind, value, path, around)
             if kind.constraint is not None and len(self.out) == found:
-                self.within(kind, value, path, "the value")
+                self.within(kind, self.told(kind, value, around), path, "the value")
         else:
             self.fail(path, f"{type(kind).__name__}: no value model in this checker")
         if getattr(kind, "table_values", None) is not None and len(self.out) == found:
@@ -838,7 +865,9 @@ class _Walk:
 
     def open_type(self, kind: OpenType, value, path: str, around: Enclosing | None) -> None:
         """X.681 §14: the value is the contained value's complete encoding, or that value itself, in
-        `Contained`, which its table must give a type (IF-4g)."""
+        `Contained`, which its table or its constraint must give a type (IF-4g). That it is of the type which a
+        constraint names is asked with the rest of that (`within`)."""
+        named = told_type(kind, None)  # by its constraint, whatever is around it (X.680 51.6)
         if not isinstance(value, Contained):
             if not isinstance(value, (bytes, bytearray)):
                 self.fail(
@@ -853,8 +882,11 @@ class _Walk:
                 except Asn1Error as exc:
                     self.fail(path, f"{kind.name}: the octets are not one complete encoding: {exc}")
                     return
-        elif kind.table is None or not kind.governing:
-            self.fail(path, f"{kind.name}: a Contained value needs a table to name its type")
+        elif (kind.table is None or not kind.governing) and named is None:
+            self.fail(
+                path,
+                f"{kind.name}: a Contained value needs a table or a constraint to name its type",
+            )
             return
         if kind.table is None:
             return
@@ -863,23 +895,20 @@ class _Walk:
         rows = self.rows(kind, kind.name, path, around) if kind.governing else kind.table.rows
         if rows is None:
             return
-        if isinstance(value, Contained):
+        if isinstance(value, Contained) and named is None:
             if not rows:
                 self.fail(
                     path, f"{kind.name}: a Contained value has its type from a row; none is here"
                 )
                 return
-        elif not rows or not kind.table.complete(kind.governing_fields):
-            return  # another object of the set may be meant, one that this version does not know
+        elif not isinstance(value, Contained) or told_type(kind, around) is named:
+            if not rows or not kind.table.complete(kind.governing_fields):
+                return  # another object of the set may be meant, one that this version does not know
         self.typed(kind, rows, value, path)
 
     def typed(self, kind: OpenType, rows, value, path: str) -> None:
         """An open type's value is of a type that one of `rows` has."""
-        types: list = []
-        for row in rows:
-            of = row.get(kind.field)
-            if of is not None and not any(of is one or of == one for one in types):
-                types.append(of)
+        types = [way.type for way in kind.table.types(rows, kind.field)]
         if not types:
             self.fail(
                 path,
@@ -887,7 +916,8 @@ class _Walk:
                 f"it can be there (X.682 10.6)",
             )
             return
-        if len(types) > 1 and isinstance(value, Contained):
+        held = isinstance(value, Contained)
+        if len(types) > 1 and held and told_type(kind, None) is None:
             self.fail(path, f"{kind.name}: a Contained value names no type: its rows have several")
             return
         if len(types) == 1:
@@ -895,7 +925,8 @@ class _Walk:
             return
         # Octets in octets, each of several types, are asked of each pair once: every type tried anew
         # for what every type outside it holds would be k^n times for n of them.
-        key = (id(kind), self.rule, bytes(value), *map(id, rows if kind.governing else ()))
+        whole = id(value) if held else bytes(value)
+        key = (id(kind), self.rule, whole, *map(id, rows if kind.governing else ()))
         if key not in self.judged:
             last, sure = None, True
             for of in types:
@@ -904,8 +935,8 @@ class _Walk:
                     last = None
                     break
                 last, sure = found[0][0], sure and any(one for _said, one in found)
-            self.judged[key] = path, None if last is None else (last, sure)
-        where, last = self.judged[key]
+            self.judged[key] = path, None if last is None else (last, sure), value
+        where, last, _whose_id = self.judged[key]
         if last is not None:
             self.fail(
                 path,
@@ -1009,8 +1040,11 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
             return value
         return _canon(kind.resolved(), value, depth + 1, around, rule)
     if isinstance(kind, OpenType):
-        value = value.given if isinstance(value, Placed) else value
-        told = told_type(kind, around)
+        told = None
+        if isinstance(value, Placed):
+            value, told = value[:2]
+        if told is None:
+            told = told_type(kind, around)
         if told is not None:
             inside = _inside(told, value, rule)
             if inside is not None:
