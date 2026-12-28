@@ -59,6 +59,7 @@ from unicode import (
     fusion_checks,
     greek_checks,
     lookup_checks,
+    nko_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -3007,6 +3008,10 @@ CHECKS = {
         hebrew_arabic_checks.thaana, differential=check_differential, order=check_uca_order
     ),
     "thaana-notices": thaana_notices.check,
+    "nko": partial(
+        hebrew_arabic_checks.nko, differential=check_differential, order=check_uca_order
+    ),
+    "nko-notices": nko_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

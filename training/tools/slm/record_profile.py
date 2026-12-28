@@ -32,6 +32,7 @@ from bcir.hosted.training.unicode_profiles import (
     ARABIC,
     SYRIAC,
     THAANA,
+    NKO,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

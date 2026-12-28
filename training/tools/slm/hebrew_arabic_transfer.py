@@ -1,4 +1,4 @@
-"""Replay the frozen RTL study through Arabic, Syriac or Thaana."""
+"""Replay the frozen RTL study through Arabic, Syriac, Thaana or NKo."""
 
 from __future__ import annotations
 
@@ -12,12 +12,13 @@ import torch
 from bcir.hosted.training.stages import _module_digest
 from slm import armenian_georgian_transfer as ag, cyrillic_transfer as ct, greek_transfer as gt
 from slm import record_profile as rp, transfer as t
-from unicode import hebrew_arabic_notices as notices, syriac_notices, thaana_notices
+from unicode import hebrew_arabic_notices as notices, nko_notices, syriac_notices, thaana_notices
 from unicode.lookup_checks import require
 
 PREVIOUS = "63fa00e7e2053f88187bd898a75c3e342c02e98e69c952056fd97e01a2bae039"
 ARABIC_MANIFEST = "f1808cbb37d8b52402418165870f846a74864f752764c75146e65a1f6e226635"
 SYRIAC_MANIFEST = "7e956a045a3a3cb01bde79927a744fa9ac3fa0405fd69e51250823f21e8bcb66"
+THAANA_MANIFEST = "17e92345e692d8dea99ded2af7e4b34a7202fbb6ed4cc60b056e501b4bfaa6db"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -48,12 +49,14 @@ def compare_control(archive, dest, receipt, *, panels, folders, expected):
     return total
 
 
-def run(studies, out, repo, *, syriac=False, thaana=False):
+def run(studies, out, repo, *, syriac=False, thaana=False, nko=False):
     extensions = []
-    if syriac or thaana:
+    if syriac or thaana or nko:
         extensions.append((rp.SYRIAC, "Syriac", "Syrc", syriac_notices.PANELS))
-    if thaana:
+    if thaana or nko:
         extensions.append((rp.THAANA, "Thaana", "Thaa", thaana_notices.PANELS))
+    if nko:
+        extensions.append((rp.NKO, "NKo", "Nkoo", nko_notices.PANELS))
     stages = STAGES + tuple(ext[0] for ext in extensions)
     panels = PANELS + tuple(ext[1] for ext in extensions)
     scripts = SCRIPTS + tuple(ext[2] for ext in extensions)
@@ -72,9 +75,12 @@ def run(studies, out, repo, *, syriac=False, thaana=False):
     if extensions:
         arabic = studies / "bcir-uc9-hebrew-arabic"
         ct.check_archive(arabic, ARABIC_MANIFEST)
-    if thaana:
+    if thaana or nko:
         syriac_archive = studies / "bcir-uc9-syriac"
         ct.check_archive(syriac_archive, SYRIAC_MANIFEST)
+    if nko:
+        thaana_archive = studies / "bcir-uc9-thaana"
+        ct.check_archive(thaana_archive, THAANA_MANIFEST)
     reader = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     out.mkdir(parents=True, exist_ok=False)
     report = dict(
@@ -87,8 +93,10 @@ def run(studies, out, repo, *, syriac=False, thaana=False):
     )
     if extensions:
         report["arabic_manifest"] = ARABIC_MANIFEST
-    if thaana:
+    if thaana or nko:
         report["syriac_manifest"] = SYRIAC_MANIFEST
+    if nko:
+        report["thaana_manifest"] = THAANA_MANIFEST
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for index, spec in enumerate(stages):
@@ -111,7 +119,7 @@ def run(studies, out, repo, *, syriac=False, thaana=False):
                     folders=(*folders, "hebrew", "arabic"),
                     expected=5764,
                 )
-            if thaana and spec != rp.THAANA:
+            if (thaana or nko) and spec in (*STAGES, rp.SYRIAC):
                 receipt["syriac_control"] = compare_control(
                     syriac_archive / "results",
                     dest,
@@ -119,6 +127,15 @@ def run(studies, out, repo, *, syriac=False, thaana=False):
                     panels=(*PANELS, "Syriac"),
                     folders=(*folders, "hebrew", "arabic", "syriac"),
                     expected=6393,
+                )
+            if nko and spec != rp.NKO:
+                receipt["thaana_control"] = compare_control(
+                    thaana_archive / "results",
+                    dest,
+                    receipt,
+                    panels=(*PANELS, "Syriac", "Thaana"),
+                    folders=(*folders, "hebrew", "arabic", "syriac", "thaana"),
+                    expected=7022,
                 )
             receipt["probes"] = probes
             if spec in ag.STAGES:
@@ -169,5 +186,6 @@ if __name__ == "__main__":
     profile.add_argument(
         "--thaana", action="store_true", help="compare all eight controls and add Thaana"
     )
+    profile.add_argument("--nko", action="store_true", help="compare all nine controls and add NKo")
     args = parser.parse_args()
-    run(args.studies, args.out, args.repo, syriac=args.syriac, thaana=args.thaana)
+    run(args.studies, args.out, args.repo, syriac=args.syriac, thaana=args.thaana, nko=args.nko)

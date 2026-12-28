@@ -19,7 +19,7 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
         count=spec.count,
         decompositions=norm,
         cyrillic=True,
-        arabic=spec in (rp.ARABIC, rp.SYRIAC, rp.THAANA),
+        arabic=spec in (rp.ARABIC, rp.SYRIAC, rp.THAANA, rp.NKO),
     )
     order(snap.catalog, list(by_cp.values()), source.collator, primaries=primary, ignorables=zero)
     require(
@@ -35,6 +35,7 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
         rp.ARABIC: ("Arab", {"Arab": 1382, "Zyyy": 10, "Zinh": 12}),
         rp.SYRIAC: ("Syrc", {"Syrc": 88}),
         rp.THAANA: ("Thaa", {"Thaa": 50}),
+        rp.NKO: ("Nkoo", {"Nkoo": 62}),
     }[spec]
     require(Counter(by_cp[cp]["script"] for cp in added) == expected, "block and script coverage")
     selected = relational.resolve_selection(snap.catalog, ["script=" + script])
@@ -325,3 +326,115 @@ def thaana(directory, differential, order):
         refuse(source.idna.to_ascii, bad + ".mv", options, verify_dns_length=True)
     _pages(directory, snap, 1107)
     checks.reject_relabel(directory, snap, rp.SYRIAC)
+
+
+def nko(directory, differential, order):
+    marked = "ߞ\u07eb\u07f2ߏ"
+    canonical = "ߞ\u07f2\u07ebߏ"
+    source, snap, rows, segmenter = _stage(
+        directory,
+        rp.NKO,
+        (5710, 2243, 448, 3961, 12251, 127327, 699064),
+        differential,
+        order,
+        (marked, canonical, "ߒߞߏ (BC17) ߁߂", "ߞ߽ߊ", "ߞߺߊ", "߀߁߂߃߄߅߆߇߈߉", "߁߂߃.߄", "ߊߴߊߵ"),
+        (
+            ("collate", marked, "ߞߏ", canonical),
+            ("security", "߀", "O", "clear"),
+            ("idna", "ߒߞߏ.example", "ߒa.example", "xn--qsbf0b.example"),
+        ),
+    )
+    letters = range(0x7CA, 0x7EB)
+    signs = (*range(0x7EB, 0x7F4), 0x7FD)
+    assigned = {cp for cp, row in rows.items() if row["script"] == "Nkoo"}
+    require(
+        assigned == set(range(0x7C0, 0x800)) - {0x7FB, 0x7FC}
+        and not checks.outside(g.records.NKO_BLOCKS, "Nkoo")
+        and Counter(rows[cp]["bidi_class"] for cp in assigned) == {"R": 48, "NSM": 10, "ON": 4},
+        "NKo assignment and bidi classes",
+    )
+    engine = source.security
+    display = engine.display
+    # NKo decimal digits are strong R. Source order and numeric value
+    # survive the visual permutation. The word is a single numeric run.
+    digits = "߀߁߂߃߄߅߆߇߈߉"
+    for value, char in enumerate(digits):
+        r = rows[ord(char)]
+        require(
+            (r["general_category"], r["bidi_class"], r["numeric_num"], r["numeric_den"])
+            == ("Nd", "R", value, 1),
+            "NKo digit value",
+        )
+    line = display.line(digits)
+    require(
+        line.visual == digits[::-1]
+        and line.spans == tuple((i, i + 2) for i in range(18, -1, -2))
+        and display.line("ߒߞߏ (BC17) ߁߂").visual == "߂߁ (BC17) ߏߞߒ"
+        and list(segmenter.boundaries([digits], kind="word")) == [(0, 0), (10, 20)]
+        and list(segmenter.boundaries([digits], kind="grapheme"))
+        == [(i, 2 * i) for i in range(11)],
+        "NKo digit order",
+    )
+    # Every base is dual joining. Tone marks, dots and dantayalan are
+    # transparent to joining and attach to the preceding letter under GB9.
+    for sign in signs:
+        r = rows[sign]
+        require(
+            (r["general_category"], r["bidi_class"], r["ccc"])
+            == ("Mn", "NSM", 220 if sign in (0x7F2, 0x7FD) else 230),
+            "NKo nonspacing sign",
+        )
+        for cp in letters:
+            pair = chr(cp) + chr(sign)
+            text = pair + "ߊ"
+            require(
+                display.forms(text) == ("initial", None, "final")
+                and display.line(text).visual == "ߊ" + pair,
+                "NKo transparent joining",
+            )
+            raw = text.encode()
+            for split in range(len(raw) + 1):
+                chunks = (raw[:split], raw[split:])
+                require(
+                    list(segmenter.utf8_boundaries(chunks, kind="grapheme"))
+                    == [(0, 0), (2, 4), (3, 6)]
+                    and list(segmenter.utf8_boundaries(chunks, kind="word")) == [(0, 0), (3, 6)],
+                    "NKo mark split",
+                )
+    require(
+        display.forms("ߒߞߏ") == ("initial", "medial", "final")
+        and display.forms("ߞߺߊ") == display.forms("ߞ\u200dߊ") == ("initial", None, "final")
+        and display.forms("ߞ߁ߊ") == display.forms("ߞ\u200cߊ") == ("isolated", None, "isolated"),
+        "NKo lajanyalan and joining controls",
+    )
+    require(
+        rp.nfc_lf(marked) == canonical
+        and display.line(marked).spans == ((6, 8), (0, 2), (2, 4), (4, 6))
+        and tuple(rp.raw_alignment(marked)) == (((0, 2),), ((4, 6),), ((2, 4),), ((6, 8),)),
+        "NKo logical, visual and NFC origins",
+    )
+    require(
+        engine.confusable("߀", "O")
+        and engine.confusable("ߴ", "ߵ")
+        and not engine.confusable("ߞ߫", "ߞ߬"),
+        "NKo confusables",
+    )
+    refuse(engine.check_identifier, "ߒߞߏ")
+    options = Options(
+        use_std3_ascii_rules=True, check_hyphens=True, check_bidi=True, check_joiners=True
+    )
+    for label, ace in (
+        ("ߒߞߏ", "xn--qsbf0b"),
+        ("߁߂߃", "xn--csbcd"),
+        (marked, "xn--qsb3a1b1a"),
+        ("ߞ\u200cߊ", "xn--lsb3b405j"),
+    ):
+        require(
+            source.idna.to_ascii(label, options, verify_dns_length=True) == ace
+            and source.idna.to_unicode(ace, options) == (rp.nfc_lf(label), False),
+            "NKo IDNA round trip",
+        )
+    for bad in ("\u07ebߞ", "ߞa", "ߞ1١", "ߞ\u200dߊ", "߁\u200cߊ"):
+        refuse(source.idna.to_ascii, bad, options, verify_dns_length=True)
+    _pages(directory, snap, 1169)
+    checks.reject_relabel(directory, snap, rp.THAANA)

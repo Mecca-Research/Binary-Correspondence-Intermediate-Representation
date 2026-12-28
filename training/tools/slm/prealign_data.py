@@ -203,6 +203,11 @@ RTL_PINS = {
         "aa69c7317a9249d831df0208e85c5e2c7896ca1ea0e23bb9134b99941e9ffd15",
         "abcddc385cb31bd5fc84d37233ab215f536066f928cda3cc363e304a507c7be1",
     ),
+    "Nkoo": Pins(
+        "39088141b4cbf17d2931e25115a88fc2d7da050193df97ead2b54118531fd348",
+        "bb08537174cf4801d2e129a3b8d1666781c373cc6bba9df1cec225387a1905ed",
+        "3b55aef7f65fac1274aa1dac8f2104c3ccab786395e81af377ddea7f327cdf33",
+    ),
 }
 
 

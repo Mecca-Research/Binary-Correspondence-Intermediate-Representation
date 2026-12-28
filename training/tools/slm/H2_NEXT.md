@@ -11,7 +11,8 @@ offline changes with fixed weights. The [Cyrillic replay](UC9_CYRILLIC.md)
 adds mixed-script controls. [Armenian and Georgian](UC9_ARMENIAN_GEORGIAN.md)
 extend the comparison. [Hebrew and Arabic](UC9_HEBREW_ARABIC.md) add
 two more. [Syriac](UC9_SYRIAC.md) adds an eighth. [Thaana](UC9_THAANA.md)
-adds a ninth. Preserve all nine profiles and the original reader for UC-9 NKo.
+adds a ninth and [NKo](UC9_NKO.md) a tenth. Preserve all ten profiles
+and the original reader for UC-9 Devanagari.
 The [Armenian reader diagnostic](UC9_ARMENIAN_GEORGIAN.md#why-the-reader-abstained)
 isolated two abstentions on one place name. In the next reader study,
 vary overlap between subject and relation independently of relevance.

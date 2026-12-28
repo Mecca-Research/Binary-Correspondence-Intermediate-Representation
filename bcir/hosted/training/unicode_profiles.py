@@ -84,7 +84,15 @@ THAANA = Repertoire(
     5203,
 )
 
-REPERTOIRES = (LATIN, GREEK, CYRILLIC, ARMENIAN, GEORGIAN, HEBREW, ARABIC, SYRIAC, THAANA)
+NKO = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-v1",
+    "9b746060ac783b17291b117b9e6423c44f75a51f25b6e7001f95c25ec2fd67e7",
+    "a7b1990009e2b3477857155280aa5e06b36da924f7cfe510eff48e3ad4d0b4f6",
+    "fd80b45511dcf5c4277caca3be29bf4622068b68fd3d934e71f960c3c5945d83",
+    5265,
+)
+
+REPERTOIRES = (LATIN, GREEK, CYRILLIC, ARMENIAN, GEORGIAN, HEBREW, ARABIC, SYRIAC, THAANA, NKO)
 
 
 def pinned(digest: str) -> Repertoire:

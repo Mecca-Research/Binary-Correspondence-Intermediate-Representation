@@ -264,6 +264,10 @@ if answer.status == "ambiguous":
   logical text. The display permutation and mirrored glyphs never
   replace the captured bytes. [Thaana notices](thaana_notices.py) keep
   short and long vowels distinct. Omitting sukun changes the search key.
+  [NKo notices](nko_notices.py) match canonically reordered marks while
+  retaining the original byte span. A missing tone, reversed digits or
+  ASCII substitutes change the key. U+07F8 separates terms and U+07F9
+  ends a segment before whitespace.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

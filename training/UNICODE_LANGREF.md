@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Thaana
+# Unicode database reference — UC-1a through UC-9 NKo
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1337,6 +1337,38 @@ identifier or DNS label. The strict IDNA conversion of `ދިވެހި.mv` is
 `xn--hqbpi0jcw.mv`. The [Thaana study](tools/slm/UC9_THAANA.md) checks
 literal vowel length and sukun in two revisions of captured notices.
 
+## 14.8 UC-9 NKo
+
+| Additional block | Records |
+|---|---:|
+| NKo | 62 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-v1`
+for `g-9b746060ac783b17`. The NKo block is U+07C0–U+07FF. The script
+code is Nkoo. U+07FB and U+07FC are unassigned. The catalog has 5,265
+records in global scalar order. The two DER tables contain 4,096 and
+1,169 records in 699,064 bytes total.
+
+The ten decimal digits U+07C0–U+07C9 have bidi class R. A run of digits
+forms one word with one grapheme per digit. Display reverses the run
+and carries each two-byte span along with its digit. Lookup, numeric
+values and citations use logical order. The [NKo notices](tools/unicode/nko_notices.py)
+reject both reversed digits and substitutions with ASCII digits.
+
+The 33 letters U+07CA–U+07EA are dual joining. The ten nonspacing signs
+U+07EB–U+07F3 and U+07FD are transparent to joining and attach under
+GB9. U+07FA LAJANYALAN joins across letters. U+200C breaks joining.
+In the source sequence U+07DE U+07EB U+07F2 U+07CF, NFC places the
+nasalization mark (class 220) before the high tone (class 230). The
+normalized scalars point back to bytes [0, 2), [4, 6), [2, 4), [6, 8).
+RTL display of the original moves the second grapheme to the front while
+preserving the first grapheme's source order.
+
+Strict IDNA converts `ߒߞߏ.example` to `xn--qsbf0b.example`. ContextJ permits
+U+200C between U+07DE and U+07CA. It rejects U+200D there. Identifier
+policy is separate and rejects this restricted script. The
+[NKo study](tools/slm/UC9_NKO.md) checks both revisions of each capture.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1415,5 +1447,7 @@ table pins and category projection replay. Use trusted local inputs.
 | syriac-notices | Timetable revisions, native stops, canonical marks, ambiguity, scoped denials and byte citations |
 | thaana | All assigned letters and signs, grapheme and UTF-8 splits, display origins, IDNA, feature pins and DER pages |
 | thaana-notices | Literal vowel length and sukun, changed facts, disambiguation, denied access and cited byte ranges |
+| nko | All assigned scalars, digit values and order, tone origins, joining, UTF-8 splits, IDNA, feature pins and DER pages |
+| nko-notices | Tone order, punctuation, literal digits, ambiguity, changed facts, access denials and cited bytes |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

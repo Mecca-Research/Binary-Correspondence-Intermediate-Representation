@@ -1,4 +1,4 @@
-"""Post-hoc Thaana diagnostic. Change only the lexical retrieval depth, keeping k=3 in the study."""
+"""Measure lexical depth for Thaana or NKo separately from the fixed k=3 study."""
 
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ from unicode.lookup_checks import require
 from unicode.rag_checks import ingest, reader
 
 
-def measure(model, service, captures, queries, epoch):
+def measure(model, service, captures, queries, epoch, depths=(3, 4)):
     facts = service.catalog.facts
     payloads = {cap.source: cap.raw for cap in captures}
     for case, (subject, relation, gold) in enumerate(queries):
         pair = rag.key(subject), rag.key(relation)
-        for depth in (3, 4):
+        for depth in depths:
             request, result, raw = service._retrieve(pair, "lexical", depth)
             ranked = [i for i, _ in result.matches]
             # Restrict even the tie diagnostic to the admitted rows.
@@ -57,19 +57,22 @@ def measure(model, service, captures, queries, epoch):
             )
 
 
-def run(studies, out):
+def run(studies, out, *, nko=False):
     torch.set_num_threads(1)
     model = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        for spec in (rp.LATIN, rp.THAANA):
+        language, target, depths = (
+            ("NKo", rp.NKO, (3, 4, 8)) if nko else ("Thaana", rp.THAANA, (3, 4))
+        )
+        for spec in (rp.LATIN, target):
             reg = sources.Registry(Path(tmp) / spec.profile)
             rows = []
             for epoch in (0, 1):
-                caps, queries = transfer.fixture("Thaana", epoch)
+                caps, queries = transfer.fixture(language, epoch)
                 pub = ingest(reg, caps, epoch + 1, spec.generation, first=epoch == 0)
                 service = reader(reg, pub, lambda at=epoch + 1: at)
-                rows.extend(measure(model, service, caps, queries, epoch))
+                rows.extend(measure(model, service, caps, queries, epoch, depths))
             report[spec.profile] = rows
     require(_module_digest(model) == gt.WEIGHTS, "changed reader")
     transfer.save(out, report)
@@ -79,5 +82,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("studies", type=Path, help="Modular-AI/BCIR Model Training")
     parser.add_argument("out", type=Path)
+    parser.add_argument("--nko", action="store_true", help="Measure k=3, 4 and 8 for the NKo panel")
     args = parser.parse_args()
-    run(args.studies, args.out)
+    run(args.studies, args.out, nko=args.nko)
