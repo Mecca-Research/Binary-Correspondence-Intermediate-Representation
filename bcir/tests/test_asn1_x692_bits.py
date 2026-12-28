@@ -22,6 +22,7 @@ _TABLES = (
     rows.STRINGS,
     rows.WHOLES,
     rows.TYPES,
+    rows.OPENED,
 )
 
 

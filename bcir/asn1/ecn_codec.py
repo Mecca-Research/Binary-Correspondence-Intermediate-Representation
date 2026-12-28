@@ -207,14 +207,15 @@ def forget(way: Way) -> None:
 
 class _Run:
     """What is known in the middle of a message: the elements that references may mean, for each structure around, and
-    the operations that are at work."""
+    the operations that are at work. `around` is the run that this one is a complete encoding in."""
 
-    def __init__(self, outer: Spot, unit: int):
+    def __init__(self, outer: Spot, unit: int, around: _Run | None = None):
         self.env: dict[object, dict[Want, Spot]] = {}
         #: How many elements there were, the whole encoding, and the unit that #OUTER fills it up to.
         self.count, self.outer, self.unit = 0, outer, unit
-        self.tries = 0
-        self._open: set[Op] = set()
+        #: How many encodings were tried in the message, and what is at work in it, the runs around this one counted.
+        self.tries: list[int] = [0] if around is None else around.tries
+        self._open: set[Op] = set() if around is None else around._open
 
     def note(self, number: int, pos: int, way: Way) -> tuple[Spot, bool]:
         """The element that begins at `pos`, and whether something refers to it."""
@@ -237,8 +238,8 @@ class _Run:
             self._open.discard(op)
 
     def attempt(self, op: Op) -> None:
-        self.tries += 1
-        if self.tries > MAX_TRIES:
+        self.tries[0] += 1
+        if self.tries[0] > MAX_TRIES:
             raise EcnError(
                 f"{op.name}: more than {MAX_TRIES} encodings are tried: a bound of BCIR's own"
             )
@@ -249,8 +250,17 @@ class Writer(_Run):
     the element, and `shifts` how many bits it had before the values that lean to the right. `names` gives the numbers,
     and `made` has the encodings within this one that are complete by themselves: both last for all times."""
 
-    def __init__(self, known: dict, shifts: dict, start: int, unit: int, names: dict, made: dict):
-        super().__init__(Spot(-1, start, bounded=True), unit)
+    def __init__(
+        self,
+        known: dict,
+        shifts: dict,
+        start: int,
+        unit: int,
+        names: dict,
+        made: dict,
+        around: Writer | None = None,
+    ):
+        super().__init__(Spot(-1, start, bounded=True), unit, around)
         self.known, self.said = known, {}
         self.shifts, self.moved = shifts, {}
         self.names, self.made = names, made
@@ -265,10 +275,22 @@ class Writer(_Run):
     def complain(self, text: str) -> None:
         self.complaints.append(EcnError(text))
 
+    def _named(self) -> int:
+        """The number of the next element, the same each time that the value is gone over."""
+        return self.names.setdefault((self._in, self._next), len(self.names))
+
+    def complete(self, whole: Whole, value) -> str:
+        """An encoding within this one that is complete by itself. The fields of this one are not in reach of it."""
+        number = self._named()
+        self._next += 1
+        if number not in self.made:
+            self.made[number] = whole.write(value, 0, self)
+        return self.made[number]
+
     def element(self, op: Op, value, pos: int, way: Way = ()) -> str:
         """The bits of `value` by `op`, which starts at `pos` or, aligned, behind it."""
         around = self._in, self._next
-        spot, wanted = self.note(self.names.setdefault(around, len(self.names)), pos, way)
+        spot, wanted = self.note(self._named(), pos, way)
         self._in, self._next = spot.number, 0
         try:
             return self._bits_of(op, value, pos, way, spot, wanted)
@@ -364,8 +386,15 @@ class Writer(_Run):
 class Reader(_Run):
     """The bits of a message from the position `start` on. `mirror` has the encoder read what it wrote itself (17.6)."""
 
-    def __init__(self, bits: str, start: int, unit: int, mirror: bool = False):
-        super().__init__(Spot(-1, start, start + len(bits)), unit)
+    def __init__(
+        self,
+        bits: str,
+        start: int,
+        unit: int,
+        mirror: bool = False,
+        around: Reader | None = None,
+    ):
+        super().__init__(Spot(-1, start, start + len(bits)), unit, around)
         self._bits, self._base, self.mirror = bits, start, mirror
         #: The bits as octets, by the bit of an octet that the first of them is.
         self._octets: dict[int, bytes] = {}
@@ -427,6 +456,10 @@ class Reader(_Run):
             return fn(*args)
         finally:
             self._bits, self._base, self._octets = held
+
+    def complete(self, whole: Whole, bits: str) -> tuple[object, int]:
+        """The value of an encoding within this one that is complete by itself, and how many of the bits it takes."""
+        return whole.read(bits, 0, self)
 
     def handle(self, shown: Shown, pos: int, end: int) -> int | None:
         """The number that a handle has where an element would start at `pos` (22.9); None behind the last bit."""
@@ -815,6 +848,8 @@ class Number(Box):
     def _read(self, run: Reader, at: int, end: int) -> tuple[int, int]:
         stop = self._extent(run, at, end)
         bits = self._inside(run, at, stop, lambda first, last: run.bits(first, last))
+        if not bits:
+            raise EcnError(f"{self.name}: a number stands in no bits")
         number = from_bits(bits[::-1] if self.backwards else bits, self.signed)
         self._least(len(to_bits(number, self.signed)), at, stop)
         return number, stop
@@ -839,9 +874,6 @@ class Tag(Number):
 
     def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
         return self._written(run, self.number, at, spot)
-
-    def _written(self, run: Writer, number: int, at: int, spot: Spot) -> str:
-        return super()._written(run, number, at, spot)
 
     def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
         number, stop = self._read(run, at, end)
@@ -895,7 +927,7 @@ class Blank(Box):
         elif stop - at < size and not (self.filled and self.fixed is not None):
             raise EcnError(f"{self.name}: its space of {stop - at} bits does not hold its pattern")
         self._least(size, at, stop)
-        if self.pads is not None:
+        if not self.filled:
             self._spare(run, stop - at - size)
         return self.value, stop
 
@@ -1061,7 +1093,8 @@ class Presence:
 class Member:
     """A component of a concatenation, or an alternative. `component` is the ASN.1 component that it is, `tag` the number
     of its first tag where the order is that of the tags, `shown` its handle where that tells it from the others, and
-    `whole` says that its operation has a value for the component's absence, too (22.1.3.3)."""
+    `whole` says that its operation has a value for the component's absence, too (22.1.3.3), and `mapped` that a set of
+    PER tells its presence."""
 
     name: str | None
     op: Op
@@ -1070,6 +1103,7 @@ class Member:
     tag: int | None = None
     shown: Shown | None = None
     whole: bool = False
+    mapped: bool = False
 
     @property
     def has_default(self) -> bool:
@@ -1178,6 +1212,10 @@ class Concatenation(Around):
         else:
             for i, member in self._sequence():
                 found[i], at = self._read(run, member, at, end, further(way, i))
+        return self._with_defaults(found), at
+
+    def _with_defaults(self, found: dict) -> dict:
+        """The value of the components that were there, by their numbers, with the DEFAULTs of the others."""
         out = {}
         for i, member in enumerate(self.members):
             value = found.get(i, MISSING)
@@ -1185,7 +1223,7 @@ class Concatenation(Around):
                 value = member.component.default
             if value is not MISSING:
                 out[member.name] = value
-        return out, at
+        return out
 
     def _read(
         self, run: Reader, member: Member, pos: int, end: int, way: Way
@@ -1275,8 +1313,8 @@ class Concatenation(Around):
             one, other = given.get(member.name, MISSING), read.get(member.name, MISSING)
             if one is MISSING:
                 # An auxiliary field is given by nobody. What may be absent is, or is at its DEFAULT.
-                auxiliary = (
-                    member.component is None and member.optional is None and not member.whole
+                auxiliary = member.component is None and not (
+                    member.optional or member.whole or member.mapped
                 )
                 if not (other is MISSING or auxiliary or member.is_default(other)):
                     return False
@@ -1304,15 +1342,19 @@ class Alternatives(Placed):
         return out
 
     def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+        i, inner = self._chosen_of(value)
+        if self.by.by != HANDLE:
+            run.say(self.by, self._index().index(i), self.name)
+        op = self.members[i].op
+        return _within(self, run, way, spot, self._chosen, run, op, inner, at, i)
+
+    def _chosen_of(self, value) -> tuple[int, object]:
+        """The number of the alternative that a value has, and its value."""
         name, inner = choice_parts(self, value)
         for i, member in enumerate(self.members):
             if member.name == name:
-                break
-        else:
-            raise EcnError(f"{self.name} has no alternative {name!a}")
-        if self.by.by != HANDLE:
-            run.say(self.by, self._index().index(i), self.name)
-        return _within(self, run, way, spot, self._chosen, run, member.op, inner, at, i)
+                return i, inner
+        raise EcnError(f"{self.name} has no alternative {name!a}")
 
     def _chosen(self, way: Way, run: Writer, op: Op, value, at: int, i: int) -> str:
         return run.element(op, value, at, further(way, i))
@@ -1743,10 +1785,10 @@ class Whole:
     outer: Outer = field(default_factory=Outer)
     strict: bool = False
 
-    def write(self, value, start: int = 0) -> str:
+    def write(self, value, start: int = 0, around: Writer | None = None) -> str:
         known, shifts, names, made = {}, {}, {}, {}
         for _ in range(MAX_TURNS):
-            run = Writer(known, shifts, start, self.outer.unit, names, made)
+            run = Writer(known, shifts, start, self.outer.unit, names, made, around)
             bits = run.element(self.op, value, start)
             run.ended(run.outer, start + len(bits), self.op.name)
             if run.said == known and run.moved == shifts:
@@ -1769,12 +1811,12 @@ class Whole:
                 )
             out = turned_over(out, unit, self.outer.reversal)
         if run.doubt or (padding and run.outer.closed is not None):
-            self._comes_back(value, out, start)
+            self._comes_back(value, out, start, around)
         return out
 
-    def _comes_back(self, value, bits: str, start: int) -> None:
+    def _comes_back(self, value, bits: str, start: int, around: Writer | None) -> None:
         try:
-            read = self._read(bits, start, True)[0]
+            read = self._read(bits, start, True, around)[0]
         except Asn1Error as error:
             raise EcnError(
                 f"{self.op.name}: the encoding does not tell the value: {error}"
@@ -1782,17 +1824,17 @@ class Whole:
         if not self.op.same(value, read):
             raise EcnError(f"{self.op.name}: the encoding does not tell the value from another one")
 
-    def read(self, bits: str, start: int = 0) -> tuple[object, int]:
+    def read(self, bits: str, start: int = 0, around: Reader | None = None) -> tuple[object, int]:
         """The value that the bits begin with, and how many of them it takes."""
-        return self._read(bits, start, False)
+        return self._read(bits, start, around is not None and around.mirror, around)
 
-    def _read(self, bits: str, start: int, mirror: bool) -> tuple[object, int]:
+    def _read(self, bits: str, start: int, mirror: bool, around: _Run | None) -> tuple[object, int]:
         unit, end = self.outer.unit, start + len(bits)
         if self.outer.reversal:
             if len(bits) % unit:
                 raise EcnError(f"{len(bits)} bits are no whole number of units (X.692 22.12.3.1)")
             bits = turned_over(bits, unit, self.outer.reversal)
-        run = Reader(bits, start, unit, mirror)
+        run = Reader(bits, start, unit, mirror, around)
         value, pos = run.element(self.op, start, end)
         stop = pos + -pos % unit
         if self.strict and pos == start:

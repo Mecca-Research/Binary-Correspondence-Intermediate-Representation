@@ -2,10 +2,14 @@
 
 The seven sets say what X.691 and X.690 say of the ASN.1 type that a structure comes from. Where one of them encodes a
 place and all that is beneath it, one operation does so with BCIR's own encoder and decoder of those rules (`per`,
-`schema`): `PerLeaf`, `BerLeaf`.
+`schema`, `cer`): `PerLeaf`, `BerLeaf`, `CerLeaf`. Where another object encodes a part of what PER has around it, or a
+reference leads to one, `PerParts`, `PerChoice` and `PerList` write and read what X.691 says of the constructor alone,
+with the same functions, and have the parts from their own operations. BER, CER and DER have a length before all that is
+in a constructor, and are refused there by name.
 
 Values are those of the rules of text (`schema.TEXT`): an open type's, and a string's that contains a value, are octets
-of BER whatever rule the message has.
+of BER whatever rule the message has. Those that are no encoding of the type that is told are refused, to write and to
+read, for what they stand for could not be said in BER; where nothing tells the type they are the message's own.
 
 A structure that no type generated has none to ask. 18.2.3 has a set applied to it all the same, "to specify the
 corresponding encodings": `Corresponding` makes the type that its classes are named after. Refused by name, since the
@@ -17,19 +21,36 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import per
+from . import cer, per
 from .codec import Strictness
 from .constraints import Size, ValueRange
-from .ecn_codec import Op, Reader, Spot, Way, Writer
+from .der import require_der
+from .ecn_codec import (
+    MISSING,
+    Alternatives,
+    Concatenation,
+    Member,
+    Op,
+    Reader,
+    Repetition,
+    Spot,
+    Way,
+    Whole,
+    Writer,
+    _within,
+    forget,
+    further,
+)
 from .ecn_generated import _CLASS_OF, _PDV_UNIVERSAL
 from .ecn_notation import EcnError, Range
-from .ecn_transforms import bits_of
+from .ecn_transforms import bits_of, octets_of
 from .pdv import _BY_UNIVERSAL
 from .per import BitReader, BitWriter, PerRules, PerVariant
 from .schema import (
     BER,
     DER,
     TEXT,
+    Carrier,
     Choice,
     Component,
     OpenType,
@@ -41,14 +62,18 @@ from .schema import (
     SetOf,
     _apply_tag,
     _strip_tag,
+    additions_violation,
     as_contained,
     as_octets,
     finished,
     flat_components,
+    require_components,
+    require_items,
     resolve,
+    unknown_components,
 )
 from .tags import Universal
-from .tlv import decode_tlv, encode_tlv
+from .tlv import Asn1Error, Tlv, decode_tlv, encode_tlv
 
 #: The variant and the rules of each set of PER.
 PER = {
@@ -200,11 +225,45 @@ class Leaf(Op):
             return self.opened.decode(run, pos, end, way, spot)
         return self._read(run, pos, end)
 
+    def _shown(self, value, rule: Carrier):
+        """A value that a decoder of `rule` gave, a whole message, with the octets of BER in it."""
+        value = _contained(self.name, self.kind, finished(self.kind, value, rule), rule)
+        return as_octets(self.kind, value, TEXT)
+
     def same(self, given, read) -> bool:
         """Two values are one exactly when their DER is one."""
         if self.opened is not None:
             return self.opened.same(given, read)
         return DER.encode(self.kind, given) == DER.encode(self.kind, read)
+
+
+class _Unreadable(Exception):
+    """What a value has in it is no encoding of what the type says is there."""
+
+
+def _strictly(rule: Carrier | None) -> Carrier | None:
+    """`rule`, whose refusal of what is contained nobody takes for another way to have it."""
+    if rule is None:
+        return None
+
+    def decode(kind, data: bytes):
+        try:
+            return rule.decode(kind, data)
+        except Asn1Error as error:
+            raise _Unreadable(f"{getattr(kind, 'name', kind)}: {error}") from None
+
+    return rule._replace(decode=decode, contents=_strictly(rule.contents))
+
+
+def _contained(name: str, kind, value, rule: Carrier):
+    """`value` with what it contains as `Contained`, which it has in the octets of `rule`. The octets of an open type stay
+    where nothing tells the type: they are those of the message's own rule, to read and to write."""
+    try:
+        return as_contained(kind, value, _strictly(rule))
+    except _Unreadable as error:
+        raise EcnError(
+            f"{name}: what it contains is no encoding by {rule.name} of {error}"
+        ) from None
 
 
 class View(BitReader):
@@ -243,7 +302,7 @@ class PerLeaf(Leaf):
 
     def _written(self, value, pos: int) -> str:
         if self.holds:
-            value = as_contained(self.kind, value, TEXT)
+            value = _contained(self.name, self.kind, value, TEXT)
         writer, lead = BitWriter(self.variant), pos % 8
         writer.bits = [0] * lead
         per._encode(writer, self.kind, value, self.rules)
@@ -253,43 +312,359 @@ class PerLeaf(Leaf):
         reader = View(run, pos, end, self.variant)
         value = per._decode(reader, self.kind, self.rules)
         if self.holds:
-            rule = per.carrier(self.variant, self.rules)
-            value = as_contained(self.kind, finished(self.kind, value, rule), rule)
-            value = as_octets(self.kind, value, TEXT)
+            value = self._shown(value, per.carrier(self.variant, self.rules))
         return value, reader.pos
 
 
 @dataclass(eq=False)
 class BerLeaf(Leaf):
-    """`component` is the one of a SEQUENCE, a SET or a CHOICE that the value is for, whose tags are in its encoding."""
+    """BER and DER. `component` is the one of a SEQUENCE, a SET or a CHOICE that the value is for, whose tags are in its
+    encoding."""
 
     component: Component | None = None
     strict: bool = False
 
     def _written(self, value, pos: int) -> str:
-        tlv = self.kind.encode(value)
+        tlv = self._tree(value)
         if self.component is not None:
             tlv = _apply_tag(self.component, tlv)
-        return bits_of(encode_tlv(tlv))
+        return bits_of(self._octets(tlv))
 
     def _read(self, run: Reader, pos: int, end: int) -> tuple[object, int]:
-        from .der import require_der
-
         data, first = run.octets(pos)
         tlv, stop = decode_tlv(data, first)
         after = pos + 8 * (stop - first)
         if after > end:
             raise EcnError(f"{self.name}: its encoding is longer than what it stands in")
-        if self.strict:
-            require_der(tlv, schema=True)
         if self.component is not None:
             wanted = self.component.outer_tag()
             if wanted is not None and (tlv.tag.cls, tlv.tag.number) != (wanted.cls, wanted.number):
                 raise EcnError(f"{self.name}: {tlv.tag} stands where {wanted} is (X.690 8.1.2)")
-            tlv = _strip_tag(self.component, tlv)
+        return self._value(tlv), after
+
+    def _bare(self, tlv: Tlv) -> Tlv:
+        return tlv if self.component is None else _strip_tag(self.component, tlv)
+
+    def _tree(self, value) -> Tlv:
+        return self.kind.encode(value)
+
+    def _octets(self, tlv: Tlv) -> bytes:
+        return encode_tlv(tlv)
+
+    def _value(self, tlv: Tlv):
+        if self.strict:
+            require_der(tlv, schema=True)
         strictness = Strictness.DER if self.strict else Strictness.BER
-        value = self.kind.decode(tlv, strictness=strictness)
-        return finished(self.kind, value, BER) if self.holds else value, after
+        value = self.kind.decode(self._bare(tlv), strictness=strictness)
+        return finished(self.kind, value, BER) if self.holds else value
 
 
-__all__ = ["PER", "BerLeaf", "Corresponding", "Leaf", "PerLeaf", "holds_octets", "primitive_type"]
+@dataclass(eq=False)
+class CerLeaf(BerLeaf):
+    def _tree(self, value) -> Tlv:
+        return cer.tree(self.kind, _contained(self.name, self.kind, value, TEXT))
+
+    def _octets(self, tlv: Tlv) -> bytes:
+        return cer.octets(tlv)
+
+    def _value(self, tlv: Tlv):
+        cer.hold_lengths(tlv)
+        value = cer.value_of(self.kind, self._bare(tlv))
+        return self._shown(value, cer.CER) if self.holds else value
+
+
+# --- the constructors of PER, part by part ------------------------------------------------------------------------------
+
+
+def _coded(variant: PerVariant, pos: int, fn, *args) -> str:
+    """The bits that `fn(writer, *args)` writes from the position `pos` on."""
+    writer, lead = BitWriter(variant), pos % 8
+    writer.bits = [0] * lead
+    fn(writer, *args)
+    return _text(writer.bits[lead:])
+
+
+def _enclosed(writer: BitWriter, octets: bytes) -> None:
+    """An open type: the octets of a complete encoding, their number before them (X.691 11.2)."""
+
+    def emit(start: int, stop: int) -> None:
+        writer.align()
+        writer.put_octets(octets[start:stop])
+
+    per._encode_length_and_payload(writer, len(octets), 0, None, emit)
+
+
+def _from_enclosed(reader: BitReader) -> str:
+    """The bits of the encoding in an open type."""
+    chunks: list[bytes] = []
+
+    def consume(count: int) -> None:
+        reader.align()
+        chunks.append(reader.get_octets(count))
+
+    per._decode_length_and_payload(reader, 0, None, consume)
+    return bits_of(b"".join(chunks))
+
+
+@dataclass(eq=False)
+class Addition:
+    """An extension addition: the parts that it has, one or those of a version bracket, and the encoding that stands in
+    an open type for it (X.691 19.9)."""
+
+    parts: tuple[int, ...]
+    whole: Whole
+    bracket: bool = False
+
+
+class _Opened:
+    """What the constructors of PER have in common where another object encodes a part, or a reference leads to one."""
+
+    complete = True
+
+    def _put_enclosed(self, run: Writer, whole: Whole, value, pos: int) -> str:
+        return _coded(self.variant, pos, _enclosed, octets_of(run.complete(whole, value)))
+
+    def _take_enclosed(self, run: Reader, whole: Whole, bits: str, name: str):
+        value, used = run.complete(whole, bits)
+        if used < len(bits):
+            raise EcnError(
+                f"{name}: {(len(bits) - used) // 8} octets stand behind it in its open type (X.691 11.2)"
+            )
+        return value
+
+
+@dataclass(eq=False)
+class PerParts(_Opened, Concatenation):
+    """X.691 19 and 21: `root` are the parts of the extension root in the order of their encodings. The bitmap has a bit
+    for each that is `mapped`."""
+
+    kind: object = None
+    variant: PerVariant = PerVariant.UNALIGNED
+    rules: PerRules = PerRules.BASIC
+    root: tuple[int, ...] = ()
+    additions: tuple[Addition, ...] = ()
+
+    @property
+    def _mapped(self) -> list[int]:
+        return [i for i in self.root if self.members[i].mapped]
+
+    def _sent(self, i: int, value: dict) -> bool:
+        """X.691 19.5: whether an optional component is written."""
+        member = self.members[i]
+        if member.component is None:
+            return member.name in value
+        return per._supplied(member.component, value, self.rules, TEXT)
+
+    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+        value = {} if value is MISSING else require_components(self, value)
+        extra = unknown_components(self.members, value)
+        if extra:
+            raise EcnError(f"{self.name} has no component {extra[0]!a}")
+        violation = additions_violation(self.kind, value, rule=TEXT)
+        if violation:
+            raise EcnError(f"{self.name}: {violation}")
+        later = [any(self._sent(i, value) for i in one.parts) for one in self.additions]
+        sent = {i: self._sent(i, value) for i in self._mapped}
+        out = "1" if any(later) else "0" if self.kind.extensible else ""
+        out += _coded(self.variant, at + len(out), per._encode_presence, list(sent.values()))
+        for i in self.root:
+            member, inside = self.members[i], further(way, i)
+            if sent.get(i, True):
+                there = value.get(member.name, MISSING)
+                out += self._member(run, member, there, at + len(out), inside)
+            else:
+                forget(inside)
+        if any(later):
+            out += _coded(self.variant, at + len(out), per._encode_additions_present, later)
+        for one, there in zip(self.additions, later):
+            if there:
+                names = [self.members[i].name for i in one.parts]
+                part = (
+                    {n: value[n] for n in names if n in value} if one.bracket else value[names[0]]
+                )
+                out += self._put_enclosed(run, one.whole, part, at + len(out))
+        return out
+
+    def _parts_of(
+        self, way: Way, run: Reader, at: int, end: int, last: int | None
+    ) -> tuple[object, int]:
+        reader = View(run, at, end, self.variant)
+        extended = self.kind.extensible and reader.get_bit()
+        mapped, found = self._mapped, {}
+        there = dict(zip(mapped, per._decode_presence(reader, len(mapped), self.name)))
+        at = reader.pos
+        for i in self.root:
+            member, inside = self.members[i], further(way, i)
+            if there.get(i, True):
+                found[i], at = self._read(run, member, at, end, inside)
+                self._not_default(member, found[i], there.get(i, False))
+            else:
+                forget(inside)
+        later = False
+        if extended:
+            reader.pos = at
+            later = self._read_additions(run, reader, found)
+            at = reader.pos
+        out = self._with_defaults(found)
+        violation = additions_violation(self.kind, out, later, TEXT)
+        if violation:
+            raise EcnError(f"{self.name}: {violation}")
+        return out, at
+
+    def _not_default(self, member: Member, value, told: bool) -> None:
+        if told and self.rules is PerRules.CANONICAL and member.is_default(value):
+            raise EcnError(f"{member.op.name}: its DEFAULT is written (X.691 19.5)")
+
+    def _read_additions(self, run: Reader, reader: View, found: dict) -> bool:
+        """X.691 19.7 to 19.9: the additions there are, into `found`; whether one of a later version was there."""
+        flags = per._decode_additions_present(reader)
+        canonical = self.rules is PerRules.CANONICAL
+        if canonical and not any(flags):
+            raise EcnError(
+                f"{self.name}: the extension bit is set, and no addition is there (X.691 19.6)"
+            )
+        for number, flag in enumerate(flags):
+            if not flag:
+                continue
+            bits = _from_enclosed(reader)
+            if number >= len(self.additions):
+                continue
+            one = self.additions[number]
+            value = self._take_enclosed(run, one.whole, bits, self.name)
+            if not one.bracket:
+                i = one.parts[0]
+                found[i] = value
+                self._not_default(self.members[i], value, True)
+                continue
+            for i in one.parts:
+                if self.members[i].name in value:
+                    found[i] = value[self.members[i].name]
+            lacking = all(i not in found or self.members[i].is_default(found[i]) for i in one.parts)
+            if canonical and lacking:
+                raise EcnError(
+                    f"{self.name}: a version bracket without a component is there (X.691 19.5, 19.9)"
+                )
+        return any(flags[len(self.additions) :])
+
+
+@dataclass(eq=False)
+class PerChoice(_Opened, Alternatives):
+    """X.691 23: the alternatives of the `root` in the order of their numbers, and those that were added, each with the
+    encoding that stands in an open type."""
+
+    kind: object = None
+    variant: PerVariant = PerVariant.UNALIGNED
+    rules: PerRules = PerRules.BASIC
+    root: tuple[int, ...] = ()
+    additions: tuple[Addition, ...] = ()
+
+    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+        i, inner = self._chosen_of(value)
+        out = ""
+        if i in self.root:
+            out = "0" if self.kind.extensible else ""
+            most = len(self.root) - 1
+            if most:
+                index = self.root.index(i)
+                out += _coded(self.variant, at + len(out), per._encode_constrained, index, 0, most)
+            op = self.members[i].op
+            return out + _within(
+                self, run, way, spot, self._chosen, run, op, inner, at + len(out), i
+            )
+        number = next(n for n, one in enumerate(self.additions) if one.parts == (i,))
+        out = "1" + _coded(self.variant, at + 1, per._encode_normally_small, number)
+        return out + self._put_enclosed(run, self.additions[number].whole, inner, at + len(out))
+
+    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+        reader = View(run, at, end, self.variant)
+        if self.kind.extensible and reader.get_bit():
+            number = per._decode_normally_small(reader)
+            bits = _from_enclosed(reader)
+            if number >= len(self.additions):
+                raise EcnError(
+                    f"{self.name}: the alternative {number} of a later version is not known"
+                )
+            one = self.additions[number]
+            value = self._take_enclosed(run, one.whole, bits, self.name)
+            return (self.members[one.parts[0]].name, value), reader.pos
+        index, most = 0, len(self.root) - 1
+        if most:
+            index = per._decode_constrained(reader, 0, most)
+        i = self.root[index]
+        member = self.members[i]
+        value, after = _within(self, run, way, spot, self._read, run, member.op, reader.pos, end, i)
+        return (member.name, value), after
+
+
+@dataclass(eq=False)
+class PerList(_Opened, Repetition):
+    """X.691 20: the number of the elements before them, unless the type fixes it."""
+
+    kind: object = None
+    variant: PerVariant = PerVariant.UNALIGNED
+    rules: PerRules = PerRules.BASIC
+
+    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+        items = require_items(self, value)
+        lower, upper, extensible = per._size_bounds(self.kind)
+        inside, base = further(way, 0), at - at % 8
+
+        def emit(writer: BitWriter, start: int, stop: int) -> None:
+            for item in items[start:stop]:
+                forget(inside)
+                bits = run.element(self.op, item, base + len(writer.bits), inside)
+                writer.bits.extend(map(int, bits))
+
+        def fill(writer: BitWriter) -> None:
+            low, high = lower, upper
+            if per._size_extension_bit(writer, self.kind, len(items), extensible):
+                low, high = 0, None
+            if low == high and high < per._64K:
+                emit(writer, 0, len(items))
+                return
+            per._encode_length_and_payload(
+                writer, len(items), low, high, lambda start, stop: emit(writer, start, stop)
+            )
+
+        out = _coded(self.variant, at, fill)
+        forget(inside)
+        return out
+
+    def _parts_of(
+        self, way: Way, run: Reader, at: int, end: int, last: int | None
+    ) -> tuple[object, int]:
+        reader, inside, out = View(run, at, end, self.variant), further(way, 0), []
+        lower, upper, extensible = per._size_bounds(self.kind)
+        extended = bool(extensible and reader.get_bit())
+        if extended:
+            lower, upper = 0, None
+
+        def consume(count: int) -> None:
+            for _ in range(count):
+                forget(inside)
+                value, reader.pos = run.element(self.op, reader.pos, end, inside)
+                out.append(value)
+
+        if lower == upper and upper < per._64K:
+            consume(upper)
+        else:
+            per._decode_length_and_payload(reader, lower, upper, consume)
+            per._size_verdict(self.kind, len(out), extended, "component(s)")
+        forget(inside)
+        return out, reader.pos
+
+
+__all__ = [
+    "PER",
+    "Addition",
+    "BerLeaf",
+    "CerLeaf",
+    "Corresponding",
+    "Leaf",
+    "PerChoice",
+    "PerLeaf",
+    "PerList",
+    "PerParts",
+    "holds_octets",
+    "primitive_type",
+]

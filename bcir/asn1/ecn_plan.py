@@ -14,7 +14,20 @@ encoding of a list meets, handles that are not exhibited or not told apart (13.2
 from __future__ import annotations
 
 from .codec import NULL
-from .ecn_builtin import PER, BerLeaf, Corresponding, Leaf, PerLeaf, holds_octets, primitive_type
+from .ecn_builtin import (
+    PER,
+    Addition,
+    BerLeaf,
+    CerLeaf,
+    Corresponding,
+    Leaf,
+    PerChoice,
+    PerLeaf,
+    PerList,
+    PerParts,
+    holds_octets,
+    primitive_type,
+)
 from .ecn_classes import CONSTRUCTOR
 from .ecn_codec import (
     Alternatives,
@@ -80,7 +93,8 @@ from .ecn_spec import (
 )
 from .ecn_structure import BUILT, MAX_CHAIN, Cls, Node, Part
 from .ecn_transforms import Chain, Kind, Source, chain, overlap, to_bits
-from .schema import Primitive
+from .per import PerRules
+from .schema import Primitive, SetOf, flat_components, resolve, split_root
 from .tags import Universal
 from .values import text_violation
 
@@ -346,43 +360,46 @@ class Planner:
                 raise EcnError(f"{name}: a built-in set encodes a tag alone (X.692 18.2.4)")
             op = self._by_set(at.element, encodings, name, component)
             return self._beside_standard(at, encodings, op, name)
-        if inside is None and self._uniform(at, encodings):
-            return self._leaf(found, at, encodings, name, component)
-        return self._opened(found, at, encodings, name, component, inside)
-
-    def _leaf(self, found: Standard, at: Node, encodings, name: str, component) -> Leaf:
+        if inside is not None or not self._uniform(at, encodings):
+            return self._opened(found, at, encodings, name, component, inside)
         key = id(found), id(at), id(encodings), id(component)
         held = self._ops.get(key)
-        if held is not None:
-            return held
-        self._kept.append((found, at, encodings, component))
-        per = found.rule in PER
-        kind = at.kind
-        if kind is None:
-            types = self._types.get(id(encodings))
-            if types is None:
-                types = self._types[id(encodings)] = Corresponding(
-                    lambda node: encodings.find(node)[0], per, per
-                )
-            kind, _ = types.of(at)
+        if held is None:
+            self._kept.append((found, at, encodings, component))
+            held = self._ops[key] = self._leaf(found, at, encodings, name, component)
+        return held
+
+    def _leaf(self, found: Standard, at: Node, encodings, name: str, component) -> Leaf:
+        kind = self._kind(found, at, encodings)
+        holds = holds_octets(kind)
         place = found, at, encodings, component
-        if per:
-            variant, rules = PER[found.rule]
-            op = PerLeaf(name, kind, place, None, holds_octets(kind), variant, rules)
-        elif found.rule == "CER":
-            raise EcnError(f"{name}: BCIR does not write CER (X.690 9)")
-        else:
-            op = BerLeaf(
-                name, kind, place, None, holds_octets(kind), component, found.rule == "DER"
+        if found.rule in PER:
+            return PerLeaf(name, kind, place, None, holds, *PER[found.rule])
+        leaf = CerLeaf if found.rule == "CER" else BerLeaf
+        return leaf(name, kind, place, None, holds, component, found.rule != "BER")
+
+    def _kind(self, found: Standard, at: Node, encodings):
+        """The ASN.1 type of a place that a built-in set encodes, or the one that it corresponds to (18.2.3)."""
+        if at.kind is not None:
+            return at.kind
+        types = self._types.get(id(encodings))
+        if types is None:
+            per = found.rule in PER
+            types = self._types[id(encodings)] = Corresponding(
+                lambda node: encodings.find(node)[0], per, per
             )
-        self._ops[key] = op
-        return op
+        return types.of(at)[0]
 
     def _simple(self, at: Node, encodings, name: str, inside) -> Op:
         """18.2.5: the classes that all built-in sets encode alike, as PER-BASIC-UNALIGNED does."""
         cls = at.cls.name
         if cls == "#CONCATENATION":
-            op = Concatenation(name)
+            key = "simple", id(at), id(encodings), id(inside)
+            held = self._ops.get(key)
+            if held is not None:
+                return held
+            self._kept.append((at, encodings, inside))
+            op = self._ops[key] = Concatenation(name)
             self._frame(op, inside)
             self._todo.append(lambda: self._members(op, at, encodings, inside, None))
             return op
@@ -403,7 +420,75 @@ class Planner:
 
     def _opened(self, found: Standard, at: Node, encodings, name: str, component, inside) -> Op:
         """What a built-in set says of a constructor whose parts another object encodes, or a reference names."""
-        raise EcnError(f"{name}: BCIR does not open what {found.rule} encodes (X.692 18.2.4)")
+        key = id(found), id(at), id(encodings), id(inside), id(component)
+        held = self._ops.get(key)
+        if held is not None:
+            return held
+        category = at.cls.category()
+        if found.rule not in PER or category not in ("concatenation", "alternatives", "repetition"):
+            raise EcnError(
+                f"{name}: BCIR has {found.rule} encode {at.cls} only with all that is in it (X.692 18.2.4)"
+            )
+        self._kept.append((found, at, encodings, inside, component))
+        kind = resolve(self._kind(found, at, encodings))
+        make = {"concatenation": PerParts, "alternatives": PerChoice, "repetition": PerList}
+        variant, rules = PER[found.rule]
+        op = make[category](name, kind=kind, variant=variant, rules=rules)
+        self._ops[key] = op
+        self._frame(op, inside)
+        fill = self._per_element if category == "repetition" else self._per_parts
+        self._todo.append(lambda: fill(op, at, encodings, inside))
+        return op
+
+    def _per_element(self, op: PerList, at: Node, encodings, inside) -> None:
+        if isinstance(op.kind, SetOf) and op.rules is PerRules.CANONICAL:
+            raise EcnError(
+                f"{op.name}: CANONICAL-PER orders the elements of a #SET-OF by their encodings, which BCIR does not do "
+                f"where another object has them (X.691 22)"
+            )
+        op.op = self._element(op, at, encodings, inside)
+
+    def _per_parts(self, op: PerParts | PerChoice, at: Node, encodings, inside) -> None:
+        """The parts of a #SEQUENCE, a #SET or a #CHOICE: those of the extension root, and the additions."""
+        pieces, around = self._pieces(at, encodings, inside)
+        root, later = split_root(op.kind)
+        added = {one.name for one in flat_components(later)}
+        members = []
+        for part, piece in zip(at.parts, pieces):
+            label = f"{op.name}.{part.name}"
+            inner = self._component(part.node, piece, around, label, part.component)
+            how, mapped = None, False
+            if part.optional is not None:
+                found = self._optionality(part, piece[2], around)
+                mapped = isinstance(found, Standard) and found.rule in PER
+                if not mapped and part.name in added:
+                    raise EcnError(
+                        f"{label}: PER tells the presence of an extension addition itself (X.691 19.7)"
+                    )
+                if not mapped:
+                    how = self._presence(part, found, label, inner)
+            members.append(Member(part.name, inner, how, part.component, mapped=mapped))
+        numbers = {part.name: i for i, part in enumerate(at.parts)}
+        op.members = tuple(members)
+        op.root = tuple(numbers[one.name] for one in root)
+        op.additions = tuple(self._addition(op, one, members, numbers) for one in later)
+
+    @staticmethod
+    def _addition(op: Op, one, members: list[Member], numbers: dict[str, int]) -> Addition:
+        """An extension addition, which stands in an open type (X.691 19.9, 23.8)."""
+        if one.group is None:
+            i = numbers[one.name]
+            return Addition((i,), Whole(members[i].op, Outer(), True))
+        parts = tuple(numbers[member.name] for member in one.group)
+        inner = PerParts(
+            f"{op.name}.[[{', '.join(member.name for member in one.group)}]]",
+            members=tuple(members[i] for i in parts),
+            kind=one.type,
+            variant=op.variant,
+            rules=op.rules,
+            root=tuple(range(len(parts))),
+        )
+        return Addition(parts, Whole(inner, Outer(), True), True)
 
     def _uniform(self, node: Node, encodings: Encodings) -> bool:
         """Whether a built-in set encodes the place and all that is beneath it."""
@@ -792,11 +877,7 @@ class Planner:
         self._frame(op, inside)
 
         def fill() -> None:
-            part = at.parts[0]
-            piece = _NONE if inside is None else inside.parts[0]
-            around = encodings if inside is None else inside.encodings
-            label = f"{name}.{part.name or '*'}"
-            op.op = self._component(part.node, piece, around, label)
+            op.op = self._element(op, at, encodings, inside)
             if op.ends == HANDLE:
                 handle = d.space.determinant.handle
                 self._last.append(lambda: setattr(op, "shown", self._shown(op.op, handle, name)))
@@ -839,6 +920,19 @@ class Planner:
 
     # Constructors.
 
+    @staticmethod
+    def _pieces(at: Node, encodings, inside: Structured | None) -> tuple:
+        """What an ENCODE STRUCTURE says of the parts of a constructor, and the set for what it does not say."""
+        if inside is None:
+            return (_NONE,) * len(at.parts), encodings
+        return inside.parts, inside.encodings
+
+    def _element(self, op: Op, at: Node, encodings, inside) -> Op:
+        """What is repeated."""
+        pieces, around = self._pieces(at, encodings, inside)
+        part = at.parts[0]
+        return self._component(part.node, pieces[0], around, f"{op.name}.{part.name or '*'}")
+
     def _concatenation(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         """23.5."""
         at = constructed(node)[1]
@@ -862,8 +956,7 @@ class Planner:
     def _members(self, op, at: Node, encodings, inside, d: Defined | None) -> None:
         """The components of a concatenation, each with the object for its optionality. Without `d` a built-in set
         encodes the concatenation itself (18.2.5.4)."""
-        pieces = (_NONE,) * len(at.parts) if inside is None else inside.parts
-        around = encodings if inside is None else inside.encodings
+        pieces, around = self._pieces(at, encodings, inside)
         members = []
         for part, piece in zip(at.parts, pieces):
             label = f"{op.name}.{part.name}"
@@ -875,7 +968,7 @@ class Planner:
                         f"{label}: a built-in set has no encoding for an optional component of a #CONCATENATION "
                         f"(X.692 18.2.5.4)"
                     )
-                how = self._presence(part, piece[2], around, label, inner)
+                how = self._presence(part, self._optionality(part, piece[2], around), label, inner)
             number = _tag_of(part.node) if op.order == "tag" else None
             members.append(Member(part.name, inner, how, part.component, number))
         self._distinct(op, members)
@@ -888,9 +981,17 @@ class Planner:
         if len(set(numbers)) < len(numbers):
             raise EcnError(f"{op.name}: two tags have one number (X.692 22.6.2.11, 22.10.2.5)")
 
-    def _presence(self, part: Part, one, encodings, name: str, op: Op) -> Presence:
-        """23.11: the object for the optionality of a component, which `op` encodes."""
-        found = encodings.find(part.optional)[1] if one in (None, USE_SET) else one
+    @staticmethod
+    def _optionality(part: Part, one, encodings) -> Obj | Standard:
+        """The object that says how the presence of a component is told: the one given, or that of the set."""
+        if one is not None and one != USE_SET:
+            return one
+        if encodings is None:
+            raise EcnError("nothing encodes its optionality (X.692 17.5.10)")
+        return encodings.find(part.optional)[1]
+
+    def _presence(self, part: Part, found: Obj | Standard, name: str, op: Op) -> Presence:
+        """23.11: what an object says of the presence of a component, which `op` encodes."""
         for _ in range(MAX_STEPS):
             if isinstance(found, Standard):
                 raise EcnError(
@@ -922,8 +1023,7 @@ class Planner:
         self._frame(op, inside)
 
         def fill() -> None:
-            pieces = (_NONE,) * len(at.parts) if inside is None else inside.parts
-            around = encodings if inside is None else inside.encodings
+            pieces, around = self._pieces(at, encodings, inside)
             members = []
             for part, piece in zip(at.parts, pieces):
                 label = f"{name}.{part.name}"

@@ -125,7 +125,7 @@ SCALARS = (
           (({"n": 2, "v": 0}, "the value given is 2, and what it tells is 1"),
            ({"v": 1 << 60}, "8 outside the constrained range 0..7")),
           (("010 00000000 00000001", "its space has 2 units, where 1 hold its value"),
-           ("000", "no bits are no number"), ("011 00000001 000000", "longer than the encoding"))),
+           ("000", "a number stands in no bits"), ("011 00000001 000000", "longer than the encoding"))),
     Coded("22.4.3.3", after("#INT", f"ENCODING {{ ENCODING-SPACE {_VARIES} MULTIPLE OF octet USING r "
                                     "ENCODER-TRANSFORMS { { INT-TO-INT decrement:1 } } }", "#INT (0..1)"),
           (({"v": 7}, "0 00000111", {"n": 0, "v": 7}), ({"v": 300}, "1 00000001 00101100", {"n": 1, "v": 300})),
@@ -137,7 +137,7 @@ SCALARS = (
           (("010 00001001", "its space has 8 units, where 4 hold"),)),
     Coded("22.4.3.4", after("#INT", "ENCODING { ENCODING-SPACE SIZE encoder-option-with-determinant MULTIPLE OF octet "
                                     "USING r ENCODING positive-int }"),
-          (({"v": 7}, "001 00000111", {"n": 1, "v": 7}),), unread=(("000", "no bits are no number"),)),
+          (({"v": 7}, "001 00000111", {"n": 1, "v": 7}),), unread=(("000", "a number stands in no bits"),)),
     Coded("23.7.3.7", number("#INT (0..255)", f"{_BYTE} ENCODING positive-int VALUE-PADDING JUSTIFIED right:2 "
                                               f"POST-PADDING one {_FREE}"),
           ((5, "000101 11"), (63, "111111 11")), ((64, "9 bits do not fit into its space of 8"),)),
@@ -534,6 +534,89 @@ TYPES = (
           (("00000001", "1 elements are outside"),), types="Load ::= SEQUENCE (SIZE (2..4)) OF INTEGER (0..255)"),
 )  # fmt: skip
 
+_TWO = "two #BOOLEAN ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'01'B }"
+_CANONICAL = " COMPLETED BY PER-CANONICAL-UNALIGNED"
+
+
+def beside(
+    types: str,
+    bits: tuple = (),
+    more: str = " COMPLETED BY PER-BASIC-UNALIGNED",
+    clause: str = "18.2.3",
+    **rest,
+) -> Coded:
+    """A type whose BOOLEANs have two bits by an object, and the rest of which a set of PER encodes."""
+    return Coded(clause, dock(_TWO, "two", more), bits, types=f"Load ::= {types}", **rest)
+
+
+#: The parts of X.691's encodings around a part that another object encodes. What X.691 pads up to an octet, an encoding
+#: in an open type, is so here too (11.2).
+OPENED = (
+    # X.691 19: the extension bit, the bitmap, the root, the additions
+    beside("SEQUENCE { a BOOLEAN OPTIONAL, b INTEGER (0..7), ..., c BOOLEAN, [[ d BOOLEAN, e BOOLEAN OPTIONAL ]] }",
+           (({"a": True, "b": 5}, "0 1 10 101"), ({"b": 5}, "0 0 101"),
+            ({"b": 5, "c": True}, "1 0 101 0000001 10 00000001 10000000"),
+            ({"b": 5, "c": False, "d": True}, "1 0 101 0000001 11 00000001 01000000 00000001 01000000"),
+            ({"b": 5, "c": False, "d": True, "e": False}, "1 0 101 0000001 11 00000001 01000000 00000001 11001000")),
+           unwritten=(({"b": 5, "d": True}, "'d' is present without 'c'"), ({"b": 5, "z": 1}, "has no component 'z'"),
+                      ({"a": True}, "the component b is missing"), ({"b": 5, "c": True, "e": True}, "without its mandatory component 'd'")),
+           unread=(("1 0 101 0000001 10 00000010 10000000 00000000", "1 octets stand behind it in its open type"),
+                   ("1 0 101 0000001 01 00000001 01000000", "'d' is present without 'c'"),
+                   ("1 0 101 0000001 10 00000001 11000000", "neither TRUE and FALSE"),
+                   ("1 0 101 0000001 10 00000001 10100000", "its padding has a bit that is no zero"))),
+    beside("SEQUENCE { b BOOLEAN, ... }", (({"b": True}, "0 10"),),
+           read=(("1 10 0000000 1 00000001 11111111", {"b": True}), ("1 10 0000001 01 00000000", {"b": True}))),
+    beside("SEQUENCE { b BOOLEAN, ..., ..., c INTEGER (0..3) }", (({"b": True, "c": 1}, "0 10 01"),),
+           read=(("1 10 01 0000000 1 00000001 11111111", {"b": True, "c": 1}),)),
+    beside("SEQUENCE { a BOOLEAN DEFAULT TRUE, b BOOLEAN }", (({"a": False, "b": True}, "1 01 10"),
+           ({"a": True, "b": True}, "0 10"), ({"b": True}, "0 10", {"a": True, "b": True})),
+           read=(("1 10 10", {"a": True, "b": True}),)),
+    beside("SEQUENCE { a BOOLEAN DEFAULT TRUE, b BOOLEAN, ..., [[ c BOOLEAN OPTIONAL ]] }", (({"a": False, "b": True}, "0 1 01 10"),),
+           _CANONICAL, unread=(("0 1 10 10", "its DEFAULT is written"), ("1 0 10 0000000 0", "no addition is there"),
+                               ("1 0 10 0000000 1 00000001 00000000", "a version bracket without a component"))),
+    beside("SEQUENCE { b BOOLEAN, ..., c BOOLEAN DEFAULT TRUE }", (({"b": True, "c": False}, "1 10 0000000 1 00000001 01000000"),
+           ({"b": True, "c": True}, "0 10"), ({"b": True}, "0 10", {"b": True, "c": True})), _CANONICAL,
+           unread=(("1 10 0000000 1 00000001 10000000", "its DEFAULT is written"),)),
+    # 21: the root of a SET in the order of the tags
+    beside("SET { a [1] BOOLEAN, b [0] INTEGER (0..7) }", (({"a": True, "b": 5}, "101 10"),)),
+    # 23: the index of an alternative, or a small number and an open type
+    beside("CHOICE { a BOOLEAN, b INTEGER (0..3), ..., c BOOLEAN }",
+           ((("a", True), "0 0 10"), (("b", 2), "0 1 10"), (("c", True), "1 0000000 00000001 10000000")),
+           unwritten=((("d", 1), "has no alternative 'd'"),),
+           unread=(("1 0000001 00000001 10000000", "the alternative 1 of a later version is not known"),
+                   ("1 0000000 00000010 10000000 00000000", "1 octets stand behind it"))),
+    beside("CHOICE { a [1] BOOLEAN, b [0] INTEGER (0..3), c [2] BOOLEAN }",
+           ((("a", True), "01 10"), (("b", 2), "00 10"), (("c", False), "10 01")), unread=(("11 00", "outside"),)),
+    beside("CHOICE { a BOOLEAN }", ((("a", True), "10"),)),
+    # 20: the number of elements, where the type does not fix it
+    beside("SEQUENCE (SIZE (0..3)) OF BOOLEAN", (([True, False], "10 10 01"), ([], "00"))),
+    beside("SEQUENCE (SIZE (2)) OF BOOLEAN", (([True, False], "10 01"),), unwritten=(([True], "1 unit(s) is outside"),)),
+    beside("SEQUENCE OF BOOLEAN", (([True, False], "00000010 10 01"),), unread=(("00000010 10 11", "neither TRUE and FALSE"),)),
+    beside("SEQUENCE (SIZE (1..2, ...)) OF BOOLEAN", (([True], "0 0 10"), ([True, False, True], "1 00000011 10 01 10")),
+           unread=(("1 00000010 10 01", "yet the extension bit is set"),)),
+    beside("SET OF BOOLEAN", (([True, False], "00000010 10 01"),)),
+    # 11.9 and 17 in the aligned variant: an octet string of more than two octets begins an octet
+    beside("SEQUENCE { a BOOLEAN, b OCTET STRING (SIZE (3)) }", (({"a": True, "b": b"\x01\x02\x03"},
+           "10 000000 00000001 00000010 00000011"),), " COMPLETED BY PER-BASIC-ALIGNED"),
+    beside("SEQUENCE { a BOOLEAN, ..., b BOOLEAN }", (({"a": True, "b": False}, "1 10 0000000 1 00000 00000001 01000000"),),
+           " COMPLETED BY PER-BASIC-ALIGNED"),
+    # an encoding within itself
+    beside("SEQUENCE { a BOOLEAN, n Load OPTIONAL }", (({"a": True, "n": {"a": False}}, "1 10 0 01"),)),
+    # 17.5: an object for a part, that refers to another one
+    Coded("17.5.10", dock("load #Load ::= { ENCODE STRUCTURE { v list {< n >} } WITH PER-BASIC-UNALIGNED } list {< REFERENCE:r >} "
+                          "#SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant MULTIPLE OF "
+                          "repetitions DETERMINED BY field-to-be-used USING r } }", "load"),
+          (({"n": 2, "v": [True, False], "w": True}, "010 1 0 1"),),
+          (({"n": 3, "v": [True, False], "w": True}, "what tells it says 3, and it is 2"),),
+          types="Load ::= SEQUENCE { n INTEGER (0..7), v SEQUENCE OF BOOLEAN, w BOOLEAN }"),
+    Coded("17.5.10", dock("load #Load ::= { ENCODE STRUCTURE { a USE-SET OPTIONAL-ENCODING there {< f >} } WITH "
+                          "PER-BASIC-UNALIGNED } there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY field-to-be-used "
+                          "USING r }", "load"),
+          (({"f": True, "a": 5}, "0 1 101"), ({"f": False, "b": 3}, "1 0 011"), ({"f": True, "a": 5, "b": 3}, "1 1 101 011")),
+          (({"f": False, "a": 5}, "what tells it says False, and it is True"),),
+          types="Load ::= SEQUENCE { f BOOLEAN, a INTEGER (0..7) OPTIONAL, b INTEGER (0..7) OPTIONAL }"),
+)  # fmt: skip
+
 UNPLANNED = (
     # 13.2: no object, or none that ends
     Unplanned("13.2.10.8", dock("#Load ::= #CONCATENATION { p #PAD } n #NUL ::= { ENCODING-SPACE }", "n"), "#Load.p: "),
@@ -550,6 +633,14 @@ UNPLANNED = (
                              " COMPLETED BY DER"), "encodes its tag, and another object what is behind it"),
     Unplanned("18.2.4", dock("#Load ::= [#TAG(1)] #INTEGER t #TAG ::= { ENCODING-SPACE SIZE 4 }", "t", " COMPLETED BY DER"),
               "an object encodes its tag, which BER, CER and DER"),
+    Unplanned("18.2.4", dock(_TWO, "two", " COMPLETED BY DER"), "#Load: BCIR has DER encode #SEQUENCE only with all that is in it",
+              "Load ::= SEQUENCE { a BOOLEAN }"),
+    Unplanned("18.2.4", dock(_TWO, "two", " COMPLETED BY CER"), "#Load: BCIR has CER encode #SET-OF only with all that is in it",
+              "Load ::= SET OF BOOLEAN"),
+    Unplanned("18.2.4", dock(_TWO, "two", _CANONICAL), "CANONICAL-PER orders the elements of a #SET-OF by their encodings",
+              "Load ::= SET OF BOOLEAN"),
+    Unplanned("18.2.4", dock("may #OPTIONAL ::= { PRESENCE DETERMINED BY container USING OUTER }", "may"),
+              "#Load.a: PER tells the presence of an extension addition itself", "Load ::= SEQUENCE { ..., a BOOLEAN OPTIONAL }"),
     # 17.2.5, 21.3 to 21.7: what a REFERENCE leads to
     Unplanned("22.4.2.5", row("n #CONCATENATION { a #BOOL }, v #Item", item(f"ENCODING {{ ENCODING-SPACE {_VARIES} USING r }}",
                               "#INT", "r"), "", "v item {< n >}"), "a field of the category concatenation does not tell it"),
