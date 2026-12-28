@@ -389,7 +389,7 @@ CONSTRUCTS = (
     ("a module named by another's value", "M { N.oid 5 } DEFINITIONS ::= BEGIN END"),
     (
         "a module's IRI",
-        'M { iso standard 8571 } "/ISO/Standard/8571/\u65e5\u672c" DEFINITIONS ::= BEGIN END',
+        'M { iso standard 10646 } "/ISO/Standard/10646/\u65e5\u672c" DEFINITIONS ::= BEGIN END',
     ),
     ("a module's IRI of no solidus", 'M { 1 0 5 } "ISO/5" DEFINITIONS ::= BEGIN END'),
     ("a module's IRI alone", 'M "/ISO/5" DEFINITIONS ::= BEGIN END'),

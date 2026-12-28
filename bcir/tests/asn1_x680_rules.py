@@ -812,7 +812,7 @@ VALUES = (
     ),
     (
         "32.3",
-        "v OBJECT IDENTIFIER ::= {iso standard 8571}\nw OBJECT IDENTIFIER ::= {itu-t recommendation q 1}",
+        "v OBJECT IDENTIFIER ::= {iso standard 10646}\nw OBJECT IDENTIFIER ::= {itu-t recommendation q 1}",
         None,
     ),
     (
@@ -2217,7 +2217,7 @@ DEFINITIONS = (
     ("C.3.2.2 c", _AUTO, "ENUMERATED { x, ... }", "ENUMERATED { x }", "x", "..."),
     ("C.3.2.2 d", _AUTO, "SEQUENCE { s BIT STRING { p(0), q(1) } }", "SEQUENCE { s BIT STRING { q(1), p(0) } }", "{s {q}}", None),
     ("C.3.2.2 d", _AUTO, "SEQUENCE { s BIT STRING { p(0) } }", "SEQUENCE { s BIT STRING }", "{s {p}}", "s"),
-    ("C.3.2.2 e", _AUTO, "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {iso standard 8571} }", "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {1 0 8571} }", "{}", None),
+    ("C.3.2.2 e", _AUTO, "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {iso standard 10646} }", "SEQUENCE { o OBJECT IDENTIFIER DEFAULT {1 0 10646} }", "{}", None),
     ("C.3.2.2 f", _AUTO, "SEQUENCE { o RELATIVE-OID DEFAULT {n(4) 5} }", "SEQUENCE { o RELATIVE-OID DEFAULT {4 5} }", "{}", None),
     ("C.3.2.2 g", _AUTO, "SEQUENCE { i INTEGER, ..., j NULL, ..., k BOOLEAN }", "SEQUENCE { i INTEGER, k BOOLEAN, ..., j NULL }", "{i 1, k TRUE}", None),
     ("C.3.2.2 g", _AUTO, "SEQUENCE { i INTEGER, ..., ..., k BOOLEAN }", "SEQUENCE { i INTEGER, k BOOLEAN, ... }", "{i 1, k TRUE}", None),

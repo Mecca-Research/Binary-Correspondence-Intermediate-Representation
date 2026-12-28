@@ -127,7 +127,7 @@ def test_an_object_identifier_says_which_module_is_meant():
             got = _lower.denoted(item, at_hand, name if name in known else None)
             assert got == want, (name, arcs, selection, got, want)
     named = parse_module(
-        "M { joint-iso-itu-t(2) ds(5) module(1) 3 } DEFINITIONS ::= BEGIN IMPORTS A FROM X { iso standard 8571 }"
+        "M { joint-iso-itu-t(2) ds(5) module(1) 3 } DEFINITIONS ::= BEGIN IMPORTS A FROM X { iso standard 10646 }"
         " B FROM Y { iso member-body us(840) } C FROM Z { itu-t recommendation z 9 } D FROM W w E FROM V { itu-t rec z 9 }; T ::= NULL END",
         "M",
     )
@@ -135,7 +135,7 @@ def test_an_object_identifier_says_which_module_is_meant():
     assert (
         [_lower.identifier(item.oid) for item in named.imports]
         == [
-            (1, 0, 8571),
+            (1, 0, 10646),
             (1, 2, 840),  # X.660's names
             (0, 0, 26, 9),
             None,  # a defined value, and a name with no number that X.660 does not give: the name decides

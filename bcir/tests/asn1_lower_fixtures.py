@@ -178,7 +178,7 @@ class LowerGen:
         if kind == "oid":
             return self.oid_value()
         if kind == "roid":
-            return self.rng.choice(["{ 8571 3 2 }", "{ 0 }"])
+            return self.rng.choice(["{ 10646 5 1 }", "{ 0 }"])
         if kind == "embedded":
             data = "string-value" if self.base.get(key) == "CHARACTER STRING" else "data-value"
             which = self.rng.choice(

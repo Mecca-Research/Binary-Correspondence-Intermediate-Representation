@@ -661,7 +661,7 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     that are no encoding of the type with the reason, and texts of a later or an earlier version. `asn1_xer_peer.py` is
     a reader and a writer of its own. It shares with the rail the model of a type and the conversions of a leaf's text
     (`values`, `arcs`, `pdv`), which have tests of their own, and holds what a string contains to the rail's DER of it.
-  - **What a sender may write was refused**: an object identifier with names in it, `iso(1).standard(0).8571` (X.680
+  - **What a sender may write was refused**: an object identifier with names in it, `iso(1).standard(0).8601` (X.680
     32.3), or with the names of X.660 alone; the exponents of `1.5E+0` and `0.15e+01` (12.9); white-space beside the
     solidi of an OID-IRI (12.1.4), which BASIC-JER refused too; and an escape in a GeneralizedTime, which is a string of
     XML like the others.
