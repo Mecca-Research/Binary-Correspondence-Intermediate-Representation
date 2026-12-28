@@ -2178,8 +2178,8 @@
    "label": "XE-308 transforms that end in the wrong kind (24.2.4.2)",
    "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "        raise EcnError(f\"the transforms give {out}, where a {result} is needed (X.692 24.2.4.2)\")\n",
-   "new": "        pass\n"
+   "old": "    if result and (out.name != result or out.many):\n        raise EcnError(\n            f\"the transforms give {out}, where {Kind(result)} is needed (X.692 24.2.4.2)\"\n        )\n",
+   "new": ""
   },
   {
    "label": "XE-309 an encoding and a list of them (23.13.2)",

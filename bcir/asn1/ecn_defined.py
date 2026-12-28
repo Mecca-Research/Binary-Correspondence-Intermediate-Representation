@@ -1075,7 +1075,9 @@ def _chained(transforms, source: str, result: str, reversible: bool, **known) ->
     """That a list of transforms begins with a source of this kind and ends with a result of that one, if it says so."""
     out = chain(transforms, Source(Kind(source), **known), reversible).result
     if result and (out.name != result or out.many):
-        raise EcnError(f"the transforms give {out}, where a {result} is needed (X.692 24.2.4.2)")
+        raise EcnError(
+            f"the transforms give {out}, where {Kind(result)} is needed (X.692 24.2.4.2)"
+        )
 
 
 # --- the categories ----------------------------------------------------------------------------------------------------

@@ -62,7 +62,8 @@ class Kind:
     count: int = 0
 
     def __str__(self) -> str:
-        return f"a composite of {self.name}s" if self.many else f"a {self.name}"
+        article = "an" if self.name in ("integer", "octetstring") else "a"
+        return f"a composite of {self.name}s" if self.many else f"{article} {self.name}"
 
     @property
     def delimited(self) -> bool:

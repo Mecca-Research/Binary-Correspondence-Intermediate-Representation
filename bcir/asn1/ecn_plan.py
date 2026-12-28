@@ -842,7 +842,7 @@ class Planner:
             wanted = source
         if out.name != wanted or out.many:
             raise EcnError(
-                f"{name}: {out} is what the transforms give, where {wanted} is needed "
+                f"{name}: {out} is what the transforms give, where {Kind(wanted)} is needed "
                 f"(X.692 22.4.2.4, 22.4.2.5, 22.5.2.7, 22.5.2.8)"
             )
         return Told(how.by, frame, want, made, category)

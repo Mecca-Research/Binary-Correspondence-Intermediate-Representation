@@ -2310,11 +2310,15 @@ UNPLANNED = (
                               "#INT", "r"), "", "v item {< n >}"), "a field of the category concatenation does not tell it"),
     Unplanned("22.4.2.5", row("n #BOOL, v #Item", item(f"ENCODING {{ ENCODING-SPACE {_VARIES} USING r }}", "#INT", "r"), "",
                               "v item {< n >}"), "a field of the category boolean does not tell it"),
+    Unplanned("22.3.2.1", after("#BOOL", "ALIGNED TO ANY nibble START-POINTER r ENCODING-SPACE", "#BOOL"),
+              "an integer is what the transforms give, where a boolean is needed"),
+    Unplanned("22.3.2.2", after("#BOOL", "START-POINTER r ENCODER-TRANSFORMS { { INT-TO-BITS SIZE 4 } } ENCODING-SPACE", "#INT (0..15)"),
+              "a bitstring is what the transforms give, where an integer is needed"),
     Unplanned("22.4.2.4", row("n #BITS (SIZE (4)), v #Item", item(f"ENCODING {{ ENCODING-SPACE {_VARIES} USING r }}", "#INT", "r"),
-                              "", "v item {< n >}"), "a integer is what the transforms give, where bitstring is needed"),
+                              "", "v item {< n >}"), "an integer is what the transforms give, where a bitstring is needed"),
     Unplanned("22.4.2.5", row("n #BITS (SIZE (4)), v #Item", item(f"ENCODING {{ ENCODING-SPACE {_VARIES} DETERMINED BY "
                               "field-to-be-used USING r }", "#INT", "r"), "", "v item {< n >}"),
-              "a bitstring is what the transforms give, where integer is needed"),
+              "a bitstring is what the transforms give, where an integer is needed"),
     Unplanned("22.4.2.7", row("n #INT (0..7), v #Item", item(f"ENCODING {{ ENCODING-SPACE {_VARIES} DETERMINED BY container "
                               "USING r }", "#INT", "r"), "", "v item {< n >}"), "is no concatenation, repetition or string"),
     # 21.4, 21.7: what tells an end

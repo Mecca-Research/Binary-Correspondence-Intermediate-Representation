@@ -936,7 +936,7 @@ SYNTAX = (
     Text("23.7.2.7", whole("ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT subtract:lower-bound } }"), "subtract:lower-bound is the first transform"),
     Text("23.7.2.7", whole("IF semi-bounded-without-negatives ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT increment:1 }, "
                            "{ INT-TO-INT subtract:lower-bound } }"), "subtract:lower-bound is the first transform"),
-    Text("23.7.2.6", whole("ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-BITS SIZE 8 } }"), "where a integer is needed"),
+    Text("23.7.2.6", whole("ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-BITS SIZE 8 } }"), "where an integer is needed"),
     Text("23.7.2.8", whole("IF semi-bounded-with-negatives ENCODING-SPACE SIZE fixed-to-max"), "both bounds only"),
     Text("23.7.2.8", whole("IF-ALL { test-lower-bound, test-upper-bound } { greater-than, less-than } { 0, 9 } ENCODING-SPACE SIZE fixed-to-max")),
     Text("23.7.2.8", whole("IF test-upper-bound less-than 9 ENCODING-SPACE SIZE fixed-to-max"), "both bounds only"),
