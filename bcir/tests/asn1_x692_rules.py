@@ -540,6 +540,11 @@ LINK = (
     Text("C.4", "a {< REFERENCE:x >} #INT ::= x", "is a list of objects or a class, where one object stands"),
     Text("C.4", "a {< REFERENCE:x >} #Load ::= " + _PER + " b #Load ::= a {< OUTER, OUTER >}", "a takes 1 parameters, and 2"),
     Text("C.4", "a {< #TRANSFORM:t >} #Load ::= " + _PER + " b #Load ::= a {< { { INT-TO-INT negate:value }, u } >} u #TRANSFORM ::= { INT-TO-INT negate:value }"),
+    Text("C.4", linked("IMPORTS u FROM Shed u FROM Loft; a {< #TRANSFORM:t >} #INT ::= { ENCODING { ENCODING-SPACE SIZE 8 TRANSFORMS t } } "
+                       "b #INT ::= a {< { Shed.u } >}")
+         + also("u #TRANSFORM ::= { INT-TO-INT negate:value }") + also("u #TRANSFORM ::= { BOOL-TO-BOOL }", "Loft")),
+    Text("C.4", "a {< #TRANSFORM:t >} #INT ::= { ENCODING { ENCODING-SPACE SIZE 8 TRANSFORMS t } } "
+         "b #INT ::= a {< { NON-ECN-BEGIN { 2 1 9 } twice NON-ECN-END } >}", "is defined outside ECN"),
     Text("C.4", "a {< INTEGER:n >} #INT ::= { ENCODING { ENCODING-SPACE SIZE n } } b #INT ::= a {< 8 >} c {< INTEGER:m >} #INT ::= a {< m >}"),
     Text("C.4", "a {< #X >} #X ::= b {< #Wrap {< #X >} >} b {< #X >} #X ::= a {< #X >} #Wrap {< #X >} ::= #SEQUENCE { x #X } c #INT ::= a {< #INT >}",
          "does not lead to"),
@@ -1146,4 +1151,145 @@ SETS = (
         "#OPEN-TYPE": "PER-BASIC-ALIGNED #OPEN-TYPE", "#EXTERNAL": "PER-BASIC-ALIGNED #EXTERNAL", "#OUTER": None}),
     ("C.4", "A #ENCODINGS ::= B {< DER, a >} B {< #ENCODINGS:X, #INT:y >} #ENCODINGS ::= { y } COMPLETED BY X a #INT ::= "
      + _INT, {"#INT": "Yard.a", "#BOOL": "built-in #BOOL", "#NULL": "DER #NULL"}),
+)  # fmt: skip
+
+
+# --- the transforms: clause 24 ----------------------------------------------------------------------------------------
+
+
+class Turn(NamedTuple):
+    """A list of transforms, `source` being what its first one gets: what it makes of each value of `pairs`, which comes
+    back from it, the values that it refuses, and the results that no value gives. A list that never comes back is asked
+    for as one that decoders alone use."""
+
+    clause: str
+    text: str
+    source: str
+    pairs: tuple[tuple, ...]
+    known: dict = {}
+    refused: tuple[tuple[object, str], ...] = ()
+    none: tuple = ()
+    reversible: bool = True
+
+
+_BYTES = "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS iso10646 SIZE 8 }, "
+
+TRANSFORMS = (
+    Turn("24.3.6", "{ INT-TO-INT increment:3 }", "integer", ((4, 7), (-5, -2))),
+    Turn("24.3.6", "{ INT-TO-INT decrement:3 }", "integer", ((4, 1), (0, -3))),
+    Turn("24.3.6", "{ INT-TO-INT multiply:4 }", "integer", ((3, 12), (-3, -12), (0, 0)), none=(13, -2)),
+    Turn("24.3.6", "{ INT-TO-INT negate:value }", "integer", ((5, -5), (0, 0))),
+    Turn("24.3.7", "{ INT-TO-INT divide:4 }", "integer", ((8, 2), (-8, -2), (0, 0)),
+         refused=((7, "does not come back"), (-1, "does not come back"))),
+    Turn("24.3.7", "{ INT-TO-INT divide:2 }", "integer", ((-1, 0), (7, 3), (-7, -3)), reversible=False),
+    Turn("24.3.8", "{ INT-TO-INT modulo:8 }", "integer", ((13, 5), (-13, -5), (16, 0)), reversible=False),
+    Turn("24.3.9", "{ INT-TO-INT subtract:lower-bound }", "integer", ((12, 2), (10, 0)), {"bounds": (10, None)}),
+    Turn("24.3.10", "{ INT-TO-INT mapping:{ { source { 1 }, result 5 }, { source { -2 }, result 1 } } }", "integer",
+         ((1, 5), (-2, 1)), refused=((3, "in no source of the mapping"),), none=(2,)),
+    Turn("24.3.10", "{ INT-TO-INT mapping:{ { source { 1, 4 }, result 5 }, { source { 2 }, result 6 } } }", "integer",
+         ((1, 5), (4, 5), (2, 6)), reversible=False),
+    Turn("24.4.5", "{ BOOL-TO-BOOL }", "boolean", ((True, False), (False, True))),
+    Turn("24.4.5", "{ BOOL-TO-BOOL AS logical:not }", "boolean", ((True, False),)),
+    Turn("24.5.5", "{ BOOL-TO-INT AS true-zero }", "boolean", ((True, 0), (False, 1)), none=(2,)),
+    Turn("24.5.5", "{ BOOL-TO-INT }", "boolean", ((True, 1), (False, 0)), none=(-1,)),
+    Turn("24.6.5", "{ INT-TO-BOOL AS zero-true }", "integer", ((0, True), (5, False)), reversible=False),
+    Turn("24.6.5", "{ INT-TO-BOOL }", "integer", ((0, False), (5, True), (-1, True)), reversible=False),
+    Turn("24.6.6", "{ INT-TO-BOOL TRUE-IS { 1 | 3..5 } }", "integer", ((1, True), (4, True), (2, False)),
+         reversible=False),
+    Turn("24.6.7", "{ INT-TO-BOOL FALSE-IS { 2 } }", "integer", ((2, False), (9, True)), reversible=False),
+    Turn("24.6.8", "{ INT-TO-BOOL TRUE-IS { 1 } FALSE-IS { 4 } }", "integer", ((1, True), (4, False)),
+         refused=((7, "neither true nor false"),)),
+    Turn("24.7.9", "{ INT-TO-CHARS }", "integer", ((42, "42"), (0, "0"), (-7, "-7")),
+         none=("007", "+7", "-0", "", "4a", " 4")),
+    Turn("24.7.9", "{ INT-TO-CHARS PLUS-SIGN TRUE }", "integer", ((42, "+42"), (0, "0"), (-7, "-7")), none=("42",)),
+    Turn("24.7.13", "{ INT-TO-CHARS SIZE 4 }", "integer", ((42, "0042"), (-7, "00-7"), (0, "0000")),
+         refused=((12345, "does not fit into 4 characters"),), none=("42", "  42")),
+    Turn("24.7.13", "{ INT-TO-CHARS SIZE 4 PADDING spaces }", "integer", ((42, "  42"), (0, "   0")), none=("0042",)),
+    Turn("24.7.8", "{ INT-TO-CHARS SIZE fixed-to-max }", "integer", ((7, "0007"), (-5, "00-5")), {"bounds": (-100, 9)}),
+    Turn("24.8.11", "{ INT-TO-BITS }", "integer",
+         ((0, "0"), (1, "01"), (5, "0101"), (-1, "1"), (-4, "100"), (-5, "1011")), none=("00", "0001", "11", "1100", "")),
+    Turn("24.8.12", "{ INT-TO-BITS AS positive-int }", "integer", ((0, "0"), (5, "101")),
+         refused=((-1, "is negative"),), none=("0101", "")),
+    Turn("24.8.17", "{ INT-TO-BITS SIZE 8 }", "integer", ((5, "00000101"), (-5, "11111011"), (-128, "10000000")),
+         refused=((128, "does not fit into 8 bits"),), none=("0101",)),
+    Turn("24.8.14", "{ INT-TO-BITS AS positive-int SIZE 2 MULTIPLE OF nibble }", "integer", ((5, "00000101"),),
+         refused=((256, "does not fit into 8 bits"),)),
+    Turn("24.8.15", "{ INT-TO-BITS AS positive-int SIZE fixed-to-max MULTIPLE OF nibble }", "integer",
+         ((3, "000000000011"),), {"bounds": (0, 1000), "mapping": True}),
+    Turn("24.8.15", "{ INT-TO-BITS SIZE fixed-to-max }", "integer", ((3, "0011"), (-8, "1000")),
+         {"bounds": (-8, 3), "mapping": True}),
+    Turn("24.9.5", "{ BITS-TO-INT }", "bitstring", (("101", -3), ("0101", 5)), refused=(("", "no bits are no number"),),
+         reversible=False),
+    Turn("24.9.5", "{ BITS-TO-INT AS positive-int }", "bitstring", (("101", 5), ("0101", 5)), reversible=False),
+    Turn("24.10.11", "{ CHAR-TO-BITS AS iso10646 }", "character", (("A", "1000001"), ("\0", "0"))),
+    Turn("24.10.11", "{ CHAR-TO-BITS AS iso10646 SIZE fixed-to-max }", "character", (("A", "000000001000001"),),
+         refused=(("\u8000", "not among the characters"),)),
+    Turn("24.10.11", "{ CHAR-TO-BITS AS iso10646 SIZE fixed-to-max }", "character", (("A", "1000001"),),
+         {"alphabet": "ABC"}, none=("1111111",)),
+    Turn("24.10.12", "{ CHAR-TO-BITS SIZE fixed-to-max }", "character", (("A", "00"), ("C", "10")), {"alphabet": "CAB"},
+         refused=(("D", "is not in the list"),), none=("11",)),
+    Turn("24.10.12", "{ CHAR-TO-BITS SIZE fixed-to-max MULTIPLE OF nibble }", "character", (("B", "0001"),),
+         {"alphabet": "ABC"}),
+    Turn("24.10.10", "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"x\", \"y\" } BITS-LIST { '0'B, '10'B } }", "character",
+         (("x", "0"), ("y", "10")), refused=(("z", "is not in the list"),), none=("11",)),
+    Turn("24.11.5", "{ INT-TO-BITS SIZE 8 }, { BITS-TO-CHAR }", "integer", ((65, "A"),)),
+    Turn("24.11.5", "{ BITS-TO-CHAR AS iso10646 }", "bitstring", (("1000001", "A"),),
+         refused=(("1" * 16, "no number of a character"), ("01000001", "does not come back"))),
+    Turn("24.11.6", "{ BITS-TO-CHAR AS mapped BITS-LIST { '0'B, '1'B } CHAR-LIST { \"n\", \"y\" } }", "bitstring",
+         (("0", "n"), ("1", "y")), refused=(("00", "is not in the list"),)),
+    Turn("24.12.8", "{ BIT-TO-BITS ZERO-PATTERN bits:'01'B ONE-PATTERN bits:'10'B }", "bit", (("0", "01"), ("1", "10")),
+         none=("11",)),
+    Turn("24.12.6", "{ BIT-TO-BITS ZERO-PATTERN bits:'110'B ONE-PATTERN different:any }", "bit",
+         (("0", "110"), ("1", "001"))),
+    Turn("24.13.8", "{ BITS-TO-BITS SOURCE-LIST { '0'B, '1'B, '00'B } RESULT-LIST { '1'B, '01'B, '00'B } }", "bitstring",
+         (("0", "1"), ("1", "01"), ("00", "00")), refused=(("11", "is not in the list"),)),
+    Turn("24.14 to 24.18", _BYTES + "{ COMPOSITE-BITS-TO-BITS }", "characterstring",
+         (("AB", "0100000101000010"), ("", "")), none=("0100000",)),
+    Turn("24.19", _BYTES + "{ COMPOSITE-BITS-TO-OCTETS }", "characterstring", (("AB", b"AB"), ("", b""))),
+    Turn("24.17", "{ OCTETS-TO-COMPOSITE-BITS }, { BITS-TO-CHAR }, { COMPOSITE-CHAR-TO-CHARS }", "octetstring",
+         ((b"AB", "AB"), (b"", ""))),
+    Turn("24.15.6", "{ BITS-TO-COMPOSITE-BITS UNIT nibble }, { COMPOSITE-BITS-TO-BITS }", "bitstring",
+         (("01011010", "01011010"),), refused=(("010110", "no multiple of 4"),)),
+    Turn("24.2.5", "{ BITS-TO-COMPOSITE-BITS UNIT nibble }, { BITS-TO-INT AS positive-int }, { INT-TO-INT increment:1 }, "
+         "{ INT-TO-BITS AS positive-int SIZE 8 }, { COMPOSITE-BITS-TO-OCTETS }", "bitstring", (("01011111", b"\x06\x10"),),
+         reversible=False),
+    Turn("24.2.4.1", "{ BOOL-TO-INT }, { INT-TO-INT increment:1 }, { INT-TO-CHARS }", "boolean",
+         ((True, "2"), (False, "1")), none=("3",)),
+)  # fmt: skip
+
+#: Lists of transforms that no source of the kind may have, each with what the refusal says.
+NO_TURNS = (
+    ("24.3.9", "{ INT-TO-INT subtract:lower-bound }", "integer", {}, "with a lower bound"),
+    ("24.3.9", "{ INT-TO-INT increment:1 }, { INT-TO-INT subtract:lower-bound }", "integer", {"bounds": (0, 1)},
+     "is the first transform"),
+    ("24.3.11", "{ INT-TO-INT modulo:2 }", "integer", {}, "is not reversible"),
+    ("24.3.11", "{ INT-TO-INT mapping:{ { source { 1, 2 }, result 5 } } }", "integer", {}, "is not reversible"),
+    ("24.3.11", "{ INT-TO-INT mapping:{ { source { 1 }, result 5 }, { source { 2 }, result 5 } } }", "integer", {},
+     "is not reversible"),
+    ("24.6.9", "{ INT-TO-BOOL TRUE-IS { 1 } }", "integer", {}, "is not reversible"),
+    ("24.6.9", "{ INT-TO-BOOL TRUE-IS { 1..2 } FALSE-IS { 0 } }", "integer", {}, "is not reversible"),
+    ("24.7.8", "{ INT-TO-CHARS SIZE fixed-to-max }", "integer", {"bounds": (0, None)}, "fixed-to-max"),
+    ("24.7.8", "{ INT-TO-INT increment:1 }, { INT-TO-CHARS SIZE fixed-to-max }", "integer", {"bounds": (0, 9)},
+     "fixed-to-max"),
+    ("24.8.8", "{ INT-TO-BITS SIZE fixed-to-max }", "integer", {"bounds": (0, 9)}, "fixed-to-max"),
+    ("24.9.6", "{ BITS-TO-INT }", "bitstring", {}, "is not reversible"),
+    ("24.10.6", "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS mapped CHAR-LIST { \"x\", \"y\" } "
+     "BITS-LIST { '0'B, '10'B } }", "characterstring", {}, "has bitstrings of one size"),
+    ("24.8.7", "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS iso10646 }", "characterstring", {}, "needs a SIZE"),
+    ("24.8.7", "{ BITS-TO-COMPOSITE-BITS UNIT 8 }, { BITS-TO-INT }, { INT-TO-BITS }", "bitstring", {"reversible": False},
+     "needs a SIZE"),
+    ("24.10.10.5", "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"x\", \"y\" } BITS-LIST { '0'B, '0'B } }", "character", {},
+     "is not reversible"),
+    ("24.10.12", "{ CHAR-TO-BITS }", "character", {}, "needs an effective permitted alphabet"),
+    ("24.12.5", "{ BITS-TO-COMPOSITE-BITS UNIT 1 }, { BIT-TO-BITS ZERO-PATTERN bits:'0'B ONE-PATTERN bits:'10'B }",
+     "bitstring", {}, "patterns of one size"),
+    ("24.13.9", "{ BITS-TO-COMPOSITE-BITS UNIT 1 }, { BITS-TO-BITS SOURCE-LIST { '0'B, '1'B } RESULT-LIST { '0'B, '10'B } }",
+     "bitstring", {}, "results of one size"),
+    ("24.13.11", "{ BITS-TO-BITS SOURCE-LIST { '0'B, '1'B } RESULT-LIST { '0'B, '0'B } }", "bitstring", {},
+     "is not reversible"),
+    ("24.19.1", "{ BITS-TO-COMPOSITE-BITS UNIT 4 }, { COMPOSITE-BITS-TO-OCTETS }", "bitstring", {}, "elements of eight bits"),
+    ("24.2.4.1", "{ INT-TO-BITS }, { BOOL-TO-BOOL }", "integer", {}, "BOOL-TO-BOOL does not take a bitstring"),
+    ("24.2.4.1", "{ COMPOSITE-BITS-TO-BITS }", "bitstring", {}, "does not take a bitstring"),
+    ("24.2.4.1", "{ CHARS-TO-COMPOSITE-CHAR }, { CHARS-TO-COMPOSITE-CHAR }", "characterstring", {},
+     "does not take a composite of characters"),
 )  # fmt: skip

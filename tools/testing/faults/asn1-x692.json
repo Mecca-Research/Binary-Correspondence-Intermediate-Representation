@@ -18,7 +18,10 @@
   "bcir.tests.test_asn1_x692:test_the_structure_of_a_recursive_type_is_a_finite_graph",
   "bcir.tests.test_asn1_x692:test_a_renames_clause_generates_the_structures_of_clause_15",
   "bcir.tests.test_asn1_x692:test_a_type_that_another_module_writes_has_the_structure_generated_there",
-  "bcir.tests.test_asn1_order:test_an_actual_that_leads_back_is_read_once"
+  "bcir.tests.test_asn1_order:test_an_actual_that_leads_back_is_read_once",
+  "bcir.tests.test_asn1_x692:test_each_transform_gives_its_result_and_takes_it_back",
+  "bcir.tests.test_asn1_x692:test_a_list_of_transforms_begins_with_what_its_source_is",
+  "bcir.tests.test_asn1_x692:test_each_rule_of_defined_syntax_gives_its_verdict"
  ],
  "faults": [
   {
@@ -1398,6 +1401,1070 @@
    "expects": "test_an_actual_that_leads_back_is_read_once",
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        if isinstance(node, ast.PreLowered):  # an actual, which has it before the type is read\n            return node.tag and node.tag[1]\n",
+   "new": ""
+  },
+  {
+   "label": "XE-198 a quotient that goes away from zero (24.3.7)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    return -(-value // by) if value < 0 else value // by\n",
+   "new": "    return value // by\n"
+  },
+  {
+   "label": "XE-199 a remainder with the sign of the modulus (24.3.8)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    \"modulo\": lambda v, s: v - _towards_zero(v, s.number) * s.number,\n",
+   "new": "    \"modulo\": lambda v, s: v % s.number,\n"
+  },
+  {
+   "label": "XE-200 the shortest two's complement a bit longer than it needs (24.8.11)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    size = (value if value >= 0 else ~value).bit_length() + 1\n",
+   "new": "    size = abs(value).bit_length() + 1\n"
+  },
+  {
+   "label": "XE-201 a negative number as a positive-int (24.8.12)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if value < 0:\n            raise EcnError(f\"{value} is negative, and a positive-int is to be made of it\")\n        return f\"{value:b}\"\n",
+   "new": "        return f\"{abs(value):b}\"\n"
+  },
+  {
+   "label": "XE-202 a number that does not fit, written longer (24.8.16)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if size and len(out) > size:\n        raise EcnError(f\"{value} does not fit into {size} bits (X.692 24.8.16)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-203 a two's complement filled with zeros (24.8.17)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    return out.rjust(size, out[0] if signed else \"0\")\n",
+   "new": "    return out.rjust(size, \"0\")\n"
+  },
+  {
+   "label": "XE-204 bits read as a positive number whatever AS says (24.9.5)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    return value - (1 << len(bits)) if signed and bits[0] == \"1\" else value\n",
+   "new": "    return value\n"
+  },
+  {
+   "label": "XE-205 a plus before zero (24.7.9)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    out = f\"+{value}\" if step.plus and value > 0 else str(value)\n",
+   "new": "    out = f\"+{value}\" if step.plus and value >= 0 else str(value)\n"
+  },
+  {
+   "label": "XE-206 a number too long for its characters, written longer (24.7.12)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if step.size and len(out) > step.size:\n        raise EcnError(f\"{out} does not fit into {step.size} characters (X.692 24.7.12)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-207 a number filled up at its end (24.7.13)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    return out.rjust(step.size, step.pad)\n",
+   "new": "    return out.ljust(step.size, step.pad)\n"
+  },
+  {
+   "label": "XE-208 a list's value that is not in it, taken as it is (24.10.10.4)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if source == value:\n            return result\n    raise EcnError(f\"{value!a} is not in the list (X.692 {clause})\")\n",
+   "new": "        if source == value:\n            return result\n    return value\n"
+  },
+  {
+   "label": "XE-209 a number in no source of a mapping, taken as it is (24.3.10)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    raise EcnError(f\"{value} is in no source of the mapping (X.692 24.3.10)\")\n",
+   "new": "    return value\n"
+  },
+  {
+   "label": "XE-210 a number that is neither true nor false, taken as false (24.6.8)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if step.true is not None and step.false is not None:\n        raise EcnError(f\"{value} is neither true nor false (X.692 24.6.8)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-211 a number not in FALSE-IS, taken as false (24.6.7)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    return step.true is None\n",
+   "new": "    return False\n"
+  },
+  {
+   "label": "XE-212 a character beyond the last one that there is (24.10.11.3)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if ord(char) > step.number:\n        raise EcnError(f\"{char!a} is not among the characters here (X.692 24.10.11.3)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-213 the number of no character (24.11.5)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if code > step.number:\n        raise EcnError(f\"{code} is no number of a character here (X.692 24.10.11.3, 24.11.5)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-214 bits that are no multiple of a composite's unit (24.15.6)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if len(bits) % size:\n        raise EcnError(f\"{len(bits)} bits are no multiple of {size} (X.692 24.15.6)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-215 a value that does not come back from its transform (24.2.8)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if self.reversible and self.back(out) != value:\n",
+   "new": "        if self.reversible and False:\n"
+  },
+  {
+   "label": "XE-216 a result that no value gives, read all the same",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "            if _done(_FORWARD, step, before) != value:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "XE-217 transforms undone in the order in which they are done (24.2.4.1)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        for step in reversed(self.steps):\n",
+   "new": "        for step in self.steps:\n"
+  },
+  {
+   "label": "XE-218 TRUE as 1 where AS says true-zero (24.5.5)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "Step(\"truth-to-int\", number=int(t.how == \"true-one\"))",
+   "new": "Step(\"truth-to-int\", number=1)"
+  },
+  {
+   "label": "XE-219 a decrement that adds (24.3.6)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "number=t.number if t.how == \"increment\" else -t.number)",
+   "new": "number=t.number)"
+  },
+  {
+   "label": "XE-220 a lower bound added (24.3.9)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        return Step(\"add\", number=-low), kind, True\n",
+   "new": "        return Step(\"add\", number=low), kind, True\n"
+  },
+  {
+   "label": "XE-221 fixed-to-max of the greatest number alone (24.7.8)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        size = max(len(_decimal(n, plain)) for n in _bounded(source, first, str(t), \"24.7.8\"))\n",
+   "new": "        size = len(_decimal(_bounded(source, first, str(t), \"24.7.8\")[1], plain))\n"
+  },
+  {
+   "label": "XE-222 fixed-to-max in bits, of the lower bound alone (24.8.15)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        size = _rounded(max(len(to_bits(n, signed)) for n in ends), t.unit)\n    return Step(\"int-to-bits\"",
+   "new": "        size = _rounded(len(to_bits(ends[0], signed)), t.unit)\n    return Step(\"int-to-bits\""
+  },
+  {
+   "label": "XE-223 fixed-to-max in bits, no multiple of its unit (24.8.15)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    return -(-size // unit) * unit\n",
+   "new": "    return size\n"
+  },
+  {
+   "label": "XE-224 a size that forgets its unit (24.8.14)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    size = max(t.size, 0) * t.unit\n    if kind.many and t.size <= 0:\n",
+   "new": "    size = max(t.size, 0)\n    if kind.many and t.size <= 0:\n"
+  },
+  {
+   "label": "XE-225 a permitted alphabet that nothing takes into account (24.10.11.2)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        most = max(map(ord, alphabet)) if alphabet else MAX_CHARACTER\n",
+   "new": "        most = MAX_CHARACTER\n"
+  },
+  {
+   "label": "XE-226 compact in the order in which the characters are written (24.10.12.1)",
+   "expects": "test_each_transform_gives_its_result_and_takes_it_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        ordered = enumerate(sorted(set(alphabet)))\n",
+   "new": "        ordered = enumerate(alphabet)\n"
+  },
+  {
+   "label": "XE-227 subtract:lower-bound behind another transform (24.3.9)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if not first or kind.many or low is None:\n",
+   "new": "        if low is None:\n"
+  },
+  {
+   "label": "XE-228 a mapping of several numbers to one, reversible (Table 6)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "kind, single and distinct and not kind.many\n",
+   "new": "kind, distinct and not kind.many\n"
+  },
+  {
+   "label": "XE-229 a mapping with one result for two sources, reversible (Table 6)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "kind, single and distinct and not kind.many\n",
+   "new": "kind, single and not kind.many\n"
+  },
+  {
+   "label": "XE-230 a remainder that is reversible (Table 6)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "\"divide\": not kind.many, \"modulo\": False}",
+   "new": "\"divide\": not kind.many, \"modulo\": True}"
+  },
+  {
+   "label": "XE-231 fixed-to-max of a class without an upper bound (24.7.8)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if not first or low is None or high is None:\n",
+   "new": "    if not first or low is None:\n"
+  },
+  {
+   "label": "XE-232 fixed-to-max of a transform that is not the first (24.7.8)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if not first or low is None or high is None:\n",
+   "new": "    if low is None or high is None:\n"
+  },
+  {
+   "label": "XE-233 INT-TO-BITS fixed-to-max outside a value mapping (24.8.8)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "_bounded(source, first and source.mapping, str(t), \"24.8.8\")",
+   "new": "_bounded(source, first, str(t), \"24.8.8\")"
+  },
+  {
+   "label": "XE-234 INT-TO-BITS of a composite without a SIZE (24.8.7)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if kind.many and t.size <= 0:\n        raise EcnError(f\"{t} of a composite needs a SIZE (X.692 24.8.7)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-235 CHAR-TO-BITS of a composite without a SIZE (24.8.7)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    elif t.size == VARIABLE and kind.many:\n        raise EcnError(f\"{t} of a composite needs a SIZE (X.692 24.8.7)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-236 a mapped composite of bitstrings of several sizes (24.10.6)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if kind.many and len(sizes) > 1:\n            raise EcnError(f\"{t} of a composite has bitstrings of one size (X.692 24.10.6)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-237 a mapping of two characters to one bitstring, reversible (24.10.10.5)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "return Step(\"char-in-list\", table=t.table), result, len(set(codes)) == len(codes)",
+   "new": "return Step(\"char-in-list\", table=t.table), result, True"
+  },
+  {
+   "label": "XE-238 compact without a permitted alphabet (24.10.12)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if not alphabet:\n            raise EcnError(f\"{t} AS compact needs an effective permitted alphabet (X.692 24.10.12)\")\n",
+   "new": "        alphabet = alphabet or \"A\"\n"
+  },
+  {
+   "label": "XE-239 results of several sizes in a composite (24.13.9)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if kind.many and len(sizes) > 1:\n        raise EcnError(f\"{t} of a composite has results of one size (X.692 24.13.9)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-240 two bitstrings with one result, reversible (24.13.11)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "return Step(\"bits-in-list\", table=t.table), result, len(set(codes)) == len(codes)",
+   "new": "return Step(\"bits-in-list\", table=t.table), result, True"
+  },
+  {
+   "label": "XE-241 patterns of two sizes in a composite of bits (24.12.5)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "    if kind.many and (kind.size != 1 or len(codes[0]) != len(codes[1])):\n",
+   "new": "    if kind.many and kind.size != 1:\n"
+  },
+  {
+   "label": "XE-242 TRUE-IS of several numbers, reversible (24.6.9)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        ranges is not None and len(ranges) == 1 and ranges[0][0] == ranges[0][1]\n",
+   "new": "        ranges is not None and len(ranges) == 1\n"
+  },
+  {
+   "label": "XE-243 TRUE-IS without FALSE-IS, reversible (24.6.9)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        ranges is not None and len(ranges) == 1 and ranges[0][0] == ranges[0][1]\n",
+   "new": "        ranges is None or len(ranges) == 1 and ranges[0][0] == ranges[0][1]\n"
+  },
+  {
+   "label": "XE-244 BITS-TO-INT where a transform is to come back (24.9.6)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "Step(\"bits-to-int\", signed=t.how == \"twos-complement\"),\n            Kind(\"integer\", k.many),\n            False,\n",
+   "new": "Step(\"bits-to-int\", signed=t.how == \"twos-complement\"),\n            Kind(\"integer\", k.many),\n            True,\n"
+  },
+  {
+   "label": "XE-245 a transform after one that gives another kind (24.2.4.1)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if name not in takes:\n            raise EcnError(f\"{t} does not take {kind} (X.692 24.2.4.1)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-246 a composite where one value is taken (24.2.4.1)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "            if kind.name != wanted or kind.many != many:\n",
+   "new": "            if kind.name != wanted:\n"
+  },
+  {
+   "label": "XE-247 COMPOSITE-BITS-TO-OCTETS of elements that are no octets (24.19.1)",
+   "expects": "test_a_list_of_transforms_begins_with_what_its_source_is",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "            elif op == \"join-octets\" and kind.size != 8:\n                raise EcnError(f\"{t} takes elements of eight bits (X.692 24.19.1)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-248 a word that is none of those a clause has (21)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                    raise c.fail(\n                        f\"{name.text!r} stands where one of {', '.join(part.words)} is needed\"\n                    )\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-249 a name that is no number of a list (21)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise c.fail(f\"{name.text!r} is no {what} (X.692 21)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-250 a number below the least of a property (21)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"{value} is no {what}, which is {low} or more (X.692 21)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-251 a size of more bits than BCIR takes (BCIR's bound)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"a {what} of more than {MAX_BITS} is not taken: a bound of BCIR's own\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-252 a unit of more than 256 bits (21.1.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(\"a unit has 256 bits at most (X.692 21.1.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-253 the name of a handle in other characters (22.9.1.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(\"the name of a handle is a PrintableString (X.692 22.9.1.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-254 a range whose ends stand the wrong way round (22.9.1.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise part.fail(f\"no value lies between {low} and {high}\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-255 a position below zero in a range (22.9.1.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        if ranges[0][0] < 0 or any(high > MAX_POSITION for _, high in ranges):\n            raise c.fail(f\"a position lies between 0 and {MAX_POSITION}\")\n",
+   "new": "        if ranges[0][0] < 0 or any(high > MAX_POSITION for _, high in ranges):\n            pass\n"
+  },
+  {
+   "label": "XE-256 a position below zero in a list (22.9.1.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        if any(low < 0 for low, _ in ranges):\n            raise c.fail(f\"a position lies between 0 and {MAX_POSITION}\")\n",
+   "new": "        if any(low < 0 for low, _ in ranges):\n            pass\n"
+  },
+  {
+   "label": "XE-257 a handle of more bits than BCIR takes (BCIR's bound)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(\n                f\"a handle of more than {MAX_HANDLE} bits is not taken: a bound of BCIR's own\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-258 a kind of a handle's values that there is not (21.16.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"{kind!r} is no kind of a handle's values (X.692 21.16.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-259 two ranges of a handle's values that overlap (21.16.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(\"two ranges of a handle's values overlap (X.692 21.16.7)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-260 the high end of a handle's values below the low one (21.16.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"high is {high}, and low is {low} (X.692 21.16.6)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-261 a side that is neither left nor right (21.8.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"{side!r} is neither left nor right (X.692 21.8.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-262 more bits set aside than BCIR takes (BCIR's bound)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"more than {MAX_BITS} bits are not set aside: a bound of BCIR's own\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-263 a padding that there is not (21.9.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"{name!r} is no padding (X.692 21.9.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-264 a character beyond those of a pattern's type (21.10.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise c.fail(\n                    f\"a character is beyond those of the type that {kind} has (X.692 21.10.1)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-265 any-of-length without a bit (21.10.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise c.fail(\n                    \"any-of-length has a length of one bit or more, and of so many as BCIR takes\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-266 a kind of a pattern that there is not (21.10.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise c.fail(f\"{kind!r} is no kind of a pattern (X.692 21.10.1)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-267 a pattern without a bit where one with some is needed (21.10.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(\n                \"a pattern without a bit stands where one with some is needed (X.692 21.10.2)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-268 several characters where one stands (24.10.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                    raise part.fail(\"a character stands alone in its string (X.692 24.10.1)\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "XE-269 a character's place of three numbers (X.680 41.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise part.fail(\"a character's place is a tuple or a quadruple (X.680 41.8)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-270 a character at a place that has none (24.10.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise part.fail(\"there is no character at this place\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-271 a condition that there is not (21.11.1, 21.13.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"{name!r} is no condition here (X.692 21.11.1, 21.13.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-272 a comparison that there is not (21.12.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"{name!r} is no comparison (X.692 21.12.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-273 an object that is a dummy parameter, read as one (23.6.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise Opaque(f\"{held} is a dummy parameter\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-274 an increment by zero (24.3.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise c.fail(f\"{how} has a number of {least} or more (X.692 24.3.1)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-275 a number in two sources of a mapping (24.3.10)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise c.fail(\"a number is in two sources of the mapping (X.692 24.3.10)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-276 an operation on integers that there is not (24.3.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise c.fail(f\"{how!r} is no operation of INT-TO-INT (X.692 24.3.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-277 different:any without a pattern beside it (21.10.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise self.fail(\n                    \"different:any stands where no other pattern is, or for both (X.692 21.10.9)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-278 NEXT and ANY together (22.2.2.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"ALIGNED TO has NEXT or ANY, not both (X.692 22.2.2.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-279 ALIGNED TO ANY without a start pointer (22.2.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"ALIGNED TO ANY needs a START-POINTER (X.692 22.2.2.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-280 a determinant without USING, or one beside not-needed (22.4.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{by} {'has no' if using is None else 'takes no'} USING \"\n                f\"(X.692 21.3 to 21.7, 22.4.2.2, 22.5.2.3, 22.6.2.3, 22.7.2.2, 22.8.2.2)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-281 ENCODER-TRANSFORMS where a field is only used (22.4.2.3)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{by} takes no ENCODER-TRANSFORMS \"\n                f\"(X.692 22.4.2.3, 22.5.2.6, 22.6.2.5, 22.7.2.3, 22.8.2.3)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-282 DECODER-TRANSFORMS where a field is set (22.4.2.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{by} takes no DECODER-TRANSFORMS \"\n                f\"(X.692 22.4.2.5, 22.5.2.8, 22.6.2.7, 22.7.2.5, 22.8.2.5)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-283 a HANDLE where nothing exhibits one (22.5.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(f\"{by} takes no HANDLE (X.692 22.5.2.2, 22.6.2.2, 22.7.2.9)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-284 OUTER where a field stands (21.3.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(f\"OUTER is a container and no field, as {by} needs one (X.692 21.3.6)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-285 encoder-option told by what carries no size (22.7.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise self.fail(\n                    f\"encoder-option-with-determinant is not told by {determinant.by}, which carries no size \"\n                    f\"(X.692 22.7.2.2, 22.7.3.4)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-286 USING where the space does not vary (22.4.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(f\"{what} has USING only where it varies (X.692 22.4.2.2, 22.7.2.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-287 DETERMINED BY where the space does not vary (22.4.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{what} is DETERMINED BY {got['by']} only where it varies (X.692 21.3.3 to 21.3.6, 21.7)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-288 a pattern where none ends the repetition (22.7.2.11)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"only a repetition that a pattern ends has a PATTERN (X.692 22.7.2.11)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-289 different:any at the end of a repetition (22.7.1.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                \"the pattern that ends a repetition is no different:any (X.692 22.7.1.1)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-290 tag:any for the handle of what is no tag (22.9.1.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"only an object for a tag has a handle of tag:any (X.692 22.9.1.9)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-291 a handle's value of another size than its positions (22.9.1.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise self.fail(\n                    f\"the handle has {len(positions)} bits, and its value {len(values)} (X.692 22.9.1.8)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-292 a handle's number that its positions do not hold (22.9.1.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{values[0][0]} does not fit into the {len(positions)} bits of the handle (X.692 22.9.1.7)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-293 bits reversed one by one (22.12.2.3)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"BIT-REVERSAL needs a unit of more than one bit (X.692 22.12.2.3)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-294 halves of a unit of an odd number of bits (22.12.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(f\"{how} needs a unit of an even number of bits (X.692 22.12.2.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-295 IF beside ELSE (23.7.2.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"IF, IF-ALL and ELSE exclude one another (X.692 23.7.2.4, 23.14.2.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-296 IF-ALL with fewer comparisons than conditions (23.7.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise self.fail(\n                    \"IF-ALL has as many comparisons as numbers (X.692 23.7.2.2, 23.14.2.1)\"\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-297 a comparison for a condition that compares nothing (21.11.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                \"the conditions that compare come first, and each of them, and no other, has a comparison \"\n                \"(X.692 21.11.5, 21.13.5, 23.7.2.2, 23.14.2.1)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-298 REPLACE of two things, or of none (22.1.2.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"REPLACE says one thing that it replaces before WITH (X.692 22.1.2.1)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-299 a replacement that is no structure with one class for a parameter (22.1.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{one.name} is no structure with one parameter, a class (X.692 22.1.2.2)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-300 REPLACE STRUCTURE without ENCODED BY (22.1.2.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\"REPLACE STRUCTURE needs ENCODED BY (X.692 22.1.2.8)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-301 REPLACE STRUCTURE with a head (22.1.2.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise self.fail(\"REPLACE STRUCTURE has no INSERT AT HEAD (X.692 22.1.2.8)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-302 a replacement with its actual parameters (22.1.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{ref.name} is named here without parameters (X.692 22.1.2.2, 22.1.2.4)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-303 a replacement without parameters (22.1.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(f\"{ref.name} is no parameterized definition (X.692 22.1.2.2, 22.1.2.4)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-304 an object for a replacement with other parameters (22.1.2.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{one.name} has for its parameters a class, a set of objects at most, and a REFERENCE if, and only \"\n                f\"if, something is inserted at the head (X.692 22.1.2.4, 22.1.2.5)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-305 an object of another class than the replacement (22.1.2.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise self.fail(\n                f\"{one.name} does not encode {structure[1].name} {{< {name} >}} (X.692 22.1.2.4)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-306 a number of more digits than BCIR takes (BCIR's bound)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise c.fail(\"a number has 4000 digits at most: a bound of BCIR's own\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-307 a number below zero where none is (21.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise c.fail(f\"{value} stands where a number of 0 or more is needed\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-308 transforms that end in the wrong kind (24.2.4.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise EcnError(f\"the transforms give {out}, where a {result} is needed (X.692 24.2.4.2)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-309 an encoding and a list of them (23.13.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(f\"one encoding is given, or a list of them (X.692 {clause})\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-310 an encoding without a condition before others (23.2.3.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"an encoding without a condition is the last one of its list \"\n            \"(X.692 23.2.3.8, 23.4.3.8, 23.6.2.3, 23.9.3.8, 23.13.2.3)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-311 the elements of a string replaced (23.2.3.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"a string is replaced as a whole (X.692 23.2.3.2, 23.4.3.2, 23.9.3.2)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-312 some encodings of a string that replace it, and others (23.2.3.3)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"all encodings of the list have REPLACE STRUCTURE, or none (X.692 23.2.3.3, 23.4.3.3, 23.9.3.3)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-313 a string that is replaced and transformed (23.2.3.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"nothing else is set where the string is replaced (X.692 23.2.3.4, 23.4.3.4, 23.9.3.4)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-314 characters that nothing makes bits of (23.4.3.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"characters need TRANSFORMS to become bits (X.692 23.4.3.4)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-315 bitstrings of characters whose end nothing tells (23.4.3.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\n                f\"the transforms give {out}, and no bitstring whose end can be told \"\n                f\"(X.692 23.2.3.5, 23.4.3.5, 23.9.3.5)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-316 a string's repetition aligned after its handle (23.2.3.11)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"a repetition is not aligned where the string exhibits a handle (X.692 23.2.3.11, 23.4.3.10, 23.9.3.10)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-317 AND OPTIONALS behind OPTIONALS (22.1.1.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "                raise r.fail(\"AND OPTIONALS stands behind NON-OPTIONALS (X.692 22.1.1.7 e)\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-318 different:any for TRUE and for FALSE (23.3.2.3)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"one of the two patterns at most is different:any (X.692 23.3.2.3)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-319 different:any beside a pattern of no bits (21.10.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\"no pattern of no bits is another one than that (X.692 21.10.9)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-320 any-of-length beside a pattern of that length (23.3.2.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"a pattern of any bits has another length than the one beside it (X.692 23.3.2.4)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-321 one pattern for TRUE and FALSE (21.2.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"TRUE and FALSE have the same pattern (X.692 21.2.7)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-322 patterns of which one begins the other (23.3.2.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"one of the two patterns begins the other one (X.692 23.3.2.5)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-323 unused bits of a boolean that nothing tells (23.3.2.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\n                \"the unused bits have to be told: the patterns do not tell how many there are (X.692 23.3.2.6)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-324 different:any for a class with one pattern (23.8.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"the only pattern here is no different:any (X.692 21.10.9, 23.8.1, 23.12.1)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-325 a pad with a size whose pattern has no bit (23.12.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"a pad of a given size has a pattern with a bit in it (X.692 23.12.2.2)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-326 a concatenation in a space of a given size (23.5.2.3)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"the space of a concatenation is self-delimiting-values or variable-with-determinant (X.692 23.5.2.3)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-327 an integer without a size (23.7.2.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"an integer needs a SIZE, and no self-delimiting-values (X.692 23.7.2.9)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-328 fixed-to-max of an integer without bounds (23.7.2.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"fixed-to-max needs an IF or IF-ALL that leaves classes with both bounds only (X.692 23.7.2.8)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-329 subtract:lower-bound of an integer without one (23.7.2.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\n                \"subtract:lower-bound is the first transform, under a condition that leaves classes with a lower \"\n                \"bound only (X.692 23.7.2.7)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-330 a repetition that is fixed-to-max (23.14.2.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"the space of a repetition is not fixed-to-max (X.692 23.14.2.5)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-331 a tag without a size (23.15.2.3)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"a tag needs a SIZE, and neither fixed-to-max nor self-delimiting-values (X.692 23.15.2.3)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-332 an open type whose end nothing tells (23.10.3.3)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\n            \"an open type whose end only its value tells needs UNKNOWN IS (X.692 23.10.3.3)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-333 a presence told by a pointer that is not there (22.5.2.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"a presence told by a pointer needs a START-POINTER (X.692 22.5.2.4)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-334 a transform that there is not (24.1.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise c.fail(f\"{word} is no transform (X.692 24.1.2)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-335 fewer bitstrings than characters (24.10.10.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\n                \"a mapped transform has as many characters as bitstrings (X.692 24.10.10.2, 24.11.6.2)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-336 a character twice in its list (24.10.10.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\"an item stands twice in a list (X.692 24.10.10.2, 24.11.6.2)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-337 a bitstring twice in SOURCE-LIST (24.13.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\n                \"each bitstring of SOURCE-LIST is another one, with one of RESULT-LIST (X.692 24.13.7)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-338 AS beside TRUE-IS (24.6.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\"AS excludes TRUE-IS and FALSE-IS (X.692 24.6.4)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-339 a number in TRUE-IS and in FALSE-IS (24.6.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\"a number is in TRUE-IS and in FALSE-IS (X.692 24.6.8)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-340 different:any for both bits (24.12.6)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"one of the two patterns at most is different:any (X.692 24.12.6)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-341 any-of-length for a bit (24.12.7)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"a bit does not become any-of-length (X.692 24.12.7)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-342 one pattern for both bits (24.12.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"one of the two patterns begins the other one, or is it (X.692 24.12.9)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-343 different:any for the padding of OUTER (25.1.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise r.fail(\"the only pattern here is no different:any (X.692 21.10.9, 25.1.1)\")\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-344 an object that ECN does not define, read as one (17.8)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        raise EcnError(\n            f\"{obj} is defined outside ECN, by a notation that BCIR does not read (X.692 17.8)\"\n        )\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-345 a structure that is replaced, with other clauses (23.3.2.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            raise r.fail(\n                \"nothing else is set where the structure is replaced (X.692 23.1.2.2, 23.3.2.2, 23.5.2.2, \"\n                \"23.7.2.5, 23.8.2.2, 23.10.3.2, 23.11.2.2, 23.12.2.3, 23.14.2.3, 23.15.2.2)\"\n            )\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-346 a list of objects whose first one stands in braces, read as one object (B.12, C.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        or inner.sees(\"{\")\n",
+   "new": ""
+  },
+  {
+   "label": "XE-347 a list of objects that begins with a name, read as one object (B.12, C.4)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        inner.sees(\"name\")\n        or inner.sees(\"{\")\n",
+   "new": "        inner.sees(\"{\")\n"
+  },
+  {
+   "label": "XE-348 a list of objects that begins with one of another module, read as one object (B.12, C.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        or (inner.sees(\"word\") and inner.sees(\"punct\", \".\", 1) and inner.sees(\"name\", None, 2))\n",
+   "new": ""
+  },
+  {
+   "label": "XE-349 a list of objects that begins outside ECN, read as one object (B.12, C.4)",
+   "expects": "test_each_rule_of_the_names_gives_its_verdict",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        or inner.sees(\"word\", \"NON-ECN-BEGIN\")\n",
    "new": ""
   }
  ]

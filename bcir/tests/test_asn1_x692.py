@@ -14,21 +14,25 @@ from dataclasses import replace
 
 from bcir.asn1 import ecn_notation as notation
 from bcir.asn1.ecn_classes import BOUNDED, BUILTIN, SIZED
+from bcir.asn1.ecn_defined import read
 from bcir.asn1.ecn_generated import Implicit
 from bcir.asn1.ecn_spec import LinkError, Reference, link
-from bcir.asn1.ecn_structure import shown
+from bcir.asn1.ecn_structure import BUILT, shown
+from bcir.asn1.ecn_transforms import Kind, Source, chain
 from bcir.frontends.asn1 import compile_module, lower_modules, parse_module
 from bcir.tests.asn1_x692_rules import (
     CHANGES,
     ELSEWHERE,
     HARBOUR,
     LINK,
+    NO_TURNS,
     NOTATION,
     PIER,
     SETS,
     STRUCTURES,
     SYNTAX,
     TABLE_2,
+    TRANSFORMS,
     edm,
     linked,
 )
@@ -566,3 +570,34 @@ def test_a_reference_of_a_structure_within_itself_means_the_right_one():
         assert above.path == (() if outer is None else (0,))
         one, outer = beneath.base(), body.frame
     assert len({id(o) for o in objects}) == 3 and objects[1] is objects[3] is objects[5]
+
+
+def _transforms(text: str) -> tuple:
+    """The transforms of an ordered list, each as an object of a module says it."""
+    spec = link("Yard ENCODING-DEFINITIONS ::= BEGIN END")
+    yard, place = spec.modules["Yard"], spec.place(BUILT["#TRANSFORM"])
+    c = notation.Cursor(notation.items(f"{{ {text} }}")[0])
+    return tuple(read(yard.obj(one, yard.top, place)).transform for one in notation.object_list(c))
+
+
+def test_each_transform_gives_its_result_and_takes_it_back():
+    for row in TRANSFORMS:
+        made = chain(_transforms(row.text), Source(Kind(row.source), **row.known), row.reversible)
+        for value, result in row.pairs:
+            got = made.apply(value)
+            assert got == result and type(got) is type(result), (row, value, got)
+            if row.reversible:
+                back = made.back(result)
+                assert back == value and type(back) is type(value), (row, result, back)
+        for value, reason in row.refused:
+            assert reason in _refusal(made.apply, value), (row, value)
+        for result in row.none:
+            _refusal(made.back, result)
+
+
+def test_a_list_of_transforms_begins_with_what_its_source_is():
+    for clause, text, source, known, reason in NO_TURNS:
+        known = dict(known)
+        reversible = known.pop("reversible", True)
+        got = _refusal(chain, _transforms(text), Source(Kind(source), **known), reversible)
+        assert reason in got, (clause, text, got)
