@@ -183,14 +183,22 @@ def test_generated_values_round_trip_on_every_rule():
 
 
 def test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s():
-    """`9912312359Z` is a UTCTime X.680 §47.3 admits (no seconds), and one DER does not: the
-    canonical rules write the instant with its seconds and read no other text of it, the basic
-    rules carry the text."""
+    """`9912312359Z` is a UTCTime X.680 §47.3 admits (no seconds), and one DER does not. The canonical
+    rules write the instant with its seconds and read no other text of it, and so does an encoder of
+    BASIC-PER: X.691 §10.6.5 holds both of its rule sets to X.690 §11.8, where X.696 §31.11 so holds
+    CANONICAL-OER alone. The basic rules read the text as it is."""
+    from bcir.asn1.schema import Primitive
+    from bcir.asn1.tags import Universal
+
     kind = _types()["UT"]
     loose, settled = "9912312359Z", "991231235900Z"
-    assert per.encode_per(kind, loose) == per.encode_per(kind, settled)
+    for rules in (per.PerRules.CANONICAL, per.PerRules.BASIC):
+        assert per.encode_per(kind, loose, rules=rules) == per.encode_per(
+            kind, settled, rules=rules
+        )
     assert oer.encode_oer(kind, loose, rules=COER) == oer.encode_oer(kind, settled, rules=COER)
-    basic_per = per.encode_per(kind, loose, rules=per.PerRules.BASIC)
+    # §10.6.5 encodes a time as the VisibleString that X.680 §47.1 defines it to be
+    basic_per = per.encode_per(Primitive(Universal.VISIBLE_STRING, "VisibleString"), loose)
     basic_oer = oer.encode_oer(kind, loose, rules=BOER)
     assert per.decode_per(basic_per, kind, rules=per.PerRules.BASIC) == loose
     assert oer.decode_oer(kind, basic_oer, rules=BOER) == loose

@@ -319,6 +319,16 @@ LISTS = (
         "T ::= SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER }\nv T ::= {a 1, c 2}",
         None,
     ),
+    # an addition with its DEFAULT is not there, and -128 is not 128 though a sign octet alone tells their DER apart
+    *(
+        (
+            "25.15",
+            "T ::= SEQUENCE { a INTEGER, ..., b INTEGER, c SEQUENCE { n INTEGER } DEFAULT {n 128} }\n"
+            f"v T ::= {{a 1, c {{n {n}}}}}",
+            words,
+        )
+        for n, words in ((128, None), (-128, "extension addition 'c' is present without 'b'"))
+    ),
     (
         "26.1",
         "T ::= SEQUENCE OF n INTEGER\nv T ::= {n 1, n 2}\nU ::= SET (SIZE (1..2)) OF n INTEGER",
@@ -417,6 +427,11 @@ LISTS = (
     ),
     ("30.1", "T ::= a < INTEGER", "T: a CHOICE type is needed here"),
     ("30.1", "T ::= a < N\nN ::= INTEGER", "T: a < N needs a CHOICE type (X.680 30.2)"),
+    (  # the first of two alternatives of one name, which the CHOICE is refused for in its turn (29.10)
+        "30.1",
+        "T ::= a < C\nC ::= CHOICE { a Gone, a Missing }",
+        "module M: type 'Gone' is referenced but never assigned",
+    ),
     ("30.1", "T ::= a < ANY", "T: a CHOICE type is needed here"),
     (
         "30.2",
@@ -534,6 +549,27 @@ DISTINCT = (
         "T ::= SET { a INTEGER, b CHOICE { c INTEGER, d NULL } }",
         "'a' and 'b' share the tag INTEGER",
     ),
+    # a CHOICE has the tags of its alternatives, and under a tag that tag alone
+    (
+        "25.6",
+        "C ::= CHOICE { a [0] NULL, b [1] NULL }\nT ::= SEQUENCE { x C OPTIONAL, y C, z NULL }",
+        "'x' and 'y' share the tag [CONTEXT 0] (X.680 25.6)",
+    ),
+    (
+        "25.6",
+        "C ::= CHOICE { a [0] NULL, b [1] NULL }\nT ::= SEQUENCE { x C OPTIONAL, y [5] C OPTIONAL, z NULL }",
+        None,
+    ),
+    (
+        "25.6",
+        "C ::= CHOICE { a [0] NULL, b [1] NULL }\nD ::= [5] C\nT ::= SEQUENCE { x C OPTIONAL, y D OPTIONAL, z NULL }",
+        None,
+    ),
+    (
+        "25.6",
+        "C ::= CHOICE { a [0] NULL, b [1] NULL }\nD ::= [5] C\nT ::= SEQUENCE { x C OPTIONAL, y D OPTIONAL, z [5] NULL }",
+        "'y' and 'z' share the tag [CONTEXT 5] (X.680 25.6)",
+    ),
     (
         "27.3",
         "T ::= SET { a [0] NULL, ..., b [5] NULL, c [3] NULL }",
@@ -558,6 +594,31 @@ DISTINCT = (
         "29.7",
         "T ::= CHOICE { a [0] NULL, ..., b [5] NULL, c [3] NULL }",
         "the tag of extension addition 'c' is below that of 'b', an addition before it (X.680 29.7)",
+    ),
+    # greater than each of the tags that the addition before it has
+    *(
+        (
+            "29.7",
+            f"C ::= CHOICE {{ x [{least}] NULL, y [3] NULL }}\nT ::= CHOICE {{ a [0] NULL, ..., b C, c [{after}] NULL }}",
+            words,
+        )
+        for least, after, words in (
+            (1, 2, "the tag of extension addition 'c' is below that of 'b', an addition before it"),
+            (1, 4, None),
+            (7, 5, "the tag of extension addition 'c' is below that of 'b', an addition before it"),
+        )
+    ),
+    # and each of its own tags is
+    *(
+        (
+            "29.7",
+            f"C ::= CHOICE {{ x [{least}] NULL, y [5] NULL }}\nT ::= CHOICE {{ a [0] NULL, ..., b [2] NULL, c C }}",
+            words,
+        )
+        for least, words in (
+            (1, "the tag of extension addition 'c' is below that of 'b', an addition before it"),
+            (3, None),
+        )
     ),
     ("52.7", "T ::= SEQUENCE { a CHOICE { c NULL, ... }, ... }", None),
     ("52.7", "T ::= SEQUENCE { a CHOICE { c NULL, ... } OPTIONAL, ... }", _LATER),
@@ -664,6 +725,14 @@ RECURSIVE = (
             "A ::= SEQUENCE { b B DEFAULT {} }\nB ::= SEQUENCE { a A DEFAULT {} }",
             "T ::= SEQUENCE { b B OPTIONAL }\nB ::= SEQUENCE { t T DEFAULT {b {}} }",
         )
+    ),
+    # Of two components of a DEFAULT that have none the one is named that is the last in the type, in whatever order the
+    # value has them.
+    (
+        "3.8.61",
+        "T ::= SEQUENCE { s S DEFAULT {b {}, a {}} }\nS ::= SET { a A, b B }\n"
+        "A ::= SEQUENCE { x T DEFAULT {} }\nB ::= SEQUENCE { y T DEFAULT {} }",
+        "T.s: " + _NO_END,
     ),
     # one that has no such component in it has an end
     *(
@@ -880,8 +949,31 @@ WITHIN = (
         '"ab"',
     ),
     ("50.10", 'IA5String (FROM ("a" | SIZE (0, ...)))', '"aa"', '"aa" | "b"', '"b"'),
+    # an end that is left out, and the parts of a union that are not lists of values
+    ("50.10", 'IA5String (FROM ("a"<.."c"))', '"bc"', '"b" | "a"', '"a"'),
+    ("50.10", 'IA5String (FROM ("a"..<"c"))', '"ab"', '"b" | "c"', '"c"'),
+    ("50.10", 'IA5String (FROM ("b".."d")) (FROM (MIN<..<MAX))', '"c"', '"c" | "b"', '"b"'),
+    ("50.10", 'IA5String (FROM ("b".."d")) (FROM (MIN..<MAX))', '"bc"', '"b" | "d"', '"d"'),
+    ("50.10", "IA5String (FROM (MIN..MAX) ^ SIZE (1))", '"z"', '"z" | "ab"', '"ab"'),
+    ("50.10", 'IA5String (FROM ("a" | IA5String) ^ SIZE (1))', '"z"', '"z" | "ab"', '"ab"'),
+    ("50.10", 'IA5String (("a" | IA5String) ^ SIZE (1))', '"z"', '"z" | "ab"', '"ab"'),
+    # the characters of what a contained subtype has, whatever its size
+    (
+        "50.10",
+        'IA5String (FROM (IA5String (FROM ("a".."c")) (SIZE (1))))',
+        '"ab"',
+        '"ab" | "ad"',
+        '"ad"',
+    ),
+    ("50.10", "INTEGER (1..9 ^ (5 | MIN..MAX))", "7", "7 | 10", "10"),
+    ("50.10", "REAL (0..5 ^ (1 | REAL))", "2", "2 | 7", "{mantissa 7, base 10, exponent 0}"),
+    ("50.10", "REAL (0..9 | 1..2)", "5", "5 | 10", "{mantissa 1, base 10, exponent 1}"),
+    ("50.10", "REAL (1..2 | 0..9)", "5", "5 | 10", "{mantissa 1, base 10, exponent 1}"),
     ("50.10", "OBJECT IDENTIFIER ({1 2 3} | {1 2 4})", "{1 2 4}", "{1 2 5}", "{1 2 5}"),
     ("50.10", "RELATIVE-OID ({3} | {4})", "{4}", "{4} | {5}", "{5}"),
+    # MIN and MAX are the least and the greatest value that the EXCEPT leaves (51.4.4)
+    ("50.10", "INTEGER (0..9 EXCEPT 0) (MIN<..5)", "2", "2 | 1", "1"),
+    ("50.10", "INTEGER (0..9 EXCEPT 9) (5..<MAX)", "7", "7 | 8", "8"),
     ("50.11", 'IA5String ("a", ..., "b")', '"a"', '"a" | "b"', '"b"'),
     ("50.11", 'IA5String (FROM ("a", ..., "b"))', '"aa"', '"ab"', '"ab"'),
     ("50.11", "REAL (0..1, ..., 2)", "0.5", "2", "{mantissa 2, base 10, exponent 0}"),
@@ -1030,7 +1122,65 @@ CONSTRAINTS = (
         'T ::= IA5String (FROM ("ab".."z"))',
         "by 'ab', not a string of one character (X.680 51.4.4)",
     ),
-    ("51.5.3", "T ::= IA5String (SIZE (-1))", "permits no value at all (X.680 49)"),
+    # no size is below zero, in the root, among the additions or taken out again
+    *(
+        (
+            "51.5.3",
+            f"T ::= IA5String ({written})",
+            f"names the size {size}, and a size is an INTEGER (0..MAX)",
+        )
+        for written, size in (
+            ("SIZE (-1)", -1),
+            ("SIZE (-1..3)", -1),
+            ("SIZE (-3..-1)", -3),
+            ("SIZE (MIN..-1)", -1),
+            ("SIZE (3 | -1)", -1),
+            ("SIZE (-1..3 ^ 2)", -1),
+            ("SIZE (4 EXCEPT -1)", -1),
+            ("SIZE (ALL EXCEPT -1)", -1),
+            ("SIZE (3, ..., -1)", -1),
+            ("SIZE (-2, ..., 3)", -2),
+            ("SIZE (3, ..., -2..-1)", -2),
+            ("SIZE (4) | SIZE (-1..3)", -1),
+            ("SIZE (-2) | SIZE (-1)", -2),
+            ("SIZE (-2) EXCEPT SIZE (-1)", -2),
+            ("SIZE (-2), ..., SIZE (-1)", -2),
+            ("SIZE (1..4) ^ SIZE (-1..3)", -1),
+            ("SIZE (4) EXCEPT SIZE (-1)", -1),
+            ("SIZE (4), ..., SIZE (-1)", -1),
+            ("FROM (SIZE (-1..1))", -1),
+        )
+    ),
+    (
+        "51.5.3",
+        "T ::= SEQUENCE (SIZE (-1..3)) OF NULL",
+        "T: constraint (SIZE (-1..3)) names the size -1",
+    ),
+    (
+        "51.5.3",
+        "S ::= SEQUENCE { a IA5String }\nT ::= S (WITH COMPONENTS {a (SIZE (-1..3))})",
+        "T.a: constraint (SIZE (-1..3)) names the size -1",
+    ),
+    (
+        "51.5.3",
+        "T ::= SEQUENCE (WITH COMPONENT (SIZE (-1..3))) OF IA5String",
+        "T element: constraint (SIZE (-1..3)) names the size -1",
+    ),
+    # what a contained subtype has below zero is not among those the two share
+    (
+        "51.5.3",
+        "N ::= INTEGER (-5..-1)\nT ::= IA5String (SIZE (N))",
+        "contained subtype N shares no value with the type that governs it (X.680 C.6.2)",
+    ),
+    # nor is it written there, on a component or the elements of a list
+    *(
+        ("51.5.3", f"N ::= INTEGER (-1..3)\n{held}\nU ::= T ({inner})", None)
+        for held, inner in (
+            ("T ::= SEQUENCE OF IA5String", "WITH COMPONENT (SIZE (N))"),
+            ("T ::= SEQUENCE { a IA5String }", "WITH COMPONENTS {a (SIZE (N))}"),
+            ("T ::= SEQUENCE { a SET OF NULL }\nS ::= T (WITH COMPONENTS {a (SIZE (N))})", "S"),
+        )
+    ),
     (
         "51.5.3",
         "least INTEGER ::= -1\nT ::= IA5String (SIZE (least..5))",
@@ -1212,6 +1362,18 @@ SUBTYPES = (
     ("51.5.1", "T ::= IA5String (SIZE 5)", "expected '(', found '5'"),
     # a constraint on an INTEGER (0..MAX)
     ("51.5.3", "N ::= INTEGER (2..5)\nT ::= IA5String (SIZE (N ^ (1..3 | 7)))", None),
+    *(
+        ("51.5.3", f"N ::= INTEGER (-1..3)\nT ::= IA5String (SIZE ({written}))", None)
+        for written in (
+            "N",
+            "INTEGER (-1..3)",
+            "7 | N",
+            "N, ..., 7",
+            "7, ..., N",
+            "N ^ (2 | 7)",
+            "ALL EXCEPT N",
+        )
+    ),
     *(
         ("51.5.3", f"T ::= IA5String (SIZE ({written}))", said)
         for written, said in (
@@ -1733,6 +1895,32 @@ B ::= SEQUENCE { s S (WITH COMPONENTS {t ("20260101120000.5Z")}) OPTIONAL }
 a A ::= {}
 T ::= SEQUENCE { x B DEFAULT a }""",
         "T.x: 'a' is a value of A, which is none of B: the two definitions are apart at s (X.680 C.6.1)",
+    ),
+    # the least and the greatest value of a type whose values are those of a set of objects that can grow, and that this
+    # compiler does not keep: whatever else it is held to
+    *(
+        (
+            "51.4.4",
+            f"KLV ::= CLASS {{ &v {kind} }}\nS KLV ::= {{ {{&v {one}}} | {{&v {two}}}, ... }}\nT ::= {kind} {held}",
+            f"leaves out the end of a type this compiler does not know the {known} of (X.680 51.4)",
+        )
+        for kind, one, two, known, forms in (
+            (
+                "INTEGER",
+                "1",
+                "5",
+                "values",
+                (
+                    "(S.&v) (MIN<..5)",
+                    "(S.&v) (1..<MAX)",
+                    "(S.&v | 7) (MIN<..5)",
+                    "(0..9) (S.&v) (MIN<..5)",
+                    "(S.&v) (0..9) (1..<MAX)",
+                ),
+            ),
+            ("REAL", "1.5", "5.0", "ends", ("(S.&v) (MIN<..5.0)", "(1.0..9.0) (S.&v) (1.0..<MAX)")),
+        )
+        for held in forms
     ),
     # as many bits as a named one of a value has before it are written out, to a bound of the front end's own
     (

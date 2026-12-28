@@ -300,56 +300,56 @@
   {
    "label": "TT-41 the generated decoder keeping the sender's text of a time",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
-   "old": "        f\"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\\n\"\n",
-   "new": "        \"  st = P_OK;\\n\"\n"
+   "path": "bcir/asn1/cgen.py",
+   "old": "        f\"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\\n  if (st != P_OK) return st;\\n\"\n",
+   "new": ""
   },
   {
    "label": "TT-42 the generated decoder taking a fraction for one of a second",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
+   "path": "bcir/asn1/cgen.py",
    "old": "    carry += (unsigned)(p[sign + k - 1u] - 48u) * unit;\n",
    "new": "    carry += (unsigned)(p[sign + k - 1u] - 48u);\n"
   },
   {
    "label": "TT-43 the generated decoder keeping a fraction's trailing zeros",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
+   "path": "bcir/asn1/cgen.py",
    "old": "  while (nf > 1u && out[y + 9u + nf] == 48u) nf--;\n",
    "new": ""
   },
   {
    "label": "TT-44 the generated decoder taking a clock ahead of UTC for one behind it",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
+   "path": "bcir/asn1/cgen.py",
    "old": "    s += p[i] == 45u ? ahead : -ahead;\n",
    "new": "    s += p[i] == 45u ? -ahead : ahead;\n"
   },
   {
    "label": "TT-45 the generated decoder counting from the year before 0000",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
+   "path": "bcir/asn1/cgen.py",
    "old": "        if (year == 0u) return P_OK;\n",
    "new": ""
   },
   {
    "label": "TT-46 the generated decoder writing the year 10000 as 0000",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
+   "path": "bcir/asn1/cgen.py",
    "old": "        if (++year > 9999u) return P_OK;\n",
    "new": "        if (++year > 9999u) year = 0u;\n"
   },
   {
    "label": "TT-47 the generated decoder refusing a time of no canonical text",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
+   "path": "bcir/asn1/cgen.py",
    "old": "  nf = i - sign;\n  if (i == end) return P_OK;\n",
    "new": "  nf = i - sign;\n  if (i == end) return P_E_MALFORMED;\n"
   },
   {
    "label": "TT-48 the generated decoder writing where the arena has no room",
    "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
-   "path": "bcir/asn1/cgen_der.py",
+   "path": "bcir/asn1/cgen.py",
    "old": "  out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);\n  if (out == NULL) return P_E_LIMIT;\n",
    "new": "  out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);\n"
   },

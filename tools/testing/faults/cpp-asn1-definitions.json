@@ -12,7 +12,7 @@
    "label": "DN-1 enumerations of one kind whatever their items",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "return one->universal == other->universal && !item_apart(one, other, run.mem);",
+   "old": "return one->universal == other->universal && !item_apart(one, other, run.pool);",
    "new": "return one->universal == other->universal;"
   },
   {
@@ -68,7 +68,7 @@
    "label": "DN-9 named items in the order written",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "  std::sort(out.begin(), out.end(), [](const NamedNum *a, const NamedNum *b) { return a->name < b->name; });\n",
+   "old": "    std::sort(made->sorted.begin(), made->sorted.end(),\n              [](const NamedNum *a, const NamedNum *b) { return a->name < b->name; });\n",
    "new": ""
   },
   {
@@ -229,7 +229,7 @@
    "label": "DN-32 named numbers passed over",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    if (named_apart(by_name(mine->numbers, m), by_name(theirs->numbers, m))) return false;\n",
+   "old": "    if (named_apart(numbers_of(mine, run.pool).sorted, numbers_of(theirs, run.pool).sorted)) return false;\n",
    "new": ""
   },
   {
@@ -278,8 +278,8 @@
    "label": "DN-39 a row by the order of its settings",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        const Cell *there = y->get(x->fields[k]);\n",
-   "new": "        const Cell *there = &y->cells[k];\n"
+   "old": "        if (x->fields[k] != y->fields[k]) {\n",
+   "new": "        if (x->fields.empty()) {\n"
   },
   {
    "label": "DN-40 the marker of an object set passed over",
@@ -355,8 +355,8 @@
    "label": "DN-50 the item of the subtype said",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "item_apart(target, parent, m_).value_or(\"\"), \"51.3\", m_)",
-   "new": "item_apart(parent, target, m_).value_or(\"\"), \"51.3\", m_)"
+   "old": "item_apart(target, parent, run_.pool).value_or(\"\"), \"51.3\", m_)",
+   "new": "item_apart(parent, target, run_.pool).value_or(\"\"), \"51.3\", m_)"
   },
   {
    "label": "DN-51 a contained subtype of another definition taken",

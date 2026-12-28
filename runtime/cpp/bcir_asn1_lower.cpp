@@ -14,6 +14,7 @@
 #include <memory_resource>
 #include <new>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -86,18 +87,18 @@ Ty *copy_ty(const Ty *a, Pool &pool) {
   b->constraint = a->constraint;
   b->has_table_values = a->has_table_values;
   b->table_extensible = a->table_extensible;
-  b->table_values.assign(a->table_values.begin(), a->table_values.end());
+  b->table_values.share(a->table_values);
   b->relation = a->relation;
   b->contains = a->contains;
   b->has_encoded_by = a->has_encoded_by;
-  for (const S &x : a->encoded_by) b->encoded_by.push_back(x);
+  b->encoded_by.share(a->encoded_by);
   b->has_enum = a->has_enum;
-  for (const NamedNum &x : a->enumeration) b->enumeration.push_back(NamedNum{S(x.name, m), S(x.number, m)});
+  b->enumeration.share(a->enumeration);
   b->has_enum_ext = a->has_enum_ext;
-  for (const NamedNum &x : a->enum_extension) b->enum_extension.push_back(NamedNum{S(x.name, m), S(x.number, m)});
+  b->enum_extension.share(a->enum_extension);
   b->enum_extensible = a->enum_extensible;
-  for (const NamedNum &x : a->numbers) b->numbers.push_back(NamedNum{S(x.name, m), S(x.number, m)});
-  b->comps.assign(a->comps.begin(), a->comps.end());
+  b->numbers.share(a->numbers);
+  b->comps.share(a->comps);
   b->extensible = a->extensible;
   b->trailing = a->trailing;
   b->tags_checked = a->tags_checked;
@@ -129,8 +130,6 @@ struct Tag {
   S number;
   bool constructed = false;
 };
-// Whether two tags are one, as X.680 8.6 compares them: by class and number.
-bool tag_eq(const Tag &a, const Tag &b) { return a.cls == b.cls && a.number == b.number; }
 // `str(Tag)`.
 void put_tag(S &out, const Tag &t) {
   if (t.cls == UNIVERSAL) {
@@ -312,7 +311,7 @@ bool outer_tag(const Comp *c, Tag &out, Mem *m) {
 }
 // `Component.expected_tags()`.
 void expected_tags(const Comp *c, V<Tag> &out, V<const Ty *> &in_progress, Mem *m) {
-  Tag t;
+  Tag t{UNIVERSAL, S(m)};
   if (outer_tag(c, t, m)) {
     out.push_back(std::move(t));
     return;
@@ -373,14 +372,85 @@ void flat_components(const V<Comp *> &comps, V<Flat> &out) {
   }
 }
 
-// What the rules on tags see of one member: what it is called, the tags an encoding of it can begin with, and whether
-// that can be one this version does not name (`_UNNAMED`) or whatever tag its value has (`_ANY`).
-struct Shown {
-  Shown(S name, Mem *m) : called(std::move(name)), tags(m) {}
-  S called;
-  V<Tag> tags;
+// A tag as X.680 8.6 tells it from another: by its class and its number.
+using TagKey = std::pair<int, std::string_view>;
+struct TagHash {
+  std::size_t operator()(const TagKey &tag) const noexcept {
+    return std::hash<std::string_view>()(tag.second) * 4 + static_cast<std::size_t>(tag.first);
+  }
+};
+// The tags that an encoding of a CHOICE without one of its own can begin with, and whether that can be one this version
+// does not name (`_UNNAMED`) or whatever tag its value has (`_ANY`).
+struct Tags : Obj {
+  explicit Tags(Mem *m) : list(m), each(m) {}
+  V<Tag> list;
+  std::pmr::unordered_set<TagKey, TagHash> each;
+  const Tag *least = nullptr, *greatest = nullptr;  // in the canonical order of X.680 8.6
   bool unnamed = false, any = false;
 };
+// What was told of the components of a SEQUENCE or SET, or of the alternatives of a CHOICE, for the type and all its
+// copies (`Asn1Type.told`).
+struct Parts : Obj {
+  explicit Parts(Mem *m) : flat(m), at(m), unread(m) {}
+  const Comp *named(std::string_view name) const {
+    const auto found = at.find(name);
+    return found == at.end() ? nullptr : flat[found->second].c;
+  }
+  V<Flat> flat;  // `flat_components`
+  std::pmr::unordered_map<std::string_view, std::size_t> at;  // where each of them is, by its name
+  mutable const Tags *shown = nullptr;  // `shown_tags` of a CHOICE without a tag
+  // `_unread`: the components whose DEFAULTs may still be to be read, the first last, once they are `sought`.
+  mutable V<const Comp *> unread;
+  mutable bool sought = false;
+};
+const Parts &parts_of(const Ty *t, Pool &pool) {
+  const Obj *&told = t->comps.told();
+  if (!told) {
+    Parts *made = pool.make<Parts>(pool.mem());
+    flat_components(t->comps, made->flat);
+    for (std::size_t k = 0; k < made->flat.size(); ++k) made->at.insert_or_assign(made->flat[k].c->name, k);
+    told = made;
+  }
+  return *static_cast<const Parts *>(told);
+}
+// The same of an enumeration's items, or of the numbers or the bits that a type names.
+struct Numbers : Obj {
+  explicit Numbers(Mem *m) : named(m), items(m), added(m), sorted(m), alike(m) {}
+  std::pmr::unordered_map<std::string_view, const S *> named;  // `Primitive.named`: the number of each identifier
+  std::pmr::unordered_set<std::string_view> items, added;      // the numbers of the items; those of the additions
+  V<const NamedNum *> sorted;  // `_root_items`, or the numbers or bits: in the order of their names
+  mutable std::pmr::unordered_set<const Numbers *> alike;  // the others it was compared with, and has the same as
+};
+const Numbers &numbers_of(const Ty *t, Pool &pool) {
+  const Common<NamedNum> &named = t->universal == 10 ? t->enumeration : t->numbers;
+  const Obj *&told = named.told();
+  if (!told) {
+    Numbers *made = pool.make<Numbers>(pool.mem());
+    for (const Common<NamedNum> *some : {&t->enumeration, &t->enum_extension, &t->numbers})
+      for (const NamedNum &item : *some) made->named.insert_or_assign(item.name, &item.number);
+    for (const auto &[name, number] : made->named) made->items.insert(*number);
+    for (const NamedNum &item : t->enum_extension) made->added.insert(item.number);
+    for (const NamedNum &item : named) made->sorted.push_back(&item);
+    std::sort(made->sorted.begin(), made->sorted.end(),
+              [](const NamedNum *a, const NamedNum *b) { return a->name < b->name; });
+    told = made;
+  }
+  return *static_cast<const Numbers *>(told);
+}
+// What the rules on tags see of one member: what it is called, and what an encoding of it can begin with.
+struct Shown {
+  Shown(S name, Mem *m) : called(std::move(name)), one{UNIVERSAL, S(m)} {}
+  std::span<const Tag> tags() const { return of ? std::span<const Tag>(of->list) : std::span<const Tag>(&one, single); }
+  S called;
+  Tag one;                   // its tag, where it is a `single` one,
+  std::size_t single = 0;
+  const Tags *of = nullptr;  // or those of the CHOICE that it is of
+  bool unnamed = false, any = false;
+};
+// The canonical order of tags (X.680 8.6).
+bool below(const Tag &a, const Tag &b) {
+  return a.cls != b.cls ? a.cls < b.cls : big_cmp(a.number, b.number) < 0;
+}
 // `_LATER`.
 Shown later_version(Mem *m) {
   Shown s(S("what a later version adds", m), m);
@@ -389,29 +459,75 @@ Shown later_version(Mem *m) {
 }
 // `_marks(comp)`: an untagged open type begins with any tag, an alternative a later version adds to an untagged CHOICE
 // (X.680 29.9) with one this version does not name, and an untagged CHOICE with what an alternative of it does.
-void mark(Shown &s, const Comp *c, Mem *m) {
+void mark(Tags &s, const Comp *c, Mem *m) {
+  if (c->has_tag) return;  // which is what it begins with, whatever its type may be
   const Ty *kind = shown_by(c->type, m);
-  if (c->has_tag || !kind->tags.empty()) return;
+  if (!kind->tags.empty()) return;
   if (kind->k == TK::OpenType) s.any = true;
   if (kind->k != TK::Choice) return;
   if (kind->extensible) s.unnamed = true;
   for (const Comp *alt : kind->comps) mark(s, alt, m);
 }
-// `_shown_tags(comp)`, with what the component is called.
-Shown shown_tags(const Comp *c, Mem *m) {
+// `_shown_tags(comp)`, with what the component is called. Those of an untagged CHOICE, which has any number of them, are
+// kept for the next that has it for its type.
+Shown shown_tags(const Comp *c, Pool &pool) {
+  Mem *m = pool.mem();
   S called(m);
   put_repr(called, c->name);
   Shown s(std::move(called), m);
-  V<const Ty *> in_progress(m);
-  expected_tags(c, s.tags, in_progress, m);
-  mark(s, c, m);
+  if (outer_tag(c, s.one, m)) {
+    s.single = 1;
+    return s;
+  }
+  const Ty *kind = shown_by(c->type, m);
+  if (kind->k == TK::OpenType) {
+    s.any = true;
+    return s;
+  }
+  const Parts &parts = parts_of(kind, pool);
+  if (!parts.shown) {
+    Tags *shown = pool.make<Tags>(m);
+    V<const Ty *> in_progress(m);
+    expected_tags(c, shown->list, in_progress, m);
+    mark(*shown, c, m);
+    for (const Tag &tag : shown->list) {
+      shown->each.insert({tag.cls, tag.number});
+      if (!shown->least || below(tag, *shown->least)) shown->least = &tag;
+      if (!shown->greatest || below(*shown->greatest, tag)) shown->greatest = &tag;
+    }
+    parts.shown = shown;
+  }
+  s.of = parts.shown;
+  s.unnamed = s.of->unnamed;
+  s.any = s.of->any;
   return s;
+}
+// `_are_distinct`: whether no two of `run` show one tag, nor any of them one that can be any. The widest, which a CHOICE
+// used any number of times can be, is looked up and not gone through.
+bool are_distinct(const V<const Shown *> &run, Mem *m) {
+  const Shown *widest = nullptr;
+  bool unnamed = false;
+  for (const Shown *s : run) {
+    if (s->any || (s->unnamed && unnamed)) return false;
+    unnamed = unnamed || s->unnamed;
+    if (s->of && (!widest || s->of->list.size() > widest->of->list.size())) widest = s;
+  }
+  std::pmr::unordered_set<TagKey, TagHash> seen(m);
+  for (const Shown *s : run) {
+    if (s == widest) continue;
+    for (const Tag &tag : s->tags()) {
+      const TagKey key{tag.cls, tag.number};
+      if ((widest && widest->of->each.count(key)) || !seen.insert(key).second) return false;
+    }
+  }
+  return true;
 }
 // `_hold_distinct`: two members of `run` that show one tag are refused. A tag that can be any is no other member's to
 // share.
 void hold_distinct(std::string_view name, const V<const Shown *> &run, const char *clause, Mem *m) {
+  if (run.size() < 2 || are_distinct(run, m)) return;
   auto open = std::find_if(run.begin(), run.end(), [](const Shown *s) { return s->any; });
-  if (open != run.end() && run.size() > 1) {
+  if (open != run.end()) {
     auto other = std::find_if(run.begin(), run.end(), [&](const Shown *s) { return s->called != (*open)->called; });
     S msg(name, m);
     msg += ": ";
@@ -421,33 +537,35 @@ void hold_distinct(std::string_view name, const V<const Shown *> &run, const cha
     msg += " (X.681 14.2)";
     throw asn1_error(m, std::move(msg));
   }
-  for (std::size_t at = 0; at < run.size(); ++at) {
-    for (const Tag &tag : run[at]->tags)
-      for (std::size_t first = 0; first < at; ++first)
-        for (const Tag &held : run[first]->tags)
-          if (tag_eq(held, tag)) {
-            S msg(name, m);
-            msg += ": ";
-            msg += run[first]->called;
-            msg += " and ";
-            msg += run[at]->called;
-            msg += " share the tag ";
-            put_tag(msg, tag);
-            msg += " (X.680 ";
-            msg += clause;
-            msg += ")";
-            throw asn1_error(m, std::move(msg));
-          }
-    for (std::size_t first = 0; run[at]->unnamed && first < at; ++first)
-      if (run[first]->unnamed) {
-        S msg(name, m);
-        msg += ": ";
-        msg += run[first]->called;
-        msg += " and ";
-        msg += run[at]->called;
-        msg += " can each begin with a tag this version does not name, so nothing tells them apart (X.680 52.7)";
-        throw asn1_error(m, std::move(msg));
-      }
+  std::pmr::unordered_map<TagKey, const Shown *, TagHash> shown(m);  // the first with each
+  const Shown *unnamed = nullptr;
+  auto both = [&](const Shown *first, const Shown *again) {
+    S msg(name, m);
+    msg += ": ";
+    msg += first->called;
+    msg += " and ";
+    msg += again->called;
+    return msg;
+  };
+  for (const Shown *at : run) {
+    for (const Tag &tag : at->tags()) {
+      const Shown *first = shown.try_emplace({tag.cls, tag.number}, at).first->second;
+      if (first == at) continue;
+      S msg = both(first, at);
+      msg += " share the tag ";
+      put_tag(msg, tag);
+      msg += " (X.680 ";
+      msg += clause;
+      msg += ")";
+      throw asn1_error(m, std::move(msg));
+    }
+    if (!at->unnamed) continue;
+    if (unnamed) {
+      S msg = both(unnamed, at);
+      msg += " can each begin with a tag this version does not name, so nothing tells them apart (X.680 52.7)";
+      throw asn1_error(m, std::move(msg));
+    }
+    unnamed = at;
   }
 }
 // `_hold_ascending`: an addition to a SET or CHOICE whose tag does not come after those of the additions before it, in
@@ -455,17 +573,10 @@ void hold_distinct(std::string_view name, const V<const Shown *> &run, const cha
 void hold_ascending(std::string_view name, const V<const Shown *> &additions, const char *clause, Mem *m) {
   const Shown *last = nullptr;
   const Tag *greatest = nullptr;
-  auto below = [](const Tag *a, const Tag *b) {
-    return a->cls != b->cls ? a->cls < b->cls : big_cmp(a->number, b->number) < 0;
-  };
   for (const Shown *added : additions) {
-    if (added->tags.empty()) continue;
-    const Tag *least = &added->tags[0], *most = least;
-    for (const Tag &tag : added->tags) {
-      if (below(&tag, least)) least = &tag;
-      if (below(most, &tag)) most = &tag;
-    }
-    if (last && below(least, greatest)) {
+    const Tag *least = added->of ? added->of->least : added->single ? &added->one : nullptr;
+    if (!least) continue;
+    if (last && below(*least, *greatest)) {
       S msg(name, m);
       msg += ": the tag of extension addition ";
       msg += added->called;
@@ -476,7 +587,7 @@ void hold_ascending(std::string_view name, const V<const Shown *> &additions, co
       msg += ")";
       throw asn1_error(m, std::move(msg));
     }
-    greatest = most;
+    greatest = added->of ? added->of->greatest : least;
     last = added;
   }
 }
@@ -489,7 +600,8 @@ std::size_t insertion_point(const V<Flat> &flat, long trailing) {
 // `Sequence.check_tags()` (X.680 25.6, 25.7), `Set.check_tags()` (27.3) and `Choice.check_tags()` (29.3, 29.7): the tags
 // that tell a decoder which component it has are distinct, and the additions' of a SET or CHOICE ascend. What a later
 // version adds stands where it goes (52.7.1).
-void check_tags(const Ty *t, Mem *m) {
+void check_tags(const Ty *t, Pool &pool) {
+  Mem *m = pool.mem();
   struct Mark {
     bool optional, addition;
   };
@@ -498,13 +610,12 @@ void check_tags(const Ty *t, Mem *m) {
   V<const Shown *> run(m);
   if (t->k == TK::Choice) {
     for (const Comp *alt : t->comps) {
-      shown.push_back(shown_tags(alt, m));
+      shown.push_back(shown_tags(alt, pool));
       marks.push_back(Mark{false, alt->extension});
     }
     if (t->extensible) shown.push_back(later_version(m));
   } else {  // `_listed`
-    V<Flat> flat(m);
-    flat_components(t->comps, flat);
+    const V<Flat> &flat = parts_of(t, pool).flat;
     std::size_t at = t->extensible ? insertion_point(flat, t->trailing) : flat.size() + 1;
     for (std::size_t k = 0; k <= flat.size(); ++k) {
       if (k == at) {
@@ -512,7 +623,7 @@ void check_tags(const Ty *t, Mem *m) {
         marks.push_back(Mark{false, true});
       }
       if (k == flat.size()) break;
-      shown.push_back(shown_tags(flat[k].c, m));
+      shown.push_back(shown_tags(flat[k].c, pool));
       marks.push_back(Mark{flat[k].c->optional || flat[k].c->has_default, flat[k].extension});
     }
   }
@@ -548,9 +659,10 @@ void check_tags(const Ty *t, Mem *m) {
 }
 // `Choice.__post_init__`: an implicit tag over an untagged CHOICE refused, and the tag check, which waits on a
 // recursive alternative's type (`tags_checked` false) rather than refusing for it.
-void choice_post_init(Ty *choice, Mem *m) {
+void choice_post_init(Ty *choice, Pool &pool) {
   for (const Comp *alt : choice->comps)
     if (alt->has_tag && !alt->ex && alt->type->k == TK::Choice && alt->type->tags.empty()) {
+      Mem *m = pool.mem();
       S msg(choice->name, m);
       msg += ": alternative ";
       put_repr(msg, alt->name);
@@ -558,7 +670,7 @@ void choice_post_init(Ty *choice, Mem *m) {
       throw asn1_error(m, std::move(msg));
     }
   try {
-    check_tags(choice, m);
+    check_tags(choice, pool);
     choice->tags_checked = true;
   } catch (const Crash &c) {
     if (c.type != "IncompleteReference") throw;
@@ -568,10 +680,23 @@ void choice_post_init(Ty *choice, Mem *m) {
 
 // --- the type inventory (corpus.py) --------------------------------------------------------------------------------
 
+// The octets a part of a type has at most where it stands in the type's shape (`_LONG_PART`). A longer one -- a constraint,
+// the items of an enumeration, the components, a column or a table: what types share that one definition makes of another --
+// is a line of its own in the inventory, and each type has the digest of it.
+#ifndef BCIR_AL_LONG_PART
+#define BCIR_AL_LONG_PART 1024
+#endif
+
+// `_Shapes`.
 class Inventory {
  public:
-  explicit Inventory(Mem *m) : m_(m), memo_(m), active_(m) {}
-  // `_shape(kind)`.
+  explicit Inventory(Mem *m) : m_(m), memo_(m), parts_(m), long_(m), active_(m) {}
+  // The long parts of the shapes made so far, a line each, by digest.
+  V<S> take_long() {
+    std::sort(long_.begin(), long_.end());
+    long_.erase(std::unique(long_.begin(), long_.end()), long_.end());
+    return std::move(long_);
+  }
   S shape(const Ty *t) {
     S out(m_);
     out += class_name(t);
@@ -587,12 +712,13 @@ class Inventory {
     out.push_back(']');
     // What a constraint makes of a type that contains it is told by the reference to it alone.
     const Ty *under = t->k == TK::Forward && t->narrowed ? resolved(t, m_) : t;
-    if (under->constraint) {
-      out.push_back('(');
-      put_con(out, under->constraint);
-      out.push_back(')');
-      beyond(out, under->constraint);
-    }
+    if (under->constraint)
+      part(out, under->constraint, [&](S &text) {
+        text.push_back('(');
+        put_con(text, under->constraint);
+        text.push_back(')');
+        beyond(text, under->constraint);
+      });
     if (under->has_table_values) {  // the column its value is to be in (X.682 10.6)
       among(out, under->table_values, under->table_extensible);
       if (const Relation *of = under->relation) {  // and what selects its rows
@@ -610,20 +736,21 @@ class Inventory {
       case TK::Primitive:
         out.push_back('U');
         put_int(out, t->universal);
-        if (t->has_enum) enumeration(out, t);
+        if (t->has_enum) part(out, &t->enumeration.all(), [&](S &text) { enumeration(text, t); });
         if (t->named_bits()) out += "{bits}";
         if (t->contains) {  // X.682 11: the contents constraint, which `constraint` does not hold
           out.push_back('<');
           sub(out, t->contains);
           out.push_back('>');
         }
-        if (t->has_encoded_by) {
-          out.push_back('/');
-          for (std::size_t k = 0; k < t->encoded_by.size(); ++k) {
-            if (k) out.push_back('.');
-            out += t->encoded_by[k];
-          }
-        }
+        if (t->has_encoded_by)
+          part(out, &t->encoded_by.all(), [&](S &text) {
+            text.push_back('/');
+            for (std::size_t k = 0; k < t->encoded_by.size(); ++k) {
+              if (k) text.push_back('.');
+              text += t->encoded_by[k];
+            }
+          });
         return out;
       case TK::SequenceOf:
       case TK::SetOf:
@@ -650,10 +777,38 @@ class Inventory {
     bool members = t->k == TK::Choice || !t->comps.empty();
     if (!members) return out;
     if (t->extensible) out.push_back('+');
-    if (t->trailing) out += std::to_string(t->trailing);
+    if (t->trailing) put_int(out, t->trailing);
+    part(out, &t->comps.all(), [&](S &text) { members_of(text, t->comps); });
+    return out;
+  }
+
+ private:
+  // `part`: what `text` writes, which is all that depends on the object `whole`, or what stands for it.
+  template <class Text> void part(S &out, const void *whole, Text &&text) {
+    const auto known = parts_.find(whole);
+    if (known != parts_.end()) {
+      out += known->second;
+      return;
+    }
+    S written(m_);
+    text(written);
+    if (written.size() <= BCIR_AL_LONG_PART) {
+      out += written;
+      return;
+    }
+    S digest("#", m_);
+    digest += sha16(written, m_);
+    out += digest;
+    S line(digest, m_);
+    line += " = ";
+    line += written;
+    long_.push_back(std::move(line));
+    parts_.insert_or_assign(whole, std::move(digest));  // one that leads back to itself was written within itself
+  }
+  void members_of(S &out, const V<Comp *> &members) {
     out.push_back('(');
-    for (std::size_t k = 0; k < t->comps.size(); ++k) {
-      const Comp *c = t->comps[k];
+    for (std::size_t k = 0; k < members.size(); ++k) {
+      const Comp *c = members[k];
       if (k) out.push_back('|');
       out += c->name;
       out.push_back(':');
@@ -683,10 +838,7 @@ class Inventory {
       }
     }
     out.push_back(')');
-    return out;
   }
-
- private:
   static void listed(S &out, const V<S> &names) {
     for (std::size_t k = 0; k < names.size(); ++k) {
       if (k) out.push_back(',');
@@ -709,23 +861,24 @@ class Inventory {
   }
   // The cells of a column, as a set, with a `+` where there may be more.
   void among(S &out, const V<Cell> &column, bool extensible) {
-    V<S> cells(m_);
-    for (const Cell &c : column) {
-      S text(m_);
-      cell(text, c);
-      cells.push_back(std::move(text));
-    }
-    std::sort(cells.begin(), cells.end());
-    out += extensible ? "in+{" : "in{";
-    listed(out, cells);
-    out.push_back('}');
+    out += extensible ? "in+" : "in";
+    part(out, &column, [&](S &text) {
+      V<S> cells(m_);
+      for (const Cell &c : column) {
+        S one(m_);
+        cell(one, c);
+        cells.push_back(std::move(one));
+      }
+      std::sort(cells.begin(), cells.end());
+      text.push_back('{');
+      listed(text, cells);
+      text.push_back('}');
+    });
   }
   // `beyond`: what the text of a constraint only names: the shape of each type in it (X.680 51.6, X.682 11), and what each
   // element that takes its values from objects takes (X.681 15.7, 15.8).
   void beyond(S &out, const Con *constraint) {
-    V<const Con *> all(m_);
-    elements(constraint, all);
-    for (const Con *one : all) {
+    elements(constraint, [&](const Con *one) {
       if ((one->k == CK::OfType || one->k == CK::Containing) && one->type) {
         out.push_back('<');
         sub(out, one->type);
@@ -733,7 +886,7 @@ class Inventory {
       } else if (one->k == CK::Unmod && one->taken) {
         among(out, one->column, one->open_ended);
       }
-    }
+    });
   }
   void sub(S &out, const Ty *t) {
     out += class_name(t);
@@ -800,6 +953,16 @@ class Inventory {
     if (of) listed(out, of->fields);
     out.push_back('>');
     if (!table) return;
+    out += table->object_class;
+    if (!table->identifiers.empty()) {
+      out.push_back('[');
+      listed(out, table->identifiers);
+      out.push_back(']');
+    }
+    if (table->extensible) out.push_back('+');
+    part(out, table, [&](S &text) { rows_of(text, table); });
+  }
+  void rows_of(S &out, const Table *table) {
     V<S> cells(m_);
     for (const Row *row : table->rows) {
       V<std::size_t> order(m_);
@@ -815,13 +978,6 @@ class Inventory {
       cells.push_back(std::move(text));
     }
     std::sort(cells.begin(), cells.end());
-    out += table->object_class;
-    if (!table->identifiers.empty()) {
-      out.push_back('[');
-      listed(out, table->identifiers);
-      out.push_back(']');
-    }
-    if (table->extensible) out.push_back('+');
     out.push_back('{');
     for (std::size_t k = 0; k < cells.size(); ++k) {
       if (k) out.push_back('|');
@@ -832,6 +988,8 @@ class Inventory {
 
   Mem *m_;
   std::pmr::unordered_map<const Ty *, S> memo_;
+  std::pmr::unordered_map<const void *, S> parts_;  // what stands for a long part, by object
+  V<S> long_;
   V<const Ty *> active_;
 };
 
@@ -841,21 +999,23 @@ class Inventory {
 class Lowerer;
 struct Lowered;
 // An imported module as the lowering sees it: a lowered one (`LoweredModule`), or a sibling lowered beside this one
-// (`_Sibling`), whose types its own lowerer builds when first asked for. Each is an object of its own, as each
-// `_Sibling` is in the oracle, so a walk that keeps the modules it passed through keeps these.
+// (`_Sibling`), whose types its own lowerer builds when first asked for, until all of those are run (`all_run`).
 struct ModRef : Obj {
   Lowered *lowered = nullptr;
   Lowerer *sibling = nullptr;
 };
 using Env = OMap<ModRef *>;
 
+class Index;
 struct Lowered : Obj {
   explicit Lowered(Mem *m) : name(m) {}
   S name;
   const LNode *node = nullptr;
   Registry *types = nullptr;  // module.types
+  Index *index = nullptr;     // what its text says of names, for the modules that import from it
   Env *imports = nullptr;
-  ModRef *ref = nullptr;  // the one ModRef every importer holds
+  ModRef *ref = nullptr;  // what a module that is lowered after it holds of it
+  long long size = 0;     // how many types, values and elements of constraints its definitions stand for
 };
 
 // One dummy bound by an instantiation (X.683 9.7): a node for a type, a value (PreLowered) or a value set (a
@@ -1095,11 +1255,6 @@ bool names_a_value(std::string_view name) {
   if (dot != std::string_view::npos) name.remove_prefix(dot + 1);
   return !name.empty() && name[0] >= 'a' && name[0] <= 'z';
 }
-// `_exports(module, name)`: whether other modules may refer to `name` in the one `x` is: where it lists what it
-// EXPORTS, only what it lists (X.680 13.13 b, 13.14).
-bool exports(const LNode *x, std::string_view name) {
-  return !x || !x->hss || std::find(x->ss.begin(), x->ss.end(), name) != x->ss.end();
-}
 // `_render_name(node)`: the name SEQUENCE OF / SET OF is given for its element.
 void put_render_name(S &out, const LNode *x) {
   while (x && x->k == A::DummyType) x = x->c1;
@@ -1148,12 +1303,67 @@ struct Kinds {
   A one, other, third_one;
   bool all = false;
 };
-// `_assigned`: the assignment of `kind` a module makes under `name`, or nullptr (the parser refuses a name assigned twice).
-const LNode *assigned(const LNode *module, Kinds kind, std::string_view name) {
-  for (const LNode *a : module->l2)
-    if (kind.has(a->k) && a->s == name) return a;
-  return nullptr;
-}
+struct Fits;
+// `_Index`: what the text of a module says of names, each looked up and not searched for. It is one for all that read the
+// module, its own lowerer and those of the modules that import from it.
+class Index : public Obj {
+ public:
+  Index(const LNode *module, Pool &pool, Mem *m)
+      : node(module), types(pool), classes(pool), objects(pool), object_sets(pool), parameterized(pool), held(pool),
+        makers(pool), modules(m), assigned_(m), listed_(m), braced_(m), exported_(m), all_exported_(!module->hss) {
+    for (const LNode *a : module->l2) {
+      assigned_.try_emplace(a->s, a);  // a name is assigned once: the parser refuses it twice
+      if (a->k == A::TypeAssignment) types.set(a->s, a->c1);
+      else if (a->k == A::ClassAssignment) classes.set(a->s, a);
+      else if (a->k == A::ObjectAssignment) objects.set(a->s, a);
+      else if (a->k == A::ObjectSetAssignment) object_sets.set(a->s, a);
+      else if (a->k == A::ParameterizedAssignment) parameterized.set(a->s, a);
+    }
+    for (const LNode *item : module->l1) {
+      modules.push_back(item->s);
+      for (const S &name : item->ss) listed_[name].push_back(item->s);
+      for (const LNode *name : item->l1) braced_[name->s].push_back(item->s);
+    }
+    for (const S &name : module->ss) exported_.insert(name);
+  }
+  // The assignment of `kind` the module makes under `name`, nullptr where it makes none.
+  const LNode *assigned(std::string_view name, Kinds kind) const {
+    const auto at = assigned_.find(name);
+    return at != assigned_.end() && kind.has(at->second->k) ? at->second : nullptr;
+  }
+  // The module of each place at which its IMPORTS lists `name`; and of those that write it with braces (X.683 9.1).
+  std::span<const std::string_view> listed(std::string_view name) const { return at_places(listed_, name); }
+  std::span<const std::string_view> braced(std::string_view name) const { return at_places(braced_, name); }
+  // The modules its IMPORTS lists `name` from, each once.
+  V<std::string_view> sources(std::string_view name, Mem *m) const {
+    V<std::string_view> out(m);
+    for (std::string_view module : listed(name))
+      if (std::find(out.begin(), out.end(), module) == out.end()) out.push_back(module);
+    return out;
+  }
+  // Whether other modules may refer to `name` in it: where it lists what it EXPORTS, only what it lists (X.680 13.13 b,
+  // 13.14).
+  bool exports(std::string_view name) const { return all_exported_ || exported_.count(name); }
+
+  const LNode *node;
+  OMap<const LNode *> types, classes, objects, object_sets, parameterized;  // its assignments by kind and name
+  // Those of the last that were found to be ones (`hold_template`), each with what its uses of each dummy let that stand
+  // for.
+  OMap<OMap<Fits> *> held;
+  OMap<ModRef *> makers;  // the module that makes what this one offers by a name, once that was asked for (`maker`)
+  V<std::string_view> modules;  // those its IMPORTS takes something from, none of them twice (13.16 e)
+
+ private:
+  using Places = std::pmr::unordered_map<std::string_view, V<std::string_view>>;
+  static std::span<const std::string_view> at_places(const Places &places, std::string_view name) {
+    const auto at = places.find(name);
+    return at == places.end() ? std::span<const std::string_view>() : std::span<const std::string_view>(at->second);
+  }
+  std::pmr::unordered_map<std::string_view, const LNode *> assigned_;
+  Places listed_, braced_;
+  std::pmr::unordered_set<std::string_view> exported_;
+  bool all_exported_;
+};
 // `_ARC_NAMES`: the number X.660 gives the arc `name` beneath the ones a value has come to, or the empty string: what
 // an object identifier value may write with no number (X.680 32.7).
 S arc_named(const V<S> &above, std::string_view name, Mem *m) {
@@ -1349,12 +1559,6 @@ std::string_view pdv_named(const Ty *t, const Run &run) {
 }
 bool has_parts(const Ty *t) { return t->k == TK::Sequence || t->k == TK::Set || t->k == TK::Choice; }
 
-V<const NamedNum *> by_name(const V<NamedNum> &items, Mem *m) {
-  V<const NamedNum *> out(m);
-  for (const NamedNum &item : items) out.push_back(&item);
-  std::sort(out.begin(), out.end(), [](const NamedNum *a, const NamedNum *b) { return a->name < b->name; });
-  return out;
-}
 // The first that only one of two lists of named numbers has there, the second's if there is one; nullptr for none.
 const NamedNum *named_apart(const V<const NamedNum *> &mine, const V<const NamedNum *> &theirs) {
   for (std::size_t k = 0; k < std::max(mine.size(), theirs.size()); ++k) {
@@ -1366,18 +1570,22 @@ const NamedNum *named_apart(const V<const NamedNum *> &mine, const V<const Named
 // `_item_apart`: the first item that only one of two enumerations has, or has there: those of the root in the order of their
 // names, each with its number (X.680 C.3.2.2 c), and then the additions as they are written. "..." where only one of two
 // enumerations, SEQUENCEs, SETs or CHOICEs has the marker; nothing for any other two types.
-std::optional<std::string_view> item_apart(const Ty *one, const Ty *other, Mem *m) {
+std::optional<std::string_view> item_apart(const Ty *one, const Ty *other, Pool &pool) {
   if (one->k != other->k) return std::nullopt;
   bool marked = one->extensible, theirs = other->extensible;
   if (!has_parts(one)) {
     if (one->k != TK::Primitive || one->universal != 10 || other->universal != 10) return std::nullopt;
-    if (const NamedNum *item = named_apart(by_name(one->enumeration, m), by_name(other->enumeration, m))) return item->name;
-    for (std::size_t k = 0; k < std::max(one->enum_extension.size(), other->enum_extension.size()); ++k) {
-      if (k >= other->enum_extension.size()) return one->enum_extension[k].name;
-      const NamedNum &item = other->enum_extension[k];
-      if (k >= one->enum_extension.size() || one->enum_extension[k].name != item.name ||
-          one->enum_extension[k].number != item.number)
-        return item.name;
+    const Numbers &mine = numbers_of(one, pool), &itself = numbers_of(other, pool);
+    if (!mine.alike.count(&itself)) {
+      if (const NamedNum *item = named_apart(mine.sorted, itself.sorted)) return item->name;
+      for (std::size_t k = 0; k < std::max(one->enum_extension.size(), other->enum_extension.size()); ++k) {
+        if (k >= other->enum_extension.size()) return one->enum_extension[k].name;
+        const NamedNum &item = other->enum_extension[k];
+        if (k >= one->enum_extension.size() || one->enum_extension[k].name != item.name ||
+            one->enum_extension[k].number != item.number)
+          return item.name;
+      }
+      mine.alike.insert(&itself);
     }
     marked = one->enum_extensible;
     theirs = other->enum_extensible;
@@ -1388,9 +1596,9 @@ std::optional<std::string_view> item_apart(const Ty *one, const Ty *other, Mem *
 // `_one_kind`: whether two types are the same but for what is in them, under their tags, their constraints and the names of
 // their numbers or bits (X.680 C.4.2 to C.4.6): an enumeration by its items, and an open type by the field that it is of,
 // `ANY DEFINED BY a` being an ANY. What is in two that have types in them is compared once those are read (`Definitions`).
-bool one_kind(const Ty *one, const Ty *other, const Run &run) {
+bool one_kind(const Ty *one, const Ty *other, Run &run) {
   if (one->k != other->k) return false;
-  if (one->k == TK::Primitive) return one->universal == other->universal && !item_apart(one, other, run.mem);
+  if (one->k == TK::Primitive) return one->universal == other->universal && !item_apart(one, other, run.pool);
   if (one->k == TK::OpenType) return one->name == other->name || !(one->has_field || other->has_field);
   if (one->k == TK::SequenceOf || one->k == TK::SetOf) return one->identifier == other->identifier;
   return one->extensible == other->extensible && pdv_named(one, run) == pdv_named(other, run);
@@ -1399,7 +1607,7 @@ bool one_kind(const Ty *one, const Ty *other, const Run &run) {
 // types in them do not tell: of two of one kind, of two strings of C.5.2 or the times that are VisibleStrings under a tag
 // (46.3, 47.3), and of a GraphicString and an ObjectDescriptor, which is one under a tag (48.3). Which of its values does
 // is asked of each (`misfit`).
-bool maps_to(const Ty *governor, const Ty *wanted, const Run &run) {
+bool maps_to(const Ty *governor, const Ty *wanted, Run &run) {
   governor = defined(governor, run.mem);
   wanted = defined(wanted, run.mem);
   if (one_kind(governor, wanted, run)) return true;
@@ -1514,7 +1722,7 @@ class Definitions {
       const Ty *mine = known(pair.mine, m), *theirs = known(pair.theirs, m);
       if (mine == theirs) continue;
       if (!one_kind(mine, theirs, run)) {
-        const std::optional<std::string_view> item = item_apart(mine, theirs, m);
+        const std::optional<std::string_view> item = item_apart(mine, theirs, run.pool);
         return item ? place(pair.at, *item) : pair.at;
       }
       Types types(m);  // what is next
@@ -1625,10 +1833,10 @@ class Definitions {
 
   // `_said_alike`: whether two definitions say the same of a part of the type `mine` and of one of the type `theirs`, two of
   // one kind (`one_kind`), beside what is in those types. The types in what they say go to `types`, to be compared after that.
-  static bool said_alike(const Ty *mine, const Ty *theirs, Types &types, const Run &run) {
+  static bool said_alike(const Ty *mine, const Ty *theirs, Types &types, Run &run) {
     Mem *m = run.mem;
     if (mine->k == TK::OpenType && mine->name != theirs->name) return false;  // `KLT.&T`, `ANY DEFINED BY a`
-    if (named_apart(by_name(mine->numbers, m), by_name(theirs->numbers, m))) return false;
+    if (named_apart(numbers_of(mine, run.pool).sorted, numbers_of(theirs, run.pool).sorted)) return false;
     const bool vague = is_a_time(mine, m) || !pdv_named(mine, run).empty();
     if (vague ? !mine->constraint != !theirs->constraint : !alike(mine->constraint, theirs->constraint, types, m))
       return false;
@@ -1665,9 +1873,17 @@ class Definitions {
     return std::equal(a->rows.begin(), a->rows.end(), b->rows.begin(), b->rows.end(), [&](const Row *x, const Row *y) {
       if (x == y) return true;
       if (x->fields.size() != y->fields.size()) return false;
+      std::pmr::unordered_map<std::string_view, const Cell *> cells(m);  // of `y`, once a field has another place there
       for (std::size_t k = 0; k < x->fields.size(); ++k) {
-        const Cell *there = y->get(x->fields[k]);
-        if (!there || !alike(x->cells[k], *there, types, m)) return false;
+        const Cell *there = &y->cells[k];
+        if (x->fields[k] != y->fields[k]) {
+          if (cells.empty())
+            for (std::size_t j = 0; j < y->fields.size(); ++j) cells.emplace(y->fields[j], &y->cells[j]);
+          const auto found = cells.find(x->fields[k]);
+          if (found == cells.end()) return false;
+          there = found->second;
+        }
+        if (!alike(x->cells[k], *there, types, m)) return false;
       }
       return true;
     });
@@ -1745,33 +1961,31 @@ bool told_apart(const Ty *t) {
   constexpr int kTold[] = {1, 2, 3, 4, 5, 6, 9, 10, 13};
   return std::find(std::begin(kTold), std::end(kTold), t->universal) != std::end(kTold) || is_restricted_string(t->universal);
 }
-// `_is_an_addition`: whether `v` is one that the type has among its extension additions: an item, an alternative or a
+// `_additions`: whether `v` is one that the type has among its extension additions: an item, an alternative or a
 // component that its extension root does not have (X.680 50.8).
-bool is_an_addition(const Ty *t, const Val *v, Mem *m) {
+bool is_an_addition(const Ty *t, const Val *v, Pool &pool) {
   if (!t) return false;
   if (t->k == TK::Primitive)
-    return std::any_of(t->enum_extension.begin(), t->enum_extension.end(),
-                       [&](const NamedNum &item) { return v->k == VK::Int && v->s == item.number; });
-  if (t->k == TK::Choice)
-    return std::any_of(t->comps.begin(), t->comps.end(),
-                       [&](const Comp *alt) { return alt->extension && alt->name == v->items[0]->s; });
-  if (t->k != TK::Sequence && t->k != TK::Set) return false;
-  V<Flat> parts(m);
-  flat_components(t->comps, parts);
-  return std::any_of(parts.begin(), parts.end(), [&](const Flat &part) {
-    return part.extension && std::find(v->keys.begin(), v->keys.end(), part.c->name) != v->keys.end();
-  });
+    return !t->enum_extension.empty() && v->k == VK::Int && numbers_of(t, pool).added.count(v->s);
+  if (!has_parts(t)) return false;
+  const Parts &parts = parts_of(t, pool);
+  auto added = [&](std::string_view name) {
+    const auto found = parts.at.find(name);
+    return found != parts.at.end() && parts.flat[found->second].extension;
+  };
+  return t->k == TK::Choice ? added(v->items[0]->s) : std::any_of(v->keys.begin(), v->keys.end(), added);
 }
 // `_characters_of`: the number of the string type whose characters a constraint on `t` ranges over, or -1.
 int characters_of(const Ty *t) { return t->k == TK::Primitive && is_restricted_string(t->universal) ? t->universal : -1; }
 // `_told_by_its_text`: whether a value set is told from another by its notation, as a type is: one with a type in it, or with
 // an inner type constraint, whose own parts may still wait for a type (X.680 51.6, 51.8).
-bool told_by_its_text(const Con *c, Mem *m) {
-  V<const Con *> all(m);
-  elements(c, all);
-  return std::any_of(all.begin(), all.end(), [](const Con *one) {
-    return one->k == CK::OfType || one->k == CK::Containing || one->k == CK::WithComponent || one->k == CK::WithComponents;
+bool told_by_its_text(const Con *c) {
+  bool has = false;
+  elements(c, [&](const Con *one) {
+    has = has || one->k == CK::OfType || one->k == CK::Containing || one->k == CK::WithComponent ||
+          one->k == CK::WithComponents;
   });
+  return has;
 }
 
 // `_held_constraint`: a constraint once every value it writes is one of `built`'s and each of its elements is one that
@@ -1791,13 +2005,9 @@ class HeldConstraint {
  private:
   void held(const Val *v) {
     S problem = misfit(built_, v, m_);
-    if (universal_ == 10 && problem.empty()) {
-      // One of its identifiers, or the number one of them has, which is the same item to every rail.
-      auto is = [&](const NamedNum &item) { return item.number == v->s; };
-      if (std::none_of(kind_->enumeration.begin(), kind_->enumeration.end(), is) &&
-          std::none_of(kind_->enum_extension.begin(), kind_->enum_extension.end(), is))
-        problem = cat(m_, {v->s, " is the number of no item of ", built_->name, " (X.680 20)"});
-    }
+    // One of its identifiers, or the number one of them has, which is the same item to every rail.
+    if (universal_ == 10 && problem.empty() && !numbers_of(kind_, pool_).items.count(v->s))
+      problem = cat(m_, {v->s, " is the number of no item of ", built_->name, " (X.680 20)"});
     if (!problem.empty()) fail(problem);
   }
   void applies(bool applicable, std::string_view what, std::string_view clause) {
@@ -1934,7 +2144,8 @@ struct XCell {
 // `_Class`, an information object class (X.681 9), but for its name: what every name for the class shares (8.2).
 struct ClassDef : Obj {
   explicit ClassDef(Pool &pool)
-      : fields(pool), info{V<FieldInfo>(pool.mem()), V<S>(pool.mem())}, identity(pool.mem()), types(pool), units(pool) {}
+      : fields(pool), unique(pool.mem()), info(pool.mem()), identity(pool.mem()),
+        types(pool), units(pool) {}
   // The name its definition has.
   std::string_view defined() const {
     std::string_view name = identity;
@@ -1942,6 +2153,7 @@ struct ClassDef : Obj {
     return name.substr(0, name.find('#'));
   }
   OMap<const LNode *> fields;  // its fields by name, in the order written
+  V<const LNode *> unique;     // those that are identifier fields (X.681 9.9)
   ClassInfo info;              // their kinds, and the class's WITH SYNTAX, as the parser of an object asks for them
   // The lowerer of the module that defines it, whose names its fields' types and defaults use (X.680 14.4): S1AP's
   // `&id ProtocolIE-ID` is written in S1AP-Containers, which imports ProtocolIE-ID.
@@ -1973,8 +2185,8 @@ struct XObject : Obj {
     Lowerer *owner = nullptr;
   };
   XObject(const XClass *of, std::string_view called_so, Pool &pool)
-      : cls(of), name(called_so, pool.mem()), settings(pool), cells(pool), row(pool.mem()), called(pool), typed(pool),
-        units(pool), key(pool.mem()) {}
+      : cls(of), name(called_so, pool.mem()), settings(pool), cells(pool), row(pool.mem()), called(pool),
+        key(pool.mem()) {}
   // Whose refusal it is where what it has in `f` is wrong.
   const Lowerer *told_of(const LNode *f) const {
     return settings.find(f->s)->node == f->c2 ? cls->def->whose : whose;
@@ -1986,10 +2198,6 @@ struct XObject : Obj {
   OMap<XCell> cells;
   Row row;           // the types, values and value sets of `cells`: its row of an associated table (13.4 a)
   OMap<S> called;    // the name of each type of the row, for a reference to it
-  Registry typed;    // those types by the name `forward` gives them while they are being built
-  // The reading of each field that is a type of its own or that a type may lead back to, by that name; no unit where the
-  // field was left out after all.
-  OMap<Unit *> units;
   S key;             // its content, by which one object is told from another (X.680 50 over X.681 12.3)
   bool completed = false;
 };
@@ -1997,15 +2205,17 @@ struct XObject : Obj {
 // `_Objects`: an information object set (X.681 12), or the objects a field gives (15).
 struct XSet : Obj {
   XSet(const XClass *of, std::string_view called, Mem *m) : cls(of), name(called, m), objects(m) {}
-  S content(Mem *m) const;  // `_Objects.key`
+  const S &content(Mem *m) const;  // `_Objects.key`, worked out once
   const XClass *cls;
   S name;
   V<XObject *> objects;
   bool extensible = false;
   Table *table = nullptr;  // its associated table (13), once a table constraint names it
   bool completed = false;
+  mutable std::optional<S> key;
 };
-S XSet::content(Mem *m) const {
+const S &XSet::content(Mem *m) const {
+  if (key) return *key;
   V<std::string_view> keys(m);
   for (const XObject *obj : objects) keys.push_back(obj->key);
   std::sort(keys.begin(), keys.end());
@@ -2015,7 +2225,7 @@ S XSet::content(Mem *m) const {
     if (k) text.push_back(',');
     text += keys[k];
   }
-  return sha16(text, m);
+  return key.emplace(sha16(text, m));
 }
 // Either of the two, as a notation without braces denotes it.
 struct Denoted {
@@ -2026,6 +2236,9 @@ struct Denoted {
   XSet *set = nullptr;
 };
 // `_objects_in`: the objects a cell holds: an object field's one, an object set field's, and none of any other.
+template <class Held> long long count_in(const Held &held) {
+  return held.object ? 1 : held.set ? static_cast<long long>(held.set->objects.size()) : 0;
+}
 template <class Held> V<XObject *> objects_in(const Held &held, Mem *m) {
   V<XObject *> out(m);
   if (held.object) out.push_back(held.object);
@@ -2071,7 +2284,7 @@ struct Items : Obj {
   Items(const Items &other, Mem *m) : by_name(other.by_name, m) {}
   Items(const V<const LNode *> &nodes, Mem *m) : Items(m) {
     for (const LNode *item : unbracketed(nodes, m))
-      if (item->k == A::ComponentNode) by_name[item->s] = item;
+      if (item->k == A::ComponentNode) by_name.try_emplace(item->s, item);
   }
   std::pmr::unordered_map<std::string_view, const LNode *> by_name;
 };
@@ -2091,6 +2304,90 @@ struct Level : Obj {
 };
 bool is_a_list(const LNode *x) { return x->k == A::SequenceOfType || x->k == A::SetOfType; }
 
+// `_digits`: how many digits a number has, if it is a long one: what holds up to 18 is one value like any other.
+long long digits_of(std::string_view number) {
+  const std::size_t digits = big_mag(number).size();
+  return digits > 18 ? static_cast<long long>(digits) : 0;
+}
+// A sum of weights, each at most `kHeaviest`, which is far more than any module may count.
+constexpr long long kHeaviest = 1LL << 40;
+long long weigh_both(long long a, long long b) { return std::min(a + b, kHeaviest); }
+// `_weight_of_a_value`: how many values `v` is made of, itself among them, and how many characters, octets, arcs and digits.
+long long weight_of(const Val *v) {
+  long long weight = 1;
+  switch (v->k) {
+    case VK::Int: return 1 + digits_of(v->s);
+    case VK::Real: {
+      const RealParts parts = real_parts(v->s);
+      return 1 + (parts.finite && parts.base == 10 ? digits_of(parts.mantissa) : 0);
+    }
+    case VK::Str: return 1 + static_cast<long long>(cp_count(v->s));
+    case VK::Bytes:
+    case VK::BitStr: return 1 + static_cast<long long>(v->s.size());
+    case VK::Oid:
+    case VK::RelOid:
+      for (const S &arc : v->arcs) weight = weigh_both(weight, 1 + digits_of(arc));
+      return weight;
+    case VK::List:
+    case VK::Tuple:
+    case VK::Dict:
+      for (const Val *item : v->items) weight = weigh_both(weight, weight_of(item));
+      return weight;
+    default: return weight;
+  }
+}
+// `_weight`: how many elements `c` is written out as, each as often as it is part of it, with what the values among them
+// are made of. `known` has the weight of each inner type constraint: one may be part of many.
+using Weights = std::pmr::unordered_map<const Con *, long long>;
+long long weight_of(const Con *c, Weights &known) {
+  if (!c) return 0;
+  long long weight = 1;
+  auto part = [&](const Con *one) { weight = weigh_both(weight, weight_of(one, known)); };
+  switch (c->k) {
+    case CK::Single: return weight_of(c->value);
+    case CK::Range:
+      for (const Val *end : {c->lo, c->hi})
+        if (end && (end->k == VK::Int || end->k == VK::Real)) weight += weight_of(end) - 1;
+      return weight;
+    case CK::Union:
+    case CK::Inter:
+      for (const Con *one : c->parts) part(one);
+      return weight;
+    case CK::Ext:
+      part(c->root);
+      part(c->additions);
+      return weight;
+    case CK::Except:
+      part(c->base);
+      part(c->excluded);
+      return weight;
+    case CK::Size:
+    case CK::From: part(c->inner); return weight;
+    case CK::Unmod:
+      if (!c->taken) return 1 + static_cast<long long>(cp_count(c->name));
+      for (const Cell &cell : c->column) {
+        if (cell.con) part(cell.con);
+        else weight = weigh_both(weight, weight_of(cell.val));
+      }
+      return weight;
+    case CK::Containing: return 1 + static_cast<long long>(c->encoded_by.size());
+    case CK::WithComponent:
+    case CK::WithComponents: {
+      if (auto there = known.find(c); there != known.end()) return there->second;
+      auto one_part = [&](const Con *one) {
+        ++weight;
+        part(one);
+      };
+      if (c->k == CK::WithComponent) one_part(c->inner);
+      for (const Con::Listed &one : c->listed) one_part(one.inner);
+      weight = std::min(weight, kHeaviest);
+      known.emplace(c, weight);
+      return weight;
+    }
+    default: return weight;
+  }
+}
+
 // `_Shared`: what the lowerers of modules lowered together have in common: those of the modules, and one of each imported
 // module whose templates or objects they use. A table of one may hold types of another, so what waits for the types to be
 // built waits here.
@@ -2106,15 +2403,31 @@ struct Shared : Obj {
     explicit Columns(Mem *m) : chains(m) {}
     V<S> chains;
   };
-  struct Wide {
-    const Table *of;
-    const Columns *columns;
-    Table *table;
+  // What a table's columns want of the objects at one link (X.681 13.2 b): fields of theirs, and what those are linked to.
+  struct Link : Obj {
+    Link(std::string_view called, Mem *m) : name(called), own(m), further(m), links(m) {}
+    std::string_view name;
+    V<std::string_view> own, further;
+    // `further` by link, once there is an object that may have it: a column can be longer than any chain of objects is.
+    V<Link *> links;
   };
-  explicit Shared(Mem *m)
-      : wide(m), later(m), forwards(m), decided_early(m), deferred_tags(m), to_be_alike(m), definitions(m), completing(m),
-        rows(m) {}
-  V<Wide> wide;  // the tables with columns of linked objects (X.681 13.4 b), by the set's own and the columns
+  // What an object has in a field that is a type, or has its type in another field: the reading of it, by its name, and
+  // what that made: a type, or once it is `read` a value or a value set.
+  struct Field : Obj {
+    Field(std::string_view called, Pool &pool) : unit(called, pool.mem()), typed(pool) {}
+    Unit unit;
+    Registry typed;
+    Cell cell;
+    bool read = false;
+  };
+  Shared(Pool &pool, Mem *m)
+      : wide(pool), fields(pool), later(m), forwards(m), decided_early(m), deferred_tags(m), to_be_alike(m), definitions(m),
+        completing(m), rows(m), components(m), all(nullptr, m), count(&all), weighed(m), finite(pool), without_fields(m) {}
+  // The tables with columns of linked objects (X.681 13.4 b), by the columns and the set's content.
+  OMap<Table *> wide;
+  // By the field and what the object is: all objects that say the same have the one of the first. None for one that was
+  // left out after all.
+  OMap<Field *> fields;
   // Whose refusal it would be were something wrong with what is being read: the lowerer of the module that it is part of.
   // An instance of a parameterized assignment, a constraint, a check or whatever else is written in place is part of what
   // it is read for, whichever module's lowerer reads it.
@@ -2139,23 +2452,48 @@ struct Shared : Obj {
   Definitions definitions;
   V<const Con *> completing;  // the inner type constraints that are being completed, the innermost last
   V<std::pair<Row *, const OMap<S> *>> rows;  // the rows whose types were read since `cut_cycles` last saw them
+  // Which strongly connected component each thing is in that the rows it saw lead to.
+  std::pmr::unordered_map<const void *, const void *> components;
   // The bodies being read since the last type with a name of its own was entered, nullptr inside none (`_NOWHERE`). One
   // inside itself has no end: `S ::= SEQUENCE { c SEQUENCE { COMPONENTS OF S } }`.
   const Inside *inside = nullptr;
+  // What counts what is being read, `all` where nothing else does; and what was counted of which there may be more, with
+  // how much it was then and what counted it: a constraint with an inner type constraint, and a tagged reference.
+  Count all, *count;
+  struct Weighed {
+    const Con *con;
+    const Ty *kind;
+    long long weight;
+    const Count *count;
+  };
+  V<Last<Weighed>> weighed;
+  // The classes that are known to have a finite object (`hold_finite`), by their identity; and what is known to hold no open
+  // type of a class's field (`has_field_type`).
+  NameSet finite;
+  std::pmr::unordered_set<const void *> without_fields;
 };
 
 // `_leads_to`: what a type, a row or a table holds: every type in it, and an open type's table. A reference to a type by
-// its name holds none.
+// its name holds none. A type holds the list of its components or alternatives, as the one that it is under another tag or
+// constraint does, and what is in that is asked of the list.
 struct Holder {
   const void *id() const {
-    return ty ? static_cast<const void *>(ty) : row ? static_cast<const void *>(row) : static_cast<const void *>(table);
+    return list    ? static_cast<const void *>(list)
+           : con   ? static_cast<const void *>(con)
+           : ty    ? static_cast<const void *>(ty)
+           : row   ? static_cast<const void *>(row)
+                   : static_cast<const void *>(table);
   }
   const Ty *ty = nullptr;
   const Row *row = nullptr;
   const Table *table = nullptr;
+  const V<Comp *> *list = nullptr;
+  const Con *con = nullptr;
 };
 void leads_to(const Holder &at, V<Holder> &out) {
-  if (at.row) {
+  if (at.list) {
+    for (const Comp *comp : *at.list) out.push_back(Holder{comp->type});
+  } else if (at.row) {
     for (const Cell &cell : at.row->cells)
       if (cell.ty) out.push_back(Holder{cell.ty});
   } else if (at.table) {
@@ -2166,24 +2504,27 @@ void leads_to(const Holder &at, V<Holder> &out) {
     if (at.ty->contains) out.push_back(Holder{at.ty->contains});
   } else if (at.ty->k == TK::SequenceOf || at.ty->k == TK::SetOf) {
     out.push_back(Holder{at.ty->element});
-  } else {
-    for (const Comp *comp : at.ty->comps) out.push_back(Holder{comp->type});
+  } else if (!at.ty->comps.empty()) {
+    out.push_back(Holder{nullptr, nullptr, nullptr, &at.ty->comps.all()});
   }
 }
-// `_reaches`: what `leads_to` says, and what is no part of its type: the table of the relation a value is in, and the types
-// its constraint names.
+// `_reaches`: what `leads_to` says, and what is no part of its type: the table of the relation a value is in, and its
+// constraint, which leads to the types that it names.
 void reaches(const Holder &at, V<Holder> &out) {
-  if (at.ty && at.ty->relation && at.ty->relation->table) out.push_back(Holder{nullptr, nullptr, at.ty->relation->table});
-  if (at.ty && at.ty->constraint) {
+  if (at.con) {
     V<const Ty *> named(out.get_allocator());
-    types_in(at.ty->constraint, named);
+    types_in(at.con, named);
     for (const Ty *t : named) out.push_back(Holder{t});
+    return;
   }
+  if (at.ty && at.ty->relation && at.ty->relation->table) out.push_back(Holder{nullptr, nullptr, at.ty->relation->table});
+  if (at.ty && at.ty->constraint) out.push_back(Holder{nullptr, nullptr, nullptr, nullptr, at.ty->constraint});
   leads_to(at, out);
 }
 // `_cut_cycles`: a reference put in each row where a type of it leads back to the row, as a type that contains itself has
 // one: a message's object holds the message, whose parameters are an open type over the object set that object is in. Which
-// strongly connected component each thing is in is Tarjan's algorithm's (`_strong_components`).
+// strongly connected component each thing is in is Tarjan's algorithm's (`_strong_components`). No row waits for a type by
+// now, so what one leads to is what it will be.
 void cut_cycles(Shared &shared, Pool &pool) {
   Mem *m = pool.mem();
   struct Frame {
@@ -2193,10 +2534,10 @@ void cut_cycles(Shared &shared, Pool &pool) {
     std::size_t next = 0;
   };
   std::pmr::unordered_map<const void *, std::size_t> index(m), low(m);
-  std::pmr::unordered_map<const void *, const void *> found(m);
+  auto &found = shared.components;
   V<const void *> stack(m);
   for (const auto &[root, called] : shared.rows) {
-    if (index.count(root)) continue;
+    if (found.count(root)) continue;
     V<Frame> work(m);
     auto visit = [&](const Holder &one) {
       std::size_t n = index.size();
@@ -2211,8 +2552,9 @@ void cut_cycles(Shared &shared, Pool &pool) {
       const void *at = work.back().at;
       if (work.back().next < work.back().others.size()) {
         Holder other = work.back().others[work.back().next++];
+        if (found.count(other.id())) continue;
         if (!index.count(other.id())) visit(other);
-        else if (!found.count(other.id())) low[at] = std::min(low[at], index[other.id()]);  // on the stack
+        else low[at] = std::min(low[at], index[other.id()]);  // on the stack
         continue;
       }
       work.pop_back();
@@ -2293,19 +2635,19 @@ const char *assigned_kind(A k) {
 
 constexpr int kMaxInstanceDepth = 64;  // `_MAX_INSTANCE_DEPTH`
 constexpr std::size_t kMaxRows = 65536;  // `_MAX_ROWS`
+constexpr long long kMaxExpansion = 1 << 19;  // `_MAX_EXPANSION`
 
 class Lowerer : public Obj {
  public:
   // An assignment, and the lowerer of the module that makes it; neither for none.
   using Found = std::pair<const LNode *, Lowerer *>;
-  Lowerer(const LNode *module, Env *imports, Run &run, Shared *shared = nullptr)
-      : run_(run), m_(run.mem), node(module), assignments(run.pool), classes(run.pool), objects(run.pool),
-        object_sets(run.pool), parameterized(run.pool), imported(imports), types(run.pool), key(run.mem),
-        shared_(shared ? shared : run.pool.make<Shared>(run.mem)), called_(module->s, run.mem), read_classes_(run.pool), class_names_(run.pool),
-        read_objects_(run.pool), read_sets_(run.pool), object_units_(run.pool), value_units_(run.pool), governors_(run.pool),
-        governor_units_(run.pool), held_templates_(run.pool), cycles_(run.pool), endless_(run.pool), circular_(run.pool),
-        instances_(run.pool), instance_units_(run.pool), instance_bodies_(run.pool), children_(run.pool),
-        type_units_(run.pool), building_(run.mem) {
+  Lowerer(const LNode *module, Env *imports, Run &run, Shared *shared = nullptr, Index *said = nullptr)
+      : run_(run), m_(run.mem), imported(imports), types(run.pool.make<Registry>(run.pool)), key(run.mem),
+        shared_(shared ? shared : run.pool.make<Shared>(run.pool, run.mem)), called_(module->s, run.mem),
+        read_classes_(run.pool), class_names_(run.pool), class_templates_(run.pool), read_objects_(run.pool), read_sets_(run.pool),
+        object_units_(run.pool), value_units_(run.pool), governors_(run.pool), governor_units_(run.pool), cycles_(run.pool),
+        endless_(run.pool), circular_(run.pool), instances_(run.pool), instance_units_(run.pool), instance_bodies_(run.pool),
+        written_instances_(run.pool), type_actuals_(run.pool), type_units_(run.pool), building_(run.mem) {
     V<S> arcs(m_);
     identifier(module->c1, arcs, m_);
     for (std::size_t k = 0; k < arcs.size(); ++k) {
@@ -2313,31 +2655,25 @@ class Lowerer : public Obj {
       called_ += arcs[k];
     }
     if (!arcs.empty()) called_ += '}';
-    enter(module);
+    enter(said ? said : run.pool.make<Index>(module, run.pool, m_));
   }
-  // `_enter`: the module this lowerer reads, and its assignments by kind and name.
-  void enter(const LNode *module) {
-    node = module;
-    for (OMap<const LNode *> *by_name : {&assignments, &classes, &objects, &object_sets, &parameterized}) by_name->clear();
-    for (const LNode *a : node->l2) {
-      if (a->k == A::TypeAssignment) assignments.set(a->s, a->c1);
-      else if (a->k == A::ClassAssignment) classes.set(a->s, a);
-      else if (a->k == A::ObjectAssignment) objects.set(a->s, a);
-      else if (a->k == A::ObjectSetAssignment) object_sets.set(a->s, a);
-      else if (a->k == A::ParameterizedAssignment) parameterized.set(a->s, a);
-    }
+  // `_enter`: the module this lowerer reads, by what its text says of names.
+  void enter(Index *said) {
+    index = said;
+    node = said->node;
     has_cycles_ = has_circular_ = false;
   }
 
   Run &run_;
   Mem *m_;
   const LNode *node;
-  OMap<const LNode *> assignments, classes, objects, object_sets, parameterized;
+  Index *index;
   Env *imported;
-  Registry types;
+  Registry *types;
   S key;  // which of the modules lowered together this is
   // The lowerer of the module this works for: itself, or for a module read for its templates the one that reads it.
   const Lowerer *lowered_for = this;
+  mutable long long size = 0;  // what of the module has been read so far, counted (`spend`)
 
   // --- names in capitals (X.680 12.2, X.681 7.1) -------------------------------------------------------------------
 
@@ -2353,7 +2689,7 @@ class Lowerer : public Obj {
       if (!settled) settled = copy_node(node, run_.pool);
       settled->l2[k] = const_cast<LNode *>(made);
     }
-    if (settled) enter(settled);
+    if (settled) enter(run_.pool.make<Index>(settled, run_.pool, m_));
   }
   // `_settled_as`: the assignment `made`, or the one of another kind its text is; `dummies` are what names in it denote
   // before anything else has them (X.683 8.4).
@@ -2474,30 +2810,42 @@ class Lowerer : public Obj {
     }
     return parser.cur().kind == K::End ? from_node(read, run_.pool) : text;
   }
-  // `_makes_a_class`: whether the parameterized assignment `ref` names defines a class, or names one that does.
+  // `_makes_a_class`: whether the parameterized assignment `ref` names defines a class, or names one that does. It is asked
+  // once of each on the way.
   bool makes_a_class(const LNode *ref) {
+    V<std::pair<Lowerer *, S>> through(m_);
     Lowerer *at = this;
-    V<std::pair<const Lowerer *, S>> seen(m_);
+    int says = 0;
     for (;;) {
       S name = reference(ref);
-      for (const auto &[owner, each] : seen)
-        if (owner == at && each == name) return false;
+      if (const int *known_one = at->class_templates_.find(name)) {
+        says = *known_one;
+        break;
+      }
+      at->class_templates_.set(name, 0);
+      through.emplace_back(at, S(name, m_));
       Found found{nullptr, nullptr};
       try {
         found = at->parameterized_named(name);
       } catch (const SemErr &) {  // a name of two things, as in `is_class`
       }
-      seen.emplace_back(at, std::move(name));
-      if (!found.first) return false;
+      if (!found.first) break;
       const LNode *tmpl = found.first, *body = tmpl->c1;
       at = found.second;
-      if (body->k == A::ClassAssignment) return true;
+      if (body->k == A::ClassAssignment) {
+        says = 1;
+        break;
+      }
       ref = body->k == A::TypeAssignment || body->k == A::ValueAssignment ? body->c1 : nullptr;
       if (ref && ref->k == A::TypeRef)
-        if (S named = reference(ref); std::find(tmpl->ss.begin(), tmpl->ss.end(), named) == tmpl->ss.end())
-          return at->is_class(named) == Is::Class;
-      if (!ref || ref->k != A::ParameterizedRef) return false;
+        if (S named = reference(ref); std::find(tmpl->ss.begin(), tmpl->ss.end(), named) == tmpl->ss.end()) {
+          says = at->is_class(named) == Is::Class;
+          break;
+        }
+      if (!ref || ref->k != A::ParameterizedRef) break;
     }
+    for (const auto &[owner, each] : through) owner->class_templates_.set(each, says);
+    return says != 0;
   }
   // What a name denotes, as far as anything at hand says.
   enum class Is : std::uint8_t { Class, Type, Unknown };
@@ -2539,7 +2887,7 @@ class Lowerer : public Obj {
       }
       at->class_names_.set(name, Known{});
       through.emplace_back(at, S(name, m_));
-      const LNode *made = assigned(at->node, Kinds(kClass, kType), name);
+      const LNode *made = at->index->assigned(name, Kinds(kClass, kType));
       Lowerer *owner = at;
       if (!made) {
         try {
@@ -2592,11 +2940,10 @@ class Lowerer : public Obj {
     Lowered *out = run_.pool.make<Lowered>(m_);
     out->name = node->s;
     out->node = node;
-    out->types = &types;
-    Env *env = run_.pool.make<Env>(run_.pool);
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k) env->set(imported->key(k), imported->val(k));
-    out->imports = env;
+    out->types = types;
+    out->index = index;
+    out->size = size;
+    out->imports = imported;
     out->ref = run_.pool.make<ModRef>();
     out->ref->lowered = out;
     return out;
@@ -2615,20 +2962,14 @@ class Lowerer : public Obj {
   void read_all() {
     for (std::size_t k = 0; node->hss && k < node->ss.size(); ++k) {
       const S &name = node->ss[k];
-      std::size_t made = 0;
-      for (const LNode *item : node->l1) made += static_cast<std::size_t>(std::count(item->ss.begin(), item->ss.end(), name));
-      for (const LNode *a : node->l2)
-        if (a->s == name) {
-          ++made;
-          break;
-        }
+      const std::size_t made = index->listed(name).size() + (index->assigned(name, Kinds::any()) ? 1 : 0);
       if (made != 1)
         refuse(cat(m_, {"module ", node->s, ": EXPORTS lists ", repr_of(name, m_), ", which the module ",
                         made ? "assigns or imports more than once" : "neither assigns nor imports", " (X.680 13.13 a)"}));
     }
     hold_symbols();
-    for (std::size_t k = 0; k < parameterized.size(); ++k) hold_template(parameterized.val(k));
-    for (std::size_t k = 0; k < assignments.size(); ++k) type_by_name(assignments.key(k));
+    for (std::size_t k = 0; k < index->parameterized.size(); ++k) hold_template(index->parameterized.val(k));
+    for (std::size_t k = 0; k < index->types.size(); ++k) type_by_name(index->types.key(k));
     finish();
     for (const LNode *a : node->l2)
       if (a->k == A::ValueAssignment) assigned_value(a);  // one no type uses is held to its type too
@@ -2647,7 +2988,7 @@ class Lowerer : public Obj {
     for (const LNode *each : node->l3) listed.push_back(Listed{"EXPORTS", each->s, any_named(each->s)});
     for (const LNode *item : node->l1)
       for (const LNode *each : item->l1)
-        listed.push_back(Listed{"IMPORTS", each->s, offered(item->s, each->s, Kinds::any(), nullptr)});
+        listed.push_back(Listed{"IMPORTS", each->s, offered(item->s, each->s, Kinds::any())});
     for (const Listed &one : listed)
       if (one.found.first && one.found.first->k != A::ParameterizedAssignment)
         refuse(cat(m_, {"module ", node->s, ": ", one.clause, " lists ", one.name,
@@ -2655,7 +2996,7 @@ class Lowerer : public Obj {
   }
   // `_any`: the assignment `name` denotes here, whatever its kind, with its module's lowerer.
   Found any_named(std::string_view name) {
-    const LNode *made = assigned(node, Kinds::any(), name);
+    const LNode *made = index->assigned(name, Kinds::any());
     return made ? Found{made, this} : elsewhere(name, Kinds::any());
   }
 
@@ -2663,7 +3004,7 @@ class Lowerer : public Obj {
   // may be any of a module's (`use`), and then each check, before the next over all that was made since the last time, by
   // whichever lowerer: one module's instance of another's template is made by that other's, which may have been run. Each is
   // the refusal of the module that it was made for. `passing`, over what is not at hand, which no type or value uses
-  // (`hold_objects`).
+  // (`hold_objects`). What was counted while something in it waited is counted again, now that it is there.
   void finish(bool passing = false) {
     complete_tables(passing);
     Shared &shared = *shared_;
@@ -2683,6 +3024,16 @@ class Lowerer : public Obj {
         there.push_back(forward);
       });
     }
+    Weights known(m_);
+    for (std::size_t k = 0; k < shared.weighed.size(); ++k) {
+      const auto [whose, held] = shared.weighed[k];
+      if (!held.count->counts()) continue;
+      at_hand(passing, [&, whose = whose, held = held] {
+        asking(whose, [&] {
+          spend((held.kind ? tags_of(held.kind, true) : weight_of(held.con, known)) - held.weight);
+        });
+      });
+    }
     for (std::size_t k = 0; k < shared.decided_early.size(); ++k) {
       const auto [whose, early] = shared.decided_early[k];
       at_hand(passing, [&, whose = whose, reference = early.first, decided = early.second] {
@@ -2699,7 +3050,7 @@ class Lowerer : public Obj {
       at_hand(passing, [&, whose = whose, kind = kind] {
         asking(whose, [&] {
           try {
-            check_tags(kind, m_);
+            check_tags(kind, run_.pool);
           } catch (const Crash &c) {
             if (!is_asn1_error(c)) throw;
             refuse(cat(m_, {"module ", whose->node->s, ": ", c.message}));
@@ -2726,6 +3077,7 @@ class Lowerer : public Obj {
     shared.decided_early.clear();
     shared.deferred_tags.clear();
     shared.to_be_alike.clear();
+    shared.weighed.clear();
   }
   // `what` done; `passing`, passed over where it needs what is not at hand.
   template <class F>
@@ -2771,6 +3123,64 @@ class Lowerer : public Obj {
     units.set(key, unit);
     return unit;
   }
+  // `_spend`: `amount` more types, values and elements of constraints counted for the module whose they are.
+  void spend(long long amount) {
+    const Lowerer *whose = shared_->whose ? shared_->whose : this;
+    if (shared_->count->add(&whose->size, amount) > kMaxExpansion)
+      refuse(cat(m_, {"module ", whose->node->s, ": its definitions stand for more than ", big_of(kMaxExpansion, m_),
+                      " types, values and elements of constraints"}));
+  }
+  // `_counted`: while something is read that is kept once it is read, or is `part_of` something else, or is only looked at
+  // and is read `again` as what it is (`Count`). It is given up if it has to wait, since nothing else is read again: not
+  // what is refused, passed over or left out.
+  struct Counting {
+    Counting(Lowerer &by, Count *part_of, bool again = false)
+        : shared(*by.shared_), count(by.run_.pool.make<Count>(part_of, by.m_, again)),
+          outer(std::exchange(shared.count, count)) {}
+    Counting(const Counting &) = delete;
+    Counting &operator=(const Counting &) = delete;
+    ~Counting() {
+      count->end(!waits);
+      shared.count = outer;
+    }
+    Shared &shared;
+    Count *count, *outer;
+    bool waits = false;
+  };
+  template <class F>
+  auto counted(F &&read, bool again = false) -> decltype(read()) {
+    Counting now(*this, nullptr, again);
+    try {
+      return read();
+    } catch (const Wait &) {
+      now.waits = true;
+      throw;
+    }
+  }
+  // `_weigh`: the elements of a constraint counted, each as often as it is part of it, or the tags of a type: what is there
+  // now, and the rest in the end (`finish`).
+  void weigh(const Con *held) {
+    if (!held) return;
+    Weights known(m_);
+    const long long weight = weight_of(held, known);
+    spend(weight);
+    if (!known.empty()) checked_last(shared_->weighed, Shared::Weighed{held, nullptr, weight, shared_->count});
+  }
+  const Ty *weigh(const Ty *held) {
+    const long long weight = tags_of(held, false);
+    spend(weight);
+    if (held->k == TK::Forward) checked_last(shared_->weighed, Shared::Weighed{nullptr, held, weight, shared_->count});
+    return held;
+  }
+  // `_tags_of`: how many tags a tagged type has one within another, those that an IMPLICIT one took the place of left out,
+  // and with `leads` those of what a reference stands for, down to the type (`_leads`).
+  long long tags_of(const Ty *kind, bool leads) const {
+    long long tags = 1;
+    for (;; kind = resolved(kind, m_)) {
+      for (const OwnTag &tag : kind->tags) tags += tag.ex;
+      if (!leads || kind->k != TK::Forward) return tags;
+    }
+  }
   // `_doing`: `what` done, by which `unit` is read. What is wrong with it is told as `asking` does.
   template <class F>
   void doing(Unit *unit, F &&what) {
@@ -2795,11 +3205,13 @@ class Lowerer : public Obj {
       const Inside *outer;
       const Lowerer *asked_by;
     } busy(unit, *shared_);
+    Counting now(*this, unit->part_of);
     try {
       what();
       unit->done = true;
     } catch (const Wait &waiting) {
       if (waiting.unit != unit) {
+        now.waits = true;
         unit->needs = waiting.unit;
         unit->problem = waiting.problem;
         throw;
@@ -2848,6 +3260,7 @@ class Lowerer : public Obj {
     unit->problem = first.problem;
     unit->of = first.of;
     unit->whose = first.whose;
+    unit->part_of = first.part_of;
     return unit;
   }
   // `_do`: `now` done, or, where that needs what is still being read, what `owned` answers, which has all that it needs,
@@ -2856,6 +3269,7 @@ class Lowerer : public Obj {
   void do_(F &&now, G &&owned) {
     Unit first({}, m_);  // nothing can come to it, so it is kept only where it has to wait
     first.inside = shared_->inside;
+    first.part_of = shared_->count;
     try {
       doing(&first, now);
     } catch (const Wait &) {
@@ -2934,7 +3348,7 @@ class Lowerer : public Obj {
   // `_held_tags`: a SEQUENCE or SET once the tags of its components are known to be distinct.
   const Ty *held_tags(Ty *built) {
     try {
-      check_tags(built, m_);
+      check_tags(built, run_.pool);
     } catch (const Crash &c) {
       if (c.type == "IncompleteReference") checked_last(shared_->deferred_tags, built);  // once its types are there
       else if (is_asn1_error(c)) refuse(S(c.message, m_));
@@ -2992,6 +3406,7 @@ class Lowerer : public Obj {
         arcs.push_back(number(by, S(m_), label, "32.4"));
       } else if ((defined->k == VK::RelOid && (relative || arcs.size() > 1)) ||
                  (defined->k == VK::Oid && !relative && at_start)) {
+        spend(weight_of(defined));
         for (const S &a : defined->arcs) arcs.push_back(S(a, m_));
       } else {
         refuse(cat(m_, {label, ": object identifier component ", repr_of(name, m_), " is ", called(defined->k),
@@ -3039,8 +3454,8 @@ class Lowerer : public Obj {
   // --- types -----------------------------------------------------------------------------------------------------
 
   const Ty *type_by_name(std::string_view name) {
-    if (Ty **t = types.find(name)) return *t;
-    if (!assignments.has(name)) {
+    if (Ty **t = types->find(name)) return *t;
+    if (!index->types.has(name)) {
       if (const Ty *found = imported_type(name)) return found;
       S msg = cat(m_, {"module ", node->s, ": type ", repr_of(name, m_)});
       if (std::optional<std::string_view> from = source(name)) {
@@ -3057,9 +3472,9 @@ class Lowerer : public Obj {
     });
     name = unit->name;  // which stays, whatever the one given is a view of
     if (!held_up(unit, {}, m_).unit)
-      entering(unit, [&] { types.set(name, const_cast<Ty *>(type(*assignments.find(name), name))); });
-    if (Ty **t = types.find(name)) return *t;
-    return forward(name, &types, unit);
+      entering(unit, [&] { types->set(name, const_cast<Ty *>(type(*index->types.find(name), name))); });
+    if (Ty **t = types->find(name)) return *t;
+    return forward(name, types, unit);
   }
   // `_entering`: `build` done, which makes the type that `unit` is, one of its own: its recursion is a reference to it
   // (`forward`), and it is inside no body read in place. One that has to wait is built later, and what asked for it has a
@@ -3108,7 +3523,7 @@ class Lowerer : public Obj {
   bool is_absent(std::string_view name) {
     std::size_t dot = name.rfind('.');
     if (dot != std::string_view::npos) return !mod_ref(name.substr(0, dot));
-    for (std::string_view module : sources(node, name))
+    for (std::string_view module : index->listed(name))
       if (!mod_ref(module)) return true;
     return false;
   }
@@ -3121,18 +3536,37 @@ class Lowerer : public Obj {
     ModRef *const *mr = imported ? imported->find(module_name) : nullptr;
     return mr ? *mr : nullptr;
   }
-  // `_sources`: the modules a module's IMPORTS lists `name` from, each once.
-  V<std::string_view> sources(const LNode *module, std::string_view name) {
-    V<std::string_view> out(m_);
-    for (const LNode *item : module->l1)
-      if (std::find(item->ss.begin(), item->ss.end(), name) != item->ss.end() &&
-          std::find(out.begin(), out.end(), std::string_view(item->s)) == out.end())
-        out.push_back(item->s);
-    return out;
+  // `_maker`: the module that makes what `module` offers by `name`: itself or, where it imports that from one module and so
+  // passes it on (RFC 5912's PKIX1Explicit-2009 passes ORAddress on), that one. nullptr where it offers none, or one on the
+  // way is not there to ask. It is asked once of each of them.
+  ModRef *maker(ModRef *module, std::string_view name) {
+    V<Index *> way(m_);
+    while (module) {
+      Index *at = mod_index(module);
+      if (ModRef *const *known = at->makers.find(name)) {
+        module = *known;
+        break;
+      }
+      at->makers.set(name, nullptr);  // so far: it may lead back to itself
+      way.push_back(at);
+      if (at->exports(name) && at->assigned(name, Kinds::any())) break;
+      V<std::string_view> from = at->exports(name) ? at->sources(name, m_) : V<std::string_view>(m_);
+      // none, or two: X.680 13 lets a module pass on neither of those
+      Env *env = from.size() == 1 ? mod_imports(module) : nullptr;
+      ModRef *const *next = env ? env->find(from[0]) : nullptr;
+      module = next ? *next : nullptr;
+    }
+    for (Index *at : way) at->makers.set(name, module);
+    return module;
+  }
+  // `_exported_type`: the type `name` as `module` offers it, its own or one that it passes on (`maker`), or nullptr.
+  const Ty *exported_type(ModRef *module, std::string_view name) {
+    ModRef *made = maker(module, name);
+    return made && types_has(made, name) ? types_get(made, name) : nullptr;
   }
   // `_source`: the module IMPORTS lists `name` from. A name two modules' lists share means neither by itself.
   std::optional<std::string_view> source(std::string_view name) {
-    V<std::string_view> all = sources(node, name);
+    V<std::string_view> all = index->sources(name, m_);
     if (all.size() > 1) {
       S msg = cat(m_, {"module ", node->s, ": ", repr_of(name, m_), " is imported from "});
       for (std::size_t k = 0; k < all.size(); ++k) msg += cat(m_, {k ? " and from " : "", all[k]});
@@ -3146,12 +3580,8 @@ class Lowerer : public Obj {
   // come from. A module it does not mention is out of reach, whatever file it is in.
   V<std::pair<std::string_view, ModRef *>> named_modules() {
     V<std::pair<std::string_view, ModRef *>> out(m_);
-    for (const LNode *item : node->l1) {
-      ModRef *mr = mod_ref(item->s);
-      bool seen = false;
-      for (const auto &had : out) seen = seen || had.first == item->s;
-      if (mr && !seen) out.emplace_back(item->s, mr);
-    }
+    for (std::string_view module : index->modules)
+      if (ModRef *mr = mod_ref(module)) out.emplace_back(module, mr);
     return out;
   }
   // `_only`: refuses `name`, which IMPORTS does not list, when more than one imported module assigns it.
@@ -3164,12 +3594,11 @@ class Lowerer : public Obj {
   }
   // `_imported_type`: the type `name`, which this module does not assign, denotes, or nullptr.
   const Ty *imported_type(std::string_view name) {
-    V<const ModRef *> via(m_);
-    if (std::optional<std::string_view> from = source(name)) return exported_type(mod_ref(*from), name, via);
+    if (std::optional<std::string_view> from = source(name)) return exported_type(mod_ref(*from), name);
     V<std::string_view> found(m_);
     ModRef *made = nullptr;
     for (const auto &[module_name, mr] : named_modules())
-      if (types_has(mr, name) && exports(mod_node(mr), name)) {
+      if (types_has(mr, name) && mod_index(mr)->exports(name)) {
         found.push_back(module_name);
         made = mr;
       }
@@ -3178,48 +3607,38 @@ class Lowerer : public Obj {
   }
   // `_named_type`: the type a reference denotes, nullptr when its module offers none of that name.
   const Ty *named_type(const LNode *x) {
-    if (!x->h2) return type_by_name(x->s);
-    V<const ModRef *> via(m_);
-    return exported_type(mod_ref(x->s2), x->s, via);
+    return x->h2 ? exported_type(mod_ref(x->s2), x->s) : type_by_name(x->s);
   }
   // `_imported_assignment`: the assignment of `kind` that `name`, which this module does not assign, denotes, with the
   // lowerer of the module that makes it; no assignment when no module does.
   Found imported_assignment(std::string_view name, Kinds kind) {
-    if (std::optional<std::string_view> from = source(name)) return offered(*from, name, kind, nullptr);
+    if (std::optional<std::string_view> from = source(name)) return offered(*from, name, kind);
     V<std::string_view> found(m_);
     const LNode *made = nullptr;
-    ModRef *maker = nullptr;
+    ModRef *by = nullptr;
     for (const auto &[module_name, mr] : named_modules()) {
-      const LNode *inner = mod_node(mr);
-      const LNode *a = inner ? assigned(inner, kind, name) : nullptr;
-      if (!a || !exports(inner, name)) continue;
+      const Index *said = mod_index(mr);
+      const LNode *a = said->assigned(name, kind);
+      if (!a || !said->exports(name)) continue;
       found.push_back(module_name);
       made = a;
-      maker = mr;
+      by = mr;
     }
     only(name, found);
-    return made ? Found{made, child(found[0], maker)} : Found{nullptr, nullptr};
+    return made ? Found{made, child(by)} : Found{nullptr, nullptr};
   }
-  // `_offered`: the assignment of `kind` a module offers under `name`: one it makes, or one it imports from one module,
-  // and so passes on.
-  Found offered(std::string_view module_name, std::string_view name, Kinds kind, const V<const LNode *> *via) {
-    ModRef *mr = mod_ref(module_name);
-    const LNode *inner = mr ? mod_node(mr) : nullptr;
-    if (!inner || (via && std::find(via->begin(), via->end(), inner) != via->end()) || !exports(inner, name))
-      return {nullptr, nullptr};
-    if (const LNode *a = assigned(inner, kind, name)) return {a, child(module_name, mr)};
-    V<std::string_view> from = sources(inner, name);
-    if (from.size() != 1) return {nullptr, nullptr};
-    V<const LNode *> next(m_);
-    if (via) next.assign(via->begin(), via->end());
-    next.push_back(inner);
-    return child(module_name, mr)->offered(from[0], name, kind, &next);
+  // `_offered`: the assignment of `kind` a module offers under `name`, with its lowerer: one it makes, or one that it passes
+  // on (`maker`).
+  Found offered(std::string_view module_name, std::string_view name, Kinds kind) {
+    ModRef *by = maker(mod_ref(module_name), name);
+    const LNode *made = by ? mod_index(by)->assigned(name, kind) : nullptr;
+    return made ? Found{made, child(by)} : Found{nullptr, nullptr};
   }
   // `_elsewhere`: `imported_assignment` for a reference as written: `Module.name` is what that module offers.
   Found elsewhere(std::string_view name, Kinds kind) {
     std::size_t dot = name.rfind('.');
     if (dot == std::string_view::npos) return imported_assignment(name, kind);
-    return offered(name.substr(0, dot), name.substr(dot + 1), kind, nullptr);
+    return offered(name.substr(0, dot), name.substr(dot + 1), kind);
   }
 
   // `_forward`: a reference to the type or instance `key`, which `unit` is still to be, and whose definition is `definition`
@@ -3255,12 +3674,13 @@ class Lowerer : public Obj {
   // tag, a constraint and a contents constraint are no level, and what a reference leads to is written elsewhere.
   const Ty *type(const LNode *x, std::string_view label, const Level *around = nullptr) {
     Deep deep(run_.depth);
+    spend(1);
     if (x && x->k == A::PreLowered) {
       if (x->pk != PK::Type)
         refuse(cat(m_, {label, ": a ", pk_name(x->pk), " actual is used where a type is required"}));
       x = built_actual(x);
       if (!x->has_tag) return x->ty;
-      return with_tag(x->ty, x->tag_cls, x->tag_num, x->tag_explicit);
+      return weigh(with_tag(x->ty, x->tag_cls, x->tag_num, x->tag_explicit));
     }
     if (x && x->k == A::DummyType) return type(x->c1, label);
     if (x && x->k == A::TypeRef) {
@@ -3282,7 +3702,7 @@ class Lowerer : public Obj {
     if (x && x->k == A::Tagged) {
       Peeled p = peel(x, label);
       const Ty *built = type(p.inner, label, around);
-      return with_tag(built, p.cls, p.number, explicit_(p.mode, built, p.inner));
+      return weigh(with_tag(built, p.cls, p.number, explicit_(p.mode, built, p.inner)));
     }
     if (x && (x->k == A::SequenceOfType || x->k == A::SetOfType)) {
       const Level within(x, label, nullptr, {}, around);
@@ -3297,26 +3717,26 @@ class Lowerer : public Obj {
     }
     if (x && (x->k == A::SequenceType || x->k == A::SetType)) {
       Ty *t = run_.pool.make<Ty>(x->k == A::SequenceType ? TK::Sequence : TK::Set, m_);
-      t->extensible = components(x, label, around, t->comps, &t->trailing);
+      t->extensible = components(x, label, around, t->comps.own(), &t->trailing);
       t->name = label;
       return held_tags(t);
     }
     if (x && x->k == A::SelectionType) return selection(x, label);
     if (x && x->k == A::ChoiceType) {
       Ty *t = run_.pool.make<Ty>(TK::Choice, m_);
-      t->extensible = components(x, label, around, t->comps);
+      t->extensible = components(x, label, around, t->comps.own());
       t->name = label;
       return held_choice(t);
     }
     refuse(cat(m_, {label, ": unsupported type node ", py_type_name(x)}));
   }
 
-  // The type just made, or copied from one, its distinct tags known if it is a CHOICE: now, or once the module is complete,
-  // where an alternative is of a type still being built.
+  // The CHOICE just made, once the tags of its alternatives are known to be distinct: now or, where an alternative is of a
+  // type still being built, once the module is complete. What a tag, a constraint or a column makes of it has the same
+  // alternatives, which are not held to that again (`schema.another`).
   const Ty *held_choice(Ty *made) {
-    if (made->k != TK::Choice) return made;
     refusing([&] {
-      choice_post_init(made, m_);
+      choice_post_init(made, run_.pool);
       return 0;
     });
     if (!made->tags_checked) checked_last(shared_->deferred_tags, made);
@@ -3413,7 +3833,7 @@ class Lowerer : public Obj {
     if (x->k == A::TypeRef) {
       if (const Binding *bound = scope && !x->h2 ? scope->get(x->s) : nullptr) {
         if (bound->kind == PK::Class) return Named{class_of(as_name(bound, x->s, {PK::Class}), label), nullptr};
-        if (bound->kind != PK::ObjectSet) return Named{nullptr, type(as_type(bound, x->s), label)};
+        if (bound->kind != PK::ObjectSet) return Named{nullptr, type(substitute(x, scope), label)};
         object_set(as_name(bound, x->s, {PK::ObjectSet}), label);
         return Named{};
       }
@@ -3493,8 +3913,9 @@ class Lowerer : public Obj {
     if (contents) {
       hold_a_string(of, label);
       Ty *copy = copy_ty(of, run_.pool);
-      copy->encoded_by.clear();
-      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, copy->encoded_by);
+      V<S> arcs(m_);
+      copy->has_encoded_by = contents_of(contents, label, around, copy->contains, arcs);
+      copy->encoded_by.set(std::move(arcs));
       of = copy;
     }
     return subtypes.empty() ? of : under(of, subtypes, label);
@@ -3511,7 +3932,7 @@ class Lowerer : public Obj {
     const Con *whole = combined(built, applied, label);
     Ty *copy = copy_ty(built, run_.pool);
     copy->constraint = whole;
-    return held_choice(copy);
+    return copy;
   }
   // `_once_built`: what `make` makes of `built` by a constraint, if all that it needs is there. If something it needs is
   // still being read, `built` itself or what the constraint has a value or the values of, it is a reference, whose own name
@@ -3522,6 +3943,7 @@ class Lowerer : public Obj {
     const Ty *made = nullptr;
     Unit first(built->name, m_);
     first.inside = shared_->inside;
+    first.part_of = shared_->count;
     first.of = built;
     try {
       doing(&first, [&] { made = make(there(built)); });
@@ -3570,23 +3992,37 @@ class Lowerer : public Obj {
     V<const Con *> resolved(m_), written(m_), earlier(m_);
     for (const Con *c : applied) {
       const Con *before = serial({built->constraint}, resolved, {nullptr}, run_.pool);
+      weigh(before);  // what each is applied to is a type too (X.680 50.8)
       // The parent type holds what the constraint itself writes. A contained subtype may be wider than its parent, and
       // then contributes the values the two share (X.680 51.3).
       written.push_back(written_constraint(c, built, before, label));
       const Con *whole = resolve_constraint(written.back(), built, label, true, before);
       resolved.push_back(refusing([&] { return ClosedEnds(before, ended, label, run_.pool)(whole); }));
+      weigh(resolved.back());
     }
     const Ty *kind = defined(built, m_);
     for (std::size_t k = 0; k < applied.size(); earlier.push_back(resolved[k++])) {
-      const Con *parent = told_apart(kind) ? serial({built->constraint}, earlier, {}, run_.pool) : nullptr;
+      const Con *parent = told_apart(kind) ? serial({built->constraint}, earlier, {nullptr}, run_.pool) : nullptr;
+      if (parent) {  // each value is looked up in it
+        V<const Val *> values(m_);
+        bcir::asn1_lower::written(written[k], values);
+        long long letters = 0;
+        for (const Val *v : values) letters += weight_of(v);
+        spend(bcir::asn1_lower::look_ups(parent, run_.pool) * letters);
+      }
       const Val *named =
-          outside_root(parent, written[k], [&](const Val *v) { return is_an_addition(kind, v, m_); }, run_.pool);
-      if (!named) continue;
+          outside_root(parent, written[k], [&](const Val *v) { return is_an_addition(kind, v, run_.pool); }, run_.pool);
+      const S *size = named ? nullptr : size_below_zero(written[k], m_);
+      if (!named && !size) continue;
       S msg = cat(m_, {label, ": constraint "});
       put_con(msg, written[k]);
       msg += " names ";
-      put_render(msg, named);
-      msg += ", which the type it is applied to does not have in its extension root (X.680 50.8, 50.10, 50.11)";
+      if (named) {
+        put_render(msg, named);
+        msg += ", which the type it is applied to does not have in its extension root (X.680 50.8, 50.10, 50.11)";
+      } else {
+        msg += cat(m_, {"the size ", *size, ", and a size is an INTEGER (0..MAX) (X.680 51.5.3)"});
+      }
       refuse(std::move(msg));
     }
     return resolved;
@@ -3727,16 +4163,9 @@ class Lowerer : public Obj {
   const Con *component_constraints(const Con *written, const Ty *kind, std::string_view label) {
     const Node *all = reparse_notation(written->name, label, "component list", &Parser::parse_component_constraints);
     const bool chosen = kind->k == TK::Choice;
-    V<const Comp *> parts(m_);
-    if (chosen) {
-      parts.assign(kind->comps.begin(), kind->comps.end());
-    } else {
-      V<Flat> flat(m_);
-      flat_components(kind->comps, flat);
-      for (const Flat &f : flat) parts.push_back(f.c);
-    }
-    OMap<std::size_t> order(run_.pool);
-    for (std::size_t k = 0; k < parts.size(); ++k) order.set(parts[k]->name, k);
+    const Parts &told = parts_of(kind, run_.pool);
+    const V<Flat> &parts = told.flat;
+    spend(static_cast<long long>(parts.size()));
     V<char> seen(parts.size(), '\0', m_);
     V<const Comp *> held(m_);
     const S said = cat(m_, {label, ": WITH COMPONENTS"});
@@ -3747,15 +4176,16 @@ class Lowerer : public Obj {
     for (const Node *one : all->xs) {
       const S name = repr_of(one->a, m_);
       const std::string_view word = one->b;
-      const std::size_t *at = order.find(one->a);
-      if (!at)
+      const auto found = told.at.find(one->a);
+      if (found == told.at.end())
         refuse(cat(m_, {said, " names ", name, ", and ", kind->name, " has no such ",
                         chosen ? "alternative" : "component", " (X.680 51.8.6)"}));
-      if (seen[*at]) refuse(cat(m_, {said, " names ", name, " twice (X.680 51.8.6)"}));
-      if (kind->k == TK::Sequence && *at < last)
+      const std::size_t at = found->second;
+      if (seen[at]) refuse(cat(m_, {said, " names ", name, " twice (X.680 51.8.6)"}));
+      if (kind->k == TK::Sequence && at < last)
         refuse(cat(m_, {said, " names ", name, " out of the order of ", kind->name, "'s components (X.680 51.8.6)"}));
-      seen[*at] = 1;
-      last = *at;
+      seen[at] = 1;
+      last = at;
       if (chosen && word == "OPTIONAL")
         refuse(cat(m_, {label, ": an alternative is constrained to be PRESENT or ABSENT (X.680 51.8.10.2), and ", name,
                         " of ", kind->name, " is OPTIONAL there"}));
@@ -3765,11 +4195,11 @@ class Lowerer : public Obj {
                           ", and a value has one alternative (X.680 51.8.10.2)"}));
         present = one;
       }
-      if (!word.empty() && !chosen && !parts[*at]->optional)
+      if (!word.empty() && !chosen && !parts[at].c->optional)
         refuse(cat(m_, {label, ": ", word, " constrains a component marked OPTIONAL (X.680 51.8.10.1), and ", name,
                         " of ", kind->name, " is not"}));
       made->listed.push_back(Con::Listed{one->a, one->b, nullptr});
-      held.push_back(parts[*at]);
+      held.push_back(parts[at].c);
     }
     for (std::size_t k = 0; k < held.size(); ++k)
       if (const Node *one = all->xs[k]; !one->ss.empty())
@@ -3964,6 +4394,7 @@ class Lowerer : public Obj {
       if (unsatisfiable(serial({governing}, parts, {}, run_.pool), run_.pool, characters_of(built)))
         refuse(cat(m_, {label, ": contained subtype ", ref->name, " shares no value with the type that governs it (X.680 "
                                                                   "C.6.2)"}));
+      if (context == "size" && reaches_below_zero(parts, run_.pool)) parts.insert(parts.begin(), governing);
       if (parts.empty()) return run_.pool.make<Con>(CK::Range, m_);  // every one
       // the characters of its values, as FROM itself reads them
       if (parts.size() == 1) return alphabet && parts[0]->k == CK::From ? parts[0]->inner : parts[0];
@@ -4028,7 +4459,7 @@ class Lowerer : public Obj {
       const Con *shared = nullptr;
       if (characters_of(parent) >= 0 && characters_of(target) >= 0)
         shared = contained_characters(parent->universal, target->universal, run_.pool);
-      if (!shared) refuse(two_definitions(no_subtype, item_apart(target, parent, m_).value_or(""), "51.3", m_));
+      if (!shared) refuse(two_definitions(no_subtype, item_apart(target, parent, run_.pool).value_or(""), "51.3", m_));
       if (!closed_every(shared)) {
         Con *from = run_.pool.make<Con>(CK::From, m_);
         from->inner = shared;
@@ -4036,13 +4467,12 @@ class Lowerer : public Obj {
       }
     }
     if (target->constraint) {
-      if (!shared_->completing.empty()) {
-        V<const Con *> held(m_);
-        elements(target->constraint, held);
-        for (const Con *c : held)
-          for (const Con *made : shared_->completing)
-            if (c == made) refuse(S(itself, m_));
-      }
+      weigh(target->constraint);
+      if (!shared_->completing.empty())
+        elements(target->constraint, [&](const Con *held) {
+          if (std::find(shared_->completing.begin(), shared_->completing.end(), held) != shared_->completing.end())
+            refuse(S(itself, m_));
+        });
       parts.push_back(without_extension(target->constraint, run_.pool));
     }
     if (target->has_table_values) {
@@ -4053,7 +4483,7 @@ class Lowerer : public Obj {
       from->name = name;
       from->taken = true;
       from->open_ended = target->table_extensible;
-      from->column.assign(target->table_values.begin(), target->table_values.end());
+      from->column.share(target->table_values);
       parts.push_back(from);
     }
     return parts;
@@ -4067,7 +4497,9 @@ class Lowerer : public Obj {
 
   // `_told`: which type the notation `x` of this module is, by that notation; and with it what the type of `made` is
   // called there.
-  S told(const LNode *x) { return x->k == A::PreLowered ? S(x->s2, m_) : cat(m_, {called_, ":", key_of(x, m_)}); }
+  S told(const LNode *x) {
+    return x->k == A::PreLowered ? S(x->s2, m_) : cat(m_, {called_, ":", brief(key_of(x, m_), m_)});
+  }
   void called_as(Con *made, const LNode *x) {
     made->name = told(x);
     made->said = reference_name(x);
@@ -4097,7 +4529,7 @@ class Lowerer : public Obj {
       asking(this, [&] { refuse(std::move(msg)); });
     }
     Via here{this, name, via};
-    const LNode *const *own = classes.find(name);
+    const LNode *const *own = index->classes.find(name);
     Found made = own ? Found{*own, this} : elsewhere(name, A::ClassAssignment);
     if (!made.first) {
       const LNode *const *known_one = run_.predefined.find(name);
@@ -4159,11 +4591,16 @@ class Lowerer : public Obj {
       def->fields.set(f->s, f);
       def->info.fields.push_back(FieldInfo{S(f->s, m_), S(f->s2, m_)});
     }
-    if (def->fields.size() < made->l1.size())
+    if (def->fields.size() < made->l1.size()) {  // the first of the names that come again
+      std::pmr::unordered_map<std::string_view, std::size_t> times(m_);
+      for (const LNode *f : made->l1) ++times[f->s];
       for (const LNode *f : made->l1)
-        if (std::count_if(made->l1.begin(), made->l1.end(), [&](const LNode *g) { return g->s == f->s; }) > 1)
-          refuse(cat(m_, {"class ", made->s, " has two fields ", f->s, " (X.681 9.13)"}));
+        if (times[f->s] > 1) refuse(cat(m_, {"class ", made->s, " has two fields ", f->s, " (X.681 9.13)"}));
+    }
+    for (const LNode *f : made->l1)
+      if (f->f3) def->unique.push_back(f);
     for (const S &word : made->ss) def->info.syntax.push_back(S(word, m_));
+    def->info.index();
     def->home = this;
     def->identity = identity;
     def->whose = shared_->whose;
@@ -4188,7 +4625,7 @@ class Lowerer : public Obj {
   // its objects would read: the types of its fields, and their defaults (X.681 9.5 to 9.12).
   void hold_class(std::string_view name) {
     const XClass *cls = class_named(name);
-    const LNode *made = *classes.find(name);
+    const LNode *made = *index->classes.find(name);
     if (has_lower(name))
       refuse(cat(m_, {"class ", name, ": a class's name has no lower-case letter (X.681 7.1)"}));
     if (!cls)
@@ -4273,38 +4710,48 @@ class Lowerer : public Obj {
                       ", which has its type, has none (X.681 ", clause, " b)"}));
   }
   // `_hold_finite` (X.681 9.15): where an object of a class needs others, and those one of that class again, one of the
-  // fields on the way is OPTIONAL or has a DEFAULT; there would be no first object of it.
+  // fields on the way is OPTIONAL or has a DEFAULT; there would be no first object of it. Those that are known to have one,
+  // and so need none that has not, are `finite`: each class is gone through once.
   void hold_finite(const XClass *cls) {
     struct Way {
-      Way(const XClass *c, S names, std::size_t n) : at(c), fields(std::move(names)), count(n) {}
-      const XClass *at;
-      S fields;
-      std::size_t count;
+      Way(const XClass *c, S through) : needing(c), name(std::move(through)) {}
+      const XClass *needing;
+      S name;  // of the field that led to it
+      std::size_t next = 0;
     };
-    NameSet seen(run_.pool);
-    V<Way> pending(m_);
-    pending.emplace_back(cls, S(m_), 0);
-    while (!pending.empty()) {
-      Way way = std::move(pending.back());
-      pending.pop_back();
-      for (std::size_t k = 0; k < way.at->def->fields.size(); ++k) {
-        const LNode *f = way.at->def->fields.val(k);
+    V<Way> way(m_);
+    OMap<std::size_t> at(run_.pool);
+    way.emplace_back(cls, S(m_));
+    at.set(cls->def->identity, 0);
+    while (!way.empty()) {
+      const XClass *needing = way.back().needing, *needed = nullptr;
+      while (!needed && way.back().next < needing->def->fields.size()) {
+        const LNode *f = needing->def->fields.val(way.back().next++);
         if (!f->h3 || f->f2 || f->f4) continue;
-        const XClass *governor = nullptr;
         try {
-          governor = governor_class(way.at, f);
+          needed = governor_class(needing, f);
         } catch (const NotAtHand &) {
           continue;
         }
-        S fields = cat(m_, {way.fields, way.count ? ", " : "", way.at->def->defined(), ".", f->s});
-        if (governor->def->identity == cls->def->identity)
-          refuse(cat(m_, {"class ", cls->name, " has no finite object: ", fields, way.count ? " lead" : " leads",
-                          " back to it, and ", way.count ? "none of them is" : "is not",
+        if (shared_->finite.has(needed->def->identity)) {
+          needed = nullptr;
+          continue;
+        }
+        S name = cat(m_, {needing->def->defined(), ".", f->s});
+        if (const std::size_t *back = at.find(needed->def->identity)) {
+          const bool alone = *back + 1 == way.size();
+          S fields(m_);
+          for (std::size_t k = *back + 1; k < way.size(); ++k) fields += cat(m_, {way[k].name, ", "});
+          refuse(cat(m_, {"class ", way[*back].needing->name, " has no finite object: ", fields, name,
+                          alone ? " leads" : " lead", " back to it, and ", alone ? "is not" : "none of them is",
                           " OPTIONAL or given a DEFAULT (X.681 9.15)"}));
-        if (seen.has(governor->def->identity)) continue;
-        seen.add(governor->def->identity);
-        pending.emplace_back(governor, std::move(fields), way.count + 1);
+        }
+        at.set(needed->def->identity, way.size());
+        way.emplace_back(needed, std::move(name));
       }
+      if (needed) continue;
+      shared_->finite.add(needing->def->identity);
+      way.pop_back();
     }
   }
   // `_fixed_type`: the type a value or value set field is given in the class (X.681 9.6, 9.9), built once, by the names of
@@ -4327,7 +4774,8 @@ class Lowerer : public Obj {
       def->types.set(where, const_cast<Ty *>(built));
     return built;
   }
-  // `_has_field_type`: whether `kind` is, or holds, the open type of a class's field.
+  // `_has_field_type`: whether `kind` is, or holds, the open type of a class's field. What is known to hold none is
+  // `without_fields`.
   bool has_field_type(const Ty *kind) {
     std::pmr::unordered_set<const void *> seen(m_);
     V<Holder> pending(m_);
@@ -4335,15 +4783,16 @@ class Lowerer : public Obj {
     while (!pending.empty()) {
       Holder at = pending.back();
       pending.pop_back();
-      if (!seen.insert(at.id()).second) continue;
+      if (shared_->without_fields.count(at.id()) || !seen.insert(at.id()).second) continue;
       if (at.ty && at.ty->k == TK::OpenType) {
         if (at.ty->has_field) return true;
-      } else if (at.ty && at.ty->k == TK::Forward) {
+      } else if (at.ty && at.ty->k == TK::Forward) {  // one that is not ready is refused, or names no type
         if (ready(at.ty)) pending.push_back(Holder{resolved(at.ty, m_)});
       } else {
         leads_to(at, pending);
       }
     }
+    shared_->without_fields.insert(seen.begin(), seen.end());
     return false;
   }
   // `_of_class`: `held` is of `cls`: the class its own assignment names, under whatever name (X.681 8.2). Two definitions
@@ -4361,13 +4810,13 @@ class Lowerer : public Obj {
   // `_hold_objects`: what the module says of classes, objects and object sets, all of it read: what no type uses is held
   // to X.681 too. What is out of reach is left, as an import no type uses is.
   void hold_objects() {
-    for (std::size_t k = 0; k < classes.size(); ++k) at_hand(true, [&] { hold_class(classes.key(k)); });
+    for (std::size_t k = 0; k < index->classes.size(); ++k) at_hand(true, [&] { hold_class(index->classes.key(k)); });
     V<XObject *> pending(m_);
-    for (std::size_t k = 0; k < objects.size(); ++k)
-      at_hand(true, [&] { pending.push_back(object_named(objects.key(k), objects.key(k))); });
-    for (std::size_t k = 0; k < object_sets.size(); ++k)
+    for (std::size_t k = 0; k < index->objects.size(); ++k)
+      at_hand(true, [&] { pending.push_back(object_named(index->objects.key(k), index->objects.key(k))); });
+    for (std::size_t k = 0; k < index->object_sets.size(); ++k)
       at_hand(true, [&] {
-        const XSet *held = object_set(object_sets.key(k), object_sets.key(k));
+        const XSet *held = object_set(index->object_sets.key(k), index->object_sets.key(k));
         pending.insert(pending.end(), held->objects.begin(), held->objects.end());
       });
     std::pmr::unordered_set<const XObject *> seen(m_);
@@ -4381,7 +4830,7 @@ class Lowerer : public Obj {
   }
   // `_has_objects`: whether `name` denotes an object, or an object set, here.
   bool has_objects(std::string_view name, bool set) {
-    return (set ? read_sets_.has(name) || object_sets.has(name) : read_objects_.has(name) || objects.has(name)) ||
+    return (set ? read_sets_.has(name) || index->object_sets.has(name) : read_objects_.has(name) || index->objects.has(name)) ||
            elsewhere(name, set ? A::ObjectSetAssignment : A::ObjectAssignment).first;
   }
   // `_once`: the value, object or object set that `build` makes, read once and kept in `units` by its `key`, or an
@@ -4413,7 +4862,7 @@ class Lowerer : public Obj {
   XObject *object_named(std::string_view name, std::string_view label) {
     if (XObject **read = read_objects_.find(name)) return *read;
     Deep deep(run_.depth);
-    const LNode *const *own = objects.find(name);
+    const LNode *const *own = index->objects.find(name);
     Found made = own ? Found{*own, this} : elsewhere(name, A::ObjectAssignment);
     if (!made.first)
       unknown(name, label, cat(m_, {label, ": ", repr_of(name, m_), " is not an information object (X.681 15)"}));
@@ -4455,14 +4904,17 @@ class Lowerer : public Obj {
   XObject *written_object(const LNode *x, const XClass *cls, std::string_view name, std::string_view label) {
     Deep deep(run_.depth);
     const ClassDef *def = cls->def;
-    V<LNode *> written(m_);
-    reparse_object(x->s, label, x->scope, def->info, written);
+    V<LNode *> settings(m_);
+    reparse_object(x->s, label, x->scope, def->info, settings);
+    std::pmr::unordered_map<std::string_view, const LNode *> written(m_);
+    for (const LNode *setting : settings) written.emplace(setting->s, setting);
     XObject *obj = run_.pool.make<XObject>(cls, name, run_.pool);
     obj->whose = shared_->whose;
+    spend(static_cast<long long>(def->fields.size()));
     for (std::size_t k = 0; k < def->fields.size(); ++k) {
       const LNode *f = def->fields.val(k);
-      auto given = std::find_if(written.begin(), written.end(), [&](const LNode *s) { return s->s == f->s; });
-      if (given != written.end()) obj->settings.set(f->s, XObject::Setting{(*given)->c1, this});
+      const auto given = written.find(f->s);
+      if (given != written.end()) obj->settings.set(f->s, XObject::Setting{given->second->c1, this});
       else if (f->f4) obj->settings.set(f->s, XObject::Setting{f->c2, def->home});
       else if (!f->f2)
         refuse(cat(m_, {label, ": ", f->s, " is not set, and every object of ", cls->name, " has one (X.681 11.5)"}));
@@ -4479,7 +4931,7 @@ class Lowerer : public Obj {
             return as_set.owner->setting(cls, f, as_set.node, cat(m_, {name, ".", f->s}));
           });
           obj->cells.set(f->s, cell);
-          if (!f->h3) obj->row.set(f->s, cell.cell);
+          if (!f->h3) obj->row.add(f->s, cell.cell);
         } catch (const EmptyColumn &problem) {
           left_out(obj, f, problem);
         }
@@ -4494,7 +4946,7 @@ class Lowerer : public Obj {
       if (cell && cell->object) content += cell->object->key;
       else if (cell && cell->set) content += cell->set->content(m_);
       else if (cell && cell->cell.val) content += key_of(cell->cell.val, m_);
-      else if (cell && cell->cell.con && !told_by_its_text(cell->cell.con, m_)) content += key_of(cell->cell.con, m_);
+      else if (cell && cell->cell.con && !told_by_its_text(cell->cell.con)) content += key_of(cell->cell.con, m_);
       else content += cat(m_, {held.owner->called_, " ", key_of(held.node, m_)});
     }
     obj->key = sha16(content, m_);
@@ -4532,43 +4984,50 @@ class Lowerer : public Obj {
     if (!held || !held->owner) return XCell{};
     const LNode *f = *obj->cls->def->fields.find(name), *x = held->node;
     Lowerer *owner = held->owner;
-    const S where = cat(m_, {obj->name, ".", name});
-    Unit *unit = nullptr;  // of a type
-    if (f->s2 == "type")
-      unit = unit_of(obj->units, where, where, [&](Unit *of) {
-        of->whose = obj->told_of(f);
-        return action([this, obj, f] { cell_of(obj, f->s); });
-      });
-    XCell cell;
+    const S content = cat(m_, {name, " ", obj->key});
+    Shared::Field **known = shared_->fields.find(content), *field = known ? *known : nullptr;
+    if (!field) {
+      field = run_.pool.make<Shared::Field>(cat(m_, {obj->name, ".", name}), run_.pool);
+      field->unit.whose = obj->told_of(f);
+      field->unit.read = action([this, obj, f] { cell_of(obj, f->s); });
+      shared_->fields.set(content, field);
+    }
+    Unit *unit = &field->unit;
+    const S &where = unit->name;
+    const bool type = f->s2 == "type";
     const bool there = asking(obj->whose, [&] {
       try {
-        if (!unit)  // a value or a value set whose type another field has
-          cell.cell = owner->read_as(f, x, type_field(obj, f, where), where);
-        else if (!obj->typed.has(where) && !held_up(unit, {}, m_).unit)
-          owner->entering(unit, [&] { obj->typed.set(where, const_cast<Ty *>(owner->type(x, where))); });
+        if (!type && !field->read) {  // a value or a value set whose type another field has
+          field->cell = owner->counted([&] { return owner->read_as(f, x, type_field(obj, f, where), where); });
+          field->read = true;
+        } else if (type && !field->typed.has(where) && !held_up(unit, {}, m_).unit) {
+          owner->entering(unit, [&] { field->typed.set(where, const_cast<Ty *>(owner->type(x, where))); });
+        }
         return true;
       } catch (const EmptyColumn &problem) {
         left_out(obj, f, problem);
-        if (unit) obj->units.set(where, nullptr);  // it has another setting now, or none
+        shared_->fields.set(content, nullptr);  // it has another setting now, or none
         return false;
       }
     });
     if (!there) return cell_of(obj, name);
-    if (unit) {
-      Ty **typed = obj->typed.find(where);
+    XCell cell;
+    cell.cell = field->cell;
+    if (type) {
+      Ty **typed = field->typed.find(where);
       if (!typed) {
-        cell.cell.ty = owner->forward(where, &obj->typed, unit, x);
+        cell.cell.ty = owner->forward(where, &field->typed, unit, x);
         return cell;
       }
       cell.cell.ty = followed(*typed);
       if (cell.cell.ty->k == TK::Forward) return cell;  // a type still being built, read again when it is not
       // a name for a type that was being built is a reference to it for good
-      obj->typed.set(where, const_cast<Ty *>(cell.cell.ty));
+      field->typed.set(where, const_cast<Ty *>(cell.cell.ty));
       std::string_view said = reference_name(x);
       obj->called.set(name, S(said.empty() ? std::string_view(where) : said, m_));
     }
     obj->cells.set(name, cell);
-    obj->row.set(name, cell.cell);
+    obj->row.add(name, cell.cell);
     return cell;
   }
   // `_type_field`: the type `obj` has for the field `f`, which is set, in the field that holds it (X.681 11.8, 11.9). A
@@ -4621,7 +5080,7 @@ class Lowerer : public Obj {
   // `_object_set`: the information object set `name` denotes (X.681 12.1).
   XSet *object_set(std::string_view name, std::string_view label) {
     if (XSet **read = read_sets_.find(name)) return *read;
-    const LNode *const *own = object_sets.find(name);
+    const LNode *const *own = index->object_sets.find(name);
     Found made = own ? Found{*own, this} : elsewhere(name, A::ObjectSetAssignment);
     if (!made.first)
       unknown(name, label, cat(m_, {label, ": ", repr_of(name, m_), " is not an information object set (X.681 12)"}));
@@ -4650,6 +5109,8 @@ class Lowerer : public Obj {
     gather(spec->c2, *out, label, number, later);
     united(found, later);
     for (std::size_t k = 0; k < found.size(); ++k) out->objects.push_back(found.val(k));
+    if (const std::size_t unique = cls->def->unique.size(); unique > 1)
+      spend(static_cast<long long>(out->objects.size() * (unique - 1)));
     hold_identifiers(cls, out->objects, label);
     return out;
   }
@@ -4674,6 +5135,7 @@ class Lowerer : public Obj {
       if (!held.set || !held.set->objects.empty() || !held.set->extensible)  // RFC 5958 has `{...}` of another class
         of_class(held, out.cls, label, "X.681 12.10");
       out.extensible = out.extensible || held.extensible();
+      spend(count_in(held));
       for (XObject *obj : objects_in(held, m_)) found.set(obj->key, obj);
       return;
     }
@@ -4697,9 +5159,7 @@ class Lowerer : public Obj {
   }
   // `_hold_identifiers` (X.681 9.7): a value of a UNIQUE field is one object's among the objects of a set.
   void hold_identifiers(const XClass *cls, const V<XObject *> &held, std::string_view label) {
-    for (std::size_t k = 0; k < cls->def->fields.size(); ++k) {
-      const LNode *f = cls->def->fields.val(k);
-      if (!f->f3) continue;
+    for (const LNode *f : cls->def->unique) {
       OMap<XObject *> first(run_.pool);
       for (XObject *obj : held) {
         const XCell *cell = obj->cells.find(f->s);
@@ -4719,17 +5179,23 @@ class Lowerer : public Obj {
   // `_linked`: the objects that `links`, names of object and object set fields, lead to from `held` one after another, and
   // whether there may be others: an extensible set's (X.681 15.3).
   bool linked(const Denoted &held, const V<std::string_view> &links, V<XObject *> &out) {
-    out = objects_in(held, m_);
     bool extensible = held.extensible();
+    spend(count_in(held));
+    out = objects_in(held, m_);
     for (std::string_view link : links) {
-      V<XObject *> next(m_);
+      V<const XCell *> cells(m_);
+      long long count = 0;
       for (const XObject *obj : out) {
         const XCell *cell = obj->cells.find(link);
         if (!cell) continue;
         extensible = extensible || (cell->set && cell->set->extensible);
-        for (XObject *other : objects_in(*cell, m_)) next.push_back(other);
+        count += count_in(*cell);
+        cells.push_back(cell);
       }
-      out = std::move(next);
+      spend(count);  // before there are so many
+      out.clear();
+      for (const XCell *cell : cells)
+        for (XObject *other : objects_in(*cell, m_)) out.push_back(other);
     }
     return extensible;
   }
@@ -4802,6 +5268,10 @@ class Lowerer : public Obj {
     }
     OMap<XObject *> found(run_.pool);
     bool extensible = column.extensible;
+    long long count = 0;
+    for (const XObject *from : column.objects)
+      if (const XCell *cell = from->cells.find(column.field->s)) count += count_in(*cell);
+    spend(count);
     for (const XObject *from : column.objects) {
       const XCell *cell = from->cells.find(column.field->s);
       if (!cell) continue;
@@ -4971,7 +5441,7 @@ class Lowerer : public Obj {
   // of a CHOICE, by their names.
   const Items *items_of(const LNode *x, std::string_view label) {
     if (auto known = read_items_.find(x); known != read_items_.end()) return known->second;
-    V<const LNode *> nodes = expanded(x, label, nullptr);
+    V<const LNode *> nodes = counted([&] { return expanded(x, label, nullptr); }, true);
     return read_items_.emplace(x, run_.pool.make<Items>(nodes, m_)).first->second;
   }
   // `_hold_referenced`: X.682 10.15 of a referenced component this module writes: the type of a value or value set field of
@@ -5009,7 +5479,7 @@ class Lowerer : public Obj {
     } else {
       S name = synthetic("Spec", cat(m_, {cls->def->identity, " ", key_of(x->c1, m_)}));
       XSet **read = read_sets_.find(name);
-      held = read ? *read : objects_of(x->c1, cls, cls->name, label);
+      held = read ? *read : counted([&] { return objects_of(x->c1, cls, cls->name, label); });
       if (!read) read_sets_.set(name, held);
     }
     of_class(Denoted{nullptr, held}, cls, label, "X.682 10.4");
@@ -5034,14 +5504,21 @@ class Lowerer : public Obj {
     V<Cell> held(m_);
     // A field whose own type is taken from an object set: a value is in both columns.
     const bool both_of = built->has_table_values && !built->table_extensible;
+    if (both_of && !extensible) spend(look_ups(built->table_values) * look_ups(cells));
     if (both_of && !extensible) held = cells_shared(built->table_values, cells);
     else held.assign((both_of ? built->table_values : cells).begin(), (both_of ? built->table_values : cells).end());
     Ty *copy = copy_ty(built, run_.pool);
     copy->has_table_values = true;
-    copy->table_values = std::move(held);
+    copy->table_values.set(std::move(held));
     copy->table_extensible = extensible && !both_of;
     if (related) copy->relation = related;
-    return held_choice(copy);
+    return copy;
+  }
+  // `_look_ups`: how many times something is looked up at most to say whether the cells of a column have a value.
+  long long look_ups(const V<Cell> &cells) {
+    long long count = 0;
+    for (const Cell &cell : cells) count += cell.con ? bcir::asn1_lower::look_ups(cell.con, run_.pool) : 1;
+    return count;
   }
   // `_cells_shared`: what a cell of one column and a cell of another both hold: each is a value, or a value set as the
   // constraint its values meet.
@@ -5080,9 +5557,7 @@ class Lowerer : public Obj {
     Table *table = run_.pool.make<Table>(m_);
     table->object_class = held.cls->name;
     table->extensible = held.extensible;
-    const OMap<const LNode *> &fields = held.cls->def->fields;
-    for (std::size_t k = 0; k < fields.size(); ++k)
-      if (fields.val(k)->f3) table->identifiers.push_back(S(fields.key(k), m_));
+    for (const LNode *f : held.cls->def->unique) table->identifiers.push_back(S(f->s, m_));
     return table;
   }
   // `_spread`: the associated table of `held` with those of `columns` that belong to linked objects, named `&link.&field`
@@ -5097,10 +5572,12 @@ class Lowerer : public Obj {
     if (chains.empty()) return table;
     std::sort(chains.begin(), chains.end());
     chains.erase(std::unique(chains.begin(), chains.end()), chains.end());
-    for (const Shared::Wide &made : shared_->wide)
-      if (made.of == table && made.columns->chains == chains) return made.table;
+    S key(m_);
+    for (const S &chain : chains) key.append(chain).append(" ");
+    key += held->content(m_);
+    if (Table **there = shared_->wide.find(key)) return *there;
     Table *wide = table_of(*held);
-    shared_->wide.push_back(Shared::Wide{table, columns_of, wide});
+    shared_->wide.set(key, wide);
     later(action([this, wide, held, columns_of] { fill(wide, held, columns_of->chains); }));
     return wide;
   }
@@ -5114,21 +5591,26 @@ class Lowerer : public Obj {
   using FilledRows = V<V<Filled>>;
   void fill(Table *wide, const XSet *held, const V<S> &chains) {
     bool extensible = held->extensible;
+    long long asked = 0;
     V<std::string_view> wanted(m_);
     for (const S &chain : chains) wanted.push_back(chain);
+    V<Shared::Link *> links(m_);
+    by_link(wanted, links);
     FilledRows filled(m_);
     for (XObject *obj : held->objects) {
       complete(obj);
       V<std::string_view> own(m_);
       for (const S &name : obj->row.fields) own.push_back(name);
-      for (V<Filled> &row : rows_of(obj, own, wanted, *held, extensible)) filled.push_back(std::move(row));
+      for (V<Filled> &row : rows_of(obj, own, links, *held, extensible, asked)) filled.push_back(std::move(row));
       hold_rows(filled.size(), *held);
     }
+    for (const V<Filled> &row : filled) asked += static_cast<long long>(row.size());
+    spend(asked);
     for (const V<Filled> &row : filled) {
       Row *made = run_.pool.make<Row>(m_);
       OMap<S> *called = run_.pool.make<OMap<S>>(run_.pool);
       for (const Filled &one : row) {
-        made->set(one.column, one.cell);
+        made->add(one.column, one.cell);
         if (one.called) called->set(one.column, S(*one.called, m_));
       }
       wide->rows.push_back(made);
@@ -5141,37 +5623,37 @@ class Lowerer : public Obj {
       refuse(cat(m_, {held.name, ": its associated table with the columns of linked objects takes more than ",
                       big_of(static_cast<long long>(kMaxRows), m_), " rows to make"}));
   }
-  // The rows `obj` gives, of its own columns `names` and of `chains`.
-  FilledRows rows_of(XObject *obj, const V<std::string_view> &names, const V<std::string_view> &chains, const XSet &held,
-                     bool &extensible) {
+  // `_by_link`: the columns `chains` of linked objects by the link that each begins with.
+  void by_link(const V<std::string_view> &chains, V<Shared::Link *> &links) {
+    std::pmr::unordered_map<std::string_view, Shared::Link *> known(m_);
+    for (std::string_view chain : chains) {
+      const std::size_t dot = chain.find('.');
+      const std::string_view name = chain.substr(0, dot), rest = chain.substr(dot + 1);
+      Shared::Link *&link = known[name];
+      if (!link) links.push_back(link = run_.pool.make<Shared::Link>(name, m_));
+      (rest.find('.') == std::string_view::npos ? link->own : link->further).push_back(rest);
+    }
+  }
+  // The rows `obj` gives, of its own columns `names` and of those that its `links` are to give; `asked` counts what is
+  // looked at for them.
+  FilledRows rows_of(XObject *obj, const V<std::string_view> &names, const V<Shared::Link *> &links, const XSet &held,
+                     bool &extensible, long long &asked) {
+    asked += static_cast<long long>(1 + names.size() + links.size());
     complete(obj);
     FilledRows found(m_);
     found.emplace_back();
-    for (std::string_view name : names) found[0].push_back(Filled{name, *obj->row.get(name), obj->called.find(name)});
-    V<std::string_view> links(m_);
-    for (std::string_view chain : chains) {
-      std::string_view link = chain.substr(0, chain.find('.'));
-      if (std::find(links.begin(), links.end(), link) == links.end()) links.push_back(link);
-    }
-    for (std::string_view link : links) {
-      const XCell *cell = obj->cells.find(link);
+    for (std::string_view name : names)
+      if (const XCell *cell = obj->cells.find(name))  // a column is of no field that holds objects (14.5)
+        found[0].push_back(Filled{name, cell->cell, obj->called.find(name)});
+    for (Shared::Link *link : links) {
+      const XCell *cell = obj->cells.find(link->name);
       if (!cell) continue;
       extensible = extensible || (cell->set && cell->set->extensible);
-      V<std::string_view> inner(m_), further(m_);
-      for (std::string_view chain : chains)
-        if (chain.size() > link.size() && chain.starts_with(link) && chain[link.size()] == '.') {
-          inner.push_back(chain.substr(link.size() + 1));
-          if (inner.back().find('.') != std::string_view::npos) further.push_back(inner.back());
-        }
       FilledRows more(m_);
       for (XObject *other : objects_in(*cell, m_)) {
-        complete(other);
-        V<std::string_view> own(m_);
-        for (std::size_t k = 0; k < other->cls->def->fields.size(); ++k) {
-          std::string_view name = other->cls->def->fields.key(k);
-          if (std::find(inner.begin(), inner.end(), name) != inner.end() && other->row.get(name)) own.push_back(name);
-        }
-        for (V<Filled> &row : rows_of(other, own, further, held, extensible)) more.push_back(std::move(row));
+        if (link->links.empty()) by_link(link->further, link->links);
+        for (V<Filled> &row : rows_of(other, link->own, link->links, held, extensible, asked))
+          more.push_back(std::move(row));
         hold_rows(more.size() * found.size(), held);  // before they are made
       }
       FilledRows joined(m_);
@@ -5180,7 +5662,7 @@ class Lowerer : public Obj {
           joined.emplace_back(row.begin(), row.end());
           for (const Filled &one : each)
             joined.back().push_back(Filled{
-                run_.pool.make<KeyText>(cat(m_, {link, ".", one.column}), m_)->text, one.cell, one.called});
+                run_.pool.make<KeyText>(cat(m_, {link->name, ".", one.column}), m_)->text, one.cell, one.called});
         }
       found = std::move(joined);
     }
@@ -5274,8 +5756,8 @@ class Lowerer : public Obj {
     return forward(unit->name, registry, unit, ref);
   }
   // `_instance`: what a parameterized reference used where `what` is required is an instance of (X.683 9.2 to 9.8): its
-  // template assigns one of `kinds`. A reference read again is what it was found to be, which is known while the types of
-  // its actuals are built.
+  // template assigns one of `kinds`. A reference read again, or one written like it, is what it was found to be, which is
+  // known while the types of its actuals are built.
   Instance instance(const LNode *ref, Kinds kinds, std::string_view what, std::string_view label) {
     auto held = [&](const LNode *body) {
       if (!kinds.has(body->k))
@@ -5286,11 +5768,16 @@ class Lowerer : public Obj {
       held(known->second.assignment->c1);
       return known->second;
     }
+    const S written = brief(key_of(ref, m_), m_);
+    if (const Instance *known = written_instances_.find(written)) {
+      held(known->assignment->c1);
+      return known_instances_.emplace(ref, *known).first->second;
+    }
     TemplateRef t = template_(ref, label);
     check_arity(t.assignment, ref, label);
     const LNode *body = t.assignment->c1;
     if (!governed_by_dummy(body, t.assignment->ss)) held(body);
-    Bindings *stand_for = bound(t, ref, label);
+    Bindings *stand_for = counted([&] { return bound(t, ref, label); });
     const LNode *of = t.owner->made(body, *stand_for);
     held(of);
     if (of != body) {
@@ -5298,7 +5785,9 @@ class Lowerer : public Obj {
       copy->c1 = const_cast<LNode *>(of);
       t.assignment = copy;
     }
-    return known_instances_.emplace(ref, Instance{t.assignment, t.owner, stand_for}).first->second;
+    const Instance of_it{t.assignment, t.owner, stand_for};
+    written_instances_.set(written, of_it);
+    return known_instances_.emplace(ref, of_it).first->second;
   }
   // Whether what a template assigns is an object or an object set of what one of its `dummies` stands for.
   static bool governed_by_dummy(const LNode *body, const V<S> &dummies) {
@@ -5371,7 +5860,7 @@ class Lowerer : public Obj {
   }
   // `_parameterized`: the parameterized assignment `name` denotes, with the lowerer of its module; neither for none.
   Found parameterized_named(std::string_view name) {
-    if (const LNode *const *own = parameterized.find(name)) return {*own, this};
+    if (const LNode *const *own = index->parameterized.find(name)) return {*own, this};
     return elsewhere(name, A::ParameterizedAssignment);
   }
   // `_is_template`: whether `name` is known to be of a parameterized assignment: one at hand, or one IMPORTS writes with
@@ -5384,10 +5873,8 @@ class Lowerer : public Obj {
     }
     std::size_t dot = name.rfind('.');
     std::string_view module = dot == std::string_view::npos ? std::string_view() : name.substr(0, dot);
-    for (const LNode *item : node->l1)
-      if (module.empty() || module == item->s)
-        for (const LNode *listed : item->l1)
-          if (listed->s == name.substr(dot + 1)) return true;
+    for (std::string_view each : index->braced(name.substr(dot + 1)))
+      if (module.empty() || module == each) return true;
     return false;
   }
   // `_may_be_template`: `is_template`, and of a name whose module is not at hand, which alone could say, that it may be:
@@ -5404,7 +5891,10 @@ class Lowerer : public Obj {
   // `_hold_template`: a parameterized assignment of this module held to what X.683 8 says of it whatever its actuals are.
   // Whether the notation in it is right for what a dummy stands for is asked of each instance (8.2 NOTE 2).
   void hold_template(const LNode *tmpl) {
-    if (held_templates_.has(tmpl->s)) return;
+    if (!index->held.has(tmpl->s)) index->held.set(tmpl->s, uses_held(tmpl));
+  }
+  // `_uses_held`: what the uses of each dummy of the template let it stand for, each held to agree (X.683 8).
+  OMap<Fits> *uses_held(const LNode *tmpl) {
     const S &name = tmpl->s;
     const V<S> &params = tmpl->ss;
     const LNode *body = tmpl->c1;
@@ -5462,7 +5952,7 @@ class Lowerer : public Obj {
       if (!can && !used.has(params[k])) refuse(cat(m_, {name, ": dummy ", params[k], " is not used (X.683 8.6)"}));
     }
     hold_recursion(tmpl, place);
-    held_templates_.set(name, fits);
+    return fits;
   }
   // `_has_item`: whether `name` is an item or a number of the type written as `x` in a template that has `dummies`, and so
   // no reference where a value of the type is written (X.680 19.12, 20.11). Unknown where an instance alone can say.
@@ -5473,7 +5963,7 @@ class Lowerer : public Obj {
     std::pmr::unordered_set<const LNode *> seen(m_);
     if (dummies.has(lone_name(x))) return Has::Unknown;
     while (x && x->k == A::TypeRef) {
-      const LNode *const *own = x->h2 ? nullptr : owner->assignments.find(x->s);
+      const LNode *const *own = x->h2 ? nullptr : owner->index->types.find(x->s);
       const LNode *body = own ? *own : nullptr;
       if (!body) {
         Found found = owner->elsewhere(reference(x), A::TypeAssignment);
@@ -5635,10 +6125,10 @@ class Lowerer : public Obj {
   // with actual parameters, and which without an end.
   void find_cycles() {
     std::pmr::unordered_map<std::string_view, std::size_t> number(m_);
-    for (std::size_t k = 0; k < parameterized.size(); ++k) number.emplace(parameterized.key(k), k);
-    V<V<std::size_t>> leads(parameterized.size(), m_);
-    for (std::size_t k = 0; k < parameterized.size(); ++k) {
-      const LNode *tmpl = parameterized.val(k);
+    for (std::size_t k = 0; k < index->parameterized.size(); ++k) number.emplace(index->parameterized.key(k), k);
+    V<V<std::size_t>> leads(index->parameterized.size(), m_);
+    for (std::size_t k = 0; k < index->parameterized.size(); ++k) {
+      const LNode *tmpl = index->parameterized.val(k);
       V<const LNode *> refs(m_);
       for (const LNode *governor : tmpl->l1) with_actuals(governor, refs);
       with_actuals(tmpl->c1, refs);
@@ -5649,7 +6139,7 @@ class Lowerer : public Obj {
     cycles_.clear();
     const V<std::size_t> around = cycles_of(leads);
     for (std::size_t k = 0; k < around.size(); ++k)
-      if (around[k] != kNone) cycles_.set(parameterized.key(k), around[k]);
+      if (around[k] != kNone) cycles_.set(index->parameterized.key(k), around[k]);
     endless_.map.clear();
     without_end();
     has_cycles_ = true;
@@ -5679,7 +6169,7 @@ class Lowerer : public Obj {
         Found made{nullptr, nullptr};
         try {  // a name of two, which its use refuses
           if (ref->k == A::ParameterizedRef) made = at->parameterized_named(reference(ref));
-          else if (of_here(ref) && at->assignments.has(ref->s)) made = Found{*at->assignments.find(ref->s), at};
+          else if (of_here(ref) && at->index->types.has(ref->s)) made = Found{*at->index->types.find(ref->s), at};
           else made = at->elsewhere(reference(ref), A::TypeAssignment);
         } catch (const SemErr &) {
         }
@@ -5699,8 +6189,8 @@ class Lowerer : public Obj {
       V<std::size_t> by;
     };
     V<Governed> governed(m_);
-    for (std::size_t k = 0; k < parameterized.size(); ++k) {
-      const LNode *tmpl = parameterized.val(k);
+    for (std::size_t k = 0; k < index->parameterized.size(); ++k) {
+      const LNode *tmpl = index->parameterized.val(k);
       for (std::size_t j = 0; j < tmpl->l1.size() && j < tmpl->ss.size(); ++j)
         governed.push_back(Governed{tmpl->s, tmpl->ss[j], named(this, tmpl->l1[j], &tmpl->ss)});
     }
@@ -5752,14 +6242,14 @@ class Lowerer : public Obj {
     };
     V<Definition> defined(m_);
     std::pmr::unordered_map<std::string_view, std::size_t> number(m_);
-    for (std::size_t k = 0; k < parameterized.size(); ++k) {
-      const LNode *tmpl = parameterized.val(k);
+    for (std::size_t k = 0; k < index->parameterized.size(); ++k) {
+      const LNode *tmpl = index->parameterized.val(k);
       const bool a_type = tmpl->c1->k == A::TypeAssignment || tmpl->c1->k == A::ClassAssignment;
       NameSet *hidden = run_.pool.make<NameSet>(run_.pool);
       for (const S &dummy : tmpl->ss) hidden->add(dummy);
-      defined.push_back({parameterized.key(k), a_type ? tmpl->c1->c1 : nullptr, hidden});
+      defined.push_back({index->parameterized.key(k), a_type ? tmpl->c1->c1 : nullptr, hidden});
     }
-    for (std::size_t k = 0; k < assignments.size(); ++k) defined.push_back({assignments.key(k), assignments.val(k), nullptr});
+    for (std::size_t k = 0; k < index->types.size(); ++k) defined.push_back({index->types.key(k), index->types.val(k), nullptr});
     for (std::size_t k = 0; k < defined.size(); ++k) number.emplace(defined[k].name, k);
     auto needs_of = [&](std::size_t k, auto &&leads) {
       return needs(defined[k].of, [&](const LNode *ref) {
@@ -5791,7 +6281,7 @@ class Lowerer : public Obj {
       for (std::size_t other : needed_by[k])
         if (endless[other]) waiting.push_back(other);
     }
-    for (std::size_t start = 0; start < parameterized.size(); ++start) {
+    for (std::size_t start = 0; start < index->parameterized.size(); ++start) {
       if (!endless[start]) continue;
       V<char> back(defined.size(), 0, m_);  // what holds one of `start` in each of its values
       back[start] = 1;
@@ -5899,16 +6389,19 @@ class Lowerer : public Obj {
     for (const Con *part : c->parts) contained_in(part, out);
   }
 
-  // `_child`: a lowerer for an imported module, so its templates lower in its own environment.
-  Lowerer *child(std::string_view module_name, ModRef *mr) {
-    if (mr->sibling) return mr->sibling;
-    if (Lowerer **c = children_.find(module_name)) return *c;
+  // `_child`: the lowerer of an imported module, so its templates lower in its own environment. One that is lowered beside
+  // this one has its own; and of one that is lowered already there is one for all that is read of it for the module that
+  // this works for, whichever way that comes there.
+  Lowerer *child(ModRef *mr) {
     Lowered *lm = mr->lowered;
-    Lowerer *c = run_.pool.make<Lowerer>(lm->node, lm->imports, run_, shared_);
-    c->lowered_for = lowered_for;
-    for (std::size_t k = 0; k < lm->types->size(); ++k) c->types.set(lm->types->key(k), lm->types->val(k));
-    children_.set(module_name, c);
-    return c;
+    if (!lm) return mr->sibling;
+    Lowerer *&held = lowered_for->children_[lm];
+    if (!held) {
+      held = run_.pool.make<Lowerer>(lm->node, lm->imports, run_, shared_, lm->index);
+      held->lowered_for = lowered_for;
+      held->types = lm->types;
+    }
+    return held;
   }
 
   // What governs a dummy (X.683 8.3), a class, or a type as the node this module reads it from, and the kind of thing the
@@ -5957,7 +6450,7 @@ class Lowerer : public Obj {
   // `_ungoverned`: whether a dummy without a governor stands for a class or for a type (X.683 8.3 a): which its template,
   // one of `owner`'s, uses it as, and where it may be either, which its actual is.
   PK ungoverned(const Lowerer *owner, const LNode *tmpl, std::string_view dummy, const LNode *actual) {
-    const Fits *fits = (*owner->held_templates_.find(tmpl->s))->find(dummy);
+    const Fits *fits = (*owner->index->held.find(tmpl->s))->find(dummy);
     if (fits->count == 1) return fits->kinds[0];
     if (actual->k == A::PreLowered) return actual->pk == PK::Class ? PK::Class : PK::Type;
     if (is_reference(actual))
@@ -6043,7 +6536,7 @@ class Lowerer : public Obj {
     if (passed) return adopt(held.kind, actual);
     if (held.kind == PK::Type) {
       const LNode *a = type_actual(actual, where);
-      return make_binding(PK::Type, cat(m_, {"type:", key_of(a, m_)}), a);
+      return make_binding(PK::Type, cat(m_, {"type:", brief(key_of(a, m_), m_)}), a);
     }
     if (held.kind == PK::Class) {
       const XClass *cls = class_actual(actual, where);
@@ -6062,7 +6555,7 @@ class Lowerer : public Obj {
     pre->val = const_cast<Val *>(read);
     pre->gov = governor;
     pre->s2 = cat(m_, {kind->k == TK::Primitive ? big_of(kind->universal, m_) : S(class_name(kind), m_), " ",
-                       key_of(read, m_)});
+                       brief(key_of(read, m_), m_)});
     return pre;
   }
   // `_held_set`: the actual for a value set, a constraint on the type that governs its dummy, whose values it selects (X.680
@@ -6113,7 +6606,7 @@ class Lowerer : public Obj {
     return scope;
   }
   // `_Object.key` / `_Objects.key`
-  S content_of(const Denoted &held) { return held.object ? S(held.object->key, m_) : held.set->content(m_); }
+  const S &content_of(const Denoted &held) { return held.object ? held.object->key : held.set->content(m_); }
   // `_type_actual`: the type an actual names or writes (X.683 9.6).
   const LNode *type_actual(const LNode *actual, std::string_view where) {
     if (actual->k == A::BracedActual || is_value_node(actual) || is_a_value(actual) ||
@@ -6142,7 +6635,8 @@ class Lowerer : public Obj {
   // `_set_key`: the structural identity of the value set that `actual` writes in this module, the constraint `element`: by
   // what that says or, as parts of it may still wait to be read, by the notation (`told_by_its_text`).
   S set_key(const Con *element, const LNode *actual) {
-    return cat(m_, {called_, ":", told_by_its_text(element, m_) ? key_of(actual, m_) : key_of(element, m_)});
+    S key = told_by_its_text(element) ? key_of(actual, m_) : key_of(element, m_);
+    return cat(m_, {called_, ":", brief(std::move(key), m_)});
   }
   // `_set_actual`: the element an actual writes for a value set (X.683 9.6), or the one that a type is, which selects the
   // values of the governor that are values of it (X.680 C.6.4).
@@ -6151,7 +6645,7 @@ class Lowerer : public Obj {
     if (is_value_node(actual) || is_a_value(actual)) refuse(cat(m_, {where, " must be a value set (X.683 9.6)"}));
     if (is_reference(actual)) return named_subtype(spelled(actual), nullptr);
     return named_subtype(dummy,
-                         scope_of(dummy, make_binding(PK::Type, cat(m_, {"type:", key_of(actual, m_)}), actual)));
+                         scope_of(dummy, make_binding(PK::Type, cat(m_, {"type:", brief(key_of(actual, m_), m_)}), actual)));
   }
   // `_set_written`: the constraint a value set in braces is (X.680 16.7), one kept as its text read now.
   const LNode *set_written(const LNode *x, std::string_view label) {
@@ -6360,25 +6854,30 @@ class Lowerer : public Obj {
       const Ty *wanted = owner->type(held.type, cat(m_, {where, " governor"}));
       return held_value(value_actual(actual, where), wanted, where);
     }
+    if (held.kind == PK::Type) {
+      const LNode *n = type_actual(actual, where);
+      const S key = cat(m_, {called_, ":", brief(key_of(n, m_), m_)});
+      if (LNode **known = type_actuals_.find(key)) return *known;
+      LNode *pre = lnode(A::PreLowered, run_.pool);
+      pre->pk = PK::Type;
+      Peeled p = peel(n, label);
+      pre->has_tag = p.tagged;
+      pre->tag_cls = p.cls;
+      pre->tag_num = p.number;
+      pre->unbuilt = true;
+      pre->s4 = label;
+      pre->mode = p.mode;
+      pre->c2 = const_cast<LNode *>(p.inner);
+      pre->owner = this;
+      pre->s3 = reference_name(n);
+      pre->h3 = !pre->s3.empty();
+      pre->s2 = key;
+      type_actuals_.set(key, pre);
+      return pre;
+    }
     LNode *pre = lnode(A::PreLowered, run_.pool);
     pre->pk = held.kind;
     switch (held.kind) {
-      case PK::Type: {
-        const LNode *n = type_actual(actual, where);
-        Peeled p = peel(n, label);
-        pre->has_tag = p.tagged;
-        pre->tag_cls = p.cls;
-        pre->tag_num = p.number;
-        pre->unbuilt = true;
-        pre->s4 = label;
-        pre->mode = p.mode;
-        pre->c2 = const_cast<LNode *>(p.inner);
-        pre->owner = this;
-        pre->s3 = reference_name(n);
-        pre->h3 = !pre->s3.empty();
-        pre->s2 = cat(m_, {called_, ":", key_of(n, m_)});
-        return pre;
-      }
       case PK::ValueSet: {
         const Ty *wanted = owner->type(held.type, cat(m_, {where, " governor"}));
         const Con *element = held_set(actual, wanted, where, dummy);
@@ -6403,13 +6902,17 @@ class Lowerer : public Obj {
   }
 
   // `_built_actual`: `actual` with the type it is, which the lowerer that wrote it builds when it is first asked for: by
-  // then the reference it is an actual of is known for the instance it denotes.
+  // then the reference it is an actual of is known for the instance it denotes. It counts for itself, and not with what
+  // asks first, which may have to wait for something else.
   const LNode *built_actual(const LNode *actual) {
     if (!actual->unbuilt) return actual;
     LNode *held = const_cast<LNode *>(actual);
     Lowerer *owner = static_cast<Lowerer *>(actual->owner);
-    const Ty *built = owner->type(actual->c2, actual->s4);
-    if (actual->has_tag) held->tag_explicit = owner->explicit_(actual->mode, built, actual->c2);
+    const Ty *built = counted([&] {
+      const Ty *made = owner->type(actual->c2, actual->s4);
+      if (actual->has_tag) held->tag_explicit = owner->explicit_(actual->mode, made, actual->c2);
+      return made;
+    });
     held->ty = built;
     held->unbuilt = false;
     return actual;
@@ -6520,7 +7023,7 @@ class Lowerer : public Obj {
     for (char c : stem)
       if (!(c == '-' && !collapsed.empty() && collapsed.back() == '-')) collapsed.push_back(c);
     S name = cat(m_, {"Bcir-", collapsed, "-", sha16(key, m_)});
-    if (assignments.has(name) || parameterized.has(name))
+    if (index->types.has(name) || index->parameterized.has(name))
       refuse(cat(m_, {"the module assigns ", repr_of(name, m_), ", a name the front end reserves"}));
     return name;
   }
@@ -6611,6 +7114,7 @@ class Lowerer : public Obj {
   const Ty *builtin(const LNode *x, std::string_view label) {
     int universal = universal_of(x->s);
     if (universal < 0) refuse(cat(m_, {label, ": unknown built-in type ", repr_of(x->s, m_)}));
+    spend(static_cast<long long>(x->l1.size() + x->l2.size()));
     V<NamedNum> named(m_), added(m_);
     numbered(x, label, named, added);
     check_named(x->s, named, added, label);
@@ -6621,12 +7125,12 @@ class Lowerer : public Obj {
     t->name = x->s;
     if (universal == 10) {  // ENUMERATED carries its enumeration (X.691 14.1)
       t->has_enum = true;
-      t->enumeration = std::move(named);
+      t->enumeration.own() = std::move(named);
       t->enum_extensible = x->f1 || node->f1;  // or EXTENSIBILITY IMPLIED (X.680 13.4)
       t->has_enum_ext = !added.empty();
-      t->enum_extension = std::move(added);
+      t->enum_extension.own() = std::move(added);
     } else {
-      t->numbers = std::move(named);
+      t->numbers.own() = std::move(named);
     }
     return t;
   }
@@ -6753,7 +7257,7 @@ class Lowerer : public Obj {
         // An addition of its own: one open type to PER and OER, which hold its members as a SEQUENCE (X.691 19.9,
         // X.696 16.5). A CHOICE's is only a way to write them (X.691 23.8 NOTE): each is an alternative.
         Ty *held = run_.pool.make<Ty>(TK::Sequence, m_);
-        held->comps.assign(made.begin(), made.end());
+        held->comps.own().assign(made.begin(), made.end());
         held->name = cat(m_, {label, ".group"});
         Comp *g = run_.pool.make<Comp>(m_);
         g->name = cat(m_, {"[[", place, "]]"});
@@ -6819,6 +7323,7 @@ class Lowerer : public Obj {
       V<const LNode *> spliced(m_);
       const S &where = run_.pool.make<KeyText>(cat(m_, {label, ".", body.name}), m_)->text;
       body.owner->components_of(root_items(body.node->l1, m_), of, where, within, spliced);
+      spend(static_cast<long long>(spliced.size()));
       const Items *items = run_.pool.make<Items>(spliced, m_);
       for (const LNode *item : spliced) {
         if (item->k == A::ComponentNode && !item->included) {
@@ -6849,9 +7354,8 @@ class Lowerer : public Obj {
   };
   // `_in_a_choice`: what is around the type of `item`, an alternative of the CHOICE `body`.
   const Level *in_a_choice(const LNode *item, const Body &body) {
-    const Items *items = run_.pool.make<Items>(V<const LNode *>(body.node->l1.begin(), body.node->l1.end(), m_), m_);
     const S &label = run_.pool.make<KeyText>(body.name, m_)->text;
-    return run_.pool.make<Level>(body.node, label, items, item->s, body.around);
+    return run_.pool.make<Level>(body.node, label, body.owner->items_of(body.node, label), item->s, body.around);
   }
   // `_step`: `inside`, and in it `held`, which is the notation of `body` or a part of it, unless it is there.
   const Inside *step(const Inside *inside, const Body &body, const LNode *held, S refusal) {
@@ -6884,8 +7388,9 @@ class Lowerer : public Obj {
     Body body = written_body(x->c1, label, instances, "a CHOICE", seen);
     if (body.node->k != A::ChoiceType)
       refuse(cat(m_, {label, ": ", x->s, " < ", body.name, " needs a CHOICE type (X.680 30.2)"}));
-    for (const LNode *item : unbracketed(body.node->l1, m_))
-      if (item->k == A::ComponentNode && item->s == x->s) return {item, std::move(body)};
+    const Items *items = body.owner->items_of(body.node, label);
+    if (const auto found = items->by_name.find(x->s); found != items->by_name.end())
+      return {found->second, std::move(body)};
     refuse(cat(m_, {label, ": ", body.name, " has no alternative ", repr_of(x->s, m_), " (X.680 30.2)"}));
   }
   // `_written`: the SEQUENCE, SET or CHOICE that COMPONENTS OF, a selection or an at-notation names, as it is written: an
@@ -6915,7 +7420,7 @@ class Lowerer : public Obj {
     bool through = false;
     if (x && x->k == A::TypeRef) {
       called = x->s;
-      if (const LNode *const *own = x->h2 ? nullptr : assignments.find(x->s)) {
+      if (const LNode *const *own = x->h2 ? nullptr : index->types.find(x->s)) {
         body = *own;
       } else {
         S asked = reference(x);
@@ -7080,7 +7585,7 @@ class Lowerer : public Obj {
     if (definition) {
     } else if (fwd->registry == &instances_) {
       if (const LNode *const *b = instance_bodies_.find(fwd->target)) definition = *b;
-    } else if (const LNode *const *a = assignments.find(fwd->target)) {
+    } else if (const LNode *const *a = index->types.find(fwd->target)) {
       definition = *a;
     }
     next.push_back(key);
@@ -7126,15 +7631,15 @@ class Lowerer : public Obj {
         return static_cast<Lowerer *>(x->owner)->reads_as(x->c2, std::move(seen), body, constraints);
       } else if (is_reference(x)) {
         const bool own = !(x->k == A::TypeRef && x->h2);
-        if (Ty **t = own && !body ? types.find(x->s) : nullptr) return ends_at(nullptr, *t, this);
-        if (!own || !assignments.has(x->s)) {
+        if (Ty **t = own && !body ? types->find(x->s) : nullptr) return ends_at(nullptr, *t, this);
+        if (!own || !index->types.has(x->s)) {
           if (!body) return ends_at(nullptr, own ? imported_type(x->s) : named_type(x), this);
           Found found = elsewhere(reference(x), A::TypeAssignment);
           return leads_to(found.first ? found.first->c1 : nullptr, found.second);
         }
         if (passed(seen, SeenKey{this, x->s})) return end();
         seen.push_back(SeenKey{this, x->s});
-        x = *assignments.find(x->s);
+        x = *index->types.find(x->s);
       } else if (x->k == A::ParameterizedRef) {
         if (auto found = known_instances_.find(x); found != known_instances_.end()) {
           const Instance of = found->second;
@@ -7153,9 +7658,9 @@ class Lowerer : public Obj {
       } else if (x->k == A::SelectionType) {
         ReadsAs choice = reads_as(x->c1, V<SeenKey>(seen.begin(), seen.end(), m_), true);
         if (!choice.written || choice.written->k != A::ChoiceType) return end();
-        for (const LNode *item : unbracketed(choice.written->l1, m_))
-          if (item->k == A::ComponentNode && item->s == x->s) return leads_to(item->c1, choice.owner);
-        return end();
+        const Items *items = choice.owner->items_of(choice.written, x->s);
+        const auto found = items->by_name.find(x->s);
+        return found == items->by_name.end() ? end() : leads_to(found->second->c1, choice.owner);
       } else {
         return ends_at(x, nullptr, this);  // a tagged type, SEQUENCE, SET, their OFs and every builtin
       }
@@ -7210,7 +7715,7 @@ class Lowerer : public Obj {
     }
     Ty *tagged = copy_ty(built, run_.pool);
     tagged->tags = std::move(tags);
-    return held_choice(tagged);
+    return tagged;
   }
 
   // `_followed`: the type a recursive reference names, once that is built, under the tags the reference was given; any
@@ -7251,6 +7756,7 @@ class Lowerer : public Obj {
     }
     Unit first(label, m_);
     first.inside = shared_->inside;
+    first.part_of = shared_->count;
     try {
       doing(&first, [&] { held = default_value(x, built, label); });
       return;
@@ -7282,16 +7788,19 @@ class Lowerer : public Obj {
       if (kind->k == TK::SequenceOf || kind->k == TK::SetOf) {
         for (const Val *item : has->items) parts.emplace_back(kind->element, item);
       } else if (kind->k == TK::Choice) {
-        for (const Comp *alt : kind->comps)
-          if (alt->name == has->items[0]->s) parts.emplace_back(alt->type, has->items[1]);
+        if (const Comp *alt = parts_of(kind, run_.pool).named(has->items[0]->s)) parts.emplace_back(alt->type, has->items[1]);
       } else if (kind->k == TK::Sequence || kind->k == TK::Set) {
-        V<Flat> comps(m_);
-        flat_components(kind->comps, comps);
-        for (const Flat &each : comps) {
-          default_there(each.c);
-          for (std::size_t k = 0; k < has->keys.size(); ++k)
-            if (has->keys[k] == each.c->name) parts.emplace_back(each.c->type, has->items[k]);
-        }
+        const Parts &told = parts_of(kind, run_.pool);
+        if (!told.sought)
+          for (std::size_t k = told.flat.size(); k-- > 0;)
+            if (told.flat[k].c->unread) told.unread.push_back(told.flat[k].c);
+        told.sought = true;
+        for (; !told.unread.empty(); told.unread.pop_back()) default_there(told.unread.back());  // one that waits stays
+        V<std::pair<std::size_t, std::size_t>> named(m_);  // where each component given is in the type, and in the value
+        for (std::size_t k = 0; k < has->keys.size(); ++k)
+          if (const auto found = told.at.find(has->keys[k]); found != told.at.end()) named.emplace_back(found->second, k);
+        std::sort(named.begin(), named.end());
+        for (const auto &[at, k] : named) parts.emplace_back(told.flat[at].c->type, has->items[k]);
       }
     }
   }
@@ -7301,6 +7810,7 @@ class Lowerer : public Obj {
     Deep deep(run_.depth);
     built = written_by(built, x, label);
     const Val *v = value_as(x, built, label);
+    spend(weight_of(v));
     S problem = misfit(built, v, m_);
     if (!problem.empty()) refuse(cat(m_, {label, ": ", problem}));
     return v;
@@ -7423,7 +7933,7 @@ class Lowerer : public Obj {
   void hold_alike(const Ty *one, const Ty *other, std::string_view said, const char *clause) {
     const Ty *mine = defined(one, m_);
     if (!maps_to(one, other, run_))
-      refuse(two_definitions(said, item_apart(mine, defined(other, m_), m_).value_or(""), clause, m_));
+      refuse(two_definitions(said, item_apart(mine, defined(other, m_), run_.pool).value_or(""), clause, m_));
     if (mine->k != TK::Primitive)
       checked_last(shared_->to_be_alike, Shared::Alike{one, other, &run_.pool.make<KeyText>(said, m_)->text, clause});
   }
@@ -7454,16 +7964,14 @@ class Lowerer : public Obj {
   const Val *choice_value(const LNode *x, const Ty *built, std::string_view label) {
     if (!built || built->k != TK::Choice)
       refuse(cat(m_, {label, ": `", x->s, " : ...` is a CHOICE value, not a ", ty_name(built, m_)}));
-    for (const Comp *alt : built->comps)
-      if (alt->name == x->s) {
-        Val *pair = mkval(VK::Tuple);
-        Val *name = mkval(VK::Str);
-        name->s = x->s;
-        pair->items.push_back(name);
-        pair->items.push_back(const_cast<Val *>(value(x->c1, alt->type, cat(m_, {label, ".", x->s}))));
-        return pair;
-      }
-    refuse(cat(m_, {label, ": ", repr_of(x->s, m_), " is not an alternative of ", built->name}));
+    const Comp *alt = parts_of(built, run_.pool).named(x->s);
+    if (!alt) refuse(cat(m_, {label, ": ", repr_of(x->s, m_), " is not an alternative of ", built->name}));
+    Val *pair = mkval(VK::Tuple);
+    Val *name = mkval(VK::Str);
+    name->s = x->s;
+    pair->items.push_back(name);
+    pair->items.push_back(const_cast<Val *>(value(x->c1, alt->type, cat(m_, {label, ".", x->s}))));
+    return pair;
   }
   // `_open_type_value` (X.681 14.6): `Type : Value`, the complete encoding of the value.
   const Val *open_type_value(const LNode *x, const Ty *built, std::string_view label) {
@@ -7590,8 +8098,10 @@ class Lowerer : public Obj {
     if (!all_refs) refuse(cat(m_, {label, ": a BIT STRING value in braces lists named bits, `{ name, ... }`"}));
     Val *bits = mkval(VK::BitStr);
     long long length = 0;
+    const Numbers &named = numbers_of(built, run_.pool);
     for (const LNode *v : x->l1) {
-      const S *number = number_named(v->s, built->numbers);
+      const auto found = named.named.find(v->s);
+      const S *number = found == named.named.end() ? nullptr : found->second;
       if (!number)
         refuse(cat(m_, {label, ": ", repr_of(v->s, m_), " is no named bit of ", built->name, " (X.680 22)"}));
       long long bit = 0;
@@ -7612,33 +8122,28 @@ class Lowerer : public Obj {
   // `_component_values` (X.680 25.18): a SEQUENCE or SET value as the dict the encoder takes.
   const Val *component_values(const LNode *x, const Ty *built, std::string_view label) {
     if (!x->p3) refuse(cat(m_, {label, ": ", built->name, " needs a value { identifier value, ... } (X.680 25.18)"}));
-    V<Flat> comps(m_);
-    flat_components(built->comps, comps);
-    auto position = [&](std::string_view name) -> long {
-      long at = -1;  // a dict: a name listed twice is its later place
-      for (std::size_t k = 0; k < comps.size(); ++k)
-        if (comps[k].c->name == name) at = static_cast<long>(k);
-      return at;
-    };
+    const Parts &parts = parts_of(built, run_.pool);
+    const V<Flat> &comps = parts.flat;
+    spend(static_cast<long long>(comps.size()));
     Val *out = mkval(VK::Dict);
-    long last = -1;
+    V<char> given(comps.size(), '\0', m_);
+    std::size_t last = 0;
     for (const LNode *named : x->l3) {
-      long at = position(named->s);
-      if (at < 0) refuse(cat(m_, {label, ": ", built->name, " has no component ", repr_of(named->s, m_)}));
-      if (std::find(out->keys.begin(), out->keys.end(), named->s) != out->keys.end())
-        refuse(cat(m_, {label, ": component ", repr_of(named->s, m_), " is given twice"}));
-      if (built->k == TK::Sequence && at < last)
+      const auto at = parts.at.find(named->s);
+      if (at == parts.at.end()) refuse(cat(m_, {label, ": ", built->name, " has no component ", repr_of(named->s, m_)}));
+      if (given[at->second]) refuse(cat(m_, {label, ": component ", repr_of(named->s, m_), " is given twice"}));
+      if (built->k == TK::Sequence && at->second < last)
         refuse(cat(m_, {label, ": ", repr_of(named->s, m_), " is out of the SEQUENCE's order (X.680 25.18)"}));
-      last = at;
-      const Comp *component = comps[static_cast<std::size_t>(last)].c;
-      const Val *v = value(named->c1, component->type, cat(m_, {label, ".", named->s}));
+      last = at->second;
+      given[last] = 1;
+      const Val *v = value(named->c1, comps[last].c->type, cat(m_, {label, ".", named->s}));
       out->keys.push_back(S(named->s, m_));
       out->items.push_back(const_cast<Val *>(v));
     }
     S missing(m_);
-    for (const Flat &f : comps) {
-      if (std::find(out->keys.begin(), out->keys.end(), f.c->name) != out->keys.end()) continue;
-      if (f.optional || f.c->has_default || f.extension) continue;
+    for (std::size_t k = 0; k < comps.size(); ++k) {
+      const Flat &f = comps[k];
+      if (given[k] || f.optional || f.c->has_default || f.extension) continue;
       if (!missing.empty()) missing += ", ";
       missing += f.c->name;
     }
@@ -7655,7 +8160,7 @@ class Lowerer : public Obj {
 
   // `_value_named`: the value assignment a reference names, with the lowerer of the module that makes it.
   Found value_named(std::string_view name) {
-    if (const LNode *a = assigned(node, A::ValueAssignment, name)) return {a, this};
+    if (const LNode *a = index->assigned(name, A::ValueAssignment)) return {a, this};
     return elsewhere(name, A::ValueAssignment);
   }
 
@@ -7694,19 +8199,13 @@ class Lowerer : public Obj {
     return made->value;
   }
 
-  // The number that one of `items` gives `name`, or nullptr.
-  static const S *number_named(std::string_view name, const V<NamedNum> &items) {
-    for (const NamedNum &n : items)
-      if (n.name == name) return &n.number;
-    return nullptr;
-  }
   // `_item_value`: the number `built` gives an identifier -- an ENUMERATED's item or an INTEGER's named number; nullptr
   // where it gives it none. A BIT STRING's bits are named in braces, and nowhere else (X.680 22.9).
-  static const S *item_value(std::string_view name, const Ty *built) {
+  const S *item_value(std::string_view name, const Ty *built) {
     if (!built || built->k != TK::Primitive || built->universal == 3) return nullptr;
-    for (const V<NamedNum> *items : {&built->enumeration, &built->enum_extension, &built->numbers})
-      if (const S *number = number_named(name, *items)) return number;
-    return nullptr;
+    const Numbers &named = numbers_of(built, run_.pool);
+    const auto found = named.named.find(name);
+    return found == named.named.end() ? nullptr : found->second;
   }
 
   // `_named_value`: a bare identifier as a value, one the type names or a valuereference.
@@ -7728,7 +8227,7 @@ class Lowerer : public Obj {
   // --- imported modules: a LoweredModule's attributes, or a sibling's, live -----------------------------------------
 
   bool types_has(ModRef *mr, std::string_view name) {
-    return mr->lowered ? mr->lowered->types->has(name) : mr->sibling->assignments.has(name);
+    return mr->lowered ? mr->lowered->types->has(name) : mr->sibling->index->types.has(name);
   }
   // `module.types[name]`; a sibling builds it, its refusal its own (`SiblingRefused`).
   const Ty *types_get(ModRef *mr, std::string_view name) {
@@ -7742,21 +8241,8 @@ class Lowerer : public Obj {
       sibling_refused(mr->sibling, e.message);
     }
   }
-  static const LNode *mod_node(const ModRef *mr) { return mr->lowered ? mr->lowered->node : mr->sibling->node; }
+  static Index *mod_index(const ModRef *mr) { return mr->lowered ? mr->lowered->index : mr->sibling->index; }
   static Env *mod_imports(const ModRef *mr) { return mr->lowered ? mr->lowered->imports : mr->sibling->imported; }
-  // `_exported_type`: `name` as `module` offers it, its own or one it imports and so re-exports.
-  const Ty *exported_type(ModRef *module, std::string_view name, V<const ModRef *> &via) {
-    if (!module || std::find(via.begin(), via.end(), module) != via.end() || !exports(mod_node(module), name))
-      return nullptr;
-    if (types_has(module, name)) return types_get(module, name);
-    const LNode *n = mod_node(module);
-    V<std::string_view> from = n ? sources(n, name) : V<std::string_view>(m_);
-    if (from.size() != 1) return nullptr;  // none, or two: X.680 13 lets a module pass on neither of those
-    via.push_back(module);
-    Env *env = mod_imports(module);
-    ModRef *const *next = env ? env->find(from[0]) : nullptr;
-    return exported_type(next ? *next : nullptr, name, via);
-  }
 
   // --- `_substitute`: every dummy reference replaced by what its binding denotes (X.683 9.7) -------------------------
 
@@ -7905,7 +8391,7 @@ class Lowerer : public Obj {
       n->general = text->general;
       n->taken = text->taken;
       n->open_ended = text->open_ended;
-      n->column.assign(text->column.begin(), text->column.end());
+      n->column.share(text->column);
       n->scope = named_in(text->name, b);
       return n;
     };
@@ -7950,6 +8436,7 @@ class Lowerer : public Obj {
   // class for one whose definition is refused.
   OMap<const XClass *> read_classes_;
   OMap<Known> class_names_;  // `known_as`, as far as it has been asked
+  OMap<int> class_templates_;  // `makes_a_class`, as far as that has
   OMap<XObject *> read_objects_;
   OMap<XSet *> read_sets_;
   // The readings of the objects and object sets this module makes, and of its values, by name; of an instance of a
@@ -7957,11 +8444,9 @@ class Lowerer : public Obj {
   OMap<Unit *> object_units_, value_units_;
   Registry governors_;  // the types of those values, with the reading of each
   OMap<Unit *> governor_units_;
-  // The parameterized assignments of this module found to be ones (`hold_template`), each with what its uses of each dummy
-  // let that stand for.
-  OMap<OMap<Fits> *> held_templates_;
-  // Which of them lead back to themselves, each with a number of its component, and which without an end, once asked for
-  // (`find_cycles`); and which of their dummies have a governor that needs its own template (`find_circular`).
+  // Which of its parameterized assignments lead back to themselves, each with a number of its component, and which without an
+  // end, once asked for (`find_cycles`); and which of their dummies have a governor that needs its own template
+  // (`find_circular`).
   bool has_cycles_ = false;
   OMap<std::size_t> cycles_;
   NameSet endless_;
@@ -7973,8 +8458,13 @@ class Lowerer : public Obj {
   // What each reference with actual parameters read here is an instance of, by the reference itself: known before the
   // types of its actuals are built, which may lead back to it.
   std::pmr::unordered_map<const LNode *, Instance> known_instances_{m_};
+  // The same by what a reference says, and each type that is an actual for a template of another module, by its key: what is
+  // written twice is read once, so it is no matter which of the two is read first.
+  OMap<Instance> written_instances_;
+  OMap<LNode *> type_actuals_;
   std::pmr::unordered_map<const LNode *, const Items *> read_items_{m_};  // `items_of`, by the component list
-  OMap<Lowerer *> children_;
+  // The lowerers of modules lowered already, for what is read of them for this one (`child`).
+  mutable std::pmr::unordered_map<const Lowered *, Lowerer *> children_{m_};
   OMap<Unit *> type_units_;  // the readings of this module's types, by name
   V<Unit *> building_;       // the types and instances being read, one inside the other
   bool read_ = false;        // whether `read` is done
@@ -8018,6 +8508,7 @@ void type_inventory(const Lowered *lm, V<S> &lines, Mem *m) {
     line += inv.shape(*lm->types->find(name));
     lines.push_back(std::move(line));
   }
+  for (S &line : inv.take_long()) lines.push_back(std::move(line));
 }
 
 // --- `corpus.census` -----------------------------------------------------------------------------------------------
@@ -8033,6 +8524,7 @@ struct RowOut {
   bool compiled = false;
   S stage, message, digest;
   std::size_t types = 0;
+  long long size = 0;
   V<S> notes;
   V<S> inventory;
 };
@@ -8075,8 +8567,12 @@ class Census {
     if (!order_in.empty()) {
       for (const S &s : order_in) sources.push_back(S(s, m));
     } else {
+      NameSet known(run_.pool);
       for (Mod *mod : modules)
-        if (std::find(sources.begin(), sources.end(), mod->source) == sources.end()) sources.push_back(S(mod->source, m));
+        if (!known.has(mod->source)) {
+          known.add(mod->source);
+          sources.push_back(S(mod->source, m));
+        }
       std::sort(sources.begin(), sources.end());
     }
     for (Mod *mod : modules) {  // parse each, in order; a later module of a key replaces the earlier
@@ -8138,9 +8634,9 @@ class Census {
     for (V<S> *group : groups) run_group(*group);
     for (std::size_t k = 0; k < renamed.size(); ++k) {
       V<S> notes(m);
-      for (const S &n : *renamed.val(k))
-        if (std::find(notes.begin(), notes.end(), n) == notes.end()) notes.push_back(S(n, m));
+      for (const S &n : *renamed.val(k)) notes.push_back(S(n, m));
       std::sort(notes.begin(), notes.end());
+      notes.erase(std::unique(notes.begin(), notes.end()), notes.end());
       RowOut *r = row_of(renamed.key(k));
       r->notes = std::move(notes);
     }
@@ -8151,12 +8647,13 @@ class Census {
       out += ' ';
       put_row_json(out, *r);
       out += '\n';
-      if (inventory && r->compiled)
-        for (const S &line : r->inventory) {
-          out += "I ";
-          out += line;
-          out += '\n';
-        }
+      if (!inventory || !r->compiled) continue;
+      out += cat(m, {"N ", big_of(r->size, m), "\n"});
+      for (const S &line : r->inventory) {
+        out += "I ";
+        out += line;
+        out += '\n';
+      }
     }
   }
 
@@ -8296,7 +8793,7 @@ class Census {
     }
   }
 
-  void refuse_importers_of_refused(const V<S> &group, const V<S> &members) {
+  void refuse_importers_of_refused(const V<S> &group, const NameSet &members) {
     bool changed = true;
     while (changed) {
       changed = false;
@@ -8305,8 +8802,7 @@ class Census {
         Deps *d = *deps_.find(key);
         for (std::size_t i = 0; i < d->deps.size(); ++i) {
           const S &dep = d->deps[i];
-          if (d->found[i] && std::find(members.begin(), members.end(), dep) != members.end() && has_row(dep) &&
-              !row_compiled(dep)) {
+          if (d->found[i] && members.has(dep) && has_row(dep) && !row_compiled(dep)) {
             refuse_row(key, "import", cat(m_, {"imports ", d->names[i], " (", dep, "), which is refused"}));
             changed = true;
             break;
@@ -8318,6 +8814,8 @@ class Census {
 
   void run_group(const V<S> &group) {
     Mem *m = m_;
+    NameSet members(run_.pool);
+    for (const S &key : group) members.add(key);
     for (const S &key : group) {
       Deps *d = *deps_.find(key);
       for (std::size_t i = 0; i < d->deps.size(); ++i) {
@@ -8327,14 +8825,13 @@ class Census {
           break;
         }
         const S &dep = d->deps[i];
-        bool member = std::find(group.begin(), group.end(), dep) != group.end();
-        if (!member && !row_compiled(dep)) {
+        if (!members.has(dep) && !row_compiled(dep)) {
           refuse_row(key, "import", cat(m, {"imports ", d->names[i], " (", dep, "), which is refused"}));
           break;
         }
       }
     }
-    refuse_importers_of_refused(group, group);
+    refuse_importers_of_refused(group, members);
     V<S> live(m);
     for (const S &key : group)
       if (!has_row(key)) live.push_back(S(key, m));
@@ -8353,7 +8850,7 @@ class Census {
       // `sibling_lowerers`: one lowerer per module, each seeing what the names in its IMPORTS denote: a sibling, live,
       // or a module lowered already
       OMap<ModRef *> siblings(run_.pool);
-      Shared *shared = run_.pool.make<Shared>(m);
+      Shared *shared = run_.pool.make<Shared>(run_.pool, m);
       for (const S &k : live) {
         ModRef *mr = run_.pool.make<ModRef>();
         mr->sibling = run_.pool.make<Lowerer>(*nodes_.find(k), nullptr, run_, shared);
@@ -8365,11 +8862,20 @@ class Census {
       for (const S &k : live) attempt(k, [&] { (*siblings.find(k))->sibling->read(); });
       for (const S &k : live)
         if (!has_row(k)) run_one(k, (*siblings.find(k))->sibling);
+      // `all_run`: a module stands for more by now where one that was run after it had more of it read. And each has the
+      // others as they are lowered, as what imports from it later has them: what that needs of any of them is read for it and
+      // is part of it (`child`).
+      for (const S &k : live)
+        if (row_compiled(k)) {
+          ModRef *mr = *siblings.find(k);
+          mr->lowered = *lowered_.find(k);
+          mr->lowered->size = row_of(k)->size = mr->sibling->size;
+        }
       for (const S &k : live)  // of two that are each wrong, each may come upon the other's first
         if (const S *words = told_.find(k); words && (row_compiled(k) || row_of(k)->stage == "import"))
           refuse_row(k, "lower", *words);
     }
-    refuse_importers_of_refused(group, group);
+    refuse_importers_of_refused(group, members);
   }
 
   // What the names in the IMPORTS of `key` denote: a module lowered already, or one lowered `beside` it.
@@ -8399,6 +8905,7 @@ class Census {
       r->set = true;
       r->compiled = true;
       r->types = lm->types->size();
+      r->size = lm->size;
       r->digest = sha64(joined, m_);
       r->inventory = std::move(lines);
     });
@@ -8452,7 +8959,7 @@ void prepare_pdvs(Run &run) {
     if (tag >= 0) c->tag = big_of(tag, m);
     c->ex = ex;
     c->optional = optional;
-    to->comps.push_back(c);
+    to->comps.own().push_back(c);
   };
   auto own = [&](std::string_view name, int universal) {
     Ty *t = type(TK::Sequence, name);
@@ -8563,6 +9070,7 @@ class Der {
   // to a SEQUENCE only with every mandatory one before it, since each version adds to the last (25.15); an addition is
   // there when it has a value other than its DEFAULT.
   S additions_violation(const Ty *t, const Val *v) {
+    const Given given(v, m_);
     std::string_view lacking;  // the first mandatory addition to a SEQUENCE the value is without
     for (const Comp *c : t->comps) {
       if (!c->has_group && !c->extension) continue;
@@ -8571,10 +9079,10 @@ class Der {
       else members.push_back(c);
       std::string_view missing;
       for (const Comp *mbr : members)
-        if (missing.empty() && !held(v, mbr->name) && !mbr->optional && !mbr->has_default) missing = mbr->name;
+        if (missing.empty() && !given[mbr->name] && !mbr->optional && !mbr->has_default) missing = mbr->name;
       if (!lacking.empty() || !missing.empty())
         for (const Comp *mbr : members) {
-          const Val *x = held(v, mbr->name);
+          const Val *x = given[mbr->name];
           if (!x || holds_default(mbr, x)) continue;
           if (!lacking.empty())
             return cat(m_, {t->name, ": extension addition ", repr_of(mbr->name, m_), " is present without ",
@@ -8616,6 +9124,20 @@ class Der {
   }
 
  private:
+  // What the value of a SEQUENCE or SET has for the component of a name, or nullptr.
+  class Given {
+   public:
+    Given(const Val *v, Mem *m) : items_(m) {
+      for (std::size_t k = 0; k < v->keys.size(); ++k) items_.emplace(v->keys[k], v->items[k]);
+    }
+    const Val *operator[](std::string_view name) const {
+      const auto found = items_.find(name);
+      return found == items_.end() ? nullptr : found->second;
+    }
+
+   private:
+    std::pmr::unordered_map<std::string_view, const Val *> items_;
+  };
   [[noreturn]] void fail(S msg, long offset = -1) {
     if (offset >= 0) {
       msg += " (at octet ";
@@ -8731,11 +9253,10 @@ class Der {
                                  "alternative to it; got ",
                         type_name(v)}));
         const Val *chosen = v->items[0];
-        for (const Comp *alt : t->comps)
-          if (chosen->k == VK::Str && alt->name == chosen->s) {
-            Enc e = apply_tag(alt, encode_type(alt->type, v->items[1]));
-            return t->tags.empty() ? std::move(e) : with_own_tags(t, std::move(e));
-          }
+        if (const Comp *alt = chosen->k == VK::Str ? parts_of(t, run_.pool).named(chosen->s) : nullptr) {
+          Enc e = apply_tag(alt, encode_type(alt->type, v->items[1]));
+          return t->tags.empty() ? std::move(e) : with_own_tags(t, std::move(e));
+        }
         S r(m_);
         put_py_repr(r, chosen);
         fail(cat(m_, {t->name, ": ", r, " is not an alternative"}));
@@ -8785,38 +9306,26 @@ class Der {
       default: throw Crash{S("TypeError", m_), cat(m_, {"'", type_name(v), "' object is not iterable"})};
     }
   }
-  // X.690 11.6: ascending, shorter encodings padded with zero octets; equal ones in the order given (Python's sort
-  // is stable), by their index, so no buffer is borrowed from the global heap as `std::stable_sort` would.
+  // X.690 11.6: ascending, the shorter of two padded with zero octets. That is the order of the octets as they are, since
+  // no TLV is what another one begins with (`values.set_of_key` is for encodings of which one can be). Equal ones are in
+  // the order given (Python's sort is stable), by their index, so no buffer is borrowed from the global heap as
+  // `std::stable_sort` would.
   void sort_set_of(V<S> &children) {
     if (children.size() < 2) return;
-    std::size_t width = 0;
-    for (const S &c : children) width = std::max(width, c.size());
-    V<std::size_t> order(m_);
-    for (std::size_t k = 0; k < children.size(); ++k) order.push_back(k);
-    std::sort(order.begin(), order.end(), [&](std::size_t i, std::size_t j) {
-      const S &a = children[i], &b = children[j];
-      for (std::size_t k = 0; k < width; ++k) {
-        unsigned char x = k < a.size() ? static_cast<unsigned char>(a[k]) : 0;
-        unsigned char y = k < b.size() ? static_cast<unsigned char>(b[k]) : 0;
-        if (x != y) return x < y;
-      }
-      return i < j;
-    });
+    V<std::pair<std::string_view, std::size_t>> order(m_);  // `string_view` compares octets as unsigned
+    for (std::size_t k = 0; k < children.size(); ++k) order.emplace_back(children[k], k);
+    std::sort(order.begin(), order.end());
     V<S> sorted(m_);
-    for (std::size_t k : order) sorted.push_back(std::move(children[k]));
+    for (const auto &[key, k] : order) sorted.push_back(std::move(children[k]));
     children = std::move(sorted);
   }
 
   Enc sequence(const Ty *t, const Val *v) {
-    V<Flat> comps(m_);
-    flat_components(t->comps, comps);
+    const Parts &parts = parts_of(t, run_.pool);
     if (v->k != VK::Dict) throw Crash{S("TypeError", m_), cat(m_, {"'", type_name(v), "' object is not iterable"})};
     V<S> unknown(m_);
-    for (const S &key : v->keys) {
-      bool known = false;
-      for (const Flat &f : comps) known = known || f.c->name == key;
-      if (!known) unknown.push_back(S(key, m_));
-    }
+    for (const S &key : v->keys)
+      if (!parts.named(key)) unknown.push_back(S(key, m_));
     if (!unknown.empty()) {
       std::sort(unknown.begin(), unknown.end());
       S msg = cat(m_, {t->name, ": unknown component(s) ["});
@@ -8829,9 +9338,10 @@ class Der {
     }
     S violation = additions_violation(t, v);
     if (!violation.empty()) fail(std::move(violation));
+    const Given given(v, m_);
     V<Enc> children(m_);
-    for (const Flat &f : comps) {
-      const Val *item = held(v, f.c->name);
+    for (const Flat &f : parts.flat) {
+      const Val *item = given[f.c->name];
       if (!item) {
         if (f.optional || f.c->has_default) continue;
         fail(cat(m_, {t->name, ": component ", repr_of(f.c->name, m_), " is mandatory"}));
@@ -8854,11 +9364,12 @@ class Der {
     return t->tags.empty() ? std::move(e) : with_own_tags(t, std::move(e));
   }
 
-  // The value a SEQUENCE's or SET's holds for the component `name`, or nullptr.
-  static const Val *held(const Val *v, std::string_view name) {
-    for (std::size_t k = 0; k < v->keys.size(); ++k)
-      if (v->keys[k] == name) return v->items[k];
-    return nullptr;
+  bool has_all(const Val *v, const Given &others) {
+    for (std::size_t k = 0; k < v->keys.size(); ++k) {
+      const Val *other = others[v->keys[k]];
+      if (!other || !py_eq(v->items[k], other)) return false;
+    }
+    return true;
   }
   // Python's `==` between two values, for a DEFAULT DER does not carry.
   bool py_eq(const Val *a, const Val *b) {
@@ -8907,13 +9418,7 @@ class Der {
         return true;
       case VK::Dict:  // the same keys, each with an equal value, in any order
         if (a->keys.size() != b->keys.size()) return false;
-        for (std::size_t k = 0; k < a->keys.size(); ++k) {
-          bool match = false;
-          for (std::size_t j = 0; j < b->keys.size(); ++j)
-            if (a->keys[k] == b->keys[j]) match = py_eq(a->items[k], b->items[j]);
-          if (!match) return false;
-        }
-        return true;
+        return has_all(a, Given(b, m_));
       default: return false;
     }
   }

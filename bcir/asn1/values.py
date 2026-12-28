@@ -14,6 +14,8 @@ arrive constructed, so their decoders take a `Tlv` rather than raw octets.
 
 from __future__ import annotations
 
+import functools
+import itertools
 import math
 import re
 from dataclasses import dataclass
@@ -617,20 +619,26 @@ def widened_bits(value: BitString, length: int) -> BitString:
     return BitString(octets, len(octets) * 8 - length)
 
 
+def set_of_key(octets) -> bytes:
+    """What a SET OF's elements are ordered by, each by its encoding: ascending as octet strings, the shorter
+    padded at its trailing end with zeros (X.690 11.6). That is the order of the octets without the zeros they
+    end with, since a longer one then has an octet that is none where the shorter has ended. Every element was
+    padded to the longest instead, and many short ones beside a long one took the product of the two."""
+    return bytes(octets).rstrip(b"\x00")
+
+
 def set_of_order_break(encodings) -> int | None:
-    """Where a SET OF's element encodings leave the canonical order, or None: ascending as octet
-    strings, the shorter padded at its trailing end with zeros -- X.690 §11.6's order, which
-    X.696 §31.8 and CANONICAL-PER take too. The index returned is the first element that sorts
-    below the one before it. One comparison for every canonical rail's decoder: OER held a SET
+    """Where a SET OF's element encodings leave the canonical order (`set_of_key`), or None -- X.690
+    §11.6's order, which X.696 §31.8 and CANONICAL-PER take too. The index returned is the first element
+    that sorts below the one before it. One comparison for every canonical rail's decoder: OER held a SET
     OF to it and PER held none, so CANONICAL-PER read `[2, 1]` as a second spelling of the
     `[1, 2]` it writes (IF-4c)."""
     previous = None
     for index, octets in enumerate(encodings):
-        if previous is not None:
-            pad = max(len(previous), len(octets))
-            if octets.ljust(pad, b"\x00") < previous.ljust(pad, b"\x00"):
-                return index
-        previous = octets
+        key = set_of_key(octets)
+        if previous is not None and key < previous:
+            return index
+        previous = key
     return None
 
 
@@ -1174,6 +1182,22 @@ def char_admitted(number: int, code: int) -> bool:
     if number == Universal.UNIVERSAL_STRING:
         return code <= 0x10FFFF
     return True
+
+
+@functools.cache
+def type_characters(number: int) -> tuple[tuple[int, int], ...]:
+    """The code points `char_admitted` admits to restricted string type `number`, as ascending ranges."""
+    ends = [
+        0
+    ]  # where what is admitted changes: within the first 256 code points, and at each of these
+    ends += [*range(1, 257), 0xD800, 0xE000, 0xFFFE, 0x10000, 0x110000]
+    ranges: list[tuple[int, int]] = []
+    for low, after in itertools.pairwise(ends):
+        if char_admitted(number, low):
+            if ranges and ranges[-1][1] == low - 1:
+                low = ranges.pop()[0]
+            ranges.append((low, after - 1))
+    return tuple(ranges)
 
 
 #: The first and last character of each restricted string type whose characters are not every

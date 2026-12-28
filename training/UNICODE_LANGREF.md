@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-8b
+# Unicode database reference — UC-1a through UC-9 Arabic
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -26,7 +26,8 @@ The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [normalization](formats/unicode/ucd/normalization/17.0.0/PINS.json),
 [collation](formats/unicode/uca/17.0.0/PINS.json),
 [security](formats/unicode/security/17.0.0/PINS.json),
-[idna](formats/unicode/idna/17.0.0/PINS.json) and
+[idna](formats/unicode/idna/17.0.0/PINS.json),
+[rtl](formats/unicode/ucd/rtl/17.0.0/PINS.json) and
 [segment](formats/unicode/ucd/segment/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
@@ -34,6 +35,13 @@ Retain it with copies. Limits below are in bytes per logical input.
 
 | Profile | File | Version or notice | Bytes | Limit |
 |---|---|---|---:|---:|
+| rtl | ArabicShaping.txt | 17.0.0 | 41441 | 49152 |
+| rtl | BidiBrackets.txt | 17.0.0 | 8891 | 12288 |
+| rtl | BidiCharacterTest.txt | 17.0.0 | 6880771 | 7340032 |
+| rtl | BidiMirroring.txt | 17.0.0 | 26827 | 32768 |
+| rtl | BidiTest.txt | 17.0.0 | 7959988 | 8388608 |
+| rtl | DerivedBidiClass.txt | 17.0.0 | 173433 | 196608 |
+| rtl | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | blocks | Blocks.txt | 17.0.0 | 11663 | 32768 |
 | blocks | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | characters | DerivedAge.txt | 17.0.0 | 138286 | 163840 |
@@ -94,6 +102,7 @@ python3 training/tools/unicode/fetch.py --profile collation
 python3 training/tools/unicode/fetch.py --profile security
 python3 training/tools/unicode/fetch.py --profile idna
 python3 training/tools/unicode/fetch.py --profile segment
+python3 training/tools/unicode/fetch.py --profile rtl
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -112,7 +121,10 @@ python3 training/tools/unicode/fetch.py --profile segment --fetch build/training
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
-Require LF endings on all files. Reject unknown or missing inputs, wrong
+Use LF throughout. Unicode 17 BidiTest ends immediately after `# EOF`.
+Preserve that exact suffix. Store BidiTest in 21 whole-line parts of
+24,576 lines and BidiCharacterTest in 19 parts of 5,120 lines, with
+a shorter final part in each. Verify the reassembled upstream bytes. Reject unknown or missing inputs, wrong
 headers, byte drift, redirects and partial downloads. A changed upstream notice
 requires review. Never regenerate expected hashes from the bytes under test.
 
@@ -623,7 +635,7 @@ Hash the generation schema followed by NUL, then for each file under
 `data/` in case-sensitive path-component order, its relative UTF-8 path
 with slash separators, NUL, lowercase SHA-256 hex of its bytes and NUL.
 Use SHA-256 throughout. Metadata JSON is canonical UTF-8 plus LF; both
-pointers end in LF. For the checked-in profiles the digest is
+pointers end in LF. For the default Latin profile the digest is
 `10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4`.
 The name is `g-` plus its first 16 digits. The outer manifest records the
 schema, name, full digest and first publication's parent ID (null at the
@@ -825,7 +837,8 @@ prototype. Compare its displayed sequence with its numeric field.
    into the index or treat a match as proof of identity.
 3. `skeleton` and `confusable` use the §4 LTR fast path for assigned
    characters without strong RTL or explicit directional formatting.
-   Refuse other input. No general UAX #9 display-order claim. The catalog
+   Earlier profiles refuse other input. From [Hebrew](#144-uc-9-hebrew)
+   onward, use the pinned bidi engine for display comparisons. The catalog
    and `internal_skeleton` work in logical order, including for RTL text.
 
 The class ID is the least scalar with the same logical key, independent
@@ -1002,6 +1015,17 @@ at the document edges.
 | Record limit | 4096 |
 | Byte limit | 1048576 |
 
+The table above describes the original root and the limit on one page.
+An admitted catalog above 4,096 rows uses `UnicodeRecordPages`, an outer
+DER sequence containing exactly two `UnicodeRecords` tables. The first
+has 4,096 rows, the second has 1–4,096 and the last scalar in the first
+precedes the first scalar in the second. The same 1 MiB limit and one
+SHA-256 cover the **entire** file. Select `paged=True` on `load_records`
+only for pinned profiles above the page limit. The profile fixes the
+root before decoding. This preserves the original wire bytes on all
+smaller profiles. C and C++ use the image pin and absolute byte offsets
+into the same payload. Replay uses the generation and complete DER digest.
+
 The [X.680 module](../bcir/asn1/BCIR-Unicode.asn1) and its
 [installed reader](../bcir/asn1/unicode_record.py) encode a nonempty
 `SEQUENCE OF UnicodeCharacterRecord` in strictly increasing code-point order.
@@ -1075,15 +1099,200 @@ unit of lookahead and retain the last raw class across ignored runs.
 These are default boundaries without language-specific dictionary or
 sentence segmentation.
 
-## Experimental SLM-1 consumer
+## 14. UC-9 Greek
 
-The [record profile](tools/slm/README.md) reads the immutable Latin DER
-generation. It keeps the installed base v2 tokenizer separate. Its
-additional fields are scalar alignment, the records digest and an empty
-control-token list. Normalization binds the full UC-8b generation digest.
-The strict input path refuses invalid UTF-8 and missing records. The
-study keeps raw contributor ranges for normalization and complete scalar
-boundaries for output tokens. Use the study only with trusted inputs.
+| Additional block | Records |
+|---|---:|
+| Greek and Coptic | 135 |
+| Greek Extended | 233 |
+| Ancient Greek Numbers | 79 |
+| Ancient Greek Musical Notation | 70 |
+
+Select `latin-greek-v1` explicitly. It retains the 16 Latin-stage
+blocks, all 41 fields, the original wire ordinals and the same eleven
+manifests. It adds four blocks in numerical order, so stable IDs survive
+while positions can change. Its 2,802 records occupy 361,031 DER bytes.
+Of the 517 new records, 499 have primary script Grek, 14 Copt and four
+Zyyy. U+2126 already had script Grek. Eighteen Grek scalars in other
+blocks remain outside the declared repertoire. Never infer admission
+from a script name, a code point range or a confusable class alone.
+
+The [pins](../bcir/hosted/training/unicode_profiles.py) bind the
+generation, canonical row stream and DER file. An explicit ID keeps
+the control readable when CURRENT moves. Use a new root to leave even
+the old pointer untouched. The native builder also defaults to Latin.
+
+```sh
+U=training/tools/unicode
+R=build/training/unicode/greek
+python3 "$U/generation.py" --publish --root "$R" --profile latin-greek-v1
+python3 "$U/generation.py" --verify g-9a20845889b9087c --root "$R"
+python3 training/tools/search_chunks.py --table unicode-character --generation-root "$R" --where script=Grek --count --group-by block
+python3 "$U/native_build.py" --out build/greek-native --profile latin-greek-v1
+python3 "$U/verify_native.py" --built build/greek-native
+```
+
+## 14.1 UC-9 Cyrillic
+
+| Additional block | Records |
+|---|---:|
+| Cyrillic | 256 |
+| Cyrillic Supplement | 48 |
+| Cyrillic Extended-C | 11 |
+| Cyrillic Extended-A | 32 |
+| Cyrillic Extended-B | 96 |
+| Cyrillic Extended-D | 63 |
+
+Choose `latin-greek-cyrillic-v1` for the 26-block generation
+`g-e6f863f6a208ef3c`. It uses the same Unicode 17 inputs, row schema and
+global block ordinals. The six blocks add 506 assigned records to the
+Greek generation. U+0485 and U+0486 have inherited script (Zinh) and
+script extensions Cyrl and Latn. A primary script filter returns 504
+rows. U+1D2B, U+1D78, U+FE2E and U+FE2F belong to other blocks.
+The row, DER and generation hashes are independently checked for all
+three profiles. Token IDs and positions can move, so join on scalar IDs
+and rebuild every derived artifact for the chosen generation.
+
+```sh
+U=training/tools/unicode
+R=build/training/unicode/cyrillic
+python3 "$U/generation.py" --publish --root "$R" --profile latin-greek-cyrillic-v1
+python3 "$U/generation.py" --verify g-e6f863f6a208ef3c --root "$R"
+python3 training/tools/search_chunks.py --table unicode-character --generation-root "$R" --where script=Cyrl --count --group-by block
+python3 "$U/native_build.py" --out build/cyrillic-native --profile latin-greek-cyrillic-v1
+python3 "$U/verify_native.py" --built build/cyrillic-native
+```
+
+Compare the [three generations and frozen reader](tools/slm/UC9_CYRILLIC.md).
+The security verifier rejects unsafe identifiers. A literal search of
+captured text preserves script distinctions in the key even where UTS
+#39 skeletons agree.
+
+## 14.2 UC-9 Armenian
+
+| Additional block | Records |
+|---|---:|
+| Armenian | 91 |
+
+Choose `latin-greek-cyrillic-armenian-v1` for the 27-block generation
+`g-f3880c5e664f9ec5`. All 91 additions have primary script Armn.
+The ligatures U+FB13–U+FB17 belong to Alphabetic Presentation Forms and
+remain outside this block profile. The record tokenizer rejects them.
+At U+0587 the simple uppercase field stays unchanged. Full uppercase
+expands to U+0535 U+0552. Full titlecase uses U+0535 U+0582.
+NFC preserves the ligature while NFKC and full case folding yield
+U+0565 U+0582. Make the policy explicit when comparing a record ID,
+a search term and its source bytes.
+
+## 14.3 UC-9 Georgian
+
+| Additional block | Records |
+|---|---:|
+| Georgian | 88 |
+| Georgian Extended | 46 |
+| Georgian Supplement | 40 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-v1` for the 30-block generation
+`g-a8643511088e25a6`. Its three additional blocks contain 173 primary
+Geor records and U+10FB. That paragraph separator has common script
+and script extensions Geor, Glag and Latn. U+0589 still has primary
+script Armn with extensions Armn, Geor and Glag. Use the primary script
+column for equality filters. Mtavruli capitals map to Mkhedruli, while
+Asomtavruli capitals map to Nuskhuri. Mkhedruli titlecase preserves the
+lowercase spelling.
+
+Reproduce the two separate snapshots in order from the repository root.
+The previous generation remains addressable after the second publish.
+
+```sh
+U=training/tools/unicode
+R=build/training/unicode/uc9
+for stage in armenian georgian
+do
+    case "$stage" in
+        armenian) p=latin-greek-cyrillic-armenian-v1 ;;
+        georgian) p=latin-greek-cyrillic-armenian-georgian-v1 ;;
+    esac
+    python3 "$U/generation.py" --publish --root "$R" --profile "$p"
+    python3 "$U/verify_unicode.py" --group "$stage"
+    python3 "$U/native_build.py" --out "build/$stage-native" --profile "$p"
+    python3 "$U/verify_native.py" --built "build/$stage-native"
+done
+python3 "$U/generation.py" --verify g-f3880c5e664f9ec5 --root "$R"
+python3 "$U/generation.py" --verify g-a8643511088e25a6 --root "$R"
+python3 "$U/verify_unicode.py" --group armenian-georgian-notices
+```
+
+The [five-profile comparison](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+records capacities, tokenizer coverage and the frozen transfer experiment.
+
+
+## 14.4 UC-9 Hebrew
+
+| Additional block | Records |
+|---|---:|
+| Hebrew | 88 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-v1` for
+`g-6482ad0a3923ee75`. All 88 assigned additions have primary script
+Hebr. Alphabetic Presentation Forms contains another 46 Hebr scalars
+outside this block. Both RTL generations add the `rtl` manifest
+after the eleven original inputs. The default remains `latin-v5`.
+
+The [display engine](tools/unicode/rtl.py) accepts one assigned, unwrapped
+paragraph of at most 4,096 scalars. Use `security.display.line(text, base)`
+on the new character inputs. A base of 0, 1 or `None` selects LTR, RTL or
+first strong. [UAX #9 rev. 51](https://www.unicode.org/reports/tr9/tr9-51.html)
+through L2 gives paragraph level, logical levels and a permutation.
+X9 controls retain a logical slot with no output level. L3 restores
+nonspacing marks after their base. L4 uses the pinned mirror glyph
+mapping at odd levels. The visual string and every visual slot's
+logical scalar and half-open UTF-8 span are separate outputs. Keep the
+original text for indexing, IDs, authorization, training and citations.
+
+`security.bidi_skeleton(text, base)` compares a displayed line through
+the logical internal skeleton, with default base 0 as in
+[UTS #39 section 4](https://www.unicode.org/reports/tr39/tr39-32.html#Confusable_Detection).
+Reordering precedes prototype substitution. Domain validation still
+uses the independent IDNA rules in section 10.
+
+## 14.5 UC-9 Arabic
+
+| Additional block | Records |
+|---|---:|
+| Arabic | 256 |
+| Arabic Supplement | 48 |
+| Arabic Extended-B | 43 |
+| Arabic Extended-A | 96 |
+| Arabic Presentation Forms-A | 656 |
+| Arabic Presentation Forms-B | 141 |
+| Arabic Extended-C | 21 |
+| Arabic Mathematical Alphabetic Symbols | 143 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-v1` for
+`g-4872df60e3e10965`. The 1,404 additions comprise 1,382 Arab, 10 Zyyy
+and 12 Zinh. The 31 primary Arab scalars in Rumi Numeral Symbols remain
+outside this generation. The 5,065 rows use pages of 4,096 and 969.
+
+`security.display.forms(text)` returns isolated, initial, medial or
+final joining contexts in logical order, with `None` for scalars
+that do not take these forms. Cross-check ArabicShaping groups and
+types against DerivedJoiningType, skip transparent marks and respect
+ZWJ and ZWNJ. This layer does not render fonts, choose ligatures,
+wrap lines or rewrite NFC source text into presentation forms.
+
+See the [replay notes](tools/slm/UC9_HEBREW_ARABIC.md) for the two
+native builds and seven-generation experiment.
+
+## 15. Experimental SLM-1 consumer
+
+The [record profile](tools/slm/README.md) reads each pinned DER
+generation. Its scalar alignment, records digest and empty control-token
+list extend the base v2 tokenizer. Normalization binds the full selected
+generation digest. The strict input path refuses invalid UTF-8, missing
+records and changed feature rows. The [paired transfer study](tools/slm/UC9_RESULTS.md)
+checks original byte contributors, visited character IDs, exact feature
+table pins and category projection replay. Use trusted local inputs.
 
 ## 16. Gates
 
@@ -1136,4 +1345,18 @@ boundaries for output tokens. Use the study only with trusted inputs.
 | fusion | SLM-3 unsharded reference, native Q15 shard merge, two-stage cascade, integer sum, local masks, cross-boundary ties and live revocation |
 | envelope | SLM-4 canonical DER, typed BER normalization, C/Python structural parity, candidate replay across roots and fresh source checks |
 | projection | SLM-5 frozen BCIRQ8, scalar Q15 parity, independent builds, runtime and framework boundaries |
+| offline-rag | Snapshot-backed file, download and link citations with fresh DER replay, denial and abstention |
+| reasoning | SLM-6 generation-bound IDNA, collation and security decisions ignore score permutations and enforce budgets |
+| prealign | SLM-7 full UCA distances, fixed primary bits and table-derived targets on disjoint scalar splits |
+| greek | UC-9 cumulative Greek and Latin pins, full DER and catalog parity, script joins, scalar features and verified search |
+| cyrillic | Six blocks, both control row pins, DER, case and script joins, supplementary marks, mixed-script security and byte origins |
+| cyrillic-notices | Two Cyrillic notice revisions, script substitutions, contextual ambiguity, denial and byte citations |
+| armenian | Armenian joins and ligature expansion, older pins, case, full stop, lookalikes and verified search |
+| georgian | Three Georgian blocks, case pairs, script extensions, digit boundaries and mixed-script controls |
+| armenian-georgian-notices | Revisions, scoped punctuation, protected citations, clarification and denials |
+| bidi | Unicode 17 BidiCharacterTest and BidiTest, exact levels and permutations, pinned brackets, mirrors and joining data |
+| hebrew | All Hebrew rows, mixed-script skeletons, reordering, original spans and earlier pins |
+| arabic | Eight blocks, joining controls, supplementary scalars, DER partition invariants, lookup and replay |
+| hebrew-arabic-notices | RTL delimiters, canonical equivalents, quoted order, denials and literal citations |
+| documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

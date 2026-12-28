@@ -1332,10 +1332,12 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
 - Several texts name one time: an instant by any clock and to any accuracy (X.680 §46.3, §47.3), and a
   DURATION with a component of zero or without it, unless it is the last (§38.2.3). They are one value, in a
   DEFAULT, a SET OF and a constraint too. A canonical rule writes the text that X.690 §11.7, §11.8 and §11.9
-  give it, whichever the value has, and reads no other (`values.canonical_time`). The basic rules and GSER
-  keep the text of a GeneralizedTime and a UTCTime. A GeneralizedTime that does not say how far it is from
-  UTC, or that is in UTC of a year without four digits, has no such text (§11.7.1), and the canonical rules
-  refuse it by name. A component that is absent is read as the DEFAULT's own text.
+  give it, whichever the value has, and reads no other (`values.canonical_time`). An encoder of BASIC-PER
+  writes that text too (X.691 §10.6.5). The other basic rules and GSER keep the text of a GeneralizedTime and
+  a UTCTime, and a decoder of a basic rule gives the text that it read. A GeneralizedTime that does not say
+  how far it is from UTC, or that is in UTC of a year without four digits, has no canonical text (§11.7.1),
+  and the encoders that write one refuse it by name. A component that is absent is read as the DEFAULT's own
+  text.
 - An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
   EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
 - An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, JER
@@ -1561,8 +1563,10 @@ same table lists what is declared instead of checked, in three parts.
   user-defined one (§36.5), GeneralizedTime contained in VisibleString and the other way round
   (§51.3.2), two definitions that are one but for a time written in two ways, in the DEFAULT of a type
   with parts or in an inner type constraint (§C.3.2.5 f), a string type that is left no character, whose
-  one value is the empty string (§51.7), a subtype that names itself in its own inner type constraint, and
-  a DEFAULT that gives the very component it is of a value, though it has an end (§3.8.61).
+  one value is the empty string (§51.7), a subtype that names itself in its own inner type constraint,
+  `MIN<` or `<MAX` on a type whose values come from objects of which a later version may have more (X.681
+  §12.3, §15.8), since which value is left out is not known (§51.4), and a DEFAULT that gives the very
+  component it is of a value, though it has an end (§3.8.61).
 - **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
   modules write); the names in a component list on EXTERNAL, DURATION or TIME, which are not looked up
   (§51.8.6); an exception specification without an extension marker (§49.6), and a name in one that is
@@ -1613,7 +1617,8 @@ type that the constraint is on.
 - **What applies to what** is Table 11's: a SIZE to strings and lists; a range to INTEGER, REAL and the
   times that have an order; a range in a FROM to the seven string types whose characters have one; an
   inner type constraint to a type with parts. What stands in a SIZE is a constraint on
-  `INTEGER (0..MAX)`, and what stands in a FROM one on the string type.
+  `INTEGER (0..MAX)`, and what stands in a FROM one on the string type. So a size below zero is refused
+  wherever it is written (§51.5.3), and a type contained in a SIZE gives the sizes that it has from zero on.
 - **A value in a constraint** is one of the parent type, in that type's notation, and in the extension
   root that the constraints before it leave (§50.8, §50.10, §50.11, §51.4.2). `INTEGER (0..5) (9)` is
   refused, and `INTEGER (0..5) (3..9)` too, for the end of its range. A wider SIZE or contained subtype
@@ -1675,10 +1680,32 @@ Two things are read although X.681 forbids them:
 One thing is refused by name although X.681 allows it: a SIZE or a FROM that takes its values from the
 objects of a set (§15.8).
 
-Two bounds are BCIR's own, each refused by name: a table takes at most 65,536 rows to make, which
-linked columns multiply (§13.4), and an instance of a parameterized assignment of any kind is at most
-64 instances deep, which one that changes its own actual parameters would pass without end (X.683
-§9.7).
+**The bounds are BCIR's own**, each refused by name:
+
+- a name has at most 1,024 characters, and a number 4,096;
+- a table takes at most 65,536 rows to make, which linked columns multiply (§13.4);
+- an instance of a parameterized assignment of any kind is at most 64 instances deep, which one that
+  changes its own actual parameters would pass without end (X.683 §9.7);
+- the definitions of a module stand for at most 524,288 types, values and elements of constraints.
+
+The last is there because a line of a module may use the next one twice, so that thirty lines can stand
+for more than any machine holds. The front end counts what it makes, before it makes it: each type, each
+value with every part of it, each element of a constraint as often as it is written out, the rows of a
+table. The largest protocol module that we know, 3GPP's NR RRC, comes to about 47,000.
+
+- **The count is a matter of the definitions**, and not of the order in which they are written, or came
+  to be read. What waits for something else is counted when it is read to its end. So a module is refused
+  in every order of its assignments or in none.
+- **What is one is counted once**: a type under its name, however many use it; an instance, for all the
+  references with the same actual parameters; what objects of one class that say the same have in a field.
+- **It counts for the module that it is read for**: an instance for the one that writes the reference, and
+  what an object has by a DEFAULT of its class for the module of the class. Of modules that import from one
+  another the sum is the same in every order. Something that two of them ask for counts for the one that
+  asks first.
+- **It bounds the work too.** What is not counted is looked up and not searched for, so a module is read in
+  steps in proportion to its text and its count. A module takes the types of another as they are, and reads
+  anew what it uses of the classes, objects, object sets, values and templates there, which counts for it. So
+  what a set of modules stands for is at most the sum of what each of them may.
 
 **Parameterized assignments.** Templates, and the references that instantiate them, are held to X.683
 (02/2021) the same way, by `bcir/tests/asn1_x683_rules.py`.

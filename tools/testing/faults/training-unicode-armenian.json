@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "armenian"
+  ],
+  "faults": [
+    {
+      "expects": "armenian",
+      "label": "move Armenian to an adjacent wire block",
+      "new": "(11,), ARMENIAN_ADDITIONS",
+      "old": "(10,), ARMENIAN_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "armenian",
+      "label": "count an unassigned Armenian scalar",
+      "new": "\"Armenian\": 92",
+      "old": "\"Armenian\": 91",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "armenian",
+      "label": "discard full ligature casing while preserving simple case",
+      "new": "special=() if point == 0x587 else special,",
+      "old": "special=special,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "armenian",
+      "label": "remove Armenian full stop script extensions",
+      "new": "script_extensions=() if point == 0x589 else extensions,",
+      "old": "script_extensions=extensions,",
+      "path": "training/tools/unicode/records.py"
+    }
+  ]
+}

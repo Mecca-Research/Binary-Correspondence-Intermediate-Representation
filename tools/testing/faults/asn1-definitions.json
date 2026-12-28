@@ -113,29 +113,29 @@
    "label": "DF-15 an enumeration's root by its order",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "itertools.zip_longest(sorted(one.enumeration or ()), sorted(other.enumeration or ())),",
-   "new": "itertools.zip_longest(one.enumeration or (), other.enumeration or ()),"
+   "old": "            (_root_items(one), _root_items(other)),\n",
+   "new": "            (one.enumeration or (), other.enumeration or ()),\n"
   },
   {
    "label": "DF-16 an enumeration's additions passed over",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        itertools.zip_longest(one.enum_extension or (), other.enum_extension or ()),\n",
+   "old": "            (one.enum_extension or (), other.enum_extension or ()),\n",
    "new": ""
   },
   {
    "label": "DF-17 an enumeration's additions by their names",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        itertools.zip_longest(one.enum_extension or (), other.enum_extension or ()),\n",
-   "new": "        itertools.zip_longest(sorted(one.enum_extension or ()), sorted(other.enum_extension or ())),\n"
+   "old": "            (one.enum_extension or (), other.enum_extension or ()),\n",
+   "new": "            (sorted(one.enum_extension or ()), sorted(other.enum_extension or ())),\n"
   },
   {
    "label": "DF-18 an enumeration's items by their names alone",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if mine != theirs:\n            return (theirs or mine)[0]",
-   "new": "        if (mine or (0,))[0] != (theirs or (0,))[0]:\n            return (theirs or mine)[0]"
+   "old": "            if mine != theirs:\n                pairs = ",
+   "new": "            if [name for name, _ in mine] != [name for name, _ in theirs]:\n                pairs = "
   },
   {
    "label": "DF-19 an enumeration's marker passed over",
@@ -148,8 +148,8 @@
    "label": "DF-20 an item of the other enumeration said first",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return (theirs or mine)[0]",
-   "new": "            return (mine or theirs)[0]"
+   "old": "return next((other or one)[0] for one, other in pairs if one != other)",
+   "new": "return next((one or other)[0] for one, other in pairs if one != other)"
   },
   {
    "label": "DF-21 a type's marker not said",

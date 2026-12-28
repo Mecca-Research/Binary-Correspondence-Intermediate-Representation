@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "hebrew-arabic-notices"
+  ],
+  "faults": [
+    {
+      "expects": "hebrew-arabic-notices",
+      "label": "merge sentences across Hebrew sof pasuq",
+      "new": "(?<=\\xd7\\x82)",
+      "old": "(?<=\\xd7\\x83)",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "hebrew-arabic-notices",
+      "label": "drop the Arabic question boundary",
+      "new": "(?<=\\xd8[\\x9b\\x9e])",
+      "old": "(?<=\\xd8[\\x9b\\x9f])",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "hebrew-arabic-notices",
+      "label": "ignore Arabic negation",
+      "new": "if t not in STOP and t != \"\\u0644\\u0627\"",
+      "old": "if t not in STOP",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "hebrew-arabic-notices",
+      "label": "fold Cyrillic ES into Latin c in a flight code",
+      "new": "yield word.replace(\"\\u0441\", \"c\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

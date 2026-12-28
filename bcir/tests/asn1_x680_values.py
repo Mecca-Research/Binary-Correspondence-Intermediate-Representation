@@ -755,6 +755,18 @@ RANGES = (
         ((0, NO), (1, NO), (2, YES), (5, YES)),
     ),
     (
+        "51.4.4: of what an exclusion leaves of every integer",
+        "A ::= INTEGER (ALL EXCEPT (MIN..5)) (MIN<..10)",
+        "A",
+        ((5, NO), (6, NO), (7, YES), (10, YES), (11, NO)),
+    ),
+    (
+        "51.4.4: and of its greatest",
+        "A ::= INTEGER (ALL EXCEPT (5..MAX)) (0..<MAX)",
+        "A",
+        ((-1, NO), (0, YES), (3, YES), (4, NO), (5, NO)),
+    ),
+    (
         "51.4.4: of a union",
         "A ::= INTEGER (-5 | 3..7) (MIN<..<MAX)",
         "A",
@@ -777,6 +789,24 @@ RANGES = (
         "A ::= IA5String (SIZE (MIN<..3))",
         "A",
         (("", NO), ("a", YES), ("abc", YES), ("abcd", NO)),
+    ),
+    (
+        "51.5.3, 51.3: what a contained subtype has below 0 is no size",
+        "N ::= INTEGER (-1..2)\nA ::= IA5String (SIZE (N))",
+        "A",
+        (("", YES), ("ab", YES), ("abc", NO)),
+    ),
+    (
+        "51.5.3, 51.3",
+        "N ::= INTEGER (-5..-1 | 2)\nA ::= IA5String (SIZE (N, ..., 4))",
+        "A",
+        (("", NO), ("ab", YES), ("abc", NO), ("abcd", YES)),
+    ),
+    (
+        "51.5.3, 51.3",
+        "N ::= INTEGER (-1..2)\nA ::= IA5String (SIZE (ALL EXCEPT N))",
+        "A",
+        (("", NO), ("ab", NO), ("abc", YES)),
     ),
     (
         "51.4.4, 51.7: the first character of the type",

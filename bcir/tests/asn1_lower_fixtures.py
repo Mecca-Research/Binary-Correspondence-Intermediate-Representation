@@ -1260,6 +1260,8 @@ IMPORT_REFUSALS = (
     ("hid FROM Shut", "T ::= INTEGER (0..hid)", "'hid'"),
     ("HID FROM Shut", "T ::= SEQUENCE { i HID.&id }", "'HID'"),
     (None, "T ::= Shut.Hid", "external reference Shut.Hid is not available"),
+    ("TyK FROM Shut", "T ::= TyK", "type 'TyK' is imported from Shut, which does not offer it"),
+    ("top FROM Shut", "T ::= INTEGER (0..top)", "'top'"),
     # an object identifier no module has leaves the name to decide, but not for a selection
     (
         "Ty FROM Gone { 1 3 9 }",
@@ -1302,7 +1304,7 @@ _BESIDE = (
     Module(
         "s",
         "Shut",
-        "Shut DEFINITIONS ::= BEGIN\nEXPORTS Ty;\nTy ::= NULL\nHid ::= NULL\nhid INTEGER ::= 3\n"
+        "Shut DEFINITIONS ::= BEGIN\nEXPORTS Ty;\nIMPORTS TyK, top FROM K;\nTy ::= NULL\nHid ::= NULL\nhid INTEGER ::= 3\n"
         "HID ::= CLASS { &id INTEGER }\nEND\n",
     ),
     Module("s", "Two", "Two { 1 3 2 } DEFINITIONS ::= BEGIN\nTy ::= NULL\nEND\n"),
@@ -1843,11 +1845,14 @@ class TemplateGen:
         return "Plain DEFINITIONS EXPLICIT TAGS ::= BEGIN\n" + "\n".join(lines) + "\nEND\n"
 
 
-def offering(name: str, offers: str | None = None, oid: str = "") -> Module:
-    """The module `name` with what `offers`, K or N (by default `name`), assigns."""
+def offering(name: str, offers: str | None = None, oid: str = "", imports: str = "") -> Module:
+    """The module `name` with what `offers`, K or N (by default `name`), assigns, and `imports` in its IMPORTS."""
     head = f"{name} {{ {oid} }}" if oid else name
+    taken = f"IMPORTS {imports};\n" if imports else ""
     return Module(
-        "s", name, f"{head} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{_OFFERS[offers or name]}END\n"
+        "s",
+        name,
+        f"{head} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{taken}{_OFFERS[offers or name]}END\n",
     )
 
 
@@ -1874,6 +1879,8 @@ def import_forms(names: str, body: str, module: str) -> list[tuple[str, list[Mod
     passed = Module(
         "s", "Via", f"Via DEFINITIONS ::= BEGIN\nIMPORTS {names} FROM {module};\nV ::= NULL\nEND\n"
     )
+    # `module` where it imports from Via as Via does from it: the two are lowered together, and M after them.
+    around = [offering(other), offering(module, imports="V FROM Via"), passed]
     # Each of K and N under an object identifier, and an older and a newer edition of `module` that offers the
     # other's names: the identifier says which is meant, whatever the module is called (X.680 13.11, 13.16 f).
     known = [offering("K", oid="1 3 75"), offering("N", oid="1 3 78")]
@@ -1887,6 +1894,7 @@ def import_forms(names: str, body: str, module: str) -> list[tuple[str, list[Mod
         ("alone", [offering(module), importing(f"{names} FROM {module}", body)]),
         ("listed", [*both, listed]),
         ("listed, the other order", [*both[::-1], listed]),
+        ("listed twice", [*both, importing(f"{names}, {names} FROM {module}", body)]),
         ("external", [*both, importing(None, qualified(names, body, module))]),
         ("unlisted, in one imported module", [*both, importing(f"Ty{module} FROM {module}", body)]),
         (
@@ -1904,6 +1912,11 @@ def import_forms(names: str, body: str, module: str) -> list[tuple[str, list[Mod
                     qualified(names, body, module).replace(f"{module}.", "Via."),
                 ),
             ],
+        ),
+        ("out of a cycle", [*around, listed]),
+        (
+            "passed on out of a cycle",
+            [*around, importing(f"Ty{other} FROM {other} {names} FROM Via", body)],
         ),
         (
             "by identifier, as the other's name",

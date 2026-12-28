@@ -121,6 +121,11 @@ def _is_digit(ch: str) -> bool:
 #: enumeration counts on from one, or a range's open end, stays below that.
 MAX_NUMBER = 4096
 
+#: The most characters one name has. A type that has no name of its own is known by where it stands, `T.a.b`,
+#: and so is all that is said of it: each component costs the names of what it is in. The longest name in the
+#: modules we know, of 3GPP's NBAP, has 121.
+MAX_NAME = 1024
+
 #: X.680 12.9's realnumber past its integer part, where it is more than a number: a decimal point
 #: that is no part of `..`, digits after it, and an exponent. The exponent's sign is `-` alone:
 #: `+` is no character of ASN.1's (11.1 Table 2).
@@ -225,6 +230,13 @@ class Lexer:
                 "a name holds letters, digits and hyphens, and no '_' (X.680 12.2, 12.3)"
             )
         text = self.text[start : self.pos].replace("\u2011", "-")
+        if len(text) > MAX_NAME:
+            raise Asn1SyntaxError(
+                f"a name of {len(text)} characters is longer than the {MAX_NAME} this front end reads",
+                line,
+                col,
+                self.source,
+            )
         if text in RESERVED:
             return Token("reserved", text, line, col)
         kind = "typereference" if text[0].isupper() else "identifier"

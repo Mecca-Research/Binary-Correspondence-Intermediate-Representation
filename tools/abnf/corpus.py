@@ -58,9 +58,7 @@ def fetch(directory: str, manifest: dict) -> list[str]:
         if os.path.isfile(target):
             continue
         limit = int(source["bytes"])
-        request = urllib.request.Request(
-            source["url"], headers={"User-Agent": "BCIR-abnf-corpus/1"}
-        )
+        request = urllib.request.Request(source["url"], headers={"User-Agent": "corpus-fetch/1"})
         with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
             data = response.read(limit + 1)
         if len(data) != limit:

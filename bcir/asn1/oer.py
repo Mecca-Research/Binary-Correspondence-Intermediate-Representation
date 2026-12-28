@@ -89,6 +89,7 @@ from .values import (
     contents_octets,
     contents_value,
     padding_set,
+    set_of_key,
     set_of_order_break,
     time_violation,
 )
@@ -1041,8 +1042,7 @@ def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL)
         if isinstance(kind, SetOf) and rules is OerRules.CANONICAL:
             # §31.8: ascending order as octet strings, the shorter zero-padded for the
             # comparison only -- the padding never appears in the encoding.
-            width = max((len(e) for e in encoded), default=0)
-            encoded.sort(key=lambda e: e.ljust(width, b"\x00"))
+            encoded.sort(key=set_of_key)
         # §17.2: the quantity field is a length determinant followed by the COUNT as a
         # variable-size unsigned number -- not a bare count, and not the byte length.
         count = _encode_var_unsigned(len(items))

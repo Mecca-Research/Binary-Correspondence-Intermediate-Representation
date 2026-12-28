@@ -325,6 +325,7 @@ if __name__ == "__main__":
 
 GENERALIZED = Primitive(Universal.GENERALIZED_TIME, "GeneralizedTime")
 UTC = Primitive(Universal.UTC_TIME, "UTCTime")
+VISIBLE = Primitive(Universal.VISIBLE_STRING, "VisibleString")
 
 #: Each canonical rule, and its basic one.
 _RULES = {
@@ -383,6 +384,8 @@ def _sent(kind, text: str, rule: str) -> bytes | None:
         number = int(kind.universal)
         return bytes([*([0x1F] if number > 30 else ()), number, len(contents)]) + contents
     if kind is not DURATION:
+        if rule in ("uper", "aper"):  # BASIC-PER's encoder writes one text, too (X.691 10.6.5)
+            kind = VISIBLE
         return encoded(kind, text, _RULES[rule])
     if rule in ("coer", "uper", "aper"):
         return None
@@ -402,6 +405,8 @@ def test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it():
                 if kind is not DURATION:  # GSER is no canonical encoding (RFC 3641 3.2)
                     assert encode_gser(kind, other) == f'"{other}"'.encode(), other
                 assert encoded(kind, other, rule) == octets, (rule, other)
+                if rule in ("uper", "aper"):  # X.691 10.6.5 holds BASIC-PER to that text as well
+                    assert encoded(kind, other, basic) == octets, (basic, other)
                 sent = _sent(kind, other, rule)
                 if sent is not None:  # which the basic rule reads, and the canonical one refuses
                     _refused(decoded, kind, sent, rule)
@@ -411,6 +416,8 @@ def test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it():
     for text, why in _NO_TEXT:
         for rule, basic in _RULES.items():
             assert why in _refused(encoded, GENERALIZED, text, rule), (rule, text)
+            if rule in ("uper", "aper"):
+                assert why in _refused(encoded, GENERALIZED, text, basic), (basic, text)
             sent = _sent(GENERALIZED, text, rule)
             _refused(decoded, GENERALIZED, sent, rule)
             assert decoded(GENERALIZED, sent, basic) == text, (rule, text)

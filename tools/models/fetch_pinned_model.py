@@ -80,7 +80,7 @@ def _download(url: str, target: Path, info: dict, attempts: int = 3) -> None:
                 prefix=f".{target.name}.", suffix=".part", dir=target.parent
             )
             part = Path(part_name)
-            request = urllib.request.Request(url, headers={"User-Agent": "BCIR-model-gate/1"})
+            request = urllib.request.Request(url, headers={"User-Agent": "model-fetch/1"})
             with os.fdopen(fd, "wb") as out:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     written = 0

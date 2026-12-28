@@ -16,7 +16,7 @@
    "label": "IM-1 an imported type looked for in every module",
    "expects": "test_an_imported_name_is_the_one_its_module_assigns",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if source is not None:\n            return _exported_type(self.imported.get(source), name)\n",
+   "old": "        if source is not None:\n            return self._exported_type(self.imported.get(source), name)\n",
    "new": ""
   },
   {
@@ -44,15 +44,15 @@
    "label": "IM-5 a module IMPORTS does not mention in reach",
    "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        named = dict.fromkeys(item.module for item in self.node.imports)\n",
+   "old": "        named = self.index.modules\n",
    "new": "        named = self.imported\n"
   },
   {
    "label": "IM-6 a type's module dropped",
    "expects": "test_an_imported_name_is_the_one_its_module_assigns",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if node.module is None:\n            return self._type_by_name(node.name)\n        return _exported_type(",
-   "new": "        if True:\n            return self._type_by_name(node.name)\n        return _exported_type("
+   "old": "        if node.module is None:\n            return self._type_by_name(node.name)\n        return self._exported_type(",
+   "new": "        if True:\n            return self._type_by_name(node.name)\n        return self._exported_type("
   },
   {
    "label": "IM-8 a value's, object's or class's module dropped",
@@ -62,18 +62,11 @@
    "new": "        return self._imported_assignment(plain, kind)\n"
   },
   {
-   "label": "IM-10 a type two modules share passed on from the first",
+   "label": "IM-10 a name two modules share passed on from the first",
    "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    if len(sources) != 1:  # none, or two: X.680 13 lets a module pass on neither of those\n",
-   "new": "    if not sources:\n"
-  },
-  {
-   "label": "IM-11 a value two modules share passed on from the first",
-   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if len(sources) != 1:\n            return None\n        return self._child(",
-   "new": "        if not sources:\n            return None\n        return self._child("
+   "old": "            module = module.imports.get(sources[0]) if len(sources) == 1 else None\n",
+   "new": "            module = module.imports.get(sources[0]) if sources else None\n"
   },
   {
    "label": "IM-12 a class told from another by the name a reference has for it",
@@ -170,8 +163,8 @@
    "label": "IM-25 a name a module keeps taken from it",
    "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    return node is None or node.exports is None or name in node.exports",
-   "new": "    return True"
+   "old": "        return self._exported is None or name in self._exported\n",
+   "new": "        return True\n"
   },
   {
    "label": "IM-26 a module sought by name where an identifier names it",
@@ -205,8 +198,8 @@
    "label": "IM-30 a selection no module meets answered by the name",
    "expects": "test_an_object_identifier_says_which_module_is_meant",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    return None if item.selection and known.get(named) is not None else named",
-   "new": "    return named"
+   "old": "    return None if item.selection and other is not None else named\n",
+   "new": "    return named\n"
   },
   {
    "label": "IM-31 the arcs X.660 names without a number left out",
@@ -221,6 +214,41 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        return Primitive(int(universal), node.name, numbers=named)",
    "new": "        return Primitive(int(universal), node.name)"
+  },
+  {
+   "label": "IM-33 a module that lists a name twice asked for it twice",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return list(dict.fromkeys(self.listed(name)))\n",
+   "new": "        return list(self.listed(name))\n"
+  },
+  {
+   "label": "IM-34 a module that IMPORTS takes a name from, and is not at hand, sought among the others",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        found = self._taken[name] if name in self._taken else self._others.get(name)\n",
+   "new": "        found = self._taken.get(name) or self._others.get(name)\n"
+  },
+  {
+   "label": "IM-35 a name passed on by a module that does not export it",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            sources = index.sources(name) if index.exports(name) else ()\n",
+   "new": "            sources = index.sources(name)\n"
+  },
+  {
+   "label": "IM-36 a name that a module makes and does not export taken from it",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if index.exports(name) and index.assigned(name) is not None:\n",
+   "new": "            if index.assigned(name) is not None:\n"
+  },
+  {
+   "label": "IM-37 a module of a finished group read on by its own lowerer",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        lowerer.imported.beside[key] = module\n",
+   "new": ""
   }
  ]
 }

@@ -31,12 +31,16 @@ to join a constructed string's segments, to clear a BIT STRING's padding, to res
 type's lengths as the oracle's `encode_tlv` does, or to have a UTCTime or a GeneralizedTime as DER
 spells the instant (`values.canonical_time`). It accepts what the oracle's BER decode
 accepts, held to the constraints the C type carries as every cgen decoder is (a value outside
-them is no value of the type: the oracle's DER rail leaves that to `admit.py`).
+them is no value of the type: the oracle's DER rail leaves that to `admit.py`): the least and the
+greatest value of a number, the least and the greatest size of a string or a list, a character
+string's alphabet.
 """
 
 from __future__ import annotations
 
 from .cgen import (
+    _CGEN_STRINGS,
+    _UTF8_STRINGS,
     CMember,
     CModel,
     CType,
@@ -49,6 +53,7 @@ from .cgen import (
     _least_size,
     _oid_check,
     _str_check,
+    _time_loose,
     _time_check,
     _unused,
 )
@@ -116,6 +121,25 @@ static int P_der_bytes(P_bw *w, const uint8_t *tag, unsigned tn, const uint8_t *
   if (n) memcpy(w->p, p, n);
   w->p += n;
   return P_OK;
+}
+/* A character string, whose octets its type has, held to its SIZE and to its alphabet, neither of
+ * which X.690's octets show: `width` octets a character, or UTF-8's for 0. */
+static int P_str_held(const uint8_t *p, size_t n, unsigned width, size_t low, size_t high,
+                      const uint32_t *alphabet, size_t letters) {
+  size_t i = 0, count = 0;
+  while (i < n) {
+    uint32_t cp;
+    if (width) {
+      cp = P_cp_at(p + i, 0u, width);
+      i += width;
+    } else {
+      cp = p[i] < 0x80u ? p[i] : p[i] < 0xE0u ? p[i] & 0x1Fu : p[i] < 0xF0u ? p[i] & 0x0Fu : p[i] & 7u;
+      for (i++; i < n && (p[i] & 0xC0u) == 0x80u; i++) cp = (cp << 6) | (p[i] & 0x3Fu);
+    }
+    if (alphabet != NULL && P_alpha_index(alphabet, letters, cp) < 0) return 0;
+    count++;
+  }
+  return count >= low && count <= high;
 }
 /* 8.3: two's complement in the fewest octets. */
 static int P_der_sint(P_bw *w, const uint8_t *tag, unsigned tn, int64_t v) {
@@ -409,119 +433,6 @@ static int P_ber_bits(const P_ber *b, const bcir_asn1_tlv *t, P_arena *a, P_bits
   out->p = buf;
   return P_OK;
 }
-/* A BIT STRING at `n` bits: its own trailing 0 bits gone, or 0 bits after them in a copy. */
-static int P_bits_resize(P_arena *a, P_bits *v, size_t n) {
-  if (n > v->n) {
-    size_t nb = (n >> 3) + ((n & 7u) != 0u);
-    uint8_t *buf = (uint8_t *)P_alloc(a, nb, 1u, 1u);
-    if (buf == NULL) return P_E_LIMIT;
-    P_bits_fill(buf, v->p, v->n, n);
-    v->p = buf;
-  }
-  v->n = n;
-  return P_OK;
-}
-/* X.680 47.3 and 46.3, the spellings BER admits (values.py's _UTCTIME_BER, _GENTIME_BER), and
- * the instant their digits name (values.time_violation): a zone of Z, +-hh or +-hhmm within
- * 23:59 -- a UTCTime's always Z or +-hhmm. */
-static int P_zone_ok(const uint8_t *p, size_t n) {
-  if (n == 0u) return 1;
-  if (n == 1u) return p[0] == 90u;
-  if ((p[0] != 43u && p[0] != 45u) || (n != 3u && n != 5u) || !P_digits(p + 1, n - 1u)) return 0;
-  return P_two(p + 1) <= 23u && (n == 3u || P_two(p + 3) <= 59u);
-}
-static int P_utc_ber_ok(const uint8_t *p, size_t n) {
-  size_t k = (n == 13u || n == 17u) ? 12u : 10u;
-  unsigned yy;
-  if ((n != 11u && n != 13u && n != 15u && n != 17u) || !P_digits(p, k)) return 0;
-  if (n - k == 1u ? p[k] != 90u : !P_zone_ok(p + k, n - k)) return 0;
-  yy = P_two(p);
-  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u);
-}
-static int P_gen_ber_ok(const uint8_t *p, size_t n) {
-  size_t i = 10u, d = 0u;
-  if (n < 10u || !P_digits(p, 10u)) return 0;
-  while (i + d < n && p[i + d] >= 48u && p[i + d] <= 57u) d++;
-  if (d != 0u && d != 2u && d != 4u) return 0; /* [mm[ss]] */
-  i += d;
-  if (i < n && (p[i] == 46u || p[i] == 44u)) { /* [.,] and a fraction's digits */
-    size_t f = ++i;
-    while (i < n && p[i] >= 48u && p[i] <= 57u) i++;
-    if (i == f) return 0;
-  }
-  if (!P_zone_ok(p + i, n - i)) return 0;
-  return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u));
-}
-/* The time that one of the two took, with a year of `y` digits, as DER spells the instant it names
- * (X.690 11.7, 11.8; values.py's _in_utc): in the arena, where that is another text. A local time that
- * does not say how far it is from UTC stays what it is, and so does one that is in UTC of a year DER
- * has no digits for: the encoder refuses them. */
-static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
-  const uint8_t *p = *v;
-  const size_t end = *n;
-  size_t i = y + 6u, k, sign, nf;
-  unsigned unit = 3600u, carry = 0u, year = P_two(p), mo = P_two(p + y), d = P_two(p + y + 2u);
-  long s = (long)P_two(p + y + 4u) * 3600L;
-  uint8_t *out;
-  if (y == 2u ? P_utc_ok(p, end) : P_gen_ok(p, end)) return P_OK;
-  year = y == 2u ? year + (year < 50u ? 2000u : 1900u) : year * 100u + P_two(p + 2);
-  for (; i < end && p[i] >= 48u && p[i] <= 57u; i += 2u) { /* the minute, the second */
-    unit /= 60u;
-    s += (long)(P_two(p + i) * unit);
-  }
-  sign = i; /* of a fraction, whose digits are of the last of these there is */
-  if (i < end && (p[i] == 46u || p[i] == 44u))
-    for (i++; i < end && p[i] >= 48u && p[i] <= 57u; i++) {}
-  nf = i - sign;
-  if (i == end) return P_OK;
-  if (p[i] != 90u) { /* UTC is the local time less what follows it */
-    long ahead = (long)P_two(p + i + 1u) * 3600L;
-    if (end - i == 5u) ahead += (long)P_two(p + i + 3u) * 60L;
-    s += p[i] == 45u ? ahead : -ahead;
-  }
-  out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);
-  if (out == NULL) return P_E_LIMIT;
-  for (k = nf; k > 1u; k--, carry /= 10u) { /* of as many digits as it has */
-    carry += (unsigned)(p[sign + k - 1u] - 48u) * unit;
-    out[y + 9u + k] = (uint8_t)(48u + carry % 10u);
-  }
-  while (nf > 1u && out[y + 9u + nf] == 48u) nf--;
-  if (nf == 1u) nf = 0u; /* a fraction of zero */
-  if (nf != 0u) out[y + 10u] = 46u;
-  s += (long)carry;
-  if (s < 0L) { /* the day before */
-    s += 86400L;
-    if (--d == 0u) {
-      if (--mo == 0u) {
-        if (year == 0u) return P_OK;
-        mo = 12u;
-        year--;
-      }
-      d = P_days_in(year, mo);
-    }
-  } else if (s >= 86400L) { /* the day after */
-    s -= 86400L;
-    if (++d > P_days_in(year, mo)) {
-      d = 1u;
-      if (++mo > 12u) {
-        mo = 1u;
-        if (++year > 9999u) return P_OK;
-      }
-    }
-  }
-  {
-    const unsigned f[7] = {year / 100u, year % 100u, mo, d, (unsigned)(s / 3600L),
-                           (unsigned)(s / 60L % 60L), (unsigned)(s % 60L)};
-    for (k = y == 2u ? 1u : 0u, i = 0u; k < 7u; k++) {
-      out[i++] = (uint8_t)(48u + f[k] / 10u);
-      out[i++] = (uint8_t)(48u + f[k] % 10u);
-    }
-  }
-  out[y + 10u + nf] = 90u;
-  *v = out;
-  *n = y + 11u + nf;
-  return P_OK;
-}
 /* An open type's encoding (X.681 14) spelled as the oracle's encode_tlv spells what decode_one
  * read: definite lengths in the fewest octets throughout, everything else as the sender chose
  * it. Measured -- the respelling's size, and whether it is the input's own octets -- ... */
@@ -660,16 +571,6 @@ def _octets_literal(tag: Tag) -> tuple[str, int]:
 
 def _is_test(var: str, tag: Tag) -> str:
     return f"({var}.cls == {int(tag.cls)}u && {var}.number == {tag.number}u)"
-
-
-def _time_ber_read(k: CType, lv: str) -> str:
-    """X.680 46.3, 47.3: a time in every spelling that BER admits, held as DER has it (X.690 11.7, 11.8)."""
-    utc = k.asn1.universal == Universal.UTC_TIME
-    fn, year = ("P_utc_ber_ok", 2) if utc else ("P_gen_ber_ok", 4)
-    return (
-        f"  if (!{fn}({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
-        f"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\n"
-    )
 
 
 # --- the emitter ------------------------------------------------------------------------------
@@ -948,12 +849,35 @@ class DerEmitter(_Emitter):
         elif k.kind == "oid":
             check = _oid_check(k, lv, "P_E_VALUE")
         elif k.kind == "str":
-            check = _str_check(k, lv, "P_E_VALUE")
+            check = self._str_held(k, lv, "P_E_VALUE")
         elif k.kind == "time":  # 11.7, 11.8: the one spelling DER writes
             check = _time_check(k, lv, "P_E_VALUE")
         else:  # pragma: no cover - every kind the model makes is above
             raise Asn1Error(f"cgen: no DER encoding for {k.kind}")
         return nonnull + check + f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.p, {lv}.n);\n" + done
+
+    def _str_held(self, k: CType, lv: str, status: str) -> str:
+        """A string's contents octets held to its type (`_str_check`), and to the SIZE and the
+        alphabet of its constraint, as PER holds them: its octets show both."""
+        from .constraints import type_alphabet
+
+        u = int(k.asn1.universal)
+        width = _CGEN_STRINGS[u] or int(u not in _UTF8_STRINGS)  # no other type is UTF-8
+        low, _high, ext = self._sizes(k)
+        high = self._root_high(k)
+        if ext:  # a later version's string
+            low, high = 0, None
+        letters = type_alphabet(u, k.asn1.constraint)
+        check = _str_check(k, lv, status)
+        if not low and high is None and letters is None:
+            return check
+        most = "SIZE_MAX" if high is None else f"{high}u"
+        table = "NULL, 0u"
+        if letters is not None:
+            table = f"{self._alpha_sym(tuple(sorted(map(ord, letters))))}, {len(letters)}u"
+        return check + (
+            f"  if (!P_str_held({lv}.p, {lv}.n, {width}u, {low}u, {most}, {table})) return {status};\n"
+        )
 
     # -- encoding: the constructed types' contents -----------------------------------------------
 
@@ -1189,9 +1113,9 @@ class DerEmitter(_Emitter):
         if k.kind == "octvar":
             return read + self._size_check(k, lv, "P_E_MALFORMED")
         if k.kind == "str":
-            return read + _str_check(k, lv, "P_E_MALFORMED")
+            return read + self._str_held(k, lv, "P_E_MALFORMED")
         if k.kind == "time":
-            return read + _time_ber_read(k, lv) + done
+            return read + _time_loose(k, lv, "P_E_MALFORMED")
         raise Asn1Error(f"cgen: no BER decoding for {k.kind}")  # pragma: no cover
 
     def _absent(self, m: CMember) -> str:

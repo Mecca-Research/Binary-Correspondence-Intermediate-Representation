@@ -41,7 +41,7 @@ INDEPENDENT_SCHEMA = "bcir.csn1.independent/1"
 
 
 def _get(url: str, limit: int, digest: str, what: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "BCIR-csn1-corpus/1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "corpus-fetch/1"})
     with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:  # noqa: S310 -- a pinned https URL
         data = response.read(limit + 1)
     if len(data) != limit:

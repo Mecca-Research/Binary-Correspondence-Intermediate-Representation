@@ -23,16 +23,23 @@ _lower = importlib.import_module("bcir.frontends.asn1.lower")  # the package re-
 Asn1SemanticError, lower_modules = _lower.Asn1SemanticError, _lower.lower_modules
 
 
-def _meaning(mods: list[corpus.Module]) -> list[str]:
-    """What M's type T is: its line of M's type inventory."""
-    lowered = lower_modules({m.name: parse_module(m.text, m.name) for m in mods})["M"]
+def _meaning(mods: list[corpus.Module], together: bool = True) -> list[str]:
+    """What M's type T is: its line of M's type inventory, with all the modules lowered `together`, or M after those that
+    it imports from, as the census has it."""
+    if together:
+        lowered = lower_modules({m.name: parse_module(m.text, m.name) for m in mods})["M"]
+    else:
+        after: dict = {}
+        rows = corpus.census(mods, lowered_out=after)
+        assert "s/M" in after, rows["s/M"]
+        lowered = after["s/M"]
     return [line for line in corpus.type_inventory(lowered) if line.startswith("T = ")]
 
 
 def test_an_imported_name_is_the_one_its_module_assigns():
     """Each body means the same however it reaches the module it names -- listed, listed with the modules in the
     other order, by an external reference, passed on by a third module, or its own -- as it does where that module
-    is the only one in reach."""
+    is the only one in reach. Out of two modules that import from each other it is read when both of them are lowered."""
     for names, body in lf.IMPORT_BODIES:
         held = []
         for module in ("K", "N"):
@@ -40,7 +47,7 @@ def test_an_imported_name_is_the_one_its_module_assigns():
             want = _meaning(forms[0][1])
             assert len(want) == 1, (module, body, want)
             for label, mods in forms[1:]:
-                got = _meaning(mods)
+                got = _meaning(mods, together="cycle" not in label)
                 assert got == want, (module, label, mods[-1].text, want, got)
             held.append(want)
         assert held[0] != held[1], (body, held)  # or either module's name would do above

@@ -36,6 +36,7 @@ from bcir.asn1.constraints import (
     is_modelled,
     is_unsatisfiable,
     size_of,
+    type_alphabet,
 )
 from bcir.asn1.oer import decode_oer, encode_oer
 from bcir.asn1.schema import Primitive, SequenceOf
@@ -128,6 +129,21 @@ def test_what_a_permitted_alphabet_says_of_each_character():
         got = {ch: character_admitted(inner, ch) for ch in admitted}
         assert got == admitted, (str(inner), got)
     assert is_modelled(grown) and not is_modelled(PermittedAlphabet(Union((letters, text))))
+
+
+def test_the_alphabet_of_a_type_is_of_its_own_characters():
+    """X.680 51.7: what a FROM leaves is characters of the type it is on. 18 code points stand between a space and `1`, and a
+    PrintableString has 11 of them; with those that have no meaning in the type a character would take five bits, not four."""
+    between = PermittedAlphabet(ValueRange(" ", "1"))
+    for universal, characters in (
+        (Universal.PRINTABLE_STRING, " '()+,-./01"),
+        (Universal.NUMERIC_STRING, " 01"),
+        (Universal.IA5_STRING, "".join(map(chr, range(0x20, 0x32)))),
+    ):
+        assert type_alphabet(universal, between) == frozenset(characters), universal
+    grown = PermittedAlphabet(Extensible(SingleValue("A"), None))
+    for says_nothing in (None, Size(SingleValue(1)), grown):  # X.691 10.3.11 of the last
+        assert type_alphabet(Universal.PRINTABLE_STRING, says_nothing) is None, says_nothing
 
 
 def test_a_size_counts_what_a_value_is_made_of():

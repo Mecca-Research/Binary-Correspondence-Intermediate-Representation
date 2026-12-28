@@ -901,15 +901,15 @@
    "label": "JR-128 a type under a table constraint not told what it is made of",
    "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return _refusing(lambda: derived(built, **held))\n",
-   "new": "        return _refusing(lambda: replace(built, **held))\n"
+   "old": "        return derived(built, **held)\n",
+   "new": "        return replace(built, **held)\n"
   },
   {
    "label": "JR-129 a type under a tag not told what it is made of",
    "expects": "test_a_type_tells_what_a_tag_or_a_constraint_made_it_of",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return _refusing(lambda: derived(built, tags=tags))\n",
-   "new": "        return _refusing(lambda: replace(built, tags=tags))\n"
+   "old": "        return derived(built, tags=tags)\n",
+   "new": "        return replace(built, tags=tags)\n"
   },
   {
    "label": "JR-105 an EXTERNAL without a reference (X.691 29.4)",

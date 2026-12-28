@@ -343,6 +343,146 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **Faults.** `asn1-x697.json` (129), `asn1-x697-plan.json` (40) and `asn1-x697-native.json` (11). Twenty-five
     rows of nine older tables moved with the code. All RED.
 
+- **2026-12-28 — IF-4, IF-5: the generated C reads BASIC-PER, which is what a peer sends, and writes
+  CANONICAL-PER** (`bcir/asn1/{cgen,cgen_der,per}.py`, `tools/asn1/codecs.py`, `bcir/tests/{asn1_per_sender,
+  asn1_c_codecs,test_asn1_per_basic}.py`).
+  - **Where the two rule sets differ**, read clause by clause in X.691 (02/2021), and listed in `per.py`. A sender of
+    BASIC-PER may send a component of a composite type that is at its DEFAULT (19.5), and the elements of a SET OF in
+    any order (22.2), and has no other choice. What else BCIR's reader of BASIC-PER takes is fixed for both: 0 bits at
+    the end of named bits (16.2, 16.3), a component of a simple type sent at its DEFAULT (19.5), the extension bit over
+    no addition (19.1), an empty version bracket (19.9), and a time that X.680 admits and DER does not spell (10.6.5).
+    Each says one value and no other, and each is read. The longer forms of numbers, lengths and extensions are refused
+    by both, as before.
+  - **The reader.** `cgen.generate(..., basic=True)` gives each PER rule a second decoder, `<rule>_decode_basic_<T>`,
+    beside `<rule>_decode_<T>`. Both are one function over one bit reader, whose flag is asked only where a test for the
+    canonical spelling has failed. An open type, an addition and an encoding in a string are read by the rule of the
+    encoding around them. A file generated without it is the C that it was, line for line, but that DER's checks of
+    times stand earlier in it. In one that has it the canonical decoder runs up to 1% more instructions with gcc 13, and
+    up to 1.6% with clang 23, over messages of S1AP, LPPa and RRC, and takes no more time than runs of one program
+    differ by.
+  - **What holds it.** A sender that puts a message together by the clauses, takes from the oracle only fields that no
+    choice is in, and makes each choice at random, inside of open types too. The oracle and the C, in both variants, read
+    each spelling as the one value. The canonical decoders refuse it, or leave it as octets where it is in an open type;
+    damaged octets are read or refused alike. And each clause has an encoding that was written by hand.
+  - **What was wrong.** The oracle wrote a time under BASIC-PER as it was given, `2402291200Z` for one: 10.6.5 holds both
+    rule sets to X.690 11.7 and 11.8. And what this history said on the same day of 3GPP's protocols, that BASIC-PER
+    leaves their senders a choice of the zero bits after named bits and of the spelling of a time, is not so: no type of
+    theirs has a choice. Yet the canonical decoder left an element whose open type held such a spelling as octets, and
+    said nothing.
+  - **3GPP's protocols.** `tools/asn1/codecs.py` reads each by the rule that its specification names, BASIC-PER or BER,
+    and by the canonical form's own decoder beside it. Of 43,178 values of 21,592 types in 24 protocols the C read
+    the canonical octets, 16,711 strings with choices in them and 395,575 damaged ones as the oracle does, and wrote
+    of each what the oracle writes; 59,263 open types were read as the values they hold.
+  - **Faults.** `cgen-basic.json` (22), and `asn1-codecs.json` anew (35), all RED.
+
+- **2026-12-28 — IF-1, IF-4, IF-5, PORT-9: 3GPP's protocols are in the grammar corpus, both front ends say the
+  same of every module, and the generated C of each protocol is held to the oracle**
+  (`bcir/frontends/threegpp.py`, `bcir/frontends/asn1/{spec,corpus}.py`, `bcir/asn1/{cgen,cgen_der}.py`,
+  `tools/asn1/{corpus,codecs}.py`, CI `asn1-corpus`).
+  - **What is pinned.** 25 specifications in their newest versions, each the archive that 3GPP publishes, by URL,
+    length and SHA-256: RRC (TS 36.331, 38.331) and LPP (37.355), in unaligned PER; the 17 protocols of the radio
+    network's interfaces, S1AP, NGAP, RANAP and their kin, in aligned PER; MAP, CAP, the supplementary services and
+    Lawful Interception, in BER. 3GPP reserves the reproduction of its specifications. The tree holds their URLs and
+    digests, the names of their modules and the census's rows, and nothing else of them.
+  - **The reader.** A specification is a Word document in a zip archive. It marks its modules by `ASN1START`, by the
+    style of their paragraphs or by hidden `.$`, or puts them into files beside the document, and the manifest says
+    which. A module that is cut short, a mark that is not known, a header that has no name and is not expected is a
+    refusal. The reader of the archives is one for this corpus and for IF-13's. Of the one that IF-13 had, four things
+    were wrong, none of which its two documents show: a paragraph lost its text where it held another, text went
+    missing behind a `</w:moveFrom>` that nothing opened, a character reference past Unicode ended in a `ValueError`,
+    and members that are packed by bzip2 or lzma were unpacked with no bound.
+  - **The census.** 136 of the 185 modules compile, with 21,645 types, and among them is every module of the 20
+    protocols in PER. The C++ front end gives the same rows and the same inventories. Of the other 49, 48 import,
+    directly or through another, a module that the corpus does not have: ITU-T's (X.880, Q.773, Q.775), ETSI's (CS1,
+    CS2, HI2, the interception of IP access), and one that TS 29.002 imports and does not print. In the last, TS 29.078
+    begins a comment with a hyphen and a dash.
+  - **The generated C.** `tools/asn1/codecs.py` compiles all types of the modules that compile, not the PDUs alone,
+    under the rule that each specification names: a wrong element in a PDU's open type would stay octets there, and not
+    show. Of each type it takes two random values and four damaged copies of each value's octets, and the C and the
+    oracle must write the same octets, read the same, have as many open types as values, and refuse the same. 21,592
+    types, 43,178 values and 182,112 damaged copies agree now, over 140 MB of C, in ten minutes on one core.
+    Longer runs, with up to 24 values and 16 copies, found nothing more.
+  - **What was wrong in the generator**, each with the smallest input that shows it:
+    - Aligned PER read offsets that the range does not have. `INTEGER (0..4095)` read `1000` as 4096, a
+      value that it does not have (X.691 11.5.3), and `INTEGER (0..32767, ...)` read `008000` as 32768, a second
+      spelling of `8003008000`. The bound was left out where a range is a power of two: right for a bit field, which has room for
+      nothing larger, and wrong for the whole octets that aligned PER takes for 256 values and more. RANAP's `Cell-Id`
+      is such a type.
+    - The codec for DER and BER wrote and read a character string whatever its SIZE and its alphabet:
+      `PrintableString (SIZE (1..10))` read `1300`, and MAP's `Password`, four digits, `120430382032`. All other
+      strings, lists and numbers were held to theirs.
+    - PER's decoders called an encoding that was cut to no octets malformed where the value has no bits, and cut short
+      everywhere else.
+    - A constant for a value that C has as octets ended in a `TypeError` in a CHOICE. Three octets for an
+      `OCTET STRING (SIZE (4))` became four, the last a zero, and a number that its C type does not hold lost its high
+      bits.
+  - **What is not held.** 53 types are a NULL, which has no codec, and in RNSAP, NBAP and PCAP the table for `Outcome`
+    has no row to take a value from. RNSAP and NBAP keep their messages as octets in the PDU, since a procedure's key is a
+    SEQUENCE there, and RRC what its OCTET STRINGs contain; the messages are held as types of their own. The operations
+    of MAP and CAP wait for ITU-T's modules. And the generated C reads the canonical form of PER alone, where these
+    protocols are in BASIC-PER, which the entry above takes up.
+  - **CI.** The job `asn1-corpus` fetches the sources by their pins, derives the census anew, holds the C++ front end to
+    it, and runs the generated C of all 24 protocols, that of the seven smallest under ASan and UBSan as well.
+  - **Faults.** `asn1-3gpp.json` (69), `cgen-3gpp.json` (12) and `asn1-codecs.json` (32), all RED.
+
+- **2026-12-28 — IF-4, PORT-9: what the definitions of a module stand for has a bound, and is counted the same
+  in every order; the work to read a module is in proportion to it** (`bcir/frontends/asn1/`,
+  `bcir/asn1/{constraints,schema,values}.py`, `runtime/cpp/bcir_asn1_{model,parse,print}.hpp`,
+  `bcir_asn1_lower.cpp`).
+  - **Short modules had no end.** A line of a module may use the next one twice. Thirty such lines, of 800 to
+    2,800 octets, stand for more than any machine holds. Of fourteen ways to write them (actual parameters,
+    COMPONENTS OF, contained subtypes, value sets, alphabets, sizes, strings, object identifiers and others),
+    twelve still ran after 12 s on the front end as it was. Whoever may hand a module to a compiler could stop
+    it so.
+  - **What is built.** The front end counts the types, the values and the elements of constraints that it makes,
+    before it makes them. A module whose definitions stand for more than 524,288 of them is refused by name.
+    The largest protocol module that we know, 3GPP's NR RRC, comes to 46,846. The count is a matter of the
+    definitions alone. What is one is counted once, and what has to wait for something else is counted when it
+    has been read to its end. So a module is refused in every order of its assignments, or in none, and both
+    front ends count alike, to the one. LangRef 17.3 says what counts, and for which of several modules.
+  - **Other modules were read, slowly.** Names, tags, characters, enumeration items, ranges, rows and defined
+    syntax were searched for in lists, and what one type says was gone through again for each of its uses. So
+    the time grew with the square of the text. A library of 8,000 types used by 1,000 modules, 200 KB of text in
+    all, took the C++ census 21 s and 3.6 GB; it takes 0.2 s and 98 MB now. What is not counted is looked up and
+    not searched for, on both rails: constraints, components, classes, objects, tables, chains of definitions
+    and sets of modules. Alphabets are asked for each different character of a string, once.
+  - **A SET OF of many short elements beside a long one took their product in memory.** The Python codecs padded
+    every element to the longest one, to compare them as X.690 11.6 says. Reading 112,010 octets of DER took
+    1.3 GB. The octets without the zeros that they end with give the same order, and are the one key for it now
+    on every rail (111 MB, most of it the interpreter).
+  - **Found on the way, and right now.**
+    - A size below zero passed where it was an addition, excluded or cut off: `SIZE (0..5, ..., -1)`,
+      `SIZE (0..5 EXCEPT -1)`. A size is an INTEGER (0..MAX) (X.680 51.5.3). For the same reason `SIZE (N)`,
+      after `N ::= INTEGER (-1..3)`, is a legal one, of the sizes 0 to 3; it was refused.
+    - In `INTEGER (ALL EXCEPT (MIN..5)) (MIN<..10)` MIN is 6, the least value that is left (51.4.4), so 6 is
+      none of the type's. It was taken.
+    - An open end after values that are taken from the objects of an extensible set, as in
+      `INTEGER (S.&v) (MIN<..5)`, was read as if MIN were no bound, and the value that MIN is stayed in. Which value
+      that is cannot be known, since a later version may have more objects. It is refused by name now, as it was
+      for a REAL.
+    - A template, an object template, a value or a class that came to a module through two modules that import
+      from each other ended the Python census in an internal error, or counted for nobody.
+    - A name has at most 1,024 characters, where it could have any number.
+    - The tools that fetch the corpora and the pinned models named this project to each host they asked. They
+      give a neutral name now, and a test holds every download to that.
+  - **The inventory says a long part once.** The text by which one lowering is told from another wrote what types
+    share out for each of them, so it grew with the square of the module, or faster. What is longer than
+    1,024 octets stands in it once, and its digest where it is used. 23 of the 49 digests in the corpus census
+    moved for that alone: with the text as it was, none of them does.
+  - **Evidence.** `asn1_expansion_fixtures.py` has what every kind of definition counts, by hand; both front ends
+    are held to it, in other orders and with readings put off. Modules at the bound are read, and refused one
+    past it, whatever they are made of. For each kind of long part and each way to use it, each kind of chain and
+    each kind of set of modules, the steps of the Python front end are counted at three sizes, and the calls of the
+    C++ one: they may bend no more than the count does. A union of ranges, a defined syntax and the tags of a type
+    are held to what the clause says of them, over random ones. Random modules of links, objects, relations,
+    definitions and constraints are counted alike in every order and on both rails.
+  - **Faults.** 211 defects of the Python front end (`asn1-expansion.json`, `asn1-proportion.json`,
+    `asn1-look-ups.json` and five rows of `asn1-imports.json`) and 215 of the C++ one
+    (`cpp-asn1-expansion.json` and two rows of `cpp-asn1-front.json`) are each caught by the test that is named
+    for it. Lines that no test could tell from their absence had no effect, and are gone. Six older rows
+    of the C++ twin were caught by nothing any more: four have a case now, one points to the line that took the
+    place of its own, and one went with its code.
+
 - **2026-12-27 — IF-4, PORT-9: a value of one definition is a value of another only where the two are
   one, by X.680 (02/2021) Annex C** (`bcir/frontends/asn1/lower.py`, `bcir/asn1/constraints.py`,
   `runtime/cpp/bcir_asn1_{model,print}.hpp`, `bcir_asn1_lower.cpp`).

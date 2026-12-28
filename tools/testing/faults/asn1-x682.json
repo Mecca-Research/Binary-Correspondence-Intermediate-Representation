@@ -397,8 +397,8 @@
    "label": "TK-54 a referenced component that COMPONENTS OF brings is none",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n                nodes = self._components_of(nodes, type(node), label, _NOWHERE)\n            known =",
-   "new": "            known ="
+   "old": "            if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n                with self._counted(again=True):\n                    nodes = self._components_of(nodes, type(node), label, _NOWHERE)\n",
+   "new": ""
   },
   {
    "label": "TK-55 a referenced component's table constraint read only where it comes first",
@@ -439,15 +439,15 @@
    "label": "TK-60 a class's identifier fields forgotten",
    "expects": "test_a_value_is_held_to_the_rows_its_related_components_select",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    unique = tuple(f.name for f in held.cls.fields.values() if f.unique)\n",
-   "new": "    unique = ()\n"
+   "old": "    return ObjectSetTable(held.cls.name, rows, held.extensible, held.cls.unique)\n",
+   "new": "    return ObjectSetTable(held.cls.name, rows, held.extensible, ())\n"
   },
   {
    "label": "TK-61 a value's relation not seen as a way back to its type",
    "expects": "test_a_type_in_the_rows_of_its_own_relation_is_a_type_like_others",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    held = [] if relation is None else [relation.table]\n",
-   "new": "    held = []\n"
+   "old": "    if relation is not None:\n        held.append(relation.table)\n",
+   "new": ""
   },
   {
    "label": "TK-62 INSTANCE OF has a value of any row's type",
@@ -460,7 +460,7 @@
    "label": "TK-63 what is around a selected alternative forgotten",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\", _in_a_choice(item, body))\n",
+   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\", around)\n",
    "new": "            return body.owner._type(item.type, f\"{label} ({chosen})\")\n"
   },
   {
@@ -481,8 +481,8 @@
    "label": "TK-66 what is around a tagged type forgotten",
    "expects": "test_each_dot_is_one_level_whatever_the_level_is",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            built = self._type(inner, label, around)\n            return self._with_tag(built, cls, number, self._explicit(mode, built, inner))\n",
-   "new": "            built = self._type(inner, label)\n            return self._with_tag(built, cls, number, self._explicit(mode, built, inner))\n"
+   "old": "            built = self._type(inner, label, around)\n            return self._tagged(",
+   "new": "            built = self._type(inner, label)\n            return self._tagged("
   },
   {
    "label": "TK-67 what is around a constrained type forgotten",

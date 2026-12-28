@@ -60,6 +60,8 @@ DEFINITIONS IMPLICIT TAGS ::= BEGIN
     simpleCase       [17] SimpleCase,
     properties       [18] PropertyBits }
   UnicodeRecords ::= SEQUENCE (SIZE (1..4096)) OF UnicodeCharacterRecord
+  -- UC-9. Page one is full and the ordering extends across the boundary.
+  UnicodeRecordPages ::= SEQUENCE (SIZE (2..2)) OF UnicodeRecords
 
   -- SLM-4. Independent lookup root on the existing module arc.
   Digest ::= OCTET STRING (SIZE (32..32))

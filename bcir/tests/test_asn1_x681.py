@@ -176,12 +176,12 @@ def test_a_set_has_the_objects_its_notation_gives_it():
 
 
 #: A class with a DEFAULT of every kind of field, an object that gives it nothing and one that gives it everything.
-_DEFAULTS = """SMALL ::= CLASS { &n INTEGER }
+_DEFAULTS = """SMALL ::= CLASS { &n INTEGER, &s INTEGER OPTIONAL }
 KLS ::= CLASS { &id INTEGER UNIQUE, &T DEFAULT BOOLEAN, &f INTEGER DEFAULT 5, &v &T DEFAULT TRUE,
   &Fs INTEGER DEFAULT {1 | 2}, &Vs &T DEFAULT {FALSE}, &o SMALL DEFAULT {&n 7}, &O SMALL DEFAULT {{&n 8} | {&n 9}},
   &x INTEGER OPTIONAL }
 a KLS ::= {&id 1}
-b KLS ::= {&id 2, &T INTEGER, &f 6, &v 11, &Fs {3}, &Vs {12 | 13}, &o {&n 14}, &O {{&n 15}}, &x 16}
+b KLS ::= {&id 2, &T INTEGER, &f 6, &v 11, &Fs {3}, &Vs {12 | 13}, &o {&n 14, &s 17}, &O {{&n 15}}, &x 16}
 S KLS ::= {a | b}
 """
 
@@ -195,9 +195,11 @@ def test_a_field_an_object_leaves_out_has_its_default_there():
         ("&o.&n", (7, 14)),
         ("&O.&n", (8, 9, 15)),
         ("&x", (16,)),  # OPTIONAL without one: the row has no cell there
+        ("&o.&s", (17,)),  # nor where it is the linked object that has none
     ):
         body = f"T ::= SEQUENCE {{ id KLS.&id ({{S}}), x KLS.{field} ({{S}}{{@id}}) }}"
-        assert _component(_DEFAULTS + body).table_values == cells, field
+        kind = _component(_DEFAULTS + body)
+        assert kind.table_values == kind.table_relation.table.column(field) == cells, field
     kind = _component(_DEFAULTS + "T ::= SEQUENCE { id KLS.&id ({S}), x KLS.&T ({S}{@id}) }")
     assert [row["&T"].name for row in kind.table.rows] == ["BOOLEAN", "INTEGER"]
     for field, cells in (

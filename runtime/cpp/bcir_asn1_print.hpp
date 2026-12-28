@@ -41,10 +41,9 @@ class Printer {
     out += "::= BEGIN\n\n";
     if (mod.has_exports) {
       out += "EXPORTS ";
-      symbols(out, mod.exports, [&](const S &name) {
-        return std::any_of(mod.exported_templates.begin(), mod.exported_templates.end(),
-                           [&](const S &one) { return one == name; });
-      });
+      const std::pmr::unordered_set<std::string_view> templates(mod.exported_templates.begin(),
+                                                                mod.exported_templates.end(), 0, m_);
+      symbols(out, mod.exports, [&](const S &name) { return templates.count(name) != 0; });
       out += ";\n";
     } else if (!mod.imports.empty()) {
       out += "EXPORTS ALL;\n";
@@ -55,9 +54,9 @@ class Printer {
       for (Node *g : mod.imports) {
         if (!first) out += "\n    ";
         first = false;
-        symbols(out, g->ss, [&](const S &name) {
-          return std::any_of(g->xs.begin(), g->xs.end(), [&](const Node *one) { return one->a == name; });
-        });
+        std::pmr::unordered_set<std::string_view> templates(m_);
+        for (const Node *one : g->xs) templates.insert(one->a);
+        symbols(out, g->ss, [&](const S &name) { return templates.count(name) != 0; });
         out += " FROM ";
         out += g->a;
         if (g->p) {

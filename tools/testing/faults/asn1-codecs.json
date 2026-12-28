@@ -1,0 +1,264 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_codecs:_CC",
+  "bcir.tests.test_asn1_codecs:test_each_kind_of_wrong_c_is_found",
+  "bcir.tests.test_asn1_codecs:test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+  "bcir.tests.test_asn1_codecs:test_what_c_reads_otherwise_than_the_oracle_is_known",
+  "bcir.tests.test_asn1_codecs:test_lengths_that_ber_allows_are_other_octets_of_the_same_value",
+  "bcir.tests.test_asn1_codecs:test_the_spellings_a_peer_may_choose_are_read_and_c_that_does_not_read_them_is_found",
+  "bcir.tests.test_asn1_codecs:test_a_protocol_of_which_nothing_is_held_is_a_finding",
+  "bcir.tests.test_asn1_codecs:test_the_command_line_says_what_was_held",
+  "bcir.tests.test_asn1_codecs:test_every_protocol_whose_modules_compile_is_held",
+  "bcir.tests.test_asn1_codecs:test_ci_holds_the_c_of_every_protocol"
+ ],
+ "faults": [
+  {
+   "label": "TC1 what C answers not compared",
+   "expects": "test_each_kind_of_wrong_c_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "        if got != answer and not (answer == \"ERR\" and got.startswith(\"ERR \")):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TC2 a cut refused by any status",
+   "expects": "test_each_kind_of_wrong_c_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "                if answer == \"ERR\" and how in (\"cut\", \"more\"):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "TC3 a value read into memory of zeros",
+   "expects": "test_each_kind_of_wrong_c_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "memset(value, 0xA5, TYPES[i].size);",
+   "new": "memset(value, 0, TYPES[i].size);"
+  },
+  {
+   "label": "TC4 the open types that C reads as values not counted",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "        opened = TYPES[i].opened(value);\n",
+   "new": "        opened = 0; (void)TYPES[i].opened;\n"
+  },
+  {
+   "label": "TC5 C that does not compile not said to",
+   "expects": "test_each_kind_of_wrong_c_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "        if built.returncode != 0:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TC6 C that ends early taken for an answer",
+   "expects": "test_each_kind_of_wrong_c_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "    if run.returncode != 0 or len(replies) != len(asked.lines):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TC7 a value that C reads and does not write taken for one that it writes",
+   "expects": "test_each_kind_of_wrong_c_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "if (st != 0) printf(\"UNWRITABLE \");\n",
+   "new": ";\n"
+  },
+  {
+   "label": "TC8 a NULL's codec looked for",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "            if getattr(resolve(kind), \"universal\", None) == Universal.NULL:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TC9 the constraints of a value read by BER not asked",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "    if writes == \"der\" and any(_LATER not in found for found in violations(kind, value)):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TC10 a later version's enumerator taken for a violation",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "any(_LATER not in found for found in violations(kind, value))",
+   "new": "violations(kind, value)"
+  },
+  {
+   "label": "TC11 a number past its C type taken for one that C reads",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "    if not _fits(c, held):\n        return f\"ERR {_LIMIT}\"\n",
+   "new": ""
+  },
+  {
+   "label": "TC12 an addition of a later version taken for DER",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "    if reading == \"der\" and again != data:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TC13 what BER has and DER has not taken for refused",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "        return f\"UNWRITABLE ERR {_VALUE}\"\n",
+   "new": "        return \"ERR\"\n"
+  },
+  {
+   "label": "TC14 an open type that was read written from its octets",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "    typed = _typed(c, held)\n",
+   "new": "    typed = held\n"
+  },
+  {
+   "label": "TC15 no length written as indefinite",
+   "expects": "test_lengths_that_ber_allows_are_other_octets_of_the_same_value",
+   "path": "tools/asn1/codecs.py",
+   "old": "            if rng.random() < 0.4:\n                return tag",
+   "new": "            if False:\n                return tag"
+  },
+  {
+   "label": "TC16 no length written in more octets than it needs",
+   "expects": "test_lengths_that_ber_allows_are_other_octets_of_the_same_value",
+   "path": "tools/asn1/codecs.py",
+   "old": "        if rng.random() < 0.4:\n            octets",
+   "new": "        if False:\n            octets"
+  },
+  {
+   "label": "TC17 no other spelling read",
+   "expects": "test_lengths_that_ber_allows_are_other_octets_of_the_same_value",
+   "path": "tools/asn1/codecs.py",
+   "old": "        if other != want:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TC18 no spelling asked of a sender of BASIC-PER",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "Sender(self.writes, rng, LEFT | BEYOND)",
+   "new": "Sender(self.writes, rng)"
+  },
+  {
+   "label": "TC19 a message of BASIC-PER read by the canonical rules alone",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "(\"decode_basic\", \"decode\")",
+   "new": "(\"decode\", \"decode\")"
+  },
+  {
+   "label": "TC20 BER read by the decoder of DER",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "(\"decode\", \"decode_der\") if",
+   "new": "(\"decode_der\", \"decode_der\") if"
+  },
+  {
+   "label": "TC21 the decoder of the canonical form asked nothing",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "            for op, reading in ((\"d \", self.rule), (\"d!\", self.writes)):\n",
+   "new": "            for op, reading in ((\"d \", self.rule),):\n"
+  },
+  {
+   "label": "TC22 C that keeps the text of a time as a peer spelled it",
+   "expects": "test_the_spellings_a_peer_may_choose_are_read_and_c_that_does_not_read_them_is_found",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        f\"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\\n  if (st != P_OK) return st;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "TC23 nothing held taken for nothing found",
+   "expects": "test_a_protocol_of_which_nothing_is_held_is_a_finding",
+   "path": "tools/asn1/codecs.py",
+   "old": "    if not row.findings and not (row.values and row.damaged):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TC24 a type without a C type passed over",
+   "expects": "test_a_protocol_of_which_nothing_is_held_is_a_finding",
+   "path": "tools/asn1/codecs.py",
+   "old": "                row.findings.append(f\"{root}: no codec: {exc}\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "TC25 a refusal of the emitter's or of the compiler's a traceback",
+   "expects": "test_a_protocol_of_which_nothing_is_held_is_a_finding",
+   "path": "tools/asn1/codecs.py",
+   "old": "    except (Asn1Error, OSError, subprocess.TimeoutExpired) as exc:\n",
+   "new": "    except subprocess.TimeoutExpired as exc:\n"
+  },
+  {
+   "label": "TC26 a finding that the exit code does not say",
+   "expects": "test_the_command_line_says_what_was_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "    return 1 if findings else 0\n",
+   "new": "    return 0\n"
+  },
+  {
+   "label": "TC27 no compiler and an exit code of success",
+   "expects": "test_the_command_line_says_what_was_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "no C compiler {args.cc}\")\n        return 2\n",
+   "new": "no C compiler {args.cc}\")\n        return 0\n"
+  },
+  {
+   "label": "TC28 no sources and an exit code of success",
+   "expects": "test_the_command_line_says_what_was_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "UNAVAILABLE {exc}\")\n        return 2\n",
+   "new": "UNAVAILABLE {exc}\")\n        return 0\n"
+  },
+  {
+   "label": "TC29 no value of each type asked for",
+   "expects": "test_the_command_line_says_what_was_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "    if (count := int(text)) < 1:\n",
+   "new": "    if (count := int(text)) < 0:\n"
+  },
+  {
+   "label": "TC30 a protocol left out",
+   "expects": "test_every_protocol_whose_modules_compile_is_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "    \"ts36459\": \"baper\",\n",
+   "new": ""
+  },
+  {
+   "label": "TC31 a rule that no specification names",
+   "expects": "test_every_protocol_whose_modules_compile_is_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "    \"ts36331\": \"buper\",\n",
+   "new": "    \"ts36331\": \"uper\",\n"
+  },
+  {
+   "label": "TC32 CI's check of the generated C over one protocol alone",
+   "expects": "test_ci_holds_the_c_of_every_protocol",
+   "path": ".github/workflows/ci.yml",
+   "old": "tools/asn1/codecs.py --sources build/asn1-sources --jobs 4\n",
+   "new": "tools/asn1/codecs.py --sources build/asn1-sources --only ts36459\n"
+  },
+  {
+   "label": "TC33 CI's sanitized check without its sanitizers",
+   "expects": "test_ci_holds_the_c_of_every_protocol",
+   "path": ".github/workflows/ci.yml",
+   "old": "--jobs 4 --sanitize",
+   "new": "--jobs 4"
+  },
+  {
+   "label": "TC34 CI's sanitized check of no protocol in DER",
+   "expects": "test_ci_holds_the_c_of_every_protocol",
+   "path": ".github/workflows/ci.yml",
+   "old": "--only ts24080 ts25469 ts29078 ts33128 ts36444 ts36455 ts36459\n",
+   "new": "--only ts25469 ts36444 ts36455 ts36459\n"
+  },
+  {
+   "label": "TC35 an open type that C does not tell taken for one the oracle does not",
+   "expects": "test_the_spellings_a_peer_may_choose_are_read_and_c_that_does_not_read_them_is_found",
+   "path": "tools/asn1/codecs.py",
+   "old": "answer.split()[-1] if how == \"whole\" else self._meant(kind, data)",
+   "new": "answer.split()[-1]"
+  }
+ ]
+}

@@ -149,6 +149,27 @@ def check(groups):
         ],
     )
     table("13", ["Source", "Data rows"], [[name, str(n)] for name, n in segment.ROWS.items()])
+    table(
+        "14",
+        ["Additional block", "Records"],
+        [[name, str(n)] for name, n in records.GREEK_ADDITIONS.items()],
+    )
+    table(
+        "14.1",
+        ["Additional block", "Records"],
+        [[name, str(n)] for name, n in records.CYRILLIC_ADDITIONS.items()],
+    )
+    for section, additions in (
+        ("14.2", records.ARMENIAN_ADDITIONS),
+        ("14.3", records.GEORGIAN_ADDITIONS),
+        ("14.4", records.HEBREW_ADDITIONS),
+        ("14.5", records.ARABIC_ADDITIONS),
+    ):
+        table(
+            section,
+            ["Additional block", "Records"],
+            [[name, str(n)] for name, n in additions.items()],
+        )
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 

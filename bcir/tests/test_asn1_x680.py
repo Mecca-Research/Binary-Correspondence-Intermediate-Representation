@@ -362,6 +362,9 @@ def test_what_a_permitted_alphabet_and_a_contained_subtype_keep():
     kind = _module('Ab ::= IA5String (FROM ("ab"))\nT ::= IA5String (FROM (Ab))').types["T"]
     assert str(kind.constraint) == '(FROM ("ab"))', kind.constraint
     assert per.encode_per(kind, "abababab").hex() == "0855", kind.constraint
+    # and of the sizes that one gives, those from zero up (51.5.3): 0 to 2 here, in two bits
+    kind = _module("N ::= INTEGER (-1..2)\nT ::= OCTET STRING (SIZE (N))").types["T"]
+    assert per.encode_per(kind, b"\xab").hex() == "6ac0", kind.constraint
 
 
 #: X.683's templates, one for each kind of dummy, and a class with an object of it.

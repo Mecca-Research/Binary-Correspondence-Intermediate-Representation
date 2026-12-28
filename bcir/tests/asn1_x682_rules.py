@@ -663,6 +663,8 @@ USER = (
             ("{a | b}", "expected a type, found '{'"),
             ("INTEGER BOOLEAN", "expected '}', found 'BOOLEAN'"),
             ("INTEGER,", "expected a type, found '}'"),
+            ("INTEGER :", "expected a value, found '}'"),
+            ("KLT : , S", "expected a value, found ','"),
             (", INTEGER", "expected a type, found ','"),
         )
     ),

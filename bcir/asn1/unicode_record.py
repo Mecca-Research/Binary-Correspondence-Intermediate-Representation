@@ -108,6 +108,8 @@ RECORD = Sequence(
     "UnicodeCharacterRecord",
 )
 _TABLE = SequenceOf(RECORD, ROOT, Size(ValueRange(1, MAX_RECORDS)))
+PAGES = "UnicodeRecordPages"
+_PAGES = SequenceOf(_TABLE, PAGES, Size(ValueRange(2, 2)))
 # Append-only. Older UnicodeRecords retain their tags, encodings and constraints.
 _Digest = Primitive(Universal.OCTET_STRING, "Digest", Size(ValueRange(32, 32)))
 _QueryCodes = Primitive(Universal.OCTET_STRING, "QueryCodes", Size(ValueRange(2, 8192)))
@@ -210,6 +212,7 @@ MODULE = Module(
             _CASE,
             RECORD,
             _TABLE,
+            _PAGES,
             _Digest,
             _QueryCodes,
             _ScoreBytes,
@@ -324,12 +327,44 @@ def decode_records(raw: bytes, *, strictness: Strictness = Strictness.DER) -> li
     return values
 
 
-def load_records(path: Path, *, records_sha256: str) -> list[dict]:
+def _validate_pages(pages):
+    if len(pages) != 2 or len(pages[0]) != MAX_RECORDS:
+        raise Asn1Error("expected two tables with a full first page")
+    for page in pages:
+        _validate(page)
+    if pages[0][-1]["codePoint"] >= pages[1][0]["codePoint"]:
+        raise Asn1Error("overlapping Unicode record pages")
+
+
+def encode_catalog(values: list[dict]) -> bytes:
+    """Use the original table whenever possible. One byte budget covers both pages."""
+    if len(values) <= MAX_RECORDS:
+        return encode_records(values)
+    pages = [values[:MAX_RECORDS], values[MAX_RECORDS:]]
+    _validate_pages(pages)
+    raw = MODULE.encode(PAGES, pages)
+    if len(raw) > MAX_BYTES:
+        raise Asn1Error("Unicode catalog byte limit")
+    return raw
+
+
+def decode_catalog(raw: bytes, *, paged: bool) -> list[dict]:
+    """The trusted profile selects the root. Never retry a failed decode as another type."""
+    if not paged:
+        return decode_records(raw)
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
+        raise Asn1Error("Unicode catalog byte limit")
+    pages = MODULE.decode(PAGES, raw, strictness=Strictness.DER)
+    _validate_pages(pages)
+    return pages[0] + pages[1]
+
+
+def load_records(path: Path, *, records_sha256: str, paged: bool = False) -> list[dict]:
     with path.open("rb") as stream:
         raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES or hashlib.sha256(raw).hexdigest() != records_sha256:
         raise Asn1Error("wrong Unicode record digest or length")
-    return decode_records(raw)
+    return decode_catalog(raw, paged=paged)
 
 
 # SLM-4. Wire validation is intentionally independent of service policy.
