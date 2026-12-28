@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "nko-notices"
+  ],
+  "faults": [
+    {
+      "expects": "nko-notices",
+      "label": "split after comma instead of exclamation",
+      "new": "(?<=\\xdf\\xb8)",
+      "old": "(?<=\\xdf\\xb9)",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "nko-notices",
+      "label": "drop high tones",
+      "new": "yield word.replace(\"\u07eb\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "nko-notices",
+      "label": "equate NKo and ASCII digits",
+      "new": "yield word.replace(\"\u07c1\", \"1\").replace(\"\u07c2\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

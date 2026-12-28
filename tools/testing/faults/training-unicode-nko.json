@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "nko"
+  ],
+  "faults": [
+    {
+      "expects": "nko",
+      "label": "shift the NKo block ordinal",
+      "new": "(17,), NKO_ADDITIONS",
+      "old": "(16,), NKO_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "nko",
+      "label": "block joining across the dantayalan",
+      "new": "if kind == \"T\" and ord(text[i]) != 0x7FD:",
+      "old": "if kind == \"T\":",
+      "path": "training/tools/unicode/rtl.py"
+    },
+    {
+      "expects": "nko",
+      "label": "detach the high tone in RTL display",
+      "new": "points[visual[i]] in self.marks and points[visual[i]] != 0x7EB",
+      "old": "points[visual[i]] in self.marks",
+      "path": "training/tools/unicode/rtl.py"
+    },
+    {
+      "expects": "nko",
+      "label": "reject a strong R label start",
+      "new": "if classes[0] not in (\"L\", \"AL\"):",
+      "old": "if classes[0] not in (\"L\", \"R\", \"AL\"):",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    }
+  ]
+}

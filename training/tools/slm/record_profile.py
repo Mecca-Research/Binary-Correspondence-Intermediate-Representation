@@ -30,6 +30,9 @@ from bcir.hosted.training.unicode_profiles import (
     GEORGIAN,
     HEBREW,
     ARABIC,
+    SYRIAC,
+    THAANA,
+    NKO,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

@@ -129,6 +129,7 @@ def check_notices(directory, generation, sample, questions):
                 continue
             c = result.citation
             cap = caps[source]
+            require(cap.raw.count(anchor.encode()) == 1, "non-unique notice anchor")
             require(
                 result.status == "passage"
                 and c is not None

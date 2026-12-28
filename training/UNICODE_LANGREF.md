@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Arabic
+# Unicode database reference — UC-1a through UC-9 NKo
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1284,6 +1284,91 @@ wrap lines or rewrite NFC source text into presentation forms.
 See the [replay notes](tools/slm/UC9_HEBREW_ARABIC.md) for the two
 native builds and seven-generation experiment.
 
+## 14.6 UC-9 Syriac
+
+| Additional block | Records |
+|---|---:|
+| Syriac | 77 |
+| Syriac Supplement | 11 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-v1` for
+`g-196fe5442220e7fd`. All 88 additions have primary script Syrc. U+070E,
+U+074B–U+074C and U+086B–U+086F remain unassigned. The two tables hold
+4,096 and 1,057 rows in global scalar order. The complete DER file takes
+686,662 bytes.
+
+[Unicode 17 §9.3](https://www.unicode.org/versions/Unicode17.0.0/core-spec/chapter-9/)
+defines three extra contexts for word-final Alaph. In logical order,
+`security.display.forms` skips transparent scalars and tests for end of
+text or a non-joining boundary after Alaph. A preceding left connection
+gives `final-joining` (S1). A preceding right-joining letter gives
+`final-nonjoining` (S2) unless its joining group is Dalath Rish, which
+gives `final-dalath-rish` (S3). Initial and standalone Alaph stay isolated.
+These are default contexts. Font substitution and language-specific
+overrides such as Christian Palestinian Aramaic remain outside the API.
+
+The [Syriac comparison](tools/slm/UC9_SYRIAC.md) keeps the seven prior
+profiles and tests literal names, combining marks and logical byte spans.
+The identifier policy continues to reject restricted Syriac identifiers.
+
+## 14.7 UC-9 Thaana
+
+| Additional block | Records |
+|---|---:|
+| Thaana | 50 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-v1`
+for `g-d8a3d1194d92af72`. U+0780–U+07B1 have script Thaa. The remaining
+14 positions through U+07BF are unassigned. The catalog contains 5,203
+records in global scalar order. Its two DER tables hold 4,096 and 1,107
+rows in 692,229 bytes total.
+
+The 39 letters are non-joining with bidi class AL. U+07A6–U+07AF are
+dependent vowels and U+07B0 is sukun. These eleven nonspacing marks
+have canonical combining class zero, bidi class NSM and grapheme break
+class Extend. UAX #29 GB9 keeps the mark with the preceding letter.
+In `ހައް` the graphemes span UTF-8 bytes [0, 4) and [4, 8). The RTL
+display puts the second grapheme first and keeps each base before its
+mark. The original text, normalization origins and citations stay in
+logical order. Adjacent marks remain in input order under NFC.
+
+A leading mark has its own grapheme before a letter and cannot begin an
+identifier or DNS label. The strict IDNA conversion of `ދިވެހި.mv` is
+`xn--hqbpi0jcw.mv`. The [Thaana study](tools/slm/UC9_THAANA.md) checks
+literal vowel length and sukun in two revisions of captured notices.
+
+## 14.8 UC-9 NKo
+
+| Additional block | Records |
+|---|---:|
+| NKo | 62 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-v1`
+for `g-9b746060ac783b17`. The NKo block is U+07C0–U+07FF. The script
+code is Nkoo. U+07FB and U+07FC are unassigned. The catalog has 5,265
+records in global scalar order. The two DER tables contain 4,096 and
+1,169 records in 699,064 bytes total.
+
+The ten decimal digits U+07C0–U+07C9 have bidi class R. A run of digits
+forms one word with one grapheme per digit. Display reverses the run
+and carries each two-byte span along with its digit. Lookup, numeric
+values and citations use logical order. The [NKo notices](tools/unicode/nko_notices.py)
+reject both reversed digits and substitutions with ASCII digits.
+
+The 33 letters U+07CA–U+07EA are dual joining. The ten nonspacing signs
+U+07EB–U+07F3 and U+07FD are transparent to joining and attach under
+GB9. U+07FA LAJANYALAN joins across letters. U+200C breaks joining.
+In the source sequence U+07DE U+07EB U+07F2 U+07CF, NFC places the
+nasalization mark (class 220) before the high tone (class 230). The
+normalized scalars point back to bytes [0, 2), [4, 6), [2, 4), [6, 8).
+RTL display of the original moves the second grapheme to the front while
+preserving the first grapheme's source order.
+
+Strict IDNA converts `ߒߞߏ.example` to `xn--qsbf0b.example`. ContextJ permits
+U+200C between U+07DE and U+07CA. It rejects U+200D there. Identifier
+policy is separate and rejects this restricted script. The
+[NKo study](tools/slm/UC9_NKO.md) checks both revisions of each capture.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1358,5 +1443,11 @@ table pins and category projection replay. Use trusted local inputs.
 | hebrew | All Hebrew rows, mixed-script skeletons, reordering, original spans and earlier pins |
 | arabic | Eight blocks, joining controls, supplementary scalars, DER partition invariants, lookup and replay |
 | hebrew-arabic-notices | RTL delimiters, canonical equivalents, quoted order, denials and literal citations |
+| syriac | Two assigned ranges, earlier pins, Alaph and Dalath Rish, joining controls, display origins, policies and DER pages |
+| syriac-notices | Timetable revisions, native stops, canonical marks, ambiguity, scoped denials and byte citations |
+| thaana | All assigned letters and signs, grapheme and UTF-8 splits, display origins, IDNA, feature pins and DER pages |
+| thaana-notices | Literal vowel length and sukun, changed facts, disambiguation, denied access and cited byte ranges |
+| nko | All assigned scalars, digit values and order, tone origins, joining, UTF-8 splits, IDNA, feature pins and DER pages |
+| nko-notices | Tone order, punctuation, literal digits, ambiguity, changed facts, access denials and cited bytes |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |
