@@ -289,6 +289,13 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: a DURATION is at its DEFAULT in each of its notations** (`bcir/asn1/schema.py`,
+  `bcir/tests/test_asn1_one_value.py`).
+  - `P0Y1M` and `P1M` are one value, which is encoded in one way (X.690 11.9.1, X.691 32.6.3, X.696 29.4.4). The oracle
+    compared the notations. With `v DURATION DEFAULT "P1M"` it sent the value `P0Y1M` by DER, PER, OER and
+    CANONICAL-JER, in DER as `80 02 31 4d`, and its own readers refused that as a DEFAULT that is there.
+  - **Faults.** `one-value.json` SA32, RED.
+
 - **2026-12-28 — IF-4: a peer's count or index of any length is refused as any other**
   (`bcir/asn1/{per,per_time,oer,schema}.py`; `test_asn1_per_value_model.py`, `test_asn1_time_types.py`,
   `test_asn1_x696.py`).

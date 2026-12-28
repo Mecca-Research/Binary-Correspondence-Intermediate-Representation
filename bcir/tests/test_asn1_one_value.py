@@ -455,6 +455,33 @@ def test_a_value_is_its_default_whichever_way_it_is_written_down():
     _held([(_PLACES[0], row) for row in _DEFAULTS])
 
 
+def test_a_duration_is_its_default_in_each_of_its_notations():
+    """X.680 38.3.6 has a comma for the stop, and zero elements in front of the last one, of the value that has neither in
+    X.690 11.9.1. Each rule that leaves out a DEFAULT is asked, those of text among them, for a component of the root and
+    for an addition, which BASIC-JER leaves out too; and each canonical one for a DEFAULT that is there all the same."""
+    text = "S ::= SEQUENCE {{ v DURATION {0}, z BOOLEAN }} A ::= SEQUENCE {{ z BOOLEAN, ..., v DURATION {0} }}"
+    own, twin = (_types(text.format(how)) for how in ('DEFAULT "PT0H0,50S"', "OPTIONAL"))
+    octets = {"S": ("30038101ff", "40", "40", "00ff"), "A": ("30038001ff", "40", "40", "00ff")}
+    rows = [(r, *row) for r in "SA" for row in zip(_CANONICAL, map(bytes.fromhex, octets[r]))]
+    rows += [(root, "xer", b"<SEQUENCE><z><true/></z></SEQUENCE>") for root in "SA"]
+    rows += [
+        (root, rule, b'{"z":true}') for root, rule in (("S", "cjer"), ("A", "cjer"), ("A", "jer"))
+    ]
+    for root, rule, absent in rows:
+        kind, other = own[root], twin[root]
+        for text in ("PT0.50S", "PT0,50S", "PT0H0.50S", "P0Y0M0DT0H0M0,50S"):
+            assert tool.encode(kind, {"v": text, "z": True}, rule) == absent, (root, rule, text)
+        back = tool.decode(kind, absent, rule)
+        assert tool.encode(kind, back, rule) == absent, (root, rule, back)
+        there = tool.encode(other, {"v": "PT0.50S", "z": True}, rule)
+        assert refuses(kind, there, rule) == (rule not in ("jer", "xer")), (root, rule, there)
+        for text in ("PT0.5S", "PT0.500S", "PT0.50M", "PT0S", "PT1M0.50S"):
+            where, value = (root, rule, text), {"v": text, "z": True}
+            said = tool.encode(kind, value, rule)
+            assert absent != said == tool.encode(other, value, rule), (*where, said)
+            assert tool.decode(kind, said, rule) == value, (*where, said)
+
+
 def test_an_addition_at_its_default_is_not_there_either():
     """X.690 11.5, X.691 19.5, 19.7 and 19.9, X.696 31.9: alone, and in a version bracket."""
     every = 1 if _THOROUGH else 3
