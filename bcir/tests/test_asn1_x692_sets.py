@@ -282,6 +282,8 @@ def test_the_canonical_rules_of_x690_clause_9():
         for text, part in row.unread:
             said = _taken(codec, bytes.fromhex(text))
             assert isinstance(said, str) and part in said, (row.clause, row.types, text[:80], said)
+        for text, value in row.later:
+            assert codec.decode(bytes.fromhex(text)) == value, (row.clause, row.types, text[:80])
         for value, part in row.unwritten:
             try:
                 said = codec.encode(value).hex()

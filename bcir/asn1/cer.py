@@ -13,7 +13,7 @@ its encoding by CER for its value, as in each other rule of BCIR's."""
 from __future__ import annotations
 
 from .codec import Strictness
-from .der import _STRING_TAGS, require_der
+from .der import _STRING_TAGS, der_violations
 from .length import encode_length
 from .pdv import external_violation
 from .schema import (
@@ -192,15 +192,21 @@ def hold_lengths(tlv: Tlv) -> None:
 
 
 def _of_no_type(tlv: Tlv) -> Tlv:
-    """DER's tree of what no type is known for: an addition of a later version. The tags say what is a string."""
+    """DER's tree of what no type is known for: an addition of a later version, or an open type's value. It is held to
+    what its tags say of clauses 9 and 11."""
+    plain = _untold(tlv)
+    bad = der_violations(plain, schema=True)
+    if bad:
+        raise Asn1Error(f"{tlv.tag}, of which no type is known: {bad[0]}", bad[0].offset)
+    return plain
+
+
+def _untold(tlv: Tlv) -> Tlv:
     if tlv.tag.is_universal and tlv.tag.number in _STRING_TAGS:
         return _in_one(tlv, tlv.tag.number)
-    children = [_of_no_type(child) for child in tlv.children]
-    if tlv.tag.is_universal and tlv.tag.number == Universal.SET:
-        if set_of_order_break(map(octets, tlv.children)) is None:
-            children = _sorted_set_of(
-                children
-            )  # otherwise those of a SET, whose order its type gives
+    children = [_untold(child) for child in tlv.children]
+    if tlv.tag.number == Universal.SET:
+        children = _sorted_set_of(children)  # the type gives those of a SET their order (9.3)
     return Tlv(tlv.tag, tlv.content, children, offset=tlv.offset)
 
 
@@ -213,6 +219,7 @@ def _plain(kind, tlv: Tlv) -> Tlv:
     elif isinstance(kind, Primitive):
         tlv = _in_one(tlv, kind.universal)
     elif isinstance(kind, OpenType):
+        _of_no_type(tlv)
         tlv = Tlv(_OCTETS, octets(tlv))
     elif isinstance(kind, Choice):
         alt = next((alt for alt in kind.alternatives if _matches_any(tlv, alt)), None)
@@ -282,9 +289,7 @@ def _bare(kind, value):
 
 def value_of(kind, tlv: Tlv):
     """The value of an encoding whose lengths `hold_lengths` has seen, with the octets of CER where it contains another."""
-    plain = _plain(kind, tlv)
-    require_der(plain, schema=True)
-    return _bare(kind, kind.decode(plain, strictness=Strictness.DER))
+    return _bare(kind, kind.decode(_plain(kind, tlv), strictness=Strictness.DER))
 
 
 def _of_octets(kind, data: bytes):

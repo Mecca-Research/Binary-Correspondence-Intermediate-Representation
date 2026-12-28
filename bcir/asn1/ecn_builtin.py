@@ -780,9 +780,6 @@ class PerList(_Opened, Repetition):
             low, high = lower, upper
             if per._size_extension_bit(writer, self.kind, len(items), extensible):
                 low, high = 0, None
-            if low == high and high < per._64K:
-                emit(writer, 0, len(items))
-                return
             per._encode_length_and_payload(
                 writer, len(items), low, high, lambda start, stop: emit(writer, start, stop)
             )
@@ -803,11 +800,8 @@ class PerList(_Opened, Repetition):
                 value, reader.pos = run.element(self.op, reader.pos, end)
                 out.append(value)
 
-        if lower == upper and upper < per._64K:
-            consume(upper)
-        else:
-            per._decode_length_and_payload(reader, lower, upper, consume)
-            per._size_verdict(self.kind, len(out), extended, "component(s)")
+        per._decode_length_and_payload(reader, lower, upper, consume)
+        per._size_verdict(self.kind, len(out), extended, "component(s)")
         return out, reader.pos
 
 
