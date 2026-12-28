@@ -115,7 +115,7 @@ def test_a_certificate_naming_a_generated_codec_replays():
 def test_a_realization_read_back_is_refused_when_its_version_or_kind_is_not_this_ones():
     codec = generated(_types(), ["Request"], "DER")
     assert from_dict(json.loads(json.dumps(codec.as_dict()))) == codec
-    for change in ({"version": 2}, {"kind": "plan"}):
+    for change in ({"version": 1}, {"kind": "plan"}):
         try:
             from_dict({**codec.as_dict(), **change})
         except Asn1Error:

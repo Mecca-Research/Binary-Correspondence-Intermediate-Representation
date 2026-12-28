@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 
+from bcir.asn1.constraints import OfType
 from bcir.asn1.schema import (
     DER,
     Choice,
@@ -115,8 +116,8 @@ has HAS ::= { &fix up, &V [8] Half }"""
 _KEYS = ("UTF8String", "IA5String", "ENUMERATED { red, green }", "NumericString")
 #: What a string is encoded by that contains a value: the rule of the string itself, DER, or CANONICAL-JER.
 _WITHIN = ("", "", " ENCODED BY {2 1 1}", " ENCODED BY {2 1 7}")
-#: Open types, of a type that the component beside them tells, before it or after it, one of them by two names; and what
-#: `{more}` is.
+#: Open types, of a type that the component beside them tells, before it or after it, one of them by two names, or that a
+#: constraint on them names (X.680 51.6), also where the table beside it has no such row; and what `{more}` is.
 _TOLD = """CL ::= CLASS {{ &id INTEGER, &V }} WITH SYNTAX {{ ID &id IS &V }}
 S CL ::= {{ {{ID 1 IS Pair}} | {{ID 2 IS {more}}} | {{ID 3 IS Either}} | {{ID 4 IS Level}} | {{ID 5 IS REAL}} | {{ID 4 IS Grade}} }}
 Grade ::= Level
@@ -125,6 +126,10 @@ Asked ::= SET {{ v [2] EXPLICIT CL.&V ({{S}}{{@i}}), i [1] CL.&id ({{S}}) }}
 HOLDS ::= TYPE-IDENTIFIER
 O HOLDS ::= {{ {{Pair IDENTIFIED BY {{1 2 3}}}} | {{UTF8String IDENTIFIED BY {{1 2 4}}}} }}
 One ::= INSTANCE OF HOLDS ({{O}})
+Said ::= SEQUENCE {{ s CL.&V ({more}), t [5] CL.&V (Grade) OPTIONAL, u SET OF CL.&V ([4] Either) }}
+Alone ::= CL.&V (Grade)
+X CL ::= {{ S, ... }}
+Else ::= SEQUENCE {{ i CL.&id ({{X}}), v CL.&V ({{X}}{{@i}}) (Level) }}
 """
 
 
@@ -139,7 +144,7 @@ class _Draw:
 
     def leaf(self):
         if self.told and self.r.random() < 0.1:
-            name = self.r.choice(("Told", "Asked", "One"))
+            name = self.r.choice(("Told", "Asked", "One", "Said", "Alone", "Else", "CL.&V (Pair)"))
             return (lambda _version: name), None
         grows = self.every and self.r.random() < 0.15
         notation, default = _GROWS if grows else self.r.choice(_LEAVES)
@@ -271,9 +276,11 @@ def later_version(text: str) -> str:
 
 def told_type(kind: OpenType, beside: dict):
     """The type that the components `beside` an open type tell it (X.682 10.19), and the type reference that each of the
-    selected objects has it by (X.681 14.12)."""
+    selected objects has it by (X.681 14.12); or, where they select none, what a type constraint says (X.680 51.6)."""
     pairs = [(field, beside[path[0]]) for field, path in zip(kind.governing_fields, kind.governing)]
-    rows = kind.table.select(pairs)
+    rows = kind.table.select(pairs) if pairs else ()
+    if not rows and isinstance(kind.constraint, OfType):
+        return kind.constraint.type, [kind.constraint.reference]
     (told,) = {id(row[kind.field]): row[kind.field] for row in rows}.values()
     return told, [row.names[kind.field] for row in rows]
 
@@ -284,6 +291,8 @@ def known(kind, value, leaf=lambda _kind, value: value):
     does. What has no parts is as `leaf` has it of its type and itself, and an alternative that `kind` does not name stays
     as it is."""
     kind = resolve(kind)
+    if isinstance(kind, OpenType) and isinstance(value, Contained) and not kind.governing:
+        return Contained(known(told_type(kind, {})[0], value.value, leaf))
     if isinstance(kind, Primitive) and isinstance(value, Contained):
         if kind.encoded_by is not None:
             return string_octets(kind, value, DER)

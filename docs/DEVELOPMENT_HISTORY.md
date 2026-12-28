@@ -308,10 +308,9 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - The two peers, written from the clauses alone, relay such parts over random types in two versions and refuse what is
     near to one as the rails do. pycrate 0.8.1 reads each JER text of the rows by the earlier version and writes it
     again, but for an item, and OTP 25 reads the items. GSER has the rows and the grammar of RFC 3641 alone.
-  - **Faults.** `asn1-later.json` (LV53 to LV96), `asn1-x697.json` (JR-137 to JR-143), `asn1-x697-plan.json` (JP-41,
-    JP-42), and those that were anchored anew, all RED. XR-160 and XR-161 of `asn1-x693.json` were of the refusal, and
+  - **Faults.** `asn1-later.json` (LV53 to LV99), `asn1-x697.json` (JR-140 to JR-146), `asn1-x697-plan.json` (JP-42,
+    JP-43), and those that were anchored anew, all RED. XR-160 and XR-161 of `asn1-x693.json` were of the refusal, and
     went with it.
-
 - **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by PER, OER and
   BER** (`bcir/asn1/{schema,per,oer,admit}.py`; `test_asn1_later_versions.py`, `tools/asn1/codecs.py`).
   - X.680 6 lets no decoder signal an error at an alternative or an item of a later version, and lets a relay send it on
@@ -334,7 +333,6 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - The generated C has no value for one, and its answer stays `E_LIMIT`.
   - **Faults.** `asn1-later.json` (52), `asn1-codecs.json` (TC36 to TC45), `cms.json` (CM-13, CM-14, CE-4), and those that
     were anchored anew, all RED.
-
 - **2026-12-28 — IF-4: an open type that is all of an untagged CHOICE is read where the CHOICE is**
   (`bcir/asn1/schema.py`; `test_asn1_x682_codecs.py`).
   - An untagged open type may be the one alternative of a CHOICE (X.681 14.2 b), and as a component such a CHOICE begins
@@ -342,7 +340,6 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     `3006020101020105` of `SEQUENCE { a INTEGER, b CHOICE { x K.&T } }`. PER refused the type, since it asked for the
     place among the tags of an alternative that is alone.
   - **Faults.** `asn1-x682-values.json` (TV-103, TV-104), all RED.
-
 - **2026-12-28 — IF-4: BASIC-PER writes again what it has read beside an addition that is absent**
   (`bcir/asn1/schema.py`; `test_asn1_per_basic.py`, `test_asn1_oer.py`).
   - Where a mandatory addition is absent, so are those after it, and with that of a version bracket the bracket (X.680
@@ -354,7 +351,6 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - Row BK7 of `asn1-ext.json` found nothing any more since CXER leaves such a member out (`e7519541`): what its test
     read back had none. The test has a value with one now, for each encoder and for each decoder that may be sent one.
   - **Faults.** `default-once.json` (DO8), `asn1-ext.json` (BK7), `asn1-extension-additions.json` (EA-4), all RED.
-
 - **2026-12-28 — IF-21: a signer named by its key identifier is verified** (`bcir/cms/signed.py`; `test_cms.py`,
   `tools/cms/interop.py`).
   - In a SignerInfo a key identifier is a `[0]`, as the signed attributes are (RFC 5652 5.3), and the reader took the first
@@ -362,7 +358,53 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     what `openssl cms -sign -keyid` writes among them. They are read behind the digest algorithm now, where they stand.
   - Neither the tests nor the gate over OpenSSL had such a signer. Both have.
   - **Faults.** `cms.json` (CM-12), RED.
-
+- **2026-12-28 — IF-4: each version of a type writes named bits in JSON as the others do**
+  (`bcir/asn1/{constraints,schema,jer,jer_plan}.py`; `asn1_x697_rows.py`, `test_asn1_x697.py`).
+  - CANONICAL-JER had named bits in the sizes that PER has of them. Of a SIZE with a marker those are the additions too,
+    which differ from version to version. So the value `{e}`, bit 4, of a type with `SIZE (2..4, ...)` was five bits and
+    in the version with `SIZE (2..4, ..., 9)` nine, and the decoder of each refused the text of the other.
+  - CANONICAL-PER has to do so, and its decoder takes what some version sends. CANONICAL-JER is BCIR's own profile, and
+    JER sees no SIZE with a marker (X.697 7.2.2 g). So the value has the fewest bits that hold it and that the
+    constraints which JER sees allow: five here, by both versions. Where no SIZE has a marker nothing changes.
+  - The descriptor of a JSON plan has the same sizes (`named=`).
+  - **Faults.** `asn1-x697.json` (JR-137 to JR-139) and `asn1-x697-plan.json` (JP-41), all RED.
+- **2026-12-28 — IF-4, IF-6: a certificate is for one schema** (`bcir/asn1/{identity,certified,realization,schema,xer}.py`;
+  `test_certificate_identity.py`).
+  - A certificate says for which schema a rule was chosen, and the record of a generated codec for which one the codec is.
+    Both had a digest of the type's `repr`. That says nothing of the names of numbers and bits, and it names what leads
+    back to a type and does not show it. So a certificate for `SEQUENCE { i INTEGER, n T OPTIONAL }`, which is `T`,
+    held for the type whose `n` is `T (WITH COMPONENTS {..., n ABSENT})` too. And one type had several digests, by the
+    order of its module's lines, for `repr` shows where they enter a circle.
+  - `identity.schema_identity` is one digest for all types that are one and have the same encoding instructions, and
+    another for every other type. A type that leads to no circle has the digest of what it is and of its parts' digests.
+    The parts of a circle are sorted by what they lead to until no sort is split any more, which takes time in proportion
+    to what there is: 0.6 s for the largest message of TS 38.331, with 31,652 parts.
+  - `REALIZATION_VERSION` is 2. A record with a digest of the old kind is refused by its version.
+  - Beside it: a list that gives its items a name was compared by the type reference of the items too, which XER does not
+    show then. `schema.item_identifier` says it once for XER and for the comparison.
+  - **Faults.** `certificate-identity.json` (20) and `asn1-told-types.json` (TY-38), all RED.
+- **2026-12-28 — IF-4, PORT-9: a type constraint tells an open type its type, and what makes two types one**
+  (`bcir/asn1/{schema,constraints,admit,generate,jer,xer,gser,cgen}.py`, `bcir/frontends/asn1/{lower,corpus}.py`,
+  `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp}`; `test_asn1_x682_codecs.py`, `test_asn1_x682_values.py`).
+  - `C.&Type (INTEGER)` restricts an open type to the values of INTEGER (X.680 51.6), and no codec asked it. Each rule
+    refused a value given as such, JER and GSER had no text for one at all, CXER none and BASIC-XER only digits, a
+    transcoder left the octets of the rule it read, and GSER's derived grammar said that no value is ever written. The
+    type of the selected row goes first; where a table tells none, the constraint does, if every value under it is of
+    one type. No type of the 185 modules that compile has such a constraint on an open type.
+  - Two objects that a value selects may have the same type. It was the same if Python found it equal, and that was wrong
+    both ways. A type that several objects have with other encoding instructions was written in the form of the first, so
+    a value had the JSON `"0102"` or `"AQI="` by the order of the objects; it is refused by name now (X.697 13.3.3). And
+    a type that leads back to itself, written in two objects, or a named type and the same written in place, counted as
+    two, so that nothing told the open type its type; so did a list or a string of one module and the same of another.
+    `schema.one_type` compares what types are made of (`made_of`), a component's tag as one over those of its type.
+  - The checker refused octets of OER and PER that a decoder had read, where a row's type and the constraint's have other
+    octets (`INTEGER (0..7)` and `INTEGER`), and took an OCTET STRING for an open type and a SET OF for a SEQUENCE OF,
+    which look alike in Python. Of which type a value is, it asks the tags of its DER.
+  - `OfType.reference` has the type reference that a type constraint names, on both front ends: the element's name in XER
+    (X.681 14.12). The inventory has it too, for `(N)` and `(N (CONSTRAINED BY {}))` read alike.
+  - The comparison is asked while the front end has the DER of a DEFAULT made too, when a type may not be there yet: it
+    tells nothing then. A first form of this slice made a legal module depend on the order of its lines there.
+  - **Faults.** `asn1-told-types.json` (37), all RED.
 - **2026-12-28 — IF-4, PORT-9: a chain of definitions is followed to its end, however long it is**
   (`bcir/asn1/{schema,oer}.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`;
   `asn1_order_gen.py`, `test_asn1_recursion.py`, `test_asn1_x696.py`).

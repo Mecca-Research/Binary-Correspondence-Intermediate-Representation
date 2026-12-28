@@ -711,8 +711,8 @@
    "label": "XR-96 an item by its type where the list names it",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/xer.py",
-   "old": "    if kind.identifier and getattr(",
-   "new": "    if False and getattr("
+   "old": "    if (identifier := item_identifier(kind)) is not None:\n",
+   "new": "    if (identifier := None) is not None:\n"
   },
   {
    "label": "XR-97 an item by its built-in type where the notation has a reference",
@@ -942,8 +942,8 @@
    "label": "XR-129 the value of an open type called as the last object has the type",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/xer.py",
-   "old": "element_name(typed[0], value.references[0], opts.names)",
-   "new": "element_name(typed[0], value.references[-1], opts.names)"
+   "old": "ways_told(kind, value)[0].reference",
+   "new": "ways_told(kind, value)[-1].reference"
   },
   {
    "label": "XR-130 one name read where two objects write a type with two",
@@ -963,7 +963,7 @@
    "label": "XR-132 the octets of a string's contents without the name of their type",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/xer.py",
-   "old": "        name = element_name(of, *references, opts.names)\n",
+   "old": "        name = element_name(of, ways[0].reference, opts.names)\n",
    "new": "        name = xml_type_name(of, opts.names)\n"
   },
   {
@@ -991,15 +991,15 @@
    "label": "XR-136 a decoder not told how what a string contains is written",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/schema.py",
-   "old": "    return _as_string(kind, _made(kind.contains, read(kind.contains, (kind.reference,)), BER))\n",
-   "new": "    return _as_string(kind, _made(kind.contains, read(kind.contains, (None,)), BER))\n"
+   "old": "    way = Told(kind.contains, kind.reference)\n",
+   "new": "    way = Told(kind.contains, None)\n"
   },
   {
    "label": "XR-137 the names that a type has in the objects in no order of theirs",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/schema.py",
-   "old": "    return _one_type(rows, kind.field), tuple(dict.fromkeys(names))\n",
-   "new": "    return _one_type(rows, kind.field), tuple(sorted(dict.fromkeys(names)))\n"
+   "old": "        return tuple(ways.values())\n",
+   "new": "        return tuple(sorted(ways.values(), key=lambda way: way.reference))\n"
   },
   {
    "label": "XR-138 a reference under a constraint as the name of a value",

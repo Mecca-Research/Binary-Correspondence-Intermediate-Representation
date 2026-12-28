@@ -933,6 +933,7 @@ class Inventory {
     elements(constraint, [&](const Con *one) {
       if ((one->k == CK::OfType || one->k == CK::Containing) && one->type) {
         out.push_back('<');
+        said(out, one->reference);
         sub(out, one->type);
         out.push_back('>');
       } else if (one->k == CK::Unmod && one->taken) {
@@ -4731,6 +4732,7 @@ class Lowerer : public Obj {
       Con *made = run_.pool.make<Con>(CK::OfType, m_);
       made->type = target;
       called_as(made, of);
+      made->reference = reference_itself(of);
       parts.push_back(made);
       return parts;
     }

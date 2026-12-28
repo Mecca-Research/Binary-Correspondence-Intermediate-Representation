@@ -8,7 +8,10 @@ same words. `decode_jer` and `decode_bounded` answer alike.
 
 from __future__ import annotations
 
+import itertools
+
 from bcir.asn1.admit import same_value
+from bcir.asn1.codec import BitString
 from bcir.asn1.jer import Array, JerInstructions, JerRules, Name, decode_jer, encode_jer
 from bcir.asn1.jer_bounded import JerBoundedError, JerErrorCode, decode_bounded
 from bcir.asn1.jer_plan import compile_plan
@@ -270,6 +273,35 @@ def _by(rules: JerRules, value):
     return (
         type(value)(_by(rules, part) for part in value) if type(value) in (list, tuple) else value
     )
+
+
+def test_each_version_of_a_type_writes_named_bits_as_the_others_do():
+    """A SIZE with a marker has other additions in another version of the type (X.680 7), of which one may hold a value
+    in fewer or in more bits. JER sees none of that (7.2.2 g): a value has one canonical text, whoever sent it."""
+    additions = ("...", "..., 9", "..., 1 | 6 | 12")
+    for before, least in (("", 0), ("(SIZE (3..20))", 3)):
+        kinds = [
+            types(f"T ::= BIT STRING {{ a(0), b(4), c(6), d(10) }} {before} (SIZE (4, {more}))")[
+                "T"
+            ]
+            for more in additions
+        ]
+        for bits in itertools.chain.from_iterable(
+            itertools.combinations((0, 4, 6, 10), n) for n in range(5)
+        ):
+            count = max(least, bits[-1] + 1 if bits else 0)
+            octets = sum(0x8000 >> bit for bit in bits).to_bytes(2, "big")[: (count + 7) // 8]
+            value, text = (
+                BitString(octets, -count % 8),
+                f'{{"value":"{octets.hex().upper()}","length":{count}}}',
+            )
+            for kind in kinds:
+                assert encode_jer(kind, value).decode() == text, (kind.constraint, text)
+                for rules in (BASIC, CANONICAL):
+                    assert same_value(kind, decode_jer(text.encode(), kind, rules=rules), value), (
+                        kind,
+                        text,
+                    )
 
 
 def test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held():

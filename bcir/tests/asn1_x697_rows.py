@@ -250,6 +250,10 @@ _TOLD_ONE = """T ::= SEQUENCE { i CL.&id ({S}), v CL.&V ({S}{@i}) }
     CL ::= CLASS { &id INTEGER UNIQUE, &V } WITH SYNTAX { ID &id IS &V }
     S CL ::= { {ID 1 IS INTEGER} | {ID 2 IS SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }} }"""
 
+_OPEN = """CL ::= CLASS { &id INTEGER UNIQUE, &V } WITH SYNTAX { ID &id IS &V }
+s CL ::= { ID 1 IS INTEGER }
+S CL ::= { s }"""
+
 #: What the examples of Annexes A and B show, each with a type and a value of our own that are built as theirs are.
 EXAMPLES = (
     Row("A.3", _LOAN, LENT, _LENT_TEXT, (_spread(_LENT_TEXT), _LENT_TEXT.replace(':"M', ':"\\u004d')), (
@@ -461,6 +465,16 @@ ROWS = (
         '{"value":"A0","length":4}',
         '{"value":"A000","length":12}',
     )),
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (2 | 5..8))", BitString(b"\xa0", 3), '{"value":"A0","length":5}', (
+        '{"value":"A0","length":3}',
+    )),
+    # A SIZE with a marker is not seen (7.2.2 g), so the text is the one that a version with other additions has.
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (4, ...))", BitString(b"\xa0", 4), '{"value":"A0","length":3}', (
+        '{"value":"A0","length":4}',
+        '{"value":"A000","length":12}',
+    )),
+    Row("24.2.2", "T ::= BIT STRING { a(0), b(2) } (SIZE (6..8)) (SIZE (7, ...))", BitString(b"\xa0", 1),
+        '{"value":"A0","length":6}', ('{"value":"A0","length":7}',)),
     # 25.2: Base64 with lines of any length. What no sender writes is refused: a character that is neither in the
     # alphabet nor a line break, though RFC 2045 has its own decoders pass over it, and bits after the last octet
     # that are not zero.
@@ -913,6 +927,16 @@ ROWS = (
         ('{"i":2,"v":5}', "a JSON object"),
         ('{"i":2,"v":{"a":5,"b":7}}', "true or false (20)"),
     )),
+    # and of the type that a constraint on it names (13.3.3, X.680 51.6)
+    Row("41", f"T ::= SEQUENCE {{ v CL.&V (D), l SEQUENCE OF CL.&V (BOOLEAN), n CL.&V (INTEGER) OPTIONAL }}\n"
+        f"D ::= SEQUENCE {{ a INTEGER, b BOOLEAN OPTIONAL }}\n{_OPEN}",
+        {"v": Contained({"a": 5}), "l": [Contained(True), Contained(False)], "n": Contained(7)},
+        '{"v":{"a":5},"l":[true,false],"n":7}', ('{"n":7,"l":[true,false],"v":{"b":null,"a":5}}',), (
+        ('{"v":5,"l":[]}', "a JSON object"),
+        ('{"v":{"b":true},"l":[]}', "mandatory component 'a' is missing"),
+        ('{"v":{"a":5},"l":[1]}', "true or false (20)"),
+        ('{"v":"3003800105","l":[]}', "a JSON object"),
+    )),
     Row("41", "T ::= INSTANCE OF CL ({S})\nCL ::= TYPE-IDENTIFIER\nS CL ::= { {INTEGER IDENTIFIED BY {1 2 3}} }",
         {"type-id": Oid((1, 2, 3)), "value": Contained(5)}, '{"type-id":"1.2.3","value":5}', (
         '{"value":5,"type-id":"iso.member-body.3"}',
@@ -1151,10 +1175,6 @@ NO_VALUE = (
     ),  # fmt: skip
 )
 
-_OPEN = """CL ::= CLASS { &id INTEGER UNIQUE, &V } WITH SYNTAX { ID &id IS &V }
-s CL ::= { ID 1 IS INTEGER }
-S CL ::= { s }"""
-
 
 def _both(*names: str) -> tuple:
     return tuple((name, Unwrapped()) for name in ("T", *names))
@@ -1310,6 +1330,10 @@ SCHEMAS = (
     # A type is asked wherever it stands in what is encoded (13.3.3), and each only once.
     Schema("6.6", "T ::= SEQUENCE { l SEQUENCE OF CHOICE { x SET { y OCTET STRING (CONTAINING Bad) } } OPTIONAL }\nBad ::= NULL",
            (("Bad", Array()),), "14.2 restricts ARRAY to a sequence type; got NULL"),
+    Schema("6.6", f"T ::= SEQUENCE {{ v CL.&V (Bad) }}\nBad ::= SEQUENCE {{ n NULL OPTIONAL }}\n{_OPEN}", (("Bad", Array()),),
+           "'n' is a NULL"),
+    Schema("6.6", f"T ::= SEQUENCE {{ v CL.&V (INTEGER, ..., Bad) }}\nBad ::= SEQUENCE {{ n NULL OPTIONAL }}\n{_OPEN}", (("Bad", Array()),),
+           "'n' is a NULL"),
     Schema("6.6", f"T ::= SEQUENCE {{ i CL.&id ({{S}}), v CL.&V ({{S}}{{@i}}) }}\n{_OPEN.replace('INTEGER }', 'Bad }')}\nBad ::= NULL",
            (("Bad", Array()),), "14.2 restricts ARRAY to a sequence type; got NULL"),
     Schema("6.6", "T ::= CHOICE { n INTEGER, t T }", _BARE, "producing a JSON number"),  # 5 is n:5, and t:n:5

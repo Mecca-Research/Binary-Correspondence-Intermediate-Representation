@@ -173,7 +173,8 @@ def _write(kind, value, out: list, depth: int, held: bool = False) -> None:
         if typed is None:
             raise Asn1Error(
                 f"{kind.name}: GSER writes an open type as its specific type, and the table "
-                f"selects none for the governing values given (X.682 10.19)"
+                f"selects none for the governing values given (X.682 10.19), nor does a constraint "
+                f"name it (X.680 51.6)"
             )
         _write(*typed, out, depth + 1, True)
         return
@@ -399,15 +400,13 @@ class _Reader:
         def untold(error: Asn1Error | None):
             raise error or Asn1Error(
                 f"GSER offset {start}: {kind.name}: the open type's table selects no type for the "
-                f"components it is related to (X.682 10.19)"
+                f"components it is related to (X.682 10.19), and no constraint on it names one (X.680 51.6)"
             )
 
-        if not schema.waits(kind):
-            untold(None)
         self.skip()
         end = self.i
 
-        def read(told, _references):
+        def read(told, _ways):
             here, held, self.i, self.held = self.i, self.held, start, True
             try:
                 value = self.value(told, depth + 1)
@@ -417,7 +416,7 @@ class _Reader:
             finally:
                 self.i, self.held = here, held
 
-        return schema.Unread(read, untold)
+        return schema.from_open(kind, read, untold)
 
     def skip(self) -> None:
         """Pass a value of any type: up to the "," or the "}" of what it is in, and the spaces before
@@ -482,9 +481,7 @@ class _Reader:
             if value.unused:
                 self.fail(f"{kind.name}: a complete encoding is whole octets (X.682 11.4)")
             value = value.octets
-        return schema.from_contents(
-            kind, lambda of, _references: _read(value, of, depth + 1, held=True)
-        )
+        return schema.from_contents(kind, lambda of, _ways: _read(value, of, depth + 1, held=True))
 
     def sequence(self, kind, depth: int, any_order: bool) -> dict:
         comps = list(schema.flat_components(kind.components))
@@ -734,7 +731,7 @@ gser-utf8   = %xC2-DF gser-tail / %xE0 %xA0-BF gser-tail / %xE1-EC 2gser-tail /
               %xED %x80-9F gser-tail / %xEE-EF 2gser-tail / %xF0 %x90-BF 2gser-tail /
               %xF1-F3 3gser-tail / %xF4 %x80-8F 2gser-tail
 gser-tail   = %x80-BF
-gser-unwritable = %x00   ; no GSER value begins with NUL: an open type no table resolves
+gser-unwritable = %x00   ; no GSER value begins with NUL: an open type of no type that is told
 gser-real   = "0" / %s"PLUS-INFINITY" / %s"MINUS-INFINITY" / ["-"] gser-realnumber /
               "{" gser-sp %s"mantissa" gser-msp gser-int "," gser-sp %s"base" gser-msp
               ("2" / "10") "," gser-sp %s"exponent" gser-msp gser-int gser-sp "}"
@@ -747,8 +744,9 @@ def grammar_for(kind, root: str = "gser-value") -> str:
     """An ABNF grammar (RFC 5234, octet profile) whose rule `root` derives the GSER this module
     writes for `kind`: each type a rule, a SEQUENCE's components in definition order with
     the OPTIONAL and DEFAULT ones optional, recursion through the type's own references. An open
-    type is the union of the types its table names: the row a value takes is chosen by a sibling,
-    which no context-free grammar sees, so two rows that write alike make a match ambiguous. Nor
+    type is the union of the types its table names and the one its constraint does: the row a value
+    takes is chosen by a sibling, which no context-free grammar sees, so two rows that write alike make
+    a match ambiguous. Nor
     does it see which extension additions a value may lack together (X.680 25.13, 25.15), or which
     characters a string's type has and which times a calendar, which the reader holds. What a later
     version of a type added is no part of this one's values, and has no rule."""
@@ -770,14 +768,11 @@ def grammar_for(kind, root: str = "gser-value") -> str:
 
     def body(k, name: str) -> str:
         if isinstance(k, schema.OpenType):
-            arms = []
-            if k.table is not None and k.field is not None:
-                for t in k.table.column(k.field):
-                    r = rule_of(t)
-                    if r not in arms:
-                        arms.append(r)
-            # no table, or one naming no type: no value of it is ever written or read (the
-            # writer and the reader refuse it), so its arm is one no GSER value begins with
+            tabled = k.table is not None and k.field is not None
+            told = [*(k.table.column(k.field) if tabled else ()), schema.told_type(k, None)]
+            arms = list(dict.fromkeys(rule_of(t) for t in told if t is not None))
+            # where neither names a type, no value of it is ever written or read (the writer and the
+            # reader refuse it), so its arm is one no GSER value begins with
             return " / ".join(arms) if arms else "gser-unwritable"
         if isinstance(k, (schema.Sequence, schema.Set)):
             comps = list(schema.flat_components(k.components))

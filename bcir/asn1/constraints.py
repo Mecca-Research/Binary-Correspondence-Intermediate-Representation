@@ -732,6 +732,9 @@ class OfType(Unevaluated):
     type: object = field(default=None, compare=False)
     called: str = ""
     name: str = field(default="", compare=False)
+    #: The type reference that the type is written as, its tags aside, "" for any other: the name of a value of it in
+    #: XER (X.681 §14.12). None where no notation says.
+    reference: str | None = field(default=None, compare=False)
 
     def __str__(self) -> str:
         return f"({self.name})"
@@ -821,6 +824,24 @@ def types_in(constraint: Constraint | None) -> tuple:
     """The types whose values the elements of `constraint` hold, by type constraints and contents constraints."""
     held = (one.type for one in elements(constraint) if isinstance(one, OfType))
     return tuple(kind for kind in held if kind)
+
+
+def type_of_all(constraint: Constraint | None, one_type) -> tuple[tuple[object, str | None], ...]:
+    """The type of which a type constraint says that every value of an open type under `constraint` is (X.680 51.6), as it
+    is there each time, with the type reference that it is: one type, as `one_type` tells of two. Or (): where nothing
+    says that, where they are of several types, and behind an extension marker, where a later version may have another."""
+    if isinstance(constraint, OfType):
+        return ((constraint.type, constraint.reference),)
+    if isinstance(constraint, Except):
+        return type_of_all(constraint.base, one_type)
+    if not isinstance(constraint, (Union, Intersection)):
+        return ()
+    said = [type_of_all(part, one_type) for part in constraint.parts]
+    if isinstance(constraint, Union) and not all(said):
+        return ()
+    ways = {(id(of), reference): (of, reference) for each in said for of, reference in each}
+    first, *others = ways.values() if ways else ((None, None),)
+    return tuple(ways.values()) if all(one_type(of, first[0]) for of, _name in others) else ()
 
 
 @dataclass(frozen=True)
@@ -1581,10 +1602,16 @@ def size_ranges(constraint: Constraint | None, *, additions: bool = True) -> tup
     )
 
 
-def size_carrying(constraint: Constraint | None, count: int) -> int:
-    """The smallest size of at least `count` in `constraint`'s effective size constraint: the
-    extension root's, then an addition's, or `count` itself where neither has one (X.691 16.3)."""
-    for low, high in size_ranges(constraint):
+def sizes_seen(constraint: Constraint | None) -> tuple:
+    """The (low, high) runs of sizes that the constraints which OER and JER see leave a string (X.696 8.2, X.697 7.2):
+    every size where the only one has a marker, whatever its root has."""
+    runs = EVERY if constraint is None else constraint.sizes()
+    return tuple((low or 0, high) for low, high in runs)
+
+
+def size_carrying(runs: tuple, count: int) -> int:
+    """The smallest size of at least `count` in the first of `runs` that has one, or `count` itself where none has."""
+    for low, high in runs:
         if high is None or high >= count:
             return max(low, count)
     return count
@@ -2032,6 +2059,7 @@ __all__ = [
     "serial",
     "size_carrying",
     "size_ranges",
+    "sizes_seen",
     "type_alphabet",
     "elements",
     "types_in",

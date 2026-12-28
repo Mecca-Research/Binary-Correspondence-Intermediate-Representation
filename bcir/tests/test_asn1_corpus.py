@@ -659,9 +659,17 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
 
 
 def test_the_inventory_holds_what_a_type_is_written_as():
-    """What XML calls an item of a list, what a string contains and what an object tells of an open type (X.680 26.10, X.681
-    14.12) is in no other part of a type, and two modules that differ in that alone have two inventories."""
+    """What XML calls an item of a list, what a string contains and what an object or a constraint tells of an open type
+    (X.680 26.10, X.681 14.12) is in no other part of a type, and two modules that differ in that alone have two
+    inventories."""
     named = "N ::= INTEGER\nO ::= INTEGER\nCh ::= CHOICE { n N, o [1] BOOLEAN }\nK ::= CLASS { &id INTEGER, &V }\n"
+
+    def line(body):
+        lowered = compile_module(
+            f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{named}{body}\nEND\n", "M"
+        )
+        return next(each for each in C.type_inventory(lowered) if each.startswith("T = "))
+
     for body, shown in (
         ("T ::= SEQUENCE OF {}", "of({}Primitive"),
         ("T ::= SET OF {}", "of({}Primitive"),
@@ -671,11 +679,7 @@ def test_the_inventory_holds_what_a_type_is_written_as():
             "",
         ),
     ):
-        lines = {}
-        for way in ("INTEGER", "N", "O", "n < Ch"):
-            text = f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{named}{body.format(way)}\nEND\n"
-            lowered = compile_module(text, "M")
-            lines[way] = next(line for line in C.type_inventory(lowered) if line.startswith("T = "))
+        lines = {way: line(body.format(way)) for way in ("INTEGER", "N", "O", "n < Ch")}
         assert lines["INTEGER"] == lines["n < Ch"], (body, lines)
         assert len(set(lines.values())) == 3, (body, lines)
         for way, name in (
@@ -684,6 +688,13 @@ def test_the_inventory_holds_what_a_type_is_written_as():
             ("O", "O "),
         ):  # a table is in there by its digest
             assert shown.format(name) in lines[way], (body, lines)
+    # a constraint that BCIR does not read leaves no trace in the type, but the name of its reference is gone (26.10.2)
+    assert (
+        len(
+            {line(f"T ::= SEQUENCE {{ v K.&V ({way}) }}") for way in ("N", "N (CONSTRAINED BY {})")}
+        )
+        == 2
+    )
 
 
 def test_the_inventory_holds_what_a_constraint_only_names():

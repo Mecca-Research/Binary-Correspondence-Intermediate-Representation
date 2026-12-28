@@ -94,6 +94,9 @@ from .constraints import (
     Union,
     ValueRange,
     effective_size_constraint,
+    size_carrying,
+    sizes_seen,
+    types_in,
 )
 from .jer_instructions import (
     CATEGORIES,
@@ -108,6 +111,8 @@ from .jer_instructions import (
     apply_name_keyword,
 )
 from .pdv import NEVER_PRESENT, external_violation, pdv_name
+
+# X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
 from .schema import (
     BER,
     TEXT,
@@ -123,13 +128,16 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
-    Unread,
+    additions_violation,
+    asked_once,
     contained_value,
     finished,
     from_contents,
+    from_open,
     held_component,
     hold_later,
     holds_default,
+    insertion_point,
     later_octets,
     one_message,
     opened,
@@ -143,12 +151,9 @@ from .schema import (
     through,
     typed_value,
     unknown_components,
-    waits,
+    ways_told,
 )
-
-# X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
-from .schema import additions_violation
-from .schema import flat_components as _flatten, insertion_point
+from .schema import flat_components as _flatten
 from .spelling import Read, hold_spelling, or_mark
 from .tags import Asn1Error, Universal
 from .values import (
@@ -167,6 +172,8 @@ from .values import (
     real_notation,
     real_violation,
     text_violation,
+    trimmed_bits,
+    widened_bits,
 )
 
 #: §42.2 — the ONE object identifier X.697 assigns, and its object descriptor.
@@ -196,6 +203,8 @@ class JerRules(Enum):
       a base-10 value's own digits, with no trailing 0;
     * a UTCTime, a GeneralizedTime and a DURATION are spelt as X.690 §11.7, §11.8 and §11.9.1 have
       DER spell them (§40 takes any value notation);
+    * a value of named bits has the fewest 0 bits at its end that its size allows (X.680 22.7), where
+      a SIZE with a marker says nothing: every version of a type has one text for a value;
     * the arcs of an object identifier are numbers (§32 and §33 allow names);
     * hexadecimal digits are upper-case (§24.2.1/§25.3 permit either case), and Base64 is one line
       (§25.2 allows line breaks);
@@ -230,7 +239,7 @@ class JerInstructions:
     effect, as on any that is no component's (§16.1.3).
     """
 
-    __slots__ = ("_by_id", "_held", "_keep")
+    __slots__ = ("_by_id", "_held", "_keep", "_same")
 
     def __init__(self) -> None:
         #: By the object and the category what it was given, None for one that was taken off.
@@ -238,6 +247,8 @@ class JerInstructions:
         self._keep: list[object] = []
         #: The types that `hold` has found nothing wrong with, by identity.
         self._held: dict[int, Asn1Type] = {}
+        #: What `same` has said of two types.
+        self._same: dict = {}
 
     def assign(self, target, *instructions) -> "JerInstructions":
         """Clause 13 — assign one or more instructions to a type or component.
@@ -252,6 +263,7 @@ class JerInstructions:
         _hold_told_apart(target)
         target = _filed_under(target)
         self._held.clear()
+        self._same.clear()
         current = self._by_id.setdefault(id(target), {})
         if not any(target is kept for kept in self._keep):
             self._keep.append(target)
@@ -281,7 +293,7 @@ class JerInstructions:
         """Refuse `kind` if its final instructions, or those of a type in it, are none that the
         restrictions of clauses 14 to 19 let a type have: a schema with them does not conform to
         X.697 (§6.6), whichever of its values is to be encoded."""
-        if id(kind) in self._held:
+        if self._held.get(id(kind)) is kind:
             return
         opts = _Opts(instructions=self)
         types, all_there = _every_type(kind)
@@ -292,6 +304,18 @@ class JerInstructions:
             _hold_names(of, opts)
         if all_there:
             self._held[id(kind)] = kind
+
+    def same(self, one: Asn1Type, other: Asn1Type) -> bool:
+        """Whether two types, which without their instructions are one, have the same final ones, and the types and
+        components in them."""
+
+        def alike(mine, theirs) -> bool:
+            return all(
+                self.get(mine, category) == self.get(theirs, category)
+                for category in CATEGORIES.values()
+            )
+
+        return asked_once(self._same, one, other, alike)
 
 
 def as_written(kind: Asn1Type) -> "JerInstructions | None":
@@ -407,7 +431,7 @@ def _twice(names) -> set[str]:
 
 def _types_in(kind: Asn1Type) -> list[Asn1Type]:
     """The types that `kind` is made of and that JER may have to encode in it: a component's, an
-    element's, what a string contains, and what a table has for an open type (§13.3.3)."""
+    element's, what a string contains, and what a table or a type constraint has for an open type (§13.3.3)."""
     if isinstance(kind, (Sequence, Set)):
         return [comp.type for comp in _flatten(kind.components)]
     if isinstance(kind, Choice):
@@ -416,8 +440,9 @@ def _types_in(kind: Asn1Type) -> list[Asn1Type]:
         return [kind.element]
     if isinstance(kind, Primitive) and kind.contains is not None:
         return [kind.contains]
-    if isinstance(kind, OpenType) and kind.table is not None and kind.field is not None:
-        return list(kind.table.column(kind.field))
+    if isinstance(kind, OpenType):
+        related = kind.table is not None and kind.field is not None
+        return [*(kind.table.column(kind.field) if related else ()), *types_in(kind.constraint)]
     return []
 
 
@@ -1000,7 +1025,11 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24.2.1)")
-    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
+    if kind.named_bits:
+        # X.680 22.7, §24.2.2: the fewest 0 bits at the end that the sizes seen here allow. One with a marker is not
+        # seen (§7.2.2 g), so that a version of the type with other additions writes the value as this one does.
+        short = trimmed_bits(value)
+        value = widened_bits(short, size_carrying(sizes_seen(kind.constraint), short.bit_length))
     if low is not None and low == high:  # §24.1 a) -> §24.2
         if value.bit_length != low:
             raise Asn1Error(
@@ -1283,8 +1312,9 @@ def _encode_open_type(kind: OpenType, value, opts: "_Opts", node=None) -> str:
     """§41 — the encoding of the value that the open type holds.
 
     JER offers no hexadecimal fallback the way XER's §8.5 does, so an open type is
-    encodable exactly when its X.682 §10.19 table resolves it. Refusing otherwise is the
-    only honest option: there is no spelling for "some octets whose type I do not know".
+    encodable exactly when its X.682 §10.19 table resolves it, or its constraint names its type (X.680
+    §51.6). Refusing otherwise is the only honest option: there is no spelling for "some octets whose
+    type I do not know".
     """
     found = opts.read and opts.read.inside.get((id(node), id(kind)))
     if found:
@@ -1293,14 +1323,27 @@ def _encode_open_type(kind: OpenType, value, opts: "_Opts", node=None) -> str:
     typed = typed_value(kind, value)
     if typed is None:
         raise _no_type(kind)
+    _hold_one_way(kind, ways_told(kind, value), opts)
     return _encode(*typed, replace(opts, held=True))
+
+
+def _hold_one_way(kind: Asn1Type, ways: tuple, opts: "_Opts") -> None:
+    """§13.3.3: a type in a table constraint or in a type constraint is encoded by its own final instructions, so
+    where an open type is told its type in several `ways`, they have to be the same in all."""
+    if opts.instructions is None:
+        return
+    if not all(opts.instructions.same(ways[0].type, way.type) for way in ways[1:]):
+        raise Asn1Error(
+            f"JER: {kind.name}: its table, or its constraint, has the type of the value with several sets of "
+            f"encoding instructions, and nothing says which one its encoding goes by (X.697 13.3.3)"
+        )
 
 
 def _no_type(kind: OpenType) -> Asn1Error:
     return Asn1Error(
         f"JER: 41 encodes an open type AS its contained type, and {kind.name} could "
-        f"not be resolved by its table (X.682 10.19); JER has no hexadecimal "
-        f"alternative to fall back to"
+        f"not be resolved by its table (X.682 10.19) nor by a type constraint (X.680 51.6); JER "
+        f"has no hexadecimal alternative to fall back to"
     )
 
 
@@ -1639,7 +1682,8 @@ def _reader(node, kind, opts: "_Opts", inner):
     """What reads `inner`, the encoding of what the string or open type `kind` holds at `node`, as a
     value of the type told it. A CANONICAL decode keeps note of it (`Read.inside`)."""
 
-    def read(of: Asn1Type, _references: tuple):
+    def read(of: Asn1Type, ways: tuple):
+        _hold_one_way(kind, ways, opts)
         value = _decode(inner, of, replace(opts, held=True))
         if opts.read:
             opts.read.inside[id(node), id(kind)] = (of, value, inner)
@@ -2031,15 +2075,14 @@ def _is_of(there: set[str], alt: Component, opts: "_Opts") -> bool:
     return mandatory <= there <= names
 
 
-def _decode_open_type(node, kind: OpenType, opts: "_Opts") -> Unread:
-    """§41: the value of a type that the components around it tell, which are not all read yet."""
+def _decode_open_type(node, kind: OpenType, opts: "_Opts"):
+    """§41: the value of the type that its constraint names, or that the components around it tell, which are not all
+    read yet."""
 
     def untold(error: Asn1Error | None):
         raise error or _no_type(kind)
 
-    if not waits(kind):
-        untold(None)
-    return Unread(_reader(node, kind, opts, node), untold)
+    return from_open(kind, _reader(node, kind, opts, node), untold)
 
 
 @one_message

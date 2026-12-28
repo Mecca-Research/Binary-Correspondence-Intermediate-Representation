@@ -314,7 +314,7 @@ class _Shapes:
         out = ""
         for element in _constraints.elements(constraint):
             if isinstance(element, _constraints.OfType) and element.type is not None:
-                out += f"<{self._sub(element.type)}>"
+                out += f"<{_said(element.reference)}{self._sub(element.type)}>"
             elif isinstance(element, _constraints.FromObjects):
                 out += self._among(element.column, element.extensible)
         return out

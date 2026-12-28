@@ -836,7 +836,7 @@ class CModel:
         value as the open type (X.691 11.2, X.696 30): as this version writes it, so without what a
         later version added inside. The octets as they came are in the field, for a relay, which
         sets `<field>_sel` to 0 and sends them on."""
-        from .schema import OpenType, Reference, _one_type, resolve
+        from .schema import OpenType, Reference, resolve
 
         by_name = {m.name: m for m in c.members}
         fields = {f for m in c.members for f in (m.field, f"has_{m.field}")}
@@ -864,10 +864,10 @@ class CModel:
             matches = _keys_of(kind, [_ctype_range(g.kind.ctype) for g in governing])
             sels: dict[int, int] = {}
             for key, rows in matches.items():
-                held = _one_type(rows, kind.field)
-                if held is None:
+                ways = kind.table.one_type(rows, kind.field)
+                if not ways:
                     continue  # rows of several types, or without one: unresolved
-                t = self._contained_type(held, f"{c.cname}_{m.field}_row")
+                t = self._contained_type(ways[0].type, f"{c.cname}_{m.field}_row")
                 ident = id(t) if t is not None else 0
                 if ident not in sels:
                     m.contained.append(t)

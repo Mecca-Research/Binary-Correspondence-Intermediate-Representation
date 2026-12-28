@@ -1330,6 +1330,36 @@ def test_a_string_within_what_a_string_contains_has_one_as_any_other_value():
                     assert _encode(old, each, _writes(rule)) == sent, (string, rule, each)
 
 
+#: Open types whose type a constraint on them names (X.680 51.6), each with its value, that has the alternative of `C`.
+_SAID = (
+    ("SEQUENCE { v K.&T (C) }", lambda one: {"v": Contained(one)}),
+    ("SEQUENCE { i K.&id ({S}), v K.&T ({S}{@i}) (C) }", lambda one: {"i": 2, "v": Contained(one)}),  # in no row
+    ("SEQUENCE OF K.&T (P)", lambda one: [Contained({"c": one, "s": Contained(5)})]),
+    ("SEQUENCE { l SEQUENCE OF OCTET STRING (CONTAINING K.&T (P)) }",
+     lambda one: {"l": [Contained(Contained({"c": one, "s": Contained(5)}))]}),
+    ("BIT STRING (CONTAINING K.&T (OCTET STRING (CONTAINING C)))", lambda one: Contained(Contained(Contained(one)))),
+)  # fmt: skip
+
+
+def test_an_open_type_whose_constraint_names_its_type_has_one():
+    """With a table around it, without one, and with nothing around it at all."""
+    for said, value in _SAID:
+        text = f"""K ::= CLASS {{ &id INTEGER UNIQUE, &T }} WITH SYNTAX {{ ID &id TYPE &T }}
+S K ::= {{ {{ ID 1 TYPE NULL }}, ... }}
+C ::= CHOICE {{ a INTEGER, ...%s }}
+P ::= SEQUENCE {{ c C, s OCTET STRING (CONTAINING INTEGER) }}
+T ::= {said}"""
+        old, new = (_types(text % more)["T"] for more in ("", ", k INTEGER"))
+        for rule in SYNTAX:
+            for alternative, has in ((("k", 7), _k(rule, 7)), (("a", 7), ("a", 7))):
+                sent = _encode(new, value(alternative), OWN.get(rule, rule))
+                got = _decode(old, sent, rule)
+                anew = as_contained(old, got, _carrier(rule))
+                assert anew == value(has), (said, rule, anew)
+                for each in (got, anew):
+                    assert _encode(old, each, _writes(rule)) == sent, (said, rule, each)
+
+
 _OUTSIDE = """K ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }
 S K ::= { { ID 1 TYPE P }, ... }
 P ::= CHOICE { a INTEGER, ...%s }

@@ -1,4 +1,4 @@
-"""Matched direct SLM-7 table fits for RTL profiles. No reader updates."""
+"""Matched direct SLM-7 table fits for uncased scripts. No reader updates."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def prepare(root, spec, script):
     return features, study.batch(fit), study.batch(held), targets
 
 
-def run(out, *, thaana=False, nko=False):
+def run(out, *, thaana=False, nko=False, devanagari=False):
     out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -48,7 +48,9 @@ def run(out, *, thaana=False, nko=False):
     with tempfile.TemporaryDirectory() as tmp:
         # Preserve the original 27-run study as the default.
         profiles = PROFILES
-        if nko:
+        if devanagari:
+            profiles = ((rp.DEVANAGARI, "Deva"),)
+        elif nko:
             profiles = ((rp.NKO, "Nkoo"),)
         elif thaana:
             profiles = ((rp.THAANA, "Thaa"),)
@@ -97,5 +99,8 @@ if __name__ == "__main__":
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--thaana", action="store_true", help="run the nine Thaana fits only")
     target.add_argument("--nko", action="store_true", help="run the nine NKo fits only")
+    target.add_argument(
+        "--devanagari", action="store_true", help="run the nine Devanagari fits only"
+    )
     args = parser.parse_args()
-    run(args.out, thaana=args.thaana, nko=args.nko)
+    run(args.out, thaana=args.thaana, nko=args.nko, devanagari=args.devanagari)

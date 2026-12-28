@@ -616,8 +616,8 @@
    "label": "SB-113 the rules of a contents constraint within an inner one forgotten",
    "expects": "test_each_value_has_the_verdict_of_its_clause",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return _constraints.Containing(contained, *called, encoded_by)\n",
-   "new": "            return _constraints.Containing(contained, *called, None)\n"
+   "old": "            return _constraints.Containing(contained, *called, encoded_by=encoded_by)\n",
+   "new": "            return _constraints.Containing(contained, *called, encoded_by=None)\n"
   },
   {
    "label": "SB-114 a pattern read by the type that it is on",
@@ -756,7 +756,7 @@
    "label": "SB-203 the types a constraint names not in the inventory",
    "expects": "test_the_inventory_holds_what_a_constraint_only_names",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            if isinstance(element, _constraints.OfType) and element.type is not None:\n                out += f\"<{self._sub(element.type)}>\"\n            elif",
+   "old": "            if isinstance(element, _constraints.OfType) and element.type is not None:\n                out += f\"<{_said(element.reference)}{self._sub(element.type)}>\"\n            elif",
    "new": "            if"
   },
   {

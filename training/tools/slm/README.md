@@ -12,7 +12,8 @@ an eighth profile and a separate SLM-7 experiment on Hebrew, Arabic and
 Syriac. [Thaana](UC9_THAANA.md) adds one profile and nine SLM-7 fits
 with the same three seeds. [NKo](UC9_NKO.md) tests tone order and RTL
 digits, repeats the training design and compares ten retrieval profiles.
-UC-9 Devanagari is next.
+[Devanagari](UC9_DEVANAGARI.md) adds three blocks, checks canonical
+equivalents and compares eleven profiles. UC-9 Bengali is next.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

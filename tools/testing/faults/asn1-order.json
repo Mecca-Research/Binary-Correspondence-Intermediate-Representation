@@ -376,8 +376,8 @@
    "label": "OR-82 the value read of a DEFAULT's octets written again",
    "expects": "test_the_octets_of_a_default_that_a_component_tells_are_made_once",
    "path": "bcir/asn1/schema.py",
-   "old": "        return Unread(read, untold, octets) if _levels(kind).waits else untold(None)\n",
-   "new": "        return Unread(read, untold) if _levels(kind).waits else untold(None)\n"
+   "old": "            return Unread(read, untold, octets)\n",
+   "new": "            return Unread(read, untold)\n"
   },
   {
    "label": "OR-90 the checker follows a DEFAULT that has no end",

@@ -76,22 +76,22 @@
    "label": "TV-5 an object without its type stops the reader",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "    types = [row[column] for row in rows if column in row]\n",
-   "new": "    types = [row[column] for row in rows]\n"
+   "old": "            if column in row:\n                way = Told(row[column], getattr(row, \"names\", {}).get(column))\n                ways.setdefault((id(way.type), way.reference), way)\n",
+   "new": "            way = Told(row[column], getattr(row, \"names\", {}).get(column))\n            ways.setdefault((id(way.type), way.reference), way)\n"
   },
   {
    "label": "TV-6 the first of several types where rows do not agree",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "    if not types or any(t is not types[0] and t != types[0] for t in types):\n",
-   "new": "    if not types:\n"
+   "old": "        return ways if all(self.is_one(way.type, ways[0].type) for way in ways) else ()\n",
+   "new": "        return ways[:1]\n"
   },
   {
    "label": "TV-7 rows with one type written twice tell none",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "any(t is not types[0] and t != types[0] for t in types)",
-   "new": "any(t is not types[0] for t in types)"
+   "old": "        return one is other or asked_once(self.__dict__.setdefault(\"_one\", {}), one, other)\n",
+   "new": "        return one is other\n"
   },
   {
    "label": "TV-8 an open type read as if all its components were beside it",
@@ -235,7 +235,7 @@
   },
   {
    "label": "TV-28 a text in a string held to its rule without the types told",
-   "expects": "test_encoded_by_names_the_rules_whatever_the_string_is_encoded_with",
+   "expects": "test_a_text_in_a_string_is_held_to_its_rule_once_its_types_are_told",
    "path": "bcir/asn1/schema.py",
    "old": "    hold(_beside(kind, given, around, own, kind.name))\n",
    "new": "    hold(given)\n"
@@ -447,15 +447,15 @@
    "label": "TV-58 the checker holds an open type to an extensible set's rows",
    "expects": "test_a_value_is_held_to_the_rows_its_related_components_select",
    "path": "bcir/asn1/admit.py",
-   "old": "        elif not rows or not kind.table.complete(kind.governing_fields):\n",
-   "new": "        elif not rows:\n"
+   "old": "            if not rows or not kind.table.complete(kind.governing_fields):\n",
+   "new": "            if not rows:\n"
   },
   {
    "label": "TV-59 the checker keeps one verdict for the same octets in two places",
    "expects": "test_octets_that_may_be_of_several_types_are_tried_once_as_each",
    "path": "bcir/asn1/admit.py",
-   "old": "        key = (id(kind), self.rule, bytes(value), *map(id, rows if kind.governing else ()))\n",
-   "new": "        key = (id(kind), self.rule, bytes(value))\n"
+   "old": "        key = (id(kind), self.rule, whole, *map(id, rows if kind.governing else ()))\n",
+   "new": "        key = (id(kind), self.rule, whole)\n"
   },
   {
    "label": "TV-60 the checker asks each of several types anew at every depth",
@@ -573,7 +573,7 @@
    "label": "TV-76 GSER reads a string's text without what is around the string",
    "expects": "test_what_a_type_holds_is_asked_anew_once_a_type_that_it_names_is_there",
    "path": "bcir/asn1/gser.py",
-   "old": "        return schema.from_contents(\n            kind, lambda of, _references: _read(value, of, depth + 1, held=True)\n        )\n",
+   "old": "        return schema.from_contents(kind, lambda of, _ways: _read(value, of, depth + 1, held=True))\n",
    "new": "        return value\n"
   },
   {
@@ -608,8 +608,8 @@
    "label": "TV-81 an encoder takes the octets of an open type without a table for its DEFAULT",
    "expects": "test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out",
    "path": "bcir/asn1/schema.py",
-   "old": "        return value if isinstance(value, Placed) else Placed(value, None, rule)\n",
-   "new": "        if isinstance(value, Placed) or not _levels(kind).waits:\n            return value\n        return Placed(value, None, rule)\n"
+   "old": "        return _placed(value, rule, _said(kind))\n",
+   "new": "        return _placed(value, rule, _said(kind)) if _levels(kind).waits else value\n"
   },
   {
    "label": "TV-82 the checker takes octets that a peer sent for a DEFAULT that nothing tells the type of",

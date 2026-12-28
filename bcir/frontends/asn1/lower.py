@@ -2017,7 +2017,7 @@ class Lowerer:
             held = self._contents(constraint, where, None)
             contained, encoded_by = held["contains"], held["encoded_by"]
             called = ("", "") if contained is None else self._told(constraint.contained)
-            return _constraints.Containing(contained, *called, encoded_by)
+            return _constraints.Containing(contained, *called, encoded_by=encoded_by)
         read = self._read_constraints(kind, [constraint], where)[0]
         whole = _constraints.serial([getattr(kind, "constraint", None), read])
         characters = _characters_of(kind)
@@ -2131,7 +2131,7 @@ class Lowerer:
         name, node = reference.name, self._contained_type(reference, label)
         target = self._type(node, f"{label}.contained")
         if isinstance(built, OpenType):
-            return [_constraints.OfType(target, *self._told(node))]
+            return [_constraints.OfType(target, *self._told(node), _reference_itself(node))]
         if pdv_name(built) is not None:
             raise Asn1SemanticError(
                 f"{label}: contained subtype {name} constrains {built.name}, which takes none (X.680 51.1)"

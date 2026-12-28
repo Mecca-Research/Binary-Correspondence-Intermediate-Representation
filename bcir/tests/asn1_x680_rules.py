@@ -1582,6 +1582,12 @@ SUBTYPES = (
         )
     ),
     ("51.6.2", _K + "T ::= K.&T (INTEGER)\nU ::= K.&T (NULL)\nV ::= K.&T (INTEGER | T)", None),
+    (
+        "51.6.2",
+        _K
+        + "N ::= INTEGER\nT ::= K.&T (N)\nU ::= K.&T (N (CONSTRAINED BY {}))\nV ::= K.&T ([7] N | N)",
+        None,
+    ),
     *(
         ("51.6.2", _K + f"T ::= K.&T ({written})", _OPEN)
         for written in ("5", "TRUE", "{}", "{1, 2}", "a:5", "INTEGER : 5", "1..5", "MIN..MAX")

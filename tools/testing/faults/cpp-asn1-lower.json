@@ -2472,6 +2472,20 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "    if (kind == mark_) return false;\n",
    "new": "    if (kind == mark_ || stretch_ > 64) return false;\n"
+  },
+  {
+   "label": "OI-14 a type reference in a type constraint forgotten",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      made->reference = reference_itself(of);\n",
+   "new": ""
+  },
+  {
+   "label": "OI-15 a type reference in a type constraint left out of the inventory",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "said(out, one->reference);",
+   "new": ""
   }
  ]
 }

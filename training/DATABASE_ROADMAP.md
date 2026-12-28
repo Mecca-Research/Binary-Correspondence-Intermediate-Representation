@@ -50,7 +50,10 @@ seven earlier profiles and adds a timetable with marked names.
 Its 125,635-byte manifest contains 3,891 of 11,970 possible joint cells.
 [NKo](tools/slm/UC9_NKO.md) reaches 5,265 rows in 59 parts across 43 blocks.
 Its 127,327-byte manifest contains 3,961 of 12,251 possible joint cells.
-The two DER tables use 699,064 bytes. Keep all ten controls for Devanagari.
+The two DER tables use 699,064 bytes.
+[Devanagari](tools/slm/UC9_DEVANAGARI.md) reaches 5,435 rows in 62 parts across
+46 blocks. The 132,889-byte manifest records 4,109 of 12,935 possible joint cells.
+The DER tables use 719,469 bytes. Keep all eleven controls for Bengali.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
