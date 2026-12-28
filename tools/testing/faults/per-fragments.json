@@ -4,7 +4,19 @@
   "tools/testing/check_tests.py",
   "--require",
   "bcir.tests.test_asn1_per_fragments:_CC",
-  "bcir.tests.test_asn1_per_fragments:test_what_follows_a_list_in_fragments_stands_behind_its_last_bit"
+  "--require",
+  "bcir.tests.test_asn1_per_fragments:_BOTH",
+  "bcir.tests.test_asn1_per_fragments:test_the_oracle_and_the_codec_write_x691s_own_fragment_example",
+  "bcir.tests.test_asn1_per_fragments:test_a_list_past_16k_elements_is_the_oracles_octets_under_both_variants",
+  "bcir.tests.test_asn1_per_fragments:test_a_sized_list_past_16k_elements_is_the_oracles_octets_under_both_variants",
+  "bcir.tests.test_asn1_per_fragments:test_a_string_past_16k_units_is_the_oracles_octets_under_both_variants",
+  "bcir.tests.test_asn1_per_fragments:test_no_compiler_warns_of_a_string_in_fragments",
+  "bcir.tests.test_asn1_per_fragments:test_no_compiler_warns_of_a_list_in_fragments",
+  "bcir.tests.test_asn1_per_fragments:test_a_misspelled_fragment_is_refused_by_the_oracle_and_the_codec",
+  "bcir.tests.test_asn1_per_fragments:test_a_size_is_held_over_every_fragment",
+  "bcir.tests.test_asn1_per_fragments:test_what_follows_a_list_in_fragments_stands_behind_its_last_bit",
+  "bcir.tests.test_asn1_per_fragments:test_a_version_passes_over_a_later_ones_addition_in_fragments",
+  "bcir.tests.test_asn1_per_fragments:test_a_typed_sink_takes_every_fragment_into_the_callers_array"
  ],
  "faults": [
   {
@@ -13,6 +25,167 @@
    "path": "bcir/asn1/cgen.py",
    "old": "  if (l->last) return P_DONE; /* what follows the list stands behind its last bit */\n",
    "new": ""
+  },
+  {
+   "label": "FG2 PER has no fragment of more than 16K",
+   "expects": "test_the_oracle_and_the_codec_write_x691s_own_fragment_example",
+   "path": "bcir/asn1/per.py",
+   "old": "            blocks = min(4, remaining // _FRAG_UNIT)  # §11.9.3.8.1\n",
+   "new": "            blocks = 1\n"
+  },
+  {
+   "label": "FG3 the C has no fragment of more than 16K",
+   "expects": "test_the_oracle_and_the_codec_write_x691s_own_fragment_example",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    unsigned m = left >= 65536u ? 4u : (unsigned)(left / 16384u);\n",
+   "new": "    unsigned m = 1u;\n"
+  },
+  {
+   "label": "FG4 the C has fragments of more than 64K",
+   "expects": "test_the_oracle_and_the_codec_write_x691s_own_fragment_example",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    unsigned m = left >= 65536u ? 4u : (unsigned)(left / 16384u);\n",
+   "new": "    unsigned m = (unsigned)(left / 16384u);\n"
+  },
+  {
+   "label": "FG5 the C ends a list of whole fragments without a length of zero",
+   "expects": "test_the_oracle_and_the_codec_write_x691s_own_fragment_example",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                + \"    if (P_RARE(v == &part.list) && v->n >= 16384u) {\\n\"\n",
+   "new": "                + \"    if (P_RARE(v == &part.list) && part.left != 0u) {\\n\"\n"
+  },
+  {
+   "label": "FG6 the C ends whole fragments of octets without a length of zero",
+   "expects": "test_a_string_past_16k_units_is_the_oracles_octets_under_both_variants",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    p += c;\n    n -= c;\n  } while (c >= 16384u);\n",
+   "new": "    p += c;\n    n -= c;\n  } while (n != 0u);\n"
+  },
+  {
+   "label": "FG7 the C ends whole fragments of bits without a length of zero",
+   "expects": "test_a_string_past_16k_units_is_the_oracles_octets_under_both_variants",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    have -= h;\n    n -= c;\n  } while (c >= 16384u);\n",
+   "new": "    have -= h;\n    n -= c;\n  } while (n != 0u);\n"
+  },
+  {
+   "label": "FG8 the C ends whole fragments of characters without a length of zero",
+   "expects": "test_a_string_past_16k_units_is_the_oracles_octets_under_both_variants",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    + \"    s += units;\\n  } while (units >= 16384u);\\n\"\n",
+   "new": "                    + \"    s += units;\\n  } while (s < n);\\n\"\n"
+  },
+  {
+   "label": "FG9 the C has the last fragment's octets for all",
+   "expects": "test_a_string_past_16k_units_is_the_oracles_octets_under_both_variants",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    piece = (uint8_t *)P_alloc(a, c, 1u, 1u);\n    if (piece == NULL) return P_E_LIMIT;\n    if (*p == NULL) *p = piece;\n",
+   "new": "    piece = (uint8_t *)P_alloc(a, c, 1u, 1u);\n    if (piece == NULL) return P_E_LIMIT;\n    if (c != 0u) *p = piece;\n"
+  },
+  {
+   "label": "FG10 the C has an octet between two fragments of bits",
+   "expects": "test_a_string_past_16k_units_is_the_oracles_octets_under_both_variants",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    piece = (uint8_t *)P_alloc(a, (c >> 3) + ((c & 7u) != 0u), 1u, 1u);\n",
+   "new": "    piece = (uint8_t *)P_alloc(a, (c >> 3) + 1u, 1u, 1u);\n"
+  },
+  {
+   "label": "FG11 the C puts a list's last elements behind a piece, the pieces before that forgotten",
+   "expects": "test_no_compiler_warns_of_a_list_in_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if ((!l->last || l->held == NULL) && v + had * k->size == a->base + a->used &&\n",
+   "new": "  if (v + had * k->size == a->base + a->used &&\n"
+  },
+  {
+   "label": "FG12 the C joins the pieces of a list from the last one on",
+   "expects": "test_a_list_past_16k_elements_is_the_oracles_octets_under_both_variants",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  to = v + (l->count - c) * k->size;\n  for (h = l->held; h != NULL; h = h->prev) {\n    to -= h->n * k->size;\n    memcpy(to, h->v, h->n * k->size);\n  }\n",
+   "new": "  to = v;\n  for (h = l->held; h != NULL; h = h->prev) {\n    memcpy(to, h->v, h->n * k->size);\n    to += h->n * k->size;\n  }\n"
+  },
+  {
+   "label": "FG13 the C reads fewer elements in fragments than a SIZE allows",
+   "expects": "test_a_size_is_held_over_every_fragment",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    const int inside = all >= k->low && all <= k->high;\n",
+   "new": "    const int inside = all <= k->high;\n"
+  },
+  {
+   "label": "FG14 the C reads the elements of a root in fragments behind the bit that says otherwise",
+   "expects": "test_a_size_is_held_over_every_fragment",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (k->ext ? inside == l->outside : !inside) return P_E_MALFORMED;\n",
+   "new": "    if (k->ext ? !inside && !l->outside : !inside) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "FG15 the C reads no list in fragments that is past the root of its SIZE",
+   "expects": "test_a_sized_list_past_16k_elements_is_the_oracles_octets_under_both_variants",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (k->ext ? inside == l->outside : !inside) return P_E_MALFORMED;\n",
+   "new": "    if (!inside) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "FG16 the C reads a fragment of no blocks",
+   "expects": "test_a_misspelled_fragment_is_refused_by_the_oracle_and_the_codec",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (first < 1u || first > 4u || *small) return P_E_MALFORMED;\n",
+   "new": "  if (first > 4u || *small) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "FG17 the C reads a fragment of five blocks",
+   "expects": "test_a_misspelled_fragment_is_refused_by_the_oracle_and_the_codec",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (first < 1u || first > 4u || *small) return P_E_MALFORMED;\n",
+   "new": "  if (first < 1u || *small) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "FG18 the C reads fewer octets than a SIZE of 64K has",
+   "expects": "test_a_size_is_held_over_every_fragment",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    to += c;\n    n -= c;\n  }\n  return n == 0u ? P_OK : P_E_MALFORMED;\n",
+   "new": "    to += c;\n    n -= c;\n  }\n  return P_OK;\n"
+  },
+  {
+   "label": "FG19 the C has fewer elements in an array of the caller's than a SIZE allows",
+   "expects": "test_a_size_is_held_over_every_fragment",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if low > 16384:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "FG20 the C passes over a later version's first fragment alone",
+   "expects": "test_a_version_passes_over_a_later_ones_addition_in_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    st = P_get_frag(r, &chunk, &last, &small);\n    if (st != P_OK) return st;\n    if (chunk > (r->len - r->pos) / 8u) return P_E_TRUNC;\n    r->pos += 8u * chunk;\n",
+   "new": "    st = P_get_frag(r, &chunk, &last, &small);\n    if (st != P_OK) return st;\n    if (chunk > (r->len - r->pos) / 8u) return P_E_TRUNC;\n    r->pos += 8u * chunk;\n    last = 1;\n"
+  },
+  {
+   "label": "FG21 the C passes over a later version's first fragment alone in ALIGNED PER",
+   "expects": "test_a_version_passes_over_a_later_ones_addition_in_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    st = P_get_frag_a(r, &chunk, &last, &small);\n    if (st != P_OK) return st;\n    if (chunk > (r->len - r->pos) / 8u) return P_E_TRUNC;\n    r->pos += 8u * chunk;\n",
+   "new": "    st = P_get_frag_a(r, &chunk, &last, &small);\n    if (st != P_OK) return st;\n    if (chunk > (r->len - r->pos) / 8u) return P_E_TRUNC;\n    r->pos += 8u * chunk;\n    last = 1;\n"
+  },
+  {
+   "label": "FG22 the C has every fragment at the beginning of the caller's array",
+   "expects": "test_a_typed_sink_takes_every_fragment_into_the_callers_array",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (dst == NULL) return P_E_LIMIT;\\n  items = dst + n;\\n\"\n",
+   "new": "  if (dst == NULL) return P_E_LIMIT;\\n  items = dst;\\n\"\n"
+  },
+  {
+   "label": "FG23 the C has a test that only gcc warns of",
+   "expects": "test_no_compiler_warns_of_a_string_in_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "static int P_put_frag(P_pw *w, size_t left, size_t *chunk) {\n  if (left >= 16384u) {\n",
+   "new": "static int P_put_frag(P_pw *w, size_t left, size_t *chunk) {\n  if (left >= 0u && left >= 16384u) {\n"
+  },
+  {
+   "label": "FG24 the C has a test that only clang warns of",
+   "expects": "test_no_compiler_warns_of_a_list_in_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (l->last) return P_DONE;\n  st = P_get_frag(",
+   "new": "  if ((l->last == 1)) return P_DONE;\n  st = P_get_frag("
   }
  ]
 }

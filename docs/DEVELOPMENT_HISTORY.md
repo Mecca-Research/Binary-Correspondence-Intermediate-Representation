@@ -289,6 +289,27 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: what PER sees of a constraint, the bits of components and fragments are held to the clauses**
+  (`bcir/tests/{test_asn1_per_visibility,test_asn1_per_presence,test_asn1_per_fragments,asn1_per_reference,
+  asn1_constraint_maker}.py`).
+  - Until now the oracle and the generated C were held to each other, and both take a type's bounds from
+    `constraints.py`. The new evaluator is written from X.691 10.3 and Annex B alone and works on sets of single
+    numbers and characters. Random constraints of every kind of set arithmetic, one applied after another, have the
+    octets that it says, on the oracle and in the C, in both variants. What it found has entries of its own: what is
+    past an extension root, a root without a value, and MIN in a SIZE.
+  - The bits that say which components are there are held to octets put together from X.691 19: roots and additions of
+    up to 130 components on both rails, 65,536 components and 16,384 additions on the oracle, versions that read each
+    other, and the two forms of a normally small number and length at 63 and 64.
+  - The fragments of the generated C are held to a size over all of them, to a later version's addition, and to no
+    warning from gcc and Clang. This found the field behind a list, below.
+  - C that does not compile has answered nothing, and such a build is `BuildFailed` now in these tests, which no
+    fault counts as caught by. Eight rows of `cgen-forms.json` and `per-roots.json` had nothing else to show. Tests
+    whose subject it is have them, which build the C with gcc and with Clang and take a warning for an error.
+  - **Two readings.** Of `B ::= IA5String (A)`, where A's alphabet has a marker, X.680 51.3.3 and 52.4 take the marker
+    away before X.691 10.3.11 asks for one, so B's alphabet is seen; NOTE 2 of 10.3.20 says otherwise and is no rule. An
+    alphabet with a marker hides no SIZE beside it in a union (B.2.2.13).
+  - **Faults.** `per-visibility.json` (30), `per-presence.json` (19), `per-fragments.json` (24), all RED.
+
 - **2026-12-28 — IF-4, IF-5: a field behind a list in fragments is read from the list's last bit on in ALIGNED PER**
   (`bcir/asn1/cgen.py`, `bcir/tests/test_asn1_per_fragments.py`).
   - Each length of a list of 16K elements and more is at the start of an octet there (X.691 11.9.3.8). The generated

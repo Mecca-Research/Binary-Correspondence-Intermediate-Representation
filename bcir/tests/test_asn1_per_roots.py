@@ -18,7 +18,16 @@ from bcir.asn1.codec import NULL
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import READS, Codecs, by_hand, held, in_octets, sanitized
+from bcir.tests.asn1_c_codecs import (
+    READS,
+    Codecs,
+    by_hand,
+    compilers,
+    held,
+    in_octets,
+    no_warning,
+    sanitized,
+)
 from bcir.toolchain import host_c_compiler
 
 _CC = host_c_compiler()
@@ -303,3 +312,14 @@ def test_a_root_without_a_value_has_the_bit_in_front_of_every_value():
     held_types = {root: types[root] for root in values}
     seen = held(held_types, _RULES, values, copies=40 if _THOROUGH else 8, **_how())
     assert all(seen[rule, "OK"] > 12 and seen[rule, "ERR"] > 40 for rule in _RULES), seen
+
+
+def test_no_compiler_warns_of_a_root_without_a_value():
+    """Between the ends of such a root nothing lies, so a comparison with both is true, or false, of every value:
+    Clang says so, and every warning is an error."""
+    types = compile_module(
+        f"T DEFINITIONS AUTOMATIC TAGS ::= BEGIN {_ROOTLESS} END", "t"
+    ).module.types
+    for cc in compilers():
+        with no_warning():
+            Codecs(types, list(types), (*_RULES, "coer", "der"), basic=True, cc=cc)

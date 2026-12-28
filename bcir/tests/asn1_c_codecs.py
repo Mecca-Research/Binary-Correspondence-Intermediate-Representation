@@ -20,13 +20,18 @@ no encoder of its own, and is written again by the canonical one: `buper` and `b
 `held` asks the C and the oracle the same: values, what they are written as, and damaged copies of that. `by_hand`
 holds both to octets that a test has.
 
+C that a compiler refuses, or warns of, has answered nothing: `toolchain.BuildFailed`, which no fault counts as
+caught by. A test whose subject is that very thing builds with each of `compilers` under `no_warning`.
+
 `bcir.tests.test_asn1_cgen._schema_codec` is the same for one root, with arenas, probes and mutated values.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import random
+import shutil
 import subprocess
 import tempfile
 from collections import Counter
@@ -36,12 +41,15 @@ from bcir.asn1.admit import violations
 from bcir.asn1.cgen import CModel, ValueWriter, generate
 from bcir.asn1.schema import RESOLVED_SUFFIX, as_contained
 from bcir.asn1.tags import Asn1Error
-from bcir.toolchain import host_c_compiler
+from bcir.toolchain import BuildFailed, build_units, compiler_identity, host_c_compiler
 
 _RUNTIME_C = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c"))
 #: Each reading rule that is not a generated rule's own name: that rule, and its entry point's.
 READS = {"buper": ("uper", "decode_basic"), "baper": ("aper", "decode_basic"), "der!": ("der", "decode_der")}  # fmt: skip
 SANITIZE = ("-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
+GCC, CLANG = shutil.which("gcc"), shutil.which("clang")
+#: For a table of faults whose tests need the warnings of both.
+BOTH = GCC and CLANG
 
 _MAIN = r"""
 static int nibble(char c) {
@@ -153,13 +161,12 @@ class Codecs:
                 os.path.join(self._tmp.name, name), "w", encoding="utf-8", newline="\n"
             ) as fh:
                 fh.write(body)
-        built = subprocess.run(
+        build_units(
             [cc or host_c_compiler(), "-std=c11", level, "-Wall", "-Wextra", "-Werror", *(SANITIZE if sanitize else ()),
              "-I", self._tmp.name, "-I", _RUNTIME_C, *(os.path.join(self._tmp.name, f) for f in files if f.endswith(".c")),
              *(os.path.join(_RUNTIME_C, f) for f in self.source.links), "-o", self._binary],
-            capture_output=True, text=True, timeout=1200,
+            "the generated C", timeout=1200,
         )  # fmt: skip
-        assert built.returncode == 0, built.stderr[-3000:]
 
     def _program(self, model, values, probes: dict[str, str]) -> str:
         names = [model.root_type(root).cname for root in self.roots]
@@ -279,6 +286,21 @@ class Codecs:
             f"{lines[len(answers)][:200] if len(answers) < len(lines) else 'its end'}: {ran.stderr[-2000:]}"
         )
         return answers
+
+
+def compilers() -> list:
+    """The compilers that are here, one of each family: gcc warns of what clang does not, and the other way."""
+    found = {compiler_identity(cc)[0]: cc for cc in (host_c_compiler(), GCC, CLANG) if cc}
+    return list(found.values())
+
+
+@contextlib.contextmanager
+def no_warning():
+    """For a test of that the C compiles without a warning: what the compiler says is what the test found."""
+    try:
+        yield
+    except BuildFailed as refused:
+        raise AssertionError(str(refused)) from None
 
 
 def sanitized() -> dict:

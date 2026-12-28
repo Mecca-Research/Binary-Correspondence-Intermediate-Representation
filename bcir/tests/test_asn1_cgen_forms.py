@@ -15,7 +15,6 @@ import functools
 import math
 import os
 import random
-import shutil
 from decimal import Decimal
 
 from bcir.asn1 import cgen, schema, tool
@@ -25,7 +24,7 @@ from bcir.asn1.schema import Contained, as_octets
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import Codecs, held, sanitized
+from bcir.tests.asn1_c_codecs import Codecs, compilers, held, no_warning, sanitized
 from bcir.tests.test_asn1_x682_codecs import bits_of
 from bcir.toolchain import host_c_compiler
 
@@ -390,11 +389,21 @@ def test_a_string_and_a_default_of_no_octets_are_c_without_a_warning():
         "O": [b""], "B": [BitString()], "S": [""], "L": [[]], "All": [none, {**none, "b": BitString()}],
         "Left": [{}, {"o": b"", "z": b"", "x": ""}, {"o": b"a", "b": BitString(b"\x80", 7), "s": "s", "l": [5], "x": "x"}],
     }  # fmt: skip
-    compilers = sorted({cc for cc in (shutil.which("gcc"), shutil.which("clang"), _CC) if cc})
-    for cc in compilers or [None]:
+    for cc in compilers() or [None]:
         for level in ("-O0", "-O2") if _THOROUGH else ("-O1",):
-            seen = held(types, _RULES, values, copies=_COPIES, cc=cc, level=level)
+            with no_warning():
+                seen = held(types, _RULES, values, copies=_COPIES, cc=cc, level=level)
             assert all(seen[rule, "wrote"] == 9 <= seen[rule, "OK"] for rule in _RULES), seen
+
+
+def test_no_compiler_warns_of_what_takes_no_bits():
+    """The codec of a NULL alone, and the caller's array of elements that no bit says anything of, have parameters and
+    a cursor that nothing uses."""
+    nulls, lists = _types(_NULLS), _types(_LISTS)
+    for cc in compilers():
+        with no_warning():
+            Codecs(nulls, list(nulls), _RULES, basic=True, cc=cc)
+            Codecs(lists, ["Sevens"], _PER, sinks={"Sevens": "uint8_t"}, cc=cc)
 
 
 # --- a SIZE with an extension marker, in X.690 --------------------------------------------------

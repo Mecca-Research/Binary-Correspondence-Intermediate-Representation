@@ -4,6 +4,8 @@
   "tools/testing/check_tests.py",
   "--require",
   "bcir.tests.test_asn1_cgen_forms:_CC",
+  "--require",
+  "bcir.tests.asn1_c_codecs:BOTH",
   "bcir.tests.test_asn1_cgen_forms:test_a_null_is_a_root_and_a_default",
   "bcir.tests.test_asn1_cgen_forms:test_a_list_of_elements_that_take_no_bits_is_its_count",
   "bcir.tests.test_asn1_cgen_forms:test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
@@ -14,7 +16,8 @@
   "bcir.tests.test_asn1_cgen_forms:test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
   "bcir.tests.test_asn1_cgen_forms:test_a_decoder_says_whether_a_default_told_beside_it_is_a_value",
   "bcir.tests.test_asn1_cgen_forms:test_a_default_in_a_version_bracket_has_the_octets_of_its_rule",
-  "bcir.tests.test_asn1_cgen_forms:test_what_this_compiler_does_not_build_is_refused_by_name"
+  "bcir.tests.test_asn1_cgen_forms:test_what_this_compiler_does_not_build_is_refused_by_name",
+  "bcir.tests.test_asn1_cgen_forms:test_no_compiler_warns_of_what_takes_no_bits"
  ],
  "faults": [
   {
@@ -26,14 +29,14 @@
   },
   {
    "label": "CF2 DER's encoder of a NULL with a parameter that nothing uses",
-   "expects": "test_a_null_is_a_root_and_a_default",
+   "expects": "test_no_compiler_warns_of_what_takes_no_bits",
    "path": "bcir/asn1/cgen_der.py",
    "old": "                + _unused(\"v\", enc)\n",
    "new": ""
   },
   {
    "label": "CF3 DER's decoder of a NULL with a parameter that nothing uses",
-   "expects": "test_a_null_is_a_root_and_a_default",
+   "expects": "test_no_compiler_warns_of_what_takes_no_bits",
    "path": "bcir/asn1/cgen_der.py",
    "old": "if (st != P_OK) return st;\\n\" + _unused(\"v\", dec) + dec",
    "new": "if (st != P_OK) return st;\\n\" + dec"
@@ -68,7 +71,7 @@
   },
   {
    "label": "CF8 a typed sink of elements without bits with a cursor that nothing reads",
-   "expects": "test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
+   "expects": "test_no_compiler_warns_of_what_takes_no_bits",
    "path": "bcir/asn1/cgen.py",
    "old": "                + _unused(\"r\", body)\n",
    "new": ""
