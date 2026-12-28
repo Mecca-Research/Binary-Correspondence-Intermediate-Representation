@@ -168,6 +168,7 @@ def check(groups):
         ("14.7", records.THAANA_ADDITIONS),
         ("14.8", records.NKO_ADDITIONS),
         ("14.9", records.DEVANAGARI_ADDITIONS),
+        ("14.10", records.BENGALI_ADDITIONS),
     ):
         table(
             section,

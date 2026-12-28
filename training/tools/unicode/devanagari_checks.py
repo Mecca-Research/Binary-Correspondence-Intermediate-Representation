@@ -55,16 +55,7 @@ def _conjuncts(segmenter):
         and segmenter.lookup(0x94D).incb == "Linker",
         "Devanagari conjunct properties",
     )
-    for left in sorted(consonants):
-        for right in sorted(consonants):
-            raw = (chr(left) + "\u094d" + chr(right)).encode()
-            for i in range(len(raw) + 1):
-                chunks = (raw[:i], raw[i:])
-                require(
-                    list(segmenter.utf8_boundaries(chunks, kind="grapheme")) == [(0, 0), (3, 9)]
-                    and list(segmenter.utf8_boundaries(chunks, kind="word")) == [(0, 0), (3, 9)],
-                    "GB9c or word split",
-                )
+    repertoire_checks.conjunct_pairs(segmenter, consonants, "्")
     for sample, stops in (
         ("कष", (0, 1, 2)),
         ("अ्क", (0, 2, 3)),

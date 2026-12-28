@@ -14,7 +14,8 @@
 > [Thaana](tools/slm/UC9_THAANA.md) adds the ninth profile and nine matched
 > SLM-7 fits. [NKo](tools/slm/UC9_NKO.md) adds the tenth profile and nine
 > more fits. [Devanagari](tools/slm/UC9_DEVANAGARI.md) adds the eleventh profile,
-> nine direct fits and a conjunct panel. Keep the reader frozen for UC-9 Bengali.
+> nine direct fits and a conjunct panel. [Bengali](tools/slm/UC9_BENGALI.md)
+> adds the twelfth profile and nine fits. Keep the reader frozen for UC-9 Gurmukhi.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI

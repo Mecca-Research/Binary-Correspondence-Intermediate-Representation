@@ -100,6 +100,14 @@ DEVANAGARI = Repertoire(
     5435,
 )
 
+BENGALI = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-v1",
+    "cf3a5733856174bbbf41474f5a9fcac645dc81262e254b23c176f79213dbd29a",
+    "9c1d568e46965b4927f66d3cd9e0c9cebe3a181e39ad3d0a3dd105fc90778776",
+    "cd04bacc7cc5870cd713ff8d20b2efa46df133fb3c14b89f320f74bc260a270e",
+    5531,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -112,6 +120,7 @@ REPERTOIRES = (
     THAANA,
     NKO,
     DEVANAGARI,
+    BENGALI,
 )
 
 
