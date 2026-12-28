@@ -711,12 +711,12 @@ R KLR ::= {{{{&k 1, &Type {told}}}}}""")
 _SAME = """T ::= SEQUENCE { v KLP.&Type ({P}) }
 KLP ::= CLASS { &id INTEGER UNIQUE, &Type }
 P KLP ::= {{&id 1, &Type T} | {&id 2, &Type U} | {&id 3, &Type INTEGER (0..5)}}
-U ::= SEQUENCE { v KLP.&Type ({P}) }"""
+U ::= SEQUENCE { w KLP.&Type ({P}) }"""
 
 
 def test_octets_that_may_be_of_several_types_are_tried_once_as_each():
-    """T and U have one shape, so that octets nested n deep are of either at every level, 2^n ways in all. A value of none
-    is told as one at the outermost level, with the last place it was found wrong at."""
+    """T and U are two types with one encoding, so that octets nested n deep are of either at every level, 2^n ways in
+    all. A value of none is told as one at the outermost level, with the last place it was found wrong at."""
     kind = _types(_SAME)["T"]
     for last, right in ((5, True), (9, False)):
         costs = {}

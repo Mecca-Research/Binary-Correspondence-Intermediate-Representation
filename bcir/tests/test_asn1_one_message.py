@@ -214,14 +214,14 @@ def test_the_checker_finds_nothing_else_wrong_where_the_stack_ends():
 def test_what_a_type_keeps_is_not_what_the_stack_ended_in():
     """A type keeps the DER of its DEFAULTs. A call that had no room to make it leaves nothing to the calls after it, and
     takes nothing else for it: here a value that is written as nothing has the DEFAULT, whose DER is all there is that
-    takes much of the stack."""
+    takes much of the stack. In each DEFAULT the next one is left out, so that Python has the two for different values."""
     integer, last = schema.Primitive(Universal.INTEGER, "INTEGER"), {"last": 7}
 
     def whole():
         kind, told = integer, 1
         for name in "abcdefgh":
             kind = schema.Sequence((schema.Component(name, kind, default=told),), name.upper())
-            told = {name: told}
+            told = {name: 1 if told == 1 else {}}
         return schema.Sequence(
             (schema.Component("whole", kind, default=told), schema.Component("last", integer)),
             "Whole",

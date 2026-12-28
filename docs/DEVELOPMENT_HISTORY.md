@@ -310,7 +310,10 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     again, but for an item, and OTP 25 reads the items. GSER has the rows and the grammar of RFC 3641 alone.
   - **Faults.** `asn1-later.json` (LV53 to LV99), `asn1-x697.json` (JR-140 to JR-146), `asn1-x697-plan.json` (JP-42,
     JP-43), and those that were anchored anew, all RED. XR-160 and XR-161 of `asn1-x693.json` were of the refusal, and
-    went with it.
+    went with it. Every row of the other tables on these rails was looked at too. No test failed for five of them
+    (IF4-A1 and IF4-A3 of `if4.json`, MD-3 of `asn1-one-message.json`, TV-60 of `asn1-x682-values.json`, OE-3 of
+    `asn1-x696.json`), and one, PR-18 of `asn1-proportion.json`, failed by a name that the code does not have. The tests
+    have the values that show the first four, the other two are written anew, and all six are RED.
 - **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by PER, OER and
   BER** (`bcir/asn1/{schema,per,oer,admit}.py`; `test_asn1_later_versions.py`, `tools/asn1/codecs.py`).
   - X.680 6 lets no decoder signal an error at an alternative or an item of a later version, and lets a relay send it on

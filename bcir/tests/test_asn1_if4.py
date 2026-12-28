@@ -1054,16 +1054,25 @@ def test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_
     four bits, a FROM alphabet's) raised KeyError READING a peer's octets; the natural path held
     a character only to the type's code range, so PrintableString -- spelled in 7-bit natural
     codes -- carried `!` and `*` both ways. `per.char_code` and `per.char_of` hold every
-    character to the effective alphabet now, on both paths."""
+    character to the effective alphabet now, on both paths. G has a space in its repertoire and
+    not in its alphabet, whose 94 characters keep their natural codes."""
     types = compile_module(
         "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP ::= PrintableString\nN ::= NumericString\n"
-        'F ::= IA5String (FROM ("A".."Z"))\nV ::= VisibleString\nEND\n',
+        'F ::= IA5String (FROM ("A".."Z"))\nV ::= VisibleString\n'
+        'G ::= VisibleString (FROM ("!".."~"))\nEND\n',
         "t.asn1",
     ).module.types
-    for name, bad in (("N", "12a"), ("F", "Ab"), ("P", "AB!"), ("P", "a*b"), ("V", "a\x7f")):
+    for name, bad in (
+        ("N", "12a"),
+        ("F", "Ab"),
+        ("P", "AB!"),
+        ("P", "a*b"),
+        ("G", "a b"),
+        ("V", "a\x7f"),
+    ):
         message = _refused(lambda n=name, b=bad: per.encode_per(types[n], b), f"{name} {bad!r}")
         assert "alphabet" in message or "repertoire" in message, message
-    for name, code, width in (("P", 33, 7), ("N", 15, 4), ("F", 30, 5)):
+    for name, code, width in (("P", 33, 7), ("N", 15, 4), ("F", 30, 5), ("G", 32, 7)):
         writer = per.BitWriter(U)
         writer.put_bits(1, 8)
         writer.put_bits(code, width)

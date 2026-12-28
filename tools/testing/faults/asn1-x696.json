@@ -146,9 +146,9 @@
   {
    "label": "OE-3 each list of a message with a bound of its own",
    "expects": "test_a_message_has_a_bound_on_list_elements_that_take_no_octets",
-   "path": "bcir/asn1/oer.py",
-   "old": "            item, cursor = _decode_value(kind.element, data, cursor, rules)\n",
-   "new": "            item, cursor = decode_value(kind.element, data, cursor, rules=rules)\n"
+   "path": "bcir/asn1/schema.py",
+   "old": "    return min(count, octets + MAX_EMPTY_ELEMENTS + 1)\n",
+   "new": "    _MESSAGE.get().empty = 0\n    return min(count, octets + MAX_EMPTY_ELEMENTS + 1)\n"
   },
   {
    "label": "OL-1 a tag of one octet whatever its number",
