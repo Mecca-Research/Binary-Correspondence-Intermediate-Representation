@@ -268,6 +268,9 @@ if answer.status == "ambiguous":
   retaining the original byte span. A missing tone, reversed digits or
   ASCII substitutes change the key. U+07F8 separates terms and U+07F9
   ends a segment before whitespace.
+  [Devanagari notices](devanagari_notices.py) match `क़` and `क़` and cite
+  the exact source spelling. Removing nukta or virama changes the key.
+  Danda and double danda end segments before whitespace and stay in the citation.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

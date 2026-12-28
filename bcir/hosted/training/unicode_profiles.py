@@ -92,7 +92,27 @@ NKO = Repertoire(
     5265,
 )
 
-REPERTOIRES = (LATIN, GREEK, CYRILLIC, ARMENIAN, GEORGIAN, HEBREW, ARABIC, SYRIAC, THAANA, NKO)
+DEVANAGARI = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-v1",
+    "d7b86563b65f0362bfa13649bbc042006cb7ca4687fd63ad7963ce810cae2a09",
+    "54b1a7c56c542ce981cc99d61bd9fb28b098a908808605cd414ab1093c765b0b",
+    "77ac999128e992f062815e32c677f2f2bd9c76507900a0f88d667fea9f50b5d0",
+    5435,
+)
+
+REPERTOIRES = (
+    LATIN,
+    GREEK,
+    CYRILLIC,
+    ARMENIAN,
+    GEORGIAN,
+    HEBREW,
+    ARABIC,
+    SYRIAC,
+    THAANA,
+    NKO,
+    DEVANAGARI,
+)
 
 
 def pinned(digest: str) -> Repertoire:

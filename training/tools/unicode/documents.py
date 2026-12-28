@@ -44,13 +44,13 @@ ALIASES = {
 }
 WORD = {"ALetter", "Numeric", "Hebrew_Letter", "Katakana"}
 # Unrecognized non-ASCII words (including Han) must not silently disappear.
-SEPARATORS = ".,:;?!-+*/_()[]{}<>=|#%&@^~$`'\"\\—–…‘’“”·•«»、，。！？։჻،؛؟۔׃܀܁܂߸߹"
+SEPARATORS = ".,:;?!-+*/_()[]{}<>=|#%&@^~$`'\"\\—–…‘’“”·•«»、，。！？։჻،؛؟۔׃܀܁܂߸߹।॥"
 # Split the original bytes. A hard line wrap stays inside a sentence. A
 # blank line or Markdown heading ends a passage even without punctuation.
-# Armenian, Georgian, Hebrew, Arabic, Syriac and NKo sentence or clause terminators
+# Armenian, Georgian, Hebrew, Arabic, Syriac, NKo and Devanagari terminators
 # stay attached to the cited UTF-8 bytes, just like an ASCII full stop.
 BREAK = re.compile(
-    rb"(?<![^\r\n])#{1,6}[ \t]+[^\r\n]*|(?:(?<=[.!?;])|(?<=\xd6\x89)|(?<=\xe1\x83\xbb)|(?<=\xd7\x83)|(?<=\xd8[\x9b\x9f])|(?<=\xdb\x94)|(?<=\xdc[\x80-\x82])|(?<=\xdf\xb9))[ \t\r\n]+|(?:\r\n|\n|\r(?!\n))[ \t]*(?=[\r\n])"
+    rb"(?<![^\r\n])#{1,6}[ \t]+[^\r\n]*|(?:(?<=[.!?;])|(?<=\xd6\x89)|(?<=\xe1\x83\xbb)|(?<=\xd7\x83)|(?<=\xd8[\x9b\x9f])|(?<=\xdb\x94)|(?<=\xdc[\x80-\x82])|(?<=\xdf\xb9)|(?<=\xe0\xa5[\xa4\xa5]))[ \t\r\n]+|(?:\r\n|\n|\r(?!\n))[ \t]*(?=[\r\n])"
 )
 MAX_DOCUMENT = 1 << 20
 MAX_PASSAGE = 4096

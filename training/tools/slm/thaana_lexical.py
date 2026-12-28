@@ -1,4 +1,4 @@
-"""Measure lexical depth for Thaana or NKo separately from the fixed k=3 study."""
+"""Measure lexical depth for Thaana, NKo or Devanagari separately from the fixed k=3 study."""
 
 from __future__ import annotations
 
@@ -57,14 +57,17 @@ def measure(model, service, captures, queries, epoch, depths=(3, 4)):
             )
 
 
-def run(studies, out, *, nko=False):
+def run(studies, out, *, nko=False, devanagari=False):
     torch.set_num_threads(1)
     model = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        language, target, depths = (
-            ("NKo", rp.NKO, (3, 4, 8)) if nko else ("Thaana", rp.THAANA, (3, 4))
-        )
+        if devanagari:
+            language, target, depths = "Devanagari", rp.DEVANAGARI, (3, 4, 8)
+        elif nko:
+            language, target, depths = "NKo", rp.NKO, (3, 4, 8)
+        else:
+            language, target, depths = "Thaana", rp.THAANA, (3, 4)
         for spec in (rp.LATIN, target):
             reg = sources.Registry(Path(tmp) / spec.profile)
             rows = []
@@ -82,6 +85,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("studies", type=Path, help="Modular-AI/BCIR Model Training")
     parser.add_argument("out", type=Path)
-    parser.add_argument("--nko", action="store_true", help="Measure k=3, 4 and 8 for the NKo panel")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument(
+        "--devanagari", action="store_true", help="Measure k=3, 4 and 8 for the Devanagari panel"
+    )
+    target.add_argument("--nko", action="store_true", help="Measure k=3, 4 and 8 for the NKo panel")
     args = parser.parse_args()
-    run(args.studies, args.out, nko=args.nko)
+    run(args.studies, args.out, nko=args.nko, devanagari=args.devanagari)

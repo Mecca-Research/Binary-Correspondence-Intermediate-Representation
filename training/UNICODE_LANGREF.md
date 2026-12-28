@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 NKo
+# Unicode database reference — UC-1a through UC-9 Devanagari
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1369,6 +1369,42 @@ U+200C between U+07DE and U+07CA. It rejects U+200D there. Identifier
 policy is separate and rejects this restricted script. The
 [NKo study](tools/slm/UC9_NKO.md) checks both revisions of each capture.
 
+## 14.9 UC-9 Devanagari
+
+| Additional block | Records |
+|---|---:|
+| Devanagari | 128 |
+| Devanagari Extended | 32 |
+| Devanagari Extended-A | 10 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-v1`
+for `g-d7b86563b65f0362`. The catalog contains 5,435 rows in global
+scalar order. Its two DER tables hold 4,096 and 1,339 rows in 719,469
+bytes. Unicode 17 assigns U+0900–U+097F, U+A8E0–U+A8FF and U+11B00–U+11B09
+in these blocks. U+0951–U+0954 have script Inherited. U+0964 and U+0965
+have script Common. A filter for Deva selects the other 164 records.
+
+Nukta U+093C has combining class 7. Virama U+094D has class 9. In the
+source sequence U+0915 U+094D U+093C U+0937, NFC moves nukta before virama.
+The normalized scalars retain source spans [0, 3), [6, 9), [3, 6), [9, 12).
+The eight excluded letters U+0958–U+095F decompose even under NFC.
+Both scalars in the NFC result for `क़` point to [0, 3). In the other
+direction, `ऱ` composes to `ऱ` and retains both original byte ranges.
+
+Under UAX #29 GB9c, `क्ष` forms one grapheme and one word across all
+ten possible splits of its nine bytes. The checks pair every one of 53
+consonants with every other consonant and itself across virama. Inserting
+U+200D after virama preserves the cluster. Inserting U+200C there starts
+a new grapheme at the second consonant. UAX #9 X9 omits both controls
+from the display permutation. Their original UTF-8 remains available
+to the tokenizer and citations.
+
+Strict IDNA converts `भारत.example` to `xn--h2brj9c.example`. ContextJ
+allows either joining control immediately after virama in the tested
+conjunct. The identifier policy separately rejects those controls.
+The [Devanagari study](tools/slm/UC9_DEVANAGARI.md) also checks danda
+and double danda boundaries, literal digits and two revisions of notices.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1449,5 +1485,7 @@ table pins and category projection replay. Use trusted local inputs.
 | thaana-notices | Literal vowel length and sukun, changed facts, disambiguation, denied access and cited byte ranges |
 | nko | All assigned scalars, digit values and order, tone origins, joining, UTF-8 splits, IDNA, feature pins and DER pages |
 | nko-notices | Tone order, punctuation, literal digits, ambiguity, changed facts, access denials and cited bytes |
+| devanagari | Three blocks, composition exclusions, nukta order, GB9c, joining controls, IDNA, feature pins and DER pages |
+| devanagari-notices | Canonical spellings, danda boundaries, virama and digit distinctions, changed facts and cited bytes |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

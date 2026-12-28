@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "devanagari"
+  ],
+  "faults": [
+    {
+      "expects": "devanagari",
+      "label": "shift Devanagari Extended-A by one block",
+      "new": "(22, 133, 247), DEVANAGARI_ADDITIONS",
+      "old": "(22, 133, 246), DEVANAGARI_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "devanagari",
+      "label": "drop virama as a conjunct linker",
+      "new": "elif prop.incb == \"Linker\" and conjunct and prop.grapheme != \"Extend\":",
+      "old": "elif prop.incb == \"Linker\" and conjunct:",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "devanagari",
+      "label": "illegally compose KA with nukta",
+      "new": "composite = 0x958 if (first, point) == (0x915, 0x93C) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "devanagari",
+      "label": "put nukta after virama",
+      "new": "key=lambda p: 10 if p == 0x93C else self.combining[p]",
+      "old": "key=self.combining.__getitem__",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    }
+  ]
+}
