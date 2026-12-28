@@ -11,7 +11,8 @@
   "bcir.tests.test_asn1_one_value:test_the_named_bits_of_another_version_have_their_place_in_a_set",
   "bcir.tests.test_asn1_one_value:test_a_bit_string_without_names_keeps_every_bit",
   "bcir.tests.test_asn1_one_value:test_a_value_is_its_default_whichever_way_it_is_written_down",
-  "bcir.tests.test_asn1_one_value:test_an_addition_at_its_default_is_not_there_either"
+  "bcir.tests.test_asn1_one_value:test_an_addition_at_its_default_is_not_there_either",
+  "bcir.tests.test_asn1_one_value:test_a_duration_is_its_default_in_each_of_its_notations"
  ],
  "faults": [
   {
@@ -230,6 +231,13 @@
    "path": "bcir/asn1/cgen.py",
    "old": "                body.append(f\"  case {i}u: return {cond or '1'};\\n\")\n",
    "new": "                body.append(f\"  case {i}u: return ({cond or '1'}) | 1;\\n\")\n"
+  },
+  {
+   "label": "SA32 a DURATION is at its DEFAULT in the notation of the DEFAULT alone",
+   "expects": "test_a_duration_is_its_default_in_each_of_its_notations",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if same or not isinstance(value, str) or number not in TIME_TYPES:\n",
+   "new": "        if True:\n"
   }
  ]
 }

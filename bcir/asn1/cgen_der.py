@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from .cgen import (
     _CGEN_STRINGS,
+    _TIME_OF,
     _UTF8_STRINGS,
     CMember,
     CModel,
@@ -115,6 +116,11 @@ static int P_der_close(P_bw *w, uint8_t *at) {
   P_store_be(at + 1, (uint64_t)n, k);
   w->p += k;
   return P_OK;
+}
+/* The two digits of `v`, which is below 100. */
+static void P_two_put(uint8_t *p, unsigned v) {
+  p[0] = (uint8_t)(48u + v / 10u);
+  p[1] = (uint8_t)(48u + v % 10u);
 }
 static int P_der_bytes(P_bw *w, const uint8_t *tag, unsigned tn, const uint8_t *p, size_t n) {
   int st = P_der_head(w, tag, tn, n);
@@ -832,6 +838,26 @@ class DerEmitter(_Emitter):
                 f"  {{\n    uint8_t {c}[12];\n    size_t {z} = P_real_put((double){lv}, {c});\n"
                 f"    st = P_der_bytes(w, {lit}, {n}u, {c}, {z});\n" + done + "  }\n"
             )
+        if k.kind in _TIME_OF:  # 8.26.2 to 8.26.4: primitive, the digits of its notation
+            c, at, digits = self.t(), 0, ""
+            for name, width in _TIME_OF[k.kind].numbers:
+                for down in range(width - 2, -1, -2):
+                    pair = f"{lv}.{name}{f' / {10**down}u' if down else ''} % 100u"
+                    digits += f"    P_two_put({c} + {at}, {pair});\n"
+                    at += 2
+            return (
+                f"  if (!P_{k.kind}_ok(&{lv})) return P_E_VALUE;\n  {{\n    uint8_t {c}[{at}];\n{digits}"
+                f"    st = P_der_bytes(w, {lit}, {n}u, {c}, {at}u);\n" + done + "  }\n"
+            )
+        if k.kind == "duration":  # 8.26.5: primitive, its notation without the `P`
+            d, size = self.t(), self.t()
+            return (
+                f"  {{\n    P_duration {d};\n    size_t {size};\n    st = P_duration_held(&{lv}, &{d});\n  "
+                + done
+                + f"    {size} = P_duration_size(&{d});\n    st = P_der_head(w, {lit}, {n}u, {size});\n  "
+                + done
+                + f"    P_NEED(w, {size});\n    P_duration_put(&{d}, w->p);\n    w->p += {size};\n  }}\n"
+            )
         nonnull = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
         if k.kind == "octvar":
             check = self._size_check(k, lv, "P_E_VALUE")
@@ -1044,7 +1070,23 @@ class DerEmitter(_Emitter):
                 + done
                 + f"    {lv} = ({k.ctype}){d};\n  }}\n"
             )
-        if k.kind == "oid":  # 8.19.1, 8.20.1: primitive; viewed in the input once checked
+        if k.kind in _TIME_OF:  # 8.26.2 to 8.26.4: primitive, the digits of its notation
+            at, numbers = 0, ""
+            for name, width in _TIME_OF[k.kind].numbers:
+                pairs = [f"P_two({cur}.content + {at + i})" for i in range(0, width, 2)]
+                value = pairs[0] if width == 2 else f"({pairs[0]} * 100u + {pairs[1]})"
+                numbers += f"  {lv}.{name} = (uint{4 * width}_t){value};\n"
+                at += width
+            return (
+                f"  if ({cur}.constructed || {cur}.content_len != {at}u || !P_digits({cur}.content, {at}u))"
+                f" return P_E_MALFORMED;\n{numbers}  if (!P_{k.kind}_ok(&{lv})) return P_E_MALFORMED;\n"
+            )
+        if k.kind == "duration":  # 8.26.5: primitive; each spelling that BER has
+            return (
+                f"  if ({cur}.constructed) return P_E_MALFORMED;\n"
+                f"  st = P_duration_get({cur}.content, {cur}.content_len, &{lv});\n" + done
+            )
+        if k.kind == "oid":  # 8.19 to 8.22: primitive; viewed in the input once checked
             return (
                 f"  if ({cur}.constructed) return P_E_MALFORMED;\n"
                 f"  {lv}.p = {cur}.content;\n  {lv}.n = {cur}.content_len;\n"

@@ -289,6 +289,38 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: the generated C has DURATION, and with it each type of X.680 but TIME**
+  (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_cgen_duration.py`).
+  - A struct says which elements there are, their numbers, and how many digits a fraction has and which. One value has
+    one encoding: a zero element that is not the last is written by no rule, and read by none but BER, whose other
+    notations are read as well, a comma for the stop among them. Two structs are one value where they have one encoding,
+    which a DEFAULT asks too. What X.680 38.4.4 has not is refused both ways: weeks beside another element, no element,
+    a fraction of more digits than it says.
+  - The numbers of the C end at 2^63 - 1 by every rule, and a notation at 4,300 characters, as on the oracle. Past
+    either the status is `P_E_LIMIT`.
+  - That a DURATION is at its DEFAULT in each of its notations, `P0Y1M` where that is `P1M`, is asked of every rule that
+    leaves a DEFAULT out, for a component of the root and for an addition (`bcir/tests/test_asn1_one_value.py`).
+  - **Faults.** `cgen-duration.json` (26), `one-value.json` SA32, all RED.
+
+- **2026-12-28 — IF-4: the generated C has DATE, TIME-OF-DAY and DATE-TIME** (`bcir/asn1/{cgen,cgen_der}.py`,
+  `bcir/tests/test_asn1_cgen_times.py`).
+  - Each is a struct of its numbers. PER and OER send them as the small numbers of X.691 32.2 to 32.4 and X.696 29.2 and
+    29.3, a year in the one alternative that has it, and X.690 as digits. The types that stand in the place of a time
+    are those of the oracle (`per_time.py`, `oer_time.py`), and the code for their numbers is that of any INTEGER.
+  - The numbers are held to the calendar, whose years are 1582 to 9999, and to the clock, on the way out and on the way
+    in. The rows of the tests have years at both ends of each alternative, the last day of each month in leap years and
+    in others, 24:00:00 and a 60th second, with octets and fields worked out by hand.
+  - **Faults.** `cgen-times.json` (31), all RED.
+
+- **2026-12-28 — IF-4: the generated C has OID-IRI and RELATIVE-OID-IRI** (`bcir/asn1/{cgen,cgen_der}.py`,
+  `bcir/tests/test_asn1_cgen_iri.py`).
+  - Every rule sends the text in UTF-8 behind a length (X.690 8.21, 8.22, X.691 26, 27, X.696 23, 24), and the C has it
+    as it has the contents octets of an OBJECT IDENTIFIER: a view of the input, or a copy where PER has it at any bit.
+  - A text is held to what an IRI is before it is written and once it is read, as the oracle holds it: arcs apart by
+    solidi, numbers without a zero in front, labels by X.660 7.5, and the numbers that there are at the root and beneath
+    0 and 1 by 7.6. The tests ask of each ASCII character whether a label has it, and of both ends of each range beyond.
+  - **Faults.** `cgen-iri.json` (27), all RED.
+
 - **2026-12-28 — PORT-9: the names that X.660 has beneath `joint-iso-itu-t` are those arcs, and no value's**
   (`bcir/asn1/arcs.py`, `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_x680_rules.py`, `asn1_x693_rows.py`, `asn1_x697_rows.py`).
   - The table of arcs had none beneath 2. X.660 names `country(16)` and `registration-procedures(17)` there, and five

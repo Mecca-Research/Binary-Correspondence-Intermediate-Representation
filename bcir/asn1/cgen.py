@@ -32,6 +32,12 @@ memory, and a difference in their cost is a difference of encoding rule -- never
   input -- zero copy -- and UPER, whose strings start at any bit, copies into the arena.
 * REAL: `float` or `double` where its constraint fits IEEE 754 binary32 or binary64 (X.696 12.2,
   12.3); any other REAL is `P_octets`, its contents octets of X.690 8.5 in 11.3's one spelling.
+* OBJECT IDENTIFIER, RELATIVE-OID, OID-IRI, RELATIVE-OID-IRI: `prefix_octets`, the contents octets of
+  X.690 8.19 to 8.22, which of an IRI are its text in UTF-8.
+* DATE, TIME-OF-DAY, DATE-TIME: a struct of the numbers that the value notation has, and of a DATE-TIME
+  the other two. DURATION: a struct of its elements, `has_<name>` for each that is there, and of how many
+  digits a fraction has and which (`number_of_digits`, 0 where there is none, and `fractional_value`). A
+  zero element that is not the last is written by no rule, and what is read has none (X.690 11.9.1).
 * SEQUENCE: a struct, `has_<name>` before each OPTIONAL component. One with a DEFAULT holds its
   value always; but where the components beside it tell the type of an open type in the DEFAULT,
   which is then another value by each key and by some none, it has a `has_<name>` too. NULL is
@@ -72,7 +78,7 @@ chooses by the entry point, not by an argument that could be passed wrong, and a
 without `basic` has neither. The encoders write the canonical form alone, so a relay that must send
 a message on as it came keeps the octets.
 
-**Refusal is at generation time.** A construct this compiler does not translate -- a DATE, a
+**Refusal is at generation time.** A construct this compiler does not translate -- a TIME, a
 DEFAULT of a recursive type, a SEQUENCE whose presence bits PER sends in fragments -- raises
 `Asn1Error` naming it, when the C is generated. A codec that silently skipped a construct would
 disagree with the oracle on exactly the values that use it, and the parity test would report an
@@ -105,7 +111,15 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from .schema import Primitive
 from .tags import Asn1Error, Universal
+from .values import (
+    CONTENTS_CODECS,
+    DURATION_ELEMENTS,
+    MAX_DECIMAL_DIGITS,
+    canonical_time,
+    duration_parts,
+)
 
 #: How many recursive references one value may pass through in a generated decoder. The
 #: Python rails allow `schema.MAX_RECURSION`; a C decoder recursing on attacker-chosen depth
@@ -435,6 +449,46 @@ class CType:
 
 #: The kinds whose C value is `P_octets`: a pointer and a number of octets.
 _AS_OCTETS = ("octvar", "oid", "str", "time", "bigint", "bigreal")
+
+#: The numbers of a DATE and of a TIME-OF-DAY, each with its digits, in the order of their notations.
+_DATE_NUMBERS = (("year", 4), ("month", 2), ("day", 2))
+_CLOCK_NUMBERS = (("hours", 2), ("minutes", 2), ("seconds", 2))
+
+
+@dataclass(frozen=True)
+class _Time:
+    """One of the useful time types that X.680 38.4 gives a notation of one width: its C type, a struct of these
+    numbers, for no encoding has them as they stand there."""
+
+    #: The struct's name, which is the kind of the C type.
+    name: str
+    members: str
+    numbers: tuple[tuple[str, int], ...]
+    #: The notation, by `str.format` over the numbers.
+    notation: str
+
+
+_TIMES = {
+    Universal.DATE: _Time(
+        "date", "uint16_t year; uint8_t month, day;", _DATE_NUMBERS, "{:04}-{:02}-{:02}"
+    ),
+    Universal.TIME_OF_DAY: _Time(
+        "time_of_day", "uint8_t hours, minutes, seconds;", _CLOCK_NUMBERS, "{:02}:{:02}:{:02}"
+    ),
+    Universal.DATE_TIME: _Time(
+        "date_time",
+        "{P}date date; {P}time_of_day time;",
+        (
+            *((f"date.{n}", d) for n, d in _DATE_NUMBERS),
+            *((f"time.{n}", d) for n, d in _CLOCK_NUMBERS),
+        ),
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+    ),
+}
+_TIME_OF = {time.name: time for time in _TIMES.values()}
+_TIME_KINDS = (*_TIME_OF, "duration")
+#: The kinds that a byte rule has no encoding for.
+_BEYOND_A_BYTE_RULE = ("oid", "str", "time", "bits", "real", "bigint", "bigreal", *_TIME_KINDS)
 
 #: C11's keywords, which an ASN.1 identifier may spell (`Payload ::= CHOICE { signed ... }`).
 _C_KEYWORDS = frozenset(
@@ -905,20 +959,28 @@ class CModel:
             # 11.7, 11.8) on the canonical rules every codec here writes: an encoder refuses another
             # text of the instant, which is its caller's to spell (`values.canonical_time`).
             return CType("time", kind)
+        if u in _TIMES or u == Universal.DURATION:
+            return self._time(kind)
         if u == Universal.REAL:
             return self._real(kind, hint)
-        if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-            # Carried as its X.690 contents octets (`P_octets`), the octets every rule here sends
-            # after a length (X.696 §21 and §22, X.691 §24 and §25): a decoder hands back a
-            # slice it has checked, an encoder checks the slice it is given, and no arc is ever
-            # narrowed to a C integer -- the plan twin's OID wrapped at 32 bits (IF-3).
+        if u in CONTENTS_CODECS:
+            # An OBJECT IDENTIFIER, a RELATIVE-OID, an OID-IRI or a RELATIVE-OID-IRI is carried as its
+            # X.690 contents octets (`P_octets`), those that every rule here sends after a length (X.696
+            # 21 to 24, X.691 24 to 27): a decoder hands back a slice it has checked, an encoder checks
+            # the slice it is given, and no arc is ever narrowed to a C integer -- the plan twin's OID
+            # wrapped at 32 bits (IF-3). Those of an IRI are its text, in UTF-8 (X.690 8.21, 8.22).
             return CType("oid", kind)
         raise Asn1Error(
             f"cgen: {hint} is a {getattr(kind, 'name', '') or Universal(u).name}; "
             f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, BIT STRING, OCTET "
-            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, REAL, the restricted character string and "
-            f"the useful time primitives"
+            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, their IRIs, REAL, the restricted character "
+            f"string and the useful time types"
         )
+
+    def _time(self, kind) -> CType:
+        time = _TIMES.get(kind.universal)
+        name = time.name if time else "duration"
+        return CType(name, kind, cname=name, ctype=f"{self.prefix}{name}")
 
     def _real(self, kind, hint: str) -> CType:
         """A REAL whose effective constraint fits IEEE 754 binary32 or binary64 (X.696 12.2, 12.3)
@@ -1179,12 +1241,14 @@ static unsigned P_days_in(unsigned year, unsigned mo) {
   return days[mo - 1u] +
          (mo == 2u && year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u) ? 1u : 0u);
 }
+static int P_day_ok(unsigned year, unsigned mo, unsigned d) {
+  return mo >= 1u && mo <= 12u && d >= 1u && d <= P_days_in(year, mo);
+}
 /* `fields` two-digit fields from the month: month, day, hour (3), minute (4), second (5) --
  * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3) -- and a second up to `last`:
  * a UTCTime's 59 (47.3 b) 2), or the leap second that a GeneralizedTime has too. */
 static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields, unsigned last) {
-  unsigned mo = P_two(p), d = P_two(p + 2);
-  if (mo < 1u || mo > 12u || d < 1u || d > P_days_in(year, mo)) return 0;
+  if (!P_day_ok(year, P_two(p), P_two(p + 2))) return 0;
   return P_two(p + 4) <= 23u && (fields < 4u || P_two(p + 6) <= 59u) &&
          (fields < 5u || P_two(p + 8) <= last);
 }
@@ -1304,6 +1368,18 @@ static int P_time_settle(P_arena *a, const uint8_t **v, size_t *n, size_t y) {
   *n = y + 11u + nf;
   return P_OK;
 }
+
+/* The numbers of a DATE and of a TIME-OF-DAY, held to the calendar and to the clock as values.time_violation
+ * holds them: the years 1582 to 9999, 24 hours in 24:00:00 alone, the midnight that a day ends with, and a 60th
+ * second, a leap second's (X.680 38.4.1, 38.4.2 and Table 6, X.691 32.3.7). */
+static int P_date_ok(const P_date *v) {
+  return v->year >= 1582u && v->year <= 9999u && P_day_ok(v->year, v->month, v->day);
+}
+static int P_time_of_day_ok(const P_time_of_day *v) {
+  if (v->hours == 24u) return v->minutes == 0u && v->seconds == 0u;
+  return v->hours <= 23u && v->minutes <= 59u && v->seconds <= 60u;
+}
+static int P_date_time_ok(const P_date_time *v) { return P_date_ok(&v->date) && P_time_of_day_ok(&v->time); }
 
 /* X.690 11.6's order, which X.696 31.8 and CANONICAL-PER take for a SET OF: two encodings compared as
  * octet strings, the shorter padded at its trailing end with zeros. <0, 0 or >0. */
@@ -1485,7 +1561,190 @@ static int P_oid_ok(const uint8_t *p, size_t n) {
   }
   return 1;
 }
+
+/* RFC 3987 2.2: the characters of a Unicode label (X.660 7.5.2), as bcir.asn1.values._label_character. */
+static int P_label_char(uint32_t c) {
+  if (c < 0x80u)
+    return (c >= 48u && c <= 57u) || (c >= 65u && c <= 90u) || (c >= 97u && c <= 122u) ||
+           c == 45u || c == 46u || c == 95u || c == 126u;
+  if (c < 0x10000u)
+    return (c >= 0xA0u && c <= 0xD7FFu) || (c >= 0xF900u && c <= 0xFDCFu) || (c >= 0xFDF0u && c <= 0xFFEFu);
+  return (c & 0xFFFFu) <= 0xFFFDu && (c < 0xE0000u || (c >= 0xE1000u && c < 0xF0000u));
+}
+
+/* The text of an OID-IRI, which begins at the root with a solidus (`root`), or of a RELATIVE-OID-IRI, as
+ * bcir.asn1.values.iri_violation reads them, over valid UTF-8: arcs apart by solidi, none empty (X.680 34.3,
+ * 35.3), each a number with no leading zero (12.26) or a Unicode label, which no hyphen begins or ends and which
+ * has no two as its third and fourth characters (12.27, X.660 7.5). From the root the first is 0, 1, 2 or a
+ * label, and beneath 0, 1, ITU-T and ISO a number is 39 at the most (X.660 7.6). Nonzero when it is one. */
+static int P_iri_ok(const uint8_t *p, size_t n, int root) {
+  size_t at = root ? 1u : 0u, arc;
+  int forty = 0;
+  if (n == 0u || (p[0] == 47u) != (root != 0)) return 0;
+  for (arc = 0u;; arc++) {
+    size_t i = at, c = 0u; /* `c` characters of the arc are behind `i` */
+    int number = 1, hyphen = 0;
+    while (i < n && p[i] != 47u) {
+      uint32_t cp = p[i++];
+      if (cp >= 0x80u) {
+        unsigned more = cp >= 0xF0u ? 3u : cp >= 0xE0u ? 2u : 1u;
+        cp &= 0x3Fu >> more;
+        while (more-- != 0u) cp = cp << 6 | (p[i++] & 0x3Fu);
+      }
+      if (!P_label_char(cp)) return 0;
+      if (cp < 48u || cp > 57u) number = 0;
+      if (cp == 45u && c == 3u && hyphen) return 0;
+      hyphen = cp == 45u;
+      c++;
+    }
+    if (c == 0u || p[at] == 45u || hyphen) return 0;
+    if (number && c > 1u && p[at] == 48u) return 0;
+    if (root && arc == 0u) {
+      if (number && (c > 1u || p[at] > 50u)) return 0;
+      forty = number ? p[at] < 50u
+                     : (c == 3u && memcmp(p + at, "ISO", 3u) == 0) || (c == 5u && memcmp(p + at, "ITU-T", 5u) == 0);
+    } else if (forty && arc == 1u && number && (c > 2u || (c == 2u && p[at] > 51u))) {
+      return 0;
+    }
+    if (i == n) return 1;
+    at = i + 1u;
+  }
+}
 """
+
+
+def _elements(text: str, join: str = "", of=DURATION_ELEMENTS) -> str:
+    """C's `text` once for each element of a DURATION, whose name is in the place of `@`."""
+    return join.join(text.replace("@", element) for element in of)
+
+
+_OF_A_CLOCK = DURATION_ELEMENTS[4:]
+_BUT_WEEKS = tuple(e for e in DURATION_ELEMENTS if e != "weeks")
+
+#: A DURATION (X.680 38.4.4) and its notation, which X.690 has without the `P` (8.26.5.2).
+_DURATION_IO = (
+    r"""
+/* How many decimal digits `v` has. */
+static unsigned P_decimals(uint64_t v) {
+  unsigned n = 1u;
+  while (v > 9u) { v /= 10u; n++; }
+  return n;
+}
+/* The octets that X.690 8.26.5.2 has of a DURATION. */
+static size_t P_duration_size(const P_duration *d) {
+  size_t n = d->number_of_digits != 0u ? 1u + (size_t)d->number_of_digits : 0u;
+"""
+    + _elements("  if (d->has_@) n += P_decimals(d->@) + 1u;\n")
+    + f"  return n + ({_elements('d->has_@', ' || ', _OF_A_CLOCK)});\n}}\n"
+    + r"""/* `*d`, the DURATION `v` as each encoding has it, without its zero elements but the last (X.690 11.9.1 d), X.691
+ * 32.6.3, X.696 29.4.4). P_E_VALUE where it is none: with no element, with weeks beside another (X.691 32.6.2), or
+ * with a fraction of more digits than it says (32.6.5). P_E_LIMIT where it is past what this codec carries: a number
+ * past 2^63 - 1, or a notation of more than @MOST@ characters, as on the other rails. */
+static int P_duration_held(const P_duration *v, P_duration *d) {
+  uint64_t most = v->fractional_value;
+  int less = 0; /* whether an element of less significance is there */
+"""
+    + f"  if (!v->has_weeks == !({_elements('v->has_@', ' || ', _BUT_WEEKS)})) return P_E_VALUE;\n"
+    + r"""  if (v->number_of_digits == 0u ? most != 0u : P_decimals(most) > v->number_of_digits) return P_E_VALUE;
+  *d = *v;
+"""
+    + _elements(
+        "  if (!d->has_@) {\n    d->@ = 0u;\n  } else {\n    if (d->@ > most) most = d->@;\n"
+        "    d->has_@ = !less || d->@ != 0u;\n    less = 1;\n  }\n",
+        of=DURATION_ELEMENTS[::-1],
+    )
+    + r"""  if (most > (uint64_t)INT64_MAX || v->number_of_digits >= @MOST@u) return P_E_LIMIT;
+  return P_duration_size(d) >= @MOST@u ? P_E_LIMIT : P_OK;
+}
+static int P_duration_is(const P_duration *x, const P_duration *y) {
+"""
+    + "  return x->number_of_digits == y->number_of_digits && x->fractional_value == y->fractional_value &&\n         "
+    + _elements("x->has_@ == y->has_@ && x->@ == y->@", " &&\n         ")
+    + r""";
+}
+/* Whether two DURATIONs are one, which is whether they have one encoding. */
+static int P_duration_same(const P_duration *x, const P_duration *y) {
+  P_duration a, b;
+  return P_duration_held(x, &a) == P_OK && P_duration_held(y, &b) == P_OK && P_duration_is(&a, &b);
+}
+/* `v` in `n` digits, with zeros in front; the place behind them. */
+static uint8_t *P_decimal_put(uint8_t *p, uint64_t v, size_t n) {
+  size_t i;
+  for (i = n; i-- != 0u; v /= 10u) p[i] = (uint8_t)(48u + v % 10u);
+  return p + n;
+}
+/* The P_duration_size octets of `d`, which P_duration_held gave. */
+static void P_duration_put(const P_duration *d, uint8_t *p) {
+"""
+    + "".join(
+        (
+            f"  if ({_elements('d->has_@', ' || ', _OF_A_CLOCK)}) *p++ = 'T';\n"
+            if e == "hours"
+            else ""
+        )
+        + f"  if (d->has_{e}) {{\n    p = P_decimal_put(p, d->{e}, P_decimals(d->{e}));\n    *p++ = '{c}';\n  }}\n"
+        for e, c in zip(DURATION_ELEMENTS, "YMWDHMS")
+    )
+    + r"""  if (d->number_of_digits != 0u) { /* between the last number and its designator */
+    const uint8_t last = p[-1];
+    p[-1] = '.';
+    p = P_decimal_put(p, d->fractional_value, (size_t)d->number_of_digits);
+    *p = last;
+  }
+}
+/* The number whose digits begin at `*i`, which is behind them then. Of one past 2^63 - 1 `*past` is set. */
+static uint64_t P_decimal_get(const uint8_t *p, size_t n, size_t *i, int *past) {
+  uint64_t v = 0u;
+  for (; *i < n && P_digits(p + *i, 1u); ++*i) {
+    const uint64_t digit = p[*i] - 48u;
+    if (v > ((uint64_t)INT64_MAX - digit) / 10u) *past = 1; else v = v * 10u + digit;
+  }
+  return v;
+}
+/* The DURATION of the contents octets `p` (X.690 8.26.5), in each notation that X.680 38.3.6 has of it, which is
+ * what BER sends: with a comma for the stop, and with zero elements, which it has no more. */
+static int P_duration_get(const uint8_t *p, size_t n, P_duration *d) {
+  static const char designator[] = "YMWDHMS";
+  uint64_t of[7] = {0u};
+  unsigned there = 0u, at = 0u, end = 4u; /* the elements that may still come, up to a `T` those of a day */
+  size_t i = 0u;
+  int past = 0, st;
+  P_duration read;
+  memset(&read, 0, sizeof read);
+  if (n >= @MOST@u) return P_E_LIMIT;
+  while (i < n) {
+    size_t from;
+    if (p[i] == 'T' && end == 4u) {
+      at = 4u;
+      end = 7u;
+      i++;
+    }
+    from = i;
+    const uint64_t v = P_decimal_get(p, n, &i, &past);
+    if (i == from || (p[from] == '0' && i - from > 1u)) return P_E_MALFORMED;
+    if (i < n && (p[i] == '.' || p[i] == ',')) { /* the last one's alone */
+      from = ++i;
+      read.fractional_value = P_decimal_get(p, n, &i, &past);
+      read.number_of_digits = i - from;
+      if (i == from || i + 1u != n) return P_E_MALFORMED;
+    }
+    while (at < end && (i == n || designator[at] != p[i])) at++;
+    if (at == end) return P_E_MALFORMED;
+    of[at] = v;
+    there |= 1u << at++;
+    i++;
+  }
+"""
+    + "".join(
+        f"  read.has_{e} = (uint8_t)(there >> {at} & 1u);\n  read.{e} = of[{at}];\n"
+        for at, e in enumerate(DURATION_ELEMENTS)
+    )
+    + r"""  st = P_duration_held(&read, d);
+  if (st == P_OK && past) st = P_E_LIMIT;
+  return st == P_E_VALUE ? P_E_MALFORMED : st;
+}
+"""
+).replace("@MOST@", str(MAX_DECIMAL_DIGITS))
 
 _BYTE_IO = r"""
 /* --- octet-aligned I/O (COER and the byte rule) --------------------------------------------- */
@@ -2905,6 +3164,8 @@ class _Emitter:
         #: The views `_settle` made, each with the count of the caller's own bits when its size may
         #: pass them (None when it never does).
         self._settled: dict[str, str | None] = {}
+        #: The functions of the time types that this file has: what each does, and of which kind.
+        self._timed: set[tuple[str, str]] = set()
 
     def fn(self, verb: str, c: CType, part: str = "") -> str:
         """The name of the function that has `c` in this rule, or of a `part` of what that does: behind two `_`,
@@ -3425,7 +3686,10 @@ class _Emitter:
         """A static function of its own holding `body` -- one addition slot's or extension
         alternative's encoding, which goes inside an open type -- over the parent's struct `v`,
         so it can run on a cursor of its own (the open type's), and its name."""
-        name = self.fn(direction, c, tag)
+        return self._function(direction, c, self.fn(direction, c, tag), body)
+
+    def _function(self, direction: str, c: CType, name: str, body: str) -> str:
+        """The static function `name` that holds `body` over a `c`, and the name."""
         T = f"{self.P}{c.cname}"
         if direction == "enc":
             sig = f"static int {name}({self.W} *win, const {T} *v, unsigned depth)"
@@ -4907,6 +5171,15 @@ class _Emitter:
             return 0
         if k.kind == "octfix":
             return 8 * k.size + (self.per and k.extensible)
+        if k.kind in _TIME_KINDS:  # with a year, or with one element, that needs the fewest
+            days, clock = (15, 17) if self.per else (40, 24)
+            some = 13 if self.per else 24
+            return {
+                "date": days,
+                "time_of_day": clock,
+                "date_time": days + clock,
+                "duration": some,
+            }[k.kind]
         if k.kind == "seq":
             if k.extensible or any(x.optional or x.default for x in k.members):
                 return 1 if self.per else 8  # the preamble
@@ -5063,6 +5336,139 @@ class _Emitter:
             return "uint8_t"
         return k.ctype
 
+    # the useful time types: the SEQUENCEs of small numbers that X.691 32.1.2 and X.696 29.1 put in their places,
+    # as `per_time` and `oer_time` have them -------------------------------------------------------------------
+
+    def _time_call(self, direction: str, k: CType, lv: str) -> str:
+        """The time `lv`, by the function of its type, made where the first asks for it."""
+        name = self.fn(direction, k)
+        if (direction, k.kind) not in self._timed:
+            self._timed.add((direction, k.kind))
+            self._function(direction, k, name, self._time_body(direction, k))
+        arena = ", a" if direction == "dec" else ""
+        return self._sync_call(f"{name}({{cur}}, &{lv}{arena}, depth)", direction)
+
+    def _time_body(self, direction: str, k: CType) -> str:
+        """The numbers of a DATE or of a TIME-OF-DAY, or a DATE-TIME as the one and then the other, held to the
+        calendar and the clock before the first is written and once the last is read."""
+        if k.kind == "date_time":
+            parts = (("date", Universal.DATE), ("time", Universal.TIME_OF_DAY))
+            return "".join(
+                self._time_call(direction, self.m._time(Primitive(universal, name)), f"v->{name}")
+                for name, universal in parts
+            )
+        if k.kind == "duration":
+            return getattr(self, f"_{direction}_duration")()
+        status = "P_E_VALUE" if direction == "enc" else "P_E_MALFORMED"
+        held = f"  if (!P_{k.kind}_ok(v)) return {status};\n"
+        out = []
+        number = getattr(self, f"_{direction}_prim_{self._family()}")
+        for part in self._time_types()[k.asn1.universal].components:
+            if part.name == "year":
+                out.append(getattr(self, f"_{direction}_year")(part.type))
+            else:
+                out.append(number(CType("int", part.type, ctype="uint8_t"), f"v->{part.name}"))
+        return held + "".join(out) if direction == "enc" else "".join(out) + held
+
+    def _enc_duration(self) -> str:
+        """A DURATION as the SEQUENCE of X.691 32.6.1 or of X.696 29.4.1: which elements it has and whether the last
+        has a fraction, then their numbers, and of a fraction how many digits there are and which."""
+        *elements, (_name, _there, fraction) = parts = self._duration_parts()
+        out = [
+            "  P_duration held;\n  st = P_duration_held(v, &held);\n  if (st != P_OK) return st;\n  v = &held;\n",
+            self._put_bits([f"({there} ? 1u : 0u)" for _name, there, _numbers in parts]),
+        ]
+        number = getattr(self, f"_enc_prim_{self._family()}")
+        for _name, there, numbers in parts:
+            code = "".join(number(kind, f"v->{field}") for field, kind in numbers)
+            out.append(f"  if ({there}) {{\n{_indent(code)}  }}\n")
+        return "".join(out)
+
+    def _dec_duration(self) -> str:
+        """`_enc_duration` read back: what is a DURATION, with no zero element but the last."""
+        parts = self._duration_parts()
+        targets = [f"v->has_{name}" for name, _there, _numbers in parts[:-1]] + ["part"]
+        out = [
+            "  P_duration held;\n  uint8_t part = 0u;\n  memset(v, 0, sizeof *v);\n",
+            self._get_bits(targets),
+        ]
+        number = getattr(self, f"_dec_prim_{self._family()}")
+        for target, (_name, _there, numbers) in zip(targets, parts):
+            code = "".join(number(kind, f"v->{field}") for field, kind in numbers)
+            if target == "part":
+                code += "  if (v->number_of_digits == 0u) return P_E_MALFORMED;\n"
+            out.append(f"  if ({target}) {{\n{_indent(code)}  }}\n")
+        if self.per:
+            numbers = " | ".join(
+                f"v->{field}" for _n, _t, fields in parts for field, _kind in fields
+            )
+            out.append(
+                f"  if (({numbers}) > (uint64_t)INT64_MAX) return P_E_MALFORMED; /* one is negative */\n"
+            )
+        return "".join(out) + (
+            "  st = P_duration_held(v, &held);\n  if (st != P_OK) return st == P_E_VALUE ? P_E_MALFORMED : st;\n"
+            "  if (!P_duration_is(&held, v)) return P_E_MALFORMED;\n"
+        )
+
+    def _duration_parts(self) -> list[tuple[str, str, list]]:
+        """The components of that SEQUENCE: the name of each, whether it is there, and its numbers, each as its field
+        in the struct and its type."""
+        out = []
+        for part in self._time_types()[Universal.DURATION].components:
+            numbers = [part] if isinstance(part.type, Primitive) else part.type.components
+            there = f"v->has_{part.name}" if numbers[0] is part else "v->number_of_digits != 0u"
+            fields = [(_c_ident(n.name), CType("int", n.type, ctype="uint64_t")) for n in numbers]
+            out.append((part.name, there, fields))
+        return out
+
+    def _time_types(self) -> dict:
+        """What this rule has in the place of each time type."""
+        from .oer_time import OER_TIMES
+        from .per_time import PER_TIMES
+
+        return (PER_TIMES if self.per else OER_TIMES).types
+
+    def _enc_year(self, kind) -> str:
+        """A DATE's year: a whole number (X.696 29.2.3), and in PER one of the alternatives of X.691 32.2.3, the
+        first that has it."""
+        if not self.per:
+            return "  st = P_oer_put_svar(w, (int64_t)v->year);\n  if (st != P_OK) return st;\n"
+        each = []
+        for at, (low, high) in enumerate(_year_ranges(kind)):
+            code = self._index_put(f"{at}u", len(kind.alternatives), False)
+            code += self._per_int_root("v->year", low, high)
+            test = "" if low is None else f"if (v->year >= {low}u && v->year <= {high}u) "
+            each.append(f"{test}{{\n{_indent(code)}  }}")
+        return "  " + " else ".join(each) + "\n"
+
+    def _dec_year(self, kind) -> str:
+        """`_enc_year` read back: a year of four digits, and in PER in the alternative that has it."""
+        t = self.t()
+        whole = "P_get_svar" if self.per else "P_oer_get_svar"
+        ranges = _year_ranges(kind) if self.per else []
+        near = [ends for ends in ranges if ends[0] is not None]
+        others = f"{t} < 0 || {t} > 9999"
+        if near:  # they are next to each other
+            others += f" || ({t} >= {min(low for low, _ in near)} && {t} <= {max(high for _, high in near)})"
+        # A number that no C integer holds is no year either.
+        rest = (
+            f"  {{\n    int64_t {t};\n    st = {whole}(r, &{t});\n"
+            f"    if (st != P_OK) return st == P_E_LIMIT ? P_E_MALFORMED : st;\n"
+            f"    if ({others}) return P_E_MALFORMED;\n    v->year = (uint16_t){t};\n  }}\n"
+        )
+        if not self.per:
+            return rest
+        i = self.t()
+        out = f"  {{\n    uint64_t {i} = 0u;\n" + _indent(self._index_get(i, len(ranges))) + "    "
+        for at, (low, high) in enumerate(ranges):
+            if low is None:
+                out += f"{{\n{_indent(_indent(rest))}    }}\n  }}\n"
+            else:
+                year = CType("int", None, ctype="uint16_t")
+                code = self._per_int_root_dec(year, "v->year", low, high)
+                out += f"if ({i} == {at}u) {{\n{_indent(_indent(code))}    }} else "
+        return out
+
     def _enc_member(self, m: CMember, lv: str) -> str:
         k = m.kind
         if m.pointer:
@@ -5155,13 +5561,15 @@ class _Emitter:
                 f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 f"  w->p += {lv}.n;\n"
             )
-        if k.kind == "oid":  # X.696 §21, §22: a length, then X.690's contents octets
+        if k.kind == "oid":  # X.696 21 to 24: a length, then X.690's contents octets
             return (
                 _oid_check(k, lv, "P_E_VALUE")
                 + f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
                 + f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 + f"  w->p += {lv}.n;\n"
             )
+        if k.kind in _TIME_KINDS:  # X.696 29
+            return self._time_call("enc", k, lv)
         if k.kind == "real":  # X.696 12.2, 12.3: IEEE 754 binary32 or binary64, network order
             t = self.t()
             bits = "uint32_t" if k.size == 4 else "uint64_t"
@@ -5287,6 +5695,8 @@ class _Emitter:
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
                 + _oid_check(k, lv, "P_E_MALFORMED")
             )
+        if k.kind in _TIME_KINDS:  # X.696 29
+            return self._time_call("dec", k, lv)
         if k.kind == "real":  # X.696 12.2, 12.3; 31.1: canonical, so NOT-A-NUMBER has one spelling
             u = self.t()
             bits = "uint32_t" if k.size == 4 else "uint64_t"
@@ -5439,8 +5849,10 @@ class _Emitter:
                     ),
                 )
             )
-        if k.kind == "oid":  # X.691 §24, §25: an unconstrained length, then the contents octets
+        if k.kind == "oid":  # X.691 24 to 27: an unconstrained length, then the contents octets
             return _oid_check(k, lv, "P_E_VALUE") + self._octets_put(lv)
+        if k.kind in _TIME_KINDS:  # X.691 32
+            return self._time_call("enc", k, lv)
         if (
             k.kind == "real"
         ):  # X.691 15: X.690 11.3.1's contents octets after an unconstrained length
@@ -5757,6 +6169,8 @@ class _Emitter:
             ) + _time_check(k, lv, "P_E_MALFORMED", self.basic)
         if k.kind == "oid":  # copied: an unaligned field has no octet slice to point at
             return self._octets_get(f"{lv}.p", f"{lv}.n") + _oid_check(k, lv, "P_E_MALFORMED")
+        if k.kind in _TIME_KINDS:  # X.691 32
+            return self._time_call("dec", k, lv)
         if k.kind == "real":  # X.691 15: copied, since an unaligned field has no octet slice
             c, n, d = self.t(), self.t(), self.t()
             return (
@@ -5933,7 +6347,7 @@ class _Emitter:
     def _enc_prim_byte(self, k: CType, lv: str) -> str:
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits", "real", "bigint", "bigreal"):
+        if k.kind in _BEYOND_A_BYTE_RULE:
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -5973,7 +6387,7 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits", "real", "bigint", "bigreal"):
+        if k.kind in _BEYOND_A_BYTE_RULE:
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -6304,8 +6718,14 @@ def _to_told(m: CMember) -> str:
 
 
 def _oid_check(k: CType, lv: str, status: str) -> str:
-    """The contents octets held to X.690 8.19.2/8.20.2 as the oracle reads them (`P_oid_ok`)."""
-    return f"  if (!P_oid_ok({lv}.p, {lv}.n)) return {status};\n"
+    """The contents octets held to X.690 8.19 to 8.22 as the oracle reads them (`P_oid_ok`, `P_iri_ok`)."""
+    if k.asn1.universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
+        return f"  if (!P_oid_ok({lv}.p, {lv}.n)) return {status};\n"
+    root = int(k.asn1.universal == Universal.OID_IRI)
+    return (
+        f"  if ({lv}.p == NULL || !bcir_utf8_valid({lv}.p, {lv}.n) || !P_iri_ok({lv}.p, {lv}.n, {root}))"
+        f" return {status};\n"
+    )
 
 
 def _value_octets(k: CType, value) -> bytes:
@@ -6411,13 +6831,20 @@ def _time_loose(k: CType, lv: str, status: str) -> str:
     )
 
 
-def _oid_octets(k: CType, value) -> bytes:
-    """A Python OBJECT IDENTIFIER or RELATIVE-OID value as the contents octets cgen's C carries."""
-    from .values import encode_oid, encode_relative_oid
+def _year_ranges(kind) -> list[tuple]:
+    """The least and the greatest year of each alternative of PER's CHOICE (X.691 32.2.3); None and None for the
+    last, which has the rest."""
+    from .per import _value_bounds
 
-    if k.asn1.universal == Universal.RELATIVE_OID:
-        return encode_relative_oid(value)
-    return encode_oid(value)
+    return [_value_bounds(one.type)[0] for one in kind.alternatives]
+
+
+def _oid_octets(k: CType, value) -> bytes:
+    """A Python OBJECT IDENTIFIER, RELATIVE-OID or IRI as the contents octets cgen's C carries. The text of
+    an IRI is taken as it is, for an encoder to refuse."""
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    return CONTENTS_CODECS[k.asn1.universal][0](value)
 
 
 def _byte_rule_width(k: CType):
@@ -6570,6 +6997,17 @@ def _type_decls(model: CModel) -> str:
         f"typedef struct {{ const uint8_t *p; size_t n; }} {P}bits; /* n: bits */\n",
         f"typedef struct {{ uint8_t *base; size_t cap; size_t used; }} {P}arena;\n",
     ]
+    held = {c.kind for c in model.held()}
+    for time in _TIMES.values():  # a DATE-TIME has the other two in it
+        if time.name in held or "date_time" in held:
+            out.append(f"typedef struct {{ {time.members.replace('{P}', P)} }} {P}{time.name};\n")
+    if "duration" in held:
+        out.append(
+            "/* A DURATION: the elements that it has, and as many digits behind the stop of the last of them as\n"
+            f" * `number_of_digits` says, 0 where there is no stop. */\ntypedef struct {{\n"
+            f"  uint8_t {_elements('has_@', ', ')};\n  uint64_t {', '.join(DURATION_ELEMENTS)};\n"
+            f"  uint64_t number_of_digits, fractional_value;\n}} {P}duration;\n"
+        )
     for c in model.structs():
         out.append(f"typedef struct {P}{c.cname} {P}{c.cname};\n")
     constants: set[str] = set()
@@ -6868,6 +7306,10 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         return f"memcmp({a}.b, {b}.b, {k.size}) == 0"
     if k.kind in _AS_OCTETS:
         return f"{a}.n == {b}.n && ({a}.n == 0u || memcmp({a}.p, {b}.p, {a}.n) == 0)"
+    if k.kind in _TIME_OF:
+        return " && ".join(f"{a}.{n} == {b}.{n}" for n, _digits in _TIME_OF[k.kind].numbers)
+    if k.kind == "duration":
+        return f"P_duration_same(&{a}, &{b})"
     if k.kind == "real":
         return f"P_real_same({a}, {b})"
     if k.kind == "bits" and k.asn1.named_bits:
@@ -7006,6 +7448,23 @@ class ValueWriter:
                 f"static const uint8_t {sym}[] = {{{', '.join(f'0x{b:02x}' for b in data)}}};\n"
             )
             return f"{{{sym}, {len(data)}u}}"
+        if k.kind in _TIME_OF:
+            time, numbers = _TIME_OF[k.kind], [int(n) for n in re.findall("[0-9]+", value)]
+            if len(numbers) != len(time.numbers) or time.notation.format(*numbers) != value:
+                raise Asn1Error(f"cgen: {m.name} is {value!a}, which is no notation of its type")
+            of = dict(zip((n for n, _digits in time.numbers), numbers))
+            return "{" + ", ".join(f".{n} = {v}u" for n, v in of.items()) + "}"
+        if k.kind == "duration":
+            # As a decoder gives it, which a DEFAULT is for one that is not there: no zero element but the last.
+            parts = duration_parts(canonical_time(Universal.DURATION, value))
+            of = {element: int(digits) for element, digits, _fraction in parts}
+            fraction = parts[-1][2]
+            if fraction:
+                of |= {"number_of_digits": len(fraction), "fractional_value": int(fraction)}
+            if max(of.values()) >> 64:
+                raise Asn1Error(f"cgen: {m.name} is {value!a:.80}, which its C type does not hold")
+            there = [f".has_{element} = 1" for element, _digits, _fraction in parts]
+            return "{" + ", ".join(there + [f".{n} = {v}u" for n, v in of.items()]) + "}"
         if k.kind == "real" and not math.isfinite(value):  # <math.h>'s macros, no libm
             return "NAN" if value != value else "INFINITY" if value > 0 else "-INFINITY"
         if k.kind == "real":  # C99's hexadecimal floating constant: the value exactly
@@ -7182,7 +7641,7 @@ def generate(
     )
     library = _PRELUDE.replace("P_arena", f"{prefix}arena").replace("@MAXDEPTH@", str(MAX_DEPTH))
     library = library.replace("@MAXEMPTY@", str(MAX_EMPTY_ELEMENTS))
-    library += _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
+    library += _DURATION_IO + _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
     if model.counts_later:
         library = _with_fields(library, "size_t later", "P_br", "P_pr")
     if any(e.basic for e in emitters):
