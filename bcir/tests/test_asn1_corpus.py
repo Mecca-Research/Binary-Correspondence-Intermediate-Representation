@@ -491,7 +491,7 @@ def test_a_module_is_read_without_one_that_is_not_there_only_where_that_is_asked
     )
     for order in (texts, texts[::-1]):
         rows = C.census([C.Module("s", text.split()[0], text) for text in order], absent=True)
-        assert "T.n.n: DEFAULT 'far' is neither" in rows["s/Left"].get("message", ""), rows
+        assert "T.n.n: 'far' is neither" in rows["s/Left"].get("message", ""), rows
         assert rows["s/Right"]["status"] == "refused", rows
 
 

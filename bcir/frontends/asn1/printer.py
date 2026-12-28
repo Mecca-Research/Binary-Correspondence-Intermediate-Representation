@@ -177,6 +177,10 @@ def _type(node, depth: int) -> str:
         mode = f" {node.mode}" if node.mode else ""
         return f"{head}{mode} {_type(node.inner, depth)}"
 
+    # With its reference, whatever the module's default is (X.680 31.3.3).
+    if isinstance(node, ast.Prefixed):
+        return f"[JER: {_instruction(node.instruction)}] {_type(node.inner, depth)}"
+
     if isinstance(node, ast.Constrained):
         # A SIZE on a sequence-of belongs between the keyword and OF (§51.5), not after
         # the element type -- printing it in the trailing position would re-parse as a
@@ -221,6 +225,16 @@ def _type(node, depth: int) -> str:
     raise TypeError(f"cannot print type {type(node).__name__}")
 
 
+def _instruction(instruction: ast.JerInstruction) -> str:
+    """X.697 9.1's EncodingInstruction."""
+    said = "NOT " + instruction.keyword if instruction.negated else instruction.keyword
+    changes = []
+    for identifier, new in instruction.changes:
+        of = "" if identifier is None else f"{identifier} "
+        changes.append(f"{of}AS {new if isinstance(new, str) else _value(new)}")
+    return f"{said} {', '.join(changes)}" if changes else said
+
+
 def _actual(actual) -> str:
     """X.683 §9.5 an actual parameter as written: a name, a braced actual's tokens, a value, a
     type."""
@@ -254,6 +268,9 @@ def _parameters(assignment: ast.ParameterizedAssignment) -> str:
 def _assignment(assignment, params: str = "") -> str:
     """One assignment as written; `params` is a parameterized assignment's ParameterList."""
     name = assignment.name + (f" {params}" if params else "")
+    if isinstance(assignment, ast.TypeAssignment) and assignment.value_set:
+        held = assignment.type
+        return f"{name} {_type(held.inner, 0)} ::= {_value_set(held.constraints[0])}"
     if isinstance(assignment, ast.TypeAssignment):
         return f"{name} ::= {_type(assignment.type, 0)}"
     if isinstance(assignment, ast.ValueAssignment):
@@ -380,6 +397,11 @@ def print_module(node: ast.ModuleNode) -> str:
             lines.append(_assignment(assignment))
         lines.append("")
 
+    if node.instructions:
+        lines.append("ENCODING-CONTROL JER")
+        for item in node.instructions:
+            lines.append(f"{_INDENT}[{_instruction(item.instruction)}] {', '.join(item.targets)}")
+        lines.append("")
     lines.append("END")
     return "\n".join(lines) + "\n"
 

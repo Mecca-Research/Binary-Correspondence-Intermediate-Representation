@@ -42,6 +42,7 @@ from typing import NamedTuple
 from bcir.asn1 import constraints as _constraints
 from bcir.asn1.arcs import arc_number, number_needed
 from bcir.asn1.codec import NULL, Asn1Null, Oid, RelativeOid
+from bcir.asn1.jer_instructions import CATEGORIES, Name, NameKeyword, Text
 from bcir.asn1.pdv import associated_type, pdv_name
 from bcir.asn1.schema import (
     MAX_RECURSION,
@@ -65,6 +66,7 @@ from bcir.asn1.schema import (
     derived,
     flat_components,
     holds_default,
+    instructed,
     resolve,
     settled_bits,
     subtype,
@@ -637,6 +639,12 @@ class Lowerer:
         #: what is written twice is read once, so it is no matter which of the two is read first.
         self._written_instances: dict[str, tuple] = {}
         self._type_actuals: dict[str, ast.PreLowered] = {}
+        #: Each JER encoding instruction of the module's text that was read, by its notation, which is kept; what the
+        #: control section gives the types that a target stands for (`_given`); and the types imported, by the module
+        #: and the type, each as it is with what the section gives those.
+        self._instructions: dict[int, tuple] = {}
+        self._targeted: dict[tuple[str | None, bool], dict] = {}
+        self._imported_as: dict[tuple[str, int], tuple] = {}
         #: Lowerers of modules lowered already, by the identity of each, for what is read of them for this one (`_child`).
         self._children: dict[int, Lowerer] = {}
         #: The reading of each type of the module, by its name.
@@ -653,6 +661,9 @@ class Lowerer:
         self.assignments = index.types
         self.classes, self.objects = index.classes, index.objects
         self.object_sets, self.parameterized = index.object_sets, index.parameterized
+        #: Whether the module has a JER encoding control section, and whether that gives ALL of its types something.
+        self._gives = bool(self.node.instructions)
+        self._gives_all = any("ALL" in item.targets for item in self.node.instructions)
         #: Which of them lead back to themselves, and what needs which (`_hold_template`), once asked for.
         self._template_cycles: dict[str, tuple[str, ...]] | None = None
         self._endless_templates: frozenset[str] | None = None
@@ -798,6 +809,8 @@ class Lowerer:
                 self._hold_template(template)
             for name in self.assignments:
                 self._type_by_name(name)
+            for item in self.node.instructions:  # one that no type has is held to its strings too
+                self._instruction(item.instruction, targeted=True)
             self._finish()
             for assignment in self.node.value_assignments().values():
                 self._assigned_value(assignment)  # one no type uses is held to its type too
@@ -1179,7 +1192,8 @@ class Lowerer:
             unit = self._type_units[name] = _Unit(name, read, whose=self)
         if unit.held_up() is None:
             with self._entering(unit):
-                self.types[name] = self._type(self.assignments[name], name)
+                built = self._type(self.assignments[name], name)
+                self.types[name] = self._as_assigned(built, name)
         return self.types.get(name) or self._forward(name, self.types, unit)
 
     @contextlib.contextmanager
@@ -1386,10 +1400,10 @@ class Lowerer:
                 hint = "" if node.module in self.imported else "; pass the module in `imports`"
                 what = f"{label}: external reference {_reference(node)} is not available{hint}"
                 raise self._unknown(_reference(node), label, what)
-            return found
+            return self._as_imported(found, node)
 
         if isinstance(node, ast.ParameterizedRef):
-            return self._instantiate(node, label)
+            return self._as_imported(self._instantiate(node, label), node)
 
         if isinstance(node, ast.Constrained):
             node = _with_its_table(node)
@@ -1407,7 +1421,7 @@ class Lowerer:
             return self._instance_of(node, label)
 
         if isinstance(node, ast.Builtin):
-            return self._builtin(node, label)
+            return self._as_written(self._builtin(node, label), node)
 
         if isinstance(node, ast.Tagged):
             # A tagged type (`Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {...}`, or an
@@ -1422,17 +1436,24 @@ class Lowerer:
             built = self._type(inner, label, around)
             return self._tagged(built, cls, number, self._explicit(mode, built, inner))
 
+        if isinstance(node, ast.Prefixed):
+            category, instruction = self._instruction(node.instruction)
+            built = self._type(node.inner, label, around)
+            return self._instructed(built, {category: instruction})
+
         if isinstance(node, (ast.SequenceOfType, ast.SetOfType)):
             of, name = SetOf, "SET OF"
             if isinstance(node, ast.SequenceOfType):
                 of, name = SequenceOf, "SEQUENCE OF"
             within = _Level(node, label, {}, None, around)
             element = self._type(node.element, f"{label} element", within)
-            return of(element, f"{name} {_render_name(node.element)}", **_item_names(node))
+            built = of(element, f"{name} {_render_name(node.element)}", **_item_names(node))
+            return self._as_written(built, node)
 
         if isinstance(node, ast.SequenceType):
             comps, ext, trailing = self._components(node, label, around)
-            return self._held_tags(Sequence(comps, label, ext, trailing=trailing))
+            built = self._held_tags(Sequence(comps, label, ext, trailing=trailing))
+            return self._as_written(built, node)
 
         if isinstance(node, ast.SetType):
             comps, ext, trailing = self._components(node, label, around)
@@ -1446,9 +1467,119 @@ class Lowerer:
             built = _refusing(lambda: Choice(alts, label, ext))
             if not built.tags_checked:  # a recursive alternative: decided once that is there
                 self._shared.deferred_tags.append((self._shared.whose, built))
-            return built
+            return self._as_written(built, node)
 
         raise Asn1SemanticError(f"{label}: unsupported type node {type(node).__name__}")
+
+    # --- encoding instructions (X.680 31.3, 54; X.697 8 to 13) ----------------------------------
+
+    def _instruction(self, node: ast.JerInstruction, targeted: bool = False) -> tuple[type, object]:
+        """The category of the instruction `node`, which this module writes, one of its control section where it is
+        `targeted`, and what it is, None for one that takes that off (X.697 13.2): one for every type that it is given
+        to. No type depends on a string in it, and the type of that may have the instruction itself: they are read once
+        the types are there, and the module has them all."""
+        known = self._instructions.get(id(node))
+        if known is None:
+            category = CATEGORIES[node.keyword]
+            to_come = {Name: (None,), Text: (None, targeted)}.get(category, ())
+            made = None if node.negated else category(*to_come)
+            if node.changes:
+                self._later(functools.partial(self._read_strings, node, made))
+            known = self._instructions[id(node)] = node, category, made
+        return known[1:]
+
+    def _read_strings(self, node: ast.JerInstruction, made: Name | Text) -> None:
+        """Give `made` what the instruction `node` has after each AS (X.697 16.1, 18.1): a keyword, or a character string,
+        which counts for nothing that is read (`_counted`)."""
+        label = f"module {self.node.name}: a JER {node.keyword}"
+        with self._counted(again=True):
+            changes = tuple(
+                (of, NameKeyword(new) if isinstance(new, str) else self._string(new, label))
+                for of, new in node.changes
+            )
+        if isinstance(made, Name):
+            object.__setattr__(made, "new", changes[0][1])
+        else:
+            object.__setattr__(made, "changes", changes)
+
+    def _string(self, node, label: str) -> str:
+        """The value `node` of a restricted character string type, where nothing says which of them it is (X.697 9.5):
+        two numbers are an IA5String's character and four another's (X.680 41.8)."""
+        items = isinstance(node, ast.BracedValue) and node.items or ()
+        if items and all(map(_in_a_string, items)):
+            return "".join(self._string(item, label) for item in items)
+        cells = sum(isinstance(item, ast.IntValue) for item in items)
+        return self.value(node, _IA5_STRING if cells == 2 else _UTF8_STRING, label)
+
+    def _given(self, target: str | None, assigned: bool = False) -> dict:
+        """What the JER encoding control section gives the types that `target` stands for, by category, and to one that
+        is a type assignment's what it gives ALL of those too: the last of each category in the order of the
+        section (X.697 12.2, 12.3, 13.1.3). It is this module's, whichever the type is read for."""
+        given = self._targeted.get((target, assigned))
+        if given is None:
+            with self._asking(self):
+                given = self._targeted[target, assigned] = dict(
+                    self._instruction(item.instruction, targeted=True)
+                    for item in self.node.instructions
+                    if target in item.targets or (assigned and "ALL" in item.targets)
+                )
+        return given
+
+    def _instructed(self, built: Asn1Type, given: dict) -> Asn1Type:
+        """`built` with the instructions `given` to it: a type of its own, for they are nothing to what it is made of. A
+        NAME is a component's (`_name_given`), and no type has one."""
+        given = {category: made for category, made in given.items() if category is not Name}
+        if not given:
+            return built
+        return self._once_built(self._followed(built), lambda of: instructed(of, given))
+
+    def _as_written(self, built: Asn1Type, node) -> Asn1Type:
+        """`built`, just made of `node`, a type that this module writes in place, with what the control section gives
+        every one of its kind (X.697 12.3)."""
+        return self._instructed(built, self._given(_target(node))) if self._gives else built
+
+    def _as_imported(self, found: Asn1Type, node) -> Asn1Type:
+        """`found`, the type that the reference `node` denotes, with what the control section gives all that IMPORTS
+        lists from its module: here alone, for what another module takes of this one is without it (X.697 12.4)."""
+        if not self._gives or (node.module is None and self.index.assigned(node.name) is not None):
+            return found
+        source = self._source(node.name) if node.module is None else node.module
+        if source not in self.index.listed(node.name):
+            return found
+        known = self._imported_as.get((source, id(found)))
+        if known is None:
+            made = self._instructed(found, self._given(f"ALL IMPORTS FROM {source}"))
+            known = self._imported_as[source, id(found)] = found, made
+        return known[1]
+
+    def _as_assigned(self, built: Asn1Type, name: str) -> Asn1Type:
+        """`built`, the type that this module assigns to `name`, with what the control section gives ALL of those (X.697
+        12.2). The prefixes that the type is written under come after that, from the inside out (13.1.4)."""
+        if not self._gives_all or name in self.index.value_sets:
+            return built
+        node, after = self.assignments[name], set()
+        while isinstance(node, (ast.Prefixed, ast.Tagged, ast.Constrained)):
+            if isinstance(node, ast.Prefixed):
+                after.add(CATEGORIES[node.instruction.keyword])
+            node = node.inner
+        given = self._given(_target(node), assigned=True)
+        return self._instructed(built, {c: made for c, made in given.items() if c not in after})
+
+    def _name_given(self, node) -> Name | None:
+        """The NAME of a component whose type is written `node` (X.697 16.1.3): of its prefixes the outermost that is one
+        or takes one off, else what the control section gives the types of its kind. What a reference names has none
+        for it (9.9)."""
+        while True:
+            if isinstance(node, ast.Prefixed) and node.instruction.keyword == "NAME":
+                return self._instruction(node.instruction)[1]
+            if isinstance(node, (ast.Prefixed, ast.Tagged, ast.Constrained)):
+                node = node.inner
+            elif isinstance(node, ast.DummyType):
+                node = node.actual
+            elif isinstance(node, ast.PreLowered) and node.written is not None:
+                return node.written[1]._name_given(node.written[0])
+            else:
+                return self._given(_target(node)).get(Name) if self._gives else None
 
     def _hold_contents(self, node: ast.Constrained, built: Asn1Type, label: str) -> None:
         """X.682 11.3: a type with a contents constraint has no other constraint, beside it or by the references
@@ -3972,6 +4103,7 @@ class Lowerer:
                     kind = self._type(inner, where, level)
                     explicit = self._explicit(mode, kind, inner)
                     default, has_default = self._default(member, kind, where)
+                    called = self._name_given(inner)
                 made.append(
                     Component(
                         name=member.name,
@@ -3982,6 +4114,7 @@ class Lowerer:
                         extension=markers == 1 and (choice or not bracket),
                         **({"tag_class": cls} if cls is not None else {}),
                         **({"default": default} if has_default else {}),
+                        **({"instructions": {Name: called}} if called is not None else {}),
                     )
                 )
             if bracket and not choice:
@@ -4270,7 +4403,7 @@ class Lowerer:
                 if passed is not None:
                     passed.extend(node.constraints)
                 node = node.inner
-            elif body and isinstance(node, ast.Tagged):
+            elif isinstance(node, ast.Prefixed) or (body and isinstance(node, ast.Tagged)):
                 node = node.inner
             elif isinstance(node, ast.DummyType):
                 node = node.actual
@@ -4747,8 +4880,9 @@ class Lowerer:
                     f"an IA5String one {{column, row}} (X.680 41.8)"
                 )
             return found
-        parts = [self.value(v, built, label) for v in items if not isinstance(v, ast.IntValue)]
-        if not items or len(parts) != len(items) or not all(isinstance(p, str) for p in parts):
+        listed = all(map(_in_a_string, items))
+        parts = [self.value(v, built, label) for v in items] if listed else []
+        if not parts or not all(isinstance(p, str) for p in parts):
             raise Asn1SemanticError(
                 f"{label}: a character string value in braces lists strings, characters by their "
                 f"cells and value references (X.680 41.8)"
@@ -4876,7 +5010,7 @@ class Lowerer:
         self._hold_mapping(ascii(assignment.name), governor, wanted, label)
         return value
 
-    def _named_value(self, name: str, built: Asn1Type, label: str, what: str = "DEFAULT"):
+    def _named_value(self, name: str, built: Asn1Type, label: str, what: str = ""):
         """A bare identifier as a value: one the type names (`_item_value`), or a
         valuereference assigned elsewhere in the module."""
         item = _item_value(name, built)
@@ -4885,14 +5019,12 @@ class Lowerer:
         found = self._value_named(name)
         if found is not None:
             return self._value_of(found, label, built)
+        named = f"{what} {name!a}, which" if what else ascii(name)
         raise self._unknown(
             name,
             label,
-            f"{label}: {what} {name!a}, which is neither an enumeration item of "
-            f"{built.name} nor a value assigned in this module or one it imports"
-            if what != "DEFAULT"
-            else f"{label}: DEFAULT {name!a} is neither an enumeration item of "
-            f"{built.name} nor a value assigned in this module or one it imports",
+            f"{label}: {named} is neither an enumeration item of {built.name} nor a value assigned "
+            f"in this module or one it imports",
         )
 
 
@@ -4918,7 +5050,9 @@ def _peel_tag(node):
     """Split `[class n] IMPLICIT Type` into (Type, n, mode, class); 4x None if untagged.
 
     A type actual lowered in another module keeps the tag it was written with, its mode
-    already resolved there (X.683 §9.8), so it is peeled with that mode spelled out."""
+    already resolved there (X.683 §9.8), so it is peeled with that mode spelled out. A type under
+    an encoding prefix is tagged where the one after the prefix is (X.680 25.2), and has the prefix
+    without the tag as well."""
     if isinstance(node, ast.PreLowered) and node.tag is not None:
         cls, number, explicit = node.tag
         return replace(node, tag=None), number, ("EXPLICIT" if explicit else "IMPLICIT"), cls
@@ -4927,15 +5061,18 @@ def _peel_tag(node):
         if cls is None:
             raise Asn1SemanticError(f"unknown tag class {node.tag_class!a}")
         return node.inner, node.number, node.mode, cls
+    if isinstance(node, ast.Prefixed):
+        inner, number, mode, cls = _peel_tag(node.inner)
+        return (node if number is None else replace(node, inner=inner)), number, mode, cls
     return node, None, None, None
 
 
 def _beneath(node):
-    """The type `node` is, under its tags and constraints and the mark of a dummy."""
+    """The type `node` is, under its tags, encoding prefixes and constraints and the mark of a dummy."""
     while True:
         if isinstance(node, ast.Constrained):
             node = _with_its_table(node).inner
-        elif isinstance(node, ast.Tagged):
+        elif isinstance(node, (ast.Tagged, ast.Prefixed)):
             node = node.inner
         elif isinstance(node, ast.DummyType):
             node = node.actual
@@ -4944,10 +5081,27 @@ def _beneath(node):
 
 
 def _is_dummy(node) -> bool:
-    """Whether the type a tag is written over is a dummy reference, constrained or not."""
-    while isinstance(node, ast.Constrained):
+    """Whether the type a tag is written over is a dummy reference, constrained or not, and under an encoding
+    prefix or none."""
+    while isinstance(node, (ast.Constrained, ast.Prefixed)):
         node = node.inner
     return isinstance(node, ast.DummyType) or getattr(node, "dummy", False)
+
+
+def _in_a_string(item) -> bool:
+    """Whether the value `item` may stand in a CharacterStringList (X.680 41.8): a string, a character by its cells
+    or a reference, and no list."""
+    if isinstance(item, ast.BracedValue):
+        return all(isinstance(cell, ast.IntValue) for cell in item.items or ())
+    return not isinstance(item, ast.IntValue)
+
+
+def _target(node) -> str | None:
+    """What a JER encoding control section calls the types of the kind of `node`, written in place (X.697 12.3.1)."""
+    if isinstance(node, ast.Builtin):
+        return node.name if node.name in ("ENUMERATED", "OCTET STRING") else None
+    called = {ast.SequenceType: "SEQUENCE", ast.SetOfType: "SET OF", ast.ChoiceType: "CHOICE"}
+    return called.get(type(node))
 
 
 def _with_its_table(node: ast.Constrained) -> ast.Constrained:
@@ -5150,7 +5304,8 @@ def _made_of_a_type(made):
     governor = ast.type_called(made.object_class)
     if isinstance(made, ast.ObjectAssignment):
         return ast.ValueAssignment(made.name, governor, _as_value(made.object))
-    return ast.TypeAssignment(made.name, ast.Constrained(governor, (_as_values(made.spec),)))
+    held = ast.Constrained(governor, (_as_values(made.spec),))
+    return ast.TypeAssignment(made.name, held, value_set=True)
 
 
 def _of_a_type(f: ast.ClassField) -> ast.ClassField:
@@ -6084,6 +6239,8 @@ def _item_names(node) -> dict:
 def _render_name(node) -> str:
     if isinstance(node, ast.DummyType):
         return _render_name(node.actual)
+    if isinstance(node, ast.Prefixed):  # another type to JER alone
+        return _render_name(node.inner)
     if isinstance(node, ast.TypeRef):
         return node.name
     if isinstance(node, ast.Builtin):
@@ -6130,6 +6287,10 @@ class _Index:
         self.makers: dict[str, object] = {}
         #: A name is assigned once: the parser refuses it twice.
         self._assigned = {made.name: made for made in node.assignments}
+        #: Those of the types that are value sets (X.680 16.6), which is an assignment of another kind.
+        self.value_sets = frozenset(
+            made.name for made in node.assignments if getattr(made, "value_set", False)
+        )
         self._listed: dict[str, list[str]] = {}
         self._braced: dict[str, list[str]] = {}
         for item in node.imports:
@@ -6383,6 +6544,9 @@ def lower_modules(
 _INTEGER = Primitive(Universal.INTEGER, "INTEGER")
 #: The governor of the value after ENCODED BY (X.682 11.2).
 _AN_OBJECT_IDENTIFIER = Primitive(Universal.OBJECT_IDENTIFIER, "OBJECT IDENTIFIER")
+#: What the string of an encoding instruction is read as (`Lowerer._string`).
+_UTF8_STRING = Primitive(Universal.UTF8_STRING, "UTF8String")
+_IA5_STRING = Primitive(Universal.IA5_STRING, "IA5String")
 #: The components of REAL's associated type (X.680 21.5).
 _REAL_PARTS = {
     "mantissa": _INTEGER,
@@ -6793,7 +6957,7 @@ def _needs(node, leads) -> bool:
     empty, nor an alternative beside one that needs none (X.683 8.8)."""
     if isinstance(node, (ast.TypeRef, ast.ParameterizedRef)):
         return bool(leads(node))
-    if isinstance(node, ast.Tagged):
+    if isinstance(node, (ast.Tagged, ast.Prefixed)):
         return _needs(node.inner, leads)
     if isinstance(node, ast.Constrained):
         held = [_needs(node.inner, leads)]
@@ -6899,6 +7063,13 @@ def _substitute(node, bindings: dict):
         )
     if isinstance(node, ast.FieldSetting):
         return replace(node, value=_substitute_setting(node.value, bindings))
+    if isinstance(node, ast.JerInstruction):
+        if _substitute(node.changes, bindings) != node.changes:
+            raise Asn1SemanticError(
+                f"a JER {node.keyword} names a dummy, and a value in an encoding instruction is one that "
+                f"its module defines or imports (X.697 9.5)"
+            )
+        return node
     if isinstance(node, ast.ClassField):
         governor = bindings.get(node.governor)
         if governor is not None and governor.kind != _CLASS:  # a type in capitals (`_made`)

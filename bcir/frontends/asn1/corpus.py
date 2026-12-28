@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from bcir.asn1 import constraints as _constraints
+from bcir.asn1.jer_instructions import CATEGORIES, Name, NameKeyword, Text
 from bcir.asn1.values import real_key
 
 from . import spec
@@ -233,6 +234,24 @@ def _shape(kind) -> str:
 _LONG_PART = 1024
 
 
+#: What the inventory calls the categories of JER encoding instructions: the word that a module writes.
+_WORDS = {category: word for word, category in CATEGORIES.items()}
+
+
+def _instruction_text(made) -> str:
+    """What an instruction says besides its word: the string that a NAME gives, or the keyword, and those that a TEXT
+    gives, each to its identifier or to ALL."""
+    if isinstance(made, Name):
+        return f" {_new(made.new)}"
+    if isinstance(made, Text):
+        return " " + ",".join(f"{of}={_new(new)}" for of, new in made.changes)
+    return ""
+
+
+def _new(new) -> str:
+    return new.value if isinstance(new, NameKeyword) else ascii(new)
+
+
 class _Shapes:
     """The shapes of types: what each compiles to, as text. A type's shape is its class, its own tags and
     constraint, and what it is made of. A component's or an element's type enters by its class, its name
@@ -316,6 +335,15 @@ class _Shapes:
         paths = ",".join("^" * up + ".".join(p) for p, up in zip(of.governing, levels))
         return f"{field}<{paths}:{','.join(of.governing_fields)}>{rows}"
 
+    def _instructed(self, instructions) -> str:
+        """The JER encoding instructions of a type or a component (X.697 14 to 19), by the names of their categories: what
+        no other rule sees, and what a module that gives them says besides."""
+        said = sorted((_WORDS[type(made)], made) for made in instructions.values())
+        return "".join(
+            f"[{word}{self.part(made, lambda made=made: _instruction_text(made))}]"
+            for word, made in said
+        )
+
     def _items(self, kind) -> str:
         """The items of an enumeration: its root by value (X.691 14.1 numbers it so), then the additions."""
         items = lambda pairs: ",".join(f"{k}={v}" for k, v in pairs or ())  # noqa: E731
@@ -334,6 +362,7 @@ class _Shapes:
                 if c.tag is None
                 else f"{getattr(c.tag_class, 'name', c.tag_class)}:{c.tag}:{'E' if c.explicit else 'I'}"
             )
+            flags += self._instructed(c.instructions or {})
             rows.append(f"{c.name}:{self._sub(c.type)}:{tag}:{flags}")
         return f"({'|'.join(rows)})"
 
@@ -353,6 +382,8 @@ class _Shapes:
             head += self._among(column, under.table_extensible)
             of = under.table_relation
             head += f"by {self._related(of, of.field, of.table)} " if of is not None else ""
+        # The place that a type leads back to itself from may give it others than it has elsewhere, or none.
+        head += self._instructed(s.resolve(kind).final_instructions())
         if isinstance(kind, s.Reference):
             return f"{head}->{kind.target_name}"
         if isinstance(kind, s.Primitive):

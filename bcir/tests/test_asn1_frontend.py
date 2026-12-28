@@ -324,27 +324,25 @@ def test_recursive_type_definitions_resolve():
 
 
 def test_constructs_from_the_companion_recommendations_are_refused_by_name():
-    """A front-end that skipped these would build a model disagreeing with the module.
-    Each diagnostic names the Recommendation and the roadmap phase that would add it.
+    """A front end that skipped these would build a model disagreeing with the module.
+    Each diagnostic names the Recommendation that has the construct.
 
     The list SHRINKS as phases land: X.681's classes and open types left it when phase F
-    built them, and X.683 parameterization left it when phase F's follow-on did. What
-    remains is the encoding instructions of X.680 Annex E's encoding references.
+    built them, X.683 parameterization when phase F's follow-on did, and the encoding
+    instructions of X.697, which JER has, and of X.693, for which no rule here has a use, when
+    `test_asn1_x697_notation` did. What remains are X.695's: they change what PER writes.
     """
-    cases = [
-        (
-            "M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a INTEGER }\n"
-            f"ENCODING-CONTROL {reference}\nEND\n",
-            recommendation,
-        )
-        for reference, recommendation in (("PER", "X.695"), ("XER", "X.693"), ("JER", "X.697"))
-    ]
-    for text, recommendation in cases:
+    for text in (
+        "M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a INTEGER }\nENCODING-CONTROL PER\nEND\n",
+        "M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a [PER: WORD8] INTEGER }\nEND\n",
+        "M DEFINITIONS PER INSTRUCTIONS ::= BEGIN\n  T ::= [WORD8] INTEGER\nEND\n",
+    ):
         try:
             compile_module(text)
-            raise AssertionError(f"accepted a construct needing {recommendation}")
         except (Asn1SyntaxError, Asn1SemanticError) as exc:
-            assert recommendation in str(exc), (recommendation, str(exc))
+            assert "X.695" in str(exc), (text, str(exc))
+        else:
+            raise AssertionError(f"accepted a construct needing X.695: {text}")
 
 
 def test_a_parameterized_reference_with_the_wrong_arity_is_refused():

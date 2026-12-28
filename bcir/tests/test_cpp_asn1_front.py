@@ -45,6 +45,7 @@ from bcir.tests import (
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
+    asn1_x697_notation,
     test_asn1_x681,
     test_asn1_x682,
     test_asn1_x683,
@@ -222,6 +223,21 @@ def test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does():
         seen = _parity(exe, tmp, cases)
         assert seen.get(_OK, 0) >= 650 and seen.get(_SYNTAX, 0) >= 12, seen
         rng = random.Random(25)
+        cases = [m for source, text in cases for m in fx.mutants(source, text, rng, 6)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 2 and seen.get(_OK, 0) >= 200, seen
+
+
+def test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does():
+    """X.680 31.3 and 54, X.697 8 to 13: each module of the rows, those made at random, and mutants of both."""
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build()
+        if exe is None:
+            return
+        cases = [module for _, modules in asn1_x697_notation.sets(60) for module in modules]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 600 and seen.get(_SYNTAX, 0) >= 40, seen
+        rng = random.Random(35)
         cases = [m for source, text in cases for m in fx.mutants(source, text, rng, 6)]
         seen = _parity(exe, tmp, cases)
         assert seen.get(_SYNTAX, 0) >= len(cases) // 2 and seen.get(_OK, 0) >= 200, seen

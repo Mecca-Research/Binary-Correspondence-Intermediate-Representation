@@ -84,6 +84,17 @@ class Printer {
       }
       out += "\n\n";
     }
+    if (!mod.instructions.empty()) {
+      out += "ENCODING-CONTROL JER\n";
+      for (const Node *item : mod.instructions) {
+        out += "    [";
+        instruction(out, item->q);
+        out += "] ";
+        join(out, item->ss, ", ");
+        out += '\n';
+      }
+      out += '\n';
+    }
     out += "END\n";
     return out;
   }
@@ -101,6 +112,22 @@ class Printer {
   }
 
  private:
+  // `_instruction`: X.697 9.1's EncodingInstruction.
+  void instruction(S &out, const Node *made) {
+    if (made->f) out += "NOT ";
+    out += made->a;
+    for (std::size_t k = 0; k < made->xs.size(); ++k) {
+      const Node *change = made->xs[k];
+      out += k ? ", " : " ";
+      if (!change->a.empty()) {
+        out += change->a;
+        out += ' ';
+      }
+      out += "AS ";
+      if (change->p) out += value(change->p);
+      else out += change->b;
+    }
+  }
   // `_symbols`: X.680 13.1's SymbolList, those of `templates` with the braces of X.683 9.1.
   template <class Templates>
   void symbols(S &out, const V<S> &names, const Templates &templates) {
@@ -428,6 +455,12 @@ class Printer {
         out += ' ';
         out += type(n->p, depth);
         return out;
+      case T::Prefixed:  // with its reference, whatever the module's default is (X.680 31.3.3)
+        out += "[JER: ";
+        instruction(out, n->q);
+        out += "] ";
+        out += type(n->p, depth);
+        return out;
       case T::Constrained: {
         S rendered(m_);
         for (std::size_t k = 0; k < n->xs.size(); ++k) {
@@ -592,6 +625,13 @@ class Printer {
     }
     switch (a->t) {
       case T::TypeAssign:
+        if (a->f) {
+          out += ' ';
+          out += type(a->p->p, 0);
+          out += " ::= ";
+          out += value_set(a->p->xs[0]);
+          return out;
+        }
         out += " ::= ";
         out += type(a->p, 0);
         return out;

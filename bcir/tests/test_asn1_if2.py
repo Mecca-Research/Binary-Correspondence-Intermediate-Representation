@@ -596,8 +596,8 @@ def test_a_set_spec_element_outside_the_model_ends_at_its_brace():
     )
     printed = _printed(text)
     for line in (
-        "VU ::= INTEGER (ALL EXCEPT 1)\n",
-        'VP ::= IA5String (PATTERN "a*")\n',
+        "VU INTEGER ::= { ALL EXCEPT 1 }\n",
+        'VP IA5String ::= { PATTERN "a*" }\n',
         "T ::= SEQUENCE {\n",
     ):
         assert line in printed, (line, printed)

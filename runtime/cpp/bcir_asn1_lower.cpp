@@ -118,6 +118,7 @@ Ty *copy_ty(const Ty *a, Pool &pool) {
   b->field = a->field;
   b->has_value_field = a->has_value_field;
   b->value_field = a->value_field;
+  b->instructions = a->instructions;
   return b;
 }
 
@@ -728,6 +729,10 @@ class Inventory {
         out.push_back(' ');
       }
     }
+    // The place that a type leads back to itself from may give it others than it has elsewhere, or none.
+    while (under->k == TK::Forward) under = resolved(under, m_);
+    if (under->instructions)
+      for (const Jer *made : under->instructions->of) instructed(out, made);
     switch (t->k) {
       case TK::Forward:
         out += "->";
@@ -836,8 +841,29 @@ class Inventory {
           out += c->group[j]->name;
         }
       }
+      instructed(out, c->called);
     }
     out.push_back(')');
+  }
+  // `_instructed`: a JER encoding instruction (X.697 14 to 19), which no other rule sees, by its word, and what it says
+  // besides: the string that a NAME gives, or the keyword, and those that a TEXT gives, each to its identifier or to ALL.
+  void instructed(S &out, const Jer *made) {
+    if (!made || made->off) return;
+    out.push_back('[');
+    out += kJerWords[made->kind];
+    part(out, made, [&](S &text) {
+      for (std::size_t k = 0; k < made->changes.size(); ++k) {
+        const Jer::Change &change = made->changes[k];
+        text.push_back(k ? ',' : ' ');
+        if (made->kind != kJerName) {
+          text += change.of;
+          text.push_back('=');
+        }
+        if (change.keyword) text += change.to;
+        else put_repr(text, change.to);
+      }
+    });
+    out.push_back(']');
   }
   static void listed(S &out, const V<S> &names) {
     for (std::size_t k = 0; k < names.size(); ++k) {
@@ -1071,6 +1097,7 @@ struct Run {
   Ty *integer = nullptr, *real_base = nullptr;  // real_base: the base of a REAL, INTEGER (2 | 10) (X.680 21.5)
   Ty *object_identifier = nullptr;  // what the value after ENCODED BY is of (X.682 11.2)
   Ty *a_pattern = nullptr;          // and the one after PATTERN: a UniversalString, any character (X.680 51.9.2)
+  Ty *utf8_string = nullptr, *ia5_string = nullptr;  // what the string of an encoding instruction is read as
   Ty *external = nullptr, *embedded_pdv = nullptr, *character_string = nullptr;  // `pdv.py`'s, in its order
   Val *null = nullptr;
   int depth = 0;  // how deeply the lowering nests, over every lowerer of the run
@@ -1111,6 +1138,14 @@ Peeled peel_tag(const LNode *node, Pool &pool) {
     p.by_value = node->c2;
     p.mode = !node->h2 ? 0 : node->s2 == "EXPLICIT" ? 2 : 1;
     p.cls = tag_class_of(node->s);
+  } else if (node && node->k == A::Prefixed) {  // tagged where the type after the prefix is (X.680 25.2)
+    p = peel_tag(node->c1, pool);
+    if (p.tagged) {
+      LNode *bare = copy_node(node, pool);
+      bare->c1 = const_cast<LNode *>(p.inner);
+      node = bare;
+    }
+    p.inner = node;
   }
   return p;
 }
@@ -1173,6 +1208,10 @@ const char *py_type_name(const LNode *x) {
     case A::SymbolsFromModule: return "SymbolsFromModule";
     case A::ModuleNode: return "ModuleNode";
     case A::ObjectFieldRef: return "ObjectFieldRef";
+    case A::Prefixed: return "Prefixed";
+    case A::JerInstruction: return "JerInstruction";
+    case A::JerChange: return "tuple";
+    case A::TargetedInstruction: return "TargetedInstruction";
     case A::Constraint: return class_name(x->con);
   }
   return "object";
@@ -1210,10 +1249,10 @@ const LNode *with_its_table(const LNode *x, Pool &pool) {
   }
   return x;
 }
-// `_beneath(node)`: the type a node is, under its tags and constraints and the mark of a dummy: a field of a class with
-// its table, given a `pool` to make that in.
+// `_beneath(node)`: the type a node is, under its tags, encoding prefixes and constraints and the mark of a dummy: a field
+// of a class with its table, given a `pool` to make that in.
 const LNode *beneath(const LNode *x, Pool *pool = nullptr) {
-  while (x && (x->k == A::Tagged || x->k == A::Constrained || x->k == A::DummyType))
+  while (x && (x->k == A::Tagged || x->k == A::Prefixed || x->k == A::Constrained || x->k == A::DummyType))
     x = (pool && x->k == A::Constrained ? with_its_table(x, *pool) : x)->c1;
   return x;
 }
@@ -1237,10 +1276,33 @@ template <class Nodes> V<const LNode *> unbracketed(const Nodes &nodes, Mem *m) 
   }
   return out;
 }
-// `_is_dummy(node)`: whether the type a tag is written over is a dummy reference, constrained or not.
+// `_is_dummy(node)`: whether the type a tag is written over is a dummy reference, constrained or not, and under an encoding
+// prefix or none.
 bool is_dummy(const LNode *x) {
-  while (x && x->k == A::Constrained) x = x->c1;
+  while (x && (x->k == A::Constrained || x->k == A::Prefixed)) x = x->c1;
   return x && (x->k == A::DummyType || (x->k == A::PreLowered && x->pk == PK::Type && x->f1));
+}
+// `_in_a_string(item)`: whether the value `x` may stand in a CharacterStringList (X.680 41.8): a string, a character by its
+// cells or a reference, and no list.
+bool in_a_string(const LNode *x) {
+  if (x->k != A::BracedValue) return x->k != A::IntValue;
+  return std::all_of(x->l1.begin(), x->l1.end(), [](const LNode *cell) { return cell->k == A::IntValue; });
+}
+// `_target(node)`: what a JER encoding control section calls the types of the kind of `x`, written in place (X.697
+// 12.3.1), or the empty string.
+std::string_view target_of(const LNode *x) {
+  switch (x->k) {
+    case A::Builtin: return x->s == "ENUMERATED" || x->s == "OCTET STRING" ? std::string_view(x->s) : std::string_view();
+    case A::SequenceType: return "SEQUENCE";
+    case A::SetOfType: return "SET OF";
+    case A::ChoiceType: return "CHOICE";
+    default: return {};
+  }
+}
+// Which of the kinds of JER encoding instructions the one written `x` is.
+std::size_t jer_kind(const LNode *x) {
+  return static_cast<std::size_t>(std::find(std::begin(kJerWords), std::end(kJerWords), std::string_view(x->s)) -
+                                  std::begin(kJerWords));
 }
 // `_reference_name(node)`: the type reference a node is written as under its tags and constraints, which names it in
 // XML (X.680 26.10), or the empty string.
@@ -1257,7 +1319,7 @@ bool names_a_value(std::string_view name) {
 }
 // `_render_name(node)`: the name SEQUENCE OF / SET OF is given for its element.
 void put_render_name(S &out, const LNode *x) {
-  while (x && x->k == A::DummyType) x = x->c1;
+  while (x && (x->k == A::DummyType || x->k == A::Prefixed)) x = x->c1;
   if (x && (x->k == A::TypeRef || x->k == A::Builtin)) {
     out += x->s;
   } else if (x && (x->k == A::SequenceOfType || x->k == A::SetOfType)) {
@@ -2658,7 +2720,8 @@ class Lowerer : public Obj {
         read_classes_(run.pool), class_names_(run.pool), class_templates_(run.pool), read_objects_(run.pool), read_sets_(run.pool),
         object_units_(run.pool), value_units_(run.pool), governors_(run.pool), governor_units_(run.pool), cycles_(run.pool),
         endless_(run.pool), circular_(run.pool), instances_(run.pool), instance_units_(run.pool), instance_bodies_(run.pool),
-        written_instances_(run.pool), type_actuals_(run.pool), type_units_(run.pool), building_(run.mem) {
+        written_instances_(run.pool), type_actuals_(run.pool), targeted_(run.pool), type_units_(run.pool),
+        building_(run.mem) {
     V<S> arcs(m_);
     identifier(module->c1, arcs, m_);
     for (std::size_t k = 0; k < arcs.size(); ++k) {
@@ -2673,6 +2736,8 @@ class Lowerer : public Obj {
     index = said;
     node = said->node;
     has_cycles_ = has_circular_ = false;
+    gives_ = !node->c2->l2.empty();
+    gives_all_ = std::any_of(node->c2->l2.begin(), node->c2->l2.end(), [](const LNode *item) { return has_target(item, "ALL"); });
   }
 
   Run &run_;
@@ -2768,6 +2833,7 @@ class Lowerer : public Obj {
     LNode *other = lnode(value ? A::ValueAssignment : A::TypeAssignment, run_.pool);
     other->s = made->s;
     other->c1 = type_called(made->s2);
+    other->f1 = !value;
     if (value) {
       other->c2 = as_value(made->c1);
     } else {
@@ -2981,6 +3047,7 @@ class Lowerer : public Obj {
     hold_symbols();
     for (std::size_t k = 0; k < index->parameterized.size(); ++k) hold_template(index->parameterized.val(k));
     for (std::size_t k = 0; k < index->types.size(); ++k) type_by_name(index->types.key(k));
+    for (const LNode *item : node->c2->l2) instruction(item->c1);  // one that no type has is held to its strings too
     finish();
     for (const LNode *a : node->l2)
       if (a->k == A::ValueAssignment) assigned_value(a);  // one no type uses is held to its type too
@@ -3489,7 +3556,9 @@ class Lowerer : public Obj {
     });
     name = unit->name;  // which stays, whatever the one given is a view of
     if (!held_up(unit, {}, m_).unit)
-      entering(unit, [&] { types->set(name, const_cast<Ty *>(type(*index->types.find(name), name))); });
+      entering(unit, [&] {
+        types->set(name, const_cast<Ty *>(as_assigned(type(*index->types.find(name), name), name)));
+      });
     if (Ty **t = types->find(name)) return *t;
     return forward(name, types, unit);
   }
@@ -3701,11 +3770,11 @@ class Lowerer : public Obj {
     }
     if (x && x->k == A::DummyType) return type(x->c1, label);
     if (x && x->k == A::TypeRef) {
-      if (const Ty *found = named_type(x)) return found;
+      if (const Ty *found = named_type(x)) return as_imported(found, x);
       unknown(reference(x), label, cat(m_, {label, ": external reference ", x->s2, ".", x->s, " is not available",
                                             mod_ref(x->s2) ? "" : "; pass the module in `imports`"}));
     }
-    if (x && x->k == A::ParameterizedRef) return instantiate(x, label);
+    if (x && x->k == A::ParameterizedRef) return as_imported(instantiate(x, label), x);
     if (x && x->k == A::Constrained) {
       x = with_its_table(x, run_.pool);
       const Ty *built = type(x->c1, label, around);
@@ -3715,11 +3784,17 @@ class Lowerer : public Obj {
     if (x && x->k == A::OpenTypeNode) return open_type(x, label, around);
     if (x && x->k == A::ObjectFieldRef) return type_from(x, label);
     if (x && x->k == A::InstanceOf) return instance_of(x, label);
-    if (x && x->k == A::Builtin) return builtin(x, label);
+    if (x && x->k == A::Builtin) return as_written(builtin(x, label), x);
     if (x && x->k == A::Tagged) {
       Peeled p = peel(x, label);
       const Ty *built = type(p.inner, label, around);
       return weigh(with_tag(built, p.cls, p.number, explicit_(p.mode, built, p.inner)));
+    }
+    if (x && x->k == A::Prefixed) {
+      JerSet given;
+      const Jer *made = instruction(x->c2);
+      given.of[made->kind] = made;
+      return instructed(type(x->c1, label, around), given);
     }
     if (x && (x->k == A::SequenceOfType || x->k == A::SetOfType)) {
       const Level within(x, label, nullptr, {}, around);
@@ -3730,22 +3805,145 @@ class Lowerer : public Obj {
       put_render_name(t->name, x->c1);
       if (x->h1) t->identifier = x->s;  // what it calls its items (X.680 26.9, 26.10)
       t->reference = reference_name(x->c1);
-      return t;
+      return as_written(t, x);
     }
     if (x && (x->k == A::SequenceType || x->k == A::SetType)) {
       Ty *t = run_.pool.make<Ty>(x->k == A::SequenceType ? TK::Sequence : TK::Set, m_);
       t->extensible = components(x, label, around, t->comps.own(), &t->trailing);
       t->name = label;
-      return held_tags(t);
+      return as_written(held_tags(t), x);
     }
     if (x && x->k == A::SelectionType) return selection(x, label);
     if (x && x->k == A::ChoiceType) {
       Ty *t = run_.pool.make<Ty>(TK::Choice, m_);
       t->extensible = components(x, label, around, t->comps.own());
       t->name = label;
-      return held_choice(t);
+      return as_written(held_choice(t), x);
     }
     refuse(cat(m_, {label, ": unsupported type node ", py_type_name(x)}));
+  }
+
+  // --- encoding instructions (X.680 31.3, 54; X.697 8 to 13) ---------------------------------------------------------
+
+  // Whether `target` is one of those an instruction of the encoding control section, `item`, is for.
+  static bool has_target(const LNode *item, std::string_view target) {
+    return std::find(item->ss.begin(), item->ss.end(), target) != item->ss.end();
+  }
+  // `_instruction`: the instruction `x`, which this module writes: one for every type that it is given to. No type depends on
+  // a string in it, and the type of that may have the instruction itself: they are read once the types are there, and the
+  // module has them all.
+  const Jer *instruction(const LNode *x) {
+    const auto [known, first] = instructions_.try_emplace(x, nullptr);
+    if (first) {
+      Jer *made = run_.pool.make<Jer>(jer_kind(x), x->f1, m_);
+      if (!x->l1.empty()) later(action([this, x, made] { read_strings(x, made); }));
+      known->second = made;
+    }
+    return known->second;
+  }
+  // `_read_strings`: what the instruction `x` has after each AS (X.697 16.1, 18.1) given to `made`: a keyword, or a
+  // character string, which counts for nothing that is read (`counted`).
+  void read_strings(const LNode *x, Jer *made) {
+    const S label = cat(m_, {"module ", node->s, ": a JER ", x->s});
+    V<Jer::Change> changes(m_);
+    counted(
+        [&] {
+          for (const LNode *change : x->l1)
+            changes.push_back(Jer::Change{S(change->s, m_), change->h2 ? S(change->s2, m_) : string(change->c1, label),
+                                          change->h2});
+        },
+        true);
+    made->changes = std::move(changes);
+  }
+  // `_string`: the value `x` of a restricted character string type, where nothing says which of them it is (X.697 9.5): two
+  // numbers are an IA5String's character and four another's (X.680 41.8).
+  S string(const LNode *x, std::string_view label) {
+    std::size_t cells = 0;
+    if (x->k == A::BracedValue && !x->l1.empty()) {
+      if (std::all_of(x->l1.begin(), x->l1.end(), in_a_string)) {
+        S whole(m_);
+        for (const LNode *item : x->l1) whole += string(item, label);
+        return whole;
+      }
+      for (const LNode *item : x->l1) cells += item->k == A::IntValue;
+    }
+    return S(value(x, cells == 2 ? run_.ia5_string : run_.utf8_string, label)->s, m_);
+  }
+  // `_given`: what the JER encoding control section gives the types that `target` stands for, and to one that is a type
+  // assignment's what it gives ALL of those too: the last of each kind in the order of the section (X.697 12.2, 12.3,
+  // 13.1.3). It is this module's, whichever the type is read for.
+  const JerSet *given(std::string_view target, bool assigned = false) {
+    const S key = cat(m_, {assigned ? "ALL " : "", target});
+    if (const JerSet *const *known = targeted_.find(key)) return *known;
+    JerSet *out = run_.pool.make<JerSet>();
+    asking(this, [&] {
+      for (const LNode *item : node->c2->l2) {
+        if (!has_target(item, target) && !(assigned && has_target(item, "ALL"))) continue;
+        const Jer *made = instruction(item->c1);
+        out->of[made->kind] = made;
+      }
+    });
+    targeted_.set(key, out);
+    return out;
+  }
+  // `_instructed`: `built` with the instructions `given` to it: a type of its own, for they are nothing to what it is made
+  // of. A NAME is a component's (`name_given`), and no type has one.
+  const Ty *instructed(const Ty *built, const JerSet &given) {
+    JerSet *put_on = run_.pool.make<JerSet>(given);
+    put_on->of[kJerName] = nullptr;
+    if (std::none_of(std::begin(put_on->of), std::end(put_on->of), [](const Jer *made) { return made; })) return built;
+    auto make = [this, put_on](const Ty *of) -> const Ty * {
+      Ty *made = copy_ty(of, run_.pool);
+      JerSet *all = run_.pool.make<JerSet>(*put_on);
+      for (std::size_t k = 0; k < kJerKinds; ++k)
+        if (!all->of[k] && of->instructions) all->of[k] = of->instructions->of[k];
+      made->instructions = all;
+      return made;
+    };
+    return once_built(followed(built), make, [&] { return make; });
+  }
+  // `_as_written`: `built`, just made of `x`, a type that this module writes in place, with what the control section gives
+  // every one of its kind (X.697 12.3).
+  const Ty *as_written(const Ty *built, const LNode *x) {
+    return gives_ ? instructed(built, *given(target_of(x))) : built;
+  }
+  // `_as_imported`: `found`, the type that the reference `x` denotes, with what the control section gives all that IMPORTS
+  // lists from its module: here alone, for what another module takes of this one is without it (X.697 12.4).
+  const Ty *as_imported(const Ty *found, const LNode *x) {
+    if (!gives_ || (!x->h2 && index->assigned(x->s, Kinds::any()))) return found;
+    const std::optional<std::string_view> from = x->h2 ? std::string_view(x->s2) : source(x->s);
+    const std::span<const std::string_view> listed = index->listed(x->s);
+    if (!from || std::find(listed.begin(), listed.end(), *from) == listed.end()) return found;
+    const JerSet *all = given(cat(m_, {"ALL IMPORTS FROM ", *from}));
+    std::pmr::unordered_map<const Ty *, const Ty *> &made = imported_as_[all];
+    if (const auto known = made.find(found); known != made.end()) return known->second;
+    const Ty *here = instructed(found, *all);
+    made.emplace(found, here);
+    return here;
+  }
+  // `_as_assigned`: `built`, the type that this module assigns to `name`, with what the control section gives ALL of those
+  // (X.697 12.2). The prefixes that the type is written under come after that, from the inside out (13.1.4).
+  const Ty *as_assigned(const Ty *built, std::string_view name) {
+    if (!gives_all_ || index->assigned(name, A::TypeAssignment)->f1) return built;
+    const LNode *x = *index->types.find(name);
+    bool after[kJerKinds] = {};
+    for (; x->k == A::Prefixed || x->k == A::Tagged || x->k == A::Constrained; x = x->c1)
+      if (x->k == A::Prefixed) after[jer_kind(x->c2)] = true;
+    JerSet all = *given(target_of(x), true);
+    for (std::size_t k = 0; k < kJerKinds; ++k)
+      if (after[k]) all.of[k] = nullptr;
+    return instructed(built, all);
+  }
+  // `_name_given`: the NAME of a component whose type is written `x` (X.697 16.1.3): of its prefixes the outermost that is
+  // one or takes one off, else what the control section gives the types of its kind. What a reference names has none for it
+  // (9.9).
+  const Jer *name_given(const LNode *x) {
+    for (;; x = x->c1) {
+      if (x->k == A::Prefixed && jer_kind(x->c2) == kJerName) return instruction(x->c2);
+      if (x->k == A::PreLowered && x->c2) return static_cast<Lowerer *>(x->owner)->name_given(x->c2);
+      if (x->k != A::Prefixed && x->k != A::Tagged && x->k != A::Constrained && x->k != A::DummyType)
+        return gives_ ? given(target_of(x))->of[kJerName] : nullptr;
+    }
   }
 
   // The CHOICE just made, once the tags of its alternatives are known to be distinct: now or, where an alternative is of a
@@ -5721,6 +5919,7 @@ class Lowerer : public Obj {
     held->l1[1]->c1 = tagged;
     Ty *built = copy_ty(type(held, label), run_.pool);
     built->extensible = false;
+    built->instructions = nullptr;  // which no module writes, so that no target stands for it (X.697 12.3.1)
     return with_tag(built, UNIVERSAL, big_of(8, m_), false);
   }
 
@@ -6330,9 +6529,9 @@ class Lowerer : public Obj {
       return;
     }
     if (x->k == A::ParameterizedRef) out.push_back(x);
-    const bool number_first = x->k == A::Tagged || x->k == A::OidArc;
-    with_actuals(number_first ? x->c2 : x->c1, out);
-    with_actuals(number_first ? x->c1 : x->c2, out);
+    const bool c2_first = x->k == A::Tagged || x->k == A::OidArc || x->k == A::Prefixed;  // a number, or an instruction
+    with_actuals(c2_first ? x->c2 : x->c1, out);
+    with_actuals(c2_first ? x->c1 : x->c2, out);
     for (const V<LNode *> *l : {&x->l1, &x->l2, &x->l3})
       for (const LNode *y : *l) with_actuals(y, out);
   }
@@ -6372,7 +6571,8 @@ class Lowerer : public Obj {
     switch (x->k) {
       case A::TypeRef:
       case A::ParameterizedRef: return leads(x);
-      case A::Tagged: return needs(x->c1, leads);
+      case A::Tagged:
+      case A::Prefixed: return needs(x->c1, leads);
       case A::Constrained: {
         any = needs(x->c1, leads);
         V<const LNode *> held(m_);
@@ -7269,6 +7469,7 @@ class Lowerer : public Obj {
           c->ex = explicit_(p.mode, c->type, p.inner);
           c->has_default = member->f2;
           if (member->f2) default_of(member->c2, c->type, where, c->def, c->unread);
+          c->called = name_given(p.inner);
         }
         c->has_tag = p.tagged;
         if (p.tagged) {
@@ -7649,7 +7850,7 @@ class Lowerer : public Obj {
     for (;;) {
       if (!x) return end();
       if (constraints && x->k == A::Constrained) constraints->insert(constraints->end(), x->l1.begin(), x->l1.end());
-      if (x->k == A::Constrained || x->k == A::DummyType || (body && x->k == A::Tagged)) {
+      if (x->k == A::Constrained || x->k == A::DummyType || x->k == A::Prefixed || (body && x->k == A::Tagged)) {
         x = x->c1;
       } else if (x->k == A::OpenTypeNode || x->k == A::ObjectFieldRef) {
         std::pair<const LNode *, Lowerer *> home{nullptr, nullptr};
@@ -8113,9 +8314,8 @@ class Lowerer : public Obj {
       put_utf8(out->s, code);
       return out;
     }
-    bool strings = count && !cells;
-    for (std::size_t k = 0; k < count; ++k) {
-      if (x->l1[k] && x->l1[k]->k == A::IntValue) continue;
+    bool strings = count && std::all_of(x->l1.begin(), x->l1.end(), in_a_string);
+    for (std::size_t k = 0; strings && k < count; ++k) {
       const Val *part = value(x->l1[k], built, label);
       strings = strings && part->k == VK::Str;
       out->s += part->s;
@@ -8247,7 +8447,7 @@ class Lowerer : public Obj {
 
   // `_named_value`: a bare identifier as a value, one the type names or a valuereference.
   const Val *named_value(std::string_view name, const Ty *built, std::string_view label,
-                         std::string_view what = "DEFAULT") {
+                         std::string_view what = {}) {
     if (const S *n = item_value(name, built)) {
       Val *v = mkval(VK::Int);
       v->s = *n;
@@ -8256,7 +8456,7 @@ class Lowerer : public Obj {
     Found found = value_named(name);
     if (found.first) return value_of(found, label, built);
     unknown(name, label,
-            cat(m_, {label, ": ", what, " ", repr_of(name, m_), what == "DEFAULT" ? " is" : ", which is",
+            cat(m_, {label, ": ", what, what.empty() ? "" : " ", repr_of(name, m_), what.empty() ? " is" : ", which is",
                      " neither an enumeration item of ", ty_name(built, m_),
                      " nor a value assigned in this module or one it imports"}));
   }
@@ -8305,6 +8505,16 @@ class Lowerer : public Obj {
     if ((x->k == A::BracedActual || x->k == A::UserConstraint) && x->scope) return x;
     LNode *y = copy_node(x, run_.pool);
     switch (x->k) {
+      case A::Prefixed:  // the instruction before the type
+        y->c2 = within(x->c2);
+        y->c1 = within(x->c1);
+        return y;
+      case A::JerInstruction:
+        for (LNode *&change : y->l1) change = within(change);
+        if (key_of(y, m_) != key_of(x, m_))
+          refuse(cat(m_, {"a JER ", x->s, " names a dummy, and a value in an encoding instruction is one that its module "
+                                          "defines or imports (X.697 9.5)"}));
+        return x;
       case A::BracedActual:  // text, read where what it is for is known, and the dummies it names with it
       case A::UserConstraint:
         y->scope = named_in(x->s, b);
@@ -8499,6 +8709,13 @@ class Lowerer : public Obj {
   // written twice is read once, so it is no matter which of the two is read first.
   OMap<Instance> written_instances_;
   OMap<LNode *> type_actuals_;
+  // Whether the module has a JER encoding control section, and whether that gives ALL of its types something; each
+  // instruction of the module's text that was read; what the section gives the types that a target stands for (`given`); and
+  // by that the types imported, as each is with it.
+  bool gives_ = false, gives_all_ = false;
+  std::pmr::unordered_map<const LNode *, const Jer *> instructions_{m_};
+  OMap<const JerSet *> targeted_;
+  std::pmr::unordered_map<const JerSet *, std::pmr::unordered_map<const Ty *, const Ty *>> imported_as_{m_};
   std::pmr::unordered_map<const LNode *, const Items *> read_items_{m_};  // `items_of`, by the component list
   // The lowerers of modules lowered already, for what is read of them for this one (`child`).
   mutable std::pmr::unordered_map<const Lowered *, Lowerer *> children_{m_};
@@ -9069,12 +9286,16 @@ void prepare(Run &run) {
     bases->parts.push_back(one);
   }
   run.real_base->constraint = bases;
-  run.object_identifier = run.pool.make<Ty>(TK::Primitive, m);
-  run.object_identifier->universal = 6;
-  run.object_identifier->name = std::string_view("OBJECT IDENTIFIER");
-  run.a_pattern = run.pool.make<Ty>(TK::Primitive, m);
-  run.a_pattern->universal = 28;
-  run.a_pattern->name = std::string_view("UniversalString");
+  auto primitive = [&](std::string_view name, int universal) {
+    Ty *type = run.pool.make<Ty>(TK::Primitive, m);
+    type->universal = universal;
+    type->name = name;
+    return type;
+  };
+  run.object_identifier = primitive("OBJECT IDENTIFIER", 6);
+  run.a_pattern = primitive("UniversalString", 28);
+  run.utf8_string = primitive("UTF8String", 12);
+  run.ia5_string = primitive("IA5String", 22);
   run.null = run.pool.make<Val>(VK::Null, m);
   prepare_pdvs(run);
 }

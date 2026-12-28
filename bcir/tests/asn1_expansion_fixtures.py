@@ -52,6 +52,17 @@ SIZES = (
         "and of one that is still being read where it is named",
         "T ::= [1] EXPLICIT SEQUENCE { a U OPTIONAL }\nU ::= [2] EXPLICIT T",
     ),
+    (3, "each encoding instruction before a type", "T ::= [JER: ARRAY] [JER: NOT ARRAY] NULL"),
+    (
+        2,
+        "and none that the module gives its types apart from them",
+        'T ::= SEQUENCE { a NULL } ENCODING-CONTROL JER [ARRAY] ALL, SEQUENCE [NAME AS "x"] SEQUENCE',
+    ),
+    (
+        15,
+        "nor the strings of one, which are only looked at",
+        'v UTF8String ::= "abcdefghij"\nT ::= SEQUENCE { a [JER: NAME AS v] NULL }',
+    ),
     (
         9,
         "each component that is another type's",

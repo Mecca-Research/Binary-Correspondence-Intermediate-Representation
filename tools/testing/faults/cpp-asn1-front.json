@@ -13,7 +13,8 @@
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_contracts_hold",
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
-  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_subtype_constraints_as_the_oracle_does"
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_subtype_constraints_as_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -580,8 +581,8 @@
    "label": "AP35 the encoding instructions of a rule known here passed over",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (!standard.empty())\n",
-   "new": "    if (standard.size() > 9)\n"
+   "old": "    if (reference == \"PER\") fail_at(",
+   "new": "    if (reference == \"PERS\") fail_at("
   },
   {
    "label": "AP36 two encoding control sections of one reference taken",
@@ -862,6 +863,188 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "    } else if (ascending && counts(number) && cmp_digits(*number, next) >= 0) {\n",
    "new": "    } else if (ascending && counts(number)) {\n"
+  },
+  {
+   "label": "CS-71 a module's default encoding reference not read (X.680 13.5)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      default_reference_ = encoding_reference();\n",
+   "new": "      static_cast<void>(encoding_reference());\n"
+  },
+  {
+   "label": "CS-72 a prefix without a reference a tag, whatever the module's default (31.3.3)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    S reference(default_reference_, m_);\n",
+   "new": "    S reference(\"TAG\", m_);\n"
+  },
+  {
+   "label": "CS-73 an encoding reference with a small letter in it (X.680 12.25)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (has_lower(token.text))\n      fail_at(text_of(m_, {token.text, \" is no encoding reference",
+   "new": "    if (token.text.empty())\n      fail_at(text_of(m_, {token.text, \" is no encoding reference"
+  },
+  {
+   "label": "CS-74 PER's instructions passed over (X.691 9.3.1)",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (reference == \"PER\") fail_at(\"PER encoding instructions (X.695) are not supported\", from);\n",
+   "new": ""
+  },
+  {
+   "label": "CS-75 a bracket within an instruction that is passed over (X.680 E.1)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (at_kind(K::End) || (!section && (at_punct(\"[\") || at_punct(\"[[\") || at_punct(\"]]\"))))\n",
+   "new": "      if (at_kind(K::End))\n"
+  },
+  {
+   "label": "CS-76 what is passed over read to the module's end (54.4)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    while (!(section ? at_word(\"END\") || at_word(\"ENCODING-CONTROL\") : at_punct(\"]\"))) {\n",
+   "new": "    while (!(section ? at_word(\"END\") : at_punct(\"]\"))) {\n"
+  },
+  {
+   "label": "CS-77 NOT read as nothing (X.697 13.2)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (at_kind(K::TypeRef) && cur().text == \"NOT\") {\n      made->f = true;\n",
+   "new": "    if (at_kind(K::TypeRef) && cur().text == \"NOT\") {\n"
+  },
+  {
+   "label": "CS-78 a NAME taken off by the name it is (16.1.2)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (made->a == \"NAME\" && !made->f) {\n",
+   "new": "    if (made->a == \"NAME\" && !(made->f && at_punct(\"]\"))) {\n"
+  },
+  {
+   "label": "CS-79 an identifier changed twice (18.2.2)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (!changed.insert(of.text).second)\n",
+   "new": "        if (!changed.insert(of.text).second && changed.empty())\n"
+  },
+  {
+   "label": "CS-80 ALL changed by a string (18.2.2)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (of.text == \"ALL\" && change->p) fail_at(",
+   "new": "        if (of.text == \"ALL\" && !change) fail_at("
+  },
+  {
+   "label": "CS-81 a keyword that 16.1.1 has not",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        in(cur().text, {\"CAPITALIZED\", \"UPPERCAMELCASED\", \"UPPERCASED\", \"LOWERCAMELCASED\", \"LOWERCASED\"})) {\n",
+   "new": "        in(cur().text, {\"CAPITALIZED\", \"UPPERCAMELCASED\", \"UPPERCASED\", \"LOWERCAMELCASED\", \"LOWERCASED\", \"UNCAPITALIZED\"})) {\n"
+  },
+  {
+   "label": "CS-82 a name that is no character string (16.1.1)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (!at_kind(K::CStr) && !at_kind(K::Ident) && !at_punct(\"{\") && !external_value())\n        expected(\"a keyword of X.697 16.1.1 or a character string\");\n",
+   "new": ""
+  },
+  {
+   "label": "CS-83 a value of another module refused as a NAME (9.5)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (!at_kind(K::CStr) && !at_kind(K::Ident) && !at_punct(\"{\") && !external_value())\n        expected(\"a keyword",
+   "new": "      if (!at_kind(K::CStr) && !at_kind(K::Ident) && !at_punct(\"{\"))\n        expected(\"a keyword"
+  },
+  {
+   "label": "CS-84 a control section of one item (11.1)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      mod.instructions.push_back(item);\n    } while (at_punct(\"[\"));\n",
+   "new": "      mod.instructions.push_back(item);\n    } while (false);\n"
+  },
+  {
+   "label": "CS-85 a list of one target (12.1.4)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      do jer_target(mod, item->ss);\n      while (accept_punct(\",\"));\n",
+   "new": "      jer_target(mod, item->ss);\n"
+  },
+  {
+   "label": "CS-86 ALL IMPORTS FROM a module that IMPORTS does not name (12.4.2)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (std::none_of(mod.imports.begin(), mod.imports.end(), [&](const Node *g) { return g->a == from.text; }))\n",
+   "new": "      if (mod.imports.empty() && from.text.empty())\n"
+  },
+  {
+   "label": "CS-87 SEQUENCE OF for a target (12.3.1)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (accept_word(word)) return targets.push_back(S(word, m_));\n",
+   "new": "      if (accept_word(word)) {\n        accept_word(\"OF\");\n        return targets.push_back(S(word, m_));\n      }\n"
+  },
+  {
+   "label": "CS-88 two JER sections in a module (X.680 54.3)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (tag || read.count(reference))\n",
+   "new": "      if (tag)\n"
+  },
+  {
+   "label": "CS-89 a control section of tags (X.680 54.2)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (tag || read.count(reference))\n",
+   "new": "      if (read.count(reference))\n"
+  },
+  {
+   "label": "CS-90 a prefix in kept text without the module's default (X.680 31.3.3)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (default_reference_ == \"TAG\" || t.kind != K::Punct || t.text != \"[\") continue;\n",
+   "new": "      if (t.kind != K::Punct || t.text != \"[\" || !default_reference_.empty()) continue;\n"
+  },
+  {
+   "label": "CS-91 one that names its own given the module's too",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (tk_[k + 1].kind == K::TypeRef && colon.kind == K::Punct && colon.text == \":\") continue;\n",
+   "new": "      if (colon.text == \"::=\") continue;\n"
+  },
+  {
+   "label": "CS-92 a value set read as a type (X.680 16.6)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      ta->f = true;\n      Node *c = node(T::Constrained);\n",
+   "new": "      Node *c = node(T::Constrained);\n"
+  },
+  {
+   "label": "CS-93 a prefix printed without its reference (X.680 31.3.3)",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_print.hpp",
+   "old": "        out += \"[JER: \";\n",
+   "new": "        out += \"[\";\n"
+  },
+  {
+   "label": "CS-94 a module printed without its control section",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_print.hpp",
+   "old": "    if (!mod.instructions.empty()) {\n",
+   "new": "    if (false) {\n"
+  },
+  {
+   "label": "CS-95 a negation printed as what it takes off",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_print.hpp",
+   "old": "    if (made->f) out += \"NOT \";\n",
+   "new": ""
+  },
+  {
+   "label": "CS-96 an instruction printed with one change",
+   "expects": "test_the_cpp_front_end_reads_encoding_instructions_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_print.hpp",
+   "old": "    for (std::size_t k = 0; k < made->xs.size(); ++k) {\n      const Node *change = made->xs[k];\n",
+   "new": "    for (std::size_t k = 0; k < made->xs.size() && !k; ++k) {\n      const Node *change = made->xs[k];\n"
   }
  ]
 }

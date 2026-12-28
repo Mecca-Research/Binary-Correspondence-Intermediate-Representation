@@ -1198,7 +1198,7 @@ IMPORT_REFUSALS = (
         "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { K.gone 9 } }",
         "arc 'K.gone' names no value",
     ),
-    (None, "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }", "DEFAULT 'K.gone' is neither"),
+    (None, "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }", "'K.gone' is neither"),
     (None, "T ::= K.Gone { NULL }", "'K.Gone' is referenced with actual parameters"),
     (
         "CLS, gone FROM K",
@@ -2153,10 +2153,11 @@ def _cell(value) -> str:
     return _said(value) if isinstance(value, c.Constraint) else repr(value)
 
 
-def meaning(kind, depth: int = 8, over: tuple = ()):
+def meaning(kind, depth: int = 8, over: tuple = (), instructed: bool = True):
     """What a lowered type is, `depth` types deep, but for the names its parts were built under, for which of two types a
     tag was written with, and for a tag that an IMPLICIT one stands in place of (X.680 31.2.7): `over` holds those of the
-    component it is."""
+    component it is. Where it is not to be `instructed`, its encoding instructions are left out: what it is to every
+    rule but JER."""
     if depth == 0:
         return "..."
     held = [*over]
@@ -2169,6 +2170,7 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
         layer = explicit or bool(tags and tags.pop(0)[2])
         tags.insert(0, (int(cls), number, layer))
     out = [type(kind).__name__, tags]
+    out.append(sorted(map(repr, kind.final_instructions().values())) if instructed else None)
     out.append(_said(getattr(kind, "constraint", None)))
     for name in (
         "universal", "enumeration", "enum_extension", "enum_extensible", "named_bits", "numbers", "encoded_by",
@@ -2192,21 +2194,22 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
             out.append(sorted(cells))
     for name in ("contains", "element"):
         inner = getattr(kind, name, None)
-        out.append(None if inner is None else meaning(inner, depth - 1))
+        out.append(None if inner is None else meaning(inner, depth - 1, (), instructed))
     table = getattr(kind, "table", None)
     if table is not None:
         out.append((table.object_class, table.extensible))
         for row in table.rows:
             cells = (
-                (f, meaning(v, depth - 1) if isinstance(v, Asn1Type) else _cell(v))
+                (f, meaning(v, depth - 1, (), instructed) if isinstance(v, Asn1Type) else _cell(v))
                 for f, v in row.items()
             )
             out.append(sorted(cells))
     for comp in getattr(kind, "components", None) or getattr(kind, "alternatives", None) or ():
         tag = () if comp.tag is None else ((comp.tag_class, comp.tag, comp.explicit),)
         default = repr(comp.default) if comp.has_default else None
-        flags = (comp.optional, comp.extension, bool(comp.group), default)
-        out.append((comp.name, flags, meaning(comp.type, depth - 1, tag)))
+        called = repr(comp.instructions) if instructed else None
+        flags = (comp.optional, comp.extension, bool(comp.group), default, called)
+        out.append((comp.name, flags, meaning(comp.type, depth - 1, tag, instructed)))
     return out
 
 

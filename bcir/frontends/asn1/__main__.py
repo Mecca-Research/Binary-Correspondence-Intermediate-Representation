@@ -27,7 +27,9 @@ Options:
                             reverse with --jer; the value never leaves the type model
 
 Exit status is 0 on success and 1 on any lexical, syntactic, or semantic fault; every
-diagnostic carries `file:line:column`, so the output drops straight into an editor.
+diagnostic carries `file:line:column`, so the output drops straight into an editor. The encoding
+instructions of a module that no rule here has a use for (XER's, and those of a reference that no one
+knows) are passed over, and stderr says so of each reference once, but with --check.
 """
 
 from __future__ import annotations
@@ -76,6 +78,11 @@ def _describe(lowered) -> list[str]:
             )
             lines.append(f"      {tag}{comp.name} : {comp.type.name}{suffix}")
     return lines
+
+
+def _tell_passed_over(node, path: str) -> None:
+    for said in node.passed_over():
+        sys.stderr.write(f"{path}:{said}\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,9 +142,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             text = open(path, encoding="utf-8-sig").read()  # a byte order mark is no part of it
             if mode == "print":
-                sys.stdout.write(print_module(parse_module(text, path)))
+                node = parse_module(text, path)
+                _tell_passed_over(node, path)
+                sys.stdout.write(print_module(node))
                 continue
             lowered = compile_module(text, path)
+            if mode != "check":
+                _tell_passed_over(lowered.index.node, path)
             if mode == "check":
                 node = parse_module(text, path)
                 if parse_module(print_module(node), f"{path}<printed>") != node:

@@ -8,7 +8,9 @@
 
 The input is read from stdin and the output written to stdout, as octets, or as hex text with
 `--hex`. RULE is one of der, ber (decode only), coer, boer, uper, aper, buper, baper, cxer, xer,
-cjer, jer: a canonical rule's decoder is strict, so a second spelling is refused.
+cjer, jer: a canonical rule's decoder is strict, so a second spelling is refused. The JSON rules follow
+the JER encoding instructions that a module gives; XER's are EXTENDED-XER's, which is none of the rules, and a
+module with any is read without them, which stderr says.
 
 Exit status (every exit a verdict):
     0  transcoded, valid, or laid out
@@ -34,7 +36,10 @@ def _types(paths: list[str]) -> dict:
     types: dict = {}
     for path in paths:
         with open(path, encoding="utf-8-sig") as f:  # a byte order mark is no part of the text
-            types.update(compile_module(f.read(), path).module.types)
+            lowered = compile_module(f.read(), path)
+        types.update(lowered.module.types)
+        for said in lowered.index.node.passed_over():
+            print(f"asn1: {path}:{said}", file=sys.stderr)
     return types
 
 

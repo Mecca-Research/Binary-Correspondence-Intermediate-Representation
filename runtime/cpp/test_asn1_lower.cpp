@@ -325,7 +325,7 @@ void test_the_oracles_census() {
         "ModuleNode(name=\"M\",oid=null,tag_default=\"EXPLICIT\",extensibility_implied=false,imports=[],exports=null,"
         "assignments=[TypeAssignment(name=\"T\",type=Constrained(inner=Builtin(name=\"INTEGER\",named=[],"
         "extensible=false,extension_named=[]),constraints=[ValueRange(lower=0,upper=7,lower_open=false,"
-        "upper_open=false)]))],iri=null,exported_templates=[])");
+        "upper_open=false)]),value_set=false)],iri=null,instructions=[],exported_templates=[])");
   CHECK(bcir_asn1_ast_key("M", 1, "k", nullptr, out.data(), out.size(), &len) == BCIR_AF_ERR_SYNTAX);
   CHECK(std::string(out.data(), len) == "k:1:2: expected 'DEFINITIONS', found ''");
 }

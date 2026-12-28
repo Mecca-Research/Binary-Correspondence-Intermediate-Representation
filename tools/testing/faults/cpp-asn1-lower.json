@@ -24,7 +24,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_modules_that_need_one_another",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_encoding_instructions"
  ],
  "faults": [
   {
@@ -1923,6 +1924,258 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef)  // as",
    "new": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef && item->c1->k != A::SelectionType)  // as"
+  },
+  {
+   "label": "JI-1 an instruction lost where a type is made of another",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  b->instructions = a->instructions;\n",
+   "new": ""
+  },
+  {
+   "label": "JI-2 the inventory of a recursion without the instructions of what it leads to",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    while (under->k == TK::Forward) under = resolved(under, m_);\n",
+   "new": ""
+  },
+  {
+   "label": "JI-3 an instruction that was taken off in the inventory (13.2)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!made || made->off) return;\n",
+   "new": "    if (!made) return;\n"
+  },
+  {
+   "label": "JI-4 an inventory that tells a keyword from no name of its letters",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (change.keyword) text += change.to;\n        else put_repr(text, change.to);\n",
+   "new": "        text += change.to;\n"
+  },
+  {
+   "label": "JI-5 a prefix that hides a tag (X.680 25.2)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  } else if (node && node->k == A::Prefixed) {  // tagged where",
+   "new": "  } else if (false) {  // tagged where"
+  },
+  {
+   "label": "JI-6 a prefix over a tag lost with it (X.680 25.2)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      node = bare;\n    }\n    p.inner = node;\n",
+   "new": "      node = bare;\n    }\n"
+  },
+  {
+   "label": "JI-7 a prefix that hides what a type is",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  while (x && (x->k == A::Tagged || x->k == A::Prefixed || x->k == A::Constrained || x->k == A::DummyType))\n",
+   "new": "  while (x && (x->k == A::Tagged || x->k == A::Constrained || x->k == A::DummyType))\n"
+  },
+  {
+   "label": "JI-8 a dummy not seen under a prefix (X.680 31.2.7)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  while (x && (x->k == A::Constrained || x->k == A::Prefixed)) x = x->c1;\n  return x && (x->k == A::DummyType",
+   "new": "  while (x && x->k == A::Constrained) x = x->c1;\n  return x && (x->k == A::DummyType"
+  },
+  {
+   "label": "JI-9 a list named for its element's prefix (X.680 26.10)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  while (x && (x->k == A::DummyType || x->k == A::Prefixed)) x = x->c1;\n",
+   "new": "  while (x && x->k == A::DummyType) x = x->c1;\n"
+  },
+  {
+   "label": "JI-10 a list within a list of strings (X.680 41.8)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  return std::all_of(x->l1.begin(), x->l1.end(), [](const LNode *cell) { return cell->k == A::IntValue; });\n}\n// `_target(node)`",
+   "new": "  return true;\n}\n// `_target(node)`"
+  },
+  {
+   "label": "JI-11 a CHOICE that has not its section's instruction (12.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case A::ChoiceType: return \"CHOICE\";\n    default: return {};\n",
+   "new": "    default: return {};\n"
+  },
+  {
+   "label": "JI-12 a SET taken for a SEQUENCE by a section (12.3.1)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case A::SequenceType: return \"SEQUENCE\";\n    case A::SetOfType: return \"SET OF\";\n",
+   "new": "    case A::SequenceType:\n    case A::SetType: return \"SEQUENCE\";\n    case A::SetOfType: return \"SET OF\";\n"
+  },
+  {
+   "label": "JI-13 ALL given to no type (12.2.2)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    gives_all_ = std::any_of(node->c2->l2.begin(), node->c2->l2.end(), [](const LNode *item) { return has_target(item, \"ALL\"); });\n",
+   "new": "    gives_all_ = false;\n"
+  },
+  {
+   "label": "JI-14 a value set of an imported type given what ALL has (12.2.2)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    other->f1 = !value;\n",
+   "new": ""
+  },
+  {
+   "label": "JI-15 a value set given what ALL has (12.2.2)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!gives_all_ || index->assigned(name, A::TypeAssignment)->f1) return built;\n",
+   "new": "    if (!gives_all_) return built;\n"
+  },
+  {
+   "label": "JI-16 an instruction that no type has not read (9.5)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const LNode *item : node->c2->l2) instruction(item->c1);  // one that no type has is held to its strings too\n",
+   "new": ""
+  },
+  {
+   "label": "JI-17 a reference without what IMPORTS' types have (12.4.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (const Ty *found = named_type(x)) return as_imported(found, x);\n",
+   "new": "      if (const Ty *found = named_type(x)) return found;\n"
+  },
+  {
+   "label": "JI-18 an instance of an imported template without it (12.4.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return as_imported(instantiate(x, label), x);",
+   "new": "return instantiate(x, label);"
+  },
+  {
+   "label": "JI-19 what IMPORTS' types have given to one that the module assigns itself (12.4.2)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!gives_ || (!x->h2 && index->assigned(x->s, Kinds::any()))) return found;\n",
+   "new": "    if (!gives_) return found;\n"
+  },
+  {
+   "label": "JI-20 a built-in type without its section's instruction (12.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "return as_written(builtin(x, label), x);",
+   "new": "return builtin(x, label);"
+  },
+  {
+   "label": "JI-21 a SEQUENCE without its section's instruction (12.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return as_written(held_tags(t), x);\n",
+   "new": "      return held_tags(t);\n"
+  },
+  {
+   "label": "JI-22 a string read before the types are there",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!x->l1.empty()) later(action([this, x, made] { read_strings(x, made); }));\n",
+   "new": "      if (!x->l1.empty()) read_strings(x, made);\n"
+  },
+  {
+   "label": "JI-23 a character by its table for one by its plane (X.680 41.8)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "cells == 2 ? run_.ia5_string : run_.utf8_string",
+   "new": "cells ? run_.ia5_string : run_.utf8_string"
+  },
+  {
+   "label": "JI-24 the first of a category in a section for the last (13.1.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        out->of[made->kind] = made;\n",
+   "new": "        if (!out->of[made->kind]) out->of[made->kind] = made;\n"
+  },
+  {
+   "label": "JI-25 a NAME on a type (16.1.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    put_on->of[kJerName] = nullptr;\n",
+   "new": ""
+  },
+  {
+   "label": "JI-26 the instructions of what a type is made of lost with one that it is given (9.9)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!all->of[k] && of->instructions) all->of[k] = of->instructions->of[k];\n",
+   "new": "        if (!all->of[k] && of->instructions) all->of[k] = nullptr;\n"
+  },
+  {
+   "label": "JI-27 ALL after a prefix within a tag (13.1.4)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (; x->k == A::Prefixed || x->k == A::Tagged || x->k == A::Constrained; x = x->c1)\n",
+   "new": "    for (; x->k == A::Prefixed || x->k == A::Constrained; x = x->c1)\n"
+  },
+  {
+   "label": "JI-28 the kind of a type under a constraint not known where ALL is given (13.1.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (; x->k == A::Prefixed || x->k == A::Tagged || x->k == A::Constrained; x = x->c1)\n",
+   "new": "    for (; x->k == A::Prefixed || x->k == A::Tagged; x = x->c1)\n"
+  },
+  {
+   "label": "JI-29 ALL after a type's own prefix (13.1.4)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (after[k]) all.of[k] = nullptr;\n",
+   "new": "      if (after[k] && !all.of[k]) all.of[k] = nullptr;\n"
+  },
+  {
+   "label": "JI-30 the NAME of an actual for another module's template not seen (X.683 9.7)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (x->k == A::PreLowered && x->c2) return static_cast<Lowerer *>(x->owner)->name_given(x->c2);\n",
+   "new": ""
+  },
+  {
+   "label": "JI-31 a NAME under a tag or a constraint not seen (16.1.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (x->k != A::Prefixed && x->k != A::Tagged && x->k != A::Constrained && x->k != A::DummyType)\n",
+   "new": "      if (x->k != A::Prefixed && x->k != A::DummyType)\n"
+  },
+  {
+   "label": "JI-32 a section's NAME not given to a component (12.3, 16.1.3)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        return gives_ ? given(target_of(x))->of[kJerName] : nullptr;\n",
+   "new": "        return nullptr;\n"
+  },
+  {
+   "label": "JI-33 a component without its NAME",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    c->called = name_given(p.inner);\n",
+   "new": ""
+  },
+  {
+   "label": "JI-34 an EXTERNAL given the instruction of the SEQUENCE that it stands for (12.3.1)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    built->instructions = nullptr;  // which no module writes, so that no target stands for it (X.697 12.3.1)\n",
+   "new": ""
+  },
+  {
+   "label": "JI-35 a dummy in an instruction (9.5)",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (key_of(y, m_) != key_of(x, m_))\n          refuse(cat(m_, {\"a JER \"",
+   "new": "        if (key_of(y, m_).empty())\n          refuse(cat(m_, {\"a JER \""
+  },
+  {
+   "label": "JI-36 a negation lost on the way from the parser",
+   "expects": "test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      n->s = x->a;\n      n->f1 = x->f;\n      from_list(x->xs, n->l1, pool);\n",
+   "new": "      n->s = x->a;\n      from_list(x->xs, n->l1, pool);\n"
   }
  ]
 }

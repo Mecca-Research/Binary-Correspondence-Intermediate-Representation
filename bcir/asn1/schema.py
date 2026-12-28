@@ -200,6 +200,17 @@ class Component:
     #: member or the addition itself. That is the one a schema names, so it is the object an
     #: encoding instruction on it is filed under (`jer.JerInstructions` files them by identity).
     origin: "Component | None" = field(default=None, repr=False, compare=False)
+    #: The NAME that its module gives it, by its category, or None (`jer_instructions`): one of the type written here,
+    #: which no type that is referred to by its name passes on (X.697 9.9, 16.1.3).
+    instructions: dict | None = field(default=None, repr=False, compare=False)
+
+    @reprlib.recursive_repr()
+    def __repr__(self) -> str:
+        """A dataclass's repr, with a NAME shown only where there is one (`Asn1Type.__repr__`)."""
+        shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
+        if self.instructions:
+            shown.append(f"instructions={list(self.instructions.values())!r}")
+        return f"Component({', '.join(shown)})"
 
     def __post_init__(self) -> None:
         if self.group is not None:
@@ -710,8 +721,21 @@ class Asn1Type:
     tags: tuple = ()
     #: The type this one is but for a constraint that no encoding rule sees (`subtype`), or None.
     unconstrained: "Asn1Type | None" = None
-    #: The type that a tag or a constraint makes this one of (`derived`), or None.
+    #: The type that a tag, a constraint or an encoding instruction makes this one of (`derived`), or None.
     parent: "Asn1Type | None" = None
+    #: The JER encoding instructions that its module gives this type and not `parent`, by their categories, with None for
+    #: one that it takes off; or None (`jer_instructions`). To every other rule the type is what it is without them.
+    instructions: dict | None = None
+
+    def final_instructions(self) -> dict:
+        """The JER encoding instructions that the type has of its module, by their categories: its own, and what it has
+        of the types that it is made of (X.697 9.9, 13.1)."""
+        final, of = {}, self
+        while of is not None:
+            for category, instruction in (of.instructions or {}).items():
+                final.setdefault(category, instruction)
+            of = of.parent
+        return {category: given for category, given in final.items() if given is not None}
 
     @property
     def _made_of(self) -> tuple:
@@ -752,9 +776,10 @@ class Asn1Type:
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
         """A dataclass's repr, with `tags`, a BIT STRING's `named_bits`, the `trailing` root
-        components of a SEQUENCE, the names of a list's items and what a constraint or a table
-        constraint says of a constructed type shown only when there are some: a type without them reprs
-        as it did before types carried any, and `certified.py` digests it."""
+        components of a SEQUENCE, the names of a list's items, what a constraint or a table
+        constraint says of a constructed type and the encoding instructions shown only when there are
+        some: a type without them reprs as it did before types carried any, and `certified.py` digests
+        it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
         if getattr(self, "named_bits", False):
             shown.append("named_bits=True")
@@ -777,6 +802,9 @@ class Asn1Type:
             shown.append(f"table_values={self.table_values!r}")
         if self.tags:
             shown.append(f"tags={self.tags!r}")
+        instructions = self.final_instructions().values()
+        if instructions:  # whatever the order they were given in (X.697 9.8)
+            shown.append(f"instructions={sorted(instructions, key=repr)!r}")
         return f"{type(self).__qualname__}({', '.join(shown)})"
 
     def require_tag(self, tlv: Tlv) -> None:
@@ -945,6 +973,15 @@ def subtype(kind: Asn1Type, constraint) -> Asn1Type:
     types apart by their identity, as the generated C's structs do, asks which (`unconstrained`)."""
     made = derived(kind, constraint=constraint)
     made.unconstrained = kind.unconstrained or kind
+    return made
+
+
+def instructed(kind: Asn1Type, instructions: dict) -> Asn1Type:
+    """`kind` with the JER encoding `instructions` that its module gives it (`Asn1Type.instructions`), which no other
+    encoding rule sees: to those it is `kind` still, as under a constraint of that kind (`subtype`)."""
+    made = derived(kind)
+    made.unconstrained = kind.unconstrained or kind
+    made.instructions = instructions
     return made
 
 

@@ -343,8 +343,8 @@
    "label": "SB-60 a type under two constraints is one of its own",
    "expects": "test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
    "path": "bcir/asn1/schema.py",
-   "old": "    made.unconstrained = kind.unconstrained or kind\n",
-   "new": "    made.unconstrained = kind\n"
+   "old": "    made = derived(kind, constraint=constraint)\n    made.unconstrained = kind.unconstrained or kind\n",
+   "new": "    made = derived(kind, constraint=constraint)\n    made.unconstrained = kind\n"
   },
   {
    "label": "SB-61 a tag waits for the constraints on what it is over",

@@ -1416,11 +1416,11 @@ write, and texts that are no encoding of the type.
   JSON of the SEQUENCE in X.691 §29.1, with a reference (§29.4), and with `arbitrary` only for bits that are no
   whole number of octets (§29.7). INSTANCE OF, which X.697 does not name, has that of its associated SEQUENCE.
 
-**The encoding instructions of JER** (§14 to §19) are given to a type through `JerInstructions`; their notation
-in a module is refused by name (§17.3). What X.697 restricts is a type's final instructions (§6.6). So the first
-time that a type is encoded, decoded or compiled to a plan with them, they are asked of it and of every type in it,
-in what a string contains (§13.3.3) and in a table's rows too, whichever value is at hand. Where the standard needs
-a reading, BCIR has this one:
+**The encoding instructions of JER** (§14 to §19) are given to a type by its module (§17.3), and by a caller through
+`JerInstructions`, whose instructions come after the module's. What X.697 restricts is a type's final instructions
+(§6.6). So the first time that a type is encoded, decoded or compiled to a plan, they are asked of it and of every
+type in it, in what a string contains (§13.3.3) and in a table's rows too, whichever value is at hand. Where the
+standard needs a reading, BCIR has this one:
 
 - An instruction on a type is on each use of its name (§9.9), and on what a tag, a constraint or a table makes of
   it: that type starts with the final instructions of the one that it is made of. It may be given its own, or have
@@ -1428,9 +1428,9 @@ a reading, BCIR has this one:
   SEQUENCE under a constraint has the components of the one without it, with their names. One target is refused by
   name: a `C ::= [5] R` that stands in the definition of R, where R is read first, for the front end then keeps no
   type for it but R.
-- An instruction is given to what the front end has built, and not to a place in the text. What COMPONENTS OF or a
-  selection takes from another type is built anew, and so is each instance of a parameterized type: each of them is
-  given its own.
+- A caller gives an instruction to what the front end has built, and not to a place in the text. What COMPONENTS OF
+  or a selection takes from another type is built anew, and so is each instance of a parameterized type: each of them
+  is given its own.
 - A type can be `null` (§14.2, §27.3.4) if NULL is among the values that the checker leaves it. For the kinds of
   JSON value that tell the alternatives of an UNWRAPPED choice apart (§19.2.2), only the constraints that JER sees
   count.
@@ -1554,9 +1554,9 @@ refusal, and the Python front end and its C++ twin (`runtime/cpp/`) answer every
 same table lists what is declared instead of checked, in three parts.
 
 - **Refused by name, though legal** (`UNREAD`): the XML value notation of a value assignment
-  (§16.2), `CONTAINING` as a value (§22.9, §23.3), a value of EXTERNAL (§37.7), encoding instructions
-  and control sections other than tags (§31.3, §54), a constraint on EMBEDDED PDV other than a
-  user-defined one (§36.5), GeneralizedTime contained in VisibleString and the other way round
+  (§16.2), `CONTAINING` as a value (§22.9, §23.3), a value of EXTERNAL (§37.7), the encoding instructions
+  of PER (§31.3, §54), white space or a comment within an IRI (§34.3), a constraint on EMBEDDED PDV other
+  than a user-defined one (§36.5), GeneralizedTime contained in VisibleString and the other way round
   (§51.3.2), two definitions that are one but for a time written in two ways, in the DEFAULT of a type
   with parts or in an inner type constraint (§C.3.2.5 f), a string type that is left no character, whose
   one value is the empty string (§51.7), a subtype that names itself in its own inner type constraint,
@@ -1576,6 +1576,34 @@ same table lists what is declared instead of checked, in three parts.
 defined value (X.680 §32.3, §32.7). Where it is both, it is the arc (§32.8). Some arcs always have their number:
 `r-recommendation(5)` and `data(9)` beneath 0 (X.660 §A.3.2), and every arc beneath one of the root that is
 called by a name it got later, as in `{itu-r(0) question(1)}` (§A.6.2).
+
+**Encoding instructions.** A module gives a type instructions in a prefix, `[JER: BASE64] OCTET STRING`, where the
+reference may be left out if the header says `JER INSTRUCTIONS`, or in an encoding control section at its end
+(§31.3, §54). JER's are read by X.697 (02/2021) §8 to §13, and `bcir/tests/asn1_x697_notation.py` holds both front
+ends to those clauses. They are nothing to any other encoding rule, nor to which values a type has (§31.1.4).
+
+- **What is not JER's.** XER's say nothing to BASIC-XER and CXER, the two rules for XML that BCIR has (X.693 §8, §9),
+  and those of a reference that no one here knows say nothing to any. Both are passed over, and `bcir-asn1c` says so,
+  once for each reference (§31.3.2, §54.4). PER's are refused by name, as X.691 §9.3.1 has it of any that is not
+  known, and none is known here: X.695 has the way by which they are approved and published, and none of them.
+- **What a type has in the end** (X.697 §13). It begins with what the type that it names has, all but a NAME (§9.9),
+  and with what `ALL IMPORTS FROM` gives that one here. Then come the other instructions of the control section, in
+  their order, and last the prefixes, from the inside out. One takes the place of another of its kind that came
+  before it, and a NOT takes that off.
+- **What `ALL` and the built-in types mean** is what this module writes: `ALL` the types of its type assignments and
+  not those of a value set or a parameterized assignment (§12.2.2), `SEQUENCE` each SEQUENCE in its text, and no
+  SEQUENCE OF (§12.3). A TEXT for every ENUMERATED may name an item that some of them do not have, and one in a
+  prefix may not (§18.1.1).
+- **A string** in a NAME or a TEXT is in quotes, or a list of strings and of characters by their cells (X.680
+  §41.8), or the name of such a value in this module or in its IMPORTS (§9.5), and no dummy. A value of a type whose
+  characters Unicode does not say, a GeneralString for one, names none, for a name in JSON is a Unicode string
+  (§16.1.4).
+
+Where X.697 says nothing, or more than one thing, this is how BCIR reads it. The type of a selection (`a < C`), of
+a class's field (`C.&v`) and of an object's (`o.&T`) has what the type that it denotes has, as a reference has. A
+NAME before an actual parameter is that of the components whose type its dummy is. A NAME that `ALL IMPORTS FROM`
+gives has no effect, as it is one on a type. And a name that BCIR finds in another module though IMPORTS does not
+list it has nothing of what is given to all of those (§12.4.2).
 
 **Two definitions of one type.** `DEFAULT v` may name a value of another type than the component's, and
 `(T)` may contain another type than the one it constrains, where the two have the same values (§C.6.1,
@@ -1604,7 +1632,8 @@ one though it has them as two:
 from one another are given: a module compiles, or is refused, and its types mean the same, in any order.
 The standard gives the order no meaning, and lets definitions lead back to themselves (§3.8.61). So
 whatever the front end reads, a type, a constraint, a DEFAULT, a value, an object or a set, may need
-something that is still being read. It is then put off, and read again once that is there.
+something that is still being read. It is then put off, and read again once that is there. Only a label
+follows the order: a type written in place in an instance is called after the reference that came first.
 
 - **What needs itself is refused by name**, wherever the reading begins. In `T ::= SEQUENCE { a T DEFAULT
   {} }` the value `{}` has `a` left out, so it has that DEFAULT in it, and so on without an end.

@@ -1556,6 +1556,13 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "    counted([&] { return type(x, where); }, true);\n",
    "new": "    counted([&] { return type(x, where); });\n"
+  },
+  {
+   "label": "CEX-221 the strings of an encoding instruction counted for the module that writes it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        true);\n    made->changes = std::move(changes);\n",
+   "new": "        false);\n    made->changes = std::move(changes);\n"
   }
  ]
 }

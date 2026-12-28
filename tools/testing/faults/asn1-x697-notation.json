@@ -1,0 +1,737 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x697_notation:test_each_rule_gives_a_value_the_text_that_the_clause_says",
+  "bcir.tests.test_asn1_x697_notation:test_what_no_module_may_write_is_refused_by_name",
+  "bcir.tests.test_asn1_x697_notation:test_a_type_that_the_clauses_forbid_is_told_where_json_is_asked_for",
+  "bcir.tests.test_asn1_x697_notation:test_the_module_that_writes_a_name_is_told_that_it_is_none",
+  "bcir.tests.test_asn1_x697_notation:test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+  "bcir.tests.test_asn1_x697_notation:test_an_instruction_is_nothing_to_any_other_rule",
+  "bcir.tests.test_asn1_x697_notation:test_a_module_with_instructions_prints_as_it_rereads",
+  "bcir.tests.test_asn1_x697_notation:test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+  "bcir.tests.test_asn1_x697_notation:test_types_with_the_same_instructions_are_the_same_wherever_these_are_written",
+  "bcir.tests.test_asn1_x697_notation:test_what_a_caller_gives_comes_after_what_the_module_gives",
+  "bcir.tests.test_asn1_x697_notation:test_what_is_passed_over_is_told",
+  "bcir.tests.test_asn1_x697:test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+  "bcir.tests.test_asn1_frontend:test_constructs_from_the_companion_recommendations_are_refused_by_name",
+  "bcir.tests.test_asn1_x697_notation:test_a_type_is_asked_for_its_instructions_until_all_that_it_names_are_there",
+  "bcir.tests.test_asn1_native_bench:test_only_the_x690_family_can_be_encoded_without_a_schema"
+ ],
+ "faults": [
+  {
+   "label": "JN-1 a module's default encoding reference not read (X.680 13.5)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at(\"typereference\") and self.at_word(\"INSTRUCTIONS\", 1):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "JN-2 a prefix without a reference a tag, whatever the module's default (31.3.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        reference = self.default_reference\n        if self.at(\"typereference\") and self.at_punct(\":\", 1):\n            reference = self._encoding_reference()\n            self.take()\n        if reference == \"JER\":",
+   "new": "        reference = \"TAG\"\n        if self.at(\"typereference\") and self.at_punct(\":\", 1):\n            reference = self._encoding_reference()\n            self.take()\n        if reference == \"JER\":"
+  },
+  {
+   "label": "JN-3 PER's instructions passed over (X.691 9.3.1)",
+   "expects": "test_constructs_from_the_companion_recommendations_are_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if standard:\n            raise self.error(\n                f\"{reference} encoding instructions (",
+   "new": "        if False:\n            raise self.error(\n                f\"{reference} encoding instructions ("
+  },
+  {
+   "label": "JN-4 NOT read as nothing (X.697 13.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return ast.JerInstruction(word.text, negated, tuple(changes))\n",
+   "new": "        return ast.JerInstruction(word.text, False, tuple(changes))\n"
+  },
+  {
+   "label": "JN-5 a NAME taken off by the name it is (16.1.2)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if word.text == \"NAME\" and not negated:\n",
+   "new": "        if word.text == \"NAME\" and not (negated and self.at_punct(\"]\")):\n"
+  },
+  {
+   "label": "JN-6 a TEXT taken off by what it changes (18.1.2)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        elif word.text == \"TEXT\" and not negated:\n",
+   "new": "        elif word.text == \"TEXT\" and not (negated and self.at_punct(\"]\")):\n"
+  },
+  {
+   "label": "JN-7 an identifier changed twice (18.2.2)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                if identifier in changed:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "JN-8 ALL changed by a string (18.2.2)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                if identifier == \"ALL\" and not isinstance(new, str):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "JN-9 a keyword that 16.1.1 has not",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at(\"typereference\") and found.text in _JER_KEYWORDS:\n",
+   "new": "        if self.at(\"typereference\"):\n"
+  },
+  {
+   "label": "JN-10 a name that is no character string (16.1.1)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            found.kind in (\"cstring\", \"identifier\") or self.at_punct(\"{\") or self._external_value()\n",
+   "new": "            True\n"
+  },
+  {
+   "label": "JN-11 a control section with nothing in it (11.1)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        while not items or self.at_punct(\"[\"):\n",
+   "new": "        while self.at_punct(\"[\"):\n"
+  },
+  {
+   "label": "JN-12 a section of one item (11.1)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        while not items or self.at_punct(\"[\"):\n",
+   "new": "        while not items:\n"
+  },
+  {
+   "label": "JN-13 a list of one target (12.1.4)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            while self.accept(\"punct\", \",\"):\n                targets.append(",
+   "new": "            while False:\n                targets.append("
+  },
+  {
+   "label": "JN-14 ALL IMPORTS FROM a module that IMPORTS does not name (12.4.2)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if all(module.text != group.module for group in imports):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "JN-15 SEQUENCE OF for a target (12.3.1)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "    (\"SEQUENCE\",),\n    (\"SET\", \"OF\"),\n",
+   "new": "    (\"SEQUENCE\", \"OF\"),\n    (\"SEQUENCE\",),\n    (\"SET\", \"OF\"),\n"
+  },
+  {
+   "label": "JN-16 SET for a target (12.3.1)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "    (\"SEQUENCE\",),\n    (\"SET\", \"OF\"),\n",
+   "new": "    (\"SEQUENCE\",),\n    (\"SET\", \"OF\"),\n    (\"SET\",),\n"
+  },
+  {
+   "label": "JN-17 two JER sections in a module (X.680 54.3)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            read.add(reference)\n",
+   "new": "            read.add(reference if reference != \"JER\" else \"\")\n"
+  },
+  {
+   "label": "JN-18 a prefix in kept text without the module's default (X.680 31.3.3)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            elif reference != \"TAG\":\n                written.append(",
+   "new": "            elif False:\n                written.append("
+  },
+  {
+   "label": "JN-19 what is passed over in kept text not told",
+   "expects": "test_what_is_passed_over_is_told",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if reference not in (\"TAG\", \"JER\", *_REFUSED_INSTRUCTIONS):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "JN-20 what is passed over not told",
+   "expects": "test_what_is_passed_over_is_told",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        self.ignored[start] = at.line, reference\n",
+   "new": "        self.ignored.get(start)\n"
+  },
+  {
+   "label": "JN-21 the command line silent on a second reference",
+   "expects": "test_what_is_passed_over_is_told",
+   "path": "bcir/frontends/asn1/ast.py",
+   "old": "            first.setdefault(reference, line)\n",
+   "new": "            first or first.setdefault(reference, line)\n"
+  },
+  {
+   "label": "JN-22 the command line naming the last place of a reference",
+   "expects": "test_what_is_passed_over_is_told",
+   "path": "bcir/frontends/asn1/ast.py",
+   "old": "            first.setdefault(reference, line)\n",
+   "new": "            first[reference] = line\n"
+  },
+  {
+   "label": "JN-23 a TEXT of a control section held to the items of every type (12.3.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            to_come = {Name: (None,), Text: (None, targeted)}.get(category, ())\n",
+   "new": "            to_come = {Name: (None,), Text: (None, False)}.get(category, ())\n"
+  },
+  {
+   "label": "JN-24 a TEXT of a prefix held to the items of no type (18.1.1)",
+   "expects": "test_a_type_that_the_clauses_forbid_is_told_where_json_is_asked_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            to_come = {Name: (None,), Text: (None, targeted)}.get(category, ())\n",
+   "new": "            to_come = {Name: (None,), Text: (None, True)}.get(category, ())\n"
+  },
+  {
+   "label": "JN-25 a string read before the types are there",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._later(functools.partial(self._read_strings, node, made))\n",
+   "new": "                self._read_strings(node, made)\n"
+  },
+  {
+   "label": "JN-26 a character by its table for one by its plane (X.680 41.8)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self.value(node, _IA5_STRING if cells == 2 else _UTF8_STRING, label)\n",
+   "new": "        return self.value(node, _UTF8_STRING, label)\n"
+  },
+  {
+   "label": "JN-27 a list within a list of strings (X.680 41.8)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return all(isinstance(cell, ast.IntValue) for cell in item.items or ())\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "JN-28 the first of a category in a section for the last (13.1.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    for item in self.node.instructions\n                    if target in item.targets",
+   "new": "                    for item in reversed(self.node.instructions)\n                    if target in item.targets"
+  },
+  {
+   "label": "JN-29 a string of the section told to the module that asks",
+   "expects": "test_the_module_that_writes_a_name_is_told_that_it_is_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with self._asking(self):\n                given = self._targeted[",
+   "new": "            with contextlib.nullcontext():\n                given = self._targeted["
+  },
+  {
+   "label": "JN-30 ALL given to every type that the module writes (12.2.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    if target in item.targets or (assigned and \"ALL\" in item.targets)\n",
+   "new": "                    if target in item.targets or \"ALL\" in item.targets\n"
+  },
+  {
+   "label": "JN-31 ALL given to no type (12.2.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    if target in item.targets or (assigned and \"ALL\" in item.targets)\n",
+   "new": "                    if target in item.targets\n"
+  },
+  {
+   "label": "JN-32 a NAME on a type (16.1.3)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        given = {category: made for category, made in given.items() if category is not Name}\n",
+   "new": "        given = dict(given)\n"
+  },
+  {
+   "label": "JN-33 what IMPORTS lists given to a name that it does not list (12.4.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if source not in self.index.listed(node.name):\n            return found\n",
+   "new": ""
+  },
+  {
+   "label": "JN-34 a value set given what ALL has (12.2.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not self._gives_all or name in self.index.value_sets:\n",
+   "new": "        if not self._gives_all:\n"
+  },
+  {
+   "label": "JN-35 ALL after a type's own prefix (13.1.4)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                after.add(CATEGORIES[node.instruction.keyword])\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "JN-36 ALL after a prefix within a tag (13.1.4)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        while isinstance(node, (ast.Prefixed, ast.Tagged, ast.Constrained)):\n",
+   "new": "        while isinstance(node, (ast.Prefixed, ast.Constrained)):\n"
+  },
+  {
+   "label": "JN-37 the kind of a type under a constraint not known where ALL is given (13.1.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        while isinstance(node, (ast.Prefixed, ast.Tagged, ast.Constrained)):\n",
+   "new": "        while isinstance(node, (ast.Prefixed, ast.Tagged)):\n"
+  },
+  {
+   "label": "JN-38 ALL not given to a type assignment",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self.types[name] = self._as_assigned(built, name)\n",
+   "new": "                self.types[name] = built\n"
+  },
+  {
+   "label": "JN-39 a NAME seen only where it is the outermost prefix (16.1.3)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(node, (ast.Prefixed, ast.Tagged, ast.Constrained)):\n                node = node.inner\n            elif isinstance(node, ast.DummyType):",
+   "new": "            if isinstance(node, (ast.Tagged, ast.Constrained)):\n                node = node.inner\n            elif isinstance(node, ast.DummyType):"
+  },
+  {
+   "label": "JN-40 a NAME under a tag not seen (16.1.3)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(node, (ast.Prefixed, ast.Tagged, ast.Constrained)):\n                node = node.inner\n            elif isinstance(node, ast.DummyType):",
+   "new": "            if isinstance(node, (ast.Prefixed, ast.Constrained)):\n                node = node.inner\n            elif isinstance(node, ast.DummyType):"
+  },
+  {
+   "label": "JN-41 a NAME under a constraint not seen (16.1.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(node, (ast.Prefixed, ast.Tagged, ast.Constrained)):\n                node = node.inner\n            elif isinstance(node, ast.DummyType):",
+   "new": "            if isinstance(node, (ast.Prefixed, ast.Tagged)):\n                node = node.inner\n            elif isinstance(node, ast.DummyType):"
+  },
+  {
+   "label": "JN-42 an actual's NAME not seen (X.683 9.7)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif isinstance(node, ast.DummyType):\n                node = node.actual\n            elif isinstance(node, ast.PreLowered) and node.written is not None:\n",
+   "new": "            elif isinstance(node, ast.PreLowered) and node.written is not None:\n"
+  },
+  {
+   "label": "JN-43 the NAME of an actual for another module's template not seen (X.683 9.7)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return node.written[1]._name_given(node.written[0])\n",
+   "new": "                return None\n"
+  },
+  {
+   "label": "JN-44 a section's NAME not given to a component (12.3, 16.1.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return self._given(_target(node)).get(Name) if self._gives else None\n",
+   "new": "                return None\n"
+  },
+  {
+   "label": "JN-45 a dummy in an instruction (9.5)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if _substitute(node.changes, bindings) != node.changes:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "JN-46 an instruction that no type has not read (9.5)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            for item in self.node.instructions:  # one that no type has is held to its strings too\n",
+   "new": "            for item in ():  # one that no type has is held to its strings too\n"
+  },
+  {
+   "label": "JN-47 a type from an object of a class with none given (12.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return self._as_written(self._builtin(node, label), node)\n",
+   "new": "            return self._builtin(node, label)\n"
+  },
+  {
+   "label": "JN-48 an instance of an imported template without what IMPORTS' types have (12.4.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return self._as_imported(self._instantiate(node, label), node)\n",
+   "new": "            return self._instantiate(node, label)\n"
+  },
+  {
+   "label": "JN-49 a reference to Lib.T without what IMPORTS' types have (12.4.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return self._as_imported(found, node)\n",
+   "new": "            return found\n"
+  },
+  {
+   "label": "JN-50 a prefix that hides a tag (X.680 25.2)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if isinstance(node, ast.Prefixed):\n        inner, number, mode, cls = _peel_tag(node.inner)\n",
+   "new": "    if False:\n        inner, number, mode, cls = _peel_tag(node.inner)\n"
+  },
+  {
+   "label": "JN-51 a prefix over a tag lost with it (X.680 25.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return (node if number is None else replace(node, inner=inner)), number, mode, cls\n",
+   "new": "        return (node if number is None else inner), number, mode, cls\n"
+  },
+  {
+   "label": "JN-52 a CHOICE not seen under a prefix (X.680 31.2.7)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        elif isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):",
+   "new": "        elif isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):"
+  },
+  {
+   "label": "JN-53 a dummy not seen under a prefix (X.680 31.2.7)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    while isinstance(node, (ast.Constrained, ast.Prefixed)):\n",
+   "new": "    while isinstance(node, ast.Constrained):\n"
+  },
+  {
+   "label": "JN-54 a type that needs itself not seen under a prefix",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if isinstance(node, (ast.Tagged, ast.Prefixed)):\n        return _needs(node.inner, leads)\n",
+   "new": "    if isinstance(node, ast.Tagged):\n        return _needs(node.inner, leads)\n"
+  },
+  {
+   "label": "JN-55 a list named for its element's prefix (X.680 26.10)",
+   "expects": "test_an_instruction_is_nothing_to_any_other_rule",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if isinstance(node, ast.Prefixed):  # another type to JER alone\n        return _render_name(node.inner)\n",
+   "new": ""
+  },
+  {
+   "label": "JN-56 a prefix that hides what a type is read as",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif isinstance(node, ast.Prefixed) or (body and isinstance(node, ast.Tagged)):\n",
+   "new": "            elif body and isinstance(node, ast.Tagged):\n"
+  },
+  {
+   "label": "JN-57 a CHOICE that has not its section's instruction (12.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._shared.deferred_tags.append((self._shared.whose, built))\n            return self._as_written(built, node)\n",
+   "new": "                self._shared.deferred_tags.append((self._shared.whose, built))\n            return built\n"
+  },
+  {
+   "label": "JN-58 a SET OF that has not its section's instruction (12.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            built = of(element, f\"{name} {_render_name(node.element)}\", **_item_names(node))\n            return self._as_written(built, node)\n",
+   "new": "            return of(element, f\"{name} {_render_name(node.element)}\", **_item_names(node))\n"
+  },
+  {
+   "label": "JN-59 a SEQUENCE that has not its section's instruction (12.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            built = self._held_tags(Sequence(comps, label, ext, trailing=trailing))\n            return self._as_written(built, node)\n",
+   "new": "            return self._held_tags(Sequence(comps, label, ext, trailing=trailing))\n"
+  },
+  {
+   "label": "JN-60 a SET taken for a SEQUENCE by a section (12.3.1)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    called = {ast.SequenceType: \"SEQUENCE\", ast.SetOfType: \"SET OF\", ast.ChoiceType: \"CHOICE\"}\n",
+   "new": "    called = {\n        ast.SequenceType: \"SEQUENCE\",\n        ast.SequenceOfType: \"SEQUENCE\",\n        ast.SetOfType: \"SET OF\",\n        ast.ChoiceType: \"CHOICE\",\n    }\n"
+  },
+  {
+   "label": "JN-61 a component without its NAME",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                        **({\"instructions\": {Name: called}} if called is not None else {}),\n",
+   "new": ""
+  },
+  {
+   "label": "JN-62 a value set in a type's name taken for a type (X.680 16.6)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return ast.TypeAssignment(made.name, held, value_set=True)\n",
+   "new": "    return ast.TypeAssignment(made.name, held)\n"
+  },
+  {
+   "label": "JN-63 the innermost instruction for the outermost (13.1.4)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "                final.setdefault(category, instruction)\n",
+   "new": "                final[category] = instruction\n"
+  },
+  {
+   "label": "JN-64 an instruction that was taken off among the final ones (13.2)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return {category: given for category, given in final.items() if given is not None}\n",
+   "new": "        return final\n"
+  },
+  {
+   "label": "JN-65 a type given an instruction as another type to every rule (X.680 31.1.4)",
+   "expects": "test_an_instruction_is_nothing_to_any_other_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "    made = derived(kind)\n    made.unconstrained = kind.unconstrained or kind\n",
+   "new": "    made = derived(kind)\n"
+  },
+  {
+   "label": "JN-66 the repr of a type without its instructions",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if instructions:  # whatever the order they were given in (X.697 9.8)\n",
+   "new": "        if False:  # whatever the order they were given in (X.697 9.8)\n"
+  },
+  {
+   "label": "JN-67 the repr of a component without its NAME",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if self.instructions:\n            shown.append(",
+   "new": "        if False:\n            shown.append("
+  },
+  {
+   "label": "JN-68 the inventory of a recursion with the instructions of its reference",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        head += self._instructed(s.resolve(kind).final_instructions())\n",
+   "new": "        head += self._instructed(kind.final_instructions())\n"
+  },
+  {
+   "label": "JN-69 an inventory without the instructions of a type",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        head += self._instructed(s.resolve(kind).final_instructions())\n",
+   "new": ""
+  },
+  {
+   "label": "JN-70 an inventory without the NAME of a component",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            flags += self._instructed(c.instructions or {})\n",
+   "new": ""
+  },
+  {
+   "label": "JN-71 an inventory that says of a NAME only that there is one",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if isinstance(made, Name):\n        return f\" {_new(made.new)}\"\n",
+   "new": ""
+  },
+  {
+   "label": "JN-72 an inventory that says of a TEXT only that there is one",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if isinstance(made, Text):\n        return \" \" + \",\".join(f\"{of}={_new(new)}\" for of, new in made.changes)\n",
+   "new": ""
+  },
+  {
+   "label": "JN-73 an inventory that tells a keyword from no name of its letters",
+   "expects": "test_types_that_an_instruction_tells_apart_have_two_inventories_and_two_plans",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    return new.value if isinstance(new, NameKeyword) else ascii(new)\n",
+   "new": "    return new.value if isinstance(new, NameKeyword) else new\n"
+  },
+  {
+   "label": "JN-74 an inventory with the instructions in the order that they were given",
+   "expects": "test_types_with_the_same_instructions_are_the_same_wherever_these_are_written",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        said = sorted((_WORDS[type(made)], made) for made in instructions.values())\n",
+   "new": "        said = [(_WORDS[type(made)], made) for made in instructions.values()]\n"
+  },
+  {
+   "label": "JN-75 a prefix printed without its reference (X.680 31.3.3)",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "        return f\"[JER: {_instruction(node.instruction)}] {_type(node.inner, depth)}\"\n",
+   "new": "        return f\"[{_instruction(node.instruction)}] {_type(node.inner, depth)}\"\n"
+  },
+  {
+   "label": "JN-76 a module printed without its control section",
+   "expects": "test_a_module_with_instructions_prints_as_it_rereads",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "    if node.instructions:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "JN-77 a value set printed as a type",
+   "expects": "test_a_module_with_instructions_prints_as_it_rereads",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "    if isinstance(assignment, ast.TypeAssignment) and assignment.value_set:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "JN-78 a negation printed as what it takes off",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "    said = \"NOT \" + instruction.keyword if instruction.negated else instruction.keyword\n",
+   "new": "    said = instruction.keyword\n"
+  },
+  {
+   "label": "JN-79 an instruction printed with one change",
+   "expects": "test_a_type_ends_with_the_instructions_that_the_clauses_give_it",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "    for identifier, new in instruction.changes:\n",
+   "new": "    for identifier, new in instruction.changes[:1]:\n"
+  },
+  {
+   "label": "JN-80 a codec that does not ask what the module gives",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if any(_given_some(of) for of in types):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "JN-81 a codec that sees only the instructions of types",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if any(_filed_under(comp).instructions for comp in _flatten(parts)):\n            return True\n",
+   "new": ""
+  },
+  {
+   "label": "JN-82 a codec that sees only the instructions of the last prefix",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return any(made_of.instructions for made_of in _made_of(kind))\n",
+   "new": "    return bool(kind.instructions)\n"
+  },
+  {
+   "label": "JN-83 a module's instructions held to no clause (6.6)",
+   "expects": "test_a_type_that_the_clauses_forbid_is_told_where_json_is_asked_for",
+   "path": "bcir/asn1/jer.py",
+   "old": "        written.hold(kind)\n",
+   "new": ""
+  },
+  {
+   "label": "JN-84 a caller's instruction before the module's (9.9, 13.1)",
+   "expects": "test_what_a_caller_gives_comes_after_what_the_module_gives",
+   "path": "bcir/asn1/jer.py",
+   "old": "            for given in (self._by_id.get(id(target)), target.instructions):\n",
+   "new": "            for given in (target.instructions, self._by_id.get(id(target))):\n"
+  },
+  {
+   "label": "JN-85 an instruction that was taken off found further in (13.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/asn1/jer.py",
+   "old": "                if given and category in given:\n",
+   "new": "                if given and given.get(category) is not None:\n"
+  },
+  {
+   "label": "JN-86 a plan without what the module gives",
+   "expects": "test_a_type_that_the_clauses_forbid_is_told_where_json_is_asked_for",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "        instructions = _instructions_of(kind, instructions)\n",
+   "new": "        if instructions is not None:\n            instructions.hold(kind)\n"
+  },
+  {
+   "label": "JN-87 a TEXT that a caller gives held to the items of no type (18.1.1)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer_instructions.py",
+   "old": "    targeted: bool = field(default=False, compare=False, repr=False)\n",
+   "new": "    targeted: bool = field(default=True, compare=False, repr=False)\n"
+  },
+  {
+   "label": "JN-88 two TEXTs apart for where they are written",
+   "expects": "test_types_with_the_same_instructions_are_the_same_wherever_these_are_written",
+   "path": "bcir/asn1/jer_instructions.py",
+   "old": "    targeted: bool = field(default=False, compare=False, repr=False)\n",
+   "new": "    targeted: bool = field(default=False, repr=False)\n"
+  },
+  {
+   "label": "JN-89 a bracket within an instruction that is passed over (X.680 E.1)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            stray = ends == (\"]\",) and any(map(self.at_punct, (\"[\", \"[[\", \"]]\")))\n",
+   "new": "            stray = False\n"
+  },
+  {
+   "label": "JN-90 an encoding reference with a small letter in it (X.680 12.25)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if any(c.islower() for c in token.text):\n            raise self.error(\n                f\"{token.text} is no encoding reference",
+   "new": "        if False:\n            raise self.error(\n                f\"{token.text} is no encoding reference"
+  },
+  {
+   "label": "JN-91 a value of another module refused as a NAME (9.5)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            found.kind in (\"cstring\", \"identifier\") or self.at_punct(\"{\") or self._external_value()\n",
+   "new": "            found.kind in (\"cstring\", \"identifier\") or self.at_punct(\"{\")\n"
+  },
+  {
+   "label": "JN-92 a control section of tags (X.680 54.2)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if reference == \"TAG\" or reference in read:\n",
+   "new": "            if reference in read:\n"
+  },
+  {
+   "label": "JN-93 two sections of a rule that is passed over (X.680 54.3)",
+   "expects": "test_what_no_module_may_write_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            read.add(reference)\n            if reference == \"JER\":\n",
+   "new": "            if reference == \"JER\":\n                read.add(reference)\n"
+  },
+  {
+   "label": "JN-94 what a control section gives lost",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                instructions = self._jer_section(imports)\n",
+   "new": "                self._jer_section(imports)\n"
+  },
+  {
+   "label": "JN-95 what IMPORTS' types have given to one that the module assigns itself (12.4.2)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not self._gives or (node.module is None and self.index.assigned(node.name) is not None):\n            return found\n",
+   "new": "        if not self._gives:\n            return found\n"
+  },
+  {
+   "label": "JN-96 the innermost NAME for the outermost (13.1.4, 16.1.3)",
+   "expects": "test_each_rule_gives_a_value_the_text_that_the_clause_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(node, ast.Prefixed) and node.instruction.keyword == \"NAME\":\n                return self._instruction(node.instruction)[1]\n",
+   "new": "            if isinstance(node, ast.Prefixed) and node.instruction.keyword == \"NAME\":\n                within = node.inner\n                if isinstance(within, ast.Prefixed) and within.instruction.keyword == \"NAME\":\n                    node = within\n                    continue\n                return self._instruction(node.instruction)[1]\n"
+  },
+  {
+   "label": "JN-97 the compiler driver silent on what it passes over",
+   "expects": "test_what_is_passed_over_is_told",
+   "path": "bcir/frontends/asn1/__main__.py",
+   "old": "            if mode != \"check\":\n                _tell_passed_over(lowered.index.node, path)\n",
+   "new": ""
+  },
+  {
+   "label": "JN-98 the compiler driver silent on it where it prints the module",
+   "expects": "test_what_is_passed_over_is_told",
+   "path": "bcir/frontends/asn1/__main__.py",
+   "old": "                _tell_passed_over(node, path)\n                sys.stdout.write(print_module(node))\n",
+   "new": "                sys.stdout.write(print_module(node))\n"
+  },
+  {
+   "label": "JN-99 a type asked no more once a name in it was not there (9.9)",
+   "expects": "test_a_type_is_asked_for_its_instructions_until_all_that_it_names_are_there",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if all_there:\n        kept[\"_as_written\"] = written\n",
+   "new": "    kept[\"_as_written\"] = written\n"
+  },
+  {
+   "label": "JN-100 nor held again with a caller's instructions (13.1)",
+   "expects": "test_a_type_is_asked_for_its_instructions_until_all_that_it_names_are_there",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if all_there:\n            self._held[id(kind)] = kind\n",
+   "new": "        self._held[id(kind)] = kind\n"
+  },
+  {
+   "label": "JN-101 a name that is not there yet, for a refusal of all that names it",
+   "expects": "test_a_type_is_asked_for_its_instructions_until_all_that_it_names_are_there",
+   "path": "bcir/asn1/jer.py",
+   "old": "        except IncompleteReference:\n            all_there = False\n            continue\n",
+   "new": "        except IncompleteReference:\n            raise\n"
+  },
+  {
+   "label": "JN-102 what is no type asked for its instructions",
+   "expects": "test_only_the_x690_family_can_be_encoded_without_a_schema",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return as_written(kind) if isinstance(kind, Asn1Type) else None\n",
+   "new": "        return as_written(kind)\n"
+  }
+ ]
+}

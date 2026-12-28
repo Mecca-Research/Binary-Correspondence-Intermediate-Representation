@@ -492,7 +492,7 @@
    "label": "SB-202 an instruction on a type is none on it under a constraint",
    "expects": "test_a_type_has_one_c_type_and_one_json_form_under_each_constraint",
    "path": "bcir/asn1/jer.py",
-   "old": "            target = getattr(target, \"parent\", None)\n",
+   "old": "            target = None if category is Name else getattr(target, \"parent\", None)\n",
    "new": "            target = None\n"
   },
   {

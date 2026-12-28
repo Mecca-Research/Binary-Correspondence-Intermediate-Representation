@@ -685,6 +685,13 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        with self._reading(inside), self._counted(again=True):\n            self._type(node, label)\n",
    "new": "        with self._reading(inside), self._counted():\n            self._type(node, label)\n"
+  },
+  {
+   "label": "EX-97 the strings of an encoding instruction counted for the module that writes it",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        with self._counted(again=True):\n            changes = tuple(\n",
+   "new": "        with self._counted():\n            changes = tuple(\n"
   }
  ]
 }

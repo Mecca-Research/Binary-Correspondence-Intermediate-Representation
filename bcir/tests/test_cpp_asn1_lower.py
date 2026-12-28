@@ -59,6 +59,7 @@ from bcir.tests import (
     asn1_x681_rules,
     asn1_x682_rules,
     asn1_x683_rules,
+    asn1_x697_notation,
     test_asn1_definitions,
     test_asn1_order,
     test_asn1_x681,
@@ -516,6 +517,34 @@ def test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order():
     assert set(seen) == {"compiled"} and seen["compiled"] >= 600, seen
     seen = _parity(exe, [_single("r", text) for text, _ in lf.ring_modules(300, seed=21)])
     assert seen["compiled"] >= 60 and seen["refused"] >= 60, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_encoding_instructions():
+    """X.697 8 to 13: what each type of a module ends with, which the inventory has: the rows, the modules made at
+    random, those spelled out and those without a single instruction, in two orders each."""
+    exe = _build()
+    if exe is None:
+        return
+    cases, rng = [], random.Random(36)
+    for _, modules in asn1_x697_notation.sets(80):
+        taken = [asn1_corpus.Module("s", name, text) for name, text in modules]
+        cases += [(taken, None), (rng.sample(taken, len(taken)), None)]
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 1500 and seen.get("refused", 0) >= 150, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_mutants_of_encoding_instructions():
+    exe = _build()
+    if exe is None:
+        return
+    cases, rng = [], random.Random(37)
+    for _, modules in asn1_x697_notation.sets(25):
+        for k, (name, text) in enumerate(modules):
+            for _, mutant in fx.mutants(name, text, rng, 5):
+                changed = [*modules[:k], (name, mutant), *modules[k + 1 :]]
+                cases.append(([asn1_corpus.Module("s", *one) for one in changed], None))
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= len(cases) // 2, seen
 
 
 def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():

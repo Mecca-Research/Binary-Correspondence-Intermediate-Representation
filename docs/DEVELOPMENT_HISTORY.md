@@ -289,6 +289,30 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, PORT-9: a module says itself how its types are written as JSON, on both front ends**
+  (X.680 31.3 and 54, X.697 8 to 13; `bcir/asn1/{jer_instructions,jer,jer_plan,schema}.py`,
+  `bcir/frontends/asn1/{ast,parser,printer,lower,corpus}.py`, `runtime/cpp/bcir_asn1_{parse,print,lower,model}`).
+  - **What a module may write now.** `[JER: BASE64] OCTET STRING`, `[JER: NAME AS "id"] INTEGER`, a header with
+    `JER INSTRUCTIONS`, after which a tag is written `[TAG: 5]`, and `ENCODING-CONTROL JER [ARRAY] SEQUENCE [NAME AS
+    CAPITALIZED] ALL IMPORTS FROM Lib` before END. All of it was refused by name. A caller could give a type the same
+    instructions, and still can; those come after the module's.
+  - **Which instructions a type has in the end** is clause 13's: what its reference brings, then what the control
+    section gives, in its order, then the prefixes from the innermost out. The last of a category stands, and NOT takes
+    it off. A reference brings the final instructions of the type that it names, in another module too, all but a NAME.
+  - **Held to a second reading of the clauses.** `asn1_x697_notation.Clauses` works out the final instructions of
+    every type from the parsed module and clauses 9.9, 12 and 13 alone. The front end agrees with it over the rows of
+    each clause and over random modules, in any order of their assignments. Beside it stand texts worked out by hand.
+  - **To no other rule is an instruction anything** (31.1.4): the octets of the other rules are those of the module
+    without it, and so is what the module's definitions stand for, but for the prefixes that it writes.
+  - **The other two references.** XER's instructions are nothing to BASIC-XER and CXER (X.693 8 and 9), so they are
+    passed over, as is a reference that no Recommendation has (X.680 54.4), and both command lines say so. PER's are
+    refused by name, for X.691 9.3.1 wants that of an instruction that is not known, and X.695 lists none.
+  - **What was wrong beside it.** A value set of a tagged list type was printed as another type, and a list within a
+    character string list was read, which is no notation (41.8). What a type is, by its name, its tag or its kind, is
+    now asked of what a prefix is on (25.2, 26.10, 31.2.7).
+  - **Faults.** `asn1-x697-notation.json` (JN-1 to JN-98), CS-71 to CS-96, JI-1 to JI-36, EX-97 and CEX-221; thirteen
+    older rows moved with the code.
+
 - **2026-12-28 — IF-4, PORT-9: an actual that leads back is read once, and what COMPONENTS OF has in place is a type
   like any other, on both front ends** (`bcir/frontends/asn1/{ast,lower}.py`, `runtime/cpp/bcir_asn1_lower.cpp`,
   `runtime/cpp/bcir_asn1_model.hpp`).

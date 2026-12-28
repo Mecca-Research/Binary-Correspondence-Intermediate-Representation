@@ -22,6 +22,7 @@ def module(body: str, tags: str = "AUTOMATIC TAGS") -> str:
 _BRACKET = (
     "a version bracket holds extension additions, which come after the first extension marker"
 )
+_LISTED = "lists strings, characters by their cells and value references (X.680 41.8)"
 _CELLS = "a UniversalString, UTF8String or BMPString one is {group, plane, row, cell} and an IA5String one"
 _LATER = (
     "can each begin with a tag this version does not name, so nothing tells them apart (X.680 52.7)"
@@ -108,6 +109,9 @@ NOTATION = (
     ("16.7", "T INTEGER ::= { 0..7, ..., 8..15 }\nU ::= INTEGER (T)", None),
     # one unknown is passed by
     ("54", "M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL ABC x y z END", None),
+    # and so are XER's, for which there is no rule here that has a use (X.693 8, 9)
+    ("31.3", 'T ::= [XER: NAME AS "x"] INTEGER', None),
+    ("54", "M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL XER [LIST] ALL END", None),
 )
 
 #: The simple types and tags (X.680 19 to 24, 31).
@@ -179,7 +183,7 @@ SIMPLE = (
         "BIT STRING gives 'a' and 'b' the one value 1 (X.680 22)",
     ),
     ("22.5", "T ::= BIT STRING { a(1), a(2) }", "BIT STRING names 'a' twice (X.680 22)"),
-    ("22.9", "T ::= SEQUENCE { e BIT STRING { a(1) } DEFAULT a }", "T.e: DEFAULT 'a' is neither"),
+    ("22.9", "T ::= SEQUENCE { e BIT STRING { a(1) } DEFAULT a }", "T.e: 'a' is neither"),
     ("22.9", "a BIT STRING ::= '01'B\nT ::= BIT STRING { a(1) } (a)", None),
     ("22.12", "v BIT STRING ::= 'AB'H", None),
     (
@@ -902,10 +906,19 @@ VALUES = (
     ("41.8", 'a IA5String ::= "x"\nv IA5String ::= {a, "bc", {1, 2}}', None),
     ("41.8", "v PrintableString ::= {4, 1}", _CELLS),
     ("41.8", "v IA5String ::= {0, 0, 0, 65}", _CELLS),
-    (
-        "41.8",
-        'v IA5String ::= {"a", 5}',
-        "lists strings, characters by their cells and value references (X.680 41.8)",
+    *(
+        ("41.8", f'v {kind} ::= {written}\nw {kind} ::= "w"', words)
+        for kind, written, words in (
+            ("IA5String", '{w, "bc", {1, 2}}', None),
+            ("UTF8String", '{{0, 0, 0, 65}, w, "bc"}', None),
+            ("IA5String", '{"a", 5}', _LISTED),
+            ("IA5String", "{}", _LISTED),
+            # a list is no part of a list
+            ("UTF8String", '{"a", {"b"}}', _LISTED),
+            ("UTF8String", "{{w}}", _LISTED),
+            ("UTF8String", '{"a", {}}', _LISTED),
+            ("IA5String", '{"a", {1, 2, w}}', _LISTED),
+        )
     ),
     ("41.12", "v UniversalString ::= {128, 0, 0, 0}", _CELLS),
     ("41.14", "v IA5String ::= {8, 1}", _CELLS),
@@ -1989,6 +2002,17 @@ NAMES = (
 
 #: Legal notation the front end refuses by name.
 UNREAD = (
+    # the characters between the quotes of an IRI are its labels and solidi, and no lexical items with space between them
+    (
+        "34.3",
+        'v OID-IRI ::= "/ISO /Registration_Authority"\nT ::= INTEGER',
+        "the arc 'ISO ' is not a Unicode label (X.680 12.27)",
+    ),
+    (
+        "34.3",
+        'v RELATIVE-OID-IRI ::= "a--b--/c"\nT ::= INTEGER',
+        "the arc 'a--b--' is not a Unicode label: a hyphen begins it or ends it",
+    ),
     # GeneralizedTime is a VisibleString under a tag, and so of one built-in type with it
     (
         "51.3.2",
@@ -2062,11 +2086,7 @@ T ::= SEQUENCE { x B DEFAULT a }""",
         "T ::= OCTET STRING (CONTAINING INTEGER)\nv T ::= CONTAINING 5",
         "this compiler does not write one",
     ),
-    (
-        "31.3",
-        'T ::= [XER: NAME AS "x"] INTEGER',
-        "XER encoding instructions (X.693) are not supported",
-    ),
+    ("31.3", "T ::= [PER: WORD8] INTEGER", "PER encoding instructions (X.695) are not supported"),
     (
         "54",
         "M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL PER x END",

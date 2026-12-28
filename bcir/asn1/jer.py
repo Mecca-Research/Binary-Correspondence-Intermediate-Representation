@@ -49,8 +49,11 @@ THE ENCODING INSTRUCTIONS of clauses 14-19 — `ARRAY`, `BASE64`, `NAME`, `OBJEC
 and `UNWRAPPED` — are built, and they are what makes JER a *schema* notation rather than a
 fixed projection. Each one changes the shape of the JSON rather than its content, which is
 exactly what an application needs when the JSON has to match a shape someone else already
-published. They are carried in a `JerInstructions` side table rather than on the type model,
-because five rails share `schema.py` and only this one has instructions.
+published. A module writes them as type prefixes and in its JER encoding control section
+(clauses 10 and 11), and the front end puts them on the types that it builds of it
+(`Asn1Type.instructions`, `Component.instructions`), where every other rule passes them by. A
+caller gives them to types of a module that writes none, or others than it writes, in a
+`JerInstructions` side table, which leaves the types what they are.
 
 `UNWRAPPED` is the interesting one. §31.2 drops the wrapping object, so nothing in the
 encoding says which alternative was chosen: a decoder has to see that from the JSON value
@@ -62,13 +65,8 @@ mandatory member name. So the restrictions and the decoder are two halves of one
 What the final instructions are held to -- the *restrictions* of clauses 14 to 19 -- is asked of a
 type and of every type in it when it is first encoded or decoded with them (`JerInstructions.hold`),
 because the final ones alone decide (§6.6): an instruction that a later assignment takes off again
-is held to nothing.
-
-What is NOT built is the *assignment syntax*: the type prefixes of clause 10 and the JER
-encoding control section of clause 11, which are X.680 surface (§31.3 and clause 54 there).
-Instructions are assigned through `JerInstructions.assign`, which applies clause 13's
-precedence — §13.2's negating removal and §13.3's one-per-category replacement — so the
-semantics are the standard's even where the notation is not.
+is held to nothing. So a module whose types have some that no type can have is read, and is refused
+by this rule alone: to every other it means what it does without them.
 """
 
 from __future__ import annotations
@@ -79,6 +77,7 @@ import contextvars
 import json
 import os.path
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -97,6 +96,18 @@ from .constraints import (
     ValueRange,
     effective_size_constraint,
 )
+from .jer_instructions import (
+    CATEGORIES,
+    Array,
+    Base64,
+    Name,
+    NameKeyword,
+    Not,
+    ObjectAs,
+    Text,
+    Unwrapped,
+    apply_name_keyword,
+)
 from .pdv import NEVER_PRESENT, external_violation, pdv_name
 from .schema import (
     BER,
@@ -104,6 +115,7 @@ from .schema import (
     Asn1Type,
     Choice,
     Component,
+    IncompleteReference,
     OpenType,
     Primitive,
     Reference,
@@ -197,116 +209,9 @@ class JerRules(Enum):
 # --- clauses 14-19: the JER encoding instructions ----------------------------------------
 
 
-class NameKeyword(Enum):
-    """§16.1.1's `Keyword` — a case change applied to an identifier instead of a new name."""
-
-    CAPITALIZED = "CAPITALIZED"
-    UPPERCAMELCASED = "UPPERCAMELCASED"
-    UPPERCASED = "UPPERCASED"
-    LOWERCAMELCASED = "LOWERCAMELCASED"
-    LOWERCASED = "LOWERCASED"
-
-
-def apply_name_keyword(identifier: str, keyword: NameKeyword) -> str:
-    """§16.1.5.1-§16.1.5.5 — the five case operations, exactly as written.
-
-    Each clause is narrower than its name suggests and the differences matter.
-    `UPPERCASED` raises the lower-case letters and nothing else, so it leaves hyphens and digits
-    alone, while `UPPERCAMELCASED` removes hyphens. `CAPITALIZED` changes exactly one character.
-    """
-    if keyword is NameKeyword.CAPITALIZED:  # §16.1.5.1
-        return identifier[:1].upper() + identifier[1:]
-    if keyword is NameKeyword.UPPERCASED:  # §16.1.5.2
-        return "".join(c.upper() if c.islower() else c for c in identifier)
-    if keyword is NameKeyword.LOWERCASED:  # §16.1.5.4
-        return "".join(c.lower() if c.isupper() else c for c in identifier)
-    # §16.1.5.3 and §16.1.5.5 differ only in whether the first character is raised.
-    out: list[str] = []
-    raise_next = keyword is NameKeyword.UPPERCAMELCASED
-    for character in identifier:
-        if character == "-":  # c) / b): hyphens removed
-            raise_next = True
-            continue
-        out.append(character.upper() if raise_next and character.islower() else character)
-        raise_next = False
-    return "".join(out)
-
-
-@dataclass(frozen=True)
-class Array:
-    """§14 — a sequence type encodes as a JSON array instead of a JSON object."""
-
-
-@dataclass(frozen=True)
-class Base64:
-    """§15 — an octetstring encodes as Base64 (RFC 2045 §6.8) instead of hexadecimal."""
-
-
-@dataclass(frozen=True)
-class Name:
-    """§16 — replaces the JSON member name of a sequence, set or choice component."""
-
-    new: "str | NameKeyword"
-
-    def applied(self, identifier: str) -> str:
-        if isinstance(self.new, NameKeyword):
-            return apply_name_keyword(identifier, self.new)
-        return self.new
-
-
-@dataclass(frozen=True)
-class ObjectAs:
-    """§17 — a set-of of two-component sequences encodes as a JSON object (a "map").
-
-    Named `ObjectAs` rather than `Object` so nothing in this module shadows the builtin.
-    """
-
-
-@dataclass(frozen=True)
-class Text:
-    """§18 — replaces the JSON strings that identify an enumerated type's items."""
-
-    changes: tuple[tuple[str, "str | NameKeyword"], ...]
-
-    def applied(self, identifier: str) -> str:
-        for name, replacement in self.changes:
-            if name == identifier:
-                return (
-                    apply_name_keyword(identifier, replacement)
-                    if isinstance(replacement, NameKeyword)
-                    else replacement
-                )
-        for name, replacement in self.changes:
-            # §18.1.5: ALL is for the items that the instruction does not name, so it is asked last.
-            if name == "ALL":
-                return apply_name_keyword(identifier, replacement)
-        return identifier
-
-
-@dataclass(frozen=True)
-class Unwrapped:
-    """§19 — a choice encodes as its chosen alternative alone, with no wrapping object."""
-
-
-@dataclass(frozen=True)
-class Not:
-    """§9.1's `NegatingInstruction`, which takes an instruction off a type again (§13.2). It holds a
-    *category* and no instruction, since the notation has the keyword alone there: `NOT NAME`, whatever
-    name was given."""
-
-    category: type
-
-
-#: §9.7 names the category of an instruction by its production, so the Python class *is* the category.
-_CATEGORIES = (Array, Base64, Name, ObjectAs, Text, Unwrapped)
-
-
 class JerInstructions:
-    """The final encoding instructions of clauses 14-19, keyed by identity.
-
-    Kept beside the type model rather than inside it: five rails share `schema.py` and only
-    JER has encoding instructions, so a `jer_instructions` field on `Primitive` would be
-    dead weight in four of them.
+    """The final encoding instructions of clauses 14-19: those that a module gives its types, which are on
+    them (`Asn1Type.instructions`), and after them those that a caller assigns here, keyed by identity.
 
     Identity keying is not a shortcut, it models §9.9. A `typereference` inherits the final
     instructions of the type assigned to it, and the lowerer hands out one object per
@@ -359,10 +264,10 @@ class JerInstructions:
         but for a NAME, what the type has that it is made of (§9.9, §13.1.2)."""
         target = _filed_under(target)
         while target is not None:
-            given = self._by_id.get(id(target), {})
-            if category in given or category is Name:
-                return given.get(category)
-            target = getattr(target, "parent", None)
+            for given in (self._by_id.get(id(target)), target.instructions):
+                if given and category in given:
+                    return given[category]
+            target = None if category is Name else getattr(target, "parent", None)
         return None
 
     def has(self, target, category: type) -> bool:
@@ -375,18 +280,64 @@ class JerInstructions:
         if id(kind) in self._held:
             return
         opts = _Opts(instructions=self)
-        asked, todo = set(), [kind]
-        while todo:
-            of = resolve(todo.pop())
-            if id(of) in asked:
-                continue
-            asked.add(id(of))
+        types, all_there = _every_type(kind)
+        for of in types:
             for category, restriction in _RESTRICTIONS.items():
                 if self.has(of, category):
                     restriction(of, opts)
             _hold_names(of, opts)
+        if all_there:
+            self._held[id(kind)] = kind
+
+
+def as_written(kind: Asn1Type) -> "JerInstructions | None":
+    """The instructions that its module gives `kind` and the types in it, held to what clauses 14 to 19 say of them:
+    a codec's, where its caller gives none. None where the module gives none either, so that nothing is asked of a type
+    without any. It is told once of each type, as soon as all that it names are there."""
+    kept = kind.__dict__
+    if "_as_written" in kept:
+        return kept["_as_written"]
+    types, all_there = _every_type(kind)
+    written = None
+    if any(_given_some(of) for of in types):
+        written = JerInstructions()
+        written.hold(kind)
+    if all_there:
+        kept["_as_written"] = written
+    return written
+
+
+def _given_some(kind: Asn1Type) -> bool:
+    """Whether a module gives `kind`, a type that it is made of or one of its components an instruction."""
+    if isinstance(kind, (Sequence, Set, Choice)):
+        parts = kind.alternatives if isinstance(kind, Choice) else kind.components
+        if any(_filed_under(comp).instructions for comp in _flatten(parts)):
+            return True
+    return any(made_of.instructions for made_of in _made_of(kind))
+
+
+def _made_of(kind: Asn1Type | None):
+    """`kind`, the type that a tag, a constraint or an instruction made it of, and so on (`schema.derived`)."""
+    while kind is not None:
+        yield kind
+        kind = kind.parent
+
+
+def _every_type(kind: Asn1Type) -> tuple[list[Asn1Type], bool]:
+    """`kind` and each type in it, once, and whether that is all of them: a name whose type is still being defined is
+    left out, for a value may be encoded meanwhile that has nothing of it."""
+    asked: dict[int, Asn1Type] = {}
+    todo, all_there = [kind], True
+    while todo:
+        try:
+            of = resolve(todo.pop())
+        except IncompleteReference:
+            all_there = False
+            continue
+        if id(of) not in asked:
+            asked[id(of)] = of
             todo += _types_in(of)
-        self._held[id(kind)] = kind
+    return list(asked.values()), all_there
 
 
 def _filed_under(target):
@@ -423,7 +374,7 @@ def _hold_form(target, instruction) -> None:
     """What no later assignment changes: that `instruction` is one of Table 1's, on a component only a
     NAME, and §18.2.2 for a TEXT."""
     category = type(instruction)
-    if category not in _CATEGORIES:
+    if category not in CATEGORIES.values():
         raise Asn1Error(f"JER: {category.__name__} is not one of the Table 1 encoding instructions")
     if isinstance(target, Component) and category is not Name:
         raise Asn1Error(
@@ -432,8 +383,7 @@ def _hold_form(target, instruction) -> None:
         )
     if category is not Text:
         return
-    names = [name for name, _new in instruction.changes]
-    duplicate = {name for name in names if names.count(name) > 1}
+    duplicate = _twice(name for name, _new in instruction.changes)
     if duplicate:
         raise Asn1Error(
             f"JER: 18.2.2 admits each enumeration identifier at most once in a TEXT "
@@ -444,6 +394,11 @@ def _hold_form(target, instruction) -> None:
             "JER: 18.2.2 requires the NewTextOrKeyword to be a Keyword when the "
             "IdentifierOrAll is ALL"
         )
+
+
+def _twice(names) -> set[str]:
+    """Those of `names` that are there more than once."""
+    return {name for name, count in Counter(names).items() if count > 1}
 
 
 def _types_in(kind: Asn1Type) -> list[Asn1Type]:
@@ -564,19 +519,18 @@ def _hold_object(kind, opts: "_Opts") -> None:
 
 
 def _hold_text(kind, opts: "_Opts") -> None:
-    """§18.2.1 and §18.2.3, and that each item the instruction names is one of the type's."""
+    """§18.2.1 and §18.2.3, and that each item is one of the type's which an instruction given to that type names."""
     if not (isinstance(kind, Primitive) and kind.universal == Universal.ENUMERATED):
         raise Asn1Error("JER: 18.2.1 restricts TEXT to an enumerated type")
     instruction = _instruction(opts, kind, Text)
-    items = [name for name, _number in kind.enum_items()]
+    items = dict(kind.enum_items())
     unknown = {name for name, _new in instruction.changes if name != "ALL" and name not in items}
-    if unknown:
+    if unknown and not instruction.targeted:
         raise Asn1Error(
             f"JER: a TEXT instruction names {sorted(unknown)}, which is not an "
             f"enumeration identifier of {kind.name}"
         )
-    produced = [instruction.applied(name) for name in items]
-    clash = {name for name in produced if produced.count(name) > 1}
+    clash = _twice(instruction.applied(name) for name in items)
     if clash:
         raise Asn1Error(
             f"JER: 18.2.3 forbids two identical strings in the final set; "
@@ -1341,15 +1295,26 @@ def encode_jer(
     rules: JerRules = JerRules.CANONICAL,
     instructions: "JerInstructions | None" = None,
 ) -> bytes:
-    """Encode `value` as a complete JER encoding of `kind` (§7.6.2).
+    """Encode `value` as a complete JER encoding of `kind` (§7.6.2), with the instructions that its module
+    gives it (`as_written`), and those of the caller after them where there are some.
 
     The result is octets, the JSON text in UTF-8: those are the complete encoding of a value
     (§7.6.2), not the character string.
     """
-    if instructions is not None:
-        instructions.hold(kind)
+    instructions = _instructions_of(kind, instructions)
     with in_force(instructions):
         return _encode(kind, value, _Opts(rules, instructions)).encode("utf-8")
+
+
+def _instructions_of(
+    kind: Asn1Type, instructions: "JerInstructions | None"
+) -> "JerInstructions | None":
+    """The instructions that `kind` is encoded with, held to their restrictions: `instructions`, which know what its module
+    gives it, or that alone (`as_written`)."""
+    if instructions is None:  # what is no type at all is for the codec to refuse
+        return as_written(kind) if isinstance(kind, Asn1Type) else None
+    instructions.hold(kind)
+    return instructions
 
 
 #: The instructions of the encoding that is being written or read (`in_force`).
@@ -2062,6 +2027,7 @@ def whole_document(
     instructions: "JerInstructions | None" = None,
 ) -> tuple[object, Callable[[object], None]]:
     """`read_document`, of a document that stands alone: nothing around it tells more of its value."""
+    instructions = _instructions_of(kind, instructions)
     with in_force(instructions):
         value, hold = read_document(data, kind, rules, instructions)
         return finished(kind, value, TEXT), hold
@@ -2079,8 +2045,7 @@ def read_document(
     A document is read as BASIC-JER, which has every spelling (§6.3), and the encoder alone says which
     is the canonical one: `_encode` writes the value again, with what only a later version of a type
     names where its encoder has it."""
-    if instructions is not None:
-        instructions.hold(kind)
+    instructions = _instructions_of(kind, instructions)
     try:  # §7.6.2
         text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else data
         if not isinstance(text, str):
@@ -2169,6 +2134,7 @@ __all__ = [
     "Text",
     "Unwrapped",
     "apply_name_keyword",
+    "as_written",
     "decode_jer",
     "encode_jer",
 ]

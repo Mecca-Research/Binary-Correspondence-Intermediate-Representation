@@ -1975,7 +1975,7 @@ NOT_AT_HAND = tuple(
             "KLU ::= CLASS { &n INTEGER, &u SEQUENCE { n INTEGER } }\nq KLU ::= {&n 5, &u v}\nw INTEGER ::= q.&n\n"
             "v SEQUENCE { n INTEGER, p In {NULL} OPTIONAL } ::= {n 1}\nIn {X} ::= SEQUENCE { x X, e ENUMERATED { a (w) }, "
             "i INTEGER (CONSTRAINED BY {In {NULL} : {x NULL, e a, i far}}) OPTIONAL }",
-            "v.p[In].i.i: DEFAULT 'far' is neither",
+            "v.p[In].i.i: 'far' is neither",
         ),
         # what is wrong in itself is so whatever the other module says
         ("KLS ::= CLASS { &o FAR, &n INTEGER, &n BOOLEAN }", "class KLS has two fields &n"),
@@ -1993,7 +1993,7 @@ NOT_AT_HAND = tuple(
         ("U ::= SEQUENCE { a FAR.&T }", "information object class 'FAR' is referenced but never defined"),
         (_KLT + "U ::= SEQUENCE { a KLT.&T ({Fars}) }", "U.a: 'Fars' is not an information object set"),
         (_KLT + "S KLT ::= { {&T Far} }\nU ::= SEQUENCE { a KLT.&T ({S}) }", "type 'Far' is imported from Gone, which is not available"),
-        ("U ::= SEQUENCE { a INTEGER DEFAULT far }", "U.a: DEFAULT 'far' is neither an enumeration item of INTEGER"),
+        ("U ::= SEQUENCE { a INTEGER DEFAULT far }", "U.a: 'far' is neither an enumeration item of INTEGER"),
         (_KLN + "o KLN ::= { &n far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is referenced with actual parameters but is not"),
         (_KLP + "o KLP ::= { far {5} }\nU ::= INTEGER (o.&n)", "o.&n: 'far' is referenced with actual parameters but is not"),
         (
