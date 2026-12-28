@@ -452,6 +452,7 @@ _MODULES = [
     "bcir.tests.test_asn1_extension_additions",
     "bcir.tests.test_asn1_x692",
     "bcir.tests.test_asn1_x692_bits",
+    "bcir.tests.test_asn1_x692_random",
     "bcir.tests.test_asn1_x692_sets",
     "bcir.tests.test_asn1_x693",
     "bcir.tests.test_asn1_x696",
