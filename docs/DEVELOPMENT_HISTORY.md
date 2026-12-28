@@ -326,7 +326,10 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       `PrintableString (SIZE (1..10))` read `1300`, and MAP's `Password`, four digits, `120430382032`. All other
       strings, lists and numbers were held to theirs.
     - PER's decoders called an encoding that was cut to no octets malformed where the value has no bits, and cut short
-      everywhere else. And a constant for a value that C has as octets ended in a `TypeError` in a CHOICE.
+      everywhere else.
+    - A constant for a value that C has as octets ended in a `TypeError` in a CHOICE. Three octets for an
+      `OCTET STRING (SIZE (4))` became four, the last a zero, and a number that its C type does not hold lost its high
+      bits.
   - **What is not held.** 53 types are a NULL, which has no codec, and in RNSAP, NBAP and PCAP the table for `Outcome`
     has no row to take a value from. RNSAP and NBAP keep their messages as octets in the PDU, since a procedure's key is a
     SEQUENCE there, and RRC what its OCTET STRINGs contain; the messages are held as types of their own. The operations
@@ -336,7 +339,7 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     in 13 of LPP and one of PCAP.
   - **CI.** The job `asn1-corpus` fetches the sources by their pins, derives the census anew, holds the C++ front end to
     it, and runs the generated C of all 24 protocols, that of the seven smallest under ASan and UBSan as well.
-  - **Faults.** `asn1-3gpp.json` (69), `cgen-3gpp.json` (10) and `asn1-codecs.json` (32), all RED.
+  - **Faults.** `asn1-3gpp.json` (69), `cgen-3gpp.json` (12) and `asn1-codecs.json` (32), all RED.
 
 - **2026-12-27 — IF-4, PORT-9: a value of one definition is a value of another only where the two are
   one, by X.680 (02/2021) Annex C** (`bcir/frontends/asn1/lower.py`, `bcir/asn1/constraints.py`,

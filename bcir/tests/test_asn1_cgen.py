@@ -1442,6 +1442,37 @@ def test_a_default_no_constant_can_hold_is_refused_by_name():
         raise AssertionError("a DEFAULT's octets were written for no rule")
 
 
+def test_a_constant_that_c_would_hold_as_another_value_is_refused():
+    """Fewer octets than an array has, which C fills with zeros, or more, and a number past its C type, of which
+    C keeps the low bits: each is refused by name. A number that is past its constraint alone is written, for an
+    encoder to refuse."""
+    from bcir.asn1.cgen import CModel, ValueWriter
+
+    types = _types("""T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Key ::= OCTET STRING (SIZE (4))
+    Small ::= INTEGER (0..7)
+    Kind ::= ENUMERATED { a (0), b (1) }
+    Both ::= SEQUENCE { key Key, small Small OPTIONAL }
+    END""")
+    writer = ValueWriter(CModel(types, list(types), "t_"))
+    for root, value, says in (
+        ("Key", b"\x01\x02\x03", "cgen: value has 4 octets, not 3"),
+        ("Key", b"\x01\x02\x03\x04\x05", "cgen: value has 4 octets, not 5"),
+        ("Both", {"key": b""}, "cgen: key has 4 octets, not 0"),
+        ("Small", 256, "cgen: value is uint8_t, which does not hold 256"),
+        ("Small", -1, "cgen: value is uint8_t, which does not hold -1"),
+        ("Kind", 1 << 32, "cgen: value is uint32_t, which does not hold 4294967296"),
+    ):
+        assert _said(writer.define, "v", root, value) == says, (root, value)
+    assert not writer.decls
+    for root, value, data in (
+        ("Key", b"\x01\x02\x03\x04", "{.value = {{0x01, 0x02, 0x03, 0x04}}}"),
+        ("Small", 255, "{.value = 255LL}"),
+        ("Kind", 1, "{.value = 1u}"),
+    ):
+        assert writer.define("v", root, value).splitlines()[-1].endswith(f" v = {data};"), root
+
+
 def test_a_default_that_nothing_tells_the_type_of_is_ders_alone():
     """What an open type has in a DEFAULT are the module's octets, DER's; where no table tells of which type they are, no
     other rule has any for that value. DER's codec has the DEFAULT, and none is generated for a rule that has not."""

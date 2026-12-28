@@ -5814,7 +5814,8 @@ class ValueWriter:
     """Writes Python values of the model's types as static C data: `define(name, root, value)`
     returns the declarations that make `name` a `const` value of that root type. Octets in open types
     are taken as they are; `rule` is the one a value will be written by, whose octets are then in the
-    open types of a DEFAULT that the value leaves out."""
+    open types of a DEFAULT that the value leaves out. A value outside its constraint is written, for an
+    encoder to refuse; one that the C type would hold as another value is refused here."""
 
     #: Whether `<name>.resolved` in a value, which a decoder puts there, names the contained value too.
     resolves = False
@@ -5898,6 +5899,8 @@ class ValueWriter:
             return f"{{{len(items)}u, {sym}}}"
         if k.kind == "octfix":
             data = bytes(value)
+            if len(data) != k.size:  # C fills what an array is not given with zeros
+                raise Asn1Error(f"cgen: {m.name} has {k.size} octets, not {len(data)}")
             return "{{" + ", ".join(f"0x{b:02x}" for b in data) + "}}"
         if k.kind == "bits":
             data = bytes(value.octets)
@@ -5924,6 +5927,9 @@ class ValueWriter:
         if k.kind == "bool":
             return "1" if value else "0"
         if k.kind in ("int", "enum"):
+            low, high = _ctype_range(k.ctype)
+            if not low <= int(value) <= high:  # C keeps the low bits of what its type does not hold
+                raise Asn1Error(f"cgen: {m.name} is {k.ctype}, which does not hold {int(value)}")
             return (
                 _c_int(int(value)) if k.kind == "int" or k.ctype == "int64_t" else f"{int(value)}u"
             )

@@ -534,10 +534,8 @@ class _Questions:
     def _constant(self, at: int, root: str, value) -> bool:
         """`value` as a C constant: not where C has no type for what an open type contains, whose octets are
         given then, nor where a number is past its C type."""
-        c, kept = self.model.root_type(root), len(self.writer.decls)
+        kept = len(self.writer.decls)
         try:
-            if not _fits(c, {"value": value} if c.wrapper else value):
-                return False
             self.writer.define(f"value{len(self.values)}", root, value)
         except Asn1Error:
             del self.writer.decls[kept:]
