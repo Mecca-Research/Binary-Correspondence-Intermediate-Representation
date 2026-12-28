@@ -329,6 +329,22 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     it is the DEFAULT of its component, which DER leaves out.
   - **The name that a caller gives a document** is one of Table 4 of X.680 or a type reference. Any other was written,
     a reserved word or one that begins with a small letter too.
+  - **A table selects a row by the value of its key, on every rule** (X.682 10.19). The codecs compared the form that the
+    object and the sender gave it, and the checker the value. With a row for the time `"2026122812Z"`, CXER and
+    CANONICAL-JER wrote `20261228120000Z` and refused their own document, and DER, OER and PER left the open type
+    untold, all of which the checker admitted. It was the same for a SEQUENCE with a component at its DEFAULT, a SET OF
+    in another order, and named bits with zeros behind them; and a SEQUENCE that has a string with contents in it was
+    never found. `schema.cell_test` asks the checker now, with the rule whose octets the key has. A field whose type is
+    of a column (X.681 15.7) keeps both forms of a value that two columns have, on both front ends.
+  - **A number of more than 4,300 digits is refused by the rail's error.** The refusal of an ENUMERATED's number that has
+    no name wrote it out, and Python raises a `ValueError` there: in XER, in JER and in GSER.
+  - **The fuzzer sees a read past the end of a document.** `fuzz_xer.c` copied its input into a buffer of 4,096 octets,
+    in which the scanner of `bcir_xer.c` could have read the octets behind any shorter document. The input has a block of
+    its own length now, and `test_c_xer.py` takes one bound out of the scanner to see that this is found. `bcir_xer.h`
+    said that what ends too early is `BCIR_XER_TRUNCATED`: this was so of a tag, and `&am` and `<nul` were MALFORMED. They
+    are TRUNCATED, and `BCIR_XER_EXCL_NUMERIC`, which no function gave, is gone.
+  - **The peer has a SET in two versions of its own.** Since the random schemas have more in them, no draw had one with
+    components on both sides of its additions, and the row XP-7 was caught by nothing.
 
 - **2026-12-28 — IF-4, PORT-9: an XML document calls a type what the notation calls it, on both front ends**
   (`bcir/asn1/{xer,schema,tool}.py`, `bcir/frontends/asn1/{lower,corpus}.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
@@ -353,7 +369,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **How it is held.** `asn1_x693_rows.py` has a row for each clause of BASIC-XER and CXER, and for what they take from
     X.680, X.681 and X.691: a type, a value, its one CXER text, other texts that a BASIC-XER sender may write, texts
     that are no encoding of the type with the reason, and texts of a later or an earlier version. `asn1_xer_peer.py` is
-    a reader and a writer that shares nothing with the rail but the model of a type.
+    a reader and a writer of its own. It shares with the rail the model of a type and the conversions of a leaf's text
+    (`values`, `arcs`, `pdv`), which have tests of their own, and holds what a string contains to the rail's DER of it.
   - **What a sender may write was refused**: an object identifier with names in it, `iso(1).standard(0).8571` (X.680
     32.3), or with the names of X.660 alone; the exponents of `1.5E+0` and `0.15e+01` (12.9); white-space beside the
     solidi of an OID-IRI (12.1.4), which BASIC-JER refused too; and an escape in a GeneralizedTime, which is a string of

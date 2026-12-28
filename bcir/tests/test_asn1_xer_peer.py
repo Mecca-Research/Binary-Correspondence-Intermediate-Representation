@@ -13,7 +13,9 @@ import functools
 import os
 import random
 import re
+from collections import Counter
 from decimal import Decimal
+from itertools import permutations
 from typing import NamedTuple
 from xml.etree import ElementTree
 
@@ -63,6 +65,10 @@ class _Kind(NamedTuple):
         return decode_xer(data, self.type, rules=rules, **self.named)
 
 
+def _lines_of(*what) -> str:
+    return "\n".join(map(str, what))
+
+
 class _Case(NamedTuple):
     seed: int
     notation: str
@@ -73,7 +79,7 @@ class _Case(NamedTuple):
     earlier: _Kind | None
 
     def said(self, *what) -> str:
-        return "\n".join(map(str, (f"seed {self.seed}", self.notation, *what)))
+        return _lines_of(f"seed {self.seed}", self.notation, *what)
 
 
 def _in_notation(kind: Asn1Type, value):
@@ -220,23 +226,41 @@ def _read(peer: Peer, octets: bytes):
     return peer.read(octets.decode())
 
 
+def _alike(kind: _Kind, text: bytes, said) -> list[tuple[XerRules, bool]]:
+    """Each rule, with whether the two read `text` by it, which they do as one value; `said` says where that was."""
+    answers, mine = [], _answer(_read, kind.peer, text)
+    for rules in XerRules:
+        if rules is CANONICAL and mine and not kind.peer.canonical(text.decode()):
+            mine = None
+        got = _answer(kind.decode, text, rules)
+        assert (got is None) == (mine is None), said(rules, text, got, mine)
+        assert got is None or same_value(kind.type, got[0], mine[0]), said(text, got, mine)
+        answers.append((rules, got is not None))
+    return answers
+
+
 def test_a_text_that_is_near_to_an_encoding_is_read_or_refused_alike():
-    answers = dict.fromkeys(((rules, read) for rules in XerRules for read in (True, False)), 0)
+    answers: Counter = Counter()
     for case in _cases():
         r = random.Random(case.seed)
         for text in _near(case, r):
             for kind in filter(None, (case.kind, case.earlier)):
-                mine = _answer(_read, kind.peer, text)
-                for rules in XerRules:
-                    if rules is CANONICAL and mine and not kind.peer.canonical(text.decode()):
-                        mine = None
-                    answers[rules, mine is not None] += 1
-                    got = _answer(kind.decode, text, rules)
-                    assert (got is None) == (mine is None), case.said(rules, text, got, mine)
-                    assert got is None or same_value(kind.type, got[0], mine[0]), case.said(
-                        text, got, mine
-                    )
-    assert min(answers.values()) > 2 * _SEEDS, answers
+                answers.update(_alike(kind, text, case.said))
+    assert len(answers) == 4 and min(answers.values()) > 2 * _SEEDS, answers
+
+
+def test_the_components_of_a_set_have_one_order_with_what_a_later_version_added():
+    """X.693 9.6: the root by its tags, what this version added, and then what a later one did, which is in a component's
+    place nowhere before those. Few draws have a SET with components on either side of its additions."""
+    parts = "<a>1</a>", "<z/>", "<b><true/></b>", "<c>2</c>"
+    for later in ("", ", c INTEGER"):
+        kind = _Kind.of(types(f"T ::= SET {{ a INTEGER, ..., b BOOLEAN{later}, ..., z NULL }}"))
+        read = []
+        for order in permutations(parts):
+            text = f"<T>{''.join(order)}</T>".encode()
+            read += [(rules, order) for rules, there in _alike(kind, text, _lines_of) if there]
+        assert [order for rules, order in read if rules is CANONICAL] == [parts], (later, read)
+        assert len(read) == 1 + 24, (later, read)
 
 
 # --- the other rails and other readers ---------------------------------------------------------------
