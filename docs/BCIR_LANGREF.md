@@ -1413,9 +1413,13 @@ a reading, BCIR has this one:
 
 - An instruction on a type is on each use of its name (§9.9), and on what a tag, a constraint or a table makes of
   it: that type starts with the final instructions of the one that it is made of. It may be given its own, or have
-  one taken off with `Not` (§13.2), and that is nothing to the other (§13.1.2). A NAME is not handed on. A component
-  is written once (§12.1.3), so it has one name, under a constraint on its SEQUENCE too. One target is refused by
-  name: `C ::= [5] R`, where C stands in the definition of R, for the front end keeps no type for it but R.
+  one taken off with `Not` (§13.2), and that is nothing to the other (§13.1.2). A NAME is not handed on, and a
+  SEQUENCE under a constraint has the components of the one without it, with their names. One target is refused by
+  name: a `C ::= [5] R` that stands in the definition of R, where R is read first, for the front end then keeps no
+  type for it but R.
+- An instruction is given to what the front end has built, and not to a place in the text. What COMPONENTS OF or a
+  selection takes from another type is built anew, and so is each instance of a parameterized type: each of them is
+  given its own.
 - A type can be `null` (§14.2, §27.3.4) if NULL is among the values that the checker leaves it. For the kinds of
   JSON value that tell the alternatives of an UNWRAPPED choice apart (§19.2.2), only the constraints that JER sees
   count.

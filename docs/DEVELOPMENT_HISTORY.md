@@ -321,7 +321,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     `SEQUENCE { x A, y A (SIZE (2)) }` was `{"x":"AQI=","y":"0102"}`. So it was under a tag, a contents constraint
     and a table's column. ARRAY on `B ::= A (WITH COMPONENTS {..., b ABSENT})` made an array of each other A too. A
     type now tells what a tag or a constraint made it of (`Asn1Type.parent`), and has the final instructions of
-    that until it is given its own (9.9, 13.1.2).
+    that until it is given its own (9.9, 13.1.2). What COMPONENTS OF, a selection and another instance of a
+    parameterized type build anew is still given its own, and LangRef says so.
   - **A string has the characters of its type on the rules of text too.** JER, XER and GSER wrote and read `*` in a
     NumericString and U+FFFE in a BMPString, and GSER any text for a UTCTime, where every rule of octets refuses.
     `values.text_violation` is the one predicate.

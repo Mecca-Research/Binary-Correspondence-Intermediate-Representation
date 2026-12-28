@@ -720,6 +720,18 @@ ROWS = (
     Row("13.3.2", "T ::= SEQUENCE { a A, b B, c C }\nA ::= ENUMERATED { up, down }\nB ::= A (up)\nC ::= [1] B",
         dict.fromkeys("abc", 0), '{"a":"U","b":"V","c":"V"}', (), (),
         (("B", Text((("up", "V"),))), ("A", Text((("up", "U"),))))),
+    # An instruction is given to what is built and not to a place in the text (LangRef 17.2). What COMPONENTS OF or a
+    # selection takes from another type, and each instance of a parameterized type, is built anew and given its own.
+    *(
+        Row("X.680 25.5", "T ::= SEQUENCE { q Q, COMPONENTS OF Q }\nQ ::= SEQUENCE { o OCTET STRING }",
+            {"q": {"o": b"\x01"}, "o": b"\x01"}, text, (), (), ((f"{of}.o", Name("x")), (f"{of}/o", Base64())))
+        for of, text in (("Q", '{"q":{"x":"AQ=="},"o":"01"}'), ("T", '{"q":{"o":"01"},"x":"AQ=="}'))
+    ),
+    Row("X.680 30.1", "T ::= SEQUENCE { s a < C, c C }\nC ::= CHOICE { a OCTET STRING, b NULL }",
+        {"s": b"\x01", "c": ("a", b"\x01")}, '{"s":"01","c":{"a":"AQ=="}}', (), (), (("C/a", Base64()),)),
+    Row("X.683 9.7", "T ::= SEQUENCE { p P {INTEGER}, q P {BOOLEAN}, r P {INTEGER} }\nP {V} ::= SEQUENCE { v V }",
+        {"p": {"v": 1}, "q": {"v": True}, "r": {"v": 2}}, '{"p":{"x":1},"q":{"v":true},"r":{"x":2}}', (), (),
+        (("T/p.v", Name("x")),)),
     # 32 and 33: a name before a number says nothing, and X.660 has the few that stand alone.
     Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8571, 1)), '"1.0.8571.1"', (
         '"iso.standard.8571.application-context(1)"',
