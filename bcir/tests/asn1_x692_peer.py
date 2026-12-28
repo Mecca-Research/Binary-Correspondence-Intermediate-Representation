@@ -15,7 +15,13 @@ from bcir.asn1.codec import NULL
 from bcir.asn1.values import BitString
 
 _UNITS = {1: "bit", 2: "2", 3: "3", 4: "nibble", 8: "octet", 16: "word16", 32: "dword32"}
-_FREE = "UNUSED BITS DETERMINED BY"
+#: What a keyword for padding says, and the bits that it stands for again and again (21.9).
+_FILLS = (
+    ("", "0"),
+    (" {} zero", "0"),
+    (" {} one", "1"),
+    (" {} pattern PATTERN bits:'011'B", "011"),
+)
 
 
 def _filled(pattern: str, size: int) -> str:
@@ -27,8 +33,9 @@ def _units(bits: str, size: int) -> list[str]:
     return [bits[i : i + size] for i in range(0, len(bits), size)]
 
 
-class Untold(Exception):
-    """The end of a repetition's space says nothing of elements that take no bits (22.7.4)."""
+def _self_delimiting(*codes: str) -> bool:
+    """3.2.42."""
+    return not any(a.startswith(b) for a in codes for b in codes if a is not b)
 
 
 class Turn:
@@ -39,7 +46,8 @@ class Turn:
         if unit % 2 == 0:
             ways += ["reverse-half-units", "reverse-bits-in-half-units"]
         self.unit, self.way = unit, r.choice(ways) if unit > 1 and r.random() < chance else ""
-        self.syntax = f" BIT-REVERSAL {self.way}" if self.way else ""
+        said = self.way or unit > 1 and r.random() < 0.1
+        self.syntax = f" BIT-REVERSAL {self.way or 'no-reversal'}" if said else ""
 
     def sent(self, bits: str) -> str:
         if not self.way:
@@ -62,6 +70,11 @@ class Draw:
         self.r, self.text, self.count = r, ["#There ::= #OPTIONAL"], 0
         #: Whether the end of the whole encoding says something.
         self.ends = False
+        #: Whether somebody can give the fields of the element that is drawn: those of a structure that stands in the
+        #: place of another one are nobody's (22.1.2.6).
+        self.used = True
+        #: Whether elements without bits stand where the end of a space is to tell how many they are (22.7.4).
+        self.untold = False
 
     def name(self, letter: str) -> str:
         self.count += 1
@@ -79,52 +92,80 @@ class Draw:
 
 
 class Field:
-    """An auxiliary field. What it is told is a number, a truth, or `At` a position, and the transforms of its
-    determinant make `times` as much of it and `more`."""
+    """A field that a determinant sets, or one that somebody gives and that a determinant uses (21.3). What it is told is
+    a number, a truth, or `At` a position. It has `times` as much of it and `more`, as a number, as a truth, as five
+    digits or as sixteen bits."""
 
-    def __init__(self, draw: Draw, truth: bool = False):
-        r = draw.r
-        self.name, self.truth = draw.name("n"), truth and r.random() < 0.6
-        self.size, self.times, self.more = 1, 1, 0
-        self.steps = []
-        if self.truth:
+    def __init__(self, draw: Draw, truth: bool = False, used: bool = True):
+        r = self.r = draw.r
+        self.name, self.used = draw.name("n"), used and draw.used and r.random() < 0.3
+        self.form, self.size, self.times, self.more = "number", 1, 1, 0
+        if truth and r.random() < 0.6:
+            self.form, self.steps = "truth", []
             self.cls, self.object = draw.defined("#BOOL", "ENCODING-SPACE")
             return
-        self.size = r.choice((16, 17, 19))
-        self.cls, self.object = draw.defined(
-            f"#INT (0..{2**self.size - 1})",
-            f"ENCODING {{ ENCODING-SPACE SIZE {self.size} ENCODING positive-int }}",
-        )
-        if truth:
-            self.steps.append("{ BOOL-TO-INT AS true-one }")
         if r.random() < 0.4:
             self.times, self.more = r.choice((2, 3)), r.randrange(1, 4)
-            self.steps += [
-                f"{{ INT-TO-INT multiply:{self.times} }}",
-                f"{{ INT-TO-INT increment:{self.more} }}",
+        there = [("BOOL-TO-INT AS true-one", "INT-TO-BOOL")] if truth else []
+        if self.more:
+            there += [
+                (f"INT-TO-INT multiply:{self.times}", f"INT-TO-INT divide:{self.times}"),
+                (f"INT-TO-INT increment:{self.more}", f"INT-TO-INT decrement:{self.more}"),
             ]
+        one_by_one = "REPETITION-ENCODING { REPETITION-SPACE SIZE self-delimiting-values MULTIPLE OF repetitions }"
+        if r.random() < 0.15:
+            self.form, self.size = "bits", 16
+            there.append(("INT-TO-BITS AS positive-int SIZE 16", "BITS-TO-INT AS positive-int"))
+            self.cls, self.object = draw.defined("#BITS (SIZE (16))", one_by_one)
+        elif r.random() < 0.15 and not self.used:
+            self.form, self.size = "digits", 40
+            there.append(("INT-TO-CHARS SIZE 5", ""))
+            by = f"TRANSFORMS {{ {{ CHAR-TO-BITS AS iso10646 SIZE 8 }} }} {one_by_one}"
+            self.cls, self.object = draw.defined("#CHARS (SIZE (5))", by)
+        else:
+            self.size = r.choice((16, 17, 19))
+            self.cls, self.object = draw.defined(
+                f"#INT (0..{2**self.size - 1})",
+                f"ENCODING {{ ENCODING-SPACE SIZE {self.size} ENCODING positive-int }}",
+            )
+        self.steps = [back for _, back in reversed(there)] if self.used else [to for to, _ in there]
 
-    def using(self, name: str) -> str:
-        return f"USING {name}" + self.transforms()
+    def using(self, name: str, what: str = "field") -> str:
+        """The determinant that the field is of an element which calls it so (21.3, 21.7)."""
+        how = f"DETERMINED BY {what}-to-be-{'used' if self.used else 'set'} "
+        if what == "field" and not self.used and self.r.random() < 0.5:
+            how = ""  # the default of each property that has these two
+        return f"{how}USING {name}{self.transforms()}"
 
     def transforms(self) -> str:
-        return f" ENCODER-TRANSFORMS {{ {', '.join(self.steps)} }}" if self.steps else ""
+        steps, side = ", ".join(f"{{ {one} }}" for one in self.steps), "DE" if self.used else "EN"
+        return f" {side}CODER-TRANSFORMS {{ {steps} }}" if steps else ""
 
     def value(self, told, start: int):
         """What the field has, which starts at the position `start`."""
         if isinstance(told, At):
-            told = told.position - start
-        return told if self.truth else int(told) * self.times + self.more
+            told = (told.position - start) // told.unit
+        if self.form == "truth":
+            return told
+        number = int(told) * self.times + self.more
+        if self.form == "bits":
+            return BitString(number.to_bytes(2, "big"), 0)
+        return f"{number:05}" if self.form == "digits" else number
 
     def bits(self, told, start: int) -> str:
-        return format(int(self.value(told, start)), f"0{self.size}b")
+        value = self.value(told, start)
+        if self.form == "digits":
+            return "".join(format(ord(one), "08b") for one in value)
+        if self.form == "bits":
+            value = int.from_bytes(value.octets, "big")
+        return format(int(value), f"0{self.size}b")
 
 
 class At:
-    """22.3: where an element starts that a field points to."""
+    """22.3: where an element starts that a field points to, in units."""
 
-    def __init__(self, position: int):
-        self.position = position
+    def __init__(self, position: int, unit: int = 1):
+        self.position, self.unit = position, unit
 
 
 class Place:
@@ -134,12 +175,12 @@ class Place:
     def __init__(self, draw: Draw, depth: int, last: bool = False):
         self.draw, self.r, self.depth, self.last = draw, draw.r, depth, last
         self.fields: list[Field] = []
-        self.unit, self.fill, self.pointer = 1, "0", None
+        self.unit, self.fill, self.pointer, self.leap = 1, "0", None, 1
         self.cls = self.object = ""
 
-    def field(self, truth: bool = False) -> tuple[Field, str]:
+    def field(self, truth: bool = False, used: bool = True) -> tuple[Field, str]:
         """A field for the element, and the name of the dummy for it."""
-        self.fields.append(Field(self.draw, truth))
+        self.fields.append(Field(self.draw, truth, used))
         return self.fields[-1], f"r{len(self.fields) - 1}"
 
     def aligned(self, chance: float = 0.3, pointed: bool = True) -> str:
@@ -148,21 +189,26 @@ class Place:
         points = pointed and r.random() < chance / 3
         if r.random() < chance:
             self.unit = r.choice((2, 3, 4, 8, 16))
-            fill, self.fill = r.choice(
-                (("", "0"), (" PADDING one", "1"), (" PADDING pattern PATTERN bits:'011'B", "011"))
-            )
+            fill, self.fill = r.choice(_FILLS)
             how = "ANY" if points and r.random() < 0.5 else "NEXT"
-            out = f"ALIGNED TO {how} {_UNITS[self.unit]}{fill} "
+            out = f"ALIGNED TO {how} {_UNITS[self.unit]}{fill.format('PADDING')} "
         if points:
-            self.pointer, name = self.field()
-            out += f"START-POINTER {name}{self.pointer.transforms()} "
+            self.pointer, name = self.field(used=False)
+            if how == "ANY" and r.random() < 0.6:
+                # A unit that some number of the others always leads to.
+                self.leap = 4 if self.unit == 3 else 3
+            unit = f" MULTIPLE OF {_UNITS[self.leap]}" if self.leap > 1 or r.random() < 0.2 else ""
+            out += f"START-POINTER {name}{unit}{self.pointer.transforms()} "
         return out
 
     def before(self, at: int, say: dict) -> str:
-        lead = _filled(self.fill, -at % self.unit)
+        """The bits before the element. `say` has where each of its fields starts."""
+        lead = -at % self.unit
         if self.pointer is not None:
-            say[self.pointer] = At(at + len(lead))
-        return lead
+            while (at + lead - say[self.pointer, "start"]) % self.leap:
+                lead += self.unit
+            say[self.pointer] = At(at + lead, self.leap)
+        return _filled(self.fill, lead)
 
     def named(self) -> str:
         """The object, with the fields that it refers to."""
@@ -181,6 +227,76 @@ class Place:
         """The bits of a value from the position `at` on, and what a decoder gives for it. `say` gets what each field is
         told."""
         raise NotImplementedError
+
+
+class Sides:
+    """22.8: the unused bits of a space, `aside` of them on the side to which the value leans."""
+
+    def __init__(self, r: Random, aside: int = 0, left: bool | None = None):
+        self.aside, self.left = aside, r.random() < 0.5 if left is None else left
+        (front, self.front), (back, self.back) = r.choice(_FILLS), r.choice(_FILLS)
+        side = f" JUSTIFIED {'left' if self.left else 'right'}:{aside}"
+        if not (self.left or aside) and r.random() < 0.5:
+            side = ""
+        self.syntax = f" VALUE-PADDING{side}{front.format('PRE-PADDING')}{back.format('POST-PADDING')} UNUSED BITS "
+
+    def around(self, bits: str, unused: int) -> str:
+        before = self.aside if self.left else unused - self.aside
+        return _filled(self.front, before) + bits + _filled(self.back, unused - before)
+
+
+class Room:
+    """22.4, 22.8, 22.12: the space of a value, whose bits are as many as one of `sizes` says. A number of at most so many
+    bits fills it, but for those that are set aside (23.7.3.7, 23.15.3.5). `free(room)` says whether the value tells how
+    many bits are unused."""
+
+    def __init__(self, place: Place, sizes: tuple[int, ...], number: bool = False, free=None):
+        r, self.number, self.count, self.unused = place.r, number, None, None
+        self.unit = r.choice((1, 2, 3, 4, 8, 16))
+        ended, counted = place.last and r.random() < 0.3, r.random() < 0.35
+        aside, self.units = r.choice((0, 0, 0, 1, 3)), None
+        if not number and (ended or counted):
+            # 22.8.2.1: the units are those that hold the value alone.
+            aside = min(aside, *(-size % self.unit for size in sizes))
+        self.sides, unit = Sides(r, aside), _UNITS[self.unit]
+        if ended:
+            place.draw.ends = True
+            self.size = f" SIZE variable-with-determinant MULTIPLE OF {unit} DETERMINED BY container USING OUTER"
+        elif counted:
+            self.count, name = place.field()
+            self.size = (
+                f" SIZE variable-with-determinant MULTIPLE OF {unit} {self.count.using(name)}"
+            )
+        else:
+            self.units = -(-(max(sizes) + aside) // self.unit) + r.randrange(2)
+            self.size = f" SIZE {self.units} MULTIPLE OF {unit}"
+        self.turn, self.rest = Turn(r, self.unit), ""
+        spare = aside or not number and any(self._space(size) != size for size in sizes)
+        if spare or r.random() < 0.2:
+            how = "DETERMINED BY not-needed"
+            if r.random() < 0.4 or free is not None and not free(self):
+                self.unused, name = place.field()
+                how = self.unused.using(name)
+            self.rest = self.sides.syntax + how
+        self.rest += self.turn.syntax
+
+    def _space(self, needed: int) -> int:
+        """The bits of the space for a value of so many."""
+        needed += self.sides.aside * self.number
+        return self.unit * (self.units or -(-needed // self.unit))
+
+    def wide(self, needed: int) -> int:
+        """How many bits a number has that needs so many."""
+        return self._space(needed) - self.sides.aside
+
+    def laid(self, bits: str, say: dict) -> str:
+        space = self._space(len(bits))
+        unused = space - len(bits)
+        if self.count is not None:
+            say[self.count] = space // self.unit
+        if self.unused is not None:
+            say[self.unused] = unused
+        return self.turn.sent(self.sides.around(bits, unused))
 
 
 class Int(Place):
@@ -204,51 +320,34 @@ class Int(Place):
         )
         ends = self.change(self.low), self.change(self.high)
         self.signed, self.backwards = min(ends) < 0 or r.random() < 0.3, r.random() < 0.25
-        self.aside, self.left = r.choice((0, 0, 0, 1, 3)), r.random() < 0.5
-        self.space, lead = r.choice((1, 2, 3, 4, 8, 16)), self.aligned()
-        self.units, self.count = max(map(self._needed, ends)) + r.randrange(2), None
-        if r.random() < 0.35:
-            self.count, name = self.field()
-            size = f"variable-with-determinant MULTIPLE OF {_UNITS[self.space]} {self.count.using(name)}"
-        else:
-            size = f"{self.units} MULTIPLE OF {_UNITS[self.space]}"
-        form, pads, test = "twos-complement" if self.signed else "positive-int", "", ""
-        if self.aside:
-            side = "left" if self.left else "right"
-            pads = (
-                f" VALUE-PADDING JUSTIFIED {side}:{self.aside} PRE-PADDING one {_FREE} not-needed"
-            )
+        lead, form = self.aligned(), "twos-complement" if self.signed else "positive-int"
+        self.room, test = Room(self, tuple(map(self._needed, ends)), number=True), ""
         if step == "subtract:lower-bound":  # 23.7.2.7
             test = f"IF bounded-with{'out' * (self.low >= 0)}-negatives "
         step = step and f"TRANSFORMS {{ {{ INT-TO-INT {step} }} }} "
-        self.turn = Turn(r, self.space)
         self.define(
             f"#INT ({self.low}..{self.high})",
-            f"ENCODING {{ {test}{lead}ENCODING-SPACE SIZE {size} {step}"
-            f"ENCODING {'reverse-' * self.backwards}{form}{pads}{self.turn.syntax} }}",
+            f"ENCODING {{ {test}{lead}ENCODING-SPACE{self.room.size} {step}"
+            f"ENCODING {'reverse-' * self.backwards}{form}{self.room.rest} }}",
         )
 
     def _needed(self, number: int) -> int:
-        """23.7.3.7: the fewest units with room for the number and for the bits set aside."""
+        """23.7.3.7: the fewest bits with room for the number."""
         size = 1
         while not (
             -(2 ** (size - 1)) <= number < 2 ** (size - 1) if self.signed else number < 2**size
         ):
             size += 1
-        return (size + self.aside + self.space - 1) // self.space
+        return size
 
     def value(self) -> int:
         return self.r.choice((self.low, self.high, self.r.randint(self.low, self.high)))
 
     def bits(self, value: int, at: int, say: dict) -> tuple[str, object]:
-        number, units, lead = self.change(value), self.units, self.before(at, say)
-        if self.count is not None:
-            say[self.count] = units = self._needed(number)
-        size = units * self.space - self.aside
+        number, lead = self.change(value), self.before(at, say)
+        size = self.room.wide(self._needed(number))
         out = format(number % 2**size, f"0{size}b")
-        out = out[::-1] if self.backwards else out
-        out = "1" * self.aside + out if self.left else out + "0" * self.aside
-        return lead + self.turn.sent(out), value
+        return lead + self.room.laid(out[::-1] if self.backwards else out, say), value
 
 
 class Bool(Place):
@@ -257,29 +356,29 @@ class Bool(Place):
     def __init__(self, draw: Draw, depth: int, last: bool = False):
         super().__init__(draw, depth, last)
         r, lead = self.r, self.aligned()
-        self.true, self.false = r.choice((("1", "0"), ("10", "01"), ("0", "111"), ("110", "10")))
-        self.more, size, pads = 0, "", ""
-        if len(self.true) == len(self.false) and r.random() < 0.5:
-            self.more, side = r.randrange(5), r.choice((("right", "PRE"), ("left", "POST")))
-            size, self.front = f" SIZE {len(self.true) + self.more}", side[0] == "right"
-            pads = (
-                f" VALUE-PADDING JUSTIFIED {side[0]}:0 {side[1]}-PADDING one {_FREE} not-needed"
-                if self.more
-                else ""
+        ways = r.choice((("1", "0"), ("10", "01"), ("0", "111"), ("110", "10"), ("01", "011")))
+        self.true, self.false, self.room = *ways, None
+
+        def free(room: Room) -> bool:  # 23.3.2.6
+            whole = room.units is None and all(len(one) % room.unit == 0 for one in ways)
+            return whole or _self_delimiting(
+                *(one if room.sides.left else one[::-1] for one in ways)
             )
+
+        if not _self_delimiting(*ways) or r.random() < 0.6:
+            self.room = Room(self, tuple(map(len, ways)), free=free)
+        size, rest = (self.room.size, self.room.rest) if self.room else ("", "")
         self.define(
             "#BOOL",
-            f"{lead}ENCODING-SPACE{size} TRUE-PATTERN bits:'{self.true}'B FALSE-PATTERN bits:'{self.false}'B{pads}",
+            f"{lead}ENCODING-SPACE{size} TRUE-PATTERN bits:'{self.true}'B FALSE-PATTERN bits:'{self.false}'B{rest}",
         )
 
     def value(self) -> bool:
         return self.r.random() < 0.5
 
     def bits(self, value: bool, at: int, say: dict) -> tuple[str, object]:
-        lead, out, more = self.before(at, say), self.true if value else self.false, "1" * self.more
-        if more:
-            out = more + out if self.front else out + more
-        return lead + out, value
+        lead, out = self.before(at, say), self.true if value else self.false
+        return lead + (self.room.laid(out, say) if self.room else out), value
 
 
 class Null(Place):
@@ -287,14 +386,17 @@ class Null(Place):
 
     def __init__(self, draw: Draw, depth: int, last: bool = False):
         super().__init__(draw, depth, last)
-        self.pattern = format(self.r.randrange(1, 32), "b")
-        self.define("#NUL", f"{self.aligned()}ENCODING-SPACE NULL-PATTERN bits:'{self.pattern}'B")
+        self.pattern, lead = format(self.r.randrange(1, 32), "b"), self.aligned()
+        self.room = Room(self, (len(self.pattern),)) if self.r.random() < 0.6 else None
+        size, rest = (self.room.size, self.room.rest) if self.room else ("", "")
+        self.define("#NUL", f"{lead}ENCODING-SPACE{size} NULL-PATTERN bits:'{self.pattern}'B{rest}")
 
     def value(self):
         return NULL
 
     def bits(self, value, at: int, say: dict) -> tuple[str, object]:
-        return self.before(at, say) + self.pattern, NULL
+        lead = self.before(at, say)
+        return lead + (self.room.laid(self.pattern, say) if self.room else self.pattern), NULL
 
 
 class String(Place):
@@ -405,14 +507,16 @@ class Several(Place):
             self.count, name = self.field()
             how = f"{varies} MULTIPLE OF repetitions {self.count.using(name)}"
         elif self.way == "flag":
-            how = f"{varies} DETERMINED BY flag-to-be-set {self.flag.using(self.flag.name)}"
+            how = f"{varies} {self.flag.using(self.flag.name, 'flag')}"
         elif self.way == "end":
             how, draw.ends = f"{varies} DETERMINED BY container USING OUTER", True
         else:
             self.count, name = self.field()
             self.unused, other = self.field()
+            # Where the first element stands, those behind it do not say.
+            self.sides = Sides(r, left=True)
             how = f"{varies} MULTIPLE OF {_UNITS[self.space]} {self.count.using(name)}"
-            tail = f" VALUE-PADDING JUSTIFIED left:0 {_FREE} field-to-be-set {self.unused.using(other)}"
+            tail = f"{self.sides.syntax}{self.unused.using(other)}"
         # 17.5.16: a reference finds the names that stand in the text of the structure itself.
         cls, obj = (
             self.element.text if self.way == "flag" else (self.element.cls, self.element.named())
@@ -420,7 +524,7 @@ class Several(Place):
         self.define(
             f"#REPETITION {{ {cls} }}{limits}",
             f"ENCODE STRUCTURE {{ {obj} STRUCTURED WITH {{ REPETITION-ENCODING {{ {lead}REPETITION-SPACE SIZE "
-            f"{how}{' ALIGNMENT aligned' * self.apart}{tail}{self.turn.syntax} }} }} }}",
+            f"{how}{' ALIGNMENT aligned' if self.apart else r.choice(('', ' ALIGNMENT none'))}{tail}{self.turn.syntax} }} }} }}",
         )
 
     def value(self) -> list:
@@ -436,13 +540,13 @@ class Several(Place):
             told = {self.flag: i < len(value)} if self.way == "flag" else {}
             more, seen = self.element.bits(one, first + len(out), told)
             if not more and self.way in ("space", "end"):
-                raise Untold
+                self.draw.untold = True
             out, shown = out + more, [*shown, seen]
         if self.way == "count":
             say[self.count] = len(value)
         elif self.way == "space":
-            say[self.unused] = -len(out) % self.space
-            out += "0" * (-len(out) % self.space)
+            say[self.unused] = unused = -len(out) % self.space
+            out = self.sides.around(out, unused)
             say[self.count] = len(out) // self.space
         return lead + self.turn.sent(out), shown
 
@@ -456,10 +560,12 @@ class Either(Place):
         lead = self.aligned()
         self.which, name = self.field()
         ways = ", ".join(f"{one} {way.named()}" for one, way in self.ways.items())
+        determined, _, transforms = self.which.using(name).partition(f"USING {name}")
+        order = self.r.choice(("", " ORDER textual"))
         self.define(
             f"#ALTERNATIVES {{ {', '.join(f'{one} {way.cls}' for one, way in self.ways.items())} }}",
-            f"ENCODE STRUCTURE {{ {ways} STRUCTURED WITH {{ {lead}ALTERNATIVE DETERMINED BY field-to-be-set "
-            f"{self.which.using(name)} }} }}",
+            f"ENCODE STRUCTURE {{ {ways} STRUCTURED WITH {{ {lead}ALTERNATIVE {determined}USING {name}{order}"
+            f"{transforms} }} }}",
         )
 
     def value(self) -> tuple:
@@ -473,15 +579,55 @@ class Either(Place):
         return lead + out, (name, shown)
 
 
-class Pad:
-    """23.12: bits without a value."""
+class Pad(Place):
+    """23.12: bits without a value, those of a pattern again and again."""
 
     def __init__(self, draw: Draw):
-        self.size, self.pattern = draw.r.randrange(1, 6), draw.r.choice(("1", "10", "0110100"))
-        self.name = draw.name("p")
-        self.cls, self.object = draw.defined(
-            "#PAD", f"ENCODING-SPACE SIZE {self.size} PAD-PATTERN bits:'{self.pattern}'B"
+        super().__init__(draw, 0)
+        r, lead = self.r, self.aligned()
+        self.name, self.pattern, self.count = draw.name("p"), r.choice(("1", "10", "0110100")), None
+        space = r.choice((1, 2, 3, 4, 8))
+        self.units = r.randrange(1, 6)
+        size = f" SIZE {self.units}"
+        if r.random() < 0.35:
+            self.units = -(-len(self.pattern) // space)
+            size = " SIZE fixed-to-max"
+            if r.random() < 0.7:
+                self.count, name = self.field()
+                size = " SIZE variable-with-determinant"
+        size += f" MULTIPLE OF {_UNITS[space]}"
+        self.turn, self.size = Turn(r, space), self.units * space
+        if self.count is not None:
+            size += f" {self.count.using(name)}"
+        self.define(
+            "#PAD",
+            f"{lead}ENCODING-SPACE{size} PAD-PATTERN bits:'{self.pattern}'B{self.turn.syntax}",
         )
+
+    def bits(self, value, at: int, say: dict) -> tuple[str, object]:
+        lead = self.before(at, say)
+        if self.count is not None:
+            say[self.count] = self.units
+        return lead + self.turn.sent(_filled(self.pattern, self.size)), None
+
+
+class Label(Place):
+    """23.15, 16.2.2: the tag before an element."""
+
+    def __init__(self, draw: Draw):
+        super().__init__(draw, 0)
+        lead, self.number = self.aligned(0.2), self.r.choice((0, 1, 5, 31, self.r.randrange(300)))
+        self.needed = max(1, self.number.bit_length())
+        self.room = Room(self, (self.needed,), number=True)
+        self.object = draw.name("t")
+        dummies = ", ".join(f"REFERENCE:r{i}" for i in range(len(self.fields)))
+        takes = f" {{< {dummies} >}}" if dummies else ""
+        space = f"ENCODING-SPACE{self.room.size}{self.room.rest}"
+        draw.text.append(f"{self.object}{takes} #TAG ::= {{ {lead}{space} }}")
+
+    def bits(self, value, at: int, say: dict) -> tuple[str, object]:
+        lead, number = self.before(at, say), format(self.number, f"0{self.room.wide(self.needed)}b")
+        return lead + self.room.laid(number, say), None
 
 
 class Presence:
@@ -490,14 +636,16 @@ class Presence:
     def __init__(self, draw: Draw, last: bool):
         r, self.unit, self.fill, lead = draw.r, 1, "0", ""
         self.way = r.choice(("field", "pointer", *(["end"] * 2 if last else [])))
-        self.field = None if self.way == "end" else Field(draw, truth=self.way == "field")
+        self.field = None
+        if self.way != "end":
+            self.field = Field(draw, truth=self.way == "field", used=self.way == "field")
         if self.way != "end" and r.random() < 0.4:
-            self.unit, self.fill, lead = 4, "1", "ALIGNED TO NEXT nibble PADDING one "
+            fill, self.fill = r.choice(_FILLS)
+            self.unit, lead = 4, f"ALIGNED TO NEXT nibble{fill.format('PADDING')} "
         if self.way == "pointer":
-            self.field.times, self.field.more, self.field.steps = 1, 0, []  # 22.3.3.1: absent is 0
-            how = "START-POINTER r PRESENCE DETERMINED BY pointer"
+            how = f"START-POINTER r{self.field.transforms()} PRESENCE DETERMINED BY pointer"
         elif self.way == "field":
-            how = f"PRESENCE DETERMINED BY field-to-be-set {self.field.using('r')}"
+            how = f"PRESENCE {self.field.using('r')}"
         else:
             how, draw.ends = "PRESENCE DETERMINED BY container USING r", True
         name = draw.name("o")
@@ -508,7 +656,7 @@ class Presence:
         """The bits before the component, which 23.11.3.1 has also where it is absent."""
         lead = _filled(self.fill, -at % self.unit)
         if self.way == "pointer":
-            say[self.field] = At(at + len(lead)) if there else 0
+            say[self.field] = At(at + len(lead)) if there else 0  # 22.3.3.1, 22.3.3.2
         elif self.way == "field":
             say[self.field] = there
         return lead
@@ -534,7 +682,7 @@ class Line(Place):
         r = self.r
         #: (name, a Place, a Field or a Pad, the Presence of an optional one)
         self.parts: list[tuple[str, object, Presence | None]] = []
-        self.told = not whole and only is None and r.random() < 0.4
+        self.told, used = not whole and only is None and r.random() < 0.4, draw.used
         self.space = r.choice((1, 3, 4, 8)) if self.told else 1
         self.turn, lead, mark = Turn(r, self.space), "", len(draw.text)
         if flag is not None:
@@ -545,20 +693,24 @@ class Line(Place):
             end = last and not self.told and i == many - 1
             one = only or _place(draw, depth - 1, end)
             optional = only is None and not one.fields and r.random() < 0.35
+            draw.used = not self.called
             there = Presence(draw, end and isinstance(one, (Int, Bool, Null))) if optional else None
-            before = [
-                *one.fields,
-                *([there.field] if there and there.field else []),
-                *([Pad(draw)] if r.random() < 0.15 else []),
-            ]
-            for each in before:
-                self.parts.insert(r.randint(0, len(self.parts)), (each.name, each, None))
-            self.parts.append((draw.name("a"), one, there))
-            if r.random() < 0.15:  # 23.15, 16.2.2
-                size, number = r.choice((5, 6, 8)), r.randrange(1, 32)
-                obj = draw.name("t")
-                draw.text.append(f"{obj} #TAG ::= {{ ENCODING-SPACE SIZE {size} }}")
-                self.tags[self.parts[-1][0]] = number, obj, format(number, f"0{size}b")
+            label, pad = (kind(draw) if r.random() < 0.2 else None for kind in (Label, Pad))
+            draw.used, name = used, draw.name("a")
+            if pad is not None:
+                self._among(pad, len(self.parts))
+            if there is not None and there.field is not None:
+                self._among(there.field, len(self.parts))
+            if label is not None and not (
+                there and label.fields
+            ):  # nothing sets those of an absent element
+                self.tags[name] = label
+                one_by_one = [*label.fields, *one.fields]
+            else:
+                one_by_one = one.fields
+            for field in one_by_one:
+                self._among(field, len(self.parts))
+            self.parts.append((name, one, there))
         if any(there is None for _, _, there in self.parts):  # 22.10.2.7
             lead = self.aligned(0.2, pointed=not whole and only is None)
         #: 22.10.3.5: whether each component is aligned as the first one is.
@@ -568,36 +720,49 @@ class Line(Place):
             free = self.unit == 1 and not any(
                 "ALIGNED" in one or "POINTER" in one for one in draw.text[mark:]
             )
-            self.right = free and r.random() < 0.7
+            self.sides = Sides(r, left=not free or r.random() < 0.3)
             self.count, name = self.field()
             self.unused, other = self.field()
             size = f" SIZE variable-with-determinant MULTIPLE OF {_UNITS[self.space]} {self.count.using(name)}"
-            tail = (
-                f" VALUE-PADDING JUSTIFIED {'right' if self.right else 'left'}:0 {_FREE} field-to-be-set "
-                f"{self.unused.using(other)}"
-            )
+            tail = f"{self.sides.syntax}{self.unused.using(other)}"
         cls, objects = [], []
         for name, one, there in self.parts:
             it, by = one.cls, one.named() if isinstance(one, Place) else one.object
             if one is only and self.called:
                 it = self.called
             if name in self.tags:
-                it, by = f"[#TAG({self.tags[name][0]})] {it}", f"[{self.tags[name][1]}] {by}"
+                it, by = (
+                    f"[#TAG({self.tags[name].number})] {it}",
+                    f"[{self.tags[name].named()}] {by}",
+                )
             if there is not None:
                 it, by = f"{it} OPTIONAL-ENCODING #There", f"{by} OPTIONAL-ENCODING {there.object}"
             cls.append(f"{name} {it}")
             objects.append(f"{name} {by}")
+        ways = (
+            "",
+            " CONCATENATION ORDER textual",
+            " CONCATENATION ORDER textual ALIGNMENT aligned",
+        )
+        how = r.choice(ways) if self.each else " CONCATENATION ALIGNMENT none"
         self.define(
             f"#CONCATENATION {{ {', '.join(cls)} }}",
-            f"ENCODE STRUCTURE {{ {', '.join(objects)} STRUCTURED WITH {{ {lead}ENCODING-SPACE{size}"
-            f"{'' if self.each else ' CONCATENATION ALIGNMENT none'}{tail}{self.turn.syntax} }} }}",
+            f"ENCODE STRUCTURE {{ {', '.join(objects)} STRUCTURED WITH {{ {lead}ENCODING-SPACE{size}{how}{tail}"
+            f"{self.turn.syntax} }} }}",
         )
+
+    def _among(self, one: Field | Pad, end: int) -> None:
+        """Puts it somewhere among the first `end` parts, with what it needs before it."""
+        at = self.r.randint(0, end)
+        self.parts.insert(at, (one.name, one, None))
+        for field in one.fields if isinstance(one, Pad) else ():
+            self._among(field, at)
 
     def value(self) -> dict:
         return {
             name: one.value()
             for name, one, there in self.parts
-            if isinstance(one, Place) and (there is None or self.r.random() < 0.6)
+            if not isinstance(one, (Field, Pad)) and (there is None or self.r.random() < 0.6)
         }
 
     def bits(self, value: dict, at: int, say: dict) -> tuple[str, object]:
@@ -609,24 +774,28 @@ class Line(Place):
             if self.each and (there is None or name in value):
                 out += _filled(self.fill, -(first + len(out)) % self.unit)
             if isinstance(one, Pad):
-                out += _filled(one.pattern, one.size)
+                out += one.bits(None, first + len(out), told)[0]
             elif isinstance(one, Field):
                 shown[name] = None  # the place of the field among the others
                 places.append((name, one, len(out)))
+                told[one, "start"] = first + len(out)
                 out += "?" * one.size
             else:
                 if there is not None:
                     out += there.bits(name in value, first + len(out), told)
                 if name in value:
-                    out += self.tags.get(name, ("", "", ""))[2]
+                    if name in self.tags:
+                        out += self.tags[name].bits(None, first + len(out), told)[0]
                     behind, shown[name] = one.bits(value[name], first + len(out), told)
                     out += behind
         for name, one, where in places:
             shown[name] = one.value(told[one], first + where)
+            if one.used:
+                value[name] = shown[name]
             out = out[:where] + one.bits(told[one], first + where) + out[where + one.size :]
         if self.told:
             say[self.unused] = unused = -len(out) % self.space
-            out = "0" * unused + out if self.right else out + "0" * unused
+            out = self.sides.around(out, unused)
             say[self.count] = len(out) // self.space
         return lead + self.turn.sent(out), shown
 
@@ -669,18 +838,23 @@ class Swapped(Line):
         return out, shown[name]
 
 
-def _place(draw: Draw, depth: int, last: bool = False) -> Place:
+def _place(draw: Draw, depth: int, last: bool = False, used: bool = True) -> Place:
+    """A place drawn at random. `used` says that somebody can give the fields that it refers to."""
+    swapped, was = not last and draw.r.random() < 0.15, draw.used
     kinds = [Int, Bool, Null, String] + ([Line, Line, Several, Either] if depth > 0 else [])
+    draw.used = used and not swapped
     one = draw.r.choice(kinds)(draw, depth, last)
-    return Swapped(draw, depth, one) if draw.r.random() < 0.15 and not last else one
+    draw.used = was
+    return Swapped(draw, depth, one) if swapped else one
 
 
 def _alone(draw: Draw, depth: int) -> Place:
     """A place with nothing before it that could have its fields: they stand with it."""
-    one = _place(draw, depth)
+    swapped = draw.r.random() < 0.5
+    one = _place(draw, depth, used=not swapped)
     if not one.fields:
         return one
-    return Swapped(draw, depth, one) if draw.r.random() < 0.5 else Line(draw, depth, only=one)
+    return Swapped(draw, depth, one) if swapped else Line(draw, depth, only=one)
 
 
 def drawn(r: Random, depth: int = 2) -> tuple[str, object]:
@@ -696,12 +870,11 @@ def drawn(r: Random, depth: int = 2) -> tuple[str, object]:
         "Dock #ENCODINGS ::= { load | outer }",
     ]
 
-    def value() -> tuple[dict, str | None, dict | None]:
-        given = load.value()
-        try:
-            bits, shown = load.bits(given, 0, {})
-        except Untold:
-            return given, None, None
+    def value() -> tuple[dict, str | None, dict]:
+        given, draw.untold = load.value(), False
+        bits, shown = load.bits(given, 0, {})  # which gives the fields that somebody has to
+        if draw.untold:
+            return given, None, shown
         return given, turn.sent(bits + bit * (-len(bits) % unit)), shown
 
     return " ".join(text), value
