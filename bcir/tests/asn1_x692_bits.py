@@ -372,6 +372,7 @@ PLACES = (
 
 _THERE = "#There ::= #OPTIONAL there {< REFERENCE:r >} #There ::= "
 _LAST = "there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY container USING r } "
+_LAST_ONE = _LAST.replace("there", "last")
 _MAY = "OPTIONAL-ENCODING #There"
 
 
@@ -438,6 +439,27 @@ PARTS = (
                                                             f"{_FREE}"), "v item"),
           (({"s": {"a": 1, "v": {"b": True}}}, "0011 01 1", {"n": 3, "s": {"a": 1, "v": {"b": True}}}),),
           unread=(("0100 01 10", "its space has 2 units, where 1 hold its value"),)),
+    # 23.7.3.7, 23.15.3.5: a space that varies has the bits that are set aside as well
+    Coded("23.7.3.9", row("n #INT (0..255), v #Item", item(f"ENCODING {{ ENCODING-SPACE {_VARIES} MULTIPLE OF octet USING r ENCODING positive-int "
+                                                         f"VALUE-PADDING JUSTIFIED right:2 {_FREE} }}", "#INT", "r"), "", "v item {< n >}"),
+          (({"v": 63}, "00000001 111111 00", {"n": 1, "v": 63}), ({"v": 64}, "00000010 00000001000000 00", {"n": 2, "v": 64})),
+          unread=(("00000010 00000000111111 00", "its space has 2 units, where 1 hold its value"),)),
+    # 22.4.2.7: nothing stands behind what the end of a container ends, not even what takes no bits
+    Coded("22.4.2.7", ended("a #Item, z #NUL", item(f"ENCODING {{ {_TO_THE_END} ENCODING positive-int }}", "#INT", "r"), "a item"),
+          unwritten=(({"s": {"a": 5}}, "#Load.s: something stands behind what its end ends"),),
+          unread=(("0011 101 0", "#Load.s: something stands behind what its end ends"),)),
+    Coded("22.7.2.8", row("a #INT (0..255), l #SEQUENCE-OF { #BOOL }, z #NUL", f"list #SEQUENCE-OF ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE "
+                          f"{_VARIES} DETERMINED BY container USING OUTER }} }}", "list"),
+          unwritten=(({"a": 1, "l": [True] * 8}, "#Load: something stands behind what its end ends"),),
+          unread=(("00000001 11111111", "#Load: something stands behind what its end ends"),)),
+    # 21.3.6: the end of a container is known while a reader is within it
+    Coded("21.3.6", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box, v #Item }} #Box ::= #CONCATENATION {{ b #BOOL }} box "
+                         f"{{< REFERENCE:r >}} #Box ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH long {{< r >}} }} WITH PER-BASIC-UNALIGNED }} long "
+                         f"{{< REFERENCE:r >}} #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} USING r }} "
+                         f"{item(f'ENCODING {{ {_TO_THE_END} ENCODING positive-int }}', '#INT', 'r')} load #Load ::= {{ ENCODE STRUCTURE {{ s box "
+                         "{< n >}, v item {< s >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          unwritten=(({"s": {"b": True}, "v": 1}, "the container that ends it is not around it"),),
+          unread=(("0001 1 1", "the end of its container is not known"),)),
     # 22.5, 23.11: what tells that an optional component is there
     Coded("22.5.3.1", row(f"p #BOOL, v #INT (0..15) {_MAY}, w #BOOL", f"{_THERE} {{ PRESENCE USING r }}", "",
                           "v USE-SET OPTIONAL-ENCODING there {< p >}"),
@@ -478,6 +500,18 @@ PARTS = (
     Coded("22.5.2.10", row(f"a #INT (0..255), v #INT (0..255) {_MAY}, b #INT (0..255)",
                            f"{_THERE} {{ PRESENCE DETERMINED BY container USING r }}", "", "v USE-SET OPTIONAL-ENCODING there {< OUTER >}"),
           (({"a": 1, "v": 5, "b": 2}, "00000001 00000101 00000010"),), (({"a": 1, "b": 2}, "stands behind what its end ends"),)),
+    # 23.11.4.1: what aligns an optional component stands there without it as well
+    Coded("23.11.4.1", row(f"p #BOOL, v #INT (0..15) {_MAY}", f"{_THERE} {{ ALIGNED TO NEXT word16 PRESENCE USING r }}", "",
+                           "v USE-SET OPTIONAL-ENCODING there {< p >}"),
+          (({"v": 5}, "1 000000000000000 0101", {"p": True, "v": 5}), ({}, "0 000000000000000", {"p": False})),
+          unread=(("0 0000000", "the encoding ends before it"), ("1 0000000", "the encoding ends before it"))),
+    # 22.4.2.6: what a component that is not there would have had tells nothing
+    Coded("22.4.2.6", row(f"a #INT (0..7), x #Pair OPTIONAL-ENCODING #OPTIONAL, y #INT (0..15) {_MAY}",
+                          f"#Pair ::= #CONCATENATION {{ n #INT (0..3), v #INT (0..255) }} {_LAST_ONE} {_THERE} {{ PRESENCE DETERMINED BY "
+                          "field-to-be-used USING r DECODER-TRANSFORMS { { INT-TO-BOOL AS zero-false } } }", "",
+                          "x USE-SET OPTIONAL-ENCODING last {< OUTER >}, y USE-SET OPTIONAL-ENCODING there {< x.n >}"),
+          (({"a": 1, "x": {"n": 1, "v": 5}, "y": 5}, "001 01 00000101 0101"), ({"a": 1, "x": {"n": 0, "v": 5}}, "001 00 00000101")),
+          (({"a": 1}, "what tells it does not stand before it"),), (("001 00000", "what tells it does not stand before it"),)),
     # a container whose length a field tells, with a component at its end that may be absent
     Coded("22.5.3.4", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box, b #BOOL }} #Box ::= #CONCATENATION {{ "
                            f"a #INT (0..3), v #INT (0..15) {_MAY} }} {_THERE} {{ PRESENCE DETERMINED BY container USING r }} "
@@ -812,6 +846,13 @@ LISTS = (
                           "#CONCATENATION { n #INT (0..15), m #INT (0..15) }"), "", "v item {< n >}"),
           (({"v": [{"n": 1, "m": 2}]}, "010 0001 0010", {"n": 2, "v": [{"n": 1, "m": 2}]}),),
           unread=(("001 0001 0010", "truncated encoding"),)),
+    Coded("22.7.3.4", row("n #INT (0..255), l #Item", built("#SEQUENCE-OF", "#INT (0..15)", f"REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} "
+                                                            "MULTIPLE OF octet USING r }"), "", "l item {< n >}"),
+          (({"l": [1, 2, 3, 4]}, "00000010 0001 0010 0011 0100", {"n": 2, "l": [1, 2, 3, 4]}), ({"l": []}, "00000000", {"n": 0, "l": []})),
+          (({"l": [1]}, "4 bits of its space are unused"),), (("00000001 0001", "is longer than the encoding"),)),
+    # as many elements as the class says, however much the space is
+    Coded("22.7.3.5", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE {_VARIES} MULTIPLE OF octet USING r", size="(SIZE (4))"),
+                          "", "v item {< n >}"), (({"v": [1, 2, 3, 4]}, "010 0001 0010 0011 0100", {"n": 2, "v": [1, 2, 3, 4]}),)),
     Coded("22.7.3.5", row("n #INT (0..7), u #INT (0..7), v #Item", listed(f"REPETITION-SPACE {_VARIES} MULTIPLE OF octet USING "
                           "r VALUE-PADDING JUSTIFIED left:0 UNUSED BITS USING u").replace("REFERENCE:r >", "REFERENCE:r, REFERENCE:u >")
                           .replace("{< r >}", "{< r, u >}"), "", "v item {< n, u >}"),
@@ -1126,6 +1167,11 @@ _MANY = (
     "MULTIPLE OF repetitions DETERMINED BY field-to-be-used USING r } } "
 )
 TYPES = (
+    # 17.3.5: the object that another set has, for a name that leads to a tag and for a tag alone
+    Coded("17.3.5", dock("#Load ::= #CONCATENATION { v #Item } #Item ::= [#TAG(5)] #INT (0..7) item #Item ::= { ENCODE WITH Shed } "
+                         f"{_T3} Shed #ENCODINGS ::= {{ t }} COMPLETED BY PER-BASIC-UNALIGNED {_LINE}", "item | line"), (({"v": 6}, "101 110"),)),
+    Coded("17.3.5", dock("#Load ::= #CONCATENATION { v [#TAG(5)] #INT (0..7) } tag #TAG ::= { ENCODE WITH Shed } "
+                         f"{_T3} Shed #ENCODINGS ::= {{ t }} COMPLETED BY PER-BASIC-UNALIGNED {_LINE}", "tag | line"), (({"v": 6}, "101 110"),)),
     # PER's object for alternatives without tags, whose classes no type or more than one of them has
     Coded("18.2.3", plain("#CHOICE { a #INT (0..7), b #BOOL }"), ((("a", 5), "0 101"), (("b", True), "1 1"))),
     Coded("18.2.3", plain("#CHOICE { a #A, b #BOOLEAN, c #INTEGER (0..1) } #A ::= #INTEGER (0..3)"),
@@ -1854,6 +1900,11 @@ SWAPS = (
                            "}", "whole"), (({"a": 5, "b": True}, "101 00110000 00000011 00000001 00000001 "
                                             "11111111"), ({"a": 5}, "101 00110000 00000000")),
           types="Load ::= SEQUENCE { a [3] INTEGER (0..7), b BOOLEAN OPTIONAL }"),
+    Coded("22.1.3.8", dock("#Other {< #E >} ::= #SEQUENCE { h #SEQUENCE { z #NULL, held #E OPTIONAL-ENCODING #OPTIONAL } } whole #SEQUENCE ::= { "
+                           "REPLACE OPTIONALS WITH #Other ENCODED BY by-der ENCODING-SPACE } by-der {< #E >} #Other {< #E >} ::= { ENCODE WITH "
+                           "DER }", "whole"), (({"b": True}, "00110000 00000111 00110000 00000101 00000101 00000000 10000000 00000001 11111111"),
+                                               ({}, "00110000 00000100 00110000 00000010 00000101 00000000")),
+          types="Load ::= SEQUENCE { b BOOLEAN OPTIONAL }"),
     # 22.1.3.3: the outermost of what may lack is without it
     Coded("22.1.3.3", swapped("#Load ::= #CONCATENATION { a #INT (0..15) OPTIONAL-ENCODING #Maybe, b #BOOL } #Maybe ::= #OPTIONAL maybe "
                               "#Maybe ::= { REPLACE STRUCTURE WITH #Twice ENCODED BY twice } load #CONCATENATION ::= { ENCODING-SPACE } "
@@ -1996,6 +2047,13 @@ UNPLANNED = (
     # 13.2: no object, or none that ends
     Unplanned("13.2.10.8", plain("#CONCATENATION { p #PAD } n #NUL ::= { ENCODING-SPACE }"), "#Load.p: "),
     Unplanned("13.2.10.8", dock("#Load ::= #BOOL n #NUL ::= { ENCODING-SPACE }", "n", ""), "#Load: "),
+    Unplanned("17.1.4", dock(f"#Load ::= #CONCATENATION {{ v [#TAG(5)] #INT (0..7) }} t #TAG ::= {{ ENCODE WITH Dock }} {_LINE}", "t | line"),
+              "encodes it by itself, without an end"),
+    Unplanned("17.1.4", dock("#Load ::= #Item #Item ::= #INT (0..7) load #Load ::= { ENCODE WITH Dock }", "load"), "encodes it by itself, without an end"),
+    Unplanned("17.1.4", dock("#Load ::= #INT (0..7) load #Load ::= { ENCODE WITH Other } other #Load ::= { ENCODE WITH Dock } Other #ENCODINGS ::= { "
+                             "other } COMPLETED BY PER-BASIC-UNALIGNED", "load"), "encodes it by itself, without an end"),
+    Unplanned("17.1.4", options("small, load", more=f"{_SMALL} how #ALTERNATIVES ::= {{ ALTERNATIVE DETERMINED BY handle HANDLE \"form\" EXHIBITS "
+                              "HANDLE \"form\" AT {0} AS bits:'1'B }"), "encodes it by itself, without an end"),
     Unplanned("17.1.4", dock("#Load ::= #BOOL load #Load ::= { ENCODE WITH Dock }", "load"), "encodes it by itself, without an end"),
     Unplanned("17.1.4", dock("#Load ::= #CONCATENATION { a #BOOL } load #Load ::= { ENCODE WITH Other } Other #ENCODINGS ::= { "
                              "other } other #Load ::= { ENCODE WITH Dock }", "load"), "encodes it by itself, without an end"),

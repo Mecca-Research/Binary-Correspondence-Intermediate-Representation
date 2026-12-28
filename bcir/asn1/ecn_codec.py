@@ -968,12 +968,12 @@ class Box(Placed):
             )
 
     def _made(self, run: Reader, bits: int, at: int, stop: int) -> bool:
-        """Whether an encoder makes this space for a value of so many bits: one that varies has the fewest units that
-        hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds."""
+        """Whether an encoder makes this space for a value which has so many bits of it: one that varies has the fewest
+        units that hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds."""
         if not self.unit or self.told is None or self.option:
             return True
         last = at + self._units(bits) * self.unit
-        return last == stop or (last < stop and run.is_padding(self.told, last, stop))
+        return last == stop or run.is_padding(self.told, last, stop)
 
     def _units(self, bits: int) -> int:
         return -(-(bits + self.more) // self.unit)
@@ -1167,9 +1167,9 @@ class Truth(Box):
         for value in (True, False):
             size = len(self._bits_of(value))
             last = at + self._units(size) * self.unit if stop is None else stop
-            if last > end or last - at < size or not self._made(run, size, at, last):
+            if last > end or not self._has(run, at, last, size, value):
                 continue
-            if self._has(run, at, last, size, value):
+            if self._made(run, size, at, last):
                 fits.append((value, last))
         if len(fits) != 1:
             said = "can be TRUE and FALSE" if fits else "are neither TRUE nor FALSE"
@@ -1532,7 +1532,7 @@ class Concatenation(Around):
             there = units != 0 and self._leads_to(run, how, self._after(pos), end)
         else:
             there = run.heard(how.by, how.name)
-        if not there and absent > end:
+        if absent > end:
             raise EcnError(f"{how.name}: the encoding ends before it")
         return there, absent
 

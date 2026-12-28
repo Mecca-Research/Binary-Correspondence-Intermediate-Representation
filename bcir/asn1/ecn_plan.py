@@ -271,7 +271,7 @@ class Planner:
                 at, found = encodings.find(node)
                 if isinstance(found, Standard):
                     tag = None
-                    if at.element is None or alone or not found.rule:
+                    if at.element is None or alone:
                         op = self._standard(found, at, encodings, name, component, inside, alone)
                         break
                 else:
@@ -540,7 +540,7 @@ class Planner:
     def _per_constructor(self, found: Standard, at: Node, encodings, name: str, inside) -> Op:
         category, (variant, rules) = at.cls.category(), PER[found.rule]
         make = {"concatenation": PerParts, "alternatives": PerChoice, "repetition": PerList}
-        kind = resolve(self._types_of(found, encodings).opened(at))
+        kind = self._types_of(found, encodings).opened(at)
         op = make[category](name, kind=kind, variant=variant, rules=rules)
         if category == "concatenation":
             op.relates = "relates" in self._relates(at)
@@ -551,7 +551,7 @@ class Planner:
 
     def _per_string(self, found: Standard, at: Node, encodings, name: str, inside) -> Op:
         """A string whose contents another object encodes, or the one for #OUTER ends."""
-        kind = resolve(at.kind)
+        kind = at.kind
         place = found, at, encodings, None
         bare = derived(kind, contains=None, encoded_by=None)
         op = Containing(
@@ -561,7 +561,7 @@ class Planner:
         return op
 
     def _per_open(self, found: Standard, at: Node, encodings, name: str, inside) -> Op:
-        op = PerOpen(name, kind=resolve(at.kind), variant=PER[found.rule][0])
+        op = PerOpen(name, kind=at.kind, variant=PER[found.rule][0])
         self._later(self._types_told, op, at, encodings, lambda inner: Whole(inner, Outer(), True))
         return op
 
@@ -574,7 +574,7 @@ class Planner:
     @staticmethod
     def _relates(at: Node) -> dict:
         """The arguments of a `Concatenation` for a SEQUENCE or SET whose components tell the types of others."""
-        kind = at.source if at.kind is None else resolve(at.kind)
+        kind = at.source if at.kind is None else at.kind
         if isinstance(kind, (Sequence, Set)) and _plan(kind).held:
             return dict(kind=kind, relates=True)
         return {}
@@ -928,7 +928,7 @@ class Planner:
     def _open(self, d: Defined, node: Node, encodings, name: str, inside) -> Op:
         """23.10: an open type, whose type the components around it tell or nothing does."""
         end = ended(node)
-        kind = primitive_type("#OPEN-TYPE") if end.kind is None else resolve(end.kind)
+        kind = primitive_type("#OPEN-TYPE") if end.kind is None else end.kind
         if d.space.size == FIXED_TO_MAX:
             raise EcnError(f"{name}: no value of an open type is the longest one (X.692 21.2.8)")
         box = self._box(d, name)
@@ -1145,7 +1145,7 @@ class Planner:
             op = Held(name, **self._placed(d, name), op=op)
         if end.contents is None:
             return op
-        op = Containing(name, op, resolve(end.kind))
+        op = Containing(name, op, end.kind)
         self._later(self._contents, op, end, d, encodings)
         return op
 
@@ -1322,7 +1322,7 @@ class Planner:
             self._distinct(op, members)
             op.members = tuple(members)
             if d.by.by == HANDLE:
-                self._last.append(lambda: self._shown_by_all(op, members, d.by.handle))
+                self._last.append(lambda: self._shown_by_all(op, d.by.handle))
 
         self._later(fill)
         return op
@@ -1341,16 +1341,11 @@ class Planner:
         if d.by.by != HANDLE:
             raise EcnError(f"{name}: {how} tells the options by no handle (X.692 17.7.3)")
         op = Options(name, **self._placed(d, name))
-
-        def fill() -> None:
-            members = [
-                Member(str(one), self._by_object(one, node, encodings, name, component, inside))
-                for one in body.objects
-            ]
-            op.members = tuple(members)
-            self._last.append(lambda: self._shown_by_all(op, members, d.by.handle))
-
-        self._later(fill)
+        op.members = tuple(
+            Member(str(one), self._by_object(one, node, encodings, name, component, inside))
+            for one in body.objects
+        )
+        self._last.append(lambda: self._shown_by_all(op, d.by.handle))
         return op
 
     # Replacement (22.1).
@@ -1527,10 +1522,10 @@ class Planner:
                 f"(X.692 13.2.12, 21.5.7, 21.6.6, 21.7.10, 22.10.2.1)"
             )
 
-    def _shown_by_all(self, op: Op, members, handle: str) -> None:
+    def _shown_by_all(self, op: Op, handle: str) -> None:
         """21.6.6, 22.10.2.1: a handle that tells each of the parts from the others."""
         ranges: list = []
-        for member in members:
+        for member in op.members:
             option = member.name if isinstance(op, Options) else None
             member.shown = self._shown(member.op, handle, op.name, option)
             ranges += member.shown.ranges
@@ -1546,7 +1541,7 @@ class Planner:
                         f"{op.name}: BCIR reads an optional component in an order that is random only where a handle "
                         f"tells its presence (X.692 22.10.4.3)"
                     )
-            self._shown_by_all(op, op.members, d.order.handle)
+            self._shown_by_all(op, d.order.handle)
             return
         row = [member for _, member in op._sequence()]
         for i, member in enumerate(row):
@@ -1575,9 +1570,8 @@ def _by_itself(node: Node, component) -> Node:
         return node
     if node.element is not None:
         return Node(node.cls, number=node.number, element=_by_itself(node.element, component))
-    kind = resolve(node.kind)
     tag = component.tag_class, component.tag, component.explicit
-    return node.typed(derived(kind, tags=(tag, *kind.tags)))
+    return node.typed(derived(node.kind, tags=(tag, *node.kind.tags)))
 
 
 __all__ = ["MAX_STEPS", "Planner"]

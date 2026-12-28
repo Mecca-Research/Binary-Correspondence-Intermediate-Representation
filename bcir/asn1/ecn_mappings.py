@@ -626,23 +626,27 @@ class _Same:
 def others_of(parts: tuple[Part, ...], given) -> Others:
     """What nobody gives a value of the components `parts` of a concatenation: all but those with the names `given`."""
     left = [part for part in parts if part.name not in given]
-    may = [part.name for part in left if part.optional is not None]
-    nulls = {part.name: _null_of(part.node, 0) for part in left if part.optional is None}
-    return Others(
-        {name: value for name, value in nulls.items() if value is not MISSING}, tuple(may)
-    )
+    may = tuple(part.name for part in left if part.optional is not None)
+    return Others(_nulls_of(left, {}, 0), may)
 
 
-def _null_of(node: Node, deep: int):
-    """The value of a component that nobody gives one: NULL, or a structure with those of its own."""
-    at = next((at for at in _down(node) if at.parts is not None), None)
-    category = ended(node).cls.category()
-    if category == "null":
-        return NULL
-    if at is None or category != "concatenation" or deep > MAX_NESTED:
-        return MISSING
-    inside = {part.name: _null_of(part.node, deep + 1) for part in at.parts if not part.optional}
-    return {name: value for name, value in inside.items() if value is not MISSING}
+def _nulls_of(parts, made: dict[int, object], deep: int) -> dict:
+    """The values that components have although nobody gives them one: NULL, and a structure with those of its own."""
+    out = {part.name: _null_of(part.node, made, deep) for part in parts if part.optional is None}
+    return {name: value for name, value in out.items() if value is not MISSING}
+
+
+def _null_of(node: Node, made: dict[int, object], deep: int):
+    """The same of one component. `made` has what was found, for structures may name one another any number of times."""
+    if id(node) not in made:
+        end, value = ended(node), MISSING
+        category = end.cls.category()
+        if category == "null":
+            value = NULL
+        elif category == "concatenation" and deep < MAX_NESTED:
+            value = _nulls_of(end.parts, made, deep + 1)
+        made[id(node)] = value
+    return made[id(node)]
 
 
 class _Fields:
@@ -698,7 +702,7 @@ def _by_fields(source: Node, target: Node) -> tuple[Node, _Fields]:
             raise EcnError(f"{name} is no field at the top of {target.cls} (X.692 19.3.8)")
     if only and one.kind is not None:
         name, part = one.parts[0].name, one.parts[0]
-        given = {name: Part(name, part.node, None, Component(name, resolve(one.kind).element))}
+        given = {name: Part(name, part.node, None, Component(name, one.kind.element))}
     values = _Fields(source, tuple(given.values()), others_of(at.parts, given), only)
     parts = tuple(
         _field(given[part.name], part) if part.name in given else part for part in at.parts
@@ -724,7 +728,7 @@ def _element_of(repeated: Node, target: Node) -> Node:
 def _copied(at: Node, parts: tuple[Part, ...], one: Node) -> Node:
     """The structure `at` of the text with other parts, which have the values of those of `one`."""
     made = Node(at.cls, size=at.size, parts=parts)
-    made.source, made.written = one.kind and resolve(one.kind), at.written
+    made.source, made.written = one.kind, at.written
     return made
 
 
@@ -765,7 +769,7 @@ def _with(one: Node, other: Node, name: str) -> Node:
     """19.3.12: the place of a field, of the class that the source has there, or written as that is but for bounds. What
     its values have and no text says goes with them: what a string contains (19.3.15), the items of an enumeration, and
     the types that others tell for an open type."""
-    if one.parts is not None and one.cls is other.cls and other.parts is not None:
+    if one.parts is not None and one.cls is other.cls:
         if list(map(_written, one.parts)) == list(map(_written, other.parts)):
             return _copied(other, tuple(map(_field, one.parts, other.parts)), one)
     if not same_class(one, other):
@@ -773,7 +777,7 @@ def _with(one: Node, other: Node, name: str) -> Node:
     mine, own = ended(one), ended(other)
     if mine.kind is None:
         return other
-    kind = resolve(mine.kind)
+    kind = mine.kind
     if own.kind is not None:  # of the same name, and that has a type
         return other if own_tags(mine) == own_tags(own) else other.having(kind)
     if isinstance(kind, OpenType):
