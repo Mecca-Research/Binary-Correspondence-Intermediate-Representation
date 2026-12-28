@@ -7,7 +7,8 @@ the same class (17.1.7) where they lead to the same object, however long the cha
 A `Node` is a place in a structure: the class that stands there and what the place itself says, its bounds, its
 size, its components, a tag's number, the ASN.1 type whose values it has. `Node.beneath` replaces the class by what it
 stands for and keeps what the place says, which is the de-referencing of 13.2.10.7. Each node makes the
-one beneath it once, and a class its structure once, so that the structure of a recursive type is a finite graph."""
+one beneath it once, and a class its structure once, whose components are the same nodes wherever the class
+stands, so that the structure of a recursive type is a finite graph."""
 
 from __future__ import annotations
 
@@ -132,6 +133,11 @@ class Node:
             held = self._lazy[at] = held()
         return held
 
+    def _shared(self, at: int):
+        """The same for another node, which gets what this one has and makes none of its own."""
+        held = self._lazy[at]
+        return (lambda: self._asked(at)) if callable(held) else held
+
     @property
     def element(self) -> Node | None:
         """What a tag stands before."""
@@ -162,9 +168,9 @@ class Node:
             number=self.number,
             kind=self.kind,
             encoded_by=self.encoded_by,
-            element=self._lazy[0],
-            parts=self._lazy[1],
-            contents=self._lazy[2],
+            element=self._shared(0),
+            parts=self._shared(1),
+            contents=self._shared(2),
         )
 
     def leads(self, cls: Cls) -> Node | None:
@@ -200,14 +206,14 @@ def _placed(body: Node, use: Node) -> Node:
             number=use.number if body.number is None else body.number,
             kind=use.kind or body.kind,
             encoded_by=use.encoded_by or body.encoded_by,
-            element=use._lazy[0],
-            parts=use._lazy[1],
-            contents=use._lazy[2] or body._lazy[2],
+            element=use._shared(0),
+            parts=use._shared(1),
+            contents=use._shared(2) or body._shared(2),
         )
     if use.kind is None and use.size is None:
         return body
     return Node(
-        body.cls, size=use.size or body.size, kind=use.kind or body.kind, parts=body._lazy[1]
+        body.cls, size=use.size or body.size, kind=use.kind or body.kind, parts=body._shared(1)
     )
 
 

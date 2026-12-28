@@ -51,12 +51,14 @@ def self_delimiting(codes) -> bool:
 class Kind:
     """What a source or a result is: `integer`, `boolean`, `characterstring`, `bitstring`, `octetstring`, `character`
     or `bit`, or a composite of them (`many`). Of bitstrings, `size` is the number of bits of each where all have the
-    same, else 0; `codes` are all that there can be, where a list says them."""
+    same, else 0; `codes` are all that there can be, where a list says them. A composite of always as many elements has
+    their number in `count`."""
 
     name: str
     many: bool = False
     size: int = 0
     codes: tuple[str, ...] | None = field(default=None, repr=False)
+    count: int = 0
 
     def __str__(self) -> str:
         return f"a composite of {self.name}s" if self.many else f"a {self.name}"
@@ -295,6 +297,23 @@ class Chain:
             value = before
         return value
 
+    def reach(self, low: int, high: int) -> tuple[int, int]:
+        """The least and the greatest number that a chain of INT-TO-INT makes of those from `low` to `high`: each of its
+        steps keeps their order or turns it round, but for a mapping, whose results are looked through."""
+        for step in self.steps:
+            if step.op == "map":
+                results = [
+                    result
+                    for source, result in step.table
+                    if any(a <= high and b >= low for a, b in source)
+                ]
+            else:
+                results = [_FORWARD[step.op](n, step) for n in (low, high)]
+            if not results:
+                raise EcnError(f"a mapping has no result for a number from {low} to {high}")
+            low, high = min(results), max(results)
+        return low, high
+
 
 # --- a list of transforms for a source ---------------------------------------------------------------------------------
 
@@ -478,11 +497,14 @@ def chain(transforms: Sequence[Transform], source: Source, reversible: bool = Tr
                 raise EcnError(f"{t} does not take {kind} (X.692 24.2.4.1)")
             size = kind.size
             if op == "split-bits":
-                size, result = t.unit, replace(result, size=t.unit)
+                size = t.unit
+                result = replace(result, size=size, count=kind.size // size)
             elif op == "join-octets" and kind.size != 8:
                 raise EcnError(f"{t} takes elements of eight bits (X.692 24.19.1)")
             elif op == "join-bits" and not kind.size:
                 raise EcnError(f"{t} does not tell how many elements of no bits there are")
+            elif op == "join-bits":
+                result = replace(result, size=kind.count * size)
             steps.append(Step(op, size=size))
             kind = result
             continue
@@ -490,8 +512,9 @@ def chain(transforms: Sequence[Transform], source: Source, reversible: bool = Tr
         name = "bit" if t.name == "BIT-TO-BITS" and kind.many and kind.size == 1 else kind.name
         if name not in takes:
             raise EcnError(f"{t} does not take {kind} (X.692 24.2.4.1)")
-        many = kind.many
+        many, count = kind.many, kind.count
         step, kind, fits = prepare(t, source, kind, i == 0)
+        kind = replace(kind, count=count)
         if reversible and not fits:
             raise EcnError(f"{t} is not reversible, as it is to be here (X.692 24.2.8)")
         steps.append(replace(step, each=many))
