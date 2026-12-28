@@ -5,36 +5,33 @@ ASN.1. Like XER it is a text encoding and a poor fit for a digested artifact; un
 JSON is what the surrounding world actually reads, which is why the roadmap puts JER in the
 *selection candidate set* and keeps XER out of it.
 
-**ONE FINDING FIRST, because it changes what this module can honestly claim.**
-X.697 defines **no canonical variant**. §42.2 assigns exactly one object identifier —
-`{joint-iso-itu-t asn1(1) jer-encoding(7)}` — and there is no second name, no "CJER" clause,
-and no canonicalization annex. What the standard *does* have is encoder's options, several
-of them load-bearing:
+**X.697 DEFINES NO CANONICAL VARIANT**, which changes what this module can honestly claim.
+§42.2 assigns exactly one object identifier, {2 1 7}, and there is no second name, no "CJER"
+clause and no annex for one. What the standard does have is options of the sender, each of
+which every decoder reads (§6.3, §6.5):
 
-* §27.3.3 — "The components of the sequence value may be added to the encoding in any
-  order."
-* §30.3.3 — the same for the items of a set-of value.
-* §24.1 b) and §25.1 b) — a sender's option between two forms when a contents constraint is
-  present.
-* §25.3 and §24.2.1 — the hexadecimal digits are `0123456789abcdefABCDEF`, so case is free.
-* §7.6.3 — "The use of any of the escapes specified in ECMA-404, clause 9, is permitted in
-  any JSON string produced by these encoding rules."
-* §6.3 — "Alternative encodings are permitted … as encoder's options. Decoders that claim
-  conformance to JER shall support all JER encoding alternatives."
+* the order of a sequence's members (§27.3.3) and of a set-of's items (§30.2, §30.3.3);
+* an absent component left out, or a member that is `null` (§27.3.4), and of the `null`s at the
+  end of an array any number (§27.2.2);
+* two forms of a string that has a contents constraint (§24.1 b), §25.1 b));
+* the case of a hexadecimal digit (§24.2.1, §25.3), and line breaks in Base64 (§25.2);
+* the spelling of a number (§23.3, §23.4), of a time (§40), and of the arcs of an object
+  identifier, by number or by name (§32, §33);
+* any escape in any string (§7.6.3), and white space between the tokens.
 
 So a value has many legal JER encodings, and the repo's standing rule — *no encoding rule
 ships without a canonical variant on the emit path* — cannot be satisfied by citing X.697.
 `JerRules.CANONICAL` is therefore **BCIR's own profile, not a standardized one**, and it
 deliberately has **no object identifier**: inventing an arc under `jer-encoding(7)` would
 claim a registration that does not exist. A peer is told "JER, with the BCIR canonical
-profile", never "CJER" as though ITU-T had defined it. Every option the profile pins is
-listed on `JerRules` with the clause that left it open.
+profile", never "CJER" as though ITU-T had defined it. What the profile pins is listed on
+`JerRules`, with the clause that leaves it open.
 
 WHAT JER READS FROM A TYPE, and why that is the interesting contrast. PER's whole size
 advantage comes from §10.3's PER-visible constraints. JER's §7.2 list is far shorter, and
-§7.2.2 l) is the striking entry: **value and value range constraints on integer types are
-NOT JER-visible**. `INTEGER (0..255)` and plain `INTEGER` produce identical JSON. Only four
-things actually reach the encoder:
+§7.2.2 l) is the striking entry: no constraint on the values of an INTEGER is JER-visible, so
+that `INTEGER (0..255)` and plain `INTEGER` produce identical JSON. Only four things actually
+reach the encoder:
 
 * §7.2.1 a) — a non-extensible SIZE on a **bitstring** type, which chooses between the
   fixed-size string of §24.2 and the `{"value", "length"}` object of §24.3;
@@ -55,12 +52,11 @@ published. They are carried in a `JerInstructions` side table rather than on the
 because five rails share `schema.py` and only this one has instructions.
 
 `UNWRAPPED` is the interesting one. §31.2 drops the wrapping object, so nothing in the
-encoding says which alternative was chosen and, as its NOTE puts it, the form "relies on the
-decoder's ability to identify the alternative that was encoded by examining the JER encoding
-of the alternative". §19.2.2-§19.2.4 are precisely the conditions that make that possible —
-at most one alternative per JSON value kind, and object-producing alternatives separated by a
-mandatory member name. So the restrictions and the decoder are two halves of one mechanism,
-and `_json_kinds` computes both.
+encoding says which alternative was chosen: a decoder has to see that from the JSON value
+alone. §19.2.2-§19.2.4 are precisely the conditions that make that possible — at most one
+alternative per JSON value kind, and object-producing alternatives separated by a mandatory
+member name. So the restrictions and the decoder are two halves of one mechanism, and
+`_json_kinds` computes both.
 
 What is NOT built is the *assignment syntax*: the type prefixes of clause 10 and the JER
 encoding control section of clause 11, which are X.680 surface (§31.3 and clause 54 there).
@@ -74,13 +70,16 @@ from __future__ import annotations
 import base64 as _base64
 import contextvars
 import json
+import os.path
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
+from itertools import repeat
 
-from .codec import NULL, require_null
+from .arcs import xml_arcs
+from .codec import NULL, Oid, RelativeOid, require_null
 from .constraints import real_seen
 from .pdv import refuse_pdv
 from .schema import (
@@ -125,13 +124,11 @@ from .values import (
     base10_value,
     binary64,
     canonical_time,
-    clear_padding,
     decimal_integer,
     dotted_arcs,
     encode_generalizedtime,
     encode_utctime,
     integer_text,
-    is_number_form,
     oid_violation,
     padding_set,
     real_key,
@@ -152,22 +149,29 @@ class JerRules(Enum):
     canonical variant (see the module docstring), so this name is local and carries no
     object identifier. It pins exactly the encoder's options the standard leaves open:
 
-    * member order for a sequence or set is **definition order** (§27.3.3 allows any);
-    * set-of items are sorted by their own encoding (§30.3.3 allows any);
+    * member order for a sequence or set is **definition order** (§27.3.3 allows any), and what a
+      later version of the type adds comes where its encoder has it (`insertion_point`);
+    * set-of items are sorted by their own encoding (§30.2 and §30.3.3 allow any);
     * a component holding its DEFAULT is **omitted** — X.697 states no rule either way, so
       this follows X.690 §11.5 and COER rather than CXER §9.5, because JER earns its place
       in the candidate set on size;
+    * an absent component is left out (§27.3.4 allows `null`), and so is every `null` at the end
+      of an array (§27.2.2 allows any number of them there);
+    * a string with a JER-visible contents constraint is what it contains (§24.1 b) and §25.1 b)
+      allow its octets);
     * a REAL is the shortest number that reads back to it (§23.3 and §23.4 ask for a JSON number
       denoting the value, and a value has many): `repr`'s for a base-2 value, a binary64 here, and
       a base-10 value's own digits, with no trailing 0;
     * a UTCTime, a GeneralizedTime and a DURATION are spelt as X.690 §11.7, §11.8 and §11.9.1 have
       DER spell them (§40 takes any value notation);
-    * hexadecimal digits are upper-case (§24.2.1/§25.3 permit either case);
+    * the arcs of an object identifier are numbers (§32 and §33 allow names);
+    * hexadecimal digits are upper-case (§24.2.1/§25.3 permit either case), and Base64 is one line
+      (§25.2 allows line breaks);
     * no insignificant white-space anywhere;
     * only the escapes ECMA-404 requires, never a gratuitous `\\uXXXX` (§7.6.3 permits any).
 
-    A `CANONICAL` decode is *stricter*, not different: it refuses the alternatives it would
-    not emit, so what BCIR digests is what BCIR would have produced.
+    A `CANONICAL` decode is *stricter*, not different: it refuses every document that is not what
+    the encoder writes for the value in it, so what BCIR digests is what BCIR would have produced.
     """
 
     BASIC = 0
@@ -191,9 +195,8 @@ def apply_name_keyword(identifier: str, keyword: NameKeyword) -> str:
     """§16.1.5.1-§16.1.5.5 — the five case operations, exactly as written.
 
     Each clause is narrower than its name suggests and the differences matter.
-    `UPPERCASED` touches "all characters of the identifier that are lower-case letters …
-    Other characters are unchanged", so it leaves hyphens and digits alone, while
-    `UPPERCAMELCASED` removes hyphens. `CAPITALIZED` changes exactly one character.
+    `UPPERCASED` raises the lower-case letters and nothing else, so it leaves hyphens and digits
+    alone, while `UPPERCAMELCASED` removes hyphens. `CAPITALIZED` changes exactly one character.
     """
     if keyword is NameKeyword.CAPITALIZED:  # §16.1.5.1
         return identifier[:1].upper() + identifier[1:]
@@ -482,11 +485,25 @@ class _Opts:
 
     rules: JerRules = JerRules.CANONICAL
     instructions: JerInstructions | None = None
-    #: The members a decode passed over, additions a newer version of a type named: the JSON
-    #: object of each, and its name there.
-    unknown: list = field(default_factory=list, compare=False)
-    #: The JSON array of each SET OF a decode read, or the object §30.3 makes of one.
-    sets: list = field(default_factory=list, compare=False)
+    #: Of a CANONICAL decode, and of the text that its document is held to (`_hold_spelling`).
+    read: "_Read | None" = field(default=None, compare=False)
+
+
+class _Read:
+    """What a decoder knows of a document beside the value, for the one canonical text of that."""
+
+    __slots__ = ("inside", "later", "refused")
+
+    def __init__(self) -> None:
+        #: The type and the value of what each open type and each string with a contents constraint
+        #: holds, and the JSON value that is its encoding, by the JSON value there and the type around
+        #: it (`id`). The value model has DER's octets in both, and those a SET OF's items in another
+        #: order than the document.
+        self.inside: dict[tuple[int, int], tuple[Asn1Type, object, object]] = {}
+        #: How many members and elements were written that a later version of their type names.
+        self.later = 0
+        #: Why each value of the document is refused that CANONICAL-JER does not write (`_or_mark`).
+        self.refused: list[Asn1Error] = []
 
 
 #: §23.2 Table 2 — the four real values that are JSON strings rather than numbers.
@@ -510,8 +527,8 @@ _TEXT_STRINGS = frozenset(
     }
 )
 
-#: §38.2 — the remaining restricted string types, "encoded as if it were an octetstring
-#: value consisting of the octets specified in Rec. ITU-T X.690, 8.23.5", i.e. as hex.
+#: §38.2 — the remaining restricted string types: the hexadecimal digits of the octets that X.690
+#: 8.23.5 has for a value.
 _OCTET_STRINGS = frozenset(
     {
         Universal.TELETEX_STRING,
@@ -588,7 +605,7 @@ def _string(value: str) -> str:
 
 
 def _integer(value: int, where: str) -> str:
-    """§21 — "a JSON number denoting the value, with no fractional part and no exponent"."""
+    """§21 — a JSON number that has no fraction and no exponent."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise Asn1Error(f"{where}: expected int, got {type(value).__name__}")
     # A Python int in decimal never has a leading zero, a "+", or "-0", which is exactly
@@ -608,27 +625,47 @@ _UNBUILT = "no JER encoding of {} here: X.697 defines it, and this rail does not
 # --- encoding ----------------------------------------------------------------------------
 
 
-def _encode(kind: Asn1Type, value, opts: "_Opts") -> str:
+def _encode(kind: Asn1Type, value, opts: "_Opts", node=None) -> str:
+    """The JSON text of `value`. Where a document is held to its canonical text (`opts.read`), `node` is
+    the JSON value there that `value` was read from, and what of it only a later version of its type
+    names is written as it came."""
     if isinstance(kind, Primitive):
-        return _encode_primitive(kind, value, opts)
+        if opts.read is None:
+            return _encode_primitive(kind, value, opts)
+        return _or_mark(opts.read, _encode_primitive, kind, value, opts, node)
     if isinstance(kind, (Sequence, Set)):
         refuse_pdv(kind, _UNBUILT)
-        return _encode_components(kind, value, opts)
+        return _encode_components(kind, value, opts, node)
     if isinstance(kind, SequenceOf):
-        return _encode_list(kind, value, opts, sort=False)
+        return _encode_list(kind, value, opts, node, sort=False)
     if isinstance(kind, SetOf):
         # §30.2: "in any order". CANONICAL sorts so one abstract value has one encoding.
-        return _encode_list(kind, value, opts, sort=opts.rules is JerRules.CANONICAL)
+        return _encode_list(kind, value, opts, node, sort=opts.rules is JerRules.CANONICAL)
     if isinstance(kind, Choice):
-        return _encode_choice(kind, value, opts)
+        return _encode_choice(kind, value, opts, node)
     if isinstance(kind, OpenType):
-        return _encode_open_type(kind, value, opts)
+        return _encode_open_type(kind, value, opts, node)
     if isinstance(kind, Reference):  # a recursive definition: the shared resolve and bound
-        return through("JER", kind, _encode, kind.resolved(), value, opts)
+        return through("JER", kind, _encode, kind.resolved(), value, opts, node)
     raise Asn1Error(f"JER: no encoding for schema type {type(kind).__name__}")
 
 
-def _encode_primitive(kind: Primitive, value, opts: "_Opts") -> str:
+def _or_mark(read: _Read, write, *args) -> str:
+    """The text that `write` gives of a value in a document. One that it refuses is the document's fault
+    at that place: a mark stands there, which is in no JSON text (each control character in one is
+    escaped), so that the two differ there at the latest. What a string contains has none, since its
+    value is DER's octets, and what has those has a canonical text."""
+    try:
+        return write(*args)
+    except Asn1Error as error:
+        read.refused.append(error)
+        return f"{_MARK}{len(read.refused) - 1}{_MARK}"
+
+
+_MARK = "\0"
+
+
+def _encode_primitive(kind: Primitive, value, opts: "_Opts", node=None) -> str:
     universal = kind.universal
 
     if universal == Universal.BOOLEAN:  # §20
@@ -652,10 +689,10 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts") -> str:
         return "null"
 
     if universal == Universal.BIT_STRING:  # §24
-        return _encode_bitstring(kind, value, opts)
+        return _encode_bitstring(kind, value, opts, node)
 
     if universal == Universal.OCTET_STRING:  # §25
-        return _encode_octetstring(kind, value, opts)
+        return _encode_octetstring(kind, value, opts, node)
 
     if universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
         return _string(_oid_text(kind, value))  # §32, §33
@@ -664,10 +701,7 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts") -> str:
         return _string(_held_text(kind, value))
 
     if universal in _OCTET_STRINGS:  # §38.2
-        # "the octets specified in Rec. ITU-T X.690, 8.23.5": the octets BER and DER carry for
-        # this value, so one codec (`values.encode_string`) -- this rail used UTF-8 where the
-        # DER rail writes Latin-1 for TeletexString, two octet strings for one value, and read
-        # the hex back as bytes where every other rule reads a str (IF-3's differential).
+        # The octets BER and DER carry for this value, so one codec (`values.encode_string`).
         from .values import encode_string
 
         if not isinstance(value, str):
@@ -710,7 +744,7 @@ _X690_SPELT = {
 
 
 def _enumeration_identifier(kind: Primitive, value) -> str:
-    """§22.2 — the JSON string denotes "the identifier of the chosen enumeration item"."""
+    """§22.2 — the identifier of the item that the JSON string names."""
     items = kind.enum_items()
     if not items:
         raise Asn1Error(
@@ -722,6 +756,8 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
         if value not in {name for name, _n in items}:
             raise Asn1Error(f"{kind.name}: {value!r} is not an enumeration identifier")
         return value
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise Asn1Error(f"{kind.name}: expected int or str, got {type(value).__name__}")
     for name, number in items:
         if number == value:
             return name
@@ -792,19 +828,28 @@ def _containing(inner: str) -> str:
     return "{" + _string("containing") + ":" + inner + "}"
 
 
-def _encode_bitstring(kind: Primitive, value, opts: "_Opts") -> str:
+def _encode_contained(kind: Primitive, value, opts: "_Opts", node) -> str:
+    """The JSON text of what a string with a JER-visible contents constraint contains (§7.2.1 e)."""
+    found = opts.read and opts.read.inside.get((id(node), id(kind)))
+    if found:
+        of, inside, at = found
+        return _encode(of, inside, opts, at)
+    return _encode(kind.contains, contained_value(kind, value), opts)
+
+
+def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
     """§24. The one place a SIZE constraint reaches a JER encoder (§7.2.1 a))."""
     low, high = _bitstring_size(kind)
-    if own_contents(kind):  # §7.2.1 e)
-        inner = _encode(kind.contains, contained_value(kind, value), opts)
+    if own_contents(kind):
+        inner = _encode_contained(kind, value, opts, node)
         if _has_containing(kind, opts):  # §24.1 b), after a)
             return _containing(inner)
         value = BitString(inner.encode("utf-8"), 0)  # its bits are that encoding (X.682 11.4)
     value = string_octets(kind, value, BER)
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
-    if padding_set(value):  # it wrote the bit into its hex: a second spelling under CJER
-        raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24, X.690 11.2.1)")
+    if padding_set(value):
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24.2.1)")
     value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
     if low is not None and low == high:  # §24.1 a) -> §24.2
         if value.bit_length != low:
@@ -842,10 +887,10 @@ def _bitstring_size(kind: Primitive) -> tuple[int | None, int | None]:
     return (low, high)
 
 
-def _encode_octetstring(kind: Primitive, value, opts: "_Opts") -> str:
+def _encode_octetstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
     """§25. Note what is absent: no SIZE is consulted, because §7.2.2 h) excludes it."""
-    if own_contents(kind):  # §7.2.1 e)
-        inner = _encode(kind.contains, contained_value(kind, value), opts)
+    if own_contents(kind):
+        inner = _encode_contained(kind, value, opts, node)
         if _has_containing(kind, opts):  # §25.1 b), after a)
             return _containing(inner)
         value = inner.encode("utf-8")  # its octets are that encoding (X.682 11.4)
@@ -853,8 +898,8 @@ def _encode_octetstring(kind: Primitive, value, opts: "_Opts") -> str:
     if not isinstance(value, (bytes, bytearray)):
         raise Asn1Error(f"{kind.name}: expected bytes, got {type(value).__name__}")
     if _instruction(opts, kind, Base64) is not None:  # §25.1 a) -> §25.2
-        # RFC 2045 §6.8, "except that the 76-character limit does not apply", which is why
-        # `b64encode` is right and `encodebytes` (which folds at 76) is not.
+        # RFC 2045 §6.8, but with no limit of 76 characters to a line: `b64encode`, and not
+        # `encodebytes`, which folds there.
         return _string(_base64.b64encode(bytes(value)).decode("ascii"))
     return _string(_hex(bytes(value)))  # §25.3
 
@@ -878,17 +923,10 @@ def _hold_arcs(kind: Primitive, arcs: tuple) -> None:
         raise Asn1Error(f"{kind.name}: {problem}")
 
 
-def _encode_components(kind, value, opts: "_Opts") -> str:
-    """§27.3 for a sequence, and §29 for a set — "encoded as if the type had been declared
-    a sequence type".
-
-    §29's NOTE is worth keeping in view: "The object-based encoding is always used for a set
-    value because a set type is not allowed to have a final ARRAY encoding instruction."
-    §14.2 restricts ARRAY to a sequence type, so the branch below cannot fire for a set.
-    """
+def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
+    """§27 for a sequence, and §29 for a set, which has no ARRAY (§14.2) and is encoded as a
+    sequence is."""
     value = placed(kind, require_components(kind, value), TEXT)
-    if _instruction(opts, kind, Array) is not None:
-        return _encode_array(kind, value, opts)  # §27.1 -> §27.2
     components = _flatten(kind.components)
     unknown = unknown_components(components, value)
     if unknown:
@@ -896,20 +934,43 @@ def _encode_components(kind, value, opts: "_Opts") -> str:
     violation = additions_violation(kind, value)
     if violation:
         raise Asn1Error(violation)
+    if _instruction(opts, kind, Array) is not None:
+        return _encode_array(kind, value, opts, node)  # §27.1 -> §27.2
+    there = {} if node is None else dict(node.members)
     members: list[str] = []
-    for comp in components:
-        if comp.name in value:
-            item = value[comp.name]
-            # X.697 states no rule for a DEFAULT-valued component. The canonical profile
-            # omits it -- see `JerRules` -- which is the X.690 §11.5 answer, not CXER's.
-            if holds_default(comp, item) and opts.rules is JerRules.CANONICAL:
-                continue
-        elif comp.has_default or comp.optional:
-            continue
-        else:
-            raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
-        members.append(_string(_member_name(opts, comp)) + ":" + _encode(comp.type, item, opts))
+    at = 0  # where among the members those of a later version come
+    for index, comp in enumerate(components):
+        name = _member_name(opts, comp)
+        text = _component_text(kind, comp, value, opts, there.pop(name, None))
+        if text is not None:
+            members.append(f"{_string(name)}:{text}")
+        if index < insertion_point(kind):
+            at = len(members)
+    if there:  # what this version does not name
+        opts.read.later += len(there)
+        members[at:at] = [
+            _or_mark(opts.read, lambda n, item: f"{_string(n)}:{_written(item)}", *member)
+            for member in there.items()
+        ]
     return "{" + ",".join(members) + "}"
+
+
+def _component_text(kind, comp: Component, value: dict, opts: "_Opts", node) -> str | None:
+    """The JSON text of one component of `value`, None for one that is left out: absent, or, in the
+    canonical profile, at its DEFAULT. X.697 has no rule for that, and the profile follows X.690 §11.5
+    (`JerRules`). A value that is its DEFAULT but for what a later version of its type names is another
+    value to that version, and is written."""
+    if comp.name not in value:
+        if comp.optional or comp.has_default:
+            return None
+        raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
+    item = value[comp.name]
+    left_out = opts.rules is JerRules.CANONICAL and holds_default(comp, item)
+    if left_out and node is None:  # JSON's null, which has nothing in it, or no JSON value
+        return None
+    later = opts.read and opts.read.later
+    text = _encode(comp.type, item, opts, node)
+    return None if left_out and opts.read.later == later else text
 
 
 def _member_name(opts: "_Opts", comp: Component) -> str:
@@ -923,51 +984,52 @@ def _member_name(opts: "_Opts", comp: Component) -> str:
     return instruction.applied(comp.name) if instruction else comp.name
 
 
-def _encode_array(kind, value, opts: "_Opts") -> str:
+def _array_order(kind) -> list[Component]:
+    """§27.2.1's order of a sequence's components: the extension root as written, on both sides of the
+    additions, and then the additions, a version bracket's members among them."""
+    return sorted(_flatten(kind.components), key=lambda comp: comp.extension)
+
+
+def _encode_array(kind, value, opts: "_Opts", node=None) -> str:
     """§27.2 — a JSON array with one element per component, positional rather than named.
 
-    §27.2.1 puts the extension root first "in textual order", then each extension addition.
     A component absent from the value is the JSON token `null`, which is why §14.2 forbids
     an optional component that could *itself* produce `null`: the two would be
-    indistinguishable, and the array has no names to tell them apart.
+    indistinguishable, and the array has no names to tell them apart. The elements that a later
+    version of the type added come last.
     """
-    violation = additions_violation(kind, value)
-    if violation:
-        raise Asn1Error(violation)
-    components = _flatten(kind.components)
-    root = [comp for comp in components if not comp.extension]
-    additions = [comp for comp in components if comp.extension]
+    ordered = _array_order(kind)
+    there = [] if node is None else node
     elements: list[str] = []
-    canonical = opts.rules is JerRules.CANONICAL
-    for comp in root + additions:
-        if comp.name in value and not (canonical and holds_default(comp, value[comp.name])):
-            elements.append(_encode(comp.type, value[comp.name], opts))
-        elif comp.optional or comp.has_default:
-            elements.append("null")
-        else:
-            raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
-    if canonical:
-        # §27.2.2: "Any number of instances of the JSON token null may be omitted from the
-        # end of the JSON array, as a sender's option." The canonical profile omits them
-        # all, since it omits a DEFAULT-valued component for the same reason.
+    for at, comp in enumerate(ordered):
+        text = _component_text(kind, comp, value, opts, there[at] if at < len(there) else None)
+        elements.append("null" if text is None else text)
+    for item in there[len(ordered) :]:
+        opts.read.later += item is not None
+        elements.append(_or_mark(opts.read, _written, item))
+    if opts.rules is JerRules.CANONICAL:
+        # §27.2.2: a sender may leave any number of `null`s out at the end. The canonical profile
+        # leaves out each, a mandatory NULL's too, as it leaves out a component at its DEFAULT.
         while elements and elements[-1] == "null":
             elements.pop()
     return "[" + ",".join(elements) + "]"
 
 
-def _encode_list(kind, value, opts: "_Opts", *, sort: bool) -> str:
+def _encode_list(kind, value, opts: "_Opts", node=None, *, sort: bool) -> str:
     """§28 for a sequence-of (order preserved) and §30.2 for a set-of (order free)."""
     require_items(kind, value)
     if isinstance(kind, SetOf) and _instruction(opts, kind, ObjectAs) is not None:
-        return _encode_object_map(kind, value, opts)  # §30.1 -> §30.3
-    items = [_encode(kind.element, item, opts) for item in value]
+        return _encode_object_map(kind, value, opts, node)  # §30.1 -> §30.3
+    there = repeat(None) if node is None else node
+    items = [_encode(kind.element, item, opts, at) for item, at in zip(value, there)]
     if sort:
         items.sort()
     return "[" + ",".join(items) + "]"
 
 
-def _encode_object_map(kind: SetOf, value, opts: "_Opts") -> str:
-    """§30.3 — a set-of of two-component sequences as a JSON object, i.e. a map.
+def _encode_object_map(kind: SetOf, value, opts: "_Opts", node=None) -> str:
+    """§30.3 — a set-of of two-component sequences as a JSON object, i.e. a map: one member for each
+    item, so that a key two items have is a name two members have.
 
     §30.3.2 a): the member NAME is the JER encoding of the first component's value, and
     §17.2 is what makes that legal — the first component is restricted to a string type or
@@ -975,29 +1037,27 @@ def _encode_object_map(kind: SetOf, value, opts: "_Opts") -> str:
     nothing else as a member name. So the quotation marks are already there and the encoded
     key is spliced in whole rather than re-quoted.
     """
-    key_comp, value_comp = _flatten(kind.element.components)
+    of = resolve(kind.element)
+    both = _flatten(of.components)
+    there = repeat((None, None)) if node is None else node.members
     members: list[str] = []
-    for item in value:
-        if not isinstance(item, dict):
-            raise Asn1Error(f"{kind.name}: expected a dict per item, got {type(item).__name__}")
-        item = placed(kind.element, item, TEXT)
-        for comp in (key_comp, value_comp):
+    for item, pair in zip(value, there):
+        item = placed(of, require_components(of, item), TEXT)
+        unknown = unknown_components(both, item)
+        if unknown:
+            raise Asn1Error(f"{of.name}: unknown component(s) {unknown}")
+        for comp in both:
             if comp.name not in item:
-                raise Asn1Error(
-                    f"{kind.name}: 17.2 forbids either component being OPTIONAL, so "
-                    f"{comp.name!r} must be present in every item"
-                )
+                raise Asn1Error(f"{of.name}: component {comp.name!r} is mandatory")
         members.append(
-            _encode(key_comp.type, item[key_comp.name], opts)
-            + ":"
-            + _encode(value_comp.type, item[value_comp.name], opts)
+            ":".join(_encode(comp.type, item[comp.name], opts, at) for comp, at in zip(both, pair))
         )
     if opts.rules is JerRules.CANONICAL:
         members.sort()  # §30.3.3 leaves order free
     return "{" + ",".join(members) + "}"
 
 
-def _encode_choice(kind: Choice, value, opts: "_Opts") -> str:
+def _encode_choice(kind: Choice, value, opts: "_Opts", node=None) -> str:
     """§31.3 — a JSON object with exactly one member, named for the chosen alternative."""
     if not (isinstance(value, tuple) and len(value) == 2):
         raise Asn1Error(
@@ -1006,24 +1066,32 @@ def _encode_choice(kind: Choice, value, opts: "_Opts") -> str:
     chosen, payload = value
     for alt in _flatten(kind.alternatives):
         if alt.name == chosen:
-            inner = _encode(alt.type, payload, opts)
             if _instruction(opts, kind, Unwrapped) is not None:
-                # §31.2: "the encoding of the chosen alternative", with the left brace, the
-                # name, the colon and the right brace all omitted. Nothing in the octets
-                # says which alternative it was -- see `_decode_choice`.
-                return inner
-            return "{" + _string(_member_name(opts, alt)) + ":" + inner + "}"
+                # §31.2: the encoding of the alternative and nothing that names it (`_decode_unwrapped`).
+                return _encode(alt.type, payload, opts, node)
+            if node is not None:
+                ((_name, node),) = node.members
+            return (
+                "{"
+                + _string(_member_name(opts, alt))
+                + ":"
+                + _encode(alt.type, payload, opts, node)
+                + "}"
+            )
     raise Asn1Error(f"{kind.name}: {chosen!r} is not an alternative")
 
 
-def _encode_open_type(kind: OpenType, value, opts: "_Opts") -> str:
-    """§41 — "The encoding of an open type value shall be the encoding of the value of the
-    contained type."
+def _encode_open_type(kind: OpenType, value, opts: "_Opts", node=None) -> str:
+    """§41 — the encoding of the value that the open type holds.
 
     JER offers no hexadecimal fallback the way XER's §8.5 does, so an open type is
     encodable exactly when its X.682 §10.19 table resolves it. Refusing otherwise is the
     only honest option: there is no spelling for "some octets whose type I do not know".
     """
+    found = opts.read and opts.read.inside.get((id(node), id(kind)))
+    if found:
+        of, inside, at = found
+        return _encode(of, inside, opts, at)
     typed = typed_value(kind, value)
     if typed is None:
         raise _no_type(kind)
@@ -1047,9 +1115,8 @@ def encode_jer(
 ) -> bytes:
     """Encode `value` as a complete JER encoding of `kind` (§7.6.2).
 
-    The result is UTF-8 octets: §7.6.2 says the JSON tokens "shall be encoded in UTF-8 into
-    an octet string, which is the complete encoding of the abstract value of the outermost
-    type" — the encoding is the octets, not the character string.
+    The result is octets, the JSON text in UTF-8: those are the complete encoding of a value
+    (§7.6.2), not the character string.
     """
     return _encode(kind, value, _Opts(rules, instructions)).encode("utf-8")
 
@@ -1080,18 +1147,30 @@ class _Raw:
         return self.text
 
 
-def _pairs(pairs):
-    """ECMA-404 permits duplicate member names; a rail that digests what it decodes cannot.
+class _Object:
+    """A JSON object as its text has it: the members in their order, a repeated name among them, as
+    ECMA-404 permits. A map has one member for each item of its SET OF (§30.3.1), so that two items
+    of one key repeat a name; everywhere else `_members` refuses it."""
+
+    __slots__ = ("members",)
+
+    def __init__(self, members: list) -> None:
+        self.members = members
+
+
+def _members(node, kind, clause: str) -> dict:
+    """The members of a JSON object that names each of them once.
 
     `json`'s default keeps the last occurrence silently, which would let a peer hide one
     value behind another in an encoding that hashes differently but decodes identically.
     """
-    seen = set()
-    for name, _value in pairs:
-        if name in seen:
-            raise Asn1Error(f"JER: member {name!r} appears more than once in one object")
-        seen.add(name)
-    return dict(pairs)
+    members = _want(node, _Object, kind, "a JSON object", clause).members
+    named = dict(members)
+    if len(named) != len(members):
+        names = [name for name, _item in members]
+        twice = next(name for name in named if names.count(name) > 1)
+        raise Asn1Error(f"JER: member {twice!r} appears more than once in one object")
+    return named
 
 
 def _constant(name: str):
@@ -1107,22 +1186,6 @@ def _constant(name: str):
     )
 
 
-#: A JSON string as it is written, quotes included.
-_STRING_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"', re.S)
-
-
-def _hold_canonical(text: str) -> None:
-    """Refuse the two spellings of a JSON text its parser leaves no trace of, white space between
-    tokens and an escape a string does not need: the canonical profile writes neither. `text` is
-    known to be JSON."""
-    outside = _STRING_TOKEN.sub("", text)
-    if any(space in outside for space in " \t\n\r"):
-        raise Asn1Error("JER: CANONICAL-JER writes no white space between tokens")
-    for token in _STRING_TOKEN.findall(text):
-        if "\\" in token and _string(json.loads(token)) != token:
-            raise Asn1Error(f"JER: CANONICAL-JER escapes only what JSON must, unlike {token:.80}")
-
-
 def _parse(text: str):
     try:
         return json.loads(
@@ -1130,7 +1193,7 @@ def _parse(text: str):
             parse_int=_Raw,
             parse_float=_Raw,
             parse_constant=_constant,
-            object_pairs_hook=_pairs,
+            object_pairs_hook=_Object,
         )
     except json.JSONDecodeError as error:
         raise Asn1Error(f"JER: not a JSON text (ECMA-404): {error}") from None
@@ -1188,44 +1251,43 @@ def _decode_integer(node, kind) -> int:
     text = _want(node, _Raw, kind, "a JSON number", "21").text
     if "." in text or "e" in text or "E" in text:
         raise Asn1Error(
-            f'{kind.name}: 21 requires an integer to be a JSON number "with no '
-            f'fractional part and no exponent"; got {text}'
+            f"{kind.name}: 21 requires an integer to be a JSON number with no fractional part "
+            f"and no exponent; got {text}"
         )
     return decimal_integer(text)
 
 
-def _decode_real(node, kind: Primitive, opts: "_Opts") -> float | Decimal:
+def _decode_real(node, kind: Primitive) -> float | Decimal:
     """§23: Table 2's strings, §23.3's number for a base-2 value and §23.4's object for a base-10
-    one, or a number alone where every number of the type is of one base. CANONICAL reads the one
-    spelling of each it writes (`JerRules`)."""
+    one, or a number alone where every number of the type is of one base."""
     only = _one_base(kind)
     if isinstance(node, str):
         if node not in _SPECIAL_REALS:
             raise Asn1Error(f"{kind.name}: {node!r} is not one of Table 2's special real values")
         return _SPECIAL_REALS[node]
-    if isinstance(node, dict):  # §23.4
+    if isinstance(node, _Object):  # §23.4
         if only:
             raise Asn1Error(
                 f"{kind.name}: 23.4's object tells a base-10 value from a base-2 one, and every "
                 f"number of this type is base {only}: it is a JSON number (23.3)"
             )
-        if list(node) != ["base10Value"]:
+        members = _members(node, kind, "23.4")
+        if list(members) != ["base10Value"]:
             raise Asn1Error(
                 f"{kind.name}: 23.4 gives a real object exactly one member named "
-                f'"base10Value"; got {sorted(node)}'
+                f'"base10Value"; got {sorted(members)}'
             )
-        written = _want(node["base10Value"], _Raw, kind, "a JSON number", "23.4").text
+        written = _want(members["base10Value"], _Raw, kind, "a JSON number", "23.4").text
         value = base10_value(written)
-        written = f'{{"base10Value":{written}}}'
-    else:
-        written = _want(node, _Raw, kind, "a JSON number", "23.3").text
-        value = base10_value(written) if only == 10 else binary64(written)
-    if opts.rules is JerRules.CANONICAL and written != _encode_real(kind, value):
-        raise Asn1Error(
-            f"{kind.name}: CANONICAL-JER writes the REAL {written:.80} as "
-            f"{_encode_real(kind, value):.80}"
-        )
-    return value
+        if not value:
+            raise Asn1Error(
+                f"{kind.name}: 23.1.2 encodes 0 as a JSON number, whatever the base, and no zero "
+                f"as an object"
+            )
+        return value
+    written = _want(node, _Raw, kind, "a JSON number", "23.3").text
+    # A JSON number is no minus zero, which Table 2 writes as a string: `-0` denotes 0.
+    return (base10_value(written) if only == 10 else binary64(written)) or 0.0
 
 
 def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
@@ -1251,7 +1313,7 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         raise Asn1Error(f"{kind.name}: {name!r} is not an enumeration identifier")
 
     if universal == Universal.REAL:  # §23
-        return _decode_real(node, kind, opts)
+        return _decode_real(node, kind)
 
     if universal == Universal.NULL:  # §26
         if node is not None:
@@ -1266,25 +1328,13 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
     if universal == Universal.OCTET_STRING:  # §25
         return _decode_octetstring(node, kind, opts)
 
-    if universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-        text = _want(node, str, kind, "a JSON string", "32")
-        parts = text.split(".")
-        # §32 borrows X.680 §12.26's arc production: DIGIT ZERO..DIGIT NINE, and no leading
-        # zero unless the arc is a single digit. `str.isdigit()` is Unicode-aware and knows
-        # nothing about leading zeros, so `"1.2.\u0668\u0664\u0660"` and `"1.2.0840"` both
-        # decoded to (1, 2, 840). A JER document is UTF-8 by design, so unlike the
-        # octet-based rails nothing upstream had already restricted this to ASCII.
-        if not text or any(not is_number_form(part) for part in parts):
-            raise Asn1Error(
-                f"{kind.name}: {text!r} is not an XMLObjectIdentifierValue; every arc is "
-                f"DIGIT ZERO..DIGIT NINE with no leading zero (32, X.680 12.26)"
-            )
-        # An `Oid` or `RelativeOid`, the value model's on every rail (see per.py's decoder).
-        from .codec import Oid, RelativeOid
-
-        arcs = tuple(map(decimal_integer, parts))
+    if universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):  # §32, §33
+        relative = universal == Universal.RELATIVE_OID
+        text = _want(node, str, kind, "a JSON string", "33" if relative else "32")
+        arcs = xml_arcs(kind.name, text, relative=relative)
         _hold_arcs(kind, arcs)
-        return Oid(arcs) if universal == Universal.OBJECT_IDENTIFIER else RelativeOid(arcs)
+        # An `Oid` or `RelativeOid`, the value model's on every rail (see per.py's decoder).
+        return RelativeOid(arcs) if relative else Oid(arcs)
 
     if universal in _TEXT_STRINGS:  # §38.1
         return _held_text(kind, _want(node, str, kind, "a JSON string", "38.1"))
@@ -1297,39 +1347,63 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         )
 
     if universal in _TIME_STRINGS:  # §40
-        text = _want(node, str, kind, "a JSON string", "40")
-        value = _time_text(kind, text, opts.rules)
-        if opts.rules is JerRules.CANONICAL and text != value:
-            raise Asn1Error(
-                f"{kind.name}: CANONICAL-JER writes {text!r:.80} as {value!r:.80} (X.690 11.9.1)"
-            )
-        return value
+        return _time_text(kind, _want(node, str, kind, "a JSON string", "40"), JerRules.BASIC)
 
     raise Asn1Error(f"JER: no decoding for UNIVERSAL {int(universal)} in this rail")
 
 
+_HEXADECIMAL = re.compile("(?:[0-9A-Fa-f]{2})*")
+
+
 def _unhex(text: str, kind) -> bytes:
-    if len(text) % 2:
+    """§24.2.1, §25.3: pairs of hexadecimal digits and nothing else (`bytes.fromhex` passes over white
+    space)."""
+    if not _HEXADECIMAL.fullmatch(text):
         raise Asn1Error(
-            f"{kind.name}: a hexadecimal JSON string has an even number of digits "
-            f"(25.3); got {len(text)}"
+            f"{kind.name}: {text!r:.80} is not an even number of hexadecimal digits "
+            f"({'24.2.1' if kind.universal == Universal.BIT_STRING else '25.3'})"
         )
+    return bytes.fromhex(text)
+
+
+def _unbase64(text: str, kind) -> bytes:
+    """§25.2: RFC 2045 §6.8's encoding, whose lines may be of any length here, so that a sender may
+    break them anywhere: a carriage return and a line feed are passed over. That RFC lets a decoder
+    refuse any other character that is none of its 65, and this one does. The bits after the last
+    octet are zero."""
+    whole = text.replace("\r", "").replace("\n", "")
     try:
-        return bytes.fromhex(text)
-    except ValueError:
-        raise Asn1Error(f"{kind.name}: {text!r} is not hexadecimal (25.3)") from None
+        octets = _base64.b64decode(whole)
+    except ValueError:  # of a wrong length, or a character outside ASCII
+        octets = None
+    if octets is None or _base64.b64encode(octets) != whole.encode():
+        raise Asn1Error(f"{kind.name}: {text!r:.80} is not Base64 (25.2, RFC 2045 6.8)")
+    return octets
 
 
-def _decode_contents(node, kind: Primitive, opts: "_Opts"):
-    """What a string with a JER-visible contents constraint contains, from the JSON value that is its
-    encoding: the member `containing` of §24.4 and §25.4 has it as it is, and the octets of the other
-    forms are its text (X.682 11.4).
+def _decode_contents(node, kind: Primitive, opts: "_Opts", inner):
+    """What the string that `node` is contains, from the JSON value `inner` that is its encoding: the
+    member `containing` of §24.4 and §25.4 has it as it is, and the octets of the other forms are its
+    text (X.682 11.4).
 
     The model holds such a value as the contained value's octets, so decoding the JSON form
     means re-encoding what it denotes. Sound because those octets are canonical (DER) by
     construction, and the JSON -- not some earlier octet string -- is what the peer sent.
     """
-    return from_contents(kind, lambda contained: _decode(node, contained, opts))
+    return from_contents(kind, _reader(node, kind, opts, inner))
+
+
+def _reader(node, kind, opts: "_Opts", inner):
+    """What reads `inner`, the encoding of what the string or open type `kind` holds at `node`, as a
+    value of the type told it. A CANONICAL decode keeps note of it (`_Read.inside`)."""
+
+    def read(of: Asn1Type):
+        value = _decode(inner, of, opts)
+        if opts.read:
+            opts.read.inside[id(node), id(kind)] = (of, value, inner)
+        return value
+
+    return read
 
 
 def _contained_text(octets: bytes, kind: Primitive):
@@ -1343,63 +1417,66 @@ def _contained_text(octets: bytes, kind: Primitive):
         ) from None
 
 
-def _member_containing(node: dict, kind: Primitive):
-    if list(node) != ["containing"]:
+def _member_containing(node: _Object, kind: Primitive):
+    members = _members(node, kind, "25.4")
+    if list(members) != ["containing"]:
         raise Asn1Error(
             f"{kind.name}: 25.4 gives a contents-constrained value exactly one member "
-            f'named "containing"; got {sorted(node)}'
+            f'named "containing"; got {sorted(members)}'
         )
-    return node["containing"]
+    return members["containing"]
 
 
 def _decode_octetstring(node, kind: Primitive, opts: "_Opts"):
     """§25: Base64 where that is the final instruction, or else the member `containing` or
     hexadecimal digits, of which the first is for a JER-visible contents constraint alone."""
-    if isinstance(node, dict) and _has_containing(kind, opts):  # §25.4
-        return _decode_contents(_member_containing(node, kind), kind, opts)
+    if isinstance(node, _Object) and _has_containing(kind, opts):  # §25.4
+        return _decode_contents(node, kind, opts, _member_containing(node, kind))
     base64 = _instruction(opts, kind, Base64) is not None
     text = _want(node, str, kind, "a JSON string", "25.2" if base64 else "25.3")
-    if base64:  # §25.2
-        try:
-            octets = _base64.b64decode(text.encode("ascii"), validate=True)
-        except Exception:
-            raise Asn1Error(
-                f"{kind.name}: {text!r} is not a Base64 encoding (25.2, RFC 2045 6.8)"
-            ) from None
-    else:
-        octets = _unhex(text, kind)
+    octets = _unbase64(text, kind) if base64 else _unhex(text, kind)
     if not own_contents(kind):
         return octets
-    return _decode_contents(_contained_text(octets, kind), kind, opts)
+    return _decode_contents(node, kind, opts, _contained_text(octets, kind))
 
 
 def _decode_bitstring(node, kind: Primitive, opts: "_Opts"):
-    if isinstance(node, dict) and "containing" in node and _has_containing(kind, opts):  # §24.4
-        return _decode_contents(_member_containing(node, kind), kind, opts)
-    bits = _decode_bits(node, kind, opts)
+    if (
+        isinstance(node, _Object)
+        and any(name == "containing" for name, _item in node.members)
+        and _has_containing(kind, opts)
+    ):  # §24.4
+        return _decode_contents(node, kind, opts, _member_containing(node, kind))
+    bits = _decode_bits(node, kind)
     if not own_contents(kind):
         return bits
     if bits.unused:
         raise Asn1Error(f"{kind.name}: a complete encoding is whole octets (X.682 11.4)")
-    return _decode_contents(_contained_text(bits.octets, kind), kind, opts)
+    return _decode_contents(node, kind, opts, _contained_text(bits.octets, kind))
 
 
-def _decode_bits(node, kind: Primitive, opts: "_Opts") -> BitString:
+def _decode_bits(node, kind: Primitive) -> BitString:
     low, high = _bitstring_size(kind)
-    if isinstance(node, dict):  # §24.3
-        if sorted(node) != ["length", "value"]:
+    if isinstance(node, _Object):  # §24.3
+        members = _members(node, kind, "24.3")
+        if sorted(members) != ["length", "value"]:
             raise Asn1Error(
                 f"{kind.name}: 24.3 gives a variable-size bitstring the members "
-                f'"value" and "length"; got {sorted(node)}'
+                f'"value" and "length"; got {sorted(members)}'
             )
-        octets = _unhex(_want(node["value"], str, kind, "a JSON string", "24.3"), kind)
-        bits = _decode_integer(node["length"], kind)
+        if low is not None and low == high:
+            raise Asn1Error(
+                f"{kind.name}: the effective size constraint fixes the length at {low} bits, and "
+                f"24.1 a) gives such a value 24.2's JSON string alone"
+            )
+        octets = _unhex(_want(members["value"], str, kind, "a JSON string", "24.3"), kind)
+        bits = _decode_integer(members["length"], kind)
         if not 0 <= bits <= len(octets) * 8 or (len(octets) * 8 - bits) >= 8:
             raise Asn1Error(
                 f'{kind.name}: "length" of {bits} bits does not match '
                 f'{len(octets)} octet(s) of "value" (24.3)'
             )
-        return _jer_bits(octets, len(octets) * 8 - bits, kind, opts)
+        return _jer_bits(octets, len(octets) * 8 - bits, kind)
     text = _want(node, str, kind, "a JSON string", "24.2")  # §24.2
     if low is None or low != high:
         raise Asn1Error(
@@ -1412,58 +1489,46 @@ def _decode_bits(node, kind: Primitive, opts: "_Opts") -> BitString:
             f"{kind.name}: the effective size constraint fixes the length at {low} bits, "
             f"which {len(octets)} octet(s) cannot carry (24.2)"
         )
-    return _jer_bits(octets, len(octets) * 8 - low, kind, opts)
+    return _jer_bits(octets, len(octets) * 8 - low, kind)
 
 
-def _jer_bits(octets: bytes, unused: int, kind, opts: "_Opts") -> BitString:
-    """§24's octets as a value: CANONICAL-JER refuses a set padding bit, the second spelling of
-    the value without it (it read `"81"` of 4 bits as a value no encoder writes); BASIC reads
-    the bits with it clear."""
-    if unused and octets and octets[-1] & ((1 << unused) - 1):
-        if opts.rules is JerRules.CANONICAL:
-            raise Asn1Error(
-                f"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)"
-            )
-        octets = clear_padding(octets, unused)
-    canonical = "CANONICAL-JER" if opts.rules is JerRules.CANONICAL else None
-    return settled_bits(kind, BitString(octets, unused), canonical)
+def _jer_bits(octets: bytes, unused: int, kind) -> BitString:
+    """§24's octets as a value. §24.2.1 has the bits after the last one zero, for every sender: a set
+    one would be a second spelling of the value without it, as in OER (X.696 13.3.3)."""
+    bits = BitString(octets, unused)
+    if padding_set(bits):
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24.2.1)")
+    return settled_bits(kind, bits)
 
 
 def _decode_components(node, kind, opts: "_Opts") -> dict:
-    """§27.3 — "The components of the sequence value may be added to the encoding in any
-    order", so the decoder matches by name and never by position."""
+    """§27.3 — a sender adds the members in any order (§27.3.3), so the decoder matches by name and
+    never by position."""
     if _instruction(opts, kind, Array) is not None:
         return _decode_array(node, kind, opts)  # §27.2
-    members = _want(node, dict, kind, "a JSON object", "27.3.1")
-    components = _flatten(kind.components)
-    by_name = {_member_name(opts, comp): comp for comp in components}
+    by_name = {_member_name(opts, comp): comp for comp in _flatten(kind.components)}
     out: dict = {}
-    passed = False  # an addition of a later version, passed over
-    for name, item in members.items():
+    passed = False  # an addition of a later version is there
+    for name, item in _members(node, kind, "27.3.1").items():
         comp = by_name.get(name)
         if comp is None:
-            if kind.extensible:
-                # An addition from a newer version. JSON is self-delimiting, so an unknown
-                # member is skippable in a way PER needs §19.9's open-type wrapper for.
-                opts.unknown.append((members, name))
-                passed = True
-                continue
-            raise Asn1Error(
-                f"{kind.name}: member {name!r} matches no component, and the type carries "
-                f"no extension marker"
-            )
-        out[comp.name] = _decode(item, comp.type, opts)
-    if opts.rules is JerRules.CANONICAL:
-        place = {name: at for at, name in enumerate(by_name)}
-        later = insertion_point(kind) - 0.5 if kind.extensible else None  # where the unknown go
-        order = [place.get(name, later) for name in members]
-        if order != sorted(order):
-            raise Asn1Error(
-                f"{kind.name}: the BCIR canonical profile fixes member order at the "
-                f"component order of the type; 27.3.3 leaves it free, so this is a "
-                f"legal JER encoding that is not a canonical one"
-            )
-    for comp in components:
+            if not kind.extensible:
+                raise Asn1Error(
+                    f"{kind.name}: member {name!r} matches no component, and the type carries "
+                    f"no extension marker"
+                )
+            # JSON tells where a member that this version does not name ends. A `null` one may be a
+            # component that is absent.
+            passed = passed or item is not None
+        elif item is not None or not _written_absent(comp, opts):
+            out[comp.name] = _decode(item, comp.type, opts)
+    return _whole(kind, out, passed)
+
+
+def _whole(kind, out: dict, passed: bool) -> dict:
+    """The value of the SEQUENCE or SET `kind` whose components in a document are `out`, with the rest
+    of them and with a later version's additions there or not (`passed`)."""
+    for comp in _flatten(kind.components):
         if comp.name in out:
             continue
         if comp.has_default:
@@ -1477,62 +1542,71 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
     return out
 
 
+def _written_absent(comp: Component, opts: "_Opts") -> bool:
+    """§27.3.4: whether a member that is JSON's `null` says that the component is absent. It does where
+    the definition marks that OPTIONAL or DEFAULT, which a mandatory extension addition is not."""
+    marked = comp.origin or comp
+    return (marked.optional or marked.has_default) and not _may_be_null(comp.type, opts)
+
+
+def _may_be_null(kind: Asn1Type, opts: "_Opts") -> bool:
+    """§14.2, §27.3.4: whether `null` can be the encoding of a value of the type, as far as this version
+    of it tells (`_untold`)."""
+    return _untold(kind, opts) or "null" in _json_kinds(kind, opts)
+
+
+def _untold(kind: Asn1Type, opts: "_Opts") -> bool:
+    """Whether a value of the type may have an encoding that this version knows nothing of: an open type's,
+    and an extensible choice's that is UNWRAPPED, with which X.697 always names it."""
+    kind = resolve(kind)
+    return isinstance(kind, OpenType) or (
+        isinstance(kind, Choice)
+        and kind.extensible
+        and _instruction(opts, kind, Unwrapped) is not None
+    )
+
+
 def _decode_array(node, kind, opts: "_Opts") -> dict:
     """§27.2 read back — positional, with `null` for an absent component.
 
-    §27.2.2 lets a sender drop any number of trailing `null`s, so a short array is not a
-    truncated one: the components it does not reach are simply absent.
+    §27.2.2 lets a sender leave out any number of `null`s at the end, so a short array is not a
+    truncated one: each element that it does not have is a `null`, an absent component's or the
+    value of a mandatory one.
     """
     elements = _want(node, list, kind, "a JSON array", "27.2.1")
-    components = _flatten(kind.components)
-    ordered = [c for c in components if not c.extension] + [c for c in components if c.extension]
-    if len(elements) > len(ordered):
+    ordered = _array_order(kind)
+    later = elements[len(ordered) :]  # what a later version of the type added
+    if later and not kind.extensible:
         raise Asn1Error(
-            f"{kind.name}: the ARRAY encoding has {len(elements)} elements for "
-            f"{len(ordered)} component(s) (27.2.1)"
+            f"{kind.name}: the ARRAY encoding has {len(elements)} elements for {len(ordered)} "
+            f"component(s), and the type carries no extension marker (27.2.1)"
         )
     out: dict = {}
-    for comp, element in zip(ordered, elements):
+    for at, comp in enumerate(ordered):
+        element = elements[at] if at < len(elements) else None
         if element is None and (comp.optional or comp.has_default):
             continue  # §27.2.1: absent
-        out[comp.name] = _decode(element, comp.type, opts)
-    for comp in ordered:
-        if comp.name in out:
-            continue
-        if comp.has_default:
-            out[comp.name] = comp.default
-        elif not comp.optional:
-            raise Asn1Error(f"{kind.name}: mandatory component {comp.name!r} is missing (27.2.1)")
-    opened(kind, out, TEXT)
-    violation = additions_violation(kind, out)
-    if violation:
-        raise Asn1Error(violation)
-    return out
+        if at < len(elements) or _may_be_null(comp.type, opts):
+            out[comp.name] = _decode(element, comp.type, opts)
+    return _whole(kind, out, any(element is not None for element in later))
 
 
 def _decode_list(node, kind, opts: "_Opts") -> list:
     if isinstance(kind, SetOf) and _instruction(opts, kind, ObjectAs) is not None:
         return _decode_object_map(node, kind, opts)  # §30.3
     items = _want(node, list, kind, "a JSON array", "28")
-    values = [_decode(item, kind.element, opts) for item in items]
-    if isinstance(kind, SetOf):
-        opts.sets.append(items)
-    return values
+    return [_decode(item, kind.element, opts) for item in items]
 
 
 def _decode_object_map(node, kind: SetOf, opts: "_Opts") -> list:
-    """§30.3 read back — each member becomes one two-component sequence value."""
-    members = _want(node, dict, kind, "a JSON object", "30.3.1")
-    key_comp, value_comp = _flatten(kind.element.components)
-    out: list = []
-    for name, item in members.items():
-        pair = {
-            key_comp.name: _decode(name, key_comp.type, opts),
-            value_comp.name: _decode(item, value_comp.type, opts),
-        }
-        out.append(opened(kind.element, pair, TEXT))
-    opts.sets.append(members)
-    return out
+    """§30.3 read back — each member becomes one two-component sequence value, members of one name
+    among them."""
+    of = resolve(kind.element)
+    both = _flatten(of.components)
+    return [
+        opened(of, {comp.name: _decode(at, comp.type, opts) for comp, at in zip(both, pair)}, TEXT)
+        for pair in _want(node, _Object, kind, "a JSON object", "30.3.1").members
+    ]
 
 
 def _node_kind(node) -> str:
@@ -1638,15 +1712,15 @@ def _mandatory_names(kind, opts: "_Opts") -> frozenset:
 
 
 def _decode_choice(node, kind: Choice, opts: "_Opts") -> tuple:
-    """§31.3.1 — "a JSON object having exactly one member" — or §31.2 when UNWRAPPED."""
+    """§31.3.1 — a JSON object with one member — or §31.2 when UNWRAPPED."""
     if _instruction(opts, kind, Unwrapped) is not None:
         return _decode_unwrapped(node, kind, opts)
-    members = _want(node, dict, kind, "a JSON object", "31.3.1")
+    members = _want(node, _Object, kind, "a JSON object", "31.3.1").members
     if len(members) != 1:
         raise Asn1Error(
             f"{kind.name}: 31.3.1 gives a choice value exactly one member; got {len(members)}"
         )
-    ((name, item),) = members.items()
+    ((name, item),) = members
     for alt in _flatten(kind.alternatives):
         if _member_name(opts, alt) == name:
             return (alt.name, _decode(item, alt.type, opts))
@@ -1683,7 +1757,7 @@ def _decode_unwrapped(node, kind: Choice, opts: "_Opts") -> tuple:
             )
         # §19.2.3: the object-producing alternatives are separated by a mandatory member
         # name that the others do not have.
-        present = set(node)
+        present = {name for name, _item in node.members}
         matched = [
             alt
             for alt in candidates
@@ -1712,7 +1786,7 @@ def _decode_open_type(node, kind: OpenType, opts: "_Opts") -> Unread:
 
     if not waits(kind):
         untold(None)
-    return Unread(lambda told: _decode(node, told, opts), untold)
+    return Unread(_reader(node, kind, opts, node), untold)
 
 
 def decode_jer(
@@ -1724,10 +1798,9 @@ def decode_jer(
 ) -> object:
     """Decode a complete JER encoding of `kind`.
 
-    `opts` selects what the decoder *accepts*. `CANONICAL` is the stricter of the two: it
-    refuses the encoder's options the BCIR profile does not emit, so what is digested is
-    what BCIR would have produced. `BASIC` implements §6.3 — "Decoders that claim
-    conformance to JER shall support all JER encoding alternatives".
+    `rules` selects what the decoder *accepts*. `BASIC` reads every alternative that X.697 leaves
+    a sender (§6.3). `CANONICAL` refuses each that the BCIR profile does not emit, so what is
+    digested is what BCIR would have produced.
     """
     value, hold = read_document(data, kind, rules, instructions)
     value = finished(kind, value, TEXT)
@@ -1742,24 +1815,24 @@ def read_document(
     instructions: "JerInstructions | None" = None,
 ) -> tuple[object, Callable[[object], None]]:
     """The value of a JER encoding of `kind`, with what waits for components around it `Unread`, and
-    what refuses it, once that is read, where CANONICAL-JER writes the value in another way."""
-    if isinstance(data, str):
-        text = data
-    elif isinstance(data, (bytes, bytearray)):
-        try:
-            text = bytes(data).decode("utf-8")  # §7.6.2
-        except UnicodeDecodeError as error:
-            raise Asn1Error(f"JER: the encoding is UTF-8 (7.6.2): {error}") from None
-    else:
-        raise Asn1Error("JER: expected bytes or str")
+    what refuses it, once that is read, where CANONICAL-JER writes the value in another way.
+
+    A document is read as BASIC-JER, which has every spelling (§6.3), and the encoder alone says which
+    is the canonical one: `_encode` writes the value again, with what only a later version of a type
+    names where its encoder has it."""
+    try:  # §7.6.2
+        text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else data
+        if not isinstance(text, str):
+            raise Asn1Error("JER: expected bytes or str")
+        text.encode("utf-8")
+    except UnicodeError as error:
+        raise Asn1Error(f"JER: the encoding is UTF-8 (7.6.2): {error}") from None
     node = _parse(text)
-    opts = _Opts(rules, instructions)
+    opts = _Opts(rules, instructions, _Read() if rules is JerRules.CANONICAL else None)
 
     def hold(value) -> None:
-        if rules is JerRules.CANONICAL:
-            _hold_canonical(text)
-            own = _in_this_version(node, opts) if opts.unknown else text
-            require_canonical(kind, value, own, instructions)
+        if opts.read:
+            _hold_spelling(_encode(kind, value, opts, node), text, opts.read)
 
     return _decode(node, kind, opts), hold
 
@@ -1776,69 +1849,47 @@ CARRIERS = {
 }
 
 
-def _in_this_version(node, opts: "_Opts") -> str:
-    """The text of a CANONICAL-JER document without the members this version of its type does not
-    name, so that the rest is held to its spelling like any other. The items of a SET OF are in the
-    order of the text their sender gave them, and can have another without those members."""
-    if not all([_put_in_order(items) for items in opts.sets]):  # every one, so no `any`
-        raise Asn1Error(
-            "JER: CANONICAL-JER writes the items of a SET OF in the order of their text"
-        )
-    for members, name in opts.unknown:
-        del members[name]
-    _reorder(node, {id(items) for items in opts.sets})
-    return _written(node)
-
-
-def _reorder(node, sets: set[int]) -> None:
-    """`_put_in_order` for each of `sets` in `node`, those inside another before it."""
-    if isinstance(node, (dict, list)):
-        for inner in list(node.values()) if isinstance(node, dict) else list(node):
-            _reorder(inner, sets)
-        if id(node) in sets:
-            _put_in_order(node)
-
-
-def _put_in_order(items) -> bool:
-    """Sort a parsed SET OF as `_encode_list` and `_encode_object_map` do; whether it was so."""
-    if isinstance(items, dict):
-        before = list(items.items())
-        after = sorted(before, key=lambda pair: f"{_string(pair[0])}:{_written(pair[1])}")
-        items.clear()
-        items.update(after)
-    else:
-        before = list(items)
-        items.sort(key=_written)
-        after = items
-    return all(one is other for one, other in zip(before, after))
-
-
 def _written(node) -> str:
-    """A parsed JSON text with no white space, in the order it came: the text it was parsed from,
-    once `_hold_canonical` has passed that one."""
-    if isinstance(node, dict):
-        return "{" + ",".join(f"{_string(k)}:{_written(v)}" for k, v in node.items()) + "}"
-    if isinstance(node, list):
-        return "[" + ",".join(map(_written, node)) + "]"
-    if isinstance(node, str):
-        return _string(node)
-    return node.text if isinstance(node, _Raw) else json.dumps(node)
+    """A JSON value as CANONICAL-JER has one that no type here names: with no white space, with the
+    escapes that JSON requires and no other, and with its members and numbers as they came. What nests
+    in it is as deep as its sender chose, so that this keeps a stack of its own."""
+    out: list[str] = []
+    todo = [node]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, _Raw):
+            out.append(item.text)
+        elif isinstance(item, str):
+            out.append(_string(item))
+        elif isinstance(item, (list, _Object)):
+            array = isinstance(item, list)
+            out.append("[" if array else "{")
+            todo.append(_Raw("]" if array else "}"))
+            pairs = [("", each) for each in item] if array else item.members
+            for at in range(len(pairs) - 1, -1, -1):
+                name, inner = pairs[at]
+                todo += (inner, _Raw(("," if at else "") + ("" if array else _string(name) + ":")))
+        else:
+            out.append("null" if item is None else "true" if item else "false")
+    return "".join(out)
 
 
-def require_canonical(kind: Asn1Type, value, text: str, instructions=None) -> None:
-    """Refuse a document that is not the canonical encoding of the value read from it. The encoder
-    is the definition: a check of its own for each option the profile pins is a second one, and it
-    drifts -- the order of a SET OF, lower-case hexadecimal, `-0` and a DEFAULT written out each
-    had none, and `decode_jer` read them under CANONICAL."""
-    again = encode_jer(kind, value, rules=JerRules.CANONICAL, instructions=instructions)
-    again = again.decode("utf-8")
-    if again != text:
-        at = next((i for i, (a, b) in enumerate(zip(again, text)) if a != b), len(again))
-        raise Asn1Error(
-            f"JER: CANONICAL-JER writes this value with {again[at : at + 40]!r} where the document "
-            f"has {text[at : at + 40]!r}",
-            at,
-        )
+def _hold_spelling(again: str, text: str, read: _Read) -> None:
+    """Refuse the document `text` unless it is `again`, the canonical encoding of what was read from it,
+    at the first octet that is another one. The encoder is the definition: a check for each option that
+    the profile pins would be a second one, and drift from it."""
+    if again == text:
+        return
+    at = len(os.path.commonprefix((again, text)))
+    offset = len(text[:at].encode("utf-8"))
+    if again.startswith(_MARK, at):  # a value that CANONICAL-JER has no spelling of
+        raise Asn1Error(str(read.refused[int(again[at:].split(_MARK, 2)[1])]), offset)
+    start = max(at - 12, 0)
+    raise Asn1Error(
+        f"JER: CANONICAL-JER writes this value with {again[start : at + 28]!r} where the document "
+        f"has {text[start : at + 28]!r}",
+        offset,
+    )
 
 
 __all__ = [

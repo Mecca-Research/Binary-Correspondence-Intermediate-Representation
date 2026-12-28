@@ -403,7 +403,7 @@ def test_a_default_valued_component_is_omitted_by_the_canonical_profile():
 
 
 def test_member_order_is_free_for_basic_and_fixed_for_the_canonical_profile():
-    """§27.3.3 — "may be added to the encoding in any order"."""
+    """§27.3.3 leaves the order of the members to the sender."""
     kind = Sequence(
         (
             Component("x", Primitive(Universal.INTEGER, "INTEGER")),
@@ -411,7 +411,7 @@ def test_member_order_is_free_for_basic_and_fixed_for_the_canonical_profile():
         )
     )
     assert decode_jer(b'{"y":true,"x":1}', kind, rules=JerRules.BASIC) == {"x": 1, "y": True}
-    _refuses(lambda: decode_jer(b'{"y":true,"x":1}', kind), "canonical profile")
+    _refuses(lambda: decode_jer(b'{"y":true,"x":1}', kind), "CANONICAL-JER writes this value")
 
 
 def test_an_extensible_type_skips_a_member_it_does_not_know():
@@ -468,7 +468,7 @@ def test_a_string_carries_only_the_escapes_ecma_404_requires():
     # A conforming peer may escape anything, and a BASIC decoder must accept it (§6.3).
     for escaped in (b'"\\u00e9"', b'"a\\/b"', b'"\\u000A"'):
         assert decode_jer(escaped, kind, rules=JerRules.BASIC) in ("é", "a/b", "\n")
-        _refuses(lambda e=escaped: decode_jer(e, kind), "escapes only what JSON must")
+        _refuses(lambda e=escaped: decode_jer(e, kind), "CANONICAL-JER writes this value")
     _refuses(lambda: encode_jer(kind, "a\ud800"), "surrogates not allowed")
 
 
@@ -516,8 +516,7 @@ def test_array_encodes_a_sequence_positionally():
 
 
 def test_a_trailing_null_may_be_omitted_and_the_canonical_profile_omits_it():
-    """§27.2.2 — "Any number of instances of the JSON token null may be omitted from the
-    end of the JSON array, as a sender's option"."""
+    """§27.2.2 — a sender leaves out any number of the nulls at the end of an array."""
     kind = _abc_sequence()
     instructions = JerInstructions().assign(kind, Array())
     assert encode_jer(kind, {"a": 1, "b": True}, instructions=instructions) == b"[1,true]"
@@ -552,8 +551,8 @@ def test_array_forbids_an_optional_component_that_could_itself_be_null():
 
 
 def test_base64_replaces_the_hexadecimal_octetstring_encoding():
-    """§15.1.2 with §25.2 — RFC 2045 §6.8, "except that the 76-character limit does not
-    apply", which is why the encoder never folds lines."""
+    """§15.1.2 with §25.2 — RFC 2045 §6.8, whose limit of 76 characters to a line is not JER's, which
+    is why the encoder never folds lines."""
     kind = Primitive(Universal.OCTET_STRING, "OCTET STRING")
     instructions = JerInstructions().assign(kind, Base64())
     assert encode_jer(kind, b"hello world", instructions=instructions) == b'"aGVsbG8gd29ybGQ="'

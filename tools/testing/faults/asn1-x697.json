@@ -1,0 +1,298 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_text_rails:test_a_rule_of_text_writes_the_characters_that_the_octet_rules_have",
+  "bcir.tests.test_asn1_text_rails:test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have",
+  "bcir.tests.test_asn1_text_rails:test_a_rule_of_text_holds_a_time_to_its_notation_and_the_calendar",
+  "bcir.tests.test_asn1_text_rails:test_a_value_stream_holds_the_characters_of_its_string_types",
+  "bcir.tests.test_asn1_x697:test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+  "bcir.tests.test_asn1_x697:test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+  "bcir.tests.test_asn1_x697:test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+  "bcir.tests.test_asn1_x697:test_a_value_that_the_canonical_rule_has_no_spelling_of_is_refused_where_it_stands",
+  "bcir.tests.test_asn1_x697:test_what_a_later_version_sent_is_written_again_however_deep_it_nests",
+  "bcir.tests.test_asn1_x697:test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held"
+ ],
+ "faults": [
+  {
+   "label": "JR-1 a character outside its string type's repertoire answered as a value",
+   "expects": "test_a_rule_of_text_writes_the_characters_that_the_octet_rules_have",
+   "path": "bcir/asn1/values.py",
+   "old": "    except Asn1Error as refused:\n        return str(refused)\n    return None\n\n\ndef decode_string(",
+   "new": "    except Asn1Error:\n        pass\n    return None\n\n\ndef decode_string("
+  },
+  {
+   "label": "JR-2 JER asking a string's type of nothing",
+   "expects": "test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have",
+   "path": "bcir/asn1/jer.py",
+   "old": "    problem = text_violation(kind.universal, value)\n",
+   "new": "    problem = None if kind.universal in _TEXT_STRINGS else text_violation(kind.universal, value)\n"
+  },
+  {
+   "label": "JR-3 XER writing a string that is none of its type",
+   "expects": "test_a_rule_of_text_writes_the_characters_that_the_octet_rules_have",
+   "path": "bcir/asn1/xer.py",
+   "old": "        _hold_notation(kind, value)\n        if universal in _STRING_UNIVERSALS:\n",
+   "new": "        if universal in _STRING_UNIVERSALS:\n"
+  },
+  {
+   "label": "JR-4 XER reading a string that is none of its type",
+   "expects": "test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return _hold_notation(kind, reader.read_string_text(name))  # X.680 \u00a741.9\n",
+   "new": "        return reader.read_string_text(name)  # X.680 \u00a741.9\n"
+  },
+  {
+   "label": "JR-5 GSER writing a string or a time that is none of its type",
+   "expects": "test_a_rule_of_text_writes_the_characters_that_the_octet_rules_have",
+   "path": "bcir/asn1/gser.py",
+   "old": "        problem = text_violation(u, value)\n",
+   "new": "        problem = None\n"
+  },
+  {
+   "label": "JR-6 GSER reading a string or a time that is none of its type",
+   "expects": "test_a_rule_of_text_reads_the_characters_that_the_octet_rules_have",
+   "path": "bcir/asn1/gser.py",
+   "old": "            problem = text_violation(u, text)\n",
+   "new": "            problem = None\n"
+  },
+  {
+   "label": "JR-7 GSER taking any text for a time",
+   "expects": "test_a_rule_of_text_holds_a_time_to_its_notation_and_the_calendar",
+   "path": "bcir/asn1/gser.py",
+   "old": "            problem = text_violation(u, text)\n",
+   "new": "            problem = None if u in (23, 24) else text_violation(u, text)\n"
+  },
+  {
+   "label": "JR-8 a value stream with a string that is none of its type",
+   "expects": "test_a_value_stream_holds_the_characters_of_its_string_types",
+   "path": "bcir/asn1/emit.py",
+   "old": "        problem = string_violation(node.universal, value)  # as with the identifier below\n",
+   "new": "        problem = None\n"
+  },
+  {
+   "label": "JR-9 a component at its DEFAULT but for what a later version put into it left out",
+   "expects": "test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return None if left_out and opts.read.later == later else text\n",
+   "new": "    return None if left_out else text\n"
+  },
+  {
+   "label": "JR-10 a member that is null read as a value of its type wherever it stands (27.3.4)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        elif item is not None or not _written_absent(comp, opts):\n",
+   "new": "        else:\n"
+  },
+  {
+   "label": "JR-11 a mandatory component absent where its member is null",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return (marked.optional or marked.has_default) and not _may_be_null(comp.type, opts)\n",
+   "new": "    return not _may_be_null(comp.type, opts)\n"
+  },
+  {
+   "label": "JR-12 a mandatory extension addition absent where its member is null",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    marked = comp.origin or comp\n    return (marked",
+   "new": "    marked = comp\n    return (marked"
+  },
+  {
+   "label": "JR-13 a NULL that is there read as an absent component",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return (marked.optional or marked.has_default) and not _may_be_null(comp.type, opts)\n",
+   "new": "    return marked.optional or marked.has_default\n"
+  },
+  {
+   "label": "JR-14 a member written twice in one object, the last kept",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if len(named) != len(members):\n        names = ",
+   "new": "    if False:\n        names = "
+  },
+  {
+   "label": "JR-15 an encoder silent on a component name that the type has not",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    unknown = unknown_components(components, value)\n    if unknown:\n        raise Asn1Error(f\"{kind.name}: unknown",
+   "new": "    unknown = unknown_components(components, value)\n    if False:\n        raise Asn1Error(f\"{kind.name}: unknown"
+  },
+  {
+   "label": "JR-16 an array with more elements than an extensible type has components refused (27.2.1)",
+   "expects": "test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if later and not kind.extensible:\n",
+   "new": "    if later:\n"
+  },
+  {
+   "label": "JR-17 an array with more elements than a type without a marker has components read",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if later and not kind.extensible:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "JR-18 the elements of a later version left out of the text an array is held to",
+   "expects": "test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
+   "path": "bcir/asn1/jer.py",
+   "old": "    for item in there[len(ordered) :]:\n",
+   "new": "    for item in ():\n"
+  },
+  {
+   "label": "JR-19 an array in the order that the type is written in, the additions between the root's parts (27.2.1)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return sorted(_flatten(kind.components), key=lambda comp: comp.extension)\n",
+   "new": "    return list(_flatten(kind.components))\n"
+  },
+  {
+   "label": "JR-20 a mandatory NULL missing at the end of an array refused (27.2.2)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if at < len(elements) or _may_be_null(comp.type, opts):\n",
+   "new": "        if at < len(elements):\n"
+  },
+  {
+   "label": "JR-21 CANONICAL-JER keeping the nulls at the end of an array",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        while elements and elements[-1] == \"null\":\n",
+   "new": "        while False:\n"
+  },
+  {
+   "label": "JR-22 a map with two items of one key refused (30.3.1)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "        for pair in _want(node, _Object, kind, \"a JSON object\", \"30.3.1\").members\n",
+   "new": "        for pair in _members(node, kind, \"30.3.1\").items()\n"
+  },
+  {
+   "label": "JR-23 an encoder silent on a name that the pairs of a map have not",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if unknown:\n            raise Asn1Error(f\"{of.name}: unknown",
+   "new": "        if False:\n            raise Asn1Error(f\"{of.name}: unknown"
+  },
+  {
+   "label": "JR-24 a name before the number of an arc not read (X.680 32.3)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/arcs.py",
+   "old": "        number = named[2] if named else part\n",
+   "new": "        number = None if named else part\n"
+  },
+  {
+   "label": "JR-25 the name of an arc alone in a relative object identifier (X.680 33.3)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/arcs.py",
+   "old": "        if named and number is None and not relative and len(arcs) < 3:\n",
+   "new": "        if named and number is None and len(arcs) < 3:\n"
+  },
+  {
+   "label": "JR-26 the name of an arc wherever it stands in the tree",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/arcs.py",
+   "old": "            known = ARC_NAMES.get(tuple(arcs), {}).get(part)\n",
+   "new": "            known = {n: i for names in ARC_NAMES.values() for n, i in names.items()}.get(part)\n"
+  },
+  {
+   "label": "JR-27 the name of an arc that X.660 A.3.2 has with its number alone",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/arcs.py",
+   "old": "        \"identified-organization\": 4,\n    },\n",
+   "new": "        \"identified-organization\": 4,\n        \"r-recommendation\": 5,\n    },\n"
+  },
+  {
+   "label": "JR-28 an arc with a leading zero",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/arcs.py",
+   "old": "        if number is not None and is_number_form(number):\n",
+   "new": "        if number is not None and number.isdecimal():\n"
+  },
+  {
+   "label": "JR-29 Base64 with a line break refused (25.2)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    whole = text.replace(\"\\r\", \"\").replace(\"\\n\", \"\")\n",
+   "new": "    whole = text\n"
+  },
+  {
+   "label": "JR-30 Base64 with a space or a tab in it read",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    whole = text.replace(\"\\r\", \"\").replace(\"\\n\", \"\")\n",
+   "new": "    whole = \"\".join(text.split())\n"
+  },
+  {
+   "label": "JR-31 Base64 whose bits after the last octet are not zero read",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if octets is None or _base64.b64encode(octets) != whole.encode():\n",
+   "new": "    if octets is None:\n"
+  },
+  {
+   "label": "JR-32 hexadecimal digits with white space between them read (25.3)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if not _HEXADECIMAL.fullmatch(text):\n",
+   "new": "    if not _HEXADECIMAL.fullmatch(text.replace(\" \", \"\")):\n"
+  },
+  {
+   "label": "JR-33 the object of 24.3 read for a bit string of a fixed size",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if low is not None and low == high:\n            raise",
+   "new": "        if False:\n            raise"
+  },
+  {
+   "label": "JR-34 a zero read out of 23.4's object (23.1.2)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if not value:\n            raise",
+   "new": "        if False:\n            raise"
+  },
+  {
+   "label": "JR-35 the JSON number -0 read as minus zero (23.2)",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    return (base10_value(written) if only == 10 else binary64(written)) or 0.0\n",
+   "new": "    return base10_value(written) if only == 10 else binary64(written)\n"
+  },
+  {
+   "label": "JR-36 what a number compares equal to written as an enumeration item (22.2)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if isinstance(value, bool) or not isinstance(value, int):\n        raise Asn1Error(f\"{kind.name}: expected int or str",
+   "new": "    if False:\n        raise Asn1Error(f\"{kind.name}: expected int or str"
+  },
+  {
+   "label": "JR-37 a time that CANONICAL-JER has no spelling of refused in words about another text",
+   "expects": "test_a_value_that_the_canonical_rule_has_no_spelling_of_is_refused_where_it_stands",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if again.startswith(_MARK, at):  # a value",
+   "new": "    if False:  # a value"
+  },
+  {
+   "label": "JR-38 the place of another spelling counted in characters",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer.py",
+   "old": "    offset = len(text[:at].encode(\"utf-8\"))\n",
+   "new": "    offset = at\n"
+  },
+  {
+   "label": "JR-39 a later version's member written again by recursion",
+   "expects": "test_what_a_later_version_sent_is_written_again_however_deep_it_nests",
+   "path": "bcir/asn1/jer.py",
+   "old": "    out: list[str] = []\n    todo = [node]\n",
+   "new": "    if isinstance(node, list):\n        return \"[\" + \",\".join(_written(item) for item in node) + \"]\"\n    out: list[str] = []\n    todo = [node]\n"
+  },
+  {
+   "label": "JR-40 the bounded decoder taking every spelling for the canonical one",
+   "expects": "test_a_value_has_one_canonical_text_and_the_basic_rule_reads_every_other",
+   "path": "bcir/asn1/jer_bounded.py",
+   "old": "        hold(value)\n",
+   "new": "        pass\n"
+  }
+ ]
+}

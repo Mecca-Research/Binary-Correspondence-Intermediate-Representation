@@ -1,0 +1,484 @@
+"""X.697 (02/2021) clause by clause: a type with its encoding instructions, a value of it, the one text that CANONICAL-JER
+has for the value, the other texts of it that a sender may choose, and texts that are no encoding of the type.
+
+BASIC-JER reads each text of a value (X.697 6.3, 6.5) and writes one of them; CANONICAL-JER, BCIR's profile, writes and
+reads the first alone. `ROWS` is what one version of a type has, and `LATER` what a decoder makes of the text of a later
+version. `NO_VALUE` is what an encoder refuses, and `NO_SPELLING` the texts of values that CANONICAL-JER has none for.
+
+An instruction stands at a place: `T` is the type of that name, `T.a` its component `a`, for a NAME, `T/a` the type of
+that component, and `T/*` the element of a list.
+"""
+
+from __future__ import annotations
+
+from base64 import b64encode
+from decimal import Decimal
+from typing import NamedTuple
+
+from bcir.asn1.codec import NULL, Oid, RelativeOid
+from bcir.asn1.jer import Array, Base64, JerInstructions, NameKeyword, ObjectAs, Text
+from bcir.asn1.schema import Contained, resolve
+from bcir.asn1.values import BitString
+from bcir.frontends.asn1 import compile_module
+
+
+class Row(NamedTuple):
+    clause: str
+    body: str  # of a module in which T is the type
+    value: object
+    text: str  # CANONICAL-JER's
+    others: tuple[str, ...] = ()  # and what else is an encoding of the value
+    refused: tuple[tuple[str, str], ...] = ()  # and what is none of the type, with why
+    at: tuple = ()  # where an instruction stands, and the instruction
+
+
+class NoValue(NamedTuple):
+    clause: str
+    body: str
+    value: object
+    why: str
+    at: tuple = ()
+
+
+class NoSpelling(NamedTuple):
+    clause: str
+    body: str
+    text: str
+    value: object  # which BASIC-JER reads
+    why: str  # CANONICAL-JER refuses it
+    at: tuple = ()
+
+
+class Later(NamedTuple):
+    clause: str
+    body: str
+    later: str  # the module's body in a later version
+    value: object  # of that version
+    text: str
+    read: object  # what the earlier version reads there
+    at: tuple = ()
+
+
+def types(body: str, tags: str = "AUTOMATIC TAGS") -> dict:
+    return compile_module(f"M DEFINITIONS {tags} ::= BEGIN\n{body}\nEND", "x697").module.types
+
+
+def at_place(named: dict, place: str):
+    """The type, or with a `.` the component, that `place` is."""
+    of, _dot, component = place.partition(".")
+    first, *below = of.split("/")
+    kind = named[first]
+    for step in below:
+        kind = resolve(kind)
+        kind = kind.element if step == "*" else _part(kind, step).type
+    return _part(resolve(kind), component) if component else kind
+
+
+def _part(kind, name: str):
+    parts = kind.components if hasattr(kind, "components") else kind.alternatives
+    for part in parts:
+        for member in getattr(part, "members", None) or (part,):
+            if member.name == name:
+                return member
+    raise KeyError(name)
+
+
+def instructed(named: dict, at: tuple) -> JerInstructions | None:
+    if not at:
+        return None
+    instructions = JerInstructions()
+    for place, instruction in at:
+        instructions.assign(at_place(named, place), instruction)
+    return instructions
+
+
+_NULL = "got the JSON token null"
+_MANY = "appears more than once in one object"
+_ARRAY = (("T", Array()),)
+_MAP = (("T", ObjectAs()),)
+_B64 = (("T", Base64()),)
+
+_IN, _INNER = "CONTAINING SEQUENCE { t UTCTime }", '{"t":"261228123400Z"}'
+
+
+def _hexed(text: str) -> str:
+    return f'"{text.encode().hex().upper()}"'
+
+
+def _based(text: str) -> str:
+    return f'"{b64encode(text.encode()).decode()}"'
+
+
+ROWS = (
+    # 20 to 23 and 26: the scalars, each a JSON value of its own kind.
+    Row("20", "T ::= BOOLEAN", True, "true", (), (("1", "true or false (20)"), ('"true"', "true or false (20)"))),
+    Row("20", "T ::= BOOLEAN", False, "false", (), (("null", "true or false (20)"), ("False", "ECMA-404"))),
+    Row("21", "T ::= INTEGER (0..9)", 5, "5", (), (
+        ("5.0", "no fractional part"),
+        ("5e0", "no fractional part"),
+        ("05", "ECMA-404"),
+        ("+5", "ECMA-404"),
+        ('"5"', "a JSON number (21)"),
+        ("true", "a JSON number (21)"),
+    )),
+    Row("21", "T ::= INTEGER", -(10**30), "-1" + "0" * 30, (), (("-1e30", "no fractional part"),)),
+    Row("22.2", "T ::= ENUMERATED { dark-red(3), blue(0), ..., green(7) }", 3, '"dark-red"', (
+        '"dark\\u002dred"',
+    ), (
+        ("3", "a JSON string (22.1)"),
+        ('"DARK-RED"', "not an enumeration identifier"),
+    )),
+    Row("22.2", "T ::= ENUMERATED { dark-red(3), blue(0), ..., green(7) }", 3, '"darkRed"', (), (
+        ('"dark-red"', "not an enumeration identifier"),  # 18.1.4: the new string and no other
+        ('"GREEN"', "not an enumeration identifier"),
+    ), (("T", Text((("green", "gr"), ("ALL", NameKeyword.LOWERCAMELCASED)))),)),
+    Row("23.2", "T ::= REAL", float("-inf"), '"-INF"', ('"\\u002dINF"',), (
+        ('"-Infinity"', "Table 2"),
+        ("-Infinity", "not a JSON token"),
+        ('"MINUS-INFINITY"', "Table 2"),
+    )),
+    Row("23.2", "T ::= REAL", float("nan"), '"NaN"', (), (("NaN", "not a JSON token"), ('"nan"', "Table 2"))),
+    Row("23.3", "T ::= REAL", 14.5, "14.5", ("14.50", "145e-1", "1.45E+1", "0.145e2"), (
+        ('"14.5"', "Table 2"),
+        ("14.", "ECMA-404"),
+        (".5", "ECMA-404"),
+        ("[14.5]", "a JSON number (23.3)"),
+    )),
+    Row("23.4", "T ::= REAL", Decimal("14.5"), '{"base10Value":14.5}', (
+        '{"base10Value":145e-1}',
+        '{ "base10Value" : 14.50 }',
+        '{"base1\\u0030Value":14.5}',
+    ), (
+        ('{"base10Value":"14.5"}', "a JSON number"),
+        ('{"base10value":14.5}', "exactly one member"),
+        ('{"base10Value":14.5,"base":10}', "exactly one member"),
+        ('{"base10Value":14.5,"base10Value":14.5}', _MANY),
+        ("{}", "exactly one member"),
+    )),
+    Row("23.1.4", "T ::= REAL (WITH COMPONENTS {..., base (10)})", Decimal("14.5"), "14.5", ("1.45e1",), (
+        ('{"base10Value":14.5}', "every number of this type is base 10"),
+    )),
+    Row("23.1.2", "T ::= REAL (WITH COMPONENTS {..., base (2)})", 14.5, "14.5", ("1.45e1",), (
+        ('{"base10Value":14.5}', "every number of this type is base 2"),
+    )),
+    Row("26", "T ::= NULL", NULL, "null", (" null ",), (("0", "null (26)"), ("{}", "null (26)"), ('""', "null (26)"))),
+    # 24.2.1 and 25.3: pairs of hexadecimal digits of either case, and nothing between them.
+    Row("25.3", "T ::= OCTET STRING", b"\xab\xcd", '"ABCD"', ('"abcd"', '"aBCd"', '"\\u0041BCD"'), (
+        ('"AB CD"', "even number"),
+        ('" "', "even number"),
+        ('"ABC"', "even number"),
+        ('"ABCG"', "even number"),
+        ('"\\uff21BCD"', "even number"),
+        ("[171,205]", "a JSON string (25.3)"),
+    )),
+    Row("25.3", "T ::= OCTET STRING", b"", '""', (), (("null", _NULL),)),
+    # 24.2: a string for a length that is fixed, and 24.3's object for one that is not.
+    Row("24.2", "T ::= BIT STRING (SIZE (10))", BitString(b"\x55\x40", 6), '"5540"', ('"\\u0035540"',), (
+        ('{"value":"5540","length":10}', "24.1 a)"),
+        ('"5541"', "a padding bit is set"),
+        ('"55"', "cannot carry"),
+        ('"554000"', "cannot carry"),
+        ('"55 40"', "even number"),
+    )),
+    Row("24.3", "T ::= BIT STRING", BitString(b"\x55\x40", 6), '{"value":"5540","length":10}', (
+        '{"length":10,"value":"5540"}',
+        '{"value":"5540","length":10 }',
+    ), (
+        ('"5540"', "24.3 object form"),
+        ('{"value":"5541","length":10}', "a padding bit is set"),
+        ('{"value":"554000","length":10}', "does not match"),
+        ('{"value":"55","length":10}', "does not match"),
+        ('{"value":"5540"}', '"value" and "length"'),
+        ('{"value":"5540","length":10,"bits":10}', '"value" and "length"'),
+        ('{"value":"5540","length":10,"length":10}', _MANY),
+        ('{"value":"5540","length":10.0}', "no fractional part"),
+        ('{"value":"5540","length":"10"}', "a JSON number"),
+    )),
+    # 25.2: Base64 with lines of any length. A decoder may refuse what is none of its characters (RFC 2045
+    # 6.8), and the bits after the last octet are zero.
+    Row("25.2", "T ::= OCTET STRING", b"\x01\x02\x03\x04", '"AQIDBA=="', (
+        '"AQID\\r\\nBA=="',
+        '"A\\nQ\\nIDBA=\\n=\\r"',
+        '"\\u0041QIDBA=="',
+    ), (
+        ('"AQID BA=="', "is not Base64"),
+        ('"AQID\\tBA=="', "is not Base64"),
+        ('"AQIDBA="', "is not Base64"),
+        ('"AQIDBA"', "is not Base64"),
+        ('"AQIDBB=="', "is not Base64"),  # its last four bits are not zero
+        ('"AQIDBA==AQ=="', "is not Base64"),
+        ('"AQ-_"', "is not Base64"),  # another alphabet's two characters
+        ('"01020304="', "is not Base64"),
+    ), _B64),
+    Row("25.2", "T ::= OCTET STRING", b"", '""', ('"\\n"',), (('"="', "is not Base64"),), _B64),
+    # 24.1 b), 24.4, 25.1 b) and 25.4: what a string contains, or the octets of its text, which is any text of
+    # it. The value has DER's octets of it, which a time without its seconds has none of (X.690 11.8): BCIR
+    # refuses that one, where X.697 lets it be.
+    Row("25.4", f"T ::= OCTET STRING ({_IN})", Contained({"t": "261228123400Z"}), f'{{"containing":{_INNER}}}', (
+        f'{{"containing": {_INNER}}}',
+        _hexed(_INNER),
+        _hexed(_INNER.replace(":", " : ")),
+    ), (
+        ('{"containing":{"t":"2612281234Z"}}', "11.8"),
+        (f'{{"containing":{_INNER},"containing":{_INNER}}}', _MANY),
+        (f'{{"contents":{_INNER}}}', 'named "containing"'),
+        (_INNER, 'named "containing"'),
+        (_hexed(_INNER[1:]), "no JER encoding of what the string contains"),
+        (_hexed(_INNER.replace("t", "u")), "matches no component"),
+    )),
+    Row("25.2", f"T ::= OCTET STRING ({_IN})", Contained({"t": "261228123400Z"}), _based(_INNER), (
+        _based(_INNER.replace(":", " : ")),
+        _based(_INNER)[:9] + "\\n" + _based(_INNER)[9:],
+    ), (
+        (f'{{"containing":{_INNER}}}', "a JSON string (25.2)"),  # 25.1 a) comes first
+        (_hexed(_INNER), "is not Base64"),
+    ), _B64),
+    Row("24.4", f"T ::= BIT STRING ({_IN})", Contained({"t": "261228123400Z"}), f'{{"containing":{_INNER}}}', (
+        f'{{"value":{_hexed(_INNER)},"length":{8 * len(_INNER)}}}',
+    ), (
+        (f'{{"value":{_hexed(_INNER + " ")},"length":{8 * len(_INNER) + 7}}}', "whole octets (X.682 11.4)"),
+        (_hexed(_INNER), "24.3 object form"),
+    )),
+    Row("24.3", f"T ::= BIT STRING ({_IN} ENCODED BY {{2 1 2 1}})", Contained({"t": "261228123400Z"}),
+        '{"value":"300F800D3236313232383132333430305A","length":136}', (), (
+        (f'{{"containing":{_INNER}}}', '"value" and "length"'),
+    )),
+    # 23.1.2: zero is a number whatever the base, and Table 2's string is the only minus zero.
+    Row("23.1.2", "T ::= REAL", 0.0, "0", ("0.0", "0e9", "-0", "-0.0"), (
+        ('{"base10Value":0}', "23.1.2"),
+        ('{"base10Value":-0}', "23.1.2"),
+        ('{"base10Value":0.0e5}', "23.1.2"),
+        ('"0"', "Table 2"),
+    )),
+    Row("23.2", "T ::= REAL", -0.0, '"-0"', (), (('{"base10Value":"-0"}', "a JSON number"),)),
+    # 38.1: the characters themselves. 38.2: the octets that BER has for them, as 25.3 has octets.
+    Row("38.1", "T ::= UTF8String", "\u00e9\n\U0001f600", '"\u00e9\\n\U0001f600"', (
+        '"\\u00e9\\u000A\\ud83d\\ude00"',
+        '"\u00E9\\n\\uD83D\\uDE00"',
+    ), (
+        ('"\u00e9\n\U0001f600"', "ECMA-404"),  # a control character is escaped
+        ("'x'", "ECMA-404"),
+        ("5", "a JSON string (38.1)"),
+    )),
+    Row("38.1", "T ::= NumericString", "1 2", '"1 2"', ('"\\u0031 2"',), (('"1-2"', "NumericString"),)),
+    Row("38.2", "T ::= GraphicString", "ab", '"6162"', ('"\\u0036162"',), (('"ab c"', "even number"),)),
+    Row("38.2", "T ::= TeletexString", "\u00e9z", '"E97A"', ('"e97a"',), (('"\u00e9z"', "even number"),)),
+    # 34, 35 and 40: the notation of X.680.
+    Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', ('"\\/ISO\\/Reg-Auth"',), (('"ISO"', "OID-IRI"),)),
+    Row("35", "T ::= RELATIVE-OID-IRI", "a/7", '"a/7"', ('"a\\/7"',), (('"/a/7"', "RELATIVE-OID-IRI"),)),
+    Row("40", "T ::= DATE", "2026-12-28", '"2026-12-28"', ('"2026\\u002d12-28"',), (
+        ('"2026-13-28"', "DATE"),
+        ('"20261228"', "DATE"),
+        ("20261228", "a JSON string (40)"),
+    )),
+    Row("40", "T ::= DURATION", "P1Y3D", '"P1Y3D"', ('"P1Y0M3D"',), (('"1Y3D"', "DURATION"),)),
+    # 28 and 30.2: the order is a sequence-of's value, and in a set-of the sender's.
+    Row("28", "T ::= SEQUENCE OF INTEGER", [3, 1, 2], "[3,1,2]", ("[3, 1, 2]",), (
+        ("[3,1,null]", _NULL),
+        ('{"0":3}', "a JSON array (28)"),
+        ("[3,1,2,]", "ECMA-404"),
+    )),
+    Row("30.2", "T ::= SET OF INTEGER", [1, 10, 2], "[1,10,2]", ("[2,1,10]", "[10,2,1]"), (("1", "a JSON array"),)),
+    # 31.3: one member, which is the alternative's name.
+    Row("31.3", "T ::= CHOICE { a INTEGER, b NULL }", ("b", NULL), '{"b":null}', ('{"\\u0062":null}',), (
+        ('{"a":1,"b":null}', "exactly one member"),
+        ('{"b":null,"b":null}', "exactly one member"),
+        ("{}", "exactly one member"),
+        ('{"c":1}', "matches no alternative"),
+        ("null", "a JSON object (31.3.1)"),
+    )),
+    # 32 and 33: a name before a number says nothing, and X.660 has the few that stand alone.
+    Row("32", "T ::= OBJECT IDENTIFIER", Oid((1, 0, 8571, 1)), '"1.0.8571.1"', (
+        '"iso.standard.8571.application-context(1)"',
+        '"iso(1).standard(0).8571.anything-at-all(1)"',
+        '"iso.0.8571.1"',
+        '"1.standard.8571.1"',
+        '"other(1).name(0).x(8571).y(1)"',
+    ), (
+        ('"iso.standard.8571.application-context"', "XMLObjectIdentifierValue"),
+        ('"iso.member.8571.1"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8571.x (1)"', "XMLObjectIdentifierValue"),
+        ('"iso. standard.8571.1"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8571.X(1)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8571.x-(1)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8571.x(01)"', "XMLObjectIdentifierValue"),
+        ('"iso.standard.8571.(1)"', "XMLObjectIdentifierValue"),
+        ('"iso standard 8571 1"', "XMLObjectIdentifierValue"),
+        ('"{1 0 8571 1}"', "XMLObjectIdentifierValue"),
+        ('"iso.standard..1"', "XMLObjectIdentifierValue"),
+        ('""', "XMLObjectIdentifierValue"),
+        ('"iso"', "at least two components"),
+        ("[1,0,8571,1]", "a JSON string (32)"),
+    )),
+    Row("32", "T ::= OBJECT IDENTIFIER", Oid((0, 0, 24, 660)), '"0.0.24.660"', (
+        '"itu-t.recommendation.x.660"',
+        '"ccitt.recommendation.x(24).660"',
+    ), (
+        ('"itu-r.recommendation.x.660"', "XMLObjectIdentifierValue"),  # a name given later (X.660 A.6.2)
+        ('"itu-t.r-recommendation.24.660"', "XMLObjectIdentifierValue"),  # A.3.2
+        ('"itu-t.question.x.660"', "XMLObjectIdentifierValue"),  # the letters are recommendations'
+        ('"itu-t.recommendation.x.x"', "XMLObjectIdentifierValue"),
+    )),
+    Row("32", "T ::= OBJECT IDENTIFIER", Oid((2, 5, 4)), '"2.5.4"', (
+        '"joint-iso-itu-t.5.4"',
+        '"joint-iso-ccitt.ds(5).4"',
+    ), (('"joint-iso-itu-t.ds.4"', "XMLObjectIdentifierValue"),)),
+    Row("33", "T ::= RELATIVE-OID", RelativeOid((1, 0, 3)), '"1.0.3"', ('"iso(1).standard(0).3"',), (
+        ('"iso.standard.3"', "XMLRelativeOIDValue"),
+        ('"iso.0.3"', "XMLRelativeOIDValue"),
+        ('""', "XMLRelativeOIDValue"),
+    )),
+    # 27.3.3: the members in any order, each once.
+    Row("27.3.3", "T ::= SEQUENCE { a UTF8String, b INTEGER }", {"a": "\u00e9\U0001f600", "b": 1},
+        '{"a":"\u00e9\U0001f600","b":1}', ('{"a":"\u00e9\U0001f600", "b":1}', '{"b":1,"a":"\u00e9\U0001f600"}')),
+    Row("27.3.3", "T ::= SEQUENCE { a INTEGER, b BOOLEAN }", {"a": 1, "b": True}, '{"a":1,"b":true}', (
+        '{"b":true,"a":1}',
+        '{"\\u0061":1,"b":true}',
+    ), (
+        ('{"a":1,"b":true,"b":true}', _MANY),
+        ('{"a":1,"b":true,"c":1}', "matches no component"),
+        ('{"a":1}', "mandatory component 'b' is missing"),
+        ('[1,true]', "a JSON object (27.3.1)"),
+    )),
+    Row("29", "T ::= SET { a INTEGER, b BOOLEAN }", {"a": 1, "b": True}, '{"a":1,"b":true}', (
+        '{"b":true,"a":1}',
+    ), (('{"a":1,"a":1,"b":true}', _MANY),)),
+    # 27.3.4: a component marked OPTIONAL or DEFAULT that is absent may be a member that is null, but for a
+    # type that has null for a value.
+    Row("27.3.4", "T ::= SEQUENCE { a INTEGER OPTIONAL, b BOOLEAN DEFAULT TRUE, c INTEGER }",
+        {"b": True, "c": 1}, '{"c":1}', (
+        '{"a":null,"c":1}',
+        '{"b":null,"c":1}',
+        '{"c":1,"b":null,"a":null}',
+        '{"c":1,"b":true}',
+    ), (('{"c":null}', _NULL), ('{"a":null,"a":null,"c":1}', _MANY))),
+    Row("27.3.4", "T ::= SET { a INTEGER OPTIONAL, ..., [[b INTEGER OPTIONAL, c INTEGER]], d INTEGER }", {}, "{}", (
+        '{"a":null}',
+        '{"a":null,"b":null}',
+    ), (('{"c":null}', _NULL), ('{"d":null}', _NULL))),
+    Row("27.3.4", "T ::= SEQUENCE { n NULL OPTIONAL, m NULL DEFAULT NULL }", {"n": NULL, "m": NULL}, '{"n":null}', (
+        '{"n":null,"m":null}',
+    )),
+    Row("27.3.4", "T ::= SEQUENCE { n NULL OPTIONAL, m NULL DEFAULT NULL }", {"m": NULL}, "{}", ('{"m":null}',)),
+    # 27.2: the extension root in its order, whatever stands between its two parts, and then the additions; an
+    # absent component is null, and nulls at the end may be left out, a mandatory NULL's too.
+    Row("27.2.1", "T ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL, c UTF8String }", {"a": 1, "c": "x"},
+        '[1,null,"x"]', (), (
+        ('[1,"x"]', "true or false"),
+        ("[1,null]", "mandatory component 'c' is missing"),
+        ('[1,null,"x",null]', "4 elements for 3 component(s)"),
+        ('[1,null,"x",2]', "4 elements for 3 component(s)"),
+        ('{"a":1,"c":"x"}', "a JSON array (27.2.1)"),
+    ), _ARRAY),
+    Row("27.2.1", "T ::= SEQUENCE { a INTEGER, ..., b BOOLEAN, [[c INTEGER, d INTEGER OPTIONAL]], ..., e UTF8String }",
+        {"a": 1, "b": True, "c": 3, "e": "x"}, '[1,"x",true,3]', ('[1,"x",true,3,null]',), (
+        ('[1,true,3,null,"x"]', "a JSON string"),
+    ), _ARRAY),
+    Row("27.2.2", "T ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL, c INTEGER DEFAULT 5 }", {"a": 1, "c": 5}, "[1]", (
+        "[1,null]",
+        "[1,null,null]",
+        "[1,null,5]",
+    ), (("[]", "mandatory component 'a' is missing"), ("[null]", _NULL)), _ARRAY),
+    Row("27.2.2", "T ::= SEQUENCE { a INTEGER, n NULL, m NULL }", {"a": 1, "n": NULL, "m": NULL}, "[1]", (
+        "[1,null]",
+        "[1,null,null]",
+    ), (("[1,0]", "the JSON token null (26)"), ("[1,null,null,null]", "4 elements")), _ARRAY),
+    Row("27.2.2", "T ::= SEQUENCE { n NULL }", {"n": NULL}, "[]", ("[null]",), (("{}", "a JSON array"),), _ARRAY),
+    # 30.3: a map has one member for each item, so that two items of one key repeat a name.
+    Row("30.3.1", "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER }",
+        [{"k": "a", "v": 1}, {"k": "a", "v": 1}, {"k": "a", "v": 2}, {"k": "b", "v": 0}],
+        '{"a":1,"a":1,"a":2,"b":0}', ('{"b":0,"a":2,"a":1,"a":1}',), (
+        ('[{"k":"a","v":1}]', "a JSON object (30.3.1)"),
+        ('{"a":null}', _NULL),
+    ), _MAP),
+    Row("30.3.1", "T ::= SET OF Pair\nPair ::= SEQUENCE { k ENUMERATED {on, off}, v SEQUENCE { a INTEGER } }",
+        [{"k": 0, "v": {"a": 1}}, {"k": 0, "v": {"a": 2}}], '{"on":{"a":1},"on":{"a":2}}', (), (
+        ('{"on":{"a":1,"a":1}}', _MANY),
+        ('{"up":{"a":1}}', "not an enumeration identifier"),
+    ), _MAP),
+    Row("30.3.1", "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER }", [], "{}", (), (("[]", "a JSON object"),), _MAP),
+)  # fmt: skip
+
+_D = "D ::= SEQUENCE { a INTEGER, ... }"
+_D2 = "D ::= SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c NULL OPTIONAL }"
+
+LATER = (
+    # A component is not at its DEFAULT where only what a later version put into it says that it is another
+    # value (`JerRules`): the version that wrote it, wrote it.
+    Later("27.3.2", f"T ::= SEQUENCE {{ d D DEFAULT {{a 5}}, e INTEGER }}\n{_D}",
+          f"T ::= SEQUENCE {{ d D DEFAULT {{a 5}}, e INTEGER }}\n{_D2}",
+          {"d": {"a": 5, "b": 1}, "e": 1}, '{"d":{"a":5,"b":1},"e":1}', {"d": {"a": 5}, "e": 1}),
+    Later("27.3.2", f"T ::= SEQUENCE {{ d D DEFAULT {{a 5}}, e INTEGER }}\n{_D}",
+          f"T ::= SEQUENCE {{ d D DEFAULT {{a 5}}, e INTEGER }}\n{_D2}",
+          {"d": {"a": 5, "c": NULL}, "e": 1}, '{"d":{"a":5,"c":null},"e":1}', {"d": {"a": 5}, "e": 1}),
+    Later("27.3.2", f"T ::= SEQUENCE {{ l SEQUENCE OF D DEFAULT {{{{a 5}}}} }}\n{_D}",
+          f"T ::= SEQUENCE {{ l SEQUENCE OF D DEFAULT {{{{a 5}}}} }}\n{_D2}",
+          {"l": [{"a": 5, "b": 1}]}, '{"l":[{"a":5,"b":1}]}', {"l": [{"a": 5}]}),
+    # 27.2.1: what a later version has in an array comes after the components that this one names.
+    Later("27.2.1", "T ::= SEQUENCE { a INTEGER, ... }",
+          "T ::= SEQUENCE { a INTEGER, ..., b BOOLEAN OPTIONAL, c UTF8String OPTIONAL }",
+          {"a": 1, "c": "x"}, '[1,null,"x"]', {"a": 1}, _ARRAY),
+    Later("27.2.1", "T ::= SEQUENCE { a INTEGER, ..., b BOOLEAN, ..., z INTEGER OPTIONAL }",
+          "T ::= SEQUENCE { a INTEGER, ..., b BOOLEAN, c INTEGER, ..., z INTEGER OPTIONAL }",
+          {"a": 1, "b": True, "c": 3}, "[1,null,true,3]", {"a": 1, "b": True}, _ARRAY),
+    Later("27.2.1", "T ::= SEQUENCE { d D DEFAULT {a 5} }\nD ::= SEQUENCE { a INTEGER, ... }",
+          "T ::= SEQUENCE { d D DEFAULT {a 5} }\nD ::= SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL }",
+          {"d": {"a": 5, "b": 1}}, '{"d":[5,1]}', {"d": {"a": 5}}, (("D", Array()),)),
+    # 27.3.2: its members stand where its encoder has them, before the second part of the root.
+    Later("27.3.2", "T ::= SEQUENCE { a INTEGER, ..., ..., z INTEGER }",
+          "T ::= SEQUENCE { a INTEGER, ..., b UTF8String, c SEQUENCE { d SET OF INTEGER }, ..., z INTEGER }",
+          {"a": 1, "b": "/\n", "c": {"d": [1, 2]}, "z": 2}, '{"a":1,"b":"/\\n","c":{"d":[1,2]},"z":2}',
+          {"a": 1, "z": 2}),
+)  # fmt: skip
+
+_ON = "T ::= ENUMERATED { off, on }"
+_PAIRS = "T ::= SET OF SEQUENCE { k UTF8String, v INTEGER }"
+
+NO_VALUE = (
+    # An item is its identifier or its number, and nothing that a number compares equal to.
+    NoValue("22.2", _ON, True, "expected int or str, got bool"),
+    NoValue("22.2", _ON, 1.0, "expected int or str, got float"),
+    NoValue("22.2", _ON, 2, "names no enumeration item"),
+    NoValue("22.2", _ON, "up", "not an enumeration identifier"),
+    # A name that the type has not is refused in each form of a SEQUENCE.
+    NoValue(
+        "27.3.1",
+        "T ::= SEQUENCE { a INTEGER, ... }",
+        {"a": 1, "zz": 2},
+        "unknown component(s) ['zz']",
+    ),
+    NoValue(
+        "27.2.1",
+        "T ::= SEQUENCE { a INTEGER, ... }",
+        {"a": 1, "zz": 2},
+        "unknown component(s) ['zz']",
+        _ARRAY,
+    ),
+    NoValue(
+        "27.2.1",
+        "T ::= SEQUENCE { a INTEGER, n NULL }",
+        {"a": 1},
+        "component 'n' is mandatory",
+        _ARRAY,
+    ),
+    NoValue("30.3.2", _PAIRS, [{"k": "a", "v": 1, "zz": 2}], "unknown component(s) ['zz']", _MAP),
+    NoValue("30.3.2", _PAIRS, [{"k": "a"}], "component 'v' is mandatory", _MAP),
+    NoValue("24.2.1", "T ::= BIT STRING", BitString(b"\x41", 6), "a padding bit is set"),
+    NoValue(
+        "24.2",
+        "T ::= BIT STRING (SIZE (10))",
+        BitString(b"\x55", 0),
+        "fixes the length at 10 bits, got 8",
+    ),
+)
+
+_UTC = "2612281234Z"  # which X.690 11.8 has with seconds alone
+
+NO_SPELLING = (
+    NoSpelling("40", "T ::= UTCTime", f'"{_UTC}"', _UTC, "11.8"),
+    NoSpelling("40", "T ::= SEQUENCE { a INTEGER, t UTCTime }", f'{{"a":1,"t":"{_UTC}"}}', {"a": 1, "t": _UTC}, "11.8"),
+    NoSpelling("40", "T ::= SET OF GeneralizedTime", '["202612281234Z","20261228123456Z"]',
+               ["202612281234Z", "20261228123456Z"], "11.7"),
+)  # fmt: skip
+
+__all__ = ["LATER", "NO_SPELLING", "NO_VALUE", "ROWS", "instructed", "types"]

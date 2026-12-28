@@ -179,15 +179,15 @@ def test_the_xer_numeric_escape_is_x680s_escape_and_not_pythons_int() -> None:
 
 
 def test_a_jer_object_identifier_arc_is_a_number_form() -> None:
-    """§32 borrows the same arc production, and had the same two defects.
+    """§32 and §33 borrow the same arc production, and had the same two defects.
 
     JER's own INTEGER path was already safe: its scanner enforces the JSON number grammar
     before converting, which is the pattern the rest of this now follows. An object
     identifier arrives as a JSON *string*, so no number grammar ever guarded it.
     """
-    for universal, name in (
-        (Universal.OBJECT_IDENTIFIER, "OBJECT IDENTIFIER"),
-        (Universal.RELATIVE_OID, "RELATIVE-OID"),
+    for universal, name, notation in (
+        (Universal.OBJECT_IDENTIFIER, "OBJECT IDENTIFIER", "XMLObjectIdentifierValue"),
+        (Universal.RELATIVE_OID, "RELATIVE-OID", "XMLRelativeOIDValue"),
     ):
         kind = Primitive(universal, name)
         assert decode_jer('"1.2.840"', kind) == (1, 2, 840)
@@ -200,7 +200,7 @@ def test_a_jer_object_identifier_arc_is_a_number_form() -> None:
             ('"1.2.8_40"', "a PEP 515 underscore"),
             ('"1.2.+840"', "a PLUS SIGN"),
         ):
-            assert "XMLObjectIdentifierValue" in _refused(
+            assert notation in _refused(
                 lambda t=text, k=kind: decode_jer(t, k), f"{why} in a JER arc"
             )
 
