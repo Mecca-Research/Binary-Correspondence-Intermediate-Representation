@@ -554,7 +554,9 @@ class CModel:
         is left as the octets it carries); a key resolves where the rows it matches have one type
         (X.682 10.21), as `schema.told_type` decides. A row's type is decoded from the octets
         after the whole SEQUENCE is read, and an encoder given `<field>_sel` encodes the selected
-        value as the open type (X.691 11.2, X.696 30)."""
+        value as the open type (X.691 11.2, X.696 30): as this version writes it, so without what a
+        later version added inside. The octets as they came are in the field, for a relay, which
+        sets `<field>_sel` to 0 and sends them on."""
         from .schema import OpenType, Reference, _one_type, resolve
 
         by_name = {m.name: m for m in c.members}
@@ -2250,6 +2252,19 @@ static inline P_HOT unsigned P_intx_len(uint64_t v) {
 """
 
 
+#: The end of a public PER decoder of `len` octets at `in`, once the reader `r` has the value. No
+#: octets are the start of every encoding, which has one at least: the input is cut short.
+_PER_END = r"""  /* 11.1: the encoding is the value's bits padded with ZERO bits to an
+   * octet -- one octet when the value has no bits -- and nothing more. */
+  used = r.pos == 0u ? 8u : (r.pos + 7u) & ~(size_t)7u;
+  if (used != r.len) return used > r.len ? P_E_TRUNC : P_E_MALFORMED;
+  if (r.pos & 7u) {
+    uint8_t last = in[len - 1u];
+    if ((uint8_t)(last << (r.pos & 7u)) != 0u) return P_E_MALFORMED;
+  } else if (r.pos == 0u && in[0] != 0u) return P_E_MALFORMED;
+"""
+
+
 # --- per-rule code emission ------------------------------------------------------------------
 
 
@@ -2384,15 +2399,7 @@ class _Emitter:
                     f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;"
                     f"{self._begins('r')}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
-                    f"  /* 11.1: the encoding is the value's bits padded with ZERO bits to an\n"
-                    f"   * octet -- one octet when the value has no bits -- and nothing more. */\n"
-                    f"  used = r.pos == 0u ? 8u : (r.pos + 7u) & ~(size_t)7u;\n"
-                    f"  if (used != r.len) return P_E_MALFORMED;\n"
-                    f"  if (r.pos & 7u) {{\n"
-                    f"    uint8_t last = in[len - 1u];\n"
-                    f"    if ((uint8_t)(last << (r.pos & 7u)) != 0u) return P_E_MALFORMED;\n"
-                    f"  }} else if (r.pos == 0u && in[0] != 0u) return P_E_MALFORMED;\n"
-                    f"  return P_OK;\n}}\n"
+                    f"{_PER_END}  return P_OK;\n}}\n"
                 )
         return out
 
@@ -2504,13 +2511,7 @@ class _Emitter:
             f"{signature} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{locals_}"
             f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
             f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;{self._begins('r')}\n"
-            f"  st = {call};\n  if (st != P_OK) return st;\n"
-            f"  used = r.pos == 0u ? 8u : (r.pos + 7u) & ~(size_t)7u;\n"
-            f"  if (used != r.len) return P_E_MALFORMED;\n"
-            f"  if (r.pos & 7u) {{\n"
-            f"    uint8_t last = in[len - 1u];\n"
-            f"    if ((uint8_t)(last << (r.pos & 7u)) != 0u) return P_E_MALFORMED;\n"
-            f"  }} else if (r.pos == 0u && in[0] != 0u) return P_E_MALFORMED;\n"
+            f"  st = {call};\n  if (st != P_OK) return st;\n{_PER_END}"
             f"{done}  return P_OK;\n}}\n"
         )
 
@@ -4182,24 +4183,30 @@ class _Emitter:
     def _cnum_get(self, var: str, span: int) -> str:
         """`_cnum_put` read back into `var` (a uint64_t), an offset past `span` refused: a bit
         pattern no conforming encoder writes (11.5.3), and APER's long form in the fewest
-        octets (`per._minimal_unsigned`)."""
+        octets (`per._minimal_unsigned`). Only a field with no room for a larger offset needs no
+        test: a bit field of 512 values is one, the two octets that APER gives them are not."""
         if span == 0:
             return f"  {var} = 0u;\n"
         values = span + 1
         bits = span.bit_length()
         get = "P_get64" if bits > 57 else "P_get"
-        check = "" if span == (1 << bits) - 1 else f"  if ({var} > {span}u) return P_E_MALFORMED;\n"
+
+        def check(width: int) -> str:
+            full = span == (1 << width) - 1
+            return "" if full else f"  if ({var} > {span}u) return P_E_MALFORMED;\n"
+
         if not self.aligned or values <= 255:
-            return f"  st = {get}(r, {bits}u, &{var});\n  if (st != P_OK) return st;\n" + check
+            read = f"  st = {get}(r, {bits}u, &{var});\n  if (st != P_OK) return st;\n"
+            return read + check(bits)
         align = "  st = P_ralign(r);\n  if (st != P_OK) return st;\n"
         if values <= 65536:
             width = 8 if values == 256 else 16
             return (
                 align
                 + f"  st = P_get(r, {width}u, &{var});\n  if (st != P_OK) return st;\n"
-                + check
+                + check(width)
             )
-        most = max(1, (span.bit_length() + 7) // 8)
+        most = (bits + 7) // 8
         k = self.t()
         return (
             f"  {{\n    uint64_t {k};\n"
@@ -4208,7 +4215,7 @@ class _Emitter:
             + f"    st = P_get64(r, (unsigned)(8u * ({k} + 1u)), &{var});\n"
             f"    if (st != P_OK) return st;\n"
             f"    if ({k} > 0u && ({var} >> (8u * {k})) == 0u) return P_E_MALFORMED;\n  }}\n"
-            + check
+            + check(8 * most)
         )
 
     def _per_put_length(self, expr: str, low: int, high: int) -> str:
@@ -5849,22 +5856,24 @@ class ValueWriter:
         return parts
 
     def _init(self, m: CMember, value) -> str:
+        from .schema import RESOLVED_SUFFIX, Contained
+
         P = self.m.prefix
         k = m.kind
+        if isinstance(value, Contained):  # no table's key here: C has the octets alone
+            raise Asn1Error(f"cgen: C carries what {m.name} contains as octets, not as a value")
         if m.pointer:
             sym = self._sym()
             inner = self._init(CMember(m.name, k), value)
             self.decls.append(f"static {P}{k.cname} {sym} = {inner};\n")
             return f"&{sym}"
         if k.kind == "seq":
-            from .schema import RESOLVED_SUFFIX, Contained
-
             parts = []
             for mm in k.members:
                 if mm.optional:
                     parts.append(f".has_{mm.field} = {1 if mm.name in value else 0}")
                 held = value[mm.name] if mm.name in value else _default_value(mm, self.rule)
-                if isinstance(held, Contained):
+                if isinstance(held, Contained) and mm.keys:
                     parts += self._contained(mm, value, held.value)
                 elif (mm.name in value or mm.default) and mm.kind.kind != "null":
                     parts.append(f".{mm.field} = {self._init(mm, held)}")

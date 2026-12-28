@@ -30,12 +30,16 @@ an insertion sort whose every move is a rotation.
 to join a constructed string's segments, to clear a BIT STRING's padding, or to respell an open
 type's lengths as the oracle's `encode_tlv` does. It accepts what the oracle's BER decode
 accepts, held to the constraints the C type carries as every cgen decoder is (a value outside
-them is no value of the type: the oracle's DER rail leaves that to `admit.py`).
+them is no value of the type: the oracle's DER rail leaves that to `admit.py`): the least and the
+greatest value of a number, the least and the greatest size of a string or a list, a character
+string's alphabet.
 """
 
 from __future__ import annotations
 
 from .cgen import (
+    _CGEN_STRINGS,
+    _UTF8_STRINGS,
     CMember,
     CModel,
     CType,
@@ -115,6 +119,25 @@ static int P_der_bytes(P_bw *w, const uint8_t *tag, unsigned tn, const uint8_t *
   if (n) memcpy(w->p, p, n);
   w->p += n;
   return P_OK;
+}
+/* A character string, whose octets its type has, held to its SIZE and to its alphabet, neither of
+ * which X.690's octets show: `width` octets a character, or UTF-8's for 0. */
+static int P_str_held(const uint8_t *p, size_t n, unsigned width, size_t low, size_t high,
+                      const uint32_t *alphabet, size_t letters) {
+  size_t i = 0, count = 0;
+  while (i < n) {
+    uint32_t cp;
+    if (width) {
+      cp = P_cp_at(p + i, 0u, width);
+      i += width;
+    } else {
+      cp = p[i] < 0x80u ? p[i] : p[i] < 0xE0u ? p[i] & 0x1Fu : p[i] < 0xF0u ? p[i] & 0x0Fu : p[i] & 7u;
+      for (i++; i < n && (p[i] & 0xC0u) == 0x80u; i++) cp = (cp << 6) | (p[i] & 0x3Fu);
+    }
+    if (alphabet != NULL && P_alpha_index(alphabet, letters, cp) < 0) return 0;
+    count++;
+  }
+  return count >= low && count <= high;
 }
 /* 8.3: two's complement in the fewest octets. */
 static int P_der_sint(P_bw *w, const uint8_t *tag, unsigned tn, int64_t v) {
@@ -872,12 +895,35 @@ class DerEmitter(_Emitter):
         elif k.kind == "oid":
             check = _oid_check(k, lv, "P_E_VALUE")
         elif k.kind == "str":
-            check = _str_check(k, lv, "P_E_VALUE")
+            check = self._str_held(k, lv, "P_E_VALUE")
         elif k.kind == "time":  # 11.7, 11.8: the one spelling DER writes
             check = _time_check(k, lv, "P_E_VALUE")
         else:  # pragma: no cover - every kind the model makes is above
             raise Asn1Error(f"cgen: no DER encoding for {k.kind}")
         return nonnull + check + f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.p, {lv}.n);\n" + done
+
+    def _str_held(self, k: CType, lv: str, status: str) -> str:
+        """A string's contents octets held to its type (`_str_check`), and to the SIZE and the
+        alphabet of its constraint, as PER holds them: its octets show both."""
+        from .constraints import type_alphabet
+
+        u = int(k.asn1.universal)
+        width = _CGEN_STRINGS[u] or int(u not in _UTF8_STRINGS)  # no other type is UTF-8
+        low, _high, ext = self._sizes(k)
+        high = self._root_high(k)
+        if ext:  # a later version's string
+            low, high = 0, None
+        letters = type_alphabet(u, k.asn1.constraint)
+        check = _str_check(k, lv, status)
+        if not low and high is None and letters is None:
+            return check
+        most = "SIZE_MAX" if high is None else f"{high}u"
+        table = "NULL, 0u"
+        if letters is not None:
+            table = f"{self._alpha_sym(tuple(sorted(map(ord, letters))))}, {len(letters)}u"
+        return check + (
+            f"  if (!P_str_held({lv}.p, {lv}.n, {width}u, {low}u, {most}, {table})) return {status};\n"
+        )
 
     # -- encoding: the constructed types' contents -----------------------------------------------
 
@@ -1113,7 +1159,7 @@ class DerEmitter(_Emitter):
         if k.kind == "octvar":
             return read + self._size_check(k, lv, "P_E_MALFORMED")
         if k.kind == "str":
-            return read + _str_check(k, lv, "P_E_MALFORMED")
+            return read + self._str_held(k, lv, "P_E_MALFORMED")
         if k.kind == "time":  # X.680 46.3, 47.3: every spelling BER admits
             return read + _time_ber_check(k, lv, "P_E_MALFORMED")
         raise Asn1Error(f"cgen: no BER decoding for {k.kind}")  # pragma: no cover

@@ -1,0 +1,85 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_asn1_cgen:test_aligned_per_refuses_an_offset_past_a_range_that_its_octets_could_hold",
+  "bcir.tests.test_asn1_cgen:test_an_encoding_cut_to_no_octets_is_cut_short",
+  "bcir.tests.test_asn1_cgen:test_a_value_is_refused_where_c_has_the_octets_that_contain_it",
+  "bcir.tests.test_asn1_cgen:test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+  "bcir.tests.test_asn1_cgen:test_an_open_type_from_a_later_version_is_written_anew_and_sent_on_as_it_came"
+ ],
+ "faults": [
+  {
+   "label": "CG1 the two octets of aligned PER held to a bit field's range",
+   "expects": "test_aligned_per_refuses_an_offset_past_a_range_that_its_octets_could_hold",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                + check(width)\n",
+   "new": "                + check(bits)\n"
+  },
+  {
+   "label": "CG2 the long form of aligned PER held to a bit field's range",
+   "expects": "test_aligned_per_refuses_an_offset_past_a_range_that_its_octets_could_hold",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            + check(8 * most)\n",
+   "new": "            + check(bits)\n"
+  },
+  {
+   "label": "CG3 no octets said to be malformed",
+   "expects": "test_an_encoding_cut_to_no_octets_is_cut_short",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (used != r.len) return used > r.len ? P_E_TRUNC : P_E_MALFORMED;\n",
+   "new": "  if (used != r.len) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "CG4 a contained value taken for the octets that C has",
+   "expects": "test_a_value_is_refused_where_c_has_the_octets_that_contain_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if isinstance(value, Contained):  # no table's key here: C has the octets alone\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CG5 a string written by DER whatever its SIZE",
+   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            check = self._str_held(k, lv, \"P_E_VALUE\")\n",
+   "new": "            check = _str_check(k, lv, \"P_E_VALUE\")\n"
+  },
+  {
+   "label": "CG6 a string read by BER whatever its SIZE",
+   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            return read + self._str_held(k, lv, \"P_E_MALFORMED\")\n",
+   "new": "            return read + _str_check(k, lv, \"P_E_MALFORMED\")\n"
+  },
+  {
+   "label": "CG7 a character of UTF-8 past its first octet's bits lost",
+   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "cp = (cp << 6) | (p[i] & 0x3Fu);",
+   "new": "cp = cp << 6;"
+  },
+  {
+   "label": "CG8 the octets of a string counted for its characters",
+   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "  return count >= low && count <= high;\n",
+   "new": "  return n >= low && n <= high;\n"
+  },
+  {
+   "label": "CG9 a string of a later version refused",
+   "expects": "test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        if ext:  # a later version's string\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CG10 a relay's octets of an open type written over",
+   "expects": "test_an_open_type_from_a_later_version_is_written_anew_and_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "v->{f}_val.{t.cname} = {x};\\n\"",
+   "new": "v->{f}_val.{t.cname} = {x};\\n  v->{f}.n = 0u;\\n\""
+  }
+ ]
+}

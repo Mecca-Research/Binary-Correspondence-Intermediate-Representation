@@ -43,6 +43,15 @@ def _types(text: str) -> dict:
     return compile_module(text, "t.asn1").module.types
 
 
+def _said(fn, *args) -> str:
+    """What `fn(*args)` is refused with."""
+    try:
+        fn(*args)
+    except Asn1Error as error:
+        return str(error)
+    raise AssertionError(f"{args} was taken")
+
+
 def _refusal(source: str, root: str, rules=(COER,)) -> str:
     try:
         generate(_types(source), [root], prefix="t_", rules=list(rules))
@@ -745,6 +754,114 @@ def test_a_decoder_refuses_every_integer_its_encoder_refuses():
     assert got[1:3] == ["ERR 3", "ERR 3"] and got[4] == "ERR 3", got
 
 
+def test_aligned_per_refuses_an_offset_past_a_range_that_its_octets_could_hold():
+    """Above 255 values aligned PER gives a constrained whole number octets (X.691 11.5.7.2 to
+    11.5.7.4), and they hold more offsets than most ranges have, one of a power of two too: an
+    offset past the range (11.5.3) is no value, nor, beside an extensible range, the spelling of an
+    addition, which has its own form."""
+    for body, last, past in (
+        ("INTEGER (0..255)", "ff", None),
+        ("INTEGER (1..512)", "01ff", "0200"),
+        ("INTEGER (0..32767, ...)", "007fff", "008000"),
+        ("INTEGER (0..131071)", "8001ffff", "80020000"),
+        ("INTEGER (0..9223372036854775807)", "e07fffffffffffffff", "e08000000000000000"),
+    ):
+        text = f"{_HEAD}T ::= {body}\nEND"
+        run = _schema_codec(text, "T", [APER])
+        if run is None:
+            return
+        kind = _types(text)["T"]
+        assert (
+            tool.encode(kind, tool.decode(kind, bytes.fromhex(last), "aper"), "aper").hex() == last
+        )
+        got = run([f"dec aper {_ARENA} {octets}" for octets in (last, past) if octets])
+        assert got[0] == f"OK 0 {last}" and got[1:] == ["ERR 3"] * (past is not None), (body, got)
+        if past is not None:
+            assert "11.5.3" in _said(tool.decode, kind, bytes.fromhex(past), "aper"), body
+    addition = "8003008000"  # 32768 beside (0..32767, ...): the extension bit, a length, the octets
+    text = f"{_HEAD}T ::= INTEGER (0..32767, ...)\nEND"
+    assert tool.decode(_types(text)["T"], bytes.fromhex(addition), "aper") == 32768
+    assert _schema_codec(text, "T", [APER])([f"dec aper {_ARENA} {addition}"]) == [
+        f"OK 0 {addition}"
+    ]
+
+
+def test_an_encoding_cut_to_no_octets_is_cut_short():
+    """The value with nothing to say has one octet of zeros in PER (X.691 11.1.4): no octets are the
+    start of it, and the status is that of every other cut. In COER the same value is no octets."""
+    run = _schema_codec(_HEAD + "S ::= SEQUENCE { }\nEND", "S", [UPER, APER, COER])
+    if run is None:
+        return
+    for rule in ("uper", "aper"):
+        got = run([f"dec {rule} {_ARENA} {octets}" for octets in ("-", "00", "01", "0000")])
+        assert got == ["ERR 2", "OK 0 00", "ERR 3", "ERR 3"], (rule, got)
+    assert run([f"dec coer {_ARENA} {octets}" for octets in ("-", "00")]) == ["OK 0 ", "ERR 3"]
+
+
+def test_a_value_is_refused_where_c_has_the_octets_that_contain_it():
+    """A contents constraint is keyed by no sibling, so a C string carries its octets: the value that
+    they contain is refused by name wherever the string stands, and the octets are taken."""
+    from bcir.asn1.cgen import CModel, ValueWriter
+
+    text = "OCTET STRING (CONTAINING INTEGER (0..255))"
+    types = _types(
+        f"{_HEAD}S ::= SEQUENCE {{ s {text} }}\nC ::= CHOICE {{ c {text} }}\n"
+        f"L ::= SEQUENCE OF {text}\nEND"
+    )
+    value, octets = _Contained(5), b"\x05"
+    for root, name, of in (
+        ("S", "s", lambda held: {"s": held}),
+        ("C", "c", lambda held: ("c", held)),
+        ("L", "", lambda held: [held]),
+    ):
+        writer = ValueWriter(CModel(types, [root], "t_"))
+        said = _said(writer.define, "v", root, of(value))
+        assert f"cgen: C carries what {name}" in said and "as octets, not as a value" in said, said
+        assert "= {0x05};" in ValueWriter(writer.m).define("v", root, of(octets)), root
+
+
+def test_the_der_codec_holds_a_string_to_its_size_and_its_alphabet():
+    """X.690's octets show neither the SIZE of a character string nor its permitted alphabet
+    (X.680 51.5, 51.7). The codec asks for both, as for the size of an OCTET STRING, and so refuses
+    what `admit` does: characters are counted, not octets, and under an extension marker a later
+    version may have more of them, or others."""
+    from bcir.asn1.admit import violations
+
+    kinds = (
+        ('NumericString (FROM ("0".."9")) (SIZE (4))', ("0082",), ("0 82", "082", "00082")),
+        ('IA5String (FROM ("a".."c" | "x"))', ("", "abcx"), ("d", "abw", "xA")),
+        ("PrintableString (SIZE (1..3))", ("A", "ABC"), ("", "ABCD")),
+        ("PrintableString (SIZE (2..MAX))", ("AB", "A" * 200), ("", "A")),
+        ("UTF8String (SIZE (1..3))", ("abc", "\u00e9\u20ac\U00010348"), ("", "abcd")),
+        (
+            'UTF8String (FROM ("a".."z" | "\u00e9" | "\u20ac" | "\U00010348"))',
+            ("z\u20ac\u00e9\U00010348",),
+            ("A", "\u00e8", "\u20ad", "\U00010349"),
+        ),
+        ("BMPString (SIZE (2))", ("a\u20ac",), ("a", "a\u20acb")),
+        ("TeletexString (SIZE (0..2))", ("", "a\u00e9"), ("a\u00e9b",)),
+        ("IA5String (SIZE (2..3, ...))", ("", "ab", "abcd"), ()),
+        ('IA5String (FROM ("a".."b", ...))', ("ab", "c"), ()),
+    )
+    parts = ", ".join(f"c{at} {body}" for at, (body, _in, _out) in enumerate(kinds))
+    text = f"{_HEAD}T ::= CHOICE {{ {parts} }}\nEND"
+    kind = _types(text)["T"]
+    given = [
+        (body, (f"c{at}", value), value in known)
+        for at, (body, known, others) in enumerate(kinds)
+        for value in known + others
+    ]
+    run = _schema_codec(text, "T", ["der"], [value for _body, value, _held in given], sanitize=True)
+    if run is None:
+        return
+    for at, (body, value, held) in enumerate(given):
+        assert "..." in body or held is not bool(violations(kind, value)), (body, value)
+        octets = tool.encode(kind, value, "der").hex()
+        got = run([f"enc der {at}"] + [f"dec {rule} {_ARENA} {octets}" for rule in ("der", "der!")])
+        want = [f"OK {octets}"] + [f"OK 0 {octets}"] * 2 if held else ["ERR 4", "ERR 3", "ERR 3"]
+        assert got == want, (body, value, got)
+
+
 def test_a_preamble_wider_than_one_bit_read_is_written_in_pieces():
     """64 OPTIONAL components make a 64-bit preamble, wider than the 57 bits one P_put or P_get
     carries; after five bits of another field it was one shift by a negative count. The
@@ -1131,6 +1248,30 @@ def test_an_open_type_decodes_as_the_type_its_table_selects():
         line = run([f"decx der {_ARENA} {der.hex()}"])[0].split()
         assert line[0] == "OK" and line[2] == der.hex() and line[3] == "0", line
         assert decode_one(der)  # the oracle's DER, read back whole
+
+
+def test_an_open_type_from_a_later_version_is_written_anew_and_sent_on_as_it_came():
+    """What a later version added inside an open type (X.680 25.1) the decoder passes over, so C that
+    writes the value it has read writes it without. The octets as they came are beside the value: with
+    `_sel` set to 0, as a relay does, the encoder sends those."""
+    text = (
+        "C ::= CLASS {{ &id INTEGER UNIQUE, &Type }} WITH SYNTAX {{ &Type ID &id }}\n"
+        "Rows C ::= {{ {{ Inner ID 1 }} }} Inner ::= SEQUENCE {{ a INTEGER (0..255), ...{} }}\n"
+        "S ::= SEQUENCE {{ id C.&id ({{Rows}}), v C.&Type ({{Rows}}{{@id}}) }}\nEND"
+    )
+    ours, later = _HEAD + text.format(""), _HEAD + text.format(", b BOOLEAN")
+    sent = "enc(rule, &v, out, sizeof out, &len) == 0 && len == n && !memcmp(out, in, n)"
+    relay = f"v.v_sel == 1u && (v.v_sel = 0u, {sent})"
+    run = _schema_codec(ours, "S", [COER, UPER, APER], probe=relay)
+    if run is None:
+        return
+    value = {"id": 1, "v": _Contained({"a": 7})}
+    longer = {"id": 1, "v": _Contained({"a": 7, "b": True})}
+    for rule in ("coer", "uper", "aper"):
+        known = tool.encode(_types(ours)["S"], value, rule).hex()
+        came = tool.encode(_types(later)["S"], longer, rule).hex()
+        got = [line.split() for line in run([f"dec {rule} {_ARENA} {came}"])]
+        assert got[0][0] == "OK" and got[0][2:] == [known, "1"], (rule, came, got)
 
 
 #: Types with a component whose DEFAULT, between `<<` and `>>`, has an open type in it, and values:
