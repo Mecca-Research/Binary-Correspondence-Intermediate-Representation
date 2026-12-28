@@ -497,8 +497,8 @@ def additions_violation(
     in, the component's own object, never counts. `rule` is as in `holds_default`, and `around` what
     is around `kind`, for the types that the components there tell.
 
-    `left_out` is given the names of those that were asked about and are at their DEFAULT: an encoder
-    writes none of them, and asks about none again."""
+    `left_out` is given the names of those that a mandatory one is absent before or beside, each at
+    its DEFAULT: an encoder writes none of them, and asks about none again."""
     if not isinstance(value, dict):
         return None
     lacking = None  # the first mandatory addition to a SEQUENCE the value is without
@@ -513,10 +513,11 @@ def additions_violation(
         )
         if lacking is not None or missing is not None:
             for member in members:
-                if value.get(member.name, member.default) is member.default:
-                    continue
-                told = _all_told(kind, value, rule, around) if told is None else told
-                if holds_default(member, told[member.name], rule):
+                at_default = value.get(member.name, member.default) is member.default
+                if not at_default:
+                    told = _all_told(kind, value, rule, around) if told is None else told
+                    at_default = holds_default(member, told[member.name], rule)
+                if at_default:
                     if left_out is not None:
                         left_out.add(member.name)
                     continue

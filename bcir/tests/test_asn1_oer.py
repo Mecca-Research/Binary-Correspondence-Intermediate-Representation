@@ -516,9 +516,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
     member mandatory outright, so `W` without its bracket -- a value PER, OER, asn1tools and
     pycrate all read -- was refused; and a carried bracket without its mandatory `d` must be
     refused by every rule, on encode and on decode. `WD`'s DEFAULT member does not carry its
-    bracket: CXER writes it out for a value without the bracket, and that must read back. The
-    bracket's own pseudo-name (`[[2]]`) is no component on any rule: PER and OER used to let
-    it through, ignored."""
+    bracket: a value that has it at its DEFAULT is one without the bracket, and it reads back
+    where a sender may write it. The bracket's own pseudo-name (`[[2]]`) is no component on any
+    rule: PER and OER used to let it through, ignored."""
     from bcir.asn1.codec import Strictness
     from bcir.asn1.jer import JerRules, decode_jer, encode_jer
     from bcir.asn1.tlv import encode_tlv
@@ -532,6 +532,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
             got = decode(kind, encode(kind, value))
             expected = dict(value, d=70000) if kind is t["WD"] else value
             assert got == expected, (name, value, got)
+        # The DEFAULT as a decoder has it, which is not the object that the type has.
+        absent, there = encode(t["WD"], {"a": 1}), {"a": 1, "d": int("70000")}
+        assert encode(t["WD"], there) == absent, (name, there)
         for bad in ({"a": 1, "e": True}, {"a": 1, pseudo: {"d": 2}}):
             try:
                 encode(w, bad)
@@ -541,6 +544,13 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
                     name,
                     error,
                 )
+    der, xer = bytes.fromhex("30088001018203011170"), b"<SEQUENCE><a>1</a><d>70000</d></SEQUENCE>"
+    for name, got in (
+        ("BER", _typed_decode(t["WD"], der, Strictness.BER)),
+        ("BASIC-JER", decode_jer(b'{"a":1,"d":70000}', t["WD"], rules=JerRules.BASIC)),
+        ("BASIC-XER", decode_xer(xer, t["WD"], rules=XerRules.BASIC)),
+    ):
+        assert got == {"a": 1, "d": 70000}, (name, got)
     # The decoders: each rule's spelling of `e` without `d`.
     full = {"a": 1, "d": 2, "e": True}
     der = encode_tlv(w.encode(full)).replace(bytes.fromhex("810102"), b"")

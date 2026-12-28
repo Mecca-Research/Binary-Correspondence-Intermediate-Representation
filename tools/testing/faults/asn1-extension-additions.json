@@ -47,8 +47,8 @@
    "label": "EA-4 an addition at its DEFAULT taken to be there",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/schema.py",
-   "old": "                if holds_default(member, told[member.name], rule):\n                    if left_out is not None:\n                        left_out.add(member.name)\n                    continue\n",
-   "new": ""
+   "old": "                    at_default = holds_default(member, told[member.name], rule)\n",
+   "new": "                    at_default = False\n"
   },
   {
    "label": "EA-5 the BER decoder of a SEQUENCE that asks nothing",

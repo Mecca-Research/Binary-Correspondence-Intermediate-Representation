@@ -289,6 +289,18 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: BASIC-PER writes again what it has read beside an addition that is absent**
+  (`bcir/asn1/schema.py`; `test_asn1_per_basic.py`, `test_asn1_oer.py`).
+  - Where a mandatory addition is absent, so are those after it, and with that of a version bracket the bracket (X.680
+    25.13, 25.15). A decoder gives those of them that have a DEFAULT that value all the same. BASIC-PER, whose sender may
+    write a DEFAULT, wrote them as if they were there. `{a 5, m {}}` of `SEQUENCE { a INTEGER, ..., [[ i INTEGER,
+    m SET OF INTEGER DEFAULT {} ]] }`, which it reads from `008280`, was refused with "missing component 'i'", and
+    without the bracket it became `808281404000`, an encoding of no version.
+  - `additions_violation` names each of them to the encoder now, whether it has the DEFAULT itself or an equal value.
+  - Row BK7 of `asn1-ext.json` found nothing any more since CXER leaves such a member out (`e7519541`): what its test
+    read back had none. The test has a value with one now, for each encoder and for each decoder that may be sent one.
+  - **Faults.** `default-once.json` (DO8), `asn1-ext.json` (BK7), `asn1-extension-additions.json` (EA-4), all RED.
+
 - **2026-12-28 — IF-21: a signer named by its key identifier is verified** (`bcir/cms/signed.py`; `test_cms.py`,
   `tools/cms/interop.py`).
   - In a SignerInfo a key identifier is a `[0]`, as the signed attributes are (RFC 5652 5.3), and the reader took the first

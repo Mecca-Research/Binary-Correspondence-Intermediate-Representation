@@ -261,7 +261,8 @@ _ROOTS = ("Relay", "Field", "Kinds", "Item", "Pick")
 def test_an_addition_at_its_default_is_not_sent_where_a_mandatory_one_before_it_is_absent():
     """X.691 19.5 leaves a DEFAULT of a composite type to a sender of BASIC-PER, and the oracle sends one that it is
     given. But no version of the type has `b` and not `a` (X.680 25.13, 25.15), and the one that has `a` alone
-    refuses such an encoding, so `b` stays out with it. The octets are written out by hand."""
+    refuses such an encoding, so `b` stays out with it, also where a decoder has put it at its DEFAULT. The octets are
+    written out by hand."""
     given = {"c": True, "b": {"d": False}}
     for added in ("a BOOLEAN, b SEQUENCE { d BOOLEAN } DEFAULT { d FALSE }", "a BOOLEAN"):
         lines = f"T ::= SEQUENCE {{ c BOOLEAN, ..., {added} }} V ::= SEQUENCE {{ c BOOLEAN, ..., [[ {added} ]] }}"
@@ -270,7 +271,10 @@ def test_an_addition_at_its_default_is_not_sent_where_a_mandatory_one_before_it_
             kinds = module.types
             for name in "TV":
                 for _canonical, basic in _VARIANTS:
-                    assert tool.encode(kinds[name], given, basic) == b"\x40", (name, basic)
+                    read = tool.decode(kinds[name], b"\x40", basic)
+                    assert read == given, (name, basic, read)
+                    for value in (given, read):
+                        assert tool.encode(kinds[name], value, basic) == b"\x40", (name, basic)
             whole = {**given, "a": True}
             assert tool.encode(kinds["T"], whole, "buper").hex() == "c0e030002000"
             assert tool.encode(kinds["T"], whole, "baper").hex() == "c0e001800100"

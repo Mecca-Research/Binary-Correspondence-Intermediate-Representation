@@ -44,6 +44,13 @@
    "new": ""
   },
   {
+   "label": "DO8 BASIC-PER sends an addition at its DEFAULT behind an absent one, as a decoder has it",
+   "expects": "test_an_addition_at_its_default_is_not_sent_where_a_mandatory_one_before_it_is_absent",
+   "path": "bcir/asn1/schema.py",
+   "old": "                if at_default:\n                    if left_out is not None:\n",
+   "new": "                if at_default:\n                    if left_out is not None and value[member.name] is not member.default:\n"
+  },
+  {
    "label": "DO6 a string is compared with its DEFAULT by what it contains, and not by its octets",
    "expects": "test_the_octets_of_a_string_at_its_default_are_the_schemas_by_every_rule",
    "path": "bcir/asn1/schema.py",
