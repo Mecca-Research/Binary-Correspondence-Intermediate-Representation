@@ -40,6 +40,7 @@ from .ecn_codec import (
     Alternatives,
     Blank,
     Both,
+    Checksum,
     Codec,
     Concatenation,
     Containing,
@@ -880,6 +881,7 @@ class Planner:
             "bitstring": self._string,
             "boolean": self._boolean,
             "characterstring": self._string,
+            "checksum": self._checksum,
             "concatenation": self._concatenation,
             "integer": self._integer,
             "null": self._null,
@@ -953,6 +955,10 @@ class Planner:
         true, false = d.patterns
         box = self._box(d, name, lambda: max(true.size, false.size))
         return Truth(name, **box, true=true, false=false)
+
+    def _checksum(self, d: Defined, node, encodings, name: str, inside) -> Op:
+        """An extension of BCIR's own (`ecn_bcir`)."""
+        return Checksum(name, d.checksum)
 
     def _null(self, d: Defined, node, encodings, name: str, inside) -> Op:
         pattern = d.patterns[0].bits

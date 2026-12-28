@@ -44,6 +44,7 @@ import contextlib
 from copy import copy
 from dataclasses import dataclass, field
 
+from .ecn_bcir import Beginnings, ChecksumAlgorithm, ChecksumSpec, Coverage, checksum
 from .ecn_defined import CONTAINER, FLAG_USED, HANDLE, POINTER, USED, Align, Handle, Outer, Pattern
 from .ecn_notation import EcnError
 from .ecn_transforms import Chain, bits_of, from_bits, octets_of, sized_bits, to_bits, within
@@ -262,6 +263,8 @@ class _Run:
         self._open: dict[Op, int] = {} if around is None else around._open
         #: The SEQUENCE or SET value at work, whose components may tell the types of others (X.682 10.7).
         self.enclosing: Enclosing | None = None if around is None else around.enclosing
+        #: The checksums of this encoding and where they stand, one behind another (`ecn_bcir`).
+        self.sums: list[tuple[int, Checksum]] = []
 
     def note(self, number: int, pos: int, way: Wanted) -> tuple[Spot, bool]:
         """The element that begins at `pos`, and whether something refers to it."""
@@ -604,7 +607,7 @@ class Reader(_Run):
             return None
         if here in self._trying:
             raise EcnError(f"{op.name}: it is within itself, and no bit stands between")
-        closed = len(self._closed)
+        closed, sums = len(self._closed), len(self.sums)
         self._trying.add(here)
         try:
             return fn(*args)
@@ -615,6 +618,7 @@ class Reader(_Run):
                 raise
         finally:
             self._trying.remove(here)
+        del self.sums[sums:]
         while len(self._closed) > closed:
             container, before = self._closed.pop()
             container.closed = before
@@ -622,12 +626,14 @@ class Reader(_Run):
 
     def turned(self, start: int, bits: str, fn, *args):
         """`fn(*args)` with these bits from `start` on."""
-        held = self._bits, self._base, self._octets
+        held, sums = (self._bits, self._base, self._octets), len(self.sums)
         self._bits, self._base, self._octets = bits, start, {}
         try:
-            return fn(*args)
+            out = fn(*args)
         finally:
             self._bits, self._base, self._octets = held
+        _none_turned(self, sums)
+        return out
 
     def complete(self, whole: Whole, bits: str) -> tuple[object, int]:
         """The value of an encoding within this one that is complete by itself, and how many of the bits it takes."""
@@ -1147,6 +1153,63 @@ class Blank(Box):
 
     def same(self, given, read) -> bool:
         return True
+
+
+@dataclass(eq=False)
+class Checksum(Op):
+    """A field for the checksum of the octets around it, which BCIR adds to X.692 (`ecn_bcir`). Nobody gives it a value:
+    an encoder sets it once the complete encoding (25.1.3) that it stands in is there, and a decoder checks it then."""
+
+    spec: ChecksumSpec | None = None
+
+    carries = False
+
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
+        if value is not MISSING:
+            raise EcnError(f"{self.name}: a value is given, and only the encoding gives a checksum")
+        run.sums.append((pos, self))
+        return "0" * self.spec.width
+
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
+        if pos + self.spec.width > end:
+            raise EcnError(f"{self.name}: the encoding ends within it")
+        run.sums.append((pos, self))
+        return MISSING, pos + self.spec.width
+
+
+def _none_turned(run: Reader, before: int) -> None:
+    """That no checksum stands in bits whose order is reversed: `before` of them were there earlier. An encoder reads
+    back what it wrote with a checksum in it, and is told so then."""
+    for _, op in run.sums[before:]:
+        raise EcnError(f"{op.name}: BCIR has no checksum within bits whose order is reversed")
+
+
+def _with_sums(run: _Run, bits: str, name: str) -> str:
+    """The bits of a complete encoding with its checksums. One that covers what precedes it covers those there, so they
+    are set one behind another, and one that covers the whole is the last."""
+    if any(op.spec.covers is Coverage.WHOLE for _, op in run.sums[:-1]):
+        raise EcnError(
+            f"{name}: a checksum covers the whole encoding, and another one behind it covers that checksum"
+        )
+    data = bytearray(octets_of(bits + "0" * (-len(bits) % 8)))
+    beginnings: dict[ChecksumAlgorithm, Beginnings] = {}
+    for at, op in run.sums:
+        first, how, size = at // 8, op.spec.algorithm, op.spec.width // 8
+        if at % 8:
+            raise EcnError(f"{op.name}: a checksum stands at bit {at}, where no octet begins")
+        if op.spec.covers is Coverage.PRECEDING:
+            value = beginnings.setdefault(how, Beginnings(how)).of(data, first)
+        elif len(bits) % 8:
+            raise EcnError(
+                f"{op.name}: a checksum covers whole octets, and {len(bits)} bits are none"
+            )
+        else:
+            data[first : first + size] = bytes(size)
+            value = checksum(how, data)
+        data[first : first + size] = value.to_bytes(size, "big")
+    return bits_of(data)[: len(bits)]
 
 
 @dataclass(eq=False)
@@ -2134,6 +2197,10 @@ class Open(OfTold, Around):
 
         def read(op: Op):
             value, after = later.element(op, at, last)
+            for _, sum_ in later.sums:  # it is read when those of the encoding have been checked
+                raise EcnError(
+                    f"{sum_.name}: BCIR has no checksum in an open type whose type is told behind it"
+                )
             if after != last and not later.is_padding(self.told, after, last):
                 raise EcnError(
                     f"{self.name}: {last - after} bits of its space belong to nothing in it"
@@ -2351,6 +2418,8 @@ class Whole:
     def write(self, value, around: Writer | None = None) -> str:
         run, bits = self._settled(value, around)
         run.check()
+        if run.sums:
+            bits = _with_sums(run, bits, self.op.name)
         unit = self.outer.unit
         if self.strict and not bits:
             return repeated("0", unit)
@@ -2362,7 +2431,7 @@ class Whole:
                     f"{self.op.name}: {len(out)} bits are no whole number of units (X.692 22.12.3.1)"
                 )
             out = turned_over(out, unit, self.outer.reversal)
-        if run.doubt or (padding and run.outer.closed is not None):
+        if run.doubt or run.sums or (padding and run.outer.closed is not None):
             self._comes_back(value, out, around)
         return out
 
@@ -2422,12 +2491,23 @@ class Whole:
         run = Reader(bits, self.outer, mirror, around)
         value, used = run.element(self.op, 0, len(bits))
         run.ended(run.outer, self.op.name)
+        if run.sums:
+            self._hold(run, bits[:used])
         filled = unit if self.strict and not used else used + -used % unit
         if filled > len(bits):
             raise EcnError(f"{self.op.name}: the encoding ends within its padding (X.692 25.2.3)")
         if self.strict and "1" in run.bits(used, filled):
             raise EcnError(f"{self.op.name}: its padding has a bit that is no zero (X.691 11.1)")
         return value, filled
+
+    def _hold(self, run: Reader, bits: str) -> None:
+        """That the checksums are those of what they cover."""
+        if self.outer.reversal:
+            _none_turned(run, 0)
+        right = _with_sums(run, bits, self.op.name)
+        for at, op in run.sums:
+            if bits[at : at + op.spec.width] != right[at : at + op.spec.width]:
+                raise EcnError(f"{op.name}: it is not the checksum of the octets that it covers")
 
 
 class Codec:

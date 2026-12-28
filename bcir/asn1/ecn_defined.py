@@ -1468,7 +1468,7 @@ def _read(obj: Obj) -> Defined:
 
 def _whole_replacement(r: _Reader, syntax: tuple, c: Cursor, category: str) -> Defined | None:
     """The definition of an object that replaces the whole structure, which says nothing else (22.1.1.7 a)."""
-    at = next((i for i, p in enumerate(syntax) if p[0] == "REPLACE"), None)
+    at = next((i for i, p in enumerate(syntax) if isinstance(p, tuple) and p[0] == "REPLACE"), None)
     if at is None:
         return None
     r.fill(syntax[: at + 1], c)

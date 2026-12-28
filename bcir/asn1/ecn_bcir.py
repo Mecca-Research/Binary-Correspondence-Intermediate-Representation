@@ -15,11 +15,13 @@ reason (`docs/BCIR_ASN1_COMPILER_COMPARISON.md` §5.5, item 7).
 the octets around it. A field of the structure whose class is `#BCIR-CHECKSUM` takes no value
 from the abstract type: its bits are reserved where the structure places it (as an auxiliary
 field's are, §22.1.2.6) and set once the whole encoding exists, to the checksum of the complete
-encoding with those bits zero. Two algorithms, the two such fields most protocols carry:
+encoding with those bits zero. Three algorithms, the three such fields most protocols carry:
 
 - `internet-checksum`, RFC 1071's 16-bit one's complement of the one's complement sum of the
   16-bit words (IPv4, ICMP, UDP and TCP headers; IF-24's packet codecs);
-- `crc-32`, the ISO-HDLC CRC-32 (zlib's, `runtime/c/bcir_crc32.h`'s), 32 bits.
+- `crc-32`, the ISO-HDLC CRC-32 (zlib's, `runtime/c/bcir_crc32.h`'s), 32 bits;
+- `octets-sum-to-zero`, the octet that makes all octets of what it covers sum to zero modulo 256
+  (the tables of ACPI and SMBIOS; `docs/kernel/BCIR_ACPI_AML_ROADMAP.md` 2.2).
 
 ECN on this rail encodes and does not decode, so the decoder's half -- ACN's
 `post-decoding-validator` -- is `checksum_holds`: the field's octets against the checksum of the
@@ -46,24 +48,47 @@ CLASSES = {"#BCIR-CHECKSUM": (CHECKSUM, "bcir-checksum")}
 class ChecksumAlgorithm(Enum):
     INTERNET = "internet-checksum"
     CRC32 = "crc-32"
+    ZERO_SUM = "octets-sum-to-zero"
 
     @property
     def width(self) -> int:
-        return 16 if self is ChecksumAlgorithm.INTERNET else 32
+        """The bits of its field."""
+        return _WIDTHS[self]
+
+
+_WIDTHS = {
+    ChecksumAlgorithm.INTERNET: 16,
+    ChecksumAlgorithm.CRC32: 32,
+    ChecksumAlgorithm.ZERO_SUM: 8,
+}
+
+
+class Beginnings:
+    """`algorithm` over longer and longer beginnings of some octets, each octet taken once: RFC 1071's sum (an odd
+    octet padded with a zero, RFC 1071 §4.1's reference code), the ISO-HDLC CRC-32, or the octet that is missing to a
+    sum of zero."""
+
+    def __init__(self, algorithm: ChecksumAlgorithm):
+        self.algorithm, self.at, self.total = algorithm, 0, 0
+
+    def of(self, data: bytes, end: int) -> int:
+        """The checksum of `data[:end]`, `end` being no less than the time before."""
+        more, odd, self.at = data[self.at : end], self.at % 2, end
+        if self.algorithm is ChecksumAlgorithm.CRC32:
+            self.total = zlib.crc32(more, self.total)
+            return self.total
+        if self.algorithm is ChecksumAlgorithm.ZERO_SUM:
+            self.total += sum(more)
+            return -self.total & 0xFF
+        self.total += (sum(more[odd::2]) << 8) + sum(more[1 - odd :: 2])
+        while self.total >> 16:
+            self.total = (self.total & 0xFFFF) + (self.total >> 16)
+        return ~self.total & 0xFFFF
 
 
 def checksum(algorithm: ChecksumAlgorithm, data: bytes) -> int:
-    """`algorithm` over `data`: RFC 1071's sum (an odd octet padded with a zero, RFC 1071 §4.1's
-    reference code), or the ISO-HDLC CRC-32."""
-    if algorithm is ChecksumAlgorithm.CRC32:
-        return zlib.crc32(data) & 0xFFFFFFFF
-    total = 0
-    padded = data + b"\x00" if len(data) % 2 else data
-    for i in range(0, len(padded), 2):
-        total += (padded[i] << 8) | padded[i + 1]
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return ~total & 0xFFFF
+    """`algorithm` over `data`."""
+    return Beginnings(algorithm).of(data, len(data))
 
 
 def checksum_holds(
@@ -85,8 +110,8 @@ def checksum_holds(
 
 class Coverage(Enum):
     """What a checksum covers: the complete encoding with its own field's bits zero (IPv4's
-    header checksum, RFC 791 §3.1), or the octets that precede its field (a frame check
-    sequence, as Ethernet's CRC-32 trails the frame it covers)."""
+    header checksum, RFC 791 §3.1; the header of an ACPI table), or the octets that precede its
+    field (a frame check sequence, as Ethernet's CRC-32 trails the frame it covers)."""
 
     WHOLE = "whole"
     PRECEDING = "preceding"
@@ -157,7 +182,7 @@ def builtin(class_name: str, enabled) -> str:
 
 
 def parse_checksum_body(cursor, name: str) -> ChecksumSpec:
-    """`{ ALGORITHM internet-checksum | crc-32 [COVERS whole | preceding] }`."""
+    """`{ ALGORITHM internet-checksum | crc-32 | octets-sum-to-zero [COVERS whole | preceding] }`."""
     cursor.expect("ALGORITHM")
     token = cursor.next()
     try:
@@ -189,6 +214,7 @@ __all__ = [
     "CLASSES",
     "EXTENSIONS",
     "PREFIX",
+    "Beginnings",
     "ChecksumAlgorithm",
     "ChecksumSpec",
     "Coverage",

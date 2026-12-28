@@ -1084,15 +1084,15 @@
    "label": "XE-518 padding that a decoder takes for an element (25.3.4)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_codec.py",
-   "old": "        if run.doubt or (padding and run.outer.closed is not None):\n",
-   "new": "        if run.doubt:\n"
+   "old": "        if run.doubt or run.sums or (padding and run.outer.closed is not None):\n",
+   "new": "        if run.doubt or run.sums:\n"
   },
   {
    "label": "XE-519 handles and orders that do not come back (22.10.4.4)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_codec.py",
-   "old": "        if run.doubt or (padding and run.outer.closed is not None):\n",
-   "new": "        if padding and run.outer.closed is not None:\n"
+   "old": "        if run.doubt or run.sums or (padding and run.outer.closed is not None):\n",
+   "new": "        if run.sums or (padding and run.outer.closed is not None):\n"
   },
   {
    "label": "XE-520 an encoding that is that of another value",
