@@ -669,6 +669,8 @@ class Asn1Type:
     tags: tuple = ()
     #: The type this one is but for a constraint that no encoding rule sees (`subtype`), or None.
     unconstrained: "Asn1Type | None" = None
+    #: The type that a tag or a constraint makes this one of (`derived`), or None.
+    parent: "Asn1Type | None" = None
 
     def encode(self, value) -> Tlv:  # pragma: no cover - abstract
         raise NotImplementedError
@@ -861,10 +863,19 @@ def anew():
         _TAGS_IN_PROGRESS.reset(over)
 
 
+def derived(kind: Asn1Type, **put_on) -> Asn1Type:
+    """The type that a tag or a constraint `put_on` makes of `kind`: one of its own, which tells what it is
+    made of (`parent`), for it has the encoding instructions of that until it is given others (X.697 9.9,
+    13.1.2)."""
+    made = replace(kind, **put_on)
+    made.parent = kind
+    return made
+
+
 def subtype(kind: Asn1Type, constraint) -> Asn1Type:
     """`kind` under `constraint`, which no encoding rule sees: to those it is `kind` still, and what tells
     types apart by their identity, as the generated C's structs do, asks which (`unconstrained`)."""
-    made = replace(kind, constraint=constraint)
+    made = derived(kind, constraint=constraint)
     made.unconstrained = kind.unconstrained or kind
     return made
 
@@ -2985,6 +2996,7 @@ __all__ = [
     "Component",
     "Contained",
     "DefaultToRead",
+    "derived",
     "IncompleteReference",
     "Module",
     "OpenType",

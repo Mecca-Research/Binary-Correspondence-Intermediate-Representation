@@ -61,6 +61,7 @@ from bcir.asn1.schema import (
     SetOf,
     additions_violation,
     anew,
+    derived,
     flat_components,
     holds_default,
     resolve,
@@ -1435,7 +1436,7 @@ class Lowerer:
             if contents:
                 _hold_a_string(of, label)
                 contained, encoded_by = self._contents(contents[0], label, around)
-                of = replace(of, contains=contained, encoded_by=encoded_by)
+                of = derived(of, contains=contained, encoded_by=encoded_by)
             return self._under(of, subtypes, label) if subtypes else of
 
         return self._once_built(built, made_of)
@@ -1444,7 +1445,7 @@ class Lowerer:
         """`built` under the subtype constraints `applied`."""
         combined = self._combined(built, applied, label)
         if isinstance(built, (Primitive, SequenceOf, SetOf)):
-            return replace(built, constraint=combined)
+            return derived(built, constraint=combined)
         return _refusing(lambda: subtype(built, combined))
 
     def _once_built(self, built: Asn1Type, made_of) -> Asn1Type:
@@ -2673,7 +2674,7 @@ class Lowerer:
             cells = known if extensible else _cells_shared(known, cells)
             extensible = False
         held = {"table_values": tuple(cells), "table_extensible": extensible, **(relation or {})}
-        return _refusing(lambda: replace(built, **held))
+        return _refusing(lambda: derived(built, **held))
 
     def _use(self, held: _Objects) -> ObjectSetTable:
         """The associated table of an object set (X.681 13), which a type is now to hold. Its rows are
@@ -4164,7 +4165,7 @@ class Lowerer:
             forward.narrowed = built.narrowed  # the two name one type
             self._shared.forwards.append((self._shared.whose, forward))
             return forward
-        return _refusing(lambda: replace(built, tags=tags))
+        return _refusing(lambda: derived(built, tags=tags))
 
     def _followed(self, built: Asn1Type) -> Asn1Type:
         """The type a recursive reference names, once that is built, under the tags the reference was

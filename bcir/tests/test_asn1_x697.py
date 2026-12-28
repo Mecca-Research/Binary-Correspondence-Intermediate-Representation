@@ -112,6 +112,32 @@ def test_final_instructions_that_x697_restricts_are_refused_with_whatever_value(
             assert asked in (encode_jer, decode_jer) or said.diagnostic.code is JerErrorCode.SCHEMA
 
 
+def test_a_type_tells_what_a_tag_or_a_constraint_made_it_of():
+    """`Asn1Type.parent`, for X.697 9.9, which has the final instructions of a type be those of each use of it; a type
+    that is named once more is the same one."""
+    named = types("""A ::= OCTET STRING
+        B ::= A
+        C ::= [5] A
+        D ::= A (SIZE (1..4)) (SIZE (2))
+        E ::= [6] D
+        F A ::= { '01'H }
+        G ::= A (CONTAINING NULL)
+        L ::= SEQUENCE OF A
+        M ::= L (SIZE (2))
+        S ::= SEQUENCE { a A OPTIONAL, m M, f CL.&f ({O}) }
+        T ::= S (WITH COMPONENTS {..., a ABSENT})
+        U ::= OCTET STRING
+        CL ::= CLASS { &f A } WITH SYNTAX { &f }
+        O CL ::= { {'01'H} }""")
+    assert named["B"] is named["A"] and named["M"].element is named["A"]
+    made = {"C": "A", "D": "A", "E": "D", "F": "A", "G": "A", "M": "L", "T": "S"}
+    assert {of: named[of].parent is named[parent] for of, parent in made.items()} == dict.fromkeys(
+        made, True
+    )
+    assert named["S"].components[2].type.parent is named["A"]  # under a table constraint
+    assert all(named[of].parent is None for of in "ABLSU")
+
+
 def test_a_string_encoded_by_jer_contains_what_the_final_instructions_say():
     """X.697 13.3.3: they are those of a type that a contents constraint names too, whether the string's own octets
     are to be its JER by X.682 11.4 or by ENCODED BY. Another rule after that word has no use for them."""
