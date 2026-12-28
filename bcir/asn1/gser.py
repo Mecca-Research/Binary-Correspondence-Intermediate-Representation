@@ -253,7 +253,7 @@ def _enum_name(kind, number: int) -> str:
     for name, n in kind.enum_items():
         if n == number:
             return name
-    raise Asn1Error(f"{number} is no value of the enumeration")
+    raise Asn1Error(f"{integer_text(number)} is no value of the enumeration")
 
 
 # --- reading --------------------------------------------------------------------------------------

@@ -823,7 +823,7 @@ def _encode_enumerated(kind: Primitive, value, node: Element | None) -> str:
         if number == value:
             return f"<{name}/>"
     raise Asn1Error(
-        f"{kind.name}: {value} names no enumeration item, and XER has no numeric "
+        f"{kind.name}: {integer_text(value)} names no enumeration item, and XER has no numeric "
         f"spelling to fall back to (X.680 20.8)"
     )
 

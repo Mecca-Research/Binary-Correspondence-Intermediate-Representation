@@ -19,7 +19,8 @@
   "bcir.tests.test_asn1_x697:test_an_addition_at_its_default_is_not_there_for_an_earlier_version",
   "bcir.tests.test_asn1_jer_bounds:test_hand_derived_bounds",
   "bcir.tests.test_asn1_jer_bounds:test_a_bound_holds_where_another_constraint_leaves_its_witness_out",
-  "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json"
+  "bcir.tests.test_asn1_pdv:test_a_value_is_the_same_one_through_json",
+  "bcir.tests.test_asn1_text_rails:test_a_number_too_long_to_write_is_refused_by_the_rails_own_error"
  ],
  "faults": [
   {
@@ -938,6 +939,20 @@
    "path": "bcir/asn1/jer.py",
    "old": "        if universal not in TIME_TYPES:  # \u00a734, \u00a735\n            text = xml_iri(text)\n",
    "new": ""
+  },
+  {
+   "label": "JR-135 the refusal of an enumeration's number with all of its digits",
+   "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
+   "path": "bcir/asn1/jer.py",
+   "old": "        f\"{kind.name}: {integer_text(value)} names no enumeration item",
+   "new": "        f\"{kind.name}: {value} names no enumeration item"
+  },
+  {
+   "label": "JR-136 GSER's refusal of an enumeration's number with all of its digits",
+   "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
+   "path": "bcir/asn1/gser.py",
+   "old": "f\"{integer_text(number)} is no value of the enumeration\"",
+   "new": "f\"{number} is no value of the enumeration\""
   }
  ]
 }

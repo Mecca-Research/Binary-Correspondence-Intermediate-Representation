@@ -882,7 +882,7 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
         if number == value:
             return name
     raise Asn1Error(
-        f"{kind.name}: {value} names no enumeration item, and 22.1 gives an enumerated "
+        f"{kind.name}: {integer_text(value)} names no enumeration item, and 22.1 gives an enumerated "
         f"value no numeric spelling"
     )
 
