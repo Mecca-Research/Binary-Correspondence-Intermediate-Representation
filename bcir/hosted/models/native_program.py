@@ -57,6 +57,7 @@ first-touch traffic).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -276,12 +277,89 @@ def recompute_layers(spec: DecoderSpec, recompute: int) -> tuple[int, ...]:
     return tuple(layer for layer in range(min(spec.n_layers, 64)) if (recompute >> layer) & 1)
 
 
+def mpk_hist_doubles(batch: int, time: int, heads: int, hd: int, states: int, chunk: int) -> int:
+    """bcir_dh_mpk_hist_doubles: alpha, pi and P per step, then the slot means per chunk start."""
+    nc = -(-time // chunk)
+    return 3 * batch * heads * time * states + batch * heads * nc * states * hd
+
+
+def mpk_task_doubles(states: int, hd: int, chunk: int) -> int:
+    """bcir_dh_mpk_task_doubles: one (batch, head) task's workspace."""
+    return (chunk + 1) * states * hd + 3 * states * hd + 2 * states * states + 12 * states + hd + 8
+
+
+def _hybrid_buffers(spec: DecoderSpec, g: dict, hybrid):
+    """NATIVE-HYBRID: the parameter tensors of every layer (`native.layer_tensors`' order and short
+    names), the per-layer caches of the MPK and wedge layers and the scratch their backwards use."""
+    from .native import layer_tensors
+
+    n, d, f, h, hd = g["n"], g["d"], g["f"], g["h"], g["hd"]
+    b, t = g["b"], g["t"]
+    nd, nf = n * d, n * f
+    S, C, R = hybrid.states, hybrid.chunk, hybrid.rank
+    P = R * (R - 1) // 2
+    params = [("embed", g["v"] * d)]
+    for layer in range(g["L"]):
+        params += [(f"L{layer}.{short}", math.prod(shape))
+                   for short, _name, shape in layer_tensors(spec, layer, hybrid)]  # fmt: skip
+    params.append(("final_norm", d))
+    if not spec.tied_embeddings:
+        params.append(("head", g["v"] * d))
+    mlp = {"x2": nd, "n2": nd, "gate": nf, "up": nf, "hidden": nf}
+    caches = []
+    for layer, mixer in enumerate(hybrid.mixers):
+        if mixer == "mpk":
+            own = {"n1": nd, "qkv": 3 * nd, "rpre": n * h, "y": nd, "ctx": nd,
+                   "hist": 2 * mpk_hist_doubles(b, t, h, hd, S, C)}  # fmt: skip
+        elif mixer == "wedge":
+            own = {"n1": nd, "z": n * R, "v": n * R, "p": n * P, "c": n * R, "g": nd, "al": nd,
+                   "ctx": nd}  # fmt: skip
+        else:
+            own = {"n1": nd, "q": nd, "k": n * g["k"], "v": n * g["k"],
+                   "p": b * h * t * t, "ctx": nd}  # fmt: skip
+        caches += [(f"L{layer}.{name}", size) for name, size in (own | mlp).items()]
+    scratch = []
+    if "mpk" in hybrid.mixers:
+        scratch += [("dqkv", 3 * nd), ("dr", n * h), ("dyh", nd), ("invh", n * h),
+                    ("mws", 2 * b * h * mpk_task_doubles(S, hd, C))]  # fmt: skip
+    if "wedge" in hybrid.mixers:
+        scratch += [("dgw", nd), ("daw", nd), ("dnd", nd), ("dpw", n * P), ("dcw", n * R),
+                    ("dzw", n * R), ("dvw", n * R)]  # fmt: skip
+    return params, caches, scratch
+
+
 def training_step_program(
-    spec: DecoderSpec, batch: int, time: int, recompute: int = 0
+    spec: DecoderSpec, batch: int, time: int, recompute: int = 0, hybrid=None
 ) -> TrainingStepProgram:
     """One `bcir_decoder_run` step of `spec` at `batch` x `time` under the recompute set
-    `recompute` (module docstring)."""
+    `recompute` (module docstring). NATIVE-HYBRID: with a `hybrid` naming an MPK or wedge layer,
+    the buffers of that state's programs (no recompute set; the steps state the dense layers'
+    calls only -- a hybrid trains from programs, which `native_launch.step_program` states)."""
     g = _geometry(spec, batch, time)
+    if hybrid is not None and any(m != "gqa" for m in hybrid.mixers):
+        if recompute:
+            raise ValueError("a hybrid program recomputes no layer")
+        params, caches, scratch = _hybrid_buffers(spec, g, hybrid)
+        n, d, k, f, v, L = g["n"], g["d"], g["k"], g["f"], g["v"], g["L"]
+        nd, nk, nf, nv = n * d, n * k, n * f, n * v
+        buffers = [Buffer(f"{arena}:{name}", arena, size)
+                   for arena in ARENAS[:4] for name, size in params]  # fmt: skip
+        buffers += [Buffer(f"x{layer}", "activations", nd) for layer in range(L + 1)]
+        buffers += [Buffer(name, "activations", size) for name, size in caches]
+        buffers += [Buffer("norm", "activations", nd), Buffer("logits", "activations", nv)]
+        work_sizes = {"cur": nd, "tmp": nd, "dn": nd, "dq": nd, "dk": nk, "dv": nk, "dc": nd,
+                      "dg": nf, "du": nf, "dh": nf, "dl": nv}  # fmt: skip
+        buffers += [Buffer(name, "scratch", work_sizes[name]) for name in _WORKSPACE]
+        buffers += [Buffer(name, "scratch", size) for name, size in scratch]
+        buffers.append(Buffer(ROPE_TABLE, "scratch", g["t"] * g["hd"]))
+        s = _Builder()
+        keep = {f"{arena}:{name}" for arena in ARENAS[:4] for name, _size in params}
+        for name in sorted(keep):
+            s.cur(name)
+        live_out = frozenset(s.live[name] for name in keep)
+        return TrainingStepProgram(
+            spec, batch, time, tuple(buffers), tuple(s.values), tuple(s.steps), live_out
+        )
     redone = recompute_layers(spec, recompute)
     n, d, k, f, v, L = g["n"], g["d"], g["k"], g["f"], g["v"], g["L"]
     b, t, h, hd = g["b"], g["t"], g["h"], g["hd"]

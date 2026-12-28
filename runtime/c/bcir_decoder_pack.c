@@ -20,6 +20,9 @@
 enum { OP_SCAN, OP_ZERO, OP_EMBED, OP_RMS, OP_ROPE, OP_ROPE_INV, OP_ATTN, OP_ATTN_VJP, OP_ADD,
   OP_MUL, OP_PSILU, OP_SILU, OP_SILU_P, OP_SWIGLU, OP_SWIGLU_P, OP_RMSV, OP_RMSV_A, OP_RMSV_F,
   OP_RMSV_AF, OP_LOSS, OP_SCATTER, OP_CHECK_F, OP_CHECK_R, OP_CHECK_L, OP_UPDATE, OP_ROPE_TABLE,
+  /* NATIVE-HYBRID */
+  OP_MPK, OP_MPK_VJP, OP_WEDGE, OP_WEDGE_VJP, OP_GATE, OP_GATE_VJP, OP_RMSH, OP_RMSHV, OP_RMSHV_A,
+  OP_RMSHV_F, OP_RMSHV_AF,
   OP_GEMM };
 static const char *const dp_names[OP_GEMM] = {
   "train.scan", "train.zero", "train.embed", "train.rms", "train.rope", "train.rope.inverse",
@@ -27,7 +30,9 @@ static const char *const dp_names[OP_GEMM] = {
   "train.silu_mul", "train.silu_mul.panels", "train.swiglu.vjp", "train.swiglu.vjp.panels",
   "train.rms.vjp", "train.rms.vjp.add", "train.rms.vjp.first", "train.rms.vjp.add.first",
   "train.loss", "train.scatter", "train.check.forward", "train.check.ran", "train.check.loss",
-  "train.update", "train.rope.table"};
+  "train.update", "train.rope.table", "train.mpk", "train.mpk.vjp", "train.wedge",
+  "train.wedge.vjp", "train.gate", "train.gate.vjp", "train.rms.head", "train.rms.head.vjp",
+  "train.rms.head.vjp.add", "train.rms.head.vjp.first", "train.rms.head.vjp.add.first"};
 /* The banks, numbered as the operand spaces: the six arenas 1-6, the workspace 7, then the
  * micro-batch's tokens and targets (both space 8, told apart by the slot that takes them). */
 enum { BANK_WORKSPACE = 7, BANK_TOKENS = 8, BANK_TARGETS = 9, DP_BANKS = 9 };
@@ -60,6 +65,7 @@ typedef struct dp_ctx {
   uint64_t rows, d, h, kh, hd, v, b, t, params, chunk, eps;
   unsigned gc, attn, attn_vjp, v2, reduce, provider;
   unsigned lent; /* ATT-CONTIG: the state lends workspace bytes, which the binary32 attention copies into */
+  uint64_t mpk_s, mpk_c, wrank; /* NATIVE-HYBRID: the state's hybrid layers' shapes (0: none) */
 } dp_ctx;
 
 static int dp_fail(dp_ctx *c, int why) {
@@ -346,6 +352,33 @@ static int dp_record(dp_ctx *c, const dp_claim *cl, uint64_t *w) {
   case OP_SCATTER: SLOT(0, U_R, SL_TOKENS); SLOT(1, U_R, SL_PLAIN); SLOT(2, U_RW, SL_PLAIN); break;
   case OP_CHECK_F: case OP_CHECK_R: case OP_CHECK_L: break;
   case OP_UPDATE: SLOT(0, U_R, SL_RUN); for (i = 1; i < 4u; i++) SLOT(i, U_RW, SL_RUN); break;
+  case OP_MPK:
+    for (i = 0; i < 3u; i++) SLOT(i, U_R, SL_PLAIN);
+    for (i = 3; i < 6u; i++) SLOT(i, U_W, SL_PLAIN);
+    break;
+  case OP_MPK_VJP:
+    for (i = 0; i < 5u; i++) SLOT(i, U_R, SL_PLAIN);
+    SLOT(5, U_W, SL_PLAIN); SLOT(6, U_W, SL_PLAIN); SLOT(7, U_RW, SL_PLAIN); SLOT(8, U_W, SL_PLAIN);
+    break;
+  case OP_WEDGE: SLOT(0, U_R, SL_PLAIN); for (i = 1; i < 4u; i++) SLOT(i, U_W, SL_PLAIN); break;
+  case OP_WEDGE_VJP:
+    for (i = 0; i < 4u; i++) SLOT(i, U_R, SL_PLAIN);
+    SLOT(4, U_W, SL_PLAIN); SLOT(5, U_W, SL_PLAIN);
+    break;
+  case OP_GATE:
+    SLOT(0, U_R, SL_PLAIN); SLOT(1, U_R, SL_PLAIN); SLOT(2, U_RW, SL_PLAIN); SLOT(3, U_W, SL_PLAIN);
+    break;
+  case OP_GATE_VJP:
+    for (i = 0; i < 4u; i++) SLOT(i, U_R, SL_PLAIN);
+    for (i = 4; i < 7u; i++) SLOT(i, U_W, SL_PLAIN);
+    break;
+  case OP_RMSH: SLOT(0, U_R, SL_PLAIN); SLOT(1, U_R, SL_PLAIN); SLOT(2, U_W, SL_PLAIN); break;
+  case OP_RMSHV: case OP_RMSHV_A: case OP_RMSHV_F: case OP_RMSHV_AF:
+    for (i = 0; i < 3u; i++) SLOT(i, U_R, SL_PLAIN);
+    SLOT(3, (op == OP_RMSHV_A || op == OP_RMSHV_AF) ? U_RW : U_W, SL_PLAIN);
+    SLOT(4, (op == OP_RMSHV_F || op == OP_RMSHV_AF) ? U_W : U_RW, SL_PLAIN);
+    SLOT(5, U_W, SL_PLAIN);
+    break;
   default: /* OP_GEMM: the entry the job's role takes under the state */
     if (c->index > 255u) return dp_fail(c, BCIR_DP_SLOTS);
     entry = role == 0u ? (c->provider ? 7u : c->gc) : role == 1u ? 4u : c->gc == 3u ? 6u : 5u;
@@ -438,6 +471,35 @@ static int dp_record(dp_ctx *c, const dp_claim *cl, uint64_t *w) {
     w[2] = c->reduce;
     w[3] = c->params;
     w[4] = c->chunk;
+    break;
+  case OP_MPK: case OP_MPK_VJP:
+    if (!c->mpk_s) return dp_fail(c, BCIR_DP_OP);
+    w[0] = op == OP_MPK ? BCIR_DT_REC_MPK : BCIR_DT_REC_MPK_VJP;
+    w[3] = c->b;
+    w[4] = c->t;
+    w[5] = c->h;
+    w[6] = c->hd;
+    w[7] = c->mpk_s;
+    w[8] = c->mpk_c;
+    break;
+  case OP_WEDGE: case OP_WEDGE_VJP:
+    if (!c->wrank) return dp_fail(c, BCIR_DP_OP);
+    w[0] = op == OP_WEDGE ? BCIR_DT_REC_WEDGE : BCIR_DT_REC_WEDGE_VJP;
+    w[3] = c->b;
+    w[4] = c->t;
+    w[5] = c->wrank;
+    break;
+  case OP_GATE: case OP_GATE_VJP:
+    w[0] = op == OP_GATE ? BCIR_DT_REC_GATE : BCIR_DT_REC_GATE_VJP;
+    if (!dp_div(w[13], 4u, 1u, &w[3])) return dp_fail(c, BCIR_DP_SHAPE);
+    break;
+  case OP_RMSH: case OP_RMSHV: case OP_RMSHV_A: case OP_RMSHV_F: case OP_RMSHV_AF:
+    w[0] = op == OP_RMSH ? BCIR_DT_REC_RMS : BCIR_DT_REC_RMS_VJP;
+    if (op == OP_RMSHV_A || op == OP_RMSHV_AF) w[2] |= BCIR_TENSOR_RMSB_ADD;
+    if (op == OP_RMSHV_F || op == OP_RMSHV_AF) w[2] |= BCIR_TENSOR_RMSB_FIRST;
+    if (!dp_mul(c->rows, c->h, &w[3])) return dp_fail(c, BCIR_DP_SHAPE);
+    w[4] = c->hd;
+    w[5] = c->eps;
     break;
   default: { /* GEMM: m, n, k from the operands, the token rows on the orientation's row side */
     uint64_t ea = panel == 1u ? 2u : 4u, eb = panel == 2u ? 2u : 4u, m, n, k;
@@ -638,6 +700,11 @@ int bcir_decoder_lower_pack(const bcir_decoder_state *s, const uint8_t *pack, si
   c.reduce = (s->contract & BCIR_DT_CONTRACT_REDUCE) != 0;
   c.provider = s->provider.mm != NULL;
   c.lent = s->workspace && s->workspace_bytes;
+  if (s->hybrid) { /* NATIVE-HYBRID: the run's checker holds these against the state again */
+    c.mpk_s = s->hybrid->mpk ? s->hybrid->states : 0u;
+    c.mpk_c = s->hybrid->mpk ? s->hybrid->chunk : 0u;
+    c.wrank = s->hybrid->wedge ? s->hybrid->rank : 0u;
+  }
   /* the two verified by their own laws, the plan's walk handing over its steps (PX-3b-2: their
    * measured alternatives) and its lifetimes as it verifies them: one walk of the plan's laws
    * where a check and two walks would take three, its alias law swept over the executor's bytes

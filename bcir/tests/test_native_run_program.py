@@ -27,6 +27,7 @@ from bcir.hosted.models.native_launch import (
     CHECK_LOSS,
     CHECK_RAN,
     GEMM,
+    HYBRID_KIND_NAMES,
     LOSS,
     PROGRAM_KIND_NAMES,
     RECORD_WORDS,
@@ -84,7 +85,9 @@ def test_a_program_trains_the_c_steps_bits():
         assert runs == nf.program_run_count(), (runs, nf.program_run_count())
         assert set(changed) == {"group", "pair", "panels", "facts", "recompute"}, changed
         assert all(changed.values()), changed
-        assert set(kinds) == set(PROGRAM_KIND_NAMES) - {17, 18, 19}, sorted(kinds)
+        # NATIVE-HYBRID's kinds are a hybrid state's alone (test_native_hybrid.py runs them)
+        hybrid = set(HYBRID_KIND_NAMES)
+        assert set(kinds) == set(PROGRAM_KIND_NAMES) - {17, 18, 19} - hybrid, sorted(kinds)
 
 
 def _takes(program, choices, case) -> bool:

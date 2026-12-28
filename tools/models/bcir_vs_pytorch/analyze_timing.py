@@ -43,9 +43,11 @@ def main():
     }
     pats = {
         "BCIR native B0 (GEM/StreamPack, AMX)": ("NATIVE_B0_s101_lr0.002.json", "B0"),
+        "BCIR native B0, MIXER-EXT optimizer (AMX)": ("NATIVE_B0_s101_lr0.002_mixeropt.json", "B0"),
         "BCIR MIXER-EXT B0 (AMX)": ("ext_b0.json", "B0"),
         "PyTorch B0 fp32 (MKL)": ("PTfp32_B0_s101_lr0.002.json", "B0"),
         "PyTorch B0 bf16 autocast (oneDNN AMX)": ("PTbf16_B0_s101_lr0.002.json", "B0"),
+        "BCIR native MWMG (GEM/StreamPack, AMX)": ("NATIVE_MWMG_s101_lr0.002.json", "MWMG"),
         "BCIR MIXER-EXT MWMG (AMX)": ("ext_mwmg.json", "MWMG"),
         "BCIR MIXER-EXT MWMG, -march=graniterapids": ("ext_mwmg_march.json", "MWMG"),
         "PyTorch MWMG fp32": ("PTfp32_MWMG_s101_lr0.002.json", "MWMG"),

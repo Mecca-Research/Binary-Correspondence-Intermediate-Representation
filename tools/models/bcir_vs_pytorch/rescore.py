@@ -42,6 +42,11 @@ AMX = PrecisionPolicy(**{**PrecisionPolicy.amx().__dict__, "fp64_guard_mode": "o
 
 # (stack label, regex over the file name) -> arm, seed
 L1_PATTERNS = [
+    # 2026-12-27 (NATIVE-HYBRID): native B0 under MIXER-EXT's optimizer (OPT-GROUPS), and the
+    # hybrid arms trained fully native (MIXER-EXT's optimizer by default; _nativeopt without it)
+    ("BCIR native, MIXER-EXT optimizer", re.compile(r"NATIVE_(B0)_s(\d+)_lr[^_]*_mixeropt")),
+    ("BCIR native, native optimizer", re.compile(r"NATIVE_(MWMG)_s(\d+)_lr[^_]*_nativeopt")),
+    ("BCIR native, MIXER-EXT optimizer", re.compile(r"NATIVE_(MWMG)_s(\d+)_lr[^_]*\.weights$")),
     ("BCIR native GEM/StreamPack", re.compile(r"NATIVE_(B0)_s(\d+)_lr")),
     ("BCIR MIXER-EXT", re.compile(r"^(B0|MWMG)_s(\d+)_lr")),
     ("PyTorch bf16", re.compile(r"PTbf16_(B0|MWMG)_s(\d+)_lr")),

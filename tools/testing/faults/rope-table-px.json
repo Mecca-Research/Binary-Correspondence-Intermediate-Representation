@@ -80,8 +80,8 @@
     {
       "expects": "test_the_vocabulary_and_the_reasons_are_the_cs",
       "label": "RTX10 the lowering's vocabulary without the table fill's name",
-      "new": "  \"train.update\", \"train.rope.fill\"};\n",
-      "old": "  \"train.update\", \"train.rope.table\"};\n",
+      "new": "  \"train.update\", \"train.rope.fill\", \"train.mpk\", \"train.mpk.vjp\", \"train.wedge\",\n",
+      "old": "  \"train.update\", \"train.rope.table\", \"train.mpk\", \"train.mpk.vjp\", \"train.wedge\",\n",
       "path": "runtime/c/bcir_decoder_pack.c"
     },
     {
