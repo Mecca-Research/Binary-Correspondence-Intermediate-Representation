@@ -75,9 +75,9 @@ extern "C" {
  *
  * Version 5 adds the member's DEFAULT value in stream form, and is a bug fix in all three
  * emitters at once. X.690 11.5 forbids DER an encoding for a component equal to its default;
- * X.696 31.9 and X.697's CJER say the same. Versions 1-4 emitted it, because the neutral
- * value stream carries a presence flag and the rule is per-CANDIDATE -- plain BER leaves the
- * sender free -- so it cannot live in the stream. */
+ * X.696 31.9 has the same for CANONICAL-OER, and BCIR's canonical profile for JER. Versions
+ * 1-4 emitted it, because the neutral value stream carries a presence flag and the rule is
+ * per-CANDIDATE -- plain BER leaves the sender free -- so it cannot live in the stream. */
 #define BCIR_EMIT_PLAN_VERSION 5
 
 /* The deepest plan this reader will accept, matching the plan compiler's own limit. */

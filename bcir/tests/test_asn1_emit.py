@@ -731,8 +731,9 @@ def test_a_component_equal_to_its_default_is_omitted_by_the_rules_that_require_i
     """The fourth defect of the same family, and the one that hit every emitter at once.
 
     X.690 §11.5 forbids DER an encoding for a component whose value equals its default;
-    X.696 §31.9 and X.697's CJER say the same. Versions 1–4 emitted it, because the neutral
-    value stream carries only a *presence* flag and presence was taken as the whole answer.
+    X.696 §31.9 has the same for CANONICAL-OER, and BCIR's canonical profile for JER. Versions
+    1–4 emitted it, because the neutral value stream carries only a *presence* flag and presence
+    was taken as the whole answer.
 
     The corpus supplied `{"a": 1, "b": True}` against `DEFAULT FALSE` — a default component
     that *differed* — and never one that matched. One row, four plan versions, three wrong

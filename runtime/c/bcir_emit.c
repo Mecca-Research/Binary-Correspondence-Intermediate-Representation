@@ -664,10 +664,11 @@ static int skip_node(emit_ctx *c, uint32_t node_index, uint32_t depth, size_t li
 /* Read a component's presence octet and apply the candidate's DEFAULT rule.
  *
  * X.690 11.5 forbids DER an encoding for a component whose value equals its default; X.696
- * 31.9 and X.697's CJER say the same. PLAIN BER DOES NOT -- 11 is titled "Restrictions on
- * BER employed by both CER and DER", so the freedom is BER's, which is why `omit_default` is
- * a parameter rather than a constant. The rule is therefore per-CANDIDATE and cannot live in
- * the format-neutral value stream, which carries only a presence flag.
+ * 31.9 has the same for CANONICAL-OER, and BCIR's canonical profile for JER, where X.697 has
+ * no rule. PLAIN BER DOES NOT: X.690's clause 11 restricts CER and DER, so the freedom is
+ * BER's, which is why `omit_default` is a parameter rather than a constant. The rule is
+ * therefore per-CANDIDATE and cannot live in the format-neutral value stream, which carries
+ * only a presence flag.
  *
  * When the rule applies and the value matches, the component's octets are CONSUMED and
  * discarded: the stream still describes it, and leaving it unread would leave a suffix

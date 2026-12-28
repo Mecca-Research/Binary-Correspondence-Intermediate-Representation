@@ -243,11 +243,11 @@ def _present(member, reader: _Reader, *, omit_default: bool) -> bool:
     """Read a component's presence octet and apply the candidate's DEFAULT rule.
 
     X.690 §11.5 forbids DER an encoding for a component whose value equals its default;
-    X.696 §31.9 and X.697's CJER say the same, and X.691 §19.5 says it for CANONICAL-PER and,
-    of a simple type's value, for BASIC-PER. **Plain BER does not**, nor BASIC-PER of a
-    composite type's — they leave it to the sender, which is precisely the implementation
-    freedom the canonical rules exist to remove. So this is not a property of the value and
-    cannot live in the format-neutral stream; every candidate asks it separately, and
+    X.696 §31.9 has the same for CANONICAL-OER, BCIR's canonical profile for JER, and X.691
+    §19.5 for CANONICAL-PER and, of a simple type's value, for BASIC-PER. **Plain BER does not**,
+    nor BASIC-PER of a composite type's — they leave it to the sender, which is precisely the
+    implementation freedom the canonical rules exist to remove. So this is not a property of the
+    value and cannot live in the format-neutral stream; every candidate asks it separately, and
     `omit_default` is which answer this one gives.
 
     When the rule applies and the value matches, the component's octets are *consumed and
