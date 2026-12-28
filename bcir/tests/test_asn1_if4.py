@@ -1155,7 +1155,8 @@ _STR_DAMAGE = (
     ("UTF8String", [b"\xf0\x9f\x98\x80", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xe2\x82"], []),
     ("UTCTime", [b"991231235959Z", b"9912312359Z", b"991331235959Z", b"991231235960Z", b"991231235959+0100"], []),
     ("GeneralizedTime", [b"20241231235959Z", b"20241231235959.1Z", b"20241231235959.10Z",
-                         b"20241231235959.Z", b"20240230000000Z", b"2024123123Z"], []),
+                         b"20241231235959.Z", b"20240230000000Z", b"2024123123Z",
+                         b"20161231235960Z", b"20161231235961Z"], []),
 )  # fmt: skip
 
 
@@ -1233,17 +1234,20 @@ def test_cgens_string_codecs_survive_a_sanitized_campaign():
 
 
 #: Spelled as DER spells a time, naming no instant: month 13, 30 February, 29 February of a
-#: common year (2100 is one; 2000 is not), hour 24, minute 60, second 60.
+#: common year (2100 is one; 2000 is not), hour 24, minute 60, a UTCTime's second 60 and a
+#: GeneralizedTime's 61.
 _NO_INSTANT = (
     ("UTCTime", "991331235959Z"), ("UTCTime", "990230000000Z"), ("UTCTime", "990229000000Z"),
     ("UTCTime", "991231240000Z"), ("UTCTime", "991231236000Z"), ("UTCTime", "991231235960Z"),
     ("UTCTime", "990001000000Z"), ("UTCTime", "990100000000Z"),
     ("GeneralizedTime", "20241301000000Z"), ("GeneralizedTime", "20240230000000Z"),
     ("GeneralizedTime", "21000229000000Z"), ("GeneralizedTime", "20241231240000.5Z"),
-    ("GeneralizedTime", "20240431000000Z"),
+    ("GeneralizedTime", "20240431000000Z"), ("GeneralizedTime", "20161231235961Z"),
 )  # fmt: skip
+#: The 60th second is a leap second's, which ISO 8601 has and 47.3 b) 2) keeps from a UTCTime.
 _AN_INSTANT = (("UTCTime", "000229000000Z"), ("GeneralizedTime", "20000229235959.9Z"),
-               ("GeneralizedTime", "19991231235959Z"))  # fmt: skip
+               ("GeneralizedTime", "19991231235959Z"), ("UTCTime", "161231235959Z"),
+               ("GeneralizedTime", "20161231235960Z"), ("GeneralizedTime", "20240101000060.5Z"))  # fmt: skip
 
 
 def test_every_rail_holds_a_time_to_one_calendar():

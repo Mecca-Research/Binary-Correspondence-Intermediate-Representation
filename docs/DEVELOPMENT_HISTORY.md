@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4, IF-5, PORT-9: a DATE begins with 1582, and a GeneralizedTime has a leap second**
+  (`bcir/asn1/values.py`, `generate.py`, `cgen.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`;
+  `test_asn1_time_types.py`, `test_asn1_if4.py`, `test_asn1_x696.py`, `asn1_x680_rules.py`).
+  - A DATE and a DATE-TIME have the setting Year=Basic (X.680 38.4.1, 38.4.3), which Table 6 gives the years 1582 to
+    9999. Every rail took the years 0 to 1581 too: `DATE` "1581-12-31" was `1f1f083135383131323331` in DER and
+    `c0818b6fc0` in UPER, and is no value now. Of the earlier years a specification can make a type of TIME, which no
+    rail has.
+  - A GeneralizedTime takes its time of day from ISO 8601 (46.3 a) 2), whose 60th second is a leap second's. Every rail
+    refused `20161231235960Z`, which is `180f32303136313233313233353936305a` in DER; the seconds of a UTCTime end at 59
+    (47.3 b) 2). The 60th is taken whatever the hour and the minute, as in a TIME-OF-DAY.
+  - Each rail asks one predicate: `values.time_violation`, `calendar_ok` of the runtime's DER checker, `P_calendar_ok`
+    of the generated C, and the C++ twin's `time_violation`. The generator of values draws the ends of each type's
+    years, those where PER writes a year another way (X.691 32.2.3), and the leap second.
+  - **Faults.** `asn1-time-range.json` (17) and `cpp-asn1-time-range.json` (6): all RED.
+
 - **2026-12-28 — IF-4, IF-5: a number of thousands of digits is refused, not failed on** (`bcir/asn1/values.py`, `per.py`,
   `oer.py`, `schema.py`, `admit.py`; `test_asn1_per_value_model.py`).
   - A refusal names the value it refuses, and Python writes no number of more than 4,300 digits: a peer that sent one got a

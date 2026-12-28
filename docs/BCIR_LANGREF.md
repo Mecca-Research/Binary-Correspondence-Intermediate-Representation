@@ -1330,9 +1330,11 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
 - A restricted character string has the characters of its type and no others (X.680 §41). JER, XER and GSER
   could write any character, and write and read only those that the rules of octets have; the checker states
   the repertoires a second time, and a test holds the two together.
-- A time is the text X.680 §38, §46 and §47 give it. PER and OER send a DATE, TIME-OF-DAY, DATE-TIME
-  or DURATION as the numbers of X.691 §32 and X.696 §29. They refuse plain TIME by name, because its
-  form follows the property settings of X.680 §38, which BCIR does not model.
+- A time is the text X.680 §38, §46 and §47 give it. The years of a DATE and a DATE-TIME are 1582 to 9999
+  (§38.4.1, §38.4.3, Table 6). A GeneralizedTime has a leap second's 60, and a UTCTime ends at 59 (§46.3, §47.3).
+  PER and OER send a DATE, TIME-OF-DAY, DATE-TIME or DURATION as the numbers of X.691 §32 and X.696 §29. They
+  refuse plain TIME by name, because its form follows the property settings of X.680 §38, which BCIR does not
+  model.
 - An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
   EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
 - An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, JER

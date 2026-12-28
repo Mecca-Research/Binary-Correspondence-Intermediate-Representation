@@ -232,6 +232,8 @@ inline bool day_ok(int year, int month, int day) {
   if (month == 2 && day == 29) return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
   return day <= days[month - 1];
 }
+// A DATE's and a DATE-TIME's first year: their setting is Year=Basic (X.680 38.4.1, 38.4.3, Table 6).
+inline constexpr int kFirstBasicYear = 1582;
 inline bool clock_ok(int hours, int minutes, int seconds) {  // 24:00:00 ends a day; a 60th second is a leap second's
   if (hours == 24) return minutes == 0 && seconds == 0;
   return hours <= 23 && minutes <= 59 && seconds <= 60;
@@ -323,13 +325,13 @@ inline S time_violation(int universal, std::string_view text, Mem *m) {
       if (shape && (d.take('.') || d.take(','))) shape = d.fraction();
       if (shape && !d.done()) shape = zone(d, true, within) && d.done();
       if (!shape) return answer(" is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]");
-      if (!day_ok(year, month, day) || hours > 23 || minutes > 59 || seconds > 59 || !within)
+      if (!day_ok(year, month, day) || hours > 23 || minutes > 59 || seconds > 60 || !within)
         return answer(" names no instant of the calendar (X.680 46.3)");
       return S(m);
     }
     case 31:  // DATE
-      if (!date(d, year, month, day) || !d.done() || !day_ok(year, month, day))
-        return answer(" is not a DATE (X.680 38.4.1, YYYY-MM-DD)");
+      if (!date(d, year, month, day) || !d.done() || year < kFirstBasicYear || !day_ok(year, month, day))
+        return answer(" is not a DATE (X.680 38.4.1, YYYY-MM-DD from 1582 on)");
       return S(m);
     case 32:  // TIME-OF-DAY
       if (!clock(d, hours, minutes, seconds) || !d.done() || !clock_ok(hours, minutes, seconds))
@@ -337,8 +339,8 @@ inline S time_violation(int universal, std::string_view text, Mem *m) {
       return S(m);
     case 33:  // DATE-TIME
       if (!date(d, year, month, day) || !d.take('T') || !clock(d, hours, minutes, seconds) || !d.done() ||
-          !day_ok(year, month, day) || !clock_ok(hours, minutes, seconds))
-        return answer(" is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss)");
+          year < kFirstBasicYear || !day_ok(year, month, day) || !clock_ok(hours, minutes, seconds))
+        return answer(" is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss from 1582 on)");
       return S(m);
     case 34: {  // DURATION
       std::size_t length = cp_count(text);

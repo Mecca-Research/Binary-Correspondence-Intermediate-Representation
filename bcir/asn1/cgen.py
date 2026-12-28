@@ -1174,23 +1174,24 @@ static unsigned P_two(const uint8_t *p) {
   return (unsigned)(p[0] - 48u) * 10u + (unsigned)(p[1] - 48u);
 }
 /* `fields` two-digit fields from the month: month, day, hour (3), minute (4), second (5) --
- * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3). */
-static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields) {
+ * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3) -- and a second up to `last`:
+ * a UTCTime's 59 (47.3 b) 2), or the leap second that a GeneralizedTime has too. */
+static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields, unsigned last) {
   static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   unsigned mo = P_two(p), d = P_two(p + 2);
   if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;
   if (mo == 2u && d == 29u && !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
     return 0;
   return P_two(p + 4) <= 23u && (fields < 4u || P_two(p + 6) <= 59u) &&
-         (fields < 5u || P_two(p + 8) <= 59u);
+         (fields < 5u || P_two(p + 8) <= last);
 }
 static int P_utc_ok(const uint8_t *p, size_t n) {
   if (n != 13u || !P_digits(p, 12u) || p[12] != 90u) return 0;
-  return P_calendar_ok(P_two(p) < 50u ? 2000u + P_two(p) : 1900u + P_two(p), p + 2, 5u);
+  return P_calendar_ok(P_two(p) < 50u ? 2000u + P_two(p) : 1900u + P_two(p), p + 2, 5u, 59u);
 }
 static int P_gen_ok(const uint8_t *p, size_t n) {
   if (n < 15u || !P_digits(p, 14u) || p[n - 1u] != 90u) return 0;
-  if (!P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 5u)) return 0;
+  if (!P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 5u, 60u)) return 0;
   if (n == 15u) return 1;
   if (p[14] != 46u || n < 17u) return 0;
   return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;
@@ -1210,7 +1211,7 @@ static int P_utc_ber_ok(const uint8_t *p, size_t n) {
   if ((n != 11u && n != 13u && n != 15u && n != 17u) || !P_digits(p, k)) return 0;
   if (n - k == 1u ? p[k] != 90u : !P_zone_ok(p + k, n - k)) return 0;
   yy = P_two(p);
-  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u);
+  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u, 59u);
 }
 static int P_gen_ber_ok(const uint8_t *p, size_t n) {
   size_t i = 10u, d = 0u;
@@ -1224,7 +1225,7 @@ static int P_gen_ber_ok(const uint8_t *p, size_t n) {
     if (i == f) return 0;
   }
   if (!P_zone_ok(p + i, n - i)) return 0;
-  return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u));
+  return P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 3u + (unsigned)(d / 2u), 60u);
 }
 
 /* X.690 11.6's order, which X.696 31.8 and CANONICAL-PER take for a SET OF: two encodings compared as

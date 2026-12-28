@@ -1282,6 +1282,11 @@ _GENTIME_BER = re.compile(r"\d{10}(\d\d(\d\d)?)?([.,]\d+)?(Z|[+-]\d\d(\d\d)?)?",
 _DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
 
+#: The first year of a DATE and a DATE-TIME: their setting is Year=Basic, 1582 to 9999, and an earlier year has another
+#: (X.680 38.4.1, 38.4.3, Table 6).
+_FIRST_BASIC_YEAR = 1582
+
+
 def _day_ok(year: int | None, month: int, day: int) -> bool:
     if not 1 <= month <= 12 or day < 1:
         return False
@@ -1372,15 +1377,20 @@ def time_violation(universal: int, text: str) -> str | None:
             _day_ok(int(yyyy), int(mo), int(dd))
             and int(hh) <= 23
             and (mi is None or int(mi) <= 59)
-            and (ss is None or int(ss) <= 59)
+            # The 60th is a leap second's (ISO 8601), whatever the hour and the minute; a UTCTime has none (47.3 b).
+            and (ss is None or int(ss) <= 60)
             and _zone_ok(zone)
         ):
             return f"{text!a} names no instant of the calendar (X.680 46.3)"
         return None
     if universal == Universal.DATE:
         m = _DATE.fullmatch(text)
-        if m is None or not _day_ok(int(m[1]), int(m[2]), int(m[3])):
-            return f"{text!a} is not a DATE (X.680 38.4.1, YYYY-MM-DD)"
+        if (
+            m is None
+            or int(m[1]) < _FIRST_BASIC_YEAR
+            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
+        ):
+            return f"{text!a} is not a DATE (X.680 38.4.1, YYYY-MM-DD from 1582 on)"
         return None
     if universal == Universal.TIME_OF_DAY:
         m = _TIME_OF_DAY.fullmatch(text)
@@ -1391,10 +1401,11 @@ def time_violation(universal: int, text: str) -> str | None:
         m = _DATE_TIME.fullmatch(text)
         if (
             m is None
+            or int(m[1]) < _FIRST_BASIC_YEAR
             or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
             or not _clock_ok(int(m[4]), int(m[5]), int(m[6]))
         ):
-            return f"{text!a} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss)"
+            return f"{text!a} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss from 1582 on)"
         return None
     if universal == Universal.DURATION:
         if len(text) > MAX_DECIMAL_DIGITS:
