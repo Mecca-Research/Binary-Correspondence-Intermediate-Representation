@@ -539,7 +539,10 @@ ROWS = (
     Row("38.2", "T ::= ObjectDescriptor", "abc", '"616263"', (), (('"abc"', "even number"),)),  # 7.4.5, X.680 48.3
     Row("38.2", "T ::= TeletexString", "\u00e9z", '"E97A"', ('"e97a"',), (('"\u00e9z"', "even number"),)),
     # 34, 35 and 40: the notation of X.680.
-    Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', ('"\\/ISO\\/Reg-Auth"',), (('"ISO"', "OID-IRI"),)),
+    Row("34", "T ::= OID-IRI", "/ISO/Reg-Auth", '"/ISO/Reg-Auth"', ('"\\/ISO\\/Reg-Auth"',), (
+        ('"ISO"', "OID-IRI"),
+        ('"/ISO/40"', "a number is 0..39 (X.660 7.6)"),
+    )),
     Row("35", "T ::= RELATIVE-OID-IRI", "a/7", '"a/7"', ('"a\\/7"',), (('"/a/7"', "RELATIVE-OID-IRI"),)),
     Row("40", "T ::= DATE", "2026-12-28", '"2026-12-28"', ('"2026\\u002d12-28"',), (
         ('"2026-13-28"', "DATE"),
@@ -757,10 +760,14 @@ ROWS = (
     )),
     Row("32", "T ::= OBJECT IDENTIFIER", Oid((0, 0, 24, 660)), '"0.0.24.660"', (
         '"itu-t.recommendation.x.660"',
+        '"itu-t(0).recommendation.x.660"',
+        '"itu-r(0).recommendation(0).x(24).660"',
         '"ccitt.recommendation.x(24).660"',
     ), (
         ('"itu-r.recommendation.x.660"', "XMLObjectIdentifierValue"),  # a name given later (X.660 A.6.2)
-        ('"itu-t.r-recommendation.24.660"', "XMLObjectIdentifierValue"),  # A.3.2
+        ('"itu-t.r-recommendation.24.660"', "written with its number, r-recommendation(5) (X.660 A.3.2)"),
+        ('"itu-r(0).recommendation.24.660"', "recommendation(0), beneath 'itu-r'"),  # A.6.2
+        ('"ccitt(0).data.24.660"', "written with its number, data(9) (X.660 A.3.2)"),
         ('"itu-t.question.x.660"', "XMLObjectIdentifierValue"),  # the letters are recommendations'
         ('"itu-t.recommendation.x.x"', "XMLObjectIdentifierValue"),
     )),

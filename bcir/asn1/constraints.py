@@ -1828,7 +1828,7 @@ def closed_ends(
     do. One in a FROM stands for a character of string type `universal`: `VisibleString (FROM (MIN.."Z"))` is SPACE
     to Z, six bits a character, and read as no alphabet it was seven. An open one leaves the parent's end out: in
     `INTEGER (0..10) (MIN<..5)` MIN is 0 and the values are 1 to 5, as in any `SIZE (MIN<..5)`, where no size is
-    below 0 (51.5); both were read as 0 to 5. Of a REAL, MIN is MINUS-INFINITY and MAX is NOT-A-NUMBER (51.4.2
+    below 0 (51.5); both were read as 0 to 5. So `SIZE (MIN..<0)` has no size either. Of a REAL, MIN is MINUS-INFINITY and MAX is NOT-A-NUMBER (51.4.2
     NOTE). An end in a FROM that is not one character is refused here, before anything counts from it."""
 
     @cache
@@ -1852,7 +1852,8 @@ def closed_ends(
             inner = go(node.inner, "size")
             return node if inner is node.inner else Size(inner)
         if isinstance(node, ValueRange) and inside != "alphabet":
-            below = node.lower is None and node.lower_open
+            ends_at_0 = inside == "size" and node.upper_open and node.upper == 0
+            below = node.lower is None and (node.lower_open or ends_at_0)
             above = node.upper is None and node.upper_open
             if not (below or above):
                 return node

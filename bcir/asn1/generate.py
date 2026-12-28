@@ -445,9 +445,13 @@ class _Gen:
             return f"{y:04d}-{mo:02d}-{d:02d}T{h:02d}:{mi:02d}:{s:02d}"
         if u == Universal.DURATION:
             return self.duration()
-        if u in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
-            arcs = "/".join(self.iri_arc() for _ in range(self.rng.randint(1, 5)))
-            return f"/{arcs}" if u == Universal.OID_IRI else arcs
+        if u == Universal.RELATIVE_OID_IRI:
+            return "/".join(self.iri_arc() for _ in range(self.rng.randint(1, 5)))
+        if u == Universal.OID_IRI:
+            root = self.rng.choice(["0", "1", "2", "ITU-T", "ISO", self.iri_label()])
+            forty = 40 if root in ("0", "1", "ITU-T", "ISO") else None  # beneath which (X.660 7.6)
+            arcs = [self.iri_arc(None if at else forty) for at in range(self.rng.randint(0, 4))]
+            return "".join(f"/{arc}" for arc in (root, *arcs))
         if u in (
             Universal.UTF8_STRING,
             Universal.NUMERIC_STRING,
@@ -678,12 +682,18 @@ class _Gen:
         parts[-1] = (element, "0" if rng.random() < 0.2 else digits, fraction)
         return duration_text(parts)
 
-    def iri_arc(self) -> str:
+    def iri_arc(self, below: int | None = None) -> str:
+        """An arc of an OID-IRI: a number, `below` that where there are no more, or a label."""
         if self.rng.random() < 0.3:
-            return str(self.rng.randrange(1 << self.rng.randrange(1, 40)))
+            return str(self.rng.randrange(below or 1 << self.rng.randrange(1, 40)))
+        return self.iri_label()
+
+    def iri_label(self) -> str:
+        """A Unicode label: not of digits alone, no hyphen at an end and not two as its third and fourth
+        characters (X.660 7.5)."""
         letters = "abcXYZ019-._~\u00e9\u65e5\U00020000"
-        label = "".join(self.rng.choice(letters) for _ in range(self.rng.randint(1, 8)))
-        return f"a{label}"  # a label of digits alone would be a number, with no leading zero
+        parts = "".join(self.rng.choice(letters) for _ in range(self.rng.randint(1, 8))).split("-")
+        return "-".join(["a", *filter(None, parts)])
 
     def real_spelt(self, listed) -> float | Decimal:
         """A REAL that a mantissa, a base and an exponent of a component list spell, each of them an

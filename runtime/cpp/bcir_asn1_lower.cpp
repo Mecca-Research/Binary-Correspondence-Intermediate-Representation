@@ -1364,9 +1364,8 @@ class Index : public Obj {
   std::pmr::unordered_set<std::string_view> exported_;
   bool all_exported_;
 };
-// `_ARC_NAMES`: the number X.660 gives the arc `name` beneath the ones a value has come to, or the empty string: what
-// an object identifier value may write with no number (X.680 32.7).
-S arc_named(const V<S> &above, std::string_view name, Mem *m) {
+// `arc_number`: the number of the arc that X.660 calls `name` beneath the ones a value has come to, or the empty string.
+S arc_number(const V<S> &above, std::string_view name, Mem *m) {
   struct Named {
     std::string_view above, name, number;
   };
@@ -1375,6 +1374,7 @@ S arc_named(const V<S> &above, std::string_view name, Mem *m) {
       {"", "joint-iso-ccitt", "2"},
       {"0", "recommendation", "0"}, {"0", "question", "1"}, {"0", "administration", "2"},
       {"0", "network-operator", "3"}, {"0", "identified-organization", "4"}, {"0", "r-recommendation", "5"},
+      {"0", "data", "9"},
       {"1", "standard", "0"}, {"1", "registration-authority", "1"}, {"1", "member-body", "2"},
       {"1", "identified-organization", "3"}};
   if (above.size() == 2 && above[0] == "0" && above[1] == "0" && name.size() == 1 && name[0] >= 'a' && name[0] <= 'z')
@@ -1385,12 +1385,23 @@ S arc_named(const V<S> &above, std::string_view name, Mem *m) {
     if (n.above == at && n.name == name) return S(n.number, m);
   return S(m);
 }
+// `number_needed`: why the arc that X.660 calls `name` beneath the arcs `above` does not go by that alone, or the empty
+// string where it does. `root` is what the first of those was called before its number, if it was: a name of the root's
+// arcs that X.660 did not give them at first lets no name beneath it stand alone.
+S number_needed(const V<S> &above, std::string_view name, std::optional<std::string_view> root, Mem *m) {
+  if (above.size() == 1 && (name == "r-recommendation" || name == "data")) return S(" (X.660 A.3.2)", m);
+  if (!root || arc_number(V<S>(m), *root, m) == above[0]) return S(m);
+  S why(", beneath ", m);
+  put_repr(why, *root);
+  why += ", a name that arc of the root did not have at first (X.660 A.6.2)";
+  return why;
+}
 // `identifier(oid)`: the arcs of a module's object identifier, its own or the one IMPORTS gives it, where each is a
 // number or a name X.660 gives one; none for one that names a defined value, whose module the name decides.
 void identifier(const LNode *oid, V<S> &arcs, Mem *m) {
   if (!oid) return;
   for (const LNode *arc : oid->l1) {
-    S number = arc->hn ? S(arc->n, m) : arc->c2 ? S(m) : arc_named(arcs, arc->s, m);
+    S number = arc->hn ? S(arc->n, m) : arc->c2 ? S(m) : arc_number(arcs, arc->s, m);
     if (number.empty()) {
       arcs.clear();
       return;
@@ -3365,17 +3376,23 @@ class Lowerer : public Obj {
   void oid(const V<LNode *> &written, std::string_view label, V<S> &arcs, bool relative = false,
            bool definitive = false) {
     bool first = true;
+    std::optional<std::string_view> root;  // what the first arc is called before its number
     for (const LNode *arc : written) {
       bool at_start = std::exchange(first, false);
       // an instance of a parameterized value, of any of the three types a component may be a value of
       const LNode *instance = !arc->h1 && arc->c2 && arc->c2->k == A::ParameterizedRef ? arc->c2 : nullptr;
       if (!instance && (arc->hn || arc->c2)) {
+        if (at_start && arc->h1) root = arc->s;
         arcs.push_back(number(arc->c2, arc->n, label, "32.4"));
         continue;
       }
       S name = instance ? reference(instance) : S(arc->s, m_);
-      S known_arc = relative || instance ? S(m_) : arc_named(arcs, name, m_);
+      S known_arc = relative || instance ? S(m_) : arc_number(arcs, name, m_);
       if (!known_arc.empty()) {
+        S why = number_needed(arcs, name, root, m_);
+        if (!why.empty())
+          refuse(cat(m_, {label, ": object identifier arc ", repr_of(name, m_), " is written with its number, ", name, "(",
+                          known_arc, ")", why}));
         arcs.push_back(std::move(known_arc));
         continue;
       }

@@ -39,6 +39,7 @@ from bcir.asn1.constraints import (
     type_alphabet,
 )
 from bcir.asn1.oer import decode_oer, encode_oer
+from bcir.asn1.per import encode_per
 from bcir.asn1.schema import Primitive, SequenceOf
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import encode_tlv
@@ -144,6 +145,17 @@ def test_the_alphabet_of_a_type_is_of_its_own_characters():
     grown = PermittedAlphabet(Extensible(SingleValue("A"), None))
     for says_nothing in (None, Size(SingleValue(1)), grown):  # X.691 10.3.11 of the last
         assert type_alphabet(Universal.PRINTABLE_STRING, says_nothing) is None, says_nothing
+
+
+def test_min_in_a_size_is_zero():
+    """X.680 51.4.4, 51.5.3: a SIZE is a constraint on an INTEGER (0..MAX), so MIN in it is 0 and `MIN..<0` has no size.
+    It was every number below 0, and the sizes of a union with it were counted from 0: five bits for the length where a
+    peer takes four."""
+    for written in ("3..18 | MIN..<0", "MIN..<0 | 3..18", "3..18 | MIN<..1 ^ MIN..<0"):
+        text = f"M DEFINITIONS ::= BEGIN T ::= IA5String (SIZE ({written})) END"
+        kind = compile_module(text).types["T"]
+        assert effective_size_constraint(kind.constraint) == (3, 18), written
+        assert encode_per(kind, "abc") == bytes.fromhex("0c38b180"), written
 
 
 def test_a_size_counts_what_a_value_is_made_of():

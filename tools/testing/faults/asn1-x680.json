@@ -307,8 +307,36 @@
    "label": "X6-42 an arc's name read as a first arc's anywhere",
    "expects": "test_an_object_identifier_value_is_its_arcs",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "known = None if relative else _ARC_NAMES.get(tuple(arcs), {}).get(name)",
-   "new": "known = _ARC_NAMES[()].get(name)"
+   "old": "known = None if relative or instance is not None else arc_number(name, arcs)",
+   "new": "known = arc_number(name, ())"
+  },
+  {
+   "label": "X6-70 an arc that never goes by its name alone taken by it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/arcs.py",
+   "old": "    if len(above) == 1 and name in (\"r-recommendation\", \"data\"):\n        return \" (X.660 A.3.2)\"\n",
+   "new": ""
+  },
+  {
+   "label": "X6-71 a name given to an arc of the root later taken for its first",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/arcs.py",
+   "old": "    if root is not None and ARC_NAMES[()].get(root) != above[0]:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "X6-72 a name of the root's for whichever of its arcs",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/arcs.py",
+   "old": "    if root is not None and ARC_NAMES[()].get(root) != above[0]:\n",
+   "new": "    if root is not None and root not in ARC_NAMES[()]:\n"
+  },
+  {
+   "label": "X6-73 the last arc's name taken for the root's",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                root = root if at else name\n",
+   "new": "                root = name\n"
   },
   {
    "label": "X6-43 a RELATIVE-OID value in place of a first arc",

@@ -134,7 +134,7 @@
    "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
    "path": "bcir/asn1/values.py",
    "old": "        elif not all(map(_label_character, arc)):\n",
-   "new": "        elif False:\n"
+   "new": "        elif all(map(_label_character, \" \")):\n"
   },
   {
    "label": "TT-19 an IRI's empty arc",
@@ -184,6 +184,62 @@
    "path": "bcir/asn1/jer.py",
    "old": "    problem = text_violation(kind.universal, value)\n",
    "new": "    problem = None if kind.universal in _TIME_STRINGS else text_violation(kind.universal, value)\n"
+  },
+  {
+   "label": "TT-26 a label that begins with a hyphen",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[-1] == \"-\" or arc[2:4] == \"--\":\n"
+  },
+  {
+   "label": "TT-27 a label that ends with a hyphen",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[0] == \"-\" or arc[2:4] == \"--\":\n"
+  },
+  {
+   "label": "TT-28 a label with hyphens as its third and fourth characters",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[0] == \"-\" or arc[-1] == \"-\":\n"
+  },
+  {
+   "label": "TT-29 two hyphens anywhere in a label refused",
+   "expects": "test_contents_octets_are_the_notation_without_its_separators",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or \"--\" in arc:\n"
+  },
+  {
+   "label": "TT-30 a fourth arc of the root",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "    if is_ascii_digits(arcs[0]) and arcs[0] not in (\"0\", \"1\", \"2\"):\n",
+   "new": "    if is_ascii_digits(arcs[0]) and arcs[0] not in (\"0\", \"1\", \"2\", \"3\"):\n"
+  },
+  {
+   "label": "TT-31 the arcs of the root known by their numbers alone",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "_FORTY_BENEATH = frozenset({\"0\", \"ITU-T\", \"1\", \"ISO\"})\n",
+   "new": "_FORTY_BENEATH = frozenset({\"0\", \"1\"})\n"
+  },
+  {
+   "label": "TT-32 forty arcs beneath a relative one too",
+   "expects": "test_contents_octets_are_the_notation_without_its_separators",
+   "path": "bcir/asn1/values.py",
+   "old": "    if not absolute:\n        return None\n    if is_ascii_digits(arcs[0])",
+   "new": "    if is_ascii_digits(arcs[0])"
+  },
+  {
+   "label": "TT-33 forty-one arcs beneath the first two of the root",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        if len(arcs[1]) > 2 or int(arcs[1]) > 39:\n",
+   "new": "        if len(arcs[1]) > 2 or int(arcs[1]) > 40:\n"
   }
  ]
 }

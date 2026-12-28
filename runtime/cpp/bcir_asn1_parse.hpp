@@ -269,7 +269,9 @@ inline bool label_character(char32_t c) {
   if (c < 0xE0000) return (c & 0xFFFF) <= 0xFFFD;
   return c >= 0xE1000 && c <= 0xEFFFD;
 }
-// `iri_violation`: why the text is not the notation of an OID-IRI (35) or a RELATIVE-OID-IRI (36).
+// `iri_violation`: why the text is not the notation of an OID-IRI (35) or a RELATIVE-OID-IRI (36): arcs apart by solidi,
+// each a number with no leading zero (X.680 12.26) or a Unicode label (12.27, X.660 7.5); the first two of an OID-IRI, which
+// begins at the root, are of those that X.660 7.6 has there.
 inline S iri_violation(int universal, std::string_view text, Mem *m) {
   bool absolute = universal == 35;
   std::string_view name = absolute ? "an OID-IRI" : "a RELATIVE-OID-IRI";
@@ -278,21 +280,45 @@ inline S iri_violation(int universal, std::string_view text, Mem *m) {
   if ((!text.empty() && text[0] == '/') != absolute)
     return text_of(m, {shown, ": ", name, absolute ? " begins with" : " does not begin with",
                        " a solidus (X.680 34.3, 35.3)"});
-  for (std::string_view rest = absolute ? text.substr(1) : text;;) {
+  auto all_digits = [](std::string_view arc) {
+    return !arc.empty() && std::all_of(arc.begin(), arc.end(), [](char c) { return is_digit(static_cast<unsigned char>(c)); });
+  };
+  std::string_view from_root[2];
+  std::size_t at = 0;
+  for (std::string_view rest = absolute ? text.substr(1) : text;; ++at) {
     std::size_t slash = rest.find('/');
     std::string_view arc = rest.substr(0, slash);
     if (arc.empty()) return text_of(m, {shown, ": ", name, " has an empty arc (X.680 34.3)"});
-    bool digits = std::all_of(arc.begin(), arc.end(), [](char c) { return is_digit(static_cast<unsigned char>(c)); });
-    bool label = true;
-    for (std::size_t i = 0; i < arc.size();) label = label_character(next_cp(arc, i)) && label;
+    bool digits = all_digits(arc), label = true;
+    int hyphens = 0;  // among its third and fourth characters
+    for (std::size_t i = 0, k = 0; i < arc.size(); ++k) {
+      char32_t c = next_cp(arc, i);
+      label = label_character(c) && label;
+      if (c == '-' && (k == 2 || k == 3)) ++hyphens;
+    }
     S quoted(m);
     put_repr(quoted, arc);
     if (digits && arc.size() > 1 && arc[0] == '0')
       return text_of(m, {shown, ": the arc ", quoted, " has a leading zero (X.680 12.26)"});
     if (!label) return text_of(m, {shown, ": the arc ", quoted, " is not a Unicode label (X.680 12.27)"});
-    if (slash == std::string_view::npos) return S(m);
+    if (arc.front() == '-' || arc.back() == '-' || hyphens == 2)
+      return text_of(m, {shown, ": the arc ", quoted, " is not a Unicode label: a hyphen begins it or ends it, or two "
+                         "are its third and fourth characters (X.660 7.5.4)"});
+    if (at < 2) from_root[at] = arc;
+    if (slash == std::string_view::npos) break;
     rest.remove_prefix(slash + 1);
   }
+  std::string_view first = from_root[0], second = from_root[1];
+  if (!absolute) return S(m);
+  if (all_digits(first) && first != "0" && first != "1" && first != "2")
+    return text_of(m, {shown, ": the arc of the root is 0, 1 or 2, or a label (X.660 7.6)"});
+  if ((first == "0" || first == "ITU-T" || first == "1" || first == "ISO") && all_digits(second) &&
+      (second.size() > 2 || (second.size() == 2 && second[0] > '3'))) {
+    S quoted(m);
+    put_repr(quoted, first);
+    return text_of(m, {shown, ": under arc ", quoted, " a number is 0..39 (X.660 7.6)"});
+  }
+  return S(m);
 }
 
 // --- the lexer (lexer.py) ------------------------------------------------------------------------------------------
