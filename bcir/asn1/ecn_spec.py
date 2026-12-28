@@ -57,12 +57,15 @@ from .ecn_notation import (
     object_set,
     parse_modules,
 )
-from .ecn_structure import BUILT, MAX_CHAIN, Cls, Node, Opaque, Part
+from .ecn_structure import BUILT, Cls, Node, Opaque, Part
+from .schema import Way
 
 #: How deep actual parameters may stand within one another, and how many items a value among them may have. A definition
 #: that instantiates itself with ever more of them has no end (17.1.4, 18.1.3).
 MAX_DEPTH = 64
 MAX_ITEMS = 10_000
+#: How many classes, objects and sets the names of a specification may stand for, with their actual parameters.
+MAX_MADE = 1 << 16
 
 #: The classes that every built-in set has the same object for (18.2.4).
 SIMPLE = ("#INT", "#BOOL", "#NUL", "#CHARS", "#OCTETS", "#BITS", "#CONCATENATION")
@@ -142,8 +145,8 @@ def _beneath(path: tuple[int, ...], node: Node, deep: int = 0):
 
 def constructed(node: Node) -> tuple[Node | None, Node]:
     """The tag, if there is one, and the constructor with its components that `node` leads to (17.5.2)."""
-    tag, at = None, node
-    for _ in range(MAX_CHAIN):
+    tag, at, way = None, node, Way()
+    while at is not None and way.on(at.cls):
         if at.element is not None:
             if tag is not None:
                 break
@@ -151,10 +154,7 @@ def constructed(node: Node) -> tuple[Node | None, Node]:
         elif at.parts is not None:
             return tag, at
         else:
-            below = at.beneath()
-            if below is None:
-                break
-            at = below
+            at = at.beneath()
     raise EcnError(
         f"{node.cls} is no structure of alternatives, of components or of repeated elements (X.692 17.5.2)"
     )
@@ -341,8 +341,8 @@ class Obj:
 
     def base(self) -> Obj:
         """The object that this one is by name, or itself."""
-        out = self
-        for _ in range(MAX_CHAIN):
+        out, way = self, Way()
+        while way.on(out):
             body = out.body()
             if not isinstance(body, Obj):
                 return out
@@ -369,15 +369,49 @@ class Encodings:
     def find(self, node: Node) -> tuple[Node, Obj | Standard]:
         """13.2.10.1 and .7: the place where de-referencing `node` first meets a class that the set has an object
         for, and that object."""
-        at = node
-        for _ in range(MAX_CHAIN):
+        at, way = node, Way()
+        while at is not None and way.on(at.cls):
             found = self.objects.get(at.cls)
             if found is not None:
                 return at, found
             at = at.beneath()
-            if at is None:
-                break
         raise EcnError(f"the set has no encoding object for {node.cls} (X.692 13.2.10.8)")
+
+
+def _asked(home: Module, one: Assignment, env: dict[str, object]):
+    """The steps to a single set."""
+    return (yield home, one, env)
+
+
+def _put_together(steps) -> Encodings:
+    """The set that `steps` end with. Each step asks for another one by its module, its assignment and what its dummy
+    parameters stand for, and gets it once it is there: sets may name one another in a chain of any length."""
+    going, made = [(steps, None)], None
+    try:
+        while True:
+            steps, whose = going[-1]
+            try:
+                home, one, env = steps.send(made)
+            except StopIteration as done:
+                if whose is None:
+                    return done.value
+                going.pop()
+                home, one, scope = whose
+                del home._made[one.name, scope.key]
+                made = home._keep(one, scope, done.value)
+                continue
+            scope = home._scope(one, env)
+            made = home._made.get((one.name, scope.key))
+            if made is one:
+                raise EcnError(f"the set {scope.where} contains itself (X.692 18.1.3)")
+            if made is None:
+                home._made[one.name, scope.key] = one
+                going.append((home._set(one.body, scope), (home, one, scope)))
+    finally:
+        for _, whose in going:
+            if whose is not None:
+                home, one, scope = whose
+                del home._made[one.name, scope.key]
 
 
 # --- a module ------------------------------------------------------------------------------------------------------
@@ -591,27 +625,31 @@ class Module:
     def made(self, one: Assignment, env: dict[str, object]) -> Cls | Obj | Encodings:
         """The class, the object or the set that an assignment of this module defines, one for each list of actual
         parameters."""
-        where = f"{self.name}.{one.name}"
-        scope = Scope(self, env, (), where)
+        if one.kind == "set":
+            return _put_together(_asked(self, one, env))
+        scope = self._scope(one, env)
         held = self._made.get((one.name, scope.key))
         if held is not None:
-            if held is one:
-                raise EcnError(f"the set {where} contains itself (X.692 18.1.3)")
             return held
-        depth = _depth(env.values()) if env else 0
+        depth = _depth(env.values())
         if one.kind == "class":
             shown = tuple(str(env[p.name]) for p in one.parameters or ())
             made = Cls(one.name, self.name, lambda: self.node(one.body, scope), shown, depth=depth)
-        elif one.kind == "object":
-            made = Obj(
-                self.spec.place(self.cls(one.governor, scope)), one.body, scope, where, depth
-            )
         else:
-            self._made[one.name, scope.key] = one
-            try:
-                made = self.encodings(one.body, scope)
-            finally:
-                del self._made[one.name, scope.key]
+            governor = self.spec.place(self.cls(one.governor, scope))
+            made = Obj(governor, one.body, scope, scope.where, depth)
+        return self._keep(one, scope, made)
+
+    def _scope(self, one: Assignment, env: dict[str, object]) -> Scope:
+        return Scope(self, env, (), f"{self.name}.{one.name}")
+
+    def _keep(self, one: Assignment, scope: Scope, made):
+        if self.spec.made == MAX_MADE:
+            raise EcnError(
+                f"the names stand for more than {MAX_MADE} classes, objects and sets with their actual parameters: a "
+                f"bound of BCIR's own"
+            )
+        self.spec.made += 1
         self._made[one.name, scope.key] = made
         self._scopes.append(scope)
         self.spec.fresh.append((self, one, made, scope))
@@ -619,17 +657,23 @@ class Module:
 
     def _of(self, ref: Ref, scope: Scope):
         """What `ref` names where `scope` is. Its first characters say whether that is a class, an object or a set."""
+        held, asked = self._meant(ref, scope)
+        return held if asked is None else asked[0].made(*asked[1:])
+
+    def _meant(self, ref: Ref, scope: Scope) -> tuple:
+        """What `ref` names where that is there already, or the assignment that it is to be made of, with its module and
+        what its dummy parameters stand for."""
         if ref.module is None and ref.name in scope.env:
             if ref.actuals is not None:
                 raise EcnError(f"{ref.name} is a dummy parameter and takes none itself (X.692 C.3)")
-            return scope.env[ref.name]
+            return scope.env[ref.name], None
         found = self.found(ref)
         if isinstance(found, Cls):
             if ref.actuals is not None:
                 raise EcnError(f"{ref.name} takes no parameters (X.692 C.3)")
-            return found
+            return found, None
         home, one = found
-        return home.made(one, self._actuals(ref, scope, home, one))
+        return None, (home, one, self._actuals(ref, scope, home, one))
 
     def cls(self, ref: Ref, scope: Scope) -> Cls:
         return self._of(ref, scope)
@@ -810,22 +854,28 @@ class Module:
 
     def encodings(self, tree: Ref | SetOf | Combined, scope: Scope) -> Encodings:
         """The set that a set's text says (18.1), completed by another where there is one (13.2.3)."""
+        return _put_together(self._set(tree, scope))
+
+    def _set(self, tree: Ref | SetOf | Combined, scope: Scope):
+        """`encodings`, a step for each set that is to be made first."""
         if isinstance(tree, Combined):
-            first = self.encodings(tree.primary, scope)
+            first = yield from self._set(tree.primary, scope)
             if tree.secondary is None:
                 return first
-            return self.spec.completed(first, self.encodings(tree.secondary, scope))
+            return self.spec.completed(first, (yield from self._set(tree.secondary, scope)))
         if isinstance(tree, Ref):
             if tree.module is None and tree.name in BUILTIN_SETS:
                 return self.spec.standard(tree.name)
-            out = self._of(tree, scope)
+            out, asked = self._meant(tree, scope)
+            if asked is not None and asked[1].kind == "set":
+                out = yield asked
             if not isinstance(out, Encodings):
                 raise EcnError(f"{tree} is no set of encoding objects (X.692 C.4)")
             return out
         objects: dict[Cls, Obj | Standard] = {}
         for ref in tree.members:
             if ref.name[0].isupper():
-                members = self.encodings(ref, scope).objects
+                members = (yield from self._set(ref, scope)).objects
             else:
                 one = self._of(ref, scope)
                 if not isinstance(one, Obj):
@@ -989,7 +1039,8 @@ class Specification:
         self._places: dict[int, tuple[Cls, Node]] = {}
         self._sets: dict[object, Encodings] = {}
         self._frames: dict[tuple, Frame] = {}
-        #: What was made for a name since the last `settle`, to be checked.
+        #: How many things were made for names, and those since the last `settle`, to be checked.
+        self.made = 0
         self.fresh: list[tuple] = []
         self.applied: dict[tuple[str, str], tuple[Cls, Encodings]] = {}
         self._known: dict[str, tuple[int, ...] | None] = {

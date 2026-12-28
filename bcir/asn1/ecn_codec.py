@@ -219,15 +219,15 @@ class Pointer:
     unit: int
 
 
-Way = tuple  # of (the elements of one structure that are there, `Want`)
+Wanted = tuple  # of (the elements of one structure that are there, `Want`)
 
 
-def further(way: Way, i: int) -> Way:
+def further(way: Wanted, i: int) -> Wanted:
     """What is wanted of the `i`th part."""
     return tuple((there, want.next[i]) for there, want in way if i in want.next)
 
 
-def forget(way: Way) -> None:
+def forget(way: Wanted) -> None:
     """The elements beneath these places are those of an earlier repetition, or of none."""
     for there, want in way:
         for one in want.every():
@@ -263,7 +263,7 @@ class _Run:
         #: The SEQUENCE or SET value at work, whose components may tell the types of others (X.682 10.7).
         self.enclosing: Enclosing | None = None if around is None else around.enclosing
 
-    def note(self, number: int, pos: int, way: Way) -> tuple[Spot, bool]:
+    def note(self, number: int, pos: int, way: Wanted) -> tuple[Spot, bool]:
         """The element that begins at `pos`, and whether something refers to it."""
         spot, wanted = Spot(number, pos), False
         self.count += 1
@@ -380,7 +380,7 @@ class Writer(_Run):
         """The number of the next element, the same each time that the value is gone over."""
         return self.lasting.number(self._in, self._next)
 
-    def option(self, op: Options, value, pos: int, way: Way, spot: Spot) -> str:
+    def option(self, op: Options, value, pos: int, way: Wanted, spot: Spot) -> str:
         """The bits of an element by the option that it has as yet. Where that has none for the value, the next time takes
         the next one. The parts of the element have other numbers in each."""
         here = self._in  # an option that has options itself is no element of its own
@@ -433,7 +433,7 @@ class Writer(_Run):
             made[number] = whole.write(value, self)
         return made[number]
 
-    def element(self, op: Op, value, pos: int, way: Way = ()) -> str:
+    def element(self, op: Op, value, pos: int, way: Wanted = ()) -> str:
         """The bits of `value` by `op`, which starts at `pos` or, aligned, behind it."""
         around = self._in, self._next
         spot, wanted = self.note(self._named(), pos, way)
@@ -444,7 +444,7 @@ class Writer(_Run):
             self._in, self._next = around[0], around[1] + 1
             spot.done = True
 
-    def _bits_of(self, op: Op, value, pos: int, way: Way, spot: Spot, wanted: bool) -> str:
+    def _bits_of(self, op: Op, value, pos: int, way: Wanted, spot: Spot, wanted: bool) -> str:
         if value is not MISSING or not op.carries:
             if wanted and op.carries:
                 self.given[spot.number] = op.name, value
@@ -548,7 +548,7 @@ class Reader(_Run):
             held = self._octets[shift] = octets_of(self._bits[shift:last])
         return held, first
 
-    def element(self, op: Op, pos: int, end: int, way: Way = ()) -> tuple[object, int]:
+    def element(self, op: Op, pos: int, end: int, way: Wanted = ()) -> tuple[object, int]:
         """The value by `op` at `pos`, and where it ends, `end` being behind the last bit that it may have."""
         spot, _ = self.note(self.count, pos, way)
         value, after = op.decode(self, pos, end, way, spot)
@@ -667,10 +667,12 @@ class Op:
     def target_name(self) -> str:
         return self.name
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         raise NotImplementedError
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         raise NotImplementedError
 
     def same(self, given, read) -> bool:
@@ -737,22 +739,24 @@ class Placed(Op):
     start: Pointer | None = None
     handle: Handle | None = None
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         at = spot.start = _start(run, self.align, self.start, pos, self.name)
         bits = self._put(run, value, at, way, spot)
         if self.handle is not None:
             self._exhibits(run, bits)
         return bits if self.align is None else repeated(self.align.fill, at - pos) + bits
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         spot.start = _found(run, self.align, self.start, pos, end, self.name)
         return self._take(run, spot.start, end, way, spot)
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         """The bits of the element, which starts at `at`."""
         raise NotImplementedError
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         raise NotImplementedError
 
     def _exhibits(self, run: Writer, bits: str) -> None:
@@ -875,7 +879,9 @@ class Box(Placed):
 
     # Reading.
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         found = super().decode(run, pos, end, way, spot)
         if self.told is not None and self.told.by == CONTAINER:
             run.close(self.told, self.name)
@@ -979,7 +985,7 @@ class Number(Box):
         if self.numbers is not None and value not in self.numbers:
             raise EcnError(f"{self.name}: {value} is no value of its type")
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         if not isinstance(value, int) or isinstance(value, bool):
             raise EcnError(
                 f"{self.name}: an integer is needed, and {type(value).__name__} is given"
@@ -1014,7 +1020,7 @@ class Number(Box):
                     return units + more
         return units
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         number, stop = self._read(run, at, end)
         value = number if self.chain is None else self.chain.back(number)
         self._hold(value)
@@ -1047,10 +1053,10 @@ class Tag(Number):
 
     carries = False
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         return self._written(run, self.number, at, spot)
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         number, stop = self._read(run, at, end)
         if number != self.number:
             raise EcnError(f"{self.name}: the tag {number} stands where {self.number} is")
@@ -1082,7 +1088,7 @@ class Blank(Box):
 
     carries = False
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         if value is not MISSING and value != self.value:
             raise EcnError(f"{self.name}: {value!a} is given, and it has no value but {self.value}")
         if not self.filled:
@@ -1093,7 +1099,7 @@ class Blank(Box):
             size = self._total(run, len(self.pattern), at, spot)
         return self._reversed(repeated(self.pattern, size))
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         stop, size = self._extent(run, at, end), len(self.pattern)
         if stop is None:
             stop = at + -(-size // self.unit) * self.unit
@@ -1129,12 +1135,12 @@ class Truth(Box):
             return bits != other.bits
         return mine.bits is None or bits == mine.bits
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         if not isinstance(value, bool):
             raise EcnError(f"{self.name}: a boolean is needed, and {type(value).__name__} is given")
         return self._filled(run, self._bits_of(value), at, spot)
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         """23.3.4.2: the value whose pattern stands in a space that an encoder makes for it."""
         stop = self._extent(run, at, end)
         exact = self.told is not None and not self.option and self.told.by != CONTAINER
@@ -1168,7 +1174,7 @@ class Truth(Box):
 # --- constructors -----------------------------------------------------------------------------------------------------
 
 
-def _within(op, run: _Run, way: Way, spot: Spot, fn, *args):
+def _within(op, run: _Run, way: Wanted, spot: Spot, fn, *args):
     """`fn(way, *args)`, a part of the constructor `op`, with room for the elements of the structures that `op.frames`
     has."""
     held = [(key, run.env.get(key)) for key, _ in op.frames]
@@ -1199,14 +1205,14 @@ class Around(Box):
     # A value whose elements are aligned depends on where it starts, and where it leans to the right that depends on
     # its size: the time before says how many bits it has before it.
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         first = at + run.shifts.get(spot.number, 0)
         spot.bounded = self.bounded
         bits = _within(self, run, way, spot, self._parts, run, value, first, spot)
         run.ended(spot, self.name, first + len(bits))
         return self._filled(run, bits, at, spot)
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         stop, size = self._extent(run, at, end), 0
 
         def value(first: int, last: int | None):
@@ -1242,12 +1248,12 @@ class Around(Box):
             return self.aside
         return (self._unused(run) or self.aside) - self.aside
 
-    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+    def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
         """The bits of the elements, the first of which stands at `at`."""
         raise NotImplementedError
 
     def _parts_of(
-        self, way: Way, run: Reader, at: int, end: int, last: int | None
+        self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
         """The value of the elements from `at` on and where they end: at `last`, where that is known."""
         raise NotImplementedError
@@ -1342,12 +1348,12 @@ class Concatenation(Around):
             if value is not MISSING:
                 run.enclosing.values[member.name] = value
 
-    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+    def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
         value = self._given(value)
         with self._level(run):
             return self._all(way, run, value, at)
 
-    def _all(self, way: Way, run: Writer, value: dict, at: int) -> str:
+    def _all(self, way: Wanted, run: Writer, value: dict, at: int) -> str:
         out = []
         for key, want, member in self.heads:
             bits = self._member(run, member, MISSING, at, ((run.env[key], want),))
@@ -1363,7 +1369,7 @@ class Concatenation(Around):
         run.doubt |= self.order == "random"
         return "".join(out)
 
-    def _member(self, run: Writer, member: Member, value, pos: int, way: Way) -> str:
+    def _member(self, run: Writer, member: Member, value, pos: int, way: Wanted) -> str:
         if value is not MISSING and (member.optional or member.whole) and member.is_default(value):
             value = MISSING
         if member.optional is None:
@@ -1379,7 +1385,9 @@ class Concatenation(Around):
         """Where a component may begin (22.10.3.5)."""
         return pos if self.each is None else pos + -pos % self.each.unit
 
-    def _optional(self, run: Writer, member: Member, value, pos: int, way: Way) -> tuple[int, str]:
+    def _optional(
+        self, run: Writer, member: Member, value, pos: int, way: Wanted
+    ) -> tuple[int, str]:
         """23.11.3: the position after the alignment by the concatenation, and the bits from there on."""
         how = member.optional
         if value is MISSING and member.has_default and how.by.used and run.asked(how.by, how.name):
@@ -1418,13 +1426,13 @@ class Concatenation(Around):
     # Reading.
 
     def _parts_of(
-        self, way: Way, run: Reader, at: int, end: int, last: int | None
+        self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
         with self._level(run):
             found, at, later = self._members_of(way, run, at, end)
         return self._finished(self._with_defaults(found), later), at
 
-    def _members_of(self, way: Way, run: Reader, at: int, end: int) -> tuple[dict, int, bool]:
+    def _members_of(self, way: Wanted, run: Reader, at: int, end: int) -> tuple[dict, int, bool]:
         """The components that are there, by their numbers, and whether one of a later version is there as well."""
         for key, want, member in self.heads:
             _, at = self._read(run, member, at, end, ((run.env[key], want),))
@@ -1459,7 +1467,7 @@ class Concatenation(Around):
         return out
 
     def _read(
-        self, run: Reader, member: Member, pos: int, end: int, way: Way
+        self, run: Reader, member: Member, pos: int, end: int, way: Wanted
     ) -> tuple[object, int]:
         how = member.optional
         if how is None:
@@ -1481,7 +1489,7 @@ class Concatenation(Around):
         return MISSING, absent
 
     def _present(
-        self, run: Reader, member: Member, pos: int, end: int, way: Way
+        self, run: Reader, member: Member, pos: int, end: int, way: Wanted
     ) -> tuple[object, int]:
         how = member.optional
         start = _found(run, how.align, how.start, self._after(pos), end, how.name)
@@ -1526,7 +1534,7 @@ class Concatenation(Around):
             at = _found(run, how.align, how.start, pos, end, how.name)
         return run.shows(how.shown, at, end)
 
-    def _in_any_order(self, run: Reader, at: int, end: int, way: Way, found: dict) -> int:
+    def _in_any_order(self, run: Reader, at: int, end: int, way: Wanted, found: dict) -> int:
         """22.10.4.3: the handle tells which component comes, until each has a value. Of an optional one, it tells the
         presence as well: the plan sees to that."""
         while len(found) < len(self.members):
@@ -1580,7 +1588,7 @@ class Alternatives(Placed):
             out.sort(key=lambda i: self.members[i].tag)
         return out
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         i, inner = self._chosen_of(value)
         if self.by.by != HANDLE:
             run.say(self.by, self._index().index(i), self.name)
@@ -1595,10 +1603,10 @@ class Alternatives(Placed):
                 return i, inner
         raise EcnError(f"{self.name} has no alternative {name!a}")
 
-    def _chosen(self, way: Way, run: Writer, op: Op, value, at: int, i: int) -> str:
+    def _chosen(self, way: Wanted, run: Writer, op: Op, value, at: int, i: int) -> str:
         return run.element(op, value, at, further(way, i))
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         if self.by.by == HANDLE:
             here = [i for i, m in enumerate(self.members) if run.shows(m.shown, at, end)]
             if not here:
@@ -1615,7 +1623,9 @@ class Alternatives(Placed):
         value, after = _within(self, run, way, spot, self._read, run, member.op, at, end, i)
         return (member.name, value), after
 
-    def _read(self, way: Way, run: Reader, op: Op, at: int, end: int, i: int) -> tuple[object, int]:
+    def _read(
+        self, way: Wanted, run: Reader, op: Op, at: int, end: int, i: int
+    ) -> tuple[object, int]:
         return run.element(op, at, end, further(way, i))
 
     def same(self, given, read) -> bool:
@@ -1639,10 +1649,10 @@ class Options(Placed):
     def beneath(self, i: int) -> tuple[Op, ...]:
         return tuple(one for member in self.members for one in member.op.beneath(i))
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         return run.deeper(self, run.option, self, value, at, way, spot)
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         for member in self.members:
             if run.shows(member.shown, at, end):
                 return run.deeper(self, member.op.decode, run, at, end, way, spot)
@@ -1688,7 +1698,7 @@ class Repetition(Around):
             run.close(self.told, self.name, at + needed)
         return needed
 
-    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+    def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
         items = self._items(value)
         self._hold(len(items))
         if self.unit == 0 and self.told is not None and self.told.by != CONTAINER:
@@ -1716,7 +1726,7 @@ class Repetition(Around):
     def _items(self, value) -> list | tuple:
         return require_items(self, value)
 
-    def _joined(self, inside: Way, run: Writer, items, at: int) -> str:
+    def _joined(self, inside: Wanted, run: Writer, items, at: int) -> str:
         out, starts, size = [], [], 0
         for i, item in enumerate(items, 1):
             forget(inside)
@@ -1746,7 +1756,7 @@ class Repetition(Around):
         return None
 
     def _parts_of(
-        self, way: Way, run: Reader, at: int, end: int, last: int | None
+        self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
         out: list = []
         inside = further(way, 0)
@@ -1803,10 +1813,12 @@ class Symbol(Op):
     def code(self, one: str) -> str:
         return one if self.chain is None else self.chain.apply(one)
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         return self.code(value)
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         """23.2.5.3: each has an end that its bits tell."""
         if self.width:
             if pos + self.width > end:
@@ -1869,7 +1881,7 @@ class String(Repetition):
         """Whether its elements stand one behind another, each of the same number of bits."""
         return self.op.width > 0 and self.each is None and not self.pattern
 
-    def _joined(self, inside: Way, run: Writer, items, at: int) -> str:
+    def _joined(self, inside: Wanted, run: Writer, items, at: int) -> str:
         if not self._plainly:
             return super()._joined(inside, run, items, at)
         codes: dict[str, str] = {}
@@ -1887,7 +1899,7 @@ class String(Repetition):
         return stop
 
     def _parts_of(
-        self, way: Way, run: Reader, at: int, end: int, last: int | None
+        self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
         if not self._plainly or last is None:
             return super()._parts_of(way, run, at, end, last)
@@ -1923,7 +1935,7 @@ class Containing(Op):
     def complete(self) -> int:
         return self.op.complete
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         if self.whole is None:
             string = string_octets(self.kind, value, TEXT)
         else:
@@ -1950,7 +1962,9 @@ class Containing(Op):
             )
         return octets_of(bits)
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         string, after = self.op.decode(run, pos, end, way, spot)
         if self.whole is None:
             return string, after
@@ -2053,13 +2067,13 @@ class Open(OfTold, Around):
     types: dict[tuple[int, str], tuple] = field(default_factory=dict)
     unknown: Op | None = None
 
-    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+    def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
         op, inner = self._given(value)
         run.doubt = True  # it may be read once all that stands behind it is
         return bits_of(inner) if op is None else run.element(op, inner, at)
 
     def _parts_of(
-        self, way: Way, run: Reader, at: int, end: int, last: int | None
+        self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
         told, references = self._told_by_now(run.enclosing)
         if told is not None:
@@ -2117,11 +2131,13 @@ class Tagged(Op):
     def carries(self) -> bool:
         return self.op.carries
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         tag = run.element(self.tag, MISSING, pos)
         return tag + self.op.encode(run, value, pos + len(tag), way, spot)
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         _, pos = run.element(self.tag, pos, end)
         return self.op.decode(run, pos, end, way, spot)
 
@@ -2145,10 +2161,10 @@ class Held(Placed):
     def carries(self) -> bool:
         return self.op.carries
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         return self.op.encode(run, value, at, way, spot)
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         return self.op.decode(run, at, end, way, spot)
 
     def same(self, given, read) -> bool:
@@ -2177,7 +2193,7 @@ class Replaced(Op):
     def carries(self) -> bool:
         return self.needs and not self.whole
 
-    def _way(self, run: _Run) -> Way:
+    def _way(self, run: _Run) -> Wanted:
         if self.flag is None:
             return ()
         there = run.env[self.flag[0]]
@@ -2198,10 +2214,12 @@ class Replaced(Op):
             value = {name: value}
         return value
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         return self.op.encode(run, self._around(value), pos, self._way(run), spot)
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         value, after = self.op.decode(run, pos, end, self._way(run), spot)
         for name in self.names:
             value = MISSING if value is MISSING else value.get(name, MISSING)
@@ -2234,10 +2252,12 @@ class Both(Op):
     def carries(self) -> bool:
         return self.op.carries
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         return self.op.encode(run, value, pos, way, spot)
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         return (self.op if run.mirror else self.other).decode(run, pos, end, way, spot)
 
     def same(self, given, read) -> bool:

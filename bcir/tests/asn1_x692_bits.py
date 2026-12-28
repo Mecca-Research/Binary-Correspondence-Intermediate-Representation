@@ -253,15 +253,6 @@ def pointed(syntax: str, by: str = "r") -> str:
     return item(f"ENCODING {{ {syntax} {_FOUR} }}", by=by)
 
 
-def led(depth: int) -> str:
-    """An object that leads to another set, whose object leads to a third one, and so on."""
-    row = "".join(
-        f"o{i} #Load ::= {{ ENCODE WITH Set{i} }} Set{i} #ENCODINGS ::= {{ o{i + 1} }} "
-        for i in range(depth)
-    )
-    return f"#Load ::= #BOOL {row}o{depth} #Load ::= {{ ENCODING-SPACE }}"
-
-
 PLACES = (
     # 22.2: an element that begins on a multiple of a unit
     Coded("22.2.3", row("a #BOOL, v #Item", item(f"ENCODING {{ ALIGNED TO nibble PADDING one {_FOUR} }}"), "item"),
@@ -306,8 +297,6 @@ PLACES = (
     Coded("22.10.3.5", dock("#Load ::= #CONCATENATION { a #BOOL, b #BOOL } load #CONCATENATION ::= { ALIGNED TO nibble PADDING one "
                             "ENCODING-SPACE }", "load"), (({"a": True, "b": False}, "1 111 0"),),
           unread=(("111", "#Load.b: the encoding ends before it"),)),
-    # 17.1.4: a chain of definitions may be long
-    Coded("17.1.4", dock(led(30), "o0"), ((True, "1"),)),
     # 17.6.4: what an object of both sides is made of may lead to itself
     Coded("17.6.4", dock("load #Load ::= { ENCODE-DECODE inner DECODE AS IF inner } inner #Load ::= { ENCODE STRUCTURE { n USE-SET "
                          "OPTIONAL-ENCODING there {< f >} STRUCTURED WITH line } WITH Rest } line #SEQUENCE ::= { ENCODING-SPACE } there "
@@ -1542,6 +1531,25 @@ _LINKED = (
     "WITH #Linked REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY flag-to-be-set USING more } }"
 )
 
+
+def boxes(depth: int) -> str:
+    """A boolean in a structure of one component, and that one's constructor in another such structure, and so on."""
+    row = "".join(
+        f"#C{i} {{< #E >}} ::= #CONCATENATION {{ held #E }} c{i} {{< #E >}} #C{i} {{< #E >}} ::= {{ ENCODE STRUCTURE {{ "
+        f"STRUCTURED WITH l{i} }} WITH PER-BASIC-UNALIGNED }} l{i} #CONCATENATION ::= {{ "
+        + (
+            f"REPLACE STRUCTURE WITH #C{i + 1} ENCODED BY c{i + 1} }} "
+            if i < depth
+            else "ENCODING-SPACE } "
+        )
+        for i in range(depth + 1)
+    )
+    return dock(
+        f"#Load ::= #BOOL {row}load #Load ::= {{ REPLACE STRUCTURE WITH #C0 ENCODED BY c0 }}",
+        "load",
+    )
+
+
 SWAPS = (
     # 22.1.3.1: a field, by its name
     Coded("22.1.3.1", swapped(f"#Load ::= #BOOL load #Load ::= {{ {_MARKED} }}"), ((True, "10 1"), (False, "10 0")),
@@ -1698,6 +1706,8 @@ SWAPS = (
                            "#BOOLEAN }, v #E } list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPLACE COMPONENT WITH #Flagged "
                            "REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY flag-to-be-set USING more } }", "list"),
           unwritten=(([1, 2], "#Load.*.h.x: no value is given for it, and nothing sets it"),), read=(("0 1 001 1 0 010", [1, 2]),)),
+    # 17.1.4: definitions within one another
+    Coded("17.1.4", boxes(30), ((True, "1"),)),
 )  # fmt: skip
 
 
@@ -1908,6 +1918,7 @@ UNPLANNED = (
                                 "marked-by }"), "its encoding is defined by itself"),
     Unplanned("17.1.4", swapped("#Load ::= #CONCATENATION { a #BOOL } load #CONCATENATION ::= { REPLACE COMPONENT WITH #Marked ENCODING-SPACE }",
                                 "load | mark"), "64 deep: a definition without an end"),
+    Unplanned("17.1.4", boxes(31), "#Load: definitions stand more than 64 deep within one another"),
     Unplanned("22.1.3", swapped(f"#Load ::= #CONCATENATION {{ a #A, v #Item }} #A ::= #CONCATENATION {{ n #INT (0..7) }} #Item ::= #INT a #A ::= "
                                 f"{{ ENCODE STRUCTURE {{ STRUCTURED WITH whole }} WITH PER-BASIC-UNALIGNED }} whole #CONCATENATION ::= {{ {_MARKED} }} "
                                 "item {< REFERENCE:r >} #Item ::= { ENCODING { ENCODING-SPACE SIZE variable-with-determinant USING r } } load "
@@ -1990,7 +2001,6 @@ UNPLANNED = (
               "is defined by sets alone, without an end"),
     Unplanned("17.3.4", dock("#Load ::= #BOOL o #OUTER ::= { ENCODE WITH PER-BASIC-UNALIGNED }", "o"), "Yard.o: the set that it applies "
               "has no object for #OUTER"),
-    Unplanned("17.1.4", dock(led(70), "o0"), "more than 64 definitions lead to one another"),
     Unplanned("17.6.4", dock("#Load ::= #BOOL a #BOOL ::= { ENCODING-SPACE } both #BOOL ::= { ENCODE-DECODE a DECODE AS IF a } load #BOOL "
                              "::= { ENCODE-DECODE both DECODE AS IF a }",
                              "load"), "#Load: Yard.both is defined by ENCODE-DECODE within another"),
@@ -2105,4 +2115,57 @@ UNPLANNED = (
     Unplanned("21.5.7", row(f"a #A {_MAY}, b #B {_MAY}, d #A", f"{_KINDS} #There ::= #OPTIONAL there #There ::= {{ PRESENCE DETERMINED BY "
                             f"handle HANDLE \"kind\" }}", "a | b | there"),
               "one number of the handle means two elements"),
+)  # fmt: skip
+
+
+class Way(NamedTuple):
+    """Definitions that lead to one another by what they name."""
+
+    clause: str
+    #: What stands before them, each of them, which leads from `{i}` to `{j}`, and the last one.
+    before: str
+    each: str
+    last: str
+    dock: str
+    value: object
+    bits: str
+    #: What is said where the last one leads to the first one again.
+    refused: str
+
+    def text(self, long: int, circle: bool = False) -> str:
+        row = [self.each.format(i=i, j=i + 1) for i in range(long)]
+        row.append(self.each.format(i=long, j=0) if circle else self.last.format(i=long))
+        return dock(f"{self.before} {' '.join(row)}", self.dock)
+
+
+_BY_NAMES = "is defined by names alone, without an end"
+_GIVEN = "OPTIONAL-ENCODING"
+_LOAD = f"#Load ::= #CONCATENATION {{ p #BOOL, v #BOOL {_GIVEN} #OPTIONAL }} {_LINE} outer #OUTER ::= {{ PADDING MULTIPLE OF bit }}"
+
+WAYS = (
+    # 16.1, 13.2.10.7: a class that is another one, for whose category, encoding object, type and components it stands
+    Way("16.1", "#Load ::= #A0 load #BOOL ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'10'B }", "#A{i} ::= #A{j}",
+        "#A{i} ::= #BOOL", "load", True, "10000000", _BY_NAMES),
+    Way("18.2.3", "#Load ::= #A0 load #Load ::= { ENCODE WITH PER-BASIC-UNALIGNED }", "#A{i} ::= #A{j}", "#A{i} ::= #BOOLEAN",
+        "load", True, "10000000", _BY_NAMES),
+    Way("17.5.2", f"#Load ::= #A0 {_LINE} load #Load ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH line }} WITH PER-BASIC-UNALIGNED "
+        "}", "#A{i} ::= #A{j}", "#A{i} ::= #CONCATENATION {{ v #BOOL }}", "load", {"v": True}, "10000000", _BY_NAMES),
+    Way("23.7.2.2", "#Load ::= #A0 load #Load ::= { ENCODING { IF bounded-without-negatives ENCODING-SPACE SIZE fixed-to-max "
+        "ENCODING positive-int } }", "#A{i} ::= #A{j}", "#A{i} ::= #INT (0..5)", "load", 5, "10100000", _BY_NAMES),
+    Way("22.6.2.7", f"#Load ::= #ALTERNATIVES {{ a #A0 }} {_T3} load #ALTERNATIVES ::= {{ ALTERNATIVE DETERMINED BY handle "
+        "HANDLE \"tag\" }".replace("{ ENCODING-SPACE SIZE 3 }", "{ ENCODING-SPACE SIZE 3 EXHIBITS HANDLE \"tag\" AT { 0..2 } AS "
+                                   "tag:any }"),
+        "#A{i} ::= #A{j}", "#A{i} ::= [#TAG(5)] #BOOL", "load | t", ("a", True), "10110000", _BY_NAMES),
+    # 17.1.4: an object that is another one, or that applies the set which has another one
+    Way("17.1.4", "#Load ::= #BOOL", "o{i} #Load ::= o{j}", "o{i} #Load ::= {{ ENCODING-SPACE }}", "o0", True, "10000000", _BY_NAMES),
+    Way("17.3", "#Load ::= #BOOL", "o{i} #Load ::= {{ ENCODE WITH S{i} }} S{i} #ENCODINGS ::= {{ o{j} }}",
+        "o{i} #Load ::= {{ ENCODING-SPACE }}", "o0", True, "10000000", "encodes it by itself, without an end"),
+    Way("17.3", f"{_LOAD}", "o{i} #OPTIONAL ::= {{ ENCODE WITH S{i} }} S{i} #ENCODINGS ::= {{ o{j} }}",
+        "o{i} #OPTIONAL ::= {{ PRESENCE DETERMINED BY container USING OUTER }}", "line | o0 | outer", {"p": True, "v": True}, "11",
+        "is defined by sets alone, without an end"),
+    Way("17.3", "#Load ::= #BOOL", "o{i} #OUTER ::= {{ ENCODE WITH S{i} }} S{i} #ENCODINGS ::= {{ o{j} }}",
+        "o{i} #OUTER ::= {{ PADDING MULTIPLE OF nibble }}", "o0", True, "1000", "is defined by sets alone, without an end"),
+    # 18.1.3: a set that another one is in
+    Way("18.1.3", "#Load ::= #BOOL load #Load ::= { ENCODING-SPACE }", "S{i} #ENCODINGS ::= {{ S{j} }}",
+        "S{i} #ENCODINGS ::= {{ load }}", "S0", True, "10000000", "contains itself"),
 )  # fmt: skip

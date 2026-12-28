@@ -102,7 +102,7 @@ from .ecn_spec import (
     _untagged,
     constructed,
 )
-from .ecn_structure import BUILT, MAX_CHAIN, Cls, Node, Part
+from .ecn_structure import BUILT, Cls, Node, Part
 from .ecn_transforms import Chain, Kind, Source, chain, overlap, to_bits
 from .per import PerRules
 from .schema import (
@@ -111,6 +111,7 @@ from .schema import (
     Sequence,
     Set,
     SetOf,
+    Way,
     contents_rule,
     _plan,
     derived,
@@ -122,7 +123,8 @@ from .schema import (
 from .tags import Universal
 from .values import text_violation
 
-#: How many definitions may lead to one another without a component between them: a bound of BCIR's own.
+#: How deep definitions may stand within one another without a component between them, one in the text of the other or
+#: one structure in the place of another: a bound of BCIR's own.
 MAX_STEPS = 64
 #: How many structures one plan puts in the place of others, and how many parts one of them is gone through for what it
 #: replaces: bounds of BCIR's own.
@@ -139,21 +141,19 @@ _TRUE = (*_SIZED, "boolean")
 
 def _end(node: Node) -> Node:
     """The place with the last class that its names lead to: its bounds, its size and its characters are there."""
-    for _ in range(MAX_CHAIN):
-        node = _untagged(node)
+    node, way = _untagged(node), Way()
+    while way.on(node.cls):
         below = node.beneath()
         if below is None:
             return node
-        node = below
+        node = _untagged(below)
     raise EcnError(f"{node.cls} is defined by names alone, without an end (X.692 16.1)")
 
 
 def _tag_of(node: Node) -> int:
     """22.6.2.10, 22.10.2.4: the number of the tag that an element starts with."""
-    at: Node | None = node
-    for _ in range(MAX_CHAIN):
-        if at is None:
-            break
+    at, way = node, Way()
+    while at is not None and way.on(at.cls):
         if at.element is not None:
             if at.number is None:
                 break
@@ -235,8 +235,8 @@ class Planner:
         found = encodings.objects.get(BUILT["#OUTER"])
         if found is None:
             return Whole(op, Outer(), bool(op.complete))
-        for _ in range(MAX_STEPS):
-            found = found.base()
+        way = Way()
+        while way.on(found := found.base()):
             body = found.body()
             if not isinstance(body, Applied):
                 return Whole(op, read(found).outer)
@@ -265,23 +265,30 @@ class Planner:
         the text that has the encodings of its components."""
         if encodings is None:
             raise EcnError(f"{name}: nothing encodes it (X.692 17.3.4, 17.5.10, 22.1.3.7)")
-        self._steps += 1
-        if self._steps > MAX_STEPS:
-            raise EcnError(
-                f"{name}: more than {MAX_STEPS} definitions lead to one another: a bound of BCIR's own"
-            )
+        before: list[tuple[Node, Op | None]] = []
         try:
-            at, found = encodings.find(node)
-            if isinstance(found, Standard):
-                return self._standard(found, at, encodings, name, component, inside, alone)
-            op = self._by_object(found, at, encodings, name, component, inside)
-            if at.element is None or alone:
-                return op
-            return self._tagged(op, self._by_set(at.element, encodings, name, component), name)
+            while True:
+                at, found = encodings.find(node)
+                if isinstance(found, Standard):
+                    tag = None
+                    if at.element is None or alone or not found.rule:
+                        op = self._standard(found, at, encodings, name, component, inside, alone)
+                        break
+                else:
+                    tag = self._by_object(found, at, encodings, name, component, inside)
+                    if at.element is None or alone:
+                        op = tag
+                        break
+                before.append((at, tag))
+                node, inside = at.element, None
+            for at, tag in reversed(before):
+                if tag is None:
+                    op = self._beside_standard(at, encodings, op, name)
+                else:
+                    op = self._tagged(tag, op, name)
+            return op
         except EcnError as error:
             raise self._where(error, name) from None
-        finally:
-            self._steps -= 1
 
     @staticmethod
     def _where(error: EcnError, name: str) -> EcnError:
@@ -301,22 +308,38 @@ class Planner:
         inside: Structured | None = None,
     ) -> Op:
         """The operation for a place by an object. `encodings` are the set that is being applied, if any."""
-        one = one.base()
+        one, gone = one.base(), set()
+        while isinstance(one.body(), Applied):  # 17.3: the object that another set has, and so on
+            if (id(one), id(node)) in gone:
+                break
+            gone.add((id(one), id(node)))
+            around, alone = one.body().encodings, node.element is not None
+            at, found = around.find(node)
+            if isinstance(found, Standard) or (at.element is not None and not alone):
+                return self._by_set(node, around, name, component, inside, alone)
+            one, node, encodings = found.base(), at, around
         key = id(one), id(node), id(encodings), id(inside), id(component)
         held = self._ops.get(key)
-        if held is _OPEN:
+        if held is _OPEN or isinstance(one.body(), Applied):
             raise EcnError(f"{name}: {one} encodes it by itself, without an end (X.692 17.1.4)")
         if held is None:
-            self._ops[key] = _OPEN
+            if self._steps == MAX_STEPS:
+                raise EcnError(
+                    f"{name}: definitions stand more than {MAX_STEPS} deep within one another, and no component "
+                    f"between them: a bound of BCIR's own"
+                )
             self._kept.append((one, node, encodings, inside, component))
-            held = self._ops[key] = self._made(one, node, encodings, name, component, inside)
+            self._ops[key], self._steps = _OPEN, self._steps + 1
+            try:
+                held = self._made(one, node, encodings, name, component, inside)
+            finally:
+                self._steps -= 1
+                del self._ops[key]
+            self._ops[key] = held
         return held
 
     def _made(self, one: Obj, node: Node, encodings, name: str, component, inside) -> Op:
         body = one.body()
-        if isinstance(body, Applied):
-            alone = node.element is not None
-            return self._by_set(node, body.encodings, name, component, inside, alone)
         if isinstance(body, Structured):
             assert inside is None  # no constructor has a structure of its own (17.1.6, 17.5.2)
             return self._structured(body, node, name, component)
@@ -409,10 +432,7 @@ class Planner:
         if not found.rule:
             return self._simple(at, encodings, name, inside)
         if at.element is not None:
-            if alone:
-                raise EcnError(f"{name}: a built-in set encodes a tag alone (X.692 18.2.4)")
-            op = self._by_set(at.element, encodings, name, component)
-            return self._beside_standard(at, encodings, op, name)
+            raise EcnError(f"{name}: a built-in set encodes a tag alone (X.692 18.2.4)")
         if inside is not None or self._late(found, at) or not self._uniform(at, encodings):
             return self._opened(found, at, encodings, name, component, inside)
         key = id(found), id(at), id(encodings), id(component)
@@ -1210,20 +1230,22 @@ class Planner:
     @staticmethod
     def _tells(part: Part, found: Obj | Standard, name: str) -> Defined:
         """23.11: what an object says of the optionality of a component."""
-        for _ in range(MAX_STEPS):
+        way = Way()
+        while way.on(found):
             if isinstance(found, Standard):
                 raise EcnError(
                     f"{name}: the object of {found.rule} for #OPTIONAL tells a presence only where that set encodes "
                     f"what the component is of (X.692 18.2.4)"
                 )
-            found = found.base()
-            body = found.body()
+            body = found.base().body()
+            if isinstance(body, (Written, NonEcn)):
+                return read(found.base())
             if not isinstance(body, Applied):
-                break
+                raise EcnError(
+                    f"{name}: {found} is no defined syntax, as BCIR asks for an optionality"
+                )
             found = body.encodings.find(part.optional)[1]
-        if not isinstance(body, (Written, NonEcn)):
-            raise EcnError(f"{name}: {found} is no defined syntax, as BCIR asks for an optionality")
-        return read(found)
+        raise EcnError(f"{name}: {found} is defined by sets alone, without an end (X.692 17.1.4)")
 
     def _presence(self, d: Defined, name: str, op: Op) -> Presence:
         """22.5: what tells the presence of a component, which `op` encodes."""

@@ -8,7 +8,7 @@ import contextlib
 import functools
 import re
 
-from bcir.asn1 import ecn_codec, ecn_plan, schema
+from bcir.asn1 import ecn_codec, ecn_plan, ecn_spec, schema
 from bcir.asn1.codec import NULL
 from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_plan import Planner
@@ -95,6 +95,17 @@ def test_a_specification_that_no_value_could_be_encoded_by_is_refused():
     for row in rows.UNPLANNED:
         said = _refusal(_codec, row.text, row.types)
         assert row.refused in said, (row.clause, row.text, said)
+
+
+def test_definitions_lead_to_one_another_on_a_way_of_any_length():
+    """What a name stands for is found at the end of the way, however long that is; a way without an end is a circle."""
+    for way in rows.WAYS:
+        codec = _codec.__wrapped__(way.text(1100))
+        assert codec.bits(way.value) == way.bits, (way.clause, way.before, codec.bits(way.value))
+        assert codec.read(way.bits) == (way.value, len(way.bits)), (way.clause, way.before)
+        for long in (0, 1, 2, 5):
+            said = _refusal(_codec, way.text(long, circle=True))
+            assert way.refused in said, (way.clause, way.before, long, said)
 
 
 def test_a_damaged_encoding_is_that_of_another_value_or_refused():
@@ -187,3 +198,10 @@ def test_what_a_message_and_a_specification_cost_has_bounds():
         with _at_most(ecn_plan, bound, enough - 1):
             said = _refusal(_codec.__wrapped__, text)
             assert words in said and "a bound of BCIR's own" in said, (bound, said)
+    text = "#Two {< #X >} ::= #CONCATENATION { a #X, b #X } #Load ::= #Two {< #BOOL >} #Next ::= #Two {< #Load >} load"
+    text = rows.dock(f"{text} #Load ::= {{ ENCODE WITH PER-BASIC-UNALIGNED }}", "load")
+    with _at_most(ecn_spec, "MAX_MADE", 7):  # five names, of which one has two more meanings
+        assert _codec.__wrapped__(text).bits({"a": True, "b": False}) == "10000000"
+    with _at_most(ecn_spec, "MAX_MADE", 6):
+        said = _refusal(_codec.__wrapped__, text)
+        assert "the names stand for more than 6 classes, objects and sets" in said, said

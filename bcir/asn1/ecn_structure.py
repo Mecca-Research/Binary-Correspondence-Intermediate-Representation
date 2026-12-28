@@ -14,9 +14,7 @@ from __future__ import annotations
 
 from .ecn_classes import ASSOCIATED, BUILTIN, DERIVED, OWN, category
 from .ecn_notation import EcnError, Range
-
-#: How many names may lead from one to the next before a class counts as one that names no structure.
-MAX_CHAIN = 1000
+from .schema import Way
 
 
 class Opaque(EcnError):
@@ -66,8 +64,8 @@ class Cls:
     def category(self) -> str:
         """The category of the class (16.1.14, 16.2.2): that of what a tag stands before for a class with tags, and
         `structure` for a constructor with its components."""
-        cls = self
-        for _ in range(MAX_CHAIN):
+        cls, way = self, Way()
+        while way.on(cls):
             if cls.builtin and not cls.dummy:
                 return category(cls.name)
             node = cls.node()
@@ -188,13 +186,11 @@ class Node:
 
     def leads(self, cls: Cls) -> Node | None:
         """This place where de-referencing (13.2.10.7) has brought it to the class `cls`, None where it never does."""
-        node = self
-        for _ in range(MAX_CHAIN):
+        node, way = self, Way()
+        while node is not None and way.on(node.cls):
             if node.cls is cls:
                 return node
             node = node.beneath()
-            if node is None:
-                break
         return None
 
     def beneath(self) -> Node | None:
@@ -298,4 +294,4 @@ def shown(node: Node, depth: int = 30) -> str:
     return out
 
 
-__all__ = ["BUILT", "MAX_CHAIN", "Cls", "Node", "Opaque", "Part", "shown"]
+__all__ = ["BUILT", "Cls", "Node", "Opaque", "Part", "shown"]

@@ -37,7 +37,7 @@ from .ecn_codec import (
     Reader,
     Repetition,
     Spot,
-    Way,
+    Wanted,
     Whole,
     Writer,
     _within,
@@ -50,7 +50,6 @@ from .ecn_notation import EcnError, Range
 from .ecn_transforms import bits_of, octets_of
 from .pdv import _BY_UNIVERSAL
 from .per import BitReader, BitWriter, PerRules, PerVariant
-from .ecn_structure import MAX_CHAIN
 from .schema import (
     BER,
     DER,
@@ -65,6 +64,7 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
+    Way,
     _apply_tag,
     _strip_tag,
     additions_violation,
@@ -200,7 +200,8 @@ class Corresponding:
     def _leading(node):
         """A type with the universal tag of what the names of a place lead to, or one without any, and the number of
         the tag before it."""
-        for _ in range(MAX_CHAIN):
+        way = Way()
+        while node is not None and way.on(node.cls):
             if node.element is not None:  # any type that a tag can stand before
                 return primitive_type("#NULL"), node.number
             if node.kind is not None:
@@ -213,8 +214,6 @@ class Corresponding:
             if name in _UNIVERSAL or name in _PDV_UNIVERSAL or name == "#EXTERNAL":
                 return primitive_type(name), None
             node = node.beneath() if node.parts is None else None
-            if node is None:
-                break
         return OpenType(), None
 
     @staticmethod
@@ -263,7 +262,7 @@ class Leaf(Op):
         """What a type is called says nothing to a built-in set."""
         return type(other) is type(self) and self.opened is other.opened is None
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         if value is MISSING:
             value = self._empty()
         if self.opened is not None:
@@ -272,7 +271,9 @@ class Leaf(Op):
         self._hold(value)
         return bits
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         if self.opened is not None:
             return self.opened.decode(run, pos, end, way, spot)
         value, after = self._read(run, pos, end)
@@ -519,13 +520,15 @@ class PerOpen(_Opened, OfTold, Op):
     types: dict[tuple[int, str], tuple] = field(default_factory=dict)
     variant: PerVariant = PerVariant.UNALIGNED
 
-    def encode(self, run: Writer, value, pos: int, way: Way, spot: Spot) -> str:
+    def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         whole, inner = self._given(value)
         if whole is None:
             return _coded(self.variant, pos, _enclosed, inner)
         return self._put_enclosed(run, whole, inner, pos)
 
-    def decode(self, run: Reader, pos: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def decode(
+        self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
+    ) -> tuple[object, int]:
         reader = View(run, pos, end, self.variant)
         bits = _from_enclosed(reader)
 
@@ -589,7 +592,7 @@ class PerParts(_Opened, Concatenation):
             lacking |= missing and isinstance(self.kind, Sequence)
         return out
 
-    def _all(self, way: Way, run: Writer, value: dict, at: int) -> str:
+    def _all(self, way: Wanted, run: Writer, value: dict, at: int) -> str:
         violation = additions_violation(self.kind, value, rule=TEXT)
         if violation:
             raise EcnError(f"{self.name}: {violation}")
@@ -618,7 +621,7 @@ class PerParts(_Opened, Concatenation):
                 self._now(run, member, part.get(member.name, MISSING))
         return out
 
-    def _members_of(self, way: Way, run: Reader, at: int, end: int) -> tuple[dict, int, bool]:
+    def _members_of(self, way: Wanted, run: Reader, at: int, end: int) -> tuple[dict, int, bool]:
         reader = View(run, at, end, self.variant)
         extended = self.kind.extensible and reader.get_bit()
         mapped, found = self._mapped, {}
@@ -714,7 +717,7 @@ class PerChoice(_Opened, Alternatives):
     root: tuple[int, ...] = ()
     additions: tuple[Addition, ...] = ()
 
-    def _put(self, run: Writer, value, at: int, way: Way, spot: Spot) -> str:
+    def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         i, inner = self._chosen_of(value)
         out = ""
         if i in self.root:
@@ -731,7 +734,7 @@ class PerChoice(_Opened, Alternatives):
         out = "1" + _coded(self.variant, at + 1, per._encode_normally_small, number)
         return out + self._put_enclosed(run, self.additions[number].whole, inner, at + len(out))
 
-    def _take(self, run: Reader, at: int, end: int, way: Way, spot: Spot) -> tuple[object, int]:
+    def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         reader = View(run, at, end, self.variant)
         if self.kind.extensible and reader.get_bit():
             number = per._decode_normally_small(reader)
@@ -760,7 +763,7 @@ class PerList(_Opened, Repetition):
     variant: PerVariant = PerVariant.UNALIGNED
     rules: PerRules = PerRules.BASIC
 
-    def _parts(self, way: Way, run: Writer, value, at: int, spot: Spot) -> str:
+    def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
         items = require_items(self, value)
         lower, upper, extensible = per._size_bounds(self.kind)
         inside, base = further(way, 0), at - at % 8
@@ -787,7 +790,7 @@ class PerList(_Opened, Repetition):
         return out
 
     def _parts_of(
-        self, way: Way, run: Reader, at: int, end: int, last: int | None
+        self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
         reader, inside, out = View(run, at, end, self.variant), further(way, 0), []
         lower, upper, extensible = per._size_bounds(self.kind)
