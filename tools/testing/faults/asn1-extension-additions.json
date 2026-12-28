@@ -313,8 +313,8 @@
    "label": "EA-42 the generated decoder counts what was passed over before the component",
    "expects": "test_the_generated_codec_compares_what_was_sent_of_a_component",
    "path": "bcir/asn1/cgen.py",
-   "old": "            f\"    if (rin->later == {before} && ({eq})) return P_E_MALFORMED;\\n  }}\\n\"\n",
-   "new": "            f\"    (void){before};\\n    if (rin->later == 0u && ({eq})) return P_E_MALFORMED;\\n  }}\\n\"\n"
+   "old": "            f\"    if ({self._second(f'rin->later == {before} && ({eq})')}) return P_E_MALFORMED;\\n  }}\\n\"\n",
+   "new": "            f\"    (void){before};\\n    if ({self._second(f'rin->later == 0u && ({eq})')}) return P_E_MALFORMED;\\n  }}\\n\"\n"
   },
   {
    "label": "EA-43 what an open type contains is thought to pass over nothing",
