@@ -203,6 +203,13 @@ ALIKE = (
           ({"a": True, "b": False},), ber=False),
     Alike("#CHOICE { a [#TAG(3)] #BOOLEAN, b [#TAG(1)] #NULL }", "CHOICE { a [3] BOOLEAN, b [1] NULL }",
           (("a", True), ("b", NULL)), ber=False),
+    # a tag before what has none of its own (X.680 31.2.7)
+    Alike("#SET { a [#TAG(1)] #CHOICE { x #BOOLEAN, y #NULL }, b [#TAG(0)] #BOOLEAN }", "SET { a [1] CHOICE { x BOOLEAN, y NULL }, b [0] BOOLEAN }",
+          ({"a": ("x", True), "b": False}, {"a": ("y", NULL), "b": True}), ber=False),
+    Alike("#CHOICE { a [#TAG(1)] #CHOICE { x #BOOLEAN, y #NULL }, b [#TAG(0)] #OPEN-TYPE }",
+          "CHOICE { a [1] CHOICE { x BOOLEAN, y NULL }, b [0] CL.&V } CL ::= CLASS { &V }", (("a", ("x", True)), ("b", b"\x05\x00")), ber=False),
+    Alike("#SET { a [#TAG(1)] #OPEN-TYPE, b [#TAG(0)] #BOOLEAN }", "SET { a [1] CL.&V, b [0] BOOLEAN } CL ::= CLASS { &V }",
+          ({"a": b"\x05\x00", "b": True},), ber=False),
     # without a tag of its own for each, only a type with automatic ones has such parts, in the order of the text (X.680 25.7)
     Alike("#CHOICE { a #INTEGER (0..7), b #BOOLEAN, c #INTEGER (0..1) }", "CHOICE { a [0] INTEGER (0..7), b [1] BOOLEAN, c [2] INTEGER (0..1) }",
           (("a", 5), ("b", True), ("c", 1)), ber=False),

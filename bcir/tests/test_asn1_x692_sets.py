@@ -6,16 +6,18 @@ BER's reader for its peer, which shares neither the lengths nor the orders with 
 from __future__ import annotations
 
 import functools
+import os
 import random
+import re
 
 from bcir.asn1 import tool
 from bcir.asn1.codec import Strictness
 from bcir.asn1.ecn_builtin import PER
 from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_plan import Planner
-from bcir.asn1.ecn_spec import link
+from bcir.asn1.ecn_spec import constructed, link
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
-from bcir.asn1.schema import BER, DER, TEXT, as_contained, as_octets, finished
+from bcir.asn1.schema import BER, DER, TEXT, Sequence, Set, as_contained, as_octets, finished
 from bcir.asn1.tlv import Asn1Error, decode_one
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_sets as rows
@@ -31,7 +33,8 @@ _RULES = {
     "BER": "ber",
 }
 _SETS = (*_RULES, "CER")
-_SEEDS = 24
+_THOROUGH = os.environ.get("BCIR_THOROUGH") == "1"
+_SEEDS = 120 if _THOROUGH else 24
 #: Two types without an encoding class (11.2.2) have others in their place, and an open type a DEFAULT less.
 _CLASSLESS = (("RELATIVE-OID-IRI", "RELATIVE-OID"), ("OID-IRI", "OBJECT IDENTIFIER"))
 #: Objects that say what X.691 says: with one in it, a type is encoded part by part, and no longer as one. Where one of
@@ -40,8 +43,9 @@ _CLASSLESS = (("RELATIVE-OID-IRI", "RELATIVE-OID"), ("OID-IRI", "OBJECT IDENTIFI
 _SAME = "flag #BOOLEAN ::= { ENCODING-SPACE } nil #NULL ::= { ENCODING-SPACE } "
 
 
-def _codec(module, name: str, objects: str) -> Codec:
-    body = f"IMPORTS #{name} FROM {module.node.name}; {objects}"
+def _codec(module, name: str, objects: str, others=()) -> Codec:
+    imports = ", ".join(sorted({f"#{name}", *others}))
+    body = f"IMPORTS {imports} FROM {module.node.name}; {objects}"
     spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {body} END", (module,))
     return Planner(spec).codec(spec.structure("Yard", f"#{name}"), spec.set("Yard", "Dock"))
 
@@ -69,24 +73,30 @@ def _drawn(notation: str):
     return compile_module(notation, "drawn")
 
 
+def _drawn_values(kind, r: random.Random) -> list:
+    """A small and a longer value of a type, if it has them, with octets of BER in them."""
+    values = []
+    for length in (4, 1200):
+        budget = Budget(length=length, bits=9 * length, depth=2, items=2)
+        try:
+            value = random_value(kind, r, budget=budget, octets=None)
+        except GenerationRefused:
+            continue
+        values.append(as_octets(kind, value, TEXT))
+    return values
+
+
 @functools.cache
 def _cases() -> tuple:
-    """(module, name, type, values) of random types, the values with octets of BER in them."""
+    """(module, name, type, values) of random types."""
     cases = []
     for seed in range(_SEEDS):
         r = random.Random(seed)
         for notation in versions(r, told=seed % 2 == 0):
             module = _drawn(notation)
             for name in ("T", "R"):
-                kind, values = module.module.types[name], []
-                for length in (4, 1200):
-                    budget = Budget(length=length, bits=9 * length, depth=2, items=2)
-                    try:
-                        value = random_value(kind, r, budget=budget, octets=None)
-                    except GenerationRefused:
-                        continue
-                    values.append(as_octets(kind, value, TEXT))
-                cases.append((module, name, kind, values))
+                kind = module.module.types[name]
+                cases.append((module, name, kind, _drawn_values(kind, r)))
     return tuple(cases)
 
 
@@ -345,3 +355,119 @@ def test_a_structure_without_a_type_is_at_most_so_deep():
         assert "more than 100 deep" in str(refusal), refusal
         return
     raise AssertionError("no bound held")
+
+
+def _unmarked(notation: str) -> str:
+    """The same types without what no structure of a module says and no mapping gives it (11.3.4.3 b, 11.3.4.4 d): markers
+    and brackets of versions, names of bits, and with those a DEFAULT that has them."""
+    kept = "WITH COMPONENTS {..., "
+    text = notation.replace(kept, "\0").replace("[[ ", "").replace(" ]]", "")
+    text = text.replace("{ ... }", "{ }").replace("..., ", "").replace(", ...", "")
+    text = re.sub(r"BIT STRING \{[^}]*\}", "BIT STRING", text)
+    return re.sub(r"DEFAULT \{(\S* ?\{)?[xy]\}+", "OPTIONAL", text).replace("\0", kept)
+
+
+def _as_text(node, names: set) -> str | None:
+    """The structure of a place as a module may write it, with the classes that it names in `names`. None where it has
+    the characters of a constraint, which no structure can have (11.3.4.3 c)."""
+    if node.alphabet is not None:
+        return None
+    if node.element is not None:
+        inner = _as_text(node.element, names)
+        return inner and f"[#TAG({node.number})] {inner}"
+    out, limits = node.cls.name, node.size or node.bounds
+    if not node.cls.builtin:
+        names.add(out)
+        return None if limits else out  # what a type has there of its own, the name does not say
+    if node.parts is not None:
+        parts = []
+        for part in node.parts:
+            text = _as_text(part.node, names)
+            if text is None:
+                return None
+            optional = "" if part.optional is None else " OPTIONAL-ENCODING #OPTIONAL"
+            parts.append(f"{part.name or ''} {text}{optional}")
+        out += f" {{ {', '.join(parts)} }}"
+    if limits is None:
+        return out
+    ends = (
+        "MIN" if limits.low is None else limits.low,
+        "MAX" if limits.high is None else limits.high,
+    )
+    return f"{out} (SIZE ({ends[0]}..{ends[1]}))" if node.size else f"{out} ({ends[0]}..{ends[1]})"
+
+
+def _mapped_alike(module, name: str, names: set) -> str | None:
+    """An object that maps the fields of a type onto a structure which is written like it (19.3.12)."""
+    cls = f"#{name}"
+    spec = link(
+        f"Yard ENCODING-DEFINITIONS ::= BEGIN IMPORTS {cls} FROM {module.node.name}; END", (module,)
+    )
+    top = spec.place(spec.structure("Yard", cls))
+    try:
+        tag, at = constructed(top)
+    except Asn1Error:  # a type that is no constructor, or behind two tags (19.3.4)
+        return None
+    body = _as_text(at, names)
+    if body is None or at.cls.category() == "alternatives":
+        return None
+    if at.cls.category() == "repetition":  # whose elements are to be in a concatenation (19.3.14)
+        element = at.parts[0]
+        if element.name is None:
+            return None
+        body = body.replace("{", "{ #SEQUENCE {", 1)
+        body = body[: body.rindex("}")] + "}" + body[body.rindex("}") :]
+    tagged = "" if tag is None else f"[#TAG({tag.number})] "
+    return f"#Other ::= {tagged}{body} mapped {cls} ::= {{ USE #Other MAPPING FIELDS WITH In }}"
+
+
+def test_fields_onto_a_structure_that_is_written_like_a_type_have_its_encodings():
+    """What no structure says goes with the values of the components: automatic tags and all others with their classes, a
+    DEFAULT, what a string contains, the items of an enumeration and the types that others tell (11.3.4.3, 19.3.15)."""
+    same = 0
+    for seed in range(200 if _THOROUGH else 30):
+        r = random.Random(seed)
+        for notation in versions(r, told=seed % 2 == 0):
+            module = _drawn(_unmarked(notation))
+            for name in ("T", "R"):
+                names: set = set()
+                mapped = _mapped_alike(module, name, names)
+                if mapped is None:
+                    continue
+                kind = module.module.types[name]
+                values = _drawn_values(kind, r)
+                for by in _SETS:
+                    # The elements of a list stand in a #SEQUENCE here, of which only PER has no trace.
+                    alike = "UNALIGNED" in by or isinstance(kind, (Sequence, Set))
+                    of_type = _whole(module, name, by)
+                    for own in (by, f"{{ flag }} COMPLETED BY {by}")[: 1 + (by in PER)]:
+                        text = f"{mapped} {_SAME} In #ENCODINGS ::= {own} Dock #ENCODINGS ::= {{ mapped }} COMPLETED BY {by}"
+                        try:
+                            codec = _codec(module, name, text, names)
+                        except Asn1Error as refusal:
+                            assert own != by and "elements of a #SET-OF" in str(refusal), refusal
+                            continue
+                        same += sum(_maps_alike(codec, of_type, value, alike) for value in values)
+    assert same > 300, same
+
+
+def _maps_alike(codec: Codec, of_type: Codec, value, alike: bool) -> bool:
+    """That a value has by a mapping what it has by its type, and is read as the same one."""
+    bits = _refused_or(of_type.bits, value)
+    got = _refused_or(codec.bits, value)
+    if bits is None or got is None:
+        assert bits is got, value
+        return False
+    assert not alike or got == bits or (got, bits) == ("", "0" * 8), (
+        got,
+        bits,
+    )  # X.691 11.1 has an octet for nothing
+    assert codec.read(got)[0] == of_type.read(bits)[0], value
+    return True
+
+
+def _refused_or(fn, value):
+    try:
+        return fn(value)
+    except Asn1Error:
+        return None

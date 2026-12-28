@@ -2203,15 +2203,33 @@ class Held(Placed):
         return self.op.beneath(i)
 
 
+@dataclass(frozen=True)
+class Others:
+    """The fields that nobody gives a value in a structure that has one for others (19.3.13, 22.1.2.6): `nulls` has the
+    only one that a null can have, and what `may` be absent is."""
+
+    nulls: dict
+    may: tuple[str, ...]
+
+    def without(self, value: dict) -> None:
+        """That a value which was read has none that no encoder writes."""
+        for name in self.may:
+            if name in value:
+                raise EcnError(
+                    f"the field {name} is there, and nothing gives it a value (X.692 19.3.13, 22.1.2.6)"
+                )
+
+
 @dataclass(eq=False)
 class Replaced(Op):
     """22.1: the structure of `place`, which `op` encodes, in the place of an element, which stands in it where `names`
-    lead. `needs` says that this element has a value of its own, and `whole` that the structure is there without it, too:
-    the first `absent` names lead to what may lack it. `flag` is the key of the structure for a flag in it, and what of it
-    is wanted (22.7.2.7)."""
+    lead, each to a component beside `others`. `needs` says that this element has a value of its own, and `whole` that the
+    structure is there without it, too: the first `absent` names lead to what may lack it. `flag` is the key of the
+    structure for a flag in it, and what of it is wanted (22.7.2.7)."""
 
     op: Op | None = None
     names: tuple[str, ...] = ()
+    others: tuple[Others, ...] = ()
     place: object = None
     needs: bool = True
     whole: bool = False
@@ -2225,9 +2243,7 @@ class Replaced(Op):
     def _way(self, run: _Run) -> Wanted:
         if self.flag is None:
             return ()
-        there = run.env[self.flag[0]]
-        there.clear()  # what the element before this one had
-        return ((there, self.flag[1]),)
+        return ((run.env[self.flag[0]], self.flag[1]),)
 
     def _around(self, value):
         """The value of the structure that has this one for the element."""
@@ -2237,10 +2253,10 @@ class Replaced(Op):
                 raise EcnError(
                     f"{self.name} is absent, and the structure in its place always has it (X.692 22.1.3.3, 22.1.3.4)"
                 )
-            value = {} if names else MISSING
             names = names[: self.absent if self.whole else -1]
-        for name in reversed(names):
-            value = {name: value}
+            value = self.others[len(names)].nulls if self.names else MISSING
+        for name, others in reversed(list(zip(names, self.others))):
+            value = {**others.nulls, name: value}
         return value
 
     def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
@@ -2250,8 +2266,14 @@ class Replaced(Op):
         self, run: Reader, pos: int, end: int, way: Wanted, spot: Spot
     ) -> tuple[object, int]:
         value, after = self.op.decode(run, pos, end, self._way(run), spot)
-        for name in self.names:
-            value = MISSING if value is MISSING else value.get(name, MISSING)
+        for name, others in zip(self.names, self.others):
+            if value is MISSING:
+                break
+            try:
+                others.without(value)
+            except EcnError as error:
+                raise EcnError(f"{self.name}: {error}") from None
+            value = value.get(name, MISSING)
         if value is MISSING and self.carries:
             raise EcnError(
                 f"{self.name}: the structure in its place has no value for it (X.692 22.1.4)"

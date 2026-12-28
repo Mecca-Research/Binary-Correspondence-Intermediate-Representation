@@ -26,10 +26,13 @@ from .schema import (
     Choice,
     OpenType,
     Primitive,
+    Reference,
     Sequence,
     SequenceOf,
     Set,
     SetOf,
+    Way,
+    derived,
     resolve,
 )
 from .tags import Universal
@@ -157,6 +160,9 @@ class Implicit:
             own = self._place(module, cls, resolve(kind))
         else:
             own = self._in_full(module, resolve(kind))
+        whole = _under_its_tags(kind)
+        if whole is not own.kind:
+            own = own.typed(whole)
         if number is not None:
             return Node(BUILT["#TAG"], number=number, element=own)
         return own
@@ -236,6 +242,15 @@ class Implicit:
                 node = self.node(module, comp.type, comp.notation)
                 out.append(Part(comp.name, node, optional, comp))
         return tuple(out)
+
+
+def _under_its_tags(kind):
+    """The type that a reference leads to, with the tags that the reference has: those before the name of a type which
+    was still being defined there (X.680 31)."""
+    tags, way = (), Way()
+    while isinstance(kind, Reference) and way.on(kind):
+        tags, kind = tags + kind.tags, kind.resolved()
+    return derived(kind, tags=tags + kind.tags) if tags else kind
 
 
 def associated(name: str) -> Node:

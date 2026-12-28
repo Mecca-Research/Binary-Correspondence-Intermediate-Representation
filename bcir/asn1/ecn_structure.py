@@ -99,8 +99,11 @@ class Node:
         "kind",
         "encoded_by",
         "among",
+        "source",
+        "written",
         "_lazy",
         "_next",
+        "_having",
     )
 
     def __init__(
@@ -126,8 +129,13 @@ class Node:
         self.kind, self.encoded_by = kind, encoded_by
         #: What maps other values to those of the place, where it says all that these are (19.2, 19.7).
         self.among = None
+        #: Where fields are mapped (19.3): the type of the field whose values the place has, with its tags, and the place
+        #: of the text, of which this is a copy.
+        self.source = None
+        self.written: Node = self
         self._lazy = [element, parts, contents, types]
         self._next: Node | None = None
+        self._having: dict[int, Node] = {}
 
     def _asked(self, at: int):
         held = self._lazy[at]
@@ -180,7 +188,7 @@ class Node:
             contents=self._shared(2),
             types=self._shared(3),
         )
-        out.among = self.among
+        out.among, out.source, out.written = self.among, self.source, self.written
         return out
 
     def typed(self, kind) -> Node:
@@ -188,6 +196,14 @@ class Node:
         out = self.at(self.cls)
         out.kind = kind
         return out
+
+    def having(self, source) -> Node:
+        """This place with the values of a field of the type `source`: one copy for each, however often it is asked."""
+        held = self._having.get(id(source))
+        if held is None:
+            held = self._having[id(source)] = self.at(self.cls)
+            held.source = source
+        return held
 
     def leads(self, cls: Cls) -> Node | None:
         """This place where de-referencing (13.2.10.7) has brought it to the class `cls`, None where it never does."""
@@ -210,7 +226,9 @@ class Node:
 def _placed(body: Node, use: Node) -> Node:
     """`body`, the structure of a class, where `use` has that class."""
     if body.element is not None:
-        return Node(body.cls, number=body.number, element=_placed(body.element, use), kind=use.kind)
+        out = Node(body.cls, number=body.number, element=_placed(body.element, use), kind=use.kind)
+        out.source = use.source
+        return out
     if not body.built:
         out = Node(
             body.cls,
@@ -225,13 +243,15 @@ def _placed(body: Node, use: Node) -> Node:
             contents=use._shared(2) or body._shared(2),
             types=use._shared(3) or body._shared(3),
         )
-        out.among = use.among
+        out.among, out.source = use.among, use.source
         return out
-    if use.kind is None and use.size is None:
+    if use.kind is None and use.size is None and use.source is None:
         return body
-    return Node(
+    out = Node(
         body.cls, size=use.size or body.size, kind=use.kind or body.kind, parts=body._shared(1)
     )
+    out.source = use.source
+    return out
 
 
 def _built_in() -> dict[str, Cls]:

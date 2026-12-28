@@ -34,6 +34,7 @@ _TABLES = (
     rows.OPTIONS,
     rows.SWAPS,
     maps.MAPPED,
+    maps.FIELDS,
 )
 
 

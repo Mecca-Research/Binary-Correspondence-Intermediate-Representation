@@ -13,19 +13,40 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import takewhile
 
 from .codec import NULL, Oid
 from .constraints import _per_seen
-from .ecn_codec import MISSING, Op, Reader, Shown, Spot, Wanted, Writer, bits_text, bitstring
+from .ecn_builtin import own_tags
+from .ecn_codec import (
+    MISSING,
+    Op,
+    Others,
+    Reader,
+    Shown,
+    Spot,
+    Wanted,
+    Writer,
+    bits_text,
+    bitstring,
+)
 from .ecn_defined import read
 from .ecn_notation import Atom, Cursor, EcnError, Group, definitive_identifier, write_items
-from .ecn_spec import Mapped, _untagged
-from .ecn_structure import BUILT, Node
+from .ecn_spec import Mapped, _untagged, constructed
+from .ecn_structure import BUILT, Node, Part
 from .ecn_transforms import Kind, Source, Transform, bits_of, chain, octets_of
-from .schema import Primitive, Way
+from .schema import (
+    Component,
+    OpenType,
+    Primitive,
+    Way,
+    require_components,
+    require_items,
+    resolve,
+    unknown_components,
+)
 from .tags import Universal
 from .values import BitString, real_key, text_violation, value_shown
 
@@ -247,13 +268,18 @@ _TYPES = {
 }
 
 
+def _named_after(node: Node) -> str:
+    """The first built-in class that a place is of, behind its tags."""
+    return next(at.cls.name for at in _down(node) if at.cls.builtin and at.element is None)
+
+
 def _type_of(node: Node, category: str) -> str:
     """The ASN.1 type whose value notation a class has (19.2.2): that of its category, or the one that a string or a time
     is named after. The characters of #CHARS itself are those of a UTF8String."""
     if category in _TYPES:
         return _TYPES[category]
-    names = [at.cls.name for at in _down(node) if at.cls.builtin and at.element is None]
-    return {"#CHARS": "UTF8String"}.get(names[0], names[0][1:])
+    name = _named_after(node)
+    return {"#CHARS": "UTF8String"}.get(name, name[1:])
 
 
 def _told(said: tuple, node: Node) -> list:
@@ -594,6 +620,176 @@ class _Same:
         return value
 
 
+# --- fields (19.3) --------------------------------------------------------------------------------------------------
+
+
+def others_of(parts: tuple[Part, ...], given) -> Others:
+    """What nobody gives a value of the components `parts` of a concatenation: all but those with the names `given`."""
+    left = [part for part in parts if part.name not in given]
+    may = [part.name for part in left if part.optional is not None]
+    nulls = {part.name: _null_of(part.node, 0) for part in left if part.optional is None}
+    return Others(
+        {name: value for name, value in nulls.items() if value is not MISSING}, tuple(may)
+    )
+
+
+def _null_of(node: Node, deep: int):
+    """The value of a component that nobody gives one: NULL, or a structure with those of its own."""
+    at = next((at for at in _down(node) if at.parts is not None), None)
+    category = ended(node).cls.category()
+    if category == "null":
+        return NULL
+    if at is None or category != "concatenation" or deep > MAX_NESTED:
+        return MISSING
+    inside = {part.name: _null_of(part.node, deep + 1) for part in at.parts if not part.optional}
+    return {name: value for name, value in inside.items() if value is not MISSING}
+
+
+class _Fields:
+    """19.3: the values of the source's components in those of the target that are called like them, beside `others`. Of a
+    list each element is that of the component `only`."""
+
+    def __init__(self, source: Node, given: tuple[Part, ...], others: Others, only: bool):
+        self.name, self.given, self.others = str(source.cls), given, others
+        self.only = given[0].name if only else None
+
+    def there(self, value):
+        if self.only is not None:
+            return [{**self.others.nulls, self.only: one} for one in require_items(self, value)]
+        extra = unknown_components(self.given, require_components(self, value))
+        if extra:
+            raise EcnError(f"{extra[0]!a} is no component of {self.name}")
+        return {**self.others.nulls, **value}
+
+    def back(self, value):
+        for one in [value] if self.only is None else value:
+            self.others.without(one)
+        if self.only is not None:
+            return [one[self.only] for one in value]
+        return {part.name: value[part.name] for part in self.given if part.name in value}
+
+
+def _by_fields(source: Node, target: Node) -> tuple[Node, _Fields]:
+    """The target with what goes to its components from those of the source, and what takes the values there."""
+    for node in (source, target):
+        if len(_tags(node)) > 1:
+            raise EcnError(f"{node.cls} begins with two tags (X.692 19.3.4)")
+    one, other = constructed(source)[1], constructed(target)[1]
+    kinds = one.cls.category(), other.cls.category()
+    if kinds not in (("concatenation",) * 2, ("repetition",) * 2):
+        raise EcnError(
+            f"{source.cls} is a structure by {one.cls}, and {target.cls} by {other.cls}: fields are mapped from a "
+            f"concatenation to another one, or from a repetition (X.692 19.3.5)"
+        )
+    only = kinds[0] == "repetition"
+    at = _element_of(other, target) if only else other
+    if at.kind is not None:
+        raise EcnError(
+            f"{target.cls} has the components of an ASN.1 type, and fields are mapped to a structure that a module "
+            f"defines (X.692 17.4.2)"
+        )
+    given = {part.name: part for part in one.parts}
+    for name in given:
+        if name is None:
+            raise EcnError(
+                f"what {source.cls} repeats has no identifier, and goes to no field (X.692 19.3.8)"
+            )
+        if all(part.name != name for part in at.parts):
+            raise EcnError(f"{name} is no field at the top of {target.cls} (X.692 19.3.8)")
+    if only and one.kind is not None:
+        name, part = one.parts[0].name, one.parts[0]
+        given = {name: Part(name, part.node, None, Component(name, resolve(one.kind).element))}
+    values = _Fields(source, tuple(given.values()), others_of(at.parts, given), only)
+    parts = tuple(
+        _field(given[part.name], part) if part.name in given else part for part in at.parts
+    )
+    made = _copied(at, parts, one)
+    if only:
+        part = other.parts[0]
+        made = _copied(other, (Part(part.name, _instead(part.node, at, made)),), one)
+    return _instead(target, other, made), values
+
+
+def _element_of(repeated: Node, target: Node) -> Node:
+    """19.3.3, 19.3.5: the concatenation that the target repeats."""
+    node = repeated.parts[0].node
+    if _tags(node):
+        raise EcnError(f"what {target.cls} repeats begins with a tag (X.692 19.3.4)")
+    at = constructed(node)[1]
+    if at.cls.category() != "concatenation":
+        raise EcnError(f"{target.cls} repeats {node.cls}, which is no concatenation (X.692 19.3.5)")
+    return at
+
+
+def _copied(at: Node, parts: tuple[Part, ...], one: Node) -> Node:
+    """The structure `at` of the text with other parts, which have the values of those of `one`."""
+    made = Node(at.cls, size=at.size, parts=parts)
+    made.source, made.written = one.kind and resolve(one.kind), at.written
+    return made
+
+
+def _instead(node: Node, old: Node, new: Node) -> Node:
+    """The place `node`, whose tags and names lead to `old`, with `new` in the place of that."""
+    for at in reversed(list(takewhile(lambda one: one is not old, _down(node)))):
+        if at.element is not None:
+            new = Node(at.cls, number=at.number, element=new)
+        else:
+            lower, new = new, at.at(at.cls)
+            new._next, new.source = lower, lower.source
+    return new
+
+
+def _field(one: Part, other: Part) -> Part:
+    """A component of the target with what goes to it from the one of the source that is called like it."""
+    if (one.optional is None) != (other.optional is None):
+        raise EcnError(f"{one.name} is optional on one side alone (X.692 19.3.9)")
+    mine, component = one.node, one.component
+    node = numbered(other.node, [] if mine.element is None else [mine.number], one.name)
+    if mine.element is None and node.element is not None and component is not None:
+        component = replace(component, tag=None)  # 19.3.11: the tag is the one that the target has
+    at = _untagged(node)
+    made = _with(_untagged(mine), at, one.name)
+    if made is not at:
+        node = made if node is at else Node(node.cls, number=node.number, element=made)
+    return Part(other.name, node, other.optional, component)
+
+
+def _written(part: Part) -> tuple:
+    """How a component of a structure is written, but for what it is of."""
+    node, optional = part.node, part.optional
+    tag = None if node.element is None else (node.cls, node.number)
+    return part.name, tag, None if optional is None else optional.cls
+
+
+def _with(one: Node, other: Node, name: str) -> Node:
+    """19.3.12: the place of a field, of the class that the source has there, or written as that is but for bounds. What
+    its values have and no text says goes with them: what a string contains (19.3.15), the items of an enumeration, and
+    the types that others tell for an open type."""
+    if one.parts is not None and one.cls is other.cls and other.parts is not None:
+        if list(map(_written, one.parts)) == list(map(_written, other.parts)):
+            return _copied(other, tuple(map(_field, one.parts, other.parts)), one)
+    if not same_class(one, other):
+        raise EcnError(f"{name} is not of the same class on both sides (X.692 19.3.12)")
+    mine, own = ended(one), ended(other)
+    if mine.kind is None:
+        return other
+    kind = resolve(mine.kind)
+    if own.kind is not None:  # of the same name, and that has a type
+        return other if own_tags(mine) == own_tags(own) else other.having(kind)
+    if isinstance(kind, OpenType):
+        return Node(other.cls, kind=kind, types=mine._shared(3))
+    if mine.contents is not None:
+        if own.size is not None:
+            raise EcnError(
+                f"{name} has a size, and what goes there is a string with contents, which has none (X.682 11.3)"
+            )
+        return Node(other.cls, kind=kind, encoded_by=mine.encoded_by, contents=mine._shared(2))
+    if numbers_of(mine) and _named_after(other) == "#ENUMERATED":
+        if own.bounds in (None, mine.bounds):
+            return other.typed(kind)
+    return other.having(kind) if kind.tags else other
+
+
 # --- integers over fields and bits (19.6, 19.7) ---------------------------------------------------------------------
 
 
@@ -722,7 +918,7 @@ class _ToBits:
 
 
 def _values(body: Mapped, node: Node):
-    """What maps the values of the place `node` to those of the target."""
+    """What maps the values of the place `node` to those of the target, one by one."""
     target = body.target
     if body.kind == "transforms":
         return _Transformed(body.data, node, target)
@@ -741,13 +937,16 @@ def _values(body: Mapped, node: Node):
             if same is None:
                 raise
             return same
-    raise EcnError("BCIR does not map fields (X.692 19.3)")
+    raise AssertionError(body.kind)
 
 
 def mapped(body: Mapped, node: Node) -> tuple[Node, object, object]:
     """The place of the target of a mapping whose source is the place `node`, what maps the values, and what stands for
     a value that nobody gives."""
-    values, place = _values(body, node), body.target
+    if body.kind == "fields":
+        place, values = _by_fields(node, body.target)
+    else:
+        place, values = body.target, _values(body, node)
     if isinstance(values, (_Listed, _ToBits)):
         place = place.at(place.cls)
         place.among = values

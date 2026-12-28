@@ -1169,6 +1169,11 @@ TYPES = (
     Coded("21.3", plain("#CONCATENATION { a #BOOL, c #CHOICE { x #BOOLEAN }, s #SEQUENCE { b #BOOLEAN OPTIONAL-ENCODING #OPTIONAL } }"),
           (({"a": True, "c": ("x", True)}, "11 0", {"a": True, "c": ("x", True), "s": {}}),),
           (({"a": True}, "#Load.c: no value is given for it"), ({"c": ("x", True)}, "#Load.a: no value is given for it"))),
+    # 11.3.4.1 e: all tags before the name of a type that is still being defined there are of what it stands for
+    Coded("11.3.4.1", dock("list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY container "
+                           "USING OUTER } } load #Load ::= { ENCODE STRUCTURE { STRUCTURED WITH list } WITH DER }", "load"),
+          (([], ""), ([[]], "10100001 00000100 10101000 00000010 00110000 00000000")),
+          types="Load ::= SEQUENCE OF [1] EXPLICIT [8] EXPLICIT Load"),
     # 18.2.3: what BER, CER and DER write of a component, its tags among it, where another object has the constructor
     tagged("DER", _FLAT, (({"a": True, "b": 5}, octets("8001ff 810105")),),
            unread=((octets("8101ff 810105"), "stands where"), (octets("800101 810105"), "X.690 11.1"),
@@ -1292,6 +1297,8 @@ OPENED = (
     # a class's bounds that X.691 does not see
     Coded("18.2.5.3", plain("#CHARS (SIZE (2))"), (("ab", "00000010 01100001 01100010"),), (("abc", "outside the constraint (SIZE"),),
           (("00000001 01100001", "outside the constraint (SIZE"),)),
+    Coded("18.2.3", plain("#SEQUENCE { a #Two, b #BOOLEAN }", " COMPLETED BY DER"),
+          (({"a": True, "b": False}, "00110000 00000110 10000010 00000001 11111111 00000001 00000001 00000000"),), types="Two ::= [2] BOOLEAN"),
     Coded("18.2.3", plain("#INTEGER (0..7)", " COMPLETED BY BER"), ((7, "00000010 00000001 00000111"),),
           ((8, "outside the constraint (0..7)"),), (("00000010 00000001 00001000", "outside the constraint (0..7)"),)),
 )  # fmt: skip
@@ -1820,8 +1827,11 @@ SWAPS = (
     Coded("22.7.2.7", dock("#Load ::= #SEQUENCE-OF { #INT (0..7) } #Flagged {< #E >} ::= #SEQUENCE { more #BOOL OPTIONAL-ENCODING "
                            "#OPTIONAL, v #E } list #SEQUENCE-OF ::= { REPETITION-ENCODING { REPLACE COMPONENT WITH #Flagged "
                            "REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY flag-to-be-set USING more } }", "list"),
-          unwritten=(([1], "what tells it does not stand before it"),), unread=(("1 1 001 0 010", "what tells it does not stand before "
-                  "it"),)),
+          unwritten=(([1], "what tells it does not stand before it"),), unread=(("0 001", "what tells it does not stand before it"),
+                                                                                ("1 1 001 0 010", "the field more is there, and nothing gives it a value"))),
+    Coded("22.1.2.6", dock("load #Load ::= { ENCODING { REPLACE STRUCTURE WITH #C ENCODED BY how } } #C {< #V >} ::= #SEQUENCE { x #BOOLEAN "
+                           "OPTIONAL-ENCODING #OPTIONAL, v #V } how {< #V >} #C {< #V >} ::= { ENCODE WITH PER-BASIC-UNALIGNED }", "load"),
+          ((5, "0 101"),), unread=(("1 1 101 000", "the field x is there, and nothing gives it a value"),), types="Load ::= INTEGER (0..7)"),
     # 22.1.2.6: the others are auxiliary, and a null needs no value, where the set encodes the structure as one
     Coded("22.1.2.6", dock("#Load ::= #CONCATENATION { a #BOOLEAN, b #INTEGER (0..15) } #Other {< #E >} ::= #SEQUENCE { none #NULL, held "
                            "#E } load #CONCATENATION ::= { REPLACE COMPONENT WITH #Other ENCODING-SPACE }", "load"), (({"a": True,
@@ -1835,6 +1845,10 @@ SWAPS = (
     Coded("22.1.3.8", dock("#Other {< #E >} ::= #SEQUENCE { held #E } whole #SEQUENCE ::= { REPLACE COMPONENT WITH #Other ENCODED BY "
                            "by-der ENCODING-SPACE } by-der {< #E >} #Other {< #E >} ::= { ENCODE WITH DER }", "whole"), (({"a": True},
                            "00110000 00000011 10000000 00000001 11111111"),), types="Load ::= SEQUENCE { a BOOLEAN }"),
+    Coded("22.1.3.8", dock("#Other {< #E >} ::= #SEQUENCE { held #E } whole #SEQUENCE ::= { REPLACE COMPONENT WITH #Other ENCODED BY "
+                           "by-der ENCODING-SPACE } by-der {< #E >} #Other {< #E >} ::= { ENCODE WITH DER }", "whole"),
+          (({"a": 5, "b": True}, "00110000 00000011 10000011 00000001 00000101 00110000 00000101 01100101 00000011 00000001 00000001 11111111"),),
+          types="Load ::= SEQUENCE { a [3] INTEGER, b [APPLICATION 5] EXPLICIT BOOLEAN }"),
     Coded("22.1.3.8", dock("#Other {< #E >} ::= #SEQUENCE { held #E OPTIONAL-ENCODING #OPTIONAL } whole #SEQUENCE ::= { REPLACE OPTIONALS "
                            "WITH #Other ENCODED BY by-der ENCODING-SPACE } by-der {< #E >} #Other {< #E >} ::= { ENCODE WITH DER "
                            "}", "whole"), (({"a": 5, "b": True}, "101 00110000 00000011 00000001 00000001 "
@@ -2043,6 +2057,12 @@ UNPLANNED = (
                                 "ALIGNED TO octet ENCODING-SPACE } there #There ::= { PRESENCE DETERMINED BY container USING OUTER }",
                                 "line | there"), "none of its components is always there"),
     Unplanned("18.2.3", plain("#CHOICE { a #A, b #NULL } #A ::= #CHOICE { c #BOOLEAN }"), "have not each one of its own"),
+    Unplanned("18.2.3", plain("#CONCATENATION { a [#TAG(7)] #Two }", " COMPLETED BY DER"), "for more than the number of the tag #TAG(7)",
+              "Two ::= BOOLEAN"),
+    Unplanned("18.2.3", plain("#SEQUENCE { a [#TAG(7)] #Two }", " COMPLETED BY DER"), "for more than the number of the tag #TAG(7)",
+              "Two ::= BOOLEAN"),
+    Unplanned("18.2.3", plain("#SEQUENCE { a [#TAG(7)] #Two }", " COMPLETED BY DER"), "for more than the number of the tag #TAG(7)",
+              "Two ::= [2] BOOLEAN"),
     Unplanned("18.2.3", plain("#CHOICE { a [#TAG(1)] #INT (0..7), b #BOOL }"), "have not each one of its own"),
     # 22.1: replacement
     Unplanned("22.1.2.3", swap("#CONCATENATION { a #NUL }"), "has to be one of its components"),
@@ -2245,10 +2265,6 @@ UNPLANNED = (
                             "is no defined syntax, as BCIR asks for an optionality"),
     Unplanned("22.6.2.11", row("n #INT (0..7), v #Item", built("#ALTERNATIVES", "a [#TAG(1)] #BOOL, b [#TAG(1)] #BOOL", "ALTERNATIVE USING "
             "r ORDER tag"), "", "v item {< n >}"), "two tags have one number"),
-    Unplanned("18.2.3", dock("#Other {< #E >} ::= #SEQUENCE { held #E } whole #SEQUENCE ::= { REPLACE COMPONENT WITH #Other ENCODED BY "
-                             "by-der ENCODING-SPACE } by-der {< #E >} #Other {< #E >} ::= { ENCODE WITH DER }", "whole"), "ask for more "
-                             "than the number of the tag #TAG(3), which no ASN.1 type gave", types="Load ::= SEQUENCE { a [3] INTEGER, b "
-                                 "BOOLEAN }"),
     Unplanned("22.1.3.8", swapped("#Load ::= #CONCATENATION { a #BOOL } all #CONCATENATION ::= { REPLACE COMPONENT WITH #Marked "
                                   "ENCODING-SPACE } load #Load ::= { ENCODE STRUCTURE { STRUCTURED WITH all } }"), "a has no encoding, and "
                                   "there is no set"),

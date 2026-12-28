@@ -1,17 +1,19 @@
 """X.692 (02/2021) 17.4 and clause 19, value by value: the bits that a mapping onto another structure fixes.
 
-`MAPPED` and `UNPLANNED` have the rows of `asn1_x692_bits`, whose tests run them. The bits are worked out by hand: the
-value that the mapping has for the one that is given, and then those of the target."""
+`MAPPED`, `FIELDS` and `UNPLANNED` have the rows of `asn1_x692_bits`, whose tests run them. The bits are worked out by
+hand: the value that the mapping has for the one that is given, and then those of the target."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 
 from bcir.asn1.codec import NULL, Oid
+from bcir.asn1.schema import Contained
 from bcir.asn1.values import BitString
 from bcir.tests.asn1_x692_bits import (
     _BY_NAMES,
     _FORMS,
+    _GIVEN,
     _LINE,
     _SMALL,
     _T3,
@@ -24,6 +26,9 @@ from bcir.tests.asn1_x692_bits import (
     dock,
     options,
 )
+
+
+_PER = "PER-BASIC-UNALIGNED"
 
 
 def onto(
@@ -265,8 +270,202 @@ MAPPED = (
 )  # fmt: skip
 
 _FLIP = "TRANSFORMS { { BOOL-TO-BOOL AS logical:not } }"
+#: What an optional field is told by, where another field has that to say.
+_THERE = "#There ::= #OPTIONAL there {< REFERENCE:r >} #There ::= { PRESENCE DETERMINED BY field-to-be-set USING r }"
+#: A string and an open type, each in a space whose size a field before it has.
+_OCTETS = f"octets {{< REFERENCE:r >}} #OCTETS ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} MULTIPLE OF repetitions USING r }} }}"
+_ANY = f"any {{< REFERENCE:r >}} #OPEN-TYPE ::= {{ ENCODING-SPACE {_VARIES} USING r }}"
+#: A table that tells the type of a component by the number in another one.
+_TABLE = (
+    "CL ::= CLASS { &id INTEGER (0..7) UNIQUE, &T } WITH SYNTAX { &id &T } S CL ::= { { 1 INTEGER (0..15) } | { 2 BOOLEAN } "
+    "| { 3 Load } }"
+)
+
+
+def by_fields(target: str, encoded: str, more: str = "", objects: str = "load") -> str:
+    """#Load by a mapping of its fields onto #Other, which the set or the object `encoded` encodes."""
+    return onto(target, "FIELDS", more, objects, encoded)
+
+
+def flagged(target: str) -> str:
+    """#Load by a mapping of its fields onto #Other, whose field `f` says whether its field `a` is there."""
+    return by_fields(
+        target,
+        f"{{ ENCODE STRUCTURE {{ a USE-SET {_GIVEN} there {{< f >}} STRUCTURED WITH line }} WITH {_PER} }}",
+        f"{_LINE} {_THERE}",
+    )
+
+
+FIELDS = (
+# 19.3.1: with a length or a selector before what it tells of, which has an encoding of its own
+    Coded("19.3.1", by_fields("#CONCATENATION { n #Count, list #List }", f"{{ ENCODE STRUCTURE {{ n count, list {{ ENCODE STRUCTURE {{ STRUCTURED "
+                              f"WITH {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} MULTIPLE OF repetitions USING n }} }} }} WITH {_PER} }} }} "
+                              f"WITH {_PER} }}", f"#Count ::= #INT (0..300) count #Count ::= {{ USE #Two MAPPING ORDERED VALUES WITH {_PER} }} "
+                              "#Two ::= #CHOICE { few #INT (0..15), many #INT (16..300) }"),
+          (({"list": [1, 2, 3]}, "0 0011 01 10 11"), ({"list": []}, "0 0000"), ({"list": [1] * 20}, "1 000000100" + " 01" * 20)),
+          (({"n": 3, "list": []}, "'n' is no component of Harbour.#Load"), ({"list": 5}, "expected a list, got int"), (7, "expected a dict, got int"),
+           ({}, "the component list is missing")), (("1 111111111 000000", "511 is outside the range"),),
+          types="Load ::= SEQUENCE { list List } List ::= SEQUENCE (SIZE (0..300)) OF INTEGER (0..3)"),
+    Coded("19.3.1", by_fields("#CONCATENATION { n #INT (0..15), one #One, two #Two }", f"{{ ENCODE STRUCTURE {{ one one {{< n >}}, two two {{< n >}} "
+                              f"}} WITH {_PER} }}", f"one {{< REFERENCE:r >}} #One ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH by {{< r >}} }} WITH "
+                              f"{_PER} }} two {{< REFERENCE:r >}} #Two ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH by {{< r >}} }} WITH {_PER} }} by "
+                              f"{{< REFERENCE:r >}} #REPETITION ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} MULTIPLE OF repetitions "
+                              "USING r } }"), (({"one": [True, False], "two": [2, 2]}, "0010 10 11"),),
+          (({"one": [True], "two": []}, "one field is set to 1 and to 0"),),
+          types="Load ::= SEQUENCE { one One, two Two } One ::= SEQUENCE (SIZE (0..15)) OF BOOLEAN Two ::= SEQUENCE (SIZE (0..15)) OF INTEGER (1..2)"),
+    Coded("19.3.1", by_fields("#CONCATENATION { sel #Sel, v #Pick }", f"{{ ENCODE STRUCTURE {{ sel sel, v {{ ENCODE STRUCTURE {{ STRUCTURED WITH {{ "
+                              f"ALTERNATIVE DETERMINED BY field-to-be-set USING sel }} }} WITH {_PER} }} }} WITH {_PER} }}", "#Sel ::= #INT (0..2) sel "
+                              f"#Sel ::= {{ USE #BITS MAPPING TO BITS {{ 0 TO '1'B, 1 .. 2 TO '00'B .. '01'B }} WITH alone }} {_ALONE}"),
+          (({"v": ("a", True)}, "1 1"), ({"v": ("b", 2)}, "00 10"), ({"v": ("c", NULL)}, "01")),
+          types="Load ::= SEQUENCE { v Pick } Pick ::= CHOICE { a BOOLEAN, b INTEGER (0..3), c NULL }"),
+    # what a decoder passes over, as a later version may have more there
+    Coded("17.6.3", dock(f"load #Load ::= {{ ENCODE-DECODE {{ ENCODE WITH {_PER} }} DECODE AS IF later }} later #Load ::= {{ USE #Other MAPPING FIELDS "
+                         f"WITH {{ ENCODE STRUCTURE {{ rest rest {{< OUTER >}} }} WITH {_PER} }} }} #Other ::= #CONCATENATION {{ a #BOOL, b #INT "
+                         "(0..20), rest #PAD } rest {< REFERENCE:r >} #PAD ::= { ENCODING-SPACE SIZE encoder-option-with-determinant DETERMINED BY "
+                         "container USING r }", "load"), (({"a": True, "b": 9}, "1 01001"),),
+          unread=(("1 11111 00", "31 is outside the range"),), read=(("1 01001 11 01011101", {"a": True, "b": 9}),),
+          types="Load ::= SEQUENCE { a BOOLEAN, b INTEGER (0..20) }"),
+    # 19.3.14: as many elements, each in a structure with a field of its own
+    Coded("19.3.14", by_fields("#Many", "chain", f"#Many ::= #SEQUENCE-OF {{ #SEQUENCE {{ more #BOOLEAN, spare #PAD, id #INTEGER (0..31) }} "
+                               f"}} chain #Other ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH more {{< more >}} }} WITH {{ spare }} COMPLETED BY "
+                               f"{_PER} }} spare #PAD ::= {{ ENCODING-SPACE SIZE 2 PAD-PATTERN bits:'0'B }} more {{< REFERENCE:m >}} #SEQUENCE-OF ::= {{ "
+                               f"REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING m }} }}"),
+          (([5, 31, 0], "1 00 00101 1 00 11111 0 00 00000"), ([9], "0 00 01001")), (([], "there is no element with a flag that ends it"),
+           ([32], "32 outside the constrained range 0..31"), ({}, "expected a list, got dict")), read=(("1 11 00001 0 01 00010", [1, 2]),),
+          types="Load ::= SEQUENCE OF id INTEGER (0..31)"),
+    Coded("19.3.14", by_fields("#SEQUENCE-OF { #CONCATENATION { nil #NUL, v #SEQUENCE { a #BOOLEAN, b #BOOLEAN } } } (SIZE (1..2))", _PER),
+          (([{"a": True, "b": False}], "0 10"), ([{"a": True, "b": False}, {"a": False, "b": True}], "1 10 01")), (([], "outside"),),
+          types="Load ::= SEQUENCE (SIZE (0..7)) OF v SEQUENCE { a BOOLEAN, b BOOLEAN }"),
+    # 19.3.9: what is absent in one is in the other, and a DEFAULT goes with its component
+    Coded("19.3.9", flagged(f"#CONCATENATION {{ f #BOOL, b #BOOLEAN, a #INTEGER (0..7) {_GIVEN} #There }}"),
+          (({"a": 5, "b": True}, "1 1 101"), ({"b": False}, "0 0")), (({"a": 9, "b": True}, "9 outside the constrained range 0..7"),
+           ({"a": 5}, "the component b is missing")), types="Load ::= SEQUENCE { a INTEGER (0..7) OPTIONAL, b BOOLEAN }"),
+    Coded("19.3.9", flagged(f"#CONCATENATION {{ f #BOOL, b #BOOLEAN, a #INTEGER (0..7) {_GIVEN} #There }}"),
+          (({"a": 6, "b": True}, "1 1 110"), ({"b": False}, "0 0", {"a": 5, "b": False}), ({"a": 5, "b": True}, "0 1")),
+          types="Load ::= SEQUENCE { a INTEGER (0..7) DEFAULT 5, b BOOLEAN }"),
+    Coded("19.3.9", by_fields(f"#SEQUENCE {{ nil #NULL, a #INTEGER (0..7) {_GIVEN} #OPTIONAL, b #BOOLEAN }}", _PER),
+          (({"a": 6, "b": True}, "1 110 1"), ({"b": False}, "0 0", {"a": 5, "b": False}), ({"a": 5, "b": True}, "0 1")),
+          types="Load ::= SEQUENCE { a INTEGER (0..7) DEFAULT 5, b BOOLEAN }"),
+    Coded("19.3.9", by_fields(f"#SEQUENCE {{ nil #NULL, a #INTEGER (0..7) {_GIVEN} #OPTIONAL, b #BOOLEAN }}", "DER"),
+          (({"a": 6, "b": True}, "00110000 00001000 00000101 00000000 10000000 00000001 00000110 10000001 00000001 11111111"),
+           ({"b": False}, "00110000 00000101 00000101 00000000 10000001 00000001 00000000", {"a": 5, "b": False})),
+          types="Load ::= SEQUENCE { a INTEGER (0..7) DEFAULT 5, b BOOLEAN }"),
+    # 19.3.10, 19.3.11: the number of a tag goes along, and with it what an ASN.1 type says of the tag besides
+    Coded("19.3.10", by_fields("#CONCATENATION { b [#TAG(2)] #INT (0..7), a [#TAG] #BOOL }", "Shed", f"{_T3} {_SHED}"),
+          (({"a": True, "b": 6}, "010 110 101 1"),), types="Load ::= SEQUENCE { a [5] BOOLEAN, b [2] INTEGER (0..7) }"),
+    Coded("19.3.11", by_fields("#CONCATENATION { a [#TAG(4)] #BOOL }", "Shed", f"{_T3} {_SHED}"), (({"a": True}, "100 1"),),
+          types="Load ::= SEQUENCE { a BOOLEAN }"),
+    Coded("19.3.4", by_fields("[#TAG] #Deep #Deep ::= #CONCATENATION { nil #NUL, a #BOOL }", f"{{ ENCODE STRUCTURE {{ STRUCTURED WITH [t] USE-SET }} "
+                              f"WITH {_PER} }}", _T3), (({"a": True}, "101 1"),), types="Load ::= [5] SEQUENCE { a BOOLEAN }"),
+    Coded("19.3.10", by_fields("#SET { a [#TAG] #BOOL, b [#TAG] #INT (0..7) }", _PER), (({"a": True, "b": 6}, "110 1"),),
+          types="Load ::= SET { a [5] BOOLEAN, b [2] INTEGER (0..7) }"),
+    Coded("19.3.10", by_fields("#SEQUENCE { a [#TAG] #BOOLEAN, b [#TAG(9)] #BOOLEAN }", "DER"),
+          (({"a": True, "b": False}, "00110000 00001000 01000011 00000001 11111111 10101001 00000011 00000001 00000001 00000000"),),
+          types="Load ::= SEQUENCE { a [APPLICATION 3] BOOLEAN, b [9] EXPLICIT BOOLEAN }"),
+    Coded("11.3.4.3", by_fields("#SEQUENCE { b #BOOLEAN, a #BOOLEAN }", "DER"),
+          (({"a": True, "b": False}, "00110000 00000110 10000001 00000001 00000000 10000000 00000001 11111111"),),
+          types="Load ::= SEQUENCE { a BOOLEAN, b BOOLEAN }"),
+    Coded("11.3.4.3", by_fields("#SEQUENCE { a [#TAG] #BOOLEAN, c [#TAG] #Two }", "DER"),
+          (({"a": True, "c": False}, "00110000 00001010 10100001 00000011 10000010 00000001 11111111 10100011 00000011 10000100 00000001 00000000"),),
+          types="Load ::= SEQUENCE { a [1] EXPLICIT [2] BOOLEAN, c [3] EXPLICIT [4] Two } Two ::= BOOLEAN"),
+    Coded("11.3.4.3", by_fields("#CONCATENATION { a [#TAG] #BOOLEAN, c [#TAG] #Two }", "DER"),
+          (({"a": True, "c": False}, "10100001 00000011 10000010 00000001 11111111 10100011 00000011 10000100 00000001 00000000"),),
+          types="Load ::= SEQUENCE { a [1] EXPLICIT [2] BOOLEAN, c [3] EXPLICIT [4] Two } Two ::= BOOLEAN"),
+    Coded("11.3.4.3", by_fields("#SEQUENCE-OF { #SEQUENCE { id [#TAG] #INTEGER } }", "DER"),
+          (([5], "00110000 00000101 00110000 00000011 01000011 00000001 00000101"),), types="Load ::= SEQUENCE OF id [APPLICATION 3] INTEGER"),
+    Coded("11.3.4.3", by_fields("#SEQUENCE { v #SEQUENCE-OF { [#TAG(3)] #Two } }", "DER"),
+          (({"v": [True]}, "00110000 00000101 10100000 00000011 10000011 00000001 11111111"),),
+          types="Load ::= SEQUENCE { v SEQUENCE OF [3] Two } Two ::= BOOLEAN"),
+    # 19.3.12: in the place of a field one that is written like it, but for bounds, or its class by whatever name
+    Coded("19.3.12", by_fields(f"#SEQUENCE {{ a #SEQUENCE {{ x #BOOLEAN {_GIVEN} #OPTIONAL, y [#TAG(2)] #BOOLEAN }}, nil #NULL }}", _PER),
+          (({"a": {"y": True}}, "0 1", {"a": {"x": True, "y": True}}), ({"a": {"x": False, "y": True}}, "1 0 1")),
+          types="Load ::= SEQUENCE { a SEQUENCE { x BOOLEAN DEFAULT TRUE, y [2] BOOLEAN } }"),
+    Coded("19.3.12", by_fields("#SEQUENCE { a #SEQUENCE-OF { e #INTEGER (0..3) } (SIZE (0..3)), nil #NULL }", _PER),
+          (({"a": [1, 2]}, "10 01 10"),), (({"a": [4]}, "4 outside the constrained range 0..3"), ({"a": [1] * 4}, "4 unit(s) is outside")),
+          types="Load ::= SEQUENCE { a SEQUENCE (SIZE (0..7)) OF e INTEGER (0..7) }"),
+    Coded("19.3.12", dock("#Load ::= #CONCATENATION { a #Crate, b #INTEGER } #Crate ::= #INT (0..7) load #Load ::= { USE #Other MAPPING FIELDS WITH "
+                          f"{_PER} }} #Other ::= #CONCATENATION {{ b #Whole, a #Crate }} #Whole ::= #INTEGER (0..3)", "load"),
+          (({"a": 5, "b": 3}, "11 101"),)),
+    # 19.3.13: a field that nothing maps to has no value, and one that may be absent is
+    Coded("19.3.13", by_fields(f"#SEQUENCE {{ x #BOOLEAN {_GIVEN} #OPTIONAL, a #INTEGER (0..7) }}", _PER), (({"a": 5}, "0 101"),),
+          unread=(("1 1 101 000", "the field x is there, and nothing gives it a value"),), types="Load ::= SEQUENCE { a INTEGER (0..7) }"),
+    Coded("19.3.13", by_fields(f"#SEQUENCE-OF {{ #SEQUENCE {{ x #BOOLEAN {_GIVEN} #OPTIONAL, a #INTEGER (0..7) }} }} (SIZE (2))", _PER),
+          (([5, 6], "0 101 0 110"),), unread=(("0 101 1 1 110 0000000", "the field x is there, and nothing gives it a value"),),
+          types="Load ::= SEQUENCE OF a INTEGER (0..7)"),
+    Coded("19.3.13", by_fields("#CONCATENATION { x #INT (0..1), a #INTEGER (0..7) }", _PER),
+          unwritten=(({"a": 5}, "no value is given for it, and nothing sets it"),), types="Load ::= SEQUENCE { a INTEGER (0..7) }"),
+    Coded("19.3.13", by_fields("#SEQUENCE { x #SEQUENCE { y #NULL, z #SEQUENCE { } }, a #INTEGER }", "DER"),
+          (({"a": 5}, "00110000 00001001 00110000 00000100 00000101 00000000 00110000 00000000 10000000 00000001 00000101"),),
+          types="Load ::= SEQUENCE { a INTEGER (0..7) }"),
+    Coded("22.1.2.6", dock("load #Load ::= { ENCODING { REPLACE STRUCTURE WITH #C ENCODED BY how } } #C {< #V >} ::= #SEQUENCE { h #SEQUENCE { x "
+                           f"#BOOLEAN {_GIVEN} #OPTIONAL, v #V, y #NULL }}, z #NULL }} how {{< #V >}} #C {{< #V >}} ::= {{ ENCODE WITH DER }}", "load"),
+          ((5, "00110000 00001001 00110000 00000101 00000010 00000001 00000101 00000101 00000000 00000101 00000000"),),
+          unread=(("00110000 00001100 00110000 00001000 00000001 00000001 11111111 00000010 00000001 00000101 00000101 00000000 00000101 00000000",
+                   "the field x is there, and nothing gives it a value"),), types="Load ::= INTEGER (0..7)"),
+    # 19.3.15: what a string contains, and by which rules, goes with its values
+    Coded("19.3.15", by_fields("#CONCATENATION { n #INT (0..255), v #OCTETS }", f"{{ ENCODE STRUCTURE {{ v octets {{< n >}} }} WITH {_PER} }}", _OCTETS),
+          (({"v": Contained({"a": 7, "b": True})}, "00000010 00000111 10000000", {"v": b"\x30\x06\x80\x01\x07\x81\x01\xff"}),),
+          unread=(("00000010 00000111 11000000", "its padding has a bit that is no zero"),),
+          types="Load ::= SEQUENCE { v OCTET STRING (CONTAINING Inner) } Inner ::= SEQUENCE { a INTEGER (0..255), b BOOLEAN }"),
+    Coded("19.3.15", by_fields("#SEQUENCE { nil #NULL, v #OCTET-STRING }", _PER),
+          (({"v": Contained(True)}, "00000011 00000001 00000001 11111111", {"v": b"\x01\x01\xff"}),),
+          types="Load ::= SEQUENCE { v OCTET STRING (CONTAINING BOOLEAN ENCODED BY { joint-iso-itu-t asn1(1) ber-derived(2) distinguished-encoding(1) }) }"),
+    # 11.3.4.4 a: the items of an enumeration, and as integers their numbers
+    Coded("11.3.4.4", by_fields("#SEQUENCE { nil #NULL, v #ENUMERATED, w #ENUMERATED (1..9) }", _PER), (({"v": 9, "w": 1}, "1 0"),),
+          (({"v": 2, "w": 1}, "2 is not an enumeration value"),),
+          types="Load ::= SEQUENCE { v ENUMERATED { a (1), b (9) }, w ENUMERATED { a (1), b (9) } }"),
+    Coded("11.3.4.4", by_fields("#SEQUENCE { nil #NULL, v #INT (0..9) }", _PER), (({"v": 9}, "1001"),),
+          types="Load ::= SEQUENCE { v ENUMERATED { a (1), b (9) } }"),
+    # a structure within itself, each time by its fields
+    Coded("19.3.3", by_fields(f"#CONCATENATION {{ a #BOOLEAN, f #BOOL, n #Load {_GIVEN} #There }}", f"{{ ENCODE STRUCTURE {{ n load {_GIVEN} there "
+                              f"{{< f >}} STRUCTURED WITH line }} WITH {_PER} }}", f"{_LINE} {_THERE}"),
+          (({"a": True}, "10"), ({"a": True, "n": {"a": False, "n": {"a": True}}}, "11 01 10")),
+          types="Load ::= SEQUENCE { a BOOLEAN, n Load OPTIONAL }"),
+    Coded("19.3.3", by_fields(f"#CONCATENATION {{ a #BOOLEAN, f #BOOL, n #OCTET-STRING {_GIVEN} #There }}", f"{{ ENCODE STRUCTURE {{ n USE-SET {_GIVEN} "
+                              f"there {{< f >}} STRUCTURED WITH line }} WITH Dock }}", f"{_LINE} {_THERE}"),
+          (({"a": True}, "10"), ({"a": True, "n": Contained({"a": False})}, "11 00000001 00000000", {"a": True, "n": b"\x30\x03\x80\x01\x00"})),
+          types="Load ::= SEQUENCE { a BOOLEAN, n OCTET STRING (CONTAINING Load) OPTIONAL }"),
+    Coded("19.3.3", by_fields("#SEQUENCE-OF { #SEQUENCE { n [#TAG] #Load, nil #NULL } }", "In", "In #ENCODINGS ::= { load } COMPLETED BY PER-BASIC-UNALIGNED"),
+          (([[], [[]]], "00000010 00000000 00000001 00000000"),), types="Load ::= SEQUENCE OF n [8] Load"),
+    # X.682 10.7: the types that components tell for others, in the structure, around it and in a list
+    Coded("23.10.2.1", by_fields("#CONCATENATION { id #INTEGER (0..7), n #INT (0..63), v #OPEN-TYPE }", f"{{ ENCODE STRUCTURE {{ v any {{< n >}} }} WITH "
+                                 f"{_PER} }}", _ANY),
+          (({"id": 1, "v": Contained(9)}, "001 000100 1001", {"id": 1, "v": b"\x02\x01\x09"}),
+           ({"id": 2, "v": Contained(True)}, "010 000001 1", {"id": 2, "v": b"\x01\x01\xff"}),
+           ({"id": 3, "v": Contained({"id": 2, "v": Contained(False)})}, "011 010011 010 00000001 00000000",
+            {"id": 3, "v": b"\x30\x08\x80\x01\x02\xa1\x03\x01\x01\x00"})),
+          (({"id": 2, "v": Contained(9)}, "BOOLEAN"),), types=f"{_TABLE} Load ::= SEQUENCE {{ id CL.&id ({{S}}), v CL.&T ({{S}}{{@id}}) }}"),
+    Coded("23.10.2.1", by_fields("#CONCATENATION { n #INT (0..63), v #OPEN-TYPE, id #INTEGER (0..7) }", f"{{ ENCODE STRUCTURE {{ v any {{< n >}} }} WITH "
+                                 f"{_PER} }}", _ANY), (({"id": 2, "v": Contained(True)}, "000001 1 010", {"id": 2, "v": b"\x01\x01\xff"}),),
+          types=f"{_TABLE} Load ::= SEQUENCE {{ id CL.&id ({{S}}), v CL.&T ({{S}}{{@id}}) }}"),
+    Coded("18.2.6", by_fields("#SEQUENCE { id #INTEGER (0..7), nil #NULL, v #OPEN-TYPE }", _PER),
+          (({"id": 2, "v": Contained(True)}, "010 00000001 10000000", {"id": 2, "v": b"\x01\x01\xff"}),),
+          types=f"{_TABLE} Load ::= SEQUENCE {{ id CL.&id ({{S}}), v CL.&T ({{S}}{{@id}}) }}"),
+    Coded("18.2.6", by_fields("#SEQUENCE { id #INTEGER (0..7), in #SEQUENCE-OF { v #CHOICE { a #OPEN-TYPE, b #NULL } } }", _PER),
+          (({"id": 2, "in": [("a", Contained(True)), ("b", NULL)]}, "010 00000010 0 00000001 10000000 1",
+            {"id": 2, "in": [("a", b"\x01\x01\xff"), ("b", NULL)]}),),
+          types=f"{_TABLE} Load ::= SEQUENCE {{ id CL.&id ({{S}}), in SEQUENCE OF v CHOICE {{ a CL.&T ({{S}}{{@id}}), b NULL }} }}"),
+    Coded("18.2.6", by_fields("#SEQUENCE { id #INTEGER (0..7), in #SEQUENCE { b #BOOLEAN, v #OPEN-TYPE } }", "DER"),
+          (({"id": 2, "in": {"b": False, "v": Contained(True)}}, "00110000 00001101 10000000 00000001 00000010 10100001 00001000 10000000 00000001 "
+            "00000000 10100001 00000011 00000001 00000001 11111111", {"id": 2, "in": {"b": False, "v": b"\x01\x01\xff"}}),),
+          types=f"{_TABLE} Load ::= SEQUENCE {{ id CL.&id ({{S}}), in SEQUENCE {{ b BOOLEAN, v CL.&T ({{S}}{{@id}}) }} }}"),
+    # among fields that are told: a value of the type says how long another one is
+    Coded("22.4.2.5", by_fields("#CONCATENATION { n #INTEGER (0..7), v #OCTETS }", f"{{ ENCODE STRUCTURE {{ v {{ REPETITION-ENCODING {{ REPETITION-SPACE "
+                                f"{_VARIES} MULTIPLE OF repetitions DETERMINED BY field-to-be-used USING n }} }} }} WITH {_PER} }}"),
+          (({"n": 1, "v": b"a"}, "001 01100001"),), (({"n": 2, "v": b"a"}, "2"),), types="Load ::= SEQUENCE { n INTEGER (0..7), v OCTET STRING }"),
+    Coded("21.3.4", by_fields("#CONCATENATION { n #INTEGER (0..7), v #OCTETS }", f"{{ ENCODE STRUCTURE {{ v octets {{< n >}} }} WITH {_PER} }}", _OCTETS),
+          (({"n": 1, "v": b"a"}, "001 01100001"),), (({"n": 2, "v": b"a"}, "the value given is 2, and what it tells is 1"),),
+          types="Load ::= SEQUENCE { n INTEGER (0..7), v OCTET STRING }"),
+    Coded("23.10.2.1", by_fields("#CONCATENATION { id #INTEGER (0..7), n #INT (0..63), v #OPEN-TYPE }", "{ ENCODE STRUCTURE { v any {< n >} } WITH "
+                                 "In }", f"{_ANY} In #ENCODINGS ::= {{ load }} COMPLETED BY {_PER}"),
+          (({"id": 3, "v": Contained({"id": 2, "v": Contained(False)})}, "011 001010 010 000001 0",
+            {"id": 3, "v": b"\x30\x08\x80\x01\x02\xa1\x03\x01\x01\x00"}),), (({"id": 2, "v": Contained(9)}, "BOOLEAN"),),
+          types=f"{_TABLE} Load ::= SEQUENCE {{ id CL.&id ({{S}}), v CL.&T ({{S}}{{@id}}) }}"),
+)  # fmt: skip
+
 _ORDER = "ORDERED VALUES"
 _EIGHT = "Load ::= INTEGER (0..7)"
+_FLAT = "Load ::= SEQUENCE { a BOOLEAN }"
 
 UNPLANNED = (
     # 19.4
@@ -357,13 +556,59 @@ UNPLANNED = (
     Unplanned("19.1.6", onto("#INT (0..7)", "VALUES { '0A'H TO 1, '00001010'B TO 2 }"), "is mapped twice", "Load ::= OCTET STRING"),
     Unplanned("19.1.6", onto("#OCTETS (SIZE (1))", "VALUES { 1 TO '0A'H, 2 TO '00001010'B }"), "is mapped twice", _EIGHT),
     Unplanned("19.1.6", onto("#INT (0..7)", "VALUES { 1.0 TO 1, 10E-1 TO 2 }"), "is mapped twice", "Load ::= REAL"),
+    # 19.3
+    Unplanned("19.3.4", by_fields("[#TAG] #CONCATENATION { a #BOOL }", _PER), "Harbour.#Load begins with two tags",
+              "Load ::= [1] Two Two ::= [2] SEQUENCE { a BOOLEAN }"),
+    Unplanned("19.3.4", by_fields("[#TAG(1)] #Deep #Deep ::= [#TAG(2)] #CONCATENATION { a #BOOL }", _PER), "Yard.#Other begins with two tags", _FLAT),
+    Unplanned("19.3.4", by_fields("#SEQUENCE-OF { [#TAG(1)] #CONCATENATION { a #BOOL } }", _PER), "what Yard.#Other repeats begins with a tag",
+              "Load ::= SEQUENCE OF a BOOLEAN"),
+    Unplanned("19.3.5", by_fields("#INT (0..7)", _PER), "is no structure", _EIGHT),
+    Unplanned("19.3.5", by_fields("#INT (0..7)", _PER), "is no structure", _FLAT),
+    Unplanned("19.3.5", by_fields("#CHOICE { a #BOOL }", _PER), "is a structure by #CHOICE, and Yard.#Other by #CHOICE", "Load ::= CHOICE { a BOOLEAN }"),
+    Unplanned("19.3.5", by_fields("#SEQUENCE-OF { #CONCATENATION { a #BOOL } }", _PER), "is a structure by #SEQUENCE, and Yard.#Other by #SEQUENCE-OF",
+              _FLAT),
+    Unplanned("19.3.5", by_fields("#CONCATENATION { a #BOOL }", _PER), "by #SEQUENCE-OF, and Yard.#Other by #CONCATENATION",
+              "Load ::= SEQUENCE OF a BOOLEAN"),
+    Unplanned("19.3.5", by_fields("#SEQUENCE-OF { #SEQUENCE-OF { a #BOOL } }", _PER), "repeats #SEQUENCE-OF, which is no concatenation",
+              "Load ::= SEQUENCE OF a BOOLEAN"),
+    Unplanned("19.3.8", by_fields("#CONCATENATION { b #BOOL }", _PER), "a is no field at the top of Yard.#Other", _FLAT),
+    Unplanned("19.3.8", by_fields("#CONCATENATION { b #CONCATENATION { a #BOOL } }", _PER), "a is no field at the top of Yard.#Other", _FLAT),
+    Unplanned("19.3.8", by_fields("#SEQUENCE-OF { #CONCATENATION { a #BOOL } }", _PER), "what Harbour.#Load repeats has no identifier",
+              "Load ::= SEQUENCE OF BOOLEAN"),
+    Unplanned("19.3.9", by_fields(f"#SEQUENCE {{ a #BOOL {_GIVEN} #OPTIONAL }}", _PER), "a is optional on one side alone", _FLAT),
+    Unplanned("19.3.9", by_fields("#SEQUENCE { a #BOOL }", _PER), "a is optional on one side alone", "Load ::= SEQUENCE { a BOOLEAN OPTIONAL }"),
+    Unplanned("19.3.10", by_fields("#CONCATENATION { a [#TAG(4)] #BOOL }", _PER), "a has the tag number 4, and what is mapped to it has 5",
+              "Load ::= SEQUENCE { a [5] BOOLEAN }"),
+    Unplanned("19.3.10", by_fields("#CONCATENATION { a #BOOL }", _PER), "a begins with no tag, and what is mapped to it has one",
+              "Load ::= SEQUENCE { a [5] BOOLEAN }"),
+    Unplanned("19.3.11", by_fields("#CONCATENATION { a [#TAG] #BOOL }", _PER), "a begins with a tag that has no number", _FLAT),
+    Unplanned("18.2.3", by_fields("#SEQUENCE { a [#TAG(4)] #BOOLEAN }", "DER"), "ask for more than the number of the tag #TAG(4)", _FLAT),
+    Unplanned("18.2.3", by_fields("#CONCATENATION { a [#TAG(4)] #BOOLEAN }", "DER"), "ask for more than the number of the tag #TAG(4)", _FLAT),
+    Unplanned("19.3.12", by_fields("#CONCATENATION { a #INT }", _PER), "a is not of the same class on both sides", _FLAT),
+    Unplanned("19.3.12", by_fields("#CONCATENATION { a #SEQUENCE { y #BOOL } }", _PER), "a is not of the same class on both sides",
+              "Load ::= SEQUENCE { a SEQUENCE { x BOOLEAN } }"),
+    Unplanned("19.3.12", by_fields("#CONCATENATION { a #SEQUENCE { x [#TAG(1)] #BOOL } }", _PER), "a is not of the same class on both sides",
+              "Load ::= SEQUENCE { a SEQUENCE { x [2] BOOLEAN } }"),
+    Unplanned("19.3.12", by_fields("#CONCATENATION { a #SEQUENCE { x #BOOL } }", _PER), "a is not of the same class on both sides",
+              "Load ::= SEQUENCE { a SEQUENCE { x BOOLEAN OPTIONAL } }"),
+    Unplanned("19.3.12", by_fields("#CONCATENATION { a #SEQUENCE { x #INT } }", _PER), "x is not of the same class on both sides",
+              "Load ::= SEQUENCE { a SEQUENCE { x BOOLEAN } }"),
+    Unplanned("19.3.12", by_fields("#CONCATENATION { a #SET { x #BOOL } }", _PER), "a is not of the same class on both sides",
+              "Load ::= SEQUENCE { a SEQUENCE { x BOOLEAN } }"),
+    Unplanned("19.3.15", by_fields("#SEQUENCE { v #OCTET-STRING (SIZE (2)) }", _PER), "v has a size, and what goes there is a string with contents",
+              "Load ::= SEQUENCE { v OCTET STRING (CONTAINING BOOLEAN) }"),
+    Unplanned("18.2.3", by_fields("#SEQUENCE { v #ENUMERATED (0..9) }", _PER), "no enumeration is known for this #ENUMERATED",
+              "Load ::= SEQUENCE { v ENUMERATED { a (1), b (9) } }"),
+    Unplanned("17.4.2", by_fields("#Crate", _PER), "has the components of an ASN.1 type", _FLAT + " Crate ::= SEQUENCE { a BOOLEAN }"),
+    Unplanned("22.5.2.6", flagged(f"#CONCATENATION {{ f #BOOLEAN, a #INTEGER (0..7) {_GIVEN} #There }}"),
+              "f has a value of the ASN.1 type, and a field that is set has none",
+              "Load ::= SEQUENCE { f BOOLEAN, a INTEGER (0..7) OPTIONAL }"),
     # 19.1
     Unplanned("19.1.3", onto("[#TAG(4)] #BOOL", _FLIP), "#Other has the tag number 4, and what is mapped to it has 5", "Load ::= [5] BOOLEAN"),
     Unplanned("19.1.3", onto("#BOOL", _FLIP), "#Other begins with no tag, and what is mapped to it has one", "Load ::= [5] BOOLEAN"),
     Unplanned("19.1.4", onto("[#TAG] #BOOL", _FLIP), "#Other begins with a tag that has no number", "Load ::= BOOLEAN"),
     Unplanned("19.1.4", onto("[#TAG] #Inner #Inner ::= [#TAG] #BOOL", _FLIP), "#Other begins with a tag that has no number", "Load ::= [5] BOOLEAN"),
     # 17.4
-    Unplanned("17.4.2", onto("#INT (0..7)", "FIELDS"), "BCIR does not map fields", _EIGHT),
     Unplanned("17.1.4", dock("load #Load ::= { USE #Load MAPPING ORDERED VALUES WITH Dock }", "load"), "encodes it by itself, without an end",
               _EIGHT),
     Unplanned("17.1.4", dock("load #Load ::= { USE #Other MAPPING ORDERED VALUES WITH Dock } #Other ::= #INT (0..7) other #Other ::= { USE #Load "
@@ -385,4 +630,15 @@ WAYS = (
         "#A{i} ::= #CONCATENATION {{ a #INT (0..1) }}", "load", False, "10000000", _BY_NAMES),
     Way("19.5.13", "#Load ::= #BITS (SIZE (8)) load #Load ::= { USE #A0 MAPPING ORDERED VALUES WITH PER-BASIC-UNALIGNED }", "#A{i} ::= #A{j}",
         "#A{i} ::= #CONCATENATION {{ a #BITS (SIZE (8)) }}", "load", BitString(b"\x55", 0), "01010101", _BY_NAMES),
+    # 19.3.3: the fields of both sides, and what the target repeats, are found at the end of their names as well
+    Way("19.3.3", f"#Load ::= #A0 load #Load ::= {{ USE #Other MAPPING FIELDS WITH {_PER} }} #Other ::= #CONCATENATION {{ b #BOOL, a #INT "
+        "(0..7) }", "#A{i} ::= #A{j}", "#A{i} ::= #CONCATENATION {{ a #INT (0..7), b #BOOL }}", "load", {"a": 5, "b": True}, "11010000",
+        _BY_NAMES),
+    Way("19.3.3", f"#Load ::= #CONCATENATION {{ a #INT (0..7), b #BOOL }} load #Load ::= {{ USE #A0 MAPPING FIELDS WITH {_PER} }}",
+        "#A{i} ::= #A{j}", "#A{i} ::= #CONCATENATION {{ b #BOOL, a #INT (0..7) }}", "load", {"a": 5, "b": True}, "11010000", _BY_NAMES),
+    Way("19.3.3", f"#Load ::= #SEQUENCE-OF {{ a #BOOL }} (SIZE (2)) load #Load ::= {{ USE #Other MAPPING FIELDS WITH {_PER} }} #Other ::= "
+        "#SEQUENCE-OF { #A0 } (SIZE (2))", "#A{i} ::= #A{j}", "#A{i} ::= #CONCATENATION {{ n #NUL, a #BOOL }}", "load", [True, False], "10000000",
+        _BY_NAMES),
+    Way("19.3.12", f"#Load ::= #CONCATENATION {{ a #A0 }} load #Load ::= {{ USE #Other MAPPING FIELDS WITH {_PER} }} #Other ::= #CONCATENATION "
+        "{ a #INT (0..7) }", "#A{i} ::= #A{j}", "#A{i} ::= #INT (0..5)", "load", {"a": 5}, "10100000", _BY_NAMES),
 )  # fmt: skip

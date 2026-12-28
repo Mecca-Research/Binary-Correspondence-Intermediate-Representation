@@ -69,6 +69,7 @@ from .schema import (
     additions_violation,
     as_contained,
     as_octets,
+    derived,
     finished,
     flat_components,
     require_items,
@@ -127,11 +128,18 @@ def primitive_type(name: str, bounds: Range | None = None, size: Range | None = 
     return Primitive(int(universal), name[1:].replace("-", " "), constraint=limits)
 
 
+def own_tags(at) -> tuple:
+    """The tags of the ASN.1 type that a place is of, or whose values it has by a mapping of fields. The first of them is
+    the one that stands before the place in a structure (11.3.4.1 e)."""
+    kind = at.kind if at.source is None else at.source
+    return () if kind is None else kind.tags
+
+
 def unknown_tag(tag) -> EcnError:
     """What BER, CER and DER cannot encode: a tag that only a structure has, with its number and without its class."""
     return EcnError(
-        f"BER, CER and DER ask for more than the number of the tag {tag.cls}({tag.number}), which no ASN.1 type gave "
-        f"(X.692 18.2.3)"
+        f"BER, CER and DER ask for more than the number of the tag {tag.cls}({tag.number}), and no ASN.1 type gave it a "
+        f"class here (X.692 18.2.3)"
     )
 
 
@@ -145,14 +153,18 @@ class Corresponding:
         self._kept: list = []
 
     def of(self, node, deep: int = 0):
-        """The type of a place, and the number of the tag before it."""
+        """The type of a place, and the number of the tag before it that this type does not have."""
         at, number = self.found(node), None
         while at.element is not None:
-            if not self.tags:
-                raise unknown_tag(at)
-            number = at.number if number is None else number
+            if not own_tags(at.element):
+                if not self.tags:
+                    raise unknown_tag(at)
+                number = at.number if number is None else number
             at = self.found(at.element)
-        return (at.kind if at.kind is not None else self._of(at, deep)), number
+        kind = at.kind if at.kind is not None else self._of(at, deep)
+        if at.source is not None and own_tags(at) != kind.tags:
+            kind = derived(kind, tags=own_tags(at))
+        return kind, number
 
     def _of(self, at, deep: int):
         held = self._made.get(id(at))
@@ -191,10 +203,18 @@ class Corresponding:
             return made(element, constraint=limits)
         parts, bare = [], False
         for part in at.parts:
-            kind, number = tell(part.node)
+            one, node = part.component, part.node
+            if one is not None and one.tag is not None and node.element is not None:
+                node = node.element  # the ASN.1 component has the tag, and its class as well
+            kind, number = tell(node)
             bare |= kind is None
-            there = part.optional is not None
-            parts.append(Component(part.name, kind or OpenType(), tag=number, optional=there))
+            if one is None:
+                one = Component(part.name, None, optional=part.optional is not None)
+            # A tag of the text stands before any class, a #CHOICE and an open type too (X.680 31.2.7).
+            how = {} if number is None else {"tag": number, "explicit": True}
+            if kind is None:
+                kind, how["explicit"] = OpenType(), True
+            parts.append(replace(one, type=kind, extension=False, group=None, **how))
         if at.cls.name == "#SEQUENCE":
             return Sequence(tuple(parts))
         parts = tuple(self._ordered(at, parts, bare))
@@ -206,8 +226,10 @@ class Corresponding:
         #CHOICE, or None for a class that no type has, and the number of the tag before it."""
         way, name = Way(), ""
         while node is not None and way.on(node.cls):
-            if node.element is not None:  # any type that a tag can stand before
-                return primitive_type("#NULL"), node.number
+            if node.element is not None:
+                if own_tags(node.element):
+                    return node.element.kind or node.element.source, None
+                return primitive_type("#NULL"), node.number  # any type that a tag can stand before
             if node.kind is not None:
                 return node.kind, None
             name = node.cls.name if node.cls.builtin else ""
