@@ -20,6 +20,7 @@
   "bcir.tests.test_asn1_3gpp:test_the_census_has_each_pinned_module_and_no_other",
   "bcir.tests.test_asn1_3gpp:test_the_radio_protocols_compile_whole_and_a_refusal_is_of_a_module_that_is_not_there",
   "bcir.tests.test_asn1_3gpp:test_a_source_is_asked_for_again_only_where_the_connection_failed",
+  "bcir.tests.test_asn1_3gpp:test_ci_fetches_the_pinned_sources_and_requires_them",
   "bcir.tests.test_asn1_corpus:test_each_construct_rule_names_its_own_witness"
  ],
  "faults": [
@@ -470,6 +471,41 @@
    "path": "tools/asn1/corpus.py",
    "old": "    if len(data) != limit:\n",
    "new": "    if False:\n"
+  },
+  {
+   "label": "TG65 the job's tests run without their sources required",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "python3 tools/testing/check_tests.py --require bcir.tests.test_asn1_3gpp:_SOURCES\n",
+   "new": "python3 tools/testing/check_tests.py\n"
+  },
+  {
+   "label": "TG66 the job's tests run without a C++ compiler required",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "          --require bcir.tests.test_cpp_asn1_front:_CXX --require bcir.tests.test_cpp_asn1_lower:_CXX\n",
+   "new": ""
+  },
+  {
+   "label": "TG67 the job without the parity of the census",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "          bcir.tests.test_asn1_3gpp:test_both_front_ends_say_the_same_of_every_fetched_module\n",
+   "new": ""
+  },
+  {
+   "label": "TG68 the sources cached under a key that is not the pins'",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "key: asn1-sources-${{ hashFiles('bcir/frontends/asn1/testdata/corpus/MANIFEST.json') }}-v1",
+   "new": "key: asn1-sources-v1"
+  },
+  {
+   "label": "TG69 the sources fetched and their census not held",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "--sources build/asn1-sources --fetch --check",
+   "new": "--sources build/asn1-sources --fetch"
   }
  ]
 }

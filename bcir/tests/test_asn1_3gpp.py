@@ -601,8 +601,9 @@ def test_a_source_is_asked_for_again_only_where_the_connection_failed():
 
 
 def test_both_front_ends_say_the_same_of_every_fetched_module():
-    """The whole corpus in one census on the Python front end and on its C++ twin: the rows are the
-    committed ones, and alike, and so is the inventory of every module that compiles, line for line."""
+    """The whole corpus in one census, on the Python front end and on its C++ twin: every row alike, and
+    the inventory of every module that compiles, line for line; and as many modules compile and are
+    refused as the committed census has it, whose rows `tools/asn1/corpus.py --check` holds."""
     from bcir.tests import test_cpp_asn1_lower as twin
 
     exe = twin._build() if _SOURCES else None
@@ -615,7 +616,43 @@ def test_both_front_ends_say_the_same_of_every_fetched_module():
             modules += C.extract_source(source, fh.read())
     order = [s["id"] for s in manifest["sources"]]
     rows = C.load_census()["all"]
-    assert [m.key for m in modules] == list(rows)
+    assert sorted(m.key for m in modules) == sorted(rows)
     seen = twin._parity(exe, [(modules, order)])
     said = [r["status"] for r in rows.values()]
     assert seen == {status: said.count(status) for status in ("compiled", "refused")}
+
+
+def test_ci_fetches_the_pinned_sources_and_requires_them():
+    """One job owns the corpus (L2): it fetches by the manifest's pins, re-derives the census of every
+    module, and runs the tests that read the sources with the sources and the C++ compiler required, so
+    that none of them passes by returning early."""
+    workflow = os.path.join(_ROOT, ".github", "workflows", "ci.yml")
+    if not os.path.isfile(workflow):
+        return  # an installed wheel carries no workflow
+    with open(workflow, encoding="utf-8") as fh:
+        jobs = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", fh.read())
+    owners = [j for j in jobs if "tools/asn1/corpus.py" in j]
+    assert len(owners) == 1 and owners[0].startswith("asn1-corpus:"), "one job owns the corpus"
+    job = owners[0]
+    key = re.search(r"^ +key: (.*)$", job, re.M)
+    assert key and "hashFiles('bcir/frontends/asn1/testdata/corpus/MANIFEST.json')" in key.group(1)
+    assert "path: build/asn1-sources\n" in job
+    assert "tools/asn1/corpus.py --sources build/asn1-sources --fetch --check\n" in job
+    assert "BCIR_ASN1_SOURCES: build/asn1-sources\n" in job
+    for needed in (
+        "test_asn1_3gpp:_SOURCES",
+        "test_cpp_asn1_front:_CXX",
+        "test_cpp_asn1_lower:_CXX",
+    ):
+        assert f"--require bcir.tests.{needed}" in job, needed
+    bound = [
+        name
+        for name, test in globals().items()
+        if name.startswith("test_") and "_SOURCES" in test.__code__.co_names
+    ]
+    assert bound == ["test_both_front_ends_say_the_same_of_every_fetched_module"], bound
+    for name in (
+        *(f"test_asn1_3gpp:{n}" for n in bound),
+        "test_cpp_asn1_front:test_the_cpp_front_end_prints_the_corpus_as_the_oracle_does",
+    ):
+        assert f"bcir.tests.{name}\n" in job, name
