@@ -2579,8 +2579,8 @@ static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, per_pay
   pay->alphabet_len = alphabet_len;
   count = alphabet ? alphabet_len : (high - low + 1u);
   *bits = bits_for_range((uint64_t)count);
-  if (c->per_aligned && *bits) {
-    /* 30.5.7's ALIGNED rounding: up to the next power of two. */
+  if (c->per_aligned) {
+    /* 30.5.2's ALIGNED rounding: up to the next power of two, which for an alphabet of one is 1 bit. */
     unsigned rounded = 1u;
     while (rounded < *bits) rounded <<= 1;
     *bits = rounded;

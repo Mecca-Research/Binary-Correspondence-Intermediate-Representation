@@ -47,7 +47,7 @@ memory, which may start at any address) for the three things that need storage b
 struct -- SEQUENCE OF elements, recursion targets, and UPER's unaligned strings -- and never
 calls an allocator. Running out is a status, not a crash. Recursion is bounded by
 `PREFIX_MAX_DEPTH`, and what a message may say without a bit for it -- the elements of a
-`SEQUENCE OF NULL`, the characters of an alphabet of one -- by `PREFIX_MAX_EMPTY` in all.
+`SEQUENCE OF NULL`, under UPER the characters of an alphabet of one -- by `PREFIX_MAX_EMPTY` in all.
 
 **Total and canonical.** Every decoder is a trust-boundary decoder: every read is bounds-
 checked, every count is checked against what the input can hold before anything is allocated,
@@ -2823,14 +2823,14 @@ class _Emitter:
 
     @property
     def empties(self) -> bool:
-        """Whether the elements of some list, or under PER the characters of some string, take no bits in this
+        """Whether the elements of some list, or under UPER the characters of some string, take no bits in this
         rule (or no octets: COER). Nothing in a message bounds how many of those it claims, so a decoder
         counts them over the whole of it, with its open types, and refuses more than
         `schema.MAX_EMPTY_ELEMENTS` as the oracle does."""
         return self.rule in (COER, UPER, APER) and any(
             self._min_bits(c.element) == 0
             if c.kind == "seqof"
-            else self.per and c.kind == "str" and _str_shape(c)[2] == 0
+            else self.per and c.kind == "str" and _str_shape(c, self.aligned)[2] == 0
             for c in self.m.held()
         )
 
@@ -4789,7 +4789,7 @@ class _Emitter:
                 return fixed if self.per else 8 * ((fixed + 7) // 8)
             return 1 if self.per else 8  # a length determinant
         if k.kind == "str":
-            width, fixed, bits, _table, _renumbered = _str_shape(k)
+            width, fixed, bits, _table, _renumbered = _str_shape(k, self.aligned)
             if fixed is not None and ((not self.per) or fixed < 65536):
                 return 8 * fixed * width if (not self.per) else fixed * bits
             return 1 if self.per else 8  # a length determinant
@@ -5455,7 +5455,7 @@ class _Emitter:
                     f"    if (!P_char_admitted({u}u, cp){member}) return P_E_VALUE;\n"
                     f"    st = P_put(w, cp, {bits}u);\n"
                 )
-            # one character in the alphabet has no bits, and is only held to it
+            # the one of an alphabet of one has no bits in UPER, and is only held to it
             return text + ("    if (st != P_OK) return st;\n" if bits else "")
 
         if high is None:  # 30.5.7 with 11.9.3.8: aligned in APER by each length's octets
@@ -5512,7 +5512,7 @@ class _Emitter:
 
     def _chars_held(self, count: str, bits: int, reader: str = "rin") -> str:
         """`count` characters of `bits` bits each, held to the input left before any room is made for them;
-        those of an alphabet of one character, which take none, to what one message may have."""
+        those of an alphabet of one, which take none in UPER, to what one message may have."""
         if bits:
             return f"  if ({count} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
         return self._claim(count, reader)

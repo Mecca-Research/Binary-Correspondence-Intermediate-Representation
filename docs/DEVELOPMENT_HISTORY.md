@@ -289,6 +289,17 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: a character of an alphabet of one has its bit in ALIGNED PER** (`bcir/asn1/{per,cgen}.py`,
+  `runtime/c/bcir_emit.c`).
+  - X.691 30.5.2 gives such a character B = 0 bits in the UNALIGNED variant, and in the ALIGNED one B2, the least power
+    of two that is no less than B, which is 1. Every rail gave it none in either: of
+    `S ::= SEQUENCE { s IA5String (SIZE (4)) (FROM ("a")), e BOOLEAN }` the value `{"aaaa", TRUE}` was `80`, and is `08`,
+    which Erlang/OTP writes too; `IA5String (FROM ("a"))` "aaa" was `03`, and is `0300`. The encoders and decoders of
+    the oracle, of the generated C and of the encode plan, and the layout report, take the number of bits from one rule.
+  - The bound on what takes no bits counts such characters in UNALIGNED PER alone. In ALIGNED PER a message has no more
+    of them than bits.
+  - **Faults.** `per-characters.json` (5), all RED.
+
 - **2026-12-28 — IF-4: CANONICAL-PER reads the named bits that another version of a type sends**
   (`bcir/asn1/{per,schema,constraints,cgen}.py`, `bcir/tests/test_asn1_one_value.py`).
   - Named bits are sent in the fewest that their SIZE allows (X.691 16.3), and that number is another one with other

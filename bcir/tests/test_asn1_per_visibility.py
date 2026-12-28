@@ -430,6 +430,15 @@ _BEHIND_A_BIT = (
     ('IA5String (FROM ("KL")) (SIZE (2..65535))', "KLK", "0000000000000001 010", "| 0000000000000001 010"),
     ('IA5String (FROM ("KL")) (SIZE (2..65536))', "KLK", "| 00000011 010"),
     ('IA5String (FROM ("KL"))', "KLK", "| 00000011 010"),
+    # 30.5.2: a character of an alphabet of one has no bits, but in ALIGNED PER one; 30.5.4 a): U+0001 has a 1 there.
+    ('IA5String (FROM ("K"))', "KKK", "00000011", "| 00000011 000"),
+    ('IA5String (FROM ("K")) (SIZE (16))', "K" * 16, "", "0000000000000000"),
+    ('IA5String (FROM ("K")) (SIZE (17))', "K" * 17, "", "| 00000000000000000"),
+    ('IA5String (FROM ("K")) (SIZE (0..15))', "KKK", "0011", "0011 000"),
+    ('IA5String (FROM ("K")) (SIZE (0..16))', "KKK", "00011", "00011 | 000"),
+    ('BMPString (FROM ("K")) (SIZE (1..2, ...))', "KKK", "1 00000011", "1 | 00000011 000"),
+    ("IA5String (FROM ({0, 1})) (SIZE (3))", "\1\1\1", "", "111"),
+    ("IA5String (FROM ({0, 0})) (SIZE (3))", "\0\0\0", "", "000"),
     # 11.5.7: a length in one of 255 sizes is in place, and one of 256 is an octet.
     ("IA5String (SIZE (0..254))", "K", "00000001 1001011", "00000001 | 01001011"),
     ("IA5String (SIZE (0..255))", "K", "00000001 1001011", "| 00000001 01001011"),

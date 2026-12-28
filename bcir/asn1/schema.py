@@ -69,9 +69,9 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
         _RECURSION_LEVEL.reset(token)
 
 
-#: How many list elements, and in PER characters of strings, that take no bits of it one message may
-#: have. A NULL, an empty SEQUENCE and, in PER, any type of one value and each character of an alphabet
-#: of one are encoded as nothing, so nothing a peer sends bounds how many of them it claims:
+#: How many list elements, and in UNALIGNED PER characters of strings, that take no bits of it one message
+#: may have. A NULL, an empty SEQUENCE and, in PER, any type of one value, and in its UNALIGNED variant each
+#: character of an alphabet of one, are encoded as nothing, so nothing a peer sends bounds how many it claims:
 #: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, in PER a `SIZE (60000)` list of such lists is
 #: 3.6 billion elements in no bits at all, and `IA5String (FROM ("a"))` has 64K characters in an octet.
 #: One bound for the whole message, since a bound on each list is multiplied by however many lists the

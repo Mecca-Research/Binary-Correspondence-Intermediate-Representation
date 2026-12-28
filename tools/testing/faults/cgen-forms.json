@@ -9,7 +9,7 @@
   "bcir.tests.test_asn1_cgen_forms:test_a_null_is_a_root_and_a_default",
   "bcir.tests.test_asn1_cgen_forms:test_a_list_of_elements_that_take_no_bits_is_its_count",
   "bcir.tests.test_asn1_cgen_forms:test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
-  "bcir.tests.test_asn1_cgen_forms:test_the_characters_of_an_alphabet_of_one_take_no_bits",
+  "bcir.tests.test_asn1_cgen_forms:test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper",
   "bcir.tests.test_asn1_cgen_forms:test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
   "bcir.tests.test_asn1_cgen_forms:test_a_string_and_a_default_of_no_octets_are_c_without_a_warning",
   "bcir.tests.test_asn1_cgen_forms:test_der_has_no_form_for_an_extensible_size_and_reads_every_count",
@@ -106,7 +106,7 @@
   },
   {
    "label": "CF13 any number of characters that take no bits read",
-   "expects": "test_the_characters_of_an_alphabet_of_one_take_no_bits",
+   "expects": "test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper",
    "path": "bcir/asn1/cgen.py",
    "old": "        return self._claim(count, reader)\n",
    "new": "        return \"\"\n"

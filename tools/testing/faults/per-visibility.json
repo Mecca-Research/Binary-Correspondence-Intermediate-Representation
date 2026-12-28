@@ -139,8 +139,8 @@
    "label": "VI18 characters of three bits have three in ALIGNED PER",
    "expects": "test_what_per_sees_of_random_alphabets_with_gaps",
    "path": "bcir/asn1/per.py",
-   "old": "    if variant is PerVariant.ALIGNED and bits:\n",
-   "new": "    if False:\n"
+   "old": "    return 1 << max(0, fewest - 1).bit_length() if variant is PerVariant.ALIGNED else fewest\n",
+   "new": "    return max(1, fewest) if variant is PerVariant.ALIGNED else fewest\n"
   },
   {
    "label": "VI19 a value without a field has no octet",

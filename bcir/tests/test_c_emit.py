@@ -1383,14 +1383,16 @@ def test_the_plan_emitters_hold_a_character_to_the_effective_alphabet():
     plan emitter looked a renumbered character up unguarded (KeyError for a NumericString `a`)
     and spelled a natural one unchecked; the C twin refused an unlisted renumbered character but
     wrote any natural one, so a PrintableString carried `!` and a VisibleString DEL. Both now
-    refuse what the oracle's `per.char_code` refuses, and write what it writes."""
+    refuse what the oracle's `per.char_code` refuses, and write what it writes. The one character of an
+    alphabet of one is held to it as well, and has no bits, but in ALIGNED PER one (30.5.2)."""
     from bcir.asn1.per import PerVariant, encode_per
     from bcir.frontends.asn1 import compile_module
 
     types = compile_module(
         "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP ::= SEQUENCE { s PrintableString }\n"
         "N ::= SEQUENCE { s NumericString }\nV ::= SEQUENCE { s VisibleString }\n"
-        'F ::= SEQUENCE { s IA5String (FROM ("A".."Z")) }\nEND\n',
+        'F ::= SEQUENCE { s IA5String (FROM ("A".."Z")) }\n'
+        'O ::= SEQUENCE { s IA5String (FROM ("a")) }\nEND\n',
         "t.asn1",
     ).module.types
     rows = (("cper-u", EmitRules.CANONICAL_PER_UNALIGNED, PerVariant.UNALIGNED),
@@ -1398,12 +1400,14 @@ def test_the_plan_emitters_hold_a_character_to_the_effective_alphabet():
     lines: list[str] = []
     expect: list[bytes | None] = []
     for name, good, bad in (("P", "Hi, 42.", "AB!"), ("N", "12 34", "12a"),
-                            ("V", "a~ b", "a\x7f"), ("F", "ABC", "Ab")):  # fmt: skip
+                            ("V", "a~ b", "a\x7f"), ("F", "ABC", "Ab"), ("O", "a" * 9, "ab")):  # fmt: skip
         plan = compile_encode_plan(types[name], module="T", type_name=name)
         lines.append("plan " + plan.serialize().hex())
         for driver, rules, variant in rows:
             want = emit(plan, flatten(plan, {"s": good}), rules=rules)
             assert want == encode_per(types[name], {"s": good}, variant=variant), (name, driver)
+            if name == "O":
+                assert want.hex() == {"cper-u": "09", "cper-a": "090000"}[driver], want.hex()
             lines.append(f"emit {driver} {flatten(plan, {'s': good}).hex()}")
             expect.append(want)
             # `flatten` refuses a character that is none of the type's; another producer may not.

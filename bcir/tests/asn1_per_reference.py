@@ -321,9 +321,9 @@ def list_of(fields: Fields, items: list, ends, grows: bool) -> None:
 
 def characters(fields: Fields, codes: list, ends, grows: bool, line: Line, alphabet) -> None:
     """30.5: `alphabet`, cells of `line`, is the type's effective permitted alphabet."""
-    width = (line.count(alphabet) - 1).bit_length()
-    if fields.aligned and width:
-        width = 1 << (width - 1).bit_length()  # 30.5.2
+    width = (line.count(alphabet) - 1).bit_length()  # 30.5.2: B, and in ALIGNED PER B2
+    if fields.aligned:
+        width = next(power for power in (1, 2, 4, 8, 16, 32) if power >= width)
     if not all(line.holds(alphabet, code) for code in codes):
         raise Refused
     if line.ends(alphabet)[1] >= 1 << width:  # 30.5.4 b)

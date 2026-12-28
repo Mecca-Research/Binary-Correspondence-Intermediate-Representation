@@ -708,6 +708,14 @@ def _alphabet_of(kind: Primitive) -> str | None:
     return default_alphabet(kind.universal)
 
 
+def _bits_a_character(count: int, variant: PerVariant) -> int:
+    """§30.5.2: the bits that each character of an alphabet of `count` takes. In the UNALIGNED variant the
+    fewest that tell them apart, which for one character is none; in the ALIGNED one the least power of two
+    that is no less, which for one character is 1."""
+    fewest = bits_for_range(count)
+    return 1 << max(0, fewest - 1).bit_length() if variant is PerVariant.ALIGNED else fewest
+
+
 def char_bits_for(
     universal: int, alphabet: str | None, variant: PerVariant
 ) -> tuple[int, dict[str, int], dict[int, str]]:
@@ -725,17 +733,13 @@ def char_bits_for(
     low, high = _KNOWN_MULTIPLIER[universal]
     if alphabet is None:
         count = high - low + 1
-        bits = bits_for_range(count)
-        if variant is PerVariant.ALIGNED:
-            bits = 1 << max(0, (bits - 1).bit_length()) if bits else 0
+        bits = _bits_a_character(count, variant)
         if high <= (1 << bits) - 1:
             return bits, {}, {}
         forward = {chr(low + i): i for i in range(count)}
         return bits, forward, {v: k for k, v in forward.items()}
     count = len(alphabet)
-    bits = bits_for_range(count)
-    if variant is PerVariant.ALIGNED and bits:
-        bits = 1 << max(0, (bits - 1).bit_length())
+    bits = _bits_a_character(count, variant)
     if max(ord(ch) for ch in alphabet) <= (1 << bits) - 1:
         return bits, {}, {}
     forward = {ch: index for index, ch in enumerate(alphabet)}
@@ -1075,7 +1079,7 @@ def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
     out: list[str] = []
 
     def consume(count: int) -> None:
-        if not bits:  # an alphabet of one character: the count is all there is of them
+        if not bits:  # an alphabet of one in UNALIGNED PER: the count is all there is of them
             empty_element("PER", kind, count)
         if characters_aligned(lower, upper, bits):
             reader.align()

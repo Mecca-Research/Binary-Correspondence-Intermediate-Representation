@@ -34,6 +34,7 @@ _THOROUGH = os.environ.get("BCIR_THOROUGH") == "1"
 _SRC = """R DEFINITIONS AUTOMATIC TAGS ::= BEGIN
 Request ::= SEQUENCE { requestId INTEGER (0..65535), channel INTEGER (0..255) }
 Fixed ::= SEQUENCE { a INTEGER (0..7), b BOOLEAN, c OCTET STRING (SIZE (4)) }
+Alike ::= IA5String (SIZE (5)) (FROM ("x"))
 END
 """
 
@@ -124,6 +125,8 @@ def test_a_layout_names_each_fields_form_and_extent():
     coer = layout(types["Fixed"], "coer", "Fixed")
     assert (coer.min_bits, coer.max_bits) == (48, 48)
     assert "13.2.6" in uper.rows[1].form and "X.696 9" in coer.rows[2].form
+    alike = [layout(types["Alike"], rule, "Alike") for rule in ("uper", "aper")]
+    assert [(r.min_bits, r.max_bits) for r in alike] == [(0, 0), (5, 5)], alike  # X.691 30.5.2
     assert "Fixed.c" in uper.text() or "c " in uper.text()
     try:
         layout(types["Fixed"], "der", "Fixed")

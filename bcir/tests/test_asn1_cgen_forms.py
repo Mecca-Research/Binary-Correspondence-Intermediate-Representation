@@ -256,22 +256,28 @@ Some ::= IA5String (SIZE (0..3)) (FROM ("a"))
 Fixed ::= NumericString (SIZE (4)) (FROM ("7"))
 Grows ::= VisibleString (FROM ("x")) (SIZE (1..2, ...))
 Big ::= BMPString (FROM ("a"))
+First ::= IA5String (FROM ({0, 1}))
 List ::= SEQUENCE OF IA5String (SIZE (0..15000)) (FROM ("a"))
+Ones ::= SEQUENCE OF IA5String (SIZE (1)) (FROM ("a"))
 """
 
 
-def test_the_characters_of_an_alphabet_of_one_take_no_bits():
-    """X.691 30.5.2: B is 0 for one character, so a string is its length alone, and its characters count to the
-    bound that list elements without bits count to: a few octets would stand for any number of them."""
+def test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper():
+    """X.691 30.5.2: for one character B is 0, so in UNALIGNED PER a string is its length alone, and its characters
+    count to the bound that list elements without bits count to: a few octets would stand for any number of them.
+    In ALIGNED PER each has B2 bits, the least power of two that is no less, which is 1: a 0, or for U+0001 its
+    own value (30.5.4), and a message has no more of them than bits."""
     types = _types(_ALIKE)
     _spelled(
         types,
         (
-            ("Free", "aaa", {"uper": "03", "aper": "03", "coer": "03 616161", "der": "1603 616161"}),
+            ("Free", "aaa", {"uper": "03", "aper": "03 00", "coer": "03 616161", "der": "1603 616161"}),
             ("Some", "aa", {"uper": "80", "aper": "80"}),
             ("Fixed", "7777", {"uper": "00", "aper": "00"}),
-            ("Grows", "xxx", {"uper": "81 80", "aper": "80 03"}),
-            ("Big", "aa", {"uper": "02", "aper": "02", "coer": "04 00610061"}),
+            ("Grows", "xxx", {"uper": "81 80", "aper": "80 03 00"}),
+            ("Big", "a" * 9, {"uper": "09", "aper": "09 0000", "coer": "12" + "0061" * 9}),
+            ("First", "\1\1\1", {"uper": "03", "aper": "03 e0", "coer": "03 010101"}),
+            ("Ones", ["a"] * 9, {"uper": "09", "aper": "09 0000"}),
         ),
     )  # fmt: skip
     values = {
@@ -280,22 +286,39 @@ def test_the_characters_of_an_alphabet_of_one_take_no_bits():
         "Fixed": ["7777"],
         "Grows": ["x", "xx", "x" * 9, "x" * 300],
         "Big": ["", "a" * 5],
+        "First": ["", "\1" * 5],
         "List": [[], ["", "aa"]],
+        "Ones": [[], ["a"] * 17],
     }
     seen = _held(types, _RULES, values, copies=_COPIES)
     assert min(seen[rule, "OK"] for rule in _RULES) > 15
+    # A bit that is another code, a bit too few, and none.
+    damaged = "Free 0320, Fixed 10, First 03c0, First 0300, Big 0900, Free 03".split(", ")
+    damaged = [(root, "aper", bytes.fromhex(octets)) for root, octets in map(str.split, damaged)]
+    seen = _held(types, ("aper",), {root: [] for root, _rule, _octets in damaged}, extra=damaged)
+    assert (seen["aper", "OK"], seen["aper", "ERR"]) == (0, 6), seen
     seen = _held(types, _PER, {"Free": ["a" * 16384, "a" * 70001], "List": [["a" * 15000] * 2]}, copies=1)  # fmt: skip
     assert min(seen[rule, "OK"] for rule in _PER) >= 3
-    texts = [("Free", "a" * 40000), ("Free", "a" * 40001), ("Free", "a" * 49152), ("List", ["a" * 15000] * 2 + ["a" * 10000]), ("List", ["a" * 15000] * 2 + ["a" * 10001])]  # fmt: skip
-    extra = [(root, rule, tool.encode(types[root], value, rule)) for rule in _PER for root, value in texts]  # fmt: skip
-    with _counting_to(40000):
-        seen = _held(types, _PER, {"Free": [], "List": []}, extra=extra)
-        if _CC is not None:
-            codecs = Codecs(types, ["Free", "List"], [cgen.UPER, cgen.APER])
-    assert all((seen[rule, "OK"], seen[rule, "ERR"]) == (2, 3) for rule in _PER), seen
-    if _CC is not None:
-        said = codecs.ask([("dec", rule, root, octets) for root, rule, octets in extra])
-        assert [s for s in said if not s.startswith("OK")] == ["ERR 5"] * 6, said
+    counted = (
+        (40000, {"Free": ["a" * n for n in (40000, 40001, 49152)], "List": [["a" * 15000] * 2 + ["a" * n] for n in (10000, 10001)]}, (2, 3)),
+        # An element that is one such character has no bits either, and counts with that.
+        (1000, {"Ones": [["a"] * n for n in (500, 501, 1001)]}, (1, 2)),
+    )  # fmt: skip
+    for most, each, (within, past) in counted:
+        extra = [
+            (root, rule, tool.encode(types[root], value, rule))
+            for rule in _PER
+            for root in each
+            for value in each[root]
+        ]
+        with _counting_to(most):
+            seen = _held(types, _PER, {root: [] for root in each}, extra=extra)
+            codecs = None if _CC is None else Codecs(types, list(each), _PER)
+        assert (seen["uper", "OK"], seen["uper", "ERR"]) == (within, past), seen
+        assert (seen["aper", "OK"], seen["aper", "ERR"]) == (within + past, 0), seen
+        if codecs is not None:
+            said = codecs.ask([("dec", rule, root, octets) for root, rule, octets in extra])
+            assert [s for s in said if not s.startswith("OK")] == ["ERR 5"] * past, said
 
 
 # --- an index of more than one octet ------------------------------------------------------------

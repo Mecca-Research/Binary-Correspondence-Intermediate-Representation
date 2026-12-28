@@ -635,9 +635,9 @@ def test_a_version_passes_over_a_later_ones_addition_in_fragments():
 
 
 def test_an_encoder_holds_a_one_character_alphabet_to_its_character():
-    """30.5.2: an alphabet of one character sends no bits, so a value outside it left no trace. The
-    generated encoder wrote `ab` as two characters of `FROM ("a")`, which reads back as `aa`; the
-    oracle refuses the value, and so does the C now."""
+    """30.5.2: in UNALIGNED PER an alphabet of one character sends no bits, so a value outside it left no
+    trace. The generated encoder wrote `ab` as two characters of `FROM ("a")`, which reads back as `aa`;
+    the oracle refuses the value, and so does the C now."""
     from bcir.asn1.cgen import UPER as CGEN_UPER
     from bcir.asn1.cgen import CModel, ValueWriter, generate
 
