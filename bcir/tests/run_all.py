@@ -500,6 +500,7 @@ _MODULES = [
     "bcir.tests.test_csn1",
     "bcir.tests.test_cbor",
     "bcir.tests.test_cddl",
+    "bcir.tests.test_xsd_regex",
     "bcir.tests.test_msgpack_sdxf",
     "bcir.tests.test_xdr",
     "bcir.tests.test_protobuf",

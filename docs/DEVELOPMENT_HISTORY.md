@@ -289,6 +289,33 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-15: CDDL by RFC 8610 and RFC 9682, its regular expressions by XML Schema, and when two CBOR items
+  are one** (`bcir/formats/{cddl,cbor,xsd_regex}.py`; `test_cddl.py` over `cddl_rules.py` and `cddl_reference.py`,
+  `test_cbor.py`, `test_xsd_regex.py`; the ABNF corpus).
+  - The entry of 2026-12-12 has two decisions that the RFC does not bear out. It read the syntax for every derivation that
+    Appendix B's ABNF has, and it matched arrays "with backtracking". Appendix A of RFC 8610, which is normative, says how
+    CDDL matches: of a choice the first alternative that matches is taken, an occurrence takes all that it can, and
+    nothing is given back. `[* int, int]` matches no array. The syntax itself may be read so too.
+  - RFC 9682 (2024) has since replaced Appendix B. The reader has its grammar: `\u{…}` escapes, no surrogates and no
+    U+007F to U+009F in strings and comments, a type as the number of a tag and of a simple value. A name,
+    a number and an occurrence are read whole, so `tstr.size 4` needs a blank before its operator now. The old reader
+    kept each end that a rule can have at each place: 6 kB of `[* (1 / 2 / … / 1200)]` took it a minute and 1.3 GB. The new
+    one takes 21 ms for 8,000 alternatives. A reader of the RFC's own ABNF (`rfc9682` joins the vendored corpus), taken
+    as a grammar of first matches, has the same language.
+  - The validator, clause by clause: a member of a map is "picked out of the entire map" (3.5.3), so the verdict does not
+    depend on the order of the members; a cut, which `:` implies, holds every member with its key (3.5.4); `.default`
+    implies `.ne`; `.eq` compares numbers by value; `.bits` counts from the least significant bit; a control is refused where
+    its target or its controller is of no type that it is defined for; a range joins two integers or two floats; sockets,
+    generics, unwrapping, `#m.ai` and the names of Appendix D as the RFC has them. A type or a group that leads back to
+    itself with nothing taken in between ends. The work of a match is bounded, and a schema with an endless one is refused.
+  - `.regexp` was Python's `re` under another name. XML Schema's expressions (part 2, Appendix F) match a whole string,
+    have no anchors, take classes out of classes and know the general categories. `xsd_regex.py` reads them and runs them
+    without going back, in work that grows with the string.
+  - CBOR: two keys are one when their items are (RFC 8949 5.6.1), whatever octets they came in: `1` in one octet and in
+    two, a map with its members in another order, a bignum of a small number. The writer refuses two equal keys as well,
+    and a tag around what its definition does not have, which it wrote and did not read. `decode_sequence` reads RFC 8742's
+    sequences. The reader of the diagnostic notation ended in Python's own errors on long numbers and deep brackets.
+  - **Faults.** `cddl.json` (81), `cbor.json` (37) and `xsd-regex.json` (30), all RED.
 - **2026-12-28 — IF-4: no compiler warns of a number that the generated C holds to its type** (`bcir/asn1/cgen.py`;
   `test_asn1_per_roots.py`). An INTEGER whose root ends where its C type does was compared with that end, which `gcc -Wextra`
   says is always false and Clang says nothing of. The comparison is left out. All of the generated C's tests pass under

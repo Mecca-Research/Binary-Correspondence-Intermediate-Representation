@@ -305,7 +305,7 @@
     "cddl"
    ],
    "encoding": "utf-8",
-   "note": "CDDL's syntax: bcir/formats/cddl.py's parser is held to this grammar's language (IF-15)",
+   "note": "CDDL's syntax as RFC 8610 had it; RFC 9682 replaces it (IF-15)",
    "grammar": {
     "bytes": 2745,
     "sha256": "de89d1a6592e5d9bb4cc2275406d35008d1c4192e22b08cba72812fabc7ed095"
@@ -456,6 +456,34 @@
     "sha256": "9cfa129da90ecf47e3c509ff5419810303e155f1e2c87fc4159e816c87e635e1"
    },
    "year": 2022,
+   "bsd": "Revised"
+  },
+  {
+   "id": "rfc9682",
+   "title": "Updates to the Concise Data Definition Language (CDDL) Grammar",
+   "url": "https://www.rfc-editor.org/rfc/rfc9682.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 28360,
+   "sha256": "d35602e7f784e509a5984283ea8d998adfee23f086ad0d77bd22f98c6cdea89c",
+   "extract": {
+    "regions": [
+     [
+      "Appendix A.  Updated Collected ABNF for CDDL",
+      "Appendix B."
+     ]
+    ]
+   },
+   "roots": [
+    "cddl"
+   ],
+   "encoding": "utf-8",
+   "note": "CDDL's syntax as it stands (it replaces RFC 8610's Appendix B): bcir/formats/cddl.py's reader is held to this grammar, its choices read as ordered ones (IF-15)",
+   "grammar": {
+    "bytes": 3452,
+    "sha256": "d7cbb42c3f7d93bdd7241857b3e690b3d77882793ea6db8cf890f28246aac37a"
+   },
+   "year": 2024,
    "bsd": "Revised"
   }
  ]

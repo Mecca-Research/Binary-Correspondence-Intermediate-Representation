@@ -106,6 +106,24 @@
     "Transfer-Encoding": "valid"
    },
    "status": "partial"
+  },
+  "rfc9682": {
+   "grammar": "d7cbb42c3f7d93bdd7241857b3e690b3d77882793ea6db8cf890f28246aac37a",
+   "rules": 55,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "alpha",
+    "digit",
+    "hexdig",
+    "sp",
+    "crlf"
+   ],
+   "roots": {
+    "cddl": "valid"
+   },
+   "status": "valid"
   }
  },
  "all": {
@@ -345,6 +363,24 @@
     "HTTP-message": "valid",
     "chunked-body": "valid",
     "Transfer-Encoding": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc9682": {
+   "grammar": "d7cbb42c3f7d93bdd7241857b3e690b3d77882793ea6db8cf890f28246aac37a",
+   "rules": 55,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "alpha",
+    "digit",
+    "hexdig",
+    "sp",
+    "crlf"
+   ],
+   "roots": {
+    "cddl": "valid"
    },
    "status": "valid"
   }

@@ -9,11 +9,12 @@ as `float`, `False`, `True`, `None` (null), `UNDEFINED`, `Simple(n)` for the oth
 and `Tag(number, item)`.
 
 **Writing.** Preferred serialization (§4.1): every head in its shortest form, every length
-definite, and a float in the shortest of half, single and double precision that keeps its value
-(§4.2.2), NaN as `f97e00`. `encode(..., deterministic=True)` adds RFC 8949 §4.2.1's Core
-Deterministic Encoding: map keys sorted by their encodings' bytewise lexicographic order, and a
-duplicate key refused. A bignum is written only where the integer does not fit 64 bits (§3.4.3:
-preferred).
+definite, and a float in the shortest of half, single and double precision that keeps its value. A NaN
+is one value here, whatever its significand, and `f97e00` is how it is written (§4.2.2). `encode(..., deterministic=True)` adds RFC 8949 §4.2.1's Core
+Deterministic Encoding: map keys sorted by their encodings' bytewise lexicographic order. A bignum is
+written only where the integer does not fit 64 bits (§3.4.3: preferred). What the reader would refuse as
+invalid is not written: a map with two equal keys, a tag that §3.4 defines around something else than
+its definition has.
 
 **Reading**, with the policies RFC 8949 leaves to an application declared in `Policy`:
 
@@ -21,10 +22,13 @@ preferred).
   (28-30), a break outside an indefinite item, an indefinite-length chunk of another major
   type, a simple value below 32 in two octets (§3.3), a truncated item and trailing octets are
   refused, by name;
-* validity: a text string that is not UTF-8 is refused (§5.3.1). Tags 0 to 5, 21 to 24, 32 and
-  37 must hold the type their definition requires (§3.4), and an unknown tag is carried, never
-  refused;
-* `duplicates` -- "refuse" (the default; §5.6 lets a decoder refuse) or "last" / "first";
+* validity: a text string that is not UTF-8 is refused (§5.3.1), and so is a tag that §3.4 defines
+  around an item of another type: 0, 1, 2 to 5, 24 and 32 to 36 (21 to 23 may have any item). What the
+  content says is the application's to check (§5.3.2): the text of a date, a URI, the octets of tag 24.
+  A tag that is not known is carried, never refused;
+* `duplicates` -- "refuse" (the default; §5.6 lets a decoder refuse) or "last" / "first". Two keys are
+  one where §5.6.1 has them equal (`identity`), however each was written: 1 in one octet and in two, a
+  string in chunks and in one piece, a map in two orders, an integer and the bignum of its value;
 * `deterministic` -- refuse anything §4.2.1 would not write: a head longer than needed, an
   indefinite length, an unsorted map, a float with a shorter exact form;
 * `max_depth` and `max_items` bound nesting and the items one call may produce.
@@ -34,15 +38,19 @@ Every exit is a value or a `CborError` (docs/security/laws.md L1).
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+
+from bcir.refusals import Refusal, value_shown
 
 MAX_DEPTH = 256
 MAX_ITEMS = 1 << 20
 
 
-class CborError(ValueError):
+class CborError(Refusal, ValueError):
     """Octets refused: not well-formed, not valid, or against a declared policy."""
 
 
@@ -52,14 +60,19 @@ class Tag:
     item: object
 
 
+def _is_number(value, most: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= most
+
+
 @dataclass(frozen=True)
 class Simple:
     value: int
 
     def __post_init__(self):
-        if not 0 <= self.value <= 255 or 20 <= self.value <= 31:
+        if not _is_number(self.value, 255) or 20 <= self.value <= 31:
             raise CborError(
-                f"simple({self.value}) is not an unassigned simple value (RFC 8949 §3.3)"
+                f"simple({value_shown(self.value)}) is not an unassigned simple value "
+                f"(RFC 8949 §3.3)"
             )
 
 
@@ -90,9 +103,80 @@ class Policy:
     max_items: int = MAX_ITEMS
     tags: bool = True  # check the tags RFC 8949 §3.4 defines
 
+    def __post_init__(self):
+        if self.duplicates not in ("refuse", "first", "last"):
+            raise ValueError(f"duplicates are refused, first or last, not {self.duplicates!r}")
+
 
 STRICT = Policy()
 DETERMINISTIC = Policy(deterministic=True)
+
+
+# --- items as the data model has them -------------------------------------------------------------
+
+
+def identity(item, known: dict | None = None):
+    """What an item is in the data model: equal for two items exactly where §5.6.1 has them equal. 1 is
+    not 1.0, -0.0 is 0.0, a NaN is a NaN, and a map has no order. `known` keeps the items with items in
+    them that were asked for, by their `id`, each beside what it is, so that keys within keys are gone
+    through once; an array stands in a set, which keeps its hash as a tuple does not."""
+    if isinstance(item, float):
+        return float, item if item == item else "NaN"
+    for kind in (bool, int, str):
+        if isinstance(item, kind):
+            return kind, item
+    if isinstance(item, (bytes, bytearray)):
+        return bytes, bytes(item)
+    if known is not None and id(item) in known:
+        return known[id(item)][1]
+    if _is_bignum(item):
+        same = int, bignum(item.number, item.item)
+    elif isinstance(item, Tag):
+        same = "tag", item.number, identity(item.item, known)
+    elif isinstance(item, (list, tuple)):
+        same = "array", frozenset([tuple([identity(x, known) for x in item])])
+    elif isinstance(item, (CborMap, dict)):
+        pairs = item.pairs if isinstance(item, CborMap) else item.items()
+        same = "map", frozenset([(identity(k, known), identity(v, known)) for k, v in pairs])
+    else:
+        return type(item), item
+    if known is not None:
+        known[id(item)] = (item, same)
+    return same
+
+
+def bignum(number: int, octets: bytes) -> int:
+    """The integer that tag 2 or 3 around these octets is (§3.4.3)."""
+    n = int.from_bytes(octets, "big")
+    return n if number == 2 else -1 - n
+
+
+def _is_bignum(x) -> bool:
+    return isinstance(x, Tag) and x.number in (2, 3) and isinstance(x.item, (bytes, bytearray))
+
+
+def _basic(x) -> bool:
+    """Whether an item is an integer of major type 0 or 1."""
+    return type(x) is int and -(1 << 64) <= x < 1 << 64
+
+
+def _tag_violation(n: int, x) -> str | None:
+    """What a tag that §3.4 defines has in the place of what its definition says."""
+    if n == 0 and not isinstance(x, str):
+        return "tag 0 holds a text string (RFC 8949 §3.4.1)"
+    if n == 1 and not (_basic(x) or isinstance(x, float)):
+        return "tag 1 holds an integer or a float (RFC 8949 §3.4.2)"
+    if n in (2, 3) and not isinstance(x, (bytes, bytearray)):
+        return f"tag {n} holds a byte string (RFC 8949 §3.4.3)"
+    if n in (4, 5):
+        two = isinstance(x, (list, tuple)) and len(x) == 2
+        if not (two and _basic(x[0]) and (type(x[1]) is int or _is_bignum(x[1]))):
+            return f"tag {n} holds an array of two integers, [exponent, mantissa] (RFC 8949 §3.4.4)"
+    if n == 24 and not isinstance(x, (bytes, bytearray)):
+        return "tag 24 holds a byte string (RFC 8949 §3.4.5.1)"
+    if 32 <= n <= 36 and not isinstance(x, str):
+        return f"tag {n} holds a text string (RFC 8949 §3.4.5.3)"
+    return None
 
 
 # --- writing --------------------------------------------------------------------------------------
@@ -131,11 +215,11 @@ def _float(x: float) -> bytes:
 def encode(item, *, deterministic: bool = False) -> bytes:
     """`item` in preferred serialization; with `deterministic`, RFC 8949 §4.2.1's."""
     out = bytearray()
-    _write(item, out, deterministic, 0)
+    _write(item, out, deterministic, 0, {})
     return bytes(out)
 
 
-def _write(item, out: bytearray, det: bool, depth: int) -> None:
+def _write(item, out: bytearray, det: bool, depth: int, known: dict) -> None:
     if depth > MAX_DEPTH:
         raise CborError(f"nesting past {MAX_DEPTH}")
     if item is False:
@@ -172,31 +256,34 @@ def _write(item, out: bytearray, det: bool, depth: int) -> None:
     elif isinstance(item, (list, tuple)):
         out += _head(4, len(item))
         for x in item:
-            _write(x, out, det, depth + 1)
+            _write(x, out, det, depth + 1, known)
     elif isinstance(item, (CborMap, dict)):
         pairs = item.pairs if isinstance(item, CborMap) else tuple(item.items())
-        encoded = []
+        encoded, keys = [], set()
         for k, v in pairs:
             kb = bytearray()
-            _write(k, kb, det, depth + 1)
+            _write(k, kb, det, depth + 1, known)
             vb = bytearray()
-            _write(v, vb, det, depth + 1)
+            _write(v, vb, det, depth + 1, known)
             encoded.append((bytes(kb), bytes(vb)))
+            keys.add(identity(k, known))
+        if len(keys) != len(pairs):
+            raise CborError("a map with two equal keys is not valid (RFC 8949 §5.3.1)")
         if det:
             encoded.sort(key=lambda kv: kv[0])
-            for a, b in zip(encoded, encoded[1:]):
-                if a[0] == b[0]:
-                    raise CborError(
-                        "a map with a duplicate key has no deterministic encoding (RFC 8949 §4.2.1)"
-                    )
         out += _head(5, len(encoded))
         for kb, vb in encoded:
             out += kb + vb
     elif isinstance(item, Tag):
-        if not 0 <= item.number < 1 << 64:
-            raise CborError(f"tag {item.number} is outside 0..2**64-1")
+        if not _is_number(item.number, (1 << 64) - 1):
+            raise CborError(f"tag {value_shown(item.number)} is outside 0..2**64-1")
+        wrong = _tag_violation(item.number, item.item)
+        if wrong:
+            raise CborError(wrong)
+        if _is_bignum(item):  # as the integer that it is
+            return _write(bignum(item.number, item.item), out, det, depth, known)
         out += _head(6, item.number)
-        _write(item.item, out, det, depth + 1)
+        _write(item.item, out, det, depth + 1, known)
     else:
         raise CborError(f"no CBOR data item for {type(item).__name__}")
 
@@ -213,6 +300,7 @@ class _Reader:
         self.i = 0
         self.p = policy
         self.items = 0
+        self.known: dict = {}  # what the keys are, and the items in them (`identity`)
 
     def fail(self, message: str):
         raise CborError(f"octet {self.i}: {message}")
@@ -246,6 +334,17 @@ class _Reader:
                     f"{n} written in {width} octets where {shortest} suffice (RFC 8949 §4.2.1)"
                 )
         return n
+
+    def next(self):
+        """The data item that begins here, within none."""
+        try:
+            x = self.item(0)
+        except RecursionError:  # pragma: no cover - max_depth stops it first
+            raise CborError("nesting too deep") from None
+        if x is _BREAK:
+            self.i -= 1
+            self.fail("a break outside an indefinite-length item (RFC 8949 §3.2.1)")
+        return x
 
     def item(self, depth: int):
         if depth > self.p.max_depth:
@@ -319,10 +418,11 @@ class _Reader:
         # major 6: a tag
         if n is None:
             self.fail("a tag has no indefinite form (RFC 8949 §3)")
+        at = self.i
         x = self.item(depth + 1)
         if x is _BREAK:
             self.fail("a break where a tag's item belongs")
-        return self.tag(n, x)
+        return self.tag(n, x, at)
 
     def map(self, n, depth: int) -> CborMap:
         pairs = []
@@ -348,17 +448,18 @@ class _Reader:
                 self.i = start
                 self.fail("map keys out of bytewise order or repeated (RFC 8949 §4.2.1)")
             last = raw
-            if raw in keys:
+            same = identity(k, self.known)
+            if same in keys:
                 if self.p.duplicates == "refuse":
                     self.i = start
                     self.fail(
                         "a duplicate map key (RFC 8949 §5.6; refused by this decoder's policy)"
                     )
                 if self.p.duplicates == "last":
-                    pairs[keys[raw]] = (k, v)
+                    pairs[keys[same]] = (k, v)
                 count += 1
                 continue
-            keys[raw] = len(pairs)
+            keys[same] = len(pairs)
             pairs.append((k, v))
             count += 1
         return CborMap(tuple(pairs))
@@ -388,63 +489,68 @@ class _Reader:
             if self.p.deterministic and _float(x) != bytes([0xE0 | ai]) + raw:
                 self.i = start
                 self.fail(
-                    "a float with a shorter exact form (RFC 8949 §4.2.1 preferred serialization)"
+                    "a NaN written otherwise than f97e00 (RFC 8949 §4.2.2)"
+                    if x != x
+                    else "a float with a shorter exact form (RFC 8949 §4.2.1 preferred serialization)"
                 )
             return x
         if ai in (28, 29, 30):
             self.fail(f"additional information {ai} is reserved (RFC 8949 §3)")
         return _BREAK  # 31
 
-    def tag(self, n: int, x):
+    def tag(self, n: int, x, at: int):
+        """A tag around `x`, which was read from `at` on."""
         if not self.p.tags:
             return Tag(n, x)
-        if n == 0 and not isinstance(x, str):
-            self.fail("tag 0 holds a text string (RFC 8949 §3.4.1)")
-        if n == 1 and (isinstance(x, bool) or not isinstance(x, (int, float))):
-            self.fail("tag 1 holds an integer or a float (RFC 8949 §3.4.2)")
-        if n in (2, 3):
-            if not isinstance(x, bytes):
-                self.fail(f"tag {n} holds a byte string (RFC 8949 §3.4.3)")
-            m = int.from_bytes(x, "big")
-            if self.p.deterministic and (m < 1 << 64 or x[:1] == b"\x00"):
-                self.fail("a bignum preferred serialization would not write (RFC 8949 §3.4.3)")
-            return m if n == 2 else -1 - m
-        if n in (4, 5):
-            if not (
-                isinstance(x, list)
-                and len(x) == 2
-                and all(isinstance(e, int) and not isinstance(e, bool) for e in x[:1])
-            ):
+        wrong = _tag_violation(n, x)
+        if wrong:
+            self.fail(wrong)
+        if n in (1, 4, 5):  # an integer that was read from a bignum is none of major type 0 or 1
+            if n > 1:
+                ai = self.d[at] & 31
+                at += 1 + (1 << (ai - 24) if 24 <= ai < 28 else 0)
+            if self.d[at] >> 5 == 6:
                 self.fail(
-                    f"tag {n} holds a two-element array [exponent, mantissa] (RFC 8949 §3.4.4)"
+                    "tag 1 around a bignum (RFC 8949 §3.4.2)"
+                    if n == 1
+                    else f"tag {n} with a bignum for its exponent (RFC 8949 §3.4.4)"
                 )
-        if n in (21, 22, 23) and isinstance(x, (str,)) and False:
-            pass
-        if n == 24 and not isinstance(x, bytes):
-            self.fail("tag 24 holds a byte string (RFC 8949 §3.4.5.1)")
-        if n in (32, 33, 34, 35, 36) and not isinstance(x, str):
-            self.fail(f"tag {n} holds a text string (RFC 8949 §3.4.5.3)")
+        if n in (2, 3):
+            m = bignum(n, x)
+            if self.p.deterministic and (_basic(m) or x[:1] == b"\x00"):
+                self.fail("a bignum preferred serialization would not write (RFC 8949 §3.4.3)")
+            return m
         return Tag(n, x)
 
 
 def decode(data: bytes, policy: Policy = STRICT):
     """The one data item `data` holds, all of it; `CborError` otherwise."""
-    if not isinstance(data, (bytes, bytearray)):
-        raise CborError("CBOR is read from octets")
-    r = _Reader(bytes(data), policy)
-    try:
-        x = r.item(0)
-    except RecursionError:  # pragma: no cover - max_depth stops it first
-        raise CborError("nesting too deep") from None
-    if x is _BREAK:
-        r.i -= 1
-        r.fail("a break outside an indefinite-length item (RFC 8949 §3.2.1)")
+    r = _reader(data, policy)
+    x = r.next()
     if r.i != len(r.d):
         r.fail(f"{len(r.d) - r.i} octets follow the data item")
     return x
 
 
+def decode_sequence(data: bytes, policy: Policy = STRICT) -> list:
+    """The data items that `data` holds one behind another, any number of them (RFC 8742)."""
+    r = _reader(data, policy)
+    items = []
+    while r.i < len(r.d):
+        items.append(r.next())
+    return items
+
+
+def _reader(data: bytes, policy: Policy) -> _Reader:
+    if not isinstance(data, (bytes, bytearray)):
+        raise CborError("CBOR is read from octets")
+    return _Reader(bytes(data), policy)
+
+
 # --- diagnostic notation (§8), for reports and tests --------------------------------------------
+
+
+MAX_DIGITS = 1024  # of a number in this notation; a greater integer is written as the bignum it is
 
 
 def diagnostic(item) -> str:
@@ -459,35 +565,45 @@ def diagnostic(item) -> str:
     if isinstance(item, Simple):
         return f"simple({item.value})"
     if isinstance(item, int):
-        return str(item)
+        if abs(item) < 10**MAX_DIGITS:
+            return str(item)
+        n = item if item >= 0 else -1 - item
+        return f"{2 if item >= 0 else 3}(h'{n.to_bytes((n.bit_length() + 7) // 8, 'big').hex()}')"
     if isinstance(item, float):
         if math.isnan(item):
             return "NaN"
         if math.isinf(item):
             return "Infinity" if item > 0 else "-Infinity"
         return repr(item)
-    if isinstance(item, bytes):
+    if isinstance(item, (bytes, bytearray)):
         return f"h'{item.hex()}'"
     if isinstance(item, str):
-        return '"' + item.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    if isinstance(item, list):
+        return json.dumps(item, ensure_ascii=False)
+    if isinstance(item, (list, tuple)):
         return "[" + ", ".join(diagnostic(x) for x in item) + "]"
-    if isinstance(item, CborMap):
-        return "{" + ", ".join(f"{diagnostic(k)}: {diagnostic(v)}" for k, v in item.pairs) + "}"
+    if isinstance(item, (CborMap, dict)):
+        pairs = item.pairs if isinstance(item, CborMap) else item.items()
+        return "{" + ", ".join(f"{diagnostic(k)}: {diagnostic(v)}" for k, v in pairs) + "}"
     if isinstance(item, Tag):
         return f"{item.number}({diagnostic(item.item)})"
-    raise CborError(type(item).__name__)
+    raise CborError(f"no CBOR data item for {type(item).__name__}")
 
 
 class _Diag:
-    """RFC 8949 §8's diagnostic notation, the subset Appendix A writes: numbers, Infinity, NaN,
-    strings with JSON escapes (surrogate pairs joined), h'' byte strings, arrays and maps, their
-    indefinite-length forms `[_ ...]`, `{_ ...}` and `(_ ...)`, tags, simple values and the four
-    named simple values. An indefinite-length item reads as its definite value, the abstract one."""
+    """RFC 8949 §8's diagnostic notation, the subset Appendix A writes: numbers as JSON has them,
+    Infinity, NaN, strings with JSON's escapes (surrogate pairs joined), h'' byte strings, arrays and
+    maps, their indefinite-length forms `[_ ...]`, `{_ ...}` and `(_ ...)`, tags, simple values and the
+    four named simple values. An indefinite-length item reads as its definite value, the abstract one,
+    and tag 2 or 3 around octets as an integer, as `decode` has them."""
+
+    _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+    _STRING = re.compile(r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*"')
+    _HEX = re.compile(r"h'((?:[ \t\r\n]*[0-9A-Fa-f][ \t\r\n]*[0-9A-Fa-f])*[ \t\r\n]*)'")
 
     def __init__(self, text: str):
         self.s = text
         self.i = 0
+        self.depth = 0
 
     def fail(self, message: str):
         raise CborError(f"diagnostic notation, offset {self.i}: {message}")
@@ -503,6 +619,14 @@ class _Diag:
         return False
 
     def value(self):
+        self.depth += 1
+        if self.depth > MAX_DEPTH + 1:
+            self.fail(f"nesting past {MAX_DEPTH}")
+        x = self._value()
+        self.depth -= 1
+        return x
+
+    def _value(self):
         self.ws()
         s, i = self.s, self.i
         for name, v in (
@@ -522,12 +646,11 @@ class _Diag:
         if self.lit("simple("):
             n = self.number()
             self.want(")")
+            if not isinstance(n, int):
+                self.fail("a simple value has an integer")
             return Simple(n)
-        if self.lit("h'"):
-            j = s.index("'", self.i)
-            raw = bytes.fromhex(s[self.i : j].replace(" ", ""))
-            self.i = j + 1
-            return raw
+        if s.startswith("h'", i):
+            return bytes.fromhex(self.match(self._HEX, "octets in hexadecimal between quotes")[1])
         if s.startswith('"', i):
             return self.string()
         if self.lit("[_"):
@@ -552,15 +675,19 @@ class _Diag:
                 return CborMap(tuple(pairs))
         if self.lit("(_"):
             parts = self.seq(")")
-            if all(isinstance(p, bytes) for p in parts):
-                return b"".join(parts)
-            return "".join(parts)
+            for kind in (bytes, str):
+                if all(isinstance(p, kind) for p in parts):
+                    return kind().join(parts)
+            self.fail("chunks of two types")
         n = self.number()
         if isinstance(n, int) and self.lit("("):
             inner = self.value()
             self.ws()
             self.want(")")
-            return Tag(n, inner)
+            if not 0 <= n < 1 << 64:
+                self.fail("a tag number is outside 0..2**64-1")
+            made = Tag(n, inner)
+            return bignum(n, inner) if _is_bignum(made) else made
         return n
 
     def want(self, t: str):
@@ -580,51 +707,27 @@ class _Diag:
             self.want(close)
             return out
 
+    def match(self, form: re.Pattern, what: str) -> re.Match:
+        found = form.match(self.s, self.i)
+        if found is None:
+            self.fail(f"expected {what}")
+        self.i = found.end()
+        return found
+
     def number(self):
         self.ws()
-        j = self.i
-        while j < len(self.s) and (self.s[j].isdigit() or self.s[j] in "+-.eE"):
-            j += 1
-        text = self.s[self.i : j]
-        self.i = j
-        if not text:
-            self.fail("expected a number")
-        if any(c in text for c in ".eE"):
-            return float(text)
-        return int(text)
+        found = self.match(self._NUMBER, "a data item")
+        if len(found[0]) > MAX_DIGITS:
+            self.fail(f"a number of more than {MAX_DIGITS} digits")
+        return float(found[0]) if found[1] or found[2] else int(found[0])
 
     def string(self) -> str:
-        self.i += 1
-        out = []
-        while True:
-            c = self.s[self.i]
-            if c == '"':
-                self.i += 1
-                break
-            if c == "\\":
-                e = self.s[self.i + 1]
-                if e == "u":
-                    out.append(chr(int(self.s[self.i + 2 : self.i + 6], 16)))
-                    self.i += 6
-                    continue
-                out.append(
-                    {
-                        '"': '"',
-                        "\\": "\\",
-                        "/": "/",
-                        "n": "\n",
-                        "t": "\t",
-                        "r": "\r",
-                        "b": "\b",
-                        "f": "\f",
-                    }[e]
-                )
-                self.i += 2
-                continue
-            out.append(c)
-            self.i += 1
-        joined = "".join(out)
-        return joined.encode("utf-16", "surrogatepass").decode("utf-16")
+        read = json.loads(
+            self.match(self._STRING, "a string between quotes, with JSON's escapes")[0]
+        )
+        if any("\ud800" <= c <= "\udfff" for c in read):
+            self.fail("half a surrogate pair")
+        return read
 
 
 def parse_diagnostic(text: str):
@@ -646,9 +749,11 @@ __all__ = [
     "Simple",
     "Tag",
     "UNDEFINED",
+    "bignum",
     "decode",
+    "decode_sequence",
     "diagnostic",
     "encode",
+    "identity",
     "parse_diagnostic",
 ]
-_ = field
