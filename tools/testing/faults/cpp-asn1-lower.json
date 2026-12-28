@@ -23,7 +23,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_modules_that_need_one_another",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back"
  ],
  "faults": [
   {
@@ -1880,6 +1881,48 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "      (second.size() > 2 || (second.size() == 2 && second[0] > '3'))) {\n",
    "new": "      (second.size() > 2 || (second.size() == 2 && second > \"40\"))) {\n"
+  },
+  {
+   "label": "LB-1 a component of a dummy's type taken over from another module's template as any other",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    pre->f1 = is_dummy(item->c1);\n",
+   "new": "    pre->f1 = false;\n"
+  },
+  {
+   "label": "LB-2 a dummy only where it is written",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  return x && (x->k == A::DummyType || (x->k == A::PreLowered && x->pk == PK::Type && x->f1));\n",
+   "new": "  return x && x->k == A::DummyType;\n"
+  },
+  {
+   "label": "LB-3 an actual tagged as the template's module says",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    held->unbuilt = nullptr;\n    return actual;\n",
+   "new": "    held->unbuilt = nullptr;\n    if (held->has_tag) held->tag_explicit = explicit_(0, held->ty, held->c2);\n    return actual;\n"
+  },
+  {
+   "label": "LB-4 the type that COMPONENTS OF has in place held to no rule",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef)  // as",
+   "new": "      if (item->k == A::ComponentsOf && item->c1->k == A::DummyType)  // as"
+  },
+  {
+   "label": "LB-5 nor the instance that it has",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef)  // as",
+   "new": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef && item->c1->k != A::ParameterizedRef)  // as"
+  },
+  {
+   "label": "LB-6 nor a selection",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef)  // as",
+   "new": "      if (item->k == A::ComponentsOf && item->c1->k != A::TypeRef && item->c1->k != A::SelectionType)  // as"
   }
  ]
 }

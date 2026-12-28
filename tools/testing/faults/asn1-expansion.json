@@ -10,7 +10,8 @@
   "bcir.tests.test_asn1_expansion:test_it_is_as_much_in_every_order",
   "bcir.tests.test_asn1_expansion:test_what_is_made_once_is_known_by_a_few_characters",
   "bcir.tests.test_asn1_expansion:test_a_name_is_of_at_most_1024_characters",
-  "bcir.tests.test_asn1_expansion:test_what_is_taken_of_a_module_read_before_is_read_once"
+  "bcir.tests.test_asn1_expansion:test_what_is_taken_of_a_module_read_before_is_read_once",
+  "bcir.tests.test_asn1_order:test_each_reading_may_have_to_wait"
  ],
  "faults": [
   {
@@ -465,8 +466,8 @@
    "label": "EX-65 a type that is an actual counted with what asks for it first",
    "expects": "test_what_has_to_wait_is_counted_once",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            with self._counted():\n                built = owner._type(node, label)\n                tag = actual.tag and (*actual.tag[:2], owner._explicit(mode, built, node))\n",
-   "new": "            built = owner._type(node, label)\n            tag = actual.tag and (*actual.tag[:2], owner._explicit(mode, built, node))\n"
+   "old": "        unit.inside = frozenset(), self._shared.inside[1]\n        with self._doing(unit):\n            unit.made = self._type(node, label)\n            if actual.tag is not None:\n",
+   "new": "        unit.inside = frozenset(), self._shared.inside[1]\n        unit.part_of = self._shared.count\n        with self._doing(unit):\n            unit.made = self._type(node, label)\n            if actual.tag is not None:\n"
   },
   {
    "label": "EX-66 everything counted for the module that reads it",
@@ -649,6 +650,41 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        module.size = lowerer.size\n",
    "new": ""
+  },
+  {
+   "label": "EX-92 an actual that is asked for while it is read, read again",
+   "expects": "test_what_is_taken_of_a_module_read_before_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._asked(unit, f\"{unit.name} is defined in terms of itself (X.680 3.8.61)\")\n",
+   "new": "            if unit.busy:\n                unit = _Unit(unit.name, unit.read)\n                object.__setattr__(actual, \"unbuilt\", unit)\n            self._asked(unit, f\"{unit.name} is defined in terms of itself (X.680 3.8.61)\")\n"
+  },
+  {
+   "label": "EX-93 what a type that is not built yet is, counted for the constraint that asks",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with self._counted(again=True):\n                self._reads_as(node.inner, frozenset(), True, before)\n",
+   "new": "            with self._counted():\n                self._reads_as(node.inner, frozenset(), True, before)\n"
+  },
+  {
+   "label": "EX-94 and for the tag that asks",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        with self._counted(again=True):\n            return self._reads_as(definition, seen | {key}, body)\n",
+   "new": "        with self._counted():\n            return self._reads_as(definition, seen | {key}, body)\n"
+  },
+  {
+   "label": "EX-95 the DEFAULT of a component taken over, counted by who takes it too",
+   "expects": "test_what_is_taken_of_a_module_read_before_is_read_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            default = self._default_to_read(item, built, f\"{label}.{item.name}\")\n",
+   "new": "            default = self._default_to_read(item, built, f\"{label}.{item.name}\")\n            if default.unit.done:\n                default = ast.PreLowered(_VALUE, default.unit.made, key=_key(default.unit.made))\n"
+  },
+  {
+   "label": "EX-96 the type that COMPONENTS OF has in place, counted where it is held to its rules",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        with self._reading(inside), self._counted(again=True):\n            self._type(node, label)\n",
+   "new": "        with self._reading(inside), self._counted():\n            self._type(node, label)\n"
   }
  ]
 }

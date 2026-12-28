@@ -2567,7 +2567,7 @@ struct Unit : Obj {
   bool refused = false, absent = false;
   SemErr refusal;
   const struct Ty *of = nullptr;    // of what a constraint makes of a type: that type, or a reference to it
-  const struct Ty *type = nullptr;  // what a value is of
+  const struct Ty *type = nullptr;  // what a value is of, and what an actual that is a type is
   const Val *value = nullptr;       // what a value, and a DEFAULT, is
   Obj *held = nullptr;              // what an object, or an object set, is
   // The module it is part of, by a Lowerer of it: what is wrong with it is that one's refusal. What has no name of its own
@@ -2708,7 +2708,8 @@ inline const char *pk_name(PK k) {
 //   ParameterizedAssignment s ss c1 l1(governors) l2(exceptions) | ParameterizedRef s l1 s2?h2 | ContentsConstraint c1 c2 |
 //   UserConstraint s scope | TableConstraint s ss c1 | BracedActual s scope | SetOperation s l1 |
 //   ObjectSetSpec c1 f1 c2 written | PreLowered pk(kind) s2(key) payload tag s3?h3(reference), and of a type c2 owner(written)
-//   and unbuilt s4 mode, of a value gov, of a value set c1(governor), of an object a dummy names s(its name) |
+//   unbuilt and f1(dummy), of a value gov, of a DEFAULT that is read by its module f1 and held(the reading of one that
+//   waits), of a value set c1(governor), of an object a dummy names s(its name) |
 //   DummyType c1 s2?h2(its key, once that is asked for) | SequenceOfType/SetOfType c1 s?h1 |
 //   ComponentNode s c1 f1 c2 f2, and included inside around for the IncludedComponent | SelectionType s c1 | ComponentsOf c1 |
 //   ExtensionGroup l1 n?hn | SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
@@ -2738,6 +2739,7 @@ struct LNode : Obj {
   // PreLowered: what the dummy stands for, the payload -- a class, an object or an object set as the lowering `held` it --
   // and the actual's own tag as (class, number, explicit). A type is built where the instance asks for it, since it may
   // lead back to the reference it is an actual of: `unbuilt` until then, when neither `ty` nor `tag_explicit` is told.
+  // One of a component whose type is a dummy says so in `f1`: an automatic tag over it is EXPLICIT (X.680 31.2.7).
   PK pk = PK::Type;
   const Ty *ty = nullptr;
   Val *val = nullptr;
@@ -2749,8 +2751,7 @@ struct LNode : Obj {
   bool tag_explicit = false;
   const Ty *gov = nullptr;    // of a value: the type that governs its dummy (X.680 C.6.1)
   void *owner = nullptr;      // of a type: the Lowerer that reads `c2`, the type as its module writes it without its tag
-  bool unbuilt = false;       // of a type that is not built yet: `s4` says where a refusal of it is
-  int mode = 0;               // and how its tag is written: 0 as neither, 1 IMPLICIT, 2 EXPLICIT
+  Unit *unbuilt = nullptr;    // of a type that is not built yet: its reading
   bool included = false;      // a component that COMPONENTS OF brought into a list, whose type is read
   const Obj *inside = nullptr;  // `inside` the bodies that led to it (the lowering's `Inside`),
   const Obj *around = nullptr;  // and which has `around` it what the list it is written in has (its `Level`)
@@ -2786,7 +2787,7 @@ inline LNode *copy_node(const LNode *a, Pool &pool) {
   b->tag_num = a->tag_num;
   b->tag_explicit = a->tag_explicit;
   b->gov = a->gov, b->owner = a->owner;
-  b->unbuilt = a->unbuilt, b->mode = a->mode;
+  b->unbuilt = a->unbuilt;
   b->included = a->included, b->inside = a->inside, b->around = a->around;
   return b;
 }

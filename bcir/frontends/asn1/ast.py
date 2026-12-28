@@ -511,8 +511,10 @@ class PreLowered:
     #: A type as its module writes it, and the lowerer that reads it there: what COMPONENTS OF and a
     #: selection take is what is written (X.680 25.5, 30).
     written: tuple | None = field(default=None, compare=False, hash=False, repr=False)
-    #: What a type that is not built yet is built with: where a refusal is, and the mode of its tag.
-    unbuilt: tuple | None = field(default=None, compare=False, hash=False, repr=False)
+    #: The reading of a type that is not built yet (`lower._Unit`).
+    unbuilt: object | None = field(default=None, compare=False, hash=False, repr=False)
+    #: Whether it is of a component that has a dummy for its type, over which an automatic tag is EXPLICIT (X.680 31.2.7).
+    dummy: bool = field(default=False, compare=False, hash=False, repr=False)
 
 
 @dataclass(frozen=True)

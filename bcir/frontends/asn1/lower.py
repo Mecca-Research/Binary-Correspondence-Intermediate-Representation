@@ -1457,7 +1457,8 @@ class Lowerer:
         applied = [c for c in node.constraints if not isinstance(c, ast.TableConstraintNode)]
         contents, before = _contents_among(applied), []
         if contents or (applied and isinstance(built, Reference)):
-            self._reads_as(node.inner, frozenset(), True, before)
+            with self._counted(again=True):
+                self._reads_as(node.inner, frozenset(), True, before)
         held = (
             getattr(built, "contains", None)
             or getattr(built, "encoded_by", None)
@@ -3661,15 +3662,16 @@ class Lowerer:
             key = f"{here}:{_brief(_key(node))}"
             if key not in self._type_actuals:
                 inner, number, mode, cls = self._peel(node, label)
-                self._type_actuals[key] = ast.PreLowered(
+                made = self._type_actuals[key] = ast.PreLowered(
                     _TYPE,
                     None,
                     key=key,
                     tag=None if number is None else (cls, number, None),
                     reference=_reference_name(node),
                     written=(inner, self),
-                    unbuilt=(label, mode),
                 )
+                read = functools.partial(self._build_actual, made, label, mode)
+                object.__setattr__(made, "unbuilt", _Unit(where, read))
             return self._type_actuals[key]
         if kind == _VALUE:
             wanted = owner._type(governor, f"{where} governor")
@@ -3688,16 +3690,24 @@ class Lowerer:
     def _built_actual(self, actual: ast.PreLowered) -> ast.PreLowered:
         """`actual` with the type it is, which the lowerer that wrote it builds when it is first asked for:
         by then the reference it is an actual of is known for the instance it denotes. It counts for itself, and
-        not with what asks first, which may have to wait for something else."""
-        if actual.unbuilt is not None:
-            (label, mode), (node, owner) = actual.unbuilt, actual.written
-            with self._counted():
-                built = owner._type(node, label)
-                tag = actual.tag and (*actual.tag[:2], owner._explicit(mode, built, node))
-            object.__setattr__(actual, "tag", tag)
-            object.__setattr__(actual, "payload", built)
+        not with what asks first, which may have to wait for something else. It is read once: an instance that it leads to
+        and that has it for an actual too, the first or another one, waits for it."""
+        unit = actual.unbuilt
+        if unit is not None:
+            self._asked(unit, f"{unit.name} is defined in terms of itself (X.680 3.8.61)")
+            object.__setattr__(actual, "payload", unit.made)
             object.__setattr__(actual, "unbuilt", None)
         return actual
+
+    def _build_actual(self, actual: ast.PreLowered, label: str, mode: str | None) -> None:
+        """Read the type that `actual` is, which this module writes, tagged as `mode` says."""
+        unit, (node, _) = actual.unbuilt, actual.written
+        unit.inside = frozenset(), self._shared.inside[1]
+        with self._doing(unit):
+            unit.made = self._type(node, label)
+            if actual.tag is not None:
+                explicit = self._explicit(mode, unit.made, node)
+                object.__setattr__(actual, "tag", (*actual.tag[:2], explicit))
 
     def _lower_instance(self, template, bindings: dict, label: str) -> Asn1Type:
         """The type an instance of `template` is, one for every reference with the same actuals. It is called
@@ -3901,9 +3911,22 @@ class Lowerer:
         of = type(node)
         nodes = node.alternatives if of is ast.ChoiceType else node.components
         automatic = self._automatic_tags(nodes, label, of)
-        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):
+        included = [item.type for item in _unbracketed(nodes) if isinstance(item, ast.ComponentsOf)]
+        if included:
             nodes = self._components_of(nodes, of, label, self._shared.inside)
+        for held in included:
+            if not isinstance(held, ast.TypeRef):  # as what has a name is by its assignment
+                inside = frozenset(), self._shared.inside[1]
+                self._later(functools.partial(self._hold_included, held, label, inside))
         return self._component_entries(node, nodes, label, automatic, around)
+
+    def _hold_included(self, node, label: str, inside: tuple) -> None:
+        """Hold the type that `COMPONENTS OF` includes the components of to what a type has to be, which it is itself: its
+        additions and the tags that its components have there are not those that are included (X.680 25.5)."""
+        if not isinstance(node, ast.ParameterizedRef):
+            label = f"{label}.(inline)"
+        with self._reading(inside), self._counted(again=True):
+            self._type(node, label)
 
     def _component_entries(self, of, nodes, label: str, automatic: bool, around: _Level | None):
         """`_components` of `of` once COMPONENTS OF is expanded, which gives `nodes`."""
@@ -4129,13 +4152,13 @@ class Lowerer:
     def _pre_lowered_component(self, item: ast.IncludedComponent, label: str) -> ast.ComponentNode:
         """A component this module wrote, lowered here for a list another module includes it in:
         its type built and its tag resolved by this module's TagDefault (X.683 9.8's rule for an
-        actual, which is the same question), its DEFAULT value lowered against it."""
+        actual, which is the same question), its DEFAULT value read against it."""
         inner, number, mode, cls = self._peel(item.type, f"{label}.{item.name}")
         built = self._type(inner, f"{label}.{item.name}", item.around)
         tag = None if number is None else (cls, number, self._explicit(mode, built, inner))
-        default, has_default = self._default(item, built, f"{label}.{item.name}")
-        if has_default and not isinstance(default, DefaultToRead):
-            default = ast.PreLowered(_VALUE, default, key=_key(default))
+        default = item.default
+        if item.has_default:
+            default = self._default_to_read(item, built, f"{label}.{item.name}")
         return replace(
             item,
             type=ast.PreLowered(
@@ -4144,6 +4167,7 @@ class Lowerer:
                 key=f"{self.node.name}:{label}.{item.name}",
                 tag=tag,
                 written=(inner, self),
+                dummy=_is_dummy(item.type),
             ),
             default=default,
         )
@@ -4228,7 +4252,8 @@ class Lowerer:
             definition = self._instance_bodies.get(forward.target_name)
         elif definition is None:
             definition = self.assignments.get(forward.target_name)
-        return self._reads_as(definition, seen | {key}, body)
+        with self._counted(again=True):
+            return self._reads_as(definition, seen | {key}, body)
 
     def _reads_as(self, node, seen: frozenset, body: bool, passed: list | None = None) -> tuple:
         """What the syntax `node` denotes in this module, read without building anything: the type at the end of
@@ -4402,8 +4427,15 @@ class Lowerer:
         stands for that where it needs what is still being read."""
         if not item.has_default:
             return None, False
-        held = item.default  # which another module lowered, where it stands for a value itself
-        if not isinstance(held, DefaultToRead):
+        held = self._default_to_read(item, built, label)
+        return (held.unit.made if held.unit.done else held), True
+
+    def _default_to_read(
+        self, item: ast.ComponentNode, built: Asn1Type, label: str
+    ) -> DefaultToRead:
+        """What stands for the value of the DEFAULT of `item`, which is read now where nothing has to be waited for."""
+        held = item.default
+        if not isinstance(held, DefaultToRead):  # which another module has read, or is to
             unit = _Unit(label, inside=self._shared.inside)
             problem = f"{label}: the DEFAULT is defined in terms of itself (X.680 3.8.61)"
             held = _DefaultToRead(self, unit, problem)
@@ -4414,7 +4446,7 @@ class Lowerer:
                 held.settle(unit.made)
 
             self._tried(unit, read)
-        return (held.unit.made if held.unit.done else held), True
+        return held
 
     def _hold_defaults_in(self, built: Asn1Type, value) -> None:
         """Have the DEFAULT of each component there that `value`, one of the type `built`, has components of: one it
@@ -4915,7 +4947,7 @@ def _is_dummy(node) -> bool:
     """Whether the type a tag is written over is a dummy reference, constrained or not."""
     while isinstance(node, ast.Constrained):
         node = node.inner
-    return isinstance(node, ast.DummyType)
+    return isinstance(node, ast.DummyType) or getattr(node, "dummy", False)
 
 
 def _with_its_table(node: ast.Constrained) -> ast.Constrained:

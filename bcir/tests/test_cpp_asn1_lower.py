@@ -564,6 +564,21 @@ def test_the_cpp_census_is_the_oracles_over_modules_that_need_one_another():
     assert seen.get("compiled", 0) >= 300 and seen.get("refused", 0) >= 300, seen
 
 
+def test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back():
+    """Types with instances of templates whose actuals lead back to them (`ActualGen`), in one module, and in two of which
+    each is the first."""
+    exe = _build()
+    if exe is None:
+        return
+    cases = []
+    for k, gen in enumerate(og.actual_modules(300, seed=47)):
+        order = random.Random(k).sample(list(gen.lines), len(gen.lines))
+        given = [asn1_corpus.Module("s", *each) for each in gen.two(order, named=k % 2 == 1)]
+        cases += [_single("M", gen.module(order)), (given, None), (given[::-1], None)]
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 300 and seen.get("refused", 0) >= 300, seen
+
+
 def test_the_cpp_census_misses_what_is_not_at_hand_where_the_oracle_does():
     """What needs a module that is not at hand (`asn1_x681_rules.NOT_AT_HAND`), its assignments in every order, and
     sets of modules without one that the others import from or only name: read without it, and refused for it."""

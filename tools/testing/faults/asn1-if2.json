@@ -171,8 +171,8 @@
    "label": "I2-19 automatic tagging is decided after COMPONENTS OF",
    "expects": "test_red_components_of_refusals",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        automatic = self._automatic_tags(nodes, label, of)\n        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n",
-   "new": "        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n        automatic = self._automatic_tags(nodes, label, of)\n"
+   "old": "        automatic = self._automatic_tags(nodes, label, of)\n        included = [item.type for item in _unbracketed(nodes) if isinstance(item, ast.ComponentsOf)]\n        if included:\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n",
+   "new": "        included = [item.type for item in _unbracketed(nodes) if isinstance(item, ast.ComponentsOf)]\n        if included:\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n        automatic = self._automatic_tags(nodes, label, of)\n"
   },
   {
    "label": "I2-20 COMPONENTS OF accepts a SET in a SEQUENCE",

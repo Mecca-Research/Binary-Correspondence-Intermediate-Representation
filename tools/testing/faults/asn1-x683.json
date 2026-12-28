@@ -24,7 +24,8 @@
   "bcir.tests.test_asn1_x683:test_the_worked_examples_mean_what_the_standard_says_of_them",
   "bcir.tests.test_asn1_x683:test_a_parameterized_abstract_syntax_has_a_type_once_it_has_its_actuals",
   "bcir.tests.test_asn1_x683:test_modules_say_one_thing_in_any_order",
-  "bcir.tests.test_asn1_x683:test_modules_that_are_none_are_refused_in_any_order"
+  "bcir.tests.test_asn1_x683:test_modules_that_are_none_are_refused_in_any_order",
+  "bcir.tests.test_asn1_x683:test_a_dummy_that_another_type_includes_is_tagged_as_one"
  ],
  "faults": [
   {
@@ -493,8 +494,8 @@
    "label": "PM-67 an actual tagged as the template's module says",
    "expects": "test_what_is_written_in_an_actual_is_tagged_as_its_module_says",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                tag = actual.tag and (*actual.tag[:2], owner._explicit(mode, built, node))\n",
-   "new": "                tag = actual.tag and (*actual.tag[:2], self._explicit(mode, built, node))\n"
+   "old": "            object.__setattr__(actual, \"payload\", unit.made)\n",
+   "new": "            object.__setattr__(actual, \"payload\", unit.made)\n            if actual.tag is not None:\n                explicit = self._explicit(None, unit.made, actual.written[0])\n                object.__setattr__(actual, \"tag\", (*actual.tag[:2], explicit))\n"
   },
   {
    "label": "PM-68 an actual nothing asks for never built",
@@ -803,6 +804,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "_key(actual if _told_by_its_text(element) else element)",
    "new": "_key(element)"
+  },
+  {
+   "label": "PM-112 a component of a dummy's type taken over from another module's template as any other",
+   "expects": "test_a_dummy_that_another_type_includes_is_tagged_as_one",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                dummy=_is_dummy(item.type),\n",
+   "new": "                dummy=False,\n"
+  },
+  {
+   "label": "PM-113 a dummy only where it is written",
+   "expects": "test_a_dummy_that_another_type_includes_is_tagged_as_one",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return isinstance(node, ast.DummyType) or getattr(node, \"dummy\", False)\n",
+   "new": "    return isinstance(node, ast.DummyType)\n"
   }
  ]
 }
