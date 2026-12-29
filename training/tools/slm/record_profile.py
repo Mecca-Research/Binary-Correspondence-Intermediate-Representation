@@ -33,6 +33,8 @@ from bcir.hosted.training.unicode_profiles import (
     SYRIAC,
     THAANA,
     NKO,
+    DEVANAGARI,
+    BENGALI,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

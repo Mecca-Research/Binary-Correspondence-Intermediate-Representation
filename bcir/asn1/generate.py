@@ -266,6 +266,7 @@ class _Gen:
                 return self.value(kind.resolved(), around, fixed, inner)
             finally:
                 self.depth -= 1
+        own = kind
         if inner is not None:
             kind = _under(kind, inner)
         if getattr(kind, "table_values", None) is not None:
@@ -277,21 +278,21 @@ class _Gen:
         if not isinstance(kind, (Sequence, Set, SequenceOf, SetOf, Choice, OpenType)):
             raise GenerationRefused(f"{type(kind).__name__}: no generator for this type")
         if _of_sizes(kind.constraint):
-            return self.built(kind, around, fixed or {}, ())
+            return self.built(kind, around, fixed or {}, (), own)
         ways = _ways(kind.constraint)
         self.rng.shuffle(ways)
         last = None
         for way in ways:
-            make = partial(self.built, kind, around, fixed or {}, way)
+            make = partial(self.built, kind, around, fixed or {}, way, own)
             try:
                 return self.constrained(kind, make)
             except GenerationRefused as exc:
                 last = exc
         raise last
 
-    def built(self, kind: Asn1Type, around: Enclosing | None, fixed: dict, way: tuple):
+    def built(self, kind: Asn1Type, around: Enclosing | None, fixed: dict, way: tuple, own):
         """A value of `kind`, a type whose values have parts, that is aimed at the elements of `way`, one of
-        the ways to meet its constraint."""
+        the ways to meet its constraint. `own` is the type without what an inner type constraint has on it."""
         try:
             for one in way:
                 if isinstance(one, _c.SingleValue):
@@ -302,7 +303,7 @@ class _Gen:
                 return self.collection(kind, around, way)
             if isinstance(kind, Choice):
                 return self.choice(kind, around, fixed, way)
-            return self.open_type(kind, around, way)
+            return self.open_type(kind, around, way, own)
         except GenerationRefused:
             self.vain += 1
             raise
@@ -968,13 +969,16 @@ class _Gen:
                 last = exc
         raise GenerationRefused(f"{kind.name}: no alternative has a value ({last})")
 
-    def open_type(self, kind: OpenType, around: Enclosing | None, way: tuple = ()):
+    def open_type(self, kind: OpenType, around: Enclosing | None, way: tuple, own: OpenType):
         table = kind.table
         named = _named_types(way)
+        # What an inner type constraint names is told to no codec: such a value is the octets of its encoding.
+        told = told_type(own, around) is not None
         if table is None:
             if not named:
                 return self.anything()
-            return self.rule.encode(named[0], self.value(named[0], None))
+            value = self.value(named[0], None)
+            return Contained(value) if told else self.rule.encode(named[0], value)
         rows = self.rows(kind, kind.name, around) if kind.governing else table.rows
         typed = [row for row in rows if _types(kind, row)]
         if not typed:
@@ -995,7 +999,7 @@ class _Gen:
         else:
             held = [one for one in (resolve(one).constraint for one in named) if one is not None]
             value = self.value(of, None, inner=_c.serial(held))
-        if told_type(kind, around) is not None:
+        if told:
             return Contained(value)
         # A simple table constraint tells no type, nor do rows that differ in it: then it is octets.
         return self.rule.encode(of, value)
@@ -1235,8 +1239,6 @@ def _of_sizes(constraint) -> bool:
         return all(_of_sizes(part) for part in constraint.parts)
     if isinstance(constraint, _c.Extensible):
         return _of_sizes(constraint.root) and _of_sizes(constraint.additions)
-    if isinstance(constraint, _c.Except):
-        return _of_sizes(constraint.base) and _of_sizes(constraint.excluded)
     return constraint is None or isinstance(constraint, _c.Size)
 
 

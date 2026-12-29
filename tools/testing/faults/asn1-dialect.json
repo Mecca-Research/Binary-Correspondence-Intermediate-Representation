@@ -1,0 +1,376 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_dialect:test_an_attribute_is_read_as_mlir_reads_it",
+  "bcir.tests.test_asn1_dialect:test_the_corpus_parses_into_a_nontrivial_set_of_modules",
+  "bcir.tests.test_asn1_dialect:test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+  "bcir.tests.test_asn1_dialect:test_a_module_of_any_names_is_read_as_it_was_written",
+  "bcir.tests.test_asn1_dialect:test_what_is_no_part_of_the_dialect_stands_between_the_modules",
+  "bcir.tests.test_asn1_dialect:test_the_parser_refuses_an_attribute_form_it_cannot_represent",
+  "bcir.tests.test_asn1_dialect:test_what_has_no_text_is_refused_and_not_written_as_another",
+  "bcir.tests.test_asn1_dialect:test_a_string_is_written_in_the_characters_that_print",
+  "bcir.tests.test_asn1_dialect:test_jer_to_mlir_to_jer_is_byte_identical",
+  "bcir.tests.test_asn1_dialect:test_a_region_without_operations_is_a_block",
+  "bcir.tests.test_asn1_dialect:test_the_two_rules_of_a_transcoding_keep_their_places"
+ ],
+ "faults": [
+  {
+   "label": "DL-1 a carriage return does not end a comment",
+   "expects": "test_an_attribute_is_read_as_mlir_reads_it",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_SPACE = re.compile(r\"(?:[ \\t\\r\\n]++|//[^\\r\\n]*+)*+\")",
+   "new": "_SPACE = re.compile(r\"(?:[ \\t\\r\\n]++|//[^\\n]*+)*+\")"
+  },
+  {
+   "label": "DL-2 a comment is no blank",
+   "expects": "test_the_corpus_parses_into_a_nontrivial_set_of_modules",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_SPACE = re.compile(r\"(?:[ \\t\\r\\n]++|//[^\\r\\n]*+)*+\")",
+   "new": "_SPACE = re.compile(r\"[ \\t\\r\\n]*+\")"
+  },
+  {
+   "label": "DL-3 a form feed is a blank",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_SPACE = re.compile(r\"(?:[ \\t\\r\\n]++|",
+   "new": "_SPACE = re.compile(r\"(?:[ \\t\\r\\n\\f\\v]++|"
+  },
+  {
+   "label": "DL-4 a string goes over the end of its line",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "\"((?:[^\"\\\\\\n\\v\\f]|\\\\(?:",
+   "new": "\"((?:[^\"\\\\]|\\\\(?:"
+  },
+  {
+   "label": "DL-5 an escape of one hexadecimal digit is read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "|\\\\(?:[\"\\\\nt]|[0-9A-Fa-f]{2}))*+)\"')",
+   "new": "|\\\\(?:[\"\\\\nt]|[0-9A-Fa-f]{1,2}))*+)\"')"
+  },
+  {
+   "label": "DL-6 a symbol with a hyphen stands without quotation marks",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_BARE = re.compile(r\"[A-Za-z_][A-Za-z0-9_$.]*\")",
+   "new": "_BARE = re.compile(r\"[A-Za-z_][A-Za-z0-9_$.-]*\")"
+  },
+  {
+   "label": "DL-7 a symbol that begins with a digit stands without quotation marks",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_BARE = re.compile(r\"[A-Za-z_][",
+   "new": "_BARE = re.compile(r\"[A-Za-z0-9_]["
+  },
+  {
+   "label": "DL-8 a symbol that begins with a dollar stands without quotation marks",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_BARE = re.compile(r\"[A-Za-z_][",
+   "new": "_BARE = re.compile(r\"[A-Za-z$_]["
+  },
+  {
+   "label": "DL-9 a block's label is not read",
+   "expects": "test_a_module_of_any_names_is_read_as_it_was_written",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        self.takes(_BLOCK)\n",
+   "new": ""
+  },
+  {
+   "label": "DL-10 a block's label is read wherever an operation is",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        match = self.takes(_OPERATION)\n        if not match:",
+   "new": "        self.takes(_BLOCK)\n        match = self.takes(_OPERATION)\n        if not match:"
+  },
+  {
+   "label": "DL-11 a name of a module in a string begins one",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_OUTSIDE = re.compile(rf'{_STRING.pattern}|//[^\\r\\n]*|\"|",
+   "new": "_OUTSIDE = re.compile(rf'(\\Z.)|//[^\\r\\n]*|(?!)|"
+  },
+  {
+   "label": "DL-12 a name of a module in a comment begins one",
+   "expects": "test_what_is_no_part_of_the_dialect_stands_between_the_modules",
+   "path": "bcir/asn1/dialect.py",
+   "old": "{_STRING.pattern}|//[^\\r\\n]*|\"|",
+   "new": "{_STRING.pattern}|\"|"
+  },
+  {
+   "label": "DL-13 an operation's name behind a letter begins one",
+   "expects": "test_what_is_no_part_of_the_dialect_stands_between_the_modules",
+   "path": "bcir/asn1/dialect.py",
+   "old": "(?<![\\w.$#!@-]){_OPERATION.pattern}",
+   "new": "{_OPERATION.pattern}"
+  },
+  {
+   "label": "DL-14 a symbol without a name is read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if not name:\n            raise Asn1Error(\"a symbol",
+   "new": "        if False:\n            raise Asn1Error(\"a symbol"
+  },
+  {
+   "label": "DL-15 the type behind an integer may be any",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            self.expect(\"i64\")\n        return value",
+   "new": "            self.takes(_WORD)\n        return value"
+  },
+  {
+   "label": "DL-16 an integer past an i64 is read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if not -(1 << 63) <= value < 1 << 63:\n            raise Asn1Error(f\"{text:.80} is no i64\")\n",
+   "new": ""
+  },
+  {
+   "label": "DL-17 the least i64 is refused",
+   "expects": "test_an_attribute_is_read_as_mlir_reads_it",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if not -(1 << 63) <= value < 1 << 63:\n            raise Asn1Error(f\"{text:.80} is no i64\")\n",
+   "new": "        if not -(1 << 63) < value < 1 << 63:\n            raise Asn1Error(f\"{text:.80} is no i64\")\n"
+  },
+  {
+   "label": "DL-18 a number of thousands of digits ends in Python's error",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        value = int(digits) if len(digits) < 20 else 1 << 64\n",
+   "new": "        value = int(digits)\n"
+  },
+  {
+   "label": "DL-19 the zeros before a number are counted as its digits",
+   "expects": "test_an_attribute_is_read_as_mlir_reads_it",
+   "path": "bcir/asn1/dialect.py",
+   "old": "digits = text.lstrip(\"-\").lstrip(\"0\") or \"0\"\n",
+   "new": "digits = text.lstrip(\"-\")\n"
+  },
+  {
+   "label": "DL-20 an array without its elements' type is read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        self.expect(\"<\")\n        self.expect(\"i64\")\n",
+   "new": "        self.expect(\"<\")\n        self.token(\"i64\")\n"
+  },
+  {
+   "label": "DL-21 an array without elements is refused",
+   "expects": "test_a_module_of_any_names_is_read_as_it_was_written",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if self.token(\">\"):\n            return ()\n",
+   "new": ""
+  },
+  {
+   "label": "DL-22 an array with a colon and no element is read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        while not out or self.token(\",\"):\n            match = self.takes(_INTEGER)\n            if not match:\n",
+   "new": "        while not out or self.token(\",\"):\n            match = self.takes(_INTEGER)\n            if not match and not out:\n                break\n            if not match:\n"
+  },
+  {
+   "label": "DL-23 a keyword that the dialect does not declare is read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if not match or match.group() not in KEYWORDS[which]:\n",
+   "new": "        if not match:\n"
+  },
+  {
+   "label": "DL-24 a keyword behind another enumeration's name is read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        self.expect(f\"#bcir.asn1_{which}<\")\n",
+   "new": "        self.token(\"#bcir.asn1_rules<\") or self.expect(\"#bcir.asn1_tagging<\")\n"
+  },
+  {
+   "label": "DL-25 a blank may stand before the keyword's bracket",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        self.expect(f\"#bcir.asn1_{which}<\")\n",
+   "new": "        self.expect(f\"#bcir.asn1_{which}\")\n        self.expect(\"<\")\n"
+  },
+  {
+   "label": "DL-26 attributes without a comma between them are read",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            if given:\n                self.expect(\",\")\n",
+   "new": "            if given:\n                self.token(\",\")\n"
+  },
+  {
+   "label": "DL-27 an attribute that the operation does not have is passed over",
+   "expects": "test_the_parser_refuses_an_attribute_form_it_cannot_represent",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            if name not in forms:\n                raise Asn1Error(f\"bcir.asn1.{what} has no attribute {name:.80}\", match.start())\n",
+   "new": "            if name not in forms:\n                self.expect(\"=\")\n                self.integer()\n                continue\n"
+  },
+  {
+   "label": "DL-28 the last of an attribute's values is taken",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            if name in given:\n                raise Asn1Error(f\"bcir.asn1.{what} has {name} twice\", match.start())\n",
+   "new": ""
+  },
+  {
+   "label": "DL-29 an attribute that the operation needs may be absent",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            if name not in given and not form.endswith(\"?\"):\n                raise Asn1Error(f\"bcir.asn1.{what} needs the attribute {name}\", self.at)\n",
+   "new": "            if name not in given and not form.endswith(\"?\"):\n                given[name] = \"\"\n"
+  },
+  {
+   "label": "DL-30 an operation that a module does not have is passed over",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            else:\n                raise Asn1Error(f\"bcir.asn1.{what:.80} is no operation of a module\", self.at)\n",
+   "new": "            else:\n                self.symbol()\n                self.attributes(\"encode\")\n"
+  },
+  {
+   "label": "DL-31 an operation in a type's body is read as a component",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            if what != \"component\":\n                raise Asn1Error(f\"bcir.asn1.{what:.80} is no component of a type\", self.at)\n",
+   "new": ""
+  },
+  {
+   "label": "DL-32 octets that are no UTF-8 are read as Latin-1",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        return octets.decode(\"utf-8\")\n    except UnicodeError:",
+   "new": "        return octets.decode(\"utf-8\" if octets.isascii() else \"latin-1\")\n    except UnicodeError:"
+  },
+  {
+   "label": "DL-33 a string that does not end begins nothing",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if found == '\"':\n            raise Asn1Error(\"a string that does not end\", match.start())\n",
+   "new": "        if found == '\"':\n            continue\n"
+  },
+  {
+   "label": "DL-34 MLIR's generic form is passed over",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            if text[_SPACE.match(text, at).end()] == \"(\":\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "DL-35 an operation outside of a module is passed over",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if match.group(2) != \"module\":\n            raise Asn1Error(f\"{found:.80} outside of a bcir.asn1.module\", match.start())\n",
+   "new": "        if match.group(2) != \"module\":\n            continue\n"
+  },
+  {
+   "label": "DL-36 a string with a surrogate ends in Python's error",
+   "expects": "test_what_has_no_text_is_refused_and_not_written_as_another",
+   "path": "bcir/asn1/dialect.py",
+   "old": "    except UnicodeEncodeError:\n        raise Asn1Error(f\"a string with a surrogate",
+   "new": "    except KeyError:\n        raise Asn1Error(f\"a string with a surrogate"
+  },
+  {
+   "label": "DL-37 a quotation mark is written as it is",
+   "expects": "test_an_attribute_is_read_as_mlir_reads_it",
+   "path": "bcir/asn1/dialect.py",
+   "old": "    if chr(octet) in '\"\\\\'\n",
+   "new": "    if chr(octet) in \"\\\\\"\n"
+  },
+  {
+   "label": "DL-38 the octet 7F is written as it is",
+   "expects": "test_a_string_is_written_in_the_characters_that_print",
+   "path": "bcir/asn1/dialect.py",
+   "old": "    if 32 <= octet < 127\n",
+   "new": "    if 32 <= octet < 128\n"
+  },
+  {
+   "label": "DL-39 a keyword of no enumeration is written",
+   "expects": "test_what_has_no_text_is_refused_and_not_written_as_another",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if value in KEYWORDS[form]:\n",
+   "new": "        if isinstance(value, str):\n"
+  },
+  {
+   "label": "DL-40 a symbol without a name is written",
+   "expects": "test_what_has_no_text_is_refused_and_not_written_as_another",
+   "path": "bcir/asn1/dialect.py",
+   "old": "    elif form == \"symbol\" and isinstance(value, str) and value:\n",
+   "new": "    elif form == \"symbol\" and isinstance(value, str):\n"
+  },
+  {
+   "label": "DL-41 an integer past an i64 is written",
+   "expects": "test_what_has_no_text_is_refused_and_not_written_as_another",
+   "path": "bcir/asn1/dialect.py",
+   "old": "    elif form == \"integer\" and type(value) is int and -(1 << 63) <= value < 1 << 63:\n",
+   "new": "    elif form == \"integer\" and type(value) is int:\n"
+  },
+  {
+   "label": "DL-42 a truth value is written as an integer",
+   "expects": "test_what_has_no_text_is_refused_and_not_written_as_another",
+   "path": "bcir/asn1/dialect.py",
+   "old": "    elif form == \"integer\" and type(value) is int and -(1 << 63)",
+   "new": "    elif form == \"integer\" and isinstance(value, int) and -(1 << 63)"
+  },
+  {
+   "label": "DL-43 an array without elements is written with a colon",
+   "expects": "test_a_module_of_any_names_is_read_as_it_was_written",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        return f\"array<i64: {', '.join(arcs)}>\" if arcs else \"array<i64>\"\n",
+   "new": "        return f\"array<i64: {', '.join(arcs)}>\"\n"
+  },
+  {
+   "label": "DL-44 an attribute that is needed and has no value is left out",
+   "expects": "test_what_has_no_text_is_refused_and_not_written_as_another",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        elif value is not None or not form.endswith(\"?\"):\n",
+   "new": "        elif value is not None:\n"
+  },
+  {
+   "label": "DL-45 a flag that is not set is written",
+   "expects": "test_jer_to_mlir_to_jer_is_byte_identical",
+   "path": "bcir/asn1/dialect.py",
+   "old": "            parts += [name] if value else []\n",
+   "new": "            parts += [name]\n"
+  },
+  {
+   "label": "DL-46 an empty module is written as a region without a block",
+   "expects": "test_a_region_without_operations_is_a_block",
+   "path": "bcir/asn1/dialect.py",
+   "old": "    if not module.types and not module.operations:\n        lines.append(\"^bb0:\")  # the one block that the operation's region has to have\n",
+   "new": ""
+  },
+  {
+   "label": "DL-47 an operation of another name is written",
+   "expects": "test_what_has_no_text_is_refused_and_not_written_as_another",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        if operation.op not in (\"encode\", \"decode\", \"transcode\", \"projection\"):\n            raise Asn1Error(f\"no bcir.asn1 operation is named {value_shown(operation.op)}\")\n",
+   "new": "        if operation.op not in (\"encode\", \"decode\", \"transcode\", \"projection\"):\n            continue\n"
+  },
+  {
+   "label": "DL-48 transcode's rules change their places",
+   "expects": "test_the_two_rules_of_a_transcoding_keep_their_places",
+   "path": "bcir/asn1/dialect.py",
+   "old": "_FIELDS = {\"from\": \"from_rules\", \"to\": \"to_rules\"}",
+   "new": "_FIELDS = {\"from\": \"to_rules\", \"to\": \"from_rules\"}"
+  },
+  {
+   "label": "DL-49 a refusal shows the whole of an unknown attribute's name",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "has no attribute {name:.80}\"",
+   "new": "has no attribute {name}\""
+  },
+  {
+   "label": "DL-50 a refusal shows the whole of a number",
+   "expects": "test_what_the_subset_does_not_have_is_refused_wherever_it_stands",
+   "path": "bcir/asn1/dialect.py",
+   "old": "{text:.80} is no i64",
+   "new": "{text} is no i64"
+  },
+  {
+   "label": "DL-51 the zeros before a number are given to Python with it",
+   "expects": "test_an_attribute_is_read_as_mlir_reads_it",
+   "path": "bcir/asn1/dialect.py",
+   "old": "        value = int(digits) if len(digits) < 20 else 1 << 64\n",
+   "new": "        value = int(text.lstrip(\"-\")) if len(digits) < 20 else 1 << 64\n"
+  }
+ ]
+}

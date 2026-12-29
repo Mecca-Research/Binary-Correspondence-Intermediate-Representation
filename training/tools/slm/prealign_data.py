@@ -149,7 +149,7 @@ def rtl_pairs(rows, source, script):
     marks = sample(script, "Mn")
     latin = sample("Latn", "Ll")
     if len(letters) < 26 or len(marks) < 10 or len(latin) < 26:
-        raise ValueError("insufficient RTL examples")
+        raise ValueError("insufficient uncased examples")
 
     def split(bases, signs, distractors):
         result = []
@@ -168,7 +168,7 @@ def rtl_pairs(rows, source, script):
     fit = split(letters[:20], marks[:8], latin[:20])
     held = split(letters[20:26], marks[8:10], latin[20:26])
     if {i for p in fit for i in p.ids} & {i for p in held for i in p.ids}:
-        raise ValueError("held-out RTL scalar contamination")
+        raise ValueError("held-out scalar contamination")
     if any([p.route for p in part] != [1, 1, 0, 0] * n for part, n in ((fit, 20), (held, 6))):
         raise ValueError("unexpected uncased script labels")
     return fit, held
@@ -208,6 +208,16 @@ RTL_PINS = {
         "bb08537174cf4801d2e129a3b8d1666781c373cc6bba9df1cec225387a1905ed",
         "3b55aef7f65fac1274aa1dac8f2104c3ccab786395e81af377ddea7f327cdf33",
     ),
+    "Deva": Pins(
+        "1a2acd1a6e4512198ceb90ba9963aad426fb77fa9aa6713be21d90d5b63a1eb4",
+        "30ba493174789a660013ed856525cf930f9f62793c4044281feb0c68d31016d7",
+        "c7a323cd98ce93f272c8d76652f0ab840873059f5bd363f3bd145ab48ec3034b",
+    ),
+    "Beng": Pins(
+        "63534bf82f69ab02dddd18805d559c1cb424897aaf331f6eeb5bdc9faab651f4",
+        "93a8d8ee8b91bd96062ccbeb79a5f9c821e77e5008b5f7583f809100898577b4",
+        "4623157ca5f817ee7c5292a80f0c1629d13f23976fa57bfcd2f233122671dafd",
+    ),
 }
 
 
@@ -218,5 +228,5 @@ def rtl_inputs(rows, source, script, profile):
     targets = [asdict(p) for p in fit + held]
     pins = Pins(profile.digest, sha256_text(canonical_json(targets)), primary_digest(features))
     if pins != RTL_PINS[script] or source.profile != profile.spec.profile:
-        raise ValueError("RTL pre-alignment input drift")
+        raise ValueError("uncased pre-alignment input drift")
     return features, fit, held

@@ -31,7 +31,7 @@
   "bcir.tests.test_asn1_x682_codecs:test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out",
   "bcir.tests.test_asn1_x682_codecs:test_a_value_that_is_none_of_its_type_is_refused_in_the_encoders_own_words",
   "bcir.tests.test_asn1_x682_codecs:test_what_is_told_in_a_list_is_read_beside_what_is_not",
-  "bcir.tests.test_asn1_x682_codecs:test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types",
+  "bcir.tests.test_asn1_x682_codecs:test_an_alternative_that_a_text_rule_does_not_know_is_handed_on_among_open_types",
   "bcir.tests.test_asn1_x682_codecs:test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads",
   "bcir.tests.test_asn1_x682_values:test_a_generated_value_leaves_out_a_default_that_nothing_tells_the_type_of",
   "bcir.tests.test_asn1_subtypes:test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
@@ -40,7 +40,8 @@
   "bcir.tests.test_asn1_x682_values:test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
   "bcir.tests.test_asn1_x682_values:test_a_value_selects_by_what_it_is_wherever_it_stands",
   "bcir.tests.test_asn1_x682_values:test_a_key_is_put_into_its_one_form_once_however_many_values_it_is_held_against",
-  "bcir.tests.test_asn1_x682_values:test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form"
+  "bcir.tests.test_asn1_x682_values:test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form",
+  "bcir.tests.test_asn1_x682_codecs:test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is"
  ],
  "faults": [
   {
@@ -75,22 +76,22 @@
    "label": "TV-5 an object without its type stops the reader",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "    types = [row[column] for row in rows if column in row]\n",
-   "new": "    types = [row[column] for row in rows]\n"
+   "old": "            if column in row:\n                said = (getattr(row, each, {}).get(column) for each in (\"names\", \"notations\"))\n                way = Told(row[column], *said)\n                ways.setdefault((id(way.type), *way[1:]), way)\n",
+   "new": "            said = (getattr(row, each, {}).get(column) for each in (\"names\", \"notations\"))\n            way = Told(row[column], *said)\n            ways.setdefault((id(way.type), *way[1:]), way)\n"
   },
   {
    "label": "TV-6 the first of several types where rows do not agree",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "    if not types or any(t is not types[0] and t != types[0] for t in types):\n",
-   "new": "    if not types:\n"
+   "old": "        return ways if all(self.is_one(way.type, ways[0].type) for way in ways) else ()\n",
+   "new": "        return ways[:1]\n"
   },
   {
    "label": "TV-7 rows with one type written twice tell none",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "any(t is not types[0] and t != types[0] for t in types)",
-   "new": "any(t is not types[0] for t in types)"
+   "old": "        return one is other or asked_once(self.__dict__.setdefault(\"_one\", {}), one, other)\n",
+   "new": "        return one is other\n"
   },
   {
    "label": "TV-8 an open type read as if all its components were beside it",
@@ -234,7 +235,7 @@
   },
   {
    "label": "TV-28 a text in a string held to its rule without the types told",
-   "expects": "test_encoded_by_names_the_rules_whatever_the_string_is_encoded_with",
+   "expects": "test_a_text_in_a_string_is_held_to_its_rule_once_its_types_are_told",
    "path": "bcir/asn1/schema.py",
    "old": "    hold(_beside(kind, given, around, own, kind.name))\n",
    "new": "    hold(given)\n"
@@ -446,15 +447,15 @@
    "label": "TV-58 the checker holds an open type to an extensible set's rows",
    "expects": "test_a_value_is_held_to_the_rows_its_related_components_select",
    "path": "bcir/asn1/admit.py",
-   "old": "        elif not rows or not kind.table.complete(kind.governing_fields):\n",
-   "new": "        elif not rows:\n"
+   "old": "            if not rows or not kind.table.complete(kind.governing_fields):\n",
+   "new": "            if not rows:\n"
   },
   {
    "label": "TV-59 the checker keeps one verdict for the same octets in two places",
    "expects": "test_octets_that_may_be_of_several_types_are_tried_once_as_each",
    "path": "bcir/asn1/admit.py",
-   "old": "        key = (id(kind), self.rule, bytes(value), *map(id, rows if kind.governing else ()))\n",
-   "new": "        key = (id(kind), self.rule, bytes(value))\n"
+   "old": "        key = (id(kind), self.rule, whole, *map(id, rows if kind.governing else ()))\n",
+   "new": "        key = (id(kind), self.rule, whole)\n"
   },
   {
    "label": "TV-60 the checker asks each of several types anew at every depth",
@@ -572,7 +573,7 @@
    "label": "TV-76 GSER reads a string's text without what is around the string",
    "expects": "test_what_a_type_holds_is_asked_anew_once_a_type_that_it_names_is_there",
    "path": "bcir/asn1/gser.py",
-   "old": "        return schema.from_contents(kind, lambda of, _references: _read(value, of, depth + 1))\n",
+   "old": "        return schema.from_contents(kind, lambda of, _ways: _read(value, of, depth + 1, held=True))\n",
    "new": "        return value\n"
   },
   {
@@ -607,8 +608,8 @@
    "label": "TV-81 an encoder takes the octets of an open type without a table for its DEFAULT",
    "expects": "test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out",
    "path": "bcir/asn1/schema.py",
-   "old": "        return value if isinstance(value, Placed) else Placed(value, None, rule)\n",
-   "new": "        if isinstance(value, Placed) or not _levels(kind).waits:\n            return value\n        return Placed(value, None, rule)\n"
+   "old": "        return _placed(value, rule, _said(kind))\n",
+   "new": "        return _placed(value, rule, _said(kind)) if _levels(kind).waits else value\n"
   },
   {
    "label": "TV-82 the checker takes octets that a peer sent for a DEFAULT that nothing tells the type of",
@@ -661,7 +662,7 @@
   },
   {
    "label": "TV-89 an alternative that XER does not know has no type to follow",
-   "expects": "test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types",
+   "expects": "test_an_alternative_that_a_text_rule_does_not_know_is_handed_on_among_open_types",
    "path": "bcir/asn1/schema.py",
    "old": "        alt = _named(kind.alternatives, value[0])\n        if alt is not None:\n            return value[0], as_contained(",
    "new": "        alt = _named(kind.alternatives, value[0])\n        if True:\n            return value[0], as_contained("
@@ -756,6 +757,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "_cells_shared(known, cells, _told_apart(built))\n",
    "new": "_cells_shared(known, cells, True)\n"
+  },
+  {
+   "label": "TV-103 a CHOICE that is an open type begins with no tag to a decoder",
+   "expects": "test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(kind, Choice) and not kind.tags:\n            each = _shown_tags(comp).each\n",
+   "new": "        if False:\n            each = _shown_tags(comp).each\n"
+  },
+  {
+   "label": "TV-104 an alternative that is alone asked for its place among others",
+   "expects": "test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if len(root) > 1 and not isinstance(kind, Sequence):\n",
+   "new": "    if not isinstance(kind, Sequence):\n"
   }
  ]
 }

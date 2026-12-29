@@ -137,7 +137,7 @@ def vendored_header(source: dict) -> str:
 
 _FOOTER = re.compile(r"^\S.*\[Page \d+\]\s*$")  # "Hoffman & Schaad    Informational    [Page 24]"
 #: "RFC 5911    New ASN.1 for CMS and S/MIME    June 2010"
-_HEADER = re.compile(r"^RFC \d+\s{2,}.*\S\s*$")
+_HEADER = re.compile(r"^RFC [0-9]+\s{2,}\S")
 _DEFINITIONS = re.compile(r"\bDEFINITIONS\b")
 _HEAD_TAIL = re.compile(r"[\sA-Z]*::=\s*BEGIN\b")  # [tag default] [EXTENSIBILITY IMPLIED] ::= BEGIN
 _END = re.compile(r"^\s*END\s*(--.*)?$")
@@ -314,7 +314,7 @@ class _Shapes:
         out = ""
         for element in _constraints.elements(constraint):
             if isinstance(element, _constraints.OfType) and element.type is not None:
-                out += f"<{self._sub(element.type)}>"
+                out += f"<{_said(element.reference)}{self._sub(element.type)}>"
             elif isinstance(element, _constraints.FromObjects):
                 out += self._among(element.column, element.extensible)
         return out

@@ -1,4 +1,4 @@
-"""UC-9 cumulative RTL catalogs. Keep scalar identity, source bytes and display order separate."""
+"""UC-9 cumulative catalogs for uncased scripts. Keep scalar identity, source bytes and display order separate."""
 
 from collections import Counter
 
@@ -10,7 +10,7 @@ from unicode import generation as g, repertoire_checks as checks, verified_searc
 from unicode.lookup_checks import refuse, require
 
 
-def _stage(directory, spec, metrics, differential, order, samples, policies):
+def check_uncased_catalog(directory, spec, metrics, differential, order, samples, policies):
     controls = rp.REPERTOIRES[: rp.REPERTOIRES.index(spec)]
     source, snap, by_cp, prior, stats = checks.catalog(directory, spec, controls)
     norm, primary, zero, cells, product, manifest, size = metrics
@@ -19,7 +19,8 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
         count=spec.count,
         decompositions=norm,
         cyrillic=True,
-        arabic=spec in (rp.ARABIC, rp.SYRIAC, rp.THAANA, rp.NKO),
+        arabic=rp.ARABIC in (*controls, spec),
+        devanagari=rp.DEVANAGARI in (*controls, spec),
     )
     order(snap.catalog, list(by_cp.values()), source.collator, primaries=primary, ignorables=zero)
     require(
@@ -36,6 +37,8 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
         rp.SYRIAC: ("Syrc", {"Syrc": 88}),
         rp.THAANA: ("Thaa", {"Thaa": 50}),
         rp.NKO: ("Nkoo", {"Nkoo": 62}),
+        rp.DEVANAGARI: ("Deva", {"Deva": 164, "Zyyy": 2, "Zinh": 4}),
+        rp.BENGALI: ("Beng", {"Beng": 96}),
     }[spec]
     require(Counter(by_cp[cp]["script"] for cp in added) == expected, "block and script coverage")
     selected = relational.resolve_selection(snap.catalog, ["script=" + script])
@@ -80,7 +83,7 @@ def _stage(directory, spec, metrics, differential, order, samples, policies):
 
 
 def hebrew(directory, differential, order):
-    source, snap, rows, _ = _stage(
+    source, snap, rows, _ = check_uncased_catalog(
         directory,
         rp.HEBREW,
         (3926, 1765, 251, 3220, 9225, 96638, 470277),
@@ -114,7 +117,7 @@ def hebrew(directory, differential, order):
     checks.reject_relabel(directory, snap, rp.GEORGIAN)
 
 
-def _pages(directory, snap, tail):
+def check_pages(directory, snap, tail):
     der = g.wire.der
     raw = (directory / snap.generation_id / "data" / g.wire.FILE).read_bytes()
     pages = der.MODULE.decode(der.PAGES, raw)
@@ -132,7 +135,7 @@ def _pages(directory, snap, tail):
 
 
 def arabic(directory, differential, order):
-    source, snap, rows, _ = _stage(
+    source, snap, rows, _ = check_uncased_catalog(
         directory,
         rp.ARABIC,
         (5710, 2103, 408, 3772, 11291, 120892, 676448),
@@ -168,12 +171,12 @@ def arabic(directory, differential, order):
         "Arabic compatibility mappings",
     )
     refuse(source.security.check_identifier, "ب1١")
-    _pages(directory, snap, 969)
+    check_pages(directory, snap, 969)
     checks.reject_relabel(directory, snap, rp.HEBREW)
 
 
 def syriac(directory, differential, order):
-    source, snap, rows, _ = _stage(
+    source, snap, rows, _ = check_uncased_catalog(
         directory,
         rp.SYRIAC,
         (5710, 2155, 437, 3849, 11691, 124100, 686662),
@@ -233,12 +236,12 @@ def syriac(directory, differential, order):
         and tuple(rp.raw_alignment(marked)) == (((0, 2),), ((4, 6),), ((2, 4),), ((6, 8),)),
         "visual and NFC origins",
     )
-    _pages(directory, snap, 1057)
+    check_pages(directory, snap, 1057)
     checks.reject_relabel(directory, snap, rp.ARABIC)
 
 
 def thaana(directory, differential, order):
-    source, snap, rows, segmenter = _stage(
+    source, snap, rows, segmenter = check_uncased_catalog(
         directory,
         rp.THAANA,
         (5710, 2205, 437, 3891, 11970, 125635, 692229),
@@ -324,14 +327,14 @@ def thaana(directory, differential, order):
     )
     for bad in ("\u07a6ހ", "ހa", "ހ1١", "ހ\u200dހ"):
         refuse(source.idna.to_ascii, bad + ".mv", options, verify_dns_length=True)
-    _pages(directory, snap, 1107)
+    check_pages(directory, snap, 1107)
     checks.reject_relabel(directory, snap, rp.SYRIAC)
 
 
 def nko(directory, differential, order):
     marked = "ߞ\u07eb\u07f2ߏ"
     canonical = "ߞ\u07f2\u07ebߏ"
-    source, snap, rows, segmenter = _stage(
+    source, snap, rows, segmenter = check_uncased_catalog(
         directory,
         rp.NKO,
         (5710, 2243, 448, 3961, 12251, 127327, 699064),
@@ -436,5 +439,5 @@ def nko(directory, differential, order):
         )
     for bad in ("\u07ebߞ", "ߞa", "ߞ1١", "ߞ\u200dߊ", "߁\u200cߊ"):
         refuse(source.idna.to_ascii, bad, options, verify_dns_length=True)
-    _pages(directory, snap, 1169)
+    check_pages(directory, snap, 1169)
     checks.reject_relabel(directory, snap, rp.THAANA)

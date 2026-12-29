@@ -102,9 +102,9 @@
   {
    "label": "SA13 the smallest size is an addition's where the root has one",
    "expects": "test_a_version_reads_the_named_bits_that_another_sends",
-   "path": "bcir/asn1/constraints.py",
-   "old": "    for low, high in size_ranges(constraint):\n        if high is None or high >= count:\n",
-   "new": "    for low, high in sorted(size_ranges(constraint), key=lambda run: run[0]):\n        if high is None or high >= count:\n"
+   "path": "bcir/asn1/schema.py",
+   "old": "    return widened_bits(short, size_carrying(size_ranges(kind.constraint), short.bit_length))\n",
+   "new": "    runs = tuple(sorted(size_ranges(kind.constraint), key=lambda run: run[0]))\n    return widened_bits(short, size_carrying(runs, short.bit_length))\n"
   },
   {
    "label": "SA14 the C writes as many 0 bits as the caller has",

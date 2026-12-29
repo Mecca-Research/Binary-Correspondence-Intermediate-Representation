@@ -73,8 +73,8 @@
    "label": "PV-9 the open type of an EXTERNAL written in XER as the digits of its octets",
    "expects": "test_the_text_rails_write_the_type_their_standard_names",
    "path": "bcir/asn1/xer.py",
-   "old": "        if opts.rules is XerRules.CANONICAL or kind is SINGLE_ASN1_TYPE:\n",
-   "new": "        if opts.rules is XerRules.CANONICAL:\n"
+   "old": "    elif not basic or kind is SINGLE_ASN1_TYPE:\n",
+   "new": "    elif not basic:\n"
   },
   {
    "label": "PV-10 the open type of an EXTERNAL read in XER from digits",

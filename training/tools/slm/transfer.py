@@ -160,8 +160,43 @@ NKO = ("ߞ߲߫ߏ", "ߒߞߏ", "ߡߊ߬ߟߌ", "ߓߡߊߞߐ", "ߞߊ߲", "ߞߺߊ", "ߛ
 NKO_DIGITS = str.maketrans("0123456789", "߀߁߂߃߄߅߆߇߈߉")
 
 
+# Each pair has the same UTF-8 length for the shuffled control. Keep
+# the original spelling in the capture and query its canonical equivalent.
+DEVANAGARI = (
+    ("क़िला", "क़िला"),
+    ("उड़ान", "उड़ान"),
+    ("फ़रीदाबाद", "फ़रीदाबाद"),
+    ("ऱ", "ऱ"),
+    ("क्षेत्र", "क्षेत्र"),
+    ("दिल्ली", "दिल्ली"),
+    ("शक्ति", "शक्ति"),
+    ("क़्ष", "क़्ष"),
+)
+DEVANAGARI_DIGITS = str.maketrans("0123456789", "०१२३४५६७८९")
+
+
+# Each source and query pair normalizes to the same label. The original
+# captures exercise both directions of O/AU composition and all three
+# excluded nukta letters, followed by a reordered virama and nukta.
+BENGALI = (
+    ("কোদাল", "কোদাল"),
+    ("নৌকা", "নৌকা"),
+    ("পড়া", "পড়া"),
+    ("আষাঢ়", "আষাঢ়"),
+    ("সময়", "সময়"),
+    ("ক়্ষ", "ক়্ষ"),
+    ("ক্ষোভ", "ক্ষোভ"),
+    ("চৌকি", "চৌকি"),
+)
+BENGALI_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Bengali":
+        return label.translate(BENGALI_DIGITS)
+    if language == "Devanagari":
+        return label.translate(DEVANAGARI_DIGITS)
     return label.translate(NKO_DIGITS) if language == "NKo" else label
 
 
@@ -204,6 +239,12 @@ def _fields(language, i):
     if language == "NKo":
         key = NKO[i // 2] + suffix
         return key, key.replace("߲߫", "߲߫"), "ߓߏߟߏ߲", "ߘߎ߰", ("ߕߟߋ", "ߞߊߙߏ")
+    if language == "Devanagari":
+        name, prompt = DEVANAGARI[i // 2]
+        return name + suffix, prompt + suffix, "नगर", "जिला", ("सूर्य", "चन्द्र")
+    if language == "Bengali":
+        name, prompt = BENGALI[i // 2]
+        return name + suffix, prompt + suffix, "শহর", "জেলা", ("সূর্য", "চাঁদ")
     raise ValueError("unknown transfer panel")
 
 

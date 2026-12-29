@@ -41,6 +41,8 @@ import base64
 import binascii
 import re
 
+from bcir.refusals import read_number
+
 from . import jsontext
 from .jsontext import JsonError, Number
 from .model import (
@@ -86,7 +88,7 @@ def _members(obj, allowed: tuple, required: tuple, where: str) -> dict:
 def _small(v, where: str, lo: int = 0, hi: int = (1 << 31) - 1) -> int:
     if not isinstance(v, Number) or not re.fullmatch(r"-?(?:0|[1-9][0-9]*)", v.text):
         raise ContractError(f"{where}: an integer literal is expected (no fraction, no exponent)")
-    n = int(v.text)
+    n = read_number(v.text, ContractError, f"{where}: ")
     if not lo <= n <= hi:
         raise ContractError(f"{where}: {n} is outside {lo}..{hi}")
     return n
@@ -97,7 +99,7 @@ def _decimal(v, where: str) -> int:
         raise ContractError(
             f"{where}: a decimal integer string is expected (no '+', no leading zero, no '-0')"
         )
-    return int(v)
+    return read_number(v, ContractError, f"{where}: ")
 
 
 def _bool(v, where: str) -> bool:
@@ -283,7 +285,7 @@ def _to_json(c: Contract, t, v):
     if isinstance(t, Record):
         return {f.name: _to_json(c, f.type, v[f.name]) for f in t.fields if f.name in v}
     if isinstance(t, Choice):
-        alt = next(f for f in t.alternatives if f.name == v[0])
+        alt = t.named(v[0])
         return {alt.name: _to_json(c, alt.type, v[1])}
     raise ContractError(f"no value form for {type(t).__name__}")
 
@@ -347,7 +349,7 @@ def _from_json(c: Contract, t, j, path: str, depth: int):
         if not isinstance(j, dict) or len(j) != 1:
             raise ContractError(f"{path}: a choice is an object of exactly one member")
         ((name, x),) = j.items()
-        alt = next((f for f in t.alternatives if f.name == name), None)
+        alt = t.named(name)
         if alt is None:
             raise ContractError(f"{path}: {name!r} is no alternative of the choice")
         return (name, _from_json(c, alt.type, x, f"{path}.{name}", depth + 1))

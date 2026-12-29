@@ -2017,7 +2017,7 @@ class Lowerer:
             held = self._contents(constraint, where, None)
             contained, encoded_by = held["contains"], held["encoded_by"]
             called = ("", "") if contained is None else self._told(constraint.contained)
-            return _constraints.Containing(contained, *called, encoded_by)
+            return _constraints.Containing(contained, *called, encoded_by=encoded_by)
         read = self._read_constraints(kind, [constraint], where)[0]
         whole = _constraints.serial([getattr(kind, "constraint", None), read])
         characters = _characters_of(kind)
@@ -2131,7 +2131,8 @@ class Lowerer:
         name, node = reference.name, self._contained_type(reference, label)
         target = self._type(node, f"{label}.contained")
         if isinstance(built, OpenType):
-            return [_constraints.OfType(target, *self._told(node))]
+            written = _reference_itself(node), self._notation(node, label)
+            return [_constraints.OfType(target, *self._told(node), *written)]
         if pdv_name(built) is not None:
             raise Asn1SemanticError(
                 f"{label}: contained subtype {name} constrains {built.name}, which takes none (X.680 51.1)"
@@ -2328,8 +2329,8 @@ class Lowerer:
         known = known or made.name
         fields = {f.name: f for f in made.fields}
         if len(fields) < len(made.fields):
-            names = [f.name for f in made.fields]
-            twice = next(name for name in names if names.count(name) > 1)
+            seen: set = set()
+            twice = next(f.name for f in made.fields if f.name in seen or seen.add(f.name))
             raise Asn1SemanticError(f"class {made.name} has two fields {twice} (X.681 9.13)")
         syntax = grouped(made.with_syntax)
         cls = _Class(made.name, fields, syntax, self, identity, self._shared.whose)

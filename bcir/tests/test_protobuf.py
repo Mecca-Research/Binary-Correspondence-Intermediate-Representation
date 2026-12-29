@@ -25,6 +25,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import random
 import subprocess
@@ -310,6 +311,19 @@ message M {
 enum Open { OPEN_ZERO = 0; OPEN_ONE = 1; }
 enum Closed { option features.enum_type = CLOSED; CLOSED_ZERO = 0; CLOSED_ONE = 1; CLOSED_TWO = 2; }
 """
+
+
+def test_a_default_past_every_double_is_infinite():
+    """As `strtod` has it, by which `protoc` reads a number that is no integer of 64 bits."""
+    digits = "9" * 400
+    for text, value in ((digits, math.inf), ("1e400", math.inf), ("9" * 30, 1e30)):
+        for sign, expected in (("", value), ("-", -value)):
+            for kind in ("float", "double"):
+                pool = P.Pool().add(
+                    "a.proto",
+                    f'syntax = "proto2"; message M {{ optional {kind} d = 1 [default = {sign}{text}]; }}',
+                )
+                assert pool.message("M").by_name["d"].default == expected, (sign, text[:9], kind)
 
 
 def test_si03_presence_and_defaults():

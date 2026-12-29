@@ -1846,16 +1846,27 @@ static int oer_fixed_word(emit_ctx *c, const uint8_t *data, size_t n, unsigned w
   return 1;
 }
 
-/* 14.1 / 27.2: the single length a SIZE constraint fixes. A RANGE is not enough -- only an
+/* 14.1 / 27.2: whether a SIZE constraint fixes a single length. A RANGE is not enough -- only an
  * exact length lets a decoder find the end of the field without a determinant. */
-static int oer_fixed_size(const emit_ctx *c, const bcir_emit_node *node, uint64_t *out) {
+static int oer_fixed_size(const emit_ctx *c, const bcir_emit_node *node) {
   const bcir_emit_constraint *k;
   if (node->constraint < 0) return 0;
   k = &c->plan->constraints[node->constraint];
   if (!k->size_low.present || !k->size_high.present) return 0;
   if (k->size_low.negative || k->size_high.negative) return 0;
-  if (k->size_low.magnitude != k->size_high.magnitude) return 0;
-  *out = k->size_low.magnitude;
+  return k->size_low.magnitude == k->size_high.magnitude;
+}
+
+/* X.696 8.2.8: a string of `count` octets or characters inside the range of sizes that its OER encoding is shaped by
+ * -- emit.py's `_oer_hold_size`, as oer.py's `_size_held`: what no decoder of the type reads is not written. */
+static int oer_hold_size(emit_ctx *c, const bcir_emit_node *node, uint64_t count) {
+  const bcir_emit_constraint *k;
+  if (node->constraint < 0) return 1;
+  k = &c->plan->constraints[node->constraint];
+  if (k->size_low.present && !k->size_low.negative && count < k->size_low.magnitude)
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  if (k->size_high.present && (k->size_high.negative || count > k->size_high.magnitude))
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
   return 1;
 }
 
@@ -1989,15 +2000,15 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           break; /* 15: no octets at all */
         case BCIR_EMIT_OCTETSTRING: /* 14 */
         case BCIR_EMIT_STRING: {    /* 27 */
-          uint64_t fixed = 0;
-          int has_fixed = oer_fixed_size(c, node_p, &fixed);
+          /* OER does not see the SIZE of another character string (8.2.2 h). Every repertoire that
+           * `oer_known_multiplier` admits is single-octet, so the stream's octet count IS the
+           * character count 27.2 is about. */
+          const int sized =
+              node_p->kind == BCIR_EMIT_OCTETSTRING || oer_known_multiplier(node_p->universal);
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-          /* 14.1 and 27.2 drop the length determinant when the size is pinned to one value.
-           * Every repertoire `oer_known_multiplier` admits is single-octet, so the stream's
-           * octet count IS the character count 27.2 is about. */
-          if (has_fixed && (node_p->kind == BCIR_EMIT_OCTETSTRING ||
-                            oer_known_multiplier(node_p->universal))) {
-            if ((uint64_t)count != fixed) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          if (sized && !oer_hold_size(c, node_p, count)) return 0;
+          /* 14.1 and 27.2 drop the length determinant when the size is pinned to one value. */
+          if (sized && oer_fixed_size(c, node_p)) {
             put_bytes(c, data, count);
             break;
           }

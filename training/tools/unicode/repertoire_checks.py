@@ -174,6 +174,23 @@ def boundaries(samples):
     return engine
 
 
+def conjunct_pairs(segmenter, consonants, virama):
+    """Check GB9c and word boundaries for every pair at every UTF-8 split."""
+    letters = sorted(consonants)
+    for left in letters:
+        for right in letters:
+            raw = (chr(left) + virama + chr(right)).encode()
+            for i in range(len(raw) + 1):
+                chunks = (raw[:i], raw[i:])
+                require(
+                    list(segmenter.utf8_boundaries(chunks, kind="grapheme"))
+                    == [(0, 0), (3, len(raw))]
+                    and list(segmenter.utf8_boundaries(chunks, kind="word"))
+                    == [(0, 0), (3, len(raw))],
+                    "GB9c or word split",
+                )
+
+
 def reject_relabel(directory, snap, other):
     refuse(g.open_generation, directory, expected_digest=other.generation)
     data = directory / snap.generation_id / "data"

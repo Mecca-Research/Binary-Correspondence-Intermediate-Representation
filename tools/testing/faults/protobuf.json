@@ -14,7 +14,8 @@
   "bcir.tests.test_protobuf:test_the_conformance_suite_passes_over_the_declared_subset",
   "bcir.tests.test_protobuf:test_the_encoding_guides_examples",
   "bcir.tests.test_protobuf:test_the_language_refuses_what_the_specifications_refuse",
-  "bcir.tests.test_protobuf:test_the_reference_varint_rules"
+  "bcir.tests.test_protobuf:test_the_reference_varint_rules",
+  "bcir.tests.test_protobuf:test_a_default_past_every_double_is_infinite"
  ],
  "faults": [
   {
@@ -152,7 +153,7 @@
   },
   {
    "label": "PB-C8 a map entry with an unknown closed value kept",
-   "old": "            if value not in self.pool.enums[vf.type_name].values.values():\n",
+   "old": "            if not self.pool.enums[vf.type_name].has(value):\n",
    "new": "            if False:\n",
    "expects": "test_si03_enums_open_and_closed",
    "path": "bcir/formats/protobuf.py"
@@ -330,6 +331,13 @@
    "old": "    for number in sorted(v.fields):\n",
    "new": "    for number in v.fields:\n",
    "expects": "test_si03_unknown_fields_wire_types_and_packing",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C28 a default below every double read as positive infinity",
+   "old": "                return math.inf if v > 0 else -math.inf\n",
+   "new": "                return math.inf\n",
+   "expects": "test_a_default_past_every_double_is_infinite",
    "path": "bcir/formats/protobuf.py"
   }
  ]

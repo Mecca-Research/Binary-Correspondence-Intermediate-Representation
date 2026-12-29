@@ -57,22 +57,22 @@
    "label": "XE-773 a SET in the order of the text (X.690 9.3)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "        parts.sort(key=_place)\n",
-   "new": "        pass\n"
+   "old": "        order = sorted(range(len(parts)), key=lambda i: _place(parts[i], children[i]))\n",
+   "new": "        order = range(len(parts))\n"
   },
   {
    "label": "XE-774 an untagged CHOICE by the greatest tag in it (X.690 9.3)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "    return min(((int(tag.cls), tag.number) for tag in comp.expected_tags()), default=(0, 0))\n",
-   "new": "    return max(((int(tag.cls), tag.number) for tag in comp.expected_tags()), default=(0, 0))\n"
+   "old": "    return min((int(tag.cls), tag.number) for tag in tags)\n",
+   "new": "    return max((int(tag.cls), tag.number) for tag in tags)\n"
   },
   {
    "label": "XE-775 an open type alone in its SET without a place (X.690 9.3, X.681 14.2)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": " for tag in comp.expected_tags()), default=(0, 0))\n",
-   "new": " for tag in comp.expected_tags()))\n"
+   "old": "    tags = (child.tag, *(comp.expected_tags() if comp else ()))\n",
+   "new": "    tags = comp.expected_tags() if comp else (child.tag,)\n"
   },
   {
    "label": "XE-776 a SET OF in the order of DER's encodings (X.690 11.6)",
@@ -92,15 +92,15 @@
    "label": "XE-778 an open type that nothing tells, in lengths of DER (X.690 9.1)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "            hold_lengths(tlv)\n            _of_no_type(tlv)\n",
-   "new": "            _of_no_type(tlv)\n"
+   "old": "    hold_lengths(tlv)\n    _of_no_type(tlv)\n    return tlv\n",
+   "new": "    _of_no_type(tlv)\n    return tlv\n"
   },
   {
    "label": "XE-779 an open type that nothing tells, with a string in parts (X.690 9.2)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "            hold_lengths(tlv)\n            _of_no_type(tlv)\n",
-   "new": "            hold_lengths(tlv)\n"
+   "old": "    hold_lengths(tlv)\n    _of_no_type(tlv)\n    return tlv\n",
+   "new": "    hold_lengths(tlv)\n    return tlv\n"
   },
   {
    "label": "XE-780 lengths of any form read (X.690 9.1)",
@@ -120,7 +120,7 @@
    "label": "XE-782 a SET in any order read (X.690 9.3)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "        if last is not None and place < last:\n",
+   "old": "        if place < last:\n",
    "new": "        if False:\n"
   },
   {
@@ -131,11 +131,11 @@
    "new": "            if False:\n"
   },
   {
-   "label": "XE-784 a component read as one before the last",
+   "label": "XE-784 an addition of a later version taken for a component behind it (X.680 25.7)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "            at = found + 1\n",
-   "new": "            pass\n"
+   "old": "        if at == added:\n",
+   "new": "        if False:\n"
   },
   {
    "label": "XE-785 a string in an addition of a later version, in any parts (X.690 9.2)",
@@ -176,8 +176,8 @@
    "label": "XE-790 clause 11 not held to by what reads (X.690 11.1)",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "strictness=Strictness.DER))\n",
-   "new": "strictness=Strictness.BER))\n"
+   "old": "strictness=Strictness.DER), later)\n",
+   "new": "strictness=Strictness.BER), later)\n"
   },
   {
    "label": "XE-791 a component that the type does not have left out by CER",
@@ -211,8 +211,8 @@
    "label": "XE-795 an alternative that there is not",
    "expects": "test_the_canonical_rules_of_x690_clause_9",
    "path": "bcir/asn1/cer.py",
-   "old": "        if alt is None:\n            raise Asn1Error(f\"{kind.name}: {chosen!r} is not an alternative\")\n",
-   "new": "        if alt is None:\n            return Tlv(_OCTETS, b\"\")\n"
+   "old": "            if alt is None:\n                raise Asn1Error(f\"{kind.name}: {value_shown(chosen)} is not an alternative\")\n",
+   "new": "            if alt is None:\n                return Tlv(_OCTETS, b\"\")\n"
   },
   {
    "label": "XE-796 the type's own tags left around a string that is put in parts (X.690 9.2)",
@@ -465,6 +465,97 @@
    "path": "bcir/asn1/schema.py",
    "old": "        out = {name: value[name] for name in unknown_components(flat, value)}\n",
    "new": "        out = {}\n"
+  },
+  {
+   "label": "XE-1020 an alternative of a later version in the octets of DER, and so called (X.680 6)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "        return Later(\"CER\", value[0].key), later[id(kind), value[1]]\n",
+   "new": "        return value\n"
+  },
+  {
+   "label": "XE-1021 its octets those of DER",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "            later[id(kind), encode_tlv(plain)] = octets(tlv)\n",
+   "new": "            later[id(kind), encode_tlv(plain)] = encode_tlv(plain)\n"
+  },
+  {
+   "label": "XE-1022 a CHOICE within one not asked for it (X.680 29.3)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "        if alt is None and not kind.extensible:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XE-1023 one of another syntax, or of this version, sent on (X.680 6)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "            hold_later(kind, chosen, \"CER\", Tag, tags_named(kind))\n",
+   "new": ""
+  },
+  {
+   "label": "XE-1024 one sent on under another tag",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "            if Tag(tlv.tag.cls, tlv.tag.number) != chosen.key:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "XE-1025 one with the tag of another alternative here (X.680 52.7)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "            hold_place(kind, alt, inner, tlv.tag)\n",
+   "new": ""
+  },
+  {
+   "label": "XE-1026 one with the tag of another component here (X.680 52.7)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "        hold_place(kind, comp, value[comp.name], child.tag)\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-1027 an alternative's name that is no string looked up by CER",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "            alt = kind.named().get(chosen) if isinstance(chosen, str) else None\n",
+   "new": "            alt = kind.named().get(chosen)\n"
+  },
+  {
+   "label": "XE-1028 an addition of a later version anywhere in a SET (X.690 9.3)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "        if place < last:\n",
+   "new": "        if found and place < last:\n"
+  },
+  {
+   "label": "XE-1029 a CHOICE that a later version adds to in the place that this version gives it (X.690 9.3)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "        if found and not _added_to(found):\n",
+   "new": "        if found:\n"
+  },
+  {
+   "label": "XE-1030 an addition of a later version in the place of its tag, where it may be a CHOICE (X.690 9.3)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "        if found and not _added_to(found):\n",
+   "new": "        if not (found and _added_to(found)):\n"
+  },
+  {
+   "label": "XE-1031 a tag that no component of a SEQUENCE names not that of its CHOICE (X.680 25.7)",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": " and _is_in_place(kind, flat[at], given[index].tag):\n",
+   "new": " and _matches_any(given[index], flat[at]):\n"
+  },
+  {
+   "label": "XE-1032 the same of a SET",
+   "expects": "test_the_canonical_rules_of_x690_clause_9",
+   "path": "bcir/asn1/cer.py",
+   "old": "        found = next((comp for comp in flat if _is_in_place(kind, comp, child.tag)), None)\n",
+   "new": "        found = next((comp for comp in flat if _matches_any(child, comp)), None)\n"
   }
  ]
 }

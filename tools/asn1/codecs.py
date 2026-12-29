@@ -24,6 +24,10 @@ type that has a value:
   indefinite, and each spelling that a reader of BASIC-PER has for the same value (`bcir.asn1.per` lists them,
   `bcir.tests.asn1_per_sender` writes them, within open types too), is read as that value; and by the decoder
   of the canonical form it is refused, or left in its open type as octets, as on the oracle.
+- **The next version.** Of a protocol with one alternative and one item more in each type that has an extension
+  marker, a value is read and sent on by the oracle of this version, and is the same value to the next one, less
+  the components that this one does not know (X.680 6, 7.1). The C reads the same octets as the oracle does, or
+  says that they are past what it has a value for.
 
 What is not held: a type whose table has no row to take a value from. What an OCTET STRING contains (X.682 11)
 is octets to the C, and its type is held on its own.
@@ -50,15 +54,18 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from bcir.asn1 import cgen, schema, tool  # noqa: E402
-from bcir.asn1.admit import violations  # noqa: E402
+from bcir.asn1 import cgen, tool  # noqa: E402
+from bcir.asn1.admit import canonical, violations  # noqa: E402
 from bcir.asn1.generate import GenerationRefused, random_value  # noqa: E402
 from bcir.asn1.length import encode_length  # noqa: E402
-from bcir.asn1.schema import Contained, as_contained, as_octets  # noqa: E402
+from bcir.asn1.schema import RESOLVED_SUFFIX, Contained, as_contained, as_octets  # noqa: E402
 from bcir.asn1.tags import Asn1Error, encode_tag  # noqa: E402
 from bcir.asn1.tlv import decode_one  # noqa: E402
+from bcir.frontends.asn1 import Asn1SemanticError, Asn1SyntaxError  # noqa: E402
 from bcir.frontends.asn1 import corpus as C  # noqa: E402
+from bcir.tests.asn1_c_codecs import OF_LATER, has_later  # noqa: E402
 from bcir.tests.asn1_per_sender import BEYOND, LEFT, Sender  # noqa: E402
+from bcir.tests.asn1_random_schemas import known, later_version  # noqa: E402
 
 #: Each protocol by its source in the corpus, and the encoding rule that its specification names: BASIC-PER,
 #: aligned or unaligned, or BER.
@@ -98,8 +105,6 @@ _MINUTES = 30  # what one compile, or one run of the C, may take before it is a 
 #: Statuses of the generated C: octets that end inside a value, octets that spell none, a value that the
 #: encoder has no octets for, and what no C value carries.
 _TRUNC, _MALFORMED, _VALUE, _LIMIT = 2, 3, 4, 5
-#: What `admit` says of an enumerator that a later version may add, which every decoder reads.
-_LATER = "is in neither its root or additions"
 
 
 @dataclasses.dataclass
@@ -115,6 +120,8 @@ class Row:
     damaged: int = 0
     read: int = 0
     respelled: int = 0
+    relayed: int = 0
+    later: int = 0
     source: int = 0
     seconds: float = 0.0
     no_value: list = dataclasses.field(default_factory=list)
@@ -124,12 +131,24 @@ class Row:
         return (
             f"{self.name} {self.rule}: {self.types} types, {self.values} values in {self.octets} octets, "
             f"{self.opened} open types read as values, {self.respelled} spelled in another way, "
-            f"{self.damaged} damaged ({self.read} read), {self.source >> 10} KB of C, {self.seconds:.0f} s; "
+            f"{self.damaged} damaged ({self.read} read), {self.relayed} of the next version ({self.later} with an "
+            f"alternative or an item of it), {self.source >> 10} KB of C, {self.seconds:.0f} s; "
             f"no value: {', '.join(self.no_value) or 0}; findings: {len(self.findings)}"
         )
 
 
 # --- a value as the C model has it --------------------------------------------------------------------------------
+
+
+def _in_c(value):
+    """`value`, as the oracle has read it, without the value of each open type that has a `Later` in it: C has no value
+    for what a later version added, and has the octets that came for such an open type."""
+    if isinstance(value, dict):
+        made = {name: _in_c(part) for name, part in value.items()}
+        return {n: p for n, p in made.items() if not (n.endswith(RESOLVED_SUFFIX) and has_later(p))}
+    if isinstance(value, (list, tuple)):
+        return type(value)(map(_in_c, value))
+    return value
 
 
 def _parts(k, value):
@@ -142,7 +161,7 @@ def _parts(k, value):
             held = value[m.name]
             if m.keys:
                 typed = held.value if isinstance(held, Contained) else None
-                typed = value.get(m.name + schema.RESOLVED_SUFFIX, typed)
+                typed = value.get(m.name + RESOLVED_SUFFIX, typed)
                 yield m, typed
                 of = _contained(m, value) if typed is not None else None
                 if of is not None:
@@ -182,8 +201,8 @@ def _typed(k, value):
     if k.kind == "seq":
         held = {m.name: _typed(m.kind, value[m.name]) for m in k.members if m.name in value}
         for m in k.members:
-            if m.keys and m.name + schema.RESOLVED_SUFFIX in value:
-                inner, of = value[m.name + schema.RESOLVED_SUFFIX], _contained(m, value)
+            if m.keys and m.name + RESOLVED_SUFFIX in value:
+                inner, of = value[m.name + RESOLVED_SUFFIX], _contained(m, value)
                 if of is not None:
                     inner = (
                         _typed(of, {"value": inner})["value"] if of.wrapper else _typed(of, inner)
@@ -419,17 +438,23 @@ def _oracle(model, root: str, data: bytes, reading: str) -> str:
     canonical form as the oracle does, or `ERR`, with the status where it is known.
 
     The generated decoders hold each value to the constraints of its type, which the oracle's X.690 decoders
-    leave to `admit`: there its word is asked as well. Two things that the oracle reads are past what C
-    reads: a number that its C type does not hold, and in DER, where no value of this version has one, an
-    addition of a later version. And BER and BASIC-PER are read where the canonical form has no octets, for a
-    time in another syntax, or in BER for what is no DER in an open type: the encoder refuses what was read."""
+    leave to `admit`: there its word is asked as well. Three things that the oracle reads are past what C
+    reads: a number that its C type does not hold; an alternative of a later version, or its item where that has no
+    number; and in DER, where no value of this version has one, an addition of a later version. And BER and
+    BASIC-PER are read where the canonical form has no octets, for a time in another syntax, or in BER for what is no
+    DER in an open type: the encoder refuses what was read."""
     kind, c, writes = model.types[root], model.root_type(root), _WRITES.get(reading, reading)
     try:
         value = tool.decode(kind, data, reading)
     except Asn1Error:
         return "ERR"
-    if writes == "der" and any(_LATER not in found for found in violations(kind, value)):
-        return "ERR"
+    if writes == "der":
+        for found in violations(kind, value):
+            if not any(words in found for words in OF_LATER):
+                return "ERR"
+    value = _in_c(value)
+    if has_later(value):  # which is malformed for DER's C where its tag is told from a component's
+        return "ERR" if writes == "der" else f"ERR {_LIMIT}"
     held = {"value": value} if c.wrapper else value
     if not _fits(c, held):
         return f"ERR {_LIMIT}"
@@ -445,9 +470,9 @@ def _oracle(model, root: str, data: bytes, reading: str) -> str:
 
 class _Questions:
     """What the C is asked, line by line, and what it is to answer: over `seeds` values of each root, and
-    `damaged` copies of each value's octets."""
+    `damaged` copies of each value's octets, and as many values of each in its next version, `later`."""
 
-    def __init__(self, row: Row, model, seeds: int, damaged: int, damage) -> None:
+    def __init__(self, row: Row, model, seeds: int, damaged: int, damage, later) -> None:
         self.row, self.model, self.damage = row, model, damage
         self.rule, self.writes = row.rule, _WRITES[row.rule]
         self.writer = cgen.ValueWriter(model, self.writes)
@@ -463,6 +488,10 @@ class _Questions:
                     row.no_value.append(root)
                     break
                 self._value(at, root, seed, value, rng, damaged)
+            if later is not None and root not in later:
+                row.findings.append(f"{root}: the next version has no such type")
+            for seed in range(seeds if later is not None and root in later else 0):
+                self._relayed(at, root, seed, later[root])
 
     def _ask(self, line: str, root: str, what: str, answer: str) -> None:
         self.lines.append(line)
@@ -503,6 +532,32 @@ class _Questions:
                 asked = f"seed {seed}: {how} {op.strip()} {data.hex()[:120]}"
                 self._ask(f"{op}{at} {data.hex() or '-'}", root, asked, answer)
 
+    def _relayed(self, at: int, root: str, seed: int, theirs) -> None:
+        """A value of `theirs`, the next version of `root`, read and sent on by this one."""
+        row, ours, rule = self.row, self.model.types[root], tool.carrier(self.rule)
+        sends = "der" if self.rule == "ber" else self.rule
+        try:
+            value = random_value(theirs, seed, octets=None)
+        except GenerationRefused:
+            return
+        octets = tool.encode(theirs, value, self.writes)
+        row.relayed += 1
+        try:
+            got = tool.decode(ours, octets, self.rule)
+            sent = tool.encode(ours, as_contained(ours, got, rule), sends)
+            have = canonical(theirs, tool.decode(theirs, sent, sends), tool.carrier(sends))
+        except Asn1Error as exc:
+            row.findings.append(f"{root}: seed {seed}: of the next version, not sent on: {exc}")
+            return
+        found = violations(ours, got, rule)
+        row.later += any(words in one for one in found for words in OF_LATER)
+        if have != canonical(theirs, known(ours, value)):
+            said = "of the next version, sent on as another value"
+            row.findings.append(f"{root}: seed {seed}: {said}")
+        asked = f"seed {seed}: of the next version d {octets.hex()[:120]}"
+        answer = _oracle(self.model, root, octets, self.rule)
+        self._ask(f"d {at} {octets.hex() or '-'}", root, asked, answer)
+
     def _respelled(self, kind, value, want: bytes, rng) -> bytes:
         """`value` as a peer may write it."""
         if self.rule == "ber":
@@ -533,7 +588,9 @@ class _Questions:
         return True
 
 
-def _held(row: Row, types: dict, cc: str, seeds: int, damaged: int, flags, damage, tamper) -> None:
+def _held(
+    row: Row, types: dict, cc: str, seeds: int, damaged: int, flags, damage, tamper, later
+) -> None:
     roots = []
     for root in types:
         try:
@@ -547,7 +604,7 @@ def _held(row: Row, types: dict, cc: str, seeds: int, damaged: int, flags, damag
         types, roots, rules=[_WRITES[row.rule]], prefix="t_", wide=True, basic=basic
     )
     row.types, row.source = len(roots), len(source.source)
-    asked = _Questions(row, model, seeds, damaged, damage)
+    asked = _Questions(row, model, seeds, damaged, damage, later)
     if not asked.lines:
         return  # which is a finding: nothing is held
     program = _driver(model, source, row.rule, roots, "".join(asked.writer.decls), asked.values)
@@ -591,16 +648,18 @@ def check(
     seeds: int = 2,
     damaged: int = 4,
     flags: tuple = (),
+    later: dict | None = None,
     damage=_damage,
     tamper=lambda text: text,
 ) -> Row:
     """The codecs of `types` for `rule`, `ber`, `baper` or `buper`, held to the oracle: `seeds` values of each
-    type, and `damaged` copies of each value's octets. For the tests of this check itself, `damage` says what a
-    copy is, and `tamper` changes the generated C."""
+    type, and `damaged` copies of each value's octets, and `seeds` values of each type in its next version, by its
+    name in `later`. For the tests of this check itself, `damage` says what a copy is, and `tamper` changes the
+    generated C."""
     started = time.monotonic()
     row = Row(name, rule)
     try:
-        _held(row, types, cc, seeds, damaged, flags, damage, tamper)
+        _held(row, types, cc, seeds, damaged, flags, damage, tamper, later)
     except (Asn1Error, OSError, subprocess.TimeoutExpired) as exc:
         row.findings.append(f"not held to the end: {type(exc).__name__}: {str(exc)[:1500]}")
     if not row.findings and not (row.values and row.damaged):
@@ -611,12 +670,33 @@ def check(
 
 # --- the protocols of the corpus ------------------------------------------------------------------------------------
 
+#: The types of each protocol, and those of its next version, by their names.
 _LOWERED: dict[str, dict] = {}
+_NEXT: dict[str, dict] = {}
+
+
+def _in_its_next(module: C.Module) -> C.Module:
+    """`module` in its next version, or as it is where the front end does not read it, as the census says."""
+    try:
+        return dataclasses.replace(module, text=later_version(module.text))
+    except (Asn1SyntaxError, Asn1SemanticError):
+        return module
+
+
+def _lower(modules: list[C.Module], order: list[str], into: dict[str, dict]) -> None:
+    """Into `into` every type of those of `modules` that compile, by its protocol and its name."""
+    lowered: dict = {}
+    C.census(modules, order, lowered)
+    for key, module in lowered.items():
+        protocol, name = key.split("/", 1)
+        for root, kind in module.module.types.items():
+            of = into.setdefault(protocol, {})
+            of[root if root not in of else f"{name}.{root}"] = kind
 
 
 def lower(directory: str) -> None:
-    """Every type of each protocol's modules that compile, out of the corpus's sources in `directory`, for
-    `_one`: once in a process, and a process that is forked has them."""
+    """Every type of each protocol's modules that compile, out of the corpus's sources in `directory`, in this
+    version and in the next, for `_one`: once in a process, and a process that is forked has them."""
     if _LOWERED:
         return
     manifest = C.load_manifest()
@@ -625,17 +705,13 @@ def lower(directory: str) -> None:
         if source["id"] in PROTOCOLS:
             with open(os.path.join(directory, C.source_file(source)), "rb") as fh:
                 modules += C.extract_source(source, fh.read())
-    lowered: dict = {}
-    C.census(modules, [s["id"] for s in manifest["sources"]], lowered)
-    for key, module in lowered.items():
-        protocol, name = key.split("/", 1)
-        for root, kind in module.module.types.items():
-            of = _LOWERED.setdefault(protocol, {})
-            of[root if root not in of else f"{name}.{root}"] = kind
+    order = [source["id"] for source in manifest["sources"]]
+    _lower(modules, order, _LOWERED)
+    _lower([_in_its_next(module) for module in modules], order, _NEXT)
 
 
 def _one(name: str, how: dict) -> Row:
-    return check(name, _LOWERED.get(name, {}), PROTOCOLS[name], **how)
+    return check(name, _LOWERED.get(name, {}), PROTOCOLS[name], later=_NEXT.get(name, {}), **how)
 
 
 def _count(text: str) -> int:

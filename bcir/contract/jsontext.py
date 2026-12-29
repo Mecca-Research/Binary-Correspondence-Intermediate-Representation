@@ -19,11 +19,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from bcir.refusals import MAX_DIGITS, Refusal
+
 MAX_DEPTH = 64
 MAX_BYTES = 1 << 22
 
 
-class JsonError(ValueError):
+class JsonError(Refusal, ValueError):
     """JSON text refused."""
 
 
@@ -36,6 +38,7 @@ _WS = re.compile(r"[ \t\n\r]*")
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 _PLAIN = re.compile(r'[^"\\\x00-\x1f]*')
 _ESC = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 def read(data) -> object:
@@ -48,6 +51,9 @@ def read(data) -> object:
             raise JsonError(f"octet {exc.start}: not UTF-8 (RFC 8259 §8.1)") from None
     if len(data) > MAX_BYTES:
         raise JsonError(f"{len(data)} characters: past {MAX_BYTES}")
+    lone = _SURROGATE.search(data)
+    if lone:
+        raise JsonError(f"offset {lone.start()}: a lone surrogate has no UTF-8 (RFC 8259 §8.1)")
     return _Reader(data).document()
 
 
@@ -235,7 +241,12 @@ def write(value) -> str:
         elif isinstance(v, str):
             out.append(_str(v))
         elif isinstance(v, int):
-            out.append(str(v))
+            try:
+                out.append(str(v))
+            except ValueError:
+                raise JsonError(
+                    f"a number of more than {MAX_DIGITS} digits is not written"
+                ) from None
         elif isinstance(v, list):
             out.append("[")
             work.append(_Raw("]"))
@@ -249,6 +260,8 @@ def write(value) -> str:
             items = list(v.items())
             for k in range(len(items) - 1, -1, -1):
                 name, x = items[k]
+                if not isinstance(name, str):
+                    raise JsonError(f"the name of a member is a string, not {type(name).__name__}")
                 work.append(x)
                 work.append(_Raw(_str(name) + ":"))
                 if k:

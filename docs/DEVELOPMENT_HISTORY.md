@@ -289,6 +289,255 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-4, IF-7: X.692 has a codec made of its own text, which writes and reads** (`bcir/asn1/ecn_{notation,
+  defined,generated,structure,spec,plan,codec,builtin,mappings,transforms}.py`, `cer.py`, `ecn_bcir.py`; `test_asn1_x692.py`,
+  `_bits`, `_random` and `_sets` beside it, `test_asn1_ecn_checksum.py`).
+  - The rail of before writes what a set of encoding objects says and reads nothing, and has of the notation what its own
+    modules needed. This one was made from the Recommendation of 02/2021, clause after clause: the notation of clauses 7 to 20
+    with Annexes A to C, the structures that types and renames clauses generate (11, 15), the properties of 21 to 23 and 25,
+    the options of 17.7, the value mappings of 19, the transforms of 24 both ways, and the seven built-in sets, for which CER
+    is written and read as well (X.690 9). LangRef §17.4 says what a value is there, what it costs, and what is refused.
+    The other rail stays until the packet codecs, the generated C and R25 have moved.
+  - **How it is held.** Each clause has rows: a specification, values, and their bits worked out by hand; bits that no encoder
+    writes and a decoder takes; and what is refused, in which words. Specifications are drawn at random, with a peer that
+    works the bits out from the clauses by itself. Each built-in set is held to the rails of X.690 and X.691, as one and part
+    by part. And every encoding is read again with a bit turned over, cut short, and longer.
+  - **BCIR's checksum** has the form that the tables of ACPI and SMBIOS have, the octet that makes all of them sum to zero,
+    beside RFC 1071's and CRC-32. This codec sets and checks all three.
+  - **Where it met what the other rails had learned meanwhile.** An open type's type is told by a type constraint too (X.680
+    51.6), and each way in which it is told may have an encoding of its own (X.692 13.2.10.2). PER, DER and CER keep what a
+    later version added, within a specification as without one. CER orders a SET, and holds one to its order, where there is a
+    component that this version does not know (X.690 9.3). Octets of BER whose type a constraint told stood as they were in an
+    open type of PER within a specification: wrong bits, and no error. They are the value's encoding by PER now. And the
+    encoder of DER refuses a CHOICE given by a name that is no text, where it had failed with Python's own error.
+  - **Faults.** `asn1-x692.json`, `asn1-x692-codec.json`, `asn1-x692-sets.json` and `asn1-ecn-checksum.json`, all RED.
+- **2026-12-29 — IF-4: a generated file asks gcc nothing of its layout** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`). gcc 13
+  looks for `-Wmisleading-indentation`, which `-Wall` has, in time that grows with the square of a file's lines. The 55,830
+  lines for one protocol of 3GPP took it 32.8 s, and 13.3 s without; the largest of them took it over half an hour, and clang
+  four minutes. The file turns that one warning off, for gcc alone: clang still looks. `cgen-3gpp.json` has two rows on it.
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
+  GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
+  - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the
+    element of XER, or the text of the value in JER and GSER, which the rule that read it writes again (X.680 6). XER
+    had given such a part as two plain strings that no encoder took, and JER and GSER had refused it. An encoder holds
+    what it is given to one element, one JSON value or one GSER value.
+  - A value that a text rule has read holds DER's octets of an open type and of what a string contains, and DER has none
+    of a part that XER, JER or GSER had no type for. There it holds the value itself, `Contained`, and the rule writes
+    it again. XER had refused that. It is as an encoder takes it, without the `.resolved` beside each part of it: with
+    that a value would hold what is in n open types, one in another, 2^n times. BASIC-XER writes as digits the open type
+    in which DER read such a part (X.693 8.5), and so does `transcode`; whatever else would take it to another syntax is
+    refused by name.
+  - Nothing names the alternative of JER's UNWRAPPED choice. One value of each JSON kind can be of an alternative here,
+    in a later version too (X.697 19.2.2), and an object is told by its members' names where 19.2.3 has it so.
+  - JER's descriptor says of an ENUMERATED whether a later version may add to it (its version is 4), for the peer that
+    has nothing else reads what one adds.
+  - The two peers, written from the clauses alone, relay such parts over random types in two versions and refuse what is
+    near to one as the rails do. pycrate 0.8.1 reads each JER text of the rows by the earlier version and writes it
+    again, but for an item, and OTP 25 reads the items. GSER has the rows and the grammar of RFC 3641 alone.
+  - **Faults.** `asn1-later.json` (LV53 to LV99), `asn1-x697.json` (JR-142 to JR-148), `asn1-x697-plan.json` (JP-43,
+    JP-44), and those that were anchored anew, all RED. XR-160 and XR-161 of `asn1-x693.json` were of the refusal, and
+    went with it. Every row of the other tables on these rails was looked at too. No test failed for five of them
+    (IF4-A1 and IF4-A3 of `if4.json`, MD-3 of `asn1-one-message.json`, TV-60 of `asn1-x682-values.json`, OE-3 of
+    `asn1-x696.json`), and one, PR-18 of `asn1-proportion.json`, failed by a name that the code does not have. The tests
+    have the values that show the first four, the other two are written anew, and all six are RED.
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by PER, OER and
+  BER** (`bcir/asn1/{schema,per,oer,admit}.py`; `test_asn1_later_versions.py`, `tools/asn1/codecs.py`).
+  - X.680 6 lets no decoder signal an error at an alternative or an item of a later version, and lets a relay send it on
+    in the transfer syntax that it came in, so that one that does not know it loses nothing between two that do (7.1).
+    The oracle refused such a value. It has a `schema.Later` in it now: what tells the addition in the encoding, and of
+    an alternative the octets that it came in. What a canonical rule had, the basic one of its variant writes too, and
+    not the other way about. DER writes what BER had, for it holds that to what the octets show.
+  - In BER a tag that no component has is that of the one untagged CHOICE there which a later version may add to. X.680
+    25.6, 25.7, 25.15, 27.3, 29.3 and 52.7 leave it no other place, and an encoder writes none where a reader would take
+    it for another component. A type is asked for that where a tag has no name here and nowhere else, because the front
+    end writes values beside types that it has not read yet.
+  - The octets of the tests are worked by hand, and pycrate and Erlang/OTP have the same of them. Over random types in
+    two versions, and over the 24 protocols of 3GPP that the generated C is held to, each with one part more wherever a
+    type may have one, a value of the later version comes back as it was sent. Of the protocols these are 43,284 values,
+    3,918 of them with an alternative or an item that this version has no name for.
+  - `as_contained` and `transcode` ended in an AttributeError at such an alternative beside strings that contain values,
+    which XER had one for already.
+  - CMS took whoever was not named by issuer and serial number for one named by a key identifier. A signer or a
+    recipient that a later version names is not found.
+  - The generated C has no value for one, and its answer stays `E_LIMIT`.
+  - **Faults.** `asn1-later.json` (52), `asn1-codecs.json` (TC36 to TC45), `cms.json` (CM-17, CM-18, CE-4), and those that
+    were anchored anew, all RED.
+- **2026-12-28 — IF-4: an open type that is all of an untagged CHOICE is read where the CHOICE is**
+  (`bcir/asn1/schema.py`; `test_asn1_x682_codecs.py`).
+  - An untagged open type may be the one alternative of a CHOICE (X.681 14.2 b), and as a component such a CHOICE begins
+    with any tag. The decoders of DER and BER found none for it and refused what the encoder had written, as
+    `3006020101020105` of `SEQUENCE { a INTEGER, b CHOICE { x K.&T } }`. PER refused the type, since it asked for the
+    place among the tags of an alternative that is alone.
+  - **Faults.** `asn1-x682-values.json` (TV-103, TV-104), all RED.
+- **2026-12-28 — IF-4: BASIC-PER writes again what it has read beside an addition that is absent**
+  (`bcir/asn1/schema.py`; `test_asn1_per_basic.py`, `test_asn1_oer.py`).
+  - Where a mandatory addition is absent, so are those after it, and with that of a version bracket the bracket (X.680
+    25.13, 25.15). A decoder gives those of them that have a DEFAULT that value all the same. BASIC-PER, whose sender may
+    write a DEFAULT, wrote them as if they were there. `{a 5, m {}}` of `SEQUENCE { a INTEGER, ..., [[ i INTEGER,
+    m SET OF INTEGER DEFAULT {} ]] }`, which it reads from `008280`, was refused with "missing component 'i'", and
+    without the bracket it became `808281404000`, an encoding of no version.
+  - `additions_violation` names each of them to the encoder now, whether it has the DEFAULT itself or an equal value.
+  - Row BK7 of `asn1-ext.json` found nothing any more since CXER leaves such a member out (`e7519541`): what its test
+    read back had none. The test has a value with one now, for each encoder and for each decoder that may be sent one.
+  - **Faults.** `default-once.json` (DO8), `asn1-ext.json` (BK7), `asn1-extension-additions.json` (EA-4), all RED.
+- **2026-12-28 — IF-15: CDDL by RFC 8610 and RFC 9682, its regular expressions by XML Schema, and when two CBOR items
+  are one** (`bcir/formats/{cddl,cbor,xsd_regex}.py`; `test_cddl.py` over `cddl_rules.py` and `cddl_reference.py`,
+  `test_cbor.py`, `test_xsd_regex.py`; the ABNF corpus).
+  - The entry of 2026-12-12 has two decisions that the RFC does not bear out. It read the syntax for every derivation that
+    Appendix B's ABNF has, and it matched arrays "with backtracking". Appendix A of RFC 8610, which is normative, says how
+    CDDL matches: of a choice the first alternative that matches is taken, an occurrence takes all that it can, and
+    nothing is given back. `[* int, int]` matches no array. The syntax itself may be read so too.
+  - RFC 9682 (2024) has since replaced Appendix B. The reader has its grammar: `\u{…}` escapes, no surrogates and no
+    U+007F to U+009F in strings and comments, a type as the number of a tag and of a simple value. A name,
+    a number and an occurrence are read whole, so `tstr.size 4` needs a blank before its operator now. The old reader
+    kept each end that a rule can have at each place: 6 kB of `[* (1 / 2 / … / 1200)]` took it a minute and 1.3 GB. The new
+    one takes 21 ms for 8,000 alternatives. A reader of the RFC's own ABNF (`rfc9682` joins the vendored corpus), taken
+    as a grammar of first matches, has the same language.
+  - The validator, clause by clause: a member of a map is "picked out of the entire map" (3.5.3), so the verdict does not
+    depend on the order of the members; a cut, which `:` implies, holds every member with its key (3.5.4); `.default`
+    implies `.ne`; `.eq` compares numbers by value; `.bits` counts from the least significant bit; a control is refused where
+    its target or its controller is of no type that it is defined for; a range joins two integers or two floats; sockets,
+    generics, unwrapping, `#m.ai` and the names of Appendix D as the RFC has them. A type or a group that leads back to
+    itself with nothing taken in between ends. The work of a match is bounded, and a schema with an endless one is refused.
+  - `.regexp` was Python's `re` under another name. XML Schema's expressions (part 2, Appendix F) match a whole string,
+    have no anchors, take classes out of classes and know the general categories. `xsd_regex.py` reads them and runs them
+    without going back, in work that grows with the string.
+  - CBOR: two keys are one when their items are (RFC 8949 5.6.1), whatever octets they came in: `1` in one octet and in
+    two, a map with its members in another order, a bignum of a small number. The writer refuses two equal keys as well,
+    and a tag around what its definition does not have, which it wrote and did not read. `decode_sequence` reads RFC 8742's
+    sequences. The reader of the diagnostic notation ended in Python's own errors on long numbers and deep brackets.
+  - **Faults.** `cddl.json` (81), `cbor.json` (37) and `xsd-regex.json` (30), all RED.
+- **2026-12-28 — IF-4, IF-11 to IF-25: a reader's work is in proportion to its message, a refusal is short, and a writer
+  holds a value to its type** (`bcir/refusals.py`, `bcir/asn1/`, `bcir/formats/`, `bcir/net/`, `bcir/pkix/`, `bcir/cms/`,
+  `bcir/smime/`, `bcir/contract/`, `bcir/frontends/{abnf,asn1,csn1}/`, `runtime/cpp/bcir_asn1_{lower.cpp,parse.hpp,values.hpp}`;
+  `test_reading_in_proportion.py`, `test_refusals.py`, `test_pkix.py`, `test_cms.py`, `test_asn1_dialect.py`).
+  - **Work.** Each reader was given messages of 125 to 8,000 parts and the growth of its time taken. Repaired:
+    - HTTP. RFC 9110's `field-value` derives one value in very many ways, and IF-12's recognizer, which charts them all,
+      spent the cube of the value's length on it: 250 characters took 2.7 s, and a value of 5,000 digits was refused once
+      the recognizer's budget had ended. The lines are held to the same rules by the automata that ABNF-8 makes of them.
+    - The valid-policy tree of a certificate path (RFC 5280 6.1) doubled with every certificate that maps two policies to
+      both. It is RFC 9618's graph now, in which a policy is one node at each depth. `Result.policies` is the
+      user-constrained policy set, by the names that the first certificate of the path has.
+    - CMS digested the content again for every signer, and looked through every certificate for each.
+    - The square of the message: the names of a JSON object, folded header lines and parameters in MIME, enumerations and
+      unions in XDR, enumerations and choices in contracts, closed enumerations and escapes in Protocol Buffers, long arcs
+      of an object identifier, PEM texts, CSN.1 texts, and texts with an open block. The cube of the blanks: CSN.1's
+      `val( … )`.
+    - Definitions, where a type has another twice, that one a third twice, and so on. An XDR schema of 40 such structures kept
+      the reader of an array going for ever on a message of four octets, and two contracts of 40 such records could not be
+      compared. Each type is looked into once now, a value of no octets counts in an XDR message, and a comparison makes a
+      witness only where there is something to show, no larger than shows it. The square of the definitions: a contract
+      whose types stand above those that they have, and ABNF's rules.
+  - **XDR.** The RFC's own example of a union that switches on `TRUE` and `FALSE` was refused, and so was a `void;` in a
+    structure, which its syntax has (RFC 4506 4.4, 4.19, 6.3).
+  - **Refusals.** A refusal repeated the whole of what it refused, up to ten times its size, and one that showed a number of
+    more than 4,300 digits ended in Python's own error. The errors of every reader outside of ASN.1 are one class now
+    (`refusals.Refusal`), which holds a text of 400 characters; ASN.1's rules show 80 characters of a value, on both front
+    ends in the same words. XML, contracts, XDR, `.proto` files, CSN.1, certificates and DNS names had texts that ended in
+    Python's own errors: numbers of many digits, deep brackets, characters outside of ASCII, half of a surrogate pair. So had
+    a CSN.1 message with a list of more than some 150 items that is written by recursion.
+  - **Writers.** Each was given values of every other kind. The writer of Protocol Buffers wrote the low bits of a number
+    that its field has no room for: 2^40 in an `int32` was 0. The front half of the plan-driven writer wrote 1.5 as an
+    INTEGER 1, 5 as five octets, whatever there was as TRUE, an empty SEQUENCE for what was none, and left a misspelt
+    component out without a word. A caller of HTTP's could give a length that was not the body's, two of them, or one beside
+    a transfer coding (RFC 9112 6.2), so that two readers part one stream in two ways. A line end in the value of a MIME field
+    began a field of its own. The packet layers padded an address of too few octets with zeros, and wrote lengths that
+    contradict what they hold. An XML tree that holds itself was written without end. XDR, MessagePack, SDXF, JSON, XML and
+    DNS ended in Python's errors. All refuse by name now, and what a reader of ours refuses in HTTP's framing, in a DNS
+    message or in a packet's lengths is not written either.
+  - **Object identifiers.** An arc is at most 2^128 on every rule and in the notation, when it is written and when it is
+    read. Longer ones were written and then not read.
+  - **CMS.** The key identifier of a signer (tag `[0]`) was read as its signed attributes, so no message signed so was ever
+    found valid. `tools/cms/interop.py` has OpenSSL sign with `-keyid`, without attributes and with two signers now, and
+    encrypt to key identifiers.
+  - **PEM.** `pkix/pem.py` reads the blocks as RFC 7468 has them. The three readers in its place found a boundary in the
+    middle of a line and took a label for another.
+  - **The dialect.** The reader of `bcir.asn1`'s assembly passed over what it did not know, although its comment said that it
+    refuses it: an attribute misspelt was an attribute absent. It reads the text by position now, holds the attributes and
+    the keywords to those that the TableGen files declare, and refuses the rest by name. The writer quotes what has to be
+    quoted. MLIR's own `bcir-opt` (23.1.7) reads 400 random modules that it writes, and prints modules that are read back
+    as the same.
+  - **Faults.** `refusals.json` (116), `reading-in-proportion.json` (27) and `asn1-dialect.json` (51), all new;
+    `pkix.json` (PP-14, PP-32 to PP-42, PS-6 to PS-14), `cms.json` (CM-12 to CM-16), `csn1.json` (CS-N1 to CS-N12),
+    `http.json` (HT-37, HT-39 to HT-49), `net.json` (NT-31 to NT-50, ND-27 to ND-34), `smime.json` (SM-19 to SM-21),
+    `xml10.json` (XML-39 to XML-48), `xdr.json` (XDR-L12 to XDR-L16, XDR-C20 to XDR-C23), `contract.json` (C-26 to C-36),
+    `abnf.json` (ABNF1-U1 to ABNF1-U4), `protobuf.json` (PB-C28), `if4.json` (IF4-V15 to IF4-V17), `asn1-x680.json` (X6-79,
+    X6-80) and `cpp-asn1-lower.json` (AL198 to AL206), all RED.
+- **2026-12-28 — IF-4: no compiler warns of a number that the generated C holds to its type** (`bcir/asn1/cgen.py`;
+  `test_asn1_per_roots.py`). An INTEGER whose root ends where its C type does was compared with that end, which `gcc -Wextra`
+  says is always false and Clang says nothing of. The comparison is left out. All of the generated C's tests pass under
+  both compilers. **Faults.** `per-roots.json` (RO23), RED.
+- **2026-12-28 — IF-4: a rule holds a value to what it sees of a constraint, when it writes and when it reads**
+  (`bcir/asn1/{constraints,oer,jer,xer,emit,admit}.py`, `runtime/c/bcir_emit.c`; `test_asn1_seen_constraints.py`,
+  `test_asn1_oer_sizes.py`, `test_asn1_if4.py`, `test_asn1_x693.py`, `asn1_x697_rows.py`).
+  - Three rules wrote values that their own readers refuse or take for others. OER wrote a BIT STRING outside of its
+    SIZE and did not read it, and it wrote and read an OCTET STRING or a string of characters outside of theirs. The
+    plan-driven emitter and its C twin did the same but for a SIZE of one number, and so did JER with a BIT STRING.
+    XER wrote a base-10 number for a REAL of base 2 alone. Its text does not say the base, so it is read as the
+    base-2 value nearest to it, or refused. The generated C held all of these.
+  - Each rule now holds a value to what it sees of the constraint, both ways. LangRef 17.2 has the table of what each
+    sees. What it does not see stays the checker's: OER writes a list of any number of elements.
+  - `test_asn1_seen_constraints.py` asks each rule of values outside of 34 constraints, and asks of random values that a
+    rule reads whatever it writes and writes whatever the checker admits.
+  - Where a verdict turns on an element that is not evaluated, a PATTERN say, the checker named it with "only if it
+    admits it". Behind EXCEPT the reverse holds. It now says what the verdict turns on.
+  - `test_asn1_worked_example.py` has one record in every encoding, each field worked out by hand from the clauses, on the
+    oracle and in the generated C. Erlang/OTP's compiler has the same octets for DER and both variants of PER. The
+    examples that X.690, X.691, X.693, X.696 and X.697 end with cannot be in the tree. They were run outside of it, 250
+    checks, and all of them hold.
+  - The tests of the front ends on both rails also have numbers of 4,096 characters and more, and the DEFAULT of an open
+    type whose order or tag only its DER shows: a SET with an untagged CHOICE, and a SET OF.
+  - **Faults.** `oer-sizes.json` (OS15 to OS22), `asn1-seen-constraints.json` (10), `asn1-x697.json` (JR-140, JR-141),
+    `asn1-x697-plan.json` (JP-42), `asn1-x693.json` (XR-176 to XR-178), `if4.json` (IF4-V8 to IF4-V14), `if3.json`
+    (IF3-X1 to IF3-X8, without an X4), `asn1-expansion.json` (EX-98 to EX-100), `cpp-asn1-expansion.json` (CEX-229 to CEX-231) and
+    `cpp-asn1-lower.json` (AL195 to AL197), all RED.
+- **2026-12-28 — IF-4: each version of a type writes named bits in JSON as the others do**
+  (`bcir/asn1/{constraints,schema,jer,jer_plan}.py`; `asn1_x697_rows.py`, `test_asn1_x697.py`).
+  - CANONICAL-JER had named bits in the sizes that PER has of them. Of a SIZE with a marker those are the additions too,
+    which differ from version to version. So the value `{e}`, bit 4, of a type with `SIZE (2..4, ...)` was five bits and
+    in the version with `SIZE (2..4, ..., 9)` nine, and the decoder of each refused the text of the other.
+  - CANONICAL-PER has to do so, and its decoder takes what some version sends. CANONICAL-JER is BCIR's own profile, and
+    JER sees no SIZE with a marker (X.697 7.2.2 g). So the value has the fewest bits that hold it and that the
+    constraints which JER sees allow: five here, by both versions. Where no SIZE has a marker nothing changes.
+  - The descriptor of a JSON plan has the same sizes (`named=`).
+  - **Faults.** `asn1-x697.json` (JR-137 to JR-139) and `asn1-x697-plan.json` (JP-41), all RED.
+- **2026-12-28 — IF-4, IF-6: a certificate is for one schema** (`bcir/asn1/{identity,certified,realization,schema,xer}.py`;
+  `test_certificate_identity.py`).
+  - A certificate says for which schema a rule was chosen, and the record of a generated codec for which one the codec is.
+    Both had a digest of the type's `repr`. That says nothing of the names of numbers and bits, and it names what leads
+    back to a type and does not show it. So a certificate for `SEQUENCE { i INTEGER, n T OPTIONAL }`, which is `T`,
+    held for the type whose `n` is `T (WITH COMPONENTS {..., n ABSENT})` too. And one type had several digests, by the
+    order of its module's lines, for `repr` shows where they enter a circle.
+  - `identity.schema_identity` is one digest for all types that are one and have the same encoding instructions, and
+    another for every other type. A type that leads to no circle has the digest of what it is and of its parts' digests.
+    The parts of a circle are sorted by what they lead to until no sort is split any more, which takes time in proportion
+    to what there is: 0.6 s for the largest message of TS 38.331, with 31,652 parts.
+  - `REALIZATION_VERSION` is 2. A record with a digest of the old kind is refused by its version.
+  - Beside it: a list that gives its items a name was compared by the type reference of the items too, which XER does not
+    show then. `schema.item_identifier` says it once for XER and for the comparison.
+  - **Faults.** `certificate-identity.json` (20) and `asn1-told-types.json` (TY-38), all RED.
+- **2026-12-28 — IF-4, PORT-9: a type constraint tells an open type its type, and what makes two types one**
+  (`bcir/asn1/{schema,constraints,admit,generate,jer,xer,gser,cgen}.py`, `bcir/frontends/asn1/{lower,corpus}.py`,
+  `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp}`; `test_asn1_x682_codecs.py`, `test_asn1_x682_values.py`).
+  - `C.&Type (INTEGER)` restricts an open type to the values of INTEGER (X.680 51.6), and no codec asked it. Each rule
+    refused a value given as such, JER and GSER had no text for one at all, CXER none and BASIC-XER only digits, a
+    transcoder left the octets of the rule it read, and GSER's derived grammar said that no value is ever written. The
+    type of the selected row goes first; where a table tells none, the constraint does, if every value under it is of
+    one type. No type of the 185 modules that compile has such a constraint on an open type.
+  - Two objects that a value selects may have the same type. It was the same if Python found it equal, and that was wrong
+    both ways. A type that several objects have with other encoding instructions was written in the form of the first, so
+    a value had the JSON `"0102"` or `"AQI="` by the order of the objects; it is refused by name now (X.697 13.3.3). And
+    a type that leads back to itself, written in two objects, or a named type and the same written in place, counted as
+    two, so that nothing told the open type its type; so did a list or a string of one module and the same of another.
+    `schema.one_type` compares what types are made of (`made_of`), a component's tag as one over those of its type.
+  - The checker refused octets of OER and PER that a decoder had read, where a row's type and the constraint's have other
+    octets (`INTEGER (0..7)` and `INTEGER`), and took an OCTET STRING for an open type and a SET OF for a SEQUENCE OF,
+    which look alike in Python. Of which type a value is, it asks the tags of its DER.
+  - `OfType.reference` has the type reference that a type constraint names, on both front ends: the element's name in XER
+    (X.681 14.12). The inventory has it too, for `(N)` and `(N (CONSTRAINED BY {}))` read alike.
+  - The comparison is asked while the front end has the DER of a DEFAULT made too, when a type may not be there yet: it
+    tells nothing then. A first form of this slice made a legal module depend on the order of its lines there.
+  - **Faults.** `asn1-told-types.json` (37), all RED.
 - **2026-12-28 — IF-4, PORT-9: a chain of definitions is followed to its end, however long it is**
   (`bcir/asn1/{schema,oer}.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`;
   `asn1_order_gen.py`, `test_asn1_recursion.py`, `test_asn1_x696.py`).
@@ -2253,7 +2502,7 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       same value strictly and is refused deterministically.
     - The vectors are extracted from the pinned RFC (`tools/formats/cbor_vectors.py`) with the
       RFC's Revised BSD text.
-  - **CDDL** (`cddl.py`).
+  - **CDDL** (`cddl.py`). (The reading of the syntax and the matching of arrays were corrected on 2026-12-28, above.)
     - RFC 8610's Appendix B grammar is ambiguous and asks for a first-match reading ("preempted by
       above") that the ABNF does not define. A hand parser was tried against it first, and the
       differential found it wrong: greedy identifiers miss `H''.@5.40E09` (the control `.@5` and

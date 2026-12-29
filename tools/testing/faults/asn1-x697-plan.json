@@ -10,16 +10,17 @@
   "bcir.tests.test_asn1_jer_peer:test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
   "bcir.tests.test_asn1_jer_peer:test_a_descriptor_is_enough_to_write_the_canonical_text_of_a_value",
   "bcir.tests.test_asn1_jer_peer:test_each_text_that_a_sender_may_write_is_read_as_its_value_by_all",
-  "bcir.tests.test_asn1_jer_peer:test_an_earlier_version_reads_what_a_later_one_writes",
-  "bcir.tests.test_asn1_jer_peer:test_a_text_that_is_near_to_an_encoding_is_read_or_refused_by_all"
+  "bcir.tests.test_asn1_jer_peer:test_a_text_that_is_near_to_an_encoding_is_read_or_refused_by_all",
+  "bcir.tests.test_asn1_jer_plan:test_the_trace_goes_on_behind_what_a_later_version_added",
+  "bcir.tests.test_asn1_jer_peer:test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on"
  ],
  "faults": [
   {
    "label": "JP-1 a descriptor under the version of another layout (5.1 of the JSON roadmap)",
    "expects": "test_a_descriptor_is_enough_to_write_the_canonical_text_of_a_value",
    "path": "bcir/asn1/jer_plan.py",
-   "old": "PLAN_VERSION: int = 3\n",
-   "new": "PLAN_VERSION: int = 2\n"
+   "old": "PLAN_VERSION: int = 4\n",
+   "new": "PLAN_VERSION: int = 3\n"
   },
   {
    "label": "JP-2 a DEFAULT without its value",
@@ -93,7 +94,7 @@
   },
   {
    "label": "JP-12 an extensible SEQUENCE as one that has no later version",
-   "expects": "test_an_earlier_version_reads_what_a_later_one_writes",
+   "expects": "test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on",
    "path": "bcir/asn1/jer_plan.py",
    "old": "        extensible=kind.extensible,\n        max_depth=None if deepest is None else deepest + 1,\n",
    "new": "        extensible=False,\n        max_depth=None if deepest is None else deepest + 1,\n"
@@ -130,7 +131,7 @@
    "label": "JP-17 named bits without the sizes that settle them (X.680 22.7)",
    "expects": "test_types_that_a_text_has_other_values_of_have_other_descriptors",
    "path": "bcir/asn1/jer_plan.py",
-   "old": "            constraint.append(f\"named={_ranges(size_ranges(kind.constraint))}\")\n",
+   "old": "            constraint.append(f\"named={_ranges(sizes_seen(kind.constraint))}\")\n",
    "new": "            constraint.append(\"named=\")\n"
   },
   {
@@ -293,6 +294,34 @@
    "path": "bcir/asn1/jer_plan.py",
    "old": "            tuple(sorted(_json_kinds(kind, opts))),\n            element=element,\n",
    "new": "            (\"array\",),\n            element=element,\n"
+  },
+  {
+   "label": "JP-41 the sizes of named bits in the descriptor as PER has them",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "            constraint.append(f\"named={_ranges(sizes_seen(kind.constraint))}\")\n",
+   "new": "            from .constraints import size_ranges\n\n            constraint.append(f\"named={_ranges(size_ranges(kind.constraint))}\")\n"
+  },
+  {
+   "label": "JP-42 a range of sizes left out of the descriptor",
+   "expects": "test_the_peer_answers_each_row_of_x697_as_the_clauses_do",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "        constraint.append(\"size=variable\" if low is None else f\"size={_ranges([(low, high)])}\")\n",
+   "new": "        constraint.append(\"size=variable\" if low is None or low != high else f\"size={low}\")\n"
+  },
+  {
+   "label": "JP-43 an ENUMERATED that a later version adds to as one that none does (X.680 6)",
+   "expects": "test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "        extensible=kind.enum_extensible,\n",
+   "new": ""
+  },
+  {
+   "label": "JP-44 the trace of what a later version added as that of an alternative here (X.680 6)",
+   "expects": "test_the_trace_goes_on_behind_what_a_later_version_added",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "            events.append(f\"later {at}\")\n",
+   "new": "            events.append(f\"alternative {at}\")\n"
   }
  ]
 }

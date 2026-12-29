@@ -1,5 +1,6 @@
-"""Random schemas for the JER rail, each in two versions (`asn1_random_schemas`), with random final encoding instructions,
-and texts that are near to being the encoding of a value (`test_asn1_jer_peer`).
+"""Random schemas for the JER rail, each in two versions (`asn1_random_schemas`), of which the later one adds to each kind
+of type that can have more, with random final encoding instructions, and texts that are near to being the encoding of a
+value (`test_asn1_jer_peer`).
 
 An instruction that the restrictions of X.697 14 to 19 forbid is not kept, so that the final ones are legal in both
 versions.
@@ -47,39 +48,51 @@ class Drawn(NamedTuple):
 
 
 def drawn(r) -> Drawn:
-    notation = versions(r)
+    notation = versions(r, every=True)
     named = [compile_module(text, "drawn").module.types for text in notation]
     kinds = tuple(types["T"] for types in named)
-    # By way of the types with names first, which T meets in one place in version 1 and may meet in an earlier one in
-    # version 2.
-    targets = []
-    for types in named:
-        found: dict[str, object] = {}
-        for name in (*NAMES, "R"):
-            _targets(types[name], name, found)
-        targets.append(_targets(types["T"], "", found))
-    return Drawn(notation, kinds, _instructed(r, kinds, *targets))
+    earlier, later = named
+    targets, asked = {}, set()
+    for name in (*NAMES, "R", "T"):
+        _targets(later[name], earlier[name], targets, asked)
+    return Drawn(notation, kinds, _instructed(r, kinds, targets.values()))
 
 
-def _targets(kind: Asn1Type, at: str, found: dict[str, object]) -> dict[str, object]:
-    """What an instruction can stand on in `kind` and not in `found`, by a path that every version of it has. A type
-    under a constraint has the components of the type that it is made of, which are written once (12.1.3)."""
-    kind = resolve(kind) if isinstance(kind, Reference) else kind
-    if any(kind is one for one in found.values()):
+def _targets(kind: Asn1Type, earlier: Asn1Type | None, found: dict, asked: set) -> dict:
+    """What an instruction can stand on in `kind`, by its `id` and besides what is in `found`, each with what `earlier`, the
+    version of `kind` before it, has in its place: in each place, for it may be that only the later version has the first
+    of them. A type under a constraint has the components of the type that it is made of, which are written once
+    (12.1.3)."""
+    kind, earlier = (resolve(of) if isinstance(of, Reference) else of for of in (kind, earlier))
+    if (id(kind), id(earlier)) in asked:
         return found
-    found[at] = kind
+    asked.add((id(kind), id(earlier)))
+    _stands(found, kind, earlier)
+    before = _parts(earlier)
+    for at, (of, written) in _parts(kind).items():
+        its, theirs = before.get(at, (None, None))
+        if written is not None:
+            _stands(found, written, theirs)
+        _targets(of, its, found, asked)
+    return found
+
+
+def _stands(found: dict, target, earlier) -> None:
+    _target, places = found.setdefault(id(target), (target, []))
+    if earlier is not None and not any(earlier is one for one in places):
+        places.append(earlier)
+
+
+def _parts(kind: Asn1Type | None) -> dict[str, tuple]:
+    """The types that `kind` is made of, each with the component that it is of, if it is of one, by its name."""
     if isinstance(kind, (Sequence, Set, Choice)):
         parts = kind.alternatives if isinstance(kind, Choice) else kind.components
-        for comp in flat_components(parts):
-            written = comp.origin or comp
-            if not any(written is one for one in found.values()):
-                found[f"{at}/{comp.name}#"] = written
-            _targets(comp.type, f"{at}/{comp.name}", found)
-    elif isinstance(kind, (SequenceOf, SetOf)):
-        _targets(kind.element, f"{at}[]", found)
-    elif isinstance(kind, Primitive) and kind.contains is not None:
-        _targets(kind.contains, f"{at}{{}}", found)
-    return found
+        return {comp.name: (comp.type, comp.origin or comp) for comp in flat_components(parts)}
+    if isinstance(kind, (SequenceOf, SetOf)):
+        return {"": (kind.element, None)}
+    if isinstance(kind, Primitive) and kind.contains is not None:
+        return {"": (kind.contains, None)}
+    return {}
 
 
 _WORDS = ("a", "n m", "é", "x\ny", 'q"', "", "/", "\U0001f600", "_B", "10")
@@ -106,21 +119,29 @@ def _some(r, target):
     return None
 
 
-def _instructed(r, kinds, earlier: dict, later: dict) -> JerInstructions:
+def _for(target, one):
+    """The instruction `one` as the version of `target` has it: a TEXT for the items that this names."""
+    if not isinstance(one, Text):
+        return one
+    names = {name for name, _number in target.enum_items()} | {"ALL"}
+    return Text(tuple(change for change in one.changes if change[0] in names))
+
+
+def _instructed(r, kinds, targets) -> JerInstructions:
     instructions = JerInstructions()
     if r.random() < 0.2:
         return instructions
-    for at, target in later.items():
+    for target, places in targets:
         one = _some(r, target) if r.random() < 0.5 else None
         if one is None:
             continue
-        on = [target] + ([earlier[at]] if at in earlier else [])
+        on = [target, *places]
         # What the target has until now, which may be from the type that it is made of, and is legal.
         category = type(one)
         before = instructions.get(target, category) or Not(category)
         one = one if r.random() < 0.85 else Not(category)
         for each in on:
-            instructions.assign(each, one)
+            instructions.assign(each, _for(each, one))
         try:
             for kind in kinds:
                 instructions.hold(kind)
@@ -134,7 +155,7 @@ def whence(kind: Asn1Type, instructions: JerInstructions) -> set[str]:
     """Where the final instructions of the types in `kind` come from: "itself", what a type "is made of" (9.9), or from
     "neither", for it has taken off what the other has (13.2)."""
     found = set()
-    for target in _targets(kind, "", {}).values():
+    for target, _places in _targets(kind, None, {}, set()).values():
         parent = getattr(target, "parent", None)
         for category in (Array, Base64, ObjectAs, Text, Unwrapped) if parent is not None else ():
             its, of = instructions.get(target, category), instructions.get(parent, category)

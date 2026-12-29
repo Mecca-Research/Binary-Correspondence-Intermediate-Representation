@@ -13,7 +13,6 @@
   "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_passes_over_an_unknown_addition_where_it_stands",
   "bcir.tests.test_asn1_extension_additions:test_the_first_unknown_addition_is_told_from_the_optional_run_before_it",
   "bcir.tests.test_asn1_extension_additions:test_an_unknown_member_of_a_text_encoding",
-  "bcir.tests.test_asn1_extension_additions:test_an_unknown_alternative_or_item_is_told_by_name",
   "bcir.tests.test_asn1_extension_additions:test_the_root_is_sorted_and_the_additions_are_not",
   "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_keeps_the_same_order",
   "bcir.tests.test_asn1_extension_additions:test_what_a_decoder_passes_over_is_no_part_of_the_type",
@@ -47,8 +46,8 @@
    "label": "EA-4 an addition at its DEFAULT taken to be there",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/schema.py",
-   "old": "                if holds_default(member, told[member.name], rule):\n                    if left_out is not None:\n                        left_out.add(member.name)\n                    continue\n",
-   "new": ""
+   "old": "                    at_default = holds_default(member, told[member.name], rule)\n",
+   "new": "                    at_default = False\n"
   },
   {
    "label": "EA-5 the BER decoder of a SEQUENCE that asks nothing",
@@ -243,7 +242,7 @@
    "label": "EA-32 a SET's and a CHOICE's root as written",
    "expects": "test_the_root_is_sorted_and_the_additions_are_not",
    "path": "bcir/asn1/schema.py",
-   "old": "    if not isinstance(kind, Sequence):\n        root.sort(key=canonical_rank)",
+   "old": "    if len(root) > 1 and not isinstance(kind, Sequence):\n        root.sort(key=canonical_rank)",
    "new": "    if False:\n        root.sort(key=canonical_rank)"
   },
   {
@@ -259,13 +258,6 @@
    "path": "bcir/asn1/schema.py",
    "old": "        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives if not alt.extension\n",
    "new": "        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives\n"
-  },
-  {
-   "label": "EA-35 an enumeration item of a later version refused where its number is carried",
-   "expects": "test_an_unknown_alternative_or_item_is_told_by_name",
-   "path": "bcir/asn1/schema.py",
-   "old": "    if kind.enum_extensible or not kind.enumeration:\n        return None",
-   "new": "    if not kind.enumeration:\n        return None"
   },
   {
    "label": "EA-36 every type shown with its count of components after a second marker",

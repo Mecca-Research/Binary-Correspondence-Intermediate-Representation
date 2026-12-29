@@ -16,6 +16,7 @@ from bcir.asn1.admit import same_value
 from bcir.asn1.codec import NULL, Oid
 from bcir.asn1.generate import random_value
 from bcir.asn1.jer import JerRules, decode_jer, encode_jer
+from bcir.asn1.schema import Later
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
@@ -430,9 +431,9 @@ def test_a_document_of_another_version_is_held_to_the_part_this_one_knows():
         ]
         said = _refused(decode, other, sets["old"])
         assert AGAIN in said, said
-    # An alternative the reader cannot name: XER keeps its text, and JER refuses it.
-    assert _unxer("<T><r/></T>", old["Cn"]) == ("r", "<r/>")
-    assert "matches no alternative" in _refused(_unjer, '{"r":null}', old["Cn"])
+    # An alternative the reader cannot name has its name and the text that came.
+    assert _unxer("<T><r/></T>", old["Cn"]) == (Later("CANONICAL-XER", "r"), b"<r/>")
+    assert _unjer('{"r":null}', old["Cn"]) == (Later("CANONICAL-JER", "r"), b"null")
 
 
 def _main() -> int:

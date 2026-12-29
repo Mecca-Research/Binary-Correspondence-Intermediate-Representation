@@ -133,7 +133,7 @@
    "expects": "test_uses_of_a_type_of_many_components_or_alternatives_are_read_in_proportion",
    "path": "bcir/asn1/schema.py",
    "old": "    if isinstance(kind, Choice):\n        made = object.__new__(Choice)\n",
-   "new": "    if isinstance(kind, Choice) and not changes:\n        made = object.__new__(Choice)\n"
+   "new": "    if isinstance(kind, Choice) and not put_on:\n        made = object.__new__(Choice)\n"
   },
   {
    "label": "PR-19 the tags of an untagged CHOICE gathered for each use",

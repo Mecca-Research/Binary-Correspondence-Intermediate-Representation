@@ -77,15 +77,17 @@ from .schema import (
     Enclosing,
     Unread,
     contents_rule,
+    _made,
+    _or_itself,
     _told,
     _whole_octets,
     as_contained,
     BoundReached,
-    Called,
     choice_parts,
     contained_value,
     empty_element,
     from_contents,
+    from_open,
     has_open_default,
     holds_default,
     one_message,
@@ -98,7 +100,7 @@ from .schema import (
     through,
     typed_value,
     unknown_components,
-    waits,
+    ways_told,
 )
 from .schema import _plain as _without_resolved
 from .tags import Universal
@@ -274,7 +276,7 @@ def forget(way: Wanted) -> None:
 
 def in_octets(name: str, fn, *args):
     """What `fn` gives, which has octets of BER for what a value contains: that is how the values of this rail have it.
-    What stands in a string and nothing tells the type of may have none."""
+    What stands in a string and nothing tells the type of may have none; what a later version added is as it came."""
     try:
         return fn(*args)
     except (EcnError, BoundReached):
@@ -2370,7 +2372,7 @@ class Containing(Wrapped, Op):
             string = string_octets(self.kind, value, TEXT)
         else:
             if _whole_octets(value) is None:
-                in_octets(self.name, string_octets, self.kind, value, TEXT)
+                in_octets(self.name, _or_itself, string_octets, self.kind, value, TEXT)
             string = self._string(run.complete(self.whole, self._within(value)))
         return self.op.encode(run, string, pos, way, spot)
 
@@ -2425,7 +2427,9 @@ class Containing(Wrapped, Op):
             return string_octets(self.kind, given, TEXT) == read
         inner = self._within(given)
         if isinstance(read, Unread):
-            return self.whole.op.same(inner, read.read(self.kind.contains, ()))
+            read = Contained(read.read(self.kind.contains, ()))
+        if isinstance(read, Contained):
+            return self.whole.op.same(inner, read.value)
         return string_octets(self.kind, Contained(inner), TEXT) == read
 
     def shows(self) -> Shown | None:
@@ -2445,30 +2449,26 @@ class OfTold:
         known = typed_value(self.kind, value)
         if known is None:
             return None, open_octets(self.kind, value, TEXT)
-        return self._by(value.references), known[1]
+        return self._by(ways_told(self.kind, value)), known[1]
 
-    def _by(self, called: Called):
-        """The encoding for the type that the selected objects tell."""
-        column = self.kind.field
-        found = dict.fromkeys((id(row[column]), row.notations[column]) for row in called.rows)
-        first, *others = (self.types[one] for one in found)
+    def _by(self, ways: tuple):
+        """The encoding for the type that the selected objects tell, or a type constraint, in these `ways`
+        (`schema.Told`)."""
+        first, *others = (self.types[id(way.type), way.notation] for way in ways)
         if not all(first.alike(other) for other in others):
-            names = sorted({notation[-1] for _, notation in found})
-            ways = " and ".join(f"as {name}" if name else "in full" for name in names)
+            names = sorted({way.notation[-1] for way in ways})
+            said = " and ".join(f"as {name}" if name else "in full" for name in names)
             raise EcnError(
-                f"{self.name}: the objects that are selected give its type {ways}, and each has an encoding of its own "
-                f"(X.692 13.2.10.2)"
+                f"{self.name}: what tells its type gives it {said}, and each has an encoding of its own (X.692 13.2.10.2)"
             )
         return first
 
     def _unread(self, read, octets):
         """The value of an encoding whose type is not told yet: `read` gives it, for what encodes the type, and `octets`
         what stands there where nothing tells it. What is no encoding of the type that is told is refused."""
-        if not waits(self.kind):
-            return octets()
 
-        def once_told(told, called):
-            by = self._by(called)
+        def once_told(told, ways):
+            by = self._by(ways)
             try:  # as `Contained` within it: its octets would be read again on each level
                 return as_contained(told, read(by), TEXT)
             except BoundReached:
@@ -2483,7 +2483,7 @@ class OfTold:
                 raise error
             return octets()
 
-        return Unread(once_told, untold)
+        return from_open(self.kind, once_told, untold)
 
     def same(self, given, read) -> bool:
         known = typed_value(self.kind, given)
@@ -2491,8 +2491,8 @@ class OfTold:
             one = open_octets(self.kind, given, TEXT)
             return one == (read.untold(None) if isinstance(read, Unread) else read)
         if isinstance(read, Unread):
-            read = TEXT.encode(known[0], read.read(given.told, given.references))
-        return TEXT.encode(*known) == read
+            read = _made(known[0], read.read(known[0], ways_told(self.kind, given)), TEXT)
+        return _made(*known, TEXT) == read
 
 
 @dataclass(eq=False)
@@ -2512,10 +2512,10 @@ class Open(OfTold, Around):
     def _parts_of(
         self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
-        told, called = self._told_by_now(run.enclosing)
-        if told is not None:
-            value, after = run.element(self._by(called), at, end)
-            return TEXT.encode(told, value), after
+        ways = self._told_by_now(run.enclosing)
+        if ways:
+            value, after = run.element(self._by(ways), at, end)
+            return _made(ways[0].type, value, TEXT), after
         if last is None:
             if self.unknown is None:
                 raise EcnError(
@@ -2547,14 +2547,14 @@ class Open(OfTold, Around):
         return self._unread(read, octets), last
 
     def _told_by_now(self, around: Enclosing | None) -> tuple:
-        """The type, and what it is called, where all that tells it stands before the value."""
+        """The ways in which its type is told, where all that tells it stands before the value."""
         levels = self.kind.governing_levels or (0,) * len(self.kind.governing)
         for path, level in zip(self.kind.governing, levels):
             place = around
             while level and place is not None:
                 place, level = place.outer, level - 1
             if place is None or path[0] not in place.values:
-                return None, ()
+                return ()
         return _told(self.kind, around)
 
 

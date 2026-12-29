@@ -76,6 +76,14 @@ THAANA_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-th
 THAANA_ADDITIONS = {"Thaana": 50}
 NKO_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-v1"
 NKO_ADDITIONS = {"NKo": 62}
+DEVANAGARI_PROFILE = (
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-v1"
+)
+DEVANAGARI_ADDITIONS = {"Devanagari": 128, "Devanagari Extended": 32, "Devanagari Extended-A": 10}
+BENGALI_PROFILE = (
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-v1"
+)
+BENGALI_ADDITIONS = {"Bengali": 96}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
@@ -89,6 +97,8 @@ BLOCKS.update(zip((12, 14, 20, 21, 155, 161, 212, 315), ARABIC_ADDITIONS, strict
 BLOCKS.update(zip((13, 19), SYRIAC_ADDITIONS, strict=True))
 BLOCKS.update(zip((15,), THAANA_ADDITIONS, strict=True))
 BLOCKS.update(zip((16,), NKO_ADDITIONS, strict=True))
+BLOCKS.update(zip((22, 133, 246), DEVANAGARI_ADDITIONS, strict=True))
+BLOCKS.update(zip((23,), BENGALI_ADDITIONS, strict=True))
 
 
 def _ordered(counts):
@@ -105,6 +115,8 @@ ARABIC_BLOCKS = _ordered(HEBREW_BLOCKS | ARABIC_ADDITIONS)
 SYRIAC_BLOCKS = _ordered(ARABIC_BLOCKS | SYRIAC_ADDITIONS)
 THAANA_BLOCKS = _ordered(SYRIAC_BLOCKS | THAANA_ADDITIONS)
 NKO_BLOCKS = _ordered(THAANA_BLOCKS | NKO_ADDITIONS)
+DEVANAGARI_BLOCKS = _ordered(NKO_BLOCKS | DEVANAGARI_ADDITIONS)
+BENGALI_BLOCKS = _ordered(DEVANAGARI_BLOCKS | BENGALI_ADDITIONS)
 REPERTOIRES = {
     LATIN_PROFILE: LATIN_BLOCKS,
     GREEK_PROFILE: GREEK_BLOCKS,
@@ -116,6 +128,8 @@ REPERTOIRES = {
     SYRIAC_PROFILE: SYRIAC_BLOCKS,
     THAANA_PROFILE: THAANA_BLOCKS,
     NKO_PROFILE: NKO_BLOCKS,
+    DEVANAGARI_PROFILE: DEVANAGARI_BLOCKS,
+    BENGALI_PROFILE: BENGALI_BLOCKS,
 }
 
 

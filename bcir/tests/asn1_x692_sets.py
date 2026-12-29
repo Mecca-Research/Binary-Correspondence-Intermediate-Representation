@@ -11,6 +11,8 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from bcir.asn1.codec import NULL, Oid
+from bcir.asn1.schema import Later
+from bcir.asn1.tags import Tag, TagClass
 from bcir.asn1.values import BitString
 
 
@@ -31,6 +33,15 @@ _CLASS = (
     "CL ::= CLASS { &id INTEGER, &V } WITH SYNTAX { ID &id IS &V } "
     "S CL ::= { {ID 1 IS SEQUENCE { a BOOLEAN }} | {ID 2 IS BOOLEAN}, ... } "
 )
+_WIDER = "Load ::= SET { a [3] INTEGER, e CHOICE { f [5] INTEGER, ... } }"
+_SET = Later("CER", Tag(TagClass.UNIVERSAL, 17, True))
+
+
+def _later(number: int, constructed: bool = False) -> Later:
+    """What CER calls an alternative that a later version added with a context tag."""
+    return Later("CER", Tag(TagClass.CONTEXT, number, constructed))
+
+
 _LENGTHS = "the indefinite form of the length"
 _SERIES = "one primitive encoding of at most 1000 contents octets, or a series of such"
 
@@ -86,12 +97,52 @@ CANONICAL = (
                      "e CHOICE { f CHOICE { g [5] INTEGER, h [6] INTEGER }, i CHOICE { j [0] INTEGER } } }",
               (({"a": 1, "b": ("d", 2), "e": ("f", ("h", 3))}, "3180 860103 a180 840102 0000 830101 0000"),
                ({"a": 1, "b": ("d", 2), "e": ("i", ("j", 3))}, "3180 800103 a180 840102 0000 830101 0000")),
-              (("3180 a180 840102 0000 830101 860103 0000", "'e' stands behind a component of a greater tag"),
-               ("3180 860103 830101 a180 840102 0000 0000", "'b' stands behind a component of a greater tag")), "IMPLICIT"),
+              (("3180 a180 840102 0000 830101 860103 0000", "e stands behind a component of a greater tag"),
+               ("3180 860103 830101 a180 840102 0000 0000", "b stands behind a component of a greater tag")), "IMPLICIT"),
     # its letter has every alternative of the type, those too that were added
     Canonical("9.3", "Load ::= SET { a [3] INTEGER, e CHOICE { f [5] INTEGER, ..., g [1] INTEGER } }",
               (({"a": 1, "e": ("f", 2)}, "3180 850102 830101 0000"),),
-              (("3180 830101 850102 0000", "'e' stands behind a component of a greater tag"),), "IMPLICIT"),
+              (("3180 830101 850102 0000", "e stands behind a component of a greater tag"),), "IMPLICIT"),
+    # one that this version does not know has at most the place of its tag, and so has a CHOICE that a later version adds to
+    Canonical("9.3", "Load ::= SET { a [3] INTEGER, ..., b [7] INTEGER }", (({"a": 1, "b": 2}, "3180 830101 870102 0000"),),
+              (("3180 830101 820100 0000", "[CONTEXT 2] stands behind a component of a greater tag"),
+               ("3180 830101 870102 840100 0000", "[CONTEXT 4] stands behind a component of a greater tag")), "IMPLICIT",
+              later=tuple((one, {"a": 1, "b": 2}) for one in (
+                  "3180 820100 830101 870102 0000", "3180 830101 840100 870102 0000", "3180 830101 890100 870102 0000"))),
+    Canonical("9.3", _WIDER, (({"a": 1, "e": ("f", 2)}, "3180 830101 850102 0000"),
+                              ({"a": 1, "e": (_later(6), b"\x86\x01\x02")}, "3180 830101 860102 0000"),
+                              ({"a": 1, "e": (_later(1), b"\x81\x01\x02")}, "3180 810102 830101 0000")),
+              (("3180 830101 810102 0000", "e stands behind a component of a greater tag"),), "IMPLICIT",
+              later=(("3180 850102 830101 0000", {"a": 1, "e": ("f", 2)}),
+                     ("3180 860102 830101 0000", {"a": 1, "e": (_later(6), b"\x86\x01\x02")}))),
+    # X.680 6: an alternative that a later version added keeps its octets, and is sent on by CER alone
+    Canonical("X.680 6", "Load ::= CHOICE { a BOOLEAN, ... }",
+              (((_later(5, True), bytes.fromhex("a5800101ff0000")), "a580 0101ff 0000"),
+               ((_later(5, True), bytes.fromhex(f"a5802480048203e8{_A}04016100000000")), f"a580 2480 048203e8 {_A} 040161 0000 0000")),
+              (("a503 0101ff", _LENGTHS), ("a580 010101 0000", "X.690 11.1"), ("a580 2480 040161 0000 0000", _SERIES)),
+              unwritten=(((_later(5, True), bytes.fromhex("a5030101ff")), _LENGTHS), ((_later(5, True), bytes.fromhex("a5800101010000")), "X.690 11.1"),
+                         ((_later(5, True), bytes.fromhex("a6800000")), "its octets begin with"), ((_later(5, True), 5), "is the octets it came in"),
+                         ((_later(0), b"\x80\x01\xff"), "it is one that this version has a name for"),
+                         ((Later("DER", _later(5, True).key), bytes.fromhex("a5030101ff")), "is sent on in the transfer syntax it came in"),
+                         (("z", True), "'z' is not an alternative"), ((["a"], True), "['a'] is not an alternative"))),
+    # the same octets by DER in two of them, whose types have their components in other orders
+    Canonical("X.680 6", "Load ::= SEQUENCE { a CHOICE { b [0] INTEGER, ... }, c CHOICE { d [1] INTEGER, ... } }",
+              (({"a": (_SET, bytes.fromhex("31808501018301010000")), "c": (_SET, bytes.fromhex("31808301018501010000"))},
+                "3080 3180 850101 830101 0000 3180 830101 850101 0000 0000"),), (), "IMPLICIT"),
+    Canonical("X.680 29.3", "Load ::= CHOICE { a CHOICE { b NULL, ... }, c [3] BOOLEAN }",
+              ((("a", (_later(5, True), bytes.fromhex("a58005000000"))), "a580 0500 0000"),), (), "EXPLICIT",
+              ((("a", (_later(3, True), bytes.fromhex("a38005000000"))), "and here that is 'c' (X.680 52.7)"),)),
+    # what stands before a mandatory component is an addition of the SEQUENCE's
+    Canonical("X.680 25.7", "Load ::= SEQUENCE { a INTEGER, ..., ..., e BOOLEAN, c CHOICE { d NULL, ... } }",
+              (({"a": 1, "e": True, "c": (_later(3, True), bytes.fromhex("a38005000000"))}, "3080 020101 0101ff a380 0500 0000 0000"),),
+              (), "EXPLICIT",
+              later=(("3080 020101 a480 0500 0000 0101ff a380 0500 0000 0000",
+                      {"a": 1, "e": True, "c": (_later(3, True), bytes.fromhex("a38005000000"))}),
+                     (f"3080 020101 a480 0500 0000 0101ff a380 2480 048203e8 {_A} 040161 0000 0000 0000",
+                      {"a": 1, "e": True, "c": (_later(3, True), bytes.fromhex(f"a3802480048203e8{_A}04016100000000"))}))),
+    Canonical("X.680 52.7", "Load ::= SEQUENCE { c CHOICE { d NULL, ... } OPTIONAL, e [3] BOOLEAN }",
+              (({"c": (_later(4), b"\x84\x00"), "e": True}, "3080 8400 a380 0101ff 0000 0000"),), (), "EXPLICIT",
+              (({"c": (_later(3), b"\x83\x00"), "e": True}, "and here that is 'e' (X.680 52.7)"),)),
     # an open type without a tag is alone in its SET (X.681 14.2), and has no place in an order
     Canonical("9.3", _CLASS + "Load ::= SET { v CL.&V }", (({"v": bytes.fromhex("0101ff")}, "3180 0101ff 0000"),), (), "EXPLICIT"),
     # 11.6: the elements of a SET OF by their encodings, which are those of CER

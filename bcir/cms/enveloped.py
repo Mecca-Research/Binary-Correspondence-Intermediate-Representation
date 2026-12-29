@@ -125,8 +125,8 @@ def _content_key(info: dict, recipient, providers) -> tuple[int, bytes]:
                     x509._name(rid["issuer"]).matches(cert.issuer)
                     and int(rid["serialNumber"]) == cert.serial
                 )
-            else:
-                named = bytes(rid) == cert.subject_key_id
+            else:  # and none is named in the way of a later version (`schema.Later`)
+                named = rkind == "subjectKeyIdentifier" and bytes(rid) == cert.subject_key_id
             if not named:
                 continue
             alg = x509.AlgorithmId.read(ri["keyEncryptionAlgorithm"])

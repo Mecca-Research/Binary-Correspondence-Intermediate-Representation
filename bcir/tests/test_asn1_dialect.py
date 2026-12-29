@@ -23,14 +23,21 @@ module that loses an attribute on the way through could come back *legal*.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
+import random
+import re
 
 from bcir.asn1.dialect import (
+    ATTRIBUTES,
+    KEYWORDS,
     MODULE_TYPE,
     PROJECTION_VERSION,
+    DialectComponent,
     DialectModule,
     DialectOperation,
+    DialectType,
     emit_mlir,
     jer_to_module,
     module_to_jer,
@@ -263,9 +270,390 @@ def test_the_parser_refuses_an_attribute_form_it_cannot_represent():
     try:
         parse_mlir(text)
     except Asn1Error as error:
-        assert "unsupported attribute value" in str(error), str(error)
+        assert "bcir.asn1.type has no attribute weird" in str(error), str(error)
     else:
         raise AssertionError("an unrepresentable attribute was silently dropped")
+
+
+_MODULE = (
+    "bcir.asn1.module @M attributes { oid = array<i64: 1, 3>, rules = #bcir.asn1_rules<der>, "
+    "default_tagging = #bcir.asn1_tagging<explicit> } { %s }"
+)
+#: What no operation of a module is, and a part of what the reader says of it.
+_NO_OPERATION = {
+    "bcir.asn1.sign @a { type = @T }": "bcir.asn1.sign is no operation of a module",
+    'bcir.asn1.component { name = "a", type = @T }': "is no operation of a module",
+    "bcir.asn1.module @N": "bcir.asn1.module is no operation of a module",
+    "bcir.gem.plan @a { }": "expected an operation of bcir.asn1",
+    "%0 = arith.constant 1 : i32": "expected an operation of bcir.asn1",
+    "and more": "expected an operation of bcir.asn1",
+    "{ }": "expected an operation of bcir.asn1",
+    '"bcir.asn1.encode"() { }': "expected an operation of bcir.asn1",
+    "bcir.asn1.encode @a": "expected `{`",
+    "bcir.asn1.encode a { }": "expected a symbol",
+    "bcir.asn1.encode @a { type = @T }": "bcir.asn1.encode needs the attribute rules",
+    "bcir.asn1.encode @a { type = @T, rules = #bcir.asn1_rules<per> }": "a keyword of asn1_rules",
+    "bcir.asn1.encode @a { type = @T, rules = #bcir.asn1_rules<> }": "a keyword of asn1_rules",
+    "bcir.asn1.encode @a { type = @T, rules = #bcir.asn1_rules<der, ber> }": "expected `>`",
+    "bcir.asn1.encode @a { type = @T, rules = #bcir.asn1_tagging<explicit> }": "expected `#bcir.asn1_rules<`",
+    "bcir.asn1.encode @a { type = @T, rules = der }": "expected `#bcir.asn1_rules<`",
+    "bcir.asn1.encode @a { type = @T, rules = #bcir.asn1_rules <der> }": "expected `#bcir.asn1_rules<`",
+    "^bb0: ^bb1:": "expected an operation of bcir.asn1",
+    'bcir.asn1.type @T attributes { kind = "a" } { } ^bb1: bcir.asn1.encode @e { type = @T, rules = #bcir.asn1_rules<der> }': (
+        "expected an operation of bcir.asn1"
+    ),
+    "bcir.asn1.encode @a { type = @T, rules = #bcir.asn1_rules<der>, strict_der }": (
+        "bcir.asn1.encode has no attribute strict_der"
+    ),
+    'bcir.asn1.type @T { kind = "choice" } { }': "expected `attributes`",
+    'bcir.asn1.type @T attributes { kind = "choice" }': "expected `{`",
+    'bcir.asn1.type @T attributes { kind = "choice" } { bcir.asn1.encode @e { } }': (
+        "bcir.asn1.encode is no component of a type"
+    ),
+    'bcir.asn1.type @T attributes { kind = "choice" } { bcir.asn1.type @U { } }': (
+        "bcir.asn1.type is no component of a type"
+    ),
+}
+#: What no attributes of a type are.
+_NO_ATTRIBUTES = {
+    "": "bcir.asn1.type needs the attribute kind",
+    "universal = 2 : i64": "bcir.asn1.type needs the attribute kind",
+    'kind = "a", kind = "b"': "bcir.asn1.type has kind twice",
+    'kind = "a", weird = 1 : i64': "bcir.asn1.type has no attribute weird",
+    'kind = "a", rules = #bcir.asn1_rules<der>': "bcir.asn1.type has no attribute rules",
+    'kind = "a" universal = 2 : i64': "expected `,`",
+    'kind = "a",': "expected the name of an attribute",
+    'kind = "a",, element = @T': "expected the name of an attribute",
+    '"kind" = "a"': "expected the name of an attribute",
+    "kind": "expected `=`",
+    "kind = a": "expected a string",
+    "kind = 'a'": "expected a string",
+    'kind = "a': "expected a string",
+    'kind = "a\n"': "expected a string",
+    'kind = "\\q"': "expected a string",
+    'kind = "\\F"': "expected a string",
+    'kind = "\\FF"': "a string that is not UTF-8",
+    'kind = "a", universal = "2"': "expected an integer",
+    'kind = "a", universal = dense<[1]> : tensor<1xi64>': "expected an integer",
+    'kind = "a", universal = 2 : i32': "expected `i64`",
+    'kind = "a", universal = 2.5 : i64': "expected `,`",
+    'kind = "a", universal = 0x2 : i64': "expected `,`",
+    'kind = "a", universal = 9223372036854775808 : i64': "9223372036854775808 is no i64",
+    'kind = "a", universal = -9223372036854775809 : i64': "-9223372036854775809 is no i64",
+    'kind = "a", element = T': "expected a symbol",
+    'kind = "a", element = @': "expected a string",
+    'kind = "a", element = @M::@T': "expected `,`",
+    'kind = "a", element = @a-b': "expected `,`",
+    'kind = "a", element = @0': "expected a string",
+    'kind = "a", element = @$a': "expected a string",
+    'kind = "a", element = @""': "a symbol without a name",
+    'kind = "a",\f universal = 2': "expected the name of an attribute",
+    f"{'a' * 5000} = 1": f"bcir.asn1.type has no attribute {'a' * 80}",
+    f"universal = {'9' * 5000}": f"{'9' * 80} is no i64",
+}
+#: What no arcs of a module are.
+_NO_ARCS = {
+    "array<1, 3>": "expected `i64`",
+    "array<i64: >": "expected an integer",
+    "array<i64: 1, >": "expected an integer",
+    "array<i64 1>": "expected `:`",
+    "array<i32: 1>": "expected `i64`",
+    "[1, 3]": "expected `array`",
+}
+#: What a text of modules does not have between them.
+_NOT_BETWEEN = {
+    "bcir.asn1.type @T attributes { } { }": "bcir.asn1.type outside of a bcir.asn1.module",
+    "bcir.asn1.sign": "bcir.asn1.sign outside of a bcir.asn1.module",
+    '"bcir.asn1.module"() ({ }) { }': "MLIR's generic form of an operation is not read",
+    'other.op { a = "b }': "a string that does not end",
+    "bcir.asn1.module": "expected a symbol",
+    "bcir.asn1.module @M": "expected `attributes`",
+}
+
+
+def _said(call, *given) -> str:
+    try:
+        call(*given)
+    except Asn1Error as error:
+        return str(error)
+    return "nothing"
+
+
+def test_what_the_subset_does_not_have_is_refused_wherever_it_stands():
+    """The reader looked for the operations that it knew and passed over all else: a signature, an operation of another
+    dialect, a word, an attribute with a name of its own. What came back was a smaller module than the text's."""
+    kind = "bcir.asn1.type @T attributes { %s } { }"
+    texts = {_MODULE % text: words for text, words in _NO_OPERATION.items()}
+    texts |= {_MODULE % (kind % text): words for text, words in _NO_ATTRIBUTES.items()}
+    whole = _MODULE % (kind % 'kind = "a"')
+    texts |= {f"{whole} {text}": words for text, words in _NOT_BETWEEN.items()}
+    texts |= {f"{text} {whole}": words for text, words in _NOT_BETWEEN.items() if " " in text}
+    texts |= {whole.replace("array<i64: 1, 3>", text): words for text, words in _NO_ARCS.items()}
+    for text, words in texts.items():
+        said = _said(parse_mlir, text)
+        assert words in said and len(said) < 200, (text[-90:], words, said[:300])
+    assert parse_mlir(whole), "and what stands around each of them is read"
+
+
+def test_a_module_that_does_not_end_is_refused():
+    whole = emit_mlir(_corpus()[0]).rstrip()
+    assert whole.endswith("}") and parse_mlir(whole)
+    begins = whole.index("module") + len("module")
+    for at in range(begins, len(whole)):
+        assert _said(parse_mlir, whole[:at]) != "nothing", (at, whole[:at][-40:])
+
+
+def test_what_is_no_part_of_the_dialect_stands_between_the_modules():
+    """The file of another dialect's operations that a module is found in: their strings and comments name none."""
+    whole = _MODULE % ""
+    beside = """
+      // bcir.asn1.module @N, in a comment
+      func.func @bcir.asn1.type() attributes { a = "bcir.asn1.module", b = "\\"bcir.asn1.type" } { return }
+      other.bcir.asn1.module @N   my_bcir.asn1.type   !bcir.asn1.type   "bcir.asn1.type" : i1
+    """
+    assert parse_mlir(f"{beside}{whole}{beside}// -----{beside}{whole}") == parse_mlir(whole) * 2
+    assert parse_mlir(beside) == ()
+
+
+#: A text as MLIR's lexer takes it, and the value that it stands for: for the string `kind`, the symbol `element` and the
+#: number `universal` of a type.
+_READ_AS = {
+    "kind": {
+        '"a"': "a",
+        '""': "",
+        '"\\n\\t\\"\\\\"': '\n\t"\\',
+        '"\\22\\5C\\0A\\5c"': '"\\\n\\',
+        '"\\C3\\A9\u00e9"': "\u00e9\u00e9",
+        '"// } bcir.asn1.type"': "// } bcir.asn1.type",
+    },
+    "element": {
+        "@T": "T",
+        "@_a$b.0": "_a$b.0",
+        '@"a-b"': "a-b",
+        '@"0"': "0",
+        '@"a b"': "a b",
+        '@"T"': "T",
+    },
+    "universal": {
+        "2 : i64": 2,
+        "2": 2,
+        "-1:i64": -1,
+        "9223372036854775807 : i64": (1 << 63) - 1,
+        "-9223372036854775808 : i64": -1 << 63,
+        "0002": 2,
+        "-" + "0" * 5000 + "2": -2,
+    },
+}
+
+
+def test_an_attribute_is_read_as_mlir_reads_it():
+    for name, forms in _READ_AS.items():
+        for text, value in forms.items():
+            given = f"{name} = {text}" + ("" if name == "kind" else ', kind = "a"')
+            for blank in (" ", '\n// a comment, with a } and a " in it\n', "//\r"):
+                (module,) = parse_mlir(
+                    _MODULE % f"bcir.asn1.type @T attributes {{{blank}{given}{blank}}}{blank}{{}}"
+                )
+                back = getattr(module.types[0], name)
+                assert back == value and type(back) is type(value), (name, text, back)
+                assert parse_mlir(emit_mlir(module)) == (module,), (name, text)
+
+
+def test_the_attributes_are_those_that_the_dialect_declares():
+    """`ATTRIBUTES` beside the operations' own arguments, read out of `BCIRAsn1Ops.td`."""
+    path = os.path.join(_ROOT, "mlir", "include", "BCIR", "BCIRAsn1Ops.td")
+    forms = {
+        "SymbolNameAttr": "the operation's own name",
+        "StrAttr": "string",
+        "I64Attr": "integer",
+        "FlatSymbolRefAttr": "symbol",
+        "UnitAttr": "unit?",
+        "DenseI64ArrayAttr": "array",
+        "BCIR_Asn1RulesAttr": "rules",
+        "BCIR_Asn1TaggingAttr": "tagging",
+    }
+    forms |= {f"OptionalAttr<{name}>": f"{form}?" for name, form in forms.items()}
+    text = open(path, encoding="utf-8").read()
+    operations = re.findall(
+        r'BCIR_Op<"asn1\.(\w+)".*?let arguments = \(ins (.*?)\);', text, re.DOTALL
+    )
+    declared = {
+        name: {each: forms[form] for form, each in re.findall(r"([\w<>]+):\$(\w+)", arguments)}
+        for name, arguments in operations
+    }
+    named = {
+        name
+        for name, attributes in declared.items()
+        if attributes.pop("sym_name", None) is not None
+    }
+    assert declared == ATTRIBUTES
+    path = os.path.join(_ROOT, "mlir", "include", "BCIR", "BCIRAttrs.td")
+    text = open(path, encoding="utf-8").read()
+    for form, name in (("rules", "Asn1Rules"), ("tagging", "Asn1Tagging")):
+        (cases,) = re.findall(rf'BCIR_Enum<"{name}".*?\[(.*?)\]>;', text, re.DOTALL)
+        assert sorted(re.findall(r', "(\w+)">', cases)) == sorted(KEYWORDS[form]), form
+    assert named == set(ATTRIBUTES) - {"component"}  # which has a name of its own, and no symbol
+
+
+_NAMES = (
+    "T",
+    "a-b",
+    "0",
+    "0a",
+    "a b",
+    '"',
+    "\\",
+    "\n",
+    "\0",
+    "\x7f",
+    "\u00e9",
+    "\U0001f600",
+    "// {",
+    "} }",
+    "@M",
+    "::",
+)
+
+
+def _drawn(rng: random.Random) -> DialectModule:
+    def text() -> str:
+        return "".join(rng.choice(_NAMES) for _ in range(rng.randrange(3)))
+
+    def name() -> str:  # of a symbol
+        return text() + rng.choice(_NAMES)
+
+    def number() -> int:
+        return rng.choice((0, 2, -1, (1 << 63) - 1, -1 << 63, rng.getrandbits(40)))
+
+    def some(what):
+        return what() if rng.random() < 0.5 else None
+
+    def rules() -> str:
+        return rng.choice(KEYWORDS["rules"])
+
+    def component() -> DialectComponent:
+        mode = some(lambda: rng.choice(("implicit", "explicit")))
+        flags = rng.random() < 0.5, rng.random() < 0.5
+        return DialectComponent(text(), name(), some(number), mode, *flags, some(text))
+
+    def operation() -> DialectOperation:
+        own = {
+            "encode": lambda: {"rules": rules(), "source": some(name)},
+            "decode": lambda: {
+                "rules": rules(),
+                "strict_der": rng.random() < 0.5,
+                "strict_canonical": rng.random() < 0.5,
+            },
+            "transcode": lambda: {
+                "from_rules": rules(),
+                "to_rules": rules(),
+                "preserve_value": rng.random() < 0.5,
+            },
+            "projection": lambda: {"native": text(), "additive": rng.random() < 0.5},
+        }
+        what = rng.choice(tuple(own))
+        return DialectOperation(what, name(), name(), **own[what]())
+
+    def kind() -> DialectType:
+        parts = tuple(component() for _ in range(rng.randrange(3)))
+        numbers = (some(number) for _ in range(4))
+        return DialectType(name(), text(), some(number), some(name), *numbers, parts)
+
+    arcs = tuple(number() for _ in range(rng.randrange(4)))
+    kinds, operations = (
+        tuple(each() for _ in range(rng.randrange(3))) for each in (kind, operation)
+    )
+    return DialectModule(
+        name(), arcs, rules(), rng.choice(("implicit", "explicit")), kinds, operations
+    )
+
+
+def test_a_module_of_any_names_is_read_as_it_was_written():
+    """The corpus has the names of a C program. A symbol may have a blank, a quotation mark or what begins a comment, and
+    a DEFAULT any octets: each is written as MLIR's lexer reads it, and both projections give it back."""
+    rng = random.Random(24)
+    drawn = [_drawn(rng) for _ in range(300)]
+    for module in drawn:
+        text = emit_mlir(module)
+        assert text.isascii() and parse_mlir(text) == (module,), text
+        assert jer_to_module(module_to_jer(module)) == module
+    assert parse_mlir("\n// -----\n".join(map(emit_mlir, drawn))) == tuple(drawn)
+
+
+def test_a_string_is_written_in_the_characters_that_print():
+    """As MLIR's own printer writes it: a backslash twice, every other octet that does not print by its two digits."""
+    module = DialectModule(
+        "M", (1, 3), "der", "explicit", (DialectType("T", ' ~\x7f\x1f\\"\n\u00e9'),)
+    )
+    assert r'kind = " ~\7F\1F\\\"\0A\C3\A9"' in emit_mlir(module)
+
+
+def test_the_two_rules_of_a_transcoding_keep_their_places():
+    """A pair that is read and written the wrong way round is read as it was written."""
+    (module,) = parse_mlir(
+        _MODULE
+        % "bcir.asn1.transcode @t { type = @T, from = #bcir.asn1_rules<ber>, to = #bcir.asn1_rules<der> }"
+    )
+    (found,) = module.operations
+    assert (found.from_rules, found.to_rules) == ("ber", "der")
+    assert "from = #bcir.asn1_rules<ber>, to = #bcir.asn1_rules<der>" in emit_mlir(module)
+    document = module_to_jer(module)
+    assert document.index(b'"from":"ber"') < document.index(b'"to":"der"')
+
+
+def test_a_region_without_operations_is_a_block():
+    """`{ }` is a region without a block, which MLIR's verifier refuses for a module: an empty module has a block's label.
+    MLIR's own printer leaves it out, and what it prints is read too."""
+    empty = DialectModule("M", (1, 3), "der", "explicit")
+    text = emit_mlir(empty)
+    assert text.endswith("} {\n^bb0:\n}\n") and parse_mlir(text) == (empty,)
+    assert parse_mlir(text.replace("^bb0:", "")) == (empty,)
+    kind = 'bcir.asn1.type @T attributes { kind = "choice" } { %s }'
+    for label in ("^bb0:", "^0 :", "^a.b-c$ :"):
+        texts = (_MODULE % f"{label} {kind % each}" for each in ("", label))
+        assert all(parse_mlir(text) == parse_mlir(_MODULE % (kind % "")) for text in texts)
+
+
+def test_what_has_no_text_is_refused_and_not_written_as_another():
+    whole = DialectModule("M", (1, 3), "der", "explicit")
+    kind, component = DialectType("T", "choice"), DialectComponent("a", "T")
+    encode = DialectOperation("encode", "e", "T", rules="der")
+    replace = dataclasses.replace
+    records = [
+        replace(whole, name="\ud800"),
+        replace(whole, name=5),
+        replace(whole, name=""),
+        replace(whole, oid=(1, 1 << 63)),
+        replace(whole, oid=(1, "3")),
+        replace(whole, oid=(1, True)),
+        replace(whole, rules="der> }, a = #bcir.asn1_rules<der"),
+        replace(whole, rules=None),
+        replace(whole, default_tagging=""),
+        *(
+            replace(whole, types=(replace(kind, **{name: value}),))
+            for name, value in (
+                ("kind", None),
+                ("name", None),
+                ("universal", 1 << 63),
+                ("universal", True),
+                ("size_low", "1"),
+                ("element", 5),
+                ("components", (replace(component, name=None),)),
+                ("components", (replace(component, tagging="x y"),)),
+                ("components", (replace(component, default_value=b"a"),)),
+            )
+        ),
+        *(
+            replace(whole, operations=(replace(encode, **{name: value}),))
+            for name, value in (("op", "sign"), ("op", "type"), ("rules", None), ("type", None))
+        ),
+    ]
+    for record in records:
+        said = _said(emit_mlir, record)
+        assert (
+            "has no text as the" in said or "no bcir.asn1 operation" in said or "surrogate" in said
+        ), said
+    assert parse_mlir(emit_mlir(replace(whole, types=(kind,), operations=(encode,))))
 
 
 def test_a_brace_inside_a_string_does_not_end_the_attribute_dictionary():

@@ -94,6 +94,10 @@ from .constraints import (
     Union,
     ValueRange,
     effective_size_constraint,
+    size_carrying,
+    size_violation,
+    sizes_seen,
+    types_in,
 )
 from .jer_instructions import (
     CATEGORIES,
@@ -108,6 +112,8 @@ from .jer_instructions import (
     apply_name_keyword,
 )
 from .pdv import NEVER_PRESENT, external_violation, pdv_name
+
+# X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
 from .schema import (
     BER,
     TEXT,
@@ -115,6 +121,7 @@ from .schema import (
     Choice,
     Component,
     IncompleteReference,
+    Later,
     OpenType,
     Primitive,
     Reference,
@@ -122,11 +129,17 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
-    Unread,
+    additions_violation,
+    asked_once,
     contained_value,
     finished,
     from_contents,
+    from_open,
+    held_component,
+    hold_later,
     holds_default,
+    insertion_point,
+    later_octets,
     one_message,
     opened,
     own_contents,
@@ -139,12 +152,9 @@ from .schema import (
     through,
     typed_value,
     unknown_components,
-    waits,
+    ways_told,
 )
-
-# X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
-from .schema import additions_violation
-from .schema import flat_components as _flatten, insertion_point
+from .schema import flat_components as _flatten
 from .spelling import Read, hold_spelling, or_mark
 from .tags import Asn1Error, Universal
 from .values import (
@@ -163,6 +173,9 @@ from .values import (
     real_notation,
     real_violation,
     text_violation,
+    trimmed_bits,
+    value_shown,
+    widened_bits,
 )
 
 #: §42.2 — the ONE object identifier X.697 assigns, and its object descriptor.
@@ -192,6 +205,8 @@ class JerRules(Enum):
       a base-10 value's own digits, with no trailing 0;
     * a UTCTime, a GeneralizedTime and a DURATION are spelt as X.690 §11.7, §11.8 and §11.9.1 have
       DER spell them (§40 takes any value notation);
+    * a value of named bits has the fewest 0 bits at its end that its size allows (X.680 22.7), where
+      a SIZE with a marker says nothing: every version of a type has one text for a value;
     * the arcs of an object identifier are numbers (§32 and §33 allow names);
     * hexadecimal digits are upper-case (§24.2.1/§25.3 permit either case), and Base64 is one line
       (§25.2 allows line breaks);
@@ -226,7 +241,7 @@ class JerInstructions:
     effect, as on any that is no component's (§16.1.3).
     """
 
-    __slots__ = ("_by_id", "_held", "_keep")
+    __slots__ = ("_by_id", "_held", "_keep", "_same")
 
     def __init__(self) -> None:
         #: By the object and the category what it was given, None for one that was taken off.
@@ -234,6 +249,8 @@ class JerInstructions:
         self._keep: list[object] = []
         #: The types that `hold` has found nothing wrong with, by identity.
         self._held: dict[int, Asn1Type] = {}
+        #: What `same` has said of two types.
+        self._same: dict = {}
 
     def assign(self, target, *instructions) -> "JerInstructions":
         """Clause 13 — assign one or more instructions to a type or component.
@@ -248,6 +265,7 @@ class JerInstructions:
         _hold_told_apart(target)
         target = _filed_under(target)
         self._held.clear()
+        self._same.clear()
         current = self._by_id.setdefault(id(target), {})
         if not any(target is kept for kept in self._keep):
             self._keep.append(target)
@@ -277,7 +295,7 @@ class JerInstructions:
         """Refuse `kind` if its final instructions, or those of a type in it, are none that the
         restrictions of clauses 14 to 19 let a type have: a schema with them does not conform to
         X.697 (§6.6), whichever of its values is to be encoded."""
-        if id(kind) in self._held:
+        if self._held.get(id(kind)) is kind:
             return
         opts = _Opts(instructions=self)
         types, all_there = _every_type(kind)
@@ -288,6 +306,18 @@ class JerInstructions:
             _hold_names(of, opts)
         if all_there:
             self._held[id(kind)] = kind
+
+    def same(self, one: Asn1Type, other: Asn1Type) -> bool:
+        """Whether two types, which without their instructions are one, have the same final ones, and the types and
+        components in them."""
+
+        def alike(mine, theirs) -> bool:
+            return all(
+                self.get(mine, category) == self.get(theirs, category)
+                for category in CATEGORIES.values()
+            )
+
+        return asked_once(self._same, one, other, alike)
 
 
 def as_written(kind: Asn1Type) -> "JerInstructions | None":
@@ -403,7 +433,7 @@ def _twice(names) -> set[str]:
 
 def _types_in(kind: Asn1Type) -> list[Asn1Type]:
     """The types that `kind` is made of and that JER may have to encode in it: a component's, an
-    element's, what a string contains, and what a table has for an open type (§13.3.3)."""
+    element's, what a string contains, and what a table or a type constraint has for an open type (§13.3.3)."""
     if isinstance(kind, (Sequence, Set)):
         return [comp.type for comp in _flatten(kind.components)]
     if isinstance(kind, Choice):
@@ -412,8 +442,9 @@ def _types_in(kind: Asn1Type) -> list[Asn1Type]:
         return [kind.element]
     if isinstance(kind, Primitive) and kind.contains is not None:
         return [kind.contains]
-    if isinstance(kind, OpenType) and kind.table is not None and kind.field is not None:
-        return list(kind.table.column(kind.field))
+    if isinstance(kind, OpenType):
+        related = kind.table is not None and kind.field is not None
+        return [*(kind.table.column(kind.field) if related else ()), *types_in(kind.constraint)]
     return []
 
 
@@ -563,8 +594,8 @@ def _hold_unwrapped(kind, opts: "_Opts") -> None:
     if len(objects) < 2:
         return
     for alt in objects:
-        of = resolve(alt.type)
-        if not _is_a(of, Sequence, Set) or of.extensible:
+        if not _told_by_names(alt):
+            of = resolve(alt.type)
             marked = " with an extension marker" if _is_a(of, Sequence, Set) else ""
             raise Asn1Error(
                 f"JER: 19.2.3 has each of several alternatives that are JSON objects be a sequence or "
@@ -611,6 +642,11 @@ class _Opts:
     read: Read | None = field(default=None, compare=False)
     #: Whether this is in an open type or a string with a contents constraint, of which a value has the DER.
     held: bool = False
+
+    @property
+    def syntax(self) -> str:
+        """What the transfer syntax of the rules is called."""
+        return f"{self.rules.name}-JER"
 
 
 #: §23.2 Table 2 — the four real values that are JSON strings rather than numbers.
@@ -764,9 +800,11 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         return _integer(value, kind.name)
 
     if universal == Universal.ENUMERATED:  # §22.1: a JSON *string*
-        identifier = _enumeration_identifier(kind, value)
-        text = _instruction(opts, kind, Text)  # §22.2 with clause 18
-        return _string(text.applied(identifier) if text else identifier)
+        if isinstance(value, Later):  # of an item that this version has no number for
+            ours = {_item_text(opts, kind, name) for name, _number in kind.enum_items()}
+            hold_later(kind, value, opts.syntax, str, ours)
+            return _string(value.key)
+        return _string(_item_text(opts, kind, _enumeration_identifier(kind, value)))
 
     if universal == Universal.REAL:  # §23
         return _encode_real(kind, value)
@@ -824,6 +862,13 @@ def _time_text(kind: Primitive, value, rules: JerRules, held: bool = False) -> s
     return text if kept else canonical
 
 
+def _item_text(opts: "_Opts", kind: Primitive, identifier: str) -> str:
+    """§22.2 with clause 18 — the string that stands for an item: its identifier, or what a TEXT instruction makes of
+    that."""
+    text = _instruction(opts, kind, Text)
+    return text.applied(identifier) if text else identifier
+
+
 def _enumeration_identifier(kind: Primitive, value) -> str:
     """§22.2 — the identifier of the item that the JSON string names."""
     items = kind.enum_items()
@@ -835,7 +880,7 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
         )
     if isinstance(value, str):
         if value not in {name for name, _n in items}:
-            raise Asn1Error(f"{kind.name}: {value!r} is not an enumeration identifier")
+            raise Asn1Error(f"{kind.name}: {value!r:.80} is not an enumeration identifier")
         return value
     if isinstance(value, bool) or not isinstance(value, int):
         raise Asn1Error(f"{kind.name}: expected int or str, got {type(value).__name__}")
@@ -843,7 +888,7 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
         if number == value:
             return name
     raise Asn1Error(
-        f"{kind.name}: {integer_text(value)} names no enumeration item, and 22.1 gives an enumerated "
+        f"{kind.name}: {value_shown(value)} names no enumeration item, and 22.1 gives an enumerated "
         f"value no numeric spelling"
     )
 
@@ -982,13 +1027,13 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24.2.1)")
-    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
+    if kind.named_bits:
+        # X.680 22.7, §24.2.2: the fewest 0 bits at the end that the sizes seen here allow. One with a marker is not
+        # seen (§7.2.2 g), so that a version of the type with other additions writes the value as this one does.
+        short = trimmed_bits(value)
+        value = widened_bits(short, size_carrying(sizes_seen(kind.constraint), short.bit_length))
+    _hold_size(kind, value.bit_length)
     if low is not None and low == high:  # §24.1 a) -> §24.2
-        if value.bit_length != low:
-            raise Asn1Error(
-                f"{kind.name}: the effective size constraint fixes the length at {low} "
-                f"bits, got {value.bit_length} (24.2)"
-            )
         return _string(_hex(bytes(value.octets)))
     # §24.3: a JSON object carrying the octets and the true bit length.
     return (
@@ -1002,6 +1047,14 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", node=None) -> str:
         + _integer(value.bit_length, kind.name)
         + "}"
     )
+
+
+def _hold_size(kind: Primitive, bits: int) -> None:
+    """A BIT STRING is held to its effective size constraint (§7.2.8) by the encoder and by the decoder: what no
+    encoder writes no decoder reads. The sizes of the other types are not seen here (§7.2.2 h)."""
+    problem = size_violation(kind.constraint, bits, "bits")
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem} (X.697 24.1)")
 
 
 def _bitstring_size(kind: Primitive) -> tuple[int | None, int | None]:
@@ -1059,7 +1112,7 @@ def _encode_components(kind, value, opts: "_Opts", node=None) -> str:
     components = _flatten(kind.components)
     unknown = unknown_components(components, value)
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+        raise Asn1Error(f"{kind.name}: unknown component(s) {value_shown(unknown)}")
     _hold_components(kind, value)
     if _instruction(opts, kind, Array) is not None:
         return _encode_array(kind, value, opts, node)  # §27.1 -> §27.2
@@ -1191,7 +1244,7 @@ def _encode_object_map(kind: SetOf, value, opts: "_Opts", node=None) -> str:
         item = placed(of, require_components(of, item), TEXT)
         unknown = unknown_components(both, item)
         if unknown:
-            raise Asn1Error(f"{of.name}: unknown component(s) {unknown}")
+            raise Asn1Error(f"{of.name}: unknown component(s) {value_shown(unknown)}")
         for comp in both:
             if comp.name not in item:
                 raise Asn1Error(f"{of.name}: component {comp.name!r} is mandatory")
@@ -1210,6 +1263,8 @@ def _encode_choice(kind: Choice, value, opts: "_Opts", node=None) -> str:
             f"{kind.name}: value must be an (alternative, value) pair, got {type(value).__name__}"
         )
     chosen, payload = value
+    if isinstance(chosen, Later):
+        return _encode_later(kind, chosen, payload, opts, node)
     for alt in _flatten(kind.alternatives):
         if alt.name == chosen:
             if _instruction(opts, kind, Unwrapped) is not None:
@@ -1224,15 +1279,48 @@ def _encode_choice(kind: Choice, value, opts: "_Opts", node=None) -> str:
                 + _encode(alt.type, payload, opts, node)
                 + "}"
             )
-    raise Asn1Error(f"{kind.name}: {chosen!r} is not an alternative")
+    raise Asn1Error(f"{kind.name}: {value_shown(chosen)} is not an alternative")
+
+
+def _encode_later(kind: Choice, later: Later, payload, opts: "_Opts", node) -> str:
+    """The alternative that a later version of `kind` added: a member as any other is (§31.3), or, of a CHOICE that is
+    UNWRAPPED, a JSON value that is of no alternative here (§31.2)."""
+    unwrapped = _instruction(opts, kind, Unwrapped) is not None
+    if node is None:
+        ours = [] if unwrapped else [_member_name(opts, alt) for alt in _flatten(kind.alternatives)]
+        hold_later(kind, later, opts.syntax, type(None) if unwrapped else str, ours)
+        text = _later_text(kind, later, later_octets(kind, payload), opts)
+    else:
+        text = _written(node if unwrapped else node.members[0][1])
+    return text if unwrapped else "{" + _string(later.key) + ":" + text + "}"
+
+
+def _later_text(kind: Choice, later: Later, octets: bytes, opts: "_Opts") -> str:
+    """The JSON text of `octets`, held to what a decoder of these rules has of the alternative `later`: one JSON
+    value, which under CANONICAL is as `_written` has it, and in a CHOICE that is UNWRAPPED is of none that this
+    version names."""
+    try:
+        text = octets.decode("utf-8")
+        node = _parse(text)
+        written = _written(node)
+    except (UnicodeDecodeError, Asn1Error) as error:
+        raise Asn1Error(f"{kind.name}: {later}: its octets are no JSON text: {error}") from None
+    if opts.rules is JerRules.CANONICAL and text != written:
+        why = "its octets are the alternative's CANONICAL-JER, and these are not"
+    elif later.key is None and (alt := _alternative_of(node, kind, opts)) is not None:
+        why = f"its octets are a value of {alt.name!r}, which this version has"
+    else:
+        return written
+    raise Asn1Error(f"{kind.name}: {later}: {why} (X.680 6)")
 
 
 def _encode_open_type(kind: OpenType, value, opts: "_Opts", node=None) -> str:
     """§41 — the encoding of the value that the open type holds.
 
     JER offers no hexadecimal fallback the way XER's §8.5 does, so an open type is
-    encodable exactly when its X.682 §10.19 table resolves it. Refusing otherwise is the
-    only honest option: there is no spelling for "some octets whose type I do not know".
+    encodable exactly when its X.682 §10.19 table resolves it, or its constraint names its type (X.680
+    §51.6). Refusing otherwise is the only honest option: there is no spelling for "some octets whose
+    type I do not know".
     """
     found = opts.read and opts.read.inside.get((id(node), id(kind)))
     if found:
@@ -1241,14 +1329,27 @@ def _encode_open_type(kind: OpenType, value, opts: "_Opts", node=None) -> str:
     typed = typed_value(kind, value)
     if typed is None:
         raise _no_type(kind)
+    _hold_one_way(kind, ways_told(kind, value), opts)
     return _encode(*typed, replace(opts, held=True))
+
+
+def _hold_one_way(kind: Asn1Type, ways: tuple, opts: "_Opts") -> None:
+    """§13.3.3: a type in a table constraint or in a type constraint is encoded by its own final instructions, so
+    where an open type is told its type in several `ways`, they have to be the same in all."""
+    if opts.instructions is None:
+        return
+    if not all(opts.instructions.same(ways[0].type, way.type) for way in ways[1:]):
+        raise Asn1Error(
+            f"JER: {kind.name}: its table, or its constraint, has the type of the value with several sets of "
+            f"encoding instructions, and nothing says which one its encoding goes by (X.697 13.3.3)"
+        )
 
 
 def _no_type(kind: OpenType) -> Asn1Error:
     return Asn1Error(
         f"JER: 41 encodes an open type AS its contained type, and {kind.name} could "
-        f"not be resolved by its table (X.682 10.19); JER has no hexadecimal "
-        f"alternative to fall back to"
+        f"not be resolved by its table (X.682 10.19) nor by a type constraint (X.680 51.6); JER "
+        f"has no hexadecimal alternative to fall back to"
     )
 
 
@@ -1343,9 +1444,9 @@ def _members(node, kind, clause: str) -> dict:
     members = _want(node, _Object, kind, "a JSON object", clause).members
     named = dict(members)
     if len(named) != len(members):
-        names = [name for name, _item in members]
-        twice = next(name for name in named if names.count(name) > 1)
-        raise Asn1Error(f"JER: member {twice!r} appears more than once in one object")
+        seen: set = set()
+        twice = next(name for name, _item in members if name in seen or seen.add(name))
+        raise Asn1Error(f"JER: member {twice!r:.80} appears more than once in one object")
     return named
 
 
@@ -1423,7 +1524,7 @@ def _describe(node) -> str:
     if isinstance(node, bool):
         return f"the JSON token {'true' if node else 'false'}"
     if isinstance(node, _Raw):
-        return f"the JSON number {node.text}"
+        return f"the JSON number {node.text:.80}"
     if isinstance(node, str):
         return "a JSON string"
     if isinstance(node, list):
@@ -1437,7 +1538,7 @@ def _decode_integer(node, kind) -> int:
     if "." in text or "e" in text or "E" in text:
         raise Asn1Error(
             f"{kind.name}: 21 requires an integer to be a JSON number with no fractional part "
-            f"and no exponent; got {text}"
+            f"and no exponent; got {text:.80}"
         )
     return decimal_integer(text)
 
@@ -1448,7 +1549,9 @@ def _decode_real(node, kind: Primitive) -> float | Decimal:
     only = _one_base(kind)
     if isinstance(node, str):
         if node not in _SPECIAL_REALS:
-            raise Asn1Error(f"{kind.name}: {node!r} is not one of Table 2's special real values")
+            raise Asn1Error(
+                f"{kind.name}: {node!r:.80} is not one of Table 2's special real values"
+            )
         return _SPECIAL_REALS[node]
     if isinstance(node, _Object):  # §23.4
         if only:
@@ -1460,7 +1563,7 @@ def _decode_real(node, kind: Primitive) -> float | Decimal:
         if list(members) != ["base10Value"]:
             raise Asn1Error(
                 f"{kind.name}: 23.4 gives a real object exactly one member named "
-                f'"base10Value"; got {sorted(members)}'
+                f'"base10Value"; got {value_shown(sorted(members))}'
             )
         written = _want(members["base10Value"], _Raw, kind, "a JSON number", "23.4").text
         value = base10_value(written)
@@ -1488,14 +1591,15 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         name = _want(node, str, kind, "a JSON string", "22.1")
         if not kind.enum_items():
             raise Asn1Error(
-                f"{kind.name}: ENUMERATED has no enumeration, so {name!r} cannot be "
+                f"{kind.name}: ENUMERATED has no enumeration, so {name!r:.80} cannot be "
                 f"mapped to a value (22.2)"
             )
-        text = _instruction(opts, kind, Text)  # §22.2
-        for item, number in kind.enum_items():
-            if (text.applied(item) if text else item) == name:
+        for item, number in kind.enum_items():  # §22.2
+            if _item_text(opts, kind, item) == name:
                 return number
-        raise Asn1Error(f"{kind.name}: {name!r} is not an enumeration identifier")
+        if kind.enum_extensible:
+            return Later(opts.syntax, name)
+        raise Asn1Error(f"{kind.name}: {name!r:.80} is not an enumeration identifier")
 
     if universal == Universal.REAL:  # §23
         return _held_real(kind, _decode_real(node, kind))
@@ -1535,7 +1639,7 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts"):
         text = _want(node, str, kind, "a JSON string", "40")
         if universal not in TIME_TYPES:  # §34, §35
             text = xml_iri(text)
-        return _time_text(kind, text, JerRules.BASIC)
+        return _time_text(kind, text, JerRules.BASIC, opts.held)
 
     raise Asn1Error(f"JER: no decoding for UNIVERSAL {int(universal)} in this rail")
 
@@ -1576,7 +1680,8 @@ def _decode_contents(node, kind: Primitive, opts: "_Opts", inner):
 
     The model holds such a value as the contained value's octets, so decoding the JSON form
     means re-encoding what it denotes. Sound because those octets are canonical (DER) by
-    construction, and the JSON -- not some earlier octet string -- is what the peer sent.
+    construction, and the JSON -- not some earlier octet string -- is what the peer sent. Where a later
+    version added something in it, it is held as itself (`from_contents`).
     """
     return from_contents(kind, _reader(node, kind, opts, inner))
 
@@ -1585,8 +1690,9 @@ def _reader(node, kind, opts: "_Opts", inner):
     """What reads `inner`, the encoding of what the string or open type `kind` holds at `node`, as a
     value of the type told it. A CANONICAL decode keeps note of it (`Read.inside`)."""
 
-    def read(of: Asn1Type, _references: tuple):
-        value = _decode(inner, of, opts)
+    def read(of: Asn1Type, ways: tuple):
+        _hold_one_way(kind, ways, opts)
+        value = _decode(inner, of, replace(opts, held=True))
         if opts.read:
             opts.read.inside[id(node), id(kind)] = (of, value, inner)
         return value
@@ -1610,7 +1716,7 @@ def _member_containing(node: _Object, kind: Primitive):
     if list(members) != ["containing"]:
         raise Asn1Error(
             f"{kind.name}: 25.4 gives a contents-constrained value exactly one member "
-            f'named "containing"; got {sorted(members)}'
+            f'named "containing"; got {value_shown(sorted(members))}'
         )
     return members["containing"]
 
@@ -1650,7 +1756,7 @@ def _decode_bits(node, kind: Primitive) -> BitString:
         if sorted(members) != ["length", "value"]:
             raise Asn1Error(
                 f"{kind.name}: 24.3 gives a variable-size bitstring the members "
-                f'"value" and "length"; got {sorted(members)}'
+                f'"value" and "length"; got {value_shown(sorted(members))}'
             )
         if low is not None and low == high:
             raise Asn1Error(
@@ -1664,6 +1770,7 @@ def _decode_bits(node, kind: Primitive) -> BitString:
                 f'{kind.name}: "length" of {bits} bits does not match '
                 f'{len(octets)} octet(s) of "value" (24.3)'
             )
+        _hold_size(kind, bits)
         return _jer_bits(octets, len(octets) * 8 - bits, kind)
     text = _want(node, str, kind, "a JSON string", "24.2")  # §24.2
     if low is None or low != high:
@@ -1689,6 +1796,13 @@ def _jer_bits(octets: bytes, unused: int, kind) -> BitString:
     return settled_bits(kind, bits)
 
 
+def _decode_component(item, comp: Component, opts: "_Opts"):
+    def read(held: bool):
+        return _decode(item, comp.type, opts if held is opts.held else replace(opts, held=held))
+
+    return held_component(comp, opts.held, read)
+
+
 def _decode_components(node, kind, opts: "_Opts") -> dict:
     """§27.3 — a sender adds the members in any order (§27.3.3), so the decoder matches by name and
     never by position."""
@@ -1705,14 +1819,14 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
                 continue  # §27.3.4: absent, as it is from every value (X.680 36.5, 44.5)
             if not kind.extensible:
                 raise Asn1Error(
-                    f"{kind.name}: member {name!r} matches no component, and the type carries "
+                    f"{kind.name}: member {name!r:.80} matches no component, and the type carries "
                     f"no extension marker"
                 )
             # JSON tells where a member that this version does not name ends. A `null` one may be a
             # component that is absent.
             passed = passed or item is not None
         elif item is not None or not _written_absent(comp, opts):
-            out[comp.name] = _decode(item, comp.type, opts)
+            out[comp.name] = _decode_component(item, comp, opts)
     return _whole(kind, out, passed)
 
 
@@ -1793,7 +1907,7 @@ def _decode_array(node, kind, opts: "_Opts") -> dict:
         if element is None and (comp.optional or comp.has_default):
             continue  # §27.2.1: absent
         if at < len(elements) or _may_be_null(comp.type, opts):
-            out[comp.name] = _decode(element, comp.type, opts)
+            out[comp.name] = _decode_component(element, comp, opts)
     return _whole(kind, out, any(element is not None for element in later))
 
 
@@ -1908,7 +2022,8 @@ _KINDS_IN_PROGRESS: contextvars.ContextVar = contextvars.ContextVar(
 
 
 def _decode_choice(node, kind: Choice, opts: "_Opts") -> tuple:
-    """§31.3.1 — a JSON object with one member — or §31.2 when UNWRAPPED."""
+    """§31.3.1 — a JSON object with one member — or §31.2 when UNWRAPPED. One that a later version added has a name
+    that is no other's, and its value's JSON text here (`Later`)."""
     if _instruction(opts, kind, Unwrapped) is not None:
         return _decode_unwrapped(node, kind, opts)
     members = _want(node, _Object, kind, "a JSON object", "31.3.1").members
@@ -1920,28 +2035,46 @@ def _decode_choice(node, kind: Choice, opts: "_Opts") -> tuple:
     for alt in _flatten(kind.alternatives):
         if _member_name(opts, alt) == name:
             return (alt.name, _decode(item, alt.type, opts))
-    raise Asn1Error(f"{kind.name}: {name!r} matches no alternative")
+    if kind.extensible:
+        return Later(opts.syntax, name), _written(item).encode("utf-8")
+    raise Asn1Error(f"{kind.name}: {name!r:.80} matches no alternative")
 
 
 def _decode_unwrapped(node, kind: Choice, opts: "_Opts") -> tuple:
-    """§31.2 — the JSON value is the alternative's own, and nothing there names that one. The
-    restrictions of §19.2 leave one that it can be (`JerInstructions.hold`): for each kind of JSON value
-    but the object there is one, and of two that are objects one has a member that the other has not."""
+    """§31.2 — the JSON value is the alternative's own, and nothing there names that one."""
+    alt = _alternative_of(node, kind, opts)
+    if alt is not None:
+        return (alt.name, _decode(node, alt.type, opts))
+    if kind.extensible:
+        return Later(opts.syntax, None), _written(node).encode("utf-8")
+    what = _describe(node)
+    if isinstance(node, _Object):
+        what += f" with the members {value_shown(sorted({name for name, _item in node.members}))}"
+    raise Asn1Error(f"{kind.name}: no alternative of this unwrapped choice produces {what} (31.2)")
+
+
+def _alternative_of(node, kind: Choice, opts: "_Opts") -> Component | None:
+    """The alternative of a CHOICE that is UNWRAPPED that the JSON value `node` is of, None where it is of none that
+    this version has. The restrictions of §19.2 leave one that it can be (`JerInstructions.hold`): for each kind of
+    JSON value but the object there is one, and of two that are objects one has a member that the other has not. What
+    a later version adds is held to them too, so that a value of a kind that an alternative here has is that one's,
+    but for an object, whose names tell it where that one is of a type that they do tell (§19.2.3)."""
     shape = _node_kind(node)
     alternatives = [
         alt for alt in _flatten(kind.alternatives) if shape in _json_kinds(alt.type, opts)
     ]
-    what = _describe(node)
-    if len(alternatives) > 1:
+    if shape == "object" and (
+        len(alternatives) > 1 or (kind.extensible and all(map(_told_by_names, alternatives)))
+    ):
         there = {name for name, _item in node.members}
-        what += f" with the members {sorted(there)}"
         alternatives = [alt for alt in alternatives if _is_of(there, alt, opts)]
-    if not alternatives:
-        raise Asn1Error(
-            f"{kind.name}: no alternative of this unwrapped choice produces {what} (31.2)"
-        )
-    (alt,) = alternatives
-    return (alt.name, _decode(node, alt.type, opts))
+    return alternatives[0] if alternatives else None
+
+
+def _told_by_names(alt: Component) -> bool:
+    """Whether §19.2.3 lets another alternative that is a JSON object be beside `alt`, which is one."""
+    of = resolve(alt.type)
+    return _is_a(of, Sequence, Set) and not of.extensible
 
 
 def _is_of(there: set[str], alt: Component, opts: "_Opts") -> bool:
@@ -1951,15 +2084,14 @@ def _is_of(there: set[str], alt: Component, opts: "_Opts") -> bool:
     return mandatory <= there <= names
 
 
-def _decode_open_type(node, kind: OpenType, opts: "_Opts") -> Unread:
-    """§41: the value of a type that the components around it tell, which are not all read yet."""
+def _decode_open_type(node, kind: OpenType, opts: "_Opts"):
+    """§41: the value of the type that its constraint names, or that the components around it tell, which are not all
+    read yet."""
 
     def untold(error: Asn1Error | None):
         raise error or _no_type(kind)
 
-    if not waits(kind):
-        untold(None)
-    return Unread(_reader(node, kind, opts, node), untold)
+    return from_open(kind, _reader(node, kind, opts, node), untold)
 
 
 @one_message

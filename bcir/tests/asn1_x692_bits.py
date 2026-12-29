@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from bcir.asn1.codec import NULL
-from bcir.asn1.schema import Contained
+from bcir.asn1.schema import Contained, Later
 from bcir.asn1.values import BitString
 
 
@@ -1625,6 +1625,9 @@ def beside(
     return Coded(clause, dock(_TWO, "two", more), bits, types=f"Load ::= {types}", **rest)
 
 
+#: Which transfer syntax an alternative of a later version came in.
+_BASIC, _CANON = "BASIC-PER, UNALIGNED", "CANONICAL-PER, UNALIGNED"
+
 #: The parts of X.691's encodings around a part that another object encodes. What X.691 pads up to an octet, an encoding
 #: in an open type, is so here too (11.2).
 OPENED = (
@@ -1655,12 +1658,28 @@ OPENED = (
            unread=(("1 10 0000000 1 00000001 10000000", "its DEFAULT is written"),)),
     # 21: the root of a SET in the order of the tags
     beside("SET { a [1] BOOLEAN, b [0] INTEGER (0..7) }", (({"a": True, "b": 5}, "101 10"),)),
-    # 23: the index of an alternative, or a small number and an open type
+    # 23: the index of an alternative, or a small number and an open type, which one of a later version keeps as it came
     beside("CHOICE { a BOOLEAN, b INTEGER (0..3), ..., c BOOLEAN }",
-           ((("a", True), "0 0 10"), (("b", 2), "0 1 10"), (("c", True), "1 0000000 00000001 10000000")),
-           unwritten=((("d", 1), "has no alternative 'd'"),),
-           unread=(("1 0000001 00000001 10000000", "the alternative 1 of a later version is not known"),
+           ((("a", True), "0 0 10"), (("b", 2), "0 1 10"), (("c", True), "1 0000000 00000001 10000000"),
+            ((Later(_BASIC, 1), b"\x80"), "1 0000001 00000001 10000000"),
+            ((Later(_BASIC, 64), b"\x80\x01"), "1 1 00000001 01000000 00000010 10000000 00000001")),
+           unwritten=((("d", 1), "has no alternative 'd'"),
+                      ((Later(_BASIC, 0), b"\x80"), "it is one that this version has a name for"),
+                      ((Later("BASIC-PER, ALIGNED", 1), b"\x80"), "is sent on in the transfer syntax it came in"),
+                      ((Later(_BASIC, 1), b""), "is empty (PER 11.1.4)"), ((Later(_BASIC, 1), 5), "is the octets it came in")),
+           unread=(("1 0000001 00000000", "is empty (PER 11.1.4)"),
                    ("1 0000000 00000010 10000000 00000000", "1 octets stand behind it"))),
+    beside("SEQUENCE { a BOOLEAN, e ENUMERATED { x, ... } }", (({"a": True, "e": Later(_BASIC, 1)}, "10 1 0000001"),),
+           unwritten=(({"a": True, "e": Later(_CANON.replace("UN", ""), 1)}, "is sent on in the transfer syntax it came in"),)),
+    beside("OCTET STRING (CONTAINING CHOICE { a BOOLEAN, ... })",
+           ((Contained((Later(_BASIC, 3), b"\x55")), "00000011 10000011 00000001 01010101"),
+            (Contained(("a", True)), "00000001 01000000", b"\x80\x01\xff"))),
+    Coded("18.2.3", "Dock #ENCODINGS ::= PER-BASIC-UNALIGNED",
+          (([("a", True), (Later(_BASIC, 3), b"\x55")], "00000010 01 1 0000011 00000001 01010101"),),
+          types="Load ::= SEQUENCE OF CHOICE { a BOOLEAN, ... }"),
+    beside("SEQUENCE OF CHOICE { a BOOLEAN, ... }", (([("a", True), (Later(_CANON, 0), b"\x80")],
+           "00000010 0 10 1 0000000 00000001 10000000"),), _CANONICAL,
+           unwritten=(([(Later(_BASIC, 0), b"\x80")], "is sent on in the transfer syntax it came in"),)),
     beside("CHOICE { a [1] BOOLEAN, b [0] INTEGER (0..3), c [2] BOOLEAN }",
            ((("a", True), "01 10"), (("b", 2), "00 10"), (("c", False), "10 01")), unread=(("11 00", "outside"),)),
     beside("CHOICE { a BOOLEAN }", ((("a", True), "10"),)),
@@ -1823,6 +1842,32 @@ TOLD = (
          (({"id": 1, "more": {}}, "0 001", {"id": 1, "more": {"v": _YES}}),
           ({"id": 1, "more": {"v": Contained(False)}}, "1 00000001 01000000 001", {"id": 1, "more": {"v": _NO}})), clause="18.2.6",
          more=_CANONICAL, unread=(("1 00000001 10000000 001", "'v' is present and equal to its DEFAULT"),)),
+    # what a later version added to the type that is told has no octets by BER
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
+         (({"id": 2, "v": Contained((Later(_BASIC, 3), b"\x55"))}, "010 00000011 10000011 00000001 01010101"),
+          ({"id": 2, "v": Contained(("a", True))}, "010 00000001 01000000", {"id": 2, "v": b"\x80\x01\xff"})), clause="18.2.6",
+         unwritten=(({"id": 2, "v": Contained((Later(_CANON, 0), b""))}, "is empty (PER 11.1.4)"),),
+         cargo=_CARGO.replace("Count ::= INTEGER (0..255)", "Count ::= CHOICE { a BOOLEAN, ... }")),
+    # X.680 51.6: a type that a constraint tells, alone, in a list, and beside a table, which goes first
+    told("SEQUENCE { v CARGO.&Type (Count), w CARGO.&Type (BOOLEAN) OPTIONAL }",
+         (({"v": Contained(5), "w": Contained(True)}, "1 00000001 00000101 00000001 10000000", {"v": _FIVE, "w": _YES}),
+          ({"v": Contained(6)}, "0 00000001 00000110", {"v": b"\x02\x01\x06"})), clause="X.680 51.6",
+         unwritten=(({"v": _YES}, "INTEGER but the encoding carries BOOLEAN"), ({"v": Contained(True)}, "maps to BOOLEAN, not INTEGER")),
+         unread=(("0 00000010 00000101 00000000", "no encoding by BASIC-PER, UNALIGNED of INTEGER: PER 11.2: 1 trailing octet(s)"),)),
+    *(told(f"SEQUENCE {{ v {inside}, w BOOLEAN }}", (({"v": given, "w": True}, "00000001 00000101 10"),), clause="X.680 51.6",
+           unwritten=(({"v": other, "w": True}, "INTEGER but the encoding carries BOOLEAN"),))
+      for inside, given, other in (("CARGO.&Type (Count)", _FIVE, _YES), ("SEQUENCE { x CARGO.&Type (Count) }", {"x": _FIVE}, {"x": _YES}),
+                                   ("SEQUENCE (SIZE (1)) OF CARGO.&Type (Count)", [_FIVE], [_YES]),
+                                   ("CHOICE { x CARGO.&Type (Count) }", ("x", _FIVE), ("x", _YES)))),
+    told("SEQUENCE OF CARGO.&Type (BOOLEAN)", (([Contained(True), Contained(False)], "00000010 00000001 10000000 00000001 01000000", [_YES, _NO]),),
+         clause="X.680 51.6", unwritten=(([_YES, _FIVE], "BOOLEAN but the encoding carries INTEGER"),)),
+    told(f"SEQUENCE {{ {_ID}, v {_ANY} (Count) }}",
+         held((2, 5, "010 00000001 00000101", _FIVE), (4, 5, "100 00000001 00000101", _FIVE)), clause="X.680 51.6",
+         unwritten=(({"id": 1, "v": Contained(5)}, "a boolean is needed"), ({"id": 4, "v": Contained(True)}, "expected int"))),
+    told("SEQUENCE { v CARGO.&Type (Count (0..5)), w CARGO.&Type (INTEGER (0..255)) }",
+         (({"v": Contained(5), "w": Contained(5)}, "00000010 00000101 11000000 00000001 00000101", {"v": _FIVE, "w": _FIVE}),),
+         "count #Count ::= { ENCODING { ENCODING-SPACE SIZE 10 TRANSFORMS { { INT-TO-INT multiply:4 }, { INT-TO-INT "
+         "increment:3 } } ENCODING positive-int } }", "two | count", clause="13.2.10.2, X.680 51.6"),
     # 13.2.10.2: an object for the name that a table gives a type, constrained there or an actual (11.4.2)
     *(told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
            held((2, 5, "010 00000010 00000101 11000000", _FIVE), (3, {"a": True, "b": 5}, "011 00000010 10000001 01110000",
@@ -1835,16 +1880,32 @@ TOLD = (
     *(Coded("13.2.10.2", dock("wide #Wide ::= { ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'001'B FALSE-PATTERN bits:'000'B }", "wide"),
             (({"id": 2, "v": Contained(True)}, "010 00000001 00100000", {"id": 2, "v": _YES}),
              ({"id": 3, "v": Contained(True)}, "011 00000001 10000000", {"id": 3, "v": _YES})),
-            (({"id": 1, "v": Contained(True)}, "give its type in full and as Wide, and each has an encoding of its own"),),
-            (("001 00000001 00100000", "give its type in full and as Wide"),),
+            (({"id": 1, "v": Contained(True)}, "what tells its type gives it in full and as Wide, and each has an encoding of its own"),),
+            (("001 00000001 00100000", "what tells its type gives it in full and as Wide"),),
             types="CARGO ::= CLASS { &id INTEGER (0..7), &Type } WITH SYNTAX { NUMBER &id HOLDS &Type } Cargo CARGO ::= { { NUMBER 1 "
                   f"HOLDS BOOLEAN{said} }} | {{ NUMBER 1 HOLDS Wide{said} }} | {{ NUMBER 2 HOLDS Wide{said} }} | {{ NUMBER 3 HOLDS "
                   f"BOOLEAN{said} }} }} Wide ::= BOOLEAN Load ::= SEQUENCE {{ {_ID}, v {_ANY} }}")
       for said in ("", " (TRUE)")),
+    # so does a constraint that gives it in two ways (X.680 51.6)
+    Coded("13.2.10.2, X.680 51.6", dock("wide #Wide ::= { ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'001'B FALSE-PATTERN bits:'000'B }", "wide"),
+          (({"v": Contained(True), "n": 1}, "100 00000001 00100000 1", {"v": _YES, "n": 1}),
+           ({"w": Contained(True), "n": 1}, "010 00000001 00100000 1", {"w": _YES, "n": 1})),
+          (({"x": Contained(True), "n": 1}, "what tells its type gives it in full and as Wide"),),
+          types="CL ::= CLASS { &Type } Wide ::= BOOLEAN Load ::= SEQUENCE { v CL.&Type (Wide) OPTIONAL, w CL.&Type (Wide ^ Wide) OPTIONAL, "
+                "x CL.&Type (BOOLEAN ^ Wide) OPTIONAL, n INTEGER (0..1) }"),
     told(f"SEQUENCE {{ {_ID}, v {_ANY} }}", (({"id": 1, "v": Contained(True)}, "001 00000001 10000000", {"id": 1, "v": _YES}),),
          clause="13.2.10.2", cargo=_CARGO.replace("HOLDS &Type }", "[HOLDS &Type] }").replace(", &Type }", ", &Type OPTIONAL }").replace(
              "CARGO ::= { {", "CARGO ::= { { NUMBER 1 } | {")),
     # 23.10: an object of its own. A type that is told ends itself in a space that is longer
+    told("SEQUENCE { v CARGO.&Type (BOOLEAN) }", (({"v": Contained(True)}, "10 11111111111111", {"v": _YES}),),
+         _SPACE.format(f"SIZE 16 {_LEANING} not-needed"), "two | open", clause="23.10, X.680 51.6"),
+    # whose encoder reads the message again: what a later version added is the same there, in parts and in one piece
+    *(told(f"SEQUENCE {{ {_ID}, s OCTET STRING (CONTAINING {count}), v {_ANY} }}",
+           (({"id": 2, "s": Contained((Later(_BASIC, 2), b"\x66")), "v": Contained((Later(_BASIC, 3), b"\x55"))},
+             "010 00000011 10000010 00000001 01100110 10000011 00000001 01010101 11111111"),),
+           _SPACE.format(f"SIZE 32 {_LEANING} not-needed"), "two | open", clause="23.10, X.680 6",
+           cargo=_CARGO.replace("Count ::= INTEGER (0..255)", f"Count ::= {count}"))
+      for count in ("CHOICE { a BOOLEAN, ... }", "CHOICE { a INTEGER (0..3), ... }")),
     told(f"SEQUENCE {{ {_ID}, v {_ANY} }}",
          held((1, True, "001 10 11111111111111", _YES), (2, 5, "010 00000101 11111111", _FIVE),
               (3, {"a": False, "b": 5}, "011 01 00000101 111111", b"\x30\x06\x80\x01\x00\x81\x01\x05")),

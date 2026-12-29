@@ -2,98 +2,279 @@
  "command": [
   "@python",
   "tools/testing/check_tests.py",
+  "bcir.tests.test_cbor:test_a_bignum_is_written_as_the_integer_it_is",
+  "bcir.tests.test_cbor:test_a_key_within_keys_is_gone_through_once",
+  "bcir.tests.test_cbor:test_a_sequence_is_its_items_one_behind_another",
+  "bcir.tests.test_cbor:test_a_tag_holds_what_its_definition_says_on_both_sides",
   "bcir.tests.test_cbor:test_bounds_end_in_a_refusal",
   "bcir.tests.test_cbor:test_duplicate_key_policies_are_declared",
   "bcir.tests.test_cbor:test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
   "bcir.tests.test_cbor:test_every_appendix_f_item_is_refused_by_name",
   "bcir.tests.test_cbor:test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
   "bcir.tests.test_cbor:test_the_decoder_is_total_on_mutations",
-  "bcir.tests.test_cbor:test_the_refusals_name_their_clause"
+  "bcir.tests.test_cbor:test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name",
+  "bcir.tests.test_cbor:test_the_refusals_name_their_clause",
+  "bcir.tests.test_cbor:test_two_keys_are_one_where_the_data_model_has_them_equal"
  ],
  "faults": [
   {
    "label": "CBOR-C1 a head of 23 written in two octets",
-   "old": "    if n < 24:\n        return bytes([major << 5 | n])\n",
-   "new": "    if n < 23:\n        return bytes([major << 5 | n])\n",
    "expects": "test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "    if n < 24:\n        return bytes([major << 5 | n])\n",
+   "new": "    if n < 23:\n        return bytes([major << 5 | n])\n"
   },
   {
    "label": "CBOR-C2 a float not written in its shortest exact width",
-   "old": "        if struct.unpack(\">e\", h)[0] == x or (math.isinf(x)):\n",
-   "new": "        if False:\n",
    "expects": "test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "        if struct.unpack(\">e\", h)[0] == x or (math.isinf(x)):\n",
+   "new": "        if False:\n"
   },
   {
    "label": "CBOR-C3 NaN not written as f97e00",
-   "old": "        return b\"\\xf9\\x7e\\x00\"\n",
-   "new": "        return b\"\\xfb\" + struct.pack(\">d\", x)\n",
    "expects": "test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "        return b\"\\xf9\\x7e\\x00\"\n",
+   "new": "        return b\"\\xfb\" + struct.pack(\">d\", x)\n"
   },
   {
    "label": "CBOR-C4 a deterministic map's keys left unsorted",
-   "old": "            encoded.sort(key=lambda kv: kv[0])\n",
-   "new": "            pass\n",
    "expects": "test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "            encoded.sort(key=lambda kv: kv[0])\n",
+   "new": "            pass\n"
   },
   {
    "label": "CBOR-C5 a reserved additional information value read as an argument",
-   "old": "        if ai in (28, 29, 30):\n            self.fail(f\"additional information {ai} is reserved (RFC 8949 \u00a73)\")\n        if ai == 31:\n",
-   "new": "        if ai == 31:\n",
    "expects": "test_the_refusals_name_their_clause",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "        if ai in (28, 29, 30):\n            self.fail(f\"additional information {ai} is reserved (RFC 8949 \u00a73)\")\n        if ai == 31:\n",
+   "new": "        if ai == 31:\n"
   },
   {
    "label": "CBOR-C6 a simple value below 32 accepted in two octets",
-   "old": "            if v < 32:\n",
-   "new": "            if False:\n",
    "expects": "test_every_appendix_f_item_is_refused_by_name",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "            if v < 32:\n",
+   "new": "            if False:\n"
   },
   {
    "label": "CBOR-C7 a duplicate map key accepted under the refusing policy",
-   "old": "                if self.p.duplicates == \"refuse\":\n",
-   "new": "                if False:\n",
    "expects": "test_duplicate_key_policies_are_declared",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "                if self.p.duplicates == \"refuse\":\n",
+   "new": "                if False:\n"
   },
   {
    "label": "CBOR-C8 a head longer than needed accepted by the deterministic profile",
-   "old": "            if width != shortest:\n",
-   "new": "            if False:\n",
    "expects": "test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "            if width != shortest:\n",
+   "new": "            if False:\n"
   },
   {
    "label": "CBOR-C9 a text string that is not UTF-8 read with replacements",
-   "old": "                return raw.decode(\"utf-8\")\n",
-   "new": "                return raw.decode(\"utf-8\", \"replace\")\n",
    "expects": "test_the_refusals_name_their_clause",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "                return raw.decode(\"utf-8\")\n",
+   "new": "                return raw.decode(\"utf-8\", \"replace\")\n"
   },
   {
    "label": "CBOR-C10 a break inside a definite-length array taken as an item",
-   "old": "                if x is _BREAK:\n                    self.fail(\"a break inside a definite-length array (RFC 8949 \u00a73.2.1)\")\n",
-   "new": "                if False:\n                    pass\n",
    "expects": "test_every_appendix_f_item_is_refused_by_name",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "                if x is _BREAK:\n                    self.fail(\"a break inside a definite-length array (RFC 8949 \u00a73.2.1)\")\n",
+   "new": "                if False:\n                    pass\n"
   },
   {
    "label": "CBOR-C11 a bignum that fits 64 bits accepted by the deterministic profile",
-   "old": "            if self.p.deterministic and (m < 1 << 64 or x[:1] == b\"\\x00\"):\n",
-   "new": "            if False:\n",
    "expects": "test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "            if self.p.deterministic and (_basic(m) or x[:1] == b\"\\x00\"):\n",
+   "new": "            if False:\n"
   },
   {
    "label": "CBOR-C12 an indefinite string's chunk of another major type accepted",
-   "old": "                    if cb >> 5 != major or cb & 31 == 31:\n",
-   "new": "                    if cb & 31 == 31:\n",
    "expects": "test_every_appendix_f_item_is_refused_by_name",
-   "path": "bcir/formats/cbor.py"
+   "path": "bcir/formats/cbor.py",
+   "old": "                    if cb >> 5 != major or cb & 31 == 31:\n",
+   "new": "                    if cb & 31 == 31:\n"
+  },
+  {
+   "label": "CBOR-C13 two keys told apart by their octets",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "            same = identity(k, self.known)\n",
+   "new": "            same = raw\n"
+  },
+  {
+   "label": "CBOR-C14 true and 1 taken for one key",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "    for kind in (bool, int, str):\n",
+   "new": "    for kind in (int, str):\n"
+  },
+  {
+   "label": "CBOR-C15 1 and 1.0 taken for one key",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "        return float, item if item == item else \"NaN\"\n",
+   "new": "        return int, item if item == item else \"NaN\"\n"
+  },
+  {
+   "label": "CBOR-C16 two NaN keys taken for two",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "        return float, item if item == item else \"NaN\"\n",
+   "new": "        return float, item\n"
+  },
+  {
+   "label": "CBOR-C17 a map as a key told by the order of its pairs",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "        same = \"map\", frozenset([(identity(k, known), identity(v, known)) for k, v in pairs])\n",
+   "new": "        same = \"map\", tuple([(identity(k, known), identity(v, known)) for k, v in pairs])\n"
+  },
+  {
+   "label": "CBOR-C18 an array as a key told without the order of its items",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "frozenset([tuple([identity(x, known) for x in item])])",
+   "new": "frozenset([identity(x, known) for x in item])"
+  },
+  {
+   "label": "CBOR-C19 a tag as a key told without its number",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "        same = \"tag\", item.number, identity(item.item, known)\n",
+   "new": "        same = \"tag\", identity(item.item, known)\n"
+  },
+  {
+   "label": "CBOR-C20 the keys within a key gone through at each level",
+   "expects": "test_a_key_within_keys_is_gone_through_once",
+   "path": "bcir/formats/cbor.py",
+   "old": "    if known is not None and id(item) in known:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "CBOR-C21 a map with two equal keys written",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if len(keys) != len(pairs):\n",
+   "new": "        if det and len(keys) != len(pairs):\n"
+  },
+  {
+   "label": "CBOR-C22 a policy that nobody defines taken for \"first\"",
+   "expects": "test_two_keys_are_one_where_the_data_model_has_them_equal",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if self.duplicates not in (\"refuse\", \"first\", \"last\"):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CBOR-C23 a decimal fraction's mantissa not looked at",
+   "expects": "test_a_tag_holds_what_its_definition_says_on_both_sides",
+   "path": "bcir/formats/cbor.py",
+   "old": " and (type(x[1]) is int or _is_bignum(x[1]))",
+   "new": ""
+  },
+  {
+   "label": "CBOR-C24 a bignum taken for a decimal fraction's exponent",
+   "expects": "test_a_tag_holds_what_its_definition_says_on_both_sides",
+   "path": "bcir/formats/cbor.py",
+   "old": "            if self.d[at] >> 5 == 6:\n",
+   "new": "            if n == 1 and self.d[at] >> 5 == 6:\n"
+  },
+  {
+   "label": "CBOR-C25 an exponent looked for behind an array's head of one octet alone",
+   "expects": "test_a_tag_holds_what_its_definition_says_on_both_sides",
+   "path": "bcir/formats/cbor.py",
+   "old": "                at += 1 + (1 << (ai - 24) if 24 <= ai < 28 else 0)\n",
+   "new": "                at += 1\n"
+  },
+  {
+   "label": "CBOR-C26 true taken for a time or an exponent",
+   "expects": "test_a_tag_holds_what_its_definition_says_on_both_sides",
+   "path": "bcir/formats/cbor.py",
+   "old": "    return type(x) is int and -(1 << 64) <= x < 1 << 64\n",
+   "new": "    return isinstance(x, int) and -(1 << 64) <= x < 1 << 64\n"
+  },
+  {
+   "label": "CBOR-C27 a tag written around what its definition does not have",
+   "expects": "test_a_tag_holds_what_its_definition_says_on_both_sides",
+   "path": "bcir/formats/cbor.py",
+   "old": "        wrong = _tag_violation(item.number, item.item)\n",
+   "new": "        wrong = None\n"
+  },
+  {
+   "label": "CBOR-C28 a bignum of a small integer written as a tag",
+   "expects": "test_a_bignum_is_written_as_the_integer_it_is",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if _is_bignum(item):  # as the integer that it is\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CBOR-C29 a sequence read to its first item",
+   "expects": "test_a_sequence_is_its_items_one_behind_another",
+   "path": "bcir/formats/cbor.py",
+   "old": "    while r.i < len(r.d):\n        items.append(r.next())\n",
+   "new": "    if r.i < len(r.d):\n        items.append(r.next())\n"
+  },
+  {
+   "label": "CBOR-C30 a sequence's items counted one by one",
+   "expects": "test_a_sequence_is_its_items_one_behind_another",
+   "path": "bcir/formats/cbor.py",
+   "old": "        try:\n            x = self.item(0)\n",
+   "new": "        self.items = 0\n        try:\n            x = self.item(0)\n"
+  },
+  {
+   "label": "CBOR-C31 half a surrogate pair read from the notation",
+   "expects": "test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if any(\"\\ud800\" <= c <= \"\\udfff\" for c in read):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CBOR-C32 a number of any length ends in Python's own error",
+   "expects": "test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if len(found[0]) > MAX_DIGITS:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CBOR-C33 a great integer's digits written out",
+   "expects": "test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if abs(item) < 10**MAX_DIGITS:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "CBOR-C34 the notation nests as deep as Python goes",
+   "expects": "test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if self.depth > MAX_DEPTH + 1:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CBOR-C35 chunks of two types joined",
+   "expects": "test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name",
+   "path": "bcir/formats/cbor.py",
+   "old": "            self.fail(\"chunks of two types\")\n",
+   "new": "            return \"\".join(map(str, parts))\n"
+  },
+  {
+   "label": "CBOR-C36 simple(1.5) read",
+   "expects": "test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name",
+   "path": "bcir/formats/cbor.py",
+   "old": "            if not isinstance(n, int):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CBOR-C37 nesting without a bound",
+   "expects": "test_bounds_end_in_a_refusal",
+   "path": "bcir/formats/cbor.py",
+   "old": "        if depth > self.p.max_depth:\n",
+   "new": "        if False:\n"
   }
  ]
 }

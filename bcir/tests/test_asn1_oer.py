@@ -18,7 +18,7 @@ from bcir.asn1.oer import (
     encode_oer,
     encode_tag,
 )
-from bcir.asn1.schema import Choice, Component, Primitive, Sequence, SequenceOf, Set, SetOf
+from bcir.asn1.schema import Choice, Component, Later, Primitive, Sequence, SequenceOf, Set, SetOf
 from bcir.asn1.tags import Asn1Error, Tag, TagClass, Universal
 from bcir.tests.asn1_loan import DESK, LENT, VISITS
 
@@ -516,9 +516,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
     member mandatory outright, so `W` without its bracket -- a value PER, OER, asn1tools and
     pycrate all read -- was refused; and a carried bracket without its mandatory `d` must be
     refused by every rule, on encode and on decode. `WD`'s DEFAULT member does not carry its
-    bracket: CXER writes it out for a value without the bracket, and that must read back. The
-    bracket's own pseudo-name (`[[2]]`) is no component on any rule: PER and OER used to let
-    it through, ignored."""
+    bracket: a value that has it at its DEFAULT is one without the bracket, and it reads back
+    where a sender may write it. The bracket's own pseudo-name (`[[2]]`) is no component on any
+    rule: PER and OER used to let it through, ignored."""
     from bcir.asn1.codec import Strictness
     from bcir.asn1.jer import JerRules, decode_jer, encode_jer
     from bcir.asn1.tlv import encode_tlv
@@ -532,6 +532,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
             got = decode(kind, encode(kind, value))
             expected = dict(value, d=70000) if kind is t["WD"] else value
             assert got == expected, (name, value, got)
+        # The DEFAULT as a decoder has it, which is not the object that the type has.
+        absent, there = encode(t["WD"], {"a": 1}), {"a": 1, "d": int("70000")}
+        assert encode(t["WD"], there) == absent, (name, there)
         for bad in ({"a": 1, "e": True}, {"a": 1, pseudo: {"d": 2}}):
             try:
                 encode(w, bad)
@@ -541,6 +544,13 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
                     name,
                     error,
                 )
+    der, xer = bytes.fromhex("30088001018203011170"), b"<SEQUENCE><a>1</a><d>70000</d></SEQUENCE>"
+    for name, got in (
+        ("BER", _typed_decode(t["WD"], der, Strictness.BER)),
+        ("BASIC-JER", decode_jer(b'{"a":1,"d":70000}', t["WD"], rules=JerRules.BASIC)),
+        ("BASIC-XER", decode_xer(xer, t["WD"], rules=XerRules.BASIC)),
+    ):
+        assert got == {"a": 1, "d": 70000}, (name, got)
     # The decoders: each rule's spelling of `e` without `d`.
     full = {"a": 1, "d": 2, "e": True}
     der = encode_tlv(w.encode(full)).replace(bytes.fromhex("810102"), b"")
@@ -962,21 +972,17 @@ def test_choice_encodes_the_outermost_tag_then_the_value():
         assert decode_oer(kind, encode_oer(kind, value)) == value
 
 
-def test_an_extension_alternative_is_an_open_type_and_an_unknown_one_is_refused():
+def test_an_extension_alternative_is_an_open_type_whether_it_is_known_or_not():
     """§20.2: an alternative after the `...` carries a length, so a decoder of an older
     version can step over it. The rail used to write it bare (`81 07`), leaving every octet
-    after it unreadable to such a decoder. A tag no version known here defines is refused by
-    name -- the PER rail's posture (X.691 23.8): a CHOICE has one value and this type has no
-    name for it."""
+    after it unreadable to such a decoder. One that this version has no name for is its tag
+    and the octets of its open type (X.680 6)."""
     t = _extensible_types()
     assert encode_oer(t["C"], ("x", 7)) == bytes.fromhex("8007")
     assert encode_oer(t["C"], ("y", 7)) == bytes.fromhex("810107")
     assert decode_oer(t["C"], bytes.fromhex("810107")) == ("y", 7)
-    try:
-        decode_oer(t["C0"], bytes.fromhex("810107"))
-        raise AssertionError("an unknown extension alternative decoded")
-    except Asn1Error as exc:
-        assert "unknown to this version" in str(exc), exc
+    unknown = Later("BASIC-OER", Tag(TagClass.CONTEXT, 1))
+    assert decode_oer(t["C0"], bytes.fromhex("810107")) == (unknown, b"\x07")
     # A length that disagrees with the alternative's own encoding is not skipped past.
     try:
         decode_oer(t["C"], bytes.fromhex("81020700"))

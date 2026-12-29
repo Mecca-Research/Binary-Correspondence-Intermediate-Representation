@@ -59,6 +59,10 @@ from unicode import (
     fusion_checks,
     greek_checks,
     lookup_checks,
+    bengali_checks,
+    bengali_notices,
+    devanagari_checks,
+    devanagari_notices,
     nko_notices,
     projection_checks,
     rag_checks,
@@ -1151,7 +1155,9 @@ def _host_ucd():
     return unicodedata
 
 
-def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False, arabic=False):
+def check_differential(
+    rows, *, count=2285, decompositions=2532, cyrillic=False, arabic=False, devanagari=False
+):
     """Compare the host's single-character answers, never use them to fill a record."""
     unicodedata = _host_ucd()
     host = tuple(map(int, unicodedata.unidata_version.split(".")[:2]))
@@ -1231,6 +1237,9 @@ def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False,
         for version, additions in ((15, 3), (16, 5), (17, 40)):
             if host < (version, 0):
                 count -= additions
+    if devanagari and host < (15, 0):
+        # U+11B00..U+11B09 entered Devanagari Extended-A in 15.0.
+        count -= 10
     require(compared == count - int(host < (17, 0)), f"host coverage drift: {compared}")
     require(normalized == decompositions, f"normalization coverage drift: {normalized}")
     require(
@@ -3012,6 +3021,14 @@ CHECKS = {
         hebrew_arabic_checks.nko, differential=check_differential, order=check_uca_order
     ),
     "nko-notices": nko_notices.check,
+    "devanagari": partial(
+        devanagari_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "devanagari-notices": devanagari_notices.check,
+    "bengali": partial(
+        bengali_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "bengali-notices": bengali_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

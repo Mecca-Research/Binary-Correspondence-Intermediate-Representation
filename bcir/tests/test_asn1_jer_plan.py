@@ -49,6 +49,7 @@ from bcir.asn1.schema import (
     Choice,
     Component,
     Contained,
+    Later,
     ObjectSetTable,
     OpenType,
     Primitive,
@@ -368,6 +369,26 @@ def test_the_trace_follows_the_value_not_the_schema_for_absent_members():
     plan = compile_plan(kind, module="M", type_name="T")
     assert "member ./y" not in trace_of(plan, {"x": 1})
     assert "member ./y" in trace_of(plan, {"x": 1, "y": 2})
+
+
+def test_the_trace_goes_on_behind_what_a_later_version_added():
+    """The plan has no node for such an alternative (`schema.Later`, X.680 6): the trace says that one is there. An item
+    that one added is a value like another."""
+    text = "T ::= SEQUENCE { c CHOICE { a INTEGER, ...%s }, e ENUMERATED { a, ...%s } }"
+    modules = (
+        compile_module(f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN {text % more} END").module
+        for more in (("", ""), (", k INTEGER", ", k"))
+    )
+    old, new = (module.types["T"] for module in modules)
+    plan = compile_plan(old, module="M", type_name="T")
+    value, trace = decode_with_plan(plan, encode_jer(new, {"c": ("k", 7), "e": 1}))
+    syntax = "CANONICAL-JER"
+    assert value == {"c": (Later(syntax, "k"), b"7"), "e": Later(syntax, "k")}
+    want = (
+        "enter . sequence", "member ./c", "enter ./c choice", "later ./c", "leave ./c",
+        "member ./e", "enter ./e enumerated", "value ./e enumerated", "leave ./e", "leave .",
+    )  # fmt: skip
+    assert trace == trace_of(plan, value) == want, trace
 
 
 def test_a_plan_driven_decode_refuses_exactly_what_the_bounded_oracle_refuses():

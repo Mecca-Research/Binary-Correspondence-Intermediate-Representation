@@ -336,6 +336,14 @@ CIRCLES = (
     ("K ::= CLASS { &id INTEGER, &T }\nS K ::= {{&id 1, &T BOOLEAN} | {&id 2, &T INTEGER}}\n"
      "Q ::= SEQUENCE { id K.&id ({S}), v SEQUENCE OF K.&T ({S}{@id}) DEFAULT {N : 5} }\n"
      "N ::= INTEGER (CONSTRAINED BY {K.&T : R : {a 1}})\nR ::= SEQUENCE { a INTEGER, q Q OPTIONAL }", 3),
+    # an open type that is given its type twice, of which it is asked whether that is one while a DEFAULT is encoded
+    ("K ::= CLASS { &T }\nQ ::= SEQUENCE { o K.&T DEFAULT R : {v BOOLEAN : TRUE}, q Q OPTIONAL }\n"
+     "R ::= SEQUENCE { v K.&T (SEQUENCE OF Q) (SEQUENCE OF Q) }", 2),
+    ("K ::= CLASS { &T }\nQ ::= SEQUENCE { o K.&T DEFAULT R : {v BOOLEAN : TRUE}, a A OPTIONAL }\nA ::= SEQUENCE { q Q }\n"
+     "R ::= SEQUENCE { v K.&T (SEQUENCE OF Q) (SEQUENCE OF A) }", 3),
+    ("K ::= CLASS { &k INTEGER, &T }\nS K ::= {{&k 5, &T SEQUENCE OF Q} | {&k 5, &T SEQUENCE OF A} | {&k 6, &T NULL}}\n"
+     "Q ::= SEQUENCE { o K.&T DEFAULT R : {k 5, v BOOLEAN : TRUE}, a A OPTIONAL }\nA ::= SEQUENCE { q Q }\n"
+     "R ::= SEQUENCE { k K.&k ({S}), v K.&T ({S}{@k}) }", 3),
 )  # fmt: skip
 
 

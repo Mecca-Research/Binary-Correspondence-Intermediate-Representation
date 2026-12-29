@@ -79,8 +79,8 @@
   },
   {
    "label": "TC-10 an ambiguous key resolved to its first row",
-   "old": "                held = _one_type(rows, kind.field)\n",
-   "new": "                held = rows[0].get(kind.field)\n",
+   "old": "                ways = kind.table.one_type(rows, kind.field)\n",
+   "new": "                ways = kind.table.types(rows, kind.field)\n",
    "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
    "path": "bcir/asn1/cgen.py"
   },
@@ -213,8 +213,8 @@
   {
    "label": "TC-30 an addition a newer version added read as an index",
    "path": "bcir/asn1/per.py",
-   "old": "            if index >= len(additions):\n                raise Asn1Error(\n                    f\"{kind.name}: enumeration addition {value_shown(index)} is one a newer \"\n",
-   "new": "            if index >= len(additions) + 99:\n                raise Asn1Error(\n                    f\"{kind.name}: enumeration addition {value_shown(index)} is one a newer \"\n",
+   "old": "                return Later(carrier(reader.variant, rules).name, index)\n            return additions[index]\n",
+   "new": "                return index\n            return additions[index]\n",
    "expects": "test_an_enumeration_extension_item_is_not_a_root_value"
   },
   {

@@ -58,7 +58,9 @@ from .schema import (
     Carrier,
     Choice,
     Component,
+    Later,
     OpenType,
+    OtherSyntax,
     Primitive,
     Reference,
     Sequence,
@@ -71,9 +73,12 @@ from .schema import (
     additions_violation,
     as_contained,
     as_octets,
+    choice_parts,
     derived,
     finished,
     flat_components,
+    hold_later,
+    later_octets,
     require_items,
     resolve,
 )
@@ -343,7 +348,10 @@ class Leaf(Op):
         """Two values are one exactly when their DER is one."""
         if self.opened is not None:
             return self.opened.same(given, read)
-        return DER.encode(self.kind, given) == DER.encode(self.kind, read)
+        try:
+            return DER.encode(self.kind, given) == DER.encode(self.kind, read)
+        except OtherSyntax:  # what a later version added is written in the syntax that it came in
+            return self._written(given, 0) == self._written(read, 0)
 
 
 class _Unreadable(Exception):
@@ -762,6 +770,10 @@ class PerChoice(_Opened, Alternatives):
     root: tuple[int, ...] = ()
     additions: tuple[Addition, ...] = ()
 
+    @property
+    def syntax(self) -> str:
+        return per.carrier(self.variant, self.rules).name
+
     def sized(self, parts: list[Sized]) -> Sized:
         """The index before the alternative is a bit field where nothing is aligned (X.691 11.5.7)."""
         index, (bits, bare) = (len(self.root) - 1).bit_length(), super().sized(parts)
@@ -770,6 +782,12 @@ class PerChoice(_Opened, Alternatives):
         return Sized(index + bits, bare and not index)
 
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
+        name, inner = choice_parts(self, value)
+        if isinstance(name, Later):  # an alternative that this version has no type for
+            hold_later(self.kind, name, self.syntax, int, range(len(self.additions)))
+            octets = per._held_open(self.kind, later_octets(self.kind, inner))
+            out = self._numbered(name.key, at)
+            return out + _coded(self.variant, at + len(out), _enclosed, octets)
         i, inner = self._chosen_of(value)
         out = ""
         if i in self.root:
@@ -783,8 +801,12 @@ class PerChoice(_Opened, Alternatives):
                 self, run, way, spot, self._chosen, run, op, inner, at + len(out), i
             )
         number = next(n for n, one in enumerate(self.additions) if one.parts == (i,))
-        out = "1" + _coded(self.variant, at + 1, per._encode_normally_small, number)
+        out = self._numbered(number, at)
         return out + self._put_enclosed(run, self.additions[number].whole, inner, at + len(out))
+
+    def _numbered(self, number: int, at: int) -> str:
+        """The bits before the open type of an addition, `number` being its own among them (X.691 23.8)."""
+        return "1" + _coded(self.variant, at + 1, per._encode_normally_small, number)
 
     def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         reader = View(run, at, end, self.variant)
@@ -792,9 +814,8 @@ class PerChoice(_Opened, Alternatives):
             number = per._decode_normally_small(reader)
             bits = _from_enclosed(reader)
             if number >= len(self.additions):
-                raise EcnError(
-                    f"{self.name}: the alternative {value_shown(number)} of a later version is not known"
-                )
+                octets = per._held_open(self.kind, octets_of(bits))
+                return (Later(self.syntax, number), octets), reader.pos
             one = self.additions[number]
             value = self._take_enclosed(run, one.whole, bits, self.name)
             return (self.members[one.parts[0]].name, value), reader.pos
@@ -805,6 +826,10 @@ class PerChoice(_Opened, Alternatives):
         member = self.members[i]
         value, after = _within(self, run, way, spot, self._read, run, member.op, reader.pos, end, i)
         return (member.name, value), after
+
+    def same(self, given, read) -> bool:
+        later = isinstance(read[0], Later)
+        return choice_parts(self, given) == read if later else super().same(given, read)
 
 
 @dataclass(eq=False)

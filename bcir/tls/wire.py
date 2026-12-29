@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import dataclasses
 
+from bcir.refusals import Refusal, held
+
 #: RFC 8446 §6 (and RFC 8449's record_size_limit, which uses illegal_parameter).
 ALERTS = {
     "close_notify": 0,
@@ -46,7 +48,7 @@ ALERTS = {
 ALERT_NAMES = {code: name for name, code in ALERTS.items()}
 
 
-class TlsError(Exception):
+class TlsError(Refusal):
     """A refusal: `alert` is the RFC 8446 §6 alert it is answered with."""
 
     def __init__(self, alert: str, detail: str = "") -> None:
@@ -54,7 +56,7 @@ class TlsError(Exception):
             raise ValueError(f"unknown alert {alert!r}")
         super().__init__(f"{alert}: {detail}" if detail else alert)
         self.alert = alert
-        self.detail = detail
+        self.detail = held(detail)
 
 
 # --- the presentation language --------------------------------------------------------------

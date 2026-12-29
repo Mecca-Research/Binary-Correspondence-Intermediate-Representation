@@ -32,6 +32,7 @@ from .schema import (
     Set,
     SetOf,
     Way,
+    all_ways,
     derived,
     resolve,
 )
@@ -188,14 +189,11 @@ class Implicit:
         )
 
     def _told(self, module, kind: OpenType) -> tuple[tuple[object, tuple, Node], ...]:
-        """The types that the components around an open type can tell for it (X.682 10.7), which are those in its column
-        of the table, each as an object writes it."""
-        if kind.table is None or not kind.governing:
-            return ()
+        """The types that an open type can be told, each as it is written there: those in its column of the table, by the
+        components around it (X.682 10.7), and the one that a type constraint names (X.680 51.6)."""
         out = {}
-        for row in kind.table.rows:
-            if kind.field in row:
-                one, notation = row[kind.field], row.notations[kind.field]
+        for one, _reference, notation in all_ways(kind):
+            if (id(one), notation) not in out:
                 out[id(one), notation] = one, notation, self.node(module, one, notation)
         return tuple(out.values())
 

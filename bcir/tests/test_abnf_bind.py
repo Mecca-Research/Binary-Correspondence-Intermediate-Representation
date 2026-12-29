@@ -28,6 +28,7 @@ from bcir.asn1 import admit, gser, schema, tool
 from bcir.asn1.admit import same_value
 from bcir.asn1.codec import NULL, Asn1Error, Oid
 from bcir.asn1.generate import random_value
+from bcir.asn1.schema import Contained
 from bcir.asn1.values import BitString
 from bcir.frontends.abnf import binding as B
 from bcir.frontends.abnf import grammar as G
@@ -429,7 +430,7 @@ def test_gser_carries_every_generated_value_back_and_its_derived_grammar_reads_i
             text = _gser_case(kind, value)
             if isinstance(text, str):
                 refused += 1
-                # GSER refuses only an open type no table resolves -- where canonical JER, which
+                # GSER refuses only an open type of no type that is told -- where canonical JER, which
                 # writes an open type as its contained type too, refuses as well
                 assert "table selects none" in text or "no form" in text, (key, name, text)
                 try:
@@ -456,6 +457,35 @@ def test_gser_carries_every_generated_value_back_and_its_derived_grammar_reads_i
         reasons,
     )
     assert unrecognizable * 4 < carried, (unrecognizable, carried, reasons)
+
+
+def test_the_grammar_of_an_open_type_has_each_type_that_it_may_be_told():
+    """Those of its table's rows, and the one that its own constraint names (X.680 51.6), which a value has where the
+    table selects no row. A text of another type is no derivation."""
+    types = compile_module("""M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+K ::= CLASS { &id INTEGER UNIQUE, &T }
+S K ::= {{&id 1, &T BOOLEAN} | {&id 2, &T IA5String}, ...}
+A ::= K.&T (Pair)
+B ::= SEQUENCE { id K.&id ({S}), v K.&T ({S}{@id}) (Pair) }
+D ::= SEQUENCE { id K.&id ({S}), v K.&T ({S}{@id}) }
+E ::= SEQUENCE OF K.&T (E)
+Pair ::= SEQUENCE { x INTEGER, y NULL OPTIONAL }
+END""").module.types
+    pair = Contained({"x": 5})
+    for name, value in (
+        ("A", pair), ("B", {"id": 9, "v": pair}), ("B", {"id": 1, "v": Contained(True)}),
+        ("B", {"id": 2, "v": Contained("ab")}), ("D", {"id": 1, "v": Contained(True)}),
+        ("E", [Contained([]), Contained([Contained([])])]),
+    ):  # fmt: skip
+        text = gser.encode_gser(types[name], value)
+        grammar = RC.Compiled(G.resolve(gser.grammar_for(types[name])), "gser-value")
+        read = grammar.recognize(text)
+        assert read.accepted and read.derivations == 1, (name, text, read)
+        for other in (b"7", b"{ y NULL }", b"{ id 9, v 7 }", b"{ id 9, v { y NULL } }", b"{ 7 }"):
+            assert not grammar.recognize(other).accepted, (name, other)
+    # what nothing tells is never written, so that no text is one of it
+    grammar = RC.Compiled(G.resolve(gser.grammar_for(types["D"])), "gser-value")
+    assert not grammar.recognize(b"{ id 9, v { x 5 } }").accepted
 
 
 def test_gser_is_never_a_canonical_rule():

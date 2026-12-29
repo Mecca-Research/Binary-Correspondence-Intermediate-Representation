@@ -173,6 +173,11 @@ SAID = (
         "13.3.3", "T ::= SEQUENCE { i C.&i ({S}), a C.&T ({S}{@i}) }\nC ::= CLASS { &i INTEGER UNIQUE, &T }\nS C ::= { {&i 1, &T [JER: BASE64] OCTET STRING} | {&i 2, &T OCTET STRING} }",
         {"i": 1, "a": bytes.fromhex("040101")}, '{"i":1,"a":"AQ=="}',
     ),
+    # and of the type that a constraint on an open type names, which its values are of (41, X.680 51.6)
+    _said(
+        "13.3.3", "T ::= SEQUENCE { a C.&T ([JER: BASE64] OCTET STRING), b C.&T (B), c C.&T (OCTET STRING) }\nB ::= [JER: BASE64] OCTET STRING\nC ::= CLASS { &T }",
+        {"a": bytes.fromhex("040101"), "b": bytes.fromhex("040102"), "c": bytes.fromhex("040103")}, '{"a":"AQ==","b":"Ag==","c":"03"}',
+    ),
     _octets("13.3.3", "T ::= OCTET STRING (A)\nA ::= [JER: BASE64] OCTET STRING", False),
     _octets("13.3.3", "T ::= OCTET STRING ([JER: BASE64] OCTET STRING)", False),
     # --- a type that leads back to itself ---

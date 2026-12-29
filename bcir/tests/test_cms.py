@@ -11,14 +11,17 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import types
 
-from bcir.asn1.tags import TagClass
-from bcir.asn1.tlv import decode_one, encode_tlv
-from bcir.cms import enveloped, keys, signed
+from bcir.asn1.codec import Strictness
+from bcir.asn1.schema import Later
+from bcir.asn1.tags import Tag, TagClass
+from bcir.asn1.tlv import Tlv, decode_one, encode_tlv
+from bcir.cms import enveloped, keys, modules, signed
 from bcir.cms.signed import CmsError
 from bcir.crypto.intree import InTreePython
 from bcir.pkix import x509
-from bcir.tests.test_pkix import make
+from bcir.tests.test_pkix import _ext, _oid, make
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 _PYCA = importlib.util.find_spec("cryptography") is not None
@@ -139,7 +142,84 @@ def test_every_change_to_content_attributes_or_parameters_is_detected():
     assert _code(signed.verify, der, PROVIDERS, content=CONTENT) == "syntax"
 
 
-def test_a_signer_found_by_its_key_identifier_and_its_path_checked():
+def _changed(der: bytes, change) -> bytes:
+    """The message with its SignedData as `change` leaves the value: what a signer signs is its own attributes alone."""
+    info = modules.type_(modules.CMS, "ContentInfo").decode(
+        decode_one(der), strictness=Strictness.DER
+    )
+    data = modules.type_(modules.CMS, "SignedData").decode(
+        decode_one(bytes(info["content"])), strictness=Strictness.DER
+    )
+    change(data)
+    body = signed.encode(modules.CMS, "SignedData", data)
+    return signed.encode(modules.CMS, "ContentInfo", {**info, "content": body})
+
+
+def test_a_signer_is_found_by_either_identifier_among_many_certificates():
+    """§5.3: a signer names its certificate by the issuer and the serial number, or by the subject's key identifier (and is
+    then of version 3). Certificates with the same serial number, or the same issuer, are not the signer's."""
+    cert, sk = _signer()
+    others = [
+        _signer("another")[0],
+        x509.read_certificate(make("x", "signer", "x", "signer", serial=8)),
+    ]
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython(), extra_certificates=others)
+
+    def by(identifier, version=3):
+        def change(data):
+            data["version"] = 3
+            sid = ("subjectKeyIdentifier", identifier)
+            data["signerInfos"][0] |= {"version": version, "sid": sid}
+            data["certificates"].reverse()
+
+        return _changed(der, change)
+
+    for message in (der, _changed(der, lambda data: data["certificates"].reverse())):
+        result = signed.verify(message, PROVIDERS)
+        assert result.verified and result.signers[0].certificate == cert
+    result = signed.verify(by(cert.subject_key_id), PROVIDERS)
+    assert result.verified and result.signers[0].certificate == cert
+    assert _verdict(by(others[0].subject_key_id)) == "signature"  # another's key
+    assert _verdict(by(b"nobody's")) == "unknown-signer"
+    assert _verdict(by(cert.subject_key_id, 1)) == "syntax"
+
+    def named(issuer, serial):
+        sid = {"issuer": signed._name_value(issuer), "serialNumber": serial}
+        return _changed(der, lambda data: data["signerInfos"][0]["sid"][1].update(sid))
+
+    assert _verdict(named(others[0], 7)) == "signature"  # another issuer's certificate
+    assert _verdict(named(others[1], 8)) == "signature"  # the one that the signer has issued
+    assert _verdict(named(cert, 9)) == "unknown-signer"
+
+
+def test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers():
+    """A signer's work is its own attributes: the content's digest is one for all of a digest algorithm, and each signer's
+    certificate is looked up, not looked for. A message of more than 256 signers is refused before any is verified."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+
+    def of(count):
+        return _changed(der, lambda data: data.update(signerInfos=data["signerInfos"] * count))
+
+    digested, new = [], hashlib.new
+    signed.hashlib = types.SimpleNamespace(
+        new=lambda name, data: digested.append(name) or new(name, data)
+    )
+    try:
+        result = signed.verify(of(3), PROVIDERS)
+    finally:
+        signed.hashlib = hashlib
+    assert result.verified and len(result.signers) == 3 and digested == ["sha512"]
+    assert len(signed.read_signed(of(signed.MAX_SIGNERS)).signers) == signed.MAX_SIGNERS == 256
+    try:
+        signed.read_signed(of(257))
+    except CmsError as exc:
+        assert exc.code == "syntax" and "257 signers is past the bound 256" in str(exc)
+    else:
+        raise AssertionError("257 signers read")
+
+
+def test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused():
     cert, sk = _signer()
     der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
     result = signed.verify(der, PROVIDERS, anchors=[])
@@ -151,6 +231,55 @@ def test_a_signer_found_by_its_key_identifier_and_its_path_checked():
     alg = signer.children[-2].children[0]
     alg.content = bytes.fromhex("2b6571")  # Ed448
     assert _verdict(encode_tlv(info)) == "unsupported"
+
+
+def test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows():
+    """RFC 5911 leaves room for more alternatives where a signer, a recipient and a certificate stand, and a decoder
+    signals no error at one (X.680 6). It is not taken for a key identifier, though a certificate has its octets for
+    one: who is named so is not found, and the message's other signers are judged as ever. A certificate of another
+    format is passed over."""
+    unknown = Tag(TagClass.CONTEXT, 5)
+    octets = b"\x85\x03who"
+    ski = _ext("2.5.29.14", False, "KeyIdentifier", octets)
+    names = ("signer",) * 4
+    cert = x509.read_certificate(make(*names, ku="110000000", ski=False, extensions=[ski]))
+    sk = _signer()[1]
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    for version, sid, verdict in (
+        (3, Tlv(Tag(TagClass.CONTEXT, 0), octets), "ok"),  # the key identifier itself
+        (3, Tlv(unknown, b"who"), "unknown-signer"),
+        (4, Tlv(unknown, b"who"), "unknown-signer"),
+    ):
+        info, sd, signer = _signer_node(der)
+        signer.children[0].content, signer.children[1] = bytes([version]), sid
+        assert _verdict(encode_tlv(info)) == verdict, (version, sid)
+    info, sd, signer = _signer_node(der)
+    first = decode_one(encode_tlv(signer))
+    first.children[1] = Tlv(unknown, b"who")
+    sd.children[-1].children = sorted((first, signer), key=encode_tlv)
+    certificates = next(c for c in sd.children if c.tag.cls == TagClass.CONTEXT)
+    certificates.children.append(Tlv(Tag(TagClass.CONTEXT, 9), b"a format"))
+    result = signed.verify(encode_tlv(info), PROVIDERS)
+    assert not result.verified
+    assert sorted(s.code for s in result.signers) == ["ok", "unknown-signer"]
+    assert len(result.message.certificates) == 1
+
+    wrapped = {"algorithm": _oid("1.2.3")}  # by an algorithm that nobody has: found, and not opened
+    transport = {"version": 2, "keyEncryptionAlgorithm": wrapped, "encryptedKey": b"key"}
+    aes = {"algorithm": _oid("2.16.840.1.101.3.4.1.42")}
+    content = {"contentType": _oid(signed.ID_DATA), "contentEncryptionAlgorithm": aes}
+    content["encryptedContent"] = b"none"
+    for recipient, code in (
+        (("ktri", {**transport, "rid": ("subjectKeyIdentifier", octets)}), "unsupported"),
+        (("ktri", {**transport, "rid": (Later("DER", unknown), octets)}), "recipient"),
+        ((Later("DER", unknown), octets), "recipient"),
+    ):  # fmt: skip
+        env = {"version": 2, "recipientInfos": [recipient], "encryptedContentInfo": content}
+        body = signed.encode(modules.CMS, "EnvelopedData", env)
+        info = {"contentType": _oid(enveloped.ID_ENVELOPED_DATA), "content": body}
+        message = signed.encode(modules.CMS, "ContentInfo", info)
+        opened = _code(enveloped.open_message, message, enveloped.KeyTransport(cert, None), [])
+        assert opened == code, (recipient, opened)
 
 
 def test_envelopes_open_for_each_recipient_and_fail_uniformly():

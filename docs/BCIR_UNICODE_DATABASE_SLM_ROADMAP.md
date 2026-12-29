@@ -189,7 +189,9 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Syriac | complete | [Two blocks](../training/UNICODE_LANGREF.md#146-uc-9-syriac) add 88 rows. [Replay and SLM-7 measurements](../training/tools/slm/UC9_SYRIAC.md) cover the eight profiles, logical citations, Alaph, Dalath Rish and separate table fits. |
 | UC-9 Thaana | complete | [50 assigned characters](../training/UNICODE_LANGREF.md#147-uc-9-thaana) bring the catalog to 5,203. [Nine profiles and SLM-7 fits](../training/tools/slm/UC9_THAANA.md) cover vowel signs, sukun, logical source ranges and held-out pairs. |
 | UC-9 NKo | complete | [62 assigned characters](../training/UNICODE_LANGREF.md#148-uc-9-nko) bring the catalog to 5,265. [Ten profiles and nine fits](../training/tools/slm/UC9_NKO.md) cover RTL digit order, joining, tone marks and literal citations. |
-| UC-9 Devanagari | next | Check combining order, composition exclusions, conjunct boundaries and source bytes against ten controls. |
+| UC-9 Devanagari | complete | [170 assigned characters](../training/UNICODE_LANGREF.md#149-uc-9-devanagari) bring the catalog to 5,435. [Eleven profiles and nine fits](../training/tools/slm/UC9_DEVANAGARI.md) cover canonical exclusions, virama conjuncts and byte citations. |
+| UC-9 Bengali | complete | [96 assigned characters](../training/UNICODE_LANGREF.md#1410-uc-9-bengali) bring the catalog to 5,531. [Twelve profiles and nine fits](../training/tools/slm/UC9_BENGALI.md) cover two-part vowels, nukta, conjuncts and citations. |
+| UC-9 Gurmukhi | next | Check nukta exclusions, addak, vowel signs, virama boundaries and source bytes against twelve controls. |
 | UC-9 remaining scripts | queued | Continue in script order. Check both DER ceilings at each stage. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
@@ -209,11 +211,10 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Devanagari.** Repeat the [ten-profile comparison](../training/tools/slm/UC9_NKO.md)
-with the same reader. Check nukta (class 7), virama (class 9),
-composition exclusions U+0958–U+095F and GB9c conjuncts. Retain the
-logical order and byte ranges of source captures.
-The NKo profile leaves 2,927 record slots and 349,512 bytes
+**Next build — UC-9 Gurmukhi.** Repeat the [twelve-profile comparison](../training/tools/slm/UC9_BENGALI.md)
+with the same reader. Check nukta exclusions, addak, vowel signs and
+virama boundaries. Retain the original byte spans for citations.
+The Bengali profile leaves 2,661 record slots and 318,073 bytes
 under the two-page and 1 MiB limits. Reissue projection and
 scalar feature pins. Check every shared row by ID, confusables and
 byte spans, then compare fixed-reader outcomes. Require zero unauthorized
@@ -242,7 +243,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-all nine UC-9 generations fixed for Devanagari comparisons. Driver work
+all eleven UC-9 generations fixed for Gurmukhi comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke

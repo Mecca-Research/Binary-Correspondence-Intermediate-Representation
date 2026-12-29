@@ -5,7 +5,9 @@ compatibility; the mapping ledger.
 value the writer's contract admits, the reader's admits too (docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md
 §3.2: directional, and matching type names are not evolution). When it does not hold, the verdict
 carries a **witness**: a value the writer admits and the reader refuses, so an incompatibility is
-shown, never asserted. Records match by field ID and name; a field the reader requires is one
+shown, never asserted (unless each has more than `MAX_WITNESS` octets, characters or items in one
+place: then there is none). Parts of a witness may be one object, where a type stands in it more
+than once. Records match by field ID and name; a field the reader requires is one
 the writer always sends; an enumeration's items by name and number; a choice's alternatives by ID
 and name; bounds by containment. Recursive types are compared coinductively (a pair under
 comparison is taken to hold).
@@ -36,9 +38,13 @@ from .model import (
     Ref,
     Text,
     _finite_types,
-    check,
     contract_digest,
 )
+
+
+MAX_WITNESS = (
+    1 << 20
+)  # the size of a string or a list in a value that is made here, a bound of ours
 
 
 @dataclass(frozen=True)
@@ -49,32 +55,47 @@ class Verdict:
     witness: object = None
 
 
-def minimal(c: Contract, t, finite: set | None = None, depth: int = 0):
+def _size(n: int) -> int:
+    if n > MAX_WITNESS:
+        raise ContractError(f"no value of {n} octets, characters or items is made")
+    return n
+
+
+def minimal(c: Contract, t, finite: set | None = None, depth: int = 0, known: dict | None = None):
     """A smallest value of `t`: the integer nearest zero, empty strings, no optional field, the
-    first alternative with a finite value. Finite for every contract `validate` admitted."""
+    first alternative with a finite value. Finite for every contract `validate` admitted, and made
+    once for each named type (`known`), however many have it within them."""
     finite = _finite_types(c) if finite is None else finite
+    known = {} if known is None else known
     if depth > 256:
         raise ContractError("no minimal value within 256 levels")
+    if isinstance(t, Ref) and t.name in known:
+        return known[t.name]
     r = c.resolve(t)
     if isinstance(r, Int):
-        return 0 if r.lo <= 0 <= r.hi else (r.lo if r.lo > 0 else r.hi)
-    if isinstance(r, Bool):
-        return False
-    if isinstance(r, Bytes):
-        return b"\0" * r.min
-    if isinstance(r, Text):
-        return "a" * r.min
-    if isinstance(r, Enum):
-        return r.items[0][0]
-    if isinstance(r, List):
-        return [minimal(c, r.item, finite, depth + 1) for _ in range(r.min)]
-    if isinstance(r, Record):
-        return {f.name: minimal(c, f.type, finite, depth + 1) for f in r.fields if not f.optional}
-    if isinstance(r, Choice):
-        for f in r.alternatives:
-            if _finite_member(c, f.type, finite):
-                return (f.name, minimal(c, f.type, finite, depth + 1))
-    raise ContractError(f"no minimal value for {type(r).__name__}")
+        v = 0 if r.lo <= 0 <= r.hi else (r.lo if r.lo > 0 else r.hi)
+    elif isinstance(r, Bool):
+        v = False
+    elif isinstance(r, Bytes):
+        v = b"\0" * _size(r.min)
+    elif isinstance(r, Text):
+        v = "a" * _size(r.min)
+    elif isinstance(r, Enum):
+        v = r.items[0][0]
+    elif isinstance(r, List):
+        v = [minimal(c, r.item, finite, depth + 1, known)] * _size(r.min) if r.min else []
+    elif isinstance(r, Record):
+        v = {
+            f.name: minimal(c, f.type, finite, depth + 1, known) for f in r.fields if not f.optional
+        }
+    else:
+        alt = next((f for f in r.alternatives if _finite_member(c, f.type, finite)), None)
+        if alt is None:
+            raise ContractError("no minimal value for a choice without a finite alternative")
+        v = (alt.name, minimal(c, alt.type, finite, depth + 1, known))
+    if isinstance(t, Ref):
+        known[t.name] = v
+    return v
 
 
 def _finite_member(c, t, finite) -> bool:
@@ -88,10 +109,24 @@ def compatible(writer: Contract, reader: Contract, wtype=None, rtype=None) -> Ve
     wt = writer.root_type() if wtype is None else wtype
     rt = reader.root_type() if rtype is None else rtype
     finite = _finite_types(writer)
+    known: dict = {}
     assumed: set = set()
 
+    def least(t):
+        return minimal(writer, t, finite, 0, known)
+
     def fail(path, reason, witness):
-        return Verdict(False, path, reason, witness)
+        """`witness` makes the value: it is asked for one where there is something to show alone."""
+        try:
+            return Verdict(False, path, reason, witness())
+        except ContractError:
+            return Verdict(False, path, reason)
+
+    def within(sub, holder):
+        """The verdict on a part, its witness in its place in what holds it."""
+        if sub.witness is None:
+            return sub
+        return fail(sub.path, sub.reason, lambda: holder(sub.witness))
 
     def cmp(w, r, path, depth):
         if depth > 256:
@@ -106,77 +141,82 @@ def compatible(writer: Contract, reader: Contract, wtype=None, rtype=None) -> Ve
             return fail(
                 path,
                 f"a {type(w).__name__} read as a {type(r).__name__}",
-                minimal(writer, w, finite),
+                lambda: least(w),
             )
         if isinstance(w, Int):
             if w.lo < r.lo:
-                return fail(path, f"{w.lo} is below the reader's {r.lo}", w.lo)
+                return fail(path, f"{w.lo} is below the reader's {r.lo}", lambda: w.lo)
             if w.hi > r.hi:
-                return fail(path, f"{w.hi} is above the reader's {r.hi}", w.hi)
+                return fail(path, f"{w.hi} is above the reader's {r.hi}", lambda: w.hi)
             return Verdict(True)
         if isinstance(w, Bool):
             return Verdict(True)
         if isinstance(w, (Bytes, Text)):
-            fill = (lambda n: b"\0" * n) if isinstance(w, Bytes) else (lambda n: "a" * n)
+            fill = b"\0" if isinstance(w, Bytes) else "a"
             if w.min < r.min:
                 return fail(
-                    path, f"{w.min} is below the reader's minimum size {r.min}", fill(w.min)
+                    path,
+                    f"{w.min} is below the reader's minimum size {r.min}",
+                    lambda: fill * _size(w.min),
                 )
             if w.max > r.max:
                 return fail(
-                    path, f"{w.max} is above the reader's maximum size {r.max}", fill(w.max)
+                    path,
+                    f"{w.max} is above the reader's maximum size {r.max}",
+                    lambda: fill * _size(max(w.min, r.max + 1)),
                 )
             return Verdict(True)
         if isinstance(w, Enum):
             for item in w.items:
                 if item not in r.items:
                     return fail(
-                        path, f"item {item[0]}({item[1]}) the reader does not declare", item[0]
+                        path,
+                        f"item {item[0]}({item[1]}) the reader does not declare",
+                        lambda item=item: item[0],
                     )
             return Verdict(True)
         if isinstance(w, List):
             if w.min < r.min:
+                return fail(path, f"{w.min} items, below the reader's {r.min}", lambda: least(w))
+            if w.max > r.max:
                 return fail(
                     path,
-                    f"{w.min} items, below the reader's {r.min}",
-                    minimal(writer, w, finite)[: w.min],
+                    f"{w.max} items, above the reader's {r.max}",
+                    lambda: [least(w.item)] * _size(max(w.min, r.max + 1)),
                 )
-            if w.max > r.max:
-                item = minimal(writer, w.item, finite)
-                return fail(path, f"{w.max} items, above the reader's {r.max}", [item] * w.max)
             if w.max == 0:
                 return Verdict(True)
             sub = cmp(w.item, r.item, path + "[]", depth + 1)
             if not sub.ok:
-                base = [minimal(writer, w.item, finite) for _ in range(max(w.min, 1))]
-                base[0] = sub.witness
-                return fail(sub.path, sub.reason, base)
+                return within(sub, lambda x: [x] + (least(w)[1:] if w.min else []))
             return Verdict(True)
         if isinstance(w, Record):
             rfields = {f.id: f for f in r.fields}
             wids = {f.id for f in w.fields}
-            base = minimal(writer, w, finite)
+
+            def holding(name, value):
+                return {**least(w), name: value}
+
             for f in w.fields:
                 g = rfields.get(f.id)
                 fp = f"{path}.{f.name}"
                 if g is None or g.name != f.name:
-                    v = dict(base)
-                    v[f.name] = minimal(writer, f.type, finite)
-                    return fail(fp, f"field {f.id} {f.name} the reader does not declare", v)
+                    return fail(
+                        fp,
+                        f"field {f.id} {f.name} the reader does not declare",
+                        lambda f=f: holding(f.name, least(f.type)),
+                    )
                 if f.optional and not g.optional:
-                    v = {k: x for k, x in base.items() if k != f.name}
-                    return fail(fp, "an optional field the reader requires", v)
+                    return fail(fp, "an optional field the reader requires", lambda: least(w))
                 sub = cmp(f.type, g.type, fp, depth + 1)
                 if not sub.ok:
-                    v = dict(base)
-                    v[f.name] = sub.witness
-                    return fail(sub.path, sub.reason, v)
+                    return within(sub, lambda x, f=f: holding(f.name, x))
             for g in r.fields:
                 if g.id not in wids and not g.optional:
                     return fail(
                         f"{path}.{g.name}",
                         "a field the reader requires and the writer never sends",
-                        base,
+                        lambda: least(w),
                     )
             return Verdict(True)
         if isinstance(w, Choice):
@@ -190,13 +230,13 @@ def compatible(writer: Contract, reader: Contract, wtype=None, rtype=None) -> Ve
                     return fail(
                         fp,
                         f"alternative {f.id} {f.name} the reader does not declare",
-                        (f.name, minimal(writer, f.type, finite)),
+                        lambda f=f: (f.name, least(f.type)),
                     )
                 sub = cmp(f.type, g.type, fp, depth + 1)
                 if not sub.ok:
-                    return fail(sub.path, sub.reason, (f.name, sub.witness))
+                    return within(sub, lambda x, f=f: (f.name, x))
             return Verdict(True)
-        return fail(path, f"no comparison for {type(w).__name__}", None)
+        return Verdict(False, path, f"no comparison for {type(w).__name__}")
 
     return cmp(wt, rt, "$", 0)
 
@@ -244,7 +284,6 @@ class Registry:
         for w, r in checks:
             v = compatible(w, r)
             if not v.ok:
-                check(w, w.root_type(), v.witness)
                 raise ContractError(
                     f"{new.name} revision {new.revision} breaks {policy} compatibility at {v.path}: {v.reason}"
                 )

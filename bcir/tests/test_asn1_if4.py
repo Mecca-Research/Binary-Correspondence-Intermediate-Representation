@@ -40,7 +40,7 @@ import functools
 import os
 
 from bcir.asn1 import oer, per
-from bcir.asn1.codec import Asn1Error, RelativeOid, Strictness, from_tlv
+from bcir.asn1.codec import NULL, Asn1Error, RelativeOid, Strictness, from_tlv
 from bcir.asn1.generate import random_value
 from bcir.asn1.tlv import decode_one
 from bcir.asn1.values import BitString, decode_real, encode_real
@@ -1054,16 +1054,25 @@ def test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_
     four bits, a FROM alphabet's) raised KeyError READING a peer's octets; the natural path held
     a character only to the type's code range, so PrintableString -- spelled in 7-bit natural
     codes -- carried `!` and `*` both ways. `per.char_code` and `per.char_of` hold every
-    character to the effective alphabet now, on both paths."""
+    character to the effective alphabet now, on both paths. G has a space in its repertoire and
+    not in its alphabet, whose 94 characters keep their natural codes."""
     types = compile_module(
         "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP ::= PrintableString\nN ::= NumericString\n"
-        'F ::= IA5String (FROM ("A".."Z"))\nV ::= VisibleString\nEND\n',
+        'F ::= IA5String (FROM ("A".."Z"))\nV ::= VisibleString\n'
+        'G ::= VisibleString (FROM ("!".."~"))\nEND\n',
         "t.asn1",
     ).module.types
-    for name, bad in (("N", "12a"), ("F", "Ab"), ("P", "AB!"), ("P", "a*b"), ("V", "a\x7f")):
+    for name, bad in (
+        ("N", "12a"),
+        ("F", "Ab"),
+        ("P", "AB!"),
+        ("P", "a*b"),
+        ("G", "a b"),
+        ("V", "a\x7f"),
+    ):
         message = _refused(lambda n=name, b=bad: per.encode_per(types[n], b), f"{name} {bad!r}")
         assert "alphabet" in message or "repertoire" in message, message
-    for name, code, width in (("P", 33, 7), ("N", 15, 4), ("F", 30, 5)):
+    for name, code, width in (("P", 33, 7), ("N", 15, 4), ("F", 30, 5), ("G", 32, 7)):
         writer = per.BitWriter(U)
         writer.put_bits(1, 8)
         writer.put_bits(code, width)
@@ -1258,10 +1267,10 @@ def test_every_rail_holds_a_time_to_one_calendar():
 
     from bcir.asn1 import admit, jer, xer
     from bcir.asn1.codec import encode_tlv
+    from bcir.asn1.der import is_der
     from bcir.asn1.schema import Primitive
     from bcir.asn1.tags import Universal
     from bcir.asn1.tlv import decode_one
-    from bcir.asn1.der import is_der
     from bcir.asn1.values import time_violation
 
     kinds = {
@@ -1484,6 +1493,10 @@ def test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail():
         (identifier, Oid((1, 2, -3)), "zero or above"),
         (relative, RelativeOid(()), "has an arc"),
         (relative, RelativeOid((-1,)), "zero or above"),
+        # past what any reader takes, the first two arcs as the subidentifier that they are
+        (identifier, Oid((2, 5, (1 << 128) + 1)), "at most 2^128"),
+        (identifier, Oid((2, (1 << 128) - 79)), "at most 2^128"),
+        (relative, RelativeOid((5, (1 << 128) + 1)), "at most 2^128"),
     ):
         assert any(words in problem for problem in admit.violations(kind, value)), value
         for rail, write in writers.items():
@@ -1494,6 +1507,8 @@ def test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail():
         (identifier, "3.1", "is 0, 1 or 2"),
         (identifier, "1.40", "is 0..39"),
         (relative, "", ""),  # each text rail in its own words: there is no arc to read
+        (identifier, f"2.5.{(1 << 128) + 1}", "at most 2^128"),
+        (relative, f"{(1 << 128) + 1}", "at most 2^128"),
     ):
         for rail, read in readers.items():
             said = _refused(functools.partial(read, kind, text), f"{rail} reading {text!r}")
@@ -1757,6 +1772,59 @@ def test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it
     )
 
 
+_SIZED_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+S ::= SEQUENCE {
+  o OCTET STRING (SIZE (2..4)), f OCTET STRING (SIZE (3)), m OCTET STRING (SIZE (1..MAX)),
+  i IA5String (SIZE (2..4)), n NumericString (SIZE (2)),
+  x OCTET STRING (SIZE (2..4, ...)), u UTF8String (SIZE (2..4)), l SEQUENCE (SIZE (2..4)) OF NULL }
+END
+"""
+
+
+def test_oer_holds_a_string_to_the_sizes_that_shape_it():
+    """X.696 8.2.8, 14 and 27: the plan rail and its C twin wrote a string outside of the range of sizes that OER sees,
+    which `oer.encode_oer` did too, but for a SIZE of one number. What OER does not see they still write: a SIZE with a
+    marker, one of a UTF8String, and one of a list (8.2.1 c, 8.2.2 g and h)."""
+    import tempfile
+
+    from bcir.asn1.emit import EmitRules, emit, flatten
+    from bcir.asn1.encode_plan import compile_encode_plan
+    from bcir.tests.test_asn1_cgen import _CC
+    from bcir.tests.test_c_emit import _build, _drive
+
+    kind = compile_module(_SIZED_SRC, "t.asn1").module.types["S"]
+    plan = compile_encode_plan(kind, module="t", type_name="S")
+    within = {
+        "o": b"KL",
+        "f": b"KLM",
+        "m": b"K",
+        "i": "KLMN",
+        "n": "12",
+        "x": b"KL",
+        "u": "KL",
+        "l": [NULL] * 2,
+    }
+    good = [within, within | {"x": b"KLMNO", "u": "K", "l": [NULL]}]
+    bad = [within | one for one in (
+        {"o": b"K"}, {"o": b"KLMNO"}, {"f": b"KL"}, {"f": b"KLMN"}, {"m": b""},
+        {"i": "K"}, {"i": "KLMNO"}, {"n": "1"}, {"n": "123"},
+    )]  # fmt: skip
+    for value in good:
+        wrote = emit(plan, flatten(plan, value), rules=EmitRules.COER)
+        assert wrote == oer.encode_oer(kind, value, rules=COER), value
+    for value in bad:
+        _refused(lambda v=value: oer.encode_oer(kind, v, rules=COER), str(value))
+        _refused(lambda v=value: emit(plan, flatten(plan, v), rules=EmitRules.COER), str(value))
+    if _CC is None:
+        return
+    lines = ["plan " + plan.serialize().hex()]
+    lines += [f"emit coer {flatten(plan, v).hex()}" for v in (*good, *bad)]
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = [r for r in _drive(_build(tmp), lines) if r != "ok"]
+    assert replies[:2] == ["ok " + oer.encode_oer(kind, v, rules=COER).hex() for v in good], replies
+    assert len(replies) == 2 + len(bad) and all(r.startswith("err") for r in replies[2:]), replies
+
+
 # --- IF-4f: cgen's extension additions and alternatives ----------------------------------------------
 
 _EXT_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
@@ -1804,12 +1872,14 @@ def test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does():
     struct. X.696 20.2 and X.691 23.8: an extension alternative's value is an open type after
     its tag, or after the extension bit and a normally small index. cgen's C writes the
     oracle's octets, and its decoders give the oracle's verdicts: an addition a newer version
-    added is skipped; a set extension bit over a bitmap naming none, a DEFAULT addition present
+    added is skipped, and an alternative that one added, which the oracle has as it came, has a
+    status here and no value; a set extension bit over a bitmap naming none, a DEFAULT addition present
     and equal, a bracket with every member absent or at its default, octets after an open
     type's value, a bitmap's set unused bits and a long index a short one spells are refused.
     The PER oracle read the empty bitmap, where CANONICAL-OER refused it."""
     from bcir.asn1.cgen import COER as CGEN_COER
     from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.tests.asn1_c_codecs import has_later
     from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
 
     kind = compile_module(_EXT_SRC, "t.asn1").module.types["S"]
@@ -1832,15 +1902,16 @@ def test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does():
         (got,) = drives[name]([f"dec {rule} {_ARENA} {octets}"])
         try:
             if rule == "coer":
-                oer.decode_oer(types[name], bytes.fromhex(octets), rules=COER)
+                value = oer.decode_oer(types[name], bytes.fromhex(octets), rules=COER)
             else:
-                per.decode_per(bytes.fromhex(octets), types[name])
-            oracle = "OK"
+                value = per.decode_per(bytes.fromhex(octets), types[name])
+            oracle = "ERR 5" if has_later(value) else "OK"
         except Asn1Error:
             oracle = "ERR"
-        assert ("OK" if got.startswith("OK") else "ERR") == oracle, (name, rule, octets, got)
+        verdict = got if got == "ERR 5" else got.split()[0]
+        assert verdict == oracle, (name, rule, octets, got)
         reached.add((oracle, rule))
-    assert reached == {("OK", "coer"), ("ERR", "coer"), ("OK", "uper"), ("ERR", "uper")}
+    assert reached == {(o, rule) for o in ("OK", "ERR", "ERR 5") for rule in ("coer", "uper")}
     # The PER oracle's own half: the empty bitmap BASIC-PER reads and CANONICAL-PER refuses.
     _refused(lambda: per.decode_per(bytes.fromhex("c080"), types["G"]), "an empty bitmap")
 

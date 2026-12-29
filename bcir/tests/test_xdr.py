@@ -253,7 +253,6 @@ def test_every_unsupported_type_and_malformed_text_is_refused():
         ("typedef int t[N];", "an unsigned constant declared before it (N is none)"),
         ("enum e { A = B };", "a defined constant (B is none)"),
         ("typedef int t; $", "no XDR token"),
-        ("struct s { void; };", "a named struct member"),
     ):
         _refused(lambda t=text: X.parse(t), fragment)
     # what the syntax notes admit: a linked list (through optional data), an array of itself
@@ -306,6 +305,58 @@ def test_zero_width_items_and_counts_are_bounded_before_they_are_read():
     u = X.parse("union u switch (int d) { case 0: void; default: int x; };")
     _refused(lambda: X.encode(u, X.Ref("u"), (0, 5)), "void carries no value")
     assert X.encode(u, X.Ref("u"), (0, None)).hex() == "00000000"
+
+
+def test_a_schema_that_names_one_type_many_times_is_read_at_once():
+    """Each struct has the one before it twice, so the last stands for 2^40 of the first."""
+
+    def nested(leaf: str, deep: int, more: str = "") -> str:
+        twice = (f"struct s{i} {{ s{i - 1} a; s{i - 1} b; }};" for i in range(1, deep + 1))
+        return f"struct s0 {{ {leaf} }};" + "".join(twice) + more
+
+    looked, least = [], X._least
+    X._least = lambda s, t: looked.append(t) or least(s, t)
+    try:
+        s = X.parse(nested("int x;", 12, "typedef s12 v<>;"))
+    finally:
+        X._least = least
+    assert len(looked) < 60 and s.least["s12"] == 4 << 12, len(looked)
+    s = X.parse(nested("int x;", 40, "typedef s40 v<>; typedef s40 four[4];"))
+    assert X.decode(s, X.Ref("v"), bytes(4)) == []
+    assert X.parse(nested("int x;", 90)).least["s90"] == 1 << 64, "no message is as long"
+    _refused(
+        lambda: X.decode(s, X.Ref("v"), b"\0\0\0\1" + bytes(64)), "items of at least 4398046511104"
+    )
+    chain = "".join(f"struct s{i} {{ s{i - 1} a; }};" for i in range(1, 5001))
+    s = X.parse("struct s0 { int x; };" + chain + "typedef s5000 v<>;")
+    assert X.decode(s, X.Ref("v"), bytes(4)) == [], "a chain as long as its text"
+    # and values that take no octets are counted, whatever holds them
+    s = X.parse(nested("opaque x[0]; void;", 9, "typedef s9 v<>;"))
+    whole = X.decode(s, X.Ref("s9"), b"")
+    assert X.encode(s, X.Ref("s9"), whole) == b""
+    few = X.Profile(max_items=1000)
+    _refused(lambda: X.decode(s, X.Ref("s9"), b"", few), "more than 1000 zero-width items")
+    few = X.Profile(max_items=0)  # none is refused where each value has octets of its own
+    s = X.parse(nested("int x;", 9))
+    X.decode(s, X.Ref("s9"), bytes(4 << 9), few)
+
+
+def test_true_and_false_are_bools_own_and_a_void_member_takes_no_octets():
+    """RFC 4506 §4.4 and §4.19: optional data is a union that switches on TRUE and FALSE."""
+    s = X.parse("union u switch (bool opted) { case TRUE: int element; case FALSE: void; };")
+    assert X.encode(s, X.Ref("u"), (True, 5)).hex() == "0000000100000005"
+    assert X.decode(s, X.Ref("u"), bytes(4)) == (False, None)
+    s = X.parse("enum e { NO = FALSE, YES = TRUE, MORE = 2 };")
+    assert X.encode(s, X.Ref("e"), "YES").hex() == "00000001"
+    # what the text defines itself goes first, and no size is told by another than a const
+    s = X.parse("enum b { FALSE = 1, TRUE = 0 }; union u switch (b k) { case TRUE: int x; };")
+    assert X.encode(s, X.Ref("u"), ("TRUE", 5)).hex() == "0000000000000005"
+    assert len(X.parse("const TRUE = 3; typedef int a[TRUE];").types) == 1
+    _refused(lambda: X.parse("typedef int a[TRUE];"), "TRUE is none")
+    _refused(lambda: X.parse("typedef int TRUE; enum e { A = TRUE };"), "TRUE is none")
+    s = X.parse("struct s { void; int a; void; hyper b; }; struct none { void; };")
+    assert X.encode(s, X.Ref("s"), {"a": 1, "b": 2}).hex() == "000000010000000000000002"
+    assert X.encode(s, X.Ref("none"), {}) == b"" and X.decode(s, X.Ref("none"), b"") == {}
 
 
 def test_every_read_refusal_is_named():

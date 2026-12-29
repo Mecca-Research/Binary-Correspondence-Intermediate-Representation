@@ -165,7 +165,7 @@ class Node:
 
     @property
     def types(self) -> tuple[tuple[object, tuple, Node], ...]:
-        """The types that a table tells for an open type, each with how its object writes it and with its place."""
+        """The types that an open type can be told, each with how it is written there and with its place."""
         return self._asked(3) or ()
 
     @property

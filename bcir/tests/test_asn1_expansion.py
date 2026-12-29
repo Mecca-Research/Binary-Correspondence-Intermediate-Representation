@@ -372,6 +372,23 @@ def test_a_name_is_of_at_most_1024_characters():
             raise AssertionError(f"{what} is read with a name of {longest + 1} characters")
 
 
+def test_a_number_is_of_at_most_4096_characters():
+    """The work to read a number grows with the square of its length, and Python's own bound on the digits it reads
+    says nothing of ASN.1."""
+    longest = lexer.MAX_NUMBER
+    assert longest == 4096
+    for _what, text, _where in ef.with_a_number_of(longest):
+        parse_module(text, "x")
+    for what, text, where in ef.with_a_number_of(longest + 1):
+        try:
+            parse_module(text, "x")
+        except Asn1SyntaxError as refusal:
+            said = f"x:{where}: a number of {longest + 1} characters is longer than the {longest} this front end reads"
+            assert str(refusal) == said, (what, str(refusal)[:200])
+        else:
+            raise AssertionError(f"{what} is read with a number of {longest + 1} characters")
+
+
 def test_the_inventory_says_what_types_share_once():
     """The text that tells one lowering from another: what is long, and is the same for many types, stands in it once, by a
     digest, and short things stand where they are. So it is in proportion to the module, and as telling as before; and the

@@ -26,6 +26,7 @@ from .values import (
     BitString,
     decode_bitstring,
     decode_boolean,
+    decode_generalizedtime,
     decode_integer,
     decode_null,
     decode_octetstring,
@@ -35,7 +36,6 @@ from .values import (
     decode_relative_oid,
     decode_relative_oid_iri,
     decode_string,
-    decode_generalizedtime,
     decode_time,
     decode_utctime,
     encode_bitstring,
@@ -48,6 +48,7 @@ from .values import (
     encode_time,
     encode_utctime,
     set_of_key,
+    value_shown,
 )
 
 
@@ -94,7 +95,9 @@ def require_null(value, where: str) -> None:
     another's encoder. Every encoder asks this one predicate."""
     if value is not NULL:
         absent = "; None means an absent component" if value is None else ""
-        raise Asn1Error(f"{where}: the value of a NULL is codec.NULL, not {value!r}{absent}")
+        raise Asn1Error(
+            f"{where}: the value of a NULL is codec.NULL, not {value_shown(value)}{absent}"
+        )
 
 
 class Oid(tuple):

@@ -19,9 +19,11 @@ import sys
 
 from bcir.asn1 import cgen
 from bcir.asn1 import tool as rails
+from bcir.asn1.schema import Choice
 from bcir.asn1.tags import Asn1Error
 from bcir.frontends.asn1 import compile_module
 from bcir.frontends.asn1 import corpus as C
+from bcir.tests.asn1_random_schemas import later_version
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 #: The host C compiler that the check builds with, or None: `tools/testing/faults/asn1-codecs.json` requires it.
@@ -91,6 +93,7 @@ Arg ::= SEQUENCE {
   count [3] Count DEFAULT 1, list [4] SEQUENCE SIZE (1..4) OF Digits OPTIONAL,
   big [5] INTEGER OPTIONAL, code [6] OBJECT IDENTIFIER OPTIONAL, ..., waiting [7] BOOLEAN OPTIONAL }
 Result ::= CHOICE { done [0] Arg, failed [1] Reason, set SET { a [0] Count, b [1] Digits OPTIONAL } }
+Reply ::= CHOICE { ok [0] Count, ... }
 END
 """
 
@@ -133,30 +136,39 @@ def test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle():
         ("service", _SERVICE, "ber"),
     ):
         types = _types(text)
-        row = tool.check(name, types, rule, cc=cc, seeds=6, damaged=6, flags=flags)
+        later = _types(later_version(text))
+        row = tool.check(name, types, rule, cc=cc, seeds=6, damaged=6, flags=flags, later=later)
         assert not row.findings, (name, row.findings[:3])
         assert row.types == len(types) and not row.no_value, row.text()
-        assert row.values == 6 * row.types, row.text()
+        assert row.values == row.relayed == 6 * row.types, row.text()
+        # the types of `bearer` have no extension marker, and so nothing of a later version
+        assert bool(row.later) == (name != "bearer"), row.text()
         # each damaged copy by both decoders, and of another spelling one copy, and it by the strict one
         assert row.damaged == 2 * 6 * row.values + 3 * row.respelled, row.text()
         assert row.damaged > row.read > 20 and row.respelled > 5, row.text()
         assert (row.opened > 20) == (name == "relay"), row.text()
 
 
-def _found(
-    tool, text: str, rule: str, names, change, octets: str | None = None, **how
-) -> list[str]:
-    """What the check finds where `change`, a pattern and what it becomes, is made in the generated C, and
-    `octets` are the damaged copy of each value."""
+def _tampered(change):
+    """What makes `change`, a pattern and what it becomes, in the generated C."""
 
     def tamper(source: str) -> str:
         changed, count = re.subn(change[0], change[1], source)
         assert count, f"{change[0]} is nowhere in the generated C"
         return changed
 
+    return tamper
+
+
+def _found(
+    tool, text: str, rule: str, names, change, octets: str | None = None, **how
+) -> list[str]:
+    """What the check finds where `change` is made in the generated C, and `octets` are the damaged copy of each
+    value."""
     if octets is not None:
         how["damage"] = lambda data, rng: ("octets", bytes.fromhex(octets))
-    return tool.check("own", _types(text, *names), rule, cc=_CC, tamper=tamper, **how).findings
+    types, tamper = _types(text, *names), _tampered(change)
+    return tool.check("own", types, rule, cc=_CC, tamper=tamper, **how).findings
 
 
 def test_each_kind_of_wrong_c_is_found():
@@ -194,8 +206,9 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
     """In BER a value outside the constraints of its type, which the oracle leaves to `admit`, is refused, an
     enumerator of a later version is read, and a time that DER has no octets for is read and not written; in DER
     alone an addition of a later version is past the limit; and so is on every rule a number that its C type
-    does not hold. An open type that was read as a value is written from the value, without what a later
-    version added to it."""
+    does not hold, and an alternative of a later version, or its enumerator where that has no number. An open type
+    that was read as a value is written from the value, without what a later version added to it, and one with such an
+    alternative in it stays octets."""
     tool = _tool()
     if tool is None or _CC is None:
         return
@@ -212,13 +225,19 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
         (_SERVICE, "ber", "Reason", "0A 01 07", "OK 0 0a0107", "OK 0 0a0107"),
         (_SERVICE, "ber", "Reason", "0A 01 87", "ERR 5", "ERR 5"),
         (_SERVICE, "ber", "Arg", later, "OK 0 30038001aa", "ERR 5"),
+        (_SERVICE, "ber", "Reply", "81 01 01", "ERR", "ERR"),
         (_SERVICE, "ber", "When", hour, "OK 0 180f" + b"20261228193000Z".hex(), "ERR"),
         (_SERVICE, "ber", "When", local, "UNWRITABLE ERR 4", "ERR"),
         (one, "baper", "N", far, "ERR 5", ""),
         # A Ready with six additions, of which the second is there, and then the sixth too.
         (_RELAY, "baper", "Done", "01 07 C000000A80 0112", "OK 1 0107c0000002800112", ""),
         (_RELAY, "baper", "Done", "01 09 C000000A88 0112 01FF", "OK 1 0107c0000002800112", ""),
-    ):
+        # The first alternative and the second enumerator behind those of this version, by themselves and in a field.
+        (_RELAY, "baper", "Cause", "80 01 00", "ERR 5", ""),
+        (_RELAY, "baper", "Cause", "20 40", "ERR 5", ""),
+        (_RELAY, "baper", "Setup", "01 0002 40 03 800100", "OK 0 0100024003800100", ""),
+        (_RELAY, "baper", "Setup", "02 0002 40 02 2040 0001 00 02 0007", "OK 1 02000240022040000100020007", ""),
+    ):  # fmt: skip
         types, data = _types(text, root), bytes.fromhex(octets)
         model = cgen.CModel(types, [root], "t_", wide=True)
         got = tool._oracle(model, root, data, rule)
@@ -232,6 +251,33 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
     assert any("C UNWRITABLE ERR 4, the oracle ERR" in line for line in found), found
     found = _found(tool, _SERVICE, "ber", ["Arg"], (r"if \(later\) return T_E_LIMIT;", ""), later)
     assert any("d! " in line and "C ERR 3, the oracle ERR 5" in line for line in found), found
+
+
+def test_a_next_version_whose_values_this_one_loses_is_found():
+    """Of the next version of a type a value is sent on by the oracle, less what this version has no name for, and the C
+    is asked for its octets. A next version that this one does not read is found, one of which it gives on another
+    value, and C that takes an alternative of it for the first of its own."""
+    tool = _tool()
+    if tool is None or _CC is None:
+        return
+    one = "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN %s END"
+    cause = "Cause ::= CHOICE { none NULL, code INTEGER (0..7), ... }"
+    same = later_version(one % cause)
+    for text, root, wrong, finding in (
+        (one % cause, "Cause", one % cause.replace("(0..7)", "(0..7000)"), "of the next version, not sent on: "),
+        (one % "S ::= SEQUENCE { a NULL, ..., b BOOLEAN OPTIONAL }", "S",
+         one % "S ::= SEQUENCE { a NULL, ..., c NULL OPTIONAL, b BOOLEAN OPTIONAL }", "of the next version, sent on as another"),
+    ):  # fmt: skip
+        row = tool.check("own", _types(text), "buper", cc=_CC, seeds=12, later=_types(wrong))
+        assert any(finding in line for line in row.findings), (root, row.findings[:3])
+    unknown = r"default: return T_E_LIMIT; /\* an alternative a newer version added \*/"
+    how = {"cc": _CC, "seeds": 12, "damage": lambda data, _rng: ("octets", data)}
+    types, how["later"] = _types(one % cause), _types(same)
+    assert not tool.check("own", types, "buper", **how).findings
+    tamper = _tampered((unknown, "default: v->tag = 1u; break;"))
+    found = tool.check("own", types, "buper", tamper=tamper, **how).findings
+    assert found and all("of the next version d " in line for line in found), found[:3]
+    assert any("the oracle ERR 5" in line for line in found), found[:3]
 
 
 def test_lengths_that_ber_allows_are_other_octets_of_the_same_value():
@@ -351,21 +397,55 @@ def test_the_command_line_says_what_was_held():
     assert ran("--seeds", "0") == (2, []) and ran("--only", "ts00000") == (2, [])
     if os.name == "nt":
         return  # no process is forked, and a new one has the corpus's protocols alone
-    kept = dict(tool.PROTOCOLS), dict(tool._LOWERED)
+    held = tool.PROTOCOLS, tool._LOWERED, tool._NEXT
+    kept = [dict(each) for each in held]
     try:
         tool.PROTOCOLS.clear()
         tool.PROTOCOLS.update(relay="baper", service="ber", empty="baper")
-        tool._LOWERED.update(relay=_types(_RELAY, "Ready"), service=_types(_SERVICE, "Count"))
+        for each in (tool._LOWERED, tool._NEXT):
+            each.update(relay=_types(_RELAY, "Ready"), service=_types(_SERVICE, "Count"))
         code, said = ran("--only", "relay", "service", "--jobs", "1")
         assert code == 0 and said[-1] == "asn1 codecs: PASS 2 protocols, 0 finding(s)", said
         assert [line.split(":")[0] for line in said[:-1]] == ["relay baper", "service ber"], said
         code, said = ran("--jobs", "1")
         assert code == 1 and said[-1] == "asn1 codecs: FAIL 3 protocols, 1 finding(s)", said
         assert "  - empty: nothing is held: 0 values, 0 damaged" in said, said
+        del tool._NEXT["relay"]["Ready"]
+        code, said = ran("--only", "relay", "--jobs", "1")
+        assert code == 1 and "  - relay: Ready: the next version has no such type" in said, said
     finally:
-        for held, was in zip((tool.PROTOCOLS, tool._LOWERED), kept):
-            held.clear()
-            held.update(was)
+        for each, was in zip(held, kept):
+            each.clear()
+            each.update(was)
+
+
+def test_a_next_version_has_one_part_more_wherever_a_type_may():
+    """Of each module that the front end reads: an alternative in each CHOICE and an item in each ENUMERATED that has an
+    extension marker, and nothing in the others, so that the later version is one by the rules of X.680. A module that
+    the front end refuses stays what it is, and is refused as before."""
+    tool = _tool()
+    if tool is None:
+        return
+    texts = {
+        "Relay": _RELAY,
+        "Service": _SERVICE,
+        "Broken": "Broken DEFINITIONS ::= BEGIN T ::= END",
+    }
+    modules = [C.Module("own", name, text) for name, text in texts.items()]
+    after = [tool._in_its_next(module) for module in modules]
+    assert after[2] is modules[2] and all(new != old for new, old in zip(after, modules[:2]))
+    now, then = {}, {}
+    tool._lower(modules, ["own"], now)
+    tool._lower(after, ["own"], then)
+    assert set(now) == set(then) == {"own"} and set(now["own"]) == set(then["own"])
+    parts = []
+    for own in (now["own"], then["own"]):
+        kinds = {**own, "radio": own["Cause"].named()["radio"].type}
+        of = [n for n, k in kinds.items() if isinstance(k, Choice) or getattr(k, "enumeration", 0)]
+        parts.append({name: len(kinds[name].named()) for name in of})
+    added = {name: parts[1][name] - count for name, count in parts[0].items()}
+    grown = dict.fromkeys(("Message", "Cause", "radio", "Reason", "Reply"), 1)
+    assert added == {**grown, "Result": 0, "Criticality": 0}, added
 
 
 def test_every_protocol_whose_modules_compile_is_held():

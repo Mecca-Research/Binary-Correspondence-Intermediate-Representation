@@ -602,7 +602,8 @@ not measured BCIR support or a ranking of codecs.
   [schema/language guide](https://protobuf.dev/programming-guides/proto3/) and
   [serialization is not canonical](https://protobuf.dev/programming-guides/serialization-not-canonical/).
 - **[F4]** [CBOR, RFC 8949](https://www.rfc-editor.org/rfc/rfc8949.html) and
-  [CDDL, RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html).
+  [CDDL, RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html), whose syntax
+  [RFC 9682](https://www.rfc-editor.org/rfc/rfc9682.html) replaces.
 - **[F5]** [FlatBuffers internals](https://flatbuffers.dev/internals/).
 - **[F6]** [MessagePack specification](https://github.com/msgpack/msgpack/blob/master/spec.md).
 - **[F7]** [SDXF, RFC 3072](https://www.rfc-editor.org/rfc/rfc3072.html).

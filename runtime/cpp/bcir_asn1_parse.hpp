@@ -259,6 +259,13 @@ inline char32_t next_cp(std::string_view s, std::size_t &i) {
   while (n-- && i < s.size()) cp = (cp << 6) | (static_cast<unsigned char>(s[i++]) & 0x3F);
   return cp;
 }
+// The first `width` characters of `ascii(text)`, each of them an octet, as `f"{text!a:.{width}}"` has them.
+inline S repr_cut(std::string_view text, std::size_t width, Mem *m) {
+  S whole(m);
+  put_repr(whole, text);
+  if (whole.size() > width) whole.resize(width);
+  return whole;
+}
 
 // --- X.680 34, 35: OID-IRI and RELATIVE-OID-IRI (values.py) ----------------------------------------------------------
 
@@ -275,8 +282,7 @@ inline bool label_character(char32_t c) {
 inline S iri_violation(int universal, std::string_view text, Mem *m) {
   bool absolute = universal == 35;
   std::string_view name = absolute ? "an OID-IRI" : "a RELATIVE-OID-IRI";
-  S shown(m);
-  put_repr(shown, text);
+  S shown = repr_cut(text, 80, m);
   if ((!text.empty() && text[0] == '/') != absolute)
     return text_of(m, {shown, ": ", name, absolute ? " begins with" : " does not begin with",
                        " a solidus (X.680 34.3, 35.3)"});
@@ -296,8 +302,7 @@ inline S iri_violation(int universal, std::string_view text, Mem *m) {
       label = label_character(c) && label;
       if (c == '-' && (k == 2 || k == 3)) ++hyphens;
     }
-    S quoted(m);
-    put_repr(quoted, arc);
+    S quoted = repr_cut(arc, 80, m);
     if (digits && arc.size() > 1 && arc[0] == '0')
       return text_of(m, {shown, ": the arc ", quoted, " has a leading zero (X.680 12.26)"});
     if (!label) return text_of(m, {shown, ": the arc ", quoted, " is not a Unicode label (X.680 12.27)"});
@@ -314,8 +319,7 @@ inline S iri_violation(int universal, std::string_view text, Mem *m) {
     return text_of(m, {shown, ": the arc of the root is 0, 1 or 2, or a label (X.660 7.6)"});
   if ((first == "0" || first == "ITU-T" || first == "1" || first == "ISO") && all_digits(second) &&
       (second.size() > 2 || (second.size() == 2 && second[0] > '3'))) {
-    S quoted(m);
-    put_repr(quoted, first);
+    S quoted = repr_cut(first, 80, m);
     return text_of(m, {shown, ": under arc ", quoted, " a number is 0..39 (X.660 7.6)"});
   }
   return S(m);

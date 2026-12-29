@@ -12,7 +12,8 @@
   "bcir.tests.test_asn1_per_roots:test_a_number_past_the_root_is_carried_in_64_bits",
   "bcir.tests.test_asn1_per_roots:test_a_typed_array_takes_no_more_than_a_version_of_the_type_may_have",
   "bcir.tests.test_asn1_per_roots:test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
-  "bcir.tests.test_asn1_per_roots:test_no_compiler_warns_of_a_root_without_a_value"
+  "bcir.tests.test_asn1_per_roots:test_no_compiler_warns_of_a_root_without_a_value",
+  "bcir.tests.test_asn1_per_roots:test_no_compiler_warns_of_a_number_that_is_held_to_its_type"
  ],
  "faults": [
   {
@@ -54,14 +55,14 @@
    "label": "RO6 only its greatest number is held",
    "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
    "path": "bcir/asn1/cgen.py",
-   "old": "        tests = [f\"{t} < {_c_int(low)}\"] if low is not None and low > -(1 << 63) else []\n",
+   "old": "        tests = [f\"{t} < {_c_int(low)}\"] if low is not None and low > has[0] else []\n",
    "new": "        tests = []\n"
   },
   {
    "label": "RO7 the C writes a number past it",
    "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
    "path": "bcir/asn1/cgen.py",
-   "old": "                    self._int_beyond(k, f\"(int64_t){lv}\", \"P_E_VALUE\")\n",
+   "old": "                    self._int_beyond(k, f\"(int64_t){lv}\", \"P_E_VALUE\", _ctype_range(k.ctype))\n",
    "new": "                    \"\"\n"
   },
   {
@@ -168,6 +169,13 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        if ext and _no_value(low, high):\n            outside = ",
    "new": "        if False:\n            outside = "
+  },
+  {
+   "label": "RO23 the C compares a number with the ends of its own C type",
+   "expects": "test_no_compiler_warns_of_a_number_that_is_held_to_its_type",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    self._int_beyond(k, f\"(int64_t){lv}\", \"P_E_VALUE\", _ctype_range(k.ctype))\n",
+   "new": "                    self._int_beyond(k, f\"(int64_t){lv}\", \"P_E_VALUE\")\n"
   }
  ]
 }

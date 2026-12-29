@@ -38,8 +38,8 @@ class Read:
 def or_mark(read: Read, write, *args) -> str:
     """The text that `write` gives of a value in a document. One that it refuses is the document's fault
     at that place: a mark stands there, a character that no text of these rules has as itself, so that the
-    two differ there at the latest. What a string contains has none, since its value is DER's octets, and
-    what has those has a canonical text."""
+    two differ there at the latest. What a string contains has none: a value that DER has octets of has a
+    canonical text, and what a later version added is the text that came."""
     try:
         return write(*args)
     except Asn1Error as error:

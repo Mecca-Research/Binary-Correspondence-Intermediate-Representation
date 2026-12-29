@@ -598,10 +598,11 @@ template <class T> class Common {
 struct AnyOf;
 struct AnyCharacter;
 struct Con : Obj {
-  Con(CK kind, Mem *m) : k(kind), name(m), said(m), column(m), parts(m), encoded_by(m), listed(m) {}
+  Con(CK kind, Mem *m) : k(kind), name(m), said(m), reference(m), column(m), parts(m), encoded_by(m), listed(m) {}
   CK k;
   S name;  // TypeRef: the type; Unmod: the text; OfType, Containing: which type, by the notation for it (`called`)
   S said;  // OfType, Containing: what the text of the constraint has for that type (`name`), and no part of its key
+  S reference;  // OfType: the type reference that it is, its tags aside, which names a value of it in XER
   const Scope *scope = nullptr;                     // TypeRef, Unmod: what the dummies it names stand for
   // Unmod: whether it is what the objects of a set have in one field (`FromObjects`, X.681 15.7), the cells they have
   // there, and whether the set may gain more

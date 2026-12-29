@@ -8,8 +8,9 @@ some sender of BASIC-XER may. So a rule of clause 9 is a question to a text here
 It shares the types with the rail (`bcir.asn1.schema`), and the conversions of a leaf's text (`values`, `arcs`), which
 have tests of their own. A string that contains a value has `Contained` of it, and so has an open type that a component
 beside it tells its type; for one that something farther off tells, this peer has no answer (`Unknown`). The rail's own
-value of either is its DER, and what has none is refused there (`_held`): a GeneralizedTime that does not say how far it
-is from UTC (X.690 11.7.1), what a later version added, and an open type of other octets than those of a value.
+value of either is its DER, or the value where a later version added to it. What is of this version and has no DER is
+refused there (`_held`): a GeneralizedTime that does not say how far it is from UTC (X.690 11.7.1), and an open type of
+other octets than those of a value. An alternative or an item that a later version added is as BASIC-XER has it (`Later`).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from bcir.asn1.pdv import external_violation
 from bcir.asn1.schema import (
     Choice,
     Contained,
+    Later,
     OpenType,
     Sequence,
     SequenceOf,
@@ -35,7 +37,8 @@ from bcir.asn1.schema import (
     resolve,
     settled_bits,
 )
-from bcir.asn1.tags import Asn1Error, Universal
+from bcir.asn1.tags import Asn1Error, Tag, TagClass, Universal
+from bcir.asn1.tlv import Tlv, encode_tlv
 from bcir.asn1.values import (
     BitString,
     base10_value,
@@ -49,6 +52,8 @@ from bcir.tests.asn1_random_schemas import told_type
 from bcir.tests.asn1_x693_rows import CONTROLS
 
 PROLOG = '<?xml version="1.0" encoding="UTF-8"?>'
+#: The transfer syntax that what a later version added came in, for this peer reads BASIC-XER.
+SYNTAX = "BASIC-XER"
 
 
 class Refused(Exception):
@@ -281,6 +286,22 @@ class _Shape:
         return [any(lacking[: at + 1]) if self.grows else lack for at, lack in enumerate(lacking)]
 
 
+def _as_of_der(value):
+    """`value`, with something that DER reads as a later version's wherever BASIC-XER has had that."""
+    if isinstance(value, Later):  # an item, which has a number there
+        return 1 << 62
+    if isinstance(value, Contained):
+        return Contained(_as_of_der(value.value))
+    if isinstance(value, dict):
+        return {name: _as_of_der(part) for name, part in value.items()}
+    if isinstance(value, list):
+        return [_as_of_der(part) for part in value]
+    if isinstance(value, tuple) and isinstance(value[0], Later):
+        tag = Tag(TagClass.PRIVATE, 0)
+        return Later("DER", tag), encode_tlv(Tlv(tag, b""))
+    return (value[0], _as_of_der(value[1])) if type(value) is tuple else value
+
+
 class Peer:
     """Of the type `name` in the module that has `types`."""
 
@@ -370,7 +391,7 @@ class Peer:
         if isinstance(kind, (SequenceOf, SetOf)):
             return self._items(kind, text)
         if isinstance(kind, OpenType):
-            raise Unknown(kind.name)
+            return self._open(kind, text, {})
         if isinstance(kind, Choice) or _of(kind, Universal.BOOLEAN, Universal.ENUMERATED):
             return self._alone(kind, self._one(text))
         if _of(kind, Universal.REAL):
@@ -415,14 +436,14 @@ class Peer:
                     _refuse_unless(alt.name != "single-ASN1-type", "an open type of no type")
                     return alt.name, self._inside(alt.type, part)
             self._later(kind, [part])
-            return part.name, part.own
+            return Later(SYNTAX, part.name), part.own.encode()
         name = self._bare(part)
         if _of(kind, Universal.BOOLEAN):
             _refuse_unless(name in ("true", "false"), "no BOOLEAN")
             return name == "true"
         numbers = dict(kind.enum_items())
         _refuse_unless(name in numbers or kind.enum_extensible and name[0].islower(), "no item")
-        return numbers.get(name, name)
+        return numbers.get(name, Later(SYNTAX, name))
 
     def _real(self, kind, text: str):
         if "<" in text:
@@ -437,8 +458,11 @@ class Peer:
             _refuse_unless(fraction.strip("0") or not (fraction or found[3]), "a zero too many")
         # 9.2
         self.loose |= not re.fullmatch(r"-?(0|[1-9]\.(0|[0-9]*[1-9])E(0|-?[1-9][0-9]*))", text)
-        if real_bases(kind.constraint) != {2}:
-            return base10_value(text)
+        bases = real_bases(kind.constraint)
+        if bases != {2}:
+            value = base10_value(text)
+            _refuse_unless(bases or not value, "a number, where the type has none")  # X.680 21.8
+            return value
         value = binary64(text)
         if value - value == 0:  # the shortest that is the number's
             self.loose |= Decimal(repr(value)) != Decimal(text)
@@ -487,9 +511,9 @@ class Peer:
         return bytes.fromhex(digits)
 
     def _held(self, kind, value) -> Contained:
-        """`value`, which a string or an open type contains."""
+        """`value`, which a string or an open type contains: what is of this version in it has a DER."""
         try:
-            tool.encode(kind, value, "der")
+            tool.encode(kind, _as_of_der(value), "der")
         except Asn1Error:
             raise Refused("a value that has no DER") from None
         return Contained(value)
@@ -512,19 +536,14 @@ class Peer:
         _refuse_unless(part.name == name, f"<{part.name}> for <{name}>")
         return self._inside(kind, part)
 
-    def _open(self, kind: OpenType, part: Part, beside: dict):
+    def _open(self, kind: OpenType, text: str, beside: dict):
         """X.681 14.6."""
-        if not kind.governing or any(map(bool, kind.governing_levels)):
+        if kind.governing and not beside or any(map(bool, kind.governing_levels)):
+            raise Unknown(kind.name)
+        try:
+            told, references = told_type(kind, beside)
+        except (AttributeError, KeyError, ValueError):  # no table, no such component, no such row
             told = None
-            if kind.governing:
-                raise Unknown(kind.name)
-        else:
-            try:
-                told, references = told_type(kind, beside)
-            except (KeyError, ValueError):  # no such component, or no such row
-                told = None
-        self.loose |= part.blank or part.inside == ""
-        text = part.inside or ""
         if "<" in text:
             _refuse_unless(told is not None, "an open type of no type")
             names, one = [self._called(told, each) for each in references], self._one(text)
@@ -605,7 +624,10 @@ class Peer:
                 if comp.has_default:
                     value[name] = comp.default
         for comp, part in opens:
-            value[comp.name] = self._open(resolve(comp.type), part, value)
+            self.loose |= part.blank or part.inside == ""
+            value[comp.name] = self._open(
+                resolve(comp.type), part.inside or "", value or {"": None}
+            )
         _refuse_unless(not external_violation(kind, value), "no EXTERNAL")
 
         gone = shape.gone(names)
@@ -669,7 +691,7 @@ class Peer:
         """What stands between the tags of `value`."""
         kind = resolve(kind)
         if isinstance(kind, OpenType):
-            raise Unknown(kind.name)
+            return self._open_text(kind, value, {}, r)
         if isinstance(kind, (Sequence, Set)):
             return self._beside(self._parts_of(kind, value, r), r)
         if isinstance(kind, (SequenceOf, SetOf)):
@@ -699,10 +721,14 @@ class Peer:
         """A value that is one element."""
         if isinstance(kind, Choice):
             name, inner = value
+            if isinstance(name, Later):  # as it came
+                return inner.decode()
             alt = next(m for a in kind.alternatives for m in a.group or (a,) if m.name == name)
             return self._tags(name, self._text(alt.type, inner, r), r)
         if _of(kind, Universal.BOOLEAN):
             name = "true" if value else "false"
+        elif isinstance(value, Later):
+            name = value.key
         else:
             name = next(name for name, number in kind.enum_items() if value in (name, number))
         return f"<{name}{_gap(r)}/>"
@@ -738,6 +764,10 @@ class Peer:
         return r.sample(texts, len(texts)) if r and not shape.grows else texts
 
     def _open_text(self, kind: OpenType, value, beside: dict, r) -> str:
+        if isinstance(value, bytes):  # read as its octets
+            return _spread(value.hex(), r)
+        if kind.governing and not beside:
+            raise Unknown(kind.name)
         told, references = told_type(kind, beside)
         reference = r.choice(references) if r else references[0]
         if r and r.random() < 0.3:

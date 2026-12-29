@@ -243,9 +243,9 @@
   {
    "label": "X6-33 an identifier that names a NULL item",
    "expects": "test_xer_names_a_lists_items_as_the_type_notation_does",
-   "path": "bcir/asn1/xer.py",
-   "old": "if kind.identifier and getattr(target, \"universal\", None) != Universal.NULL:",
-   "new": "if kind.identifier:"
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not kind.identifier or getattr(resolve(kind.element), \"universal\", None) == Universal.NULL:\n",
+   "new": "    if not kind.identifier:\n"
   },
   {
    "label": "X6-34 the root's own tags unread past an addition",
@@ -561,6 +561,20 @@
    "path": "bcir/asn1/arcs.py",
    "old": "    if above and above[0] == 2:\n",
    "new": "    if above and above[0] == 3:\n"
+  },
+  {
+   "label": "X6-79 the arc of an OID-IRI that is no label shown whole",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/values.py",
+   "old": "the arc {arc!a:.80} is not a Unicode label (X.680 12.27)",
+   "new": "the arc {arc!a} is not a Unicode label (X.680 12.27)"
+  },
+  {
+   "label": "X6-80 a time that has not its form shown whole",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/values.py",
+   "old": "{text!a:.80} is not X.680 46.3's",
+   "new": "{text!a} is not X.680 46.3's"
   }
  ]
 }

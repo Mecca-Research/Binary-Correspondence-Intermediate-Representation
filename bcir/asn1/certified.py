@@ -44,6 +44,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, replace
 
+from .identity import schema_identity
 from .selection import ALL_CANDIDATES, Candidate, Measurement, Objective, measure_one
 from .tags import Asn1Error
 from .tlv import encode_tlv
@@ -477,11 +478,12 @@ def _select(
     # certificates for one value. Digesting what BCIR actually digests everywhere else
     # removes the question: DER is canonical by construction, so equal values have equal
     # digests and unequal values do not collide.
-    schema_digest = hashlib.sha256(repr(kind).encode()).hexdigest()
     value_digest = _value_digest(kind, value)
     common = dict(
         version=COST_TABLE_VERSION,
-        schema_digest=schema_digest,
+        # Nor is the type's `repr` its identity: that names what a reference leads to and does not show it, so
+        # types of two meanings had one digest, and one type had several, by the order of its module's lines.
+        schema_digest=schema_identity(kind),
         value_digest=value_digest,
         objective=objective.value,
         target=table.target,

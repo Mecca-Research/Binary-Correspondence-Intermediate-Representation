@@ -21,6 +21,7 @@ from .schema import (
     Carrier,
     Choice,
     Component,
+    Later,
     OpenType,
     Primitive,
     Reference,
@@ -28,8 +29,11 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
+    _added_to,
+    _after_additions,
     _apply_tag,
     _each,
+    _is_in_place,
     _matches_any,
     _sorted_set_of,
     _strip_tag,
@@ -39,20 +43,26 @@ from .schema import (
     choice_parts,
     flat_components,
     has_open_default,
+    hold_later,
+    hold_place,
     holds_default,
+    insertion_point,
+    later_in,
+    later_octets,
     opened,
     placed,
     require_components,
     require_items,
     resolve,
     string_octets,
+    tags_named,
     through,
     typed_value,
     unknown_components,
 )
 from .tags import Tag, TagClass, Universal, encode_tag
-from .tlv import Asn1Error, Tlv, decode_one
-from .values import set_of_key, set_of_order_break
+from .tlv import Asn1Error, Tlv, decode_one, encode_tlv
+from .values import set_of_key, set_of_order_break, value_shown
 
 #: 9.2: the most contents octets of a string in one primitive encoding, and how many each but the last of a series has.
 LONGEST = 1000
@@ -109,10 +119,12 @@ def _in_one(tlv: Tlv, number: int) -> Tlv:
     return one
 
 
-def _place(comp: Component) -> tuple[int, int]:
-    """Where 9.3 puts a component of a SET: by its tag, an untagged CHOICE by the least one in it. X.691 21 leaves the
-    alternatives out that were added; 9.3 does not. An open type without a tag is alone in its SET (X.681 14.2)."""
-    return min(((int(tag.cls), tag.number) for tag in comp.expected_tags()), default=(0, 0))
+def _place(comp: Component | None, child: Tlv) -> tuple[int, int]:
+    """Where 9.3 puts the encoding `child` of a component of a SET: by its tag, an untagged CHOICE by the least one in it.
+    X.691 21 leaves the alternatives out that were added; 9.3 does not. What a later version added, or added to, may
+    have a lesser tag in that one: a place before this."""
+    tags = (child.tag, *(comp.expected_tags() if comp else ()))
+    return min((int(tag.cls), tag.number) for tag in tags)
 
 
 # --- writing -----------------------------------------------------------------------------------------------------------
@@ -131,24 +143,34 @@ def tree(kind, value) -> Tlv:
         tlv = Tlv(kind.untagged_tag(), b"", children)
     elif isinstance(kind, Choice):
         chosen, inner = choice_parts(kind, value)
-        alt = kind.named().get(chosen)
-        if alt is None:
-            raise Asn1Error(f"{kind.name}: {chosen!r} is not an alternative")
-        tlv = _apply_tag(alt, tree(alt.type, inner))
+        if isinstance(chosen, Later):
+            hold_later(kind, chosen, "CER", Tag, tags_named(kind))
+            tlv = _untyped(later_octets(kind, inner))
+            if Tag(tlv.tag.cls, tlv.tag.number) != chosen.key:
+                raise Asn1Error(f"{kind.name}: {chosen}: its octets begin with {tlv.tag}")
+        else:
+            alt = kind.named().get(chosen) if isinstance(chosen, str) else None
+            if alt is None:
+                raise Asn1Error(f"{kind.name}: {value_shown(chosen)} is not an alternative")
+            tlv = _apply_tag(alt, tree(alt.type, inner))
+            hold_place(kind, alt, inner, tlv.tag)
     elif isinstance(kind, OpenType):
         known = typed_value(kind, value)
-        if known is not None:
-            tlv = tree(*known)
-        else:
-            tlv = decode_one(getattr(value, "given", value))
-            hold_lengths(tlv)
-            _of_no_type(tlv)
+        tlv = _untyped(getattr(value, "given", value)) if known is None else tree(*known)
     else:
         tlv = kind.encode(string_octets(kind, value, CER))
         if kind.tags:
             tlv = _without_own_tags(kind, tlv)
         tlv = _in_parts(tlv, kind.universal)
     return _with_own_tags(kind, tlv) if kind.tags else tlv
+
+
+def _untyped(given: bytes) -> Tlv:
+    """The encoding by CER, given in octets, of a type that is not known here."""
+    tlv = decode_one(given)
+    hold_lengths(tlv)
+    _of_no_type(tlv)
+    return tlv
 
 
 def _parts(kind, value) -> list[Tlv]:
@@ -169,9 +191,13 @@ def _parts(kind, value) -> list[Tlv]:
                 parts.append(comp)
         elif not (comp.optional or comp.has_default):
             raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
+    children = [_apply_tag(comp, tree(comp.type, value[comp.name])) for comp in parts]
+    for comp, child in zip(parts, children):
+        hold_place(kind, comp, value[comp.name], child.tag)
     if isinstance(kind, Set):
-        parts.sort(key=_place)
-    return [_apply_tag(comp, tree(comp.type, value[comp.name])) for comp in parts]
+        order = sorted(range(len(parts)), key=lambda i: _place(parts[i], children[i]))
+        children = [children[i] for i in order]
+    return children
 
 
 # --- reading -----------------------------------------------------------------------------------------------------------
@@ -210,12 +236,14 @@ def _untold(tlv: Tlv) -> Tlv:
     return Tlv(tlv.tag, tlv.content, children, offset=tlv.offset)
 
 
-def _plain(kind, tlv: Tlv) -> Tlv:
-    """DER's tree of an encoding of `kind`. In the place of an open type's is an OCTET STRING of its octets (`_bare`)."""
+def _plain(kind, tlv: Tlv, later: dict) -> Tlv:
+    """DER's tree of an encoding of `kind`. In the place of an open type's is an OCTET STRING of its octets (`_bare`).
+    `later` is told the octets of each alternative that a later version added, by its CHOICE and by those of DER, whose
+    rail reads these. A tag is that of one type there, so what is one by DER is one by CER."""
     if kind.tags:
         tlv = _without_own_tags(kind, tlv)
     if isinstance(kind, Reference):
-        tlv = through("CER", kind, _plain, kind.resolved(), tlv)
+        tlv = through("CER", kind, _plain, kind.resolved(), tlv, later)
     elif isinstance(kind, Primitive):
         tlv = _in_one(tlv, kind.universal)
     elif isinstance(kind, OpenType):
@@ -223,9 +251,16 @@ def _plain(kind, tlv: Tlv) -> Tlv:
         tlv = Tlv(_OCTETS, octets(tlv))
     elif isinstance(kind, Choice):
         alt = next((alt for alt in kind.alternatives if _matches_any(tlv, alt)), None)
-        tlv = _of_no_type(tlv) if alt is None else _beneath(alt, tlv)
+        if alt is None and not kind.extensible:
+            alt = later_in(kind)
+        if alt is None:
+            plain = _of_no_type(tlv)
+            later[id(kind), encode_tlv(plain)] = octets(tlv)
+            tlv = plain
+        else:
+            tlv = _beneath(alt, tlv, later)
     elif isinstance(kind, (SequenceOf, SetOf)):
-        children = [_plain(kind.element, child) for child in tlv.children]
+        children = [_plain(kind.element, child, later) for child in tlv.children]
         if isinstance(kind, SetOf):
             at = set_of_order_break(map(octets, tlv.children))
             if at is not None:
@@ -236,52 +271,65 @@ def _plain(kind, tlv: Tlv) -> Tlv:
             children = _sorted_set_of(children)
         tlv = Tlv(tlv.tag, tlv.content, children, offset=tlv.offset)
     else:
-        tlv = Tlv(tlv.tag, tlv.content, _components(kind, tlv), offset=tlv.offset)
+        components = _in_order if isinstance(kind, Sequence) else _by_tag
+        tlv = Tlv(tlv.tag, tlv.content, components(kind, tlv.children, later), offset=tlv.offset)
     return _with_own_tags(kind, tlv) if kind.tags else tlv
 
 
-def _beneath(comp: Component, tlv: Tlv) -> Tlv:
-    return _apply_tag(comp, _plain(comp.type, _strip_tag(comp, tlv)))
+def _beneath(comp: Component, tlv: Tlv, later: dict) -> Tlv:
+    return _apply_tag(comp, _plain(comp.type, _strip_tag(comp, tlv), later))
 
 
-def _components(kind, tlv: Tlv) -> list[Tlv]:
-    """The components of a SEQUENCE or a SET as DER has them. Which of them may be there, DER's rail says."""
-    flat, children, at, last = flat_components(kind.components), [], 0, None
-    ordered = isinstance(kind, Sequence)
-    for child in tlv.children:
-        found = next((i for i in range(at, len(flat)) if _matches_any(child, flat[i])), None)
-        if found is None:
-            children.append(_of_no_type(child))
-            continue
-        children.append(_beneath(flat[found], child))
-        if ordered:
-            at = found + 1
-            continue
-        place = _place(flat[found])
-        if last is not None and place < last:
+def _in_order(kind, given: list[Tlv], later: dict) -> list[Tlv]:
+    """The components of a SEQUENCE as DER has them, each found as DER's rail finds it, which says what may be there."""
+    flat, children, index = flat_components(kind.components), [], 0
+    added = insertion_point(kind) if kind.extensible else -1
+    for at in range(len(flat) + 1):
+        if at == added:
+            behind = _after_additions(kind, given, index, flat, at, Strictness.BER)
+            children += map(_of_no_type, given[index:behind])
+            index = behind
+        if at < len(flat) and index < len(given) and _is_in_place(kind, flat[at], given[index].tag):
+            children.append(_beneath(flat[at], given[index], later))
+            index += 1
+    return children + given[index:]
+
+
+def _by_tag(kind, given: list[Tlv], later: dict) -> list[Tlv]:
+    """The components of a SET as DER has them. Which of them may be there, DER's rail says. `last` is the place of the
+    last one that no version puts in another."""
+    flat, children, last = flat_components(kind.components), [], (0, 0)
+    for child in given:
+        found = next((comp for comp in flat if _is_in_place(kind, comp, child.tag)), None)
+        children.append(_beneath(found, child, later) if found else _of_no_type(child))
+        place = _place(found, child)
+        if place < last:
             raise Asn1Error(
-                f"{kind.name}: {flat[found].name!r} stands behind a component of a greater tag (X.690 9.3)",
+                f"{kind.name}: {found.name if found else child.tag} stands behind a component of a greater tag (X.690 9.3)",
                 child.offset,
             )
-        last = place
-    if not ordered:
-        children.sort(key=lambda child: (int(child.tag.cls), child.tag.number))
+        if found and not _added_to(found):
+            last = place
+    children.sort(key=lambda child: (int(child.tag.cls), child.tag.number))
     return children
 
 
-def _bare(kind, value):
-    """The value that DER's rail read, with the octets themselves in its open types, which `_plain` wrapped."""
+def _bare(kind, value, later: dict):
+    """The value that DER's rail read, with the octets themselves in its open types, which `_plain` wrapped, and of what
+    a `later` version added."""
     kind = resolve(kind)
     if isinstance(kind, OpenType):
         return decode_one(value).content
+    if isinstance(kind, Choice) and isinstance(value[0], Later):
+        return Later("CER", value[0].key), later[id(kind), value[1]]
     if isinstance(kind, (SequenceOf, SetOf, Choice)):
-        return _each(kind, value, _bare)
+        return _each(kind, value, lambda of, inner: _bare(of, inner, later))
     if not isinstance(kind, (Sequence, Set)):
         return value
     out, there = dict(value), {}
     for comp in flat_components(kind.components):
         if comp.name in out and out[comp.name] is not comp.default:
-            out[comp.name] = _bare(comp.type, out[comp.name])
+            out[comp.name] = _bare(comp.type, out[comp.name], later)
             if has_open_default(kind, comp):  # which DER's rail could not compare
                 there[comp.name] = octets(tree(comp.type, out[comp.name]))
     return opened(kind, out, CER, there)
@@ -289,7 +337,9 @@ def _bare(kind, value):
 
 def value_of(kind, tlv: Tlv):
     """The value of an encoding whose lengths `hold_lengths` has seen, with the octets of CER where it contains another."""
-    return _bare(kind, kind.decode(_plain(kind, tlv), strictness=Strictness.DER))
+    later: dict = {}
+    plain = _plain(kind, tlv, later)
+    return _bare(kind, kind.decode(plain, strictness=Strictness.DER), later)
 
 
 def _of_octets(kind, data: bytes):

@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "bengali-notices"
+  ],
+  "faults": [
+    {
+      "expects": "bengali-notices",
+      "label": "read the abbreviation sign as a word",
+      "new": "\u07f8\u07f9\u0964\u0965\"",
+      "old": "\u07f8\u07f9\u0964\u0965\u09fd\"",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "bengali-notices",
+      "label": "remove nukta from words",
+      "new": "yield word.replace(\"\u09bc\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "bengali-notices",
+      "label": "equate Bengali O and AU",
+      "new": "yield word.replace(\"\u09cc\", \"\u09cb\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "bengali-notices",
+      "label": "collapse native and ASCII digits",
+      "new": "yield word.replace(\"\u09e7\", \"1\").replace(\"\u09e8\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

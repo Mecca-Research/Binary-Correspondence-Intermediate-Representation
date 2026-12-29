@@ -142,10 +142,10 @@
   },
   {
    "label": "XE-383 an alternative of a later version, taken for the last (X.691 23.8)",
-   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
    "path": "bcir/asn1/ecn_builtin.py",
-   "old": "            if number >= len(self.additions):\n                raise EcnError(\n                    f\"{self.name}: the alternative",
-   "new": "            if number > len(self.additions):\n                raise EcnError(\n                    f\"{self.name}: the alternative"
+   "old": "            if number >= len(self.additions):\n                octets = per._held_open",
+   "new": "            number = min(number, len(self.additions) - 1)\n            if False:\n                octets = per._held_open"
   },
   {
    "label": "XE-384 a list without the bit of its extension (X.691 20.4)",
@@ -1390,8 +1390,8 @@
    "label": "XE-581 the structure of a type that a table tells, made without its name (X.692 11.4.2)",
    "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
    "path": "bcir/asn1/ecn_generated.py",
-   "old": "row.notations[kind.field]",
-   "new": "(None, None, None, '')"
+   "old": "        for one, _reference, notation in all_ways(kind):\n",
+   "new": "        for one, _reference, _notation in all_ways(kind):\n            notation = None, None, None, \"\"\n"
   },
   {
    "label": "XE-582 the tags before the name of a type that stands around it, lost (11.3.4.1 e)",
@@ -2636,8 +2636,8 @@
    "label": "XE-764 a nesting bound that is a refusal like any other",
    "expects": "test_a_bound_that_is_reached_is_an_answer_to_nothing",
    "path": "bcir/asn1/schema.py",
-   "old": "        raise BoundReached(\n            f\"{rail}: {reference.target_name} recurses",
-   "new": "        raise Asn1Error(\n            f\"{rail}: {reference.target_name} recurses"
+   "old": "    return BoundReached(\n        f\"{rail}: {reference.target_name} recurses",
+   "new": "    return Asn1Error(\n        f\"{rail}: {reference.target_name} recurses"
   },
   {
    "label": "XE-765 a bound on elements without bits that is a refusal like any other",
@@ -2645,13 +2645,6 @@
    "path": "bcir/asn1/schema.py",
    "old": "        raise BoundReached(\n            f\"{rail}: {kind.name}: the message",
    "new": "        raise Asn1Error(\n            f\"{rail}: {kind.name}: the message"
-  },
-  {
-   "label": "XE-766 a row without the type field, taken for one that tells the type",
-   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
-   "path": "bcir/asn1/schema.py",
-   "old": "    rows = tuple(row for row in rows if kind.field in row)\n",
-   "new": "    rows = tuple(rows)\n"
   },
   {
    "label": "XE-873 a pattern of whole octets followed by another one (X.692 21.10.4)",
@@ -3373,6 +3366,104 @@
    "path": "bcir/asn1/ecn_builtin.py",
    "old": "        return Sized(None if each is None else low * each, bare and low > 0)\n",
    "new": "        return Sized(None if each is None else low * each, bare)\n"
+  },
+  {
+   "label": "XE-1001 an open type without octets read for an alternative of a later version (X.691 11.1.4)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "                octets = per._held_open(self.kind, octets_of(bits))\n",
+   "new": "                octets = octets_of(bits)\n"
+  },
+  {
+   "label": "XE-1002 one written (X.691 11.1.4)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "            octets = per._held_open(self.kind, later_octets(self.kind, inner))\n",
+   "new": "            octets = later_octets(self.kind, inner)\n"
+  },
+  {
+   "label": "XE-1003 an alternative of a later version that came in another syntax, or is one of this version (X.680 6)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "            hold_later(self.kind, name, self.syntax, int, range(len(self.additions)))\n",
+   "new": ""
+  },
+  {
+   "label": "XE-1004 the canonical rules named as the basic ones (X.680 6)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "        return per.carrier(self.variant, self.rules).name\n",
+   "new": "        return per.carrier(self.variant, PerRules.BASIC).name\n"
+  },
+  {
+   "label": "XE-1005 an alternative of a later version compared as one of this version",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "        later = isinstance(read[0], Later)\n",
+   "new": "        later = False\n"
+  },
+  {
+   "label": "XE-1006 the same in what a built-in set has in one piece",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "        except OtherSyntax:  # what a later version added",
+   "new": "        except EcnError:  # what a later version added"
+  },
+  {
+   "label": "XE-1007 what a string contains refused for what a later version added in it",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                in_octets(self.name, _or_itself, string_octets, self.kind, value, TEXT)\n",
+   "new": "                in_octets(self.name, string_octets, self.kind, value, TEXT)\n"
+  },
+  {
+   "label": "XE-1008 a string read whose contents have what a later version added",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return _or_itself(string_octets, kind, Contained(read(way.type, (way,))), BER)\n",
+   "new": "    return string_octets(kind, Contained(read(way.type, (way,))), BER)\n"
+  },
+  {
+   "label": "XE-1009 what a string contains compared with octets where it has none",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if isinstance(read, Contained):\n            return self.whole.op.same(inner, read.value)\n",
+   "new": ""
+  },
+  {
+   "label": "XE-1010 a told value compared by octets that it has not",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        return _made(*known, TEXT) == read\n",
+   "new": "        return TEXT.encode(*known) == read\n"
+  },
+  {
+   "label": "XE-1011 a told value read into octets that it has not",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            return _made(ways[0].type, value, TEXT), after\n",
+   "new": "            return TEXT.encode(ways[0].type, value), after\n"
+  },
+  {
+   "label": "XE-1012 the octets of BER in an open type of PER, where the encoder has placed them (X.680 51.6)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/schema.py",
+   "old": "        value = value.given if isinstance(value, Placed) else value\n        if told is not None",
+   "new": "        if told is not None"
+  },
+  {
+   "label": "XE-1013 a type that a constraint tells without the encoding of its own (X.680 51.6)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return (*ways, *_said(kind))\n",
+   "new": "    return tuple(ways)\n"
+  },
+  {
+   "label": "XE-1014 how a constraint writes the type forgotten (13.2.10.2)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return ((constraint.type, constraint.reference, constraint.notation),)\n",
+   "new": "        return ((constraint.type, constraint.reference, None),)\n"
   }
  ]
 }

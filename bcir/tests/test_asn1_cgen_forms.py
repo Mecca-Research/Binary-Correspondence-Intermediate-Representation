@@ -24,7 +24,7 @@ from bcir.asn1.schema import Contained, as_octets
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import Codecs, compilers, held, no_warning, sanitized
+from bcir.tests.asn1_c_codecs import Codecs, compilers, has_later, held, no_warning, sanitized
 from bcir.tests.test_asn1_x682_codecs import bits_of
 from bcir.toolchain import host_c_compiler
 
@@ -755,6 +755,11 @@ def test_what_a_bit_string_contains_is_made_and_read_as_bits():
             except Asn1Error:
                 wants.append("ERR")
                 continue
+            if has_later(value):  # which goes on as it came, and which C has no value for
+                sent = tool.carrier(rule).encode_bits(types[root], value)
+                assert sent == bits, (root, rule, value)
+                wants.append("ERR 5")
+                continue
             wants.append(_said(own.encode_bits(types[root], value)))
 
     rng = random.Random(11)
@@ -785,6 +790,9 @@ def test_what_a_bit_string_contains_is_made_and_read_as_bits():
     for root, text in chosen.items():
         read(root, bits_of(text))
         assert wants[-2] == "ERR" and wants[-1].startswith("OK "), (root, wants[-2:])
+    # an alternative that a later version added to T5, behind c: its place, a length of one octet and that
+    read("T5", bits_of("1" "0" "000001" "00000001" "10000000"))  # fmt: skip
+    assert wants[-2:] == ["ERR 5"] * 2, wants[-2:]
     refused = wants.count("ERR")
     assert min(refused, len(wants) - refused) > len(wants) // 10, (refused, len(wants))
     if _CC is None:

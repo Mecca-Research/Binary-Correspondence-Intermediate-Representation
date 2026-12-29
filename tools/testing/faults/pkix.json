@@ -13,7 +13,11 @@
   "bcir.tests.test_pkix:test_the_end_entity_role_and_the_search_budget",
   "bcir.tests.test_pkix:test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
   "bcir.tests.test_pkix:test_the_suite_verdicts_and_their_declared_subset",
-  "bcir.tests.test_pkix:test_the_valid_policy_tree_and_its_inhibitors"
+  "bcir.tests.test_pkix:test_the_valid_policy_tree_and_its_inhibitors",
+  "bcir.tests.test_pkix:test_a_pem_text_is_read_by_rfc_7468",
+  "bcir.tests.test_pkix:test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+  "bcir.tests.test_pkix:test_a_policy_is_one_node_whatever_it_stands_under",
+  "bcir.tests.test_pkix:test_a_search_looks_at_the_certificates_that_may_have_issued_what_it_has"
  ],
  "faults": [
   {
@@ -262,23 +266,23 @@
    "path": "bcir/pkix/path.py"
   },
   {
-   "label": "PP-14 the policy tree never pruned",
-   "old": "            tree = _prune(tree, i)\n        elif cert.policies is None:\n",
-   "new": "            pass\n        elif cert.policies is None:\n",
-   "expects": "test_the_valid_policy_tree_and_its_inhibitors",
+   "label": "PP-14 a policy that leads to none of the last certificate's counted for valid",
+   "old": "        nodes = list(self.depths[-1].values())\n",
+   "new": "        nodes = [n for depth in self.depths for n in depth.values()]\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
    "path": "bcir/pkix/path.py"
   },
   {
    "label": "PP-15 a certificate without policies keeps the tree",
-   "old": "        elif cert.policies is None:\n            tree = None\n",
-   "new": "        elif cert.policies is None:\n            tree = tree\n",
+   "old": "            cert.policies is None\n            or graph is not None\n",
+   "new": "            cert.policies is not None\n            and graph is not None\n",
    "expects": "test_the_valid_policy_tree_and_its_inhibitors",
    "path": "bcir/pkix/path.py"
   },
   {
    "label": "PP-16 policy mapping applied under an inhibit",
-   "old": "        if policy_mapping > 0:\n",
-   "new": "        if True:\n",
+   "old": "graph.mapped(cert.policy_mappings, policy_mapping > 0)",
+   "new": "graph.mapped(cert.policy_mappings, True)",
    "expects": "test_the_valid_policy_tree_and_its_inhibitors",
    "path": "bcir/pkix/path.py"
   },
@@ -421,6 +425,146 @@
    "new": "        scope = None\n",
    "expects": "test_the_suite_verdicts_and_their_declared_subset",
    "path": "bcir/pkix/suites.py"
+  },
+  {
+   "label": "PS-6 a PEM block whose END has another label read",
+   "old": "        if line[2] != label:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-7 a PEM block without its END passed over",
+   "old": "    if label is not None:\n        raise PemError(f\"PEM block {len(out) + 1} does not end\")\n",
+   "new": "",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-8 a BEGIN within a PEM block passed over",
+   "old": "                raise PemError(f\"{this} does not end before another begins\")\n",
+   "new": "                continue\n",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-9 an END without its BEGIN passed over",
+   "old": "            raise PemError(f\"{this} ends and does not begin\")\n",
+   "new": "            continue\n",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-10 a boundary found in the middle of a line",
+   "old": "    r\"(?<![^\\r\\n])-----(BEGIN",
+   "new": "    r\"-----(BEGIN",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-11 a boundary with something behind it on its line",
+   "old": "-----[ \\t]*(?![^\\r\\n])\"\n",
+   "new": "-----\"\n",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-12 what is not base64 left out of a PEM block",
+   "old": "validate=True)",
+   "new": "validate=False)",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-13 every white space of Unicode passed over in a PEM block",
+   "old": "_WHITE = re.compile(\"[ \\t\\r\\n\\v\\f]+\")",
+   "new": "_WHITE = re.compile(\"\\\\s+\")",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PS-14 a label with two spaces side by side taken",
+   "old": "(?:[ -][!-,.-~]+)*",
+   "new": "(?:[ -]+[!-,.-~]+)*",
+   "expects": "test_a_pem_text_is_read_by_rfc_7468",
+   "path": "bcir/pkix/pem.py"
+  },
+  {
+   "label": "PP-32 a policy that anyPolicy alone admits left out",
+   "old": "            parents = under.get(policy) or of_any\n",
+   "new": "            parents = under.get(policy)\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-33 a policy under anyPolicy although another expects it",
+   "old": "            parents = under.get(policy) or of_any\n",
+   "new": "            parents = of_any or under.get(policy)\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-34 anyPolicy counted where it is inhibited",
+   "old": "        if any_policy and any(policy == ANY_POLICY for policy, _ in policies):\n",
+   "new": "        if any(policy == ANY_POLICY for policy, _ in policies):\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-35 anyPolicy of a certificate in the place of anyPolicy alone",
+   "old": "                if policy not in here:\n",
+   "new": "                if policy == ANY_POLICY:\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-36 a mapped policy that satisfies itself still",
+   "old": "                here[policy].expected = tuple(expected)\n",
+   "new": "                here[policy].expected += tuple(expected)\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-37 a mapping of a policy that anyPolicy stands for dropped",
+   "old": "            elif ANY_POLICY in here:\n",
+   "new": "            elif False:\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-38 a policy that is mapped where no mapping is allowed left valid",
+   "old": "                here.pop(policy, None)\n",
+   "new": "                pass\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-39 the last certificate's names of the policies given",
+   "old": "            return frozenset(found)\n",
+   "new": "            return frozenset(self.depths[-1])\n",
+   "expects": "test_the_valid_policy_tree_and_its_inhibitors",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-40 the policies that a user asks for lost where anyPolicy is valid",
+   "old": "        return frozenset(user if ANY_POLICY in found else user & found)\n",
+   "new": "        return frozenset(user & found)\n",
+   "expects": "test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-41 every way to a policy walked, twice as many with each certificate",
+   "old": "            nodes = list({id(p): p for n in nodes for p in n.parents}.values())\n",
+   "new": "            nodes = [p for n in nodes for p in n.parents]\n",
+   "expects": "test_a_policy_is_one_node_whatever_it_stands_under",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-42 a search that looks at every certificate of the pool",
+   "old": "            for c in pool.by_subject.get(top.issuer.key, ())\n",
+   "new": "            for c in pool.certificates\n",
+   "expects": "test_a_search_looks_at_the_certificates_that_may_have_issued_what_it_has",
+   "path": "bcir/pkix/path.py"
   }
  ]
 }

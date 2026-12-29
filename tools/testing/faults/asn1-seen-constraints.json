@@ -1,0 +1,80 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_seen_constraints:test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+  "bcir.tests.test_asn1_seen_constraints:test_a_rule_reads_whatever_it_writes_and_writes_whatever_the_checker_admits"
+ ],
+ "faults": [
+  {
+   "label": "SN-1 a string shorter than its least size has a size of the type",
+   "expects": "test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if (low is None or low <= count) and (high is None or count <= high):\n",
+   "new": "    if high is None or count <= high:\n"
+  },
+  {
+   "label": "SN-2 a string longer than its greatest size has a size of the type",
+   "expects": "test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if (low is None or low <= count) and (high is None or count <= high):\n",
+   "new": "    if low is None or low <= count:\n"
+  },
+  {
+   "label": "SN-3 a string of its least size is refused",
+   "expects": "test_a_rule_reads_whatever_it_writes_and_writes_whatever_the_checker_admits",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if (low is None or low <= count) and (high is None or count <= high):\n",
+   "new": "    if (low is None or low < count) and (high is None or count <= high):\n"
+  },
+  {
+   "label": "SN-4 a string of its greatest size is refused",
+   "expects": "test_a_rule_reads_whatever_it_writes_and_writes_whatever_the_checker_admits",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if (low is None or low <= count) and (high is None or count <= high):\n",
+   "new": "    if (low is None or low <= count) and (high is None or count < high):\n"
+  },
+  {
+   "label": "SN-5 OER writes a UTF8String of no other than its sizes, which it does not see",
+   "expects": "test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if universal in _KNOWN_MULTIPLIER:\n            _size_held(kind, len(value), \"characters\", \"27\")\n",
+   "new": "        if True:\n            _size_held(kind, len(value), \"characters\", \"27\")\n"
+  },
+  {
+   "label": "SN-6 OER reads a UTF8String of no other than its sizes, which it does not see",
+   "expects": "test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if universal in _KNOWN_MULTIPLIER:\n            _size_held(kind, len(text), \"characters\", \"27\", offset)\n",
+   "new": "        if True:\n            _size_held(kind, len(text), \"characters\", \"27\", offset)\n"
+  },
+  {
+   "label": "SN-7 JER reads bits that it does not write",
+   "expects": "test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+   "path": "bcir/asn1/jer.py",
+   "old": "        _hold_size(kind, bits)\n",
+   "new": ""
+  },
+  {
+   "label": "SN-8 JER writes bits that it does not read",
+   "expects": "test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+   "path": "bcir/asn1/jer.py",
+   "old": "    _hold_size(kind, value.bit_length)\n",
+   "new": ""
+  },
+  {
+   "label": "SN-9 XER writes a number of another base than the type has",
+   "expects": "test_a_rule_holds_a_value_to_what_it_sees_of_a_constraint_and_to_nothing_else",
+   "path": "bcir/asn1/xer.py",
+   "old": "    _held_base(kind, value)\n    if isinstance(value, Decimal)",
+   "new": "    if isinstance(value, Decimal)"
+  },
+  {
+   "label": "SN-10 XER writes a zero for no type but one with numbers of its base",
+   "expects": "test_a_rule_reads_whatever_it_writes_and_writes_whatever_the_checker_admits",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if base not in bases and \"*\" in real_key(value):  # a zero has no base (\u00a721.5 NOTE 2)\n",
+   "new": "    if base not in bases:\n"
+  }
+ ]
+}
