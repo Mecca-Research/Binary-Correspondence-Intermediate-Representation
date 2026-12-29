@@ -118,10 +118,12 @@ ROWS = (
     Row("over whole octets", line(f"a {_OCTET}, s #BCIR-CHECKSUM, b #BOOL", "octets-sum-to-zero"),
         unwritten=(({"a": 1, "b": True}, "a checksum covers whole octets, and 17 bits are none"),),
         unread=(("01 7f 80", "a checksum covers whole octets, and 17 bits are none"),)),
+    Row("none where the bits end within it", line("a #INTEGER (0..MAX), s #BCIR-CHECKSUM", "octets-sum-to-zero"), (({"a": 5}, "01 05 fa"),),
+        unread=(("01 05", "#Load.s: the encoding ends within it"),)),
     # An element that only the padding could be: what was found in it counts for nothing.
     Row("padding is no checksum", dock(
         f"#Load ::= #CONCATENATION {{ a {_OCTET}, s #BCIR-CHECKSUM, o #Extra OPTIONAL-ENCODING #OPTIONAL }} #Extra ::= #CONCATENATION "
-        f"{{ f #Front, b #INT (0..65535) }} {_SUM} {_FRONT} {_LINE} there #OPTIONAL ::= {{ PRESENCE DETERMINED BY container USING OUTER "
+        f"{{ f #Front, b #INTEGER (0..MAX) }} {_SUM} {_FRONT} {_LINE} there #OPTIONAL ::= {{ PRESENCE DETERMINED BY container USING OUTER "
         "} outer #OUTER ::= { PADDING MULTIPLE OF dword32 }", "sum | front | line | there | outer"),
         (({"a": 1}, "01 ff 00 00"),), (({"a": 1, "o": {"b": 2}}, "another one behind it covers that checksum"),)),
     Row("a value that leans to the right, whose size follows from that of the checksum", dock(
