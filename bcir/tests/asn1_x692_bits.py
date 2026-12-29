@@ -1103,6 +1103,39 @@ def by_size(cls: str, size: str, first: str = "") -> str:
     return one(cls, f"{first} REPETITION-ENCODINGS {{ {ways} }}", size)
 
 
+_THIRD = BitString(b"\xa0", 5)
+_WHOLE = (
+    f"{_VARIES} MULTIPLE OF {{}} DETERMINED BY not-needed",
+    "SIZE self-delimiting-values MULTIPLE OF {}",
+)
+
+
+def spaced(
+    cls: str, space: str, value, bits: str, more: str = "", first: str = ""
+) -> tuple[Coded, ...]:
+    """A list or a string of so many elements in a space of its own, which nothing has to tell, with a boolean behind it:
+    both ways to say so, in units of the size that `space` begins with. What follows that says where the value leans."""
+    unit, _, pads = space.partition(" ")
+    return tuple(
+        Coded("23.14.3.4", dock(
+            f"#Load ::= #CONCATENATION {{ s {cls}, b #BOOL }} in-units {cls.split()[0]} ::= {{ {first} REPETITION-ENCODING {{ "
+            f"REPETITION-SPACE {how.format(unit)} VALUE-PADDING JUSTIFIED {pads} {_FREE} {more} }} }}", "in-units"),
+              (({"s": value, "b": True}, bits),))
+        for how in _WHOLE
+    )  # fmt: skip
+
+
+def told_free(cls: str, space: str, value, bits: str, first: str = "") -> Coded:
+    """And one whose unused bits the field `u` before it tells."""
+    unit, _, pads = space.partition(" ")
+    size = int(bits.split()[0], 2)
+    return Coded("22.8.4.2", row(
+        "u #INT (0..15), s #Item, b #BOOL",
+        f"#Item ::= {cls} by {{< REFERENCE:r >}} {cls.split()[0]} ::= {{ {first} REPETITION-ENCODING {{ REPETITION-SPACE "
+        f"{_WHOLE[0].format(unit)} VALUE-PADDING JUSTIFIED {pads} UNUSED BITS USING r }} }}", "", "s by {< u >}"),
+          (({"s": value, "b": True}, bits, {"u": size, "s": value, "b": True}),))  # fmt: skip
+
+
 #: Strings of eight bits and a null that the first two of them tell apart.
 _KIND = 'EXHIBITS HANDLE "kind" AT { 0..1 } AS number:'
 _SHOWN = (
@@ -1155,6 +1188,22 @@ STRINGS = (
                            "REPETITION-SPACE "
                            f"SIZE 8 VALUE-PADDING JUSTIFIED left:1 POST-PADDING one {_FREE} }} }}", "bits"),
           (({"s": BitString(b"\xa0", 5), "b": True}, "0 101 1111 1"),)),
+    # what has a size that the class fixes takes the units that hold it, and the bits that are left of them
+    *spaced("#BITS (SIZE (3))", "octet left:0", _THIRD, "101 00000 1"),
+    *spaced("#BITS (SIZE (3))", "octet left:2 PRE-PADDING one", _THIRD, "11 101 000 1"),
+    *spaced("#BITS (SIZE (3))", "2 left:1 PRE-PADDING one", _THIRD, "1 101 1"),
+    *spaced("#BITS (SIZE (3))", "nibble left:0", _THIRD, "110 001 110 000 1", "", "TRANSFORMS { { BIT-TO-BITS ZERO-PATTERN "
+            "bits:'001'B ONE-PATTERN bits:'110'B } }"),
+    *spaced("#OCTETS (SIZE (3))", "word16 left:0 POST-PADDING one", b"abc", "01100001 01100010 01100011 11111111 1"),
+    *spaced("#OCTETS (SIZE (0))", "word16 left:0", b"", "1"),
+    *spaced("#CHARS (SIZE (3))", "word16 left:3", "abc", "000 01100001 01100010 01100011 00000 1", "", f"TRANSFORMS {{ {_CHAR} }}"),
+    *spaced("#REPETITION { #BOOL } (SIZE (3))", "octet left:2", [True, False, True], "00 101 000 1"),
+    told_free("#BITS (SIZE (3))", "octet left:0", _THIRD, "0101 101 00000 1"),
+    told_free("#BITS (SIZE (3))", "octet right:0", _THIRD, "0101 00000 101 1"),
+    told_free("#BITS (SIZE (3))", "octet right:2 POST-PADDING one", _THIRD, "0101 000 101 11 1"),
+    told_free("#OCTETS (SIZE (1))", "12 right:1", b"a", "0100 000 01100001 0 1"),
+    told_free("#CHARS (SIZE (1))", "12 left:1", "a", "0100 0 01100001 000 1", f"TRANSFORMS {{ {_CHAR} }}"),
+    told_free("#REPETITION { #BOOL } (SIZE (3))", "octet right:0", [True, False, True], "0101 00000 101 1"),
     Coded("22.7.3.5", row("n #INT (0..7), v #Item", "#Item ::= #BITS (SIZE (2..4)) item {< REFERENCE:r >} #Item ::= { REPETITION-ENCODING "
                                                     "{ "
                           f"REPETITION-SPACE {_VARIES} USING r }} }}", "", "v item {< n >}"),

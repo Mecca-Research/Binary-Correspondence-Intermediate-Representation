@@ -2864,6 +2864,20 @@
    "path": "bcir/asn1/ecn_codec.py",
    "old": "raise EcnError(f\"{self.name}: what it contains is damaged: {error}\") from None",
    "new": "raise"
+  },
+  {
+   "label": "XE-909 the space of a string of a fixed size ends with its last element",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "    def _parts_of(\n        self, way: Wanted, run: Reader, at: int, end: int, last: int | None\n    ) -> tuple[object, int]:\n        if self.codes is not None:\n",
+   "new": "    def _extent(self, run: Reader, at: int, end: int) -> int | None:\n        stop = super()._extent(run, at, end)\n        if stop is None and self._plainly and self.codes is None:\n            stop = at + self._number(run) * self.op.width\n        return stop\n\n    def _parts_of(\n        self, way: Wanted, run: Reader, at: int, end: int, last: int | None\n    ) -> tuple[object, int]:\n        if self.codes is not None:\n"
+  },
+  {
+   "label": "XE-910 the bits set aside before a value whose size is known count for its space",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            size = after - first\n",
+   "new": "            size = after - at\n"
   }
  ]
 }

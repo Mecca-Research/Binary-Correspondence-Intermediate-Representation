@@ -1986,23 +1986,19 @@ class String(Repetition):
                 codes[one] = self.op.code(one)
         return "".join(map(codes.__getitem__, items))
 
-    def _extent(self, run: Reader, at: int, end: int) -> int | None:
-        stop = super()._extent(run, at, end)
-        if stop is None and self._plainly and self.codes is None:
-            # as many as a field says, or as there always are
-            stop = at + self._number(run) * self.op.width
-            if stop > end:
-                raise EcnError(f"{self.name}: the encoding ends within it")
-        return stop
-
     def _parts_of(
         self, way: Wanted, run: Reader, at: int, end: int, last: int | None
     ) -> tuple[object, int]:
         if self.codes is not None:
             return self._known(run, at, end)
-        if not self._plainly or last is None:
+        if not self._plainly:
             return super()._parts_of(way, run, at, end, last)
-        width, bits = self.op.width, run.bits(at, last)
+        width = self.op.width
+        if last is None:  # as many as a field says, or as there always are
+            last = at + self._number(run) * width
+            if last > end:
+                raise EcnError(f"{self.name}: the encoding ends within it")
+        bits = run.bits(at, last)
         count = len(bits) // width
         self._hold(count)
         items, of = [], {}
