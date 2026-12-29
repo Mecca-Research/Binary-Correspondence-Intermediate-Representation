@@ -15,6 +15,7 @@ from slm import record_profile as rp, transfer as t
 from unicode import (
     bengali_notices,
     devanagari_notices,
+    gurmukhi_notices,
     hebrew_arabic_notices as notices,
     nko_notices,
     syriac_notices,
@@ -28,6 +29,7 @@ SYRIAC_MANIFEST = "7e956a045a3a3cb01bde79927a744fa9ac3fa0405fd69e51250823f21e8bc
 THAANA_MANIFEST = "17e92345e692d8dea99ded2af7e4b34a7202fbb6ed4cc60b056e501b4bfaa6db"
 NKO_MANIFEST = "eb9f905b67748209da5b6f653f4eb03e25de8b3917110340abbbd545e2080a88"
 DEVANAGARI_MANIFEST = "d34571f94562dcaffd95591664a77ee7341bad57c2b8398823aad880d29073ed"
+BENGALI_MANIFEST = "d12989a7d226e62dd2e928511ce59551c543ed9ada65d80f7c0e306f7341057d"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -59,7 +61,16 @@ def compare_control(archive, dest, receipt, *, panels, folders, expected):
 
 
 def run(
-    studies, out, repo, *, syriac=False, thaana=False, nko=False, devanagari=False, bengali=False
+    studies,
+    out,
+    repo,
+    *,
+    syriac=False,
+    thaana=False,
+    nko=False,
+    devanagari=False,
+    bengali=False,
+    gurmukhi=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -68,9 +79,14 @@ def run(
         (rp.NKO, "NKo", "Nkoo", nko_notices.PANELS),
         (rp.DEVANAGARI, "Devanagari", "Deva", devanagari_notices.PANELS),
         (rp.BENGALI, "Bengali", "Beng", bengali_notices.PANELS),
+        (rp.GURMUKHI, "Gurmukhi", "Guru", gurmukhi_notices.PANELS),
     )
     count = max(
-        (i for i, enabled in enumerate((syriac, thaana, nko, devanagari, bengali), 1) if enabled),
+        (
+            i
+            for i, enabled in enumerate((syriac, thaana, nko, devanagari, bengali, gurmukhi), 1)
+            if enabled
+        ),
         default=0,
     )
     extensions = available[:count]
@@ -95,6 +111,7 @@ def run(
         ("thaana", "bcir-uc9-thaana", THAANA_MANIFEST, 7022),
         ("nko", "bcir-uc9-nko", NKO_MANIFEST, 7651),
         ("devanagari", "bcir-uc9-devanagari", DEVANAGARI_MANIFEST, 8280),
+        ("bengali", "bcir-uc9-bengali", BENGALI_MANIFEST, 8909),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -192,6 +209,9 @@ if __name__ == "__main__":
     profile.add_argument(
         "--bengali", action="store_true", help="compare all eleven controls and add Bengali"
     )
+    profile.add_argument(
+        "--gurmukhi", action="store_true", help="compare all twelve controls and add Gurmukhi"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -202,4 +222,5 @@ if __name__ == "__main__":
         nko=args.nko,
         devanagari=args.devanagari,
         bengali=args.bengali,
+        gurmukhi=args.gurmukhi,
     )

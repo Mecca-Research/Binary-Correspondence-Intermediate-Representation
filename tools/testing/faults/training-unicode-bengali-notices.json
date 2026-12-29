@@ -9,8 +9,8 @@
     {
       "expects": "bengali-notices",
       "label": "read the abbreviation sign as a word",
-      "new": "\u07f8\u07f9\u0964\u0965\"",
-      "old": "\u07f8\u07f9\u0964\u0965\u09fd\"",
+      "new": "",
+      "old": "\u09fd",
       "path": "training/tools/unicode/documents.py"
     },
     {
