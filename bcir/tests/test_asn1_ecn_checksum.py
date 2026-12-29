@@ -92,7 +92,7 @@ ROWS = (
         (({"a": 1, "b": 2}, "01 fd 02"), ({"a": 0, "b": 0}, "00 00 00"), ({"a": 255, "b": 255}, "ff 02 ff")),
         (({"a": 1, "b": 2, "s": 253}, "a value is given, and only the encoding gives a checksum"),),
         (("01 fc 02", "#Load.s: it is not the checksum of the octets that it covers"), ("01 fd 03", "it is not the checksum"),
-         ("01", "the encoding ends within it"))),
+         ("01", "its space of 24 bits is longer than the encoding"))),
     Row("RFC 1071, 3", line("w #OCTETS (SIZE (8)), s #BCIR-CHECKSUM", "internet-checksum COVERS whole"),
         (({"w": bytes.fromhex("0001f203f4f5f6f7")}, "00 01 f2 03 f4 f5 f6 f7 22 0d"),)),
     Row("the check value of CRC-32", line("w #OCTETS (SIZE (9)), s #BCIR-CHECKSUM", "crc-32 COVERS preceding"),
@@ -124,6 +124,10 @@ ROWS = (
         f"{{ f #Front, b #INT (0..65535) }} {_SUM} {_FRONT} {_LINE} there #OPTIONAL ::= {{ PRESENCE DETERMINED BY container USING OUTER "
         "} outer #OUTER ::= { PADDING MULTIPLE OF dword32 }", "sum | front | line | there | outer"),
         (({"a": 1}, "01 ff 00 00"),), (({"a": 1, "o": {"b": 2}}, "another one behind it covers that checksum"),)),
+    Row("a value that leans to the right, whose size follows from that of the checksum", dock(
+        f"#Load ::= #CONCATENATION {{ a {_OCTET}, s #BCIR-CHECKSUM }} {_SUM} line #CONCATENATION ::= {{ ENCODING-SPACE SIZE "
+        "self-delimiting-values MULTIPLE OF dword32 VALUE-PADDING JUSTIFIED right:0 PRE-PADDING one UNUSED BITS DETERMINED BY "
+        "not-needed }", "sum | line"), (({"a": 5}, "ff ff 05 fd"),)),
     Row("what #OUTER adds is not covered", line(
         f"a {_OCTET}, s #BCIR-CHECKSUM", "octets-sum-to-zero",
         "outer #OUTER ::= { PADDING MULTIPLE OF dword32 POST-PADDING one }", "sum | line | outer"),
@@ -280,7 +284,9 @@ def test_all_octets_of_a_table_sum_to_zero():
         said = _refusal(codec.decode, bytes(damaged))
         assert not said.startswith("taken"), (at, said)
     assert "it is not the checksum" in _refusal(codec.decode, octets[:36] + b"\x02" + octets[37:])
-    assert "#Load.body: the encoding ends within it" in _refusal(codec.decode, octets[:-1])
+    assert "#Load.body: its space of 232 bits is longer than the encoding" in _refusal(
+        codec.decode, octets[:-1]
+    )
     assert "8 bits stand behind the encoding" in _refusal(codec.decode, octets + b"\0")
 
 

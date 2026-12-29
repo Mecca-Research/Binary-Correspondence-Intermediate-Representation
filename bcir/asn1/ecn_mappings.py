@@ -28,6 +28,7 @@ from .ecn_codec import (
     Shown,
     Spot,
     Wanted,
+    Wrapped,
     Writer,
     bits_text,
     bitstring,
@@ -160,7 +161,7 @@ def _key(value):
 
 
 @dataclass(eq=False)
-class Mapping(Op):
+class Mapping(Wrapped, Op):
     """17.4: in the place of a value that of another structure which `values` has for it, by `op`. Whatever tells the
     end or the presence of the place tells it of that structure, and is told the value that was mapped."""
 

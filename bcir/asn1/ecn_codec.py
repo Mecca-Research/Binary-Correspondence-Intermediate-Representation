@@ -31,6 +31,12 @@ Readings, where the text leaves something open or says two things:
   whose padding, or whose handles, could be taken for something else reads what it wrote, and refuses a value that does
   not come back.
 * The end of a container is that of its value, without the padding of its space (22.4.4.3).
+* Where the specification alone fixes how many bits a value has, a decoder knows where it ends: nothing has to tell how
+  many bits of its space are unused (21.4.6, 22.8.4.1), where a space ends whose bits are turned over (22.12.4.1) or a
+  container that something in it refers to (21.3.6), and what #OUTER adds behind it is no part of its space. No size is
+  derived from the bounds of an integer, nor for a value in which something is aligned.
+* A value has no bits "through optionality" (22.10.2.7) where a component is absent in it, in whatever depth, and all
+  others never have a bit. An empty list or string leaves no component out.
 * A component that is absent has no alignment by its concatenation (22.10.3.5), and that of its own optionality object
   before it is known to be absent (23.11.3.1), but for ALIGNED TO ANY, which only a pointer tells.
 * A space that varies has the fewest units that hold its value (23.3.3.2 and the like), and a decoder takes no other,
@@ -43,6 +49,7 @@ from __future__ import annotations
 import contextlib
 from copy import copy
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from .ecn_bcir import Beginnings, ChecksumAlgorithm, ChecksumSpec, Coverage, checksum
 from .ecn_defined import CONTAINER, FLAG_USED, HANDLE, POINTER, USED, Align, Handle, Outer, Pattern
@@ -584,9 +591,11 @@ class Reader(_Run):
             raise EcnError(f"{name}: the end of its container is not known (X.692 21.3.6)")
         return spot
 
-    def end_of(self, told: Told, name: str) -> int:
-        """The end of the container that ends an element (22.4.4.3)."""
-        return self.container(told, name).end
+    def end_of(self, told: Told, name: str, end: int) -> int:
+        """The end of the container that ends an element (22.4.4.3). That is `end`, where what the element stands in ends,
+        if nothing is behind it but what #OUTER added."""
+        stop = self.container(told, name).end
+        return end if end < stop and self.is_padding(told, end, stop) else stop
 
     def is_padding(self, told: Told | None, pos: int, end: int) -> bool:
         """Whether the bits from `pos` on may be what #OUTER added to fill its last unit (25.3.4)."""
@@ -676,6 +685,20 @@ class Shown:
     unit: int = 1
 
 
+class Sized(NamedTuple):
+    """What the plan alone says of the bits that the values of a place have: how many, None where that differs or is not
+    known, and whether there can be none because optional components are absent."""
+
+    bits: int | None = None
+    bare: bool = False
+
+
+def _either(sizes: list[Sized]) -> Sized:
+    """What is so whichever of these stands there."""
+    bits = {one.bits for one in sizes}
+    return Sized(bits.pop() if len(bits) == 1 else None, any(one.bare for one in sizes))
+
+
 @dataclass(eq=False)
 class Op:
     """An encoding of the values of one place. `name` says which place that is."""
@@ -711,6 +734,14 @@ class Op:
     def shows(self) -> Shown | None:
         """The handle that the object exhibits."""
         return None
+
+    def made_of(self) -> tuple[Op, ...]:
+        """The operations whose bits are among its own."""
+        return ()
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        """What the plan says of its bits, by what it says of those of `made_of`."""
+        return Sized()
 
     def beneath(self, i: int) -> tuple[Op, ...]:
         """What encodes the `i`th part, for a reference that leads there."""
@@ -777,6 +808,11 @@ class Placed(Op):
         spot.start = _found(run, self.align, self.start, pos, end, self.name)
         return self._take(run, spot.start, end, way, spot)
 
+    @property
+    def _moved(self) -> bool:
+        """Whether bits stand before the element whose number depends on where it stands."""
+        return self.start is not None or (self.align is not None and self.align.unit > 1)
+
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         """The bits of the element, which starts at `at`."""
         raise NotImplementedError
@@ -841,10 +877,24 @@ class Box(Placed):
     more = 0
 
     @property
+    def known(self) -> bool:
+        """Whether something tells the end of the space, and its value need not."""
+        return self.fixed is not None or self.told is not None
+
+    @property
     def bounded(self) -> bool:
         """Whether a reader knows where the value in it ends before it has read that."""
-        known = self.fixed is not None or self.told is not None
-        return known and (self.pads is None or self.pads.unused is not None)
+        return self.known and (self.pads is None or self.pads.unused is not None)
+
+    def _least(self, bits: int) -> int:
+        """The bits of the smallest space that varies and holds a value of so many."""
+        return self._units(bits) * self.unit if self.unit else bits
+
+    def _spaced(self, bits: int | None) -> int | None:
+        """The bits of an element whose value always has so many, None where they differ, or where it is not known."""
+        if self._moved or self.option:
+            return None
+        return self.fixed if self.fixed is not None or bits is None else self._least(bits)
 
     # Writing.
 
@@ -912,24 +962,30 @@ class Box(Placed):
             run.close(self.told, self.name)
         return found
 
-    def _extent(self, run: Reader, at: int, end: int) -> int | None:
-        """Where the space ends that starts at `at`, None where only the value tells (22.4.4)."""
+    def _extent(self, run: Reader, at: int, end: int, size: int | None = None) -> int | None:
+        """Where the space ends that starts at `at` (22.4.4). Where nothing tells it, that is None, or the end of the
+        smallest one for a value that is known to have `size` bits; and so it is where #OUTER has added what is behind."""
+        least = None if size is None else at + self._least(size)
         if self.fixed is not None:
-            total = self.fixed
-        elif self.told is None:
-            return None
-        elif self.told.by == CONTAINER:
-            stop = run.end_of(self.told, self.name)
-            total = (stop - at) // self.unit * self.unit
-            if at + total != stop and not run.is_padding(self.told, at + total, stop):
-                raise EcnError(f"{self.name}: its container ends within a unit of its space")
+            stop = at + self.fixed
+        elif self.told is None or (self.unit == 0 and self.told.by != CONTAINER):
+            stop = least
+        elif self.told.by != CONTAINER:
+            stop = at + run.number_of(self.told, self.name) * self.unit
         else:
-            total = run.number_of(self.told, self.name) * self.unit
-        if not at <= at + total <= end:
+            stop = run.end_of(self.told, self.name, end)
+            rest = (stop - at) % (self.unit or 1)
+            known = least is not None and least <= stop and not self.option
+            if known and run.is_padding(self.told, least, stop):
+                rest = stop - least
+            if rest and not run.is_padding(self.told, stop - rest, stop):
+                raise EcnError(f"{self.name}: its container ends within a unit of its space")
+            stop -= rest
+        if stop is not None and not at <= stop <= end:
             raise EcnError(
-                f"{self.name}: its space of {value_shown(total)} bits is longer than the encoding"
+                f"{self.name}: its space of {value_shown(stop - at)} bits is longer than the encoding"
             )
-        return at + total
+        return stop
 
     def _inside(self, run: Reader, at: int, stop: int, fn):
         """`fn(first, last)` for the bits of the value in the space from `at` to `stop`, the last one None where only the
@@ -944,13 +1000,20 @@ class Box(Placed):
         pads = self.pads
         if pads is None:
             return fn(at, stop)
-        unused = self._unused(run)
+        unused, sure = self._unused(run), self._sure(run)
+        if unused is None and sure is not None:
+            unused = stop - at - sure
+            self._leaves(unused)
         if unused is None:
             return fn(at + pads.aside, None)
         if unused > stop - at:
             raise EcnError(f"{self.name}: more bits are unused than its space has")
         before = pads.aside if pads.left else unused - pads.aside
         return fn(at + before, stop - (unused - before))
+
+    def _sure(self, run: Reader) -> int | None:
+        """How many bits the value has, None where nothing but the value has to tell it."""
+        return None
 
     def _unused(self, run: Reader) -> int | None:
         """How many bits of the space are padding, None where only the value tells."""
@@ -985,13 +1048,13 @@ class Box(Placed):
         units that hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds."""
         if not self.unit or self.told is None or self.option:
             return True
-        last = at + self._units(bits) * self.unit
+        last = at + self._least(bits)
         return last == stop or run.is_padding(self.told, last, stop)
 
     def _units(self, bits: int) -> int:
         return -(-(bits + self.more) // self.unit)
 
-    def _least(self, run: Reader, bits: int, at: int, stop: int) -> None:
+    def _fits(self, run: Reader, bits: int, at: int, stop: int) -> None:
         if not self._made(run, bits, at, stop):
             raise EcnError(
                 f"{self.name}: its space has {(stop - at) // self.unit} units, where {self._units(bits)} hold its value"
@@ -1010,6 +1073,9 @@ class Number(Box):
     #: Whether the bits stand in the opposite order.
     backwards: bool = False
     chain: Chain | None = None
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        return Sized(self._spaced(None))
 
     def _hold(self, value: int) -> None:
         if (self.low is not None and value < self.low) or (
@@ -1066,7 +1132,7 @@ class Number(Box):
         if not bits:
             raise EcnError(f"{self.name}: a number stands in no bits")
         number = from_bits(bits[::-1] if self.backwards else bits, self.signed)
-        self._least(run, len(to_bits(number, self.signed)), at, stop)
+        self._fits(run, len(to_bits(number, self.signed)), at, stop)
         return number, stop
 
     def _unused(self, run: Reader) -> int:
@@ -1087,6 +1153,11 @@ class Tag(Number):
     signed: bool = False
 
     carries = False
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        """Its number is in the specification, and so is its size, but where it takes all that is left."""
+        rest = self.told is not None and self.told.by == CONTAINER
+        return Sized(self._spaced(None if rest else len(to_bits(self.number, self.signed))))
 
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         return self._written(run, self.number, at, spot)
@@ -1125,6 +1196,9 @@ class Blank(Box):
 
     carries = False
 
+    def sized(self, parts: list[Sized]) -> Sized:
+        return Sized(self._spaced(len(self.pattern)))
+
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         if value is not MISSING and value != self.value:
             raise EcnError(
@@ -1139,14 +1213,11 @@ class Blank(Box):
         return self._reversed(repeated(self.pattern, size))
 
     def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
-        stop, size = self._extent(run, at, end), len(self.pattern)
-        if stop is None:
-            stop = at + -(-size // self.unit) * self.unit
-            if stop > end:
-                raise EcnError(f"{self.name}: the encoding ends within it")
-        elif stop - at < size and not (self.filled and self.fixed is not None):
+        size = len(self.pattern)
+        stop = self._extent(run, at, end, size)
+        if stop - at < size and not (self.filled and self.fixed is not None):
             raise EcnError(f"{self.name}: its space of {stop - at} bits does not hold its pattern")
-        self._least(run, size, at, stop)
+        self._fits(run, size, at, stop)
         if not self.filled:
             self._spare(run, stop - at - size)
         return self.value, stop
@@ -1163,6 +1234,9 @@ class Checksum(Op):
     spec: ChecksumSpec | None = None
 
     carries = False
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        return Sized(self.spec.width)
 
     def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         if value is not MISSING:
@@ -1219,6 +1293,9 @@ class Truth(Box):
     true: Pattern = Pattern("1")
     false: Pattern = Pattern("0")
 
+    def sized(self, parts: list[Sized]) -> Sized:
+        return _either([Sized(self._spaced(one.size)) for one in (self.true, self.false)])
+
     def _bits_of(self, value: bool) -> str:
         """The bits that an encoder writes. Those of `any-of-length` are zeros."""
         mine = self.true if value else self.false
@@ -1238,13 +1315,13 @@ class Truth(Box):
 
     def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
         """23.3.4.2: the value whose pattern stands in a space that an encoder makes for it."""
-        stop, fits = self._extent(run, at, end), []
+        told, fits = self.fixed is not None or self.told is not None, []
         for value in (True, False):
             size = len(self._bits_of(value))
-            last = at + self._units(size) * self.unit if stop is None else stop
-            if last > end or not self._has(run, at, last, size, value):
+            if not told and at + self._least(size) > end:
                 continue
-            if self._made(run, size, at, last):
+            last = self._extent(run, at, end, size)
+            if self._has(run, at, last, size, value) and self._made(run, size, at, last):
                 fits.append((value, last))
         if len(fits) != 1:
             said = "can be TRUE and FALSE" if fits else "are neither TRUE nor FALSE"
@@ -1293,6 +1370,20 @@ class Around(Box):
     this constructor."""
 
     frames: tuple[tuple[object, Want | None], ...] = ()
+    #: The bits that its value always has, or each element of a repetition, None where they differ. They tell where a
+    #: space ends whose bits are turned over, how much of one is unused, and what behind it #OUTER added (21.4.6, 22.12.4.1).
+    sure: int | None = None
+
+    @property
+    def bounded(self) -> bool:
+        return self.sure is not None or super().bounded
+
+    def measure(self, parts: list[Sized]) -> int | None:
+        """What `sure` is, by what the plan says of the elements."""
+        return None
+
+    def _sure(self, run: Reader) -> int | None:
+        return self.sure
 
     # A value whose elements are aligned depends on where it starts, and where it leans to the right that depends on
     # its size: the time before says how many bits it has before it.
@@ -1305,7 +1396,7 @@ class Around(Box):
         return self._filled(run, bits, at, spot)
 
     def _take(self, run: Reader, at: int, end: int, way: Wanted, spot: Spot) -> tuple[object, int]:
-        stop, size = self._extent(run, at, end), 0
+        stop, size = self._extent(run, at, end, self._sure(run)), 0
 
         def value(first: int, last: int | None):
             nonlocal size
@@ -1322,7 +1413,7 @@ class Around(Box):
 
         if stop is not None:
             out = self._inside(run, at, stop, value)
-            self._least(run, size, at, stop)
+            self._fits(run, size, at, stop)
             return out, stop
         out, unit = value(at + self._lead(run), None), self.unit or 1
         stop = at + -(-size // unit) * unit
@@ -1410,6 +1501,25 @@ class Concatenation(Around):
     def _sequence(self) -> list[tuple[int, Member]]:
         out = list(enumerate(self.members))
         return sorted(out, key=lambda one: one[1].tag) if self.order == "tag" else out
+
+    def _every(self) -> list[Member]:
+        return [*(head for _, _, head in self.heads), *self.members]
+
+    def made_of(self) -> tuple[Op, ...]:
+        return tuple(member.op for member in self._every())
+
+    def measure(self, parts: list[Sized]) -> int | None:
+        loose = self.each is not None and self.each.unit > 1
+        if loose or any(one.optional for one in self.members) or None in {p.bits for p in parts}:
+            return None
+        return sum(one.bits for one in parts)
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        """22.10.2.7: it can have no bits through optionality where a component can be absent, or have none so itself,
+        and no other one ever has a bit."""
+        gone = [m.optional is not None or one.bare for m, one in zip(self._every(), parts)]
+        bare = any(gone) and all(it or one.bits == 0 for it, one in zip(gone, parts))
+        return Sized(self._spaced(self.measure(parts)), bare)
 
     # Writing.
 
@@ -1601,7 +1711,7 @@ class Concatenation(Around):
         if by == POINTER:
             there = units != 0
         elif by == CONTAINER:
-            stop = run.end_of(how.by, how.name)
+            stop = run.end_of(how.by, how.name, end)
             there, absent = absent < stop, min(absent, stop)
         elif by == HANDLE:
             there = units != 0 and self._leads_to(run, how, self._after(pos), end)
@@ -1673,6 +1783,13 @@ class Alternatives(Placed):
     def beneath(self, i: int) -> tuple[Op, ...]:
         return (self.members[i].op,)
 
+    def made_of(self) -> tuple[Op, ...]:
+        return tuple(member.op for member in self.members)
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        bits, bare = _either(parts)
+        return Sized(None if self._moved else bits, bare)
+
     def _index(self) -> list[int]:
         """The alternatives in the order in which they are numbered (22.6.3.4)."""
         out = list(range(len(self.members)))
@@ -1741,6 +1858,8 @@ class Options(Placed):
     def beneath(self, i: int) -> tuple[Op, ...]:
         return tuple(one for member in self.members for one in member.op.beneath(i))
 
+    made_of, sized = Alternatives.made_of, Alternatives.sized
+
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         return run.deeper(self, run.option, self, value, at, way, spot)
 
@@ -1773,6 +1892,22 @@ class Repetition(Around):
 
     def beneath(self, i: int) -> tuple[Op, ...]:
         return (self.op,)
+
+    def made_of(self) -> tuple[Op, ...]:
+        return (self.op,)
+
+    def measure(self, parts: list[Sized]) -> int | None:
+        """The bits of each element, where their number is told by something, and they stand one behind another."""
+        loose = self.each is not None and self.each.unit > 1
+        return None if loose or self.ends != "count" else parts[0].bits
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        each = self.measure(parts)
+        bits = None if each is None or self.count is None else self.count * each
+        return Sized(self._spaced(bits), parts[0].bare and self.high != 0 and not self.pattern)
+
+    def _sure(self, run: Reader) -> int | None:
+        return None if self.sure is None else self._number(run) * self.sure
 
     def _hold(self, count: int) -> None:
         if count < self.low or (self.high is not None and count > self.high):
@@ -1807,7 +1942,7 @@ class Repetition(Around):
     def _number(self, run: Reader) -> int:
         """How many elements there are, where a field says so or their number is fixed."""
         count = self.count
-        if self.unit == 0 and self.told is not None:
+        if self.unit == 0 and self.told is not None and self.told.by != CONTAINER:
             count = run.number_of(self.told, self.name)
         self._hold(count)
         return count
@@ -1836,13 +1971,6 @@ class Repetition(Around):
         return text
 
     # Reading.
-
-    def _extent(self, run: Reader, at: int, end: int) -> int | None:
-        if self.unit:
-            return super()._extent(run, at, end)
-        if self.told is not None and self.told.by == CONTAINER:
-            return run.end_of(self.told, self.name)
-        return None
 
     def _parts_of(
         self, way: Wanted, run: Reader, at: int, end: int, last: int | None
@@ -1898,6 +2026,9 @@ class Symbol(Op):
 
     chain: Chain | None = None
     width: int = 0
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        return Sized(self.width or None)
 
     def code(self, one: str) -> str:
         return one if self.chain is None else self.chain.apply(one)
@@ -2023,8 +2154,18 @@ class String(Repetition):
 # --- values within values ---------------------------------------------------------------------------------------------
 
 
+class Wrapped:
+    """An operation with the bits of another one, `op`."""
+
+    def made_of(self) -> tuple[Op, ...]:
+        return (self.op,)
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        return parts[0]
+
+
 @dataclass(eq=False)
-class Containing(Op):
+class Containing(Wrapped, Op):
     """13.2.10.6: a string of the type `kind`, which `op` encodes, and what it contains, of which `whole` is a complete
     encoding of its own (25.1.3 b). Without that it is an encoding by the rules after ENCODED BY, whose octets the value
     of the string is."""
@@ -2244,6 +2385,13 @@ class Tagged(Op):
     def carries(self) -> bool:
         return self.op.carries
 
+    def made_of(self) -> tuple[Op, ...]:
+        return self.tag, self.op
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        tag, behind = (one.bits for one in parts)
+        return Sized(None if None in (tag, behind) else tag + behind)
+
     def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         tag = run.element(self.tag, MISSING, pos)
         return tag + self.op.encode(run, value, pos + len(tag), way, spot)
@@ -2265,7 +2413,7 @@ class Tagged(Op):
 
 
 @dataclass(eq=False)
-class Held(Placed):
+class Held(Wrapped, Placed):
     """An element that is aligned, or that a pointer leads to, before what `op` does by itself."""
 
     op: Op | None = None
@@ -2273,6 +2421,9 @@ class Held(Placed):
     @property
     def carries(self) -> bool:
         return self.op.carries
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        return Sized() if self._moved else super().sized(parts)
 
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         return self.op.encode(run, value, at, way, spot)
@@ -2305,7 +2456,7 @@ class Others:
 
 
 @dataclass(eq=False)
-class Replaced(Op):
+class Replaced(Wrapped, Op):
     """22.1: the structure of `place`, which `op` encodes, in the place of an element, which stands in it where `names`
     lead, each to a component beside `others`. `needs` says that this element has a value of its own, and `whole` that the
     structure is there without it, too: the first `absent` names lead to what may lack it. `flag` is the key of the
@@ -2386,6 +2537,12 @@ class Both(Op):
     @property
     def carries(self) -> bool:
         return self.op.carries
+
+    def made_of(self) -> tuple[Op, ...]:
+        return self.op, self.other
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        return _either(parts)
 
     def encode(self, run: Writer, value, pos: int, way: Wanted, spot: Spot) -> str:
         return self.op.encode(run, value, pos, way, spot)

@@ -36,6 +36,7 @@ from .ecn_codec import (
     Op,
     Reader,
     Repetition,
+    Sized,
     Spot,
     Wanted,
     Whole,
@@ -47,6 +48,7 @@ from .ecn_codec import (
 from .ecn_generated import _CLASS_OF, _PDV_UNIVERSAL
 from .ecn_notation import EcnError, Range
 from .ecn_transforms import bits_of, octets_of
+from .layout import layout
 from .pdv import _BY_UNIVERSAL
 from .per import BitReader, BitWriter, PerRules, PerVariant
 from .schema import (
@@ -413,6 +415,10 @@ class PerLeaf(Leaf):
     def complete(self) -> int:
         return _filled(self.variant) if self.place else 0
 
+    def sized(self, parts: list[Sized]) -> Sized:
+        bits = layout(self.kind, "uper" if self.variant is PerVariant.UNALIGNED else "aper")
+        return Sized(bits.min_bits if bits.min_bits == bits.max_bits else None)
+
     def _written(self, value, pos: int) -> str:
         if self.holds:
             value = self._given(value)
@@ -605,6 +611,9 @@ class PerParts(_Opened, Concatenation):
     def _mapped(self) -> list[int]:
         return [i for i in self.root if self.members[i].mapped]
 
+    def sized(self, parts: list[Sized]) -> Sized:
+        return Sized() if self.kind.extensible or self._mapped else super().sized(parts)
+
     def _supplied(self, i: int, value: dict) -> bool:
         """X.691 19.5: whether an optional component is written. BASIC-PER writes a composite one at its DEFAULT."""
         member, comp = self.members[i], self.members[i].component
@@ -744,6 +753,13 @@ class PerChoice(_Opened, Alternatives):
     root: tuple[int, ...] = ()
     additions: tuple[Addition, ...] = ()
 
+    def sized(self, parts: list[Sized]) -> Sized:
+        """The index before the alternative is a bit field where nothing is aligned (X.691 11.5.7)."""
+        index, (bits, bare) = (len(self.root) - 1).bit_length(), super().sized(parts)
+        if self.kind.extensible or self.variant is not PerVariant.UNALIGNED or bits is None:
+            return Sized(None, bare and not index and not self.kind.extensible)
+        return Sized(index + bits, bare and not index)
+
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         i, inner = self._chosen_of(value)
         out = ""
@@ -790,6 +806,13 @@ class PerList(_Opened, Repetition):
     kind: object = None
     variant: PerVariant = PerVariant.UNALIGNED
     rules: PerRules = PerRules.BASIC
+
+    def sized(self, parts: list[Sized]) -> Sized:
+        """X.691 20.5: nothing stands before the elements where their number is fixed."""
+        (each, bare), (low, high, extensible) = parts[0], per._size_bounds(self.kind)
+        if low != high or low >= 65536 or extensible:
+            return Sized()
+        return Sized(None if each is None else low * each, bare and low > 0)
 
     def _parts(self, way: Wanted, run: Writer, value, at: int, spot: Spot) -> str:
         items = require_items(self, value)

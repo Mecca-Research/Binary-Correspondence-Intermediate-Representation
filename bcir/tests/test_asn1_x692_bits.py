@@ -39,9 +39,9 @@ _TABLES = (
 )
 
 
-@functools.cache
-def _codec(text: str, types: str = "") -> Codec:
-    """The codec for #Load by the set Dock of a module with this body, which imports what it names of the types."""
+def _planned(text: str, types: str = "") -> tuple[Planner, Codec]:
+    """The codec for #Load by the set Dock of a module with this body, which imports what it names of the types, and the
+    planner that has made it."""
     imports, modules = "", ()
     if types:
         module = compile_module(f"Harbour DEFINITIONS AUTOMATIC TAGS ::= BEGIN {types} END")
@@ -49,7 +49,13 @@ def _codec(text: str, types: str = "") -> Codec:
         imports = f"IMPORTS {', '.join(f'#{name}' for name in sorted(named))} FROM Harbour;"
         modules = (module,)
     spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {imports} {text} END", modules)
-    return Planner(spec).codec(spec.structure("Yard", "#Load"), spec.set("Yard", "Dock"))
+    planner = Planner(spec)
+    return planner, planner.codec(spec.structure("Yard", "#Load"), spec.set("Yard", "Dock"))
+
+
+@functools.cache
+def _codec(text: str, types: str = "") -> Codec:
+    return _planned(text, types)[1]
 
 
 def _bits(row: rows.Coded, text: str) -> str:
@@ -78,6 +84,87 @@ def test_each_object_gives_the_bits_of_its_clause_and_takes_them_back():
             for text, value in row.read:
                 got = codec.read(_bits(row, text))[0]
                 assert got == value, (row.clause, row.text, text, got)
+
+
+@contextlib.contextmanager
+def _measuring(cls):
+    """Each operation that a `Writer` asked for bits, and how many it has got."""
+    was, sizes = cls.element, []
+
+    def element(self, op, *args, **more):
+        bits = was(self, op, *args, **more)
+        sizes.append((op, len(bits)))
+        return bits
+
+    cls.element = element
+    try:
+        yield sizes
+    finally:
+        cls.element = was
+
+
+def _sizes_that_are_known(planner: Planner, codec: Codec, value) -> set[str]:
+    """How many bits each element has is what the plan says of it, if that says a number. This gives the kinds of
+    operations that it was said of."""
+    with _measuring(ecn_codec.Writer) as sizes:
+        codec.bits(value)
+    ends = [i for i, (op, _) in enumerate(sizes) if op is codec.whole.op]
+    known = set()
+    for op, size in sizes[ends[-2] + 1 if len(ends) > 1 else 0 :]:  # the last time over the value
+        said = planner._sized(op).bits
+        assert said in (None, size), (op.name, said, size, value)
+        if said is not None:
+            known.add(type(op).__name__)
+    return known
+
+
+def test_what_a_plan_says_of_sizes_is_what_the_encodings_have():
+    """How many bits a value always has tells a decoder where a space ends (21.4.6, 22.12.4.1), so a plan that is wrong
+    about it reads other values."""
+    known = set()
+    for table in _TABLES:
+        for row in table:
+            made = _planned(row.text, row.types)
+            for value, *_ in row.bits:
+                known |= _sizes_that_are_known(*made, value)
+    kinds = (
+        "Alternatives Blank Both Concatenation Held Mapping Number PerChoice PerLeaf PerList PerParts "
+        "Repetition Replaced String Symbol Tag Tagged Truth"
+    )
+    assert known == set(kinds.split()), known
+
+
+def test_what_is_made_of_itself_is_asked_again_when_more_is_known_of_it():
+    """`inner` holds `outer`, which holds `inner` or nothing but what is optional, whichever of them is asked first."""
+    may = ecn_codec.Concatenation("may")
+    optional = ecn_codec.Presence("there", ecn_codec.Told("container"))
+    may.members = (ecn_codec.Member("b", ecn_codec.Blank("b", pattern="1"), optional),)
+    inner, outer = ecn_codec.Concatenation("inner"), ecn_codec.Alternatives("outer")
+    inner.members = (ecn_codec.Member("o", outer),)
+    outer.members = (ecn_codec.Member("i", inner), ecn_codec.Member("m", may))
+    boxed = ecn_codec.Repetition("boxed", fixed=16, count=1, op=ecn_codec.Concatenation("in it"))
+    boxed.op.members = (ecn_codec.Member("o", boxed),)
+    planner = _planned(rows.plain("#BOOLEAN"))[0]
+
+    def asked(*parts) -> tuple:
+        around = ecn_codec.Concatenation("around")
+        around.members = tuple(ecn_codec.Member(op.name, op) for op in parts)
+        return planner._sized(around)
+
+    for questions in (
+        ((outer,), (inner,)),
+        ((inner,), (outer,)),
+        ((inner, outer),),
+        ((outer, inner),),
+    ):
+        planner._sizing.clear()
+        planner._users.clear()
+        for parts in questions:  # what was found in passing holds for what is asked next
+            assert asked(*parts) == (None, True), [op.name for op in parts]
+    for one, other in ((boxed, boxed.op), (boxed.op, boxed)):
+        planner._sizing.clear()
+        planner._users.clear()
+        assert asked(one) == asked(other) == (16, False), one.name
 
 
 def test_a_condition_holds_for_the_bounds_that_its_clause_names():
