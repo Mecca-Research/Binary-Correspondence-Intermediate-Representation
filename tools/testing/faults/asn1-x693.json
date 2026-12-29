@@ -39,7 +39,8 @@
   "bcir.tests.test_asn1_x693:test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
   "bcir.tests.test_asn1_x693:test_an_open_type_or_a_string_holds_what_der_has_octets_of",
   "bcir.tests.test_asn1_x693:test_a_component_with_a_default_is_read_again_once_for_each_level_around_it",
-  "bcir.tests.test_asn1_text_rails:test_a_number_too_long_to_write_is_refused_by_the_rails_own_error"
+  "bcir.tests.test_asn1_text_rails:test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
+  "bcir.tests.test_asn1_x693:test_a_number_has_a_base_that_its_type_has"
  ],
  "faults": [
   {
