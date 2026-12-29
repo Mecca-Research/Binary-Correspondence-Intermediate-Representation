@@ -289,6 +289,18 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-24, IF-4: the packet headers are written by the codec of X.692, from modules in its own notation**
+  (`bcir/net/packets.py`, `bcir/net/ecn/*.ecn`, `bcir/asn1/ecn_codec.py`; `test_net.py`, `test_asn1_x692_bits.py`).
+  - **The nine modules** were in the dialect of the rail before the codec, which split an address into halves and named the
+    size of each number. Now a header is a `#CONCATENATION` with a line for each 32-bit row of its RFC; a number has the bits
+    that PER gives its bounds, an address is octets, and what is behind the header fills the encoding (`DETERMINED BY
+    container`). BCIR's own in them is `#BCIR-CHECKSUM` alone.
+  - **Held.** To the drawing in each RFC, given again as fields and bits in the test, both ways; and to the writer before:
+    30,000 random layers, a half of them with a value that is none, gave the same octets and the same refusals.
+  - **A refusal names its element.** Those of the built-in rules, of a transform and of a mapping did not know it, and flags
+    of 8 in an IPv4 header were refused as "PER: 8 outside the constrained range 0..7". That now begins with `#Pdu.flags`.
+  - **Faults.** `net.json` (NT-51 to NT-60; NT-31 is gone with the check it was for) and `asn1-x692-codec.json` (XE-1033 to
+    XE-1039), all RED.
 - **2026-12-29 — IF-1, PORT-9: asn1c's own compiler tests are an exam of the front end, and IMPORTS finds a module by
   what identifies it** (`bcir/frontends/asn1/{exam,lower,corpus}.py`, `testdata/corpus/{EXAM,MANIFEST}.json`,
   `tools/asn1/corpus.py`, `runtime/cpp/bcir_asn1_lower.cpp`, `ci.yml`; `test_asn1_corpus.py`, `test_asn1_imports.py`,

@@ -1,7 +1,7 @@
 """IF-24: packet codecs, sans I/O: Ethernet, IPv4, IPv6, UDP, TCP, ICMP and ICMPv6.
 
-**Written** by the ECN modules in `bcir/net/ecn/` (X.692 encoding definitions, executed by
-`bcir.asn1.ecn_user`), each checksum by BCIR's `#BCIR-CHECKSUM` extension (IF-7c): RFC 1071's
+**Written** by the ECN modules in `bcir/net/ecn/` (X.692 encoding definitions, run by
+`bcir.asn1.ecn_codec`), each checksum by BCIR's `#BCIR-CHECKSUM` extension (IF-7c): RFC 1071's
 sum over the whole encoding with the checksum's bits zero. UDP, TCP and ICMPv6 checksums cover
 a pseudo-header (RFC 768, RFC 9293 §3.1, RFC 8200 §8.1); their modules carry it in front of the
 segment and the writer strips it.
@@ -63,25 +63,23 @@ class PacketError(Refusal):
 
 
 @functools.cache
-def _module(name: str):
-    from bcir.asn1.ecn_syntax import parse_module
+def _codec(name: str):
+    """The codec that the ECN module of this name has for its #Pdu."""
+    from bcir.asn1.ecn_plan import Planner
+    from bcir.asn1.ecn_spec import link
 
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ecn", f"{name}.ecn")
     with open(path, encoding="utf-8") as fh:
-        return parse_module(fh.read(), extensions={"checksum"}).object_set()
+        spec = link(fh.read(), (), {"checksum"})
+    return Planner(spec).codec(spec.structure(name, "#Pdu"), spec.set(name, "Layout"))
 
 
-def _encode(name: str, layer: str, numbers: dict, **octets: bytes) -> bytes:
+def _encode(name: str, layer: str, fields: dict) -> bytes:
     from bcir.asn1.codec import Asn1Error
-    from bcir.asn1.ecn_user import encode_with_user
 
-    for what, given in numbers.items():
-        if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given < 1 << 64:
-            raise PacketError("malformed", layer, f"{what} is a number, not {value_shown(given)}")
     try:
-        lists = {what: list(held) for what, held in octets.items()}
-        return encode_with_user(_module(name), "#Pdu", {**numbers, **lists})
-    except Asn1Error as exc:  # a number that its field has no room for
+        return _codec(name).encode(fields)
+    except Asn1Error as exc:  # no number, or one that its field has no room for
         raise PacketError("malformed", layer, str(exc)) from None
 
 
@@ -107,11 +105,6 @@ def _agree(layer: str, what: str, given, there: float) -> None:
         )
 
 
-def _halves(address: bytes) -> tuple[int, int]:
-    n = int.from_bytes(address, "big")
-    return n >> 64, n & ((1 << 64) - 1)
-
-
 def _ends(ip) -> tuple[bytes, bytes]:
     """The two addresses of a packet."""
     if not isinstance(ip, (IPv4, IPv6)):
@@ -124,24 +117,8 @@ def _ends(ip) -> tuple[bytes, bytes]:
 
 def _pseudo(ip, protocol: int, length: int) -> dict:
     src, dst = _ends(ip)
-    if isinstance(ip, IPv4):
-        return {
-            "src": int.from_bytes(src, "big"),
-            "dst": int.from_bytes(dst, "big"),
-            "zero": 0,
-            "protocol": protocol,
-            "upperLength": length,
-        }
-    (sh, sl), (dh, dl) = _halves(src), _halves(dst)
-    return {
-        "srcHi": sh,
-        "srcLo": sl,
-        "dstHi": dh,
-        "dstLo": dl,
-        "upperLength": length,
-        "zero": 0,
-        "nextHeader": protocol,
-    }
+    named = "protocol" if isinstance(ip, IPv4) else "nextHeader"
+    return {"src": src, "dst": dst, "zero": 0, named: protocol, "upperLength": length}
 
 
 def _pseudo_size(ip) -> int:
@@ -176,11 +153,11 @@ class Ethernet:
             "BCIR-Ethernet",
             "ethernet",
             {
-                "dst": int.from_bytes(_octets("ethernet", "dst", self.dst, 6), "big"),
-                "src": int.from_bytes(_octets("ethernet", "src", self.src, 6), "big"),
+                "dst": _octets("ethernet", "dst", self.dst, 6),
+                "src": _octets("ethernet", "src", self.src, 6),
                 "etherType": int.from_bytes(inner[:2], "big"),
+                "payload": inner[2:] + body,
             },
-            payload=inner[2:] + body,
         )
 
     def _tags(self) -> list[int]:
@@ -263,10 +240,10 @@ class IPv4:
                 "fragOffset": self.frag_offset,
                 "ttl": self.ttl,
                 "protocol": self.protocol,
-                "src": int.from_bytes(src, "big"),
-                "dst": int.from_bytes(dst, "big"),
+                "src": src,
+                "dst": dst,
+                "options": options,
             },
-            options=options,
         )
 
     def encode(self, payload: bytes | None = None, *, keep_checksum: bool = False) -> bytes:
@@ -342,7 +319,6 @@ class IPv6:
     def encode(self, payload: bytes | None = None) -> bytes:
         body = _octets("ipv6", "payload", self.payload if payload is None else payload)
         src, dst = _ends(self)
-        (sh, sl), (dh, dl) = _halves(src), _halves(dst)
         rest = self._headers() + body
         _agree("ipv6", "a payload length", self.payload_length, len(rest))
         return _encode(
@@ -355,12 +331,10 @@ class IPv6:
                 "payloadLength": self.payload_length,
                 "nextHeader": self.next_header,
                 "hopLimit": self.hop_limit,
-                "srcHi": sh,
-                "srcLo": sl,
-                "dstHi": dh,
-                "dstLo": dl,
+                "src": src,
+                "dst": dst,
+                "payload": rest,
             },
-            payload=rest,
         ) + _octets("ipv6", "trailer", self.trailer)
 
     def _headers(self) -> bytes:
@@ -452,10 +426,9 @@ class UDP:
         there = 8 + len(body)
         if not (_fragmentary(ip) and isinstance(self.length, int) and self.length > there):
             _agree("udp", "a length", self.length, there)  # a first fragment's is the datagram's
-        value.update(srcPort=self.src_port, dstPort=self.dst_port, length=self.length)
-        out = _encode(
-            "BCIR-UDP4" if isinstance(ip, IPv4) else "BCIR-UDP6", "udp", value, payload=body
-        )[_pseudo_size(ip) :]
+        value.update(srcPort=self.src_port, dstPort=self.dst_port, length=self.length, payload=body)
+        name = "BCIR-UDP4" if isinstance(ip, IPv4) else "BCIR-UDP6"
+        out = _encode(name, "udp", value)[_pseudo_size(ip) :]
         if self.checksum_ok is None:
             # none was computed (IPv4's zero), or it covers more than this fragment: kept
             return _keep(out, 6, self.checksum, "udp")
@@ -495,10 +468,10 @@ class TCP:
             flags=self.flags,
             window=self.window,
             urgent=self.urgent,
+            rest=options + body,
         )
-        out = _encode(
-            "BCIR-TCP4" if isinstance(ip, IPv4) else "BCIR-TCP6", "tcp", value, rest=options + body
-        )[_pseudo_size(ip) :]
+        name = "BCIR-TCP4" if isinstance(ip, IPv4) else "BCIR-TCP6"
+        out = _encode(name, "tcp", value)[_pseudo_size(ip) :]
         return _keep(out, 16, self.checksum, "tcp") if self.checksum_ok is None else out
 
 
@@ -514,12 +487,12 @@ class ICMP:
     def encode(self, ip=None) -> bytes:
         layer = "icmpv6" if self.v6 else "icmp"
         rest = _octets(layer, "rest", self.rest)
-        value = {"type": self.type, "code": self.code}
+        value = {"type": self.type, "code": self.code, "rest": rest}
         if self.v6:
             value.update(_pseudo(ip, PROTO_ICMPV6, 4 + len(rest)))
-            out = _encode("BCIR-ICMPv6", layer, value, rest=rest)[40:]
+            out = _encode("BCIR-ICMPv6", layer, value)[40:]
         else:
-            out = _encode("BCIR-ICMP", layer, value, rest=rest)
+            out = _encode("BCIR-ICMP", layer, value)
         return _keep(out, 2, self.checksum, layer) if self.checksum_ok is None else out
 
 

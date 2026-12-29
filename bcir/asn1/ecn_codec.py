@@ -491,6 +491,8 @@ class Writer(_Run):
         self._in, self._next, spot.op = spot.number, 0, op
         try:
             return self._bits_of(op, value, pos, way, spot, wanted)
+        except Asn1Error as error:
+            raise _placed(op, error) from None
         finally:
             self._in, self._next = around[0], around[1] + 1
             spot.done = True
@@ -644,7 +646,10 @@ class Reader(_Run):
     def element(self, op: Op, pos: int, end: int, way: Wanted = ()) -> tuple[object, int]:
         """The value by `op` at `pos`, and where it ends, `end` being behind the last bit that it may have."""
         spot, _ = self.note(self.count, pos, way)
-        value, after = op.decode(self, pos, end, way, spot)
+        try:
+            value, after = op.decode(self, pos, end, way, spot)
+        except Asn1Error as error:
+            raise _placed(op, error) from None
         spot.value, spot.done = value, True
         if after == pos:
             empty_element("ECN", op)
@@ -876,8 +881,15 @@ def _untaken(op: Op, value) -> Asn1Error | None:
     try:
         op.takes(value)
     except Asn1Error as error:
-        return error
+        return _placed(op, error)
     return None
+
+
+def _placed(op: Op, error: Asn1Error) -> Asn1Error:
+    """A refusal with the element that it is for. A built-in rule, a transform and a mapping do not know it."""
+    if type(error) in (Asn1Error, EcnError) and not str(error).startswith("#"):
+        error = EcnError(f"{op.name}: {error}")
+    return error
 
 
 def _said(told: Told, what: int, spot: Spot):
@@ -2880,7 +2892,9 @@ class Whole:
         unit = self.outer.unit
         if self.outer.reversal:
             if len(bits) % unit:
-                raise EcnError(f"{len(bits)} bits are no whole number of units (X.692 22.12.3.1)")
+                raise EcnError(
+                    f"{self.op.name}: {len(bits)} bits are no whole number of units (X.692 22.12.3.1)"
+                )
             bits = turned_over(bits, unit, self.outer.reversal)
         run = Reader(bits, self.outer, mirror, around)
         value, used = run.element(self.op, 0, len(bits))

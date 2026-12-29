@@ -2157,8 +2157,9 @@ the words before its code.
 **The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
 user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
 transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
-(`ecn_syntax.py`). It writes and does not read. The packet codecs (`bcir/net/`), the generated C (`cgen_ecn.py`) and R25
-stand on it, and it stays until they stand on the other.
+(`ecn_syntax.py`). It writes and does not read. The generated C (`cgen_ecn.py`) and R25 stand on it, and it stays until
+they stand on the other. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
+for `#BCIR-CHECKSUM`, which a reader has to allow.
 
 `_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
 built and is refused where a clause forbids the way it was written — which is the useful

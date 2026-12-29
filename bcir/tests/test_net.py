@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import os
+import random
 import struct
 
 from bcir.net import dns, packets, pcap
@@ -70,18 +71,84 @@ def test_the_ecn_modules_write_rfc_1071s_worked_checksums():
     assert packets.read_ipv4(header + bytes(0x73 - 20)).checksum_ok
     options = _ipv4(17, b"x", ihl=6, options=b"\x94\x04\x00\x00", total_length=25).header()
     assert len(options) == 24 and _sum(options) == 0
-    from bcir.asn1.ecn_syntax import parse_module
+
+
+#: Each header as its RFC draws it: the fields with their bits, and the octets that are left. Before UDP, TCP and ICMPv6
+#: stands the pseudo-header that their checksum covers (RFC 768, RFC 9293 section 3.1, RFC 8200 section 8.1).
+_FOUR = "src 32 dst 32 zero 8 protocol 8 upperLength 16"
+_SIX = "src 128 dst 128 upperLength 32 zero 24 nextHeader 8"
+_UDP = "srcPort 16 dstPort 16 length 16 checksum 16 payload *"
+_TCP = "srcPort 16 dstPort 16 seq 32 ack 32 dataOffset 4 reserved 4 flags 8 window 16 checksum 16 urgent 16 rest *"  # fmt: skip
+_DRAWN = {
+    "BCIR-Ethernet": "dst 48 src 48 etherType 16 payload *",
+    "BCIR-ICMP": "type 8 code 8 checksum 16 rest *",
+    "BCIR-ICMPv6": f"{_SIX} type 8 code 8 checksum 16 rest *",
+    "BCIR-IPv4": "version 4 ihl 4 dscp 6 ecn 2 totalLength 16 id 16 flags 3 fragOffset 13 ttl 8 protocol 8 checksum 16 "
+                 "src 32 dst 32 options *",
+    "BCIR-IPv6": "version 4 trafficClass 8 flowLabel 20 payloadLength 16 nextHeader 8 hopLimit 8 src 128 dst 128 payload *",
+    "BCIR-TCP4": f"{_FOUR} {_TCP}",
+    "BCIR-TCP6": f"{_SIX} {_TCP}",
+    "BCIR-UDP4": f"{_FOUR} {_UDP}",
+    "BCIR-UDP6": f"{_SIX} {_UDP}",
+}  # fmt: skip
+
+
+def test_each_ecn_module_is_the_header_that_its_rfc_draws():
+    """Both ways: the octets that the drawing alone gives are what a module writes, and it reads the fields in them."""
+    folder = os.path.join(_ROOT, "bcir", "net", "ecn")
+    assert sorted(_DRAWN) == sorted(name.removesuffix(".ecn") for name in os.listdir(folder))
+    rng = random.Random(24)
+    for name, drawn in _DRAWN.items():
+        words, codec = drawn.split(), packets._codec(name)
+        *fields, (left, _) = zip(words[::2], words[1::2])
+        for more in (b"", b"\x01", bytes(range(60)), rng.randbytes(1400)):
+            for draw in (lambda _: 0, lambda bits: (1 << bits) - 1, rng.getrandbits):
+                value, header, at = {left: more}, "", None
+                for field, bits in ((field, int(bits)) for field, bits in fields):
+                    number = 0 if field == "checksum" else draw(bits)
+                    if field == "checksum":
+                        at = len(header) // 8
+                    elif field in ("src", "dst"):
+                        value[field] = number.to_bytes(bits // 8, "big")
+                    else:
+                        value[field] = number
+                    header += f"{number:0{bits}b}"
+                octets = int(header, 2).to_bytes(len(header) // 8, "big") + more
+                if at is not None:
+                    octets = octets[:at] + struct.pack("!H", _sum(octets)) + octets[at + 2 :]
+                assert codec.encode(value) == octets, (name, value)
+                assert codec.decode(octets) == value, (name, value)
+
+
+def test_the_checksum_in_an_ecn_module_is_an_extension_that_has_to_be_allowed():
+    from bcir.asn1.ecn_spec import link
     from bcir.asn1.tags import Asn1Error
 
-    for name in ("BCIR-IPv4", "BCIR-UDP4", "BCIR-TCP6", "BCIR-ICMPv6"):
+    for name, drawn in _DRAWN.items():
         with open(os.path.join(_ROOT, "bcir", "net", "ecn", f"{name}.ecn"), encoding="utf-8") as fh:
             text = fh.read()
         try:
-            parse_module(text)
+            link(text, (), set())
         except Asn1Error as exc:
-            assert "not X.692" in str(exc)
+            assert "checksum" in drawn and "not X.692" in str(exc), (name, exc)
         else:
-            raise AssertionError(f"{name} parsed without the checksum extension enabled")
+            assert "checksum" not in drawn, name
+
+
+def test_a_refusal_of_a_header_names_the_field():
+    for change, said in (
+        (dict(flags=8), "#Pdu.flags: PER: 8 outside the constrained range 0..7"),
+        (dict(ident=-1), "#Pdu.id: PER: -1 outside the constrained range 0..65535"),
+        (dict(ttl="64"), "#Pdu.ttl: INTEGER: expected int"),
+        (dict(dscp=True), "#Pdu.dscp: INTEGER: expected int"),
+        (dict(protocol=10**5000), "#Pdu.protocol: PER: "),
+    ):
+        try:
+            dataclasses.replace(_ipv4(17, b""), **change).header()
+        except PacketError as refusal:
+            assert str(refusal).startswith(f"ipv4: malformed: {said}"), refusal
+        else:
+            raise AssertionError(change)
 
 
 def test_every_header_is_written_and_read_back_with_its_checksum():

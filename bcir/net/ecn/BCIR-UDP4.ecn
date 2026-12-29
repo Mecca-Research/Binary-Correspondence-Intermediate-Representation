@@ -4,30 +4,22 @@
 -- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
 -- RFC 1071's checksum over the whole encoding with its own bits zero.
 
-BCIRUDP4 ENCODING-DEFINITIONS ::= BEGIN
-#Addr ::= #INT
-#Zero8 ::= #INT
-#Proto ::= #INT
-#Length16 ::= #INT
-#Port ::= #INT
-#Length ::= #INT
-#Checksum ::= #BCIR-CHECKSUM
-#Payload ::= #OCTETS
-#Pdu ::= #CONCATENATION
-Pdu-structure ::= #Pdu { src #Addr, dst #Addr, zero #Zero8, protocol #Proto,
-  upperLength #Length16, srcPort #Port, dstPort #Port, length #Length, checksum #Checksum,
-  payload #Payload }
-w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
-w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
-w32 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 32 MULTIPLE OF bit ENCODING positive-int }
-addrObj #Addr ::= { ENCODING w32 }
-zero8Obj #Zero8 ::= { ENCODING w8 }
-protoObj #Proto ::= { ENCODING w8 }
-length16Obj #Length16 ::= { ENCODING w16 }
-portObj #Port ::= { ENCODING w16 }
-lengthObj #Length ::= { ENCODING w16 }
-checksumObj #Checksum ::= { ALGORITHM internet-checksum }
-rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
-payloadObj #Payload ::= { REPETITION-ENCODING rest }
-pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+BCIR-UDP4 ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  src #OCTETS (SIZE (4)),
+  dst #OCTETS (SIZE (4)),
+  zero #INT (0..255), protocol #INT (0..255), upperLength #INT (0..65535),
+  srcPort #INT (0..65535), dstPort #INT (0..65535),
+  length #INT (0..65535), checksum #BCIR-CHECKSUM,
+  payload #Rest }
+
+-- Each number has the bits that its bounds need. `payload` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+sum #BCIR-CHECKSUM ::= { ALGORITHM internet-checksum }
+Layout #ENCODINGS ::= { sum | rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
 END

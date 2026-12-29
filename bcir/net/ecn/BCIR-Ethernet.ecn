@@ -1,20 +1,21 @@
 -- BCIR-Ethernet.ecn: an Ethernet II frame (IEEE 802.3 clause 3, DIX): addresses, EtherType, payload
 --
 -- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
--- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
--- RFC 1071's checksum over the whole encoding with its own bits zero.
+-- back by its bounded readers.
 
-BCIREthernet ENCODING-DEFINITIONS ::= BEGIN
-#Mac ::= #INT
-#EtherType ::= #INT
-#Payload ::= #OCTETS
-#Pdu ::= #CONCATENATION
-Pdu-structure ::= #Pdu { dst #Mac, src #Mac, etherType #EtherType, payload #Payload }
-w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
-w48 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 48 MULTIPLE OF bit ENCODING positive-int }
-macObj #Mac ::= { ENCODING w48 }
-ethertypeObj #EtherType ::= { ENCODING w16 }
-rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
-payloadObj #Payload ::= { REPETITION-ENCODING rest }
-pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+BCIR-Ethernet ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  dst #OCTETS (SIZE (6)),
+  src #OCTETS (SIZE (6)),
+  etherType #INT (0..65535),
+  payload #Rest }
+
+-- Each number has the bits that its bounds need. `payload` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+Layout #ENCODINGS ::= { rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
 END

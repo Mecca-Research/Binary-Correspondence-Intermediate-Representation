@@ -4,45 +4,22 @@
 -- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
 -- RFC 1071's checksum over the whole encoding with its own bits zero.
 
-BCIRIPv4 ENCODING-DEFINITIONS ::= BEGIN
-#Version ::= #INT
-#Ihl ::= #INT
-#Dscp ::= #INT
-#Ecn ::= #INT
-#Length ::= #INT
-#Id ::= #INT
-#Flags ::= #INT
-#FragOffset ::= #INT
-#Ttl ::= #INT
-#Proto ::= #INT
-#Checksum ::= #BCIR-CHECKSUM
-#Addr ::= #INT
-#Options ::= #OCTETS
-#Pdu ::= #CONCATENATION
-Pdu-structure ::= #Pdu { version #Version, ihl #Ihl, dscp #Dscp, ecn #Ecn, totalLength #Length,
-  id #Id, flags #Flags, fragOffset #FragOffset, ttl #Ttl, protocol #Proto, checksum #Checksum,
-  src #Addr, dst #Addr, options #Options }
-w2 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 2 MULTIPLE OF bit ENCODING positive-int }
-w3 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 3 MULTIPLE OF bit ENCODING positive-int }
-w4 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 4 MULTIPLE OF bit ENCODING positive-int }
-w6 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 6 MULTIPLE OF bit ENCODING positive-int }
-w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
-w13 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 13 MULTIPLE OF bit ENCODING positive-int }
-w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
-w32 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 32 MULTIPLE OF bit ENCODING positive-int }
-versionObj #Version ::= { ENCODING w4 }
-ihlObj #Ihl ::= { ENCODING w4 }
-dscpObj #Dscp ::= { ENCODING w6 }
-ecnObj #Ecn ::= { ENCODING w2 }
-lengthObj #Length ::= { ENCODING w16 }
-idObj #Id ::= { ENCODING w16 }
-flagsObj #Flags ::= { ENCODING w3 }
-fragoffsetObj #FragOffset ::= { ENCODING w13 }
-ttlObj #Ttl ::= { ENCODING w8 }
-protoObj #Proto ::= { ENCODING w8 }
-checksumObj #Checksum ::= { ALGORITHM internet-checksum }
-addrObj #Addr ::= { ENCODING w32 }
-rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
-optionsObj #Options ::= { REPETITION-ENCODING rest }
-pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+BCIR-IPv4 ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  version #INT (0..15), ihl #INT (0..15), dscp #INT (0..63), ecn #INT (0..3), totalLength #INT (0..65535),
+  id #INT (0..65535), flags #INT (0..7), fragOffset #INT (0..8191),
+  ttl #INT (0..255), protocol #INT (0..255), checksum #BCIR-CHECKSUM,
+  src #OCTETS (SIZE (4)),
+  dst #OCTETS (SIZE (4)),
+  options #Rest }
+
+-- Each number has the bits that its bounds need. `options` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+sum #BCIR-CHECKSUM ::= { ALGORITHM internet-checksum }
+Layout #ENCODINGS ::= { sum | rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
 END

@@ -193,12 +193,19 @@ def test_a_condition_holds_for_the_bounds_that_its_clause_names():
             assert codec.bits(value) == bits, (clause, condition, bounds, codec.bits(value))
 
 
+def _named(said: str) -> bool:
+    """That a refusal names its element, once: all do but one with a class of its own, on a value of another syntax."""
+    place, _, what = said.partition(": ")
+    once = place.startswith("#") and not what.startswith("#")
+    return once or "is sent on in the transfer syntax it came in" in said
+
+
 def test_a_value_without_an_encoding_is_refused():
     for table in _TABLES:
         for row in table:
             for value, part in row.unwritten:
                 said = _refusal(_codec(row.text, row.types).bits, value)
-                assert part in said, (row.clause, row.text, value, said)
+                assert part in said and _named(said), (row.clause, row.text, value, said)
 
 
 #: Nothing that a class has for a value, and what a few have: some are no keys of a table, and some no pairs.
@@ -259,7 +266,7 @@ def test_bits_that_are_no_encoding_are_refused():
         for row in table:
             for text, part in row.unread:
                 said = _refusal(_codec(row.text, row.types).read, text.replace(" ", ""))
-                assert part in said, (row.clause, row.text, text, said)
+                assert part in said and _named(said), (row.clause, row.text, text, said)
 
 
 def test_an_encoder_checks_what_it_wrote_by_its_own_side():
