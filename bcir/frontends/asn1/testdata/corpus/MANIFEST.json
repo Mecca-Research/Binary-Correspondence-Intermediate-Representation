@@ -1697,17 +1697,17 @@
   {
    "id": "itu-x500",
    "what": "ITU-T's X.500-series modules (X.501 UsefulDefinitions and InformationFramework, X.509 AuthenticationFramework, X.520 SelectedAttributeTypes and UpperBounds), which PKCS #9, #10 and #12 import",
-   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored"
+   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored. Deferred at the owner's direction (IF-1S)"
   },
   {
    "id": "itu-rose-tc",
    "what": "ITU-T's X.880 (Remote-Operations-Information-Objects), Q.773 (TCAPMessages, DialoguePDUs) and Q.775 (TC-Notation-Extensions), which the operations of MAP (TS 29.002), CAP (TS 29.078) and the supplementary services (TS 24.080) import",
-   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored"
+   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored. Deferred at the owner's direction (IF-1S). With X.880's module at hand every module of TS 29.002 and TS 24.080 compiles where the others that are not are passed over"
   },
   {
    "id": "etsi-in-li",
    "what": "ETSI's CS1-DataTypes (ETS 300 374-1) and CS2-datatypes (EN 301 140-1), which CAP imports; HI2Operations (TS 101 671) and IPAccessPDU (TS 102 232-3), which 3GPP's Lawful Interception modules (TS 33.108, TS 33.128) import; and MobileDomainDefinitions, which TS 29.002 imports and does not print",
-   "why": "the 3GPP specifications that need them are read and refused by name without them; the documents and their licence are to be reviewed"
+   "why": "ETSI's delivery site has most of them as files beside the documents, whose reproduction ETSI reserves: by pin, never vendored. TS 33.108 needs two more that only a PDF prints (TS101909201 and TS101909202, TS 101 909-20-1 and -20-2), the second with a reference misprinted, LIIdType for LIIDType; with those taken out by hand it compiles whole. CAP's own CAP-datatypes lacks commas, and its templates have dummies that they do not use (X.683 8.6)"
   },
   {
    "id": "3gpp-doc",
@@ -1717,17 +1717,12 @@
   {
    "id": "etsi-its",
    "what": "ETSI ITS messages: ITS-Container (TS 102 894-2), CAM (EN 302 637-2), DENM (EN 302 637-3)",
-   "why": "the ETSI forge is not reachable from the environment the corpus was built in; license to be reviewed when it is"
-  },
-  {
-   "id": "asn1c",
-   "what": "asn1c's test grammars (BSD-2-Clause)",
-   "why": "many are deliberate negative cases, each needing its own expected verdict; a later IF-1 slice"
+   "why": "ETSI's delivery site has them in PDFs alone. As files they are on its forge, which is not reachable from the environment the corpus was built in; license to be reviewed when it is"
   },
   {
    "id": "asn1scc",
    "what": "asn1scc's test grammars",
-   "why": "license not yet reviewed"
+   "why": "GPL-2.0-or-later, with the ASN1SCC exception for its runtime libraries and for what it generates: to be read by pin, never vendored. The release that the comparators pin has the compiler alone, without a grammar"
   }
  ],
  "dropped": [

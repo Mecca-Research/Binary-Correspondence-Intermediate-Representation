@@ -220,14 +220,14 @@
    "label": "AC25 an import's object identifier does not find its module",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        found = denoted(item, identifiers, named, key)\n",
-   "new": "        found = named\n"
+   "old": "        found = links.taken(key, item)\n",
+   "new": "        found = named(key, item.module)\n"
   },
   {
    "label": "AC26 a module found by object identifier under another name goes unrecorded",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        if found in nodes and nodes[found].name != name:\n",
+   "old": "        if found in nodes and nodes[found].name != item.module:\n",
    "new": "        if False:\n"
   },
   {

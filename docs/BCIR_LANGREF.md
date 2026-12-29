@@ -2088,9 +2088,17 @@ octets for each element of a set while that set is written, and the set's encodi
 it the answer is `E_SPACE`. A set to be sorted whose encoding has 2^32 - 1 bits or more is refused with
 `E_LIMIT`. DER's encoder sorts within its output and needs no more room than the encoding.
 
-Imports are resolved by the module's object identifier first and then by its name. A module without an
-IMPORTS clause takes from the modules that its external references name, `Lib.Type` (§13.17). Three
-spellings real modules use are read although X.680 asks for more: an identifier left out of the
+Imports are resolved by the module's object identifier first and then by its name. No two lists of one
+module have the same identifier, nor has one the module's own (§13.16 e). Of two modules at hand with one
+identifier, as where two documents print the same module, the one is meant that the list names, then the
+one in the source where a name is sought first. An identifier may be a value reference, or begin with one
+(§13.9): what it stands for is followed before the modules are linked, over 64 definitions and lists of
+IMPORTS and 128 arcs at the most. Any other, as `{ 1 3 n }`, and one that is longer, is read when the module
+is, and refused where it is of another module than the one that the name has led to (§13.11). Such a
+reference is of type OBJECT IDENTIFIER, and is taken from no module that one identifies (§13.9 b).
+
+A module without an IMPORTS clause takes from the modules that its external references name, `Lib.Type`
+(§13.17). Three spellings real modules use are read although X.680 asks for more: an identifier left out of the
 `SymbolsFromModule` (§13.12; 3GPP's S1AP), a listed symbol its module does not have, refused only
 where it is used (RFC 5911), and a symbol no list names that exactly one imported module assigns
 (RFC 6960).

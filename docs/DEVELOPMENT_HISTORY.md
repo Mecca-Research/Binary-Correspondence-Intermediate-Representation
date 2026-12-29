@@ -289,6 +289,26 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-1, PORT-9: asn1c's own compiler tests are an exam of the front end, and IMPORTS finds a module by
+  what identifies it** (`bcir/frontends/asn1/{exam,lower,corpus}.py`, `testdata/corpus/{EXAM,MANIFEST}.json`,
+  `tools/asn1/corpus.py`, `runtime/cpp/bcir_asn1_lower.cpp`, `ci.yml`; `test_asn1_corpus.py`, `test_asn1_imports.py`,
+  `test_asn1_3gpp.py`, `test_cpp_asn1_lower.py`).
+  - **The exam.** asn1c keeps 247 small files for its compiler, and the end of each one's name says what its authors expect:
+    that it is read, has no meaning, or is no notation. They are read in the checkout that the comparator harness pins and
+    builds, and never vendored. `EXAM.json` has the digest of them, the words of the 71 refusals, and beside each of the 36
+    verdicts that are not asn1c's the clause of the standard that decides it. The `compare-harness` job sits it.
+  - **What it found, on both front ends alike.** Two lists of IMPORTS with one object identifier, and one with the module's
+    own, were taken, and the names of the second sought in the first's module (X.680 13.16 e). A value reference that
+    identifies a module (13.9) was never read: the name decided, so one that is assigned nowhere was taken, and a text
+    whose value is another module's identifier was linked to the wrong module (13.11). Of two modules with one
+    identifier the first at hand was meant, in whatever order they came.
+  - **What holds now.** Such a reference is followed before the modules are linked, through definitions and through lists
+    of IMPORTS that pass it on, within a declared bound; what cannot be found so is read with the module, and held to what
+    the name has led to. Its type and where it may come from (13.9 a, b) are held as well. The two front ends differ in
+    nothing over each form of it, nor over random modules whose identifiers were replaced by references to them.
+  - **What did not move.** Each row of the census over the corpus's modules, and each verdict and word of the exam.
+  - **Faults.** `asn1-corpus.json` (AC25, AC26, AC30 to AC56), `asn1-imports.json` (IM-26 to IM-30, IM-38 to IM-69) and
+    `cpp-asn1-lower.json` (AL8 to AL10, AL12, AL207 to AL233), all RED.
 - **2026-12-29 — IF-4: gcc does not look at the layout of a generated file** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`).
   A pragma had turned off the message of `-Wmisleading-indentation`, and gcc 13 looked for one all the same: the 55,833
   lines of C for TS 37.473 took its front end 28 s of a processor with the pragma, 22 s without it, and 0.2 s where the

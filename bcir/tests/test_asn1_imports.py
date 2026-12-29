@@ -9,6 +9,7 @@ one. The forms and refusals are `asn1_lower_fixtures`', which the C++ twin is he
 
 from __future__ import annotations
 
+import functools
 import importlib
 import itertools
 
@@ -21,6 +22,8 @@ from bcir.tests import asn1_lower_fixtures as lf
 
 _lower = importlib.import_module("bcir.frontends.asn1.lower")  # the package re-exports `lower`
 Asn1SemanticError, lower_modules = _lower.Asn1SemanticError, _lower.lower_modules
+
+_UNIVERSAL = {"BOOLEAN": 1, "INTEGER": 2, "OCTET STRING": 4, "NULL": 5}  # tag numbers (X.680 8.6)
 
 
 def _meaning(mods: list[corpus.Module], together: bool = True) -> list[str]:
@@ -120,11 +123,9 @@ def test_an_object_identifier_says_which_module_is_meant():
         ("E", (1, 3, 6, 1), "DESCENDANTS", None),
     )
     for name, arcs, selection, want in rows:
-        oid = arcs and ast.OidValue(tuple(ast.OidArc(None, arc) for arc in arcs))
-        item = ast.SymbolsFromModule(("T",), name, oid, None, selection)
         for keys in (list(known), list(known)[::-1]):  # whatever order the modules are in
             at_hand = {key: known[key] for key in keys}
-            got = _lower.denoted(item, at_hand, name if name in known else None)
+            got = _lower.denoted(arcs, selection, at_hand, name if name in known else None)
             assert got == want, (name, arcs, selection, got, want)
     named = parse_module(
         "M { joint-iso-itu-t(2) ds(5) module(1) 3 } DEFINITIONS ::= BEGIN IMPORTS A FROM X { iso standard 10646 }"
@@ -132,16 +133,85 @@ def test_an_object_identifier_says_which_module_is_meant():
         "M",
     )
     assert _lower.identifier(named.oid) == (2, 5, 1, 3)
-    assert (
-        [_lower.identifier(item.oid) for item in named.imports]
-        == [
-            (1, 0, 10646),
-            (1, 2, 840),  # X.660's names
-            (0, 0, 26, 9),
-            None,  # a defined value, and a name with no number that X.660 does not give: the name decides
-            None,
-        ]
-    )
+    assert [_lower.identifier(item.oid) for item in named.imports] == [
+        (1, 0, 10646),
+        (1, 2, 840),  # X.660's names
+        (0, 0, 26, 9),
+        None,  # a value reference, and a name with no number that X.660 does not give
+        None,
+    ]
+
+
+def test_a_module_in_imports_is_identified_by_one_value_of_its_own():
+    """X.680 13.9, 13.11 and 13.16 e: what identifies a module there may be a value reference, which says which module is
+    meant as its arcs do. It is of type OBJECT IDENTIFIER, comes from no module that another such identifies, and no two
+    modules are identified by one, nor is one by the module's own. Where it can only be read when the module has been, the
+    name has led to that module, or the text is refused."""
+    types = {name: f"T = Primitive[-]U{number}" for name, number in _UNIVERSAL.items()}
+
+    def without(mods: list[corpus.Module]) -> list[str]:
+        """The census's, where a module that is not at hand is passed over."""
+        lowered: dict = {}
+        row = corpus.census(mods, None, lowered, absent=True)["s/M"]
+        assert "s/M" in lowered, row["message"]
+        return [x for x in corpus.type_inventory(lowered["s/M"]) if x.startswith("T = ")]
+
+    cases = [
+        (case, (_meaning, functools.partial(_meaning, together=False))) for case in lf.IDENTIFIED
+    ]
+    for case in lf.IDENTIFIED_BY_ABSENT:
+        cases.append((case, (_meaning, without)))
+        row = corpus.census(lf.identified(*case[:2]))["s/M"]
+        assert row["message"] == "imports Gone, which no corpus source carries", (case, row)
+    for (imports, body, want), read in cases:
+        for mods in (lf.identified(imports, body), lf.identified(imports, body)[::-1]):
+            for way in read:
+                try:
+                    got = way(mods)
+                except (Asn1SemanticError, AssertionError) as refusal:
+                    assert want not in types and want in str(refusal), (imports, body, str(refusal))
+                else:
+                    assert got == [types.get(want)], (imports, body, got, want)
+
+
+def test_a_value_reference_identifies_what_its_arcs_do():
+    """Random modules that import from one another by object identifier, and the same with value references in their
+    place: a census finds the same modules in each, and says the same of them."""
+    changed = 0
+    for seed, (mods, order) in enumerate(
+        [*((mods, None) for mods in lf.module_sets(60, seed=21)), *lf.source_sets(120, seed=22)]
+    ):
+        other = lf.referred(mods, seed)
+        changed += other != mods
+        rows, after = corpus.census(mods, order), corpus.census(other, order)
+        assert rows == after, (seed, [m.text for m in other], rows, after)
+    assert changed > 60, changed
+
+
+def test_a_value_of_a_module_lowered_before_identifies_another():
+    """`lower_modules` over what is lowered already: what those modules assign says which module is meant, as what the ones
+    beside it do."""
+    for imports, body, want in lf.IDENTIFIED:
+        if " Ty FROM Old" in imports and want == "BOOLEAN":
+            nodes = {
+                mod.name: parse_module(mod.text, mod.key) for mod in lf.identified(imports, body)
+            }
+            before = lower_modules({name: node for name, node in nodes.items() if name != "M"})
+            made = lower_modules({"M": nodes["M"]}, before)["M"]
+            assert "T = Primitive[-]U1" in corpus.type_inventory(made), (imports, body)
+
+
+def test_of_two_modules_with_one_identifier_the_nearer_is_meant():
+    """Two documents may print one module (AlgorithmInformation-2009 is in RFC 5911 and in RFC 5912): it is the one of the
+    name that IMPORTS gives, in the source where a name is sought first, whatever order the modules are in."""
+    said = lf.twins()
+    types = {name: f"Primitive[-]U{number}" for name, number in _UNIVERSAL.items()}
+    for order in (said, said[::-1], said[3:] + said[:3], said[5:] + said[:5][::-1]):
+        lowered: dict = {}
+        corpus.census([mod for mod, _ in order], lf.TWINS_ORDER, lowered)
+        for mod, want in said:
+            (line,) = corpus.type_inventory(lowered[mod.key])
+            assert line.split(" = ")[1] == types[want], (mod.key, line, want)
 
 
 def test_the_names_of_a_types_numbers_go_where_the_type_goes():

@@ -80,7 +80,8 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   `bcir/net/packets.py`, `cgen_ecn.py` over `runtime/c/bcir_ecn.c` and R25 have moved; BCIR's own ECN extensions,
   outside X.692 and refused unless enabled, are `ecn_bcir.py`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
-  `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`.
+  `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`,
+  and one that moves a verdict on asn1c's compiler tests, or its words, `--exam DIR --update`, with a clause for each verdict that is not asn1c's.
   3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`);
   `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the

@@ -1062,7 +1062,7 @@ using Env = OMap<ModRef *>;
 
 class Index;
 struct Lowered : Obj {
-  explicit Lowered(Mem *m) : name(m) {}
+  explicit Lowered(Mem *m) : name(m), identified(m) {}
   S name;
   const LNode *node = nullptr;
   Registry *types = nullptr;  // module.types
@@ -1070,6 +1070,8 @@ struct Lowered : Obj {
   Env *imports = nullptr;
   ModRef *ref = nullptr;  // what a module that is lowered after it holds of it
   long long size = 0;     // how many types, values and elements of constraints its definitions stand for
+  // What its IMPORTS identifies a module by where a value reference is in that: the SymbolsFromModule, and the arcs.
+  V<std::pair<const LNode *, V<S>>> identified;
 };
 
 // One dummy bound by an instantiation (X.683 9.7): a node for a type, a value (PreLowered) or a value set (a
@@ -1403,11 +1405,13 @@ struct Kinds {
 struct Fits;
 // `_Index`: what the text of a module says of names, each looked up and not searched for. It is one for all that read the
 // module, its own lowerer and those of the modules that import from it.
+void references(const LNode *x, V<S> &names, Mem *m);
 class Index : public Obj {
  public:
   Index(const LNode *module, Pool &pool, Mem *m)
       : node(module), types(pool), classes(pool), objects(pool), object_sets(pool), parameterized(pool), held(pool),
-        makers(pool), modules(m), assigned_(m), listed_(m), braced_(m), exported_(m), all_exported_(!module->hss) {
+        makers(pool), modules(m), assigned_(m), groups_(m), by_reference_(m), listed_(m), braced_(m), exported_(m),
+        all_exported_(!module->hss) {
     for (const LNode *a : module->l2) {
       assigned_.try_emplace(a->s, a);  // a name is assigned once: the parser refuses it twice
       if (a->k == A::TypeAssignment) types.set(a->s, a->c1);
@@ -1418,6 +1422,10 @@ class Index : public Obj {
     }
     for (const LNode *item : module->l1) {
       modules.push_back(item->s);
+      groups_.try_emplace(item->s, item);
+      V<S> names(m);
+      references(item, names, m);
+      if (!names.empty()) by_reference_.insert(item->s);
       for (const S &name : item->ss) listed_[name].push_back(item->s);
       for (const LNode *name : item->l1) braced_[name->s].push_back(item->s);
     }
@@ -1441,6 +1449,13 @@ class Index : public Obj {
   // Whether other modules may refer to `name` in it: where it lists what it EXPORTS, only what it lists (X.680 13.13 b,
   // 13.14).
   bool exports(std::string_view name) const { return all_exported_ || exported_.count(name); }
+  // What its IMPORTS takes from `module`, or nullptr; and whether it identifies that by a value reference, or with one in
+  // the object identifier (13.9).
+  const LNode *group(std::string_view module) const {
+    const auto at = groups_.find(module);
+    return at == groups_.end() ? nullptr : at->second;
+  }
+  bool by_reference(std::string_view module) const { return by_reference_.count(module) != 0; }
 
   const LNode *node;
   OMap<const LNode *> types, classes, objects, object_sets, parameterized;  // its assignments by kind and name
@@ -1456,7 +1471,8 @@ class Index : public Obj {
     const auto at = places.find(name);
     return at == places.end() ? std::span<const std::string_view>() : std::span<const std::string_view>(at->second);
   }
-  std::pmr::unordered_map<std::string_view, const LNode *> assigned_;
+  std::pmr::unordered_map<std::string_view, const LNode *> assigned_, groups_;
+  std::pmr::unordered_set<std::string_view> by_reference_;
   Places listed_, braced_;
   std::pmr::unordered_set<std::string_view> exported_;
   bool all_exported_;
@@ -1499,17 +1515,54 @@ S number_needed(const V<S> &above, std::string_view name, std::optional<std::str
   why += ", a name that arc of the root did not have at first (X.660 A.6.2)";
   return why;
 }
-// `identifier(oid)`: the arcs of a module's object identifier, its own or the one IMPORTS gives it, where each is a
-// number or a name X.660 gives one; none for one that names a defined value, whose module the name decides.
-void identifier(const LNode *oid, V<S> &arcs, Mem *m) {
-  if (!oid) return;
-  for (const LNode *arc : oid->l1) {
+// `_numbers`: the arcs `written`, each a number or a name X.660 gives one, or none where one is neither.
+void numbers(const V<LNode *> &written, V<S> &arcs, Mem *m) {
+  for (const LNode *arc : written) {
     S number = arc->hn ? S(arc->n, m) : arc->c2 ? S(m) : arc_number(arcs, arc->s, m);
-    if (number.empty()) {
-      arcs.clear();
-      return;
-    }
+    if (number.empty()) return arcs.clear();
     arcs.push_back(std::move(number));
+  }
+}
+// `identifier(oid)`: the arcs of a module's object identifier, its own or the one IMPORTS gives it, where each is a
+// number or a name X.660 gives one. None for none, and for one with a value reference in it (`Census::arcs_of`).
+void identifier(const LNode *oid, V<S> &arcs, Mem *m) {
+  if (oid) numbers(oid->l1, arcs, m);
+}
+// The arcs of a value that is written as an object identifier's, or as one that may be (`BracedValue`); or nullptr.
+const V<LNode *> *arcs_in(const LNode *value) {
+  if (value && value->k == A::OidValue) return &value->l1;
+  return value && value->k == A::BracedValue && value->p2 ? &value->l2 : nullptr;
+}
+// `_references`: the value references in an OBJECT IDENTIFIER value as it is written (X.680 32.3), or in what a
+// SymbolsFromModule identifies its module by. A name that X.660 gives a number there is none (32.8).
+void references(const LNode *x, V<S> &names, Mem *m) {
+  if (x && x->k == A::SymbolsFromModule) {
+    if (!x->c1 && !x->c2 && x->h2) names.push_back(S(x->s2, m));
+    x = x->c1 ? x->c1 : x->c2;
+  }
+  if (x && x->k == A::OpenTypeValue) x = x->c2;  // an actual parameter with what governs it
+  if (x && (x->k == A::RefValue || x->k == A::Name)) {
+    const std::size_t dot = x->s.rfind('.'), at = dot == S::npos ? 0 : dot + 1;
+    if (at < x->s.size() && x->s[at] >= 'a' && x->s[at] <= 'z') names.push_back(S(x->s, m));
+  }
+  if (x && x->k == A::ParameterizedRef) {
+    names.push_back(x->h2 ? S(x->s2, m) : S(m));
+    if (x->h2) names.back() += '.';
+    names.back() += x->s;
+    for (const LNode *actual : x->l1) references(actual, names, m);
+  }
+  const V<LNode *> *arcs = arcs_in(x);
+  if (!arcs) return;
+  V<S> above(m);  // the arcs before this one, as far as they are written: past a value reference, none that has a name
+  bool known = true;
+  for (const LNode *arc : *arcs) {
+    S number = arc->hn ? S(arc->n, m) : arc->c2 || !known ? S(m) : arc_number(above, arc->s, m);
+    if (number.empty()) {
+      if (arc->c2) references(arc->c2, names, m);
+      else names.push_back(S(arc->s, m));
+      known = false;
+    }
+    above.push_back(std::move(number));
   }
 }
 
@@ -3058,19 +3111,19 @@ class Lowerer : public Obj {
   // `run`: the module lowered.
   Lowered *run() {
     read();
-    lowering([this] {
+    Lowered *out = run_.pool.make<Lowered>(m_);
+    lowering([this, out] {
       // What no type uses is held to its own rules too: instructions, values, and classes with their objects.
       for (const LNode *item : node->c2->l2) instruction(item->c1);
       for (const LNode *a : node->l2)
         if (a->k == A::ValueAssignment) at_hand(true, [&] { assigned_value(a); });
       hold_objects();
       finish(true);
-      if (node->c1) {
-        V<S> arcs(m_);
-        oid(node->c1->l1, cat(m_, {"module ", node->s}), arcs, false, true);
-      }
+      const S label = cat(m_, {"module ", node->s});
+      V<S> own(m_);
+      if (node->c1) oid(node->c1->l1, label, own, false, true);
+      identified(std::move(own), label, out->identified);
     });
-    Lowered *out = run_.pool.make<Lowered>(m_);
     out->name = node->s;
     out->node = node;
     out->types = types;
@@ -3080,6 +3133,69 @@ class Lowerer : public Obj {
     out->ref = run_.pool.make<ModRef>();
     out->ref->lowered = out;
     return out;
+  }
+  // `_identified`: what the IMPORTS of the module, whose own object identifier is `own`, identifies each of the others by is a
+  // value of that type (X.680 13.9), and none of them is another's or `own` (13.16 e). Those with a value reference in them go
+  // into `out`, each with its arcs (`Census::hold`). One whose value is of a module that is not at hand is passed over.
+  void identified(V<S> own, std::string_view label, V<std::pair<const LNode *, V<S>>> &out) {
+    OMap<S> held(run_.pool);  // by the arcs, each with a point after it
+    auto written = [&](const V<S> &arcs) {
+      S out(m_);
+      for (const S &arc : arcs) (out += arc) += '.';
+      return out;
+    };
+    if (!own.empty()) held.set(written(own), cat(m_, {node->s, " itself"}));
+    NameSet seen(run_.pool);
+    for (const LNode *item : node->l1) {
+      if (!item->c1 && !item->c2 && !item->h2) continue;
+      const S where = cat(m_, {label, ": IMPORTS from ", item->s});
+      V<S> names(m_), arcs(m_);
+      references(item, names, m_);
+      const bool defined = !names.empty();
+      hold_apart(std::move(names), seen, where);
+      at_hand(true, [&] {
+        if (item->c1) return oid(item->c1->l1, where, arcs);
+        const LNode *value = item->c2;
+        if (!value) {
+          LNode *named = lnode(A::RefValue, run_.pool);
+          named->s = item->s2;
+          value = named;
+        }
+        for (const S &arc : this->value(value, run_.object_identifier, where)->arcs) arcs.push_back(S(arc, m_));
+      });
+      if (arcs.empty()) continue;
+      const S key = written(arcs);
+      if (const S *whose = held.find(key))
+        refuse(cat(m_, {where, ": its object identifier is that of ", *whose, " (X.680 13.16 e)"}));
+      held.set(key, S(item->s, m_));
+      if (defined) out.emplace_back(item, std::move(arcs));
+    }
+  }
+  // `_hold_apart` (X.680 13.9 a, b): each of the value references `names`, which are in what IMPORTS identifies a module by, is
+  // of a value that the module assigns, with such references alone in it, or of one that it takes from a module which it
+  // identifies without any. Those that were `seen` are so.
+  void hold_apart(V<S> names, NameSet &seen, std::string_view where) {
+    while (!names.empty()) {
+      const S name = std::move(names.back());
+      names.pop_back();
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (const LNode *made = index->assigned(name, Kinds::any())) {
+        const LNode *body = made->k == A::ParameterizedAssignment ? made->c1 : made;
+        V<S> within(m_);
+        if (body->k == A::ValueAssignment) references(body->c2, within, m_);
+        for (S &each : within)  // but for the dummies of the assignment
+          if (body == made || std::find(made->ss.begin(), made->ss.end(), each) == made->ss.end())
+            names.push_back(std::move(each));
+        continue;
+      }
+      const std::size_t dot = name.rfind('.');
+      const std::string_view module = std::string_view(name).substr(0, dot == S::npos ? 0 : dot);
+      for (std::string_view other : dot == S::npos ? index->listed(name) : std::span<const std::string_view>(&module, 1))
+        if (index->by_reference(other))
+          refuse(cat(m_, {where, ": ", repr_of(name, m_), " is from ", other,
+                          ", which a value reference identifies itself (X.680 13.9 b)"}));
+    }
   }
   // `_lowering`: `what` done while this module is lowered for itself. What is wrong in it may be come upon in reading one that
   // it imports from, and is its own refusal still.
@@ -8958,16 +9074,15 @@ void put_row_json(S &out, const RowOut &r) {
 
 class Census {
  public:
-  Census(Run &run) : run_(run), m_(run.mem), rows_(run.pool), nodes_(run.pool), lowered_(run.pool),
-                     deps_(run.pool), told_(run.pool) {}
+  Census(Run &run) : run_(run), m_(run.mem), by_key_(run.pool), rows_(run.pool), nodes_(run.pool), said_(run.pool),
+                     taken_(run.pool), lowered_(run.pool), deps_(run.pool), told_(run.pool) {}
 
   // With `absent`, a module is read without those it imports from that are not among `modules`.
   void go(const V<Mod *> &modules, const V<S> &order_in, bool inventory, bool absent, S &out) {
     Mem *m = m_;
     absent_ = absent;
-    OMap<Mod *> by_key(run_.pool);
-    for (Mod *mod : modules) by_key.set(mod->key, mod);
-    V<S> sources(m);
+    for (Mod *mod : modules) by_key_.set(mod->key, mod);
+    V<S> &sources = sources_;
     if (!order_in.empty()) {
       for (const S &s : order_in) sources.push_back(S(s, m));
     } else {
@@ -9005,10 +9120,9 @@ class Census {
         refuse_row(mod->key, "parse", refused.message);
       }
     }
-    V<V<S> *> identifiers(m);  // each module's object identifier (`identifier`), empty for none
     for (std::size_t k = 0; k < nodes_.size(); ++k) {
-      identifiers.push_back(run_.pool.make<VSObj>(m));
-      identifier(nodes_.val(k)->c1, *identifiers.back(), m);
+      identifiers_.push_back(run_.pool.make<VSObj>(m));
+      identifier(nodes_.val(k)->c1, *identifiers_.back(), m);
     }
     OMap<V<S> *> renamed(run_.pool);
     for (std::size_t k = 0; k < nodes_.size(); ++k) {
@@ -9018,11 +9132,7 @@ class Census {
       for (const LNode *item : nodes_.val(k)->l1) taken_from.push_back(item);
       for (const LNode *item : nodes_.val(k)->c2->l1) taken_from.push_back(item);
       for (const LNode *item : taken_from) {
-        // by its name: the module in the importing one's own source first, then in the latest source that carries one
-        S named = cat(m, {key.substr(0, key.find('/')), "/", item->s});
-        for (std::size_t s = sources.size(); s > 0 && !by_key.has(named); --s) named = cat(m, {sources[s - 1], "/", item->s});
-        if (!by_key.has(named)) named.clear();
-        S dep = denoted(item, identifiers, k, named);
+        S dep = taken(key, item);
         if (const LNode *const *from = dep.empty() ? nullptr : nodes_.find(dep); from && (*from)->s != item->s) {
           if (!renamed.has(key)) renamed.set(key, run_.pool.make<VSObj>(m));
           (*renamed.find(key))->push_back(cat(m, {item->s, " -> ", dep}));
@@ -9099,36 +9209,123 @@ class Census {
     r->message = message;
   }
 
-  // `denoted(item, known, named)`: which module an IMPORTS list of the module at `self` takes from, or the empty
-  // string; `named` is the one of that name. The object identifier decides where a module has it (X.680 13.11): that
-  // module; WITH SUCCESSORS, the latest of it and those that differ from it by a greater last arc; WITH DESCENDANTS, the
-  // largest of it and those beneath it (13.16 f). Where none has it the name decides, whatever its module's identifier,
-  // but for a selection, which said what else would do.
-  S denoted(const LNode *item, const V<V<S> *> &identifiers, std::size_t self, const S &named) {
-    V<S> wanted(m_);
-    identifier(item->c1, wanted, m_);
-    if (wanted.empty()) return S(named, m_);
+  // `denoted`: which module `item`, an IMPORTS list of the module `self`, takes from, or the empty string. The object
+  // identifier decides where a module has it (X.680 13.11), of which the arcs are `wanted`: that module; WITH SUCCESSORS,
+  // the latest of it and those that differ from it by a greater last arc; WITH DESCENDANTS, the largest of it and those
+  // beneath it (13.16 f). Of two with one identifier it is the one that `item` names, and of others the one in the source
+  // where a name is sought first, whatever order they are in. Where none has it the name decides, whatever its module's
+  // identifier, but for a selection, which said what else would do.
+  S denoted(const V<S> &wanted, const LNode *item, std::string_view self) {
+    // by its name: the module in the importing one's own source first, then in the latest source that carries one
+    S named = cat(m_, {self.substr(0, self.find('/')), "/", item->s});
+    for (std::size_t s = sources_.size(); s > 0 && !by_key_.has(named); --s) named = cat(m_, {sources_[s - 1], "/", item->s});
+    if (!by_key_.has(named)) named.clear();
+    if (wanted.empty()) return named;
     bool successors = item->h3 && item->s3 == "SUCCESSORS", descendants = item->h3 && item->s3 == "DESCENDANTS";
     auto meets = [&](const V<S> &arcs) {
       if (descendants ? arcs.size() < wanted.size() : arcs.size() != wanted.size()) return false;
       if (!std::equal(wanted.begin(), wanted.end() - successors, arcs.begin())) return false;
       return !successors || big_cmp(arcs.back(), wanted.back()) >= 0;
     };
-    auto precedes = [](const V<S> &a, const V<S> &b) {
+    auto order = [](const V<S> &a, const V<S> &b) {
       for (std::size_t k = 0; k < a.size() && k < b.size(); ++k)
-        if (int by = big_cmp(a[k], b[k])) return by < 0;
-      return a.size() < b.size();
+        if (int by = big_cmp(a[k], b[k])) return by;
+      return a.size() < b.size() ? -1 : a.size() > b.size();
+    };
+    auto source_of = [](std::string_view key) { return key.substr(0, key.find('/')); };
+    auto near = [&](std::string_view key) {
+      const std::string_view source = source_of(key);
+      const auto at = std::find(sources_.begin(), sources_.end(), source);
+      return std::tuple(key == named, source == source_of(self), at == sources_.end() ? -1 : at - sources_.begin(), key);
     };
     std::size_t found = nodes_.size();
-    for (std::size_t k = 0; k < nodes_.size(); ++k)
-      if (k != self && !identifiers[k]->empty() && meets(*identifiers[k]) &&
-          (found == nodes_.size() || precedes(*identifiers[found], *identifiers[k])))
-        found = k;
+    for (std::size_t k = 0; k < nodes_.size(); ++k) {
+      if (nodes_.key(k) == self || identifiers_[k]->empty() || !meets(*identifiers_[k])) continue;
+      const int by = found == nodes_.size() ? -1 : order(*identifiers_[found], *identifiers_[k]);
+      if (by < 0 || (by == 0 && near(nodes_.key(found)) < near(nodes_.key(k)))) found = k;
+    }
     if (found < nodes_.size()) return S(nodes_.key(found), m_);
     if (successors || descendants)
       for (std::size_t k = 0; k < nodes_.size(); ++k)
-        if (k != self && nodes_.key(k) == named && !identifiers[k]->empty()) return S(m_);
-    return S(named, m_);
+        if (nodes_.key(k) != self && nodes_.key(k) == named && !identifiers_[k]->empty()) return S(m_);
+    return named;
+  }
+
+  // `Links`: which module each list of IMPORTS takes from, found before any of them is lowered, since the names in the list
+  // are that one's. `taken`: the key of the one that `item`, of the IMPORTS of the module `key`, takes from, or the empty
+  // string for none at hand.
+  S taken(std::string_view key, const LNode *item) {
+    const S both = cat(m_, {key, "\n", item->s});
+    if (const S *found = taken_.find(both)) return S(*found, m_);
+    V<S> arcs(m_);
+    arcs_of(key, item, arcs);
+    S found = denoted(arcs, item, key);
+    taken_.set(both, S(found, m_));
+    return found;
+  }
+  // `_arcs`: those of what `item` identifies its module by: a value reference (X.680 13.9) that is all of that, or its start,
+  // stands for the value it is of. None where there is no such, or one is not written so: then the name decides, and is
+  // held to the value when that is read (`hold`).
+  void arcs_of(std::string_view at, const LNode *item, V<S> &out) {
+    constexpr int kMost = 64;  // how many definitions, and lists of IMPORTS that pass one on, are followed to a value
+    std::size_t room = 128;    // and over how many arcs in all of them: as many as RFC 2578 3.5 lets an identifier have
+    S key(at, m_);
+    const LNode *value = item->c1 ? item->c1 : item;
+    V<const V<LNode *> *> parts(m_);
+    for (int k = 0; k < kMost; ++k) {
+      V<S> names(m_);
+      references(value, names, m_);
+      const V<LNode *> *arcs = arcs_in(value);
+      if (names.empty()) {
+        if (!arcs) return;
+        V<LNode *> written(arcs->begin(), arcs->end(), m_);
+        for (std::size_t part = parts.size(); part > 0; --part)
+          written.insert(written.end(), parts[part - 1]->begin() + 1, parts[part - 1]->end());
+        return numbers(written, out, m_);
+      }
+      if (arcs) {
+        const LNode *first = arcs->front();
+        if (first->hn || first->c2 || !arc_number(V<S>(m_), first->s, m_).empty()) return;  // it is a later arc
+        parts.push_back(arcs);
+      }
+      value = leads(key, names[0]);
+      if (const V<LNode *> *more = arcs_in(value)) {
+        if (more->size() > room) return;
+        room -= more->size();
+      }
+    }
+  }
+  // `_leads`: what the value reference `name` in the module `key` leads to: the value that is assigned there, or, where it is
+  // taken from another, which `key` is then, the reference in that; or nullptr. 13.9 b has it from one that no such
+  // reference identifies.
+  const LNode *leads(S &key, const S &name) {
+    const LNode *const *node = nodes_.find(key);
+    if (!node) return nullptr;
+    if (!said_.has(key)) said_.set(key, run_.pool.make<Index>(*node, run_.pool, m_));
+    const Index *index = *said_.find(key);
+    if (const LNode *made = index->assigned(name, A::ValueAssignment)) return made->c2;
+    const std::size_t dot = name.rfind('.');
+    V<std::string_view> sources(m_);
+    if (dot == S::npos) sources = index->sources(name, m_);
+    else sources.push_back(std::string_view(name).substr(0, dot));
+    const LNode *item = sources.size() == 1 ? index->group(sources[0]) : nullptr;
+    if (!item || index->by_reference(item->s)) return nullptr;
+    key = taken(key, item);
+    LNode *there = lnode(A::RefValue, run_.pool);
+    there->s = dot == S::npos ? std::string_view(name) : std::string_view(name).substr(dot + 1);
+    return there;
+  }
+  // X.680 13.11 for the module `key`, which is `lm` as it is lowered: what a value reference in its IMPORTS says of another is
+  // what that was `taken` for before there was the value.
+  void hold(std::string_view key, const Lowered *lm) {
+    for (const auto &[item, arcs] : lm->identified) {
+      const S meant = denoted(arcs, item, key);
+      if (meant == taken(key, item)) continue;
+      const LNode *const *other = nodes_.find(meant);
+      refuse(cat(m_, {"module ", lm->name, ": IMPORTS from ", item->s, ": its object identifier is that of ",
+                      other ? std::string_view((*other)->s) : meant.empty() ? "no module at hand" : std::string_view(meant),
+                      ", and has to be written as arcs to be found by (X.680 13.11)"}));
+    }
   }
 
   // Tarjan's strongly connected components of the import graph, each after the ones it imports from.
@@ -9297,6 +9494,7 @@ class Census {
   void run_one(std::string_view key, Lowerer *lowerer) {
     attempt(key, [&] {
       Lowered *lm = lowerer->run();
+      hold(key, lm);
       V<S> lines(m_);
       type_inventory(lm, lines, m_);
       S joined(m_);
@@ -9338,9 +9536,13 @@ class Census {
   Run &run_;
   Mem *m_;
   bool absent_ = false;
-  V<S> keys_{m_};
+  V<S> keys_{m_}, sources_{m_};  // each module's, and the order of the sources
+  OMap<Mod *> by_key_;
   OMap<RowOut *> rows_;
   OMap<const LNode *> nodes_;
+  V<V<S> *> identifiers_{m_};  // each one's object identifier (`identifier`), empty for none
+  OMap<Index *> said_;         // what the text says of names of each that `leads` came to
+  OMap<S> taken_;              // the module that each list of IMPORTS takes from, once that was asked for (`taken`)
   OMap<Lowered *> lowered_;
   OMap<Deps *> deps_;
   OMap<S> told_;  // what is wrong with a module as another came upon it, which imports from it

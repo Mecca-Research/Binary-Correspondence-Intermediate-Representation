@@ -15,6 +15,7 @@ the refusals are reached too.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 import random
@@ -1989,6 +1990,248 @@ def import_sets() -> list[list[Module]]:
     return out + [refused_export(body) for body, _ in EXPORT_REFUSALS]
 
 
+#: Beside M in every set of `IDENTIFIED`: modules under object identifiers next to each other, of which each has another
+#: `Ty`, one that assigns values which are such identifiers or their start, and one that passes those on.
+_NUMBERED = tuple(
+    Module("s", name, f"{name}{oid} DEFINITIONS ::= BEGIN\n{body}\nEND\n")
+    for name, oid, body in (
+        ("Old", " { 1 3 4 4 }", "Ty ::= NULL"),
+        ("New", " { 1 3 4 5 }", "Ty ::= BOOLEAN"),
+        ("Newer", " { 1 3 4 6 }", "Ty ::= INTEGER"),
+        (
+            "Base",
+            " { 1 3 1 }",
+            "ID ::= OBJECT IDENTIFIER\nbase ID ::= { 1 3 4 }\nat5 ID ::= { base 5 }\nn INTEGER ::= 5",
+        ),
+        ("Via", "", "IMPORTS base, at5 FROM Base { 1 3 1 };\nV ::= NULL"),
+        ("Short", " { 2 0 0 }", "Ty ::= OCTET STRING"),
+        ("Other", " { 0 0 1 }", "Ty ::= REAL"),
+        ("Long", f" {{ 1 3 {'7 ' * 127}}}", "Ty ::= OCTET STRING"),
+    )
+)
+_LATE = "its object identifier is that of {}, and has to be written as arcs to be found by"
+
+
+def _defined(*values: str) -> str:
+    """The assignments of `values`, each `name { arcs }` or `name name2`, of type OBJECT IDENTIFIER."""
+    return "\n".join("{} OBJECT IDENTIFIER ::= {}".format(*v.split(" ", 1)) for v in values)
+
+
+_P = " p{INTEGER: n} OBJECT IDENTIFIER ::= { 1 3 4 n }"  # a template of them, with a dummy `n`
+
+
+def _chain(length: int) -> str:
+    """`length` values, each of them the next, and the last of them New's object identifier."""
+    ends = [f"v{k} v{k + 1}" for k in range(length - 1)]
+    return _defined(*ends, f"v{length - 1} {{ 1 3 4 5 }}")
+
+
+#: What IMPORTS identifies a module by (X.680 13.9, 13.11, 13.16 e): M's IMPORTS, what it assigns, and what the `Ty` that it
+#: takes is then, or the refusal's words. M is `{ 1 3 9 }`.
+IDENTIFIED = (
+    ("Ty FROM Old", "", "NULL"),
+    ("Ty FROM Old { 1 3 4 5 }", "", "BOOLEAN"),
+    # a value reference: one that the module assigns, however far that leads
+    ("Ty FROM Old n5", _defined("n5 { 1 3 4 5 }"), "BOOLEAN"),
+    ("Ty FROM Old { n5 }", _defined("n5 { 1 3 4 5 }"), "BOOLEAN"),
+    ("Ty FROM Old { start 5 }", _defined("start { iso identified-organization 4 }"), "BOOLEAN"),
+    (
+        "Ty FROM Old one",
+        _defined("one two", "two { three 5 }", "three { four 4 }", "four { iso(1) 3 }"),
+        "BOOLEAN",
+    ),
+    ("Ty FROM Old v0", _chain(63), "BOOLEAN"),
+    # or takes from another module, listed or by an external reference, and from one that passes it on
+    ("at5 FROM Base { 1 3 1 } Ty FROM Old at5", "", "BOOLEAN"),
+    ("at5 FROM Base Ty FROM Old at5", "", "BOOLEAN"),
+    ("Ty FROM Old at5 at5 FROM Base", "", "BOOLEAN"),
+    ("base FROM Base Ty FROM Old { base 5 }", "", "BOOLEAN"),
+    ("at5 FROM Base Ty FROM Old Base.at5", "", "BOOLEAN"),
+    ("base FROM Base Ty FROM Old { Base.base 5 }", "", "BOOLEAN"),
+    ("at5 FROM Via Ty FROM Old at5", "", "BOOLEAN"),
+    ("base FROM Via Ty FROM Old mine", _defined("mine { base 5 }"), "BOOLEAN"),
+    ("at5 FROM Ghost { 1 3 1 } Ty FROM Old at5", "", "BOOLEAN"),
+    # its own assignment and not the one that it takes
+    ("at5 FROM Base Ty FROM New at5", _defined("at5 { 1 3 4 4 }"), "NULL"),
+    # with a selection, and one that no module has
+    ("Ty FROM Old n5 WITH SUCCESSORS", _defined("n5 { 1 3 4 5 }"), "INTEGER"),
+    ("Ty FROM Old start WITH DESCENDANTS", _defined("start { 1 3 4 }"), "INTEGER"),
+    ("Ty FROM Old n8", _defined("n8 { 1 3 4 8 }"), "NULL"),
+    # what is not written as arcs is read later: the name has led to the module by then, or to another
+    ("Ty FROM New { 1 3 4 five }", "five INTEGER ::= 5", "BOOLEAN"),
+    ("Ty FROM New { 1 3 4 x(five) }", "five INTEGER ::= 5", "BOOLEAN"),
+    ("Ty FROM New p{5}", _P, "BOOLEAN"),
+    ("Ty FROM New { start five }", _defined("start { 1 3 4 }") + " five INTEGER ::= 5", "BOOLEAN"),
+    ("Ty FROM Old { 1 3 4 five }", "five INTEGER ::= 5", _LATE.format("New")),
+    ("Ty FROM Old { 1 3 4 x(five) }", "five INTEGER ::= 5", _LATE.format("New")),
+    ("Ty FROM Old { five(five) 3 4 }", "five INTEGER ::= 1", "NULL"),
+    ("Ty FROM Old { one 3 4 5 }", "one INTEGER ::= 1", _LATE.format("New")),
+    (
+        "Ty FROM Old p{5}",
+        _P,
+        "IMPORTS from Old: " + _LATE.format("New"),
+    ),
+    ("Ty FROM Old v0", _chain(64), _LATE.format("New")),
+    (
+        "Ty FROM Old { 1 3 4 nine } WITH SUCCESSORS",
+        "nine INTEGER ::= 9",
+        _LATE.format("no module at hand"),
+    ),
+    # as a letter that X.660 has beneath { 0 0 }, and is a RELATIVE-OID beneath these arcs
+    ("Ty FROM Short { 2 0 a }", "a RELATIVE-OID ::= { 0 }", "OCTET STRING"),
+    ("Ty FROM Short { joint-iso-itu-t 0 a }", "a RELATIVE-OID ::= { 0 }", "OCTET STRING"),
+    ("Ty FROM Old { 2 0 a }", "a RELATIVE-OID ::= { 0 }", _LATE.format("Short")),
+    # what a reference stands for is followed over 128 arcs
+    ("Ty FROM Old { long 7 }", _defined(f"long {{ 1 3 {'7 ' * 126}}}"), "OCTET STRING"),
+    (
+        "Ty FROM Old { long 7 7 }",
+        _defined("long { part 7 }", f"part {{ 1 3 {'7 ' * 124}}}"),
+        "OCTET STRING",
+    ),
+    ("Ty FROM Old long", _defined(f"long {{ 1 3 {'7 ' * 127}}}"), _LATE.format("Long")),
+    (
+        "Ty FROM Old { long 7 }",
+        _defined("long { part 7 7 }", f"part {{ 1 3 {'7 ' * 124}}}"),
+        _LATE.format("Long"),
+    ),
+    # 13.16 e: none is another's, nor the module's own
+    (
+        "Ty FROM Old { 1 3 4 4 } base FROM Base { 1 3 4 4 }",
+        "",
+        "module M: IMPORTS from Base: its object identifier is that of Old (X.680 13.16 e)",
+    ),
+    (
+        "base FROM Base n4 Ty FROM Old { iso identified-organization(3) 4 4 }",
+        _defined("n4 { 1 3 4 4 }"),
+        "IMPORTS from Old: its object identifier is that of Base (X.680 13.16 e)",
+    ),
+    ("Ty FROM Old { 1 3 4 7 } base FROM Base { 1 3 4 7 }", "", "is that of Old (X.680 13.16 e)"),
+    ("Ty FROM Old { 1 3 9 }", "", "from Old: its object identifier is that of M itself (X.680"),
+    ("Ty FROM Old me", _defined("me { 1 3 9 }"), "is that of M itself (X.680 13.16 e)"),
+    # 13.9 b: a value reference comes from no module that one identifies
+    (
+        "at5 FROM Base n1 Ty FROM Old at5",
+        _defined("n1 { 1 3 1 }"),
+        "IMPORTS from Old: 'at5' is from Base, which a value reference identifies itself (X.680 13.9 b)",
+    ),
+    ("at5 FROM Base { n 1 } Ty FROM Old at5", _defined("n { 1 3 }"), "'at5' is from Base, which a"),
+    ("at5 FROM Base n1 Ty FROM Old Base.at5", _defined("n1 { 1 3 1 }"), "'Base.at5' is from Base"),
+    ("base FROM Base n1 Ty FROM Old { base 4 }", _defined("n1 { 1 3 1 }"), "'base' is from Base"),
+    (
+        "base FROM Base n1 Ty FROM Old mine",
+        _defined("n1 { 1 3 1 }", "mine more", "more { base 4 }"),
+        "'base' is from Base",
+    ),
+    (
+        "base FROM Base n1 Ty FROM New p{5}",
+        _defined("n1 { 1 3 1 }") + " p{INTEGER: n} OBJECT IDENTIFIER ::= { base n }",
+        "'base' is from Base",
+    ),
+    ("Ty, o FROM Old o", "", "IMPORTS from Old: 'o' is from Old, which a value reference"),
+    ("n FROM Base n1 Ty FROM New p{n}", _defined("n1 { 1 3 1 }") + _P, "'n' is from Base, which a"),
+    ("n FROM Base n1 Ty FROM New p{INTEGER: n}", _defined("n1 { 1 3 1 }") + _P, "'n' is from Base"),
+    ("n FROM Base n1 Ty FROM New q", _defined("n1 { 1 3 1 }", "q p{n}") + _P, "'n' is from Base"),
+    # but a dummy is none of those, whatever the module takes from others, nor is a type
+    ("n FROM Base n1 Ty FROM New p{5}", _defined("n1 { 1 3 1 }") + _P, "BOOLEAN"),
+    (
+        "ID FROM Base n1 Ty FROM New p{ID, { 1 3 4 }}",
+        _defined("n1 { 1 3 1 }") + " p{X, X: o} OBJECT IDENTIFIER ::= { o 5 }",
+        "BOOLEAN",
+    ),
+    # 13.9: it is of type OBJECT IDENTIFIER, and there
+    ("Ty FROM Old five", "five INTEGER ::= 5", "'five' is a value of INTEGER, which is none of"),
+    ("Ty FROM Old gone", "", "module M: IMPORTS from Old: 'gone' is neither"),
+    ("Ty FROM Old { iso gone 5 }", "", "from Old: object identifier arc 'gone' has no number"),
+    ("Ty FROM Old { 1 50 }", "", "IMPORTS from Old: "),
+    ("Ty FROM Old o", _defined("o { o 1 }"), "value 'o' is defined in terms of itself"),
+    ("Ty FROM Old o", _defined("o u", "u o"), "is defined in terms of itself"),
+)
+
+
+#: The same with a module that is not at hand: the census refuses each for that, and where that one is passed over
+#: (`census(..., absent=True)`, `lower_modules`) the name says which module is meant by a value of it.
+IDENTIFIED_BY_ABSENT = (
+    ("at5 FROM Gone Ty FROM Old at5", "", "NULL"),
+    ("base FROM Gone Ty FROM Old { base 5 }", "", "NULL"),
+    ("base FROM Gone Ty FROM Old mine", _defined("mine { base 5 }"), "NULL"),
+    ("Ty FROM Old at5 at5 FROM Gone x FROM Base { 1 3 4 4 }", "", "NULL"),
+    ("base FROM Gone n1 Ty FROM Old { base 5 }", _defined("n1 { 1 3 8 }"), "'base' is from Gone"),
+    ("at5 FROM Gone Ty FROM Old at5 base FROM Base { 1 3 9 }", "", "is that of M itself"),
+)
+
+
+def identified(imports: str, body: str) -> list[Module]:
+    """Those modules and M, which has `imports` in its IMPORTS and `body`, and of which T is the `Ty` that it takes."""
+    text = f"M {{ 1 3 9 }} DEFINITIONS ::= BEGIN\nIMPORTS {imports};\nT ::= Ty\n{body}\nEND\n"
+    return [*_NUMBERED, Module("s", "M", text)]
+
+
+def _reference(rng: random.Random, made: list[str], found: re.Match) -> str:
+    """`FROM Mod { arcs }` with a value reference for all of the arcs or for the first of them, which `made` assigns."""
+    arcs, name = found[2].split(), f"ident{len(made)}"
+    kept = rng.choice((0, 0, 1, 2))  # how many arcs stay after the reference
+    made.append(f"{name} OBJECT IDENTIFIER ::= {{ {' '.join(arcs[: len(arcs) - kept])} }}")
+    if rng.random() < 0.3:
+        made.append(f"{name}by OBJECT IDENTIFIER ::= {name}")
+        name += "by"
+    return (
+        f"{found[1]}{{ {' '.join([name, *arcs[len(arcs) - kept :]])} }}"
+        if kept
+        else found[1] + name
+    )
+
+
+def referred(mods: list[Module], seed: int) -> list[Module]:
+    """`mods` with each object identifier in an IMPORTS a value reference, or with one at its start, to what the module then
+    assigns: the module it is of is the same."""
+    rng, out = random.Random(seed), []
+    for mod in mods:
+        head, semicolon, rest = mod.text.partition(";")
+        if "IMPORTS" not in head:
+            out.append(mod)
+            continue
+        made: list[str] = []
+        change = functools.partial(_reference, rng, made)
+        head = re.sub(r"( FROM [\w-]+ )\{ ([\d ]+) \}", change, head)
+        end = rest.rindex("END")
+        text = head + semicolon + rest[:end] + "".join(line + "\n" for line in made) + rest[end:]
+        out.append(Module(mod.source, mod.name, text))
+    return out
+
+
+#: The order of the sources in the census of `twins`: the latest is no other than the last of these.
+TWINS_ORDER = ["b", "a", "c"]
+
+
+def twins() -> list[tuple[Module, str]]:
+    """A census in which two sources print a module under one identifier: each module with a `Ty`, and what that is in it."""
+    twin = "{} {{ 1 3 7 }} DEFINITIONS ::= BEGIN\nTy ::= {}\nEND\n"
+    taker = "{} DEFINITIONS ::= BEGIN\nIMPORTS Ty FROM {} {{ 1 3 7 }};\nT ::= Ty\nEND\n"
+    return [
+        (Module("a", "Twin", twin.format("Twin", "NULL")), "NULL"),
+        (Module("b", "Twin", twin.format("Twin", "BOOLEAN")), "BOOLEAN"),
+        (Module("b", "Cousin", twin.format("Cousin", "INTEGER")), "INTEGER"),
+        # by the name: its own source's, then the latest that has one
+        (Module("a", "ByName", taker.format("ByName", "Twin")), "NULL"),
+        (Module("b", "ByName", taker.format("ByName", "Twin")), "BOOLEAN"),
+        (Module("c", "ByName", taker.format("ByName", "Twin")), "NULL"),
+        (Module("a", "OtherName", taker.format("OtherName", "Cousin")), "INTEGER"),
+        # by no name of theirs: its own source's, then the latest's, and of one source the last by its name
+        (Module("a", "NoName", taker.format("NoName", "Gone")), "NULL"),
+        (Module("b", "NoName", taker.format("NoName", "Gone")), "BOOLEAN"),
+        (Module("c", "NoName", taker.format("NoName", "Gone")), "NULL"),
+    ]
+
+
+def identified_sets() -> list[tuple[list[Module], list[str] | None]]:
+    """The censuses in which a module is found by what IMPORTS identifies it by, each with its order of the sources."""
+    out = [(identified(*case[:2]), None) for case in IDENTIFIED + IDENTIFIED_BY_ABSENT]
+    said = [mod for mod, _ in twins()]
+    out += [(said, TWINS_ORDER), (said[::-1], TWINS_ORDER), (said, None)]
+    given = [*((mods, None) for mods in module_sets(60, seed=21)), *source_sets(120, seed=22)]
+    return out + [(referred(mods, seed), order) for seed, (mods, order) in enumerate(given)]
+
+
 def refused_import(imports: str | None, body: str) -> list[Module]:
     return [offering("K"), offering("N"), *_BESIDE, importing(imports, body)]
 
@@ -2419,7 +2662,7 @@ def module_sets(count: int, seed: int) -> list[list[Module]]:
 def source_sets(count: int, seed: int) -> list[tuple[list[Module], list[str]]]:
     """`count` censuses across two or three sources, with the census's `order`: module names that more than one
     source carries (an import resolves to its own source's first, then to the latest source in `order` that has
-    one), module identifiers that more than one module shares (the first keeps it), imports by object identifier
+    one), module identifiers that more than one module shares (which `twins` says more of), imports by object identifier
     under another module's name (a note in `resolved_by_oid`), and module names a key must escape."""
     rng = random.Random(seed)
     out = []
