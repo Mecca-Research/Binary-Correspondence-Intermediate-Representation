@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Gujarati
+# Unicode database reference — UC-1a through UC-9 Odia
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1498,6 +1498,39 @@ as `xn--2dcky1czdnc`. The [Gujarati study](tools/slm/UC9_GUJARATI.md)
 checks which queries tolerate reordered marks and how citations
 preserve the original spelling, digits and rupee sign.
 
+## 14.13 UC-9 Odia
+
+| Additional block | Records |
+|---|---:|
+| Oriya | 91 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-v1`
+for `g-14e09a7a713b5634`. Unicode calls the block Oriya. The stored
+block name is `oriya` and the script filter is `Orya`. All 91 assigned
+characters in U+0B00–U+0B7F have this script. The catalog contains
+5,793 records. The two DER tables hold 4,096 and 1,697 records in
+760,108 bytes.
+
+All four normalization forms expand U+0B5C and U+0B5D into DDA or
+DDHA plus U+0B3C nukta. In `ଡ଼` both outputs point back to [0, 3).
+In `ଡ଼` the two ranges are [0, 3) and [3, 6). Nukta (class 7)
+precedes virama (class 9) in canonical order.
+
+AI, O and AU each decompose into vowel sign E followed by U+0B56,
+U+0B3E or U+0B57 respectively. NFC and NFKC combine those pairs.
+The vowel in `କୌ` retains both source ranges [3, 6) and [6, 9).
+Strict IDNA gives `xn--8gcz5b7fpa` for both `ଓଡ଼ିଆ` and `ଓଡ଼ିଆ`.
+
+Odia virama is an Indic_Conjunct_Break Linker. All 1,444 ordered
+consonant pairs with intervening virama form one grapheme and one
+word at all ten UTF-8 splits. After virama, ZWJ keeps `କ୍ଷ` together
+and ZWNJ creates a break before SSA.
+
+U+0B66–U+0B6F encode zero through nine. U+0B72–U+0B77 have exact
+values 1/4, 1/2, 3/4, 1/16, 1/8 and 3/16 in code point order.
+The [Odia study](tools/slm/UC9_ODIA.md) covers literal digits,
+canonical search and original byte spans in cited notices.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1586,5 +1619,7 @@ table pins and category projection replay. Use trusted local inputs.
 | gurmukhi-notices | Punjabi notices, canonical variants, literal marks and digits, qualifiers, access denials and citations |
 | gujarati | Gujarati assignments, numbers, nukta order, virama conjuncts, vowel signs, IDNA, feature pins and DER pages |
 | gujarati-notices | Gujarati notices, reordered marks, distinct vowel signs and digits, qualifiers, access denials and citations |
+| odia | Oriya block, fractions, nukta exclusions, vowel composition, conjuncts, IDNA, feature pins and DER pages |
+| odia-notices | Odia notices, canonical spellings, literal terms, qualifiers, denials and original citations |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

@@ -281,6 +281,10 @@ if answer.status == "ambiguous":
   while citing the original bytes. They reject a missing nukta, O for
   candra O and ASCII digits for Gujarati digits. U+0AF0 separates terms
   without ending the sentence.
+  [Odia notices](odia_notices.py) accept canonical vowel and nukta
+  spellings and cite the original bytes. A missing nukta, O for AU or
+  ASCII digits for Odia digits changes the query. The ISSHAR symbol and
+  the six fractions remain literal terms.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

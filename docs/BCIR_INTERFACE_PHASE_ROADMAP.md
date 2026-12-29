@@ -17,6 +17,27 @@
 > slices with GSER as its ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)
 > §3.1) for consumers that require a new codec or transport.
+> **Open points, found on 2026-12-29 and not repaired yet.** RFC 5280, and the RFCs that update or replace what
+> `bcir/pkix`, `bcir/cms` and `bcir/smime` cite, were read against the code. The points on names and on the profile were seen in
+> a run as well, the others in the code alone; none has a test yet.
+>
+> - *Revocation.* A version 3 certificate without a key usage may sign a CRL (RFC 10007 forbids it). `noRevAvail` and
+>   `ocsp-nocheck` are not known (RFC 9608). A CRL with a critical entry extension that is not processed is still used for the
+>   certificates it does not list (RFC 5280 §5.3). A distribution point with `reasons` counts as one for every reason (§6.3.3).
+> - *Names.* An rfc822Name constraint does not reach an SmtpUTF8Mailbox (RFC 9598 §6). A URI whose host is an IP address
+>   passes an excluded URI subtree (§4.2.1.10). A subjectAltName URI without an authority, such as `urn:` or `sip:`, is refused
+>   though it is legal (§4.2.1.6). A reference DNS name is not held to its syntax (RFC 9525 §6.3). The S/MIME sender check folds
+>   case beyond ASCII, so U+212A in a certificate's address equals `k`.
+> - *Profile.* Accepted, and not to be: a critical certificatePolicies with an unknown qualifier (§4.2.1.4), a critical
+>   freshestCRL (§4.2.1.15), a distribution point of `reasons` alone (§4.2.1.13), an Ed25519 CA whose key usage lacks
+>   keyCertSign (RFC 9295). issuerAltName and subjectInfoAccess are not read.
+> - *CMS and S/MIME.* The CMSAlgorithmProtection attribute (RFC 6211, RFC 8933 §4) is neither written nor checked, group syntax
+>   in From and Sender (RFC 6854) is refused, and header protection (RFC 9788) is not there.
+> - *TLS 1.3.* An independent review of the engine that RFC 9846 rewrote was stopped before it had a result.
+> - *Fault tables.* OR-9 and OR-64 of `asn1-order.json` and AP1 of `cpp-asn1-front.json` are no longer caught by the test that
+>   they name. The sweep of the older Python tables was stopped after 527 of its 3,147 rows.
+> - *ECN in C.* The compiled tables for X.692's codec are written but neither finished nor reviewed, and are not in this tree.
+>
 > **2026-12-20 clarification.** The [offline sequence](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
 > runs concurrently. #838 owns interface implementation. Recheck merged
 > capability gates before enabling BCIR-JSON or web ingestion.
