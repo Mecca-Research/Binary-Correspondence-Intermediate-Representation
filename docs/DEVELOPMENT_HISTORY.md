@@ -289,6 +289,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-4: OER's encoder refuses by name what another syntax sent of an untagged CHOICE's later version**
+  (`bcir/asn1/oer.py`; `test_asn1_later_versions.py`).
+  - Before a CHOICE OER has the tag that what is in it begins with (X.696 20.1 NOTE 3). Of an alternative that a later
+    version added that is its key, and the encoder took the key for a tag before anything had asked whether OER sent it:
+    PER's index 0 in `CHOICE { c CHOICE { a [0] NULL, ... }, b [1] NULL }` raised an `AttributeError`.
+  - **Faults.** `asn1-later.json` (LV100), RED.
 - **2026-12-29 — IF-5: the generated C has a value for an item that a later version added to an ENUMERATED**
   (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der}.py`, `test_asn1_cgen_later.py`).
   - X.680 6 lets no decoder signal an error at one, and lets a relay send it on in the transfer syntax that it came in.

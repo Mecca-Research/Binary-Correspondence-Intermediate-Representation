@@ -729,6 +729,13 @@
    "path": "bcir/asn1/schema.py",
    "old": "    return Contained(as_contained(kind, made.value, rule, around=around))\n",
    "new": "    return made\n"
+  },
+  {
+   "label": "LV100 what another syntax sent asked for the tag that OER has before an untagged CHOICE",
+   "expects": "test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other",
+   "path": "bcir/asn1/oer.py",
+   "old": "        inner = _encode_value(alt.type, payload, rules)  # so what is in it has a tag by now\n        outermost = _outermost_tag(alt, payload)\n",
+   "new": "        outermost = encode_tag(_outermost_tag(alt, payload)) and _outermost_tag(alt, payload)\n        inner = _encode_value(alt.type, payload, rules)\n"
   }
  ]
 }

@@ -1077,10 +1077,10 @@ def _encode_value(kind: Asn1Type, value, rules: OerRules) -> bytes:
             octets = later_octets(kind, payload)
             return encode_tag(chosen.key) + encode_length(len(octets)) + octets
         alt = _alternative(kind, chosen)
+        inner = _encode_value(alt.type, payload, rules)  # so what is in it has a tag by now
         outermost = _outermost_tag(alt, payload)
         hold_place(kind, alt, payload, outermost)
         tag = encode_tag(outermost)
-        inner = _encode_value(alt.type, payload, rules)
         if alt.extension:
             # §20.2: an extension alternative's value is an OPEN TYPE, so a decoder of an older
             # version can skip what it cannot read. Writing it bare (as this rail did) made the
