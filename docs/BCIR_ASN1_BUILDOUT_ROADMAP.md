@@ -1358,8 +1358,8 @@ wire-size evidence, a Python measurement harness, a native measured table
 schema-directed decode table carries three rows, so both of phase H's gates are answered on
 this host; what it still lacks is **target hardware counters** — and that is the one remaining
 item in the encoding-rule build-out, because it is the one thing no amount of software can
-supply. The compiler's front end and generated-code backend have open items of their own, listed
-in the comparison's §6 and scheduled as the interface phase's IF-1–IF-7. The sequence below is recorded as written and is
+supply. The items that the comparison's §6 listed for the compiler's front end and the
+generated-code backend have landed as the interface phase's IF-1 to IF-7. The sequence below is recorded as written and is
 **complete through step 7** — every item landed as J1–J6:
 
 1. harden the JER oracle with pre-parse limits and byte-exact canonical validation;
@@ -1489,7 +1489,7 @@ sentence in a standard rather than a preference.
 | **CXER** | X.693 | **out** | complete: clause 9; its decoder reads the one text that the encoder has for a value | — |
 | **JER** | X.697 | in | clauses 20–41, §7.2 constraint visibility, cl. 14–19 encoding instructions with cl. 13 precedence, and the notation of cl. 8–13 in a module | — |
 | **BCIR canonical JER** | *BCIR-private* | **out** | complete; versioned, carries **no** standards OID | — |
-| **ECN** | X.692 | both | complete but for what LangRef §17.4 names: a codec made of the text of 2021, beside the rail that this row speaks of from here on. cl. 9–25 model, EDM/ELM, the seven built-in object sets, the user-defined half, multi-structure modules with §22.1.2.7's `INSERT AT HEAD`, and clause 20's defined syntax read from module text | **no named refusals** — clause 21.7's eight repetition-space determinations, clause 22's five replacement actions, §22.11's contained-type notation, §18.1's encoding object sets, §16.4's `RepetitionStructure`, §16.5.6's per-level application and R25's Annex C parameterization coverage are all built. What is left is scope deliberately excluded and recorded as such: §23.4's `#CHARS`, whose element width comes from the ASN.1 character set through clause 12's link |
+| **ECN** | X.692 | both | complete but for what LangRef §17.4 names: a codec made of the text of 2021, beside the rail that this row speaks of from here on. cl. 9–25 model, EDM/ELM, the seven built-in object sets, the user-defined half, multi-structure modules with §22.1.2.7's `INSERT AT HEAD`, and clause 20's defined syntax read from module text | that rail has **no named refusals**, and the codec's are in LangRef §17.4 — clause 21.7's eight repetition-space determinations, clause 22's five replacement actions, §22.11's contained-type notation, §18.1's encoding object sets, §16.4's `RepetitionStructure`, §16.5.6's per-level application and R25's Annex C parameterization coverage are all built. What is left is scope deliberately excluded and recorded as such: §23.4's `#CHARS`, whose element width comes from the ASN.1 character set through clause 12's link |
 
 ### 9.2 Excluded by design, with the sentence that excludes them
 
