@@ -116,7 +116,9 @@ checks conjuncts and logical source bytes across eleven bindings.
 conjuncts and cited spans across twelve bindings. [Gurmukhi](../training/tools/slm/UC9_GURMUKHI.md)
 tests virama, addak and Punjabi notice updates across thirteen bindings.
 [Gujarati](../training/tools/slm/UC9_GUJARATI.md) tests mark order, conjuncts
-and Gujarati notice updates across fourteen bindings. Odia comes next.
+and Gujarati notice updates across fourteen bindings. [Odia](../training/tools/slm/UC9_ODIA.md)
+tests vowel composition, nukta and citations across fifteen bindings.
+Tamil comes next.
 Cross-service epoch binding
 remains open for AIS-1.
 

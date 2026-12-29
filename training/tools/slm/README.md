@@ -16,7 +16,9 @@ digits, repeats the training design and compares ten retrieval profiles.
 equivalents and compares eleven profiles. [Bengali](UC9_BENGALI.md) checks
 two-part vowels and compares twelve profiles. [Gurmukhi](UC9_GURMUKHI.md) tests
 addak and virama across thirteen profiles. [Gujarati](UC9_GUJARATI.md)
-tests 1,225 conjuncts and compares fourteen profiles. UC-9 Odia is next.
+tests 1,225 conjuncts and compares fourteen profiles. [Odia](UC9_ODIA.md) tests
+three two-part vowels and 1,444 conjuncts across fifteen profiles.
+UC-9 Tamil is next.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

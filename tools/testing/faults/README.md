@@ -55,6 +55,8 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-gurmukhi-notices.json` | `verify_unicode.py --group gurmukhi-notices` | abbreviation, literal nukta, addak and digits |
 | `training-unicode-gujarati.json` | `verify_unicode.py --group gujarati` | block ordinal, virama, vowel boundaries and ZHA |
 | `training-unicode-gujarati-notices.json` | `verify_unicode.py --group gujarati-notices` | abbreviation, literal nukta, candra O and digits |
+| `training-unicode-odia.json` | `verify_unicode.py --group odia` | Oriya block ordinal, virama, nukta exclusion and AI composition |
+| `training-unicode-odia-notices.json` | `verify_unicode.py --group odia-notices` | literal fractions, nukta, AU versus O and digit substitutions |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |

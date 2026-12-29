@@ -30,7 +30,8 @@
 > [UC-9 Bengali](tools/slm/UC9_BENGALI.md) adds 96 scalars and tests 1,369 conjuncts.
 > [UC-9 Gurmukhi](tools/slm/UC9_GURMUKHI.md) adds 80 scalars and tests 5,202 letter and mark combinations.
 > [UC-9 Gujarati](tools/slm/UC9_GUJARATI.md) adds 91 scalars and tests 1,225 conjuncts.
-> Next is **UC-9 Odia** (Oriya block). Keep all fourteen controls frozen. Rebind verifiers,
+> [UC-9 Odia](tools/slm/UC9_ODIA.md) adds 91 scalars and tests 1,444 conjuncts.
+> Next is **UC-9 Tamil**. Keep all fifteen controls frozen. Rebind verifiers,
 > record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
@@ -994,9 +995,14 @@ has 5,702 records. The 138,387-byte manifest records 4,321 of 13,808
 joint cells. DER takes 749,920 bytes. [The study](tools/slm/UC9_GUJARATI.md)
 checks mark order, conjuncts, vowel signs, digits and citations across fourteen profiles.
 
-**Next is UC-9 Odia.** Check the Oriya block for two-part vowels, nukta
-exclusions, virama conjuncts, digits and source spans. The two tables
-have 2,490 record slots and 298,656 bytes left. Continue with the remaining
+**Odia complete.** The [Odia profile](UNICODE_LANGREF.md#1413-uc-9-odia)
+has 5,793 records. The 140,128-byte manifest records 4,390 of 14,103
+joint cells. DER takes 760,108 bytes. [The study](tools/slm/UC9_ODIA.md)
+checks split vowels, nukta, conjuncts, fractions and citations across fifteen profiles.
+
+**Next is UC-9 Tamil.** Check AU, vowel signs O, OO and AU, virama
+boundaries, digits, numeric signs and source spans. The two tables
+have 2,399 record slots and 288,468 bytes left. Continue with the remaining
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross

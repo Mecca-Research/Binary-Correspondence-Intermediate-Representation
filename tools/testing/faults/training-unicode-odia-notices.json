@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "odia-notices"
+  ],
+  "faults": [
+    {
+      "expects": "odia-notices",
+      "label": "drop the quarter sign from search",
+      "new": "yield word.replace(\"\u0b72\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "odia-notices",
+      "label": "remove Odia nukta",
+      "new": "yield word.replace(\"\u0b3c\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "odia-notices",
+      "label": "equate Odia AU and O",
+      "new": "yield word.replace(\"\u0b4c\", \"\u0b4b\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "odia-notices",
+      "label": "collapse Odia and ASCII digits",
+      "new": "yield word.replace(\"\u0b67\", \"1\").replace(\"\u0b68\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

@@ -221,8 +221,25 @@ GUJARATI = (
 GUJARATI_DIGITS = str.maketrans("0123456789", "૦૧૨૩૪૫૬૭૮૯")
 
 
+# All three split vowels and both excluded nukta letters, in opposite
+# capture/query directions. The last label tests mark order in a conjunct.
+ODIA = (
+    ("ବୈଠକ", "ବୈଠକ"),
+    ("ଗୋପାଳ", "ଗୋପାଳ"),
+    ("ନୌକା", "ନୌକା"),
+    ("ଓଡ଼ିଆ", "ଓଡ଼ିଆ"),
+    ("ଆଷାଢ଼", "ଆଷାଢ଼"),
+    ("କ୍ଷେତ୍ର", "କ୍ଷେତ୍ର"),
+    ("ଶ୍ରୀ", "ଶ୍ରୀ"),
+    ("କ\u0b4d\u0b3cଷ", "କ\u0b3c\u0b4dଷ"),
+)
+ODIA_DIGITS = str.maketrans("0123456789", "୦୧୨୩୪୫୬୭୮୯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Odia":
+        return label.translate(ODIA_DIGITS)
     if language == "Gujarati":
         return label.translate(GUJARATI_DIGITS)
     if language == "Gurmukhi":
@@ -285,6 +302,9 @@ def _fields(language, i):
     if language == "Gujarati":
         name, prompt = GUJARATI[i // 2]
         return name + suffix, prompt + suffix, "શહેર", "જિલ્લો", ("સૂર્ય", "ચંદ્ર")
+    if language == "Odia":
+        name, prompt = ODIA[i // 2]
+        return name + suffix, prompt + suffix, "ସହର", "ଜିଲ୍ଲା", ("ସୂର୍ଯ୍ୟ", "ଚନ୍ଦ୍ର")
     raise ValueError("unknown transfer panel")
 
 
