@@ -38,8 +38,10 @@ from .ecn_builtin import (
 from .ecn_classes import CONSTRUCTOR
 from .ecn_codec import (
     Alternatives,
+    Around,
     Blank,
     Both,
+    Box,
     Checksum,
     Codec,
     Concatenation,
@@ -56,6 +58,7 @@ from .ecn_codec import (
     Repetition,
     Replaced,
     Shown,
+    Sized,
     String,
     Symbol,
     Tag,
@@ -181,6 +184,9 @@ class Planner:
         self._alike: dict[int, dict[int, bool]] = {}
         self._types: dict[int, Corresponding] = {}
         self._handles: dict[str, tuple[tuple[int, ...], int]] = {}
+        #: What is known of the bits of an operation, None while it is asked for, and the ones that are made of it.
+        self._sizing: dict[Op, Sized | None] = {}
+        self._users: dict[Op, list[Op]] = {}
         self._steps = 0
         #: The classes that stand for what is replaced (22.1.3.4), how many times a structure stood for one, and within
         #: how many such structures the planner is.
@@ -937,12 +943,8 @@ class Planner:
         kind = primitive_type("#OPEN-TYPE") if end.kind is None else end.kind
         if d.space.size == FIXED_TO_MAX:
             raise EcnError(f"{name}: no value of an open type is the longest one (X.692 21.2.8)")
-        box = self._box(d, name)
-        known = "fixed" in box or "told" in box
-        if d.reversal and not known:
-            raise self._turned_over(name)
-        self._leans(d, name, known, False)
-        op = Open(name, **box, kind=kind)
+        op = Open(name, **self._box(d, name), kind=kind)
+        self._measured(op)
         self._later(self._types_told, op, end, d.known or encodings, lambda inner: inner)
         if d.unknown is not None:
             place, around = self.spec.place(d.unknown), d.unknown_with or encodings
@@ -954,15 +956,31 @@ class Planner:
     def _boolean(self, d: Defined, node, encodings, name: str, inside) -> Op:
         true, false = d.patterns
         box = self._box(d, name, lambda: max(true.size, false.size))
-        return Truth(name, **box, true=true, false=false)
+        made = Truth(name, **box, true=true, false=false)
+        for pattern in d.patterns:
+            self._padded(made, pattern.size, "23.3.2.7")
+        return made
+
+    @staticmethod
+    def _padded(op: Box, size: int, clause: str) -> None:
+        """Beside a pattern of so many bits, VALUE-PADDING says what the others of its space are."""
+        unused = (op._least(size) if op.fixed is None else op.fixed) - size
+        if op.pads is None and unused > 0:
+            raise EcnError(
+                f"{op.name}: {unused} bits of its space are unused, and no VALUE-PADDING says how (X.692 {clause})"
+            )
 
     def _checksum(self, d: Defined, node, encodings, name: str, inside) -> Op:
         """An extension of BCIR's own (`ecn_bcir`)."""
         return Checksum(name, d.checksum)
 
     def _null(self, d: Defined, node, encodings, name: str, inside) -> Op:
+        """23.8.2.3: a space of a given size holds the pattern and the bits that are set aside."""
         pattern = d.patterns[0].bits
-        return Blank(name, **self._box(d, name, lambda: len(pattern)), pattern=pattern, value=NULL)
+        made = Blank(name, **self._box(d, name, lambda: len(pattern)), pattern=pattern, value=NULL)
+        made._fitting(len(pattern) + made.aside)
+        self._padded(made, len(pattern), "23.8.2.4")
+        return made
 
     def _pad(self, d: Defined, node, encodings, name: str, inside) -> Op:
         pattern = d.patterns[0].bits
@@ -1041,10 +1059,6 @@ class Planner:
                 f"{name}: nothing tells how many elements there are, and its size does not fix it "
                 f"(X.692 21.7.11, 23.14.2.6)"
             )
-        known = "fixed" in out or "told" in out
-        if d.reversal and not (known and space.unit) and how != CONTAINER:
-            raise self._turned_over(name)
-        self._leans(d, name, known, ends == "space")
         return dict(
             out,
             low=low,
@@ -1061,25 +1075,46 @@ class Planner:
         """22.10.3.5: the alignment before each component, NEXT where the constructor's own has ANY."""
         return Align(align.unit, False, align.fill) if aligned and align is not None else None
 
-    @staticmethod
-    def _leans(d: Defined, name: str, known: bool, needed: bool) -> None:
-        """21.4: that something tells the unused bits, where their number cannot be told from the value alone. `known`
-        says that the space has an end of its own, and `needed` that the value ends where the unused bits begin."""
-        pads = d.pads
-        if pads is None or pads.unused.by != NOT_NEEDED:
-            return
-        exact = not known and d.space.unit <= 1
-        if needed or not (pads.left or exact):
-            raise EcnError(
-                f"{name}: its unused bits have to be told, as its value does not tell how many there are "
-                f"(X.692 21.4, 22.8.4.1)"
-            )
+    def _measured(self, op: Around) -> None:
+        """21.4.6, 22.12.4.1: that a decoder knows where a space ends whose bits are turned over, and how many of its bits
+        are unused where its value does not end before them: what nothing tells, the specification has to fix."""
+        pads, wrong = op.pads, ""
+        if op.reversal and not (op.known and op.unit) and not (op.told and op.told.by == CONTAINER):
+            wrong = "its bits are turned over, and its end is told by what stands in them (X.692 22.12.4)"
+        elif pads is not None and pads.unused is None:
+            exact = not op.known and op.unit <= 1
+            if getattr(op, "ends", "") == "space" or not (pads.left or exact):
+                wrong = (
+                    "its unused bits have to be told, as its value does not tell how many there are "
+                    "(X.692 21.4, 22.8.4.1)"
+                )
+        self._last.append(lambda: self._ascertained(op, wrong))
 
-    @staticmethod
-    def _turned_over(name: str) -> EcnError:
-        return EcnError(
-            f"{name}: its bits are turned over, and its end is told by what stands in them (X.692 22.12.4)"
-        )
+    def _ascertained(self, op: Around, wrong: str) -> None:
+        op.sure = op.measure([self._sized(one) for one in op.made_of()])
+        if wrong and op.sure is None:
+            raise EcnError(f"{op.name}: {wrong}")
+
+    def _sized(self, op: Op) -> Sized:
+        """What the whole plan says of the bits of an operation, by what it says of those that it is made of. What is made
+        of itself is asked again when more is known of these."""
+        known, users, waiting = self._sizing, self._users, [op]
+        while waiting:
+            one = waiting.pop()
+            parts = one.made_of()
+            if one not in known:
+                known[one] = None
+                waiting.append(one)
+                for part in parts:
+                    users.setdefault(part, []).append(one)
+                    if part not in known:
+                        waiting.append(part)
+                continue
+            now = one.sized([known[part] or Sized() for part in parts])
+            if now != known[one]:
+                known[one] = now
+                waiting += [user for user in users.get(one, ()) if known[user] is not None]
+        return known[op]
 
     @staticmethod
     def _sizes(end: Node) -> tuple[int, int | None]:
@@ -1103,6 +1138,7 @@ class Planner:
             cover = self._cover(at.parts[0].node)
             frame = Frame(d.replace[0].instance(cover).node())
         op = Repetition(name, **self._repeated(d, name, low, high, at, frame))
+        self._measured(op)
         self._frame(op, at, inside)
 
         def fill() -> None:
@@ -1149,6 +1185,7 @@ class Planner:
         op = String(
             name, **told, op=symbol, category=d.category, turned=d.turned, check=checker(end)
         )
+        self._measured(op)
         if op.ends == "values":
             self._listed(op, end.among)
         if d.align is not None or d.start is not None or d.handle is not None:
@@ -1203,9 +1240,7 @@ class Planner:
         box = self._box(d, name)
         each = self._before_each(d.align, d.order.aligned)
         op = Concatenation(name, **box, order=d.order.order, each=each, **self._relates(at))
-        if d.reversal and "told" not in box:
-            raise self._turned_over(name)
-        self._leans(d, name, "told" in box, False)
+        self._measured(op)
         self._frame(op, at, inside)
         self._later(self._members, op, at, encodings, inside, d)
         return op
@@ -1225,14 +1260,20 @@ class Planner:
             swap = self._swap_of(d, part)
             head = self._head(op, swap, around, label) if swap and swap.head else None
             members.append(self._member(part, piece, around, label, swap, head, op.order == "tag"))
-        if d is not None and d.align is not None and all(member.optional for member in members):
-            raise EcnError(
-                f"{op.name} is aligned, and it can have no bits, as none of its components is always there "
-                f"(X.692 22.10.2.7)"
-            )
         self._distinct(op, members)
         op.members = tuple(members)
         self._checks.append(lambda: self._told_apart(op, d))
+        if d is not None and d.align is not None:
+            self._checks.append(lambda: self._has_bits(op))
+
+    def _has_bits(self, op: Concatenation) -> None:
+        """22.10.2.7, of one that is aligned: it has a bit whichever components are absent, in it and in those that are
+        not."""
+        if self._sized(op).bare:
+            raise EcnError(
+                f"{op.name} is aligned, and it can have no bits, as nothing that has some is always there "
+                f"(X.692 22.10.2.7)"
+            )
 
     @staticmethod
     def _swap_of(d: Defined | None, part: Part) -> Swap | None:

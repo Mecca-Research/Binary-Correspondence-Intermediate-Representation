@@ -7,7 +7,12 @@ from random import Random
 
 from bcir.asn1.tlv import Asn1Error
 from bcir.tests.asn1_x692_peer import drawn
-from bcir.tests.test_asn1_x692_bits import _codec, _refusal
+from bcir.tests.test_asn1_x692_bits import (
+    _codec,
+    _planned,
+    _refusal,
+    _sizes_that_are_known,
+)
 
 
 def _specifications(seeds: range, depth: int = 2):
@@ -39,6 +44,18 @@ def test_random_specifications_have_the_bits_that_their_clauses_give():
 
 def test_deeper_ones_have_them_as_well():
     _held(range(1000, 1040), 6, depth=4)
+
+
+def test_what_their_plans_say_of_sizes_is_what_the_encodings_have():
+    known = 0
+    for seed in range(3000, 3150):
+        text, value = drawn(Random(seed), 2)
+        made = _planned(text)
+        for _ in range(4):
+            given, bits, _ = value()
+            if bits is not None:
+                known += len(_sizes_that_are_known(*made, given))
+    assert known > 1000, known
 
 
 def test_damaged_bits_are_refused_or_those_of_another_value():

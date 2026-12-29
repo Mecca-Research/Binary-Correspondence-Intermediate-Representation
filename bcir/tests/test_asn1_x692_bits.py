@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import os
 import re
 
 from bcir.asn1 import ecn_codec, ecn_plan, ecn_spec, schema
@@ -20,6 +21,7 @@ from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_bits as rows
 from bcir.tests import asn1_x692_maps as maps
 
+_THOROUGH = os.environ.get("BCIR_THOROUGH") == "1"
 _TABLES = (
     rows.SCALARS,
     rows.PLACES,
@@ -33,15 +35,16 @@ _TABLES = (
     rows.TOLD,
     rows.CONTENTS,
     rows.OPTIONS,
+    rows.POINTERS,
     rows.SWAPS,
     maps.MAPPED,
     maps.FIELDS,
 )
 
 
-@functools.cache
-def _codec(text: str, types: str = "") -> Codec:
-    """The codec for #Load by the set Dock of a module with this body, which imports what it names of the types."""
+def _planned(text: str, types: str = "") -> tuple[Planner, Codec]:
+    """The codec for #Load by the set Dock of a module with this body, which imports what it names of the types, and the
+    planner that has made it."""
     imports, modules = "", ()
     if types:
         module = compile_module(f"Harbour DEFINITIONS AUTOMATIC TAGS ::= BEGIN {types} END")
@@ -49,7 +52,13 @@ def _codec(text: str, types: str = "") -> Codec:
         imports = f"IMPORTS {', '.join(f'#{name}' for name in sorted(named))} FROM Harbour;"
         modules = (module,)
     spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {imports} {text} END", modules)
-    return Planner(spec).codec(spec.structure("Yard", "#Load"), spec.set("Yard", "Dock"))
+    planner = Planner(spec)
+    return planner, planner.codec(spec.structure("Yard", "#Load"), spec.set("Yard", "Dock"))
+
+
+@functools.cache
+def _codec(text: str, types: str = "") -> Codec:
+    return _planned(text, types)[1]
 
 
 def _bits(row: rows.Coded, text: str) -> str:
@@ -80,6 +89,95 @@ def test_each_object_gives_the_bits_of_its_clause_and_takes_them_back():
                 assert got == value, (row.clause, row.text, text, got)
 
 
+@contextlib.contextmanager
+def _measuring(cls):
+    """Each operation that a `Writer` asked for bits, and how many it has got."""
+    was, sizes = cls.element, []
+
+    def element(self, op, *args, **more):
+        bits = was(self, op, *args, **more)
+        sizes.append((op, len(bits)))
+        return bits
+
+    cls.element = element
+    try:
+        yield sizes
+    finally:
+        cls.element = was
+
+
+def _sizes_that_are_known(planner: Planner, codec: Codec, value) -> set[str]:
+    """How many bits each element has is what the plan says of it, if that says a number. This gives the kinds of
+    operations that it was said of."""
+    with _measuring(ecn_codec.Writer) as sizes:
+        codec.bits(value)
+    ends = [i for i, (op, _) in enumerate(sizes) if op is codec.whole.op]
+    known = set()
+    for op, size in sizes[ends[-2] + 1 if len(ends) > 1 else 0 :]:  # the last time over the value
+        said = planner._sized(op).bits
+        assert said in (None, size), (op.name, said, size, value)
+        if said is not None:
+            known.add(type(op).__name__)
+    return known
+
+
+def test_what_a_plan_says_of_sizes_is_what_the_encodings_have():
+    """How many bits a value always has tells a decoder where a space ends (21.4.6, 22.12.4.1), so a plan that is wrong
+    about it reads other values."""
+    known = set()
+    for table in _TABLES:
+        for row in table:
+            made = _planned(row.text, row.types)
+            for value, *_ in row.bits:
+                known |= _sizes_that_are_known(*made, value)
+    kinds = (
+        "Alternatives Blank Both Concatenation Held Mapping Number PerChoice PerLeaf PerList PerParts "
+        "Repetition Replaced String Symbol Tag Tagged Truth"
+    )
+    assert known == set(kinds.split()), known
+
+
+def test_what_a_plan_says_of_the_sizes_of_pers_constructors():
+    """X.691 11.5.7, 20.5, 23.5: an index and the elements of a list have bits of their own, and a length some more."""
+    for item, types, bits, bare in rows.SIZED:
+        planner, codec = _planned(*rows.by_parts(item, types))
+        said = planner._sized(codec.whole.op)
+        assert said == (bits, bare), (item, types, said)
+
+
+def test_what_is_made_of_itself_is_asked_again_when_more_is_known_of_it():
+    """`inner` holds `outer`, which holds `inner` or nothing but what is optional, whichever of them is asked first."""
+    may = ecn_codec.Concatenation("may")
+    optional = ecn_codec.Presence("there", ecn_codec.Told("container"))
+    may.members = (ecn_codec.Member("b", ecn_codec.Blank("b", pattern="1"), optional),)
+    inner, outer = ecn_codec.Concatenation("inner"), ecn_codec.Alternatives("outer")
+    inner.members = (ecn_codec.Member("o", outer),)
+    outer.members = (ecn_codec.Member("i", inner), ecn_codec.Member("m", may))
+    boxed = ecn_codec.Repetition("boxed", fixed=16, count=1, op=ecn_codec.Concatenation("in it"))
+    boxed.op.members = (ecn_codec.Member("o", boxed),)
+    planner = _planned(rows.plain("#BOOLEAN"))[0]
+
+    def asked(*parts) -> tuple:
+        around = ecn_codec.Concatenation("around")
+        around.members = tuple(ecn_codec.Member(op.name, op) for op in parts)
+        return planner._sized(around)
+
+    for questions in (
+        ((outer,), (inner,)),
+        ((inner,), (outer,)),
+        ((inner, outer),),
+        ((outer, inner),),
+    ):
+        planner._sizing.clear()
+        planner._users.clear()
+        for parts in questions:  # what was found in passing holds for what is asked next
+            assert asked(*parts) == (None, True), [op.name for op in parts]
+    for one, other in ((boxed, boxed.op), (boxed.op, boxed)):
+        planner._sizing.clear()
+        planner._users.clear()
+        assert asked(one) == asked(other) == (16, False), one.name
+
+
 def test_a_condition_holds_for_the_bounds_that_its_clause_names():
     for clause, condition, all_bounds, met in rows.CONDITIONS:
         for bounds in all_bounds:
@@ -103,12 +201,77 @@ def test_a_value_without_an_encoding_is_refused():
                 assert part in said, (row.clause, row.text, value, said)
 
 
+#: Nothing that a class has for a value, and what a few have: some are no keys of a table, and some no pairs.
+_JUNK = (
+    [1],
+    {},
+    ([1], 2),
+    None,
+    1.5,
+    object(),
+    (2, [1]),
+    b"",
+    "\u00e9",
+    ("a",),
+    -1,
+    1 << 70,
+    Contained([1]),
+    [[]],
+    True,
+)
+_JUNK += ((), {1: 2}, (("a",), 2), ("a", [1]), NULL, "", b"\xff" * 3, {"a": [1]}, float("nan"))  # fmt: skip
+
+
+def _with_junk(value, junk):
+    """The value with `junk` in the place of it, and of each part of it."""
+    yield junk
+    if isinstance(value, dict):
+        parts = [(name, lambda new, name=name: {**value, name: new}) for name in value]
+    elif isinstance(value, list):
+        parts = [
+            (i, lambda new, i=i: value[:i] + [new] + value[i + 1 :]) for i in range(len(value))
+        ]
+    elif isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+        yield junk, value[1]
+        parts = [(1, lambda new: (value[0], new))]
+    else:
+        return
+    for at, made in parts:
+        for new in _with_junk(value[at], junk):
+            yield made(new)
+
+
+def test_what_is_no_value_is_refused_whatever_it_is():
+    """Another thing in the place of a value, or of a part of one, has an encoding or is refused: no other error comes."""
+    tried = 0
+    for table in _TABLES:
+        for row in table:
+            for value, *_ in row.bits[:1]:
+                for i in range(tried % 5, len(_JUNK), 1 if _THOROUGH else 5):
+                    for given in _with_junk(value, _JUNK[i]):
+                        _refusal(_codec(row.text, row.types).bits, given)
+                        tried += 1
+    assert tried > 5000, tried
+
+
 def test_bits_that_are_no_encoding_are_refused():
     for table in _TABLES:
         for row in table:
             for text, part in row.unread:
                 said = _refusal(_codec(row.text, row.types).read, text.replace(" ", ""))
                 assert part in said, (row.clause, row.text, text, said)
+
+
+def test_an_encoder_checks_what_it_wrote_by_its_own_side():
+    """17.6: a decoder may take what an encoder writes for something else, or refuse it. That is no fault of the value."""
+    for row in rows.SIDED:
+        codec, bits = _codec(row.text), row.bits.replace(" ", "")
+        assert codec.bits(row.value) == bits, (row.clause, row.text)
+        if isinstance(row.read, str):
+            said = _refusal(codec.read, bits)
+            assert row.read in said, (row.clause, row.text, said)
+        else:
+            assert codec.read(bits) == row.read, (row.clause, row.text)
 
 
 def test_a_refusal_shows_a_number_of_any_length():
@@ -296,6 +459,37 @@ def test_a_bound_that_is_reached_is_an_answer_to_nothing():
         assert codec.bits(rows.chained(7, True)) == "1" * 8
         said = _bound(codec.bits, rows.chained(8, True))
         assert "deeper than 8 levels" in said, said
+
+
+def test_what_a_pointer_can_say_is_looked_for_once():
+    """An element is where its pointer can say, and a field that cannot say yet what it is told has another value until the
+    next time over the message (22.2.3.2, 22.3.3.2). Both are looked for up to a bound, and not again in vain."""
+    leading = (
+        "ALIGNED TO ANY bit START-POINTER r ENCODER-TRANSFORMS {{ {{ INT-TO-INT decrement:{} }} }}"
+    )
+    parts = "n #INT (0..15), a #INT (0..15), v #Item"
+    many = "#Load ::= #CONCATENATION { n #INT (0..15), l #List } #List ::= #SEQUENCE-OF { i #Item } (SIZE (0..99)) "
+    many += "list {< REFERENCE:r >} #List ::= { ENCODE STRUCTURE { i item {< r >} } WITH PER-BASIC-UNALIGNED } "
+    many += "load #Load ::= { ENCODE STRUCTURE { l list {< n >} } WITH PER-BASIC-UNALIGNED } "
+    tried, was = [], ecn_codec._said
+
+    def counted(*args):
+        tried.append(1)
+        return was(*args)
+
+    with _at_most(ecn_codec, "MAX_LOOKED", 16), _at_most(ecn_codec, "_said", counted):
+        codec = _codec(rows.row(parts, rows.pointed(leading.format(23)), "", "v item {< n >}"))
+        assert codec.bits({"a": 1, "v": 9}) == "00000001" + "0" * 15 + "1001" + "0" * 5
+        codec = _codec(rows.row(parts, rows.pointed(leading.format(24)), "", "v item {< n >}"))
+        said = _refusal(codec.bits, {"a": 1, "v": 9})
+        assert "-16 outside the constrained range 0..15" in said, said
+        codec, costs = _codec(rows.dock(many + rows.pointed(leading.format(999)), "load")), []
+        for elements in (1, 9, 99):
+            tried.clear()
+            said = _refusal(codec.bits, {"l": [9] * elements})
+            assert "outside the constrained range 0..15" in said, said
+            costs.append(len(tried))
+        assert costs[0] == costs[1] == costs[2], costs
 
 
 def test_what_a_message_and_a_specification_cost_has_bounds():

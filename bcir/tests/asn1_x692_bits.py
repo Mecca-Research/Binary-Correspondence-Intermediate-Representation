@@ -73,9 +73,16 @@ def after(cls: str, syntax: str, first: str = "#INT (0..7)", more: str = "") -> 
 _BYTE = "ENCODING-SPACE SIZE 8"
 _VARIES = "SIZE variable-with-determinant"
 _FREE = "UNUSED BITS DETERMINED BY not-needed"
+_AS = "MULTIPLE OF repetitions"
 #: As many units as an encoder likes, of which ours takes the fewest, with the value at their beginning.
 _MOST = "SIZE encoder-option-with-determinant MULTIPLE OF nibble USING r"
 _LEFT = f"VALUE-PADDING JUSTIFIED left:0 {_FREE}"
+#: The two ways to say that nothing tells how many units there are, and a boolean of one bit or of two.
+_WHOLE = (
+    f"{_VARIES} MULTIPLE OF {{}} DETERMINED BY not-needed",
+    "SIZE self-delimiting-values MULTIPLE OF {}",
+)
+_ONE_OR_TWO = "#Two ::= #BOOL two #Two ::= { ENCODING-SPACE SIZE self-delimiting-values FALSE-PATTERN bits:'01'B } "
 
 _TWO = "two #BOOLEAN ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'01'B }"
 _CANONICAL = " COMPLETED BY PER-CANONICAL-UNALIGNED"
@@ -101,7 +108,11 @@ SCALARS = (
           unread=(("", "neither TRUE nor FALSE"), ("11", "neither TRUE nor FALSE"))),
     Coded("23.3.3.1", one("#BOOL", f"{_BYTE} TRUE-PATTERN octets:'FF'H FALSE-PATTERN octets:'00'H"),
           ((True, "11111111"), (False, "00000000")), ((1, "a boolean is needed"),),
-          (("11111110", "neither TRUE nor FALSE"),)),
+          (("11111110", "neither TRUE nor FALSE"), ("1111111", "its space of 8 bits is longer than the encoding"))),
+    # an encoder may take more units than the fewest, so it does where #OUTER would add bits that a decoder has for some of
+    Coded("23.3.3.3", one("#BOOL", f"ENCODING-SPACE SIZE encoder-option-with-determinant DETERMINED BY container USING OUTER VALUE-PADDING "
+                                   f"JUSTIFIED right:0 PRE-PADDING one {_FREE}"),
+          ((True, "11111111"), (False, "11111110")), read=(("00000001", True), ("00000000", False))),
     Coded("22.8.3.4", one("#BOOL", f"{_BYTE} TRUE-PATTERN bits:'11'B FALSE-PATTERN bits:'00'B VALUE-PADDING "
                                    f"JUSTIFIED left:3 PRE-PADDING pattern PATTERN bits:'10'B {_FREE}"),
           ((True, "101 11 000"), (False, "101 00 000"))),
@@ -110,6 +121,10 @@ SCALARS = (
           ((True, "00000 11 1"), (False, "00000 00 1"))),
     Coded("22.8.3.3", one("#BOOL", f"{_BYTE} VALUE-PADDING PRE-PADDING one {_FREE}"),
           ((True, "1111111 1"), (False, "1111111 0"))),
+    # 23.3.2.7: an encoder that may take more units has nothing to say of them here, and so nobody writes them
+    Coded("23.3.2.7", after("#BOOL", "ENCODING-SPACE SIZE encoder-option-with-determinant USING r"),
+          (({"n": 1, "v": True}, "001 1"), ({"n": 1, "v": False}, "001 0")),
+          unread=(("010 10 000", "are neither TRUE nor FALSE"), ("010 01 000", "are neither TRUE nor FALSE"))),
     Coded("23.3.2.4", after("#BOOL", f"ENCODING-SPACE {_VARIES} USING r TRUE-PATTERN any-of-length:3 "
                                      "FALSE-PATTERN any-of-length:2"),
           (({"v": True}, "011 000", {"n": 3, "v": True}), ({"v": False}, "010 00", {"n": 2, "v": False})),
@@ -117,8 +132,6 @@ SCALARS = (
           (("001 0", "neither TRUE nor FALSE"), ("100 0000", "neither TRUE nor FALSE"))),
     Coded("21.10.9", one("#BOOL", "ENCODING-SPACE SIZE 3 TRUE-PATTERN bits:'101'B FALSE-PATTERN different:any"),
           ((True, "101"), (False, "010"))),
-    Coded("23.3.2.7", one("#BOOL", "ENCODING-SPACE SIZE 3"),
-          unwritten=((True, "2 bits of its space are unused, and no VALUE-PADDING"),), unread=(("100", "neither TRUE nor FALSE"),)),
     # a space that the end of the encoding ends is no larger than the value needs, and what #OUTER adds stands behind it
     Coded("25.2.3", dock(f"#Load ::= #BOOL load #BOOL ::= {{ ENCODING-SPACE {_VARIES} DETERMINED BY container USING OUTER {_PAIR} }} "
                          "outer #OUTER ::= { PADDING MULTIPLE OF bit }", "load | outer"), ((True, "1"), (False, "10")),
@@ -178,6 +191,12 @@ SCALARS = (
     Coded("22.4.3.4", after("#INT", "ENCODING { ENCODING-SPACE SIZE encoder-option-with-determinant MULTIPLE OF octet "
                                     "USING r ENCODING positive-int }"),
           (({"v": 7}, "001 00000111", {"n": 1, "v": 7}),), unread=(("000", "a number stands in no bits"),)),
+    # a number has one bit at least, zero too, which the table of 23.7.3.4 by itself has in none
+    Coded("23.7.3.8", number("#INT (0..0)", "IF bounded-without-negatives ENCODING-SPACE SIZE fixed-to-max ENCODING positive-int"),
+          ((0, "0"),), unread=(("10000000", "outside the bounds"),)),
+    Coded("23.7.3.9", after("#INT (0..255)", f"ENCODING {{ ENCODING-SPACE {_VARIES} USING r ENCODING positive-int }}"),
+          (({"v": 0}, "001 0", {"n": 1, "v": 0}), ({"v": 1}, "001 1", {"n": 1, "v": 1})),
+          unread=(("000 00000", "a number stands in no bits"),)),
     Coded("23.7.3.7", number("#INT (0..255)", f"{_BYTE} ENCODING positive-int VALUE-PADDING JUSTIFIED right:2 "
                                               f"POST-PADDING one {_FREE}"),
           ((5, "000101 11"), (63, "111111 11")), ((64, "9 bits do not fit into its space of 8"),)),
@@ -234,7 +253,7 @@ SCALARS = (
                                    f"JUSTIFIED left:0 {_FREE}"), ((True, "1000"), (False, "0000"))),
     Coded("22.4.3.7", one("#NUL", "ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF nibble NULL-PATTERN bits:'10101'B "
                                   f"VALUE-PADDING JUSTIFIED left:1 PRE-PADDING one {_FREE}"), ((NULL, "1 10101 00"),),
-          unread=(("1101010", "the encoding ends within it"),)),
+          unread=(("1101010", "its space of 8 bits is longer than the encoding"),)),
     Coded("22.4.3.3", after("#NUL", f"ENCODING-SPACE {_VARIES} USING r NULL-PATTERN bits:'101'B"),
           (({"v": NULL}, "011 101", {"n": 3, "v": NULL}),),
           unread=(("010 10", "its space of 2 bits does not hold its pattern"), ("100 1010", "its space has 4 units, where 3 hold"))),
@@ -243,7 +262,10 @@ SCALARS = (
     Coded("23.12.3.3", after("#PAD", f"ENCODING-SPACE {_VARIES} USING r PAD-PATTERN bits:'101'B"), (({}, "011 101", {"n": 3}),),
           unread=(("010 10", "its space of 2 bits does not hold its pattern"),)),
     Coded("22.4.3.6", one("#NUL", f"ENCODING-SPACE {_VARIES} DETERMINED BY container USING OUTER NULL-PATTERN bits:'101'B"),
-          unwritten=((NULL, "5 bits of its space belong to nothing in it"),)),
+          ((NULL, "101"),), unread=(("10100000 000", "its space has 11 units, where 3 hold its value"),)),
+    # 22.4.4.3: the end of the encoding stands at the end of a unit, but for what #OUTER adds
+    Coded("22.4.4.3", number("#INT (0..255)", f"ENCODING-SPACE {_VARIES} MULTIPLE OF word16 DETERMINED BY container USING OUTER ENCODING positive-int"),
+          ((5, "00000000 00000101"),), unread=(("00000000 00000101 00000000", "its container ends within a unit of its space"),)),
     # 21.1.1, 21.9.1, 21.10.1: what the words for a unit, a padding and a pattern stand for
     *(Coded("21.1.1", number("#INT (0..1)", f"ENCODING-SPACE SIZE 1 MULTIPLE OF {unit} ENCODING positive-int"),
             ((1, "0" * (size - 1) + "1"),))
@@ -348,6 +370,20 @@ def conditional(condition: str, bounds: str, sizes: bool) -> str:
                f"REPETITION-ENCODINGS {{ {{ IF {condition} {space}'1'B }}, {{ {space}'11'B }} }}").replace("load #Load", "load #REPETITION")  # fmt: skip
 
 
+_MAY = "OPTIONAL-ENCODING #There"
+
+
+def lined_up(parts: str, more: str = "", objects: str = "") -> str:
+    """A boolean, and a structure that an octet begins, some of whose components may have no bits: #May holds nothing but
+    a boolean that is optional."""
+    return dock(
+        f"#Load ::= #CONCATENATION {{ a #BOOL, o #SEQUENCE {{ {parts} }} }} #May ::= #CONCATENATION {{ x #BOOL {_MAY} }} {more} "
+        "#There ::= #OPTIONAL there #There ::= { PRESENCE DETERMINED BY container USING OUTER } line #CONCATENATION ::= { "
+        "ENCODING-SPACE } al #SEQUENCE ::= { ALIGNED TO octet ENCODING-SPACE } none #NUL ::= { ENCODING-SPACE }",
+        f"there | line | al | none{f' | {objects}' if objects else ''}",
+    )
+
+
 PLACES = (
     # 22.2: an element that begins on a multiple of a unit
     Coded("22.2.3", row("a #BOOL, v #Item", item(f"ENCODING {{ ALIGNED TO nibble PADDING one {_FOUR} }}"), "item"),
@@ -375,6 +411,25 @@ PLACES = (
     Coded("22.10.3.5", dock("#Load ::= #CONCATENATION { a #BOOL, b #BOOL, c #INT (0..3) } load #CONCATENATION ::= { ALIGNED TO "
                             "nibble PADDING one ENCODING-SPACE CONCATENATION ALIGNMENT aligned }", "load"),
           (({"a": True, "b": False, "c": 2}, "1 111 0 111 10"),)),
+    # 22.10.2.7: one that is aligned has a bit whichever components are absent, or never has one
+    Coded("22.10.2.7", lined_up("b #BOOL, i #May"),
+          (({"a": True, "o": {"b": True, "i": {}}}, "1 0000000 1"),
+           ({"a": True, "o": {"b": True, "i": {"x": True}}}, "1 0000000 1 0000000 1"))),
+    Coded("22.10.2.7", lined_up("n #NUL"), (({"a": True, "o": {"n": NULL}}, "1 0000000"),)),
+    Coded("22.10.2.7", lined_up("l #REPETITION { #May } (SIZE (0))", "list #REPETITION ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE "
+                                f"self-delimiting-values {_AS} }} }}", "list"), (({"a": True, "o": {"l": []}}, "1 0000000"),)),
+    Coded("22.10.2.7", lined_up("l #REPETITION { #May }", f"list #REPETITION ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} "
+                                "DETERMINED BY pattern PATTERN bits:'01'B } }", "list"),
+          (({"a": True, "o": {"l": []}}, "1 0000000 01"),)),
+    *(Coded("22.10.2.7", lined_up(parts), ((value, bits),)) for parts, value, bits in (
+        ("l #SEQUENCE-OF { #May } (SIZE (0..1))", {"a": True, "o": {"l": []}}, "1 0000000 0"),
+        ("l #SEQUENCE-OF { #May } (SIZE (0))", {"a": True, "o": {"l": []}}, "1 0000000"),
+        ("c #CHOICE { i #May, j #NUL }", {"a": True, "o": {"c": ("i", {"x": True})}}, "1 0000000 0 1"),
+    )),
+    Coded("22.10.2.7", dock("there #OPTIONAL ::= { PRESENCE DETERMINED BY container USING OUTER } line #SET ::= { "
+                            "ENCODING-SPACE } al #SEQUENCE ::= { ALIGNED TO octet ENCODING-SPACE }", "there | line | al"),
+          (({"a": True, "o": {"c": ("i", {"x": True})}}, "1 0000000 0 1"),),
+          types="Load ::= SET { a BOOLEAN, o SEQUENCE { c CHOICE { i May, ... } } } May ::= SET { x BOOLEAN OPTIONAL }"),
     Coded("22.10.2.3", dock("#Load ::= #CONCATENATION { a #BOOL, v #Item } load #CONCATENATION ::= { ALIGNED TO nibble PADDING "
                             f"one ENCODING-SPACE }} {item(f'ENCODING {{ ALIGNED TO octet {_FOUR} }}')}", "load | item"),
           (({"a": True, "v": 9}, "1 111 0000 1001"),)),
@@ -453,8 +508,8 @@ PLACES = (
                           "ENCODE WITH PER-BASIC-ALIGNED } }",
                           "load"), (({"h": {"n": 3}, "v": 5}, "011 101"),)),
     # 22.8.4.1: no unused bits where the space is as long as its value
-    Coded("22.8.4.1", dock(f"#Load ::= #CONCATENATION {{ a #INT (0..7) }} line #CONCATENATION ::= {{ ENCODING-SPACE VALUE-PADDING "
-                           f"JUSTIFIED right:0 {_FREE} }}", "line"), (({"a": 5}, "101"),)),
+    Coded("22.8.4.1", dock(f"#Load ::= #CONCATENATION {{ a #Two }} {_ONE_OR_TWO} line #CONCATENATION ::= {{ ENCODING-SPACE VALUE-PADDING "
+                           f"JUSTIFIED right:0 {_FREE} }}", "line | two"), (({"a": True}, "1"), ({"a": False}, "01"))),
     # before each component of a concatenation there is as little as brings it to the unit
     Coded("22.10.3.5", dock("#Load ::= #CONCATENATION { p #INT (0..15), s #Box, n #INT (0..3) } #Box ::= #CONCATENATION { a #INT (0..3), "
                             "b #BOOL } box {< REFERENCE:r >} #CONCATENATION ::= { ALIGNED TO ANY nibble START-POINTER r ENCODING-SPACE } whole "
@@ -467,7 +522,6 @@ PLACES = (
 _THERE = "#There ::= #OPTIONAL there {< REFERENCE:r >} #There ::= "
 _LAST = "there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY container USING r } "
 _LAST_ONE = _LAST.replace("there", "last")
-_MAY = "OPTIONAL-ENCODING #There"
 
 
 def _filled(pads: str = "") -> str:
@@ -611,6 +665,12 @@ PARTS = (
                           "field-to-be-used USING r DECODER-TRANSFORMS { { INT-TO-BOOL AS zero-false } } }", "",
                           "x USE-SET OPTIONAL-ENCODING last {< OUTER >}, y USE-SET OPTIONAL-ENCODING there {< x.n >}"),
           (({"a": 1, "x": {"n": 1, "v": 5}, "y": 5}, "001 01 00000101 0101"), ({"a": 1, "x": {"n": 0, "v": 5}}, "001 00 00000101")),
+          (({"a": 1}, "what tells it does not stand before it"),), (("001 00000", "what tells it does not stand before it"),)),
+    Coded("22.4.2.6", row(f"a #INT (0..7), x #Pair OPTIONAL-ENCODING #OPTIONAL, y #INT (0..15) {_MAY}",
+                          f"#Pair ::= #CONCATENATION {{ n #INT (0..3), v #INTEGER (0..MAX) }} {_LAST_ONE} {_THERE} {{ PRESENCE DETERMINED BY "
+                          "field-to-be-used USING r DECODER-TRANSFORMS { { INT-TO-BOOL AS zero-false } } }", "",
+                          "x USE-SET OPTIONAL-ENCODING last {< OUTER >}, y USE-SET OPTIONAL-ENCODING there {< x.n >}"),
+          (({"a": 1, "x": {"n": 1, "v": 5}, "y": 5}, "001 01 00000001 00000101 0101"), ({"a": 1, "x": {"n": 0, "v": 5}}, "001 00 00000001 00000101")),
           (({"a": 1}, "what tells it does not stand before it"),), (("001 00000", "what tells it does not stand before it"),)),
     # a container whose length a field tells, with a component at its end that may be absent
     Coded("22.5.3.4", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box, b #BOOL }} #Box ::= #CONCATENATION {{ "
@@ -811,8 +871,21 @@ HANDLES = (
                             "ENCODING-SPACE CONCATENATION ORDER random HANDLE \"kind\" }", "a | b | c | mix"),
           (({"a": 5, "b": 130, "c": 200}, "00000101 10000010 11001000"),),
           (({"a": 130, "b": 130, "c": 200}, "none of its values"),),
-          (("00000101 00000110 11001000", "stands twice"), ("00000101 10000010", "no handle tells it")),
+          (("00000101 00000110 11001000", "stands twice"), ("00000101 10000010", "its space of 24 bits is longer than the encoding")),
           (("11001000 00000101 10000010", {"a": 5, "b": 130, "c": 200}),)),
+    Coded("22.10.4.4", dock(f"#Load ::= #CONCATENATION {{ a #A, b #B }} {_KINDS} mix #CONCATENATION ::= {{ "
+                            "ENCODING-SPACE CONCATENATION ORDER random HANDLE \"kind\" }", "a | b | mix"),
+          (({"a": 5, "b": 130}, "00000101 10000010"),), unread=(("00000101 11000010", "#Load.b: no handle tells it"),)),
+    # 22.10.1.2: the handle by which the components are told is no part of what tells the end of the space
+    Coded("22.10.1.2", dock(f"#Load ::= #CONCATENATION {{ a #A, b #B }} {_KINDS} mix #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} "
+                            f"DETERMINED BY container USING OUTER CONCATENATION ORDER random HANDLE \"kind\" }}", "a | b | mix"),
+          (({"a": 5, "b": 130}, "00000101 10000010"),), (({"a": 130, "b": 130}, "none of its values"),),
+          read=(("10000010 00000101", {"a": 5, "b": 130}),)),
+    Coded("22.10.1.2", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Both }} #Both ::= #CONCATENATION {{ a #A, b #B }} {_KINDS} "
+                            f"mix {{< REFERENCE:r >}} #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} MULTIPLE OF octet USING r CONCATENATION "
+                            f"ORDER random HANDLE \"kind\" }} both {{< REFERENCE:r >}} #Both ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH mix "
+                            f"{{< r >}} }} WITH Dock }} load #Load ::= {{ ENCODE STRUCTURE {{ s both {{< n >}} }} WITH Dock }}", "load | a | b"),
+          (({"s": {"a": 5, "b": 130}}, "0010 00000101 10000010", {"n": 2, "s": {"a": 5, "b": 130}}),)),
     Coded("22.10.3.2", dock("#Load ::= #CONCATENATION { a [#TAG(5)] #INT (0..3), b [#TAG(2)] #INT (0..3) } t #TAG ::= { "
                             "ENCODING-SPACE SIZE 3 } line #CONCATENATION ::= { ENCODING-SPACE CONCATENATION ORDER tag }",
                             "t | line"), (({"a": 1, "b": 3}, "010 11 101 01"),)),
@@ -912,8 +985,6 @@ HANDLES = (
           (({"x": True, "l": [5, 6], "b": 9}, "1 1 0000000 1 00000010 00101001 10110010"),), types=f"{_TWO_TYPES} Load ::= SEQUENCE {{ x BOOLEAN, ..., [[ l SEQUENCE OF A, b B ]] }}"),
 )  # fmt: skip
 
-_AS = "MULTIPLE OF repetitions"
-
 
 def listed(
     syntax: str, element: str = "#INT (0..15)", size: str = "", rest: str = "PER-BASIC-UNALIGNED"
@@ -945,7 +1016,7 @@ _IN_ALL = (
 LISTS = (
     # 22.7: what tells the end of a repetition
     Coded("22.7.3.2", several(f"REPETITION-SPACE SIZE 3 {_AS}"), (([1, 2, 3], "0001 0010 0011"),),
-          (([1, 2], "2 elements stand where 3 do"),), (("0001 0010", "truncated encoding"),)),
+          (([1, 2], "2 elements stand where 3 do"),), (("0001 0010", "its space of 12 bits is longer than the encoding"),)),
     Coded("22.7.3.2", several(f"REPETITION-SPACE SIZE 3 {_AS}", size="(SIZE (2..4))"), (([1, 2, 3], "0001 0010 0011"),),
           (([1, 2, 3, 4], "4 elements stand where 3 do"),)),
     Coded("22.7.4.3", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE SIZE variable-with-determinant {_AS} DETERMINED BY "
@@ -965,7 +1036,7 @@ LISTS = (
     Coded("22.7.3.5", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE {_VARIES} {_AS} USING r"), "", "v item {< n >}"),
           (({"v": [1, 2]}, "010 0001 0010", {"n": 2, "v": [1, 2]}), ({"v": []}, "000", {"n": 0, "v": []})),
           (({"v": [1] * 8}, "8 outside the constrained range 0..7"), ({"v": 5}, "expected a list")),
-          (("011 0001 0010", "truncated encoding"),)),
+          (("011 0001 0010", "its space of 12 bits is longer than the encoding"),)),
     Coded("22.7.3.5", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE {_VARIES} {_AS} USING r", size="(SIZE (1..3))"),
                           "", "v item {< n >}"),
           (({"v": [1, 2]}, "010 0001 0010", {"n": 2, "v": [1, 2]}),), (({"v": []}, "0 elements are outside the bounds"),),
@@ -1103,6 +1174,45 @@ def by_size(cls: str, size: str, first: str = "") -> str:
     return one(cls, f"{first} REPETITION-ENCODINGS {{ {ways} }}", size)
 
 
+_THIRD = BitString(b"\xa0", 5)
+_TURNED = "BIT-REVERSAL reverse-bits-in-units"
+
+
+def spaced(
+    cls: str, space: str, value, bits: str, more: str = "", first: str = ""
+) -> tuple[Coded, ...]:
+    """A list or a string of so many elements in a space of its own, which nothing has to tell, with a boolean behind it:
+    both ways to say so, in units of the size that `space` begins with. What follows that says where the value leans."""
+    unit, _, pads = space.partition(" ")
+    return tuple(
+        Coded("23.14.3.4", dock(
+            f"#Load ::= #CONCATENATION {{ s {cls}, b #BOOL }} in-units {cls.split()[0]} ::= {{ {first} REPETITION-ENCODING {{ "
+            f"REPETITION-SPACE {how.format(unit)} VALUE-PADDING JUSTIFIED {pads} {_FREE} {more} }} }}", "in-units"),
+              (({"s": value, "b": True}, bits),))
+        for how in _WHOLE
+    )  # fmt: skip
+
+
+def _tagged(size: str) -> str:
+    """The object `box` for a structure of one component with a tag, whose value leans to the right in whole octets."""
+    return (
+        f"t {{< REFERENCE:r >}} #TAG ::= {{ ENCODING-SPACE {_VARIES} {size} }} box {{< REFERENCE:r >}} #Box ::= {{ ENCODE STRUCTURE {{ "
+        "a [t {< r >}] USE-SET STRUCTURED WITH { ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF octet VALUE-PADDING "
+        f"JUSTIFIED right:0 {_FREE} }} }} WITH PER-BASIC-UNALIGNED }}"
+    )
+
+
+def told_free(cls: str, space: str, value, bits: str, first: str = "") -> Coded:
+    """And one whose unused bits the field `u` before it tells."""
+    unit, _, pads = space.partition(" ")
+    size = int(bits.split()[0], 2)
+    return Coded("22.8.4.2", row(
+        "u #INT (0..15), s #Item, b #BOOL",
+        f"#Item ::= {cls} by {{< REFERENCE:r >}} {cls.split()[0]} ::= {{ {first} REPETITION-ENCODING {{ REPETITION-SPACE "
+        f"{_WHOLE[0].format(unit)} VALUE-PADDING JUSTIFIED {pads} UNUSED BITS USING r }} }}", "", "s by {< u >}"),
+          (({"s": value, "b": True}, bits, {"u": size, "s": value, "b": True}),))  # fmt: skip
+
+
 #: Strings of eight bits and a null that the first two of them tell apart.
 _KIND = 'EXHIBITS HANDLE "kind" AT { 0..1 } AS number:'
 _SHOWN = (
@@ -1115,7 +1225,7 @@ STRINGS = (
     # 23.2: a bitstring
     Coded("23.2.4.2", text("#BITS", _FIXED, size="(SIZE (5))"), ((BitString(b"\xa8", 3), "10101"),),
           ((BitString(b"\xa0", 4), "4 elements are outside the bounds"), (b"\xa0", "a BitString is needed")),
-          (("1010", "ends within it"),)),
+          (("1010", "its space of 5 bits is longer than the encoding"),)),
     Coded("23.2.4.2 a", text("#BITS", _FIXED, size="(SIZE (5))", first="VALUE-REVERSAL TRUE"),
           ((BitString(b"\xc0", 3), "00011"),)),
     Coded("23.2.4.2 c", text("#BITS", _FIXED, "{ BIT-TO-BITS ZERO-PATTERN bits:'01'B ONE-PATTERN bits:'10'B }", "(SIZE (3))"),
@@ -1131,7 +1241,9 @@ STRINGS = (
     Coded("23.9.4.2 a", text("#OCTETS", _FIXED, size="(SIZE (2))", first="VALUE-REVERSAL TRUE"),
           ((b"\x01\x02", "00000010 00000001"),)),
     Coded("23.9.4.2 c", text("#OCTETS", _FIXED, "{ BITS-TO-COMPOSITE-BITS }, { BIT-TO-BITS ZERO-PATTERN bits:'1'B ONE-PATTERN "
-                             "bits:'0'B }, { COMPOSITE-BITS-TO-BITS }", "(SIZE (1))"), ((b"\x0f", "11110000"),)),
+                             "bits:'0'B }, { COMPOSITE-BITS-TO-BITS }, { BITS-TO-BITS SOURCE-LIST { 'F0'H, '00'H } RESULT-LIST { "
+                             "'0'B, '10'B } }", "(SIZE (2))"),
+          ((b"\x0f\xff", "0 10"), (b"\xff\x0f", "10 0")), ((b"\x0f\x0e", "is not in the list"),)),
     Coded("22.7.3.6", text("#OCTETS", _ENDED + "container USING OUTER"), ((b"\x01\x02", "00000001 00000010"), (b"", ""))),
     Coded("23.9.3.5", text("#OCTETS", _ENDED + "container USING OUTER", "{ BITS-TO-BITS SOURCE-LIST { '0'B, 'FF'H } RESULT-LIST { "
                            "'0000'B, '1111'B } }"), ((b"\xff\xff", "1111 1111"),), ((b"\0", "is not in the list"),),
@@ -1155,6 +1267,90 @@ STRINGS = (
                            "REPETITION-SPACE "
                            f"SIZE 8 VALUE-PADDING JUSTIFIED left:1 POST-PADDING one {_FREE} }} }}", "bits"),
           (({"s": BitString(b"\xa0", 5), "b": True}, "0 101 1111 1"),)),
+    # what has a size that the class fixes takes the units that hold it, and the bits that are left of them
+    *spaced("#BITS (SIZE (3))", "octet left:0", _THIRD, "101 00000 1"),
+    *spaced("#BITS (SIZE (3))", "octet left:2 PRE-PADDING one", _THIRD, "11 101 000 1"),
+    *spaced("#BITS (SIZE (3))", "2 left:1 PRE-PADDING one", _THIRD, "1 101 1"),
+    *spaced("#BITS (SIZE (3))", "nibble left:0", _THIRD, "110 001 110 000 1", "", "TRANSFORMS { { BIT-TO-BITS ZERO-PATTERN "
+            "bits:'001'B ONE-PATTERN bits:'110'B } }"),
+    *spaced("#OCTETS (SIZE (3))", "word16 left:0 POST-PADDING one", b"abc", "01100001 01100010 01100011 11111111 1"),
+    *spaced("#OCTETS (SIZE (0))", "word16 left:0", b"", "1"),
+    *spaced("#CHARS (SIZE (3))", "word16 left:3", "abc", "000 01100001 01100010 01100011 00000 1", "", f"TRANSFORMS {{ {_CHAR} }}"),
+    *spaced("#REPETITION { #BOOL } (SIZE (3))", "octet left:2", [True, False, True], "00 101 000 1"),
+    told_free("#BITS (SIZE (3))", "octet left:0", _THIRD, "0101 101 00000 1"),
+    told_free("#BITS (SIZE (3))", "octet right:0", _THIRD, "0101 00000 101 1"),
+    told_free("#BITS (SIZE (3))", "octet right:2 POST-PADDING one", _THIRD, "0101 000 101 11 1"),
+    told_free("#OCTETS (SIZE (1))", "12 right:1", b"a", "0100 000 01100001 0 1"),
+    told_free("#CHARS (SIZE (1))", "12 left:1", "a", "0100 0 01100001 000 1", f"TRANSFORMS {{ {_CHAR} }}"),
+    told_free("#REPETITION { #BOOL } (SIZE (3))", "octet right:0", [True, False, True], "0101 00000 101 1"),
+    # 21.4.6: where the sizes of the value and of its space are fixed, a value that leans to the right needs nothing either
+    Coded("21.4.6", dock("#Load ::= #OCTETS (SIZE (2)) str #OCTETS ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE 24 "
+                         f"VALUE-PADDING JUSTIFIED right:0 {_FREE} }} }}", "str"), ((b"ab", "00000000 01100001 01100010"),)),
+    *spaced("#BITS (SIZE (3))", "octet right:0 PRE-PADDING one", _THIRD, "11111 101 1"),
+    *spaced("#BITS (SIZE (3))", "octet right:2 PRE-PADDING one", _THIRD, "111 101 00 1"),
+    *spaced("#REPETITION { #INT (0..15) } (SIZE (2))", "word16 right:0", [1, 3], "00000000 0001 0011 1"),
+    # 22.12.4.1: nor does one whose bits are turned over, in units that begin with those of the value or in one unit
+    *spaced("#OCTETS (SIZE (2))", "octet left:0", b"\1\2", "10000000 01000000 1", _TURNED),
+    *spaced("#BITS (SIZE (3))", "octet left:0", BitString(b"\x80", 5), "00000001 1", _TURNED),
+    *spaced("#BITS (SIZE (3))", "octet right:0", BitString(b"\x80", 5), "00100000 1", _TURNED),
+    *spaced("#CHARS (SIZE (1))", "octet left:0", "a", "10000110 1", _TURNED, f"TRANSFORMS {{ {_CHAR} }}"),
+    Coded("22.12.4.1", several(f"REPETITION-SPACE SIZE self-delimiting-values {_AS} {_TURNED}", size="(SIZE (2))"),
+          (([1, 3], "1100 1000"),)),
+    Coded("22.12.4.1", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE SIZE {_VARIES[5:]} {_AS} USING r {_TURNED}"), "",
+                           "v item {< n >}"),
+          (({"v": [1, 3]}, "010 1100 1000", {"n": 2, "v": [1, 3]}), ({"v": []}, "000", {"n": 0, "v": []})), (),
+          (("111 1100 1000 00000", "its space of 28 bits is longer than the encoding"),)),
+    # 21.4.6: more bits set aside than there are, where nothing but the sizes says so
+    *(Coded("22.8.2.1", dock(f"#Load ::= #BITS (SIZE (3)) str #BITS ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {how.format('nibble')} "
+                             f"VALUE-PADDING JUSTIFIED right:2 {_FREE} }} }}", "str"),
+            unwritten=((_THIRD, "JUSTIFIED sets 2 bits aside, where 1 are unused"),),
+            unread=(("1010", "1 bits are unused, where JUSTIFIED sets 2 aside"),)) for how in _WHOLE),
+    # an alignment to a unit of one bit moves nothing
+    *(Coded("22.2.3.1", dock(f"#Load ::= {load} line #CONCATENATION ::= {{ {own} ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF "
+                             f"octet VALUE-PADDING JUSTIFIED right:0 {_FREE} }} list #REPETITION ::= {{ REPETITION-ENCODING {{ {own} "
+                             "REPETITION-SPACE SIZE self-delimiting-values MULTIPLE OF octet ALIGNMENT aligned VALUE-PADDING JUSTIFIED "
+                             f"right:0 {_FREE} }} }} {item(f'ENCODING {{ {each} {_FOUR} }}')}", "line | list | item"), ((value, bits),))
+      for load, own, each, value, bits in (
+          ("#CONCATENATION { v #Item }", "", "ALIGNED TO NEXT bit", {"v": 9}, "0000 1001"),
+          ("#CONCATENATION { v #Item }", "ALIGNED TO NEXT bit", "", {"v": 9}, "0000 1001"),
+          ("#REPETITION { #Item } (SIZE (1))", "ALIGNED TO NEXT bit", "", [9], "0000 1001"),
+      )),
+    # the number of a tag is in the specification, and with it how many bits it has
+    Coded("21.4.6", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box }} #Box ::= #CONCATENATION {{ a [#TAG(5)] #BOOL }} "
+                         f"{_tagged('USING r')} load #Load ::= {{ ENCODE STRUCTURE {{ s box {{< n >}} }} WITH PER-BASIC-UNALIGNED }}", "load"),
+          (({"s": {"a": True}}, "0011 0000 101 1", {"n": 3, "s": {"a": True}}),)),
+    # 21.3.6: a container whose end the sizes of what is in it tell, and one where these differ
+    *(Coded("21.3.6", dock(f"#Load ::= #CONCATENATION {{ s #Box, b #BOOL }} #Box ::= #CONCATENATION {{ a #BOOL, l #SEQUENCE-OF {{ #INT "
+                           f"(0..15) }} {size} }} {_LINE} list {{< REFERENCE:c >}} #SEQUENCE-OF ::= {{ REPETITION-ENCODING {{ "
+                           f"REPETITION-SPACE {_VARIES} {_AS} DETERMINED BY container USING c }} }} box #Box ::= {{ ENCODE STRUCTURE {{ l "
+                           "list {< STRUCTURE >} STRUCTURED WITH line } WITH PER-BASIC-UNALIGNED }", "box | line"), *rows)
+      for size, rows in (
+          ("(SIZE (2))", ((({"s": {"a": True, "l": [1, 3]}, "b": True}, "1 0001 0011 1"),),)),
+          ("(SIZE (0..2))", ((), (({"s": {"a": True, "l": [1, 3]}, "b": True}, "nothing tells its own end"),),
+                             (("1 0001 0011 1", "the end of its container is not known"),))),
+      )),
+    # 22.4.4.3: where the whole encoding ends, a structure whose own size is told ends too, but for what #OUTER adds
+    *(Coded("22.4.4.3", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box }} #Box ::= #CONCATENATION {{ a #INT (0..3), l #SEQUENCE-OF "
+                             f"{{ #BOOL }} }} long {{< REFERENCE:r >}} #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} USING r }} list "
+                             f"#SEQUENCE-OF ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} {_AS} DETERMINED BY container USING OUTER "
+                             "} } box {< REFERENCE:r >} #Box ::= { ENCODE STRUCTURE { STRUCTURED WITH long {< r >} } WITH { list } COMPLETED BY "
+                             "PER-BASIC-UNALIGNED } load #Load ::= { ENCODE STRUCTURE { s box {< n >} } WITH PER-BASIC-UNALIGNED } o #OUTER ::= { "
+                             f"PADDING MULTIPLE OF octet ADDED BITS DECODING {how} }}", "load | o"),
+            (({"s": {"a": 1, "l": [True, False, True]}}, "0101 01 101", {"n": 5, "s": {"a": 1, "l": [True, False, True]}}),),
+            unread=(("0101 01 101 0000000 00000000", "its space of 18 bits is longer than the encoding"),)) for how in ("hard-error", "silently-ignore")),
+    # 23.3.4.2: a boolean whose longer pattern has no place there any more
+    Coded("25.2.2", dock(f"#Load ::= #Two {_ONE_OR_TWO} o #OUTER ::= {{ PADDING MULTIPLE OF bit }}", "two | o"),
+          ((True, "1"), (False, "01"))),
+    # and what #OUTER adds behind them is none of their space
+    Coded("22.4.4.3", several(f"REPETITION-SPACE {_VARIES} {_AS} DETERMINED BY container USING OUTER", size="(SIZE (2))"),
+          (([1, 3], "0001 0011"),)),
+    Coded("22.4.4.3", dock(f"#Load ::= #BITS (SIZE (3)) str #BITS ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} {_AS} "
+                           "DETERMINED BY container USING OUTER } }", "str"), ((_THIRD, "101"),)),
+    Coded("22.4.4.3", dock(f"#Load ::= #CONCATENATION {{ a #INT (0..7) }} line #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} MULTIPLE OF "
+                           f"nibble DETERMINED BY container USING OUTER VALUE-PADDING JUSTIFIED right:0 {_FREE} }}", "line"),
+          (({"a": 5}, "0101"),)),
+    Coded("22.12.4.1", several(f"REPETITION-SPACE {_VARIES} {_AS} DETERMINED BY container USING OUTER {_TURNED}", "#INT (0..7)",
+                               "(SIZE (2))"), (([1, 3], "110 100"),)),
     Coded("22.7.3.5", row("n #INT (0..7), v #Item", "#Item ::= #BITS (SIZE (2..4)) item {< REFERENCE:r >} #Item ::= { REPETITION-ENCODING "
                                                     "{ "
                           f"REPETITION-SPACE {_VARIES} USING r }} }}", "", "v item {< n >}"),
@@ -1254,8 +1450,14 @@ WHOLES = (
                                                           "MULTIPLE OF octet VALUE-PADDING JUSTIFIED right:1 POST-PADDING one UNUSED BITS "
                                                           "USING r"), "", "v item {< u >}"),
           (({"v": {"a": 5}}, "101 0000 101 1", {"u": 5, "v": {"a": 5}}),),
-          unread=(("101 0000 101", "the encoding ends within its space"), ("100 0000 101 1", "not as many as is told"),
+          unread=(("101 0000 101", "its space of 11 bits is longer than the encoding"), ("100 0000 101 1", "belong to nothing in it"),
                   ("000 0000 101 1", "0 bits are unused, where JUSTIFIED sets 1 aside"))),
+    Coded("22.8.4.2", row("u #INT (0..7), v #Item", _ONE_OR_TWO + built(
+        "#CONCATENATION", "a #Two", "ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF octet VALUE-PADDING JUSTIFIED left:0 "
+        "UNUSED BITS USING r", "{ two } COMPLETED BY PER-BASIC-UNALIGNED"), "", "v item {< u >}"),
+          (({"v": {"a": True}}, "111 1 0000000", {"u": 7, "v": {"a": True}}),
+           ({"v": {"a": False}}, "110 01 000000", {"u": 6, "v": {"a": False}})),
+          unread=(("110 1 0000000", "7 bits of its space are unused, and not as many as is told"),)),
     Coded("22.8.3.4", row("u #INT (0..7), v #Item", built("#CONCATENATION", "a #INT (0..7)", "ENCODING-SPACE SIZE self-delimiting-values "
                                                           "MULTIPLE OF octet VALUE-PADDING JUSTIFIED left:2 PRE-PADDING one UNUSED BITS "
                                                           "USING r"), "", "v item {< u >}"),
@@ -1263,7 +1465,7 @@ WHOLES = (
     Coded("23.5.3.2", row("n #INT (0..7), v #Item", built("#CONCATENATION", "a #INT (0..7)", f"ENCODING-SPACE {_VARIES} MULTIPLE OF octet "
                                                           f"USING r VALUE-PADDING JUSTIFIED left:0 {_FREE}"), "", "v item {< n >}"),
           (({"v": {"a": 5}}, "001 101 00000", {"n": 1, "v": {"a": 5}}),),
-          unread=(("010 101 00000 00000000", "its space has 2 units, where 1 hold its value"),)),
+          unread=(("010 101 00000 00000000", "its space of 16 bits is longer than the encoding"),)),
     Coded("22.8.2.2", dock("#Load ::= #CONCATENATION { a #INT (0..7) } load #CONCATENATION ::= { ENCODING-SPACE SIZE "
                            "self-delimiting-values MULTIPLE OF octet }", "load"), unwritten=(({"a": 5}, "5 bits of its space are unused, "
                            "and no VALUE-PADDING"),),
@@ -1910,6 +2112,15 @@ CONTENTS = (
           types=f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
     Coded("25.3.5", dock("o #OUTER ::= { ADDED BITS DECODING silently-ignore }", "o"), ((_HELD, "00000001 10110000", _HAS),),
           read=(("00000010 10110000 11111111", _HAS),), types=f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
+    # a decoder goes on behind the string: what it gives has no place for the signal, and the next value is none of its own
+    Coded("25.3.5 b", dock("o #OUTER ::= { ADDED BITS DECODING signal-application }", "o"),
+          (({"v": _HELD, "w": True}, "00000001 10110000 1 0000000", {"v": _HAS, "w": True}),),
+          read=(("00000010 10110000 11111111 1 0000000", {"v": _HAS, "w": True}),),
+          types=f"Load ::= SEQUENCE {{ v OCTET STRING (CONTAINING Hold), w BOOLEAN }}{_HOLD}"),
+    *(Coded("25.3.5", dock(f"o #OUTER ::= {{ ADDED BITS DECODING {added} }}", "o"), (({"v": _HELD, "w": True}, "00000001 10110000 1 0000000",
+                                                                                      {"v": _HAS, "w": True}),),
+            unread=(("00000010 10110000 11111111 1 0000000", "8 bits stand behind what it contains"),),
+            types=f"Load ::= SEQUENCE {{ v OCTET STRING (CONTAINING Hold), w BOOLEAN }}{_HOLD}") for added in ("hard-error", "next-value")),
     # 21.3: OUTER is the end of what the string contains, and not that of the message
     Coded("22.7.2.8", dock(f"{_TWO} all #SEQUENCE-OF ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE SIZE variable-with-determinant "
                            "DETERMINED BY container USING OUTER } }", "two | all"),
@@ -2055,7 +2266,7 @@ SWAPS = (
                               f"{counted('{ ENCODE STRUCTURE { STRUCTURED WITH some {< count >} } WITH PER-BASIC-UNALIGNED }')} some "
                               "{< REFERENCE:r >} #REPETITION ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
                               "MULTIPLE OF repetitions DETERMINED BY field-to-be-set USING r } }"),
-          (([], "000"), ([1, 2, 3], "011 0001 0010 0011")), (([0] * 8, "8 outside"),), (("010 0001", "truncated"),)),
+          (([], "000"), ([1, 2, 3], "011 0001 0010 0011")), (([0] * 8, "8 outside"),), (("010 0001", "its space of 8 bits is longer than the encoding"),)),
     # a constructor, with all that is in it
     Coded("22.1.3.2", swapped("#Load ::= #CONCATENATION { a #INT (0..15), b #BOOL } load #CONCATENATION ::= { REPLACE STRUCTURE WITH #Counted "
                               f"ENCODED BY counted }} {counted('{ ENCODE STRUCTURE { STRUCTURED WITH long {< count >} } WITH PER-BASIC-UNALIGNED }')} "
@@ -2332,6 +2543,318 @@ OPTIONS = (
           ((3, "011"),), ((4, "no option of 1 encodes"),), (), (("100100", 4),)),
 )  # fmt: skip
 
+#: What leads to an element behind a pointer `r`: the next octet that it can say, or the next place that is a number of
+#: nibbles behind it.
+_OCTETS = "ALIGNED TO ANY octet START-POINTER r MULTIPLE OF octet"
+_NIBBLES = "ALIGNED TO ANY bit PADDING one START-POINTER r MULTIPLE OF nibble"
+_SOME = "OPTIONAL-ENCODING #OPTIONAL"
+_SENT = "there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE USING r }"
+_SHORT = "t #TAG ::= { ENCODING-SPACE SIZE 3 }"
+_NOWHERE = "it is absent, and its pointer leads somewhere"
+
+
+def may_lead(text: str, encoded: str = "item {< n >}", tag: str = "") -> str:
+    """An optional component `v` whose own object has a pointer `n`, and whose presence `p` says."""
+    return row(
+        f"n #INT (0..255), p #BOOL, v {tag}#Item {_SOME}",
+        f"{_SENT} {text}",
+        "",
+        f"v {encoded} OPTIONAL-ENCODING there {{< p >}}",
+    )
+
+
+def two_sides(encoders: str, decoders: str) -> str:
+    """The class #Item, whose object has encoders do the one, and decoders take them to have done the other."""
+    objects = " ".join(
+        f"{name} {{< REFERENCE:r >}} #Item ::= {{ ENCODING {{ {syntax} {_FOUR} }} }}"
+        for name, syntax in (("mine", encoders), ("theirs", decoders))
+    )
+    return (
+        f"#Item ::= #INT (0..9) {objects} item {{< REFERENCE:r >}} #Item ::= {{ ENCODE-DECODE mine {{< r >}} DECODE AS IF "
+        "theirs {< r >} }"
+    )
+
+
+def kind(name: str, bit: str, lead: str = _NIBBLES) -> str:
+    """A class for a number of four bits behind the one that tells it from others, and its object, which `lead` leads to."""
+    more = "TRANSFORMS { { INT-TO-INT increment:16 } } " if bit == "1" else ""
+    return (
+        f"#{name.upper()} ::= #INT (0..15) {name} {{< REFERENCE:r >}} #{name.upper()} ::= {{ ENCODING {{ {lead} "
+        f"ENCODING-SPACE SIZE 5 {more}ENCODING positive-int {_FIRST} bits:'{bit}'B }} }} "
+    )
+
+
+def sided(name: str, bit: str, encoders: str, decoders: str) -> str:
+    """The same, which decoders take to stand where another thing leads."""
+    mine, theirs = kind(name, bit, encoders), kind(name, bit, decoders).partition(" (0..15) ")[2]
+    return (
+        f"{mine.replace(f' {name} ', f' {name}-mine ')} {name}-theirs {theirs.removeprefix(name)} {name} {{< REFERENCE:r >}} "
+        f"#{name.upper()} ::= {{ ENCODE-DECODE {name}-mine {{< r >}} DECODE AS IF {name}-theirs {{< r >}} }} "
+    )
+
+
+def behind(lead: str) -> str:
+    """The two forms of a number that a handle tells, each behind what `lead` says."""
+    forms = f"{_SMALL} {_WIDER}".replace("#INT", "{< REFERENCE:r >} #Item")
+    return f"{forms.replace('{ ENCODING-SPACE', f'{{ {lead} ENCODING-SPACE')} {_HOW}"
+
+
+def led(structure: str, syntax: str, kinds: str, first: str = "x #BOOL", more: str = "") -> str:
+    """A structure `s` of two elements, `a` and `b`, and in front of it the field `n`, which the pointers in it set. The
+    `more` is for the optionality of `a`."""
+    may = _SOME if more else ""
+    return dock(
+        f"#Load ::= #CONCATENATION {{ n #INT (0..255), {first}, s #Box }} #Box ::= {structure} {{ a #A {may}, b #B }} {kinds} "
+        f"how {structure} ::= {{ {syntax} }} box {{< REFERENCE:r >}} #Box ::= {{ ENCODE STRUCTURE {{ a a {{< r >}} {more}, "
+        "b b {< r >} STRUCTURED WITH how } WITH PER-BASIC-UNALIGNED } load #Load ::= { ENCODE STRUCTURE { s box {< n >} } WITH "
+        "PER-BASIC-UNALIGNED }",
+        "load",
+    )
+
+
+def either(kinds: str, first: str = "x #BOOL") -> str:
+    """Two alternatives that a handle tells."""
+    return led("#ALTERNATIVES", 'ALTERNATIVE DETERMINED BY handle HANDLE "kind"', kinds, first)
+
+
+def far(first: str, value: dict, how: str, bits: str, told: dict, field: str = "") -> Coded:
+    """Four bits for 9 behind `first`, of which `how` says in the field `n` where they begin. As long as that has no
+    bits of its own, they seem to begin earlier. `field` is for the encoding of what is `told`."""
+    text, _, encoded = field.partition(" | ")
+    text = row(
+        f"{first}, v #Item", f"{pointed(how)} {text}", "", f"{encoded or ''}v item {{< n >}}"
+    )
+    return Coded("22.3.3.2", text, (({**value, "v": 9}, bits, {**value, **told, "v": 9}),))
+
+
+def said(transforms: str) -> str:
+    return f"ENCODER-TRANSFORMS {{ {transforms} }}"
+
+
+#: The classes of a field that has no value under 2, and an encoding of it in four bits.
+_FROM_2 = f"#Num ::= #INT (2..9) num #Num ::= {{ ENCODING {{ {_FOUR} }} }}"
+_IN_NIBBLES = "START-POINTER r MULTIPLE OF nibble"
+#: The transforms of a pointer that say 12 for nine units, and 1 for ten.
+_NOT_9 = said("{ INT-TO-INT mapping:{ { source { 9 }, result 12 }, { source { 10 }, result 1 } } }")
+
+#: The class #Box, in whose space a second number is at an octet, and its object, whose constructor has `long`.
+_AT_AN_OCTET = (
+    "#Box ::= #CONCATENATION {{ a #INT (0..15), b #Next }} #Next ::= #INT (0..{0}) next #Next ::= {{ ENCODING {{ ALIGNED TO octet "
+    "ENCODING-SPACE SIZE {1} ENCODING positive-int }} }} box {{< REFERENCE:r >}} #Box ::= {{ ENCODE STRUCTURE {{ b next "
+    "STRUCTURED WITH long {{< r >}} }} WITH PER-BASIC-UNALIGNED }}"
+)
+
+POINTERS = (
+    # 22.3.3.1: the pointer to an optional component that is absent is zero, whatever tells that, and whose object has it
+    *(Coded("22.3.3.1", may_lead(*how), (({"v": 9}, f"00000010 1 {bits}", {"n": 2, "p": True, "v": 9}), ({}, "00000000 0", {"n": 0, "p": False})),
+            (({"n": 7}, "the value given is 7, and what it tells is 0"),), (("00000111 0 0000000", _NOWHERE),))
+      for bits, *how in (
+          ("0000000 1001", pointed(_OCTETS)),
+          ("101 0000 1001", f"{pointed(_OCTETS)} {_SHORT}", "[t] item {< n >}", "[#TAG(5)] "),
+          ("0000000 101 1001", f"{item(f'ENCODING {{ {_FOUR} }}')} t {{< REFERENCE:r >}} #TAG ::= {{ {_OCTETS} ENCODING-SPACE SIZE 3 }}",
+           "[t {< n >}] item", "[#TAG(5)] "),
+          ("0000000 1001", f"#Item ::= #INT (0..9) #Four ::= #INT (0..9) four {{< REFERENCE:r >}} #Four ::= {{ ENCODING {{ {_OCTETS} {_FOUR} }} }} "
+                           "item {< REFERENCE:r >} #Item ::= { USE #Four MAPPING ORDERED VALUES WITH four {< r >} }"),
+          ("0000000 1001", two_sides(_OCTETS, _OCTETS)),
+      )),
+    *(Coded("22.3.3.1", may_lead(text), (({"v": value}, "00000010 1 0000000 1001", {"n": 2, "p": True, "v": value}), ({}, "00000000 0", {"n": 0, "p": False})),
+            unread=(("00000111 0 0000000", _NOWHERE),))
+      for value, text in (
+          (BitString(b"\x90", 4), f"#Item ::= #BITS (SIZE (4)) item {{< REFERENCE:r >}} #Item ::= {{ {_OCTETS} REPETITION-ENCODING {{ REPETITION-SPACE "
+                                  f"SIZE self-delimiting-values {_AS} }} }}"),
+          ({"a": 9}, built("#CONCATENATION", "a #INT (0..15)", f"{_OCTETS} ENCODING-SPACE")),
+      )),
+    Coded("22.3.3.1", dock(f"item {{< REFERENCE:r >}} #V ::= {{ ENCODING {{ ALIGNED TO ANY bit START-POINTER r MULTIPLE OF octet {_FOUR} }} }} load #Load "
+                           "::= { ENCODE STRUCTURE { v item {< n >} OPTIONAL-ENCODING USE-SET } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"n": 1, "v": 9}, "1 00000001 1001"), ({"n": 0}, "0 00000000")), (({"n": 7}, "the value given is 7, and what it tells is 0"),),
+          (("0 00000111 0000000", _NOWHERE),), types="V ::= INTEGER (0..15) Load ::= SEQUENCE { n INTEGER (0..255), v V OPTIONAL }"),
+    Coded("22.3.3.1", dock("text {< REFERENCE:r >} #OCTET-STRING ::= { ALIGNED TO ANY bit START-POINTER r MULTIPLE OF octet REPETITION-ENCODING { "
+                           "REPETITION-SPACE SIZE 1 MULTIPLE OF octet } } load #Load ::= { ENCODE STRUCTURE { v text {< n >} OPTIONAL-ENCODING USE-SET } "
+                           "WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"n": 1, "v": Contained(True)}, "1 00000001 10000000", {"n": 1, "v": b"\x01\x01\xff"}), ({"n": 0}, "0 00000000")),
+          unread=(("0 00000111 0000000", _NOWHERE),), types="Load ::= SEQUENCE { n INTEGER (0..255), v OCTET STRING (CONTAINING BOOLEAN) OPTIONAL }"),
+    # where the field is absent as well, nothing has to say it; the object for an optionality asks its pointer in any case
+    Coded("22.3.3.1", row(f"p #BOOL, q #BOOL, n #INT (0..255) {_SOME}, v #Item {_SOME}", f"{pointed(_NIBBLES)} {_SENT}", "",
+                          "n USE-SET OPTIONAL-ENCODING there {< p >}, v item {< n >} OPTIONAL-ENCODING there {< q >}"),
+          (({}, "0 0", {"p": False, "q": False}), ({"n": 2, "v": 9}, "1 1 00000010 1001", {"p": True, "q": True, "n": 2, "v": 9}),
+           ({"n": 0}, "1 0 00000000", {"p": True, "q": False, "n": 0})),
+          (({"v": 9}, "what tells it does not stand before it"), ({"n": 5}, "the value given is 5, and what it tells is 0")),
+          (("1 0 00000111 000000", _NOWHERE), ("0 1 1001 00", "what tells it does not stand before it"))),
+    Coded("22.5.2.5", row(f"p #BOOL, n #INT (0..255) {_SOME}, v #INT (0..9) {_SOME}", f"{_SENT} led {{< REFERENCE:r >}} #OPTIONAL ::= {{ {_IN_NIBBLES} "
+                          "PRESENCE DETERMINED BY pointer }", "", "n USE-SET OPTIONAL-ENCODING there {< p >}, v USE-SET OPTIONAL-ENCODING led {< n >}"),
+          (({"n": 2, "v": 9}, "1 00000010 1001", {"p": True, "n": 2, "v": 9}), ({"n": 0}, "1 00000000", {"p": True, "n": 0})),
+          (({}, "what tells it does not stand before it"),), (("0 0000000", "what tells it does not stand before it"),)),
+    # 17.6: on each side what its own object has
+    Coded("17.6.4", may_lead(two_sides(_OCTETS, "ALIGNED TO NEXT octet")),
+          (({"v": 9}, "00000010 1 0000000 1001", {"n": 2, "p": True, "v": 9}), ({}, "00000000 0", {"n": 0, "p": False})),
+          read=(("00000111 0", {"n": 7, "p": False}),)),
+    Coded("17.6.4", may_lead(two_sides("ALIGNED TO NEXT octet", _OCTETS)),
+          (({"n": 2, "v": 9}, "00000010 1 0000000 1001", {"n": 2, "p": True, "v": 9}), ({"n": 0}, "00000000 0", {"n": 0, "p": False})),
+          (({}, "no value is given for it, and nothing sets it"),), (("00000111 0 0000000", _NOWHERE),)),
+    # 17.5.12, 17.5.18: a component begins with its tag, behind what that is aligned by, and so the units count from there
+    *(Coded("17.5.18", row(f"{first}p [#TAG(1)] #Num, v #Item", f"#Num ::= #INT (0..15) num #Num ::= {{ ENCODING {{ {lead}{_FOUR} }} }} t #TAG ::= {{ {tag} }} "
+                           f"{pointed(_IN_NIBBLES)}", "t", f"p {by}, v item {{< p >}}"),
+            (({**({"b": True} if first else {}), "v": 9}, bits, {**({"b": True} if first else {}), "p": 2, "v": 9}),),
+            unread=((bits.replace("0010", "0001"), "leads backwards"),))
+      for first, lead, tag, by, bits in (
+          ("", "", "ENCODING-SPACE SIZE 4", "USE-SET", "0001 0010 1001 0000"), ("", "", "ENCODING-SPACE SIZE 4", "[t] num", "0001 0010 1001 0000"),
+          ("", "", "ENCODING-SPACE SIZE 4", "[t] USE-SET", "0001 0010 1001 0000"),
+          ("b #BOOL, ", "", "ALIGNED TO nibble ENCODING-SPACE SIZE 4", "[t] num", "1 000 0001 0010 1001"),
+          ("", "ALIGNED TO nibble ", "ENCODING-SPACE SIZE 3", "[t] num", "001 0 0010 1001 0000"),
+      )),
+    # 22.3.3.2: a pointer that its field cannot say is wrong only where it is so once all fields have their bits
+    far("n #INT (0..15), a #BOOL", {"a": True}, f"ALIGNED TO ANY bit START-POINTER r {said('{ INT-TO-INT divide:4 }')}", "0010 1 000 1001", {"n": 2}),
+    *(far("n #INT (0..15), a #INT (0..15)", {"a": 1}, f"{how} {said(f'{{ INT-TO-INT {by} }}')}", bits, {"n": n}) for how, by, bits, n in (
+        ("ALIGNED TO ANY octet START-POINTER r", "divide:4", "0010 0001 1001", 2), ("START-POINTER r", "divide:8", "0001 0001 1001", 1),
+        ("ALIGNED TO ANY nibble START-POINTER r", "divide:8", "0001 0001 1001", 1), (_IN_NIBBLES, "decrement:2", "0000 0001 1001", 0),
+        (f"ALIGNED TO ANY nibble {_IN_NIBBLES}", "decrement:3", "0000 0001 0000 1001", 0),
+    )),
+    far("n #INT (0..15), a #INT (0..7)", {"a": 1}, f"ALIGNED TO ANY 6 START-POINTER r MULTIPLE OF 4 {said('{ INT-TO-INT decrement:19 }')}",
+        "0010 001 " + "0" * 77 + " 1001", {"n": 2}),
+    far("n #Num, a #INT (0..4294967295)", {"a": 1}, f"ALIGNED TO ANY nibble {_IN_NIBBLES} {_NOT_9}", f"001 0 {1:032b} 0000 1001", {"n": 1},
+        f"#Num ::= #INT (0..15) num #Num ::= {{ ENCODING {{ {_FOUR} VALUE-PADDING JUSTIFIED right:1 {_FREE} }} }} | n num, "),
+    *(far("n #BOOL, a #INT (0..127)", {"a": 1}, f"{_IN_NIBBLES} {said('{ INT-TO-BOOL TRUE-IS { 2 } FALSE-IS { 3 } }')}", "1 0000001 1001", {"n": True}, field)
+      for field in ("", "flag #BOOL ::= { ENCODING-SPACE SIZE 1 } | n flag, ")),
+    # whatever encodes the field
+    *(far(f"n {tag}#Num, a #INT (0..{high})", {"a": 1}, _IN_NIBBLES, bits, {"n": n}, f"{text} | n {by}, ") for tag, high, bits, n, text, by in (
+        ("", 31, "000 00001 1001", 2, _FROM_2, "USE-SET"), ("", 15, "0010 0001 1001", 2, _FROM_2, "num"),
+        ("[#TAG(1)] ", 15, "0001 0011 0001 1001", 3, f"{_FROM_2} t #TAG ::= {{ ENCODING-SPACE SIZE 4 }}", "[t] num"),
+        ("", 15, "0010 0001 1001", 2, f"{_FROM_2} both #Num ::= {{ ENCODE-DECODE num DECODE AS IF num }}", "both"),
+        ("", 15, "0000 0001 1001", 2, f"#Num ::= #INT (2..9) #Less ::= #INT (0..7) less #Less ::= {{ ENCODING {{ {_FOUR} }} }} num #Num ::= {{ USE #Less "
+                                      "MAPPING TRANSFORMS { { INT-TO-INT decrement:2 } } WITH less }", "num"),
+        ("", 7, "10 000 001 1001", 2, f"#Num ::= #INT (2..9) {_SWAPS.partition('marked-by')[0]} num #Num ::= {{ ENCODING {{ {_MARKED} }} }}", "num"),
+        ("", 7, "10 000 001 1001", 2, f"#Num ::= #INT (2..9) {_SWAPS.partition('marked-by')[0]} two {{< #E >}} #Marked {{< #E >}} ::= {{ ENCODE-DECODE marked "
+                                      f"{{< #E >}} DECODE AS IF marked {{< #E >}} }} num #Num ::= {{ ENCODING {{ {_MARKED.replace('BY marked', 'BY two')} }} }}", "num"),
+        ("", 15, "0111 001 0 0001 1001", 3, "#Num ::= #INT (2..9) #Marked {< #E >} ::= #CONCATENATION { in #CONCATENATION { size #INT (0..15), held #E }, end #PAD } "
+                                            "end {< REFERENCE:r >} #PAD ::= { START-POINTER r ENCODING-SPACE SIZE 1 PAD-PATTERN bits:'0'B } marked {< #E >} #Marked {< #E "
+                                            ">} ::= { ENCODE STRUCTURE { end end {< in.size >} } WITH PER-BASIC-UNALIGNED } num #Num ::= { ENCODING { "
+                                            f"{_MARKED} }} }}", "num"),
+        *(("", high, bits, 2, "#Num ::= #INT (2..9) #Marked {< #E >} ::= #CONCATENATION { held #E } #Other ::= " f"{other} marked {{< #E >}} #Marked {{< #E >}} ::= {{ "
+           f"USE #Other MAPPING {by} WITH Pads }} num #Num ::= {{ ENCODING {{ {_MARKED} }} }} x #PAD ::= {{ ENCODING-SPACE SIZE 1 PAD-PATTERN bits:'1'B }} Pads "
+           "#ENCODINGS ::= { x } COMPLETED BY PER-BASIC-UNALIGNED", "num")
+          for high, bits, other, by in ((7, "1 0010 001 1001", "#CONCATENATION { x #PAD, held #INT (0..15) }", "FIELDS"),
+                                        (31, "000 00001 1001", "#INT (0..7)", "ORDERED VALUES"))),
+        ("", 15, "00000010 00000001 00000111 0001 1001", 7, "#Num ::= #INTEGER (2..9) num #Num ::= { ENCODE WITH DER }", "num"),
+        ("", 31, "010 00001 1001", 2, f"#Num ::= #INT (2..9) {_FORMS} num #Num ::= {{ OPTIONS {{ small, wide }} WITH how }}", "num"),
+    )),
+    far("n #Num, a #INT (0..67108863)", {"a": 1}, _NIBBLES, f"1 01000 {1:026b} 1001", {"n": 8}, f"#Num ::= #INT (2..9) {_FORMS} num #Num ::= {{ OPTIONS {{ small, "
+        "wide } WITH how } | n num, "),
+    far("k #INT (0..7), n #Text, a #INT (0..63)", {"a": 1}, f"{_IN_NIBBLES} {said('{ INT-TO-BITS AS positive-int }')}", "010 10 000001 1001",
+        {"k": 2, "n": BitString(b"\x80", 6)}, "#Text ::= #BITS (SIZE (2..4)) text {< REFERENCE:r >} #Text ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE "
+        "variable-with-determinant MULTIPLE OF repetitions USING r } } | n text {< k >}, "),
+    # and one that has no bits for a zero, which is what it would say at first
+    *(far("k #INT (0..7), n #Num", {}, lead, "001 1 1001", {"k": 1, "n": 1}, "#Num ::= #INT (0..2) num {< REFERENCE:r >} #Num ::= { USE #Text MAPPING TO BITS "
+          "{ 0 TO ''B, 1 TO '1'B, 2 TO '01'B } WITH text {< r >} } #Text ::= #BITS text {< REFERENCE:r >} #Text ::= { REPETITION-ENCODING { REPETITION-SPACE "
+          "SIZE variable-with-determinant MULTIPLE OF repetitions USING r } } | n num {< k >}, ") for lead in ("START-POINTER r", "ALIGNED TO ANY bit START-POINTER r")),
+    # and a length that is another one while the field before it has no bits: 3 nibbles then, 16 bits
+    Coded("22.4.3.7", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box }} {_AT_AN_OCTET.format(15, 4)} long {{< REFERENCE:r >}} #CONCATENATION ::= {{ "
+                           f"ENCODING-SPACE {_VARIES} MULTIPLE OF nibble USING r {said('{ INT-TO-INT mapping:{ { source { 2 }, result 7 } } }')} }} load #Load "
+                           "::= { ENCODE STRUCTURE { s box {< n >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"s": {"a": 1, "b": 9}}, "0111 0001 1001", {"n": 7, "s": {"a": 1, "b": 9}}),)),
+    Coded("22.4.3.7", dock(f"#Load ::= #CONCATENATION {{ n #Num, s #Box }} {_AT_AN_OCTET.format(255, 8)} #Num ::= #INT (0..255) num #Num ::= {{ ENCODING {{ {_FOUR} "
+                           f"}} }} long {{< REFERENCE:r >}} #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} USING r }} load #Load ::= {{ ENCODE STRUCTURE {{ n "
+                           "num, s box {< n >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"s": {"a": 1, "b": 9}}, "1100 0001 00001001", {"n": 12, "s": {"a": 1, "b": 9}}),)),
+    # 22.9.1.5, 22.2.4.2: the bits of a handle count from where the pointer leads, whatever stands before
+    Coded("22.9.1.5", either(kind("a", "0") + kind("b", "1")),
+          (({"x": True, "s": ("a", 9)}, "00000011 1 111 01001", {"n": 3, "x": True, "s": ("a", 9)}),
+           ({"x": True, "s": ("b", 9)}, "00000011 1 111 11001", {"n": 3, "x": True, "s": ("b", 9)})),
+          unread=(("00000010 1 111 01001 0000000", "no handle tells its alternative"), ("00000000 1 111 01001 0000000", "no handle tells its alternative"),
+                  ("00000110 1 111 01001 0000000", "no handle tells its alternative")),
+          read=(("00000100 1 0000000 01001", {"n": 4, "x": True, "s": ("a", 9)}),)),
+    # and one that stands there for the reader of another alternative is taken for that
+    Coded("22.9.1.5", either(kind("a", "0", _NIBBLES.replace("one", "zero")) + kind("b", "1", "")),
+          (({"x": True, "s": ("a", 9)}, "00000011 1 000 01001", {"n": 3, "x": True, "s": ("a", 9)}),)),
+    Coded("22.9.1.5", either(kind("a", "0") + kind("b", "1", "")), unwritten=(({"x": True, "s": ("a", 9)}, "more than one handle tells its alternative"),),
+          unread=(("00000011 1 111 01001 0000000", "more than one handle tells its alternative"),)),
+    Coded("17.6.4", either(sided("a", "0", _NIBBLES, "") + kind("b", "1", "")),
+          unwritten=(({"x": True, "s": ("a", 9)}, "more than one handle tells its alternative"),)),
+    Coded("22.9.1.5", either(kind("a", "0", f"{_IN_NIBBLES} {said('{ INT-TO-INT multiply:3 }')}") + kind("b", "1"), "x #INT (0..15)"),
+          (({"x": 5, "s": ("a", 9)}, "00001001 0101 01001", {"n": 9, "x": 5, "s": ("a", 9)}), ({"x": 5, "s": ("b", 9)}, "00000011 0101 11001",
+              {"n": 3, "x": 5, "s": ("b", 9)})), read=(("00000111 0101 0000000000000000 11001", {"n": 7, "x": 5, "s": ("b", 9)}),)),
+    Coded("22.9.1.5", led("#CONCATENATION", "ENCODING-SPACE", f"{kind('a', '0')} {kind('b', '1', '')} there #OPTIONAL ::= {_BY_KIND}",
+                          more="OPTIONAL-ENCODING there"),
+          (({"x": True, "s": {"a": 9, "b": 3}}, "00000011 1 111 01001 10011", {"n": 3, "x": True, "s": {"a": 9, "b": 3}}),
+           ({"x": True, "s": {"b": 3}}, "00000000 1 10011", {"n": 0, "x": True, "s": {"b": 3}})), unread=(("00000011 1 10011 00", _NOWHERE),)),
+    Coded("22.9.1.5", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..255), x #BOOL, l #List, b #B }} #List ::= #REPETITION {{ i #A }} {kind('a', '0')} "
+                           f"{kind('b', '1', '')} {_MORE} list {{< REFERENCE:r >}} #List ::= {{ ENCODE STRUCTURE {{ i a {{< r >}} STRUCTURED WITH more }} "
+                           "WITH PER-BASIC-UNALIGNED } load #Load ::= { ENCODE STRUCTURE { l list {< n >}, b b {< n >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"x": True, "l": [9], "b": 3}, "00000011 1 111 01001 10011", {"n": 3, "x": True, "l": [9], "b": 3}),),
+          (({"x": True, "l": [], "b": 3}, "nothing sets it"), ({"x": True, "l": [9, 9], "b": 3}, "one field is set to 3 and to 5"))),
+    # in any order, what begins first comes first
+    Coded("22.10.4.3", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..255), m #INT (0..255), x #BOOL, s #Box }} #Box ::= #CONCATENATION {{ a #A {_SOME}, b #B }} "
+                            f"{kind('a', '0')} {kind('b', '1')} there #OPTIONAL ::= {_BY_KIND} {_MIXED} box {{< REFERENCE:r, REFERENCE:q >}} #Box ::= {{ ENCODE "
+                            "STRUCTURE { a a {< r >} OPTIONAL-ENCODING there, b b {< q >} STRUCTURED WITH mix } WITH PER-BASIC-UNALIGNED } load #Load ::= { "
+                            "ENCODE STRUCTURE { s box {< n, m >} } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"x": True, "s": {"a": 9, "b": 3}}, "00000101 00000101 1 111 01001 111 10011", {"n": 5, "m": 5, "x": True, "s": {"a": 9, "b": 3}}),
+           ({"x": True, "s": {"b": 3}}, "00000000 00000011 1 111 10011", {"n": 0, "m": 3, "x": True, "s": {"b": 3}})),
+          unread=(("00001001 00000011 1 111 10011 0000000", _NOWHERE),),
+          read=(("00000111 00000011 1 111 10011 111 01001", {"n": 7, "m": 3, "x": True, "s": {"a": 9, "b": 3}}),)),
+    # the options of an encoder
+    Coded("17.7.3", may_lead(f"#Item ::= #INT (0..31) {behind(_NIBBLES)} item {{< REFERENCE:r >}} #Item ::= {{ OPTIONS {{ small {{< r >}}, wide {{< r >}} }} WITH "
+                             "how }"),
+          (({"v": 2}, "00000011 1 111 010", {"n": 3, "p": True, "v": 2}), ({"v": 9}, "00000011 1 111 101001", {"n": 3, "p": True, "v": 9}),
+           ({}, "00000000 0", {"n": 0, "p": False})), unread=(("00000111 0 0000000", _NOWHERE),)),
+    Coded("17.7.3", may_lead(f"#Item ::= #INT (0..31) {_FORMS.replace('how #ALTERNATIVES ::= {', f'how {{< REFERENCE:r >}} #ALTERNATIVES ::= {{ {_NIBBLES}')} "
+                             "item {< REFERENCE:r >} #Item ::= { OPTIONS { small, wide } WITH how {< r >} }"),
+          (({"v": 2}, "00000011 1 111 010", {"n": 3, "p": True, "v": 2}), ({"v": 9}, "00000011 1 111 101001", {"n": 3, "p": True, "v": 9}),
+           ({}, "00000000 0", {"n": 0, "p": False})), unread=(("00000111 0 0000000", _NOWHERE),)),
+    Coded("17.7.3", may_lead(f"#Item ::= #INT (0..31) {behind(_NIBBLES)} {_WIDER.replace('wide #INT', 'near #Item')} item {{< REFERENCE:r >}} #Item ::= {{ OPTIONS "
+                             "{ small {< r >}, near } WITH how }"),
+          unwritten=(({"v": 2}, "more than one handle tells which option"),), unread=(("00000011 1 111 010 0", "more than one handle tells which option"),)),
+)  # fmt: skip
+
+
+class Sided(NamedTuple):
+    """What an encoder writes, and what a decoder that takes it for something else has of it: a value and its bits, or a
+    refusal."""
+
+    clause: str
+    text: str
+    value: object
+    bits: str
+    read: object
+
+
+SIDED = (
+    # 17.6.4: an encoder that reads what it wrote does so by its own object
+    Sided("17.6.4", either(sided("a", "0", _NIBBLES.replace("one", "zero"), "") + kind("b", "1", "")), {"x": True, "s": ("a", 9)},
+          "00000011 1 000 01001 0000000", ({"n": 3, "x": True, "s": ("a", 1)}, 16)),
+    Sided("17.6.4", either(sided("a", "0", _NIBBLES, "") + sided("b", "1", _NIBBLES, "")), {"x": True, "s": ("a", 9)},
+          "00000011 1 111 01001 0000000", ({"n": 3, "x": True, "s": ("b", 13)}, 16)),
+    Sided("17.6.4", led("#CONCATENATION", "ENCODING-SPACE", f"{sided('a', '0', '', _NIBBLES)} {kind('b', '1', '')} there #OPTIONAL ::= {_BY_KIND}",
+                        more="OPTIONAL-ENCODING there"), {"n": 7, "x": True, "s": {"b": 3}}, "00000111 1 10011 00", _NOWHERE),
+)  # fmt: skip
+
+
+#: Objects for #Item: four bits, bits up to the end of the encoding, and a structure that may have none.
+_ITEMS = {
+    "four": f"item #Item ::= {{ ENCODING {{ {_FOUR} }} }}",
+    "more": f"item #Item ::= {{ ENCODING {{ {_TO_THE_END.replace(' r', ' OUTER')} ENCODING positive-int }} }}",
+    "some": f"item #Item ::= {{ ENCODE STRUCTURE {{ p USE-SET OPTIONAL-ENCODING there STRUCTURED WITH line }} WITH "
+    f"PER-BASIC-UNALIGNED }} {_LINE} there #OPTIONAL ::= {{ PRESENCE DETERMINED BY container USING OUTER }}",
+}
+
+
+def by_parts(item: str, types: str) -> tuple[str, str]:
+    """The type #Load, which PER's own objects encode but for the values of `Item` in it."""
+    many = "SEQUENCE { p BOOLEAN OPTIONAL }" if item == "some" else "INTEGER (0..15)"
+    return dock(_ITEMS[item], "item"), f"Load ::= {types} Item ::= {many}"
+
+
+#: X.691 11.5.7, 20.5 and 23.5: how many bits PER's constructors have for each value, None where they differ, and whether
+#: a value can have none because something in it is optional and absent (X.692 22.10.2.7).
+SIZED = (
+    ("four", "CHOICE { x Item }", 4, False), ("four", "CHOICE { x Item, y Item }", 5, False), ("four", "CHOICE { x Item, y Item, z Item }", 6, False),
+    ("four", "CHOICE { x Item, ... }", None, False), ("more", "CHOICE { x Item }", None, False), ("some", "CHOICE { x Item }", None, True),
+    ("some", "CHOICE { x Item, y Item }", None, False), ("some", "CHOICE { x Item, ... }", None, False),
+    ("four", "SEQUENCE (SIZE (2)) OF Item", 8, False), ("four", "SEQUENCE (SIZE (2, ...)) OF Item", None, False),
+    ("four", "SEQUENCE (SIZE (1..2)) OF Item", None, False), ("four", "SEQUENCE (SIZE (0)) OF Item", 0, False),
+    ("four", "SEQUENCE (SIZE (65535)) OF Item", 262140, False), ("four", "SEQUENCE (SIZE (65536)) OF Item", None, False),
+    ("some", "SEQUENCE (SIZE (2)) OF Item", None, True), ("some", "SEQUENCE (SIZE (0)) OF Item", None, False),
+    ("four", "SEQUENCE { a Item, b Item }", 8, False), ("four", "SEQUENCE { a Item, b Item OPTIONAL }", None, False),
+)  # fmt: skip
+
 UNPLANNED = (
     # 13.2: no object, or none that ends
     Unplanned("13.2.10.8", plain("#CONCATENATION { p #PAD } n #NUL ::= { ENCODING-SPACE }"), "#Load.p: "),
@@ -2397,8 +2920,10 @@ UNPLANNED = (
     Unplanned("23.14.2.6", several(f"REPETITION-SPACE SIZE self-delimiting-values {_AS}"), "nothing tells how many elements"),
     Unplanned("21.4", several(f"REPETITION-SPACE SIZE 2 MULTIPLE OF octet VALUE-PADDING JUSTIFIED left:0 {_FREE}"),
               "its unused bits have to be told"),
-    Unplanned("22.12.4", several(f"REPETITION-SPACE SIZE self-delimiting-values {_AS} BIT-REVERSAL reverse-bits-in-units",
-                                 size="(SIZE (2))"), "its bits are turned over, and its end is told by what stands in them"),
+    Unplanned("22.12.4", several(f"REPETITION-SPACE SIZE self-delimiting-values {_AS} {_TURNED}", "#Two", "(SIZE (2))", _ONE_OR_TWO,
+                                 "two"), "its bits are turned over, and its end is told by what stands in them"),
+    Unplanned("22.12.4", several(f"ALIGNED TO octet REPETITION-SPACE SIZE self-delimiting-values {_AS} ALIGNMENT aligned "
+                                 f"{_TURNED}", size="(SIZE (2))"), "its end is told by what stands in them"),
     # 22.6, 22.10: orders
     Unplanned("22.10.2.5", dock("#Load ::= #CONCATENATION { a [#TAG(1)] #BOOL, b [#TAG(1)] #BOOL } line #CONCATENATION ::= { "
                                 "ENCODING-SPACE CONCATENATION ORDER tag }", "line"), "two tags have one number"),
@@ -2406,7 +2931,25 @@ UNPLANNED = (
                                 "ENCODING-SPACE CONCATENATION ORDER tag }", "line"), "does not start with a tag"),
     Unplanned("22.10.2.7", dock(f"#Load ::= #CONCATENATION {{ a #BOOL {_MAY} }} #There ::= #OPTIONAL line #CONCATENATION ::= {{ "
                                 "ALIGNED TO octet ENCODING-SPACE } there #There ::= { PRESENCE DETERMINED BY container USING OUTER }",
-                                "line | there"), "none of its components is always there"),
+                                "line | there"), "nothing that has some is always there"),
+    # and through the components of its components, however deep they are and wherever one may be absent
+    *(Unplanned("22.10.2.7", lined_up(parts, more, *names),
+                "o is aligned, and it can have no bits, as nothing that has some is always there")
+      for parts, more, *names in (
+          ("i #May", ""), ("n #NUL, i #May", ""), (f"i #Inner, j #May {_MAY}", "#Inner ::= #CONCATENATION { i #May, n #NUL }"),
+          ("l #REPETITION { #May } (SIZE (1..2))", "list #REPETITION ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE 2 MULTIPLE OF "
+           "repetitions } }", "list"),
+          ("l #SEQUENCE-OF { #May } (SIZE (2))", ""), ("c #CHOICE { i #May }", ""),
+          ("i #In0", " ".join(f"#In{i} ::= #CONCATENATION {{ i #In{i + 1} }}" for i in range(1100)) +
+           f" #In1100 ::= #CONCATENATION {{ x #BOOL {_MAY} }}"),
+      )),
+    Unplanned("22.10.2.7", row("n #INT (0..1), a #BOOL, v #Item", "#Item ::= #SEQUENCE { c #Either } #Either ::= #ALTERNATIVES { b #BOOL, "
+                               f"i #May }} #May ::= #CONCATENATION {{ x #BOOL {_MAY} }} #There ::= #OPTIONAL there #There ::= {{ PRESENCE "
+                               "DETERMINED BY container USING OUTER } al #SEQUENCE ::= { ALIGNED TO octet ENCODING-SPACE } pick {< "
+                               "REFERENCE:r >} #ALTERNATIVES ::= { ALTERNATIVE USING r } either {< REFERENCE:r >} #Either ::= { ENCODE "
+                               "STRUCTURE { STRUCTURED WITH pick {< r >} } WITH { line | there } COMPLETED BY PER-BASIC-UNALIGNED } item {< "
+                               "REFERENCE:r >} #Item ::= { ENCODE STRUCTURE { c either {< r >} STRUCTURED WITH al } WITH "
+                               "PER-BASIC-UNALIGNED }", "there", "v item {< n >}"), "nothing that has some is always there"),
     Unplanned("18.2.3", plain("#CHOICE { a #A, b #NULL } #A ::= #CHOICE { c #BOOLEAN }"), "have not each one of its own"),
     Unplanned("18.2.3", plain("#CONCATENATION { a [#TAG(7)] #Two }", " COMPLETED BY DER"), "for more than the number of the tag #TAG(7)",
               "Two ::= BOOLEAN"),
@@ -2519,6 +3062,16 @@ UNPLANNED = (
               "meet the condition of no encoding of the list"),
     *(Unplanned(clause, by_size(cls, "(SIZE (1..3))", first), "meet the condition of no encoding of the list")
       for clause, cls, first in (("23.2.4.3", "#BITS", ""), ("23.4.4.3", "#CHARS", f"TRANSFORMS {{ {_CHAR} }}"), ("23.9.4.3", "#OCTETS", ""))),
+    # 23.3, 23.8: a pattern that does not fit into its space, or leaves bits of it that nothing says anything of
+    *(Unplanned(clause, one(cls, f"ENCODING-SPACE {syntax}"), said) for clause, cls, syntax, said in (
+        ("23.3.2.7", "#BOOL", "SIZE 3", "2 bits of its space are unused"), ("23.3.2.7", "#BOOL", "SIZE 2 TRUE-PATTERN bits:'10'B", "1 bits of its space are unused"),
+        ("23.3.2.7", "#BOOL", "SIZE 2 FALSE-PATTERN bits:'10'B", "1 bits of its space are unused"),
+        ("23.3.2.7", "#BOOL", "SIZE fixed-to-max FALSE-PATTERN bits:'10'B", "1 bits of its space are unused"),
+        ("23.3.2.7", "#BOOL", f"{_VARIES} MULTIPLE OF nibble DETERMINED BY container USING OUTER", "3 bits of its space are unused"),
+        ("23.8.2.3", "#NUL", "SIZE 2 NULL-PATTERN bits:'101'B", "3 bits do not fit into its space of 2"),
+        ("23.8.2.3", "#NUL", f"SIZE 4 NULL-PATTERN bits:'101'B VALUE-PADDING JUSTIFIED left:2 {_FREE}", "5 bits do not fit into its space of 4"),
+        ("23.8.2.4", "#NUL", "SIZE 4 NULL-PATTERN bits:'101'B", "1 bits of its space are unused"),
+        ("23.8.2.4", "#NUL", f"{_VARIES} MULTIPLE OF nibble DETERMINED BY container USING OUTER NULL-PATTERN bits:'101'B", "1 bits of its space are unused"))),
     Unplanned("23.15.3", dock("#Load ::= [#TAG] #BOOL t #TAG ::= { ENCODING-SPACE SIZE 4 }", "t"), "has no number to encode"),
     Unplanned("22.9.1.9", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..7), v #ALTERNATIVES {{ a [#TAG(2)] #BOOL }} }} t {{< REFERENCE:r "
                                f">}} #TAG ::= {{ ENCODING-SPACE {_VARIES} USING r EXHIBITS "
@@ -2534,6 +3087,12 @@ UNPLANNED = (
                          "Second } } First #ENCODINGS ::= { a } Second #ENCODINGS ::= { wide } wide #A ::= { ENCODING { ENCODING-SPACE "
                          "SIZE 16 ENCODING positive-int } } how #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle HANDLE \"kind\" }",
                          "either | b | how"), "#Load.a does not exhibit the handle 'kind'"),
+    Unplanned("17.6.5", dock(f"#Load ::= #ALTERNATIVES {{ a #A, b #B }} {_KINDS} either #A ::= {{ ENCODE-DECODE wide DECODE AS IF a }} wide #A ::= {{ ENCODING {{ "
+                             "ENCODING-SPACE SIZE 16 ENCODING positive-int } } how #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle HANDLE \"kind\" }",
+                             "either | b | how"), "#Load.a does not exhibit the handle 'kind'"),
+    Unplanned("17.6.5", dock(f"#Load ::= #ALTERNATIVES {{ a #A, b #B }} {_KINDS} either #A ::= {{ ENCODE-DECODE a DECODE AS IF wide }} wide #A ::= {{ ENCODING {{ "
+                             f"ENCODING-SPACE SIZE 16 ENCODING positive-int {_HANDLED} range:{{ low 0, high 2 }} }} }} how #ALTERNATIVES ::= {{ ALTERNATIVE "
+                             "DETERMINED BY handle HANDLE \"kind\" }", "either | b | how"), "#Load.a does not exhibit the handle 'kind'"),
     Unplanned("17.2", dock("#Load ::= #INT load #Load ::= { ENCODING inner } inner #CONDITIONAL-INT ::= { ENCODE-DECODE { ENCODING-SPACE "
                            "SIZE 4 } DECODE AS IF { ENCODING-SPACE SIZE 4 } }", "load"), "Yard.inner: BCIR reads an object of its class by "
                            "defined syntax"),
@@ -2612,14 +3171,27 @@ UNPLANNED = (
             f"USING r DECODER-TRANSFORMS {{ {{ "
                               "BITS-TO-COMPOSITE-BITS UNIT nibble }, { BITS-TO-INT AS positive-int } } "
                               "}", "#INT", "r"), "", "v item {< n >}"), "a composite of integers is what the transforms give"),
-    Unplanned("22.12.4", dock("#Load ::= #CONCATENATION { a #BOOL } line #CONCATENATION ::= { ENCODING-SPACE SIZE self-delimiting-values "
-                              "MULTIPLE OF octet BIT-REVERSAL reverse-bits-in-units }", "line"),
+    Unplanned("22.12.4", dock(f"#Load ::= #CONCATENATION {{ a #Two }} {_ONE_OR_TWO} line #CONCATENATION ::= {{ ENCODING-SPACE SIZE "
+                              f"self-delimiting-values MULTIPLE OF octet {_TURNED} }}", "line | two"),
               "its end is told by what stands in them"),
-    Unplanned("22.12.4", row("n #INT (0..7), v #Item", listed(f"REPETITION-SPACE SIZE {_VARIES[5:]} {_AS} USING r BIT-REVERSAL "
-            f"reverse-bits-in-units"), "", "v item {< n >}"), "its end is told by what stands in them"),
-    Unplanned("22.8.4.1", row("n #INT (0..255), v #Item", built("#CONCATENATION", "a #INT (0..7)", f"ENCODING-SPACE {_VARIES} USING r "
-            f"VALUE-PADDING JUSTIFIED right:0 {_FREE}"), "", "v item {< n >}"),
+    Unplanned("22.12.4", row("n #INT (0..7), v #Item", _ONE_OR_TWO + listed(
+        f"REPETITION-SPACE SIZE {_VARIES[5:]} {_AS} USING r {_TURNED}", "#Two", rest="{ two } COMPLETED BY PER-BASIC-UNALIGNED"),
+                             "", "v item {< n >}"), "its end is told by what stands in them"),
+    Unplanned("22.8.4.1", row("n #INT (0..255), v #Item", _ONE_OR_TWO + built(
+        "#CONCATENATION", "a #Two", f"ENCODING-SPACE {_VARIES} USING r VALUE-PADDING JUSTIFIED right:0 {_FREE}",
+        "{ two } COMPLETED BY PER-BASIC-UNALIGNED"), "", "v item {< n >}"), "its unused bits have to be told"),
+    Unplanned("22.8.4.1", dock(f"#Load ::= #CONCATENATION {{ a #Two }} {_ONE_OR_TWO} line #CONCATENATION ::= {{ ENCODING-SPACE SIZE "
+                               f"self-delimiting-values MULTIPLE OF octet VALUE-PADDING JUSTIFIED right:0 {_FREE} }}", "line | two"),
               "its unused bits have to be told"),
+    Unplanned("22.8.4.1", dock(f"#Load ::= #CONCATENATION {{ s #Box }} #Box ::= #CONCATENATION {{ a [#TAG(5)] #NULL }} "
+                               f"{_tagged('DETERMINED BY container USING r')} load #Load ::= {{ ENCODE STRUCTURE {{ s box {{< OUTER >}} }} "
+                               "WITH PER-BASIC-UNALIGNED }", "load"), "its unused bits have to be told"),
+    # an index of X.691 11.5.7 is a bit field, but a type that may have further alternatives says no size
+    *(Unplanned("21.4.6", dock("two #Two ::= { ENCODING-SPACE } line #SEQUENCE ::= { ENCODING-SPACE SIZE self-delimiting-values MULTIPLE "
+                               f"OF octet VALUE-PADDING JUSTIFIED right:0 {_FREE} }} load #Load ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH "
+                               f"line }} WITH {{ two }} COMPLETED BY {of} }}", "load"), "its unused bits have to be told",
+                types=f"Load ::= SEQUENCE {{ c CHOICE {{ a Two, b [1] Two{more} }} }} Two ::= BOOLEAN")
+      for of, more in (("PER-BASIC-UNALIGNED", ", ..."), ("PER-BASIC-ALIGNED", ""))),
     Unplanned("23.2.3.5", dock("#Load ::= #CHARS load #CHARS ::= { TRANSFORMS { { CHAR-TO-BITS AS iso10646 SIZE variable MULTIPLE OF bit } "
                                "} REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY container USING "
                                "OUTER } }", "load"), "the transforms give a bitstring, and no bitstring whose end can be told"),
@@ -2712,7 +3284,7 @@ LONG = (
          "a number of 20000 bits is outside the bounds of its class"),
     Long("23.7.3", after("#INT (0..MAX)", f"ENCODING {{ {_TOLD} }}", "#INT (0..65535)"), {"v": -_LONG},
          "a number of 20001 bits is outside the bounds of its class"),
-    Long("23.15.4", row("n #INT (0..65535), v [#TAG(5)] #BOOL", f"t {{< REFERENCE:r >}} #TAG ::= {{ {_TOLD} }}", "", "v [t {< n >}] USE-SET"),
+    Long("23.15.4", row("n #INT (0..65535), v [#TAG(5)] #INTEGER", f"t {{< REFERENCE:r >}} #TAG ::= {{ {_TOLD} }}", "", "v [t {< n >}] USE-SET"),
          _LEAST, "the tag a number of 20000 bits stands where 5 is"),
     Long("22.4.4.2", _by_a_long_one("#BOOL", _TOLD), _LEAST, "what tells its size says a number of 20000 bits"),
     Long("22.4.4.2", _by_a_long_one("#BOOL", _TOLD), _MOST_OF_ALL, "its space of a number of 19999 bits bits is longer"),
@@ -2757,7 +3329,7 @@ _LOAD = f"#Load ::= #CONCATENATION {{ p #BOOL, v #BOOL {_GIVEN} #OPTIONAL }} {_L
 
 WAYS = (
     # 16.1, 13.2.10.7: a class that is another one, for whose category, encoding object, type and components it stands
-    Way("16.1", "#Load ::= #A0 load #BOOL ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'10'B }", "#A{i} ::= #A{j}",
+    Way("16.1", "#Load ::= #A0 load #BOOL ::= { ENCODING-SPACE SIZE 2 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'00'B }", "#A{i} ::= #A{j}",
         "#A{i} ::= #BOOL", "load", True, "10000000", _BY_NAMES),
     Way("18.2.3", "#Load ::= #A0 load #Load ::= { ENCODE WITH PER-BASIC-UNALIGNED }", "#A{i} ::= #A{j}", "#A{i} ::= #BOOLEAN",
         "load", True, "10000000", _BY_NAMES),

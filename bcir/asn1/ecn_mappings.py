@@ -28,6 +28,7 @@ from .ecn_codec import (
     Shown,
     Spot,
     Wanted,
+    Wrapped,
     Writer,
     bits_text,
     bitstring,
@@ -42,6 +43,7 @@ from .schema import (
     OpenType,
     Primitive,
     Way,
+    choice_parts,
     require_components,
     require_items,
     resolve,
@@ -107,6 +109,7 @@ _VALUES = {
     "null": (type(NULL), None),
     "objectidentifier": (tuple, None),
     "real": ((float, Decimal), None),
+    "repetition": ((list, tuple), len),
     "time": (str, None),
 }
 #: The categories whose values transforms take and give (19.4.5).
@@ -125,6 +128,11 @@ class Limits:
         limits = end.bounds if self.category == "integer" else end.size
         if limits is not None:
             self.low, self.high = limits.low, limits.high
+        #: What tells these limits from others.
+        self.all = self.category, self.numbers or (self.low, self.high)
+        if self.category == "characterstring":
+            letters = None if end.alphabet is None else frozenset(end.alphabet)
+            self.all += letters, getattr(end.kind, "universal", None)
 
     def hold(self, value) -> None:
         wanted, size = _VALUES.get(self.category, (object, None))
@@ -160,7 +168,7 @@ def _key(value):
 
 
 @dataclass(eq=False)
-class Mapping(Op):
+class Mapping(Wrapped, Op):
     """17.4: in the place of a value that of another structure which `values` has for it, by `op`. Whatever tells the
     end or the presence of the place tells it of that structure, and is told the value that was mapped."""
 
@@ -193,6 +201,9 @@ class Mapping(Op):
 
     def same(self, given, read) -> bool:
         return self.op.same(self._there(given), self._there(read))
+
+    def takes(self, value) -> None:
+        self.op.takes(self._there(value))
 
     def shows(self) -> Shown | None:
         """17.4.8."""
@@ -338,9 +349,10 @@ class _Listed:
 
     @staticmethod
     def _found(table: dict, value, how: str):
-        if _key(value) not in table:
-            raise EcnError(f"{value_shown(value)} is mapped {how} nothing (X.692 19.2.6)")
-        return table[_key(value)]
+        try:
+            return table[_key(value)]
+        except (KeyError, TypeError):  # no table has a tuple with a list in it
+            raise EcnError(f"{value_shown(value)} is mapped {how} nothing (X.692 19.2.6)") from None
 
     @property
     def count(self) -> int:
@@ -490,7 +502,8 @@ class _Chosen:
         return self.names[i], self.orders[i].at(rank - self.starts[i])
 
     def rank(self, value) -> int | None:
-        i = self.numbers.get(value[0]) if isinstance(value, tuple) and len(value) == 2 else None
+        pair = isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str)
+        i = self.numbers.get(value[0]) if pair else None
         inner = None if i is None else self.orders[i].rank(value[1])
         return None if inner is None else self.starts[i] + inner
 
@@ -649,15 +662,72 @@ def _null_of(node: Node, made: dict[int, object], deep: int):
     return made[id(node)]
 
 
+class _Held:
+    """What a place of the source has for values, where that of the target takes others too (17.4.7, 19.3.13): `limits` of
+    its own, and `parts`, the same of what stands within it, by name, that of a list being its only one."""
+
+    def __init__(self, category: str, limits: Limits | None, parts: dict[str | None, _Held]):
+        self.name, self.category, self.limits, self.parts = category, category, limits, parts
+
+    @classmethod
+    def of(cls, one: Node, other: Node) -> _Held | None:
+        """None where both have the same values. What names lead to on both sides is of one definition; what the text has
+        written out on both sides is looked into."""
+        mine, own = ended(one), ended(other)
+        pairs = () if same_class(one, other) else zip(mine.parts, own.parts)
+        return cls.among(one, other, {a.name: (a.node, b.node) for a, b in pairs})
+
+    @classmethod
+    def among(cls, one: Node, other: Node, pairs: dict) -> _Held | None:
+        """The same, with the places on both sides of the parts that `one` has."""
+        limits, parts = Limits(one), {name: cls.of(*pair) for name, pair in pairs.items()}
+        parts = {name: held for name, held in parts.items() if held is not None}
+        if limits.all == Limits(other).all:
+            return cls(limits.category, None, parts) if parts else None
+        return cls(limits.category, limits, parts)
+
+    def hold(self, value) -> None:
+        if self.limits is not None:
+            self.limits.hold(value)
+        if not self.parts:
+            return
+        if self.category == "repetition":
+            items = require_items(self, value)
+            within = [(None, held, one) for held in self.parts.values() for one in items]
+        else:
+            given = value
+            if self.category == "alternatives":
+                name, inner = choice_parts(self, value)
+                given = {name: inner} if isinstance(name, str) else {}
+            else:
+                require_components(self, value)
+            within = [(n, held, given[n]) for n, held in self.parts.items() if n in given]
+        for name, held, one in within:
+            try:
+                held.hold(one)
+            except EcnError as error:
+                raise EcnError(f"{name}: {error}" if name else str(error)) from None
+
+
 class _Fields:
     """19.3: the values of the source's components in those of the target that are called like them, beside `others`. Of a
-    list each element is that of the component `only`."""
+    list each element is that of the component `only`. `held` has what the source's values are where the target's may be
+    others, and holds them to that in both directions."""
 
-    def __init__(self, source: Node, given: tuple[Part, ...], others: Others, only: bool):
-        self.name, self.given, self.others = str(source.cls), given, others
+    def __init__(
+        self,
+        source: Node,
+        given: tuple[Part, ...],
+        others: Others,
+        only: bool,
+        held: _Held | None = None,
+    ):
+        self.name, self.given, self.others, self.held = str(source.cls), given, others, held
         self.only = given[0].name if only else None
 
     def there(self, value):
+        if self.held is not None:
+            self.held.hold(value)
         if self.only is not None:
             return [{**self.others.nulls, self.only: one} for one in require_items(self, value)]
         extra = unknown_components(self.given, require_components(self, value))
@@ -669,8 +739,12 @@ class _Fields:
         for one in [value] if self.only is None else value:
             self.others.without(one)
         if self.only is not None:
-            return [one[self.only] for one in value]
-        return {part.name: value[part.name] for part in self.given if part.name in value}
+            out = [one[self.only] for one in value]
+        else:
+            out = {part.name: value[part.name] for part in self.given if part.name in value}
+        if self.held is not None:
+            self.held.hold(out)
+        return out
 
 
 def _by_fields(source: Node, target: Node) -> tuple[Node, _Fields]:
@@ -703,11 +777,10 @@ def _by_fields(source: Node, target: Node) -> tuple[Node, _Fields]:
     if only and one.kind is not None:
         name, part = one.parts[0].name, one.parts[0]
         given = {name: Part(name, part.node, None, Component(name, one.kind.element))}
-    values = _Fields(source, tuple(given.values()), others_of(at.parts, given), only)
-    parts = tuple(
-        _field(given[part.name], part) if part.name in given else part for part in at.parts
-    )
-    made = _copied(at, parts, one)
+    fields = {part.name: _field(given[part.name], part) for part in at.parts if part.name in given}
+    held = _Held.among(one, other, {n: (given[n].node, to.node) for n, to in fields.items()})
+    values = _Fields(source, tuple(given.values()), others_of(at.parts, given), only, held)
+    made = _copied(at, tuple(fields.get(part.name, part) for part in at.parts), one)
     if only:
         part = other.parts[0]
         made = _copied(other, (Part(part.name, _instead(part.node, at, made)),), one)

@@ -14,7 +14,9 @@ Readings, where the text leaves something open or says two things:
   class is the source of either.
 * The same clause lets the last transform have an octetstring class for its target where it has "MULTIPLE OF" 8, and
   names one that has no such clause: any transform is taken whose results all have a multiple of eight bits.
-* 24.5's production asks for AS, whose property has a default: BOOL-TO-INT alone is `true-one` (B.15)."""
+* 24.5's production asks for AS, whose property has a default: BOOL-TO-INT alone is `true-one` (B.15).
+* A bitstring that COMPOSITE-BITS-TO-BITS puts together does not tell its own end, also where each has as many bits
+  (24.18.5). So the transforms of a string's elements do not end with that one (23.2.3.5, 23.4.3.5, 23.9.3.5)."""
 
 from __future__ import annotations
 
@@ -53,13 +55,14 @@ class Kind:
     """What a source or a result is: `integer`, `boolean`, `characterstring`, `bitstring`, `octetstring`, `character`
     or `bit`, or a composite of them (`many`). Of bitstrings, `size` is the number of bits of each where all have the
     same, else 0; `codes` are all that there can be, where a list says them. A composite of always as many elements has
-    their number in `count`."""
+    their number in `count`, and one that was `joined` to a bitstring does not tell the end of that (24.18.5)."""
 
     name: str
     many: bool = False
     size: int = 0
     codes: tuple[str, ...] | None = field(default=None, repr=False)
     count: int = 0
+    joined: bool = False
 
     def __str__(self) -> str:
         article = "an" if self.name in ("integer", "octetstring") else "a"
@@ -68,7 +71,7 @@ class Kind:
     @property
     def delimited(self) -> bool:
         """Whether a reader finds the end of each of these bitstrings by itself (24.8.18, 24.10, 24.12.10, 24.13.11)."""
-        if self.many:
+        if self.many or self.joined:
             return False
         return self.size > 0 or (self.codes is not None and self_delimiting(self.codes))
 
@@ -493,7 +496,7 @@ _COMPOSITES = {
     "BITS-TO-COMPOSITE-BITS": ("bitstring", False, "split-bits", Kind("bitstring", True)),
     "OCTETS-TO-COMPOSITE-BITS": ("octetstring", False, "split-octets", Kind("bitstring", True, 8)),
     "COMPOSITE-CHAR-TO-CHARS": ("character", True, "join-chars", Kind("characterstring")),
-    "COMPOSITE-BITS-TO-BITS": ("bitstring", True, "join-bits", Kind("bitstring")),
+    "COMPOSITE-BITS-TO-BITS": ("bitstring", True, "join-bits", Kind("bitstring", joined=True)),
     "COMPOSITE-BITS-TO-OCTETS": ("bitstring", True, "join-octets", Kind("octetstring")),
 }
 
