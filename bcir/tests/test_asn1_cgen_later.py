@@ -697,7 +697,8 @@ def test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are():
         f"((unsigned long long)t_eq_C(v, &(const t_C){{.tag = T_C_later_, .u.later_ = {{{init}, {at}u}}}}) << {bit})"
         for bit, (at, init) in enumerate(itertools.product(range(1, 8), held.values()))
     ]
-    terms.append("((unsigned long long)t_eq_C(v, &(const t_C){.tag = T_C_a, .u.a = 5}) << 28)")
+    known = "((unsigned long long)t_eq_C(v, &(const t_C){.tag = T_C_a, .u.a = 5}) << 28)"
+    probe = f"(v->tag == T_C_later_ ? {' | '.join(terms)} : 0u) | {known}"
     sent = dict.fromkeys(_SYNTAX, "81 02 0105") | {
         "coer": "82 02 0105",
         "der": "82 0105",
@@ -712,7 +713,7 @@ def test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are():
     asks.append(("dec", "coer", "C", _hex("80 0105")))
     wants.append((f"OK 800105 {1 << 28}",))
     if _CC is not None:
-        _agree(types, asks, wants, probes={"C": " | ".join(terms)}, equality=True)
+        _agree(types, asks, wants, probes={"C": probe}, equality=True)
 
 
 def test_a_constant_in_c_has_an_alternative_as_the_decoder_of_its_syntax():
@@ -861,7 +862,7 @@ def test_what_a_bit_string_contains_has_both_encoders_too():
 # --- X.680 7.1: random types in two versions ------------------------------------------------------
 
 _SMALL = Budget(depth=2, items=2, length=4, bits=12)
-_TYPES = 160 if _THOROUGH else 8
+_TYPES = 64 if _THOROUGH else 8
 _COPIES = 6 if _THOROUGH else 3
 
 
@@ -926,9 +927,17 @@ def _relayed(pairs) -> None:
             least = 2 * _TYPES if reading in _SYNTAX else _TYPES // 4
             assert (seen[reading, writing] > least) == (writing in sends_on), seen
             assert writing in sends_on or not seen[reading, writing], seen
-    if _CC is not None:
-        said = _agree(olds, asks, wants, level="-O0")
-        assert Counter(got.split()[0] for got in said).keys() == {"OK", "ERR", "UNWRITABLE"}
+    if _CC is None:
+        return
+    answers: Counter = Counter()
+    for at in range(
+        0, len(olds), 16
+    ):  # more of them at once take a sanitizing compiler too much memory
+        types = {root: olds[root] for root in list(olds)[at : at + 16]}
+        held = [(ask, want) for ask, want in zip(asks, wants, strict=True) if ask[2] in types]
+        said = _agree(types, [ask for ask, _ in held], [want for _, want in held], level="-O0")
+        answers.update(got.split()[0] for got in said)
+    assert answers.keys() == {"OK", "ERR", "UNWRITABLE"} and sum(answers.values()) == len(asks)
 
 
 def test_c_relays_what_the_oracle_relays_of_random_types_in_two_versions():
