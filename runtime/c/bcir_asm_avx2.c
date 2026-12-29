@@ -19,11 +19,17 @@
  *   - F16C block-scaled (64-elem FP32 scale) moment-compressed AdamW and
  *     64B-aligned 4-row-at-a-time F16C B=1 decode GEMV.
  *===------------------------------------------------------------------------===*/
+#if defined(__linux__) && !defined(_GNU_SOURCE) && !defined(__BCIR_CC__)
+#define _GNU_SOURCE
+#endif
 #include "bcir_asm_avx2.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#if defined(__linux__) && !defined(__BCIR_CC__)
+#include <sys/mman.h>
+#endif
 
 #if defined(__x86_64__) && defined(__linux__) && (defined(__GNUC__) || defined(__clang__)) && \
     !defined(__clang_analyzer__) && !defined(__BCIR_CC__) && !defined(BCIR_ASM_AVX2_PORTABLE_ONLY)
@@ -32,7 +38,7 @@
 #endif
 
 /* ============================================================================
- * 1. Runtime CPU Capability Discovery
+ * 1. Runtime CPU Capability Discovery & OS 2 MiB THP Advisory
  * ============================================================================ */
 int bcir_asm_avx2_available(void) {
 #ifdef BCIR_ASM_X86_LINUX
@@ -50,6 +56,17 @@ int bcir_asm_avx2_available(void) {
     return caps;
 #else
     return 0;
+#endif
+}
+
+int bcir_asm_thp_advise(void *ptr, size_t bytes) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE) && !defined(__BCIR_CC__)
+    if (ptr == NULL || bytes == 0u) return -1;
+    return madvise(ptr, bytes, MADV_HUGEPAGE);
+#else
+    (void)ptr;
+    (void)bytes;
+    return -1;
 #endif
 }
 
@@ -71,7 +88,7 @@ static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT
     { BCIR_ASM_KERN_F16C_GEMV_4ROW,        "f16c_gemv_4row",        BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
       12u, 28u, 64u,  8192u, "rel_L2<2e-3 vs FP64; 64B chunks; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_GQA_HM_F16C_DECODE,    "gqa_hm_f16c_decode",    BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
-      12u,  0u, 64u, 16384u, "head-major group-shared F16C online softmax; 0-bit 1T==NT" },
+      14u,  0u, 64u, 16384u, "head-major group-shared Bc=16 exp2 F16C online softmax; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_MLA_L1PIN_F16C_DECODE, "mla_l1pin_f16c_decode", BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
       14u,  0u, 64u, 24576u, "L1d-pinned loop-inverted absorbed MLA F16C; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_MLA_L1PIN_Q8_DECODE,   "mla_l1pin_q8_decode",   BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
@@ -87,11 +104,15 @@ static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT
     { BCIR_ASM_KERN_WEDGE_GLOBAL_AVX2,     "wedge_global_avx2",     BCIR_ASM_CAP_AVX2_FMA,
       12u,  0u, 32u,  8192u, "FP64 prefix/norm + AVX2 Plucker wedge fwd+bwd; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_FLASH_GQA_AVX2,        "flash_gqa_avx2",        BCIR_ASM_CAP_AVX2_FMA,
-      16u, 45u, 32u, 24576u, "Br=6xBc=16 inline-ASM 6x16 L1d-tiled GQA fwd+bwd (O(T) mem); 0-bit 1T==NT" },
+      16u, 45u, 32u, 24576u, "Br=6xBc=16 exp2 zero-pack strided ASM GQA fwd+bwd (O(T) mem); 0-bit 1T==NT" },
     { BCIR_ASM_KERN_Q15_TOPK_AVX2,         "q15_topk_avx2",         BCIR_ASM_CAP_AVX2_FMA,
       10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k (scalar exact)" },
     { BCIR_ASM_KERN_GQA_HM_FP32_DECODE,    "gqa_hm_fp32_decode",    BCIR_ASM_CAP_AVX2_FMA,
-      14u,  0u, 64u, 16384u, "head-major group-shared Bc=16 AVX2 FP32 online softmax; 0-bit 1T==NT" }
+      14u,  0u, 64u, 16384u, "head-major group-shared Bc=16 exp2 AVX2 FP32 online softmax; 0-bit 1T==NT" },
+    { BCIR_ASM_KERN_Q8_GEMV_4ROW,          "q8_gemv_4row",          BCIR_ASM_CAP_AVX2_FMA,
+      14u, 36u, 64u,  8192u, "Q8_0 blk32 [-127,127] vpmaddubsw+vpmaddwd GEMV (rel_L2<1.5e-2); 0-bit 1T==NT" },
+    { BCIR_ASM_KERN_GEMM_PREPACK_EPILOGUE, "gemm_prepack_epilogue", BCIR_ASM_CAP_AVX2_FMA,
+      16u, 45u, 32u, 20480u, "0-ULP prepacked B KBLOCK + residual/QKV/SwiGLU/dW-gnorm epilogue; 0-bit 1T==NT" }
 };
 
 const bcir_asm_kernel_desc *bcir_asm_avx2_kernel_desc(bcir_asm_kernel_id id) {
@@ -194,8 +215,8 @@ static uint16_t portable_f32_to_f16(float x) {
  * init_zero: 1 -> zero ymm4..ymm15 before k-loop; 0 -> load ymm4..ymm15 from acc_io.
  * Exact order: for l = 0..k-1 ascending, acc[r][j] = fmaf(ap[l*6+r], bp[l*16+j], acc[r][j]). */
 #define BCIR_ASM_STEP_K(OA, OB) \
-    "vmovaps " #OB "(%[bp]),%%ymm0\n" \
-    "vmovaps " #OB "+32(%[bp]),%%ymm1\n" \
+    "vmovups " #OB "(%[bp]),%%ymm0\n" \
+    "vmovups " #OB "+32(%[bp]),%%ymm1\n" \
     "vbroadcastss " #OA "+0(%[ap]),%%ymm2\n" \
     "vfmadd231ps %%ymm0,%%ymm2,%%ymm4\n" \
     "vfmadd231ps %%ymm1,%%ymm2,%%ymm5\n" \
@@ -288,6 +309,186 @@ static void asm_micro_6x16_acc(const float *ap, const float *bp, size_t k,
 
 #undef BCIR_ASM_STEP_K
 
+/* Zero-pack direct strided P[6][16] @ V[k][16] inline-ASM micro-kernel for Flash GQA:
+ * reads P directly from [6][16] (row stride 64B) via Port 2/3 vbroadcastss with ZERO
+ * Port 5 shuffles, and streams V directly from row-major memory with stride v_stride_bytes. */
+#define BCIR_ASM_PV_STEP(POFF) \
+    "vmovups 0(%[vp]),%%ymm0\n" \
+    "vmovups 32(%[vp]),%%ymm1\n" \
+    "vbroadcastss " #POFF "+0(%[pp]),%%ymm2\n" \
+    "vfmadd231ps %%ymm0,%%ymm2,%%ymm4\n" \
+    "vfmadd231ps %%ymm1,%%ymm2,%%ymm5\n" \
+    "vbroadcastss " #POFF "+64(%[pp]),%%ymm3\n" \
+    "vfmadd231ps %%ymm0,%%ymm3,%%ymm6\n" \
+    "vfmadd231ps %%ymm1,%%ymm3,%%ymm7\n" \
+    "vbroadcastss " #POFF "+128(%[pp]),%%ymm2\n" \
+    "vfmadd231ps %%ymm0,%%ymm2,%%ymm8\n" \
+    "vfmadd231ps %%ymm1,%%ymm2,%%ymm9\n" \
+    "vbroadcastss " #POFF "+192(%[pp]),%%ymm3\n" \
+    "vfmadd231ps %%ymm0,%%ymm3,%%ymm10\n" \
+    "vfmadd231ps %%ymm1,%%ymm3,%%ymm11\n" \
+    "vbroadcastss " #POFF "+256(%[pp]),%%ymm2\n" \
+    "vfmadd231ps %%ymm0,%%ymm2,%%ymm12\n" \
+    "vfmadd231ps %%ymm1,%%ymm2,%%ymm13\n" \
+    "vbroadcastss " #POFF "+320(%[pp]),%%ymm3\n" \
+    "vfmadd231ps %%ymm0,%%ymm3,%%ymm14\n" \
+    "vfmadd231ps %%ymm1,%%ymm3,%%ymm15\n" \
+    "addq %[vst],%[vp]\n"
+
+__attribute__((noinline, target("avx2,fma")))
+static void asm_pv_6x16_strided(const float *p_tile, const float *v_ptr,
+                                size_t v_stride_bytes, size_t k,
+                                float *acc_io, int init_zero) {
+    size_t k2 = k >> 1;
+    size_t krem = k & 1u;
+    const unsigned char *vp = (const unsigned char *)v_ptr;
+    const unsigned char *pp = (const unsigned char *)p_tile;
+    __asm__ __volatile__(
+        "testl %[iz],%[iz]\n"
+        "jz 10f\n"
+        "vxorps %%ymm4,%%ymm4,%%ymm4\n"
+        "vxorps %%ymm5,%%ymm5,%%ymm5\n"
+        "vxorps %%ymm6,%%ymm6,%%ymm6\n"
+        "vxorps %%ymm7,%%ymm7,%%ymm7\n"
+        "vxorps %%ymm8,%%ymm8,%%ymm8\n"
+        "vxorps %%ymm9,%%ymm9,%%ymm9\n"
+        "vxorps %%ymm10,%%ymm10,%%ymm10\n"
+        "vxorps %%ymm11,%%ymm11,%%ymm11\n"
+        "vxorps %%ymm12,%%ymm12,%%ymm12\n"
+        "vxorps %%ymm13,%%ymm13,%%ymm13\n"
+        "vxorps %%ymm14,%%ymm14,%%ymm14\n"
+        "vxorps %%ymm15,%%ymm15,%%ymm15\n"
+        "jmp 11f\n"
+        "10:\n"
+        "vmovaps 0(%[acc]),%%ymm4\n"
+        "vmovaps 32(%[acc]),%%ymm5\n"
+        "vmovaps 64(%[acc]),%%ymm6\n"
+        "vmovaps 96(%[acc]),%%ymm7\n"
+        "vmovaps 128(%[acc]),%%ymm8\n"
+        "vmovaps 160(%[acc]),%%ymm9\n"
+        "vmovaps 192(%[acc]),%%ymm10\n"
+        "vmovaps 224(%[acc]),%%ymm11\n"
+        "vmovaps 256(%[acc]),%%ymm12\n"
+        "vmovaps 288(%[acc]),%%ymm13\n"
+        "vmovaps 320(%[acc]),%%ymm14\n"
+        "vmovaps 352(%[acc]),%%ymm15\n"
+        "11:\n"
+        "testq %[k2],%[k2]\n"
+        "jz 20f\n"
+        ".p2align 5\n"
+        "12:\n"
+        BCIR_ASM_PV_STEP(0)
+        BCIR_ASM_PV_STEP(4)
+        "addq $8,%[pp]\n"
+        "subq $1,%[k2]\n"
+        "jnz 12b\n"
+        "20:\n"
+        "testq %[kr],%[kr]\n"
+        "jz 22f\n"
+        BCIR_ASM_PV_STEP(0)
+        "22:\n"
+        "vmovaps %%ymm4,0(%[acc])\n"
+        "vmovaps %%ymm5,32(%[acc])\n"
+        "vmovaps %%ymm6,64(%[acc])\n"
+        "vmovaps %%ymm7,96(%[acc])\n"
+        "vmovaps %%ymm8,128(%[acc])\n"
+        "vmovaps %%ymm9,160(%[acc])\n"
+        "vmovaps %%ymm10,192(%[acc])\n"
+        "vmovaps %%ymm11,224(%[acc])\n"
+        "vmovaps %%ymm12,256(%[acc])\n"
+        "vmovaps %%ymm13,288(%[acc])\n"
+        "vmovaps %%ymm14,320(%[acc])\n"
+        "vmovaps %%ymm15,352(%[acc])\n"
+        : [pp] "+r"(pp), [vp] "+r"(vp), [k2] "+r"(k2)
+        : [vst] "r"(v_stride_bytes), [acc] "r"(acc_io), [iz] "r"(init_zero), [kr] "r"(krem)
+        : "ymm0","ymm1","ymm2","ymm3","ymm4","ymm5","ymm6","ymm7",
+          "ymm8","ymm9","ymm10","ymm11","ymm12","ymm13","ymm14","ymm15",
+          "cc","memory"
+    );
+}
+#undef BCIR_ASM_PV_STEP
+
+/* Zero-pack direct strided P^T[6][k] @ B[k][16] inline-ASM micro-kernel for Flash GQA bwd:
+ * reads 6 contiguous floats per row r from p_tile + jb + r*64B and streams B with b_stride_bytes. */
+#define BCIR_ASM_PTV_STEP(POFF) \
+    "vmovups 0(%[bp]),%%ymm0\n" \
+    "vmovups 32(%[bp]),%%ymm1\n" \
+    "vbroadcastss " #POFF "+0(%[ap]),%%ymm2\n" \
+    "vfmadd231ps %%ymm0,%%ymm2,%%ymm4\n" \
+    "vfmadd231ps %%ymm1,%%ymm2,%%ymm5\n" \
+    "vbroadcastss " #POFF "+4(%[ap]),%%ymm3\n" \
+    "vfmadd231ps %%ymm0,%%ymm3,%%ymm6\n" \
+    "vfmadd231ps %%ymm1,%%ymm3,%%ymm7\n" \
+    "vbroadcastss " #POFF "+8(%[ap]),%%ymm2\n" \
+    "vfmadd231ps %%ymm0,%%ymm2,%%ymm8\n" \
+    "vfmadd231ps %%ymm1,%%ymm2,%%ymm9\n" \
+    "vbroadcastss " #POFF "+12(%[ap]),%%ymm3\n" \
+    "vfmadd231ps %%ymm0,%%ymm3,%%ymm10\n" \
+    "vfmadd231ps %%ymm1,%%ymm3,%%ymm11\n" \
+    "vbroadcastss " #POFF "+16(%[ap]),%%ymm2\n" \
+    "vfmadd231ps %%ymm0,%%ymm2,%%ymm12\n" \
+    "vfmadd231ps %%ymm1,%%ymm2,%%ymm13\n" \
+    "vbroadcastss " #POFF "+20(%[ap]),%%ymm3\n" \
+    "vfmadd231ps %%ymm0,%%ymm3,%%ymm14\n" \
+    "vfmadd231ps %%ymm1,%%ymm3,%%ymm15\n" \
+    "addq %[bst],%[bp]\n"
+
+__attribute__((noinline, target("avx2,fma")))
+static void asm_ptv_6x16_strided(const float *p_tile_jb, const float *b_ptr,
+                                 size_t b_stride_bytes, size_t k,
+                                 float *acc_io) {
+    size_t k2 = k >> 1;
+    size_t krem = k & 1u;
+    const unsigned char *ap = (const unsigned char *)p_tile_jb;
+    const unsigned char *bp = (const unsigned char *)b_ptr;
+    __asm__ __volatile__(
+        "vmovaps 0(%[acc]),%%ymm4\n"
+        "vmovaps 32(%[acc]),%%ymm5\n"
+        "vmovaps 64(%[acc]),%%ymm6\n"
+        "vmovaps 96(%[acc]),%%ymm7\n"
+        "vmovaps 128(%[acc]),%%ymm8\n"
+        "vmovaps 160(%[acc]),%%ymm9\n"
+        "vmovaps 192(%[acc]),%%ymm10\n"
+        "vmovaps 224(%[acc]),%%ymm11\n"
+        "vmovaps 256(%[acc]),%%ymm12\n"
+        "vmovaps 288(%[acc]),%%ymm13\n"
+        "vmovaps 320(%[acc]),%%ymm14\n"
+        "vmovaps 352(%[acc]),%%ymm15\n"
+        "testq %[k2],%[k2]\n"
+        "jz 20f\n"
+        ".p2align 5\n"
+        "12:\n"
+        BCIR_ASM_PTV_STEP(0)
+        BCIR_ASM_PTV_STEP(64)
+        "addq $128,%[ap]\n"
+        "subq $1,%[k2]\n"
+        "jnz 12b\n"
+        "20:\n"
+        "testq %[kr],%[kr]\n"
+        "jz 22f\n"
+        BCIR_ASM_PTV_STEP(0)
+        "22:\n"
+        "vmovaps %%ymm4,0(%[acc])\n"
+        "vmovaps %%ymm5,32(%[acc])\n"
+        "vmovaps %%ymm6,64(%[acc])\n"
+        "vmovaps %%ymm7,96(%[acc])\n"
+        "vmovaps %%ymm8,128(%[acc])\n"
+        "vmovaps %%ymm9,160(%[acc])\n"
+        "vmovaps %%ymm10,192(%[acc])\n"
+        "vmovaps %%ymm11,224(%[acc])\n"
+        "vmovaps %%ymm12,256(%[acc])\n"
+        "vmovaps %%ymm13,288(%[acc])\n"
+        "vmovaps %%ymm14,320(%[acc])\n"
+        "vmovaps %%ymm15,352(%[acc])\n"
+        : [ap] "+r"(ap), [bp] "+r"(bp), [k2] "+r"(k2)
+        : [bst] "r"(b_stride_bytes), [acc] "r"(acc_io), [kr] "r"(krem)
+        : "ymm0","ymm1","ymm2","ymm3","ymm4","ymm5","ymm6","ymm7",
+          "ymm8","ymm9","ymm10","ymm11","ymm12","ymm13","ymm14","ymm15",
+          "cc","memory"
+    );
+}
+#undef BCIR_ASM_PTV_STEP
+
 /* AVX2 8x8 in-register matrix transpose: loads 8 rows of 8 floats from src (row stride lds)
  * and stores 8 transposed rows of 8 floats into dst (row stride ldd). */
 __attribute__((target("avx2")))
@@ -320,18 +521,18 @@ static inline void avx2_transpose_8x8(const float *src, size_t lds,
     __m256 s6 = _mm256_shuffle_ps(t5, t7, 0x44);
     __m256 s7 = _mm256_shuffle_ps(t5, t7, 0xEE);
 
-    _mm256_store_ps(dst + 0u * ldd, _mm256_permute2f128_ps(s0, s4, 0x20));
-    _mm256_store_ps(dst + 1u * ldd, _mm256_permute2f128_ps(s1, s5, 0x20));
-    _mm256_store_ps(dst + 2u * ldd, _mm256_permute2f128_ps(s2, s6, 0x20));
-    _mm256_store_ps(dst + 3u * ldd, _mm256_permute2f128_ps(s3, s7, 0x20));
-    _mm256_store_ps(dst + 4u * ldd, _mm256_permute2f128_ps(s0, s4, 0x31));
-    _mm256_store_ps(dst + 5u * ldd, _mm256_permute2f128_ps(s1, s5, 0x31));
-    _mm256_store_ps(dst + 6u * ldd, _mm256_permute2f128_ps(s2, s6, 0x31));
-    _mm256_store_ps(dst + 7u * ldd, _mm256_permute2f128_ps(s3, s7, 0x31));
+    _mm256_storeu_ps(dst + 0u * ldd, _mm256_permute2f128_ps(s0, s4, 0x20));
+    _mm256_storeu_ps(dst + 1u * ldd, _mm256_permute2f128_ps(s1, s5, 0x20));
+    _mm256_storeu_ps(dst + 2u * ldd, _mm256_permute2f128_ps(s2, s6, 0x20));
+    _mm256_storeu_ps(dst + 3u * ldd, _mm256_permute2f128_ps(s3, s7, 0x20));
+    _mm256_storeu_ps(dst + 4u * ldd, _mm256_permute2f128_ps(s0, s4, 0x31));
+    _mm256_storeu_ps(dst + 5u * ldd, _mm256_permute2f128_ps(s1, s5, 0x31));
+    _mm256_storeu_ps(dst + 6u * ldd, _mm256_permute2f128_ps(s2, s6, 0x31));
+    _mm256_storeu_ps(dst + 7u * ldd, _mm256_permute2f128_ps(s3, s7, 0x31));
 }
 
 /* Pack B[lb..lb+nl, jb..jb+nj] (tb=0) or B[jb..jb+nj, lb..lb+nl]^T (tb=1) into
- * 32B-aligned contiguous bt[nl][16] (zero-padding columns nj..15). */
+ * contiguous bt[nl][16] (zero-padding columns nj..15; safe for 16B or 32B alignment). */
 __attribute__((target("avx2")))
 static void asm_pack_b16(int tb, const float *b, size_t ldb,
                          size_t jb, size_t nj, size_t lb, size_t nl,
@@ -341,8 +542,8 @@ static void asm_pack_b16(int tb, const float *b, size_t ldb,
             size_t l;
             for (l = 0u; l < nl; ++l) {
                 const float *row = b + (lb + l) * ldb + jb;
-                _mm256_store_ps(bt + l * 16u, _mm256_loadu_ps(row));
-                _mm256_store_ps(bt + l * 16u + 8u, _mm256_loadu_ps(row + 8u));
+                _mm256_storeu_ps(bt + l * 16u, _mm256_loadu_ps(row));
+                _mm256_storeu_ps(bt + l * 16u + 8u, _mm256_loadu_ps(row + 8u));
             }
         } else {
             size_t l, j;
@@ -1593,7 +1794,13 @@ static void asm_choose_mm_job(asm_mm_job *job, bcir_tensor_pool *pool,
         split_m = (n6 > n16) ? 1 : 0;
     }
     size_t avail = split_m ? n6 : n16;
-    size_t nt = (avail < w) ? avail : w;
+    size_t target = (w > 1u) ? (split_m ? (w * 8u) : (w * 2u)) : 1u;
+    if (split_m && w > 1u && m >= 192u) {
+        size_t by_mc = m / 96u;
+        if (by_mc < w) by_mc = w;
+        if (target > by_mc) target = by_mc;
+    }
+    size_t nt = (avail < target) ? avail : target;
     if (nt == 0u) nt = 1u;
     job->ta = ta ? 1 : 0;
     job->tb = tb ? 1 : 0;
@@ -2261,20 +2468,26 @@ void bcir_asm_avx2_f16c_gemv_pool(bcir_tensor_pool *pool, size_t out_rows,
 #define BCIR_KV_MAX_HBLK    8u
 #define BCIR_MPK_MAX_SLOTS BCIR_ASM_MPK_MAX_SLOTS
 
-/* ---- Shared fast exp(x) for x <= 0 with -60.0f subnormal flush ----
- * Flush x <= -60.0f to exact 0.0f (exp(-60) = 8.76e-27, ~1e-20 below FP32
- * machine epsilon relative to 1.0). Prevents Haswell 150-cycle denormal
- * assist traps once attention logits sharpen during training or decode. */
+/* ---- Shared fast exp(x) & base-2 exp2(x2) for x <= 0 with subnormal flush ----
+ * Flush x <= -60.0f (x2 <= -86.5f) to exact 0.0f (~9e-27, safely above FP32
+ * denormal threshold 2^-126). Prevents Haswell 150-cycle denormal assist traps. */
+#define BCIR_LOG2E_F 1.44269504088896341f
+#define BCIR_LN2_F   0.69314718055994531f
+
 static inline float bcir_expf_neg(float x) {
     return (x > -60.0f) ? expf(x) : 0.0f;
 }
 
 #ifdef BCIR_ASM_X86_LINUX
+static inline float bcir_exp2f_neg(float x2) {
+    return (x2 > -86.5f) ? exp2f(x2) : 0.0f;
+}
+
 __attribute__((target("avx2,fma")))
 static inline __m256 bcir_exp256_neg(__m256 x) {
     const __m256 cut = _mm256_set1_ps(-60.0f);
     const __m256 mask = _mm256_cmp_ps(x, cut, _CMP_GT_OQ);
-    const __m256 l2e = _mm256_set1_ps(1.44269504088896341f);
+    const __m256 l2e = _mm256_set1_ps(BCIR_LOG2E_F);
     const __m256 ln2hi = _mm256_set1_ps(0.693359375f);
     const __m256 ln2lo = _mm256_set1_ps(-2.12194440e-4f);
     const __m256 one = _mm256_set1_ps(1.0f);
@@ -2290,6 +2503,26 @@ static inline __m256 bcir_exp256_neg(__m256 x) {
     p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.5f));
     p = _mm256_fmadd_ps(p, r, one);
     p = _mm256_fmadd_ps(p, r, one);
+    __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
+    __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
+    return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
+}
+
+/* Degree-5 minimax 2^x2 on [-86.5, 0.0] with exact c0=1.0f (max rel err 1.90e-7 = 1.60 ULP).
+ * Eliminates l2e multiply and 2-step Cody-Waite fnmadd range reduction vs natural exp. */
+__attribute__((target("avx2,fma")))
+static inline __m256 bcir_exp2_256_neg(__m256 x2) {
+    const __m256 cut = _mm256_set1_ps(-86.5f);
+    const __m256 mask = _mm256_cmp_ps(x2, cut, _CMP_GT_OQ);
+    x2 = _mm256_max_ps(x2, cut);
+    __m256 n = _mm256_round_ps(x2, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 f = _mm256_sub_ps(x2, n);
+    __m256 p = _mm256_set1_ps(1.326471684e-03f);
+    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(9.671495296e-03f));
+    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(5.550733581e-02f));
+    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(2.402224243e-01f));
+    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(6.931470037e-01f));
+    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(1.0f));
     __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
     __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
     return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
@@ -2330,6 +2563,31 @@ static float kv_dot_f32_avx2(const float *a, const float *b, size_t n) {
     float res = kv_hsum256_ps(_mm256_add_ps(s0, s1));
     for (; i < n; ++i) res += a[i] * b[i];
     return res;
+}
+
+/* 4-query-head batched dot product against one K row: loads K once across 4 heads. */
+__attribute__((target("avx2,fma")))
+static inline void kv_dot4_f32_avx2(const float *q0, const float *q1,
+                                    const float *q2, const float *q3,
+                                    const float *k, size_t n, float out4[4]) {
+    size_t i = 0u;
+    __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+    __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+    for (; i + 8u <= n; i += 8u) {
+        __m256 vk = _mm256_loadu_ps(k + i);
+        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q0 + i), vk, a0);
+        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q1 + i), vk, a1);
+        a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q2 + i), vk, a2);
+        a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q3 + i), vk, a3);
+    }
+    float r0 = kv_hsum256_ps(a0), r1 = kv_hsum256_ps(a1);
+    float r2 = kv_hsum256_ps(a2), r3 = kv_hsum256_ps(a3);
+    for (; i < n; ++i) {
+        float kv = k[i];
+        r0 += q0[i] * kv; r1 += q1[i] * kv;
+        r2 += q2[i] * kv; r3 += q3[i] * kv;
+    }
+    out4[0] = r0; out4[1] = r1; out4[2] = r2; out4[3] = r3;
 }
 
 __attribute__((target("avx2,fma,f16c")))
@@ -2399,18 +2657,25 @@ static inline void kv_axpy4_avx2(float *acc,
 }
 
 __attribute__((target("avx2,fma")))
-static inline float kv_exp_block16_avx2(const float *scores, size_t len, float shift, float *probs) {
-    __m256 vsh = _mm256_set1_ps(shift);
+static inline float kv_exp2_block16_avx2(const float *scores2, size_t len, float shift2, float *probs) {
+    __m256 vsh = _mm256_set1_ps(shift2);
+    if (len == 16u) {
+        __m256 e0 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores2),      vsh));
+        __m256 e1 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores2 + 8u), vsh));
+        _mm256_storeu_ps(probs,      e0);
+        _mm256_storeu_ps(probs + 8u, e1);
+        return kv_hsum256_ps(_mm256_add_ps(e0, e1));
+    }
     __m256 vs = _mm256_setzero_ps();
     size_t j = 0u;
     for (; j + 8u <= len; j += 8u) {
-        __m256 ep = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores + j), vsh));
+        __m256 ep = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores2 + j), vsh));
         _mm256_storeu_ps(probs + j, ep);
         vs = _mm256_add_ps(vs, ep);
     }
     float tot = kv_hsum256_ps(vs);
     for (; j < len; ++j) {
-        float ep = bcir_expf_neg(scores[j] - shift);
+        float ep = bcir_exp2f_neg(scores2[j] - shift2);
         probs[j] = ep;
         tot += ep;
     }
@@ -2479,6 +2744,7 @@ static void asm_gqa_hm_f16c_task(void *ctx, size_t task) {
         portable_gqa_hm_f16c_task(ctx, task);
         return;
     }
+    _Alignas(32) float q_sc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
     _Alignas(32) float kbuf[BCIR_KV_MAX_DH];
     _Alignas(32) float vtile[16u][BCIR_KV_MAX_DH];
     _Alignas(32) float acc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
@@ -2486,33 +2752,50 @@ static void asm_gqa_hm_f16c_task(void *ctx, size_t task) {
     float p_tile[16u];
     float mx[BCIR_KV_MAX_GRP];
     float lv[BCIR_KV_MAX_GRP];
+    float scale2 = j->scale * BCIR_LOG2E_F;
     size_t gi, t0, jj, c;
     for (gi = 0u; gi < grp; ++gi) {
+        const float *qh = j->q_fp32 + (g * grp + gi) * dh;
+        for (c = 0u; c < dh; ++c) q_sc[gi][c] = qh[c] * scale2;
         mx[gi] = -1e30f;
         lv[gi] = 0.0f;
         memset(acc[gi], 0, dh * sizeof(float));
     }
     size_t gbase = g * j->max_ctx_stride * dh;
+    const uint16_t *kb16 = j->k_f16 + gbase;
+    const uint16_t *vb16 = j->v_f16 + gbase;
     for (t0 = 0u; t0 < j->ctx_len; t0 += 16u) {
         size_t len = (j->ctx_len - t0 < 16u) ? (j->ctx_len - t0) : 16u;
         float m_tile[BCIR_KV_MAX_GRP];
         for (gi = 0u; gi < grp; ++gi) m_tile[gi] = -1e30f;
         for (jj = 0u; jj < len; ++jj) {
-            kv_unpack_f16_avx2(j->k_f16 + gbase + (t0 + jj) * dh, dh, kbuf);
-            kv_unpack_f16_avx2(j->v_f16 + gbase + (t0 + jj) * dh, dh, vtile[jj]);
-            for (gi = 0u; gi < grp; ++gi) {
-                const float *qh = j->q_fp32 + (g * grp + gi) * dh;
-                float sc = kv_dot_f32_avx2(qh, kbuf, dh) * j->scale;
+            if (t0 + jj + 4u < j->ctx_len) {
+                _mm_prefetch((const char *)(const void *)(kb16 + (t0 + jj + 4u) * dh), _MM_HINT_T0);
+                _mm_prefetch((const char *)(const void *)(vb16 + (t0 + jj + 4u) * dh), _MM_HINT_T0);
+            }
+            kv_unpack_f16_avx2(kb16 + (t0 + jj) * dh, dh, kbuf);
+            kv_unpack_f16_avx2(vb16 + (t0 + jj) * dh, dh, vtile[jj]);
+            gi = 0u;
+            for (; gi + 4u <= grp; gi += 4u) {
+                float d4[4];
+                kv_dot4_f32_avx2(q_sc[gi], q_sc[gi + 1u], q_sc[gi + 2u], q_sc[gi + 3u], kbuf, dh, d4);
+                s_tile[gi][jj]      = d4[0]; if (d4[0] > m_tile[gi])      m_tile[gi]      = d4[0];
+                s_tile[gi + 1u][jj] = d4[1]; if (d4[1] > m_tile[gi + 1u]) m_tile[gi + 1u] = d4[1];
+                s_tile[gi + 2u][jj] = d4[2]; if (d4[2] > m_tile[gi + 2u]) m_tile[gi + 2u] = d4[2];
+                s_tile[gi + 3u][jj] = d4[3]; if (d4[3] > m_tile[gi + 3u]) m_tile[gi + 3u] = d4[3];
+            }
+            for (; gi < grp; ++gi) {
+                float sc = kv_dot_f32_avx2(q_sc[gi], kbuf, dh);
                 s_tile[gi][jj] = sc;
                 if (sc > m_tile[gi]) m_tile[gi] = sc;
             }
         }
         for (gi = 0u; gi < grp; ++gi) {
             float m_new = (m_tile[gi] > mx[gi]) ? m_tile[gi] : mx[gi];
-            float l_tile = kv_exp_block16_avx2(s_tile[gi], len, m_new, p_tile);
+            float l_tile = kv_exp2_block16_avx2(s_tile[gi], len, m_new, p_tile);
             if (t0 > 0u) {
                 if (m_new > mx[gi]) {
-                    float ef = bcir_expf_neg(mx[gi] - m_new);
+                    float ef = bcir_exp2f_neg(mx[gi] - m_new);
                     kv_scale_avx2(acc[gi], ef, dh);
                     lv[gi] = lv[gi] * ef + l_tile;
                 } else {
@@ -2634,13 +2917,17 @@ static void asm_gqa_hm_fp32_task(void *ctx, size_t task) {
         portable_gqa_hm_fp32_task(ctx, task);
         return;
     }
+    _Alignas(32) float q_sc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
     _Alignas(32) float acc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
     float s_tile[BCIR_KV_MAX_GRP][16u];
     float p_tile[16u];
     float mx[BCIR_KV_MAX_GRP];
     float lv[BCIR_KV_MAX_GRP];
+    float scale2 = j->scale * BCIR_LOG2E_F;
     size_t gi, t0, jj, c;
     for (gi = 0u; gi < grp; ++gi) {
+        const float *qh = j->q_fp32 + (g * grp + gi) * dh;
+        for (c = 0u; c < dh; ++c) q_sc[gi][c] = qh[c] * scale2;
         mx[gi] = -1e30f;
         lv[gi] = 0.0f;
         memset(acc[gi], 0, dh * sizeof(float));
@@ -2654,19 +2941,31 @@ static void asm_gqa_hm_fp32_task(void *ctx, size_t task) {
         for (gi = 0u; gi < grp; ++gi) m_tile[gi] = -1e30f;
         for (jj = 0u; jj < len; ++jj) {
             const float *kt = kb + (t0 + jj) * dh;
-            for (gi = 0u; gi < grp; ++gi) {
-                const float *qh = j->q_fp32 + (g * grp + gi) * dh;
-                float sc = kv_dot_f32_avx2(qh, kt, dh) * j->scale;
+            if (t0 + jj + 4u < j->ctx_len) {
+                _mm_prefetch((const char *)(const void *)(kb + (t0 + jj + 4u) * dh), _MM_HINT_T0);
+                _mm_prefetch((const char *)(const void *)(vb + (t0 + jj + 4u) * dh), _MM_HINT_T0);
+            }
+            gi = 0u;
+            for (; gi + 4u <= grp; gi += 4u) {
+                float d4[4];
+                kv_dot4_f32_avx2(q_sc[gi], q_sc[gi + 1u], q_sc[gi + 2u], q_sc[gi + 3u], kt, dh, d4);
+                s_tile[gi][jj]      = d4[0]; if (d4[0] > m_tile[gi])      m_tile[gi]      = d4[0];
+                s_tile[gi + 1u][jj] = d4[1]; if (d4[1] > m_tile[gi + 1u]) m_tile[gi + 1u] = d4[1];
+                s_tile[gi + 2u][jj] = d4[2]; if (d4[2] > m_tile[gi + 2u]) m_tile[gi + 2u] = d4[2];
+                s_tile[gi + 3u][jj] = d4[3]; if (d4[3] > m_tile[gi + 3u]) m_tile[gi + 3u] = d4[3];
+            }
+            for (; gi < grp; ++gi) {
+                float sc = kv_dot_f32_avx2(q_sc[gi], kt, dh);
                 s_tile[gi][jj] = sc;
                 if (sc > m_tile[gi]) m_tile[gi] = sc;
             }
         }
         for (gi = 0u; gi < grp; ++gi) {
             float m_new = (m_tile[gi] > mx[gi]) ? m_tile[gi] : mx[gi];
-            float l_tile = kv_exp_block16_avx2(s_tile[gi], len, m_new, p_tile);
+            float l_tile = kv_exp2_block16_avx2(s_tile[gi], len, m_new, p_tile);
             if (t0 > 0u) {
                 if (m_new > mx[gi]) {
-                    float ef = bcir_expf_neg(mx[gi] - m_new);
+                    float ef = bcir_exp2f_neg(mx[gi] - m_new);
                     kv_scale_avx2(acc[gi], ef, dh);
                     lv[gi] = lv[gi] * ef + l_tile;
                 } else {
@@ -4381,12 +4680,12 @@ static inline float flash_hmax256_ps(__m256 v) {
 }
 
 __attribute__((target("avx2,fma")))
-static inline void flash_exp16_avx2(const float *scores, size_t len, float shift,
-                                    float *probs, float *sum_out) {
-    __m256 vsh = _mm256_set1_ps(shift);
+static inline void flash_exp2_16_avx2(const float *scores2, size_t len, float shift2,
+                                      float *probs, float *sum_out) {
+    __m256 vsh = _mm256_set1_ps(shift2);
     if (len == 16u) {
-        __m256 e0 = bcir_exp256_neg(_mm256_sub_ps(_mm256_load_ps(scores),      vsh));
-        __m256 e1 = bcir_exp256_neg(_mm256_sub_ps(_mm256_load_ps(scores + 8u), vsh));
+        __m256 e0 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(scores2),      vsh));
+        __m256 e1 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(scores2 + 8u), vsh));
         _mm256_store_ps(probs,      e0);
         _mm256_store_ps(probs + 8u, e1);
         *sum_out = flash_hsum256_ps(_mm256_add_ps(e0, e1));
@@ -4395,13 +4694,13 @@ static inline void flash_exp16_avx2(const float *scores, size_t len, float shift
     __m256 vs = _mm256_setzero_ps();
     size_t j = 0u;
     for (; j + 8u <= len; j += 8u) {
-        __m256 ep = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores + j), vsh));
+        __m256 ep = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores2 + j), vsh));
         _mm256_storeu_ps(probs + j, ep);
         vs = _mm256_add_ps(vs, ep);
     }
     float tot = flash_hsum256_ps(vs);
     for (; j < len; ++j) {
-        float ep = bcir_expf_neg(scores[j] - shift);
+        float ep = bcir_exp2f_neg(scores2[j] - shift2);
         probs[j] = ep;
         tot += ep;
     }
@@ -4409,40 +4708,32 @@ static inline void flash_exp16_avx2(const float *scores, size_t len, float shift
     *sum_out = tot;
 }
 
-__attribute__((target("avx2,fma")))
-static inline void flash_pack_6x16_to_16x6(const float src[6u * 16u], size_t mr, size_t len,
-                                           float dst[16u * 6u]) {
-    size_t j, r;
-    for (j = 0u; j < len; ++j) {
-        float *d = dst + j * 6u;
-        for (r = 0u; r < mr; ++r) d[r] = src[r * 16u + j];
-        for (; r < 6u; ++r) d[r] = 0.0f;
-    }
-}
 __attribute__((noinline, target("avx2,fma")))
 static void flash_gqa_fwd_avx2_head(
     size_t T, size_t dh, size_t q_row_stride, size_t kv_row_stride,
     float scale, const float *qb, const float *kb, const float *vb,
     float *ob, float *lseb) {
     size_t n_cb = (dh + 15u) / 16u;
+    size_t kv_stride_bytes = kv_row_stride * sizeof(float);
+    float scale2 = scale * BCIR_LOG2E_F;
     _Alignas(64) float q_pack[BCIR_FLASH_MAX_DH * 6u + 16u];
     _Alignas(64) float k_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
     _Alignas(64) float v_pack[16u * 16u + 16u];
     _Alignas(64) float acc[BCIR_FLASH_MAX_CB][6u * 16u];
     _Alignas(64) float s_tile[6u * 16u];
-    _Alignas(64) float p_tile[6u * 16u];
-    _Alignas(64) float p_pack[16u * 6u + 16u];
-    __m256 vscale = _mm256_set1_ps(scale);
+    _Alignas(64) float p_tile[6u * 16u + 8u];
     size_t i, j0, j, r, cb, c;
 
+    memset(p_tile, 0, sizeof(p_tile));
     for (i = 0u; i < T; i += 6u) {
         size_t mr = (T - i < 6u) ? (T - i) : 6u;
         float m_cur[6], l_cur[6];
         for (r = 0u; r < 6u; ++r) { m_cur[r] = -1e30f; l_cur[r] = 0.0f; }
         for (cb = 0u; cb < n_cb; ++cb) memset(acc[cb], 0, 96u * sizeof(float));
+        if (mr < 6u) memset(p_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
 
-        /* Pack Q[i..i+mr, 0..dh] ONCE into contiguous [dh][6] micro-panel */
-        asm_pack_a_block(0, qb, q_row_stride, i, mr, 0u, dh, 0, 1.0f, q_pack, 0u);
+        /* Pre-scale Q by scale*log2(e) ONCE during pack -> eliminates all per-tile vscale muls! */
+        asm_pack_a_block(0, qb, q_row_stride, i, mr, 0u, dh, 1, scale2, q_pack, 0u);
 
         size_t j_end = i + mr;
         for (j0 = 0u; j0 < j_end; j0 += BCIR_FLASH_BC) {
@@ -4451,11 +4742,11 @@ static void flash_gqa_fwd_avx2_head(
 
             /* Pack K[j0..j0+len, 0..dh]^T via AVX2 8x8 transpose -> [dh][16] */
             asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_pack);
-            /* 100% FMA-bound 6x16 inline-ASM QK^T -> s_tile[6][16] */
+            /* 100% FMA-bound 6x16 inline-ASM (Q*scale*log2e) @ K^T -> s_tile[6][16] */
             asm_micro_6x16_acc(q_pack, k_pack, dh, s_tile, 1);
 
             for (r = 0u; r < mr; ++r) {
-                float *sr = s_tile + r * 16u;
+                const float *sr = s_tile + r * 16u;
                 float *pr = p_tile + r * 16u;
                 if (!full_interior && j0 > i + r) {
                     memset(pr, 0, 16u * sizeof(float));
@@ -4464,27 +4755,30 @@ static void flash_gqa_fwd_avx2_head(
                 size_t len_r = full_interior
                     ? 16u
                     : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
-                float m_tile;
+                float m_new, l_tile;
                 if (len_r == 16u) {
-                    __m256 s0 = _mm256_mul_ps(_mm256_load_ps(sr),      vscale);
-                    __m256 s1 = _mm256_mul_ps(_mm256_load_ps(sr + 8u), vscale);
-                    _mm256_store_ps(sr,      s0);
-                    _mm256_store_ps(sr + 8u, s1);
-                    m_tile = flash_hmax256_ps(_mm256_max_ps(s0, s1));
+                    __m256 s0 = _mm256_load_ps(sr);
+                    __m256 s1 = _mm256_load_ps(sr + 8u);
+                    float m_tile = flash_hmax256_ps(_mm256_max_ps(s0, s1));
+                    m_new = (m_tile > m_cur[r]) ? m_tile : m_cur[r];
+                    __m256 vm = _mm256_set1_ps(m_new);
+                    __m256 e0 = bcir_exp2_256_neg(_mm256_sub_ps(s0, vm));
+                    __m256 e1 = bcir_exp2_256_neg(_mm256_sub_ps(s1, vm));
+                    _mm256_store_ps(pr,      e0);
+                    _mm256_store_ps(pr + 8u, e1);
+                    l_tile = flash_hsum256_ps(_mm256_add_ps(e0, e1));
                 } else {
-                    m_tile = -1e30f;
+                    float m_tile = -1e30f;
                     for (j = 0u; j < len_r; ++j) {
-                        float sc = sr[j] * scale;
-                        sr[j] = sc;
-                        if (sc > m_tile) m_tile = sc;
+                        if (sr[j] > m_tile) m_tile = sr[j];
                     }
+                    m_new = (m_tile > m_cur[r]) ? m_tile : m_cur[r];
+                    l_tile = 0.0f;
+                    flash_exp2_16_avx2(sr, len_r, m_new, pr, &l_tile);
                 }
-                float m_new = (m_tile > m_cur[r]) ? m_tile : m_cur[r];
-                float l_tile = 0.0f;
-                flash_exp16_avx2(sr, len_r, m_new, pr, &l_tile);
                 if (j0 > 0u) {
                     if (m_new > m_cur[r]) {
-                        float alpha = bcir_expf_neg(m_cur[r] - m_new);
+                        float alpha = bcir_exp2f_neg(m_cur[r] - m_new);
                         __m256 va = _mm256_set1_ps(alpha);
                         for (cb = 0u; cb < n_cb; ++cb) {
                             float *ar = acc[cb] + r * 16u;
@@ -4501,13 +4795,17 @@ static void flash_gqa_fwd_avx2_head(
                 m_cur[r] = m_new;
             }
 
-            /* Pack P[mr][len] -> p_pack[len][6] and run 6x16 inline-ASM P @ V */
-            flash_pack_6x16_to_16x6(p_tile, mr, len, p_pack);
+            /* Direct zero-pack inline-ASM P @ V (no p_pack transpose, no v_pack copy for nc==16!) */
             for (cb = 0u; cb < n_cb; ++cb) {
                 size_t c0 = cb * 16u;
                 size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
-                asm_pack_b16(0, vb, kv_row_stride, c0, nc, j0, len, v_pack);
-                asm_micro_6x16_acc(p_pack, v_pack, len, acc[cb], 0);
+                if (nc == 16u) {
+                    asm_pv_6x16_strided(p_tile, vb + j0 * kv_row_stride + c0,
+                                        kv_stride_bytes, len, acc[cb], 0);
+                } else {
+                    asm_pack_b16(0, vb, kv_row_stride, c0, nc, j0, len, v_pack);
+                    asm_pv_6x16_strided(p_tile, v_pack, 16u * sizeof(float), len, acc[cb], 0);
+                }
             }
         }
 
@@ -4526,9 +4824,11 @@ static void flash_gqa_fwd_avx2_head(
                     for (c = 0u; c < nc; ++c) oi[c0 + c] = ar[c] * inv_l;
                 }
             }
-            lseb[i + r] = m_cur[r] + logf(l_cur[r]);
+            /* Convert base-2 running max back to natural logsumexp for API compatibility */
+            lseb[i + r] = m_cur[r] * BCIR_LN2_F + logf(l_cur[r]);
         }
     }
+    _mm256_zeroupper();
 }
 
 __attribute__((noinline, target("avx2,fma")))
@@ -4538,7 +4838,9 @@ static void flash_gqa_bwd_avx2_kvhead(
     size_t T = ctx->T, H = ctx->H, HKV = ctx->HKV, dh = ctx->dh;
     size_t group = H / HKV;
     size_t q_row_stride = H * dh, kv_row_stride = HKV * dh;
+    size_t q_stride_bytes = q_row_stride * sizeof(float);
     size_t n_cb = (dh + 15u) / 16u;
+    float scale2 = ctx->scale * BCIR_LOG2E_F;
     int use_dcache = (group > 0u && T <= BCIR_FLASH_DCACHE_MAX / group);
     float D_cache[BCIR_FLASH_DCACHE_MAX] = {0.0f};
     _Alignas(64) float k_t_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
@@ -4552,14 +4854,14 @@ static void flash_gqa_bwd_avx2_kvhead(
     _Alignas(64) float do_n_pack[6u * 16u];
     _Alignas(64) float s_tile[6u * 16u];
     _Alignas(64) float dp_tile[6u * 16u];
-    _Alignas(64) float p_tile[6u * 16u];
-    _Alignas(64) float ds_tile[6u * 16u];
-    _Alignas(64) float ds_pack[16u * 6u + 16u];
-    _Alignas(64) float p_t_pack[3u][6u * 6u + 8u];
-    _Alignas(64) float ds_t_pack[3u][6u * 6u + 8u];
+    _Alignas(64) float p_tile[6u * 16u + 8u];
+    _Alignas(64) float ds_tile[6u * 16u + 8u];
     _Alignas(64) float dq_tmp[6u * 16u];
     __m256 vscale = _mm256_set1_ps(ctx->scale);
-    size_t g, i, j0, j, r, cb, b6, jj, c;
+    size_t g, i, j0, j, r, cb, b6, c;
+
+    memset(p_tile, 0, sizeof(p_tile));
+    memset(ds_tile, 0, sizeof(ds_tile));
 
     for (g = 0u; g < group; ++g) {
         size_t h = kvh * group + g;
@@ -4601,32 +4903,35 @@ static void flash_gqa_bwd_avx2_kvhead(
             for (i = j0; i < T; i += 6u) {
                 size_t mr = (T - i < 6u) ? (T - i) : 6u;
                 int full_interior = (j0 + len <= i);
+                if (mr < 6u) {
+                    memset(p_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
+                    memset(ds_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
+                }
 
-                asm_pack_a_block(0, qb,  q_row_stride, i, mr, 0u, dh, 0, 1.0f, q_pack,  0u);
-                asm_pack_a_block(0, dob, q_row_stride, i, mr, 0u, dh, 0, 1.0f, do_pack, 0u);
+                /* Pre-scale Q by scale*log2(e) for direct base-2 exp2 in s_tile */
+                asm_pack_a_block(0, qb,  q_row_stride, i, mr, 0u, dh, 1, scale2, q_pack,  0u);
+                asm_pack_a_block(0, dob, q_row_stride, i, mr, 0u, dh, 0, 1.0f,   do_pack, 0u);
 
                 asm_micro_6x16_acc(q_pack,  k_t_pack, dh, s_tile,  1);
                 asm_micro_6x16_acc(do_pack, v_t_pack, dh, dp_tile, 1);
 
                 for (r = 0u; r < mr; ++r) {
-                    float *sr  = s_tile  + r * 16u;
-                    float *dpr = dp_tile + r * 16u;
+                    const float *sr  = s_tile  + r * 16u;
+                    const float *dpr = dp_tile + r * 16u;
                     float *pr  = p_tile  + r * 16u;
                     float *dsr = ds_tile + r * 16u;
                     float Dv = use_dcache
                         ? D_cache[g * T + i + r]
                         : kv_dot_f32_avx2(ob + (i + r) * q_row_stride, dob + (i + r) * q_row_stride, dh);
-                    float lse_r = lseb[i + r];
+                    float lse2_r = lseb[i + r] * BCIR_LOG2E_F;
                     size_t len_r = full_interior
                         ? len
                         : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
 
                     if (len_r == 16u) {
-                        __m256 s0 = _mm256_mul_ps(_mm256_load_ps(sr),      vscale);
-                        __m256 s1 = _mm256_mul_ps(_mm256_load_ps(sr + 8u), vscale);
-                        __m256 vl = _mm256_set1_ps(lse_r);
-                        __m256 p0 = bcir_exp256_neg(_mm256_sub_ps(s0, vl));
-                        __m256 p1 = bcir_exp256_neg(_mm256_sub_ps(s1, vl));
+                        __m256 vl2 = _mm256_set1_ps(lse2_r);
+                        __m256 p0 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(sr),      vl2));
+                        __m256 p1 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(sr + 8u), vl2));
                         _mm256_store_ps(pr,      p0);
                         _mm256_store_ps(pr + 8u, p1);
                         __m256 vD = _mm256_set1_ps(Dv);
@@ -4636,8 +4941,7 @@ static void flash_gqa_bwd_avx2_kvhead(
                         _mm256_store_ps(dsr + 8u, d1);
                     } else {
                         float dummy_sum = 0.0f;
-                        for (j = 0u; j < len_r; ++j) sr[j] *= ctx->scale;
-                        flash_exp16_avx2(sr, len_r, lse_r, pr, &dummy_sum);
+                        flash_exp2_16_avx2(sr, len_r, lse2_r, pr, &dummy_sum);
                         for (j = 0u; j < len_r; ++j) {
                             dsr[j] = pr[j] * (dpr[j] - Dv) * ctx->scale;
                         }
@@ -4645,28 +4949,12 @@ static void flash_gqa_bwd_avx2_kvhead(
                     }
                 }
 
-                flash_pack_6x16_to_16x6(ds_tile, mr, len, ds_pack);
-                for (b6 = 0u; b6 < n_j6; ++b6) {
-                    size_t jb = b6 * 6u;
-                    for (r = 0u; r < mr; ++r) {
-                        const float *pr  = p_tile  + r * 16u + jb;
-                        const float *dsr = ds_tile + r * 16u + jb;
-                        float *pt_d  = p_t_pack[b6]  + r * 6u;
-                        float *dst_d = ds_t_pack[b6] + r * 6u;
-                        size_t n_jj = (len - jb < 6u) ? (len - jb) : 6u;
-                        for (jj = 0u; jj < n_jj; ++jj) {
-                            pt_d[jj]  = pr[jj];
-                            dst_d[jj] = dsr[jj];
-                        }
-                        for (; jj < 6u; ++jj) { pt_d[jj] = 0.0f; dst_d[jj] = 0.0f; }
-                    }
-                }
-
+                /* Zero-pack dQ, dV, dK: eliminates ds_pack, p_t_pack, ds_t_pack, do_n_pack, q_n_pack! */
                 for (cb = 0u; cb < n_cb; ++cb) {
                     size_t c0 = cb * 16u;
                     size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
 
-                    asm_micro_6x16_acc(ds_pack, k_n_pack[cb], len, dq_tmp, 1);
+                    asm_pv_6x16_strided(ds_tile, k_n_pack[cb], 16u * sizeof(float), len, dq_tmp, 1);
                     for (r = 0u; r < mr; ++r) {
                         float *dq_dst = dqb + (i + r) * q_row_stride + c0;
                         const float *dqt = dq_tmp + r * 16u;
@@ -4678,11 +4966,22 @@ static void flash_gqa_bwd_avx2_kvhead(
                         }
                     }
 
-                    asm_pack_b16(0, dob, q_row_stride, c0, nc, i, mr, do_n_pack);
-                    asm_pack_b16(0, qb,  q_row_stride, c0, nc, i, mr, q_n_pack);
-                    for (b6 = 0u; b6 < n_j6; ++b6) {
-                        asm_micro_6x16_acc(p_t_pack[b6],  do_n_pack, mr, dv_tiles[cb][b6], 0);
-                        asm_micro_6x16_acc(ds_t_pack[b6], q_n_pack,  mr, dk_tiles[cb][b6], 0);
+                    if (nc == 16u) {
+                        const float *do_p = dob + i * q_row_stride + c0;
+                        const float *q_p  = qb  + i * q_row_stride + c0;
+                        for (b6 = 0u; b6 < n_j6; ++b6) {
+                            size_t jb = b6 * 6u;
+                            asm_ptv_6x16_strided(p_tile + jb,  do_p, q_stride_bytes, mr, dv_tiles[cb][b6]);
+                            asm_ptv_6x16_strided(ds_tile + jb, q_p,  q_stride_bytes, mr, dk_tiles[cb][b6]);
+                        }
+                    } else {
+                        asm_pack_b16(0, dob, q_row_stride, c0, nc, i, mr, do_n_pack);
+                        asm_pack_b16(0, qb,  q_row_stride, c0, nc, i, mr, q_n_pack);
+                        for (b6 = 0u; b6 < n_j6; ++b6) {
+                            size_t jb = b6 * 6u;
+                            asm_ptv_6x16_strided(p_tile + jb,  do_n_pack, 16u * sizeof(float), mr, dv_tiles[cb][b6]);
+                            asm_ptv_6x16_strided(ds_tile + jb, q_n_pack,  16u * sizeof(float), mr, dk_tiles[cb][b6]);
+                        }
                     }
                 }
             }
@@ -4712,6 +5011,7 @@ static void flash_gqa_bwd_avx2_kvhead(
             }
         }
     }
+    _mm256_zeroupper();
 }
 #endif
 
@@ -5024,4 +5324,1439 @@ int bcir_asm_avx2_q15_topk(
     }
     *match_count = count;
     return 0;
+}
+
+/* ============================================================================
+ * 12. Haswell-EP v3 KERN_19 (Q8_0 Block-32 GEMV + Fused Decode Epilogues)
+ *     and KERN_20 (Pre-Packed B KBLOCK + Residual/QKV/SwiGLU/dW-Norm Epilogue)
+ * ============================================================================ */
+
+static inline size_t v3_kblock_next(size_t rem) {
+    const size_t q = BCIR_MM_KBLOCK;
+    const size_t u = BCIR_MM_KBLOCK_UNROLL;
+    return rem >= 2u * q ? q : (rem > q ? ((rem / 2u + u - 1u) / u) * u : rem);
+}
+
+static inline float v3_silu_mul_scalar(float g, float u) {
+    float sg = (g >= 0.0f) ? (1.0f / (1.0f + expf(-g))) : (expf(g) / (1.0f + expf(g)));
+    return (g * sg) * u;
+}
+
+/* ---- KERN_19: Symmetric Block-32 Q8_0 Quantization & vpmaddubsw+vpmaddwd GEMV ---- */
+#define BCIR_Q8_STACK_BLKS 128u /* 128 * 32 = 4096 floats on stack (4 KiB, zero heap) */
+
+size_t bcir_asm_q8_blocks_per_row(size_t in_cols) {
+    return (in_cols + BCIR_ASM_Q8_BLK - 1u) / BCIR_ASM_Q8_BLK;
+}
+
+static void q8_quantize_vec_blk32(size_t n, const float *src, int8_t *dst_q8, float *dst_sc) {
+    size_t nb = bcir_asm_q8_blocks_per_row(n);
+    size_t b;
+    for (b = 0u; b < nb; ++b) {
+        size_t base = b * BCIR_ASM_Q8_BLK;
+        size_t len = (n - base < BCIR_ASM_Q8_BLK) ? (n - base) : BCIR_ASM_Q8_BLK;
+        float amax = 0.0f;
+        size_t j;
+        for (j = 0u; j < len; ++j) {
+            float v = fabsf(src[base + j]);
+            if (v > amax) amax = v;
+        }
+        int8_t *dq = dst_q8 + base;
+        if (!(amax > 0.0f)) {
+            dst_sc[b] = 0.0f;
+            memset(dq, 0, BCIR_ASM_Q8_BLK);
+            continue;
+        }
+        float sc = amax / 127.0f;
+        float inv = 127.0f / amax;
+        dst_sc[b] = sc;
+        for (j = 0u; j < len; ++j) {
+            float qf = src[base + j] * inv;
+            int qi = (qf >= 0.0f) ? (int)(qf + 0.5f) : (int)(qf - 0.5f);
+            if (qi > 127) qi = 127;
+            if (qi < -127) qi = -127;
+            dq[j] = (int8_t)qi;
+        }
+        for (; j < BCIR_ASM_Q8_BLK; ++j) dq[j] = 0;
+    }
+}
+
+void bcir_asm_avx2_q8_pack_weights(size_t out_rows, size_t in_cols,
+                                   const float *w_fp32, int8_t *w_q8,
+                                   float *w_scales) {
+    if (out_rows == 0u || in_cols == 0u || w_fp32 == NULL || w_q8 == NULL || w_scales == NULL) {
+        return;
+    }
+    size_t nb = bcir_asm_q8_blocks_per_row(in_cols);
+    size_t row_q8_stride = nb * BCIR_ASM_Q8_BLK;
+    size_t r;
+    for (r = 0u; r < out_rows; ++r) {
+        q8_quantize_vec_blk32(in_cols, w_fp32 + r * in_cols,
+                              w_q8 + r * row_q8_stride, w_scales + r * nb);
+    }
+}
+
+static float q8_dot_portable(const int8_t *wq, const float *wsc,
+                             const int8_t *xq, const float *xsc, size_t nb) {
+    double acc = 0.0;
+    size_t b, j;
+    for (b = 0u; b < nb; ++b) {
+        const int8_t *wb = wq + b * BCIR_ASM_Q8_BLK;
+        const int8_t *xb = xq + b * BCIR_ASM_Q8_BLK;
+        int32_t isum = 0;
+        for (j = 0u; j < BCIR_ASM_Q8_BLK; ++j) {
+            isum += (int32_t)wb[j] * (int32_t)xb[j];
+        }
+        acc += (double)((float)isum * (wsc[b] * xsc[b]));
+    }
+    return (float)acc;
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+/* 4-row-unrolled AVX2 Q8_0 block-32 GEMV using abs(x) + sign(w,x) + vpmaddubsw + vpmaddwd.
+ * Weights and activations lie in [-127, 127], so adjacent pair sums <= 2*127^2 = 32258 < 32767
+ * (zero signed int16 saturation, exact integer dot products!). */
+__attribute__((noinline, target("avx2,fma")))
+static void asm_q8_gemv_4rows(const int8_t *w0, const float *s0,
+                              const int8_t *w1, const float *s1,
+                              const int8_t *w2, const float *s2,
+                              const int8_t *w3, const float *s3,
+                              const int8_t *xq, const float *xsc,
+                              size_t nb, float out4[4]) {
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    __m256 a0 = _mm256_setzero_ps();
+    __m256 a1 = _mm256_setzero_ps();
+    __m256 a2 = _mm256_setzero_ps();
+    __m256 a3 = _mm256_setzero_ps();
+    size_t b;
+    for (b = 0u; b < nb; ++b) {
+        size_t off = b * BCIR_ASM_Q8_BLK;
+        __m256i vx = _mm256_loadu_si256((const __m256i *)(const void *)(xq + off));
+        __m256i ax = _mm256_abs_epi8(vx);
+        float xs = xsc[b];
+
+        __m256i vw0 = _mm256_loadu_si256((const __m256i *)(const void *)(w0 + off));
+        __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw0, vx)), ones16);
+        a0 = _mm256_fmadd_ps(_mm256_set1_ps(s0[b] * xs), _mm256_cvtepi32_ps(p0), a0);
+
+        __m256i vw1 = _mm256_loadu_si256((const __m256i *)(const void *)(w1 + off));
+        __m256i p1 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw1, vx)), ones16);
+        a1 = _mm256_fmadd_ps(_mm256_set1_ps(s1[b] * xs), _mm256_cvtepi32_ps(p1), a1);
+
+        __m256i vw2 = _mm256_loadu_si256((const __m256i *)(const void *)(w2 + off));
+        __m256i p2 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw2, vx)), ones16);
+        a2 = _mm256_fmadd_ps(_mm256_set1_ps(s2[b] * xs), _mm256_cvtepi32_ps(p2), a2);
+
+        __m256i vw3 = _mm256_loadu_si256((const __m256i *)(const void *)(w3 + off));
+        __m256i p3 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw3, vx)), ones16);
+        a3 = _mm256_fmadd_ps(_mm256_set1_ps(s3[b] * xs), _mm256_cvtepi32_ps(p3), a3);
+    }
+    out4[0] = kv_hsum256_ps(a0);
+    out4[1] = kv_hsum256_ps(a1);
+    out4[2] = kv_hsum256_ps(a2);
+    out4[3] = kv_hsum256_ps(a3);
+}
+
+__attribute__((target("avx2,fma")))
+static float asm_q8_gemv_1row(const int8_t *w0, const float *s0,
+                              const int8_t *xq, const float *xsc, size_t nb) {
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    __m256 a0 = _mm256_setzero_ps();
+    size_t b;
+    for (b = 0u; b < nb; ++b) {
+        size_t off = b * BCIR_ASM_Q8_BLK;
+        __m256i vx = _mm256_loadu_si256((const __m256i *)(const void *)(xq + off));
+        __m256i ax = _mm256_abs_epi8(vx);
+        __m256i vw = _mm256_loadu_si256((const __m256i *)(const void *)(w0 + off));
+        __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw, vx)), ones16);
+        a0 = _mm256_fmadd_ps(_mm256_set1_ps(s0[b] * xsc[b]), _mm256_cvtepi32_ps(p0), a0);
+    }
+    return kv_hsum256_ps(a0);
+}
+#endif
+
+typedef struct v3_q8_gemv_job {
+    size_t out_rows;
+    size_t in_cols;
+    size_t nb;
+    size_t row_chunk;
+    int add_y;
+    int use_avx2;
+    const int8_t *w_q8;
+    const float *w_sc;
+    const int8_t *x_q8_pre; /* non-NULL when nb <= BCIR_Q8_STACK_BLKS */
+    const float *x_sc_pre;
+    const float *x_fp32;
+    float *y;
+} v3_q8_gemv_job;
+
+static void v3_q8_gemv_eval_chunk(const v3_q8_gemv_job *j, size_t r0, size_t r1,
+                                  size_t b_off, size_t nb_chunk,
+                                  const int8_t *xq, const float *xsc, int first_chunk) {
+    size_t row_q8 = j->nb * BCIR_ASM_Q8_BLK;
+    size_t r = r0;
+#ifdef BCIR_ASM_X86_LINUX
+    if (j->use_avx2) {
+        for (; r + 4u <= r1; r += 4u) {
+            float out4[4];
+            asm_q8_gemv_4rows(
+                j->w_q8 + (r + 0u) * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + (r + 0u) * j->nb + b_off,
+                j->w_q8 + (r + 1u) * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + (r + 1u) * j->nb + b_off,
+                j->w_q8 + (r + 2u) * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + (r + 2u) * j->nb + b_off,
+                j->w_q8 + (r + 3u) * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + (r + 3u) * j->nb + b_off,
+                xq, xsc, nb_chunk, out4);
+            if (first_chunk && !j->add_y) {
+                j->y[r + 0u] = out4[0]; j->y[r + 1u] = out4[1];
+                j->y[r + 2u] = out4[2]; j->y[r + 3u] = out4[3];
+            } else {
+                j->y[r + 0u] += out4[0]; j->y[r + 1u] += out4[1];
+                j->y[r + 2u] += out4[2]; j->y[r + 3u] += out4[3];
+            }
+        }
+        for (; r < r1; ++r) {
+            float v = asm_q8_gemv_1row(
+                j->w_q8 + r * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + r * j->nb + b_off,
+                xq, xsc, nb_chunk);
+            j->y[r] = (first_chunk && !j->add_y) ? v : (j->y[r] + v);
+        }
+        return;
+    }
+#endif
+    for (; r < r1; ++r) {
+        float v = q8_dot_portable(
+            j->w_q8 + r * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + r * j->nb + b_off,
+            xq, xsc, nb_chunk);
+        j->y[r] = (first_chunk && !j->add_y) ? v : (j->y[r] + v);
+    }
+}
+
+static void v3_q8_gemv_task(void *ctx, size_t task) {
+    const v3_q8_gemv_job *j = (const v3_q8_gemv_job *)ctx;
+    size_t r0 = task * j->row_chunk;
+    size_t r1 = (r0 + j->row_chunk < j->out_rows) ? (r0 + j->row_chunk) : j->out_rows;
+    if (j->x_q8_pre != NULL) {
+        v3_q8_gemv_eval_chunk(j, r0, r1, 0u, j->nb, j->x_q8_pre, j->x_sc_pre, 1);
+        return;
+    }
+    _Alignas(32) int8_t xq_buf[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
+    float xsc_buf[BCIR_Q8_STACK_BLKS];
+    size_t b0;
+    for (b0 = 0u; b0 < j->nb; b0 += BCIR_Q8_STACK_BLKS) {
+        size_t nb_c = (j->nb - b0 < BCIR_Q8_STACK_BLKS) ? (j->nb - b0) : BCIR_Q8_STACK_BLKS;
+        size_t elem0 = b0 * BCIR_ASM_Q8_BLK;
+        size_t elems = (j->in_cols - elem0 < nb_c * BCIR_ASM_Q8_BLK)
+            ? (j->in_cols - elem0) : (nb_c * BCIR_ASM_Q8_BLK);
+        q8_quantize_vec_blk32(elems, j->x_fp32 + elem0, xq_buf, xsc_buf);
+        v3_q8_gemv_eval_chunk(j, r0, r1, b0, nb_c, xq_buf, xsc_buf, b0 == 0u);
+    }
+}
+
+static void q8_gemv_dispatch(bcir_tensor_pool *pool, size_t out_rows, size_t in_cols,
+                             const int8_t *w_q8, const float *w_scales,
+                             const float *x_fp32, float *y, int add_y) {
+    if (out_rows == 0u || y == NULL) return;
+    if (in_cols == 0u) {
+        if (!add_y) memset(y, 0, out_rows * sizeof(float));
+        return;
+    }
+    if (w_q8 == NULL || w_scales == NULL || x_fp32 == NULL) return;
+    size_t nb = bcir_asm_q8_blocks_per_row(in_cols);
+    size_t chunk = (out_rows < 128u) ? 16u : 64u;
+    _Alignas(32) int8_t xq_pre[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
+    float xsc_pre[BCIR_Q8_STACK_BLKS];
+    v3_q8_gemv_job job;
+    job.out_rows = out_rows;
+    job.in_cols = in_cols;
+    job.nb = nb;
+    job.row_chunk = chunk;
+    job.add_y = add_y;
+    job.use_avx2 = 0;
+#ifdef BCIR_ASM_X86_LINUX
+    job.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    job.w_q8 = w_q8;
+    job.w_sc = w_scales;
+    job.x_fp32 = x_fp32;
+    job.y = y;
+    if (nb <= BCIR_Q8_STACK_BLKS) {
+        q8_quantize_vec_blk32(in_cols, x_fp32, xq_pre, xsc_pre);
+        job.x_q8_pre = xq_pre;
+        job.x_sc_pre = xsc_pre;
+    } else {
+        job.x_q8_pre = NULL;
+        job.x_sc_pre = NULL;
+    }
+    bcir_tensor_pool_run(pool, v3_q8_gemv_task, &job, (out_rows + chunk - 1u) / chunk);
+}
+
+void bcir_asm_avx2_q8_gemv_pool(bcir_tensor_pool *pool, size_t out_rows,
+                                size_t in_cols, const int8_t *w_q8,
+                                const float *w_scales, const float *x_fp32,
+                                float *y_fp32) {
+    q8_gemv_dispatch(pool, out_rows, in_cols, w_q8, w_scales, x_fp32, y_fp32, 0);
+}
+
+void bcir_asm_avx2_q8_gemv_add_pool(bcir_tensor_pool *pool, size_t out_rows,
+                                    size_t in_cols, const int8_t *w_q8,
+                                    const float *w_scales, const float *x_fp32,
+                                    float *y_io) {
+    q8_gemv_dispatch(pool, out_rows, in_cols, w_q8, w_scales, x_fp32, y_io, 1);
+}
+
+/* ---- Residual-Accumulating FP32 / F16C Decode GEMVs ---- */
+typedef struct v3_gemv_add_job {
+    size_t out_rows;
+    size_t in_cols;
+    size_t row_chunk;
+    int is_f16;
+    int use_avx2;
+    const float *w32;
+    const uint16_t *w16;
+    const float *x;
+    float *y;
+} v3_gemv_add_job;
+
+static void v3_gemv_add_task(void *ctx, size_t task) {
+    const v3_gemv_add_job *j = (const v3_gemv_add_job *)ctx;
+    size_t r0 = task * j->row_chunk;
+    size_t r1 = (r0 + j->row_chunk < j->out_rows) ? (r0 + j->row_chunk) : j->out_rows;
+    size_t r = r0;
+#ifdef BCIR_ASM_X86_LINUX
+    if (j->use_avx2) {
+        if (j->is_f16) {
+            for (; r + 4u <= r1; r += 4u) {
+                float out4[4];
+                asm_f16c_gemv_4rows(
+                    j->w16 + (r + 0u) * j->in_cols, j->w16 + (r + 1u) * j->in_cols,
+                    j->w16 + (r + 2u) * j->in_cols, j->w16 + (r + 3u) * j->in_cols,
+                    j->x, j->in_cols, out4);
+                j->y[r + 0u] += out4[0]; j->y[r + 1u] += out4[1];
+                j->y[r + 2u] += out4[2]; j->y[r + 3u] += out4[3];
+            }
+            for (; r < r1; ++r) {
+                const uint16_t *wr = j->w16 + r * j->in_cols;
+                double acc = 0.0;
+                size_t c;
+                for (c = 0u; c < j->in_cols; ++c) acc += (double)portable_f16_to_f32(wr[c]) * (double)j->x[c];
+                j->y[r] += (float)acc;
+            }
+        } else {
+            for (; r + 4u <= r1; r += 4u) {
+                float out4[4];
+                asm_fp32_gemv_4rows(
+                    j->w32 + (r + 0u) * j->in_cols, j->w32 + (r + 1u) * j->in_cols,
+                    j->w32 + (r + 2u) * j->in_cols, j->w32 + (r + 3u) * j->in_cols,
+                    j->x, j->in_cols, out4);
+                j->y[r + 0u] += out4[0]; j->y[r + 1u] += out4[1];
+                j->y[r + 2u] += out4[2]; j->y[r + 3u] += out4[3];
+            }
+            for (; r < r1; ++r) {
+                j->y[r] += kv_dot_f32_avx2(j->w32 + r * j->in_cols, j->x, j->in_cols);
+            }
+        }
+        return;
+    }
+#endif
+    for (; r < r1; ++r) {
+        double acc = 0.0;
+        size_t c;
+        if (j->is_f16) {
+            const uint16_t *wr = j->w16 + r * j->in_cols;
+            for (c = 0u; c < j->in_cols; ++c) acc += (double)portable_f16_to_f32(wr[c]) * (double)j->x[c];
+        } else {
+            const float *wr = j->w32 + r * j->in_cols;
+            for (c = 0u; c < j->in_cols; ++c) acc += (double)wr[c] * (double)j->x[c];
+        }
+        j->y[r] += (float)acc;
+    }
+}
+
+void bcir_asm_avx2_fp32_gemv_add_pool(bcir_tensor_pool *pool, size_t out_rows,
+                                      size_t in_cols, const float *w_fp32,
+                                      const float *x, float *y_io) {
+    if (out_rows == 0u || in_cols == 0u || w_fp32 == NULL || x == NULL || y_io == NULL) return;
+    size_t chunk = (out_rows < 128u) ? 16u : 64u;
+    v3_gemv_add_job job;
+    memset(&job, 0, sizeof(job));
+    job.out_rows = out_rows; job.in_cols = in_cols; job.row_chunk = chunk;
+    job.is_f16 = 0; job.w32 = w_fp32; job.x = x; job.y = y_io;
+#ifdef BCIR_ASM_X86_LINUX
+    job.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    bcir_tensor_pool_run(pool, v3_gemv_add_task, &job, (out_rows + chunk - 1u) / chunk);
+}
+
+void bcir_asm_avx2_f16c_gemv_add_pool(bcir_tensor_pool *pool, size_t out_rows,
+                                      size_t in_cols, const uint16_t *w_fp16,
+                                      const float *x, float *y_io) {
+    if (out_rows == 0u || in_cols == 0u || w_fp16 == NULL || x == NULL || y_io == NULL) return;
+    size_t chunk = (out_rows < 128u) ? 16u : 64u;
+    v3_gemv_add_job job;
+    memset(&job, 0, sizeof(job));
+    job.out_rows = out_rows; job.in_cols = in_cols; job.row_chunk = chunk;
+    job.is_f16 = 1; job.w16 = w_fp16; job.x = x; job.y = y_io;
+#ifdef BCIR_ASM_X86_LINUX
+    job.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_F16C) != 0);
+#endif
+    bcir_tensor_pool_run(pool, v3_gemv_add_task, &job, (out_rows + chunk - 1u) / chunk);
+}
+
+/* ---- Fused SwiGLU Decode GEMVs (FP32 / F16C / Q8_0) ---- */
+typedef struct v3_swiglu_gemv_job {
+    size_t ff_rows;
+    size_t d_cols;
+    size_t nb;
+    size_t row_chunk;
+    int mode; /* 0: FP32, 1: F16C, 2: Q8_0 */
+    int use_avx2;
+    const float *wg32, *wu32;
+    const uint16_t *wg16, *wu16;
+    const int8_t *wg_q8, *wu_q8;
+    const float *wg_sc, *wu_sc;
+    const int8_t *x_q8_pre;
+    const float *x_sc_pre;
+    const float *x;
+    float *h_out;
+} v3_swiglu_gemv_job;
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static inline void v3_silu_mul_8_avx2(const float g8[8], const float u8[8], float *dst) {
+    __m256 gv = _mm256_loadu_ps(g8);
+    __m256 uv = _mm256_loadu_ps(u8);
+    _mm256_storeu_ps(dst, _mm256_mul_ps(_mm256_mul_ps(gv, avx2_sigmoid2_ps(gv)), uv));
+}
+#endif
+
+static void v3_swiglu_gemv_task(void *ctx, size_t task) {
+    const v3_swiglu_gemv_job *j = (const v3_swiglu_gemv_job *)ctx;
+    size_t r0 = task * j->row_chunk;
+    size_t r1 = (r0 + j->row_chunk < j->ff_rows) ? (r0 + j->row_chunk) : j->ff_rows;
+    size_t r = r0;
+#ifdef BCIR_ASM_X86_LINUX
+    if (j->use_avx2 && j->mode == 0) {
+        for (; r + 8u <= r1; r += 8u) {
+            float g8[8], u8[8];
+            asm_fp32_gemv_4rows(j->wg32 + (r + 0u) * j->d_cols, j->wg32 + (r + 1u) * j->d_cols,
+                                j->wg32 + (r + 2u) * j->d_cols, j->wg32 + (r + 3u) * j->d_cols,
+                                j->x, j->d_cols, g8);
+            asm_fp32_gemv_4rows(j->wg32 + (r + 4u) * j->d_cols, j->wg32 + (r + 5u) * j->d_cols,
+                                j->wg32 + (r + 6u) * j->d_cols, j->wg32 + (r + 7u) * j->d_cols,
+                                j->x, j->d_cols, g8 + 4u);
+            asm_fp32_gemv_4rows(j->wu32 + (r + 0u) * j->d_cols, j->wu32 + (r + 1u) * j->d_cols,
+                                j->wu32 + (r + 2u) * j->d_cols, j->wu32 + (r + 3u) * j->d_cols,
+                                j->x, j->d_cols, u8);
+            asm_fp32_gemv_4rows(j->wu32 + (r + 4u) * j->d_cols, j->wu32 + (r + 5u) * j->d_cols,
+                                j->wu32 + (r + 6u) * j->d_cols, j->wu32 + (r + 7u) * j->d_cols,
+                                j->x, j->d_cols, u8 + 4u);
+            v3_silu_mul_8_avx2(g8, u8, j->h_out + r);
+        }
+        for (; r < r1; ++r) {
+            float g = kv_dot_f32_avx2(j->wg32 + r * j->d_cols, j->x, j->d_cols);
+            float u = kv_dot_f32_avx2(j->wu32 + r * j->d_cols, j->x, j->d_cols);
+            j->h_out[r] = v3_silu_mul_scalar(g, u);
+        }
+        return;
+    }
+    if (j->use_avx2 && j->mode == 1) {
+        for (; r + 8u <= r1; r += 8u) {
+            float g8[8], u8[8];
+            asm_f16c_gemv_4rows(j->wg16 + (r + 0u) * j->d_cols, j->wg16 + (r + 1u) * j->d_cols,
+                                j->wg16 + (r + 2u) * j->d_cols, j->wg16 + (r + 3u) * j->d_cols,
+                                j->x, j->d_cols, g8);
+            asm_f16c_gemv_4rows(j->wg16 + (r + 4u) * j->d_cols, j->wg16 + (r + 5u) * j->d_cols,
+                                j->wg16 + (r + 6u) * j->d_cols, j->wg16 + (r + 7u) * j->d_cols,
+                                j->x, j->d_cols, g8 + 4u);
+            asm_f16c_gemv_4rows(j->wu16 + (r + 0u) * j->d_cols, j->wu16 + (r + 1u) * j->d_cols,
+                                j->wu16 + (r + 2u) * j->d_cols, j->wu16 + (r + 3u) * j->d_cols,
+                                j->x, j->d_cols, u8);
+            asm_f16c_gemv_4rows(j->wu16 + (r + 4u) * j->d_cols, j->wu16 + (r + 5u) * j->d_cols,
+                                j->wu16 + (r + 6u) * j->d_cols, j->wu16 + (r + 7u) * j->d_cols,
+                                j->x, j->d_cols, u8 + 4u);
+            v3_silu_mul_8_avx2(g8, u8, j->h_out + r);
+        }
+        for (; r < r1; ++r) {
+            const uint16_t *gr = j->wg16 + r * j->d_cols;
+            const uint16_t *ur = j->wu16 + r * j->d_cols;
+            double ag = 0.0, au = 0.0;
+            size_t c;
+            for (c = 0u; c < j->d_cols; ++c) {
+                double xv = (double)j->x[c];
+                ag += (double)portable_f16_to_f32(gr[c]) * xv;
+                au += (double)portable_f16_to_f32(ur[c]) * xv;
+            }
+            j->h_out[r] = v3_silu_mul_scalar((float)ag, (float)au);
+        }
+        return;
+    }
+    if (j->use_avx2 && j->mode == 2 && j->x_q8_pre != NULL) {
+        size_t rq = j->nb * BCIR_ASM_Q8_BLK;
+        for (; r + 8u <= r1; r += 8u) {
+            float g8[8], u8[8];
+            asm_q8_gemv_4rows(j->wg_q8 + (r + 0u) * rq, j->wg_sc + (r + 0u) * j->nb,
+                              j->wg_q8 + (r + 1u) * rq, j->wg_sc + (r + 1u) * j->nb,
+                              j->wg_q8 + (r + 2u) * rq, j->wg_sc + (r + 2u) * j->nb,
+                              j->wg_q8 + (r + 3u) * rq, j->wg_sc + (r + 3u) * j->nb,
+                              j->x_q8_pre, j->x_sc_pre, j->nb, g8);
+            asm_q8_gemv_4rows(j->wg_q8 + (r + 4u) * rq, j->wg_sc + (r + 4u) * j->nb,
+                              j->wg_q8 + (r + 5u) * rq, j->wg_sc + (r + 5u) * j->nb,
+                              j->wg_q8 + (r + 6u) * rq, j->wg_sc + (r + 6u) * j->nb,
+                              j->wg_q8 + (r + 7u) * rq, j->wg_sc + (r + 7u) * j->nb,
+                              j->x_q8_pre, j->x_sc_pre, j->nb, g8 + 4u);
+            asm_q8_gemv_4rows(j->wu_q8 + (r + 0u) * rq, j->wu_sc + (r + 0u) * j->nb,
+                              j->wu_q8 + (r + 1u) * rq, j->wu_sc + (r + 1u) * j->nb,
+                              j->wu_q8 + (r + 2u) * rq, j->wu_sc + (r + 2u) * j->nb,
+                              j->wu_q8 + (r + 3u) * rq, j->wu_sc + (r + 3u) * j->nb,
+                              j->x_q8_pre, j->x_sc_pre, j->nb, u8);
+            asm_q8_gemv_4rows(j->wu_q8 + (r + 4u) * rq, j->wu_sc + (r + 4u) * j->nb,
+                              j->wu_q8 + (r + 5u) * rq, j->wu_sc + (r + 5u) * j->nb,
+                              j->wu_q8 + (r + 6u) * rq, j->wu_sc + (r + 6u) * j->nb,
+                              j->wu_q8 + (r + 7u) * rq, j->wu_sc + (r + 7u) * j->nb,
+                              j->x_q8_pre, j->x_sc_pre, j->nb, u8 + 4u);
+            v3_silu_mul_8_avx2(g8, u8, j->h_out + r);
+        }
+        for (; r < r1; ++r) {
+            float g = asm_q8_gemv_1row(j->wg_q8 + r * rq, j->wg_sc + r * j->nb, j->x_q8_pre, j->x_sc_pre, j->nb);
+            float u = asm_q8_gemv_1row(j->wu_q8 + r * rq, j->wu_sc + r * j->nb, j->x_q8_pre, j->x_sc_pre, j->nb);
+            j->h_out[r] = v3_silu_mul_scalar(g, u);
+        }
+        return;
+    }
+#endif
+    for (; r < r1; ++r) {
+        float g = 0.0f, u = 0.0f;
+        if (j->mode == 0) {
+            double ag = 0.0, au = 0.0;
+            size_t c;
+            for (c = 0u; c < j->d_cols; ++c) {
+                double xv = (double)j->x[c];
+                ag += (double)j->wg32[r * j->d_cols + c] * xv;
+                au += (double)j->wu32[r * j->d_cols + c] * xv;
+            }
+            g = (float)ag; u = (float)au;
+        } else if (j->mode == 1) {
+            double ag = 0.0, au = 0.0;
+            size_t c;
+            for (c = 0u; c < j->d_cols; ++c) {
+                double xv = (double)j->x[c];
+                ag += (double)portable_f16_to_f32(j->wg16[r * j->d_cols + c]) * xv;
+                au += (double)portable_f16_to_f32(j->wu16[r * j->d_cols + c]) * xv;
+            }
+            g = (float)ag; u = (float)au;
+        } else {
+            size_t rq = j->nb * BCIR_ASM_Q8_BLK;
+            if (j->x_q8_pre != NULL) {
+                g = q8_dot_portable(j->wg_q8 + r * rq, j->wg_sc + r * j->nb, j->x_q8_pre, j->x_sc_pre, j->nb);
+                u = q8_dot_portable(j->wu_q8 + r * rq, j->wu_sc + r * j->nb, j->x_q8_pre, j->x_sc_pre, j->nb);
+            } else {
+                _Alignas(32) int8_t xq_buf[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
+                float xsc_buf[BCIR_Q8_STACK_BLKS];
+                double ag = 0.0, au = 0.0;
+                size_t b0;
+                for (b0 = 0u; b0 < j->nb; b0 += BCIR_Q8_STACK_BLKS) {
+                    size_t nbc = (j->nb - b0 < BCIR_Q8_STACK_BLKS) ? (j->nb - b0) : BCIR_Q8_STACK_BLKS;
+                    size_t e0 = b0 * BCIR_ASM_Q8_BLK;
+                    size_t el = (j->d_cols - e0 < nbc * BCIR_ASM_Q8_BLK) ? (j->d_cols - e0) : (nbc * BCIR_ASM_Q8_BLK);
+                    q8_quantize_vec_blk32(el, j->x + e0, xq_buf, xsc_buf);
+                    ag += (double)q8_dot_portable(j->wg_q8 + r * rq + e0, j->wg_sc + r * j->nb + b0, xq_buf, xsc_buf, nbc);
+                    au += (double)q8_dot_portable(j->wu_q8 + r * rq + e0, j->wu_sc + r * j->nb + b0, xq_buf, xsc_buf, nbc);
+                }
+                g = (float)ag; u = (float)au;
+            }
+        }
+        j->h_out[r] = v3_silu_mul_scalar(g, u);
+    }
+}
+
+void bcir_asm_avx2_fp32_swiglu_gemv_pool(bcir_tensor_pool *pool, size_t ff_rows,
+                                         size_t d_cols, const float *w_gate,
+                                         const float *w_up, const float *x,
+                                         float *h_out) {
+    if (ff_rows == 0u || h_out == NULL) return;
+    if (d_cols == 0u) { memset(h_out, 0, ff_rows * sizeof(float)); return; }
+    if (w_gate == NULL || w_up == NULL || x == NULL) return;
+    size_t chunk = (ff_rows < 128u) ? 16u : 64u;
+    v3_swiglu_gemv_job job;
+    memset(&job, 0, sizeof(job));
+    job.ff_rows = ff_rows; job.d_cols = d_cols; job.row_chunk = chunk;
+    job.mode = 0; job.wg32 = w_gate; job.wu32 = w_up; job.x = x; job.h_out = h_out;
+#ifdef BCIR_ASM_X86_LINUX
+    job.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    bcir_tensor_pool_run(pool, v3_swiglu_gemv_task, &job, (ff_rows + chunk - 1u) / chunk);
+}
+
+void bcir_asm_avx2_f16c_swiglu_gemv_pool(bcir_tensor_pool *pool, size_t ff_rows,
+                                         size_t d_cols, const uint16_t *w_gate16,
+                                         const uint16_t *w_up16, const float *x,
+                                         float *h_out) {
+    if (ff_rows == 0u || h_out == NULL) return;
+    if (d_cols == 0u) { memset(h_out, 0, ff_rows * sizeof(float)); return; }
+    if (w_gate16 == NULL || w_up16 == NULL || x == NULL) return;
+    size_t chunk = (ff_rows < 128u) ? 16u : 64u;
+    v3_swiglu_gemv_job job;
+    memset(&job, 0, sizeof(job));
+    job.ff_rows = ff_rows; job.d_cols = d_cols; job.row_chunk = chunk;
+    job.mode = 1; job.wg16 = w_gate16; job.wu16 = w_up16; job.x = x; job.h_out = h_out;
+#ifdef BCIR_ASM_X86_LINUX
+    job.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_F16C) != 0);
+#endif
+    bcir_tensor_pool_run(pool, v3_swiglu_gemv_task, &job, (ff_rows + chunk - 1u) / chunk);
+}
+
+void bcir_asm_avx2_q8_swiglu_gemv_pool(bcir_tensor_pool *pool, size_t ff_rows,
+                                       size_t d_cols,
+                                       const int8_t *wg_q8, const float *wg_sc,
+                                       const int8_t *wu_q8, const float *wu_sc,
+                                       const float *x_fp32, float *h_out) {
+    if (ff_rows == 0u || h_out == NULL) return;
+    if (d_cols == 0u) { memset(h_out, 0, ff_rows * sizeof(float)); return; }
+    if (!wg_q8 || !wg_sc || !wu_q8 || !wu_sc || !x_fp32) return;
+    size_t nb = bcir_asm_q8_blocks_per_row(d_cols);
+    size_t chunk = (ff_rows < 128u) ? 16u : 64u;
+    _Alignas(32) int8_t xq_pre[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
+    float xsc_pre[BCIR_Q8_STACK_BLKS];
+    v3_swiglu_gemv_job job;
+    memset(&job, 0, sizeof(job));
+    job.ff_rows = ff_rows; job.d_cols = d_cols; job.nb = nb; job.row_chunk = chunk;
+    job.mode = 2;
+    job.wg_q8 = wg_q8; job.wg_sc = wg_sc; job.wu_q8 = wu_q8; job.wu_sc = wu_sc;
+    job.x = x_fp32; job.h_out = h_out;
+#ifdef BCIR_ASM_X86_LINUX
+    job.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    if (nb <= BCIR_Q8_STACK_BLKS) {
+        q8_quantize_vec_blk32(d_cols, x_fp32, xq_pre, xsc_pre);
+        job.x_q8_pre = xq_pre;
+        job.x_sc_pre = xsc_pre;
+    }
+    bcir_tensor_pool_run(pool, v3_swiglu_gemv_task, &job, (ff_rows + chunk - 1u) / chunk);
+}
+
+/* ---- KERN_20: Pre-Packed KBLOCK v3 B-Panel Cache & Epilogue-Fused Training GEMMs ---- */
+size_t bcir_asm_avx2_pack_b_kblock_floats(size_t n, size_t k) {
+    return ((n + 15u) / 16u) * 16u * k;
+}
+
+typedef struct v3_pack_b_job {
+    int tb;
+    int use_avx2;
+    size_t n;
+    size_t k;
+    size_t ldb;
+    size_t n_j16;
+    size_t n_pad;
+    const float *b;
+    float *b_packed;
+} v3_pack_b_job;
+
+static void v3_pack_b_task(void *ctx, size_t task) {
+    const v3_pack_b_job *j = (const v3_pack_b_job *)ctx;
+    size_t jb_idx = task;
+    size_t jb = jb_idx * 16u;
+    size_t nj = (j->n - jb < 16u) ? (j->n - jb) : 16u;
+    size_t lb, nl;
+    for (lb = 0u; lb < j->k; lb += nl) {
+        nl = v3_kblock_next(j->k - lb);
+        float *dst = j->b_packed + lb * j->n_pad + jb_idx * nl * 16u;
+#ifdef BCIR_ASM_X86_LINUX
+        if (j->use_avx2) {
+            asm_pack_b16(j->tb, j->b, j->ldb, jb, nj, lb, nl, dst);
+            continue;
+        }
+#endif
+        size_t l, c;
+        for (l = 0u; l < nl; ++l) {
+            float *dr = dst + l * 16u;
+            for (c = 0u; c < nj; ++c) {
+                dr[c] = j->tb ? j->b[(jb + c) * j->ldb + lb + l]
+                              : j->b[(lb + l) * j->ldb + jb + c];
+            }
+            for (; c < 16u; ++c) dr[c] = 0.0f;
+        }
+    }
+}
+
+void bcir_asm_avx2_pack_b_kblock_pool(bcir_tensor_pool *pool, int tb, size_t n,
+                                      size_t k, const float *b,
+                                      float *b_packed_out) {
+    if (n == 0u || k == 0u || b == NULL || b_packed_out == NULL) return;
+    size_t n_j16 = (n + 15u) / 16u;
+    v3_pack_b_job job;
+    job.tb = tb ? 1 : 0;
+    job.use_avx2 = 0;
+#ifdef BCIR_ASM_X86_LINUX
+    job.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    job.n = n;
+    job.k = k;
+    job.ldb = job.tb ? k : n;
+    job.n_j16 = n_j16;
+    job.n_pad = n_j16 * 16u;
+    job.b = b;
+    job.b_packed = b_packed_out;
+    bcir_tensor_pool_run(pool, v3_pack_b_task, &job, n_j16);
+}
+
+typedef struct v3_prepack_mm_job {
+    int ta;
+    int split_m;
+    int has_residual;
+    size_t m, n, k, lda, ldc, n_pad, n_tasks;
+    float alpha, beta;
+    const float *a;
+    const float *b_packed;
+    const float *residual;
+    float *c;
+} v3_prepack_mm_job;
+
+static void v3_prepack_task_bounds(const v3_prepack_mm_job *j, size_t task,
+                                   size_t *i0_out, size_t *i1_out,
+                                   size_t *j0_out, size_t *j1_out) {
+    if (j->split_m) {
+        size_t n6 = (j->m + 5u) / 6u;
+        size_t s0 = ((task * n6) / j->n_tasks) * 6u;
+        size_t s1 = (((task + 1u) * n6) / j->n_tasks) * 6u;
+        if (s0 > j->m) s0 = j->m;
+        if (s1 > j->m) s1 = j->m;
+        *i0_out = s0; *i1_out = s1; *j0_out = 0u; *j1_out = j->n;
+    } else {
+        size_t n16 = (j->n + 15u) / 16u;
+        size_t c0 = ((task * n16) / j->n_tasks) * 16u;
+        size_t c1 = (((task + 1u) * n16) / j->n_tasks) * 16u;
+        if (c0 > j->n) c0 = j->n;
+        if (c1 > j->n) c1 = j->n;
+        *i0_out = 0u; *i1_out = j->m; *j0_out = c0; *j1_out = c1;
+    }
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2")))
+static inline void asm_epilogue_kblock_res(size_t rows, size_t nj, int first_block,
+                                           float alpha, const float *acc,
+                                           const float *res_base, float *c_base,
+                                           size_t ldc) {
+    size_t r;
+    if (nj == 16u) {
+        __m256 va = _mm256_set1_ps(alpha);
+        if (first_block) {
+            for (r = 0u; r < rows; ++r) {
+                const float *rr = res_base + r * ldc;
+                float *ci = c_base + r * ldc;
+                __m256 a0 = _mm256_mul_ps(va, _mm256_load_ps(acc + r * 16u));
+                __m256 a1 = _mm256_mul_ps(va, _mm256_load_ps(acc + r * 16u + 8u));
+                _mm256_storeu_ps(ci,      _mm256_add_ps(_mm256_loadu_ps(rr),      a0));
+                _mm256_storeu_ps(ci + 8u, _mm256_add_ps(_mm256_loadu_ps(rr + 8u), a1));
+            }
+        } else {
+            for (r = 0u; r < rows; ++r) {
+                float *ci = c_base + r * ldc;
+                __m256 a0 = _mm256_mul_ps(va, _mm256_load_ps(acc + r * 16u));
+                __m256 a1 = _mm256_mul_ps(va, _mm256_load_ps(acc + r * 16u + 8u));
+                _mm256_storeu_ps(ci,      _mm256_add_ps(_mm256_loadu_ps(ci),      a0));
+                _mm256_storeu_ps(ci + 8u, _mm256_add_ps(_mm256_loadu_ps(ci + 8u), a1));
+            }
+        }
+    } else {
+        for (r = 0u; r < rows; ++r) {
+            const float *rr = res_base + r * ldc;
+            float *ci = c_base + r * ldc;
+            const float *ar = acc + r * 16u;
+            size_t c;
+            if (first_block) {
+                for (c = 0u; c < nj; ++c) ci[c] = rr[c] + alpha * ar[c];
+            } else {
+                for (c = 0u; c < nj; ++c) ci[c] = ci[c] + alpha * ar[c];
+            }
+        }
+    }
+}
+
+__attribute__((target("avx2,fma")))
+static void asm_mm_prepacked_task(void *ctx, size_t task) {
+    const v3_prepack_mm_job *j = (const v3_prepack_mm_job *)ctx;
+    size_t i_start, i_end, j_start, j_end;
+    v3_prepack_task_bounds(j, task, &i_start, &i_end, &j_start, &j_end);
+    if (i_start >= i_end || j_start >= j_end) return;
+
+    if (j->k == 0u) {
+        size_t r, col;
+        for (r = i_start; r < i_end; ++r) {
+            float *ci = j->c + r * j->ldc + j_start;
+            if (j->has_residual) {
+                memcpy(ci, j->residual + r * j->ldc + j_start, (j_end - j_start) * sizeof(float));
+            } else {
+                for (col = 0u; col < j_end - j_start; ++col) {
+                    ci[col] = (j->beta == 0.0f) ? 0.0f : (j->beta * ci[col]);
+                }
+            }
+        }
+        return;
+    }
+
+    _Alignas(64) float ap_buf[ASM_KBLOCK_AP_FLOATS + 64u];
+    _Alignas(64) float acc_strip[(ASM_MC / 6u) * 6u * 16u];
+    size_t lb, nl;
+    for (lb = 0u; lb < j->k; lb += nl) {
+        nl = v3_kblock_next(j->k - lb);
+        size_t p_stride = ASM_PANEL_STRIDE(nl);
+        const float *b_kb = j->b_packed + lb * j->n_pad;
+        size_t i0;
+        for (i0 = i_start; i0 < i_end; i0 += ASM_MC) {
+            size_t mr = (i_end - i0 < ASM_MC) ? (i_end - i0) : ASM_MC;
+            size_t n_panels = (mr + 5u) / 6u;
+            asm_pack_a_block(j->ta, j->a, j->lda, i0, mr, lb, nl, 0, 1.0f, ap_buf, p_stride);
+
+            size_t jb;
+            for (jb = j_start; jb < j_end; jb += 16u) {
+                size_t nj = (j_end - jb < 16u) ? (j_end - jb) : 16u;
+                const float *bp = b_kb + (jb / 16u) * nl * 16u;
+                size_t p;
+                if (nl <= 256u) {
+                    for (p = 0u; p < n_panels; ++p) {
+                        size_t r0 = p * 6u;
+                        size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bp, nl, acc_strip, 1);
+                        if (j->has_residual) {
+                            asm_epilogue_kblock_res(rows, nj, lb == 0u, j->alpha, acc_strip,
+                                                    j->residual + (i0 + r0) * j->ldc + jb,
+                                                    j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        } else {
+                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta, acc_strip,
+                                                j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        }
+                    }
+                } else {
+                    size_t h = nl >> 1;
+                    for (p = 0u; p < n_panels; ++p) {
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bp, h, acc_strip + p * 96u, 1);
+                    }
+                    for (p = 0u; p < n_panels; ++p) {
+                        size_t r0 = p * 6u;
+                        size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                        float *ac = acc_strip + p * 96u;
+                        asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, 0);
+                        if (j->has_residual) {
+                            asm_epilogue_kblock_res(rows, nj, lb == 0u, j->alpha, ac,
+                                                    j->residual + (i0 + r0) * j->ldc + jb,
+                                                    j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        } else {
+                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta, ac,
+                                                j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    _mm256_zeroupper();
+}
+#endif
+
+static void portable_mm_prepacked_task(void *ctx, size_t task) {
+    const v3_prepack_mm_job *j = (const v3_prepack_mm_job *)ctx;
+    size_t i_start, i_end, j_start, j_end;
+    v3_prepack_task_bounds(j, task, &i_start, &i_end, &j_start, &j_end);
+    if (i_start >= i_end || j_start >= j_end) return;
+
+    size_t r, col;
+    if (j->k == 0u) {
+        for (r = i_start; r < i_end; ++r) {
+            float *ci = j->c + r * j->ldc + j_start;
+            if (j->has_residual) {
+                memcpy(ci, j->residual + r * j->ldc + j_start, (j_end - j_start) * sizeof(float));
+            } else {
+                for (col = 0u; col < j_end - j_start; ++col) {
+                    ci[col] = (j->beta == 0.0f) ? 0.0f : (j->beta * ci[col]);
+                }
+            }
+        }
+        return;
+    }
+
+    size_t lb, nl;
+    for (lb = 0u; lb < j->k; lb += nl) {
+        nl = v3_kblock_next(j->k - lb);
+        const float *b_kb = j->b_packed + lb * j->n_pad;
+        size_t jb;
+        for (jb = j_start; jb < j_end; jb += 16u) {
+            size_t nj = (j_end - jb < 16u) ? (j_end - jb) : 16u;
+            const float *bp = b_kb + (jb / 16u) * nl * 16u;
+            for (r = i_start; r < i_end; ++r) {
+                float *ci = j->c + r * j->ldc + jb;
+                const float *ri = j->has_residual ? (j->residual + r * j->ldc + jb) : NULL;
+                for (col = 0u; col < nj; ++col) {
+                    float acc = 0.0f;
+                    size_t l;
+                    for (l = 0u; l < nl; ++l) {
+                        float av = j->ta ? j->a[(lb + l) * j->lda + r]
+                                         : j->a[r * j->lda + lb + l];
+                        acc = fmaf(av, bp[l * 16u + col], acc);
+                    }
+                    if (lb == 0u) {
+                        float prev = j->has_residual ? ri[col]
+                            : ((j->beta == 0.0f) ? 0.0f : (j->beta * ci[col]));
+                        ci[col] = prev + j->alpha * acc;
+                    } else {
+                        ci[col] = ci[col] + j->alpha * acc;
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void prepack_mm_dispatch(bcir_tensor_pool *pool, int ta, size_t m, size_t n,
+                                size_t k, float alpha, const float *a,
+                                const float *b_packed, float beta,
+                                const float *residual, float *c) {
+    if (m == 0u || n == 0u || c == NULL) return;
+    if (k > 0u && (a == NULL || b_packed == NULL)) return;
+    size_t w = (size_t)bcir_tensor_pool_workers(pool);
+    if (w == 0u) w = 1u;
+    size_t n6 = (m + 5u) / 6u;
+    size_t n16 = (n + 15u) / 16u;
+    int split_m = (n6 >= w * 2u || (n6 >= w && (m >= n || n16 < w))) ? 1
+                  : ((n16 >= w) ? 0 : (n6 > n16 ? 1 : 0));
+    size_t avail = split_m ? n6 : n16;
+    size_t target = (w > 1u) ? (split_m ? (w * 8u) : (w * 2u)) : 1u;
+    if (split_m && w > 1u && m >= 192u) {
+        size_t by_mc = m / 96u;
+        if (by_mc < w) by_mc = w;
+        if (target > by_mc) target = by_mc;
+    }
+    size_t nt = (avail < target) ? avail : target;
+    if (nt == 0u) nt = 1u;
+    v3_prepack_mm_job job;
+    job.ta = ta ? 1 : 0;
+    job.split_m = split_m;
+    job.has_residual = (residual != NULL) ? 1 : 0;
+    job.m = m; job.n = n; job.k = k;
+    job.lda = job.ta ? m : k;
+    job.ldc = n;
+    job.n_pad = n16 * 16u;
+    job.n_tasks = nt;
+    job.alpha = alpha; job.beta = beta;
+    job.a = a; job.b_packed = b_packed; job.residual = residual; job.c = c;
+#ifdef BCIR_ASM_X86_LINUX
+    if ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0) {
+        bcir_tensor_pool_run(pool, asm_mm_prepacked_task, &job, nt);
+        return;
+    }
+#endif
+    bcir_tensor_pool_run(pool, portable_mm_prepacked_task, &job, nt);
+}
+
+void bcir_asm_avx2_mm_kblock_prepacked_pool(bcir_tensor_pool *pool, int ta,
+                                            size_t m, size_t n, size_t k,
+                                            float alpha, const float *a,
+                                            const float *b_packed, float beta,
+                                            float *c) {
+    prepack_mm_dispatch(pool, ta, m, n, k, alpha, a, b_packed, beta, NULL, c);
+}
+
+void bcir_asm_avx2_mm_kblock_prepacked_res_add_pool(
+    bcir_tensor_pool *pool, int ta, size_t m, size_t n, size_t k,
+    float alpha, const float *a, const float *b_packed,
+    const float *residual, float *c) {
+    if (residual == NULL) {
+        prepack_mm_dispatch(pool, ta, m, n, k, alpha, a, b_packed, 0.0f, NULL, c);
+        return;
+    }
+    prepack_mm_dispatch(pool, ta, m, n, k, alpha, a, b_packed, 1.0f, residual, c);
+}
+
+/* ---- Pre-Packed Fused SwiGLU Dual-Projection Forward ---- */
+typedef struct v3_swiglu_prepack_job {
+    size_t rows, d, ff, ff_pad, n_tasks;
+    const float *x, *wg_packed, *wu_packed;
+    float *gate_out, *up_out, *hid_out;
+} v3_swiglu_prepack_job;
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static void asm_fused_swiglu_prepacked_task(void *ctx, size_t task) {
+    const v3_swiglu_prepack_job *j = (const v3_swiglu_prepack_job *)ctx;
+    size_t n16 = (j->ff + 15u) / 16u;
+    size_t jb0 = ((task * n16) / j->n_tasks) * 16u;
+    size_t jb1 = (((task + 1u) * n16) / j->n_tasks) * 16u;
+    if (jb0 > j->ff) jb0 = j->ff;
+    if (jb1 > j->ff) jb1 = j->ff;
+    if (jb0 >= jb1) return;
+
+    _Alignas(64) float ap_buf[ASM_KBLOCK_AP_FLOATS + 64u];
+    _Alignas(64) float acc_g[(ASM_MC / 6u) * 6u * 16u];
+    _Alignas(64) float acc_u[(ASM_MC / 6u) * 6u * 16u];
+
+    size_t lb, nl;
+    for (lb = 0u; lb < j->d; lb += nl) {
+        nl = v3_kblock_next(j->d - lb);
+        size_t p_stride = ASM_PANEL_STRIDE(nl);
+        int last_k = (lb + nl >= j->d);
+        const float *wg_kb = j->wg_packed + lb * j->ff_pad;
+        const float *wu_kb = j->wu_packed + lb * j->ff_pad;
+        size_t i0;
+        for (i0 = 0u; i0 < j->rows; i0 += ASM_MC) {
+            size_t mr = (j->rows - i0 < ASM_MC) ? (j->rows - i0) : ASM_MC;
+            size_t n_panels = (mr + 5u) / 6u;
+            asm_pack_a_block(0, j->x, j->d, i0, mr, lb, nl, 0, 1.0f, ap_buf, p_stride);
+
+            size_t jb;
+            for (jb = jb0; jb < jb1; jb += 16u) {
+                size_t nj = (jb1 - jb < 16u) ? (jb1 - jb) : 16u;
+                const float *bg = wg_kb + (jb / 16u) * nl * 16u;
+                const float *bu = wu_kb + (jb / 16u) * nl * 16u;
+                size_t p;
+                if (nl <= 256u) {
+                    for (p = 0u; p < n_panels; ++p) {
+                        size_t r0 = p * 6u;
+                        size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bg, nl, acc_g, 1);
+                        asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
+                                            acc_g, j->gate_out + (i0 + r0) * j->ff + jb, j->ff);
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bu, nl, acc_u, 1);
+                        asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
+                                            acc_u, j->up_out + (i0 + r0) * j->ff + jb, j->ff);
+                        if (last_k) {
+                            size_t r;
+                            for (r = 0u; r < rows; ++r) {
+                                const float *gr = j->gate_out + (i0 + r0 + r) * j->ff + jb;
+                                const float *ur = j->up_out + (i0 + r0 + r) * j->ff + jb;
+                                float *hr = j->hid_out + (i0 + r0 + r) * j->ff + jb;
+                                if (nj == 16u) {
+                                    __m256 g0 = _mm256_loadu_ps(gr);
+                                    __m256 g1 = _mm256_loadu_ps(gr + 8u);
+                                    __m256 u0 = _mm256_loadu_ps(ur);
+                                    __m256 u1 = _mm256_loadu_ps(ur + 8u);
+                                    _mm256_storeu_ps(hr,      _mm256_mul_ps(_mm256_mul_ps(g0, avx2_sigmoid2_ps(g0)), u0));
+                                    _mm256_storeu_ps(hr + 8u, _mm256_mul_ps(_mm256_mul_ps(g1, avx2_sigmoid2_ps(g1)), u1));
+                                } else {
+                                    bcir_tensor_silu_mul_v2_pool(NULL, nj, gr, ur, hr);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    size_t h = nl >> 1;
+                    for (p = 0u; p < n_panels; ++p) {
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bg, h, acc_g + p * 96u, 1);
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bu, h, acc_u + p * 96u, 1);
+                    }
+                    for (p = 0u; p < n_panels; ++p) {
+                        size_t r0 = p * 6u;
+                        size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                        float *ap_hi = ap_buf + p * p_stride + h * 6u;
+                        float *ag = acc_g + p * 96u;
+                        float *au = acc_u + p * 96u;
+                        asm_micro_6x16_acc(ap_hi, bg + h * 16u, nl - h, ag, 0);
+                        asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
+                                            ag, j->gate_out + (i0 + r0) * j->ff + jb, j->ff);
+                        asm_micro_6x16_acc(ap_hi, bu + h * 16u, nl - h, au, 0);
+                        asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
+                                            au, j->up_out + (i0 + r0) * j->ff + jb, j->ff);
+                        if (last_k) {
+                            size_t r;
+                            for (r = 0u; r < rows; ++r) {
+                                const float *gr = j->gate_out + (i0 + r0 + r) * j->ff + jb;
+                                const float *ur = j->up_out + (i0 + r0 + r) * j->ff + jb;
+                                float *hr = j->hid_out + (i0 + r0 + r) * j->ff + jb;
+                                if (nj == 16u) {
+                                    __m256 g0 = _mm256_loadu_ps(gr);
+                                    __m256 g1 = _mm256_loadu_ps(gr + 8u);
+                                    __m256 u0 = _mm256_loadu_ps(ur);
+                                    __m256 u1 = _mm256_loadu_ps(ur + 8u);
+                                    _mm256_storeu_ps(hr,      _mm256_mul_ps(_mm256_mul_ps(g0, avx2_sigmoid2_ps(g0)), u0));
+                                    _mm256_storeu_ps(hr + 8u, _mm256_mul_ps(_mm256_mul_ps(g1, avx2_sigmoid2_ps(g1)), u1));
+                                } else {
+                                    bcir_tensor_silu_mul_v2_pool(NULL, nj, gr, ur, hr);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    _mm256_zeroupper();
+}
+#endif
+
+void bcir_asm_avx2_fused_swiglu_proj_prepacked_fwd_pool(
+    bcir_tensor_pool *pool, size_t rows, size_t d, size_t ff,
+    const float *x, const float *wg_packed, const float *wu_packed,
+    float *gate_out, float *up_out, float *hidden_out) {
+    if (rows == 0u || ff == 0u) return;
+#ifdef BCIR_ASM_X86_LINUX
+    if (d > 0u && (bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0) {
+        size_t w = (size_t)bcir_tensor_pool_workers(pool);
+        size_t n16 = (ff + 15u) / 16u;
+        size_t target = (w > 1u) ? (w * 4u) : 1u;
+        size_t nt = (n16 < target) ? n16 : target;
+        if (nt == 0u) nt = 1u;
+        v3_swiglu_prepack_job job;
+        job.rows = rows; job.d = d; job.ff = ff; job.ff_pad = n16 * 16u; job.n_tasks = nt;
+        job.x = x; job.wg_packed = wg_packed; job.wu_packed = wu_packed;
+        job.gate_out = gate_out; job.up_out = up_out; job.hid_out = hidden_out;
+        bcir_tensor_pool_run(pool, asm_fused_swiglu_prepacked_task, &job, nt);
+        return;
+    }
+#endif
+    bcir_asm_avx2_mm_kblock_prepacked_pool(pool, 0, rows, ff, d, 1.0f, x, wg_packed, 0.0f, gate_out);
+    bcir_asm_avx2_mm_kblock_prepacked_pool(pool, 0, rows, ff, d, 1.0f, x, wu_packed, 0.0f, up_out);
+    bcir_tensor_silu_mul_v2_pool(pool, rows * ff, gate_out, up_out, hidden_out);
+}
+
+/* ---- Single-Pack Fused QKV Pre-Packed Forward ---- */
+typedef struct v3_qkv_prepack_job {
+    size_t rows, d, n_q, n_k, n_v, nq_pad, nk_pad, nv_pad, n_tasks;
+    const float *x, *wq_p, *wk_p, *wv_p;
+    float *q_out, *k_out, *v_out;
+} v3_qkv_prepack_job;
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static inline void asm_qkv_run_one(const float *ap_buf, size_t p_stride,
+                                   size_t i0, size_t mr, size_t n_panels,
+                                   size_t lb, size_t nl, size_t n_out, size_t n_pad,
+                                   const float *w_packed, float *out,
+                                   float *acc_strip) {
+    const float *w_kb = w_packed + lb * n_pad;
+    size_t jb;
+    for (jb = 0u; jb < n_out; jb += 16u) {
+        size_t nj = (n_out - jb < 16u) ? (n_out - jb) : 16u;
+        const float *bp = w_kb + (jb / 16u) * nl * 16u;
+        size_t p;
+        if (nl <= 256u) {
+            for (p = 0u; p < n_panels; ++p) {
+                size_t r0 = p * 6u;
+                size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                asm_micro_6x16_acc(ap_buf + p * p_stride, bp, nl, acc_strip, 1);
+                asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
+                                    acc_strip, out + (i0 + r0) * n_out + jb, n_out);
+            }
+        } else {
+            size_t h = nl >> 1;
+            for (p = 0u; p < n_panels; ++p) {
+                asm_micro_6x16_acc(ap_buf + p * p_stride, bp, h, acc_strip + p * 96u, 1);
+            }
+            for (p = 0u; p < n_panels; ++p) {
+                size_t r0 = p * 6u;
+                size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                float *ac = acc_strip + p * 96u;
+                asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, 0);
+                asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
+                                    ac, out + (i0 + r0) * n_out + jb, n_out);
+            }
+        }
+    }
+}
+
+__attribute__((target("avx2,fma")))
+static void asm_qkv_prepacked_task(void *ctx, size_t task) {
+    const v3_qkv_prepack_job *j = (const v3_qkv_prepack_job *)ctx;
+    size_t n6 = (j->rows + 5u) / 6u;
+    size_t i_start = ((task * n6) / j->n_tasks) * 6u;
+    size_t i_end = (((task + 1u) * n6) / j->n_tasks) * 6u;
+    if (i_start > j->rows) i_start = j->rows;
+    if (i_end > j->rows) i_end = j->rows;
+    if (i_start >= i_end) return;
+
+    _Alignas(64) float ap_buf[ASM_KBLOCK_AP_FLOATS + 64u];
+    _Alignas(64) float acc_strip[(ASM_MC / 6u) * 6u * 16u];
+    size_t lb, nl;
+    for (lb = 0u; lb < j->d; lb += nl) {
+        nl = v3_kblock_next(j->d - lb);
+        size_t p_stride = ASM_PANEL_STRIDE(nl);
+        size_t i0;
+        for (i0 = i_start; i0 < i_end; i0 += ASM_MC) {
+            size_t mr = (i_end - i0 < ASM_MC) ? (i_end - i0) : ASM_MC;
+            size_t n_panels = (mr + 5u) / 6u;
+            /* Pack X tile ONCE and stream prepacked W_q, W_k, W_v against it! */
+            asm_pack_a_block(0, j->x, j->d, i0, mr, lb, nl, 0, 1.0f, ap_buf, p_stride);
+            asm_qkv_run_one(ap_buf, p_stride, i0, mr, n_panels, lb, nl, j->n_q, j->nq_pad, j->wq_p, j->q_out, acc_strip);
+            asm_qkv_run_one(ap_buf, p_stride, i0, mr, n_panels, lb, nl, j->n_k, j->nk_pad, j->wk_p, j->k_out, acc_strip);
+            asm_qkv_run_one(ap_buf, p_stride, i0, mr, n_panels, lb, nl, j->n_v, j->nv_pad, j->wv_p, j->v_out, acc_strip);
+        }
+    }
+    _mm256_zeroupper();
+}
+#endif
+
+void bcir_asm_avx2_qkv_prepacked_fwd_pool(
+    bcir_tensor_pool *pool, size_t rows, size_t d,
+    size_t n_q, size_t n_k, size_t n_v,
+    const float *x, const float *wq_packed, const float *wk_packed,
+    const float *wv_packed, float *q_out, float *k_out, float *v_out) {
+    if (rows == 0u || d == 0u) return;
+#ifdef BCIR_ASM_X86_LINUX
+    if ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0) {
+        size_t w = (size_t)bcir_tensor_pool_workers(pool);
+        size_t n6 = (rows + 5u) / 6u;
+        size_t target = (w > 1u) ? (w * 8u) : 1u;
+        if (w > 1u && rows >= 192u) {
+            size_t by_mc = rows / 96u;
+            if (by_mc < w) by_mc = w;
+            if (target > by_mc) target = by_mc;
+        }
+        size_t nt = (n6 < target) ? n6 : target;
+        if (nt == 0u) nt = 1u;
+        v3_qkv_prepack_job job;
+        job.rows = rows; job.d = d;
+        job.n_q = n_q; job.n_k = n_k; job.n_v = n_v;
+        job.nq_pad = ((n_q + 15u) / 16u) * 16u;
+        job.nk_pad = ((n_k + 15u) / 16u) * 16u;
+        job.nv_pad = ((n_v + 15u) / 16u) * 16u;
+        job.n_tasks = nt;
+        job.x = x; job.wq_p = wq_packed; job.wk_p = wk_packed; job.wv_p = wv_packed;
+        job.q_out = q_out; job.k_out = k_out; job.v_out = v_out;
+        bcir_tensor_pool_run(pool, asm_qkv_prepacked_task, &job, nt);
+        return;
+    }
+#endif
+    bcir_asm_avx2_mm_kblock_prepacked_pool(pool, 0, rows, n_q, d, 1.0f, x, wq_packed, 0.0f, q_out);
+    bcir_asm_avx2_mm_kblock_prepacked_pool(pool, 0, rows, n_k, d, 1.0f, x, wk_packed, 0.0f, k_out);
+    bcir_asm_avx2_mm_kblock_prepacked_pool(pool, 0, rows, n_v, d, 1.0f, x, wv_packed, 0.0f, v_out);
+}
+
+/* ---- Fused dW KBLOCK GEMM + Deterministic 0-Bit 1T==NT FP64 ||dW||_2^2 Epilogue ---- */
+#define BCIR_DW_GNORM_MAX_TASKS 16u
+
+typedef struct v3_dw_gnorm_job {
+    int ta, tb, split_m;
+    size_t m, n, k, lda, ldb, ldc, n_tasks;
+    float alpha, beta;
+    const float *a, *b;
+    float *c;
+    double *partial_sq;
+} v3_dw_gnorm_job;
+
+static void v3_dw_bounds(const v3_dw_gnorm_job *j, size_t task,
+                         size_t *i0_out, size_t *i1_out,
+                         size_t *j0_out, size_t *j1_out) {
+    if (j->split_m) {
+        size_t n6 = (j->m + 5u) / 6u;
+        size_t s0 = ((task * n6) / j->n_tasks) * 6u;
+        size_t s1 = (((task + 1u) * n6) / j->n_tasks) * 6u;
+        if (s0 > j->m) s0 = j->m;
+        if (s1 > j->m) s1 = j->m;
+        *i0_out = s0; *i1_out = s1; *j0_out = 0u; *j1_out = j->n;
+    } else {
+        size_t n16 = (j->n + 15u) / 16u;
+        size_t c0 = ((task * n16) / j->n_tasks) * 16u;
+        size_t c1 = (((task + 1u) * n16) / j->n_tasks) * 16u;
+        if (c0 > j->n) c0 = j->n;
+        if (c1 > j->n) c1 = j->n;
+        *i0_out = 0u; *i1_out = j->m; *j0_out = c0; *j1_out = c1;
+    }
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static inline double asm_tile_sq_fp64(const float *c_base, size_t ldc, size_t rows, size_t nj) {
+    size_t r;
+    if (nj == 16u) {
+        __m256d s0 = _mm256_setzero_pd();
+        __m256d s1 = _mm256_setzero_pd();
+        for (r = 0u; r < rows; ++r) {
+            const float *ci = c_base + r * ldc;
+            __m256d d0 = _mm256_cvtps_pd(_mm_loadu_ps(ci + 0u));
+            __m256d d1 = _mm256_cvtps_pd(_mm_loadu_ps(ci + 4u));
+            __m256d d2 = _mm256_cvtps_pd(_mm_loadu_ps(ci + 8u));
+            __m256d d3 = _mm256_cvtps_pd(_mm_loadu_ps(ci + 12u));
+            s0 = _mm256_fmadd_pd(d0, d0, s0);
+            s1 = _mm256_fmadd_pd(d1, d1, s1);
+            s0 = _mm256_fmadd_pd(d2, d2, s0);
+            s1 = _mm256_fmadd_pd(d3, d3, s1);
+        }
+        return hsum256_pd(_mm256_add_pd(s0, s1));
+    }
+    double sq = 0.0;
+    for (r = 0u; r < rows; ++r) {
+        const float *ci = c_base + r * ldc;
+        size_t col;
+        for (col = 0u; col < nj; ++col) {
+            double v = (double)ci[col];
+            sq += v * v;
+        }
+    }
+    return sq;
+}
+
+__attribute__((target("avx2,fma")))
+static void asm_dw_gnorm_task(void *ctx, size_t task) {
+    const v3_dw_gnorm_job *j = (const v3_dw_gnorm_job *)ctx;
+    size_t i_start, i_end, j_start, j_end;
+    v3_dw_bounds(j, task, &i_start, &i_end, &j_start, &j_end);
+    if (i_start >= i_end || j_start >= j_end) {
+        j->partial_sq[task] = 0.0;
+        return;
+    }
+    double local_sq = 0.0;
+    if (j->k == 0u) {
+        size_t r, col;
+        for (r = i_start; r < i_end; ++r) {
+            float *ci = j->c + r * j->ldc + j_start;
+            for (col = 0u; col < j_end - j_start; ++col) {
+                ci[col] = (j->beta == 0.0f) ? 0.0f : (j->beta * ci[col]);
+                double v = (double)ci[col];
+                local_sq += v * v;
+            }
+        }
+        j->partial_sq[task] = local_sq;
+        return;
+    }
+
+    _Alignas(64) float ap_buf[ASM_KBLOCK_AP_FLOATS + 64u];
+    _Alignas(64) float bt[256u * 16u + 64u];
+    _Alignas(64) float acc_strip[(ASM_MC / 6u) * 6u * 16u];
+
+    size_t lb, nl;
+    for (lb = 0u; lb < j->k; lb += nl) {
+        nl = v3_kblock_next(j->k - lb);
+        int last_k = (lb + nl >= j->k);
+        size_t p_stride = ASM_PANEL_STRIDE(nl);
+        size_t i0;
+        for (i0 = i_start; i0 < i_end; i0 += ASM_MC) {
+            size_t mr = (i_end - i0 < ASM_MC) ? (i_end - i0) : ASM_MC;
+            size_t n_panels = (mr + 5u) / 6u;
+            asm_pack_a_block(j->ta, j->a, j->lda, i0, mr, lb, nl, 0, 1.0f, ap_buf, p_stride);
+
+            size_t jb;
+            for (jb = j_start; jb < j_end; jb += 16u) {
+                size_t nj = (j_end - jb < 16u) ? (j_end - jb) : 16u;
+                size_t p;
+                if (nl <= 256u) {
+                    asm_pack_b16(j->tb, j->b, j->ldb, jb, nj, lb, nl, bt);
+                    for (p = 0u; p < n_panels; ++p) {
+                        size_t r0 = p * 6u;
+                        size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                        float *c_tile = j->c + (i0 + r0) * j->ldc + jb;
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bt, nl, acc_strip, 1);
+                        asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
+                                            acc_strip, c_tile, j->ldc);
+                        if (last_k) local_sq += asm_tile_sq_fp64(c_tile, j->ldc, rows, nj);
+                    }
+                } else {
+                    size_t h = nl >> 1;
+                    asm_pack_b16(j->tb, j->b, j->ldb, jb, nj, lb, h, bt);
+                    for (p = 0u; p < n_panels; ++p) {
+                        asm_micro_6x16_acc(ap_buf + p * p_stride, bt, h, acc_strip + p * 96u, 1);
+                    }
+                    asm_pack_b16(j->tb, j->b, j->ldb, jb, nj, lb + h, nl - h, bt);
+                    for (p = 0u; p < n_panels; ++p) {
+                        size_t r0 = p * 6u;
+                        size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
+                        float *c_tile = j->c + (i0 + r0) * j->ldc + jb;
+                        float *ac = acc_strip + p * 96u;
+                        asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bt, nl - h, ac, 0);
+                        asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
+                                            ac, c_tile, j->ldc);
+                        if (last_k) local_sq += asm_tile_sq_fp64(c_tile, j->ldc, rows, nj);
+                    }
+                }
+            }
+        }
+    }
+    j->partial_sq[task] = local_sq;
+    _mm256_zeroupper();
+}
+#endif
+
+static void portable_dw_gnorm_task(void *ctx, size_t task) {
+    const v3_dw_gnorm_job *j = (const v3_dw_gnorm_job *)ctx;
+    size_t i_start, i_end, j_start, j_end;
+    v3_dw_bounds(j, task, &i_start, &i_end, &j_start, &j_end);
+    double local_sq = 0.0;
+    size_t r, col;
+    if (j->k == 0u) {
+        for (r = i_start; r < i_end; ++r) {
+            float *ci = j->c + r * j->ldc + j_start;
+            for (col = 0u; col < j_end - j_start; ++col) {
+                ci[col] = (j->beta == 0.0f) ? 0.0f : (j->beta * ci[col]);
+                double v = (double)ci[col];
+                local_sq += v * v;
+            }
+        }
+        j->partial_sq[task] = local_sq;
+        return;
+    }
+    size_t lb, nl;
+    for (lb = 0u; lb < j->k; lb += nl) {
+        nl = v3_kblock_next(j->k - lb);
+        int last_k = (lb + nl >= j->k);
+        for (r = i_start; r < i_end; ++r) {
+            float *ci = j->c + r * j->ldc;
+            for (col = j_start; col < j_end; ++col) {
+                float acc = 0.0f;
+                size_t l;
+                for (l = 0u; l < nl; ++l) {
+                    float av = j->ta ? j->a[(lb + l) * j->lda + r] : j->a[r * j->lda + lb + l];
+                    float bv = j->tb ? j->b[col * j->ldb + lb + l] : j->b[(lb + l) * j->ldb + col];
+                    acc = fmaf(av, bv, acc);
+                }
+                if (lb == 0u) {
+                    float prev = (j->beta == 0.0f) ? 0.0f : (j->beta * ci[col]);
+                    ci[col] = prev + j->alpha * acc;
+                } else {
+                    ci[col] = ci[col] + j->alpha * acc;
+                }
+                if (last_k) {
+                    double v = (double)ci[col];
+                    local_sq += v * v;
+                }
+            }
+        }
+    }
+    j->partial_sq[task] = local_sq;
+}
+
+void bcir_asm_avx2_mm_kblock_dw_gnorm_pool(
+    bcir_tensor_pool *pool, int ta, int tb, size_t m, size_t n, size_t k,
+    float alpha, const float *a, const float *b, float beta, float *c,
+    double *sq_norm_out) {
+    if (sq_norm_out != NULL) *sq_norm_out = 0.0;
+    if (m == 0u || n == 0u || c == NULL) return;
+    if (k > 0u && (a == NULL || b == NULL)) return;
+
+    /* Shape-only deterministic partition (independent of pool thread count -> 0-bit 1T==NT!) */
+    int split_m = (m >= 12u) ? 1 : 0;
+    size_t nt;
+    if (split_m) {
+        nt = (m + 95u) / 96u;
+        if (nt < 2u && ((m + 5u) / 6u) >= 2u) nt = 2u;
+    } else {
+        nt = (n + 15u) / 16u;
+    }
+    if (nt < 1u) nt = 1u;
+    if (nt > BCIR_DW_GNORM_MAX_TASKS) nt = BCIR_DW_GNORM_MAX_TASKS;
+
+    double partial[BCIR_DW_GNORM_MAX_TASKS];
+    size_t t;
+    for (t = 0u; t < nt; ++t) partial[t] = 0.0;
+
+    v3_dw_gnorm_job job;
+    job.ta = ta ? 1 : 0;
+    job.tb = tb ? 1 : 0;
+    job.split_m = split_m;
+    job.m = m; job.n = n; job.k = k;
+    job.lda = job.ta ? m : k;
+    job.ldb = job.tb ? k : n;
+    job.ldc = n;
+    job.n_tasks = nt;
+    job.alpha = alpha; job.beta = beta;
+    job.a = a; job.b = b; job.c = c;
+    job.partial_sq = partial;
+#ifdef BCIR_ASM_X86_LINUX
+    if ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0) {
+        bcir_tensor_pool_run(pool, asm_dw_gnorm_task, &job, nt);
+    } else
+#endif
+    {
+        bcir_tensor_pool_run(pool, portable_dw_gnorm_task, &job, nt);
+    }
+    if (sq_norm_out != NULL) {
+        double tot = 0.0;
+        for (t = 0u; t < nt; ++t) tot += partial[t];
+        *sq_norm_out = tot;
+    }
 }

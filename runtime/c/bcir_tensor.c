@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE) && !defined(__BCIR_CC__)
+#define _GNU_SOURCE
+#endif
 #include "bcir_tensor.h"
 #include <math.h>
 #include <stdint.h>
@@ -1048,7 +1051,17 @@ void bcir_tensor_mm_kblock(void *ctx, int ta, int tb, size_t m, size_t n, size_t
 #define POOL_RELAX() ((void)0)
 #endif
 #ifndef BCIR_POOL_SPINS
-#define BCIR_POOL_SPINS 64
+#if defined(__SANITIZE_THREAD__)
+#define BCIR_POOL_SPINS 256
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define BCIR_POOL_SPINS 256
+#else
+#define BCIR_POOL_SPINS 8192
+#endif
+#else
+#define BCIR_POOL_SPINS 8192
+#endif
 #endif
 #ifndef BCIR_POOL_YIELDS
 #define BCIR_POOL_YIELDS 512
@@ -1060,17 +1073,30 @@ typedef struct pool_worker { bcir_tensor_pool *pool; unsigned id; } pool_worker;
  * no value may depend on which worker ran a task. */
 typedef void (*pool_task_w)(void *ctx, size_t task, unsigned worker);
 /* POOL-AFFINITY: a worker's block of a job's tasks, [next, end) -- next its counter where the compiler
- * has atomics -- each on a cache line of its own, so a worker claiming from its block writes no line
- * another worker's claims write until it takes their leftovers */
-#define BCIR_POOL_LINE 64
+ * has atomics -- each on a 128B double-cache-line boundary to defeat Haswell L2 adjacent-line
+ * prefetch false sharing between neighboring cores. */
+#define BCIR_POOL_LINE 128
 typedef struct pool_block { size_t next,end; unsigned char pad[BCIR_POOL_LINE-2*sizeof(size_t)]; } pool_block;
 struct bcir_tensor_pool {
-  unsigned threads,pending,cap; unsigned long generation; int stop;
-  bcir_tensor_task_fn fn; pool_task_w fnw; void *ctx; size_t tasks,next,head;
+  unsigned threads,cap; int stop;
+  unsigned long generation;
+  bcir_tensor_task_fn fn; pool_task_w fnw; void *ctx; size_t tasks,head;
+  unsigned char pad_dispatch[BCIR_POOL_LINE];
+  unsigned pending;
+  size_t next;
+  unsigned char pad_pending[BCIR_POOL_LINE];
+  unsigned waiters;
+  unsigned char pad_waiters[BCIR_POOL_LINE];
+  unsigned main_waiting;
+  unsigned char pad_main[BCIR_POOL_LINE];
 #if defined(BCIR_POOL_PTHREADS)
   pthread_mutex_t mutex; pthread_cond_t wake,done; pthread_t *workers;
 #elif defined(BCIR_POOL_WIN32)
   CRITICAL_SECTION mutex; CONDITION_VARIABLE wake,done; HANDLE *workers;
+#endif
+#if defined(__linux__) && defined(BCIR_POOL_PTHREADS) && !defined(__BCIR_CC__)
+  int has_orig_affinity;
+  cpu_set_t orig_affinity;
 #endif
   pool_worker *records; pool_block *blocks;
 };
@@ -1109,6 +1135,46 @@ int bcir_tensor_pool_rails(void) {
 #endif
 }
 unsigned bcir_tensor_pool_threads(const bcir_tensor_pool *pool) { return pool ? pool->threads : 1; }
+int bcir_tensor_pool_pin(bcir_tensor_pool *pool) {
+#if defined(__linux__) && defined(BCIR_POOL_PTHREADS) && !defined(__BCIR_CC__)
+  cpu_set_t avail;
+  int cpus[256];
+  unsigned n_cpus=0u,i,pinned=0u;
+  if (!pool || pool->threads<=1u) return 0;
+  if (pool->has_orig_affinity) {
+    avail=pool->orig_affinity;
+  } else {
+    CPU_ZERO(&avail);
+    if (sched_getaffinity(0,sizeof(avail),&avail)!=0) return 0;
+  }
+  for (i=0u;i<(unsigned)CPU_SETSIZE && n_cpus<256u;++i) {
+    if (CPU_ISSET((int)i,&avail)) cpus[n_cpus++]=(int)i;
+  }
+  if (n_cpus<2u) return 0;
+  {
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    CPU_SET(cpus[0],&mask);
+    if (pthread_setaffinity_np(pthread_self(),sizeof(mask),&mask)==0) {
+      if (!pool->has_orig_affinity) {
+        pool->orig_affinity=avail;
+        pool->has_orig_affinity=1;
+      }
+      pinned++;
+    }
+  }
+  for (i=1u;i<pool->threads;++i) {
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    CPU_SET(cpus[i%n_cpus],&mask);
+    if (pthread_setaffinity_np(pool->workers[i-1u],sizeof(mask),&mask)==0) pinned++;
+  }
+  return (int)pinned;
+#else
+  (void)pool;
+  return 0;
+#endif
+}
 /* PX-3b (DISPATCH): the workers the jobs after it run on. The cap is the caller's, set between jobs:
  * a worker reads it only after it sees a generation, which the caller publishes after setting it,
  * and every worker reports each generation before the caller returns, so the cap a worker reads is
@@ -1192,20 +1258,25 @@ static DWORD WINAPI pool_main(LPVOID arg)
 #if defined(BCIR_POOL_ATOMIC)
     unsigned spin=0;
     while (POOL_LOAD(p->generation)==seen && !POOL_LOAD(p->stop)) {
-      if (spin<BCIR_POOL_SPINS) POOL_RELAX();
-      else if (spin<BCIR_POOL_SPINS+BCIR_POOL_YIELDS) POOL_YIELD();
+      if (spin<BCIR_POOL_SPINS) { POOL_RELAX(); spin++; }
+      else if (spin<BCIR_POOL_SPINS+BCIR_POOL_YIELDS) { POOL_YIELD(); spin++; }
       else {
         POOL_LOCK(p);
-        while (POOL_LOAD(p->generation)==seen && !POOL_LOAD(p->stop)) POOL_WAIT(p,wake);
+        __atomic_fetch_add(&p->waiters,1u,__ATOMIC_SEQ_CST);
+        while (__atomic_load_n(&p->generation,__ATOMIC_SEQ_CST)==seen &&
+               !__atomic_load_n(&p->stop,__ATOMIC_SEQ_CST)) POOL_WAIT(p,wake);
+        __atomic_fetch_sub(&p->waiters,1u,__ATOMIC_RELEASE);
         POOL_UNLOCK(p);
+        spin=0;
       }
-      spin++;
     }
     if (POOL_LOAD(p->stop)) break;
     seen=POOL_LOAD(p->generation);
     pool_tasks(p,id);
-    if (__atomic_sub_fetch(&p->pending,1u,__ATOMIC_RELEASE)==0) {
-      POOL_LOCK(p); POOL_SIGNAL(p,done); POOL_UNLOCK(p);
+    if (__atomic_sub_fetch(&p->pending,1u,__ATOMIC_SEQ_CST)==0u) {
+      if (__atomic_load_n(&p->main_waiting,__ATOMIC_SEQ_CST)!=0u) {
+        POOL_LOCK(p); POOL_SIGNAL(p,done); POOL_UNLOCK(p);
+      }
     }
 #else
     POOL_LOCK(p);
@@ -1224,7 +1295,7 @@ static DWORD WINAPI pool_main(LPVOID arg)
 /* Under the lock: stop, seen by a sleeping worker when it wakes and by a waiting one at once. */
 static void pool_signal_stop(bcir_tensor_pool *p) {
 #if defined(BCIR_POOL_ATOMIC)
-  POOL_STORE(p->stop,1);
+  __atomic_store_n(&p->stop,1,__ATOMIC_SEQ_CST);
 #else
   p->stop=1;
 #endif
@@ -1313,6 +1384,12 @@ void bcir_tensor_pool_stop(bcir_tensor_pool *p) {
 #if defined(BCIR_POOL_PTHREADS) || defined(BCIR_POOL_WIN32)
   if (p->threads>1) pool_join(p);
 #endif
+#if defined(__linux__) && defined(BCIR_POOL_PTHREADS) && !defined(__BCIR_CC__)
+  if (p->has_orig_affinity) {
+    (void)pthread_setaffinity_np(pthread_self(),sizeof(p->orig_affinity),&p->orig_affinity);
+    p->has_orig_affinity=0;
+  }
+#endif
   p->threads=1;
 }
 /* One job: fn(ctx, task) for every task, or with fnw fnw(ctx, task, worker); its first `head` tasks
@@ -1327,6 +1404,39 @@ static void pool_dispatch(bcir_tensor_pool *p, bcir_tensor_task_fn fn, pool_task
     return;
   }
 #if defined(BCIR_POOL_PTHREADS) || defined(BCIR_POOL_WIN32)
+#if defined(BCIR_POOL_ATOMIC)
+  p->fn=fn; p->fnw=fnw; p->ctx=ctx; p->tasks=tasks;
+  {
+    unsigned w,workers=p->cap ? p->cap : p->threads;
+    p->head=head<tasks && tasks>workers ? head : tasks;
+    for (w=0;w<workers;w++) {
+      p->blocks[w].next=p->head+pool_block_start(tasks-p->head,workers,w);
+      p->blocks[w].end=p->head+pool_block_start(tasks-p->head,workers,w+1);
+    }
+  }
+  __atomic_store_n(&p->pending,p->threads-1,__ATOMIC_RELAXED);
+  __atomic_store_n(&p->next,(size_t)0,__ATOMIC_RELAXED);
+  __atomic_store_n(&p->generation,__atomic_load_n(&p->generation,__ATOMIC_RELAXED)+1,__ATOMIC_SEQ_CST);
+  if (__atomic_load_n(&p->waiters,__ATOMIC_SEQ_CST)!=0u) {
+    POOL_LOCK(p);
+    POOL_BROADCAST(p,wake);
+    POOL_UNLOCK(p);
+  }
+  pool_tasks(p,0);
+  {
+    unsigned spin;
+    for (spin=0;spin<BCIR_POOL_SPINS+BCIR_POOL_YIELDS && POOL_LOAD(p->pending);spin++) {
+      if (spin<BCIR_POOL_SPINS) POOL_RELAX(); else POOL_YIELD();
+    }
+  }
+  if (POOL_LOAD(p->pending)) {
+    POOL_LOCK(p);
+    __atomic_store_n(&p->main_waiting,1u,__ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&p->pending,__ATOMIC_SEQ_CST)) POOL_WAIT(p,done);
+    __atomic_store_n(&p->main_waiting,0u,__ATOMIC_RELEASE);
+    POOL_UNLOCK(p);
+  }
+#else
   POOL_LOCK(p);
   p->fn=fn; p->fnw=fnw; p->ctx=ctx; p->tasks=tasks;
   {
@@ -1337,25 +1447,6 @@ static void pool_dispatch(bcir_tensor_pool *p, bcir_tensor_task_fn fn, pool_task
       p->blocks[w].end=p->head+pool_block_start(tasks-p->head,workers,w+1);
     }
   }
-#if defined(BCIR_POOL_ATOMIC)
-  __atomic_store_n(&p->pending,p->threads-1,__ATOMIC_RELAXED);
-  __atomic_store_n(&p->next,(size_t)0,__ATOMIC_RELAXED);
-  POOL_STORE(p->generation,p->generation+1);
-  POOL_BROADCAST(p,wake);
-  POOL_UNLOCK(p);
-  pool_tasks(p,0);
-  {
-    unsigned spin;
-    for (spin=0;spin<BCIR_POOL_SPINS+BCIR_POOL_YIELDS && POOL_LOAD(p->pending);spin++) {
-      if (spin<BCIR_POOL_SPINS) POOL_RELAX(); else POOL_YIELD();
-    }
-  }
-  if (POOL_LOAD(p->pending)) {
-    POOL_LOCK(p);
-    while (POOL_LOAD(p->pending)) POOL_WAIT(p,done);
-    POOL_UNLOCK(p);
-  }
-#else
   p->pending=p->threads-1; p->generation++;
   POOL_BROADCAST(p,wake);
   POOL_UNLOCK(p);

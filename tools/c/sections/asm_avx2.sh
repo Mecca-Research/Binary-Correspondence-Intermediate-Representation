@@ -3,9 +3,10 @@
 # 0-ULP bit-exact KBLOCK v3 & FUSED v2 GEMMs across NN/NT/TN/TT + ragged edges + 1T==2T,
 # 16-lane AVX2 v2 SiLU/SwiGLU fwd+bwd, fused SwiGLU dual-projection, 5-step end-to-end
 # bcir_decoder_train parity, FP64-accum RMSNorm, F16C block-scaled AdamW, F16C B=1 GEMV,
-# and Haswell-EP KV co-design + advanced mixer/SLM kernels (GQA F16C/FP32, L1d-pinned MLA F16C/Q8,
-# MPK Kalman & scan, Plucker Wedge, 6x16 ASM Flash GQA, CE loss, POPCNT64, exact Q15 top-k)
-# + normative kernel registry IDs (0..18), tested on both native x86-64 and portable C11 builds.
+# and Haswell-EP KV co-design + advanced mixer/SLM/v3 kernels (GQA F16C/FP32 exp2, L1d-pinned MLA F16C/Q8,
+# MPK Kalman & scan, Plucker Wedge, exp2 zero-pack Flash GQA, CE loss, POPCNT64, exact Q15 top-k,
+# Q8_0 block-32 GEMV, prepacked/epilogue KBLOCK GEMM) + normative kernel registry IDs (0..20),
+# tested on both native x86-64 and portable C11 builds.
 #
 #   usage: asm_avx2.sh <test_asm_avx2> <test_asm_avx2_portable>
 set -uo pipefail
@@ -21,4 +22,4 @@ out1="$("${NATIVE}" 2>&1)" || { echo "  FAIL: asm_avx2 native contracts"; echo "
 out2="$("${PORT}" 2>&1)" || { echo "  FAIL: asm_avx2 portable contracts"; echo "${out2}"; exit 1; }
 [ "${out2}" = "test_asm_avx2: OK" ] || { echo "  FAIL: unexpected asm_avx2 portable output"; echo "${out2}"; exit 1; }
 
-echo "  PASS asm_avx2: native AVX2+FMA+F16C+POPCNT + portable fallback (0-ULP KBLOCK/FUSED GEMM, SwiGLU, 5-step decoder_train, RMSNorm, F16C AdamW/GEMV, KV co-design KERN_8..12/18, CE/MPK/Wedge/FlashGQA-6x16/Q15 KERN_13..17 + registry 0..18)"
+echo "  PASS asm_avx2: native AVX2+FMA+F16C+POPCNT + portable fallback (0-ULP KBLOCK/FUSED/Prepack GEMM, SwiGLU, 5-step decoder_train, RMSNorm, F16C AdamW/GEMV, KV co-design KERN_8..12/18, CE/MPK/Wedge/FlashGQA-v3/Q15/Q8/Prepack KERN_13..20 + registry 0..20)"

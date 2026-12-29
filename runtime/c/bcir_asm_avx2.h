@@ -33,6 +33,7 @@ enum {
 };
 
 #define BCIR_ASM_F16C_BLK 64u
+#define BCIR_ASM_Q8_BLK   32u
 
 /* Normative Haswell-EP macro-assembly kernel registry IDs (append-only).
  * Maps every runtime-dispatched x86-64 kernel in bcir_asm_avx2.{h,c} to a
@@ -58,7 +59,9 @@ typedef enum bcir_asm_kernel_id {
     BCIR_ASM_KERN_FLASH_GQA_AVX2        = 16,
     BCIR_ASM_KERN_Q15_TOPK_AVX2         = 17,
     BCIR_ASM_KERN_GQA_HM_FP32_DECODE    = 18,
-    BCIR_ASM_KERN_COUNT                 = 19
+    BCIR_ASM_KERN_Q8_GEMV_4ROW          = 19,
+    BCIR_ASM_KERN_GEMM_PREPACK_EPILOGUE = 20,
+    BCIR_ASM_KERN_COUNT                 = 21
 } bcir_asm_kernel_id;
 
 typedef struct bcir_asm_kernel_desc {
@@ -323,6 +326,78 @@ BCIR_DT_API int bcir_asm_avx2_q15_topk(
     size_t dimension, size_t top_k,
     bcir_asm_q15_match *matches, size_t match_capacity,
     size_t *match_count);
+
+/* ============================================================================
+ * Haswell-EP v3 L3/THP, Q8_0 Decode GEMV (KERN_19), Fused Decode Epilogues,
+ * and Pre-Packed/Epilogue Training GEMMs (KERN_20)
+ * ============================================================================ */
+
+/* Advise Linux kernel to back a caller-owned arena (>=2 MiB) with 2 MiB
+ * Transparent Huge Pages (MADV_HUGEPAGE) to engage Haswell's 32-entry 2 MiB
+ * L1 DTLB (64 MiB zero-page-walk reach). Zero heap; returns 0 on success, -1 else. */
+BCIR_DT_API int bcir_asm_thp_advise(void *ptr, size_t bytes);
+
+/* Symmetric block-32 Q8_0 weight packing & AVX2 vpmaddubsw+vpmaddwd GEMV (KERN_19).
+ * Weights quantized into int8 [-127, 127] (zero vpmaddubsw saturation) with one FP32
+ * scale per 32-element block; tail columns zero-padded to a 32-byte boundary. */
+BCIR_DT_API size_t bcir_asm_q8_blocks_per_row(size_t in_cols);
+BCIR_DT_API void bcir_asm_avx2_q8_pack_weights(size_t out_rows, size_t in_cols,
+    const float *w_fp32, int8_t *w_q8, float *w_scales);
+BCIR_DT_API void bcir_asm_avx2_q8_gemv_pool(bcir_tensor_pool *pool,
+    size_t out_rows, size_t in_cols, const int8_t *w_q8, const float *w_scales,
+    const float *x_fp32, float *y_fp32);
+BCIR_DT_API void bcir_asm_avx2_q8_gemv_add_pool(bcir_tensor_pool *pool,
+    size_t out_rows, size_t in_cols, const int8_t *w_q8, const float *w_scales,
+    const float *x_fp32, float *y_io);
+
+/* Residual-accumulating decode GEMVs (y[r] += dot(W[r], x)) & fused SwiGLU
+ * decode GEMVs (h[r] = silu(dot(W_gate[r], x)) * dot(W_up[r], x)). */
+BCIR_DT_API void bcir_asm_avx2_fp32_gemv_add_pool(bcir_tensor_pool *pool,
+    size_t out_rows, size_t in_cols, const float *w_fp32, const float *x,
+    float *y_io);
+BCIR_DT_API void bcir_asm_avx2_f16c_gemv_add_pool(bcir_tensor_pool *pool,
+    size_t out_rows, size_t in_cols, const uint16_t *w_fp16, const float *x,
+    float *y_io);
+BCIR_DT_API void bcir_asm_avx2_fp32_swiglu_gemv_pool(bcir_tensor_pool *pool,
+    size_t ff_rows, size_t d_cols, const float *w_gate, const float *w_up,
+    const float *x, float *h_out);
+BCIR_DT_API void bcir_asm_avx2_f16c_swiglu_gemv_pool(bcir_tensor_pool *pool,
+    size_t ff_rows, size_t d_cols, const uint16_t *w_gate16, const uint16_t *w_up16,
+    const float *x, float *h_out);
+BCIR_DT_API void bcir_asm_avx2_q8_swiglu_gemv_pool(bcir_tensor_pool *pool,
+    size_t ff_rows, size_t d_cols,
+    const int8_t *wg_q8, const float *wg_sc,
+    const int8_t *wu_q8, const float *wu_sc,
+    const float *x_fp32, float *h_out);
+
+/* Pre-packed KBLOCK v3 B-panel cache & epilogue-fused training GEMMs (KERN_20).
+ * Eliminates repeated O(M/MC) per-tile B transposes/packs across forward/backward,
+ * fuses residual addition (C = residual + alpha*(A@B)), fuses single-pack QKV/SwiGLU
+ * projections, and accumulates deterministic FP64 ||dW||_2^2 inside dW writeback.
+ * 0-ULP bit-exact to bcir_tensor_mm_kblock_pool; 0-bit 1T==NT deterministic. */
+BCIR_DT_API size_t bcir_asm_avx2_pack_b_kblock_floats(size_t n, size_t k);
+BCIR_DT_API void bcir_asm_avx2_pack_b_kblock_pool(bcir_tensor_pool *pool,
+    int tb, size_t n, size_t k, const float *b, float *b_packed_out);
+BCIR_DT_API void bcir_asm_avx2_mm_kblock_prepacked_pool(bcir_tensor_pool *pool,
+    int ta, size_t m, size_t n, size_t k, float alpha, const float *a,
+    const float *b_packed, float beta, float *c);
+BCIR_DT_API void bcir_asm_avx2_mm_kblock_prepacked_res_add_pool(
+    bcir_tensor_pool *pool, int ta, size_t m, size_t n, size_t k,
+    float alpha, const float *a, const float *b_packed,
+    const float *residual, float *c);
+BCIR_DT_API void bcir_asm_avx2_fused_swiglu_proj_prepacked_fwd_pool(
+    bcir_tensor_pool *pool, size_t rows, size_t d, size_t ff,
+    const float *x, const float *wg_packed, const float *wu_packed,
+    float *gate_out, float *up_out, float *hidden_out);
+BCIR_DT_API void bcir_asm_avx2_qkv_prepacked_fwd_pool(
+    bcir_tensor_pool *pool, size_t rows, size_t d,
+    size_t n_q, size_t n_k, size_t n_v,
+    const float *x, const float *wq_packed, const float *wk_packed,
+    const float *wv_packed, float *q_out, float *k_out, float *v_out);
+BCIR_DT_API void bcir_asm_avx2_mm_kblock_dw_gnorm_pool(
+    bcir_tensor_pool *pool, int ta, int tb, size_t m, size_t n, size_t k,
+    float alpha, const float *a, const float *b, float beta, float *c,
+    double *sq_norm_out);
 
 #ifdef __cplusplus
 }
