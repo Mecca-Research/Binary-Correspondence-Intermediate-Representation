@@ -403,14 +403,15 @@ def _identifier(signer: Signer) -> tuple:
 def _algorithm(signer: Signer, key: x509.PublicKey) -> tuple[str, int | None]:
     """The provider's name for the signer's signature, and a PSS salt length."""
     alg = signer.signature_algorithm
-    if key.kind == "rsa" and alg.oid == x509.RSA_ENCRYPTION:
-        if alg.parameters not in (None, x509.NULL):
-            raise CmsError(
-                "syntax", "rsaEncryption's parameters are NULL or absent (RFC 3370 §3.2)"
-            )
-        return f"rsa-pkcs1-{signer.digest}", None
     try:
-        sig = x509.signature_algorithm(alg)
+        if key.kind == "rsa" and alg.oid == x509.RSA_ENCRYPTION:
+            if alg.parameters not in (None, x509.NULL):
+                raise CmsError(
+                    "syntax", "rsaEncryption's parameters are NULL or absent (RFC 3370 §3.2)"
+                )
+            sig = x509.Signature("rsa-pkcs1", signer.digest)
+        else:
+            sig = x509.signature_algorithm(alg)
         name = x509.provider_algorithm(sig, key)
     except x509.PkixError as exc:
         raise CmsError(
@@ -676,6 +677,15 @@ def sign(
     why = _not_for(certificate, None)
     if why is not None:
         raise CmsError("usage", why)
+    if certificate.key is not None and alg.padding is not None:
+        # what the reader would refuse of the certificate's key is not written
+        salt = DIGEST_SIZE[alg.digest] if alg.padding == "pss" else None
+        try:
+            x509.provider_algorithm(
+                x509.Signature(f"rsa-{alg.padding}", alg.digest, salt), certificate.key
+            )
+        except x509.PkixError as exc:
+            raise CmsError("usage", exc.detail) from None
     digest = "sha512" if name in ("ed25519",) or name.startswith("ml-dsa") else alg.digest
     digest_id = {"algorithm": oid_of(DIGEST_OIDS[digest])}
     md = hashlib.new(digest.replace("-", "_"), content).digest()

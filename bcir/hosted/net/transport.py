@@ -2,10 +2,11 @@
 IF-23's engine.
 
 Every operation has a deadline, and a peer that stalls past it is `Timeout`; a peer that resets
-the connection is `PeerReset`; neither is ever an unexplained exception (L1). What arrives is
-handed to the sans-I/O readers (`bcir.net.http`, `bcir.tls.engine`) as it arrives, however it is
-split, and their bounds are the bounds at entry: nothing is buffered beyond what one of them
-has asked for.
+the connection is `PeerReset`; neither is ever an unexplained exception (L1). Under TLS, a
+transport that ends without the peer's close_notify is `Truncated`, never the end of the data,
+and an error alert is `PeerAlert`. What arrives is handed to the sans-I/O readers
+(`bcir.net.http`, `bcir.tls.engine`) as it arrives, however it is split, and their bounds are the
+bounds at entry: nothing is buffered beyond what one of them has asked for.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import errno
 import socket
 import time
+from collections import deque
 
 from bcir.net import http
 from bcir.tls import engine
@@ -25,12 +27,30 @@ class TransportError(Exception):
     pass
 
 
-class Timeout(TransportError):
-    pass
+class Ended(TransportError):
+    """An end that the peer, or its silence, gave the connection; `ended` is `serve_http`'s word for it."""
+
+    ended = "ended"
 
 
-class PeerReset(TransportError):
-    pass
+class Timeout(Ended):
+    ended = "timeout"
+
+
+class PeerReset(Ended):
+    ended = "reset"
+
+
+class Truncated(Ended):
+    """The transport ended without the peer's close_notify: what came may not be all (RFC 9846 §6.1)."""
+
+    ended = "truncated"
+
+
+class PeerAlert(Ended):
+    """The peer ended the connection with an error alert (RFC 9846 §6.2)."""
+
+    ended = "alert"
 
 
 def _reset(exc: OSError) -> bool:
@@ -86,11 +106,16 @@ class Stream:
 class TlsStream:
     """A Stream carrying TLS 1.3 through IF-23's sans-I/O engine (`bcir.tls.engine`)."""
 
+    #: how many events but data `events` keeps, the newest
+    EVENTS = 64
+
     def __init__(self, stream: Stream, conn) -> None:
         self.stream, self.conn = stream, conn
         self.plain = bytearray()
+        #: nothing more comes: by the peer's close_notify, or as `broken` says
         self.eof = False
-        self.events: list = []
+        self.broken: Ended | None = None
+        self.events: deque = deque(maxlen=self.EVENTS)
 
     @classmethod
     def client(cls, stream: Stream, config: engine.ClientConfig) -> TlsStream:
@@ -110,34 +135,48 @@ class TlsStream:
         data = self.stream.read()
         if not data:
             self.eof = True
+            self.broken = Truncated("the transport ended without a close_notify")
             return
         try:
             new = self.conn.receive(data)
         except TlsError:
-            self.stream.write(self.conn.data_to_send())  # the alert
+            try:
+                self.stream.write(self.conn.data_to_send())  # the alert
+            except TransportError:
+                pass  # the refusal is what went wrong
             raise
-        self.events += new
         for event in new:
             if isinstance(event, engine.ApplicationData):
                 self.plain += event.data
-            elif isinstance(event, (engine.Closed, engine.AlertReceived)):
+                continue
+            self.events.append(event)
+            if isinstance(event, engine.Closed):
                 self.eof = True
+            elif isinstance(event, engine.AlertReceived) and self.conn.closed:
+                self.eof = True
+                self.broken = PeerAlert(f"the peer's alert: {event.alert}")
         self.stream.write(self.conn.data_to_send())
 
     def _handshake(self) -> None:
         while not self.conn.handshake_done:
-            if self.eof or self.conn.closed:
-                raise TransportError("the peer closed during the TLS handshake")
+            if self.eof:
+                raise self.broken or TransportError("the peer closed during the TLS handshake")
             self._pump()
 
     def read(self, size: int = READ) -> bytes:
+        """The next octets, or none after the peer's close_notify; any other end is raised, once what came before it is
+        read."""
         while not self.plain and not self.eof:
             self._pump()
+        if not self.plain and self.broken is not None:
+            raise self.broken
         out = bytes(self.plain[:size])
         del self.plain[:size]
         return out
 
     def write(self, data: bytes) -> None:
+        if self.conn.closed and self.broken is not None:
+            raise self.broken
         if data:
             self.conn.send(data)
             self.stream.write(self.conn.data_to_send())
@@ -165,12 +204,7 @@ def serve_http(
     served = 0
     try:
         while served < max_requests:
-            try:
-                data = stream.read()
-            except Timeout:
-                return {"served": served, "ended": "timeout"}
-            except PeerReset:
-                return {"served": served, "ended": "reset"}
+            data = stream.read()
             if not data:
                 try:
                     reader.close()
@@ -198,8 +232,10 @@ def serve_http(
                 if last:
                     return {"served": served, "ended": "close asked"}
         return {"served": served, "ended": "bound"}
-    except (Timeout, PeerReset) as exc:
-        return {"served": served, "ended": type(exc).__name__.lower()}
+    except Ended as exc:  # RFC 9112 §9.8: a client may end without a closure alert
+        return {"served": served, "ended": exc.ended}
+    except TlsError as exc:
+        return {"served": served, "ended": f"refused {exc.alert}"}
     finally:
         stream.close()
 

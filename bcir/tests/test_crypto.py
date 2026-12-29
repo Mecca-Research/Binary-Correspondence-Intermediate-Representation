@@ -1136,7 +1136,7 @@ def test_a_key_pair_for_one_use_is_drawn_until_it_is_one():
 
 
 def test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point():
-    """TLS 1.3's key schedule runs HKDF-Extract and HKDF-Expand apart (RFC 8446 §7.1), and its
+    """TLS 1.3's key schedule runs HKDF-Extract and HKDF-Expand apart (RFC 9846 §7.1), and its
     secp256r1 and secp384r1 shares need ECDH with the peer's point checked (§4.2.8.2)."""
     ran = 0
     for p in [_StdlibHmac(), *_providers()]:

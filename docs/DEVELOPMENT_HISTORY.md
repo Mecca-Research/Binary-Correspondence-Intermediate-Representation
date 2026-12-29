@@ -289,6 +289,35 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-23, IF-20, IF-21, IF-25: TLS 1.3 is held to RFC 9846, which has replaced RFC 8446** (`bcir/tls/`,
+  `bcir/pkix/{path,x509}.py`, `bcir/cms/{recipients,signed}.py`, `bcir/hosted/net/transport.py`, `tools/tls/interop.py`;
+  `test_tls.py`, `test_transport.py`, `test_pkix.py`, `test_cms.py`).
+  - **What it is.** RFC 9846 of July 2026 is the same protocol in a revised text, with other section numbers. The engine had
+    been held to the traces of RFC 8448 and to OpenSSL, which say nothing of what a peer does that keeps to the rules in
+    everything but one. Each sentence of RFC 9846 that has a requirement was read against the code, and with it RFC 8449
+    (the size of a record), RFC 6066 (the server's name) and RFC 4055 (keys for RSASSA-PSS).
+  - **The life of a key and of a connection.** A key protected any number of records; now no more than its cipher allows
+    (5.5), and a KeyUpdate goes out by itself before that. One that is asked for is answered once. `close()` had stopped the
+    reading too; each direction ends by itself (6.1). A failed connection had kept its secrets, and its server the tickets.
+  - **Resumption.** A ticket was offered to a server of any name; now to the one that gave it, while the certificates of that
+    handshake still validate. Resumptions had no end; now it is seven days after the last certificate, on both sides. A
+    server resumed a session without a client's certificate where it requires one, and kept tickets without a bound. A PSK
+    is taken in a mode that the client lists. A client believed that its early data were accepted without their own PSK,
+    suite and protocol, and a server took more of them than the ticket allows.
+  - **Names and certificates.** A client that was given no server name took any certificate below its anchors; now it says
+    so (`any_name=True`), or does not start. A server chooses its certificate by the client's name, schemes, authorities and
+    `signature_algorithms_cert`, a client by the request's filters too (4.5.1.2, 4.3.5). A certificate that does not sign
+    in TLS is refused, and each failure of a path by its own alert.
+  - **What a side says and is held to.** Suites, groups and schemes are offered where the engine and its provider run them. A
+    peer's records are held to `record_size_limit`, and what is not protected is not held to it. A name of a later type in
+    `server_name` is read over.
+  - **A key for RSASSA-PSS alone** lost its parameters when its certificate was read, so path validation, CMS and PKCS #10
+    took RSASSA-PKCS1-v1_5 signatures by it, and CMS transported keys to it. It is held to its own algorithm, digest and
+    salt now (RFC 4055 1.2, 3.3), and the cache of verdicts tells one modulus under two algorithms apart.
+  - **The transport.** A TLS stream that was cut off passed for the end of its data (6.1), kept every octet that it had
+    handed on, and a refusal left the server that it ended. Each is an ending with its name now.
+  - **Faults.** `tls.json` (TL-78 to TL-240), `http.json` (TR-10 to TR-23), `pkix.json` (PP-43 to PP-52), `cms.json` (CM-82 to
+    CM-84) and `cms-recipients.json` (RCP-78), all RED.
 - **2026-12-29 — IF-24, IF-4: the packet headers are written by the codec of X.692, from modules in its own notation**
   (`bcir/net/packets.py`, `bcir/net/ecn/*.ecn`, `bcir/asn1/ecn_codec.py`; `test_net.py`, `test_asn1_x692_bits.py`).
   - **The nine modules** were in the dialect of the rail before the codec, which split an address into halves and named the

@@ -28,7 +28,8 @@
   "bcir.tests.test_cms:test_compressed_content_is_one_stream_within_the_bound",
   "bcir.tests.test_cms:test_the_path_of_a_signer_is_for_the_purpose_and_looked_for_once",
   "bcir.tests.test_cms:test_content_of_another_type_than_data_has_its_type_signed",
-  "bcir.tests.test_cms:test_a_signer_of_each_family_is_named_with_its_parameters"
+  "bcir.tests.test_cms:test_a_signer_of_each_family_is_named_with_its_parameters",
+  "bcir.tests.test_cms:test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else"
  ],
  "faults": [
   {
@@ -614,10 +615,31 @@
   },
   {
    "label": "CM-81 a mask's hash identifier read without its type",
-   "old": "            inner = _der((PSS_MODULE, \"HashAlgorithm\"), inner, what)[1]\n",
-   "new": "            inner = {\"algorithm\": decode_oid_of(inner)}\n",
+   "old": "            oid(_der((PSS_MODULE, \"HashAlgorithm\"), inner, what)[1][\"algorithm\"])\n",
+   "new": "            oid(inner)\n",
    "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
    "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "CM-82 a signer under rsaEncryption whose key is for RSASSA-PSS alone",
+   "old": "            sig = x509.Signature(\"rsa-pkcs1\", signer.digest)\n",
+   "new": "            return f\"rsa-pkcs1-{signer.digest}\", None\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-83 a message signed as its signer's certificate does not allow",
+   "old": "            raise CmsError(\"usage\", exc.detail) from None\n",
+   "new": "            pass\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-84 the salt of a message's signature not held to its signer's key",
+   "old": "        salt = DIGEST_SIZE[alg.digest] if alg.padding == \"pss\" else None\n",
+   "new": "        salt = 1 << 16 if alg.padding == \"pss\" else None\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/signed.py"
   }
  ]
 }

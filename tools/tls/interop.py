@@ -15,14 +15,16 @@ then sends it: a replay passes only if the engine signs what the RFC's implement
 The traces use the RFC's own 1024-bit RSA key, which IF-19's production policy refuses; the
 replay runs under `TRACE_POLICY`, which differs from the default only in the RSA floor. The
 RFC's ClientHellos carry NSS's padding and its extension order, which the client reproduces
-through its configuration (`NSS_ORDER`, `nss_padding`).
+through its configuration (`NSS_ORDER`, `nss_padding`), and name suites, groups and schemes that no
+engine here runs, which only a replay may offer (`advertise_unsupported`).
 
 **OpenSSL** (`openssl s_server` and `s_client` over loopback): every suite with every key kind
-(ECDSA P-256 and P-384, RSA-PSS, Ed25519), a HelloRetryRequest, a P-384 share, resumption and
-0-RTT in both roles, client authentication in both roles (and a missing certificate refused),
-KeyUpdate in both roles, and a TLS 1.2-only peer refused in both roles.
+(ECDSA P-256 and P-384, RSA, Ed25519), a key for RSASSA-PSS alone with its parameters, a
+HelloRetryRequest, a P-384 share, resumption and 0-RTT in both roles, client authentication in both
+roles (and a missing certificate refused), KeyUpdate in both roles, and a TLS 1.2-only peer refused
+in both roles.
 
-**Refusals**: records and messages made from the traces, each refused with the alert RFC 8446
+**Refusals**: records and messages made from the traces, each refused with the alert RFC 9846
 names: a ServerHello of TLS 1.2 with and without the downgrade sentinel, a version not offered,
 a suite or group not offered, a second HelloRetryRequest, a record past the limit, an unknown
 content type, a flipped bit in a protected record, a Finished and a CertificateVerify that do
@@ -71,8 +73,8 @@ FLOORS = {
     "trace-records": 41,
     "trace-secrets": 124,
     "refused": 29,
-    "openssl-client": 19,
-    "openssl-server": 19,
+    "openssl-client": 20,
+    "openssl-server": 20,
 }
 TIMEOUT = 30
 
@@ -286,8 +288,9 @@ class Trace:
         privates = self.privates(section, "client")
         values = [privates[0], ch.random] + ([ch.session_id] if ch.session_id else [])
         values += privates[1:]
-        cert = self.message(section, "server", "Certificate")
-        chain = wire.read_certificate(cert[0][4:]).chain if cert else []
+        # a resumption has no Certificate: the server's are those of the handshake that gave the ticket
+        cert = self.message(3 if section == 4 else section, "server", "Certificate")
+        chain = wire.read_certificate(cert[0][4:]).chain
         extras = [(0xFF01, ch.ext(0xFF01))]
         if ch.ext(0x23) is not None:
             extras.append((0x23, ch.ext(0x23)))
@@ -306,6 +309,8 @@ class Trace:
             extension_order=NSS_ORDER,
             extra_extensions=tuple(extras),
             padding=nss_padding,
+            advertise_unsupported=True,
+            trace=True,
             random=Script(values),
             clock=lambda: clock,
         )
@@ -340,10 +345,12 @@ class Trace:
             credentials=creds,
             advertise_groups=tuple(_u16s(ee[wire.SUPPORTED_GROUPS]))
             if wire.SUPPORTED_GROUPS in ee
-            else None,
+            else (),
             record_size_limit=wire.record_size_limit(ee[wire.RECORD_SIZE_LIMIT]),
             tickets=len(tickets),
             ticket_store=store,
+            advertise_unsupported=True,
+            trace=True,
             random=Script(values),
             clock=lambda: clock,
         )
@@ -767,6 +774,38 @@ class Pki:
         self.client = engine.Credential((client,), self.private(client_key))
         self.client_files = (self.pem("client.pem", client), self.key_pem("client.key", client_key))
 
+    def pss_alone(self, openssl: str) -> None:
+        """A key for RSASSA-PSS alone, over SHA-384 with a salt of 48 octets (RFC 4055 §3.1), and its certificate, both made by
+        OpenSSL: pyca/cryptography writes no such key."""
+        from cryptography.hazmat.primitives import serialization
+
+        at = lambda name: os.path.join(self.tmp, name)  # noqa: E731
+        with open(at("pss.cnf"), "w", encoding="ascii", newline="\n") as fh:
+            fh.write(
+                "[req]\ndistinguished_name = dn\nx509_extensions = leaf\nprompt = no\n"
+                "[dn]\nCN = server.example\n"
+                "[leaf]\nbasicConstraints = critical, CA:false\n"
+                "keyUsage = critical, digitalSignature\nextendedKeyUsage = serverAuth\n"
+                "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n"
+                "subjectAltName = DNS:server.example\n"
+            )
+        key, cert = at("rsa-pss-alone.key"), at("rsa-pss-alone.pem")
+        options = ("rsa_keygen_bits:2048", "rsa_pss_keygen_md:sha384")
+        options += ("rsa_pss_keygen_mgf1_md:sha384", "rsa_pss_keygen_saltlen:48")
+        make = ["genpkey", "-algorithm", "RSA-PSS", "-out", key]
+        issue = ["req", "-new", "-x509", "-config", at("pss.cnf"), "-key", key, "-out", cert]
+        issue += ["-CA", self.ca_path, "-CAkey", self.key_pem("ca.key", self.ca_key), "-days", "7"]
+        for args in ([*make, *(x for o in options for x in ("-pkeyopt", o))], issue):
+            subprocess.run([openssl, *args], check=True, capture_output=True, timeout=TIMEOUT)
+        with open(key, "rb") as fh:
+            private = serialization.load_pem_private_key(fh.read(), None)
+        with open(cert, encoding="ascii") as fh:
+            body = "".join(line for line in fh if not line.startswith("-----"))
+        self.creds["rsa-pss-alone"] = engine.Credential(
+            (base64.b64decode(body),), self.private(private)
+        )
+        self.files["rsa-pss-alone"] = (cert, key)
+
     def cert(self, subject: str, key, issuer_key, *, ca=False, san=None) -> bytes:
         from cryptography import x509
         from cryptography.hazmat.primitives import hashes, serialization
@@ -965,6 +1004,8 @@ def _our_client(g: Gate, pki: Pki) -> None:
         for code, name in SUITE_NAMES.items():
             events, page = www(kind, client(cipher_suites=(code,)))
             case(f"{kind} {name}", f"New, TLSv1.3, Cipher is {name}" in page)
+    events, page = www("rsa-pss-alone", client())
+    case("a key for RSASSA-PSS alone", "New, TLSv1.3" in page)
     events, page = www("ecdsa-p256", client(), "-groups", "P-256")
     done = [e for e in events if isinstance(e, engine.HandshakeComplete)]
     case(
@@ -1119,6 +1160,14 @@ def _our_server(g: Gate, pki: Pki) -> None:
                 and "Verify return code: 0 (ok)" in out
                 and "echo: hello" in out,
             )
+    events, out = one(config("rsa-pss-alone"), "-tls1_3")
+    case(
+        "a key for RSASSA-PSS alone",
+        "Verify return code: 0 (ok)" in out
+        and "echo: hello" in out
+        and "Peer signing digest: SHA384" in out,
+        out[-300:],
+    )
     events, out = one(config(groups=(wire.SECP256R1,)), "-tls1_3", "-groups", "X25519:P-256")
     done = [e for e in events if isinstance(e, engine.HandshakeComplete)]
     case("a HelloRetryRequest", bool(done) and done[0].retried and "echo: hello" in out)
@@ -1189,6 +1238,7 @@ def run(d: str, require_openssl: bool, json_out: str | None) -> int:
                     FLOORS[key] = 0
         else:
             pki = Pki(tmp)
+            pki.pss_alone(openssl)
             parts += [lambda g: _our_client(g, pki), lambda g: _our_server(g, pki)]
         for part in parts:
             try:

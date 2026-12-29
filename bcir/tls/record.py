@@ -1,4 +1,4 @@
-"""IF-23: TLS 1.3's record layer (RFC 8446 §5), sans I/O.
+"""IF-23: TLS 1.3's record layer (RFC 9846 §5), sans I/O.
 
 `RecordReader` takes octets as they arrive and yields whole records; a declared length past the
 bound is refused before any octet of the body is buffered (L3). `Protection` is one direction's
@@ -85,6 +85,14 @@ class Protection:
         #: the longest TLSInnerPlaintext accepted: 2^14 + 1, or the record_size_limit this side
         #: announced (RFC 8449 §4)
         self.limit = MAX_PLAINTEXT + 1
+        #: the longest TLSInnerPlaintext that came
+        self.largest = 0
+
+    @property
+    def left(self) -> int:
+        """How many records this key may still protect (§5.5). What it opens is not held to that (§5.5: a receiver
+        SHOULD NOT), but to the sequence numbers alone."""
+        return self.suite.records - self.sequence
 
     def _nonce(self) -> bytes:
         if self.sequence >= SEQUENCE_LIMIT - 1:
@@ -98,6 +106,10 @@ class Protection:
         inner = bytes(data) + bytes([content_type]) + bytes(padding)
         if len(inner) > MAX_PLAINTEXT + 1:
             raise TlsError("internal_error", "a TLSInnerPlaintext past 2^14 + 1 octets")
+        if self.left < 1:
+            raise TlsError(
+                "internal_error", "a key that has protected all the records it may (§5.5)"
+            )
         length = len(inner) + TAG_SIZE
         header = bytes([APPLICATION_DATA]) + u16(0x0303) + u16(length)
         return header + self.p.seal(self.suite.aead, self.key, self._nonce(), header, inner)
@@ -114,6 +126,7 @@ class Protection:
             inner = self.p.open(self.suite.aead, self.key, nonce, header, record.fragment)
         except CryptoError:
             raise TlsError("bad_record_mac", "the record does not authenticate") from None
+        self.largest = max(self.largest, len(inner))
         if len(inner) > self.limit:
             raise TlsError("record_overflow", f"a TLSInnerPlaintext past {self.limit} octets")
         end = len(inner)
@@ -128,7 +141,7 @@ class Protection:
         return kind, inner[: end - 1]
 
     def trial_open(self, record: Record) -> tuple[int, bytes] | None:
-        """For skipping rejected 0-RTT data (§4.2.10): a record that does not authenticate under
+        """For skipping rejected 0-RTT data (§4.3.10): a record that does not authenticate under
         this key is None, and the sequence number is not consumed by it."""
         saved = self.sequence
         try:

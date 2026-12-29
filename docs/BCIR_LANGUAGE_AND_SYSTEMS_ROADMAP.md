@@ -758,7 +758,7 @@ Public references the design pages build on, cited by name and standard number:
   Equality Saturation", POPL 2021); Alive2 (Lopes et al., PLDI 2021).
 - **Reflection.** WG21 P2996, "Reflection for C++26".
 - **Grammars and protocols.** re2c and the TDFA papers (Laurikari 2000; Trofimovich 2017);
-  RFC 5234, RFC 7405 (ABNF); RFC 2045 (MIME); RFC 8551 (S/MIME 4.0); RFC 9000 (QUIC); RFC 8446
+  RFC 5234, RFC 7405 (ABNF); RFC 2045 (MIME); RFC 8551 (S/MIME 4.0); RFC 9000 (QUIC); RFC 9846
   (TLS 1.3); RFC 9804 (SPKI S-expressions).
 - **Formats.** ITU-T X.680–X.697 (ASN.1 and its encoding rules); X.891 (Fast Infoset); W3C EXI;
   Apache Arrow, Parquet and Avro; FlatBuffers; Cap'n Proto; OGDL.

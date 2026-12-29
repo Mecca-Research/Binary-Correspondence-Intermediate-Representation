@@ -352,6 +352,16 @@ RSA_ENCRYPTION = "1.2.840.113549.1.1.1"
 RSASSA_PSS = "1.2.840.113549.1.1.10"
 EC_PUBLIC_KEY = "1.2.840.10045.2.1"
 MGF1 = "1.2.840.113549.1.1.8"
+#: the digest of RSASSA-PSS-params that name none, and MD5
+_SHA1, _MD5 = (1, 3, 14, 3, 2, 26), "1.2.840.113549.2.5"
+#: the signature algorithms over MD5 and SHA-1, which nothing here makes or verifies
+_DEPRECATED = {
+    "1.2.840.113549.1.1.4": "md5",
+    "1.2.840.113549.1.1.5": "sha1",
+    "1.3.14.3.2.29": "sha1",
+    "1.2.840.10040.4.3": "sha1",
+    "1.2.840.10045.4.1": "sha1",
+}
 CURVE_OIDS = {"P-256": "1.2.840.10045.3.1.7", "P-384": "1.3.132.0.34"}
 
 
@@ -389,6 +399,33 @@ class Signature:
     name: str | None = None
 
 
+def _pss(parameters: bytes) -> tuple[str, int]:
+    """The digest and the salt length of RSASSA-PSS-params (RFC 4055 §3.1), a signature's or a key's."""
+    params = _der((PSS_MODULE, "RSASSA-PSS-params"), parameters, "RSASSA-PSS-params")[1]
+    digest = _HASH_OIDS.get(oid(params.get("hashAlgorithm", {}).get("algorithm", _SHA1)))
+    mgf = params.get("maskGenAlgorithm")
+    mgf_hash = None
+    if mgf is not None and oid(mgf["algorithm"]) == MGF1 and mgf.get("parameters") is not None:
+        inner, what = bytes(mgf["parameters"]), "MGF1's HashAlgorithm"
+        mgf_hash = _HASH_OIDS.get(
+            oid(_der((PSS_MODULE, "HashAlgorithm"), inner, what)[1]["algorithm"])
+        )
+    if digest is None or mgf_hash != digest or params.get("trailerField", 1) != 1:
+        raise PkixError("unsupported", "RSASSA-PSS other than SHA-2 with MGF1 over the same digest")
+    return digest, int(params.get("saltLength", 20))
+
+
+def deprecated_digest(alg: AlgorithmId) -> str | None:
+    """MD5 or SHA-1 where a signature algorithm hashes with it (RFC 9846 §4.5.1.3), None for any other."""
+    if alg.oid != RSASSA_PSS:
+        return _DEPRECATED.get(alg.oid)
+    if alg.parameters is None:
+        return None
+    params = _der((PSS_MODULE, "RSASSA-PSS-params"), alg.parameters, "RSASSA-PSS-params")[1]
+    named = oid(params.get("hashAlgorithm", {}).get("algorithm", _SHA1))
+    return {".".join(map(str, _SHA1)): "sha1", _MD5: "md5"}.get(named)
+
+
 def signature_algorithm(alg: AlgorithmId) -> Signature:
     if alg.oid in _RSA_PKCS1:
         if alg.parameters != NULL:
@@ -415,21 +452,8 @@ def signature_algorithm(alg: AlgorithmId) -> Signature:
             raise PkixError(
                 "profile", "an RSASSA-PSS signature carries its parameters (RFC 4055 §3.1)"
             )
-        params = _der((PSS_MODULE, "RSASSA-PSS-params"), alg.parameters, "RSASSA-PSS-params")[1]
-        digest = _HASH_OIDS.get(
-            oid(params.get("hashAlgorithm", {}).get("algorithm", (1, 3, 14, 3, 2, 26)))
-        )
-        mgf = params.get("maskGenAlgorithm")
-        mgf_hash = None
-        if mgf is not None and oid(mgf["algorithm"]) == MGF1 and mgf.get("parameters") is not None:
-            inner, what = bytes(mgf["parameters"]), "MGF1's HashAlgorithm"
-            inner = _der((PSS_MODULE, "HashAlgorithm"), inner, what)[1]
-            mgf_hash = _HASH_OIDS.get(oid(inner["algorithm"]))
-        if digest is None or mgf_hash != digest or params.get("trailerField", 1) != 1:
-            raise PkixError(
-                "unsupported", "RSASSA-PSS other than SHA-2 with MGF1 over the same digest"
-            )
-        return Signature("rsa-pss", digest, int(params.get("saltLength", 20)))
+        digest, salt = _pss(alg.parameters)
+        return Signature("rsa-pss", digest, salt)
     raise PkixError("unsupported", f"the signature algorithm {alg.oid}")
 
 
@@ -440,8 +464,11 @@ class PublicKey:
     kind: str  # 'rsa', 'ec', 'ed25519', 'ml-dsa'
     key: object
     curve: str | None = None
+    #: what the key is limited to, where its algorithm says so: "rsa-pss" (RFC 4055 §1.2), or the name of a kind of one use
     name: str | None = None
     bits: int = 0
+    #: an RSASSA-PSS key's own parameters, if it has any: the digest, and the shortest salt (RFC 4055 §3.3)
+    pss: tuple[str, int] | None = None
 
 
 def public_key(spki: dict) -> PublicKey:
@@ -457,9 +484,11 @@ def public_key(spki: dict) -> PublicKey:
         n, e = int(value["modulus"]), int(value["publicExponent"])
         if n <= 0 or e <= 0:
             raise PkixError("der", "an RSA modulus and exponent are positive")
-        # an RSASSA-PSS key (RFC 4055) signs only with PSS; TLS 1.3 tells it apart (§4.2.3)
-        name = "rsa-pss" if alg.oid == RSASSA_PSS else None
-        return PublicKey("rsa", RsaPublicKey(n, e), name=name, bits=n.bit_length())
+        # RFC 4055 §1.2: such a key signs by RSASSA-PSS alone, and by its own parameters where it has them
+        limited = alg.oid == RSASSA_PSS
+        pss = _pss(alg.parameters) if limited and alg.parameters is not None else None
+        key = RsaPublicKey(n, e)
+        return PublicKey("rsa", key, None, "rsa-pss" if limited else None, n.bit_length(), pss)
     if alg.oid == EC_PUBLIC_KEY:
         curve = curve_of(alg.parameters)
         if curve is None:
@@ -494,6 +523,15 @@ def public_key(spki: dict) -> PublicKey:
 def provider_algorithm(sig: Signature, key: PublicKey) -> str:
     """The provider contract's name for a signature by `key` under `sig`, or 'unsupported'."""
     if sig.family in ("rsa-pkcs1", "rsa-pss") and key.kind == "rsa":
+        if key.name == "rsa-pss" and sig.family != "rsa-pss":
+            raise PkixError(
+                "profile", f"a {sig.family} signature by a key for RSASSA-PSS alone (RFC 4055 §1.2)"
+            )
+        if key.pss is not None and (sig.digest != key.pss[0] or sig.salt_length < key.pss[1]):
+            raise PkixError(
+                "profile",
+                "an RSASSA-PSS signature by other parameters than its key's (RFC 4055 §3.3)",
+            )
         return f"{sig.family}-{sig.digest}"
     if sig.family == "ecdsa" and key.kind == "ec":
         return f"ecdsa-{key.curve.lower().replace('-', '')}-{sig.digest}"
@@ -570,6 +608,21 @@ def _bits(value) -> frozenset[str]:
         for i in range(min(total, len(KEY_USAGE_BITS)))
         if octets[i // 8] >> (7 - i % 8) & 1
     )
+
+
+def key_usages(der: bytes) -> frozenset[str]:
+    """The bits of a KeyUsage in DER, by name."""
+    return _bits(_ext_value("KeyUsage", der, "a KeyUsage"))
+
+
+def key_purposes(der: bytes) -> frozenset[str]:
+    """The purposes of an ExtKeyUsageSyntax in DER."""
+    return frozenset(oid(x) for x in _ext_value("ExtKeyUsageSyntax", der, "an ExtKeyUsageSyntax"))
+
+
+def distinguished_name(der: bytes) -> Name:
+    """A Name in DER."""
+    return _name(_der((EXPLICIT, "Name"), der, "a Name")[1])
 
 
 def _subtrees(values, what: str) -> tuple[Subtree, ...]:
@@ -918,5 +971,12 @@ def _profile(cert: Certificate) -> None:
             and cert.key_usage & {"keyEncipherment", "dataEncipherment"}
         ):
             raise PkixError("profile", "an EC key asserts encipherment (RFC 5480 §3)")
+        if cert.key is not None and cert.key.name == "rsa-pss":
+            signs = _SIGNING_ONLY if cert.ca else {"digitalSignature", "nonRepudiation"}
+            if not cert.key_usage & signs:
+                raise PkixError(
+                    "profile",
+                    "a key for RSASSA-PSS alone asserts no key usage of a signature (RFC 4055 §1.2)",
+                )
     if cert.ca is True and cert.subject.empty:
         raise PkixError("profile", "a CA certificate's subject is not empty (§4.1.2.6)")

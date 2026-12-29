@@ -88,9 +88,14 @@ def make(
     ku: str | None = None,
     subject_extra=(),
     key_oid=None,
+    version: int = 2,
+    spki: dict | None = None,
+    signed=None,
 ) -> bytes:
     """A certificate as DER: Ed25519, v3, with basicConstraints, key identifiers and a key usage
-    as `ca` implies unless overridden, plus `extensions`."""
+    as `ca` implies unless overridden, plus `extensions`. Another `version` has no extensions,
+    `spki` is another subject's key, and `signed` another signature: its AlgorithmIdentifier and
+    the function that signs."""
     sk, pk = _key(seed)
     isk, ipk = _key(issuer_seed)
     exts = []
@@ -119,27 +124,63 @@ def make(
             )
         )
     exts.extend(extensions or [])
+    algorithm, sign = signed or ({"algorithm": ED25519}, lambda tbs: ed25519.sign(isk, tbs))
     tbs = {
-        "version": 2,
+        "version": version,
         "serialNumber": serial,
-        "signature": {"algorithm": ED25519},
+        "signature": algorithm,
         "issuer": _name(issuer),
         "validity": {"notBefore": _utc(not_before), "notAfter": _utc(not_after)},
         "subject": _name(subject, *subject_extra),
-        "subjectPublicKeyInfo": {
+        "subjectPublicKeyInfo": spki
+        or {
             "algorithm": {"algorithm": key_oid if key_oid is not None else ED25519},
             "subjectPublicKey": BitString(pk, 0),
         },
         "extensions": exts,
     }
-    tbs_der = _tlv(EXPLICIT, "TBSCertificate", tbs)
-    sig = ed25519.sign(isk, tbs_der)
+    if version != 2:
+        del tbs["extensions"]
     cert = {
         "toBeSigned": tbs,
-        "algorithmIdentifier": {"algorithm": ED25519},
-        "signature": BitString(sig, 0),
+        "algorithmIdentifier": algorithm,
+        "signature": BitString(sign(_tlv(EXPLICIT, "TBSCertificate", tbs)), 0),
     }
     return _tlv(EXPLICIT, "Certificate", cert)
+
+
+def algorithm_id(name: str, parameters: bytes | None = None) -> dict:
+    given = {"algorithm": _oid(name)}
+    return given if parameters is None else {**given, "parameters": parameters}
+
+
+def pss_params(digest: str = "sha256", salt: int = 32) -> bytes:
+    """RSASSA-PSS-params (RFC 4055 §3.1), with MGF1 over the same digest."""
+    named = {name: oid for oid, name in x509._HASH_OIDS.items()} | {"sha1": "1.3.14.3.2.26"}
+    hashed = algorithm_id(named[digest])
+    mask = _tlv(x509.PSS_MODULE, "HashAlgorithm", hashed)
+    params = {
+        "hashAlgorithm": hashed,
+        "maskGenAlgorithm": algorithm_id(x509.MGF1, mask),
+        "saltLength": salt,
+    }
+    return _tlv(x509.PSS_MODULE, "RSASSA-PSS-params", params)
+
+
+def spki(kind: str, parameters: bytes | None = None, modulus: int = (1 << 2047) + 1) -> dict:
+    """The subjectPublicKeyInfo of a key 'rsa', 'rsa-pss' or on a curve; one that nothing signs with, unless its modulus is
+    given."""
+    if kind.startswith("P-"):
+        octets = b"\x04" + bytes(2 * {"P-256": 32, "P-384": 48}[kind])
+        algorithm = algorithm_id(x509.EC_PUBLIC_KEY, x509.named_curve(kind))
+    else:
+        octets = _tlv(x509.ALGS, "RSAPublicKey", {"modulus": modulus, "publicExponent": 65537})
+        algorithm = (
+            algorithm_id(x509.RSA_ENCRYPTION, x509.NULL)
+            if kind == "rsa"
+            else algorithm_id(x509.RSASSA_PSS, parameters)
+        )
+    return {"algorithm": algorithm, "subjectPublicKey": BitString(octets, 0)}
 
 
 def chain(*, leaf_ext=(), ica_ext=(), root_ext=(), **leaf_kw):
@@ -382,6 +423,78 @@ def test_a_valid_path_verifies_every_signature_and_names_its_provider():
         v.provider.name == "bcir-intree-python" and v.algorithm == "ed25519"
         for v in result.verified
     )
+
+
+def test_a_key_for_rsassa_pss_verifies_nothing_else():
+    """RFC 4055 §1.2, §3.3: a key under id-RSASSA-PSS is for that algorithm alone; where it has parameters, for their digest
+    and a salt no shorter than theirs. A key usage of its certificate has to be one of signatures."""
+
+    class Rsa(InTreePython):
+        """Takes every RSA signature that it is asked about."""
+
+        def algorithms(self):
+            return super().algorithms() | {"rsa-pkcs1-sha256", "rsa-pss-sha256", "rsa-pss-sha384"}
+
+        def _verify(self, alg, public, message, signature, params) -> bool:
+            return alg.name.startswith("rsa") or super()._verify(
+                alg, public, message, signature, params
+            )
+
+    pkcs1 = algorithm_id("1.2.840.113549.1.1.11", x509.NULL)
+    pss = lambda *how: algorithm_id(x509.RSASSA_PSS, pss_params(*how))  # noqa: E731
+    any_salt = [(pss("sha256", 32), "ok"), (pss("sha256", 0), "ok"), (pss("sha384", 48), "ok")]
+    for key, signatures in (
+        (spki("rsa"), [(pkcs1, "ok"), *any_salt]),
+        (spki("rsa-pss"), [(pkcs1, "profile"), *any_salt]),
+        (
+            spki("rsa-pss", pss_params("sha256", 20)),
+            [
+                (pkcs1, "profile"),
+                (pss("sha256", 20), "ok"),
+                (pss("sha256", 32), "ok"),
+                (pss("sha256", 19), "profile"),
+                (pss("sha384", 48), "profile"),
+            ],
+        ),
+    ):
+        ca = x509.read_certificate(make("ca", "ca", "ca", "ca", ca=True, spki=key))
+        for algorithm, code in signatures:
+            leaf = make("leaf", "ca", "leaf", "ca", signed=(algorithm, lambda tbs: bytes(256)))
+            leaf = x509.read_certificate(leaf)
+            role = path.Role(purpose=None)
+            got = path.verify(leaf, [], [ca], path.Inputs(NOW), [Rsa()], role)
+            assert got.code == code, (key["algorithm"], algorithm)
+    # one RSA key under both algorithms: the verdict on a signature by the one is not the other's
+    keys = [
+        x509.read_certificate(make("ca", "ca", "ca", "ca", spki=key)).key
+        for key in (spki("rsa"), spki("rsa-pss"), spki("rsa-pss", pss_params("sha384", 48)))
+    ]
+    assert len({repr(key.key) for key in keys}) == 1
+    for order in ((0, 1, 2), (2, 1, 0)):
+        verifier = path.Verifier([Rsa()])
+        for algorithm, codes in (
+            (pkcs1, ("ok", "profile", "profile")),
+            (pss("sha256", 32), ("ok", "ok", "profile")),
+        ):
+            alg = x509.AlgorithmId.read(algorithm)
+            for i in order:
+                assert verifier.check(keys[i], alg, b"message", bytes(256))[0] == codes[i], order
+    for usage, ca, code in (
+        ("100000000", False, "ok"),  # digitalSignature
+        ("011000000", False, "ok"),  # nonRepudiation, keyEncipherment
+        ("001000000", False, "profile"),  # keyEncipherment
+        ("000010000", False, "profile"),  # keyAgreement
+        ("000000100", False, "profile"),  # cRLSign, which is for a CA's
+        ("000001000", True, "ok"),  # keyCertSign
+        ("000000100", True, "ok"),  # cRLSign
+        ("001000000", True, "profile"),
+        ("", False, "ok"),
+    ):
+        der = make("leaf", "ca", "leaf", "ca", ca=ca, ku=usage, spki=spki("rsa-pss"))
+        assert _code(x509.read_certificate, der) == code, (usage, ca)
+        if code != "ok" and not ca and usage != "000010000":
+            plain = make("leaf", "ca", "leaf", "ca", ca=ca, ku=usage, spki=spki("rsa"))
+            assert _code(x509.read_certificate, plain) == "ok", usage
 
 
 def test_each_rule_of_section_6_1_refuses_with_its_code():

@@ -471,7 +471,7 @@ class Provider:
             self._call(self._x25519, alg, bytes(private), bytes(public)), 32, "x25519"
         )
         if not any(shared):
-            # RFC 7748 section 6.1, required by RFC 8446 section 7.4.2: a low-order peer key.
+            # RFC 7748 section 6.1, required by RFC 9846 section 7.4.2: a low-order peer key.
             raise CryptoError("invalid-key", "the shared secret is all zero (a low-order point)")
         return shared
 
@@ -483,7 +483,7 @@ class Provider:
 
     def ecdh(self, name: str, private: bytes, public: bytes) -> bytes:
         """The x-coordinate of `private` times the peer's point, which the backend checks is on
-        the curve (SP 800-56A §5.6.2.3.4, required by RFC 8446 §4.2.8.2)."""
+        the curve (SP 800-56A §5.6.2.3.4, required by RFC 9846 §4.3.8.2)."""
         alg = self._enter(name, "kex", private, public)
         self._check_private(alg, private)
         point = ecdsa_point(alg, public)
