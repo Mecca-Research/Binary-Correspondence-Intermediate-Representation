@@ -121,6 +121,10 @@ SCALARS = (
           ((True, "00000 11 1"), (False, "00000 00 1"))),
     Coded("22.8.3.3", one("#BOOL", f"{_BYTE} VALUE-PADDING PRE-PADDING one {_FREE}"),
           ((True, "1111111 1"), (False, "1111111 0"))),
+    # 23.3.2.7: an encoder that may take more units has nothing to say of them here, and so nobody writes them
+    Coded("23.3.2.7", after("#BOOL", "ENCODING-SPACE SIZE encoder-option-with-determinant USING r"),
+          (({"n": 1, "v": True}, "001 1"), ({"n": 1, "v": False}, "001 0")),
+          unread=(("010 10 000", "are neither TRUE nor FALSE"), ("010 01 000", "are neither TRUE nor FALSE"))),
     Coded("23.3.2.4", after("#BOOL", f"ENCODING-SPACE {_VARIES} USING r TRUE-PATTERN any-of-length:3 "
                                      "FALSE-PATTERN any-of-length:2"),
           (({"v": True}, "011 000", {"n": 3, "v": True}), ({"v": False}, "010 00", {"n": 2, "v": False})),
@@ -661,6 +665,12 @@ PARTS = (
                           "field-to-be-used USING r DECODER-TRANSFORMS { { INT-TO-BOOL AS zero-false } } }", "",
                           "x USE-SET OPTIONAL-ENCODING last {< OUTER >}, y USE-SET OPTIONAL-ENCODING there {< x.n >}"),
           (({"a": 1, "x": {"n": 1, "v": 5}, "y": 5}, "001 01 00000101 0101"), ({"a": 1, "x": {"n": 0, "v": 5}}, "001 00 00000101")),
+          (({"a": 1}, "what tells it does not stand before it"),), (("001 00000", "what tells it does not stand before it"),)),
+    Coded("22.4.2.6", row(f"a #INT (0..7), x #Pair OPTIONAL-ENCODING #OPTIONAL, y #INT (0..15) {_MAY}",
+                          f"#Pair ::= #CONCATENATION {{ n #INT (0..3), v #INTEGER (0..MAX) }} {_LAST_ONE} {_THERE} {{ PRESENCE DETERMINED BY "
+                          "field-to-be-used USING r DECODER-TRANSFORMS { { INT-TO-BOOL AS zero-false } } }", "",
+                          "x USE-SET OPTIONAL-ENCODING last {< OUTER >}, y USE-SET OPTIONAL-ENCODING there {< x.n >}"),
+          (({"a": 1, "x": {"n": 1, "v": 5}, "y": 5}, "001 01 00000001 00000101 0101"), ({"a": 1, "x": {"n": 0, "v": 5}}, "001 00 00000001 00000101")),
           (({"a": 1}, "what tells it does not stand before it"),), (("001 00000", "what tells it does not stand before it"),)),
     # a container whose length a field tells, with a component at its end that may be absent
     Coded("22.5.3.4", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box, b #BOOL }} #Box ::= #CONCATENATION {{ "
