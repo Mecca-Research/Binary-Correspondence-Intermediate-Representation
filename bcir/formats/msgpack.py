@@ -41,14 +41,23 @@ class MsgpackError(Refusal, ValueError):
     """Bytes refused, or a value with no MessagePack form."""
 
 
+def _whole(v) -> bool:
+    """Whether it is an integer, which True and False are not."""
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 @dataclass(frozen=True)
 class Ext:
     type: int
     data: bytes
 
     def __post_init__(self):
-        if not -128 <= self.type <= 127:
-            raise MsgpackError(f"extension type {self.type} is outside -128..127")
+        if not _whole(self.type) or not -128 <= self.type <= 127:
+            raise MsgpackError(f"extension type {value_shown(self.type)} is outside -128..127")
+        if self.type == -1:
+            raise MsgpackError("extension type -1 is the timestamp's: `Timestamp` is its value")
+        if not isinstance(self.data, (bytes, bytearray)):
+            raise MsgpackError(f"an extension holds octets, not {value_shown(self.data)}")
 
 
 @dataclass(frozen=True)
@@ -59,9 +68,9 @@ class Timestamp:
     nanoseconds: int = 0
 
     def __post_init__(self):
-        if not 0 <= self.nanoseconds <= 999_999_999:
+        if not _whole(self.nanoseconds) or not 0 <= self.nanoseconds <= 999_999_999:
             raise MsgpackError("a timestamp's nanoseconds are 0..999999999")
-        if not -(1 << 63) <= self.seconds < 1 << 63:
+        if not _whole(self.seconds) or not -(1 << 63) <= self.seconds < 1 << 63:
             raise MsgpackError("a timestamp's seconds are a signed 64-bit integer")
 
 
@@ -185,6 +194,10 @@ def _pack(v, out: bytearray, depth: int) -> None:
             _pack(x, out, depth + 1)
     elif isinstance(v, (MsgMap, dict)):
         pairs = v.pairs if isinstance(v, MsgMap) else tuple(v.items())
+        if not isinstance(pairs, (list, tuple)) or any(
+            not isinstance(pair, (list, tuple)) or len(pair) != 2 for pair in pairs
+        ):
+            raise MsgpackError("a map holds pairs of a key and a value")
         out += _len_head(len(pairs), 0x80, 15, ((0xDE, 2), (0xDF, 4)), "map")
         for k, x in pairs:
             _pack(k, out, depth + 1)

@@ -7,7 +7,9 @@
   "bcir.tests.test_net:test_dns_names_compress_and_every_pointer_moves_backwards",
   "bcir.tests.test_net:test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
   "bcir.tests.test_net:test_every_header_is_written_and_read_back_with_its_checksum",
-  "bcir.tests.test_net:test_the_readers_refuse_what_contradicts_the_packet"
+  "bcir.tests.test_net:test_the_readers_refuse_what_contradicts_the_packet",
+  "bcir.tests.test_net:test_a_layer_that_contradicts_itself_is_not_written",
+  "bcir.tests.test_net:test_a_dns_message_that_its_reader_would_refuse_is_not_written"
  ],
  "faults": [
   {
@@ -215,8 +217,8 @@
   },
   {
    "label": "NT-30 a VLAN tag's TPID written twice",
-   "old": "            inner = tags[2:] + self.ether_type.to_bytes(2, \"big\") + body\n",
-   "new": "            inner = tags + self.ether_type.to_bytes(2, \"big\") + body\n",
+   "old": "            _uint16(\"ethernet\", \"a tag\", part) for part in (*self._tags(), self.ether_type)\n",
+   "new": "            _uint16(\"ethernet\", \"a tag\", part) for part in (*self._tags()[:1], *self._tags(), self.ether_type)\n",
    "expects": "test_every_header_is_written_and_read_back_with_its_checksum",
    "path": "bcir/net/packets.py"
   },
@@ -355,7 +357,7 @@
   },
   {
    "label": "ND-20 an OPT record outside the additional section",
-   "old": "    if any(r.rtype == OPT for r in sections[0] + sections[1]):\n",
+   "old": "    if any(r.rtype == OPT for section in (answers, authority) for r in section):\n",
    "new": "    if False:\n",
    "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
    "path": "bcir/net/dns.py"
@@ -429,6 +431,202 @@
    "new": "            if False:\n",
    "expects": "test_capture_files_are_read_within_their_bounds",
    "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NT-31 a number of a layer need be none",
+   "old": "        if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given < 1 << 64:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-32 a number past its field ends in ASN.1's refusal",
+   "old": "    except Asn1Error as exc:  # a number that its field has no room for\n",
+   "new": "    except KeyError as exc:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-33 a layer's octets need be none",
+   "old": "    if not isinstance(given, (bytes, bytearray, memoryview)):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-34 an address of any size is written",
+   "old": "    if size is not None and len(given) != size:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-35 a kept checksum need be no number",
+   "old": "    if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given <= 0xFFFF:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-36 a length that contradicts a layer is written",
+   "old": "    if given != there:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-37 a checksum covers the addresses of no packet",
+   "old": "    if not isinstance(ip, (IPv4, IPv6)):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-38 an EtherType that is a length or a tag is written",
+   "old": "        if self.ether_type in (ETH_VLAN, ETH_QINQ, *range(0x0600)):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-39 a VLAN tag of another type is written",
+   "old": "                or tag[0] not in (ETH_VLAN, ETH_QINQ)\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-40 any number of VLAN tags is written",
+   "old": "        if len(out) > 2 * MAX_VLAN_TAGS:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-41 an IPv4 header of another version is written",
+   "old": "        if self.version != 4:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-42 an IPv4 header length is not held to its options",
+   "old": "        _agree(\"ipv4\", \"a header length in words\", self.ihl, 5 + len(options) / 4)\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-43 an IPv4 total length is not held",
+   "old": "        _agree(\"ipv4\", \"a total length\", self.total_length, len(header) + len(body))\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-44 an IPv6 payload length is not held",
+   "old": "        _agree(\"ipv6\", \"a payload length\", self.payload_length, len(rest))\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-45 an extension header that no header names is written",
+   "old": "            if kind != named or len(octets) < 8",
+   "new": "            if len(octets) < 8",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-46 an extension header of no whole size is written",
+   "old": " or len(octets) < 8 or _extension_size(kind, octets) != len(octets):\n",
+   "new": ":\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-47 the layer above need not be the one named",
+   "old": "        if named != self.upper:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-48 a datagram's length is not held",
+   "old": "            _agree(\"udp\", \"a length\", self.length, there)  # a first fragment's is the datagram's\n",
+   "new": "            pass\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-49 a first fragment's length may be under what it carries",
+   "old": "self.length > there):\n",
+   "new": "self.length):\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-50 a TCP data offset is not held to its options",
+   "old": "        _agree(\"tcp\", \"a data offset in words\", self.data_offset, 5 + len(options) / 4)\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "ND-27 a name need be no name",
+   "old": "    if not isinstance(n, Name) or not isinstance(n.labels, (tuple, list)):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-28 a label need be no octets",
+   "old": "        if not isinstance(label, (bytes, bytearray)):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-29 a DNS number need be none",
+   "old": "    if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given < 1 << 8 * size:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-30 a section holds what is no record",
+   "old": " or not all(isinstance(x, holds) for x in given):\n",
+   "new": ":\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-31 RDATA need be no octets",
+   "old": "            if not isinstance(r.rdata, (bytes, bytearray)):\n",
+   "new": "            if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-32 RDATA that does not fit its type is written",
+   "old": "            rdata, fields = _rdata(bytes(r.rdata), 0, r.rtype, len(r.rdata))\n",
+   "new": "            rdata, fields = r.rdata, _rdata(b'\\0\\5\\0', 0, MX, 3)[1]\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-33 a record of more fields than its type has is written",
+   "old": "        elif not isinstance(fields, (tuple, list)) or len(fields) != len(layout):\n",
+   "new": "        elif not isinstance(fields, (tuple, list)):\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-34 an OPT record is written anywhere",
+   "old": "    _hold_opt(*sections)\n    return bytes(w.out)\n",
+   "new": "    return bytes(w.out)\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
   }
  ]
 }

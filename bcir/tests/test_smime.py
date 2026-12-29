@@ -47,6 +47,27 @@ def test_header_fields_unfold_and_refuse_what_rfc_5322_forbids():
     assert _code(lambda: two.content_type) == "syntax"
 
 
+def test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it():
+    for name in ("X: y\r\nZ", "X Y", "X:", "", "caf\u00e9", b"X", None, 5):
+        assert _code(mime.header, name, "v") == "syntax", name
+    for value in (
+        "a\r\nBcc: b",
+        "a\n",
+        "\r",
+        "\0",
+        "caf\u00e9",
+        "x" * 80 + "\r\nBcc: b",
+        b"v",
+        None,
+        5,
+    ):
+        assert _code(mime.header, "X", value) == "syntax", value
+    assert _code(mime.header, "X", "a" * 995) == "ok" and mime.header("X-A", "") == b"X-A: \r\n"
+    assert _code(mime.header, "X", "a" * 996) == "bound"  # RFC 5322 §2.1.1: a line of 998
+    assert _code(mime.header, "X", "; ".join(["a" * 60] * 40)) == "ok"  # which are folded
+    assert _code(mime.entity, [("X", "a\r\n\r\nb")], b"") == "syntax"
+
+
 def test_content_type_parameters_are_tokens_or_quoted_strings():
     media, params = mime.parse_content_type(
         'Multipart/Signed; Protocol="application/pkcs7-signature"; micalg=sha-256; '

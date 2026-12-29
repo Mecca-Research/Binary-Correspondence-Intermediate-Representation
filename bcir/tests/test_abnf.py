@@ -316,6 +316,11 @@ def test_a_rule_deriving_itself_without_consuming_input_is_refused():
         ('a = 1*(a) / "x"\n', "a"),
         ('a = "x" a / "y"\n', None),
         ('a = a "x" / "y"\n', None),  # left recursion consumes: legal
+        (
+            'a = b c a / "x"\nb = ["y"]\nc = b\n',
+            "a",
+        ),  # c is empty where b is, which comes behind it
+        ('a = b / "y"\nb = c / "z"\nc = b\n', "b"),
     ):
         g = G.resolve(text)
         if rule is None:

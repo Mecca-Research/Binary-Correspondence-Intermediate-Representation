@@ -229,15 +229,39 @@ def _validate_type(c: Contract, t, path: str) -> None:
 def _finite_types(c: Contract) -> set:
     """The types with a finite value, as a least fixed point: a type contained in itself through
     required members alone has none; containment through an optional field, a choice with another
-    way out or a list that may be empty is finite. No recursion over reference chains."""
+    way out or a list that may be empty is finite. No recursion over reference chains, and each part
+    of a type is looked at once, in whichever order the types stand."""
     finite: set = set()
-    changed = True
-    while changed:
-        changed = False
-        for name, t in c.types.items():
-            if name not in finite and _finite(t, finite):
-                finite.add(name)
-                changed = True
+    waiting: dict = {}  # by the name of a type, what waits for it to be finite
+    found: list = []  # what has one part less to wait for
+    for name, t in c.types.items():
+        stack = [(t, [1, None, name])]  # how many parts it waits for, what holds it, its name
+        while stack:
+            t, holder = stack.pop()
+            if isinstance(t, Ref):
+                waiting.setdefault(t.name, []).append(holder)
+                continue
+            parts, need = [], 0
+            if isinstance(t, Record):
+                parts = [f.type for f in t.fields if not f.optional]
+                need = len(parts)
+            elif isinstance(t, Choice):
+                parts, need = [f.type for f in t.alternatives], 1
+            elif isinstance(t, List) and t.min:
+                parts, need = [t.item], 1
+            if need:
+                holder = [need, holder, None]
+                stack.extend((part, holder) for part in parts)
+            else:
+                found.append(holder)
+    while found:
+        part = found.pop()
+        part[0] -= 1
+        if part[0] == 0 and part[1] is not None:
+            found.append(part[1])
+        elif part[0] == 0:
+            finite.add(part[2])
+            found.extend(waiting.pop(part[2], ()))
     return finite
 
 

@@ -691,6 +691,22 @@ _WRONG_IN_PROTO = {
 }
 
 
+#: What a chunk of SDXF has no form for: its data type, whether it is an array, and the values.
+_WRONG_IN_SDXF = (
+    (sdxf.STRUCTURE, False, (None, True, 5, _BIG, 1.5, "a", b"a", [1], [_BIG], {1: 1}, object())),
+    (sdxf.STRUCTURE, True, ([],)),
+    (sdxf.BITS, False, (None, True, 5, 1.5, "a", [b"a"], {1: 1}, object())),
+    (sdxf.CHAR, True, (None, 5, b"ab", "ab", ["a"], [b"a", b"ab"], [None], object())),
+    (sdxf.NUMERIC, False, (None, True, _BIG, 1 << 63, 1.5, "1", b"1", [1], object())),
+    (sdxf.NUMERIC, True, (None, True, 5, "1", b"1", {1: 1}, ["1"], [True], [_BIG], object())),
+    (sdxf.FLOAT, False, (None, True, _BIG, "1", b"1", [1.0], object())),
+    (sdxf.FLOAT, True, (None, 1.0, ["1"], [True], [_BIG])),
+    (sdxf.UTF8, False, (None, True, 5, 1.5, b"a", _LONE, ["a"], object())),
+    (sdxf.UTF8, True, (None, "ab", [b"a"], [_LONE], object())),
+    (sdxf.PENDING, False, (b"", [])),
+)
+
+
 def _in_proto(name: str, value) -> bytes:
     message = protobuf.Value(_POOL.message("p.M"))
     message.fields[_FIELDS[name].number] = value
@@ -719,16 +735,67 @@ _WRITERS = (
         (_BIG, -_BIG, 1 << 64, [_BIG], object(), _LONE),
     ),
     (
-        "a number of SDXF",
-        lambda v: sdxf.encode(sdxf.Chunk(1, sdxf.NUMERIC, v)),
+        "a map of MessagePack",
+        lambda v: msgpack.pack(msgpack.MsgMap(v)),
+        msgpack.MsgpackError,
+        (None, True, 1, "ab", b"ab", [1], ["ab"], [(1,)], [(1, 2, 3)], [(1, _BIG)], object()),
+    ),
+    (
+        "the type of an extension of MessagePack",
+        lambda v: msgpack.Ext(v, b"a"),
+        msgpack.MsgpackError,
+        (_BIG, 128, -129, -1, 1.0, "1", None, True),
+    ),
+    (
+        "an extension of MessagePack",
+        lambda v: msgpack.Ext(1, v),
+        msgpack.MsgpackError,
+        (None, True, 1, _BIG, "a", [1], object()),
+    ),
+    (
+        "the seconds of MessagePack",
+        msgpack.Timestamp,
+        msgpack.MsgpackError,
+        (_BIG, 1 << 63, 1.0, "1", None, True),
+    ),
+    (
+        "the nanoseconds of MessagePack",
+        lambda v: msgpack.Timestamp(1, v),
+        msgpack.MsgpackError,
+        (_BIG, 10**9, -1, 1.0, "1", None, True),
+    ),
+    *(
+        (
+            f"{kind} {'one after another ' if several else ''}in SDXF",
+            lambda v, kind=kind, several=several: sdxf.encode(sdxf.Chunk(1, kind, v, several)),
+            sdxf.SdxfError,
+            wrong,
+        )
+        for kind, several, wrong in _WRONG_IN_SDXF
+    ),
+    (
+        "a float of four octets in SDXF",
+        lambda v: sdxf.encode(sdxf.Chunk(1, sdxf.FLOAT, v, width=4)),
         sdxf.SdxfError,
-        (_BIG, 1 << 63, "1", None),
+        (_BIG, 1e300),
     ),
     (
         "an ID of SDXF",
         lambda v: sdxf.Chunk(v, sdxf.CHAR, "a"),
         sdxf.SdxfError,
-        (_BIG, 0, 1 << 16, "1", None),
+        (_BIG, 0, 1 << 16, 1.0, "1", None, True),
+    ),
+    (
+        "a data type of SDXF",
+        lambda v: sdxf.Chunk(1, v, 1),
+        sdxf.SdxfError,
+        (_BIG, 7, -1, 3.0, "1", None, True),
+    ),
+    (
+        "a float's octets in SDXF",
+        lambda v: sdxf.Chunk(1, sdxf.FLOAT, 1.0, width=v),
+        sdxf.SdxfError,
+        (_BIG, 2, 4.0, "4", True),
     ),
     (
         "JSON",

@@ -73,8 +73,8 @@
    "label": "RP-10 each XDR type looked into by each that leads to it",
    "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
    "path": "bcir/formats/xdr.py",
-   "old": "                done.add(way.popitem()[0])\n",
-   "new": "                way.popitem()\n"
+   "old": "            elif inner not in s.least:\n",
+   "new": "            else:\n"
   },
   {
    "label": "RP-11 a PEM block numbered by those counted before it",
@@ -166,6 +166,34 @@
    "path": "bcir/contract/model.py",
    "old": "        return self._by_name.get(name) if isinstance(name, str) else None\n",
    "new": "        return next((f for f in self.alternatives if f.name == name), None)\n"
+  },
+  {
+   "label": "RP-24 each type of a contract looked at for each that is found finite",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/contract/model.py",
+   "old": "            found.extend(waiting.pop(part[2], ()))\n",
+   "new": "            found.extend(waiting.pop(part[2], ()))\n            [n for n in c.types if n not in finite]\n"
+  },
+  {
+   "label": "RP-25 the way below each ABNF rule walked for each",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/frontends/abnf/grammar.py",
+   "old": "                done.add(way.popitem()[0])\n",
+   "new": "                way.popitem()\n"
+  },
+  {
+   "label": "RP-26 every ABNF rule looked at again when one is found empty",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/frontends/abnf/grammar.py",
+   "old": "            todo.extend(named_in.get(key, ()))\n",
+   "new": "            todo.extend(g.reach(roots))\n"
+  },
+  {
+   "label": "RP-27 each part of an ABNF rule asked for each other part",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/frontends/abnf/grammar.py",
+   "old": "        full = [i for i in node.items if not nullable(i, null, owner)]\n",
+   "new": "        for _ in node.items:\n            full = [i for i in node.items if not nullable(i, null, owner)]\n"
   }
  ]
 }

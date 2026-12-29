@@ -31,7 +31,7 @@ import dataclasses
 import functools
 import re
 
-from bcir.refusals import Refusal, held
+from bcir.refusals import Refusal, held, value_shown
 
 CRLF = b"\r\n"
 MAX_LEADING_CRLF = 4
@@ -423,6 +423,35 @@ def _version(text: bytes) -> tuple[int, int]:
 # --- writing ----------------------------------------------------------------------------------
 
 
+def _given(headers, length: int | None, chunked: bool) -> list:
+    """The fields that a caller gives, their names in lower case. How a body is framed is this side's to say
+    (RFC 9112 §6): a length is given at most once, and only the body's own, `length`; none stands beside a
+    transfer coding (§6.2), and a coding is asked for by `chunked`. Two readers that go by two framings part
+    the stream in two ways. `length` is None where the body is not sent and is not given."""
+    out = []
+    for given in headers:
+        name, value = (
+            given if isinstance(given, (tuple, list)) and len(given) == 2 else (None, None)
+        )
+        if (
+            not isinstance(name, str)
+            or not name.isascii()
+            or not isinstance(value, (bytes, bytearray))
+        ):
+            raise HttpError(400, f"a field is a name in ASCII and octets, not {value_shown(given)}")
+        out.append((name.lower(), bytes(value)))
+    if any(name == "transfer-encoding" for name, _ in out):
+        raise HttpError(400, "a transfer coding this side writes is asked for by `chunked`")
+    lengths = [value for name, value in out if name == "content-length"]
+    if lengths and (
+        chunked
+        or len(lengths) > 1
+        or (lengths[0] != b"%d" % length if length is not None else not lengths[0].isdigit())
+    ):
+        raise HttpError(400, "a length this side would write is not its body's, or not alone")
+    return out
+
+
 def _fields(headers) -> bytes:
     out = b""
     for name, value in headers:
@@ -436,9 +465,13 @@ def _fields(headers) -> bytes:
 def request(
     method: str, target: bytes, headers, body: bytes = b"", *, chunked: bool = False
 ) -> bytes:
-    if request_target_form(method, target) is None or not _holds("method", method.encode("ascii")):
+    if (
+        not method.isascii()
+        or request_target_form(method, target) is None
+        or not _holds("method", method.encode("ascii"))
+    ):
         raise HttpError(400, "a request this side would write is not one")
-    headers = [(n.lower(), v) for n, v in headers]
+    headers = _given(headers, len(body), chunked)
     names = {n for n, _ in headers}
     if chunked:
         headers.append(("transfer-encoding", b"chunked"))
@@ -457,11 +490,15 @@ def response(
     chunked: bool = False,
     head: bool = False,
 ) -> bytes:
-    headers = [(n.lower(), v) for n, v in headers]
     no_body = status < 200 or status in (204, 304)
+    unsent = (head or status == 304) and not body  # the length is what a GET would send
+    headers = _given(headers, None if unsent else len(body), chunked)
+    measured = any(name == "content-length" for name, _ in headers)
+    if measured and (status < 200 or status == 204):
+        raise HttpError(400, f"a response of status {status} has no length (RFC 9110 §8.6)")
     if chunked and not no_body:
         headers.append(("transfer-encoding", b"chunked"))
-    elif not no_body:
+    elif not no_body and not measured:
         headers.append(("content-length", str(len(body)).encode()))
     line = b"HTTP/1.1 %d " % status + reason
     if not _holds("status-line", line):

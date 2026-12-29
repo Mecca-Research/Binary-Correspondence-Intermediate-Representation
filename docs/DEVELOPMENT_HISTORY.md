@@ -332,6 +332,13 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       unions in XDR, enumerations and choices in contracts, closed enumerations and escapes in Protocol Buffers, long arcs
       of an object identifier, PEM texts, CSN.1 texts, and texts with an open block. The cube of the blanks: CSN.1's
       `val( … )`.
+    - Definitions, where a type has another twice, that one a third twice, and so on. An XDR schema of 40 such structures kept
+      the reader of an array going for ever on a message of four octets, and two contracts of 40 such records could not be
+      compared. Each type is looked into once now, a value of no octets counts in an XDR message, and a comparison makes a
+      witness only where there is something to show, no larger than shows it. The square of the definitions: a contract
+      whose types stand above those that they have, and ABNF's rules.
+  - **XDR.** The RFC's own example of a union that switches on `TRUE` and `FALSE` was refused, and so was a `void;` in a
+    structure, which its syntax has (RFC 4506 4.4, 4.19, 6.3).
   - **Refusals.** A refusal repeated the whole of what it refused, up to ten times its size, and one that showed a number of
     more than 4,300 digits ended in Python's own error. The errors of every reader outside of ASN.1 are one class now
     (`refusals.Refusal`), which holds a text of 400 characters; ASN.1's rules show 80 characters of a value, on both front
@@ -341,7 +348,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **Writers.** Each was given values of every other kind. The writer of Protocol Buffers wrote the low bits of a number
     that its field has no room for: 2^40 in an `int32` was 0. The front half of the plan-driven writer wrote 1.5 as an
     INTEGER 1, 5 as five octets, whatever there was as TRUE, an empty SEQUENCE for what was none, and left a misspelt
-    component out without a word. XDR, MessagePack, SDXF and JSON ended in Python's errors. All refuse by name now.
+    component out without a word. A caller of HTTP's could give a length that was not the body's, two of them, or one beside
+    a transfer coding (RFC 9112 6.2), so that two readers part one stream in two ways. A line end in the value of a MIME field
+    began a field of its own. The packet layers padded an address of too few octets with zeros, and wrote lengths that
+    contradict what they hold. An XML tree that holds itself was written without end. XDR, MessagePack, SDXF, JSON, XML and
+    DNS ended in Python's errors. All refuse by name now, and what a reader of ours refuses in HTTP's framing, in a DNS
+    message or in a packet's lengths is not written either.
   - **Object identifiers.** An arc is at most 2^128 on every rule and in the notation, when it is written and when it is
     read. Longer ones were written and then not read.
   - **CMS.** The key identifier of a signer (tag `[0]`) was read as its signed attributes, so no message signed so was ever
@@ -354,9 +366,11 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     the keywords to those that the TableGen files declare, and refuses the rest by name. The writer quotes what has to be
     quoted. MLIR's own `bcir-opt` (23.1.7) reads 400 random modules that it writes, and prints modules that are read back
     as the same.
-  - **Faults.** `refusals.json` (100), `reading-in-proportion.json` (23) and `asn1-dialect.json` (51), all new;
+  - **Faults.** `refusals.json` (116), `reading-in-proportion.json` (27) and `asn1-dialect.json` (51), all new;
     `pkix.json` (PP-14, PP-32 to PP-42, PS-6 to PS-14), `cms.json` (CM-12 to CM-16), `csn1.json` (CS-N1 to CS-N12),
-    `http.json` (HT-37), `protobuf.json` (PB-C28), `if4.json` (IF4-V15 to IF4-V17), `asn1-x680.json` (X6-79,
+    `http.json` (HT-37, HT-39 to HT-49), `net.json` (NT-31 to NT-50, ND-27 to ND-34), `smime.json` (SM-19 to SM-21),
+    `xml10.json` (XML-39 to XML-48), `xdr.json` (XDR-L12 to XDR-L16, XDR-C20 to XDR-C23), `contract.json` (C-26 to C-36),
+    `abnf.json` (ABNF1-U1 to ABNF1-U4), `protobuf.json` (PB-C28), `if4.json` (IF4-V15 to IF4-V17), `asn1-x680.json` (X6-79,
     X6-80) and `cpp-asn1-lower.json` (AL198 to AL206), all RED.
 - **2026-12-28 — IF-4: no compiler warns of a number that the generated C holds to its type** (`bcir/asn1/cgen.py`;
   `test_asn1_per_roots.py`). An INTEGER whose root ends where its C type does was compared with that end, which `gcc -Wextra`

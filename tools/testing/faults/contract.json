@@ -12,7 +12,10 @@
   "bcir.tests.test_contract:test_si04_the_generated_c_binding_encodes_what_the_der_provider_encodes",
   "bcir.tests.test_contract:test_si04_the_native_frontend_needs_no_asn1_module",
   "bcir.tests.test_contract:test_si05_direct_and_loopback_answer_alike_on_every_provider",
-  "bcir.tests.test_contract:test_the_registry_admits_revisions_by_policy"
+  "bcir.tests.test_contract:test_the_registry_admits_revisions_by_policy",
+  "bcir.tests.test_contract:test_a_comparison_makes_a_value_only_to_show_it_and_each_type_once",
+  "bcir.tests.test_contract:test_a_witness_is_as_small_as_shows_it_and_none_is_past_the_bound",
+  "bcir.tests.test_contract:test_the_types_with_a_finite_value_are_found_in_any_order"
  ],
  "faults": [
   {
@@ -189,6 +192,83 @@
    "new": "            return (\"ok\", response)\n",
    "expects": "test_si05_direct_and_loopback_answer_alike_on_every_provider",
    "path": "bcir/contract/service.py"
+  },
+  {
+   "label": "C-26 a named type's smallest value made anew each time",
+   "old": "    if isinstance(t, Ref) and t.name in known:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_comparison_makes_a_value_only_to_show_it_and_each_type_once",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-27 a value made for each record that is compared",
+   "old": "            rfields = {f.id: f for f in r.fields}\n",
+   "new": "            least(w)\n            rfields = {f.id: f for f in r.fields}\n",
+   "expects": "test_a_comparison_makes_a_value_only_to_show_it_and_each_type_once",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-28 a witness of the writer's largest size",
+   "old": "                    lambda: fill * _size(max(w.min, r.max + 1)),\n",
+   "new": "                    lambda: fill * _size(w.max),\n",
+   "expects": "test_a_witness_is_as_small_as_shows_it_and_none_is_past_the_bound",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-29 a witness smaller than the writer's smallest string",
+   "old": "                    lambda: fill * _size(max(w.min, r.max + 1)),\n",
+   "new": "                    lambda: fill * _size(r.max + 1),\n",
+   "expects": "test_a_witness_is_as_small_as_shows_it_and_none_is_past_the_bound",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-30 a witness smaller than the writer's smallest list",
+   "old": "                    lambda: [least(w.item)] * _size(max(w.min, r.max + 1)),\n",
+   "new": "                    lambda: [least(w.item)] * _size(r.max + 1),\n",
+   "expects": "test_a_witness_is_as_small_as_shows_it_and_none_is_past_the_bound",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-31 a value of any size made",
+   "old": "    if n > MAX_WITNESS:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_witness_is_as_small_as_shows_it_and_none_is_past_the_bound",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-32 a witness of none put in a record",
+   "old": "        if sub.witness is None:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_witness_is_as_small_as_shows_it_and_none_is_past_the_bound",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-33 a choice finite only with each of its alternatives",
+   "old": "                parts, need = [f.type for f in t.alternatives], 1\n",
+   "new": "                parts, need = [f.type for f in t.alternatives], len(t.alternatives)\n",
+   "expects": "test_the_types_with_a_finite_value_are_found_in_any_order",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-34 a list that may be empty waiting for an item",
+   "old": "            elif isinstance(t, List) and t.min:\n",
+   "new": "            elif isinstance(t, List):\n",
+   "expects": "test_the_types_with_a_finite_value_are_found_in_any_order",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-35 an optional field waited for",
+   "old": "                parts = [f.type for f in t.fields if not f.optional]\n                need",
+   "new": "                parts = [f.type for f in t.fields]\n                need",
+   "expects": "test_the_types_with_a_finite_value_are_found_in_any_order",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-36 a choice counted once for each finite alternative",
+   "old": "        if part[0] == 0 and part[1] is not None:\n",
+   "new": "        if part[0] <= 0 and part[1] is not None:\n",
+   "expects": "test_the_types_with_a_finite_value_are_found_in_any_order",
+   "path": "bcir/contract/model.py"
   }
  ]
 }

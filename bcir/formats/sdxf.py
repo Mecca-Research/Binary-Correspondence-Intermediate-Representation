@@ -11,7 +11,9 @@ array chunk's content is a 2-octet count followed by that many elements of one l
 **The value model.** `Chunk(id, type, value, array=False, compressed=False)`, where `value` is a
 list of chunks for a structure, `bytes` for a bit string or character data, `int` for numeric
 (big-endian two's complement, RFC 3072 §2.3 and §4), `float` for float (IEEE 754 binary32 or
-binary64 by length), `str` for UTF-8, and a list for an array.
+binary64 by length), `str` for UTF-8, and a list for an array. A writer refuses any other kind of value
+by name. In a compressed array the count is part of what is compressed: §5 and §7 both put a header right
+behind that of the chunk, and what is behind a compression header can only be read decompressed.
 
 **Writing** is deterministic, in the shortest form RFC 3072 allows: a numeric value carried short
 (§2.6, sign-extended into the length field's three octets) when it fits 24 bits, otherwise (and in
@@ -59,6 +61,11 @@ class SdxfError(Refusal, ValueError):
     """Octets refused, or a chunk with no SDXF form."""
 
 
+def _whole(v) -> bool:
+    """Whether it is an integer, which True and False are not."""
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 @dataclass(frozen=True)
 class Chunk:
     id: int
@@ -69,14 +76,14 @@ class Chunk:
     width: int = 0  # a float's width in octets (4 or 8; 0 is read as 8)
 
     def __post_init__(self):
+        if not _whole(self.type) or self.type not in range(7):
+            raise SdxfError(f"data type {value_shown(self.type)} is none of RFC 3072 §2.5")
         if self.type == FLOAT:
             object.__setattr__(self, "width", self.width or 8)
-            if self.width not in (4, 8):
-                raise SdxfError(f"a float is 4 or 8 octets, not {self.width}")
-        if not isinstance(self.id, int) or not 1 <= self.id <= 0xFFFF:
+            if not _whole(self.width) or self.width not in (4, 8):
+                raise SdxfError(f"a float is 4 or 8 octets, not {value_shown(self.width)}")
+        if not _whole(self.id) or not 1 <= self.id <= 0xFFFF:
             raise SdxfError(f"chunk ID {value_shown(self.id)} is outside 1..65535 (RFC 3072 §2.1)")
-        if self.type not in range(7):
-            raise SdxfError(f"data type {self.type} is reserved (RFC 3072 §2.5)")
 
 
 # --- method 1: Run Length 1 (RFC 3072 §5) --------------------------------------------------------
@@ -152,22 +159,33 @@ def _int_bytes(v: int) -> bytes:
     raise SdxfError(f"numeric {value_shown(v)} does not fit 8 octets")
 
 
+def _listed(c: Chunk, what: str):
+    """The value of a chunk that holds several."""
+    if not isinstance(c.value, (list, tuple)):
+        raise SdxfError(f"{what} holds a list, not {value_shown(c.value)}")
+    return c.value
+
+
 def _element(c: Chunk, v) -> bytes:
     t = c.type
     if t == NUMERIC:
-        if not isinstance(v, int) or isinstance(v, bool):
+        if not _whole(v):
             raise SdxfError("a numeric chunk holds an integer")
         return _int_bytes(v)
     if t == FLOAT:
-        width = c.width or 8
+        if not isinstance(v, float) and not _whole(v):
+            raise SdxfError("a float chunk holds a number")
         try:
-            return struct.pack(">f" if width == 4 else ">d", float(v))
-        except OverflowError:
-            raise SdxfError(f"{v} does not fit binary32") from None
+            return struct.pack(">f" if c.width == 4 else ">d", v)
+        except (OverflowError, struct.error):  # the second for an integer of too many digits
+            raise SdxfError(f"{value_shown(v)} does not fit binary{8 * c.width}") from None
     if t == UTF8:
         if not isinstance(v, str):
             raise SdxfError("a UTF-8 chunk holds text")
-        return v.encode("utf-8")
+        try:
+            return v.encode("utf-8")
+        except UnicodeEncodeError:
+            raise SdxfError("text with a lone surrogate has no UTF-8 form") from None
     if t in (BITS, CHAR):
         if not isinstance(v, (bytes, bytearray)):
             raise SdxfError(f"a {_NAMES[t]} chunk holds octets")
@@ -184,9 +202,12 @@ def encode(c: Chunk, depth: int = 0) -> bytes:
     if c.type == STRUCTURE:
         if c.array:
             raise SdxfError("an array of structures is forbidden (RFC 3072 §2.10)")
+        for x in _listed(c, "a structure"):
+            if not isinstance(x, Chunk):
+                raise SdxfError(f"a structure holds chunks, not {value_shown(x)}")
         body = b"".join(encode(x, depth + 1) for x in c.value)
     elif c.array:
-        elems = [_element(c, v) for v in c.value]
+        elems = [_element(c, v) for v in _listed(c, "an array")]
         width = max((len(e) for e in elems), default=0)
         if c.type == NUMERIC:
             elems = [v.to_bytes(width, "big", signed=True) for v in c.value]
