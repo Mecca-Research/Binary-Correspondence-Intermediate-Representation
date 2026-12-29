@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Odia
+# Unicode database reference — UC-1a through UC-9 Tamil
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1531,6 +1531,36 @@ values 1/4, 1/2, 3/4, 1/16, 1/8 and 3/16 in code point order.
 The [Odia study](tools/slm/UC9_ODIA.md) covers literal digits,
 canonical search and original byte spans in cited notices.
 
+## 14.14 UC-9 Tamil
+
+| Additional block | Records |
+|---|---:|
+| Tamil | 72 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-v1`
+for `g-c3538254d9484134`. The `tamil` block contains 72 assigned
+characters at U+0B80–U+0BFF, all with script `Taml`. Tamil Supplement
+has 51 more `Taml` characters outside this profile. The two DER tables
+hold 4,096 and 1,769 records in 768,134 bytes.
+
+NFC and NFKC compose independent AU (`ஔ` → `ஔ`) and the vowel signs O,
+OO and AU (`கொ` → `கொ`, `கோ` → `கோ`, `கௌ` → `கௌ`). NFD and NFKD reverse
+these four compositions. In `கோ` the composed OO retains both source
+ranges [3, 6) and [6, 9). The single sign in `கோ` spans [3, 6).
+Strict IDNA maps both spellings to `xn--clc2i`.
+
+U+0BCD pulli has combining class 9 and Indic_Conjunct_Break Extend.
+For each ordered pair of the 37 letters, the intervening pulli belongs
+to the first grapheme and the second letter starts the next grapheme.
+The whole sequence remains one word. The gate checks all 1,369 pairs
+at all ten UTF-8 splits. ZWJ or ZWNJ after pulli stays in that first
+grapheme. IDNA checks the joiner context separately.
+
+U+0BE6–U+0BEF encode the decimal digits. U+0BF0–U+0BF2 encode ten,
+one hundred and one thousand. U+0BF9 is the Tamil rupee sign.
+The [Tamil study](tools/slm/UC9_TAMIL.md) covers retrieval with
+literal numbers and byte-exact citations.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1621,5 +1651,7 @@ table pins and category projection replay. Use trusted local inputs.
 | gujarati-notices | Gujarati notices, reordered marks, distinct vowel signs and digits, qualifiers, access denials and citations |
 | odia | Oriya block, fractions, nukta exclusions, vowel composition, conjuncts, IDNA, feature pins and DER pages |
 | odia-notices | Odia notices, canonical spellings, literal terms, qualifiers, denials and original citations |
+| tamil | Tamil block, split vowels, pulli, numbers, IDNA, collation, identifiers and training pins |
+| tamil-notices | Original byte citations, pulli, O versus OO, native digits and quoted order |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

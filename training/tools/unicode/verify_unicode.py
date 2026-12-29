@@ -70,6 +70,8 @@ from unicode import (
     nko_notices,
     odia_checks,
     odia_notices,
+    tamil_checks,
+    tamil_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -3045,6 +3047,8 @@ CHECKS = {
     "gujarati-notices": gujarati_notices.check,
     "odia": partial(odia_checks.check, differential=check_differential, order=check_uca_order),
     "odia-notices": odia_notices.check,
+    "tamil": partial(tamil_checks.check, differential=check_differential, order=check_uca_order),
+    "tamil-notices": tamil_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

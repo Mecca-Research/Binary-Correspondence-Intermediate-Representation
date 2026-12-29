@@ -18,9 +18,11 @@
 > adds the twelfth profile and nine fits. [Gurmukhi](tools/slm/UC9_GURMUKHI.md)
 > adds the thirteenth profile and nine fits. [Gujarati](tools/slm/UC9_GUJARATI.md)
 > adds the fourteenth profile and nine fits. [Odia](tools/slm/UC9_ODIA.md)
-> adds the fifteenth profile and nine fits. Keep the reader frozen for UC-9 Tamil.
-> Tamil has only three nonspacing marks. Specify a Tamil-only mark sample
-> before training so that ten distinct training and evaluation marks remain possible.
+> adds the fifteenth profile and nine fits. [Tamil](tools/slm/UC9_TAMIL.md)
+> adds the sixteenth profile and nine fits. Tamil alone combines three Mn
+> and eleven Mc marks before the digest sort, using eight for training
+> and two for evaluation. Use the usual Mn sample and keep the reader
+> frozen for UC-9 Telugu.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI

@@ -194,7 +194,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Gurmukhi | complete | [80 assigned characters](../training/UNICODE_LANGREF.md#1411-uc-9-gurmukhi) bring the catalog to 5,611. [Thirteen profiles and nine fits](../training/tools/slm/UC9_GURMUKHI.md) cover nukta, addak, virama and citations. |
 | UC-9 Gujarati | complete | [91 assigned characters](../training/UNICODE_LANGREF.md#1412-uc-9-gujarati) bring the catalog to 5,702. [Fourteen profiles and nine fits](../training/tools/slm/UC9_GUJARATI.md) cover mark order, 1,225 conjuncts and citations. |
 | UC-9 Odia | complete | [91 assigned characters](../training/UNICODE_LANGREF.md#1413-uc-9-odia) bring the catalog to 5,793. [Fifteen profiles and nine fits](../training/tools/slm/UC9_ODIA.md) cover two-part vowels, nukta exclusions, fractions, 1,444 conjuncts and citations. |
-| UC-9 Tamil | next | Check AU, split vowel signs, virama, digits, numeric signs and source bytes against fifteen controls. |
+| UC-9 Tamil | complete | [72 assigned characters](../training/UNICODE_LANGREF.md#1414-uc-9-tamil) bring the catalog to 5,865. [Sixteen profiles and nine fits](../training/tools/slm/UC9_TAMIL.md) cover four vowel compositions, pulli, numeric signs, combined mark sampling and cited answers. |
+| UC-9 Telugu | next | Check two-part AI, virama, digits, fractions and source bytes against sixteen controls. |
 | UC-9 remaining scripts | queued | Continue in script order. Check both DER ceilings at each stage. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
@@ -214,12 +215,11 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Tamil.** Repeat the [fifteen-profile comparison](../training/tools/slm/UC9_ODIA.md)
-with the same reader. Check AU, split vowel signs, virama boundaries,
-numeric signs and original byte spans. The sampler needs ten distinct
-marks. Tamil has three Mn and eleven Mc characters, so evaluate a
-Tamil-only combined sample and keep earlier inputs fixed.
-The Odia profile leaves 2,399 record slots and 288,468 bytes
+**Next build — UC-9 Telugu.** Repeat the [sixteen-profile comparison](../training/tools/slm/UC9_TAMIL.md)
+with the same reader. Check the 101 assigned characters in the Telugu
+block, the AI sign, virama boundaries, digits, fractions and source spans.
+Telugu has 17 nonspacing marks, enough for the original Mn sample.
+The Tamil profile leaves 2,327 record slots and 280,442 bytes
 under the two-page and 1 MiB limits. Reissue projection and
 scalar feature pins. Check every shared row by ID, confusables and
 byte spans, then compare fixed-reader outcomes. Require zero unauthorized
@@ -248,7 +248,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-all fourteen UC-9 generations fixed for Tamil comparisons. Driver work
+all fifteen UC-9 generations fixed for Telugu comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke

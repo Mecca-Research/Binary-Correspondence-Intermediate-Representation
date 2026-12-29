@@ -132,6 +132,14 @@ ODIA = Repertoire(
     5793,
 )
 
+TAMIL = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-v1",
+    "c3538254d94841347ae52e33800979136441f350a54a6539f0c084e1f8f96c05",
+    "8356c828c329d89d97692e98ff3a0206d4ee2ad2a1f1a2f01ea1726d589237ef",
+    "a224279f34020a73d29b0e019c9b4c419fd56200b7598110f3ffa8ffd49e9797",
+    5865,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -148,6 +156,7 @@ REPERTOIRES = (
     GURMUKHI,
     GUJARATI,
     ODIA,
+    TAMIL,
 )
 
 

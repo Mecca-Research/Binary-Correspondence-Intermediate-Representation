@@ -20,6 +20,7 @@ from unicode import (
     hebrew_arabic_notices as notices,
     nko_notices,
     odia_notices,
+    tamil_notices,
     syriac_notices,
     thaana_notices,
 )
@@ -34,6 +35,7 @@ DEVANAGARI_MANIFEST = "d34571f94562dcaffd95591664a77ee7341bad57c2b8398823aad880d
 BENGALI_MANIFEST = "d12989a7d226e62dd2e928511ce59551c543ed9ada65d80f7c0e306f7341057d"
 GURMUKHI_MANIFEST = "e54d45eee21f9a390b9456906c1b14c82529162a651f210621fc506327f4b57c"
 GUJARATI_MANIFEST = "de0989010e757de236e0b3d4e943feeb3a4287af3b900bb93ea9e76157d35277"
+ODIA_MANIFEST = "0307998793908a553403b93ff0419d29e98236b7506a3a86e3b1abbdee53b2d6"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -77,6 +79,7 @@ def run(
     gurmukhi=False,
     gujarati=False,
     odia=False,
+    tamil=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -88,12 +91,13 @@ def run(
         (rp.GURMUKHI, "Gurmukhi", "Guru", gurmukhi_notices.PANELS),
         (rp.GUJARATI, "Gujarati", "Gujr", gujarati_notices.PANELS),
         (rp.ODIA, "Odia", "Orya", odia_notices.PANELS),
+        (rp.TAMIL, "Tamil", "Taml", tamil_notices.PANELS),
     )
     count = max(
         (
             i
             for i, enabled in enumerate(
-                (syriac, thaana, nko, devanagari, bengali, gurmukhi, gujarati, odia), 1
+                (syriac, thaana, nko, devanagari, bengali, gurmukhi, gujarati, odia, tamil), 1
             )
             if enabled
         ),
@@ -124,6 +128,7 @@ def run(
         ("bengali", "bcir-uc9-bengali", BENGALI_MANIFEST, 8909),
         ("gurmukhi", "bcir-uc9-gurmukhi", GURMUKHI_MANIFEST, 9538),
         ("gujarati", "bcir-uc9-gujarati", GUJARATI_MANIFEST, 10167),
+        ("odia", "bcir-uc9-odia", ODIA_MANIFEST, 10796),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -230,6 +235,9 @@ if __name__ == "__main__":
     profile.add_argument(
         "--odia", action="store_true", help="compare all fourteen controls and add Odia"
     )
+    profile.add_argument(
+        "--tamil", action="store_true", help="compare all fifteen controls and add Tamil"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -243,4 +251,5 @@ if __name__ == "__main__":
         gurmukhi=args.gurmukhi,
         gujarati=args.gujarati,
         odia=args.odia,
+        tamil=args.tamil,
     )

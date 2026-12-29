@@ -38,6 +38,7 @@ from bcir.hosted.training.unicode_profiles import (
     GURMUKHI,
     GUJARATI,
     ODIA,
+    TAMIL,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

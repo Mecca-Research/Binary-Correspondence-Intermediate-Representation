@@ -18,7 +18,8 @@ two-part vowels and compares twelve profiles. [Gurmukhi](UC9_GURMUKHI.md) tests
 addak and virama across thirteen profiles. [Gujarati](UC9_GUJARATI.md)
 tests 1,225 conjuncts and compares fourteen profiles. [Odia](UC9_ODIA.md) tests
 three two-part vowels and 1,444 conjuncts across fifteen profiles.
-UC-9 Tamil is next.
+[Tamil](UC9_TAMIL.md) covers four vowel compositions, pulli and the
+Tamil-only mark sample across nine fits. UC-9 Telugu is next.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

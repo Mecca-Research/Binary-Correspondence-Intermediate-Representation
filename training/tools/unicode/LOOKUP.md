@@ -285,6 +285,10 @@ if answer.status == "ambiguous":
   spellings and cite the original bytes. A missing nukta, O for AU or
   ASCII digits for Odia digits changes the query. The ISSHAR symbol and
   the six fractions remain literal terms.
+  [Tamil notices](tamil_notices.py) match `ஔவை` to `ஔவை` and `கோவை` to
+  `கோவை` while citing the original spelling. Dropping pulli or changing
+  OO to O or Tamil digits to ASCII changes the query. The numeric signs
+  and the rupee sign remain literal terms.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.
