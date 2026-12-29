@@ -29,6 +29,7 @@ import dataclasses
 import hashlib
 import hmac as _hmac
 import json
+import os
 
 from bcir.crypto.policy import (
     CURVES,
@@ -257,8 +258,15 @@ class Provider:
         if len(tag) != len(expected) or not _hmac.compare_digest(expected, bytes(tag)):
             raise CryptoError("auth-failed", "the MAC does not verify")
 
+    def _kdf(self, name: str, family: str, *inputs: bytes) -> Algorithm:
+        """The key derivation function `name`, of the family that a caller asks for."""
+        alg = self._enter(name, "kdf", *inputs)
+        if not name.startswith(family):
+            raise CryptoError("invalid-input", f"{name} is no {family}")
+        return alg
+
     def hkdf(self, name: str, ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
-        alg = self._enter(name, "kdf", ikm, salt, info)
+        alg = self._kdf(name, "hkdf", ikm, salt, info)
         size = DIGEST_SIZE[alg.digest]
         if not 0 < length <= 255 * size:
             raise CryptoError(
@@ -270,13 +278,13 @@ class Provider:
 
     def hkdf_extract(self, name: str, salt: bytes, ikm: bytes) -> bytes:
         """RFC 5869 §2.2: PRK = HMAC-Hash(salt, IKM), an empty salt read as HashLen zeros."""
-        alg = self._enter(name, "kdf", salt, ikm)
+        alg = self._kdf(name, "hkdf", salt, ikm)
         size = DIGEST_SIZE[alg.digest]
         return self._sized(self._call(self._hkdf_extract, alg, bytes(salt), bytes(ikm)), size, name)
 
     def hkdf_expand(self, name: str, prk: bytes, info: bytes, length: int) -> bytes:
         """RFC 5869 §2.3: OKM of `length` octets from a PRK of at least HashLen octets."""
-        alg = self._enter(name, "kdf", prk, info)
+        alg = self._kdf(name, "hkdf", prk, info)
         size = DIGEST_SIZE[alg.digest]
         if len(prk) < size:
             raise CryptoError(
@@ -291,20 +299,47 @@ class Provider:
             self._call(self._hkdf_expand, alg, bytes(prk), bytes(info), length), length, name
         )
 
+    def x963_kdf(self, name: str, secret: bytes, info: bytes, length: int) -> bytes:
+        """`length` octets from a shared secret by ANSI X9.63's function (SEC 1 §3.6.1): the leftmost of the hashes
+        of the secret, a 32-bit counter from 1 and `info`."""
+        alg = self._kdf(name, "x963-kdf", secret, info)
+        size = DIGEST_SIZE[alg.digest]
+        if not 0 < length <= 255 * size:  # its own bound is 2^32 - 1 hashes: no key is so long
+            raise CryptoError(
+                "invalid-input", f"{name} derives 1..{255 * size} octets, not {length}"
+            )
+        return self._sized(
+            self._call(self._x963_kdf, alg, bytes(secret), bytes(info), length), length, name
+        )
+
     # AEAD
     def seal(self, name: str, key: bytes, nonce: bytes, aad: bytes, plaintext: bytes) -> bytes:
         alg = self._enter(name, "aead", key, nonce, aad, plaintext)
-        self.policy.admit_aead(alg, key, nonce)
+        self.policy.admit_aead(alg, key, nonce, self.policy.aead_tag_size)
         out = self._call(self._seal, alg, bytes(key), bytes(nonce), bytes(aad), bytes(plaintext))
         return self._sized(out, len(plaintext) + self.policy.aead_tag_size, name)
 
-    def open(self, name: str, key: bytes, nonce: bytes, aad: bytes, sealed: bytes) -> bytes:
+    def open(
+        self,
+        name: str,
+        key: bytes,
+        nonce: bytes,
+        aad: bytes,
+        sealed: bytes,
+        *,
+        tag_size: int | None = None,
+    ) -> bytes:
+        """The text of `sealed`, whose last `tag_size` octets are its tag: a full one, or as much of one as a format
+        has that cuts it short (RFC 5084's `aes-ICVlen`), where the policy allows that."""
         alg = self._enter(name, "aead", key, nonce, aad, sealed)
-        self.policy.admit_aead(alg, key, nonce)
-        if len(sealed) < self.policy.aead_tag_size:
+        tag_size = self.policy.aead_tag_size if tag_size is None else tag_size
+        self.policy.admit_aead(alg, key, nonce, tag_size)
+        if len(sealed) < tag_size:
             raise CryptoError("auth-failed", "the sealed text is shorter than its tag")
-        out = self._call(self._open, alg, bytes(key), bytes(nonce), bytes(aad), bytes(sealed))
-        return self._sized(out, len(sealed) - self.policy.aead_tag_size, name)
+        out = self._call(
+            self._open, alg, bytes(key), bytes(nonce), bytes(aad), bytes(sealed), tag_size
+        )
+        return self._sized(out, len(sealed) - tag_size, name)
 
     # block cipher (CBC, with PKCS #7 padding unless `padded` is False) and key wrap
     def encrypt(
@@ -372,7 +407,7 @@ class Provider:
             self._call(self._unwrap, alg, bytes(kek), bytes(wrapped)), len(wrapped) - 8, name
         )
 
-    # RSA encryption (RSAES-OAEP, MGF1 over the same digest)
+    # RSA encryption: RSAES-OAEP (MGF1 over the same digest), and RSAES-PKCS1-v1_5 where a policy names it
     def rsa_encrypt(
         self, name: str, public: RsaPublicKey, message: bytes, *, label: bytes = b""
     ) -> bytes:
@@ -381,10 +416,11 @@ class Provider:
             raise CryptoError("invalid-key", "an RSA key is an RsaPublicKey")
         self.policy.admit_rsa(public.n, public.e)
         k = (public.n.bit_length() + 7) // 8
-        if len(message) > k - 2 * DIGEST_SIZE[alg.digest] - 2:
-            raise CryptoError(
-                "invalid-input", f"a message past {k - 2 * DIGEST_SIZE[alg.digest] - 2} octets"
-            )
+        most = k - 11 if alg.padding == "pkcs1" else k - 2 * DIGEST_SIZE[alg.digest] - 2
+        if len(message) > most:
+            raise CryptoError("invalid-input", f"a message past {most} octets")
+        if label and alg.padding == "pkcs1":
+            raise CryptoError("invalid-input", "RSAES-PKCS1-v1_5 has no label")
         return self._sized(
             self._call(self._rsa_encrypt, alg, public, bytes(message), bytes(label)), k, name
         )
@@ -393,12 +429,38 @@ class Provider:
         self, name: str, private: RsaPrivateKey, ciphertext: bytes, *, label: bytes = b""
     ) -> bytes:
         alg = self._enter(name, "encryption", ciphertext, label)
-        if not isinstance(private, RsaPrivateKey):
-            raise CryptoError("invalid-key", "an RSA private key is an RsaPrivateKey")
-        self.policy.admit_rsa(private.n, private.e)
+        if alg.padding == "pkcs1":  # whether it fails is the attack's oracle (RFC 3218 §2.2)
+            raise CryptoError("invalid-input", f"{name} opens a key alone, by `rsa_unwrap`")
+        self._check_private(alg, private)
         if len(ciphertext) != (private.n.bit_length() + 7) // 8:
             raise CryptoError("auth-failed", "an RSAES-OAEP ciphertext is as long as the modulus")
         return bytes(self._call(self._rsa_decrypt, alg, private, bytes(ciphertext), bytes(label)))
+
+    def rsa_unwrap(
+        self, name: str, private: RsaPrivateKey, ciphertext: bytes, size: int, *, random=os.urandom
+    ) -> bytes:
+        """The key of `size` octets that an RSAES-PKCS1-v1_5 ciphertext holds, and where it holds none, a random one
+        (RFC 3218 §2.3.2): what is then opened with it fails as it does for any wrong key, and nothing says
+        that this did."""
+        alg = self._enter(name, "encryption", ciphertext)
+        if alg.padding != "pkcs1":
+            raise CryptoError(
+                "invalid-input", f"{name} says of itself that it fails: `rsa_decrypt`"
+            )
+        self._check_private(alg, private)
+        k = (private.n.bit_length() + 7) // 8
+        if not 0 < size <= k - 11:
+            raise CryptoError("invalid-input", f"a key of {size} octets under a modulus of {k}")
+        other = self._sized(random(size), size, "the random source")
+        if len(ciphertext) != k:
+            return other
+        try:
+            found = bytes(self._call(self._rsa_decrypt, alg, private, bytes(ciphertext), b""))
+        except CryptoError as exc:
+            if exc.code != "auth-failed":
+                raise
+            return other
+        return found if len(found) == size else other
 
     # key exchange
     def x25519(self, private: bytes, public: bytes) -> bytes:
@@ -434,6 +496,20 @@ class Provider:
             self._call(self._ecdh_public, alg, bytes(private)), 1 + 2 * alg.size, name
         )
         return ecdsa_point(alg, out)
+
+    def ephemeral(self, name: str, *, random=os.urandom) -> tuple[bytes, bytes]:
+        """(the private key, its public key) of a key pair for one use: X25519's private key is any 32 octets
+        (RFC 7748 §5), a curve's a scalar from 1 to its order less one, drawn until one is (FIPS 186-5 §A.2.2)."""
+        alg = self._enter(name, "kex")
+        if name == "x25519":
+            private = random(32)
+            return private, self.x25519_public(private)
+        size, order = CURVES[alg.curve]
+        for _ in range(64):
+            private = random(size)
+            if 0 < int.from_bytes(private, "big") < order:
+                return private, self.ecdh_public(name, private)
+        raise CryptoError("provider-error", "no private scalar in 64 draws")
 
     # signatures
     def public_key(self, name: str, private):
@@ -585,6 +661,14 @@ class Provider:
 
     def _hkdf(self, alg: Algorithm, ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
         return self._hkdf_expand(alg, self._hkdf_extract(alg, salt, ikm), info, length)
+
+    def _x963_kdf(self, alg: Algorithm, secret: bytes, info: bytes, length: int) -> bytes:
+        digest = self.policy.admit(alg.digest)
+        out, counter = b"", 1
+        while len(out) < length:
+            out += self._digest(digest, secret + counter.to_bytes(4, "big") + info)
+            counter += 1
+        return out[:length]
 
     def _unsupported(self, *_args):
         raise CryptoError("unsupported", f"{self.identity.name} implements no such family")

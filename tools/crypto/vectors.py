@@ -39,7 +39,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from bcir.crypto import vectors  # noqa: E402
-from bcir.crypto.policy import CryptoError  # noqa: E402
+from bcir.crypto.policy import ALGORITHMS, CryptoError, KeyPolicy  # noqa: E402
 
 WYCHEPROOF_REPO = "https://github.com/C2SP/wycheproof"
 WYCHEPROOF = "cb2308fa39a7451e03405ef4796d62dc9924d82d"
@@ -56,6 +56,9 @@ WYCHEPROOF_FILES = tuple(
         "rsa_oaep_2048_sha384_mgf1sha384_test.json",
         "rsa_oaep_2048_sha512_mgf1sha512_test.json",
         "rsa_oaep_3072_sha256_mgf1sha256_test.json",
+        "rsa_pkcs1_2048_test.json",
+        "rsa_pkcs1_3072_test.json",
+        "rsa_pkcs1_4096_test.json",
         "chacha20_poly1305_test.json",
         "hmac_sha256_test.json",
         "hmac_sha384_test.json",
@@ -119,6 +122,7 @@ ACVP_FILES = tuple(
         "ACVP-AES-GCM-1.0",
         "ACVP-AES-CBC-1.0",
         "ACVP-AES-KW-1.0",
+        "kdf-components-ansix9.63-1.0",
         "ECDSA-SigVer-FIPS186-5",
         "EDDSA-SigVer-1.0",
         "RSA-SigVer-FIPS186-5",
@@ -130,11 +134,13 @@ ACVP_FILES = tuple(
 ) + ("README.md",)
 
 #: SHA-256 over the fetched files (`_digest`).
-DIGEST = "1645ceaffe94a480b49a09133bbf5763376bf9884b4d6ee2769b8127e98c0d91"
+DIGEST = "7af80ff80139befd4cbfb177f00653497e413d0d1938a72985824521a14b9967"
 PROVIDERS = ("openssl", "hacl", "intree-c", "intree-python")
 #: Executed vectors (pass + policy) each provider must reach when it runs.
 FLOORS = {"openssl": 8000, "hacl": 1500, "intree-c": 1500, "intree-python": 200}
 MIN_PER_ALGORITHM = 5
+#: The production policy, but that it names every registered algorithm.
+EVERY = KeyPolicy(allowed=frozenset(ALGORITHMS))
 MAX_FILE = 32 << 20
 
 
@@ -227,7 +233,7 @@ def provider(name: str):
         if name == "openssl":
             from bcir.hosted.crypto.openssl import OpenSSL
 
-            return OpenSSL()
+            return OpenSSL(policy=EVERY)  # the legacy algorithms too, which no other backend has
         if name == "hacl":
             from bcir.crypto.hacl import HaclCPython
 

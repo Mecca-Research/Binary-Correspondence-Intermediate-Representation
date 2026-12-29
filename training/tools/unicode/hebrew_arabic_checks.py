@@ -39,6 +39,7 @@ def check_uncased_catalog(directory, spec, metrics, differential, order, samples
         rp.NKO: ("Nkoo", {"Nkoo": 62}),
         rp.DEVANAGARI: ("Deva", {"Deva": 164, "Zyyy": 2, "Zinh": 4}),
         rp.BENGALI: ("Beng", {"Beng": 96}),
+        rp.GURMUKHI: ("Guru", {"Guru": 80}),
     }[spec]
     require(Counter(by_cp[cp]["script"] for cp in added) == expected, "block and script coverage")
     selected = relational.resolve_selection(snap.catalog, ["script=" + script])

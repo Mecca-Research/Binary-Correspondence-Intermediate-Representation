@@ -517,6 +517,7 @@ _MODULES = [
     "bcir.tests.test_crypto",
     "bcir.tests.test_pkix",
     "bcir.tests.test_cms",
+    "bcir.tests.test_cms_recipients",
     "bcir.tests.test_smime",
     "bcir.tests.test_tls",
     "bcir.tests.test_net",

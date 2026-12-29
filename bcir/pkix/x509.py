@@ -225,13 +225,15 @@ def mailbox_ok(value: str) -> bool:
 @dataclasses.dataclass(frozen=True)
 class GeneralName:
     kind: str
-    value: object
+    value: object  # of an otherName its type and the DER of its value
 
     def text(self) -> str:
         if isinstance(self.value, Name):
             return f"{self.kind}:{self.value.text()}"
         if isinstance(self.value, bytes):
             return f"{self.kind}:{self.value.hex()}"
+        if self.kind == "otherName":
+            return f"{self.kind}:{self.value[0]}={self.value[1].hex()}"
         return f"{self.kind}:{self.value}"
 
 
@@ -248,7 +250,7 @@ def _general_name(value) -> GeneralName:
     if kind == "registeredID":
         return GeneralName(kind, oid(inner))
     if kind == "otherName":
-        return GeneralName(kind, (oid(inner.get("type-id", inner.get("typeId", ()))), repr(inner)))
+        return GeneralName(kind, (oid(inner["type-id"]), bytes(inner["value"])))
     return GeneralName(kind, repr(inner))
 
 
@@ -350,7 +352,20 @@ RSA_ENCRYPTION = "1.2.840.113549.1.1.1"
 RSASSA_PSS = "1.2.840.113549.1.1.10"
 EC_PUBLIC_KEY = "1.2.840.10045.2.1"
 MGF1 = "1.2.840.113549.1.1.8"
-_NAMED_CURVES = {"1.2.840.10045.3.1.7": "P-256", "1.3.132.0.34": "P-384"}
+CURVE_OIDS = {"P-256": "1.2.840.10045.3.1.7", "P-384": "1.3.132.0.34"}
+
+
+def named_curve(curve: str) -> bytes:
+    """The parameters of an EC key on `curve`: its OBJECT IDENTIFIER in DER (RFC 5480 §2.1.1.1)."""
+    from bcir.asn1.values import encode_oid
+
+    contents = encode_oid(tuple(map(int, CURVE_OIDS[curve].split("."))))
+    return b"\x06" + bytes([len(contents)]) + contents
+
+
+def curve_of(parameters: bytes | None) -> str | None:
+    """The curve that an EC key's parameters name in DER, None for anything else."""
+    return next((curve for curve in CURVE_OIDS if parameters == named_curve(curve)), None)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -407,23 +422,15 @@ def signature_algorithm(alg: AlgorithmId) -> Signature:
         mgf = params.get("maskGenAlgorithm")
         mgf_hash = None
         if mgf is not None and oid(mgf["algorithm"]) == MGF1 and mgf.get("parameters") is not None:
-            mgf_hash = _HASH_OIDS.get(oid(_mgf_hash_oid(bytes(mgf["parameters"]))))
+            inner, what = bytes(mgf["parameters"]), "MGF1's HashAlgorithm"
+            inner = _der((PSS_MODULE, "HashAlgorithm"), inner, what)[1]
+            mgf_hash = _HASH_OIDS.get(oid(inner["algorithm"]))
         if digest is None or mgf_hash != digest or params.get("trailerField", 1) != 1:
             raise PkixError(
                 "unsupported", "RSASSA-PSS other than SHA-2 with MGF1 over the same digest"
             )
         return Signature("rsa-pss", digest, int(params.get("saltLength", 20)))
     raise PkixError("unsupported", f"the signature algorithm {alg.oid}")
-
-
-def _mgf_hash_oid(params: bytes) -> tuple:
-    """The OID of MGF1's hash AlgorithmIdentifier (a SEQUENCE whose first child is the OID)."""
-    from bcir.asn1.values import decode_oid
-
-    node = decode_one(params)
-    if node.tag.number != 16 or not node.children or node.children[0].tag.number != 6:
-        raise PkixError("der", "MGF1's parameters are an AlgorithmIdentifier")
-    return tuple(decode_oid(node.children[0].content))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -454,18 +461,12 @@ def public_key(spki: dict) -> PublicKey:
         name = "rsa-pss" if alg.oid == RSASSA_PSS else None
         return PublicKey("rsa", RsaPublicKey(n, e), name=name, bits=n.bit_length())
     if alg.oid == EC_PUBLIC_KEY:
-        if alg.parameters is None or not alg.parameters.startswith(b"\x06"):
+        curve = curve_of(alg.parameters)
+        if curve is None:
             raise PkixError(
                 "unsupported",
-                "an EC key with implicit or explicit curve parameters (RFC 5480 §2.1.1)",
+                "an EC key on a curve other than P-256 or P-384, or that names none (RFC 5480 §2.1.1)",
             )
-        from bcir.asn1.values import decode_oid
-
-        curve = _NAMED_CURVES.get(
-            ".".join(map(str, decode_oid(decode_one(alg.parameters).content)))
-        )
-        if curve is None:
-            raise PkixError("unsupported", "an EC key on a curve other than P-256 or P-384")
         field = CURVES[curve][0]
         if len(octets) != 1 + 2 * field or octets[0] != 0x04:
             raise PkixError("unsupported", "an EC public key other than an uncompressed point")

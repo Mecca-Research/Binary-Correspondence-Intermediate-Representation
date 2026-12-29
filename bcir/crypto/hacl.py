@@ -79,6 +79,7 @@ class HaclCPython(Provider):
         found = set()
         if self._sha2 is not None:
             found |= set(_SHA2)
+            found |= {"x963-kdf-" + name for name in _SHA2}
         if self._sha3 is not None:
             found |= set(_SHA3)
         if self._hmac is not None:

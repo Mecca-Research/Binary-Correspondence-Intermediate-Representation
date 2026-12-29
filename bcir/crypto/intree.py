@@ -130,7 +130,17 @@ class InTreeC(Provider):
         )
 
     def algorithms(self) -> frozenset[str]:
-        return frozenset({"sha256", "sha512", "hmac-sha256", "hkdf-sha256", "ed25519"})
+        return frozenset(
+            {
+                "sha256",
+                "sha512",
+                "hmac-sha256",
+                "hkdf-sha256",
+                "x963-kdf-sha256",
+                "x963-kdf-sha512",
+                "ed25519",
+            }
+        )
 
     def _digest(self, alg: Algorithm, data: bytes) -> bytes:
         out = ctypes.create_string_buffer(alg.size)

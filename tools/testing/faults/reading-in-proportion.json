@@ -3,7 +3,8 @@
   "@python",
   "tools/testing/check_tests.py",
   "bcir.tests.test_reading_in_proportion:test_sixteen_times_the_parts_are_not_the_square_of_the_work",
-  "bcir.tests.test_reading_in_proportion:test_each_message_is_read_as_it_was"
+  "bcir.tests.test_reading_in_proportion:test_each_message_is_read_as_it_was",
+  "bcir.tests.test_reading_in_proportion:test_a_clock_that_goes_in_long_steps_measures_nothing_here"
  ],
  "faults": [
   {
@@ -194,6 +195,55 @@
    "path": "bcir/frontends/abnf/grammar.py",
    "old": "        full = [i for i in node.items if not nullable(i, null, owner)]\n",
    "new": "        for _ in node.items:\n            full = [i for i in node.items if not nullable(i, null, owner)]\n"
+  },
+  {
+   "label": "RP-28 the lines of a multipart cut anew at each of its delimiters",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/smime/mime.py",
+   "old": "        found = delimiter.search(body, line.end()) if line else None\n",
+   "new": "        body.split(b\"\\n\")\n        found = delimiter.search(body, line.end()) if line else None\n"
+  },
+  {
+   "label": "RP-29 the lines of a body put together one by one",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/smime/mime.py",
+   "old": "    return _LINE_END.sub(b\"\\r\\n\", data)\n",
+   "new": "    out = b\"\"\n    for line in _LINE_END.split(data):\n        out = out + line + b\"\\r\\n\"\n    return out[:-2]\n"
+  },
+  {
+   "label": "RP-30 the tokens of a field of addresses copied for each of them",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/smime/mime.py",
+   "old": "                    out.append((kind, m.group(m.lastindex or 0)))\n",
+   "new": "                    out = [*out, (kind, m.group(m.lastindex or 0))]\n"
+  },
+  {
+   "label": "RP-31 the parentheses of a comment counted anew at each",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/smime/mime.py",
+   "old": "        open_ += {\"(\": 1, \")\": -1}.get(m.group(), 0)\n",
+   "new": "        open_ = text.count(\"(\", at, m.end()) - text.count(\")\", at, m.end())\n"
+  },
+  {
+   "label": "RP-32 a quoted string read again at each quotation mark in it",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/smime/mime.py",
+   "old": "_ADDRESS_QUOTED = re.compile(r'\"((?:[^\"\\\\]++|\\\\.)*+)\"')\n",
+   "new": "class _ADDRESS_QUOTED:\n    whole = re.compile(r'\"((?:[^\"\\\\]++|\\\\.)*+)\"')\n\n    @classmethod\n    def match(cls, text, at):\n        marks = (m.end() for m in re.finditer('\"', text) if m.start() > at) if text[at] == '\"' else ()\n        return next(filter(None, (cls.whole.fullmatch(text, at, end) for end in marks)), None)\n"
+  },
+  {
+   "label": "RP-33 the recipients of an envelope copied for each of them",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/cms/recipients.py",
+   "old": "        kind = _KIND_OF_TAG.get((child.tag.cls, child.tag.number))\n",
+   "new": "        kind = _KIND_OF_TAG.get((child.tag.cls, child.tag.number))\n        node = dataclasses.replace(node, children=[dataclasses.replace(c) for c in node.children])\n"
+  },
+  {
+   "label": "RP-34 the order of the attributes looked at anew for each of them",
+   "expects": "test_sixteen_times_the_parts_are_not_the_square_of_the_work",
+   "path": "bcir/cms/signed.py",
+   "old": "        if key in out:\n            raise CmsError(\"attributes\", f\"the attribute",
+   "new": "        encode_tlv(decode_one(der))\n        if key in out:\n            raise CmsError(\"attributes\", f\"the attribute"
   }
  ]
 }

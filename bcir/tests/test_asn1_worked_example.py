@@ -2,8 +2,8 @@
 
 The standards end with such an example. This one is BCIR's own: a voyage, with tags of two classes and of both kinds, a SET
 whose components are not written in the order of their tags, an OPTIONAL one, a DEFAULT, named bits, sizes, an alphabet, a
-CHOICE and an addition behind an extension marker. The octets of DER, of both variants of CANONICAL-PER and the value of the
-JSON text are also those of Erlang/OTP's compiler (`asn1ct` 5.0.21), which shares no code with BCIR.
+CHOICE and an addition behind an extension marker. The octets of DER and of both variants of CANONICAL-PER are also those of
+Erlang/OTP's compiler (`asn1ct` 5.0.21), which shares no code with BCIR, and so are the members that it has for a writer of JSON.
 """
 
 from __future__ import annotations

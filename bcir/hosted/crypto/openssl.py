@@ -110,6 +110,9 @@ class OpenSSL(Provider):
             "hkdf-sha256",
             "hkdf-sha384",
             "hkdf-sha512",
+            "x963-kdf-sha256",
+            "x963-kdf-sha384",
+            "x963-kdf-sha512",
             "aes-128-gcm",
             "aes-192-gcm",
             "aes-256-gcm",
@@ -135,6 +138,7 @@ class OpenSSL(Provider):
             "rsa-oaep-sha256",
             "rsa-oaep-sha384",
             "rsa-oaep-sha512",
+            "rsaes-pkcs1",
         }
         names |= {name for name, cls in _MLKEM.items() if cls is not None}
         names |= {name for name, (cls, _) in _MLDSA.items() if cls is not None}
@@ -158,9 +162,15 @@ class OpenSSL(Provider):
     def _seal(self, alg, key, nonce, aad, plaintext) -> bytes:
         return self._cipher(alg, key).encrypt(nonce, plaintext, aad)
 
-    def _open(self, alg, key, nonce, aad, sealed) -> bytes:
+    def _open(self, alg, key, nonce, aad, sealed, tag_size) -> bytes:
         try:
-            return self._cipher(alg, key).decrypt(nonce, sealed, aad)
+            if tag_size == 16:
+                return self._cipher(alg, key).decrypt(nonce, sealed, aad)
+            gcm = modes.GCM(nonce, sealed[-tag_size:], min_tag_length=tag_size)
+            dec = Cipher(algorithms.AES(key), gcm).decryptor()
+            dec.authenticate_additional_data(aad)
+            out = dec.update(sealed[:-tag_size])
+            return out + dec.finalize()  # and no octet of it is given where the tag fails
         except InvalidTag:
             raise CryptoError("auth-failed", "the AEAD tag does not verify") from None
 
@@ -193,7 +203,9 @@ class OpenSSL(Provider):
         except keywrap.InvalidUnwrap:
             raise CryptoError("auth-failed", "the key wrap's integrity check fails") from None
 
-    def _oaep(self, alg, label):
+    def _encryption_padding(self, alg, label):
+        if alg.padding == "pkcs1":
+            return padding.PKCS1v15()
         return padding.OAEP(
             mgf=padding.MGF1(_HASHES[alg.digest]()),
             algorithm=_HASHES[alg.digest](),
@@ -202,13 +214,15 @@ class OpenSSL(Provider):
 
     def _rsa_encrypt(self, alg, public, message, label) -> bytes:
         key = rsa.RSAPublicNumbers(public.e, public.n).public_key()
-        return key.encrypt(message, self._oaep(alg, label))
+        return key.encrypt(message, self._encryption_padding(alg, label))
 
     def _rsa_decrypt(self, alg, private, ciphertext, label) -> bytes:
         try:
-            return self._rsa_private(private).decrypt(ciphertext, self._oaep(alg, label))
+            return self._rsa_private(private).decrypt(
+                ciphertext, self._encryption_padding(alg, label)
+            )
         except ValueError:
-            raise CryptoError("auth-failed", "the RSAES-OAEP decryption fails") from None
+            raise CryptoError("auth-failed", "the RSA decryption fails") from None
 
     def _x25519(self, alg, private, public) -> bytes:
         key = x25519.X25519PrivateKey.from_private_bytes(private)

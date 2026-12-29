@@ -22,6 +22,10 @@ from bcir.frontends.asn1 import Asn1SemanticError, compile_module
 from bcir.frontends.csn1 import notation as csn1
 from bcir.net import http
 from bcir.pkix import pem
+from bcir.cms import enveloped, signed
+from bcir.cms.signed import CmsError
+from bcir.crypto.policy import ALGORITHMS
+from bcir.crypto.provider import Provider
 from bcir.smime import mime
 from bcir.tests.test_abnf_qualify import _framer
 
@@ -116,6 +120,66 @@ def _of_rules(form: str):
 
 def _abnf(text):
     return abnf.compile_grammar(text, "r0")
+
+
+_PARTS = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+
+
+def _tlv(tag: int, *parts: bytes) -> bytes:
+    body = b"".join(parts)
+    size = len(body).to_bytes(4, "big").lstrip(b"\0")
+    return bytes((tag, len(body)) if len(body) < 128 else (tag, 0x80 | len(size), *size)) + body
+
+
+def _cms(kind: int, *data: bytes) -> bytes:
+    """A ContentInfo of id-data's arc and `kind`, which holds a SEQUENCE of these parts."""
+    arc = bytes.fromhex("2a864886f70d0107") + bytes((kind,))
+    return _tlv(0x30, _tlv(6, arc), _tlv(0xA0, _tlv(0x30, *data)))
+
+
+class _Names(Provider):
+    """A backend that names every algorithm, and has none: nothing is asked of it here."""
+
+    def algorithms(self):
+        return frozenset(ALGORITHMS)
+
+
+def _envelope(names: list) -> bytes:
+    """An EnvelopedData for the holder of each of the keys: one KEKRecipientInfo each."""
+    wrap, cbc = (
+        bytes.fromhex("300b0609608648016503040105"),
+        bytes.fromhex("06096086480165030401 02"),
+    )
+    infos = [
+        _tlv(0xA2, b"\2\1\4", _tlv(0x30, _tlv(4, name)), wrap, _tlv(4, bytes(24))) for name in names
+    ]
+    cipher = _tlv(0x30, cbc, _tlv(4, bytes(16)))
+    data = _tlv(6, bytes.fromhex("2a864886f70d010701"))
+    content = _tlv(0x30, data, cipher, _tlv(0x80, bytes(16)))
+    return _cms(3, b"\2\1\2", _tlv(0x31, *infos), content)
+
+
+def _signed_with_attributes(n: int) -> bytes:
+    data, sha512 = _tlv(6, bytes.fromhex("2a864886f70d010701")), "300b0609608648016503040203"
+    told = [_tlv(0x30, _tlv(6, bytes.fromhex("2a864886f70d010903")), _tlv(0x31, data))]
+    told.append(_tlv(0x30, _tlv(6, bytes.fromhex("2a864886f70d010904")), _tlv(0x31, _tlv(4, b"x"))))
+    told += [_tlv(0x30, _tlv(6, bytes((42, 129, k))), _tlv(0x31, b"\5\0")) for k in range(n % 128)]
+    told += [
+        _tlv(0x30, _tlv(6, bytes((42, 130 + (k >> 7), k & 127))), _tlv(0x31, b"\5\0"))
+        for k in range(n - n % 128)
+    ]
+    name = _tlv(0x30, _tlv(0x31, _tlv(0x30, b"\6\3\x55\4\3", _tlv(12, b"a"))))
+    algorithm = bytes.fromhex(sha512)
+    signer = _tlv(
+        0x30,
+        b"\2\1\1",
+        _tlv(0x30, name, b"\2\1\7"),
+        algorithm,
+        _tlv(0xA0, *sorted(told)),
+        bytes.fromhex("300506032b6570"),
+        _tlv(4, bytes(64)),
+    )
+    return _cms(2, b"\2\1\1", _tlv(0x31, algorithm), _tlv(0x30, data), _tlv(0x31, signer))
 
 
 #: (what the message is, the parts of the small one, the message of n parts, what reads it)
@@ -276,32 +340,76 @@ _READERS = (
         ),
         lambda given: document.from_json(*given),
     ),
+    (
+        "an entity of many parts",
+        250,
+        lambda n: _PARTS + b"--b\r\n\r\none\ntwo\n\r\n" * n + b"--b--\r\n",
+        mime.parse,
+    ),
+    (
+        "a part of many lines that end in LF alone",
+        1500,
+        lambda n: _PARTS + b"--b\r\n\r\n" + b"-\n" * n + b"--b--\r\n",
+        mime.parse,
+    ),
+    ("a field of many addresses", 250, lambda n: "a (c) <a@b>, " * n, mime.mailboxes),
+    ("comments in one another", 1500, lambda n: "(" * n + ")" * n + "a@b", mime.mailboxes),
+    ("a quoted name of many escapes", 1500, lambda n: '"' + '\\"' * n + '" <a@b>', mime.mailboxes),
+    (
+        "an envelope for many recipients who are others",
+        40,
+        lambda n: _envelope([bytes((k >> 8, k & 255)) for k in range(n)]),
+        _refused(
+            CmsError,
+            lambda m: enveloped.open_message(m, enveloped.Kek(b"k", b""), [_Names()]),
+            "recipient",
+        ),
+    ),
+    ("a signer with many attributes", 40, _signed_with_attributes, signed.read_signed),
     ("an object identifier of many arcs", 5000, lambda n: (2, *range(_ARC, _ARC + n)), encode_oid),
     ("its octets", 4000, lambda n: encode_oid((2, *range(n))), decode_oid),
 )
 
 
-def _cost(read, message) -> float:
-    """The least processor time of three readings of `message`."""
+def _clock(processor=time.process_time):
+    """`processor`, where it is seen to go in steps of less than a tenth of a millisecond, and else the time of day.
+    Windows counts a process's time in steps of 15.6 ms, whatever `time.get_clock_info` says of it: a short message is
+    read in none of them, and a long one in one."""
+    for _ in range(3):  # a step may be long once, where the machine did other work
+        began = now = processor()
+        while now == began:
+            now = processor()
+        if now - began < 1e-4:
+            return processor
+    return time.perf_counter
+
+
+def _cost(clock, read, message) -> float:
+    """The least time of three readings of `message`."""
     best = float("inf")
     for _ in range(3):
-        began = time.process_time()
+        began = clock()
         read(message)
-        best = min(best, time.process_time() - began)
+        best = min(best, clock() - began)
     return best
 
 
 def test_sixteen_times_the_parts_are_not_the_square_of_the_work():
-    over = []
+    clock, over = _clock(), []
     for what, parts, make, read in _READERS:
         small, large = make(parts), make(16 * parts)
         for _ in range(3):  # a machine that does other work may say more once, and not three times
-            ratio = _cost(read, large) / max(_cost(read, small), 1e-5)
+            ratio = _cost(clock, read, large) / max(_cost(clock, read, small), 1e-5)
             if ratio < 64:
                 break
         else:
             over.append(f"{what}: {ratio:.0f} times the work")
     assert not over, over
+
+
+def test_a_clock_that_goes_in_long_steps_measures_nothing_here():
+    coarse, fine = (lambda: time.perf_counter() // 0.015625 * 0.015625), time.perf_counter
+    assert _clock(coarse) is time.perf_counter and _clock(lambda: fine()) is not time.perf_counter
 
 
 def test_each_message_is_read_as_it_was():
@@ -315,6 +423,11 @@ def test_each_message_is_read_as_it_was():
     for value in (b"y" * 8000, b"1," * 3000 + b"1", b"y z" * 2000):
         assert _request(_HEAD % value).headers[-1][1] == value
     assert _framed(_CHUNKED % (b"y" * 8000)).content == b"hello"
+    entity = mime.parse(_PARTS + b"--b\r\n\r\none\ntwo\n\r\n" * 300 + b"--b--\r\n")
+    assert [part.body for part in mime.parts(entity)] == [b"one\r\ntwo\r\n"] * 300
+    assert mime.mailboxes("a (c) <a@b>, " * 300) == ["a@b"] * 300
+    assert mime.mailboxes("(" * 3000 + ")" * 3000 + '"' + '\\"' * 3000 + '" <a@b>') == ["a@b"]
+    assert len(signed.read_signed(_signed_with_attributes(300)).signers[0].attributes) == 302
     pool = _of_proto(_PROTO % f'optional string a = 1 [default = "{_ESCAPES * 300}"];')
     assert pool.message("M").fields[1].default == "AA\nA" * 300
     schema, kind, items = _of_an_enumeration(300)

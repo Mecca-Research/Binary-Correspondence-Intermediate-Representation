@@ -21,7 +21,11 @@
   "bcir.tests.test_crypto:test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
   "bcir.tests.test_crypto:test_the_registry_names_each_algorithm_once_with_its_kind_oid_and_standard",
   "bcir.tests.test_crypto:test_the_vector_verdicts_fail_closed",
-  "bcir.tests.test_crypto:test_wycheproof_and_acvp_documents_read_into_cases_that_run"
+  "bcir.tests.test_crypto:test_wycheproof_and_acvp_documents_read_into_cases_that_run",
+  "bcir.tests.test_crypto:test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+  "bcir.tests.test_crypto:test_the_hosted_provider_opens_the_messages_of_others",
+  "bcir.tests.test_crypto:test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+  "bcir.tests.test_crypto:test_a_key_pair_for_one_use_is_drawn_until_it_is_one"
  ],
  "faults": [
   {
@@ -145,8 +149,8 @@
   },
   {
    "label": "CF-18 a sealed text shorter than its tag passed to the backend",
-   "old": "if len(sealed) < self.policy.aead_tag_size:",
-   "new": "if False:",
+   "old": "        if len(sealed) < tag_size:\n",
+   "new": "        if False:\n",
    "expects": "test_the_contract_fails_closed_around_any_backend",
    "path": "bcir/crypto/provider.py"
   },
@@ -159,8 +163,8 @@
   },
   {
    "label": "CF-20 HKDF past 255 blocks",
-   "old": "        alg = self._enter(name, \"kdf\", ikm, salt, info)\n        size = DIGEST_SIZE[alg.digest]\n        if not 0 < length <= 255 * size:",
-   "new": "        alg = self._enter(name, \"kdf\", ikm, salt, info)\n        size = DIGEST_SIZE[alg.digest]\n        if not 0 < length:",
+   "old": "        alg = self._kdf(name, \"hkdf\", ikm, salt, info)\n        size = DIGEST_SIZE[alg.digest]\n        if not 0 < length <= 255 * size:\n",
+   "new": "        alg = self._kdf(name, \"hkdf\", ikm, salt, info)\n        size = DIGEST_SIZE[alg.digest]\n        if not 0 < length:\n",
    "expects": "test_the_contract_fails_closed_around_any_backend",
    "path": "bcir/crypto/provider.py"
   },
@@ -270,8 +274,8 @@
    "path": "bcir/hosted/crypto/openssl.py"
   },
   {
-   "label": "CF-36 an OAEP message past its bound sent on",
-   "old": "        if len(message) > k - 2 * DIGEST_SIZE[alg.digest] - 2:\n",
+   "label": "CF-36 an RSA message past its bound sent on",
+   "old": "        if len(message) > most:\n",
    "new": "        if False:\n",
    "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
    "path": "bcir/crypto/provider.py"
@@ -331,6 +335,251 @@
    "new": "        out, block, counter = b\"\", b\"\", 0\n",
    "expects": "test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
    "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-45 a key derived by a function of another family",
+   "old": "        if not name.startswith(family):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-46 the X9.63 function's counter starting at zero",
+   "old": "out, counter = b\"\", 1\n        while len(out) < length:\n            out += self._digest(",
+   "new": "out, counter = b\"\", 0\n        while len(out) < length:\n            out += self._digest(",
+   "expects": "test_every_available_provider_gives_the_standards_known_answers",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-47 the X9.63 function's counter behind its information",
+   "old": "secret + counter.to_bytes(4, \"big\") + info",
+   "new": "secret + info + counter.to_bytes(4, \"big\")",
+   "expects": "test_every_available_provider_gives_the_standards_known_answers",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-48 the X9.63 function past its bound",
+   "old": "        if not 0 < length <= 255 * size:  # its own bound",
+   "new": "        if not 0 < length:  # its own bound",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-49 RSAES-PKCS1-v1_5 allowed where no policy names it",
+   "old": "allowed: frozenset[str] = frozenset(ALGORITHMS) - LEGACY",
+   "new": "allowed: frozenset[str] = frozenset(ALGORITHMS)",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-50 a tag of ChaCha20-Poly1305 cut short admitted",
+   "old": "least = self.aead_min_tag_size if alg.name.endswith(\"-gcm\") else self.aead_tag_size",
+   "new": "least = self.aead_min_tag_size",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-51 a tag of any length admitted",
+   "old": "        if not least <= tag_size <= self.aead_tag_size:\n",
+   "new": "        if not tag_size <= self.aead_tag_size:\n",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-52 a tag longer than there is admitted",
+   "old": "        if not least <= tag_size <= self.aead_tag_size:\n",
+   "new": "        if not least <= tag_size:\n",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-53 a tag of eight octets admitted",
+   "old": "aead_min_tag_size: int = 12",
+   "new": "aead_min_tag_size: int = 8",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-54 RSAES-PKCS1-v1_5 opened so that its failure tells",
+   "old": "        if alg.padding == \"pkcs1\":  # whether it fails",
+   "new": "        if False:  # whether it fails",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-55 RSAES-OAEP unwrapped without a word on its failure",
+   "old": "        if alg.padding != \"pkcs1\":\n",
+   "new": "        if False:\n",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-56 a key of any size asked for",
+   "old": "        if not 0 < size <= k - 11:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-57 a ciphertext of another length than the modulus tells of itself",
+   "old": "        if len(ciphertext) != k:\n            return other\n",
+   "new": "        if len(ciphertext) != k:\n            raise CryptoError(\"auth-failed\", \"a ciphertext is as long as the modulus\")\n",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-58 a key that does not open tells of itself",
+   "old": "            if exc.code != \"auth-failed\":\n                raise\n            return other\n",
+   "new": "            raise\n",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-59 a backend's own failure hidden in a random key",
+   "old": "            if exc.code != \"auth-failed\":\n                raise\n            return other\n",
+   "new": "            return other\n",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-60 a key of another size than asked for given",
+   "old": "        return found if len(found) == size else other\n",
+   "new": "        return found\n",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-61 the key in place of one that does not open is not random",
+   "old": "        other = self._sized(random(size), size, \"the random source\")\n",
+   "new": "        other = bytes(size)\n",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-62 a short key from the random source taken",
+   "old": "other = self._sized(random(size), size, \"the random source\")",
+   "new": "other = random(size)",
+   "expects": "test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-63 a message of RSAES-PKCS1-v1_5 as long as the modulus sent on",
+   "old": "most = k - 11 if alg.padding == \"pkcs1\"",
+   "new": "most = k if alg.padding == \"pkcs1\"",
+   "expects": "test_the_hosted_provider_opens_the_messages_of_others",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-64 a label with RSAES-PKCS1-v1_5 dropped",
+   "old": "        if label and alg.padding == \"pkcs1\":\n",
+   "new": "        if False:\n",
+   "expects": "test_the_hosted_provider_opens_the_messages_of_others",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-65 a scalar outside the curve's order taken for a key",
+   "old": "            if 0 < int.from_bytes(private, \"big\") < order:\n",
+   "new": "            if True:\n",
+   "expects": "test_a_key_pair_for_one_use_is_drawn_until_it_is_one",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-66 the scalar zero taken for a key",
+   "old": "            if 0 < int.from_bytes(private, \"big\") < order:\n",
+   "new": "            if int.from_bytes(private, \"big\") < order:\n",
+   "expects": "test_a_key_pair_for_one_use_is_drawn_until_it_is_one",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-67 a random source that gives no scalar asked a second time only",
+   "old": "        for _ in range(64):\n",
+   "new": "        for _ in range(2):\n",
+   "expects": "test_a_key_pair_for_one_use_is_drawn_until_it_is_one",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-68 the tag's length left out by the provider",
+   "old": "bytes(key), bytes(nonce), bytes(aad), bytes(sealed), tag_size\n",
+   "new": "bytes(key), bytes(nonce), bytes(aad), bytes(sealed), 16\n",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-69 the additional data left out where a tag is cut short",
+   "old": "            dec.authenticate_additional_data(aad)\n",
+   "new": "",
+   "expects": "test_the_hosted_provider_opens_the_messages_of_others",
+   "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-70 the padding of OAEP for RSAES-PKCS1-v1_5",
+   "old": "        if alg.padding == \"pkcs1\":\n            return padding.PKCS1v15()\n",
+   "new": "",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-71 a cut tag's failure left untranslated",
+   "old": "        except InvalidTag:\n            raise CryptoError(\"auth-failed\", \"the AEAD tag does not verify\") from None\n",
+   "new": "        except InvalidTag:\n            raise\n",
+   "expects": "test_every_available_provider_gives_the_standards_known_answers",
+   "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-72 a vector's tag of 96 bits out of the contract",
+   "old": "None if bits in range(96, 129, 8)",
+   "new": "None if bits == 128",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-73 a vector's tag under 96 bits run",
+   "old": "None if bits in range(96, 129, 8)",
+   "new": "None if bits in range(32, 129, 8)",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-74 a key that is no key passes where the random one is not given",
+   "old": "                    return found != drawn\n",
+   "new": "                    return False\n",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-75 a refusal of a wrong RSAES-PKCS1-v1_5 key passes",
+   "old": "                    except CryptoError:\n                        return True\n                    return found != drawn\n",
+   "new": "                    except CryptoError:\n                        return False\n                    return found != drawn\n",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-76 the X9.63 vectors not read",
+   "old": "elif algorithm == \"kdf-components\" and mode == \"ansix9.63\":",
+   "new": "elif False:",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-77 a tag cut short not run on the files of AES-GCM",
+   "old": "if tag_size == 16 and alg.endswith(\"-gcm\"):",
+   "new": "if False:",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-78 a message with the text of a cut tag's own length",
+   "old": "        return self._sized(out, len(sealed) - tag_size, name)\n",
+   "new": "        return self._sized(out, len(sealed) - self.policy.aead_tag_size, name)\n",
+   "expects": "test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-79 a random source of a policy that names an algorithm of others forgotten by the digest",
+   "old": "aead_tag_size: int = 16\n    aead_min_tag_size: int = 12\n",
+   "new": "aead_tag_size: int = 16\n    aead_min_tag_size: int = 16\n",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
   }
  ]
 }

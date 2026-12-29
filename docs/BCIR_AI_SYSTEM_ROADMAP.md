@@ -113,7 +113,9 @@ tests logical UTF-8 ranges and access denials across nine bindings.
 across ten bindings. [Devanagari](../training/tools/slm/UC9_DEVANAGARI.md)
 checks conjuncts and logical source bytes across eleven bindings.
 [Bengali](../training/tools/slm/UC9_BENGALI.md) checks two-part vowel signs,
-conjuncts and cited spans across twelve bindings. Gurmukhi comes next.
+conjuncts and cited spans across twelve bindings. [Gurmukhi](../training/tools/slm/UC9_GURMUKHI.md)
+tests virama, addak and Punjabi notice updates across thirteen bindings.
+Gujarati comes next.
 Cross-service epoch binding
 remains open for AIS-1.
 

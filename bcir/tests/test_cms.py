@@ -8,25 +8,38 @@ run both ways in `tools/cms/interop.py` (the CI job `cms-interop`).
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import importlib.util
+import itertools
 import os
+import random
+import tracemalloc
 import types
 
 from bcir.asn1.codec import Strictness
 from bcir.asn1.schema import Later
 from bcir.asn1.tags import Tag, TagClass
 from bcir.asn1.tlv import Tlv, decode_one, encode_tlv
-from bcir.cms import enveloped, keys, modules, signed
+from bcir.cms import compressed, enveloped, keys, modules, signed
 from bcir.cms.signed import CmsError
 from bcir.crypto.intree import InTreePython
+from bcir.crypto.policy import ALGORITHMS
+from bcir.crypto.provider import Provider
 from bcir.pkix import x509
-from bcir.tests.test_pkix import _ext, _oid, make
+from bcir.tests import cms_vectors as vectors
+from bcir.tests.test_pkix import NOW, _crl, _ext, _oid, chain, make
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 _PYCA = importlib.util.find_spec("cryptography") is not None
 PROVIDERS = [InTreePython()]
 CONTENT = b"a message signed by its author\n"
+
+
+def _tlv(tag: int, *parts: bytes) -> bytes:
+    """A TLV of less than 256 octets of contents."""
+    body = b"".join(parts)
+    return bytes((tag, len(body)) if len(body) < 128 else (tag, 0x81, len(body))) + body
 
 
 def _signer(seed: str = "signer"):
@@ -184,7 +197,7 @@ def test_a_signer_is_found_by_either_identifier_among_many_certificates():
     assert _verdict(by(cert.subject_key_id, 1)) == "syntax"
 
     def named(issuer, serial):
-        sid = {"issuer": signed._name_value(issuer), "serialNumber": serial}
+        sid = {"issuer": signed.issuer_and_serial(issuer)[1]["issuer"], "serialNumber": serial}
         return _changed(der, lambda data: data["signerInfos"][0]["sid"][1].update(sid))
 
     assert _verdict(named(others[0], 7)) == "signature"  # another issuer's certificate
@@ -219,6 +232,460 @@ def test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers():
         raise AssertionError("257 signers read")
 
 
+def _resigned(der: bytes, sk, change, name="ed25519", provider=PROVIDERS[0], digest=None) -> bytes:
+    """The message with its one signer's attributes as `change` leaves the list, signed again with the key; with `digest`,
+    the signer's digest algorithm is that one."""
+
+    def signer(data):
+        info = data["signerInfos"][0]
+        attributes = list(info["signedAttrs"])
+        change(attributes)
+        if digest is not None:
+            info["digestAlgorithm"] = {"algorithm": signed.oid_of(signed.DIGEST_OIDS[digest])}
+            data["digestAlgorithms"] = [info["digestAlgorithm"]]
+        body = signed.encode(modules.CMS, "SignedAttributes", attributes)
+        info["signedAttrs"] = modules.type_(modules.CMS, "SignedAttributes").decode(
+            decode_one(body), strictness=Strictness.DER
+        )
+        info["signature"] = provider.sign(name, sk, body)
+
+    return _changed(der, signer)
+
+
+def _attribute(kind: str, *values: bytes) -> dict:
+    return {"attrType": signed.oid_of(kind), "attrValues": list(values)}
+
+
+def test_every_certificate_that_a_signer_may_mean_is_tried():
+    """RFC 8551 §2.6: key identifiers need not be unique, so the signature is refused only when none of the certificates
+    under the signer's verifies it; of those that share one, 16 are tried."""
+    _, sk = _signer()
+    shared = {"ski": False, "extensions": [_ext("2.5.29.14", False, "KeyIdentifier", b"shared")]}
+    under = lambda seed, **kw: x509.read_certificate(  # noqa: E731
+        make(seed, seed, seed, seed, ku="110000000", **shared, **kw)
+    )
+    cert, others = under("signer"), [under(f"other {i}") for i in range(16)]
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+
+    def by_key(data):
+        data.pop("certificates")
+        sid = ("subjectKeyIdentifier", b"shared")
+        data["signerInfos"][0] |= {"version": 3, "sid": sid}
+
+    message, verified = _changed(der, by_key), []
+    provider = InTreePython()
+    plain = provider.verify
+    provider.verify = lambda *args, **kw: verified.append(args[1]) or plain(*args, **kw)
+    for count, told in ((0, "ok"), (3, "ok"), (15, "ok"), (16, "signature")):
+        verified.clear()
+        result = signed.verify(message, [provider], certificates=[*others[:count], cert])
+        assert result.signers[0].code == told and len(verified) == min(count + 1, 16), count
+        assert (result.signers[0].certificate == cert) is (told == "ok")
+    # each certificate once, however often it is given; and the first that verifies is the last that is asked
+    verified.clear()
+    assert signed.verify(message, [provider], certificates=[*others[:2] * 9, cert]).verified
+    assert len(verified) == 3
+    verified.clear()
+    assert signed.verify(message, [provider], certificates=[cert, *others]).verified
+    assert len(verified) == 1
+    # of several that fail, the one that came farthest says why
+    other_use = x509.read_certificate(make("use", "use", "use", "use", ku="000000100", **shared))
+    for order in ([other_use, others[0]], [others[0], other_use]):
+        assert _verdict(message, certificates=order) == "signature"
+    assert _verdict(message, certificates=[other_use]) == "usage"
+
+
+def test_a_signing_certificate_attribute_says_which_certificate_it_is():
+    """RFC 5035 §5.4, RFC 2634: the first entry has the hash of the signer's certificate, in SHA-1 or the one that it names,
+    SHA-256 unless it does. A certificate with the same names, number and key is still another one."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    twin = x509.read_certificate(make("signer", "signer", "signer", "signer", ku="100000000"))
+    assert twin.serial == cert.serial and twin.key == cert.key and twin.der != cert.der
+
+    def one(digest: str, of=cert, named: str | None = None) -> dict:
+        entry = {"certHash": hashlib.new(digest, of.der).digest()}
+        if named is not None:
+            entry["hashAlgorithm"] = {"algorithm": signed.oid_of(named)}
+        return entry
+
+    def with_(*entries, kind=signed.SIGNING_CERTIFICATE_V2, name="SigningCertificateV2") -> bytes:
+        value = signed.encode(modules.ESS, name, {"certs": list(entries)})
+        return _resigned(der, sk, lambda attributes: attributes.append(_attribute(kind, value)))
+
+    v1 = {"kind": signed.SIGNING_CERTIFICATE, "name": "SigningCertificate"}
+    sha512, md5 = signed.DIGEST_OIDS["sha512"], "1.2.840.113549.2.5"
+    for told, message in (
+        ("ok", with_(one("sha256"))),
+        ("ok", with_(one("sha512", named=sha512))),
+        ("ok", with_(one("sha256"), one("sha256", of=twin))),  # the first is the signer's
+        ("ok", with_(one("sha1"), **v1)),
+        ("signature", with_(one("sha256", of=twin))),
+        ("signature", with_(one("sha256", of=twin), one("sha256"))),
+        ("signature", with_(one("sha512"))),  # which is said to be SHA-256
+        ("signature", with_(one("sha256"), **v1)),
+        ("signature", with_(one("sha1", of=twin), **v1)),
+        ("unsupported", with_(one("md5", named=md5))),
+        ("attributes", with_()),
+        ("attributes", with_(**v1)),
+    ):
+        assert _verdict(message) == told
+    # where both are there, each is held to
+    entries = {signed.SIGNING_CERTIFICATE: "sha1", signed.SIGNING_CERTIFICATE_V2: "sha256"}
+    names = {signed.SIGNING_CERTIFICATE: "SigningCertificate"}
+    for first, second in itertools.product((cert, twin), repeat=2):
+        both = [
+            _attribute(
+                kind,
+                signed.encode(
+                    modules.ESS,
+                    names.get(kind, "SigningCertificateV2"),
+                    {"certs": [one(entries[kind], of=of)]},
+                ),
+            )
+            for kind, of in zip(entries, (first, second), strict=True)
+        ]
+        message = _resigned(der, sk, lambda attributes, both=both: attributes.extend(both))
+        assert _verdict(message) == ("ok" if first == second == cert else "signature")
+    # of two certificates that fit the signer's identifier, and its signature, it says which one is meant
+    for of in (cert, twin):
+        for order in ([cert, twin], [twin, cert]):
+            result = signed.verify(with_(one("sha256", of=of)), PROVIDERS, certificates=order)
+            assert result.verified and result.signers[0].certificate == of
+
+
+def test_a_certificate_signs_where_its_key_is_for_signatures():
+    """RFC 8550 §4.4.2, §4.4.4: digitalSignature or nonRepudiation where there is a key usage, and the purpose asked for, or
+    any, where there is an extended one."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    bare = _changed(der, lambda data: data.pop("certificates"))
+    email, server = "1.3.6.1.5.5.7.3.4", "1.3.6.1.5.5.7.3.1"
+
+    def told(purpose=None, extended=(), **kw) -> str:
+        extensions = []
+        if extended:
+            kinds = [_oid(kind) for kind in extended]
+            extensions = [_ext("2.5.29.37", False, "ExtKeyUsageSyntax", kinds)]
+        other = make("signer", "signer", "signer", "signer", extensions=extensions, **kw)
+        return _verdict(bare, certificates=[x509.read_certificate(other)], purpose=purpose)
+
+    for usage, verdict in (
+        ("100000000", "ok"),  # digitalSignature
+        ("010000000", "ok"),  # nonRepudiation
+        ("", "ok"),  # no key usage: for both
+        ("000000100", "usage"),  # cRLSign
+    ):
+        assert told(ku=usage) == verdict, usage
+    assert told(ca=True) == "usage"  # keyCertSign and cRLSign
+    for extended, verdict in (
+        ((), "ok"),
+        ((email,), "ok"),
+        ((server, email), "ok"),
+        (("2.5.29.37.0",), "ok"),  # any
+        ((server,), "usage"),
+    ):
+        assert told(email, extended) == verdict, extended
+        assert told(None, extended) == "ok", extended
+    issuer = x509.read_certificate(make("signer", "signer", "signer", "signer", ca=True))
+    assert _code(signed.sign, CONTENT, issuer, sk, "ed25519", InTreePython()) == "usage"
+
+
+def test_a_signing_time_is_written_in_its_century():
+    """§11.3: a UTCTime, whose year has two digits, from 1950 to 2049, and a GeneralizedTime before and after."""
+    cert, sk = _signer()
+    for year, kind in ((1949, 0x18), (1950, 0x17), (1999, 0x17), (2049, 0x17), (2050, 0x18)):
+        zone = datetime.timezone(datetime.timedelta(hours=2))
+        for when in (
+            datetime.datetime(year, 2, 3, 4, 5, 6, tzinfo=datetime.UTC),
+            datetime.datetime(year, 2, 3, 6, 5, 6, tzinfo=zone),
+        ):
+            der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython(), signing_time=when)
+            signer = signed.verify(der, PROVIDERS).message.signers[0]
+            assert signer.signing_time == when, year
+            value = signer.attributes[signed.SIGNING_TIME][0]
+            text = f"{year if kind == 0x18 else year % 100:02}0203040506Z".encode()
+            assert value == bytes((kind, len(text))) + text, value
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    assert signed.read_signed(der).signers[0].signing_time is None
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython(), signing_time=NOW)
+    for tag, text in (
+        (0x17, b"2602030405Z"),
+        (0x17, b"260203040506"),
+        (0x17, b"260203040506+0200"),
+        (0x17, b"260230040506Z"),
+        (0x18, b"20260203040506.5Z"),
+        (0x18, b"202602030405Z"),
+        (0x04, b"260203040506Z"),
+    ):
+        info, _, signer = _signer_node(der)
+        for attribute in signer.children[3].children:
+            if attribute.children[0].content == bytes.fromhex("2a864886f70d010905"):
+                attribute.children[1].children = [decode_one(bytes((tag, len(text))) + text)]
+        told = "syntax" if tag == 0x04 else "attributes"  # an OCTET STRING is no Time at all
+        assert _verdict(encode_tlv(info)) == told, text
+
+
+def test_the_attributes_that_have_one_value_are_signed_and_have_one():
+    """§11.1 to §11.4, RFC 8551 §2.5: of contentType, messageDigest, signingTime and the like there is one value, and none
+    outside the signature; a countersignature is never signed; what anybody else defines may have any number."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    time, null = bytes.fromhex("170d3236303130313030303030305a"), b"\x05\x00"
+    one_value = {**signed._SIGNED_ALONE, signed.SIGNING_TIME: "signingTime"}
+    for kind in one_value:
+        if kind in (signed.CONTENT_TYPE, signed.MESSAGE_DIGEST):
+            more = lambda attributes, kind=kind: next(  # noqa: E731
+                a for a in attributes if signed.oid(a["attrType"]) == kind
+            )["attrValues"].append(null)
+        else:
+            more = lambda attributes, kind=kind: attributes.append(  # noqa: E731
+                _attribute(kind, time, null)
+            )
+        assert _verdict(_resigned(der, sk, more)) == "attributes", one_value[kind]
+        outside = lambda data, kind=kind: data["signerInfos"][0].update(  # noqa: E731
+            unsignedAttrs=[_attribute(kind, time)]
+        )
+        assert _verdict(_changed(der, outside)) == "attributes", one_value[kind]
+    counter = _attribute(signed.COUNTERSIGNATURE, null)
+    assert _verdict(_resigned(der, sk, lambda a: a.append(counter))) == "attributes"
+    free = _attribute("1.2.3.4", null, time)
+    assert _verdict(_resigned(der, sk, lambda a: a.append(free))) == "ok"
+    message = _changed(
+        der, lambda d: d["signerInfos"][0].update(unsignedAttrs=[counter, free, free])
+    )
+    result = signed.verify(message, PROVIDERS)
+    assert result.verified and result.message.signers[0].unsigned["1.2.3.4"] == [null, time] * 2
+    missing = lambda attributes: attributes.pop()  # noqa: E731
+    assert _verdict(_resigned(der, sk, missing)) == "attributes"  # contentType or messageDigest
+    bare = lambda data: data["signerInfos"][0].pop("signedAttrs")  # noqa: E731
+    assert (
+        _verdict(_changed(der, bare)) == "signature"
+    )  # over the content itself, which was not signed
+
+
+def test_a_message_brings_the_revocation_lists_of_its_signers():
+    """RFC 8550 §2.1, §4.1: a CRL of the message counts as one given; one that was in force when the message was made, and
+    is not now, says nothing; one that cannot be read, or of another kind, harms nobody."""
+    root, ica, leaf = chain(ku="110000000")
+    der = signed.sign(
+        CONTENT,
+        leaf,
+        hashlib.sha256(b"leaf").digest(),
+        "ed25519",
+        InTreePython(),
+        extra_certificates=[ica],
+    )
+
+    def told(*crls, raw=(), **kw) -> str:
+        def change(data):
+            body = [signed._pkix_value("CertificateList", crl.der) for crl in crls]
+            data["crls"] = [("crl", crl) for crl in body]
+
+        message = _changed(der, change) if crls else der
+        if raw:
+            info, sd, _ = _signer_node(message)
+            held = next(
+                c for c in sd.children if (c.tag.cls, c.tag.number) == (TagClass.CONTEXT, 1)
+            )
+            held.children += [decode_one(bytes.fromhex(r)) for r in raw]
+            message = encode_tlv(info)
+        kw = {"anchors": [root], "when": NOW, **kw}
+        result = signed.verify(message, PROVIDERS, **kw).signers[0]
+        return result.path.code if result.code == "path" else result.code
+
+    clean = (_crl("root", "root"), _crl("ica", "ica"))
+    revoked = _crl("ica", "ica", revoked=[7])
+    day = datetime.timedelta(days=1)
+    old = _crl("ica", "ica", revoked=[7], this=NOW - 3 * day, next_=NOW - 2 * day)
+    coming = _crl("ica", "ica", revoked=[7], this=NOW + day, next_=NOW + 2 * day)
+    assert told() == told(*clean) == told(*clean, revocation="required") == "ok"
+    assert told(revocation="required") == "revocation-unknown"
+    assert told(revoked) == told(clean[0], revoked, revocation="required") == "revoked"
+    assert told(crls=(revoked,)) == "revoked"
+    assert told(revoked, revocation="none") == "ok"
+    for useless in (old, coming):
+        assert told(useless) == "ok", useless.this_update
+        assert told(clean[0], useless, revocation="required") == "revocation-unknown"
+    # no CRL at all, one of another kind ([1]), and one of a version yet to come
+    assert told(*clean, raw=("3000", "a1020500", "300530030201 09".replace(" ", ""))) == "ok"
+
+
+def test_a_message_may_hold_certificates_and_lists_alone():
+    """§5.2, RFC 8551 §3.8: such a SignedData has no signer and no content, and verifies nothing."""
+    root, ica, leaf = chain()
+    crl = _crl("ica", "ica", revoked=[9])
+    der = signed.certificates_only([leaf, ica, root], crls=[crl])
+    result = signed.verify(der, PROVIDERS)
+    assert not result.verified and result.signers == [] and result.message.content is None
+    assert {c.der for c in result.message.certificates} == {root.der, ica.der, leaf.der}
+    assert result.message.crls == [crl.der] and result.message.certificate_problems == []
+    assert signed.read_signed(signed.certificates_only([], crls=[crl])).crls == [crl.der]
+    assert signed.read_signed(signed.certificates_only([leaf])).crls == []
+    assert _code(signed.certificates_only, []) == "syntax"
+    content = lambda data: data["encapContentInfo"].update(eContent=b"signed by nobody")  # noqa: E731
+    assert _code(signed.read_signed, _changed(der, content)) == "syntax"
+    kind = lambda data: data["encapContentInfo"].update(eContentType=signed.oid_of("1.2.3"))  # noqa: E731
+    assert _code(signed.read_signed, _changed(der, kind)) == "syntax"
+
+
+def test_what_a_message_has_beside_its_signers_certificate_harms_nobody():
+    """§10.2.2, RFC 8550 §2.2.1: certificates of PKCS #6, attribute certificates and those of another kind are passed over;
+    an X.509 certificate that cannot be read is reported and passed over."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+
+    def beside(*others: str):
+        info, sd, _ = _signer_node(der)
+        held = next(c for c in sd.children if (c.tag.cls, c.tag.number) == (TagClass.CONTEXT, 0))
+        held.children = [decode_one(bytes.fromhex(o)) for o in others] + held.children
+        return signed.verify(encode_tlv(info), PROVIDERS)
+
+    result = beside("a0020500", "a1020500", "a2023000", "a30406022a03", "a7020500")
+    assert result.verified and result.message.certificate_problems == []
+    result = beside("3000", "3003020101")
+    assert result.verified and len(result.message.certificate_problems) == 2
+    assert [c.der for c in result.message.certificates] == [cert.der]
+
+
+def test_the_versions_of_the_syntax_are_held():
+    """§5.1, §5.3: a SignedData of version 1, 3, 4 or 5; a SignerInfo in a version yet to come is that signer's alone, and
+    one that has no version is none."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    for version in range(7):
+        told = "ok" if version in (1, 3, 4, 5) else "unsupported"
+        message = _changed(der, lambda data, v=version: data.update(version=v))
+        assert _code(signed.verify, message, PROVIDERS) == told, version
+    info, sd, _ = _signer_node(der)
+    ours = sd.children[-1].children
+    for other, told in (("3003020104", "unsupported"), ("300602010204012a", "unsupported")):
+        sd.children[-1].children = [decode_one(bytes.fromhex(other)), *ours]
+        result = signed.verify(encode_tlv(info), PROVIDERS)
+        assert [s.code for s in result.signers] == [told, "ok"] and not result.verified
+    for broken in ("3000", "3003020101", "30020500"):
+        sd.children[-1].children = [decode_one(bytes.fromhex(broken)), *ours]
+        assert _code(signed.read_signed, encode_tlv(info)) == "syntax", broken
+
+
+def test_only_cms_errors_leave_the_readers():
+    """Whatever octets a message has, what is wrong with it is told in a `CmsError`: not in the certificate reader's words,
+    nor in those of ASN.1 for what stands inside an open type."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython(), signing_time=NOW)
+    info, sd, signer = _signer_node(der)
+    signer.children[1].children[0].children[0].children = []  # an issuer with an empty RDN
+    assert _code(signed.read_signed, encode_tlv(info)) == "syntax"
+    # a value of an attribute in BER: an INTEGER with a length of two octets
+    info, sd, signer = _signer_node(der)
+    attributes = signer.children[3].children
+    attributes.append(decode_one(bytes.fromhex("300b06032a03043104300202 00".replace(" ", ""))))
+    assert _verdict(encode_tlv(info)) == "attributes"
+    draw = random.Random(24)
+    messages = [der, signed.certificates_only([cert]), compressed.compress(CONTENT)]
+    messages += [vectors.octets(row[-1]) for row in vectors.ENVELOPES]
+    whom = enveloped.Kek(*vectors.KEK)
+    readers = (
+        lambda m: signed.verify(m, PROVIDERS, anchors=[cert], when=NOW),
+        lambda m: enveloped.open_message(m, whom, PROVIDERS),
+        compressed.decompress,
+    )
+    told = set()
+    for _ in range(300):
+        message = bytearray(draw.choice(messages))
+        for _ in range(draw.choice((1, 1, 2, 3))):
+            at = draw.randrange(len(message))
+            message[at : at + draw.randrange(2)] = draw.randbytes(draw.randrange(1, 3))
+        for reader in readers:
+            told.add(_code(reader, bytes(message)))
+    assert {"syntax", "ok", "unsupported"} <= told, told
+
+
+def test_compressed_content_is_one_stream_within_the_bound():
+    """RFC 3274: zlib without parameters, in version 0; the stream is whole, and what comes out of it is bounded."""
+    assert compressed.decompress(vectors.octets(vectors.COMPRESSED)).content == b"hello from bc"
+    for content in (b"", CONTENT, bytes(1 << 20)):
+        read = compressed.decompress(compressed.compress(content, "1.2.3"))
+        assert (read.content, read.content_type) == (content, "1.2.3")
+
+    def told(change) -> str:
+        info = signed.decode(
+            modules.CMS, "ContentInfo", compressed.compress(CONTENT), "", strict=True
+        )
+        data = signed.decode(
+            modules.COMPRESSED, "CompressedData", info[1]["content"], "", strict=True
+        )[1]
+        change(data)
+        body = signed.encode(modules.COMPRESSED, "CompressedData", data)
+        return _code(
+            compressed.decompress,
+            signed.encode(modules.CMS, "ContentInfo", {**info[1], "content": body}),
+        )
+
+    algorithm = lambda **kw: lambda data: data["compressionAlgorithm"].update(**kw)  # noqa: E731
+    stream = lambda change: (
+        lambda data: data["encapContentInfo"].update(  # noqa: E731
+            eContent=change(bytes(data["encapContentInfo"]["eContent"]))
+        )
+    )
+    for verdict, change in (
+        ("ok", lambda data: None),
+        ("ok", algorithm(parameters=x509.NULL)),
+        ("syntax", algorithm(parameters=b"\x02\x01\x01")),
+        ("unsupported", algorithm(algorithm=signed.oid_of("1.2.3"))),
+        ("unsupported", lambda data: data.update(version=2)),
+        ("unsupported", lambda data: data["encapContentInfo"].pop("eContent")),
+        ("syntax", stream(lambda octets: octets[:-1])),
+        ("syntax", stream(lambda octets: octets[:-1] + bytes((octets[-1] ^ 1,)))),
+        ("syntax", stream(lambda octets: octets + b"\0")),
+        ("syntax", stream(lambda octets: b"")),
+        ("syntax", stream(lambda octets: CONTENT)),
+    ):
+        assert told(change) == verdict
+    assert _code(compressed.decompress, signed.certificates_only([_signer()[0]])) == "syntax"
+    info = signed.decode(modules.CMS, "ContentInfo", compressed.compress(CONTENT), "", strict=True)
+    other = {**info[1], "contentType": signed.oid_of("1.2.3")}
+    other = signed.encode(modules.CMS, "ContentInfo", other)
+    assert _code(compressed.decompress, other) == "syntax"  # what is in it goes by the type
+    whole, compressed.MAX_MESSAGE = compressed.MAX_MESSAGE, 1000
+    try:
+        assert _code(compressed.decompress, compressed.compress(bytes(1000))) == "ok"
+        assert _code(compressed.decompress, compressed.compress(bytes(1001))) == "syntax"
+        bomb = compressed.compress(bytes(1 << 24))
+        tracemalloc.start()
+        assert _code(compressed.decompress, bomb) == "syntax"
+        assert tracemalloc.get_traced_memory()[1] < 1 << 22  # it is never there in full
+    finally:
+        tracemalloc.stop()
+        compressed.MAX_MESSAGE = whole
+
+
+def test_the_path_of_a_signer_is_for_the_purpose_and_looked_for_once():
+    """RFC 8550 §4.4.4 goes for a chain: an issuer that is for other purposes alone issues none for mail. Signers of one
+    certificate have one path."""
+    email, server = "1.3.6.1.5.5.7.3.4", "1.3.6.1.5.5.7.3.1"
+
+    class Counted(InTreePython):
+        asked = 0
+
+        def verify(self, *args, **kw):
+            type(self).asked += 1
+            return super().verify(*args, **kw)
+
+    for kinds, told in (((email,), "ok"), ((server, email), "ok"), ((server,), "path"), ((), "ok")):
+        given = [_ext("2.5.29.37", False, "ExtKeyUsageSyntax", [_oid(k) for k in kinds])]
+        root, ica, leaf = chain(ica_ext=given if kinds else [])
+        sk = hashlib.sha256(b"leaf").digest()
+        der = signed.sign(CONTENT, leaf, sk, "ed25519", InTreePython())
+        path = {"anchors": [root], "intermediates": [ica], "when": NOW}
+        assert _verdict(der, **path) == "ok", kinds
+        assert _verdict(der, purpose=email, **path) == told, kinds
+    three = _changed(der, lambda data: data.update(signerInfos=data["signerInfos"] * 3))
+    result = signed.verify(three, [Counted()], **path)
+    assert result.verified and len(result.signers) == 3
+    assert Counted.asked == 3 + 2  # each signer's, and the leaf's and its issuer's
+
+
 def test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused():
     cert, sk = _signer()
     der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
@@ -226,11 +693,39 @@ def test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused():
     assert result.signers[0].code == "path" and not result.verified  # no anchor: no path
     other_root = x509.read_certificate(make("root", "root", "root", "root", ca=True))
     assert signed.verify(der, PROVIDERS, anchors=[other_root]).signers[0].code == "path"
+    # and so is a signer whose key is of a kind that is not implemented here
+    ed448 = make(
+        "signer", "signer", "signer", "signer", ku="110000000", key_oid=_oid("1.3.101.113")
+    )
+    bare = _changed(der, lambda data: data.pop("certificates"))
+    assert _verdict(bare, certificates=[x509.read_certificate(ed448)]) == "unsupported"
     # an unsupported signature algorithm is refused by name
     info, sd, signer = _signer_node(der)
     alg = signer.children[-2].children[0]
     alg.content = bytes.fromhex("2b6571")  # Ed448
     assert _verdict(encode_tlv(info)) == "unsupported"
+
+
+class _Names(Provider):
+    """A provider that names every algorithm and has none: for what is refused before the first of them runs."""
+
+    def algorithms(self) -> frozenset:
+        return frozenset(ALGORITHMS)
+
+
+def test_content_of_another_type_than_data_has_its_type_signed():
+    """§5.3: signed attributes are there unless the content is of the type id-data, whose octets may be signed as they are;
+    §5.1: the version tells the two apart."""
+    cert, sk = _signer()
+
+    def plainly(data):
+        data["signerInfos"][0].pop("signedAttrs")
+        data["signerInfos"][0]["signature"] = InTreePython().sign("ed25519", sk, CONTENT)
+
+    for kind, version, told in ((signed.ID_DATA, 1, "ok"), ("1.2.3", 3, "attributes")):
+        der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython(), content_type=kind)
+        assert signed.read_signed(der).version == version and _verdict(der) == "ok"
+        assert _verdict(_changed(der, plainly)) == told, kind
 
 
 def test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows():
@@ -248,7 +743,7 @@ def test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_know
     for version, sid, verdict in (
         (3, Tlv(Tag(TagClass.CONTEXT, 0), octets), "ok"),  # the key identifier itself
         (3, Tlv(unknown, b"who"), "unknown-signer"),
-        (4, Tlv(unknown, b"who"), "unknown-signer"),
+        (4, Tlv(unknown, b"who"), "unsupported"),  # of a version that this one does not implement
     ):
         info, sd, signer = _signer_node(der)
         signer.children[0].content, signer.children[1] = bytes([version]), sid
@@ -266,7 +761,7 @@ def test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_know
 
     wrapped = {"algorithm": _oid("1.2.3")}  # by an algorithm that nobody has: found, and not opened
     transport = {"version": 2, "keyEncryptionAlgorithm": wrapped, "encryptedKey": b"key"}
-    aes = {"algorithm": _oid("2.16.840.1.101.3.4.1.42")}
+    aes = {"algorithm": _oid("2.16.840.1.101.3.4.1.42"), "parameters": b"\x04\x10" + bytes(16)}
     content = {"contentType": _oid(signed.ID_DATA), "contentEncryptionAlgorithm": aes}
     content["encryptedContent"] = b"none"
     for recipient, code in (
@@ -278,7 +773,9 @@ def test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_know
         body = signed.encode(modules.CMS, "EnvelopedData", env)
         info = {"contentType": _oid(enveloped.ID_ENVELOPED_DATA), "content": body}
         message = signed.encode(modules.CMS, "ContentInfo", info)
-        opened = _code(enveloped.open_message, message, enveloped.KeyTransport(cert, None), [])
+        opened = _code(
+            enveloped.open_message, message, enveloped.KeyTransport(cert, b"none"), [_Names()]
+        )
         assert opened == code, (recipient, opened)
 
 
@@ -329,6 +826,74 @@ def test_envelopes_open_for_each_recipient_and_fail_uniformly():
             x509.read_certificate(_rsa_cert(stranger_key, serial=6)), private
         )
         assert _code(enveloped.open_message, der, stranger, [provider]) == "recipient"
+
+
+def test_a_signer_of_each_family_is_named_with_its_parameters():
+    """RFC 8551 §2.2 with RFC 4056, RFC 5754 and RFC 8419: what this writes it reads, and the parameters of RSASSA-PSS are
+    the octets that RFC 4055 §3.1 gives: the digest, MGF1 over the same digest, and a salt as long as it."""
+    if not _PYCA:
+        return
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from bcir.hosted.crypto.openssl import OpenSSL
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    p8 = (serialization.Encoding.DER, serialization.PrivateFormat.PKCS8)
+    private = keys.read_pkcs8(key.private_bytes(*p8, serialization.NoEncryption())).key
+    cert, written = x509.read_certificate(_rsa_cert(key)), {}
+    for digest in ("sha256", "sha384", "sha512"):
+        for family in ("rsa-pkcs1", "rsa-pss"):
+            der = signed.sign(CONTENT, cert, private, f"{family}-{digest}", OpenSSL())
+            result = signed.verify(der, [OpenSSL()])
+            assert result.verified and result.message.signers[0].digest == digest
+            written[family, digest] = result.message.signers[0].signature_algorithm
+    assert {a.parameters for (f, _), a in written.items() if f == "rsa-pkcs1"} == {x509.NULL}
+
+    def over(digest: str):
+        """The attributes of a signer with that digest of the content."""
+
+        def change(attributes):
+            kept = [a for a in attributes if signed.oid(a["attrType"]) != signed.MESSAGE_DIGEST]
+            value = signed.encode(
+                modules.CMS, "MessageDigest", hashlib.new(digest, CONTENT).digest()
+            )
+            attributes[:] = [*kept, _attribute(signed.MESSAGE_DIGEST, value)]
+
+        return change
+
+    # the digest of the content and the one within the signature are the same (RFC 5754 §3), and Ed25519's is SHA-512
+    for name in ("rsa-pkcs1-sha256", "rsa-pss-sha256"):
+        der = signed.sign(CONTENT, cert, private, name, OpenSSL())
+        for digest, told in (("sha256", "ok"), ("sha384", "syntax")):
+            made = _resigned(der, private, over(digest), name, OpenSSL(), digest)
+            result = signed.verify(made, [OpenSSL()])
+            assert result.signers[0].code == told, (name, digest)
+    # rsaEncryption is a signature with the signer's digest, and its parameters are NULL or not there (RFC 3370 §3.2)
+    der = signed.sign(CONTENT, cert, private, "rsa-pkcs1-sha256", OpenSSL())
+    for given, told in (
+        ({"parameters": x509.NULL}, "ok"),
+        ({}, "ok"),
+        ({"parameters": b"\4\0"}, "syntax"),
+    ):
+        plain = {"algorithm": signed.oid_of(x509.RSA_ENCRYPTION), **given}
+        made = _changed(
+            der, lambda data, alg=plain: data["signerInfos"][0].update(signatureAlgorithm=alg)
+        )
+        assert signed.verify(made, [OpenSSL()]).signers[0].code == told, given
+    author, sk = _signer()
+    der = signed.sign(CONTENT, author, sk, "ed25519", InTreePython())
+    assert _verdict(_resigned(der, sk, over("sha512"), digest="sha512")) == "ok"
+    assert _verdict(_resigned(der, sk, over("sha256"), digest="sha256")) == "syntax"
+    for digest, last, size in (
+        ("sha256", "01", "20"),
+        ("sha384", "02", "30"),
+        ("sha512", "03", "40"),
+    ):
+        hashed = "300b06096086480165030402" + last
+        mask = "301806092a864886f70d010108" + hashed
+        params = bytes.fromhex(f"3030a00d{hashed}a11a{mask}a2030201{size}")
+        assert written["rsa-pss", digest] == x509.AlgorithmId("1.2.840.113549.1.1.10", params)
 
 
 def _rsa_cert(key, serial: int = 5) -> bytes:
@@ -394,6 +959,13 @@ def test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hol
         rsa_key.p.to_bytes((rsa_key.p.bit_length() + 7) // 8, "big")[-4:], b"\x00\x00\x00\x01", 1
     )
     assert _code(keys.read_rsa_private, bad) == "syntax"
+    # the curve is the algorithm's, which the key may say again (RFC 5915 §3)
+    ident, version = _tlv(6, bytes.fromhex("2a8648ce3d0201")), b"\2\1\0"
+    p256, p384 = map(x509.named_curve, ("P-256", "P-384"))
+    for said, told in ((b"", "ok"), (_tlv(0xA0, p256), "ok"), (_tlv(0xA0, p384), "syntax")):
+        key = _tlv(0x30, b"\2\1\1", _tlv(4, bytes(31) + b"\1"), said)
+        der = _tlv(0x30, version, _tlv(0x30, ident, p256), _tlv(4, key))
+        assert _code(keys.read_pkcs8, der) == told, said
     der = der_of(made[3])
     assert _code(keys.read_pkcs8, der + b"\x00") == "syntax"
     assert _code(keys.read_pkcs8, b"\x30\x81" + der[1:]) == "syntax"

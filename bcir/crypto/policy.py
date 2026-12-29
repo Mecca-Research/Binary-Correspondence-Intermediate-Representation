@@ -58,7 +58,8 @@ class CryptoError(Refusal):
 class Algorithm:
     """One registered algorithm.
 
-    `digest` names the hash a MAC, KDF or signature is built over; `size` is the output length
+    `oid` is None where only the schemes that use an algorithm have an identifier. `digest` names
+    the hash a MAC, KDF or signature is built over; `size` is the output length
     of a digest or MAC, the key length of an AEAD, the field length of an ECDSA curve, or the
     shared-secret length of a KEM.
     """
@@ -102,6 +103,11 @@ ALGORITHMS: dict[str, Algorithm] = {
         _alg("hkdf-sha256", "kdf", _SMIME_ALG + "28", "RFC 5869", digest="sha256"),
         _alg("hkdf-sha384", "kdf", _SMIME_ALG + "29", "RFC 5869", digest="sha384"),
         _alg("hkdf-sha512", "kdf", _SMIME_ALG + "30", "RFC 5869", digest="sha512"),
+        # the key derivation function of ANSI X9.63 (SEC 1 §3.6.1), which RFC 5753's key agreement
+        # uses: an algorithm of its own has no identifier there, the scheme names it with its hash
+        _alg("x963-kdf-sha256", "kdf", None, "ANSI X9.63", digest="sha256"),
+        _alg("x963-kdf-sha384", "kdf", None, "ANSI X9.63", digest="sha384"),
+        _alg("x963-kdf-sha512", "kdf", None, "ANSI X9.63", digest="sha512"),
         _alg("aes-128-gcm", "aead", "2.16.840.1.101.3.4.1.6", "NIST SP 800-38D", size=16),
         _alg("aes-192-gcm", "aead", "2.16.840.1.101.3.4.1.26", "NIST SP 800-38D", size=24),
         _alg("aes-256-gcm", "aead", "2.16.840.1.101.3.4.1.46", "NIST SP 800-38D", size=32),
@@ -136,6 +142,8 @@ ALGORITHMS: dict[str, Algorithm] = {
             digest="sha512",
             padding="oaep",
         ),
+        # RSAES-PKCS1-v1_5, for messages of others that are not to be had otherwise (`LEGACY`)
+        _alg("rsaes-pkcs1", "encryption", _PKCS1 + "1", "RFC 8017", padding="pkcs1"),
         _alg("x25519", "kex", "1.3.101.110", "RFC 7748", size=32),
         # ECDH over the NIST curves (TLS 1.3's secp256r1 and secp384r1), named by the curve's
         # OID; `size` is the shared secret's length, the x-coordinate (SEC 1 §3.3.1)
@@ -202,6 +210,11 @@ ALGORITHMS: dict[str, Algorithm] = {
     )
 }
 
+#: Registered, and in no policy that does not name them: RSAES-PKCS1-v1_5 (RFC 8551 §2.3 has it as
+#: "MUST-", RFC 8017 §7.2 for old applications alone) is open to the million message attack where
+#: a caller tells how a decryption failed, which `Provider.rsa_unwrap` does not.
+LEGACY = frozenset({"rsaes-pkcs1"})
+
 #: Output lengths of the registered digests.
 DIGEST_SIZE = {a.name: a.size for a in ALGORITHMS.values() if a.kind == "digest"}
 
@@ -238,18 +251,21 @@ class KeyPolicy:
     """What a provider may be asked to do. Checked before any backend sees a key.
 
     The defaults are BCIR's production policy: RSA moduli of 2048 to 8192 bits, a whole number of
-    octets, with a FIPS 186-5 public exponent (odd, above 2^16, below 2^256); 96-bit AEAD nonces and full 128-bit
-    tags; PSS salts no longer than the digest, with MGF1 over the message digest; and every
+    octets, with a FIPS 186-5 public exponent (odd, above 2^16, below 2^256); 96-bit AEAD nonces; a full
+    128-bit tag on all that is sealed, and on what is opened no tag under 96 bits, the least that SP 800-38D
+    §5.2.1.2 allows whatever the use (a caller whose format allows a short one says its size); PSS salts no
+    longer than the digest, with MGF1 over the message digest; none of the `LEGACY` algorithms; and every
     input bounded at entry by `max_input`.
     """
 
-    allowed: frozenset[str] = frozenset(ALGORITHMS)
+    allowed: frozenset[str] = frozenset(ALGORITHMS) - LEGACY
     rsa_min_bits: int = 2048
     rsa_max_bits: int = 8192
     rsa_min_exponent: int = 65537
     rsa_max_exponent_bits: int = 256
     aead_nonce_sizes: frozenset[int] = frozenset({12})
     aead_tag_size: int = 16
+    aead_min_tag_size: int = 12
     max_input: int = 1 << 28
 
     def admit(self, name: str) -> Algorithm:
@@ -283,7 +299,7 @@ class KeyPolicy:
         if e >= n:
             raise CryptoError("invalid-key", "the RSA public exponent is not below the modulus")
 
-    def admit_aead(self, alg: Algorithm, key: bytes, nonce: bytes) -> None:
+    def admit_aead(self, alg: Algorithm, key: bytes, nonce: bytes, tag_size: int) -> None:
         if len(key) != alg.size:
             raise CryptoError(
                 "invalid-input", f"{alg.name} takes a {alg.size}-octet key, not {len(key)}"
@@ -291,6 +307,12 @@ class KeyPolicy:
         if len(nonce) not in self.aead_nonce_sizes:
             raise CryptoError(
                 "policy", f"a {len(nonce)}-octet nonce is not allowed by the key policy"
+            )
+        # only GCM defines what a tag cut short is (SP 800-38D §7.2); RFC 8439's is 16 octets
+        least = self.aead_min_tag_size if alg.name.endswith("-gcm") else self.aead_tag_size
+        if not least <= tag_size <= self.aead_tag_size:
+            raise CryptoError(
+                "policy", f"a {tag_size}-octet {alg.name} tag is not allowed by the key policy"
             )
 
     def admit_pss(self, alg: Algorithm, salt_length: int, mgf_digest: str) -> None:

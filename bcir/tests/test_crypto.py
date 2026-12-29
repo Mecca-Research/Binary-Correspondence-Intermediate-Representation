@@ -29,6 +29,7 @@ from bcir.crypto.policy import (
     CURVES,
     DEFAULT_POLICY,
     KINDS,
+    LEGACY,
     CryptoError,
     KeyPolicy,
     algorithm,
@@ -92,8 +93,13 @@ def _providers() -> list[Provider]:
 
 def test_the_registry_names_each_algorithm_once_with_its_kind_oid_and_standard():
     oids: dict[str, list[str]] = {}
+    # ANSI X9.63's key derivation is named by the schemes that use it alone (RFC 5753 §7.1.4)
+    unnamed = {name for name, alg in ALGORITHMS.items() if alg.oid is None}
+    assert unnamed == {"x963-kdf-sha256", "x963-kdf-sha384", "x963-kdf-sha512"}
     for name, alg in ALGORITHMS.items():
         assert alg.name == name and alg.kind in KINDS and alg.standard
+        if name in unnamed:
+            continue
         assert alg.oid and all(part.isdigit() for part in alg.oid.split("."))
         oids.setdefault(alg.oid, []).append(name)
     shared = {oid: names for oid, names in oids.items() if len(names) > 1}
@@ -134,9 +140,19 @@ def test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field()
     assert _code(p.admit_rsa, n2048, 1 << 300 | 1) == "policy"
     assert _code(p.admit_rsa, 1 << 2047, 65537) == "invalid-key"
     gcm, pss = algorithm("aes-128-gcm"), algorithm("rsa-pss-sha256")
-    assert _code(p.admit_aead, gcm, bytes(16), bytes(12)) == "ok"
-    assert _code(p.admit_aead, gcm, bytes(16), bytes(8)) == "policy"
-    assert _code(p.admit_aead, gcm, bytes(32), bytes(12)) == "invalid-input"
+    assert _code(p.admit_aead, gcm, bytes(16), bytes(12), 16) == "ok"
+    assert _code(p.admit_aead, gcm, bytes(16), bytes(8), 16) == "policy"
+    assert _code(p.admit_aead, gcm, bytes(32), bytes(12), 16) == "invalid-input"
+    # a tag cut short is GCM's own (SP 800-38D §5.2.1.2, §7.2), and no shorter than 96 bits
+    for size, code in ((11, "policy"), (12, "ok"), (15, "ok"), (17, "policy")):
+        assert _code(p.admit_aead, gcm, bytes(16), bytes(12), size) == code, size
+    chacha = algorithm("chacha20-poly1305")
+    for size, code in ((12, "policy"), (16, "ok")):
+        assert _code(p.admit_aead, chacha, bytes(32), bytes(12), size) == code, size
+    # what is registered for the messages of others alone is in no policy that does not name it
+    assert {"rsaes-pkcs1"} == LEGACY and p.allowed == frozenset(ALGORITHMS) - LEGACY
+    assert _code(p.admit, "rsaes-pkcs1") == "policy"
+    assert _code(KeyPolicy(allowed=frozenset({"rsaes-pkcs1"})).admit, "rsaes-pkcs1") == "ok"
     assert _code(p.admit_pss, pss, 32, "sha256") == "ok"
     assert _code(p.admit_pss, pss, 0, "sha256") == "ok"
     assert _code(p.admit_pss, pss, 33, "sha256") == "policy"
@@ -177,6 +193,7 @@ class _Fake(Provider):
                 "aes-128-gcm",
                 "hmac-sha256",
                 "hkdf-sha256",
+                "x963-kdf-sha256",
             }
         )
 
@@ -201,7 +218,7 @@ class _Fake(Provider):
     def _ecdh(self, alg, private, public):
         return self._answer("ecdh")
 
-    def _open(self, alg, key, nonce, aad, sealed):
+    def _open(self, alg, key, nonce, aad, sealed, tag_size):
         return self._answer("open")
 
 
@@ -250,6 +267,15 @@ def test_the_contract_fails_closed_around_any_backend():
     assert _code(_Fake().hkdf, "hkdf-sha256", b"k", b"", b"", 255 * 32 + 1) == "invalid-input"
     assert _code(_Fake().hkdf, "hkdf-sha256", b"k", b"", b"", 0) == "invalid-input"
     assert len(_Fake().hkdf("hkdf-sha256", b"k", b"", b"", 100)) == 100
+    # the two families of key derivation functions, each asked for by its own method
+    p = _Fake(digest=bytes(32))
+    assert len(p.x963_kdf("x963-kdf-sha256", b"z", b"", 100)) == 100
+    for length in (0, 255 * 32 + 1):
+        assert _code(p.x963_kdf, "x963-kdf-sha256", b"z", b"", length) == "invalid-input"
+    assert _code(p.x963_kdf, "hkdf-sha256", b"z", b"", 32) == "invalid-input"
+    assert _code(p.hkdf, "x963-kdf-sha256", b"z", b"", b"", 32) == "invalid-input"
+    assert _code(p.hkdf_extract, "x963-kdf-sha256", b"", b"z") == "invalid-input"
+    assert _code(p.hkdf_expand, "x963-kdf-sha256", bytes(32), b"", 32) == "invalid-input"
     assert _code(_Fake().sign, "ed25519", bytes(31), b"m") == "invalid-key"
     tag = _Fake().mac("hmac-sha256", b"k", b"d")
     assert _code(_Fake().mac_verify, "hmac-sha256", b"k", b"d", tag) == "ok"
@@ -424,6 +450,34 @@ _KNOWN = (
         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46b"
         "d25bf5f0595bbe24655141438e7a100b",
     ),
+    (
+        "x963",
+        "x963-kdf-sha256",
+        (bytes.fromhex("c4f95879b800e125be1f1c34c2152af5a4436b53341a3b0f78bc18e7"), b"", 128),
+        "d7da70df5638d0eee5ee7c1d9bc288c2592e15a60fec19f5df85a67e8d22018063123b2a653e91488c346704e71b1d85"
+        "54ce86d057c2cea8e81dcea7af9157e0c2191c1f5b91442fa10183c7537625d7a3eb36650c82ca014367719cf2a62a7d"
+        "ef0925a93f44566a050ae2fb14f894aa92a71c7cfec5a5750c9eedfe14a41c06",
+    ),
+    (  # with something beside the secret, which stands behind the counter
+        "x963",
+        "x963-kdf-sha256",
+        (
+            bytes.fromhex("22518b10e70f2a3f243810ae3254139efbee04aa57c7af7d"),
+            bytes.fromhex("75eef81aa3041e33b80971203d2c0c52"),
+            128,
+        ),
+        "c498af77161cc59f2962b9a713e2b215152d139766ce34a776df11866a69bf2e52a13d9c7c6fc878c50c5ea0bc7b00e0"
+        "da2447cfd874f6cf92f30d0097111485500c90c3af8b487872d04685d14c8d1dc8d7fa08beb0ce0ababc11f0bd496269"
+        "142d43525a78e5bc79a17f59676a5706dc54d54d4d1f0bd7e386128ec26afc21",
+    ),
+    (
+        "x963",
+        "x963-kdf-sha384",
+        (bytes.fromhex("46362cf6c6e5c2756010fc4ee31695c9c0de0815c58f5b6d2ce073e5"), b"", 128),
+        "176d72e3e80ec667a139db1628bf9ef338ae454af8f209e2125bbcf5a9f34f11a3907b3f6038b9f0b5ecf9ba726b5f15"
+        "af4ae87acb7de2bb0980c94deb701c46e0e411a0499474f8cce7a8b6708355d4a27861cb3151ac635564cb36a0650bc7"
+        "4fdb066955de0b4788317a17b9bb6714aef307add4db7800fabcf8407e873674",
+    ),
 )
 
 
@@ -434,6 +488,8 @@ def _known(p: Provider, op: str, name: str, args: tuple) -> bytes:
         return p.mac(name, *args)
     if op == "hkdf":
         return p.hkdf(name, *args)
+    if op == "x963":
+        return p.x963_kdf(name, *args)
     if op == "seal":
         return p.seal(name, *args)
     if op == "x25519":
@@ -444,7 +500,8 @@ def _known(p: Provider, op: str, name: str, args: tuple) -> bytes:
 
 
 def test_every_available_provider_gives_the_standards_known_answers():
-    """FIPS 180-4 and FIPS 202 ("abc"), RFC 4231 test case 2, RFC 5869 A.1 and A.3, RFC 8439
+    """FIPS 180-4 and FIPS 202 ("abc"), RFC 4231 test case 2, RFC 5869 A.1 and A.3, two of NIST's
+    ACVP vectors for ANSI X9.63's key derivation (four hashes and three of them), RFC 8439
     section 2.8.2, McGrew-Viega GCM test cases 1 and 2, RFC 7748 sections 5.2 and 6.1, and RFC
     8032 TEST 1, on every provider that implements the algorithm; and each AEAD opens what it
     sealed, refusing a flipped tag."""
@@ -485,17 +542,20 @@ def test_a_verification_names_the_provider_and_the_policy():
     assert _code(p.verify, "ed25519", pk, b"message", sig[:32] + s_plus_l) == "verify-failed"
 
 
-def test_the_hosted_provider_signs_and_verifies_every_family_it_declares():
-    p = _openssl()
-    if p is None:
-        return
+def _rsa_key():
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     from bcir.crypto.provider import RsaPrivateKey
 
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    nums = key.private_numbers()
-    private = RsaPrivateKey(nums.public_numbers.n, nums.public_numbers.e, nums.d, nums.p, nums.q)
+    nums = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_numbers()
+    return RsaPrivateKey(nums.public_numbers.n, nums.public_numbers.e, nums.d, nums.p, nums.q)
+
+
+def test_the_hosted_provider_signs_and_verifies_every_family_it_declares():
+    p = _openssl()
+    if p is None:
+        return
+    private = _rsa_key()
     for name in ("rsa-pss-sha256", "rsa-pss-sha512", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384"):
         sig = p.sign(name, private, b"m")
         assert isinstance(p.verify(name, private.public(), b"m", sig), Verified)
@@ -557,6 +617,114 @@ def test_the_hosted_provider_signs_and_verifies_every_family_it_declares():
         assert isinstance(p.verify(name, pk, b"m", sig, context=b"ctx"), Verified)
         assert _code(p.verify, name, pk, b"m", sig, context=b"other") == "verify-failed"
         assert _code(p.sign, name, seed, b"m", context=bytes(256)) == "invalid-input"
+
+
+class _Unwrapper(_Fake):
+    """A backend that decrypts to what the test chooses, and keeps in `log` when it was asked."""
+
+    def __init__(self, answer) -> None:
+        super().__init__(rsa=answer)
+        self.policy = dataclasses.replace(DEFAULT_POLICY, allowed=frozenset(ALGORITHMS))
+        self.log: list = []
+
+    def algorithms(self):
+        return frozenset({"rsaes-pkcs1", "rsa-oaep-sha256"})
+
+    def _rsa_decrypt(self, alg, private, ciphertext, label):
+        self.log.append("asked")
+        return self._answer("rsa")
+
+    def drawn(self, size: int) -> bytes:
+        self.log.append("drawn")
+        return b"R" * size
+
+
+def test_a_key_in_rsaes_pkcs1_that_does_not_open_says_nothing():
+    """RFC 3218 §2.3.2, against the million message attack: a key of the length that was expected, and for all else
+    a random one, drawn before the ciphertext is looked at; no refusal tells the two apart."""
+    from bcir.crypto.provider import RsaPrivateKey
+
+    n = (1 << 2047) | 1
+    private = RsaPrivateKey(n, 65537, 3, 5, 7)
+    name, ct, other = "rsaes-pkcs1", bytes(256), b"R" * 16
+    for answer, want in (
+        (b"K" * 16, b"K" * 16),
+        (b"K" * 15, other),
+        (b"K" * 17, other),
+        (b"", other),
+        (CryptoError("auth-failed", "the padding"), other),
+    ):
+        p = _Unwrapper(answer)
+        assert p.rsa_unwrap(name, private, ct, 16, random=p.drawn) == want, answer
+        assert p.log == ["drawn", "asked"], answer
+    for length in (0, 255, 257):  # of a length that no ciphertext under this key has
+        p = _Unwrapper(b"K" * 16)
+        assert p.rsa_unwrap(name, private, bytes(length), 16, random=p.drawn) == other
+    p = _Unwrapper(b"K" * 16)
+    assert len(p.rsa_unwrap(name, private, b"", 32)) == 32  # the system's own random source
+    # a backend that breaks down is no failed padding, and is not hidden
+    p = _Unwrapper(RuntimeError("boom"))
+    assert _code(p.rsa_unwrap, name, private, ct, 16) == "provider-error"
+    # what is no question of the ciphertext is refused as everywhere
+    p = _Unwrapper(b"K" * 16)
+    for size in (0, 256 - 10):
+        assert _code(p.rsa_unwrap, name, private, ct, size) == "invalid-input", size
+    assert _code(p.rsa_unwrap, name, private, ct, 256 - 11) == "ok"
+    assert _code(p.rsa_unwrap, name, private.public(), ct, 16) == "invalid-key"
+    short = dataclasses.replace(private, n=(1 << 1023) | 1)
+    assert _code(p.rsa_unwrap, name, short, bytes(128), 16) == "policy"
+    assert _code(p.rsa_unwrap, name, private, ct, 16, random=lambda size: b"") == "provider-error"
+    # and each scheme by its own method: one says that it fails, the other never does
+    assert _code(p.rsa_decrypt, name, private, ct) == "invalid-input"
+    assert _code(p.rsa_unwrap, "rsa-oaep-sha256", private, ct, 16) == "invalid-input"
+    p.policy = DEFAULT_POLICY
+    assert _code(p.rsa_unwrap, name, private, ct, 16) == "policy" and not p.supports(name)
+
+
+def test_the_hosted_provider_opens_the_messages_of_others():
+    """What older messages have and new ones here have not: a GCM tag cut short, RSAES-PKCS1-v1_5 under a policy
+    that names it."""
+    p = _openssl()
+    if p is None:
+        return
+    gcm, chacha = "aes-128-gcm", "chacha20-poly1305"
+    key, nonce, aad = bytes(range(16)), bytes(12), b"aad"
+    for text in (b"", b"t", b"a text longer than one block of the cipher"):
+        sealed = p.seal(gcm, key, nonce, aad, text)
+        assert p.open(gcm, key, nonce, aad, sealed, tag_size=16) == text
+        for size in (12, 13, 14, 15):
+            cut = sealed[: len(text) + size]
+            assert p.open(gcm, key, nonce, aad, cut, tag_size=size) == text
+            wrong = cut[:-1] + bytes([cut[-1] ^ 1])
+            assert _code(p.open, gcm, key, nonce, aad, wrong, tag_size=size) == "auth-failed"
+            assert _code(p.open, gcm, key, nonce, b"AAD", cut, tag_size=size) == "auth-failed"
+            # a caller who does not say that its tags are short is given none
+            assert _code(p.open, gcm, key, nonce, aad, cut) == "auth-failed"
+        assert _code(p.open, gcm, key, nonce, aad, sealed[:11], tag_size=12) == "auth-failed"
+        cut = sealed[: len(text) + 11]
+        assert _code(p.open, gcm, key, nonce, aad, cut, tag_size=11) == "policy"
+    sealed = p.seal(chacha, bytes(32), nonce, b"", b"text")
+    assert _code(p.open, chacha, bytes(32), nonce, b"", sealed[:-4], tag_size=12) == "policy"
+    legacy = type(p)(policy=dataclasses.replace(DEFAULT_POLICY, allowed=frozenset(ALGORITHMS)))
+    private = _rsa_key()
+    public, name = private.public(), "rsaes-pkcs1"
+    assert not p.supports(name) and legacy.supports(name)
+    assert _code(p.rsa_encrypt, name, public, bytes(16)) == "policy"
+    sealed = legacy.rsa_encrypt(name, public, b"K" * 16)
+    assert legacy.rsa_unwrap(name, private, sealed, 16) == b"K" * 16
+    above = (private.n + 1).to_bytes(256, "big")
+    for ct, size in (
+        (sealed, 32),
+        (sealed[:-1] + bytes([sealed[-1] ^ 1]), 16),
+        (legacy.rsa_encrypt("rsa-oaep-sha256", public, b"K" * 16), 16),
+        (bytes(256), 16),
+        (above, 16),
+    ):
+        found = legacy.rsa_unwrap(name, private, ct, size)
+        assert len(found) == size and found != b"K" * size
+    assert _code(legacy.rsa_encrypt, name, public, bytes(256 - 11)) == "ok"
+    assert _code(legacy.rsa_encrypt, name, public, bytes(256 - 10)) == "invalid-input"
+    assert _code(legacy.rsa_encrypt, name, public, b"k", label=b"L") == "invalid-input"
 
 
 # --- the vector verdicts ---------------------------------------------------------------------
@@ -765,6 +933,133 @@ def test_wycheproof_and_acvp_documents_read_into_cases_that_run():
         assert [o.verdict for o in vectors.run(vectors.read_acvp(acvp384), hacl)] == [ran]
 
 
+def test_the_shapes_of_keys_short_tags_and_the_x963_function_are_read():
+    """Wycheproof's `RsaesPkcs1Decrypt` and a tag of 96 bits, ACVP's `ansix9.63`: a true claim passes, a false one
+    fails the run or is seen for what it is, and what the contract has no words for is out of its scope."""
+    p = _openssl()
+    if p is None:
+        return
+    p = type(p)(policy=dataclasses.replace(DEFAULT_POLICY, allowed=frozenset(ALGORITHMS)))
+    k = _rsa_key()
+    parts = {
+        "modulus": k.n,
+        "publicExponent": k.e,
+        "privateExponent": k.d,
+        "prime1": k.p,
+        "prime2": k.q,
+    }
+    sealed = p.rsa_encrypt("rsaes-pkcs1", k.public(), b"K" * 16)
+    rsa_rows = (
+        (sealed, b"K" * 16, "valid", "pass"),
+        (sealed, b"L" * 16, "valid", "fail"),
+        (sealed, b"K" * 15, "valid", "fail"),
+        (sealed, b"", "valid", "out-of-contract"),
+        (sealed[:-1], b"K" * 16, "invalid", "pass"),  # answered with the key that was drawn
+        (p.rsa_encrypt("rsaes-pkcs1", k.public(), b"K" * 32), b"K" * 32, "invalid", "fail"),
+    )
+    gcm = p.seal("aes-128-gcm", bytes(16), bytes(12), b"", b"text")
+    tags = (
+        (96, gcm[4:16], "valid", "pass"),
+        (96, gcm[4:15] + bytes([gcm[15] ^ 1]), "invalid", "pass"),
+        (96, gcm[4:16], "invalid", "fail"),
+        (128, gcm[4:20], "valid", "pass"),
+        (64, gcm[4:12], "valid", "out-of-contract"),
+    )
+    (z, info, _), okm = next(
+        (args, bytes.fromhex(want)) for op, _, args, want in _KNOWN if op == "x963"
+    )
+    kdf = (
+        ("SHA2-256", okm, "pass"),
+        ("SHA2-256", okm[:33], "pass"),
+        ("SHA2-256", okm[1:], "fail"),
+        ("SHA2-224", okm, "out-of-contract"),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        docs = (
+            (
+                {
+                    "type": "RsaesPkcs1Decrypt",
+                    "privateKey": {name: f"{value:x}" for name, value in parts.items()},
+                    "tests": [
+                        {"tcId": i, "ct": ct.hex(), "msg": msg.hex(), "result": result}
+                        for i, (ct, msg, result, _) in enumerate(rsa_rows)
+                    ],
+                },
+            ),
+            tuple(
+                {
+                    "type": "AeadTest",
+                    "ivSize": 96,
+                    "keySize": 128,
+                    "tagSize": bits,
+                    "tests": [
+                        {
+                            "tcId": i,
+                            "key": bytes(16).hex(),
+                            "iv": bytes(12).hex(),
+                            "aad": "",
+                            "msg": b"text".hex(),
+                            "ct": gcm[:4].hex(),
+                            "tag": tag.hex(),
+                            "result": result,
+                        }
+                    ],
+                }
+                for i, (bits, tag, result, _) in enumerate(tags)
+            ),
+        )
+        names = ("RSAES-PKCS1-v1_5", "AES-GCM")
+
+        class Telling(type(p)):
+            """One that says of a key that it does not open, and takes no short tag."""
+
+            def rsa_unwrap(self, *args, **kw):
+                key = super().rsa_unwrap(*args, **kw)
+                if key == bytes(range(32)):  # what `vectors` has drawn
+                    raise CryptoError("auth-failed", "it does not open")
+                return key
+
+            def open(self, *args, tag_size=None, **kw):
+                if tag_size == 12:
+                    raise CryptoError("auth-failed", "a short tag")
+                return super().open(*args, tag_size=tag_size, **kw)
+
+        # it fails with each ciphertext that does not open, and with the tag of 128 bits, which is tried short too
+        of_the_telling = (
+            ("pass", "fail", "fail", "out-of-contract", "fail", "fail"),
+            ("fail", "pass", "pass", "fail", "out-of-contract"),
+        )
+        for name, groups, rows, told in zip(
+            names, docs, (rsa_rows, tags), of_the_telling, strict=True
+        ):
+            path = _write(tmp, "d.json", {"algorithm": name, "testGroups": list(groups)})
+            out = vectors.run(vectors.read_wycheproof(path), p)
+            assert [o.verdict for o in out] == [r[-1] for r in rows], [o.detail for o in out]
+            out = vectors.run(vectors.read_wycheproof(path), Telling(policy=p.policy))
+            assert tuple(o.verdict for o in out) == told, [o.detail for o in out]
+        doc = {
+            "algorithm": "kdf-components",
+            "mode": "ansix9.63",
+            "testGroups": [
+                {
+                    "hashAlg": digest,
+                    "testType": "AFT",
+                    "tests": [
+                        {
+                            "tcId": i,
+                            "z": z.hex(),
+                            "sharedInfo": info.hex(),
+                            "keyData": key.hex(),
+                        }
+                    ],
+                }
+                for i, (digest, key, _) in enumerate(kdf)
+            ],
+        }
+        out = vectors.run(vectors.read_acvp(_write(tmp, "k.json", doc)), p)
+        assert [o.verdict for o in out] == [r[-1] for r in kdf], [o.detail for o in out]
+
+
 # RFC 5869 A.1 and A.3 (salt, IKM, PRK, info, OKM), and RFC 5903 §8.1's P-256 exchange
 _RFC5869 = (
     (
@@ -793,6 +1088,51 @@ _RFC5903_GR = (
     "56fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab"
 )
 _RFC5903_SHARED = "d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de"
+
+
+class _Pairs(_Fake):
+    """A backend whose public key has the private one in it."""
+
+    def _x25519_public(self, alg, private):
+        return private
+
+    def _ecdh_public(self, alg, private):
+        return b"\4" + private + bytes(32)
+
+
+def test_a_key_pair_for_one_use_is_drawn_until_it_is_one():
+    """X25519's private key is any 32 octets as they are drawn (RFC 7748 §5); a curve's a scalar from 1 to its order less
+    one, of which 64 draws have to give one: a source of zeros is broken, and says so."""
+    p, order = _Pairs(), CURVES["P-256"][1]
+    whole = lambda number: number.to_bytes(32, "big")  # noqa: E731
+
+    def pair(name: str, *numbers: int):
+        draws = iter(numbers)
+        found = p.ephemeral(name, random=lambda size: next(draws).to_bytes(size, "big"))
+        assert next(draws, None) is None and found[0] in found[1]
+        return int.from_bytes(found[0], "big")
+
+    assert pair("x25519", 0) == 0 and pair("x25519", 2**256 - 1) == 2**256 - 1
+    assert pair("ecdh-p256", 0, order, 2**256 - 1, order - 1) == order - 1
+    assert pair("ecdh-p256", 1) == 1
+    assert pair("ecdh-p256", *[order] * 63, 5) == 5
+    drawn = []
+    broken = lambda size: drawn.append(size) or bytes(size)  # noqa: E731
+    assert _code(p.ephemeral, "ecdh-p256", random=broken) == "provider-error" and drawn == [32] * 64
+    assert _code(p.ephemeral, "ed25519") == "invalid-input"  # a key of another kind
+    assert _code(p.ephemeral, "ecdh-p384") == "unsupported"  # which this backend has not
+    for real in _providers():
+        for name in ("x25519", "ecdh-p256", "ecdh-p384"):
+            if not real.supports(name):
+                continue
+            (ours, public), (_, other) = real.ephemeral(name), real.ephemeral(name)
+            assert public != other and len(ours) == {"ecdh-p384": 48}.get(name, 32)
+            if name == "x25519":
+                assert public == real.x25519_public(ours)
+                continue
+            assert public == real.ecdh_public(name, ours)
+            scalar = real.ephemeral(name, random=lambda size: whole(7).rjust(size, b"\0"))[0]
+            assert int.from_bytes(scalar, "big") == 7
 
 
 def test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point():

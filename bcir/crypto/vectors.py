@@ -15,9 +15,11 @@ acceptable  pass               FAIL wrong-output    pass
 ========== ================== =================== ======================
 
 So a provider that accepts a Wycheproof invalid case fails the run (the slice's RED), and the
-only refusal of a valid case that passes is one the key policy declares. A case outside the
-contract (a bit-oriented message, a truncated AEAD tag, a deterministic encapsulation the
-contract cannot express, an unregistered hash) is `out-of-contract` with its reason, and a case
+only refusal of a valid case that passes is one the key policy declares. An RSAES-PKCS1-v1_5
+ciphertext that holds no key is the one invalid input that is not to be refused: the contract
+answers with the random key it drew (`Provider.rsa_unwrap`), and that is what is held there. A case
+outside the contract (a bit-oriented message, an AEAD tag under 96 bits, a deterministic encapsulation
+the contract cannot express, an unregistered hash) is `out-of-contract` with its reason, and a case
 whose algorithm the provider does not implement is `unsupported`: both are counted, never run.
 
 Sources (fetched at pinned commits by `tools/crypto/vectors.py`, never vendored): Wycheproof
@@ -109,14 +111,28 @@ _HKDF = {
 }
 
 
-def _aead_check(alg, key, iv, aad, msg, sealed, valid):
+def _aead_check(alg, key, iv, aad, msg, sealed, valid, tag_size):
     def check(p: Provider) -> bool:
-        if valid:
-            if p.seal(alg, key, iv, aad, msg) != sealed:
+        if valid:  # what is sealed has the whole tag, of which a short one is the first octets
+            if p.seal(alg, key, iv, aad, msg)[: len(msg) + tag_size] != sealed:
                 return False
-        return p.open(alg, key, iv, aad, sealed) == msg
+            if tag_size == 16 and alg.endswith("-gcm"):  # no file has a tag of 96 to 120 bits
+                if p.open(alg, key, iv, aad, sealed[:-4], tag_size=12) != msg:
+                    return False
+        return p.open(alg, key, iv, aad, sealed, tag_size=tag_size) == msg
 
     return check
+
+
+def _tag_scope(bits: int) -> str | None:
+    return (
+        None if bits in range(96, 129, 8) else f"a {bits}-bit tag (the contract's have 96 or more)"
+    )
+
+
+def _rsa_private(k: dict) -> RsaPrivateKey:
+    names = ("modulus", "publicExponent", "privateExponent", "prime1", "prime2")
+    return RsaPrivateKey(*(int(k[name], 16) for name in names))
 
 
 def _wycheproof_group(path: str, doc: dict, group: dict) -> Iterator[Case]:
@@ -131,16 +147,16 @@ def _wycheproof_group(path: str, doc: dict, group: dict) -> Iterator[Case]:
                 "AES-GCM": f"aes-{group['keySize']}-gcm",
                 "CHACHA20-POLY1305": "chacha20-poly1305",
             }.get(algo)
-            if group["tagSize"] != 128:
-                scope = f"a {group['tagSize']}-bit tag (the contract's tags are 128 bits)"
+            scope = _tag_scope(group["tagSize"])
             key, iv, aad, msg = (
                 _hex(t.get("key")),
                 _hex(t.get("iv")),
                 _hex(t.get("aad")),
                 _hex(t.get("msg")),
             )
+            sealed = _hex(t.get("ct")) + _hex(t.get("tag"))
             check = _aead_check(
-                alg, key, iv, aad, msg, _hex(t.get("ct")) + _hex(t.get("tag")), expect == "valid"
+                alg, key, iv, aad, msg, sealed, expect == "valid", group["tagSize"] // 8
             )
         elif kind == "MacTest":
             alg = _MAC.get(doc["algorithm"])
@@ -271,18 +287,31 @@ def _wycheproof_group(path: str, doc: dict, group: dict) -> Iterator[Case]:
             alg = f"rsa-oaep-{digest}" if digest else None
             if group.get("mgf") != "MGF1" or group.get("mgfSha") != group["sha"]:
                 scope = "MGF1 over a digest other than the message digest"
-            k = group["privateKey"]
-            key = RsaPrivateKey(
-                int(k["modulus"], 16),
-                int(k["publicExponent"], 16),
-                int(k["privateExponent"], 16),
-                int(k["prime1"], 16),
-                int(k["prime2"], 16),
-            )
+            key = _rsa_private(group["privateKey"])
             ct, msg, label = _hex(t.get("ct")), _hex(t.get("msg")), _hex(t.get("label"))
 
             def check(p, alg=alg, key=key, ct=ct, msg=msg, label=label):
                 return p.rsa_decrypt(alg, key, ct, label=label) == msg
+
+        elif kind == "RsaesPkcs1Decrypt":
+            alg, key = "rsaes-pkcs1", _rsa_private(group["privateKey"])
+            ct, msg = _hex(t.get("ct")), _hex(t.get("msg"))
+            if expect == "valid":
+                scope = None if msg else "an empty message (what is opened there is a key)"
+
+                def check(p, key=key, ct=ct, msg=msg):
+                    return p.rsa_unwrap("rsaes-pkcs1", key, ct, len(msg)) == msg
+
+            else:
+                drawn = bytes(range(32))
+
+                def check(p, key=key, ct=ct, drawn=drawn):
+                    """That it tells of the failure, in its words or by what it gives."""
+                    try:
+                        found = p.rsa_unwrap("rsaes-pkcs1", key, ct, 32, random=lambda size: drawn)
+                    except CryptoError:
+                        return True
+                    return found != drawn
 
         elif kind == "MLKEMTest":
             alg = group["parameterSet"].lower()
@@ -480,8 +509,9 @@ def _acvp_cases(path: str, doc: dict) -> Iterator[Case]:
 
             elif algorithm == "ACVP-AES-GCM":
                 alg = f"aes-{group['keyLen']}-gcm"
-                if int(group["tagLen"]) != 128:
-                    scope = f"a {group['tagLen']}-bit tag"
+                scope = _tag_scope(int(group["tagLen"]))
+                if scope is not None:
+                    pass
                 elif group.get("ivGen") != "external":
                     scope = "an internally generated IV (checked by the server, not here)"
                 elif int(group.get("payloadLen", 0)) % 8 or int(group.get("aadLen", 0)) % 8:
@@ -496,7 +526,16 @@ def _acvp_cases(path: str, doc: dict) -> Iterator[Case]:
                     pt,
                     sealed,
                     group["direction"] == "encrypt" and expect == "valid",
+                    int(group["tagLen"]) // 8,
                 )
+            elif algorithm == "kdf-components" and mode == "ansix9.63":
+                digest = _ACVP_HASH.get(group["hashAlg"])
+                alg = f"x963-kdf-{digest}" if digest else None
+                z, info, okm = _hex(t["z"]), _hex(t.get("sharedInfo")), _hex(t["keyData"])
+
+                def check(p, alg=alg, z=z, info=info, okm=okm):
+                    return p.x963_kdf(alg, z, info, len(okm)) == okm
+
             elif algorithm == "ECDSA" and mode == "sigVer":
                 curve = {"P-256": "p256", "P-384": "p384"}.get(group["curve"])
                 digest = _ACVP_HASH.get(group["hashAlg"])

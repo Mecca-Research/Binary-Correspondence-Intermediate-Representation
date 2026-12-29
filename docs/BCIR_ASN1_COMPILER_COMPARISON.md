@@ -36,7 +36,7 @@ missing `asn1c -P` in BCIR is not a hole in BCIR's ASN.1; a missing `COMPONENTS 
 |---|---|---|---|---|
 | X.690 BER | decode | decode | decode | encode + decode |
 | X.690 DER | encode + decode | encode + decode | encode + decode | — |
-| X.690 CER | **excluded by design** | — | decode only | — |
+| X.690 CER | **excluded by design**, but for X.692's set of that name | — | decode only | — |
 | X.691 UNALIGNED PER | encode + decode, basic + canonical | encode + decode | encode + decode, basic + canonical | encode + decode |
 | X.691 ALIGNED PER | encode + decode, basic + canonical | encode + decode | **not supported** | — |
 | X.696 OER / COER | encode + decode | encode + decode | encode + decode | — |
@@ -309,7 +309,8 @@ be a *fourth* rail with its own equivalence obligation against the twins, not a 
 the twins are themselves held to, so a generated codec and a twin that disagree cannot both
 pass.
 
-**CER.** Already excluded with a recorded reason; asn1c decodes it and encodes nothing, which is
+**CER** as a rule of BCIR's own. Already excluded with a recorded reason (X.692's built-in set of
+that name has a codec, `bcir/asn1/cer.py`, for it alone); asn1c decodes it and encodes nothing, which is
 the same posture BCIR takes with BER.
 
 **ACN as a notation.** Adopting ACN's syntax alongside ECN would give one custom-encoding idea

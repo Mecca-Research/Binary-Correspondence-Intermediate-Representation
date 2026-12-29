@@ -29,7 +29,7 @@ import os
 import time
 from collections.abc import Callable
 
-from bcir.crypto.policy import CURVES, CryptoError
+from bcir.crypto.policy import CryptoError
 from bcir.tls import wire
 from bcir.tls.record import MAX_PLAINTEXT, Protection, Record, RecordReader
 from bcir.tls.schedule import SUITES, KeySchedule, Suite, Transcript
@@ -627,18 +627,13 @@ class Connection:
     # shared pieces -----------------------------------------------------------------------------
 
     def _keypair(self, group: int) -> tuple[bytes, bytes]:
-        rand = self.config.random
-        if group == wire.X25519:
-            private = rand(32)
-            return private, self.p.x25519_public(private)
-        if group in _ECDH:
-            size, order = CURVES[{"ecdh-p256": "P-256", "ecdh-p384": "P-384"}[_ECDH[group]]]
-            for _ in range(64):
-                private = rand(size)
-                if 0 < int.from_bytes(private, "big") < order:
-                    return private, self.p.ecdh_public(_ECDH[group], private)
-            raise TlsError("internal_error", "no private scalar in 64 draws")
-        raise TlsError("internal_error", f"group {group:#06x} is not implemented")
+        name = "x25519" if group == wire.X25519 else _ECDH.get(group)
+        if name is None:
+            raise TlsError("internal_error", f"group {group:#06x} is not implemented")
+        try:
+            return self.p.ephemeral(name, random=self.config.random)
+        except CryptoError as exc:
+            raise TlsError("internal_error", f"a key share for {name}: {exc.detail}") from None
 
     def _shared(self, group: int, private: bytes, peer: bytes) -> bytes:
         """§4.2.8.1-2: the peer's share is checked; a bad one is illegal_parameter."""

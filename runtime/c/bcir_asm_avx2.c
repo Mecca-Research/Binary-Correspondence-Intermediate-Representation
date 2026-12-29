@@ -79,7 +79,17 @@ static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT
     { BCIR_ASM_KERN_MPK_KALMAN_STEP_F32,   "mpk_kalman_step_f32",   BCIR_ASM_CAP_AVX2_FMA,
       10u,  0u, 32u, 16896u, "FP64 belief/gain + AVX2 slot update (rel_L2<2e-6 vs FP64)" },
     { BCIR_ASM_KERN_HASHEVICT_POPCNT64,    "hashevict_popcnt64",    BCIR_ASM_CAP_POPCNT,
-       0u,  8u, 64u, 16384u, "exact 0-diff 64-bit Hamming similarity vs portable SWAR" }
+       0u,  8u, 64u, 16384u, "exact 0-diff 64-bit Hamming similarity vs portable SWAR" },
+    { BCIR_ASM_KERN_CE_LOSS_F32_FP64,      "ce_loss_f32_fp64",      BCIR_ASM_CAP_AVX2_FMA,
+      14u,  0u, 32u, 16384u, "single-pass AVX2 exp256 + FP64 row sum (rel<1e-6); 0-bit 1T==NT" },
+    { BCIR_ASM_KERN_MPK_SCAN_FP64_AVX2,    "mpk_scan_fp64_avx2",    BCIR_ASM_CAP_AVX2_FMA,
+      14u,  0u, 32u, 20480u, "FP64 4-wide AVX2 full-Markov MPK fwd+bwd (rel<1e-12); 0-bit 1T==NT" },
+    { BCIR_ASM_KERN_WEDGE_GLOBAL_AVX2,     "wedge_global_avx2",     BCIR_ASM_CAP_AVX2_FMA,
+      12u,  0u, 32u,  8192u, "FP64 prefix/norm + AVX2 Plucker wedge fwd+bwd; 0-bit 1T==NT" },
+    { BCIR_ASM_KERN_FLASH_GQA_AVX2,        "flash_gqa_avx2",        BCIR_ASM_CAP_AVX2_FMA,
+      14u,  0u, 32u, 24576u, "L1d-tiled Bc=32 online-softmax GQA fwd+bwd (O(T) mem); 0-bit 1T==NT" },
+    { BCIR_ASM_KERN_Q15_TOPK_AVX2,         "q15_topk_avx2",         BCIR_ASM_CAP_AVX2_FMA,
+      10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k (scalar exact)" }
 };
 
 const bcir_asm_kernel_desc *bcir_asm_avx2_kernel_desc(bcir_asm_kernel_id id) {
@@ -2887,4 +2897,1844 @@ void bcir_asm_avx2_hashevict_popcnt64(uint64_t q_sig, const uint64_t *k_sigs,
     for (i = 0u; i < n_slots; ++i) {
         scores_out[i] = (uint8_t)(64u - portable_popcnt64(q_sig ^ k_sigs[i]));
     }
+}
+
+/* ============================================================================
+ * 10. Advanced Mixer, Training Loss, Attention & SLM Q15 Kernels (KERN_13..17)
+ * ============================================================================ */
+
+/* ---- Shared fast exp(x) for x <= 0 with -60.0f subnormal flush ----
+ * Flush x <= -60.0f to exact 0.0f (exp(-60) = 8.76e-27, ~1e-20 below FP32
+ * machine epsilon relative to 1.0). Clamping to -87.0f instead returns
+ * ~1.65e-38, which immediately becomes an IEEE-754 subnormal when scaled by
+ * 1/sqrt(dh) in Flash GQA backward, triggering 150-cycle Haswell denormal
+ * assist traps once attention logits sharpen during training. */
+static inline float bcir_expf_neg(float x) {
+    return (x > -60.0f) ? expf(x) : 0.0f;
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static inline __m256 bcir_exp256_neg(__m256 x) {
+    const __m256 cut = _mm256_set1_ps(-60.0f);
+    const __m256 mask = _mm256_cmp_ps(x, cut, _CMP_GT_OQ);
+    const __m256 l2e = _mm256_set1_ps(1.44269504088896341f);
+    const __m256 ln2hi = _mm256_set1_ps(0.693359375f);
+    const __m256 ln2lo = _mm256_set1_ps(-2.12194440e-4f);
+    const __m256 one = _mm256_set1_ps(1.0f);
+    x = _mm256_max_ps(x, cut);
+    __m256 n = _mm256_round_ps(_mm256_mul_ps(x, l2e),
+                               _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 r = _mm256_fnmadd_ps(n, ln2hi, x);
+    r = _mm256_fnmadd_ps(n, ln2lo, r);
+    __m256 p = _mm256_set1_ps(1.0f / 720.0f);
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 120.0f));
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 24.0f));
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 6.0f));
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.5f));
+    p = _mm256_fmadd_ps(p, r, one);
+    p = _mm256_fmadd_ps(p, r, one);
+    __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
+    __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
+    return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
+}
+
+__attribute__((target("avx2,fma")))
+static inline double hsum256_pd(__m256d v) {
+    __m128d lo = _mm256_castpd256_pd128(v);
+    __m128d hi = _mm256_extractf128_pd(v, 1);
+    __m128d s = _mm_add_pd(lo, hi);
+    return _mm_cvtsd_f64(_mm_add_sd(s, _mm_unpackhi_pd(s, s)));
+}
+#endif
+
+/* ---- KERN_13: Single-Pass AVX2+FMA Cross-Entropy Loss & Adjoint ---- */
+typedef struct ce_loss_ctx {
+    size_t n_rows;
+    size_t vocab;
+    size_t n_valid;
+    const float *logits;
+    const uint32_t *targets;
+    float *d_logits;
+    double *row_losses;
+    int use_avx2;
+} ce_loss_ctx;
+
+static double ce_row_portable(size_t n_valid, size_t vocab, const float *row,
+                              uint32_t target, float *d_row) {
+    float mx = row[0];
+    size_t j;
+    for (j = 1u; j < vocab; ++j) {
+        if (row[j] > mx) mx = row[j];
+    }
+    double sum = 0.0;
+    if (d_row != NULL) {
+        for (j = 0u; j < vocab; ++j) {
+            float e = bcir_expf_neg(row[j] - mx);
+            d_row[j] = e;
+            sum += (double)e;
+        }
+        float inv_sn = (float)(1.0 / (sum * (double)n_valid));
+        for (j = 0u; j < vocab; ++j) {
+            d_row[j] *= inv_sn;
+        }
+        d_row[target] -= (float)(1.0 / (double)n_valid);
+    } else {
+        for (j = 0u; j < vocab; ++j) {
+            sum += (double)bcir_expf_neg(row[j] - mx);
+        }
+    }
+    return ((double)mx - (double)row[target]) + log(sum);
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
+                          uint32_t target, float *d_row) {
+    size_t j = 0u;
+    __m256 vmax = _mm256_set1_ps(row[0]);
+    for (; j + 8u <= vocab; j += 8u) {
+        vmax = _mm256_max_ps(vmax, _mm256_loadu_ps(row + j));
+    }
+    __m128 mlo = _mm256_castps256_ps128(vmax);
+    __m128 mhi = _mm256_extractf128_ps(vmax, 1);
+    mlo = _mm_max_ps(mlo, mhi);
+    mlo = _mm_max_ps(mlo, _mm_movehl_ps(mlo, mlo));
+    mlo = _mm_max_ss(mlo, _mm_shuffle_ps(mlo, mlo, 1));
+    float mx = _mm_cvtss_f32(mlo);
+    for (; j < vocab; ++j) {
+        if (row[j] > mx) mx = row[j];
+    }
+
+    __m256 vmx = _mm256_set1_ps(mx);
+    __m256d s0 = _mm256_setzero_pd();
+    __m256d s1 = _mm256_setzero_pd();
+    j = 0u;
+    if (d_row != NULL) {
+        for (; j + 8u <= vocab; j += 8u) {
+            __m256 ev = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(row + j), vmx));
+            _mm256_storeu_ps(d_row + j, ev);
+            s0 = _mm256_add_pd(s0, _mm256_cvtps_pd(_mm256_castps256_ps128(ev)));
+            s1 = _mm256_add_pd(s1, _mm256_cvtps_pd(_mm256_extractf128_ps(ev, 1)));
+        }
+        double sum = hsum256_pd(_mm256_add_pd(s0, s1));
+        for (; j < vocab; ++j) {
+            float e = bcir_expf_neg(row[j] - mx);
+            d_row[j] = e;
+            sum += (double)e;
+        }
+        float inv_sn = (float)(1.0 / (sum * (double)n_valid));
+        __m256 vscale = _mm256_set1_ps(inv_sn);
+        j = 0u;
+        for (; j + 8u <= vocab; j += 8u) {
+            _mm256_storeu_ps(d_row + j, _mm256_mul_ps(_mm256_loadu_ps(d_row + j), vscale));
+        }
+        for (; j < vocab; ++j) {
+            d_row[j] *= inv_sn;
+        }
+        d_row[target] -= (float)(1.0 / (double)n_valid);
+        return ((double)mx - (double)row[target]) + log(sum);
+    } else {
+        for (; j + 8u <= vocab; j += 8u) {
+            __m256 ev = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(row + j), vmx));
+            s0 = _mm256_add_pd(s0, _mm256_cvtps_pd(_mm256_castps256_ps128(ev)));
+            s1 = _mm256_add_pd(s1, _mm256_cvtps_pd(_mm256_extractf128_ps(ev, 1)));
+        }
+        double sum = hsum256_pd(_mm256_add_pd(s0, s1));
+        for (; j < vocab; ++j) {
+            sum += (double)bcir_expf_neg(row[j] - mx);
+        }
+        return ((double)mx - (double)row[target]) + log(sum);
+    }
+}
+#endif
+
+static void ce_loss_worker(void *arg, size_t lo, size_t hi) {
+    ce_loss_ctx *c = (ce_loss_ctx *)arg;
+    size_t i;
+    for (i = lo; i < hi; ++i) {
+        uint32_t t = c->targets[i];
+        float *d_row = c->d_logits != NULL ? (c->d_logits + i * c->vocab) : NULL;
+        if ((size_t)t >= c->vocab) {
+            if (d_row != NULL) memset(d_row, 0, c->vocab * sizeof(float));
+            if (c->row_losses != NULL) c->row_losses[i] = 0.0;
+            continue;
+        }
+        const float *row = c->logits + i * c->vocab;
+        double rl;
+#ifdef BCIR_ASM_X86_LINUX
+        if (c->use_avx2) {
+            rl = ce_row_avx2(c->n_valid, c->vocab, row, t, d_row);
+        } else {
+            rl = ce_row_portable(c->n_valid, c->vocab, row, t, d_row);
+        }
+#else
+        rl = ce_row_portable(c->n_valid, c->vocab, row, t, d_row);
+#endif
+        if (c->row_losses != NULL) c->row_losses[i] = rl;
+    }
+}
+
+static void ce_loss_task(void *arg, size_t task) {
+    ce_loss_ctx *c = (ce_loss_ctx *)arg;
+    size_t lo = task * 16u;
+    size_t hi = (lo + 16u < c->n_rows) ? (lo + 16u) : c->n_rows;
+    if (lo < hi) ce_loss_worker(arg, lo, hi);
+}
+
+double bcir_asm_avx2_ce_loss_pool(
+    bcir_tensor_pool *pool, size_t n_rows, size_t vocab,
+    const float *logits, const uint32_t *targets,
+    float *d_logits_out, double *row_losses_scratch) {
+    size_t i, n_valid = 0u;
+    if (n_rows == 0u || vocab == 0u || logits == NULL || targets == NULL) return 0.0;
+    for (i = 0u; i < n_rows; ++i) {
+        if ((size_t)targets[i] < vocab) ++n_valid;
+    }
+    if (n_valid == 0u) {
+        if (d_logits_out != NULL) memset(d_logits_out, 0, n_rows * vocab * sizeof(float));
+        return 0.0;
+    }
+    int use_avx2 = 0;
+#ifdef BCIR_ASM_X86_LINUX
+    use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    (void)use_avx2;
+    if (row_losses_scratch == NULL) {
+        double tot = 0.0;
+        for (i = 0u; i < n_rows; ++i) {
+            uint32_t t = targets[i];
+            float *d_row = d_logits_out != NULL ? (d_logits_out + i * vocab) : NULL;
+            if ((size_t)t >= vocab) {
+                if (d_row != NULL) memset(d_row, 0, vocab * sizeof(float));
+                continue;
+            }
+            const float *row = logits + i * vocab;
+#ifdef BCIR_ASM_X86_LINUX
+            tot += use_avx2 ? ce_row_avx2(n_valid, vocab, row, t, d_row)
+                            : ce_row_portable(n_valid, vocab, row, t, d_row);
+#else
+            tot += ce_row_portable(n_valid, vocab, row, t, d_row);
+#endif
+        }
+        return tot / (double)n_valid;
+    }
+    ce_loss_ctx ctx;
+    ctx.n_rows = n_rows;
+    ctx.vocab = vocab;
+    ctx.n_valid = n_valid;
+    ctx.logits = logits;
+    ctx.targets = targets;
+    ctx.d_logits = d_logits_out;
+    ctx.row_losses = row_losses_scratch;
+    ctx.use_avx2 = use_avx2;
+    if (pool != NULL && n_rows >= 32u) {
+        size_t tasks = (n_rows + 15u) / 16u;
+        bcir_tensor_pool_run(pool, ce_loss_task, &ctx, tasks);
+    } else {
+        ce_loss_worker(&ctx, 0u, n_rows);
+    }
+    double tot = 0.0;
+    for (i = 0u; i < n_rows; ++i) tot += row_losses_scratch[i];
+    return tot / (double)n_valid;
+}
+
+/* ---- KERN_14: Full-Markov MPK Kalman-Slot Forward & Backward (FP64 AVX2) ---- */
+#define BCIR_MPK_SCAN_MAX_S  64u
+#define BCIR_MPK_SCAN_MAX_DH 128u
+#define BCIR_MPK_SCAN_CHUNK  32u
+#define BCIR_MPK_R_EPS       1e-4
+
+static inline double mpk_softplus_d(double x) {
+    return x > 30.0 ? x : log1p(exp(x));
+}
+
+static inline double mpk_sigmoid_d(double x) {
+    if (x >= 0.0) { double e = exp(-x); return 1.0 / (1.0 + e); }
+    double e = exp(x); return e / (1.0 + e);
+}
+
+static size_t mpk_task_ws_doubles(size_t T, size_t S, size_t dh) {
+    size_t n_ckpts = (T / BCIR_MPK_SCAN_CHUNK) + 1u;
+    size_t m_ckpts = n_ckpts * S * dh;
+    size_t m_loc = (BCIR_MPK_SCAN_CHUNK + 1u) * S * dh;
+    size_t hists = (T + 1u) * S * 2u /* alpha, P */ + T * S * 3u /* K, wq, e_div_za */ + T /* R */;
+    size_t pgrads = S * S + S * dh + 3u;
+    return m_ckpts + m_loc + hists + pgrads + 32u;
+}
+
+size_t bcir_asm_avx2_mpk_scan_ws_doubles(
+    size_t B, size_t T, size_t H, size_t S, size_t dh) {
+    if (B == 0u || T == 0u || H == 0u || S == 0u || dh == 0u) return 0u;
+    return B * H * mpk_task_ws_doubles(T, S, dh);
+}
+
+typedef struct mpk_scan_ctx {
+    size_t B, T, H, S, dh;
+    const float *q, *k, *v, *rpre, *trans, *u, *qn, *p0, *br;
+    float *y_out;
+    const float *dy;
+    float *dq, *dk, *dv, *drpre;
+    double *ws;
+    size_t task_stride;
+    int use_avx2;
+} mpk_scan_ctx;
+
+static double mpk_log_softmax_rows(const float *th, double *log_A, double *A, size_t S) {
+    size_t i, j;
+    double min_la = 0.0;
+    for (i = 0u; i < S; ++i) {
+        double mx = (double)th[i * S];
+        for (j = 1u; j < S; ++j) {
+            double v = (double)th[i * S + j];
+            if (v > mx) mx = v;
+        }
+        double z = 0.0;
+        for (j = 0u; j < S; ++j) {
+            double e = exp((double)th[i * S + j] - mx);
+            A[i * S + j] = e;
+            z += e;
+        }
+        double lz = log(z);
+        double inv_z = 1.0 / z;
+        for (j = 0u; j < S; ++j) {
+            double la = ((double)th[i * S + j] - mx) - lz;
+            log_A[i * S + j] = la;
+            if (la < min_la) min_la = la;
+            A[i * S + j] *= inv_z;
+        }
+    }
+    return min_la;
+}
+
+static void mpk_log_prior_step(const double *alp, const double *log_alp,
+                               const double *A, const double *log_A,
+                               double min_la, double min_lalp,
+                               double *log_pi, size_t S) {
+    size_t i, j;
+    if (min_la > -300.0 && min_lalp > -300.0) {
+        for (j = 0u; j < S; ++j) {
+            double s = 0.0;
+            for (i = 0u; i < S; ++i) s += alp[i] * A[i * S + j];
+            log_pi[j] = log(s);
+        }
+        return;
+    }
+    for (j = 0u; j < S; ++j) {
+        double mx = log_alp[0] + log_A[j];
+        for (i = 1u; i < S; ++i) {
+            double v = log_alp[i] + log_A[i * S + j];
+            if (v > mx) mx = v;
+        }
+        double s = 0.0;
+        for (i = 0u; i < S; ++i) s += exp((log_alp[i] + log_A[i * S + j]) - mx);
+        log_pi[j] = mx + log(s);
+    }
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static void mpk_proj_avx2(const float *vec, const double *UT, size_t S, size_t dh,
+                          double sc, double *out) {
+    size_t j, c;
+    for (j = 0u; j < S; ++j) out[j] = 0.0;
+    for (c = 0u; c < dh; ++c) {
+        __m256d vc = _mm256_set1_pd((double)vec[c]);
+        const double *ut_row = UT + c * S;
+        j = 0u;
+        for (; j + 4u <= S; j += 4u) {
+            __m256d acc = _mm256_loadu_pd(out + j);
+            acc = _mm256_fmadd_pd(vc, _mm256_loadu_pd(ut_row + j), acc);
+            _mm256_storeu_pd(out + j, acc);
+        }
+        for (; j < S; ++j) out[j] += (double)vec[c] * ut_row[j];
+    }
+    for (j = 0u; j < S; ++j) out[j] *= sc;
+}
+
+__attribute__((target("avx2,fma")))
+static void mpk_update_read_avx2(size_t S, size_t dh, const double *K, const double *wq,
+                                 const float *vt, double *M, float *yout) {
+    double yv[BCIR_MPK_SCAN_MAX_DH];
+    size_t j, c;
+    for (c = 0u; c < dh; ++c) yv[c] = 0.0;
+    for (j = 0u; j < S; ++j) {
+        __m256d vk = _mm256_set1_pd(K[j]);
+        __m256d vw = _mm256_set1_pd(wq[j]);
+        double *mj = M + j * dh;
+        c = 0u;
+        for (; c + 4u <= dh; c += 4u) {
+            __m256d vm = _mm256_loadu_pd(mj + c);
+            __m256d vv = _mm256_cvtps_pd(_mm_loadu_ps(vt + c));
+            vm = _mm256_fmadd_pd(vk, _mm256_sub_pd(vv, vm), vm);
+            _mm256_storeu_pd(mj + c, vm);
+            __m256d vy = _mm256_loadu_pd(yv + c);
+            _mm256_storeu_pd(yv + c, _mm256_fmadd_pd(vw, vm, vy));
+        }
+        for (; c < dh; ++c) {
+            mj[c] += K[j] * ((double)vt[c] - mj[c]);
+            yv[c] += wq[j] * mj[c];
+        }
+    }
+    for (c = 0u; c < dh; ++c) yout[c] = (float)yv[c];
+}
+#endif
+
+static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
+    mpk_scan_ctx *ctx = (mpk_scan_ctx *)arg;
+    size_t T = ctx->T, H = ctx->H, S = ctx->S, dh = ctx->dh, D = H * dh;
+    if (S == 0u || S > BCIR_MPK_SCAN_MAX_S || dh == 0u || dh > BCIR_MPK_SCAN_MAX_DH || H == 0u) return;
+    double sc = 1.0 / sqrt((double)dh);
+    size_t task;
+    for (task = lo; task < hi; ++task) {
+        size_t b = task / H, h = task % H;
+        double A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double log_A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+#ifdef BCIR_ASM_X86_LINUX
+        double UT[BCIR_MPK_SCAN_MAX_DH * BCIR_MPK_SCAN_MAX_S];
+#endif
+        double M[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
+        double P[BCIR_MPK_SCAN_MAX_S], alp[BCIR_MPK_SCAN_MAX_S], log_alp[BCIR_MPK_SCAN_MAX_S];
+        double log_pi[BCIR_MPK_SCAN_MAX_S], phi[BCIR_MPK_SCAN_MAX_S];
+        double lp[BCIR_MPK_SCAN_MAX_S], K[BCIR_MPK_SCAN_MAX_S], wq[BCIR_MPK_SCAN_MAX_S];
+        const float *uh = ctx->u + h * S * dh;
+        size_t j, c, t;
+        double min_la = mpk_log_softmax_rows(ctx->trans + h * S * S, log_A, A, S);
+#ifdef BCIR_ASM_X86_LINUX
+        for (j = 0u; j < S; ++j) {
+            for (c = 0u; c < dh; ++c) UT[c * S + j] = (double)uh[j * dh + c];
+        }
+#endif
+        double Q = mpk_softplus_d((double)ctx->qn[h]);
+        double P0 = mpk_softplus_d((double)ctx->p0[h]);
+        double init_lalp = -log((double)S);
+        double min_lalp = init_lalp;
+        for (j = 0u; j < S; ++j) {
+            alp[j] = 1.0 / (double)S;
+            log_alp[j] = init_lalp;
+            P[j] = P0;
+        }
+        memset(M, 0, S * dh * sizeof(double));
+        for (t = 0u; t < T; ++t) {
+            size_t row = b * T + t;
+            const float *qt = ctx->q + row * D + h * dh;
+            const float *kt = ctx->k + row * D + h * dh;
+            const float *vt = ctx->v + row * D + h * dh;
+            float *yt = ctx->y_out + row * D + h * dh;
+            double R = mpk_softplus_d((double)ctx->rpre[row * H + h] + (double)ctx->br[h]) + BCIR_MPK_R_EPS;
+            mpk_log_prior_step(alp, log_alp, A, log_A, min_la, min_lalp, log_pi, S);
+#ifdef BCIR_ASM_X86_LINUX
+            if (ctx->use_avx2) {
+                mpk_proj_avx2(kt, UT, S, dh, sc, phi);
+                mpk_proj_avx2(qt, UT, S, dh, sc, wq);
+            } else
+#endif
+            {
+                for (j = 0u; j < S; ++j) {
+                    double pk = 0.0, pq = 0.0;
+                    for (c = 0u; c < dh; ++c) {
+                        double uv = (double)uh[j * dh + c];
+                        pk += (double)kt[c] * uv;
+                        pq += (double)qt[c] * uv;
+                    }
+                    phi[j] = pk * sc;
+                    wq[j] = pq * sc;
+                }
+            }
+            lp[0] = log_pi[0] + phi[0];
+            double mx = lp[0], qmx = wq[0];
+            for (j = 1u; j < S; ++j) {
+                lp[j] = log_pi[j] + phi[j];
+                if (lp[j] > mx) mx = lp[j];
+                if (wq[j] > qmx) qmx = wq[j];
+            }
+            double za = 0.0, zq = 0.0;
+            for (j = 0u; j < S; ++j) {
+                alp[j] = exp(lp[j] - mx);
+                za += alp[j];
+                wq[j] = exp(wq[j] - qmx);
+                zq += wq[j];
+            }
+            double lza = log(za), inv_za = 1.0 / za, inv_zq = 1.0 / zq;
+            min_lalp = 0.0;
+            for (j = 0u; j < S; ++j) {
+                double la_j = (lp[j] - mx) - lza;
+                log_alp[j] = la_j;
+                if (la_j < min_lalp) min_lalp = la_j;
+                alp[j] *= inv_za;
+                wq[j] *= inv_zq;
+                double Pb = P[j] + Q;
+                double num = alp[j] * Pb;
+                K[j] = num / (num + R);
+                P[j] = (1.0 - K[j]) * Pb;
+            }
+#ifdef BCIR_ASM_X86_LINUX
+            if (ctx->use_avx2) {
+                mpk_update_read_avx2(S, dh, K, wq, vt, M, yt);
+            } else
+#endif
+            {
+                double yv[BCIR_MPK_SCAN_MAX_DH];
+                for (c = 0u; c < dh; ++c) yv[c] = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double *mj = M + j * dh;
+                    for (c = 0u; c < dh; ++c) {
+                        mj[c] += K[j] * ((double)vt[c] - mj[c]);
+                        yv[c] += wq[j] * mj[c];
+                    }
+                }
+                for (c = 0u; c < dh; ++c) yt[c] = (float)yv[c];
+            }
+        }
+    }
+}
+
+static void mpk_scan_fwd_one(void *arg, size_t task) {
+    mpk_scan_fwd_task(arg, task, task + 1u);
+}
+
+void bcir_asm_avx2_mpk_scan_fwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t S, size_t dh,
+    const float *q, const float *k, const float *v, const float *rpre,
+    const float *trans, const float *u, const float *qn, const float *p0,
+    const float *br, float *y_out, double *ws_doubles) {
+    (void)ws_doubles;
+    if (B == 0u || T == 0u || H == 0u || S == 0u || dh == 0u ||
+        S > BCIR_MPK_SCAN_MAX_S || dh > BCIR_MPK_SCAN_MAX_DH ||
+        q == NULL || k == NULL || v == NULL || rpre == NULL ||
+        trans == NULL || u == NULL || qn == NULL || p0 == NULL ||
+        br == NULL || y_out == NULL) {
+        return;
+    }
+    mpk_scan_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.B = B; ctx.T = T; ctx.H = H; ctx.S = S; ctx.dh = dh;
+    ctx.q = q; ctx.k = k; ctx.v = v; ctx.rpre = rpre;
+    ctx.trans = trans; ctx.u = u; ctx.qn = qn; ctx.p0 = p0; ctx.br = br;
+    ctx.y_out = y_out;
+#ifdef BCIR_ASM_X86_LINUX
+    ctx.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    size_t tasks = B * H;
+    if (pool != NULL && tasks > 1u) {
+        bcir_tensor_pool_run(pool, mpk_scan_fwd_one, &ctx, tasks);
+    } else {
+        mpk_scan_fwd_task(&ctx, 0u, tasks);
+    }
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static void mpk_bwd_slot_ops_avx2(
+    size_t S, size_t dh, double sc,
+    const double *M_t, const double *M_prev, const float *dy_t, const float *vt,
+    const float *qt, const float *kt, const double *U, const double *wq,
+    const double *K, const double *Pb, const double *dP,
+    double *dM, double *dK_out, double *dv_out, double *dq_out, double *dU_loc,
+    double *dlq_out) {
+    size_t j, c;
+    double dwq[BCIR_MPK_SCAN_MAX_S];
+    for (j = 0u; j < S; ++j) {
+        const double *mtj = M_t + j * dh;
+        double *dmj = dM + j * dh;
+        __m256d vdw = _mm256_setzero_pd();
+        __m256d vwq = _mm256_set1_pd(wq[j]);
+        c = 0u;
+        for (; c + 4u <= dh; c += 4u) {
+            __m256d vdy = _mm256_cvtps_pd(_mm_loadu_ps(dy_t + c));
+            vdw = _mm256_fmadd_pd(vdy, _mm256_loadu_pd(mtj + c), vdw);
+            _mm256_storeu_pd(dmj + c, _mm256_fmadd_pd(vwq, vdy, _mm256_loadu_pd(dmj + c)));
+        }
+        double dw = hsum256_pd(vdw);
+        for (; c < dh; ++c) {
+            double dyc = (double)dy_t[c];
+            dw += dyc * mtj[c];
+            dmj[c] += wq[j] * dyc;
+        }
+        dwq[j] = dw;
+    }
+    double dot_w = 0.0;
+    for (j = 0u; j < S; ++j) dot_w += wq[j] * dwq[j];
+    for (j = 0u; j < S; ++j) dlq_out[j] = wq[j] * (dwq[j] - dot_w) * sc;
+
+    for (c = 0u; c < dh; ++c) { dq_out[c] = 0.0; dv_out[c] = 0.0; }
+    for (j = 0u; j < S; ++j) {
+        const double *mpj = M_prev + j * dh;
+        const double *uj = U + j * dh;
+        double *dmj = dM + j * dh;
+        double *duj = dU_loc + j * dh;
+        __m256d vdk = _mm256_setzero_pd();
+        __m256d vkj = _mm256_set1_pd(K[j]);
+        __m256d v1mk = _mm256_set1_pd(1.0 - K[j]);
+        __m256d vdlq = _mm256_set1_pd(dlq_out[j]);
+        c = 0u;
+        for (; c + 4u <= dh; c += 4u) {
+            __m256d vdm = _mm256_loadu_pd(dmj + c);
+            __m256d vv = _mm256_cvtps_pd(_mm_loadu_ps(vt + c));
+            __m256d vmp = _mm256_loadu_pd(mpj + c);
+            vdk = _mm256_fmadd_pd(vdm, _mm256_sub_pd(vv, vmp), vdk);
+            _mm256_storeu_pd(dv_out + c, _mm256_fmadd_pd(vkj, vdm, _mm256_loadu_pd(dv_out + c)));
+            _mm256_storeu_pd(dmj + c, _mm256_mul_pd(v1mk, vdm));
+            __m256d vq = _mm256_cvtps_pd(_mm_loadu_ps(qt + c));
+            _mm256_storeu_pd(dq_out + c, _mm256_fmadd_pd(vdlq, _mm256_loadu_pd(uj + c), _mm256_loadu_pd(dq_out + c)));
+            _mm256_storeu_pd(duj + c, _mm256_fmadd_pd(vdlq, vq, _mm256_loadu_pd(duj + c)));
+        }
+        double dk = hsum256_pd(vdk);
+        for (; c < dh; ++c) {
+            double dmc = dmj[c];
+            dk += dmc * ((double)vt[c] - mpj[c]);
+            dv_out[c] += K[j] * dmc;
+            dmj[c] = (1.0 - K[j]) * dmc;
+            dq_out[c] += dlq_out[j] * uj[c];
+            duj[c] += dlq_out[j] * (double)qt[c];
+        }
+        dK_out[j] = dk - dP[j] * Pb[j];
+    }
+    (void)kt;
+}
+
+__attribute__((target("avx2,fma")))
+static void mpk_bwd_k_grad_avx2(size_t S, size_t dh, const double *dphi, const float *kt,
+                                const double *U, double *dk_out, double *dU_loc) {
+    size_t j, c;
+    for (c = 0u; c < dh; ++c) dk_out[c] = 0.0;
+    for (j = 0u; j < S; ++j) {
+        const double *uj = U + j * dh;
+        double *duj = dU_loc + j * dh;
+        __m256d vdp = _mm256_set1_pd(dphi[j]);
+        c = 0u;
+        for (; c + 4u <= dh; c += 4u) {
+            __m256d vk = _mm256_cvtps_pd(_mm_loadu_ps(kt + c));
+            _mm256_storeu_pd(dk_out + c, _mm256_fmadd_pd(vdp, _mm256_loadu_pd(uj + c), _mm256_loadu_pd(dk_out + c)));
+            _mm256_storeu_pd(duj + c, _mm256_fmadd_pd(vdp, vk, _mm256_loadu_pd(duj + c)));
+        }
+        for (; c < dh; ++c) {
+            dk_out[c] += dphi[j] * uj[c];
+            duj[c] += dphi[j] * (double)kt[c];
+        }
+    }
+}
+#endif
+
+static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
+    mpk_scan_ctx *ctx = (mpk_scan_ctx *)arg;
+    size_t T = ctx->T, H = ctx->H, S = ctx->S, dh = ctx->dh, D = H * dh;
+    if (S == 0u || S > BCIR_MPK_SCAN_MAX_S || dh == 0u || dh > BCIR_MPK_SCAN_MAX_DH || H == 0u) return;
+    double sc = 1.0 / sqrt((double)dh);
+    size_t n_ckpts = (T / BCIR_MPK_SCAN_CHUNK) + 1u;
+    size_t task;
+    for (task = lo; task < hi; ++task) {
+        size_t b = task / H, h = task % H;
+        double *tws = ctx->ws + task * ctx->task_stride;
+        double *m_ckpts = tws;
+        double *m_loc = m_ckpts + n_ckpts * S * dh;
+        double *log_alpha_hist = m_loc + (BCIR_MPK_SCAN_CHUNK + 1u) * S * dh;
+        double *P_hist = log_alpha_hist + (T + 1u) * S;
+        double *K_hist = P_hist + (T + 1u) * S;
+        double *wq_hist = K_hist + T * S;
+        double *log_pi_hist = wq_hist + T * S;
+        double *R_hist = log_pi_hist + T * S;
+        double *pgrad = R_hist + T;
+        double *dtrans_loc = pgrad;
+        double *dU_loc = dtrans_loc + S * S;
+        double *dscalars_loc = dU_loc + S * dh; /* [0]=dqn, [1]=dp0, [2]=dbr */
+
+        double A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double log_A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double U[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
+#ifdef BCIR_ASM_X86_LINUX
+        double UT[BCIR_MPK_SCAN_MAX_DH * BCIR_MPK_SCAN_MAX_S];
+#endif
+        double M[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
+        double dM[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
+        double dlog_A[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double dP[BCIR_MPK_SCAN_MAX_S], dlog_alpha[BCIR_MPK_SCAN_MAX_S];
+        double alp[BCIR_MPK_SCAN_MAX_S], lp[BCIR_MPK_SCAN_MAX_S];
+        double phi[BCIR_MPK_SCAN_MAX_S], wq[BCIR_MPK_SCAN_MAX_S];
+        const float *uh = ctx->u + h * S * dh;
+        size_t i, j, c, t;
+
+        double min_la = mpk_log_softmax_rows(ctx->trans + h * S * S, log_A, A, S);
+        for (j = 0u; j < S; ++j) {
+            for (c = 0u; c < dh; ++c) {
+                double uv = (double)uh[j * dh + c];
+                U[j * dh + c] = uv;
+#ifdef BCIR_ASM_X86_LINUX
+                UT[c * S + j] = uv;
+#endif
+            }
+        }
+        double Q = mpk_softplus_d((double)ctx->qn[h]);
+        double P0 = mpk_softplus_d((double)ctx->p0[h]);
+        double init_lalp = -log((double)S);
+        double min_lalp = init_lalp;
+        for (j = 0u; j < S; ++j) {
+            alp[j] = 1.0 / (double)S;
+            log_alpha_hist[j] = init_lalp;
+            P_hist[j] = P0;
+        }
+        memset(M, 0, S * dh * sizeof(double));
+        memcpy(m_ckpts, M, S * dh * sizeof(double));
+
+        /* Forward pass recording compact scalar histories + chunked M checkpoints */
+        for (t = 0u; t < T; ++t) {
+            size_t row = b * T + t;
+            const float *qt = ctx->q + row * D + h * dh;
+            const float *kt = ctx->k + row * D + h * dh;
+            const float *vt = ctx->v + row * D + h * dh;
+            const double *lalp_prev = log_alpha_hist + t * S;
+            double *lalp_cur = log_alpha_hist + (t + 1u) * S;
+            const double *P_prev = P_hist + t * S;
+            double *P_cur = P_hist + (t + 1u) * S;
+            double *Kt = K_hist + t * S;
+            double *wqt = wq_hist + t * S;
+            double *lpi = log_pi_hist + t * S;
+            double R = mpk_softplus_d((double)ctx->rpre[row * H + h] + (double)ctx->br[h]) + BCIR_MPK_R_EPS;
+            R_hist[t] = R;
+            mpk_log_prior_step(alp, lalp_prev, A, log_A, min_la, min_lalp, lpi, S);
+#ifdef BCIR_ASM_X86_LINUX
+            if (ctx->use_avx2) {
+                mpk_proj_avx2(kt, UT, S, dh, sc, phi);
+                mpk_proj_avx2(qt, UT, S, dh, sc, wq);
+            } else
+#endif
+            {
+                for (j = 0u; j < S; ++j) {
+                    double pk = 0.0, pq = 0.0;
+                    for (c = 0u; c < dh; ++c) {
+                        pk += (double)kt[c] * U[j * dh + c];
+                        pq += (double)qt[c] * U[j * dh + c];
+                    }
+                    phi[j] = pk * sc;
+                    wq[j] = pq * sc;
+                }
+            }
+            lp[0] = lpi[0] + phi[0];
+            double mx = lp[0], qmx = wq[0];
+            for (j = 1u; j < S; ++j) {
+                lp[j] = lpi[j] + phi[j];
+                if (lp[j] > mx) mx = lp[j];
+                if (wq[j] > qmx) qmx = wq[j];
+            }
+            double za = 0.0, zq = 0.0;
+            for (j = 0u; j < S; ++j) {
+                alp[j] = exp(lp[j] - mx);
+                za += alp[j];
+                wqt[j] = exp(wq[j] - qmx);
+                zq += wqt[j];
+            }
+            double lza = log(za), inv_za = 1.0 / za, inv_zq = 1.0 / zq;
+            min_lalp = 0.0;
+            for (j = 0u; j < S; ++j) {
+                double la_j = (lp[j] - mx) - lza;
+                lalp_cur[j] = la_j;
+                if (la_j < min_lalp) min_lalp = la_j;
+                alp[j] *= inv_za;
+                wqt[j] *= inv_zq;
+                double Pb = P_prev[j] + Q;
+                double num = alp[j] * Pb;
+                Kt[j] = num / (num + R);
+                P_cur[j] = (1.0 - Kt[j]) * Pb;
+                double *mj = M + j * dh;
+                for (c = 0u; c < dh; ++c) mj[c] += Kt[j] * ((double)vt[c] - mj[c]);
+            }
+            if (((t + 1u) % BCIR_MPK_SCAN_CHUNK) == 0u) {
+                size_t ck = (t + 1u) / BCIR_MPK_SCAN_CHUNK;
+                memcpy(m_ckpts + ck * S * dh, M, S * dh * sizeof(double));
+            }
+        }
+
+        /* Reverse pass chunk-by-chunk */
+        memset(dM, 0, S * dh * sizeof(double));
+        memset(dlog_A, 0, S * S * sizeof(double));
+        memset(dU_loc, 0, S * dh * sizeof(double));
+        for (j = 0u; j < S; ++j) { dP[j] = 0.0; dlog_alpha[j] = 0.0; }
+        double dQ_loc = 0.0, dbr_loc = 0.0;
+
+        size_t n_chunks = (T + BCIR_MPK_SCAN_CHUNK - 1u) / BCIR_MPK_SCAN_CHUNK;
+        size_t ch;
+        for (ch = n_chunks; ch > 0u; --ch) {
+            size_t t0 = (ch - 1u) * BCIR_MPK_SCAN_CHUNK;
+            size_t t1 = t0 + BCIR_MPK_SCAN_CHUNK;
+            if (t1 > T) t1 = T;
+            size_t clen = t1 - t0;
+            memcpy(m_loc, m_ckpts + (ch - 1u) * S * dh, S * dh * sizeof(double));
+            for (t = 0u; t < clen; ++t) {
+                size_t tg = t0 + t;
+                const float *vt = ctx->v + (b * T + tg) * D + h * dh;
+                const double *Kt = K_hist + tg * S;
+                const double *m_in = m_loc + t * S * dh;
+                double *m_out = m_loc + (t + 1u) * S * dh;
+                for (j = 0u; j < S; ++j) {
+                    const double *mi = m_in + j * dh;
+                    double *mo = m_out + j * dh;
+                    double kj = Kt[j];
+                    for (c = 0u; c < dh; ++c) mo[c] = mi[c] + kj * ((double)vt[c] - mi[c]);
+                }
+            }
+            for (t = clen; t > 0u; --t) {
+                size_t tg = t0 + (t - 1u);
+                size_t row = b * T + tg;
+                const float *qt = ctx->q + row * D + h * dh;
+                const float *kt = ctx->k + row * D + h * dh;
+                const float *vt = ctx->v + row * D + h * dh;
+                const float *dyt = ctx->dy + row * D + h * dh;
+                const double *M_prev = m_loc + (t - 1u) * S * dh;
+                const double *M_t = m_loc + t * S * dh;
+                const double *lalp_prev = log_alpha_hist + tg * S;
+                const double *lalp_t = log_alpha_hist + (tg + 1u) * S;
+                const double *P_prev = P_hist + tg * S;
+                const double *Kt = K_hist + tg * S;
+                const double *wqt = wq_hist + tg * S;
+                const double *lpi_t = log_pi_hist + tg * S;
+                double R = R_hist[tg];
+                double alp_t[BCIR_MPK_SCAN_MAX_S];
+                double Pb[BCIR_MPK_SCAN_MAX_S], dK[BCIR_MPK_SCAN_MAX_S];
+                double dlq[BCIR_MPK_SCAN_MAX_S], dphi[BCIR_MPK_SCAN_MAX_S];
+                double dlog_alpha_tot[BCIR_MPK_SCAN_MAX_S], delta[BCIR_MPK_SCAN_MAX_S];
+                double dq_d[BCIR_MPK_SCAN_MAX_DH], dk_d[BCIR_MPK_SCAN_MAX_DH], dv_d[BCIR_MPK_SCAN_MAX_DH];
+
+                for (j = 0u; j < S; ++j) {
+                    alp_t[j] = exp(lalp_t[j]);
+                    Pb[j] = P_prev[j] + Q;
+                }
+#ifdef BCIR_ASM_X86_LINUX
+                if (ctx->use_avx2) {
+                    mpk_bwd_slot_ops_avx2(S, dh, sc, M_t, M_prev, dyt, vt, qt, kt, U,
+                                          wqt, Kt, Pb, dP, dM, dK, dv_d, dq_d, dU_loc, dlq);
+                } else
+#endif
+                {
+                    double dwq[BCIR_MPK_SCAN_MAX_S];
+                    for (j = 0u; j < S; ++j) {
+                        double dw = 0.0;
+                        const double *mtj = M_t + j * dh;
+                        double *dmj = dM + j * dh;
+                        for (c = 0u; c < dh; ++c) {
+                            double dyc = (double)dyt[c];
+                            dw += dyc * mtj[c];
+                            dmj[c] += wqt[j] * dyc;
+                        }
+                        dwq[j] = dw;
+                    }
+                    double dot_w = 0.0;
+                    for (j = 0u; j < S; ++j) dot_w += wqt[j] * dwq[j];
+                    for (j = 0u; j < S; ++j) dlq[j] = wqt[j] * (dwq[j] - dot_w) * sc;
+                    for (c = 0u; c < dh; ++c) { dq_d[c] = 0.0; dv_d[c] = 0.0; }
+                    for (j = 0u; j < S; ++j) {
+                        double dk_acc = 0.0;
+                        const double *mpj = M_prev + j * dh;
+                        double *dmj = dM + j * dh;
+                        for (c = 0u; c < dh; ++c) {
+                            double dmc = dmj[c];
+                            dk_acc += dmc * ((double)vt[c] - mpj[c]);
+                            dv_d[c] += Kt[j] * dmc;
+                            dmj[c] = (1.0 - Kt[j]) * dmc;
+                            dq_d[c] += dlq[j] * U[j * dh + c];
+                            dU_loc[j * dh + c] += dlq[j] * (double)qt[c];
+                        }
+                        dK[j] = dk_acc - dP[j] * Pb[j];
+                    }
+                }
+                double dR = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double dPb = (1.0 - Kt[j]) * dP[j];
+                    double num = alp_t[j] * Pb[j];
+                    double den = num + R;
+                    double inv_d2 = 1.0 / (den * den);
+                    double dK_dnum = R * inv_d2;
+                    dlog_alpha_tot[j] = dlog_alpha[j] + alp_t[j] * (dK[j] * dK_dnum * Pb[j]);
+                    double dPb_tot = dPb + dK[j] * dK_dnum * alp_t[j];
+                    dP[j] = dPb_tot;
+                    dQ_loc += dPb_tot;
+                    dR += dK[j] * (-num * inv_d2);
+                }
+                double dr = dR * mpk_sigmoid_d((double)ctx->rpre[row * H + h] + (double)ctx->br[h]);
+                ctx->drpre[row * H + h] = (float)dr;
+                dbr_loc += dr;
+
+                double sum_h = 0.0;
+                for (j = 0u; j < S; ++j) sum_h += dlog_alpha_tot[j];
+                for (j = 0u; j < S; ++j) {
+                    delta[j] = dlog_alpha_tot[j] - alp_t[j] * sum_h;
+                    dphi[j] = delta[j] * sc;
+                }
+#ifdef BCIR_ASM_X86_LINUX
+                if (ctx->use_avx2) {
+                    mpk_bwd_k_grad_avx2(S, dh, dphi, kt, U, dk_d, dU_loc);
+                } else
+#endif
+                {
+                    for (c = 0u; c < dh; ++c) dk_d[c] = 0.0;
+                    for (j = 0u; j < S; ++j) {
+                        for (c = 0u; c < dh; ++c) {
+                            dk_d[c] += dphi[j] * U[j * dh + c];
+                            dU_loc[j * dh + c] += dphi[j] * (double)kt[c];
+                        }
+                    }
+                }
+                double min_prev = 0.0;
+                for (i = 0u; i < S; ++i) {
+                    if (lalp_prev[i] < min_prev) min_prev = lalp_prev[i];
+                }
+                if (min_la > -300.0 && min_prev > -300.0) {
+                    double alp_prev_v[BCIR_MPK_SCAN_MAX_S], dpi_v[BCIR_MPK_SCAN_MAX_S];
+                    for (j = 0u; j < S; ++j) {
+                        alp_prev_v[j] = exp(lalp_prev[j]);
+                        dpi_v[j] = delta[j] * exp(-lpi_t[j]);
+                    }
+                    for (i = 0u; i < S; ++i) {
+                        double ai = alp_prev_v[i];
+                        double s = 0.0;
+                        for (j = 0u; j < S; ++j) {
+                            double t_ij = A[i * S + j] * dpi_v[j];
+                            dlog_A[i * S + j] += ai * t_ij;
+                            s += t_ij;
+                        }
+                        dlog_alpha[i] = ai * s;
+                    }
+                } else {
+                    for (i = 0u; i < S; ++i) {
+                        double s = 0.0;
+                        for (j = 0u; j < S; ++j) {
+                            double contrib = exp((lalp_prev[i] + log_A[i * S + j]) - lpi_t[j]) * delta[j];
+                            dlog_A[i * S + j] += contrib;
+                            s += contrib;
+                        }
+                        dlog_alpha[i] = s;
+                    }
+                }
+                float *dqt = ctx->dq + row * D + h * dh;
+                float *dkt = ctx->dk + row * D + h * dh;
+                float *dvt = ctx->dv + row * D + h * dh;
+                for (c = 0u; c < dh; ++c) {
+                    dqt[c] = (float)dq_d[c];
+                    dkt[c] = (float)dk_d[c];
+                    dvt[c] = (float)dv_d[c];
+                }
+            }
+        }
+        double sum_dP0 = 0.0;
+        for (j = 0u; j < S; ++j) sum_dP0 += dP[j];
+        dscalars_loc[0] = dQ_loc * mpk_sigmoid_d((double)ctx->qn[h]);
+        dscalars_loc[1] = sum_dP0 * mpk_sigmoid_d((double)ctx->p0[h]);
+        dscalars_loc[2] = dbr_loc;
+        for (i = 0u; i < S; ++i) {
+            double sum_i = 0.0;
+            for (j = 0u; j < S; ++j) sum_i += dlog_A[i * S + j];
+            for (j = 0u; j < S; ++j) dtrans_loc[i * S + j] = dlog_A[i * S + j] - A[i * S + j] * sum_i;
+        }
+    }
+}
+
+static void mpk_scan_bwd_one(void *arg, size_t task) {
+    mpk_scan_bwd_task(arg, task, task + 1u);
+}
+
+void bcir_asm_avx2_mpk_scan_bwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t S, size_t dh,
+    const float *q, const float *k, const float *v, const float *rpre,
+    const float *trans, const float *u, const float *qn, const float *p0,
+    const float *br, const float *dy,
+    float *dq, float *dk, float *dv, float *drpre,
+    float *dtrans, float *du, float *dqn, float *dp0, float *dbr,
+    double *ws_doubles) {
+    if (B == 0u || T == 0u || H == 0u || S == 0u || dh == 0u ||
+        S > BCIR_MPK_SCAN_MAX_S || dh > BCIR_MPK_SCAN_MAX_DH ||
+        q == NULL || k == NULL || v == NULL || rpre == NULL || trans == NULL ||
+        u == NULL || qn == NULL || p0 == NULL || br == NULL || dy == NULL ||
+        dq == NULL || dk == NULL || dv == NULL || drpre == NULL ||
+        dtrans == NULL || du == NULL || dqn == NULL || dp0 == NULL || dbr == NULL ||
+        ws_doubles == NULL) {
+        return;
+    }
+    size_t tstride = mpk_task_ws_doubles(T, S, dh);
+    size_t n_ckpts = (T / BCIR_MPK_SCAN_CHUNK) + 1u;
+    size_t pgrad_off = n_ckpts * S * dh + (BCIR_MPK_SCAN_CHUNK + 1u) * S * dh +
+                       (T + 1u) * S * 2u + T * S * 3u + T;
+    mpk_scan_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.B = B; ctx.T = T; ctx.H = H; ctx.S = S; ctx.dh = dh;
+    ctx.q = q; ctx.k = k; ctx.v = v; ctx.rpre = rpre;
+    ctx.trans = trans; ctx.u = u; ctx.qn = qn; ctx.p0 = p0; ctx.br = br;
+    ctx.dy = dy; ctx.dq = dq; ctx.dk = dk; ctx.dv = dv; ctx.drpre = drpre;
+    ctx.ws = ws_doubles; ctx.task_stride = tstride;
+#ifdef BCIR_ASM_X86_LINUX
+    ctx.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    size_t tasks = B * H;
+    if (pool != NULL && tasks > 1u) {
+        bcir_tensor_pool_run(pool, mpk_scan_bwd_one, &ctx, tasks);
+    } else {
+        mpk_scan_bwd_task(&ctx, 0u, tasks);
+    }
+    /* Deterministic (b, h) accumulation into parameter gradients (0-bit 1T==NT) */
+    size_t h, b, idx;
+    for (h = 0u; h < H; ++h) {
+        double dt_sum[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_S];
+        double du_sum[BCIR_MPK_SCAN_MAX_S * BCIR_MPK_SCAN_MAX_DH];
+        double qn_s = 0.0, p0_s = 0.0, br_s = 0.0;
+        memset(dt_sum, 0, S * S * sizeof(double));
+        memset(du_sum, 0, S * dh * sizeof(double));
+        for (b = 0u; b < B; ++b) {
+            const double *pg = ws_doubles + (b * H + h) * tstride + pgrad_off;
+            const double *dt_loc = pg;
+            const double *du_loc = dt_loc + S * S;
+            const double *ds_loc = du_loc + S * dh;
+            for (idx = 0u; idx < S * S; ++idx) dt_sum[idx] += dt_loc[idx];
+            for (idx = 0u; idx < S * dh; ++idx) du_sum[idx] += du_loc[idx];
+            qn_s += ds_loc[0];
+            p0_s += ds_loc[1];
+            br_s += ds_loc[2];
+        }
+        for (idx = 0u; idx < S * S; ++idx) dtrans[h * S * S + idx] += (float)dt_sum[idx];
+        for (idx = 0u; idx < S * dh; ++idx) du[h * S * dh + idx] += (float)du_sum[idx];
+        dqn[h] += (float)qn_s;
+        dp0[h] += (float)p0_s;
+        dbr[h] += (float)br_s;
+    }
+}
+
+/* ---- KERN_15: Global Query-Aware Plucker Wedge (BCIR_MIXER_WEDGE = 7) ---- */
+#define BCIR_WEDGE_MAX_R 64u
+#define BCIR_WEDGE_MAX_P ((BCIR_WEDGE_MAX_R * (BCIR_WEDGE_MAX_R - 1u)) / 2u)
+
+typedef struct wedge_ctx {
+    size_t B, T, R, P;
+    const float *z;
+    float *v_cache;
+    float *p_out;
+    float *c_out;
+    const float *v_in;
+    const float *p_in;
+    const float *dp;
+    const float *dc;
+    float *dz_out;
+} wedge_ctx;
+
+static void wedge_fwd_batch_worker(void *arg, size_t lo, size_t hi) {
+    wedge_ctx *ctx = (wedge_ctx *)arg;
+    size_t T = ctx->T, R = ctx->R, P = ctx->P;
+    size_t b, t, i, k;
+    for (b = lo; b < hi; ++b) {
+        double psum[BCIR_WEDGE_MAX_R];
+        for (i = 0u; i < R; ++i) psum[i] = 0.0;
+        for (t = 0u; t < T; ++t) {
+            size_t row = b * T + t;
+            const float *zr = ctx->z + row * R;
+            float *vr = ctx->v_cache + row * R;
+            float *pr = ctx->p_out + row * P;
+            float *cr = ctx->c_out + row * R;
+            double v_d[BCIR_WEDGE_MAX_R], qv[BCIR_WEDGE_MAX_R], raw[BCIR_WEDGE_MAX_P], c_d[BCIR_WEDGE_MAX_R];
+            double inv_sq = (t > 0u) ? (1.0 / sqrt((double)t)) : 0.0;
+            double zn2 = 0.0;
+            for (i = 0u; i < R; ++i) {
+                float vf = (float)(psum[i] * inv_sq);
+                vr[i] = vf;
+                v_d[i] = (double)vf;
+                double zi = (double)zr[i];
+                zn2 += zi * zi;
+                psum[i] += zi;
+            }
+            double zn = sqrt(zn2 > 1e-12 ? zn2 : 1e-12);
+            double inv_zn = 1.0 / zn;
+            for (i = 0u; i < R; ++i) {
+                qv[i] = (double)(float)((double)zr[i] * inv_zn);
+                c_d[i] = 0.0;
+            }
+            size_t idx = 0u;
+            double nrm2 = 0.0;
+            for (i = 0u; i + 1u < R; ++i) {
+                double zi = (double)zr[i];
+                double vi = v_d[i];
+                for (k = i + 1u; k < R; ++k) {
+                    double rval = zi * v_d[k] - (double)zr[k] * vi;
+                    raw[idx++] = rval;
+                    nrm2 += rval * rval;
+                }
+            }
+            double nrm = sqrt(nrm2 > 1e-12 ? nrm2 : 1e-12);
+            double inv_nrm = 1.0 / nrm;
+            idx = 0u;
+            for (i = 0u; i + 1u < R; ++i) {
+                double qi = qv[i];
+                for (k = i + 1u; k < R; ++k) {
+                    float pf = (float)(raw[idx] * inv_nrm);
+                    pr[idx] = pf;
+                    double pd = (double)pf;
+                    c_d[k] += qi * pd;
+                    c_d[i] -= qv[k] * pd;
+                    ++idx;
+                }
+            }
+            for (i = 0u; i < R; ++i) cr[i] = (float)c_d[i];
+        }
+    }
+}
+
+static void wedge_fwd_one(void *arg, size_t task) {
+    wedge_fwd_batch_worker(arg, task, task + 1u);
+}
+
+void bcir_asm_avx2_wedge_fwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t R,
+    const float *z, float *v_cache_out, float *p_out, float *c_out) {
+    if (B == 0u || T == 0u || R < 2u || R > BCIR_WEDGE_MAX_R ||
+        z == NULL || v_cache_out == NULL || p_out == NULL || c_out == NULL) {
+        return;
+    }
+    wedge_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.B = B; ctx.T = T; ctx.R = R; ctx.P = (R * (R - 1u)) / 2u;
+    ctx.z = z; ctx.v_cache = v_cache_out; ctx.p_out = p_out; ctx.c_out = c_out;
+    if (pool != NULL && B > 1u) {
+        bcir_tensor_pool_run(pool, wedge_fwd_one, &ctx, B);
+    } else {
+        wedge_fwd_batch_worker(&ctx, 0u, B);
+    }
+}
+
+static void wedge_bwd_batch_worker(void *arg, size_t lo, size_t hi) {
+    wedge_ctx *ctx = (wedge_ctx *)arg;
+    size_t T = ctx->T, R = ctx->R, P = ctx->P;
+    size_t b, t, i, k;
+    for (b = lo; b < hi; ++b) {
+        double suf[BCIR_WEDGE_MAX_R];
+        for (i = 0u; i < R; ++i) suf[i] = 0.0;
+        for (t = T; t > 0u; --t) {
+            size_t tg = t - 1u;
+            size_t row = b * T + tg;
+            const float *zr = ctx->z + row * R;
+            const float *vr = ctx->v_in + row * R;
+            const float *pr = ctx->p_in + row * P;
+            const float *dpr = ctx->dp + row * P;
+            const float *dcr = ctx->dc + row * R;
+            float *dzr = ctx->dz_out + row * R;
+
+            double qv[BCIR_WEDGE_MAX_R], dqv[BCIR_WEDGE_MAX_R];
+            double dp_tot[BCIR_WEDGE_MAX_P], raw[BCIR_WEDGE_MAX_P], draw[BCIR_WEDGE_MAX_P];
+            double dz_d[BCIR_WEDGE_MAX_R], dv_d[BCIR_WEDGE_MAX_R];
+            memset(dp_tot, 0, P * sizeof(double));
+            memset(raw, 0, P * sizeof(double));
+
+            double zn2 = 0.0;
+            for (i = 0u; i < R; ++i) {
+                double zi = (double)zr[i];
+                zn2 += zi * zi;
+                dqv[i] = 0.0;
+                dz_d[i] = 0.0;
+                dv_d[i] = 0.0;
+            }
+            double zn = sqrt(zn2 > 1e-12 ? zn2 : 1e-12);
+            double inv_zn = 1.0 / zn;
+            for (i = 0u; i < R; ++i) qv[i] = (double)zr[i] * inv_zn;
+
+            size_t idx = 0u;
+            double nrm2 = 0.0;
+            for (i = 0u; i + 1u < R; ++i) {
+                double zi = (double)zr[i], vi = (double)vr[i];
+                double qi = qv[i], dci = (double)dcr[i];
+                for (k = i + 1u; k < R; ++k) {
+                    double rval = zi * (double)vr[k] - (double)zr[k] * vi;
+                    raw[idx] = rval;
+                    nrm2 += rval * rval;
+                    double pd = (double)pr[idx];
+                    double dck = (double)dcr[k];
+                    dqv[i] += dck * pd;
+                    dqv[k] -= dci * pd;
+                    dp_tot[idx] = (double)dpr[idx] + qi * dck - qv[k] * dci;
+                    ++idx;
+                }
+            }
+            /* Unit-query normalization bwd */
+            if (zn2 > 1e-12) {
+                double dot_q = 0.0;
+                for (i = 0u; i < R; ++i) dot_q += dqv[i] * qv[i];
+                for (i = 0u; i < R; ++i) dz_d[i] += (dqv[i] - qv[i] * dot_q) * inv_zn;
+            } else {
+                for (i = 0u; i < R; ++i) dz_d[i] += dqv[i] * 1e6;
+            }
+            /* Unit-bivector normalization bwd */
+            if (nrm2 > 1e-12) {
+                double nrm = sqrt(nrm2);
+                double inv_nrm = 1.0 / nrm;
+                double dot_p = 0.0;
+                for (idx = 0u; idx < P; ++idx) dot_p += dp_tot[idx] * (raw[idx] * inv_nrm);
+                for (idx = 0u; idx < P; ++idx) {
+                    draw[idx] = (dp_tot[idx] - (raw[idx] * inv_nrm) * dot_p) * inv_nrm;
+                }
+            } else {
+                for (idx = 0u; idx < P; ++idx) draw[idx] = dp_tot[idx] * 1e6;
+            }
+            /* Outer-product bwd */
+            idx = 0u;
+            for (i = 0u; i + 1u < R; ++i) {
+                double zi = (double)zr[i], vi = (double)vr[i];
+                for (k = i + 1u; k < R; ++k) {
+                    double dr = draw[idx++];
+                    dz_d[i] += dr * (double)vr[k];
+                    dz_d[k] -= dr * vi;
+                    dv_d[k] += dr * zi;
+                    dv_d[i] -= dr * (double)zr[k];
+                }
+            }
+            for (i = 0u; i < R; ++i) dzr[i] = (float)(dz_d[i] + suf[i]);
+            if (tg > 0u) {
+                double inv_sq = 1.0 / sqrt((double)tg);
+                for (i = 0u; i < R; ++i) suf[i] += dv_d[i] * inv_sq;
+            }
+        }
+    }
+}
+
+static void wedge_bwd_one(void *arg, size_t task) {
+    wedge_bwd_batch_worker(arg, task, task + 1u);
+}
+
+void bcir_asm_avx2_wedge_bwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t R,
+    const float *z, const float *v_cache, const float *p_fwd,
+    const float *dp, const float *dc, float *dz_out) {
+    if (B == 0u || T == 0u || R < 2u || R > BCIR_WEDGE_MAX_R ||
+        z == NULL || v_cache == NULL || p_fwd == NULL ||
+        dp == NULL || dc == NULL || dz_out == NULL) {
+        return;
+    }
+    wedge_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.B = B; ctx.T = T; ctx.R = R; ctx.P = (R * (R - 1u)) / 2u;
+    ctx.z = z; ctx.v_in = v_cache; ctx.p_in = p_fwd;
+    ctx.dp = dp; ctx.dc = dc; ctx.dz_out = dz_out;
+    if (pool != NULL && B > 1u) {
+        bcir_tensor_pool_run(pool, wedge_bwd_one, &ctx, B);
+    } else {
+        wedge_bwd_batch_worker(&ctx, 0u, B);
+    }
+}
+
+/* ---- KERN_16: L1d-Tiled Flash/Online-Softmax Causal GQA Forward & Backward ---- */
+#define BCIR_FLASH_MAX_DH 128u
+#define BCIR_FLASH_BC     32u
+
+typedef struct flash_gqa_ctx {
+    size_t B, T, H, HKV, dh;
+    float scale;
+    const float *q, *k, *v, *o_fwd, *lse_fwd, *do_in;
+    float *o_out, *lse_out, *dq_out, *dk_out, *dv_out;
+    int use_avx2;
+} flash_gqa_ctx;
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static inline float flash_hsum256_ps(__m256 v) {
+    __m128 lo = _mm256_castps256_ps128(v);
+    __m128 hi = _mm256_extractf128_ps(v, 1);
+    lo = _mm_add_ps(lo, hi);
+    lo = _mm_add_ps(lo, _mm_movehl_ps(lo, lo));
+    lo = _mm_add_ss(lo, _mm_shuffle_ps(lo, lo, 1));
+    return _mm_cvtss_f32(lo);
+}
+
+__attribute__((target("avx2,fma")))
+static inline void flash_axpy_avx2(float a, const float *x, float *y, size_t n) {
+    __m256 va = _mm256_set1_ps(a);
+    size_t c = 0u;
+    for (; c + 8u <= n; c += 8u) {
+        _mm256_storeu_ps(y + c, _mm256_fmadd_ps(va, _mm256_loadu_ps(x + c), _mm256_loadu_ps(y + c)));
+    }
+    for (; c < n; ++c) y[c] += a * x[c];
+}
+
+__attribute__((target("avx2,fma")))
+static inline void flash_scale_avx2(float a, float *y, size_t n) {
+    __m256 va = _mm256_set1_ps(a);
+    size_t c = 0u;
+    for (; c + 8u <= n; c += 8u) {
+        _mm256_storeu_ps(y + c, _mm256_mul_ps(va, _mm256_loadu_ps(y + c)));
+    }
+    for (; c < n; ++c) y[c] *= a;
+}
+
+__attribute__((target("avx2,fma")))
+static inline void flash_dot4_avx2(
+    const float *q0, const float *q1, const float *q2, const float *q3,
+    const float *x, size_t n, float out4[4]) {
+    __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+    __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+    size_t c = 0u;
+    for (; c + 8u <= n; c += 8u) {
+        __m256 vx = _mm256_loadu_ps(x + c);
+        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q0 + c), vx, a0);
+        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q1 + c), vx, a1);
+        a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q2 + c), vx, a2);
+        a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q3 + c), vx, a3);
+    }
+    float s0 = flash_hsum256_ps(a0), s1 = flash_hsum256_ps(a1);
+    float s2 = flash_hsum256_ps(a2), s3 = flash_hsum256_ps(a3);
+    for (; c < n; ++c) {
+        float xv = x[c];
+        s0 += q0[c] * xv; s1 += q1[c] * xv; s2 += q2[c] * xv; s3 += q3[c] * xv;
+    }
+    out4[0] = s0; out4[1] = s1; out4[2] = s2; out4[3] = s3;
+}
+
+__attribute__((target("avx2,fma")))
+static void flash_pv4_avx2(
+    const float p0[BCIR_FLASH_BC], const float p1[BCIR_FLASH_BC],
+    const float p2[BCIR_FLASH_BC], const float p3[BCIR_FLASH_BC],
+    size_t len, const float *vb, size_t v_stride, size_t dh,
+    float *acc0, float *acc1, float *acc2, float *acc3) {
+    size_t c = 0u, j;
+    for (; c + 8u <= dh; c += 8u) {
+        __m256 y0 = _mm256_loadu_ps(acc0 + c);
+        __m256 y1 = _mm256_loadu_ps(acc1 + c);
+        __m256 y2 = _mm256_loadu_ps(acc2 + c);
+        __m256 y3 = _mm256_loadu_ps(acc3 + c);
+        for (j = 0u; j < len; ++j) {
+            __m256 vv = _mm256_loadu_ps(vb + j * v_stride + c);
+            y0 = _mm256_fmadd_ps(_mm256_set1_ps(p0[j]), vv, y0);
+            y1 = _mm256_fmadd_ps(_mm256_set1_ps(p1[j]), vv, y1);
+            y2 = _mm256_fmadd_ps(_mm256_set1_ps(p2[j]), vv, y2);
+            y3 = _mm256_fmadd_ps(_mm256_set1_ps(p3[j]), vv, y3);
+        }
+        _mm256_storeu_ps(acc0 + c, y0);
+        _mm256_storeu_ps(acc1 + c, y1);
+        _mm256_storeu_ps(acc2 + c, y2);
+        _mm256_storeu_ps(acc3 + c, y3);
+    }
+    for (; c < dh; ++c) {
+        float y0 = acc0[c], y1 = acc1[c], y2 = acc2[c], y3 = acc3[c];
+        for (j = 0u; j < len; ++j) {
+            float vv = vb[j * v_stride + c];
+            y0 += p0[j] * vv; y1 += p1[j] * vv; y2 += p2[j] * vv; y3 += p3[j] * vv;
+        }
+        acc0[c] = y0; acc1[c] = y1; acc2[c] = y2; acc3[c] = y3;
+    }
+}
+
+__attribute__((target("avx2,fma")))
+static void flash_dkv4_avx2(
+    float w0, float w1, float w2, float w3,
+    const float *x0, const float *x1, const float *x2, const float *x3,
+    float *dst, size_t dh) {
+    __m256 vw0 = _mm256_set1_ps(w0), vw1 = _mm256_set1_ps(w1);
+    __m256 vw2 = _mm256_set1_ps(w2), vw3 = _mm256_set1_ps(w3);
+    size_t c = 0u;
+    for (; c + 8u <= dh; c += 8u) {
+        __m256 yd = _mm256_loadu_ps(dst + c);
+        yd = _mm256_fmadd_ps(vw0, _mm256_loadu_ps(x0 + c), yd);
+        yd = _mm256_fmadd_ps(vw1, _mm256_loadu_ps(x1 + c), yd);
+        yd = _mm256_fmadd_ps(vw2, _mm256_loadu_ps(x2 + c), yd);
+        yd = _mm256_fmadd_ps(vw3, _mm256_loadu_ps(x3 + c), yd);
+        _mm256_storeu_ps(dst + c, yd);
+    }
+    for (; c < dh; ++c) {
+        dst[c] += w0 * x0[c] + w1 * x1[c] + w2 * x2[c] + w3 * x3[c];
+    }
+}
+
+__attribute__((target("avx2,fma")))
+static void flash_exp_tile_avx2(const float *scores, size_t len, float shift,
+                                float *probs, float *sum_out) {
+    __m256 vsh = _mm256_set1_ps(shift);
+    __m256 vs = _mm256_setzero_ps();
+    size_t j = 0u;
+    for (; j + 8u <= len; j += 8u) {
+        __m256 ep = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores + j), vsh));
+        _mm256_storeu_ps(probs + j, ep);
+        vs = _mm256_add_ps(vs, ep);
+    }
+    float tot = flash_hsum256_ps(vs);
+    for (; j < len; ++j) {
+        float ep = bcir_expf_neg(scores[j] - shift);
+        probs[j] = ep;
+        tot += ep;
+    }
+    *sum_out = tot;
+}
+#endif
+
+static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
+    flash_gqa_ctx *ctx = (flash_gqa_ctx *)arg;
+    size_t T = ctx->T, H = ctx->H, HKV = ctx->HKV, dh = ctx->dh;
+    size_t group = H / HKV;
+    size_t q_row_stride = H * dh, kv_row_stride = HKV * dh;
+    size_t task;
+    for (task = lo; task < hi; ++task) {
+        size_t b = task / H, h = task % H, kvh = h / group;
+        const float *qb = ctx->q + b * T * q_row_stride + h * dh;
+        const float *kb = ctx->k + b * T * kv_row_stride + kvh * dh;
+        const float *vb = ctx->v + b * T * kv_row_stride + kvh * dh;
+        float *ob = ctx->o_out + b * T * q_row_stride + h * dh;
+        float *lseb = ctx->lse_out + (b * H + h) * T;
+        size_t i = 0u, j0, j, c;
+#ifdef BCIR_ASM_X86_LINUX
+        if (ctx->use_avx2) {
+            size_t r;
+            for (; i + 4u <= T; i += 4u) {
+                const float *q0 = qb + (i + 0u) * q_row_stride;
+                const float *q1 = qb + (i + 1u) * q_row_stride;
+                const float *q2 = qb + (i + 2u) * q_row_stride;
+                const float *q3 = qb + (i + 3u) * q_row_stride;
+                float acc[4][BCIR_FLASH_MAX_DH];
+                float m_cur[4], l_cur[4];
+                for (r = 0u; r < 4u; ++r) {
+                    for (c = 0u; c < dh; ++c) acc[r][c] = 0.0f;
+                    m_cur[r] = -1e30f;
+                    l_cur[r] = 0.0f;
+                }
+                for (j0 = 0u; j0 <= i + 3u; j0 += BCIR_FLASH_BC) {
+                    size_t len = (i + 4u - j0 < BCIR_FLASH_BC) ? (i + 4u - j0) : BCIR_FLASH_BC;
+                    float s_tile[4][BCIR_FLASH_BC];
+                    float p_tile[4][BCIR_FLASH_BC];
+                    float m_tile[4] = { -1e30f, -1e30f, -1e30f, -1e30f };
+                    for (j = 0u; j < len; ++j) {
+                        float d4[4];
+                        flash_dot4_avx2(q0, q1, q2, q3, kb + (j0 + j) * kv_row_stride, dh, d4);
+                        size_t jg = j0 + j;
+                        for (r = 0u; r < 4u; ++r) {
+                            if (jg <= i + r) {
+                                float sc = d4[r] * ctx->scale;
+                                s_tile[r][j] = sc;
+                                if (sc > m_tile[r]) m_tile[r] = sc;
+                            } else {
+                                s_tile[r][j] = -1e30f;
+                            }
+                        }
+                    }
+                    for (r = 0u; r < 4u; ++r) {
+                        if (j0 > i + r) {
+                            for (j = 0u; j < len; ++j) p_tile[r][j] = 0.0f;
+                            continue;
+                        }
+                        size_t len_r = (i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len;
+                        float m_new = (m_tile[r] > m_cur[r]) ? m_tile[r] : m_cur[r];
+                        float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur[r] - m_new);
+                        float l_tile = 0.0f;
+                        flash_exp_tile_avx2(s_tile[r], len_r, m_new, p_tile[r], &l_tile);
+                        for (j = len_r; j < len; ++j) p_tile[r][j] = 0.0f;
+                        if (j0 > 0u) flash_scale_avx2(alpha, acc[r], dh);
+                        l_cur[r] = l_cur[r] * alpha + l_tile;
+                        m_cur[r] = m_new;
+                    }
+                    flash_pv4_avx2(p_tile[0], p_tile[1], p_tile[2], p_tile[3],
+                                   len, vb + j0 * kv_row_stride, kv_row_stride, dh,
+                                   acc[0], acc[1], acc[2], acc[3]);
+                }
+                for (r = 0u; r < 4u; ++r) {
+                    float inv_l = 1.0f / l_cur[r];
+                    float *oi = ob + (i + r) * q_row_stride;
+                    for (c = 0u; c < dh; ++c) oi[c] = acc[r][c] * inv_l;
+                    lseb[i + r] = m_cur[r] + logf(l_cur[r]);
+                }
+            }
+        }
+#endif
+        for (; i < T; ++i) {
+            const float *qi = qb + i * q_row_stride;
+            float acc[BCIR_FLASH_MAX_DH];
+            for (c = 0u; c < dh; ++c) acc[c] = 0.0f;
+            float m_cur = -1e30f;
+            float l_cur = 0.0f;
+            for (j0 = 0u; j0 <= i; j0 += BCIR_FLASH_BC) {
+                size_t len = (i + 1u - j0 < BCIR_FLASH_BC) ? (i + 1u - j0) : BCIR_FLASH_BC;
+                float s_tile[BCIR_FLASH_BC];
+                float p_tile[BCIR_FLASH_BC];
+                float m_tile = -1e30f;
+                for (j = 0u; j < len; ++j) {
+                    const float *kj = kb + (j0 + j) * kv_row_stride;
+                    float dot;
+#ifdef BCIR_ASM_X86_LINUX
+                    if (ctx->use_avx2) {
+                        dot = kv_dot_f32_avx2(qi, kj, dh);
+                    } else
+#endif
+                    {
+                        dot = 0.0f;
+                        for (c = 0u; c < dh; ++c) dot += qi[c] * kj[c];
+                    }
+                    float sc = dot * ctx->scale;
+                    s_tile[j] = sc;
+                    if (sc > m_tile) m_tile = sc;
+                }
+                float m_new = (m_tile > m_cur) ? m_tile : m_cur;
+                float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur - m_new);
+                float l_tile = 0.0f;
+#ifdef BCIR_ASM_X86_LINUX
+                if (ctx->use_avx2) {
+                    flash_exp_tile_avx2(s_tile, len, m_new, p_tile, &l_tile);
+                    if (j0 > 0u) flash_scale_avx2(alpha, acc, dh);
+                    for (j = 0u; j < len; ++j) {
+                        flash_axpy_avx2(p_tile[j], vb + (j0 + j) * kv_row_stride, acc, dh);
+                    }
+                } else
+#endif
+                {
+                    for (j = 0u; j < len; ++j) {
+                        p_tile[j] = bcir_expf_neg(s_tile[j] - m_new);
+                        l_tile += p_tile[j];
+                    }
+                    if (j0 > 0u) {
+                        for (c = 0u; c < dh; ++c) acc[c] *= alpha;
+                    }
+                    for (j = 0u; j < len; ++j) {
+                        const float *vj = vb + (j0 + j) * kv_row_stride;
+                        float pj = p_tile[j];
+                        for (c = 0u; c < dh; ++c) acc[c] += pj * vj[c];
+                    }
+                }
+                l_cur = l_cur * alpha + l_tile;
+                m_cur = m_new;
+            }
+            float inv_l = 1.0f / l_cur;
+            float *oi = ob + i * q_row_stride;
+            for (c = 0u; c < dh; ++c) oi[c] = acc[c] * inv_l;
+            lseb[i] = m_cur + logf(l_cur);
+        }
+    }
+}
+
+static void flash_gqa_fwd_one(void *arg, size_t task) {
+    flash_gqa_fwd_worker(arg, task, task + 1u);
+}
+
+void bcir_asm_avx2_flash_gqa_fwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t HKV, size_t dh,
+    float scale, const float *q, const float *k, const float *v,
+    float *o_out, float *lse_out) {
+    if (B == 0u || T == 0u || H == 0u || HKV == 0u || (H % HKV) != 0u ||
+        dh == 0u || dh > BCIR_FLASH_MAX_DH || q == NULL || k == NULL ||
+        v == NULL || o_out == NULL || lse_out == NULL) {
+        return;
+    }
+    flash_gqa_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.B = B; ctx.T = T; ctx.H = H; ctx.HKV = HKV; ctx.dh = dh;
+    ctx.scale = scale; ctx.q = q; ctx.k = k; ctx.v = v;
+    ctx.o_out = o_out; ctx.lse_out = lse_out;
+#ifdef BCIR_ASM_X86_LINUX
+    ctx.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    size_t tasks = B * H;
+    if (pool != NULL && tasks > 1u) {
+        bcir_tensor_pool_run(pool, flash_gqa_fwd_one, &ctx, tasks);
+    } else {
+        flash_gqa_fwd_worker(&ctx, 0u, tasks);
+    }
+}
+
+static void flash_gqa_bwd_worker(void *arg, size_t lo, size_t hi) {
+    flash_gqa_ctx *ctx = (flash_gqa_ctx *)arg;
+    size_t T = ctx->T, H = ctx->H, HKV = ctx->HKV, dh = ctx->dh;
+    size_t group = H / HKV;
+    size_t q_row_stride = H * dh, kv_row_stride = HKV * dh;
+    size_t task;
+    for (task = lo; task < hi; ++task) {
+        size_t b = task / HKV, kvh = task % HKV;
+        const float *kb = ctx->k + b * T * kv_row_stride + kvh * dh;
+        const float *vb = ctx->v + b * T * kv_row_stride + kvh * dh;
+        float *dkb = ctx->dk_out + b * T * kv_row_stride + kvh * dh;
+        float *dvb = ctx->dv_out + b * T * kv_row_stride + kvh * dh;
+        size_t g, i, j0, j, c;
+        for (i = 0u; i < T; ++i) {
+            float *dki = dkb + i * kv_row_stride;
+            float *dvi = dvb + i * kv_row_stride;
+            for (c = 0u; c < dh; ++c) { dki[c] = 0.0f; dvi[c] = 0.0f; }
+        }
+#ifdef BCIR_ASM_X86_LINUX
+        if (ctx->use_avx2) {
+            size_t r;
+            for (g = 0u; g < group; ++g) {
+                size_t h = kvh * group + g;
+                const float *qb = ctx->q + b * T * q_row_stride + h * dh;
+                const float *ob = ctx->o_fwd + b * T * q_row_stride + h * dh;
+                const float *dob = ctx->do_in + b * T * q_row_stride + h * dh;
+                const float *lseb = ctx->lse_fwd + (b * H + h) * T;
+                float *dqb = ctx->dq_out + b * T * q_row_stride + h * dh;
+                i = 0u;
+                for (; i + 4u <= T; i += 4u) {
+                    const float *q0 = qb + (i + 0u) * q_row_stride;
+                    const float *q1 = qb + (i + 1u) * q_row_stride;
+                    const float *q2 = qb + (i + 2u) * q_row_stride;
+                    const float *q3 = qb + (i + 3u) * q_row_stride;
+                    const float *do0 = dob + (i + 0u) * q_row_stride;
+                    const float *do1 = dob + (i + 1u) * q_row_stride;
+                    const float *do2 = dob + (i + 2u) * q_row_stride;
+                    const float *do3 = dob + (i + 3u) * q_row_stride;
+                    float D_v[4], lse_v[4];
+                    float dqi[4][BCIR_FLASH_MAX_DH];
+                    for (r = 0u; r < 4u; ++r) {
+                        D_v[r] = kv_dot_f32_avx2(ob + (i + r) * q_row_stride, dob + (i + r) * q_row_stride, dh);
+                        lse_v[r] = lseb[i + r];
+                        for (c = 0u; c < dh; ++c) dqi[r][c] = 0.0f;
+                    }
+                    for (j0 = 0u; j0 <= i + 3u; j0 += BCIR_FLASH_BC) {
+                        size_t len = (i + 4u - j0 < BCIR_FLASH_BC) ? (i + 4u - j0) : BCIR_FLASH_BC;
+                        float s_tile[4][BCIR_FLASH_BC];
+                        float dp_tile[4][BCIR_FLASH_BC];
+                        float p_tile[4][BCIR_FLASH_BC];
+                        float ds_tile[4][BCIR_FLASH_BC];
+                        for (j = 0u; j < len; ++j) {
+                            float sd4[4], dp4[4];
+                            flash_dot4_avx2(q0, q1, q2, q3, kb + (j0 + j) * kv_row_stride, dh, sd4);
+                            flash_dot4_avx2(do0, do1, do2, do3, vb + (j0 + j) * kv_row_stride, dh, dp4);
+                            for (r = 0u; r < 4u; ++r) {
+                                s_tile[r][j] = sd4[r] * ctx->scale;
+                                dp_tile[r][j] = dp4[r];
+                            }
+                        }
+                        for (r = 0u; r < 4u; ++r) {
+                            if (j0 > i + r) {
+                                for (j = 0u; j < len; ++j) { p_tile[r][j] = 0.0f; ds_tile[r][j] = 0.0f; }
+                                continue;
+                            }
+                            size_t len_r = (i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len;
+                            float dummy_sum = 0.0f;
+                            flash_exp_tile_avx2(s_tile[r], len_r, lse_v[r], p_tile[r], &dummy_sum);
+                            for (j = 0u; j < len_r; ++j) {
+                                ds_tile[r][j] = p_tile[r][j] * (dp_tile[r][j] - D_v[r]) * ctx->scale;
+                            }
+                            for (j = len_r; j < len; ++j) { p_tile[r][j] = 0.0f; ds_tile[r][j] = 0.0f; }
+                        }
+                        flash_pv4_avx2(ds_tile[0], ds_tile[1], ds_tile[2], ds_tile[3],
+                                       len, kb + j0 * kv_row_stride, kv_row_stride, dh,
+                                       dqi[0], dqi[1], dqi[2], dqi[3]);
+                        for (j = 0u; j < len; ++j) {
+                            flash_dkv4_avx2(p_tile[0][j], p_tile[1][j], p_tile[2][j], p_tile[3][j],
+                                            do0, do1, do2, do3, dvb + (j0 + j) * kv_row_stride, dh);
+                            flash_dkv4_avx2(ds_tile[0][j], ds_tile[1][j], ds_tile[2][j], ds_tile[3][j],
+                                            q0, q1, q2, q3, dkb + (j0 + j) * kv_row_stride, dh);
+                        }
+                    }
+                    for (r = 0u; r < 4u; ++r) {
+                        float *dq_dst = dqb + (i + r) * q_row_stride;
+                        for (c = 0u; c < dh; ++c) dq_dst[c] = dqi[r][c];
+                    }
+                }
+                for (; i < T; ++i) {
+                    const float *qi = qb + i * q_row_stride;
+                    const float *oi = ob + i * q_row_stride;
+                    const float *doi = dob + i * q_row_stride;
+                    float lse_i = lseb[i];
+                    float D_i = kv_dot_f32_avx2(oi, doi, dh);
+                    float dqi[BCIR_FLASH_MAX_DH];
+                    for (c = 0u; c < dh; ++c) dqi[c] = 0.0f;
+                    for (j0 = 0u; j0 <= i; j0 += BCIR_FLASH_BC) {
+                        size_t len = (i + 1u - j0 < BCIR_FLASH_BC) ? (i + 1u - j0) : BCIR_FLASH_BC;
+                        float s_tile[BCIR_FLASH_BC], p_tile[BCIR_FLASH_BC];
+                        for (j = 0u; j < len; ++j) {
+                            s_tile[j] = kv_dot_f32_avx2(qi, kb + (j0 + j) * kv_row_stride, dh) * ctx->scale;
+                        }
+                        float dummy_sum = 0.0f;
+                        flash_exp_tile_avx2(s_tile, len, lse_i, p_tile, &dummy_sum);
+                        for (j = 0u; j < len; ++j) {
+                            const float *kj = kb + (j0 + j) * kv_row_stride;
+                            const float *vj = vb + (j0 + j) * kv_row_stride;
+                            float *dkj = dkb + (j0 + j) * kv_row_stride;
+                            float *dvj = dvb + (j0 + j) * kv_row_stride;
+                            float pj = p_tile[j];
+                            float dpj = kv_dot_f32_avx2(doi, vj, dh);
+                            float dsj = pj * (dpj - D_i) * ctx->scale;
+                            flash_axpy_avx2(pj, doi, dvj, dh);
+                            flash_axpy_avx2(dsj, qi, dkj, dh);
+                            flash_axpy_avx2(dsj, kj, dqi, dh);
+                        }
+                    }
+                    float *dq_dst = dqb + i * q_row_stride;
+                    for (c = 0u; c < dh; ++c) dq_dst[c] = dqi[c];
+                }
+            }
+            continue;
+        }
+#endif
+        for (g = 0u; g < group; ++g) {
+            size_t h = kvh * group + g;
+            const float *qb = ctx->q + b * T * q_row_stride + h * dh;
+            const float *ob = ctx->o_fwd + b * T * q_row_stride + h * dh;
+            const float *dob = ctx->do_in + b * T * q_row_stride + h * dh;
+            const float *lseb = ctx->lse_fwd + (b * H + h) * T;
+            float *dqb = ctx->dq_out + b * T * q_row_stride + h * dh;
+            for (i = 0u; i < T; ++i) {
+                const float *qi = qb + i * q_row_stride;
+                const float *oi = ob + i * q_row_stride;
+                const float *doi = dob + i * q_row_stride;
+                float lse_i = lseb[i];
+                float D_i = 0.0f;
+                for (c = 0u; c < dh; ++c) D_i += oi[c] * doi[c];
+                float dqi[BCIR_FLASH_MAX_DH];
+                for (c = 0u; c < dh; ++c) dqi[c] = 0.0f;
+                for (j0 = 0u; j0 <= i; j0 += BCIR_FLASH_BC) {
+                    size_t len = (i + 1u - j0 < BCIR_FLASH_BC) ? (i + 1u - j0) : BCIR_FLASH_BC;
+                    float s_tile[BCIR_FLASH_BC];
+                    for (j = 0u; j < len; ++j) {
+                        const float *kj = kb + (j0 + j) * kv_row_stride;
+                        float dot = 0.0f;
+                        for (c = 0u; c < dh; ++c) dot += qi[c] * kj[c];
+                        s_tile[j] = dot * ctx->scale;
+                    }
+                    for (j = 0u; j < len; ++j) {
+                        float pj = bcir_expf_neg(s_tile[j] - lse_i);
+                        const float *kj = kb + (j0 + j) * kv_row_stride;
+                        const float *vj = vb + (j0 + j) * kv_row_stride;
+                        float *dkj = dkb + (j0 + j) * kv_row_stride;
+                        float *dvj = dvb + (j0 + j) * kv_row_stride;
+                        float dpj = 0.0f;
+                        for (c = 0u; c < dh; ++c) dpj += doi[c] * vj[c];
+                        float dsj = pj * (dpj - D_i) * ctx->scale;
+                        for (c = 0u; c < dh; ++c) {
+                            dvj[c] += pj * doi[c];
+                            dkj[c] += dsj * qi[c];
+                            dqi[c] += dsj * kj[c];
+                        }
+                    }
+                }
+                float *dq_dst = dqb + i * q_row_stride;
+                for (c = 0u; c < dh; ++c) dq_dst[c] = dqi[c];
+            }
+        }
+    }
+}
+
+static void flash_gqa_bwd_one(void *arg, size_t task) {
+    flash_gqa_bwd_worker(arg, task, task + 1u);
+}
+
+void bcir_asm_avx2_flash_gqa_bwd_pool(
+    bcir_tensor_pool *pool, size_t B, size_t T, size_t H, size_t HKV, size_t dh,
+    float scale, const float *q, const float *k, const float *v,
+    const float *o_fwd, const float *lse_fwd, const float *do_in,
+    float *dq_out, float *dk_out, float *dv_out) {
+    if (B == 0u || T == 0u || H == 0u || HKV == 0u || (H % HKV) != 0u ||
+        dh == 0u || dh > BCIR_FLASH_MAX_DH || q == NULL || k == NULL ||
+        v == NULL || o_fwd == NULL || lse_fwd == NULL || do_in == NULL ||
+        dq_out == NULL || dk_out == NULL || dv_out == NULL) {
+        return;
+    }
+    flash_gqa_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.B = B; ctx.T = T; ctx.H = H; ctx.HKV = HKV; ctx.dh = dh;
+    ctx.scale = scale; ctx.q = q; ctx.k = k; ctx.v = v;
+    ctx.o_fwd = o_fwd; ctx.lse_fwd = lse_fwd; ctx.do_in = do_in;
+    ctx.dq_out = dq_out; ctx.dk_out = dk_out; ctx.dv_out = dv_out;
+#ifdef BCIR_ASM_X86_LINUX
+    ctx.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    size_t tasks = B * HKV;
+    if (pool != NULL && tasks > 1u) {
+        bcir_tensor_pool_run(pool, flash_gqa_bwd_one, &ctx, tasks);
+    } else {
+        flash_gqa_bwd_worker(&ctx, 0u, tasks);
+    }
+}
+
+/* ---- KERN_17: Exact Widening-Integer AVX2 Pre-Masked Q15 Top-K ---- */
+#define BCIR_Q15_MAX_PATTERNS  65536u
+#define BCIR_Q15_MAX_DIMENSION 4096u
+#define BCIR_Q15_MAX_TOP_K     1024u
+
+static inline int q15_match_less(const bcir_asm_q15_match *a, const bcir_asm_q15_match *b) {
+    if (a->squared_distance != b->squared_distance) {
+        return a->squared_distance < b->squared_distance;
+    }
+    return a->index < b->index;
+}
+
+static inline uint64_t q15_dist_portable(const int16_t *query, const int16_t *pat, size_t dim) {
+    uint64_t dist = 0u;
+    size_t c;
+    for (c = 0u; c < dim; ++c) {
+        int32_t diff = (int32_t)query[c] - (int32_t)pat[c];
+        uint64_t mag = diff < 0 ? (uint64_t)(-(int64_t)diff) : (uint64_t)diff;
+        dist += mag * mag;
+    }
+    return dist;
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2")))
+static uint64_t q15_dist_avx2(const int16_t *query, const int16_t *pat, size_t dim) {
+    __m256i acc0 = _mm256_setzero_si256();
+    __m256i acc1 = _mm256_setzero_si256();
+    size_t c = 0u;
+    for (; c + 8u <= dim; c += 8u) {
+        __m256i vq = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(const void *)(query + c)));
+        __m256i vp = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(const void *)(pat + c)));
+        __m256i ad = _mm256_abs_epi32(_mm256_sub_epi32(vq, vp));
+        __m256i ad_hi = _mm256_srli_epi64(ad, 32);
+        acc0 = _mm256_add_epi64(acc0, _mm256_mul_epu32(ad, ad));
+        acc1 = _mm256_add_epi64(acc1, _mm256_mul_epu32(ad_hi, ad_hi));
+    }
+    __m256i tot = _mm256_add_epi64(acc0, acc1);
+    uint64_t lanes[4];
+    _mm256_storeu_si256((__m256i *)(void *)lanes, tot);
+    uint64_t dist = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; c < dim; ++c) {
+        int32_t diff = (int32_t)query[c] - (int32_t)pat[c];
+        uint64_t mag = diff < 0 ? (uint64_t)(-(int64_t)diff) : (uint64_t)diff;
+        dist += mag * mag;
+    }
+    return dist;
+}
+#endif
+
+int bcir_asm_avx2_q15_topk(
+    const int16_t *query, const int16_t *patterns,
+    const uint8_t *eligible, size_t pattern_count,
+    size_t dimension, size_t top_k,
+    bcir_asm_q15_match *matches, size_t match_capacity,
+    size_t *match_count) {
+    size_t p, count = 0u;
+    if (match_count == NULL) return -1;
+    *match_count = 0u;
+    if (query == NULL || patterns == NULL || matches == NULL ||
+        pattern_count == 0u || pattern_count > BCIR_Q15_MAX_PATTERNS ||
+        dimension == 0u || dimension > BCIR_Q15_MAX_DIMENSION ||
+        top_k == 0u || top_k > BCIR_Q15_MAX_TOP_K ||
+        top_k > pattern_count || match_capacity < top_k ||
+        pattern_count > SIZE_MAX / dimension) {
+        return -1;
+    }
+    if (eligible != NULL) {
+        for (p = 0u; p < pattern_count; ++p) {
+            if (eligible[p] > 1u) return -1;
+        }
+    }
+    int use_avx2 = 0;
+#ifdef BCIR_ASM_X86_LINUX
+    use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
+#endif
+    (void)use_avx2;
+    for (p = 0u; p < pattern_count; ++p) {
+        bcir_asm_q15_match cand;
+        size_t pos;
+        if (eligible != NULL && eligible[p] == 0u) continue;
+        const int16_t *pat = patterns + p * dimension;
+#ifdef BCIR_ASM_X86_LINUX
+        uint64_t dist = use_avx2 ? q15_dist_avx2(query, pat, dimension)
+                                 : q15_dist_portable(query, pat, dimension);
+#else
+        uint64_t dist = q15_dist_portable(query, pat, dimension);
+#endif
+        if (count == top_k && dist > matches[count - 1u].squared_distance) {
+            continue;
+        }
+        cand.index = (uint32_t)p;
+        cand.squared_distance = dist;
+        if (count < top_k) {
+            pos = count++;
+            matches[pos] = cand;
+        } else {
+            if (!q15_match_less(&cand, &matches[count - 1u])) continue;
+            pos = count - 1u;
+            matches[pos] = cand;
+        }
+        while (pos > 0u && q15_match_less(&matches[pos], &matches[pos - 1u])) {
+            bcir_asm_q15_match tmp = matches[pos - 1u];
+            matches[pos - 1u] = matches[pos];
+            matches[pos] = tmp;
+            --pos;
+        }
+    }
+    *match_count = count;
+    return 0;
 }
