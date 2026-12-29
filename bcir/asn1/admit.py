@@ -77,6 +77,7 @@ from .schema import (
     Component,
     Contained,
     Enclosing,
+    Later,
     OpenType,
     Placed,
     Primitive,
@@ -269,6 +270,10 @@ def _same_single(want, value) -> bool:
 
 
 # --- the walk ----------------------------------------------------------------------------------
+
+
+#: What is said of a `Later`, which a relay may carry.
+_NONE_OF_THIS = "a later version added, and so no value of this one (X.680 6)"
 
 
 def _leads_to(kind, value, names: tuple[str, ...]) -> tuple[Asn1Type, object] | None:
@@ -643,6 +648,9 @@ class _Walk:
                 self.fail(path, f"{name}: a BOOLEAN value is a bool, not {type(value).__name__}")
                 return
         elif u in (Universal.INTEGER, Universal.ENUMERATED):
+            if isinstance(value, Later):
+                self.fail(path, f"{name}: {value} is an item that {_NONE_OF_THIS}")
+                return
             if isinstance(value, bool) or not isinstance(value, int):
                 self.fail(path, f"{name}: the value is an int, not {type(value).__name__}")
                 return
@@ -853,6 +861,9 @@ class _Walk:
             self.within(kind, value, path, "the list")
 
     def choice(self, kind: Choice, value, path: str, around: Enclosing | None) -> None:
+        if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], Later):
+            self.fail(path, f"{kind.name}: {value[0]} is an alternative that {_NONE_OF_THIS}")
+            return
         if not (isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str)):
             self.fail(
                 path, f"{kind.name}: a CHOICE value is (alternative, value), not {value!r:.60}"
@@ -1069,6 +1080,8 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
             if inside is not None:
                 return "CONTAINED", _canon(kind.contains, inside.value, depth + 1, around, own)
     if isinstance(kind, Primitive):
+        if isinstance(value, Later):
+            return value.canonical()
         if isinstance(value, (float, Decimal)):
             return _Real(value)
         if isinstance(value, BitString):
@@ -1113,6 +1126,9 @@ def _canon(kind, value, depth: int, around: Enclosing | None, rule: Carrier):
             sorted((_canon(kind.element, i, depth, around, rule) for i in value), key=repr)
         )
     if isinstance(kind, Choice) and isinstance(value, tuple) and len(value) == 2:
+        if isinstance(value[0], Later):
+            octets = value[1]
+            return value[0].canonical(), bytes(octets) if isinstance(octets, bytearray) else octets
         for alt in flat_components(kind.alternatives):
             if alt.name == value[0]:
                 return (value[0], _canon(alt.type, value[1], depth, around, rule))

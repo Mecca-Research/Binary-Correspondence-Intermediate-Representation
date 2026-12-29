@@ -65,8 +65,8 @@
    "label": "TY-7 a text rule not told of the type that a constraint names",
    "expects": "test_a_constraint_that_names_a_type_tells_it_to_every_rule",
    "path": "bcir/asn1/schema.py",
-   "old": "    ways = _said(kind)\n    if not ways:\n        return untold(None)\n    return open_octets(",
-   "new": "    ways = ()\n    if not ways:\n        return untold(None)\n    return open_octets("
+   "old": "    ways = _said(kind)\n    if not ways:\n        return untold(None)\n    return _made(",
+   "new": "    ways = ()\n    if not ways:\n        return untold(None)\n    return _made("
   },
   {
    "label": "TY-8 a DEFAULT's octets not made for the type that a constraint names",
@@ -205,8 +205,8 @@
    "label": "TY-27 a type with several sets of instructions read by the first of them",
    "expects": "test_a_type_that_its_objects_give_other_instructions_has_no_json",
    "path": "bcir/asn1/jer.py",
-   "old": "        _hold_one_way(kind, ways, opts)\n        value = _decode(inner, of, opts)\n",
-   "new": "        value = _decode(inner, of, opts)\n"
+   "old": "        _hold_one_way(kind, ways, opts)\n        value = _decode(inner, of, replace(opts, held=True))\n",
+   "new": "        value = _decode(inner, of, replace(opts, held=True))\n"
   },
   {
    "label": "TY-28 the instructions within a type not compared",

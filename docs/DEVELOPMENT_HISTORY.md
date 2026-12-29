@@ -289,6 +289,71 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
+  GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
+  - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the
+    element of XER, or the text of the value in JER and GSER, which the rule that read it writes again (X.680 6). XER
+    had given such a part as two plain strings that no encoder took, and JER and GSER had refused it. An encoder holds
+    what it is given to one element, one JSON value or one GSER value.
+  - A value that a text rule has read holds DER's octets of an open type and of what a string contains, and DER has none
+    of a part that XER, JER or GSER had no type for. There it holds the value itself, `Contained`, and the rule writes
+    it again. XER had refused that. It is as an encoder takes it, without the `.resolved` beside each part of it: with
+    that a value would hold what is in n open types, one in another, 2^n times. BASIC-XER writes as digits the open type
+    in which DER read such a part (X.693 8.5), and so does `transcode`; whatever else would take it to another syntax is
+    refused by name.
+  - Nothing names the alternative of JER's UNWRAPPED choice. One value of each JSON kind can be of an alternative here,
+    in a later version too (X.697 19.2.2), and an object is told by its members' names where 19.2.3 has it so.
+  - JER's descriptor says of an ENUMERATED whether a later version may add to it (its version is 4), for the peer that
+    has nothing else reads what one adds.
+  - The two peers, written from the clauses alone, relay such parts over random types in two versions and refuse what is
+    near to one as the rails do. pycrate 0.8.1 reads each JER text of the rows by the earlier version and writes it
+    again, but for an item, and OTP 25 reads the items. GSER has the rows and the grammar of RFC 3641 alone.
+  - **Faults.** `asn1-later.json` (LV53 to LV99), `asn1-x697.json` (JR-142 to JR-148), `asn1-x697-plan.json` (JP-43,
+    JP-44), and those that were anchored anew, all RED. XR-160 and XR-161 of `asn1-x693.json` were of the refusal, and
+    went with it. Every row of the other tables on these rails was looked at too. No test failed for five of them
+    (IF4-A1 and IF4-A3 of `if4.json`, MD-3 of `asn1-one-message.json`, TV-60 of `asn1-x682-values.json`, OE-3 of
+    `asn1-x696.json`), and one, PR-18 of `asn1-proportion.json`, failed by a name that the code does not have. The tests
+    have the values that show the first four, the other two are written anew, and all six are RED.
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by PER, OER and
+  BER** (`bcir/asn1/{schema,per,oer,admit}.py`; `test_asn1_later_versions.py`, `tools/asn1/codecs.py`).
+  - X.680 6 lets no decoder signal an error at an alternative or an item of a later version, and lets a relay send it on
+    in the transfer syntax that it came in, so that one that does not know it loses nothing between two that do (7.1).
+    The oracle refused such a value. It has a `schema.Later` in it now: what tells the addition in the encoding, and of
+    an alternative the octets that it came in. What a canonical rule had, the basic one of its variant writes too, and
+    not the other way about. DER writes what BER had, for it holds that to what the octets show.
+  - In BER a tag that no component has is that of the one untagged CHOICE there which a later version may add to. X.680
+    25.6, 25.7, 25.15, 27.3, 29.3 and 52.7 leave it no other place, and an encoder writes none where a reader would take
+    it for another component. A type is asked for that where a tag has no name here and nowhere else, because the front
+    end writes values beside types that it has not read yet.
+  - The octets of the tests are worked by hand, and pycrate and Erlang/OTP have the same of them. Over random types in
+    two versions, and over the 24 protocols of 3GPP that the generated C is held to, each with one part more wherever a
+    type may have one, a value of the later version comes back as it was sent. Of the protocols these are 43,284 values,
+    3,918 of them with an alternative or an item that this version has no name for.
+  - `as_contained` and `transcode` ended in an AttributeError at such an alternative beside strings that contain values,
+    which XER had one for already.
+  - CMS took whoever was not named by issuer and serial number for one named by a key identifier. A signer or a
+    recipient that a later version names is not found.
+  - The generated C has no value for one, and its answer stays `E_LIMIT`.
+  - **Faults.** `asn1-later.json` (52), `asn1-codecs.json` (TC36 to TC45), `cms.json` (CM-17, CM-18, CE-4), and those that
+    were anchored anew, all RED.
+- **2026-12-28 — IF-4: an open type that is all of an untagged CHOICE is read where the CHOICE is**
+  (`bcir/asn1/schema.py`; `test_asn1_x682_codecs.py`).
+  - An untagged open type may be the one alternative of a CHOICE (X.681 14.2 b), and as a component such a CHOICE begins
+    with any tag. The decoders of DER and BER found none for it and refused what the encoder had written, as
+    `3006020101020105` of `SEQUENCE { a INTEGER, b CHOICE { x K.&T } }`. PER refused the type, since it asked for the
+    place among the tags of an alternative that is alone.
+  - **Faults.** `asn1-x682-values.json` (TV-103, TV-104), all RED.
+- **2026-12-28 — IF-4: BASIC-PER writes again what it has read beside an addition that is absent**
+  (`bcir/asn1/schema.py`; `test_asn1_per_basic.py`, `test_asn1_oer.py`).
+  - Where a mandatory addition is absent, so are those after it, and with that of a version bracket the bracket (X.680
+    25.13, 25.15). A decoder gives those of them that have a DEFAULT that value all the same. BASIC-PER, whose sender may
+    write a DEFAULT, wrote them as if they were there. `{a 5, m {}}` of `SEQUENCE { a INTEGER, ..., [[ i INTEGER,
+    m SET OF INTEGER DEFAULT {} ]] }`, which it reads from `008280`, was refused with "missing component 'i'", and
+    without the bracket it became `808281404000`, an encoding of no version.
+  - `additions_violation` names each of them to the encoder now, whether it has the DEFAULT itself or an equal value.
+  - Row BK7 of `asn1-ext.json` found nothing any more since CXER leaves such a member out (`e7519541`): what its test
+    read back had none. The test has a value with one now, for each encoder and for each decoder that may be sent one.
+  - **Faults.** `default-once.json` (DO8), `asn1-ext.json` (BK7), `asn1-extension-additions.json` (EA-4), all RED.
 - **2026-12-28 — IF-15: CDDL by RFC 8610 and RFC 9682, its regular expressions by XML Schema, and when two CBOR items
   are one** (`bcir/formats/{cddl,cbor,xsd_regex}.py`; `test_cddl.py` over `cddl_rules.py` and `cddl_reference.py`,
   `test_cbor.py`, `test_xsd_regex.py`; the ABNF corpus).

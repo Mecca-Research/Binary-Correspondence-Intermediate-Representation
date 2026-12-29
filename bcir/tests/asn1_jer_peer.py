@@ -7,6 +7,7 @@ a text. What a descriptor lacks this peer cannot make up, so that it also shows 
 It shares the conversions of a leaf's text with the rail (`bcir.asn1.values`, `arcs`), which have tests of their own.
 
 A string that contains an encoding (24.4, 25.4) has `Contained` of the value here, and one ENCODED BY some rule its octets.
+An alternative or an item that a later version of the type added has the value that the rail gives it (`schema.Later`).
 One rule is not of the standard but of the rail, whose value of such a string is the octets that X.690 11 gives its
 contents: a GeneralizedTime in there that does not say how far it is from UTC has none (11.7.1), and is refused.
 """
@@ -21,7 +22,7 @@ from typing import NamedTuple
 
 from bcir.asn1.arcs import xml_arcs
 from bcir.asn1.codec import NULL, Oid, RelativeOid
-from bcir.asn1.schema import Contained
+from bcir.asn1.schema import Contained, Later
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.values import (
     BitString,
@@ -34,7 +35,9 @@ from bcir.asn1.values import (
     text_violation,
 )
 
-VERSION, COMPILER = "3", "bcir-asn1c/jer-plan/2"
+VERSION, COMPILER = "4", "bcir-asn1c/jer-plan/3"
+#: What the rail calls the transfer syntax that `Peer.read` reads.
+SYNTAX = "BASIC-JER"
 
 
 class Refused(Exception):
@@ -349,7 +352,11 @@ class Peer:
 
     def _read(self, at: str, item):
         node = self.node(at)
-        _refuse_unless(shape(item) in node.json, node, f"no value of it is {shape(item)}")
+        # X.697 31.2: a later version of such a CHOICE has any value that is of none of its alternatives here.
+        open_ended = node.kind == "unwrapped-choice" and node.ext
+        _refuse_unless(
+            open_ended or shape(item) in node.json, node, f"no value of it is {shape(item)}"
+        )
         return getattr(self, "_read_" + node.kind.replace("-", "_"))(node, item)
 
     def _read_boolean(self, node, item):
@@ -365,8 +372,8 @@ class Peer:
 
     def _read_enumerated(self, node, item):
         found = [number for number, _id, name in node.items if name == item]
-        _refuse_unless(found, node, "the name of an item (22)")
-        return found[0]
+        _refuse_unless(found or node.ext, node, "the name of an item (22)")
+        return found[0] if found else Later(SYNTAX, item)  # X.680 6
 
     def _read_real(self, node, item):
         values = node.terms.get("values")
@@ -549,11 +556,9 @@ class Peer:
             inner = item[member.place] if member.place < len(item) else None  # 27.2.2
             if inner is None and member.null_absent:
                 continue
-            _refuse_unless(
-                member.place < len(item) or "null" in self.node(member.at).json,
-                node,
-                f"no {member.id}",
-            )
+            of = self.node(member.at)
+            null = "null" in of.json or of.kind == "unwrapped-choice" and of.ext
+            _refuse_unless(member.place < len(item) or null, node, f"no {member.id}")
             found[member.id] = self._read(member.at, inner)
         return self._whole(node, found, any(inner is not None for inner in found.later))
 
@@ -607,17 +612,31 @@ class Peer:
     def _read_choice(self, node, item):
         _refuse_unless(len(item) == 1, node, "an object with one member (31.3)")
         ((name, inner),) = item
-        _refuse_unless(name in node.dispatch, node, f"no alternative {name!r}")
+        if name not in node.dispatch:
+            _refuse_unless(node.ext, node, f"no alternative {name!r}")
+            return Later(SYNTAX, name), spelt(inner).encode()  # X.680 6
         member = node.members[node.dispatch[name]]
         return member.id, self._read(member.at, inner)
 
     def _read_unwrapped_choice(self, node, item):
         found = [member for member in node.members if shape(item) in self.node(member.at).json]
-        if len(found) > 1:  # 19.2.3
+        # 19.2.3: several that are objects are told by the names in them, one of a later version too.
+        if len(found) > 1 or (node.ext and shape(item) == "object" and self._named(found)):
             names = {name for name, _inner in item}
             found = [m for m in found if self._needed(m) <= names <= set(self.node(m.at).dispatch)]
+        if not found and node.ext:
+            return Later(SYNTAX, None), spelt(item).encode()  # X.680 6
         _refuse_unless(len(found) == 1, node, f"no alternative that is {shape(item)} (31.2)")
         return found[0].id, self._read(found[0].at, item)
+
+    def _named(self, members) -> bool:
+        """Whether each of them is of a type beside which 19.2.3 has another that is an object: a sequence or a set
+        without an extension marker, which an EMBEDDED PDV and a CHARACTER STRING are none of (X.680 36, 44)."""
+        kinds = [self.node(member.at) for member in members]
+        return all(
+            kind.kind in ("sequence", "set") and not kind.ext and kind.never is None
+            for kind in kinds
+        )
 
     def _needed(self, member) -> set[str]:
         return {inner.name for inner in self.node(member.at).members if inner.required}
@@ -643,6 +662,8 @@ class Peer:
         return "-0" if rng and not value and rng.random() < 0.3 else str(value)
 
     def _text_enumerated(self, node, value, rng):
+        if isinstance(value, Later):
+            return string(value.key)
         return next(string(name) for number, id, name in node.items if value in (number, id))
 
     def _text_real(self, node, value, rng):
@@ -787,10 +808,11 @@ class Peer:
 
     def _text_choice(self, node, value, rng):
         id, inner = value
-        member = next(member for member in node.members if member.id == id)
-        text = self.text(member.at, inner, rng)
-        return (
-            text if node.kind == "unwrapped-choice" else "{" + f"{string(member.name)}:{text}" + "}"
-        )
+        if isinstance(id, Later):
+            name, text = id.key, inner.decode()
+        else:
+            member = next(member for member in node.members if member.id == id)
+            name, text = member.name, self.text(member.at, inner, rng)
+        return text if node.kind == "unwrapped-choice" else "{" + f"{string(name)}:{text}" + "}"
 
     _text_unwrapped_choice = _text_choice

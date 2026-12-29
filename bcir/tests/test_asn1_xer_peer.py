@@ -23,7 +23,7 @@ from bcir.asn1 import tool
 from bcir.asn1.admit import same_value
 from bcir.asn1.constraints import real_bases
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
-from bcir.asn1.schema import DER, Asn1Type, as_contained
+from bcir.asn1.schema import DER, Asn1Type, Contained, as_contained
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 from bcir.formats import xml10
@@ -105,7 +105,7 @@ def _cases() -> tuple[_Case, ...]:
     cases: list[_Case] = []
     for seed in range(_SEEDS):
         r, before = random.Random(seed), None
-        for notation in versions(r, told=True):
+        for notation in versions(r, told=True, every=True):
             notation = notation.replace(*_DEFAULT)
             kind = _Kind.of(compile_module(notation, "drawn").module.types)
             given = []
@@ -194,9 +194,19 @@ def test_each_text_that_a_sender_may_write_is_read_as_its_value():
     assert other > 4 * len(_cases()) and older < other // 50, (other, older)
 
 
-def test_an_earlier_version_reads_what_a_later_one_writes():
-    """X.693 8.6: what it does not name is passed over; and CXER, of either version, has one text."""
-    more = 0
+def _in_a_contained(value) -> bool:
+    """Whether `value` has something of a later version in what a string or an open type contains."""
+    if isinstance(value, Contained):
+        return "Later(" in repr(value.value)
+    parts = value.values() if isinstance(value, dict) else value
+    return isinstance(value, (dict, list, tuple)) and any(map(_in_a_contained, parts))
+
+
+def test_an_earlier_version_has_what_a_later_one_writes_and_sends_it_on():
+    """X.693 8.6: a component that it does not name is passed over. X.680 6 and 7.1: an alternative and an item have the
+    name and the text that came, so that the later version reads them again from what the earlier one writes of its value.
+    CXER, of either version, has one text."""
+    seen: Counter = Counter()
     for case in _cases():
         if case.earlier is None:
             continue
@@ -204,12 +214,29 @@ def test_an_earlier_version_reads_what_a_later_one_writes():
         for value in case.values:
             canonical = case.kind.peer.write(value)
             less = known(kind.type, value, _in_notation)
-            more += kind.peer.write(less) != canonical
             for text in (canonical, case.kind.peer.write(value, r)):
-                for got in (_answer(kind.decode, text, BASIC), _answer(kind.peer.read, text)):
-                    assert got and same_value(kind.type, got[0], less), case.said(less, text, got)
+                found = _answer(kind.decode, text, BASIC), _answer(kind.peer.read, text)
+                assert found[0] and found[1], case.said(text, found)
+                assert same_value(kind.type, found[0][0], found[1][0]), case.said(text, found)
+                told = "Later(" in repr(found)
+                assert told or same_value(kind.type, found[1][0], less), case.said(less, found)
+                for sent in (kind.encode(found[0][0], BASIC), kind.peer.write(found[1][0], r)):
+                    back = _answer(case.kind.decode, sent, BASIC)
+                    assert back, case.said(text, found, sent)
+                    # The digits of an open type's octets are sent on whole.
+                    back = known(kind.type, as_contained(case.kind.type, back[0], DER))
+                    assert same_value(case.kind.type, back, less), case.said(text, found, sent)
                 assert _canonical(case, kind, text) or text != canonical, case.said(text)
-    assert more > _SEEDS // 4, more
+                said = _answer(kind.decode, text, CANONICAL)
+                if said:
+                    again = kind.encode(said[0])
+                    assert again == kind.peer.write(found[1][0]), case.said(text, again)
+                    seen["as it came"] += again == text
+                    seen["less"] += again != text
+                seen["told"] += told
+                seen["contained"] += _in_a_contained(found[1])
+    assert seen["less"] > _SEEDS // 4 and seen["as it came"] > _SEEDS // 2, seen
+    assert seen["told"] > _SEEDS // 2 and seen["contained"], seen
 
 
 def _near(case: _Case, r) -> list[bytes]:

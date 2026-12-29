@@ -13,7 +13,8 @@
   "bcir.tests.test_cms:test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hold",
   "bcir.tests.test_cms:test_syntax_only_and_verified_results_are_reported_apart",
   "bcir.tests.test_cms:test_a_signer_is_found_by_either_identifier_among_many_certificates",
-  "bcir.tests.test_cms:test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers"
+  "bcir.tests.test_cms:test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers",
+  "bcir.tests.test_cms:test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows"
  ],
  "faults": [
   {
@@ -162,6 +163,27 @@
    "new": "    if len(signer_nodes) > MAX_MESSAGE:\n",
    "expects": "test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers",
    "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-17 a signer named in the way of a later version taken for a key identifier",
+   "old": "    return (kind, value[0].key, value[1]) if kind == \"issuerAndSerialNumber\" else (kind, value)\n",
+   "new": "    ski = \"subjectKeyIdentifier\"\n    return (kind, value[0].key, value[1]) if kind == \"issuerAndSerialNumber\" else (ski, value)\n",
+   "expects": "test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-18 a signer named in the way of a later version held to this one's number",
+   "old": "expected_version = 3 if kind == \"subjectKeyIdentifier\" else int(si[\"version\"])\n",
+   "new": "expected_version = 3\n",
+   "expects": "test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CE-4 a recipient named in the way of a later version taken for a key identifier",
+   "old": "named = rkind == \"subjectKeyIdentifier\" and bytes(rid) == cert.subject_key_id\n",
+   "new": "named = bytes(rid) == cert.subject_key_id\n",
+   "expects": "test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows",
+   "path": "bcir/cms/enveloped.py"
   }
  ]
 }

@@ -30,6 +30,7 @@ from bcir.asn1.schema import Contained as _Contained
 from bcir.asn1.schema import as_octets
 from bcir.asn1.tags import Asn1Error
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_c_codecs import has_later
 
 _SEED = 20261009
 #: The host C compiler the compiled tests build with, or None: `tools/testing/faults/its.json`
@@ -268,6 +269,8 @@ def test_every_generated_codec_writes_and_reads_the_oracles_octets():
 
 
 def _oracle_reencode(codec: str, data: bytes):
+    """What the oracle writes of the value that it reads there, and whether that has something in it that a later version
+    added; or its refusal."""
     from bcir.asn1 import its_security as its
     from bcir.asn1.oer import OerRules, decode_oer, encode_oer
     from bcir.asn1.per import decode_per, encode_per
@@ -278,10 +281,12 @@ def _oracle_reencode(codec: str, data: bytes):
         kind = its.tmsao_type("SecuredMessage" if codec == "tmsao-coer" else "SecuredMessagePer")
     try:
         if codec == "v111":
-            return its.encode_binary(its.decode_binary(data))
+            return its.encode_binary(its.decode_binary(data)), False
         if codec.endswith("coer"):
-            return encode_oer(kind, decode_oer(kind, data, rules=OerRules.CANONICAL))
-        return encode_per(kind, decode_per(data, kind))
+            value = decode_oer(kind, data, rules=OerRules.CANONICAL)
+            return encode_oer(kind, value), has_later(value)
+        value = decode_per(data, kind)
+        return encode_per(kind, value), has_later(value)
     except Asn1Error as error:
         return error
 
@@ -302,21 +307,28 @@ def _differential(binary: str, per_encoding: int) -> dict:
                     b[rng.randrange(len(b))] = rng.randrange(256)
                 cases.append((codec, bytes(b)))
     out = nat.run(binary, [f"dec {c} {d.hex() or '-'}" for c, d in cases], timeout=3600)
-    seen = {"both accept": 0, "both refuse": 0, "non-canonical": 0}
+    seen = {"both accept": 0, "both refuse": 0, "non-canonical": 0, "of a later version": 0}
     for (codec, data), line in zip(cases, out):
         oracle = _oracle_reencode(codec, data)
         parts = line.split()
         if parts[0] == "OK":
             again = bytes.fromhex(parts[3]) if len(parts) > 3 else b""
             assert not isinstance(oracle, Exception), (codec, data.hex(), "C accepts", oracle)
-            assert again == data == oracle, (codec, data.hex(), "re-encodings differ")
+            assert (again, False) == (data, False) == oracle, (
+                codec,
+                data.hex(),
+                "re-encodings differ",
+            )
             seen["both accept"] += 1
         else:
             assert parts[0] == "ERR", (codec, line)
             if isinstance(oracle, Exception):
                 seen["both refuse"] += 1
+            elif oracle[1]:  # the C has a status for it, and no value
+                assert nat.STATUS[int(parts[1])] == "LIMIT", (codec, data.hex(), line)
+                seen["of a later version"] += 1
             else:
-                assert oracle != data, (codec, data.hex(), "C refuses a canonical encoding")
+                assert oracle[0] != data, (codec, data.hex(), "C refuses a canonical encoding")
                 seen["non-canonical"] += 1
     return seen
 

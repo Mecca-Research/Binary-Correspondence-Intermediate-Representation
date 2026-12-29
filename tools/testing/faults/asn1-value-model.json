@@ -4,7 +4,7 @@
   "tools/testing/check_tests.py",
   "bcir.tests.test_asn1_per_value_model:test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
   "bcir.tests.test_asn1_per_value_model:test_a_number_of_thousands_of_digits_is_refused_as_any_other",
-  "bcir.tests.test_asn1_per_value_model:test_the_index_of_an_addition_is_refused_whatever_its_length",
+  "bcir.tests.test_asn1_per_value_model:test_the_index_of_an_addition_is_read_and_shown_whatever_its_length",
   "bcir.tests.test_asn1_time_types:test_per_component_values_that_no_time_has_are_refused",
   "bcir.tests.test_asn1_x696:test_a_list_is_counted_no_further_than_its_elements_may_go"
  ],
@@ -185,18 +185,18 @@
    "new": "self.within(kind, value, path, f\"{value!r:.80}\")"
   },
   {
-   "label": "VM-26 PER writes out the index of an enumerator it does not know",
-   "expects": "test_the_index_of_an_addition_is_refused_whatever_its_length",
-   "path": "bcir/asn1/per.py",
-   "old": "enumeration addition {value_shown(index)} is",
-   "new": "enumeration addition {index} is"
+   "label": "VM-26 a refusal writes out the index of an addition that it does not know",
+   "expects": "test_the_index_of_an_addition_is_read_and_shown_whatever_its_length",
+   "path": "bcir/asn1/schema.py",
+   "old": "{'addition ' if isinstance(key, int) else ''}{value_shown(key)}",
+   "new": "{'addition ' if isinstance(key, int) else ''}{key}"
   },
   {
-   "label": "VM-27 PER writes out the index of an alternative it does not know",
-   "expects": "test_the_index_of_an_addition_is_refused_whatever_its_length",
-   "path": "bcir/asn1/per.py",
-   "old": "extension alternative {value_shown(index)} is",
-   "new": "extension alternative {index} is"
+   "label": "VM-27 what is shown of an addition writes out its index",
+   "expects": "test_the_index_of_an_addition_is_read_and_shown_whatever_its_length",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(key, int) and key.bit_length() > 64:\n            key = hex(key)\n        elif",
+   "new": "        if False:\n            key = hex(key)\n        elif"
   },
   {
    "label": "VM-28 a fraction is filled up to a number of digits below 0",

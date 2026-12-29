@@ -113,7 +113,9 @@ def encode(module: str, name: str, value) -> bytes:
 class Signer:
     index: int
     version: int
-    sid: tuple  # ('issuerAndSerialNumber', (Name, serial)) or ('subjectKeyIdentifier', bytes)
+    #: ('issuerAndSerialNumber', (Name, serial)), ('subjectKeyIdentifier', bytes), or what a later
+    #: version has there, a `schema.Later` and its octets: that names nobody whom this one can find.
+    sid: tuple
     digest: str | None
     signature_algorithm: x509.AlgorithmId
     signed_attributes: bytes | None  # their DER as a SET (what is signed), or None
@@ -213,7 +215,7 @@ def read_signed(der: bytes) -> SignedMessage:
             expected_version = 1
         else:
             sid = (kind, bytes(sid_value))
-            expected_version = 3
+            expected_version = 3 if kind == "subjectKeyIdentifier" else int(si["version"])
         if int(si["version"]) != expected_version:
             problem = f"a SignerInfo with a {kind} is version {expected_version} (§5.3)"
         if "signedAttrs" in si:
@@ -259,7 +261,8 @@ def _identified(certs) -> dict:
 def _identifier(signer: Signer) -> tuple:
     """The signer's sid as a key of `_identified`."""
     kind, value = signer.sid
-    return (kind, value) if kind == "subjectKeyIdentifier" else (kind, value[0].key, value[1])
+    # what a later version names a signer by is no key of the table, and so nobody's
+    return (kind, value[0].key, value[1]) if kind == "issuerAndSerialNumber" else (kind, value)
 
 
 def _algorithm(signer: Signer, key: x509.PublicKey) -> tuple[str, int | None]:

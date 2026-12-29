@@ -2,8 +2,9 @@
 texts of it that a BASIC-XER sender may choose, and texts that are no encoding of the type.
 
 BASIC-XER reads each text of a value (X.693 7.3) and writes one of them; CXER writes and reads the first alone (7.4).
-`ROWS` is what one version of a type has, and `VERSIONS` what a decoder makes of the text of another one (8.6).
-`NO_VALUE` is what an encoder refuses, and `NO_SPELLING` the texts of values that CXER has none for.
+`ROWS` is what one version of a type has, and `VERSIONS` what a decoder makes of the text of another one (8.6), where
+CXER is what a `Later` came in. `NO_VALUE` is what an encoder refuses, and `NO_SPELLING` the texts of values that CXER
+has none for.
 
 Every type is T, and a text is what stands between `<T>` and `</T>`: `document` has both round it. `DOCUMENTS` is about
 what is round a value, and has whole documents. An XER document is a value in X.680's XML value notation, so that most
@@ -16,7 +17,7 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from bcir.asn1.codec import NULL, Oid, RelativeOid
-from bcir.asn1.schema import Contained
+from bcir.asn1.schema import Contained, Later
 from bcir.asn1.values import BitString
 from bcir.asn1.xer import XML_PROLOG
 from bcir.frontends.asn1 import compile_module
@@ -876,6 +877,11 @@ _PDV = (
 
 ROWS = (*_SCALARS, *_STRINGS, *_NAMES, *_TIMES, *_COMPONENTS, *_LISTS, *_WITHIN, *CALLED, *_PDV)
 
+
+def _added(name: str) -> Later:
+    return Later("CANONICAL-XER", name)
+
+
 VERSIONS = (
     # 8.6.1, 8.6.2: an element that no component names, where the additions end, which says no more here than that it is
     # the encoding of some value.
@@ -906,15 +912,16 @@ VERSIONS = (
             {"a": 1, "i": 3, "j": True}),
     Version("9.6.3", f"T ::= SET {{ a [1] INTEGER, ..., {_J.replace(' ', ' [0] ', 1)} }}", "T ::= SET { a [1] INTEGER, ... }",
             {"a": 1}, "<a>1</a>", {"a": 1, "j": True}),
-    # 8.6.3: one element in the place of an alternative's, in a list too, where the value is an element alone.
+    # 8.6.3: one element in the place of an alternative's, in a list too, where the value is an element alone. It is
+    # sent on as it came (X.680 6).
     Version("8.6.3", "T ::= CHOICE { a INTEGER, ... }", "T ::= CHOICE { a INTEGER, ..., b SEQUENCE { c UTF8String } }",
-            ("b", {"c": "x&"}), "<b><c>x&amp;</c></b>", ("b", "<b><c>x&amp;</c></b>")),
+            ("b", {"c": "x&"}), "<b><c>x&amp;</c></b>", (_added("b"), b"<b><c>x&amp;</c></b>")),
     Version("8.6.3", "T ::= SEQUENCE OF CHOICE { a INTEGER, ... }", "T ::= SEQUENCE OF CHOICE { a INTEGER, ..., b NULL }",
-            [("a", 1), ("b", NULL)], "<a>1</a><b/>", [("a", 1), ("b", "<b/>")]),
+            [("a", 1), ("b", NULL)], "<a>1</a><b/>", [("a", 1), (_added("b"), b"<b/>")]),
     # 8.6.4: an item of no number here.
-    Version("8.6.4", "T ::= ENUMERATED { red, ... }", "T ::= ENUMERATED { red, ..., blue }", 1, "<blue/>", "blue"),
+    Version("8.6.4", "T ::= ENUMERATED { red, ... }", "T ::= ENUMERATED { red, ..., blue }", 1, "<blue/>", _added("blue")),
     Version("8.6.4", "T ::= SEQUENCE OF ENUMERATED { red, ... }", "T ::= SEQUENCE OF ENUMERATED { red, ..., blue }",
-            [1, 0], "<blue/><red/>", ["blue", 0]),
+            [1, 0], "<blue/><red/>", [_added("blue"), 0]),
     # 8.6.5: a value outside of the constraint of this version.
     Version("8.6.5", "T ::= INTEGER (1..5, ...)", "T ::= INTEGER (1..5, ..., 9)", 9, "9", 9),
     Version("8.6.5", "T ::= UTF8String (SIZE (1), ...)", "T ::= UTF8String (SIZE (1), ..., SIZE (3))", "abc", "abc", "abc"),
@@ -926,6 +933,16 @@ VERSIONS = (
     Version("8.6.1", "T ::= OCTET STRING (CONTAINING In)\nIn ::= SEQUENCE { a INTEGER, ... }",
             "T ::= OCTET STRING (CONTAINING In)\nIn ::= SEQUENCE { a INTEGER, ..., n UTF8String }",
             Contained({"a": 5, "n": "x"}), "<In><a>5</a><n>x</n></In>", Contained({"a": 5})),
+    *(
+        Version("8.6.3", f"T ::= {string} STRING (CONTAINING CHOICE {{ a INTEGER, ... }})",
+                f"T ::= {string} STRING (CONTAINING CHOICE {{ a INTEGER, ..., b SET OF ENUMERATED {{ c, d }} }})",
+                Contained(("b", [1, 0])), "<CHOICE><b><c/><d/></b></CHOICE>", Contained((_added("b"), b"<b><c/><d/></b>")))
+        for string in ("OCTET", "BIT")
+    ),
+    Version("8.6.4", _TOLD.replace("b BOOLEAN DEFAULT TRUE", "e ENUMERATED { off, ... }"),
+            _TOLD.replace("b BOOLEAN DEFAULT TRUE", "e ENUMERATED { off, ..., up }"),
+            {"i": 2, "v": Contained({"a": 5, "e": 1})}, "<i>2</i><v><Two><a>5</a><e><up/></e></Two></v>",
+            {"i": 2, "v": Contained({"a": 5, "e": _added("up")})}),
 )  # fmt: skip
 
 _ON = "T ::= ENUMERATED { off, on }"
@@ -940,7 +957,7 @@ NO_VALUE = (
     NoValue("8.3.7", _ON, 1.0, "expected int or str, got float"),
     NoValue("8.3.7", _ON, 2, "names no enumeration item"),
     NoValue("8.3.7", _ON, "up", "'up' is not an enumeration identifier"),
-    # 8.6.3, 8.6.4: what a later version added is read as what it is, and no encoder takes it back.
+    # 8.6.3, 8.6.4: what a later version added is a `Later`, and is not given by its name.
     NoValue("8.6.4", "T ::= ENUMERATED { off, on, ... }", "up", "'up' is not an enumeration identifier"),
     NoValue("8.6.3", "T ::= CHOICE { a INTEGER, ... }", ("b", "<b/>"), "'b' is not an alternative"),
     NoValue("X.680 24.3", "T ::= NULL", 0, "NULL"),
@@ -1002,17 +1019,14 @@ NO_SPELLING = (
                "nothing here tells which type that is"),
 )  # fmt: skip
 
-_LATER = "of a later version; what an open type or a string holds is kept as its DER here, and DER has no octets of this"
 #: What X.693 lets a document of its own have, and BCIR refuses in what an open type or a string holds.
 HELD = (
-    Held("8.6.3", "T ::= CHOICE { a NULL, ... }", "<b/>", "<b/>", f"T: <b> is an alternative {_LATER}"),
-    Held("8.6.3", "T ::= SEQUENCE { a INTEGER, c CHOICE { a NULL, ... } }", "<a>1</a><c><b>2</b></c>", "<b>",
-         f"T.c: <b> is an alternative {_LATER}"),
-    Held("8.6.4", "T ::= ENUMERATED { off, on, ... }", "<up/>", "<up/>", f"ENUMERATED: <up> is an item {_LATER}"),
-    Held("8.6.4", "T ::= SEQUENCE OF ENUMERATED { off, on, ... }", "<off/><up/>", "<up/>", f"<up> is an item {_LATER}"),
     Held("9.10.1", "T ::= GeneralizedTime", _LOCAL, "<T>", "11.7.1"),
     Held("9.10.1", "T ::= GeneralizedTime", _FAR, "<T>", "11.7.1"),
     Held("9.10.1", "T ::= SEQUENCE { a INTEGER, t GeneralizedTime }", f"<a>1</a><t>{_LOCAL}</t>", "<t>", "11.7.1"),
+    # Beside what a later version added too, of which there is no DER either.
+    Held("9.10.1", "T ::= SEQUENCE { c CHOICE { a NULL, ... }, t GeneralizedTime }", f"<c><b/></c><t>{_LOCAL}</t>", "<t>",
+         "11.7.1"),
     # DER leaves out a component at its DEFAULT, and has no octets of it at another time that is no canonical one.
     Held("9.10.1", f'T ::= SEQUENCE {{ a INTEGER, t GeneralizedTime DEFAULT "{_LOCAL}" }}', f"<a>1</a><t>{_LOCAL}56</t>", "<t>",
          "11.7.1"),

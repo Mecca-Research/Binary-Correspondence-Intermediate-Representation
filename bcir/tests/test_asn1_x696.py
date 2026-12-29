@@ -20,11 +20,11 @@ from bcir.asn1.encode_plan import compile_encode_plan
 from bcir.asn1.layout import encoded_bits_fit, layout
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Choice, Component, OpenType, Primitive
-from bcir.asn1.tags import Asn1Error, Universal
+from bcir.asn1.schema import Choice, Component, Later, OpenType, Primitive
+from bcir.asn1.tags import Asn1Error, Tag, TagClass, Universal
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import held
+from bcir.tests.asn1_c_codecs import has_later, held
 
 CANONICAL, BASIC = OerRules.CANONICAL, OerRules.BASIC
 #: The compiled plan's rules that write a tag.
@@ -176,6 +176,9 @@ _WORKED = (
     ("17.2", "Q", [NULL] * 3, "01 03"),
 )
 
+#: An alternative that a later version added is its tag and the octets of its open type, under both rules. A CHOICE no later
+#: version adds to may hold one that it does: the tag is that one's (X.680 52.7).
+_LATER = (("20.2", "X", "0c 01 05"), ("20.1", "M", "0c 0c 01 05"))
 #: (clause, type, octets, words of the refusal): no value's encoding under either rule.
 _REFUSED = (
     ("20.1", "N", "01 02 0105", "untagged CHOICE, whose tag is"),
@@ -186,9 +189,8 @@ _REFUSED = (
     ("20.2", "X", "01 02 05 ff", "untagged CHOICE, whose tag is"),
     ("20.2", "X", "01 03 01ff 00", "inside its open type"),
     ("20.2", "X", "01 00", "truncated tag"),
-    ("20.2", "X", "0c 01 05", "unknown to this version"),
-    # A CHOICE no later version adds to, holding one that it may: the tag is that one's (X.680 52.7).
-    ("20.1", "M", "0c 0c 01 05", "unknown to this version"),
+    ("20.2", "X", "0c 02 05", "truncated"),
+    ("20.1", "M", "0c 05 01 05", "untagged CHOICE, whose tag is"),
     ("8.7.2.2", "L", "bf3e ff", "one below 63 is in the first octet"),
     ("8.7.2.3", "L", "bf803f ff", "begins with a group of zeros"),
     ("8.7.2.3", "L", "bf9080808000 ff", "32-bit"),
@@ -263,10 +265,20 @@ def test_octets_no_value_has_are_refused_under_both_rules():
             assert words in said, (clause, name, spaced, rules, said)
 
 
+def test_an_alternative_that_a_later_version_added_is_its_tag_and_its_octets():
+    types = _types()
+    for clause, name, spaced in _LATER:
+        for rules in (CANONICAL, BASIC):
+            unknown = Later(f"{rules.name}-OER", Tag(TagClass.UNIVERSAL, 12)), b"\x05"
+            value = decode_oer(types[name], _octets(spaced), rules=rules)
+            assert value == (unknown if name == "X" else ("b", unknown)), (clause, name, value)
+            assert encode_oer(types[name], value, rules=rules) == _octets(spaced), (clause, name)
+
+
 def test_every_shorter_encoding_is_refused():
     """Each worked encoding cut short at every octet: none is another value of its type."""
     types = _types()
-    for _clause, name, _value, spaced in _WORKED:
+    for _clause, name, spaced in (*((c, n, s) for c, n, _value, s in _WORKED), *_LATER):
         octets = _octets(spaced)
         for length in range(len(octets)):
             for rules in (CANONICAL, BASIC):
@@ -422,8 +434,8 @@ def _changed(octets: bytes):
 
 def test_the_generated_codec_reads_and_writes_the_same_octets():
     """COER from cgen beside the oracle: the worked octets both ways, the refused ones, and every change
-    of one octet of each. The generated decoder also says WHY: a tag that a later version may have
-    added is P_E_LIMIT (5), and one that is badly spelled is not."""
+    of one octet of each. The generated decoder has no value for an alternative that a later version
+    added, and says so: that is P_E_LIMIT (5), and a tag that is badly spelled is not."""
     from bcir.tests.test_asn1_cgen import _schema_codec
 
     for name, module in _GENERATED:
@@ -436,17 +448,20 @@ def test_the_generated_codec_reads_and_writes_the_same_octets():
         wrote = run([f"enc coer {i}" for i in range(len(rows))])
         assert wrote == [f"OK {octets.hex()}" for _, octets in rows], (name, wrote)
         probes = {probe for _, octets in rows for probe in _changed(octets)}
-        probes |= {_octets(spaced) for _c, row, spaced, _w in _REFUSED if row == name}
+        probes |= {_octets(spaced) for _c, row, spaced, *_w in _REFUSED + _LATER if row == name}
         probes = sorted(probes)
         read = run([f"dec coer 65536 {probe.hex()}" for probe in probes])
         for probe, reply in zip(probes, read):
             try:
-                want = encode_oer(kind, decode_oer(kind, probe, rules=CANONICAL)).hex()
+                value = decode_oer(kind, probe, rules=CANONICAL)
+                want = encode_oer(kind, value).hex()
             except Asn1Error as refusal:
                 assert reply.startswith("ERR "), (name, probe.hex(), str(refusal), reply)
-                if "unknown to this version" in str(refusal) or "(X.696 8.7.2" in str(refusal):
-                    later = "unknown to this version" in str(refusal)
-                    assert (reply == "ERR 5") == later, (name, probe.hex(), str(refusal), reply)
+                misspelt = "(X.696 8.7.2" in str(refusal)
+                assert not misspelt or reply != "ERR 5", (name, probe.hex(), str(refusal), reply)
+                continue
+            if has_later(value):
+                assert reply == "ERR 5", (name, probe.hex(), value, reply)
                 continue
             assert reply.split()[0] == "OK" and reply.split()[-1] == want, (
                 name,

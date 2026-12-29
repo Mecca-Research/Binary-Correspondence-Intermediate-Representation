@@ -28,7 +28,16 @@ from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import JerRules, decode_jer, encode_jer
 from bcir.asn1.oer import decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Choice, Contained, Sequence, SequenceOf, Set, SetOf, flat_components
+from bcir.asn1.schema import (
+    Choice,
+    Contained,
+    Later,
+    Sequence,
+    SequenceOf,
+    Set,
+    SetOf,
+    flat_components,
+)
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
@@ -567,38 +576,23 @@ def test_an_unknown_member_of_a_text_encoding():
             assert not taken or said == {"a": 5, "b": True}, (name, text, said)
 
 
-def test_an_unknown_alternative_or_item_is_told_by_name():
-    """An alternative or an enumeration item a newer version added has no name here, and no rail has a value for one
-    yet but the rules that carry an ENUMERATED's number, which they hand on, and XER, whose element says its own name
-    (X.693 8.6.3, 8.6.4)."""
+def test_an_unknown_alternative_or_item_is_told_by_name_in_a_text():
+    """An alternative or an enumeration item that a newer version added is in each text by its name, which is what tells
+    it here (X.693 8.6.3, 8.6.4). It is sent on, and the newer version has it again (X.680 6, `test_asn1_later_versions`)."""
     old = _types({"C": "CHOICE { a INTEGER, ... }", "E": "ENUMERATED { a, ... }"})
     new = _types({"C": "CHOICE { a INTEGER, ..., k INTEGER }", "E": "ENUMERATED { a, ..., k }"})
-    values = {"C": ("k", 7), "E": 1}
-    known = {("E", rule): 1 for rule in ("coer", "der", "ber")}
-    known |= {
-        (name, rule): said
-        for rule in ("xer", "cxer")
-        for name, said in (("C", ("k", "<k>7</k>")), ("E", "k"))
-    }
-    for (name, value), (rule, (encode, decode)) in itertools.product(
-        values.items(), _RULES.items()
+    for rule, syntax, text in (
+        ("xer", "BASIC-XER", b"<k>7</k>"),
+        ("cxer", "CANONICAL-XER", b"<k>7</k>"),
+        ("jer", "CANONICAL-JER", b"7"),
+        ("gser", "GSER", b"7"),
     ):
-        if rule == "gser":
-            continue
-        taken, said = _tried(decode, old[name], encode(new[name], value))
-        if (name, rule) in known:
-            assert taken and said == known[name, rule], (name, rule, said)
-        else:
-            assert not taken, (name, rule, said)
-            assert any(
-                w in str(said)
-                for w in (
-                    "unknown to this version",
-                    "a newer version added",
-                    "matches no alternative",
-                    "is not an enum",
-                )
-            ), (name, rule, said)
+        encode, decode = _RULES[rule]
+        added = Later(syntax, "k")
+        for name, value, told in (("C", ("k", 7), (added, text)), ("E", 1, added)):
+            read = decode(old[name], encode(new[name], value))
+            assert read == told, (name, rule, read)
+            assert decode(new[name], encode(old[name], read)) == value, (name, rule)
 
 
 # --- X.691 21, 23.2; X.696 18.2: the order additions leave -----------------------------------------------------------------

@@ -139,8 +139,8 @@
     },
     {
       "label": "IF5-B19 the oracle's DER out writing an open type's octets as given",
-      "old": "        bad = der_violations(tlv, schema=True)\n",
-      "new": "        bad = []\n",
+      "old": "    bad = der_violations(tlv, schema=True)\n",
+      "new": "    bad = []\n",
       "expects": "test_cgen_writes_der_as_the_oracle_does",
       "path": "bcir/asn1/schema.py"
     }

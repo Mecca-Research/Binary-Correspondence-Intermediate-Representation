@@ -31,7 +31,7 @@
   "bcir.tests.test_asn1_x682_codecs:test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out",
   "bcir.tests.test_asn1_x682_codecs:test_a_value_that_is_none_of_its_type_is_refused_in_the_encoders_own_words",
   "bcir.tests.test_asn1_x682_codecs:test_what_is_told_in_a_list_is_read_beside_what_is_not",
-  "bcir.tests.test_asn1_x682_codecs:test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types",
+  "bcir.tests.test_asn1_x682_codecs:test_an_alternative_that_a_text_rule_does_not_know_is_handed_on_among_open_types",
   "bcir.tests.test_asn1_x682_codecs:test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads",
   "bcir.tests.test_asn1_x682_values:test_a_generated_value_leaves_out_a_default_that_nothing_tells_the_type_of",
   "bcir.tests.test_asn1_subtypes:test_no_value_is_made_in_vain_where_a_constraint_says_what_each_part_is",
@@ -40,7 +40,8 @@
   "bcir.tests.test_asn1_x682_values:test_a_key_with_a_string_in_it_selects_by_what_the_rule_in_use_reads_there",
   "bcir.tests.test_asn1_x682_values:test_a_value_selects_by_what_it_is_wherever_it_stands",
   "bcir.tests.test_asn1_x682_values:test_a_key_is_put_into_its_one_form_once_however_many_values_it_is_held_against",
-  "bcir.tests.test_asn1_x682_values:test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form"
+  "bcir.tests.test_asn1_x682_values:test_a_field_of_two_columns_has_what_is_in_both_whatever_the_form",
+  "bcir.tests.test_asn1_x682_codecs:test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is"
  ],
  "faults": [
   {
@@ -572,7 +573,7 @@
    "label": "TV-76 GSER reads a string's text without what is around the string",
    "expects": "test_what_a_type_holds_is_asked_anew_once_a_type_that_it_names_is_there",
    "path": "bcir/asn1/gser.py",
-   "old": "        return schema.from_contents(kind, lambda of, _ways: _read(value, of, depth + 1))\n",
+   "old": "        return schema.from_contents(kind, lambda of, _ways: _read(value, of, depth + 1, held=True))\n",
    "new": "        return value\n"
   },
   {
@@ -661,7 +662,7 @@
   },
   {
    "label": "TV-89 an alternative that XER does not know has no type to follow",
-   "expects": "test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types",
+   "expects": "test_an_alternative_that_a_text_rule_does_not_know_is_handed_on_among_open_types",
    "path": "bcir/asn1/schema.py",
    "old": "        alt = _named(kind.alternatives, value[0])\n        if alt is not None:\n            return value[0], as_contained(",
    "new": "        alt = _named(kind.alternatives, value[0])\n        if True:\n            return value[0], as_contained("
@@ -756,6 +757,20 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "_cells_shared(known, cells, _told_apart(built))\n",
    "new": "_cells_shared(known, cells, True)\n"
+  },
+  {
+   "label": "TV-103 a CHOICE that is an open type begins with no tag to a decoder",
+   "expects": "test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(kind, Choice) and not kind.tags:\n            each = _shown_tags(comp).each\n",
+   "new": "        if False:\n            each = _shown_tags(comp).each\n"
+  },
+  {
+   "label": "TV-104 an alternative that is alone asked for its place among others",
+   "expects": "test_an_open_type_that_is_all_of_an_untagged_choice_is_read_where_the_choice_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if len(root) > 1 and not isinstance(kind, Sequence):\n",
+   "new": "    if not isinstance(kind, Sequence):\n"
   }
  ]
 }

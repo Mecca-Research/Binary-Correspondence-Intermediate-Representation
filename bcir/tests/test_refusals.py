@@ -155,7 +155,7 @@ _SHOWN_WHOLE = {
     },
     "oer": {"comp.name", "alt.name"},
     "per": {"ch", "comp.name"},
-    "schema": {"comp.name", "member.name", "self.target_name", "lacking", "missing"},
+    "schema": {"comp.name", "member.name", "taken.name", "self.target_name", "lacking", "missing"},
     "tags": set(),
     "values": set(),
     "xer": {"comp.name", "text[at:at + 12]", "node.text[end:end + 24]"},

@@ -15,8 +15,9 @@ from bcir.asn1.codec import BitString
 from bcir.asn1.jer import Array, JerInstructions, JerRules, Name, decode_jer, encode_jer
 from bcir.asn1.jer_bounded import JerBoundedError, JerErrorCode, decode_bounded
 from bcir.asn1.jer_plan import compile_plan
-from bcir.asn1.schema import Contained, resolve
+from bcir.asn1.schema import Contained, Later, resolve
 from bcir.asn1.tags import Asn1Error
+from bcir.tests.asn1_c_codecs import has_later
 from bcir.tests.asn1_x697_rows import (
     LATER,
     NO_SPELLING,
@@ -263,6 +264,17 @@ def test_an_addition_at_its_default_is_not_there_for_an_earlier_version():
         assert "a later version is present without 'b'" in str(said), said
 
 
+def _by(rules: JerRules, value):
+    """`value`, read by CANONICAL-JER, as `rules` has it: with their name where a later version added something."""
+    if isinstance(value, Later):
+        return Later(f"{rules.name}-JER", value.key)
+    if isinstance(value, dict):
+        return {name: _by(rules, part) for name, part in value.items()}
+    return (
+        type(value)(_by(rules, part) for part in value) if type(value) in (list, tuple) else value
+    )
+
+
 def test_each_version_of_a_type_writes_named_bits_as_the_others_do():
     """A SIZE with a marker has other additions in another version of the type (X.680 7), of which one may hold a value
     in fewer or in more bits. JER sees none of that (7.2.2 g): a value has one canonical text, whoever sent it."""
@@ -293,8 +305,8 @@ def test_each_version_of_a_type_writes_named_bits_as_the_others_do():
 
 
 def test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held():
-    """What this version does not name is passed over, and the rest of the text is held to its spelling: with a blank
-    before any octet that stands in no string, the text is another one of the same value."""
+    """What this version does not name is passed over, or told as what a later one added, and the rest of the text is held
+    to its spelling: with a blank before any octet that stands in no string, the text is another one of the same value."""
     for row in LATER:
         old, new = types(row.body), types(row.later)
         kind, instructions = old["T"], instructed(old, row.at)
@@ -303,14 +315,17 @@ def test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held
         for read in (decode_jer, decode_bounded):
             for rules in (BASIC, CANONICAL):
                 got = read(sent.encode(), kind, rules=rules, instructions=instructions)
-                assert got == row.read, (row.clause, sent, got)
-        # This version writes what it read, and that is another text: the version it has it from added something.
-        assert encode_jer(kind, row.read, instructions=instructions).decode() != sent, row
+                assert got == _by(rules, row.read), (row.clause, sent, got)
+        # This version writes what it read, an alternative or an item as it came. What it passed over is not there, so
+        # that this is another text.
+        again = encode_jer(kind, row.read, instructions=instructions).decode()
+        assert (again == sent) == has_later(row.read), (row, again)
         within = False
         for at, character in enumerate(sent):
             if not within and character != '"' and not sent[at - 1 : at + 1].isalnum():
                 spaced = f"{sent[:at]} {sent[at:]}".encode()
-                assert decode_jer(spaced, kind, rules=BASIC, instructions=instructions) == row.read
+                got = decode_jer(spaced, kind, rules=BASIC, instructions=instructions)
+                assert got == _by(BASIC, row.read), (row.clause, spaced, got)
                 said = _refusal(decode_jer, spaced, kind, instructions=instructions)
                 assert said.offset == at, (row.clause, spaced, said)
             within ^= character == '"' and sent[at - 1] != "\\"

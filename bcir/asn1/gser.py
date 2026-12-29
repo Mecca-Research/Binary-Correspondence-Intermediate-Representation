@@ -34,6 +34,10 @@ form of its own, and what is in it is GSER text (X.682 11.4), or what ENCODED BY
 by name: the TIME and IRI types of X.680 (2008), which RFC 3641 predates, and a named-bit or
 named-number spelling the decoder has no table for.
 
+An alternative or an item that a later version of its type added is known by its identifier, and is sent on
+as it came (`schema.Later`, X.680 6). A component that this version does not name is refused, though RFC 3641
+3.13 has an implementation be able to pass over one.
+
 `grammar_for(kind)` derives an ABNF grammar from the ASN.1 type, for the GSER this module writes:
 interoperability level A2, a schema generating an eligible ABNF grammar. ABNF-7's gate recognizes
 every encoding with it, with exactly one derivation (ABNF-3), and decodes it back to the same
@@ -96,6 +100,14 @@ _IDENT = re.compile(rb"[a-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
 _INT = re.compile(rb"0|-?[1-9][0-9]*")
 _ARC = re.compile(rb"0|[1-9][0-9]*")
 _BASE = re.compile(rb"10|2")
+#: A value whose type nobody here knows, but for one in quotes or in braces (RFC 3641 3): a word of BOOLEAN, NULL and
+#: REAL, a number, the arcs of an object identifier or an identifier, up to what ends each value.
+_WORD = re.compile(
+    rb"(?:TRUE|FALSE|NULL|(?:PLUS|MINUS)-INFINITY|-?(?:%b|%b)|%b|(?:%b)(?:\.(?:%b))+|%b)(?=[ ,}]|\Z)"
+    % tuple(each.pattern for each in (_REAL, _REAL_SMALL, _INT, _ARC, _ARC, _IDENT))
+)
+_DIGITS = re.compile(rb"'(?:[01]*'B|[0-9A-F]*'H)")
+_CHOSEN = re.compile(rb"%b:" % _IDENT.pattern)
 #: What `_Reader.skip` looks at: a StringValue, a string of digits, or a mark outside of both.
 _OUTSIDE = re.compile(rb"\"[^\"]*\"?|'[^']*'?|[{},]")
 
@@ -203,6 +215,10 @@ def _write(kind, value, out: list, depth: int, held: bool = False) -> None:
         return
     if isinstance(kind, schema.Choice):
         name, inner_value = schema.choice_parts(kind, value)
+        if isinstance(name, schema.Later):  # an alternative that this version has no type for
+            ours = [alt.name for alt in kind.alternatives]
+            out += (_later_name(kind, name, ours), ":", _later_text(kind, name, inner_value))
+            return
         for alt in kind.alternatives:
             if alt.name == name:
                 out.append(f"{name}:")
@@ -210,6 +226,9 @@ def _write(kind, value, out: list, depth: int, held: bool = False) -> None:
                 return
         raise Asn1Error(f"CHOICE has no alternative {value_shown(name)}")
     u = _universal(kind)
+    if u == 10 and isinstance(value, schema.Later):  # an item that this version has no number for
+        out.append(_later_name(kind, value, [name for name, _number in kind.enum_items()]))
+        return
     if u in (3, 4):
         value = _octets(kind, value, depth)
     wanted, called = _GIVEN.get(u, (object, ""))
@@ -263,6 +282,26 @@ def _octets(kind, value, depth: int):
     return octets if _universal(kind) == 4 else BitString(octets, 0)
 
 
+def _later_name(kind, later: schema.Later, ours) -> str:
+    """The identifier of `later` in the CHOICE or the ENUMERATED `kind`, whose own ones are `ours`."""
+    schema.hold_later(kind, later, "GSER", str, ours)
+    if not _IDENT.fullmatch(later.key.encode("utf-8", "replace")):
+        raise Asn1Error(f"{kind.name}: {later}: it is no identifier (RFC 3641 3.7, 3.12)")
+    return later.key
+
+
+def _later_text(kind, later: schema.Later, octets) -> str:
+    """The text of the value of an alternative that a later version added: one value and nothing beside it."""
+    r = _Reader(schema.later_octets(kind, octets))
+    try:
+        r.any_value()
+        if r.i != len(r.d):
+            r.fail("octets follow the value")
+    except Asn1Error as error:
+        raise Asn1Error(f"{kind.name}: {later}: its octets are no GSER value: {error}") from None
+    return r.d.decode("utf-8")
+
+
 def _enum_name(kind, number: int) -> str:
     for name, n in kind.enum_items():
         if n == number:
@@ -274,9 +313,11 @@ def _enum_name(kind, number: int) -> str:
 
 
 class _Reader:
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, held: bool = False):
         self.d = data
         self.i = 0
+        #: Whether this is in an open type or a string with a contents constraint, whose value has the DER of it.
+        self.held = held
 
     def fail(self, message: str):
         raise Asn1Error(f"GSER offset {self.i}: {message}")
@@ -342,6 +383,10 @@ class _Reader:
             for alt in kind.alternatives:
                 if alt.name == name:
                     return (name, self.value(alt.type, depth + 1))
+            if kind.extensible:
+                start = self.i
+                self.any_value()
+                return schema.Later("GSER", name), self.d[start : self.i]
             self.fail(f"CHOICE has no alternative {name!r:.80}")
         read = self.primitive(kind)
         if _universal(kind) in (3, 4) and schema.own_contents(kind):
@@ -363,14 +408,14 @@ class _Reader:
         end = self.i
 
         def read(told, _ways):
-            here, self.i = self.i, start
+            here, held, self.i, self.held = self.i, self.held, start, True
             try:
                 value = self.value(told, depth + 1)
                 if self.i != end:
                     self.fail(f"octets follow a value of {told.name}")
                 return value
             finally:
-                self.i = here
+                self.i, self.held = here, held
 
         return schema.from_open(kind, read, untold)
 
@@ -391,13 +436,53 @@ class _Reader:
                 return
         self.i = len(self.d)
 
+    def any_value(self) -> None:
+        """Pass a value whose type nobody here knows, held to what RFC 3641 3 has as one: a word or what is in quotes,
+        an identifier with ":" and a value, or braces round values, or round identifiers each with a space and a value.
+        What nests in it is as deep as its sender chose, so that this keeps a stack of its own."""
+        within: list[bool | None] = []  # of each brace that is open, whether its values have names
+        while True:
+            if within:
+                name, at = _IDENT.match(self.d, self.i), self.i
+                if name:
+                    self.i = name.end()
+                    self.sp()
+                named = self.i != at and self.d[self.i - 1] == 0x20 and self.peek() != 0x7D
+                if within[-1] is None:
+                    within[-1] = named
+                if named is not within[-1]:
+                    self.fail("some of the values in braces have a name, and some have none")
+                self.i = self.i if named else at
+            while name := _CHOSEN.match(self.d, self.i):
+                self.i = name.end()
+            if self.lit(b"{"):
+                self.sp()
+                if not self.lit(b"}"):
+                    within.append(None)
+                    continue
+            elif self.peek() == 0x22:
+                self.string()
+            elif word := (_DIGITS if self.peek() == 0x27 else _WORD).match(self.d, self.i):
+                self.i = word.end()
+            else:
+                self.fail("expected a value")
+            while within:  # a value has ended
+                if self.lit(b","):
+                    self.sp()
+                    break
+                self.sp()
+                self.want(b"}", "a value in braces")
+                within.pop()
+            else:
+                return
+
     def contents(self, kind, value, depth: int):
         """What a string with a contents constraint contains, from the GSER text that it is."""
         if _universal(kind) == 3:
             if value.unused:
                 self.fail(f"{kind.name}: a complete encoding is whole octets (X.682 11.4)")
             value = value.octets
-        return schema.from_contents(kind, lambda of, _ways: _read(value, of, depth + 1))
+        return schema.from_contents(kind, lambda of, _ways: _read(value, of, depth + 1, held=True))
 
     def sequence(self, kind, depth: int, any_order: bool) -> dict:
         comps = list(schema.flat_components(kind.components))
@@ -423,13 +508,25 @@ class _Reader:
                 self.fail(f"component {name!r} is out of definition order")
             at = k + 1
             self.msp()
-            out[name] = self.value(comps[k].type, depth + 1)
+            out[name] = self.component(comps[k], depth + 1)
             if self.lit(b","):
                 self.sp()
                 continue
             self.sp()
             self.want(b"}", kind.name)
             return self._finish(kind, comps, out)
+
+    def component(self, comp, depth: int):
+        start, around = self.i, self.held
+
+        def read(held: bool):
+            self.i, self.held = start, held
+            try:
+                return self.value(comp.type, depth)
+            finally:
+                self.held = around
+
+        return schema.held_component(comp, around, read)
 
     def _finish(self, kind, comps, out: dict) -> dict:
         for c in comps:
@@ -488,6 +585,8 @@ class _Reader:
             for n, number in kind.enum_items():
                 if n == name:
                     return number
+            if kind.enum_extensible:
+                return schema.Later("GSER", name)
             self.fail(f"{name!r:.80} is no identifier of the enumeration")
         if u in _STRINGS:
             start, text = self.i, self.string()
@@ -495,6 +594,8 @@ class _Reader:
             if problem:
                 self.i = start
                 self.fail(f"{kind.name}: {problem}")
+            if self.held and u in TIME_TYPES:
+                canonical_time(u, text)  # which refuses a time that DER has no text of
             return text
         if u in _X680_2008:
             self.fail(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
@@ -599,8 +700,8 @@ def read_document(data: bytes, kind) -> tuple[object, Callable[[object], None]]:
     return _read(bytes(data), kind, 0), lambda value: None
 
 
-def _read(data: bytes, kind, depth: int):
-    r = _Reader(data)
+def _read(data: bytes, kind, depth: int, held: bool = False):
+    r = _Reader(data, held)
     value = r.value(kind, depth)
     if r.i != len(r.d):
         r.fail("octets follow the value")
@@ -648,7 +749,8 @@ def grammar_for(kind, root: str = "gser-value") -> str:
     takes is chosen by a sibling, which no context-free grammar sees, so two rows that write alike make
     a match ambiguous. Nor
     does it see which extension additions a value may lack together (X.680 25.13, 25.15), or which
-    characters a string's type has and which times a calendar, which the reader holds."""
+    characters a string's type has and which times a calendar, which the reader holds. What a later
+    version of a type added is no part of this one's values, and has no rule."""
     rules: dict = {}
     names: dict = {}
 

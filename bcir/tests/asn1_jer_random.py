@@ -1,5 +1,6 @@
-"""Random schemas for the JER rail, each in two versions (`asn1_random_schemas`), with random final encoding instructions,
-and texts that are near to being the encoding of a value (`test_asn1_jer_peer`).
+"""Random schemas for the JER rail, each in two versions (`asn1_random_schemas`), of which the later one adds to each kind
+of type that can have more, with random final encoding instructions, and texts that are near to being the encoding of a
+value (`test_asn1_jer_peer`).
 
 An instruction that the restrictions of X.697 14 to 19 forbid is not kept, so that the final ones are legal in both
 versions.
@@ -47,7 +48,7 @@ class Drawn(NamedTuple):
 
 
 def drawn(r) -> Drawn:
-    notation = versions(r)
+    notation = versions(r, every=True)
     named = [compile_module(text, "drawn").module.types for text in notation]
     kinds = tuple(types["T"] for types in named)
     earlier, later = named
@@ -118,6 +119,14 @@ def _some(r, target):
     return None
 
 
+def _for(target, one):
+    """The instruction `one` as the version of `target` has it: a TEXT for the items that this names."""
+    if not isinstance(one, Text):
+        return one
+    names = {name for name, _number in target.enum_items()} | {"ALL"}
+    return Text(tuple(change for change in one.changes if change[0] in names))
+
+
 def _instructed(r, kinds, targets) -> JerInstructions:
     instructions = JerInstructions()
     if r.random() < 0.2:
@@ -132,7 +141,7 @@ def _instructed(r, kinds, targets) -> JerInstructions:
         before = instructions.get(target, category) or Not(category)
         one = one if r.random() < 0.85 else Not(category)
         for each in on:
-            instructions.assign(each, one)
+            instructions.assign(each, _for(each, one))
         try:
             for kind in kinds:
                 instructions.hold(kind)

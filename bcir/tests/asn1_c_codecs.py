@@ -41,7 +41,7 @@ from typing import NamedTuple
 from bcir.asn1 import tool
 from bcir.asn1.admit import violations
 from bcir.asn1.cgen import CModel, ValueWriter, generate
-from bcir.asn1.schema import RESOLVED_SUFFIX, as_contained
+from bcir.asn1.schema import RESOLVED_SUFFIX, Contained, Later, as_contained
 from bcir.asn1.tags import Asn1Error
 from bcir.toolchain import BuildFailed, build_units, compiler_identity, host_c_compiler
 
@@ -324,14 +324,42 @@ def sanitized() -> dict:
     return {"sanitize": True, "cc": cc}
 
 
+#: What `admit` says of an enumerator, or of an alternative, that a later version added: every decoder reads them.
+OF_LATER = ("is in neither its root or additions", "a later version added")
+
+
 def _objected(kind, value, rule: str) -> str:
     """ "no", "yes", or "maybe": what the constraint checker says of `value`, whose strings have octets of `rule`.
-    Of one that a later version may add, which every decoder reads, it says of an enumerator that it is in
-    neither the root nor the additions, and of a value past the root of a constraint with an extension marker
-    that it is outside the constraint, in the words that it has for one that no version has."""
+    It has words of its own for what a later version added (`OF_LATER`), and of a value past the root of a
+    constraint with an extension marker it says that it is outside the constraint, as of one that no version has."""
     found = violations(kind, value, tool.carrier(rule))
-    found = [f for f in found if "is in neither its root or additions" not in f]
+    found = [f for f in found if not any(words in f for words in OF_LATER)]
     return "no" if not found else "maybe" if all(", ..." in one for one in found) else "yes"
+
+
+def has_later(value) -> bool:
+    """Whether `value`, as a decoder of the oracle has it, has a `Later` in it, but for what is in an open type."""
+    if isinstance(value, dict):
+        return any(has_later(v) for name, v in value.items() if not name.endswith(RESOLVED_SUFFIX))
+    if isinstance(value, (list, tuple)):
+        return any(map(has_later, value))
+    return isinstance(value, Later)
+
+
+def in_c(value, came, read=None):
+    """`value`, with what each open type contains (`as_contained`), as C has it: one with a `Later` in it, which C has
+    no value for, stays the octets that `came`. `read` is what the oracle has of those."""
+    if isinstance(value, Contained):
+        if has_later(value.value):
+            return came
+        return value if read is None else Contained(in_c(value.value, read))
+    if isinstance(value, dict):
+        return {n: in_c(v, came[n], came.get(n + RESOLVED_SUFFIX)) for n, v in value.items()}
+    if isinstance(value, list):
+        return [in_c(v, came[i], None if read is None else read[i]) for i, v in enumerate(value)]
+    if isinstance(value, tuple):
+        return value[0], in_c(value[1], came[1], None if read is None else read[1])
+    return value
 
 
 def _written(kind, value, reading: str, writing: str) -> str:
@@ -339,7 +367,7 @@ def _written(kind, value, reading: str, writing: str) -> str:
     found in one stays the octets that came, and is refused where they are no DER."""
     try:
         if writing != "der":
-            value = as_contained(kind, value, tool.carrier(reading))
+            value = in_c(as_contained(kind, value, tool.carrier(reading)), value)
         return "OK " + tool.encode(kind, value, writing).hex()
     except Asn1Error:
         return "UNWRITABLE"
@@ -361,7 +389,8 @@ def oracles(kind, octets: bytes, reading: str, holds: bool = True) -> tuple[str,
     """The answers that the oracle has for `octets` read under `reading`. The generated C holds a value to its
     constraint: under BER and DER, where the oracle leaves that to `admit`, what that objects to is refused, and under
     COER it may be (`holds`; a table's constraint is held by neither). It has a status of its own, a limit, for a
-    number past 64 bits, and in the decoder of DER alone for what a later version added. First is the likeliest."""
+    number past 64 bits, in the decoder of DER alone for an addition that a later version made to a SEQUENCE or SET,
+    and in each for an alternative, or an enumerator without a number. First is the likeliest."""
     writing = READS.get(reading, (reading,))[0]
     given = {"der": "ber", "der!": "der"}.get(reading, reading)
     try:
@@ -371,6 +400,10 @@ def oracles(kind, octets: bytes, reading: str, holds: bool = True) -> tuple[str,
     objected = _objected(kind, value, given) if holds and writing in ("der", "coer") else "no"
     if objected == "yes" and writing == "der":
         return ("ERR",)
+    if has_later(value):  # which of several things is wrong C says first is its own to say
+        # An untagged CHOICE among other components is told by its tags in the C of DER, and by those alone.
+        limit = ("ERR 5", "ERR 3") if writing == "der" else ("ERR 5",)
+        return limit if objected == "no" else ("ERR",)
     said = _written(kind, value, given, writing)
     if reading == "der!" and said != "OK " + octets.hex():
         said = "ERR 5"

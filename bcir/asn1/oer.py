@@ -53,6 +53,7 @@ from .schema import (
     Choice,
     Component,
     Contained,
+    Later,
     OpenType,
     Primitive,
     Reference,
@@ -69,8 +70,12 @@ from .schema import (
     enumerator_violation,
     finished,
     flat_components,
+    hold_later,
+    hold_place,
     holds_default,
     in_message,
+    later_in,
+    later_octets,
     one_message,
     open_octets,
     opened,
@@ -80,6 +85,7 @@ from .schema import (
     settled_bits,
     split_root,
     string_octets,
+    tags_named,
     through,
     unknown_components,
 )
@@ -387,6 +393,8 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
             ) from None
 
     if universal == Universal.ENUMERATED:  # §11
+        if isinstance(value, Later):
+            hold_later(kind, value, _CARRIERS[rules].name)
         if isinstance(value, bool) or not isinstance(value, int):
             raise Asn1Error(f"{kind.name}: expected int, got {type(value).__name__}")
         problem = _value_violation(kind, value)
@@ -971,6 +979,8 @@ def _outermost_tag(alt: Component, value) -> Tag:
     kind = resolve(alt.type)
     if isinstance(kind, Choice):
         name, value = choice_parts(kind, value)
+        if isinstance(name, Later):
+            return name.key
         return _outermost_tag(_alternative(kind, name), value)
     raise Asn1Error(
         f"alternative {alt.name!r} shows no tag for a CHOICE to begin with (X.680 29.3)"
@@ -984,55 +994,42 @@ def _alternative(kind: Choice, name: str) -> Component:
     raise Asn1Error(f"{kind.name}: {value_shown(name)} is not an alternative")
 
 
-def open_ended(kind: Choice) -> bool:
-    """Whether a tag that no alternative of `kind` has can be one a later version added: to `kind`,
-    or to an untagged CHOICE that is one of its alternatives (X.680 29.3, 52.7)."""
-    return kind.extensible or any(
-        alt.outer_tag() is None
-        and isinstance(resolve(alt.type), Choice)
-        and open_ended(resolve(alt.type))
-        for alt in kind.alternatives
-    )
-
-
 def _decode_choice(kind: Choice, data: bytes, offset: int, rules: OerRules):
     """§20: the chosen alternative's outermost tag, then its value -- in an open type when a later
     version may not know it (§20.2)."""
     tag, cursor = decode_tag(data, offset)
     for alt in kind.alternatives:
-        if not any(t.cls is tag.cls and t.number == tag.number for t in alt.expected_tags()):
-            continue
-        octets, start, end = data, cursor, None
-        if alt.extension:
-            octets, end = _decode_open_type(data, cursor, f"{kind.name}.{alt.name}", rules)
-            start = 0
-        if alt.outer_tag() is None:  # §20.1 NOTE 3: an untagged CHOICE, which begins with it again
-            again, _ = decode_tag(octets, start)
-            if (again.cls, again.number) != (tag.cls, tag.number):
-                raise Asn1Error(
-                    f"{kind.name}: {alt.name!r} is an untagged CHOICE, whose tag is {tag} outside it "
-                    f"and {again} inside it; they are one tag (X.696 20.1 NOTE 3)",
-                    offset,
-                )
-        item, cursor = _decode_value(alt.type, octets, start, rules)
-        if end is None:
-            return (alt.name, item), cursor
-        if cursor != len(octets):
+        if any(t.cls is tag.cls and t.number == tag.number for t in alt.expected_tags()):
+            break
+    else:
+        if kind.extensible:  # an alternative that a later version added
+            octets, end = _decode_open_type(data, cursor, f"{kind.name}: {tag}", rules)
+            return (Later(_CARRIERS[rules].name, tag), octets), end
+        alt = later_in(kind)
+    if alt is None:
+        raise Asn1Error(f"{kind.name}: {tag} matches no alternative (X.696 20.1)", offset)
+    octets, start, end = data, cursor, None
+    if alt.extension:
+        octets, end = _decode_open_type(data, cursor, f"{kind.name}.{alt.name}", rules)
+        start = 0
+    if alt.outer_tag() is None:  # §20.1 NOTE 3: an untagged CHOICE, which begins with it again
+        again, _ = decode_tag(octets, start)
+        if (again.cls, again.number) != (tag.cls, tag.number):
             raise Asn1Error(
-                f"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r} inside its open "
-                f"type (X.696 20.2)",
+                f"{kind.name}: {alt.name!r} is an untagged CHOICE, whose tag is {tag} outside it "
+                f"and {again} inside it; they are one tag (X.696 20.1 NOTE 3)",
                 offset,
             )
-        return (alt.name, item), end
-    if open_ended(kind):
-        # An alternative added by a newer version. Its open type could be skipped, but a CHOICE
-        # has exactly one value and this type has no name for it, so the posture is the PER
-        # rail's (X.691 23.8): refuse by name rather than invent.
+    item, cursor = _decode_value(alt.type, octets, start, rules)
+    if end is None:
+        return (alt.name, item), cursor
+    if cursor != len(octets):
         raise Asn1Error(
-            f"{kind.name}: {tag} is an extension alternative unknown to this version (X.696 20.2)",
+            f"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r} inside its open "
+            f"type (X.696 20.2)",
             offset,
         )
-    raise Asn1Error(f"{kind.name}: {tag} matches no alternative (X.696 20.1)", offset)
+    return (alt.name, item), end
 
 
 # --- the public entry points ------------------------------------------------------------
@@ -1068,8 +1065,14 @@ def _encode_value(kind: Asn1Type, value, rules: OerRules) -> bytes:
 
     if isinstance(kind, Choice):  # §20
         chosen, payload = choice_parts(kind, value)
+        if isinstance(chosen, Later):  # §20.2, of an alternative that this version has no type for
+            hold_later(kind, chosen, _CARRIERS[rules].name, Tag, tags_named(kind))
+            octets = later_octets(kind, payload)
+            return encode_tag(chosen.key) + encode_length(len(octets)) + octets
         alt = _alternative(kind, chosen)
-        tag = encode_tag(_outermost_tag(alt, payload))
+        outermost = _outermost_tag(alt, payload)
+        hold_place(kind, alt, payload, outermost)
+        tag = encode_tag(outermost)
         inner = _encode_value(alt.type, payload, rules)
         if alt.extension:
             # §20.2: an extension alternative's value is an OPEN TYPE, so a decoder of an older

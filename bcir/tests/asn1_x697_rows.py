@@ -3,7 +3,8 @@ has for the value, the other texts of it that a sender may choose, and texts tha
 
 BASIC-JER reads each text of a value (X.697 6.3, 6.5) and writes one of them; CANONICAL-JER, BCIR's profile, writes and
 reads the first alone. `ROWS` is what one version of a type has, and `LATER` what a decoder makes of the text of a later
-version. `NO_VALUE` is what an encoder refuses, and `NO_SPELLING` the texts of values that CANONICAL-JER has none for.
+version, where CANONICAL-JER is what a `schema.Later` came in. `NO_VALUE` is what an encoder refuses, and `NO_SPELLING`
+the texts of values that CANONICAL-JER has none for.
 `SCHEMAS` is what the restrictions of clauses 14 to 19 say of a type with its final instructions, whatever the value.
 
 An instruction stands at a place: `T` is the type of that name, `T.a` its component `a`, for a NAME, `T/a` the type of
@@ -17,6 +18,7 @@ from base64 import b64encode
 from decimal import Decimal
 from typing import NamedTuple
 
+from bcir.asn1 import schema
 from bcir.asn1.codec import NULL, Oid, RelativeOid
 from bcir.asn1.jer import (
     Array,
@@ -77,6 +79,10 @@ class Later(NamedTuple):
     text: str
     read: object  # what the earlier version reads there
     at: tuple = ()
+
+
+def _added(name: str | None) -> schema.Later:
+    return schema.Later("CANONICAL-JER", name)
 
 
 def types(body: str, tags: str = "AUTOMATIC TAGS") -> dict:
@@ -261,7 +267,7 @@ EXAMPLES = (
     Row("B.3", _TOLD, _TOLD_VALUE, _TOLD_TEXT, (_spread(_TOLD_TEXT),), (
         (_TOLD_TEXT.replace('"#"', '"member"'), "not an enumeration identifier"),
         (_TOLD_TEXT.replace('"taken on"', '"taken"'), "matches no component"),
-        (_TOLD_TEXT.replace('["12","Quay"]', '{"bus":["12","Quay"]}'), "produces a JSON object (31.2)"),
+        (_TOLD_TEXT.replace('["12","Quay"]', '{"bus":["12","Quay"]}'), "produces a JSON object with the members ['bus'] (31.2)"),
         (_TOLD_TEXT.replace('["Ada","K","Lind"]', '{"given":"Ada","middle":"K","family":"Lind"}'), "a JSON array (27.2.1)"),
         (_TOLD_TEXT.replace('{"2025":40,"2026":0}', '[{"year":"2025","cents":40}]'), "a JSON object (30.3.1)"),
         (_TOLD_TEXT.replace("AQIDBAX/7oiqzA==", "0102030405FFEE88AACC!"), "is not Base64"),
@@ -343,13 +349,16 @@ ROWS = (
         ("true", "a JSON number (21)"),
     )),
     Row("21", "T ::= INTEGER", -(10**30), "-1" + "0" * 30, (), (("-1e30", "no fractional part"),)),
-    Row("22.2", "T ::= ENUMERATED { dark-red(3), blue(0), ..., green(7) }", 3, '"dark-red"', (
-        '"dark\\u002dred"',
-    ), (
-        ("3", "a JSON string (22.1)"),
-        ('"DARK-RED"', "not an enumeration identifier"),
-    )),
-    Row("22.2", "T ::= ENUMERATED { dark-red(3), blue(0), ..., green(7) }", 3, '"darkRed"', (), (
+    *(
+        Row("22.2", body, 3, '"dark-red"', ('"dark\\u002dred"',), refused)
+        for body, refused in (
+            ("T ::= ENUMERATED { dark-red(3), blue(0) }",
+             (("3", "a JSON string (22.1)"), ('"DARK-RED"', "not an enumeration identifier"))),
+            ("T ::= ENUMERATED { dark-red(3), blue(0), ..., green(7) }",
+             (("3", "a JSON string (22.1)"), ('{"dark-red":3}', "a JSON string (22.1)"))),
+        )
+    ),
+    Row("22.2", "T ::= ENUMERATED { dark-red(3), blue(0), green(7) }", 3, '"darkRed"', (), (
         ('"dark-red"', "not an enumeration identifier"),  # 18.1.4: the new string and no other
         ('"GREEN"', "not an enumeration identifier"),
     ), (("T", Text((("green", "gr"), ("ALL", NameKeyword.LOWERCAMELCASED)))),)),
@@ -667,8 +676,31 @@ ROWS = (
     Row("31.2", _KINDS, ("q", {}), "{}", ('{"r":null}',), (), (*_BARE, ("T/l", Array()))),  # 27.3.4
     Row("31.2", "T ::= CHOICE { b BOOLEAN }", ("b", True), "true", (), (
         ("1", "produces the JSON number 1 (31.2)"),
-        ('{"b":true}', "produces a JSON object (31.2)"),
+        ('{"b":true}', "produces a JSON object with the members ['b'] (31.2)"),
     ), _BARE),
+    # With an extension marker, a value of a kind that an alternative has is that one's, for 19.2.2 and 19.2.3 let no
+    # version have it for another: but of an object the names tell it, where that one's type is as 19.2.3 has it.
+    Row("31.2", "T ::= CHOICE { n INTEGER, l SEQUENCE OF NULL, p SEQUENCE { x INTEGER, y NULL OPTIONAL }, ... }",
+        ("p", {"x": 5}), '{"x":5}', (), (
+            ("1.5", "no fractional part"),
+            ("[1]", "null (26"),
+            ('{"x":"5"}', "a JSON number (21)"),
+            ('{"y":null,"x":[]}', "a JSON number (21)"),
+        ), _BARE),
+    Row("31.2", "T ::= CHOICE { p SEQUENCE { x INTEGER, ... }, ... }", ("p", {"x": 5}), '{"x":5}', (), (
+        ('{"y":5}', "'x' is missing"),
+    ), _BARE),
+    Row("31.2", "T ::= CHOICE { p SET OF SEQUENCE { k UTF8String, v INTEGER }, ... }", ("p", []), "{}", (), (
+        ('{"y":true}', "a JSON number (21)"),
+    ), (*_BARE, ("T/p", ObjectAs()))),
+    *(  # which have the members of a SEQUENCE, and are of none of the types that 19.2.3 names
+        Row("31.2", f"T ::= CHOICE {{ p {kind}, ... }}",
+            ("p", {"identification": ("fixed", NULL), data: b"\x0a"}),
+            f'{{"identification":{{"fixed":null}},"{data}":"0A"}}', (), (
+            ('{"y":true}', "matches no component"),
+        ), _BARE)
+        for kind, data in (("EMBEDDED PDV", "data-value"), ("CHARACTER STRING", "string-value"))
+    ),
     Row("31.2", "T ::= CHOICE { u CHOICE { n INTEGER, s UTF8String }, b BOOLEAN }", ("u", ("s", "x")), '"x"', (), (
         ("null", "produces the JSON token null"),
     ), (*_BARE, ("T/u", Unwrapped()))),
@@ -704,9 +736,13 @@ ROWS = (
         ("T.d-bC1-d", Name(NameKeyword.LOWERCAMELCASED)),
         ("T.e-bC1-d", Name(NameKeyword.LOWERCASED)),
     )),
-    Row("16.1.4", "T ::= CHOICE { a INTEGER, ..., [[b BOOLEAN]] }", ("b", True), '{"":true}', (), (
-        ('{"b":true}', "'b' matches no alternative"),
-    ), (("T.b", Name("")),)),
+    *(
+        Row("16.1.4", body, ("b", True), '{"":true}', (), refused, (("T.b", Name("")),))
+        for body, refused in (
+            ("T ::= CHOICE { a INTEGER, b BOOLEAN }", (('{"b":true}', "'b' matches no alternative"),)),
+            ("T ::= CHOICE { a INTEGER, ..., [[b BOOLEAN]] }", (('{"":1}', "true or false (20)"),)),
+        )
+    ),
     # A type inside itself has the JSON that it has outside, and so has one that is not the outermost.
     Row("27.3.1", "T ::= SEQUENCE { n INTEGER, r R OPTIONAL }\nR ::= SEQUENCE { b BOOLEAN, r R OPTIONAL }",
         {"n": 1, "r": {"b": True, "r": {"b": True, "r": {"b": False}}}},
@@ -945,6 +981,35 @@ LATER = (
           "T ::= SEQUENCE { a INTEGER, ..., b UTF8String, c SEQUENCE { d SET OF INTEGER }, ..., z INTEGER }",
           {"a": 1, "b": "/\n", "c": {"d": [1, 2]}, "z": 2}, '{"a":1,"b":"/\\n","c":{"d":[1,2]},"z":2}',
           {"a": 1, "z": 2}),
+    # X.680 6: an item is the string that stands for it, and an alternative its name and the text of its value.
+    Later("22.2", "T ::= ENUMERATED { off, ... }", "T ::= ENUMERATED { off, ..., high-up }", 1, '"high-up"',
+          _added("high-up")),
+    Later("22.2", "T ::= SEQUENCE OF ENUMERATED { off, ... }", "T ::= SEQUENCE OF ENUMERATED { off, ..., high-up }",
+          [0, 1], '["Off","High-up"]', [0, _added("High-up")],
+          (("T/*", Text((("ALL", NameKeyword.CAPITALIZED),))),)),
+    Later("31.3", "T ::= CHOICE { a INTEGER, ... }",
+          "T ::= CHOICE { a INTEGER, ..., b SEQUENCE { c UTF8String, d SET OF INTEGER } }",
+          ("b", {"c": "/\n", "d": [1, 2]}), '{"b":{"c":"/\\n","d":[1,2]}}',
+          (_added("b"), b'{"c":"/\\n","d":[1,2]}')),
+    # 31.2: nothing names one there, which is of a kind of JSON value that no alternative of this version has.
+    *(
+        Later("31.2", f"T ::= SEQUENCE {{ c C OPTIONAL, d INTEGER }}\nC ::= CHOICE {{ {ours}, ... }}",
+              f"T ::= SEQUENCE {{ c C OPTIONAL, d INTEGER }}\nC ::= CHOICE {{ {ours}, ..., z {more} }}",
+              {"c": ("z", value), "d": 1}, f'{{"c":{text},"d":1}}',
+              {"c": (_added(None), text.encode()), "d": 1}, _NULLABLE_BARE)
+        for ours, more, value, text in (
+            ("i INTEGER", "UTF8String", "5", '"5"'),
+            ("i INTEGER", "NULL", NULL, "null"),  # 27.3.4 lets nobody write that for a c that is not there
+            ("i INTEGER", "SEQUENCE { x INTEGER }", {"x": 5}, '{"x":5}'),
+            ("i SEQUENCE { x INTEGER }", "SEQUENCE { y INTEGER }", {"y": 5}, '{"y":5}'),  # 19.2.3: told by the names
+            ("i SEQUENCE { x INTEGER }", "SEQUENCE { x INTEGER, y INTEGER }", {"x": 4, "y": 5}, '{"x":4,"y":5}'),
+        )
+    ),
+    # 27.2.2: a null at the end of an array may be left out, and it is that alternative's value all the same.
+    Later("27.2.2", "T ::= SEQUENCE { d INTEGER, c C }\nC ::= CHOICE { i INTEGER, ... }",
+          "T ::= SEQUENCE { d INTEGER, c C }\nC ::= CHOICE { i INTEGER, ..., z NULL }",
+          {"d": 1, "c": ("z", NULL)}, "[1]", {"d": 1, "c": (_added(None), b"null")},
+          (*_NULLABLE_BARE, *_ARRAY)),
 )  # fmt: skip
 
 _ON = "T ::= ENUMERATED { off, on }"
@@ -1081,6 +1146,55 @@ NO_VALUE = (
         "says that the component is absent",
         (*_NULLABLE_BARE, *_ARRAY),
     ),
+    # X.680 6: what a later version added has a string that is no item's here and a name that is no alternative's, as
+    # the final instructions have those; and where nothing names one (31.2), a value that is no alternative's.
+    *(
+        NoValue(clause, body, value, why, at)
+        for clause, body, value, why, at in (
+            (
+                "22.2",
+                "T ::= ENUMERATED { off, ... }",
+                _added("Off"),
+                "one that this version has a name for",
+                (("T", Text((("ALL", NameKeyword.CAPITALIZED),))),),
+            ),
+            (
+                "31.3",
+                "T ::= CHOICE { a INTEGER, ... }",
+                (_added("b"), b"1"),
+                "one that this version has a name for",
+                (("T.a", Name("b")),),
+            ),
+            (
+                "31.2",
+                "T ::= CHOICE { i INTEGER, ... }",
+                (_added(None), b"5"),
+                "a value of 'i', which this version has",
+                _BARE,
+            ),
+            (
+                "31.2",
+                "T ::= CHOICE { i SEQUENCE { x INTEGER, y NULL OPTIONAL }, ... }",
+                (_added(None), b'{"x":"5"}'),
+                "a value of 'i', which this version has",
+                _BARE,
+            ),
+            (
+                "31.2",
+                "T ::= CHOICE { i INTEGER, ... }",
+                (_added("z"), b'"5"'),
+                "by its value alone here",
+                _BARE,
+            ),
+            (
+                "31.2",
+                "T ::= CHOICE { i INTEGER }",
+                (_added(None), b'"5"'),
+                "no extension marker",
+                _BARE,
+            ),
+        )
+    ),  # fmt: skip
 )
 
 

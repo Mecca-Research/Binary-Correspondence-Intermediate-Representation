@@ -4338,7 +4338,7 @@ class _Emitter:
         return "".join(out)
 
     def _dec_choice(self, c: CType) -> str:
-        from .oer import open_ended
+        from .schema import open_ended
 
         out = []
         t = self.t()

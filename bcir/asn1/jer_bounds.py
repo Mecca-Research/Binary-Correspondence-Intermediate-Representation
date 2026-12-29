@@ -21,7 +21,8 @@ type constraint -- is no witness, and is refused as one: the bound holds there, 
 **What bounds a value**, case by case (the encoder's spellings are in `jer.py`):
 
 * BOOLEAN 5 (`false`), NULL 4; ENUMERATED its longest identifier, quoted (root and extension
-  additions -- the encoder spells only known identifiers);
+  additions of this version: an item or an alternative that a later one added is no value of the
+  type here, `admit.violations`);
 * INTEGER: the root value range, when it is not extensible and both ends are finite -- the
   longer of `str(lo)` and `str(hi)`, since an integer's spelling grows with its magnitude;
 * OCTET STRING: the root SIZE's upper end, two hexadecimal digits an octet, quoted;

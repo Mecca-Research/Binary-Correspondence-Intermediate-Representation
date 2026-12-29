@@ -70,6 +70,7 @@ from .schema import (
     Choice,
     Component,
     Contained,
+    Later,
     OpenType,
     Primitive,
     Reference,
@@ -84,8 +85,10 @@ from .schema import (
     empty_element,
     finished,
     flat_components,
+    hold_later,
     holds_default,
     in_message,
+    later_octets,
     one_message,
     open_octets,
     opened,
@@ -1243,6 +1246,12 @@ def _encode_primitive(
         return
     if universal == Universal.ENUMERATED:  # §14
         indices = kind.enum_indices()
+        if isinstance(value, Later):  # §14.3, of an item that this version has no number for
+            ours = range(len(_enum_additions(kind)))
+            hold_later(kind, value, carrier(writer.variant, rules).name, int, ours)
+            writer.put_bit(1)
+            _encode_normally_small(writer, value.key)
+            return
         # `int(value)` accepted anything Python could coerce -- "1", 1.9 and True all landed
         # on an enumerator and were encoded as it, silently changing the abstract value on the
         # wire. The same guard INTEGER above and X.696's ENUMERATED encoder already use.
@@ -1364,11 +1373,8 @@ def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerR
         if kind.enum_extensible and reader.get_bit():  # §14.3: an addition, by its index
             index = _decode_normally_small(reader)
             additions = _enum_additions(kind)
-            if index >= len(additions):
-                raise Asn1Error(
-                    f"{kind.name}: enumeration addition {value_shown(index)} is one a newer "
-                    f"version added; this version has {len(additions)}"
-                )
+            if index >= len(additions):  # one that a later version added
+                return Later(carrier(reader.variant, rules).name, index)
             return additions[index]
         index = _decode_constrained(reader, 0, len(indices) - 1)
         for number, position in indices.items():
@@ -1842,6 +1848,11 @@ def _encode_choice(writer: BitWriter, kind, value, rules: PerRules) -> None:
     """§23: an index over the alternatives, then the chosen alternative's fields."""
     name, inner = choice_parts(kind, value)
     root, additions = split_root(kind)
+    if isinstance(name, Later):  # §23.8, of an alternative that this version has no type for
+        ours = range(len(additions))
+        hold_later(kind, name, carrier(writer.variant, rules).name, int, ours)
+        _encode_added(writer, name.key, _held_open(kind, later_octets(kind, inner)))
+        return
     for index, comp in enumerate(root):
         if comp.name == name:
             if kind.extensible:  # §23.5
@@ -1855,23 +1866,37 @@ def _encode_choice(writer: BitWriter, kind, value, rules: PerRules) -> None:
             continue
         if not kind.extensible:  # pragma: no cover - guarded
             raise Asn1Error(f"{kind.name}: extension alternative on a non-extensible CHOICE")
-        writer.put_bit(1)  # §23.5
-        # §23.8: the index is a normally small non-negative whole number with lb=0, and the
-        # alternative itself is wrapped as an open type so a reader that does not know it
-        # can still skip exactly the right number of octets.
-        _encode_normally_small(writer, index)
         payload = BitWriter(writer.variant)
         _encode(payload, comp.type, inner, rules)
-        octets = payload.to_bytes()
-        _encode_length_and_payload(
-            writer,
-            len(octets),
-            0,
-            None,
-            lambda start, stop, _o=octets: (writer.align(), writer.put_octets(_o[start:stop])),
-        )
+        _encode_added(writer, index, payload.to_bytes())
         return
     raise Asn1Error(f"{kind.name}: {value_shown(name)} is not an alternative of this CHOICE")
+
+
+def _encode_added(writer: BitWriter, index: int, octets: bytes) -> None:
+    """§23.8: an extension alternative, by its `index` among the additions and with the complete encoding `octets`."""
+    writer.put_bit(1)  # §23.5
+    # The index is a normally small non-negative whole number with lb=0, and the
+    # alternative itself is wrapped as an open type so a reader that does not know it
+    # can still skip exactly the right number of octets.
+    _encode_normally_small(writer, index)
+    _encode_length_and_payload(
+        writer,
+        len(octets),
+        0,
+        None,
+        lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
+    )
+
+
+def _held_open(kind, octets: bytes) -> bytes:
+    """The `octets` that an open type has for an alternative of `kind` which a later version added. No version has
+    one of none: a complete encoding of no fields is one octet (§11.1.4)."""
+    if not octets:
+        raise Asn1Error(
+            f"{kind.name}: the open type of an extension alternative is empty (PER 11.1.4)"
+        )
+    return octets
 
 
 def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
@@ -1885,13 +1910,10 @@ def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
             chunks.append(reader.get_octets(n))
 
         _decode_length_and_payload(reader, 0, None, consume)
-        if index >= len(additions):
-            raise Asn1Error(
-                f"{kind.name}: extension alternative {value_shown(index)} is unknown to this "
-                f"version"
-            )
-        comp = additions[index]
         wrapper = b"".join(chunks)
+        if index >= len(additions):  # one that a later version added
+            return Later(carrier(reader.variant, rules).name, index), _held_open(kind, wrapper)
+        comp = additions[index]
         inner = BitReader(wrapper, reader.variant)
         chosen = _decode(inner, comp.type, rules)
         # §23.8 wraps the alternative as a COMPLETE encoding, same as §19.9 does for a
