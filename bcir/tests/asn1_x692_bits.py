@@ -1589,8 +1589,8 @@ TYPES = (
     Coded("9.12", dock("load #Load ::= { ENCODE STRUCTURE { n USE-SET OPTIONAL-ENCODING there {< f >} STRUCTURED WITH line } WITH Rest } "
                        "line #SEQUENCE ::= { ENCODING-SPACE } there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY "
                        "field-to-be-used USING r } Rest #ENCODINGS ::= { load } COMPLETED BY PER-BASIC-UNALIGNED", "load"),
-          ((chained(3), "1 1 1 0"), (chained(65), "1" * 65 + "0")), ((chained(66), "is within itself deeper than 64 levels"),),
-          (("1" * 66 + "0" * 6, "is within itself deeper than 64 levels"),), types=_CHAIN),
+          ((chained(3), "1 1 1 0"), (chained(64), "1" * 64 + "0")), ((chained(65), "is within itself deeper than 64 levels"),),
+          (("1" * 65 + "0" * 7, "is within itself deeper than 64 levels"),), types=_CHAIN),
     # 18.2.4: no version of PER's extensible type has the additions behind a mandatory one that is not there (X.680 25.15)
     Coded("18.2.4", dock(_TWO, "two"), (({"a": True}, "0 10", {"a": True, "c": [True]}), ({"a": True, "c": [True]}, "0 10"),
                                         ({"a": True, "b": False, "c": [True]},

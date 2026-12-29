@@ -307,7 +307,7 @@ class _Run:
         self.count, self.outer, self.unit = 0, outer, unit
         #: What is at work in the message, with the level of nesting that it was entered at last, the runs around this one
         #: counted.
-        self._open: dict[Op, int] = {} if around is None else around._open
+        self._open: dict[Op | int, int] = {} if around is None else around._open
         #: The SEQUENCE or SET value at work, whose components may tell the types of others (X.682 10.7).
         self.enclosing: Enclosing | None = None if around is None else around.enclosing
         #: The checksums of this encoding and where they stand, one behind another (`ecn_bcir`).
@@ -326,21 +326,22 @@ class _Run:
     def deeper(self, op: Op, fn, *args):
         """`fn(*args)`, a part of the constructor `op`. Within itself it is one level of nesting deeper, unless one that
         stands between the two has counted that level already, as each `Reference` of the other rails counts one."""
-        level, last = _RECURSION_LEVEL.get(), self._open.get(op)
+        body = op if op.body is None else id(op.body)
+        level, last = _RECURSION_LEVEL.get(), self._open.get(body)
         again = last == level
         if again and level >= MAX_RECURSION:
             raise Exceeded(
                 f"{op.name} is within itself deeper than {MAX_RECURSION} levels, the bound every rail keeps on a "
                 f"recursive type"
             )
-        self._open[op] = level + 1 if again else level
+        self._open[body] = level + 1 if again else level
         try:
             return through("ECN", op, fn, *args) if again else fn(*args)
         finally:
             if last is None:
-                del self._open[op]
+                del self._open[body]
             else:
-                self._open[op] = last
+                self._open[body] = last
 
     def container(self, told: Told, name: str) -> Spot:
         """The container whose end is to tell something."""
@@ -827,6 +828,9 @@ class Op:
     #: Whether X.691 11.1 says how it stands alone, being encoded by an object of PER's own whose set has none for #OUTER:
     #: how many bits it is filled up to a multiple of where a bit string contains it (11.1.3.2, 11.1.4), else 0.
     complete = 0
+    #: The components of a constructor's structure, the same ones wherever the class stands that has it (17.1.7), by which a
+    #: structure within itself is known.
+    body = None
 
     @property
     def target_name(self) -> str:

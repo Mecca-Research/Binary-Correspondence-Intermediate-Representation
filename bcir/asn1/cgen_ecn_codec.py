@@ -33,7 +33,7 @@ from .cgen import CSource, _c_ident
 from .codec import NULL
 from .ecn_bcir import ChecksumAlgorithm, Coverage
 from .ecn_builtin import PER, BerLeaf, PerChoice, PerLeaf, PerList, PerOpen, PerParts
-from .ecn_classes import CONSTRUCTOR
+from .ecn_classes import CONSTRUCTOR, STRING_CLASS
 from .ecn_codec import (
     MISSING,
     Alternatives,
@@ -103,6 +103,9 @@ from .values import BitString, type_characters
 
 #: How many codes there may be for the elements of a string, or for one that tells its own end.
 MAX_CODES = 1 << 12
+#: How many components a structure may have where PER has a bitmap for some of them: one of 64K bits begins otherwise
+#: (X.691 19.3).
+MAX_BITMAP = (1 << 16) - 1
 _LOW, _HIGH = -(1 << 63), (1 << 63) - 1
 
 
@@ -256,6 +259,11 @@ def _form(category: str, name: str) -> str:
     return _FORMS[category]
 
 
+def _called(universal: int) -> str:
+    """The name of a type as ASN.1 writes it."""
+    return STRING_CLASS.get(universal, Universal(universal).name.replace("_", " ")).lstrip("#")
+
+
 def _type_form(op: PerLeaf) -> str:
     """The form of the values of a type that a set of PER encodes."""
     kind = resolve(op.kind)
@@ -263,7 +271,7 @@ def _type_form(op: PerLeaf) -> str:
         raise NotGenerated(f"{op.name}: {_NOT_OPEN}")
     if kind.universal not in _OF_TYPES:
         raise NotGenerated(
-            f"{op.name}: BCIR writes no tables for PER's encoding of a {Universal(kind.universal).name}"
+            f"{op.name}: BCIR writes no tables for the type {_called(kind.universal)} by PER"
         )
     return _OF_TYPES[kind.universal]
 
@@ -287,6 +295,7 @@ class Shapes:
         return made
 
     def _shape(self, op: Op) -> Shape:
+        _row(op)
         if isinstance(op, (Tag, Checksum)) or (isinstance(op, Blank) and op.value is MISSING):
             return Shape("NOTHING")
         if isinstance(op, Blank):
@@ -398,8 +407,11 @@ class _Plan:
                 if want is not None and id(want) not in self.slots and self._numbered(want):
                     self.size[key] = max(self.size.get(key, 0), self.slots[id(want)][1])
         loops = self._loops()
-        around = [op for op in self.ops if id(op) in loops and hasattr(op, "frames")]
-        self.within = {id(op): i for i, op in enumerate(around, 1)}
+        numbers: dict[int, int] = {}
+        for op in self.ops:
+            if id(op) in loops and op.body is not None:
+                numbers.setdefault(id(op.body), len(numbers) + 1)
+        self.within = {id(op): numbers.get(id(op.body), 0) for op in self.ops}
         self.noted = self._noted(whole.op)
 
     # References (17.5.15).
@@ -782,7 +794,7 @@ class _Tables:
         if of.universal is not None:
             if _OF_TYPES.get(of.universal) != "TEXT":
                 raise NotGenerated(
-                    f"{name}: the runtime does not know the characters of a {Universal(of.universal).name}"
+                    f"{name}: the runtime has no characters of the type {_called(of.universal)}"
                 )
             ranges = list(type_characters(of.universal))
         if of.letters is not None:
@@ -1262,8 +1274,10 @@ class _Tables:
             )
         order = [i for i, _ in op._sequence()]
         mapped = any(member.mapped for member in op.members)
-        if mapped and len(op.members) >= 1 << 16:
-            raise NotGenerated(f"{op.name}: BCIR writes no tables for so long a bitmap")
+        if mapped and len(op.members) > MAX_BITMAP:
+            raise NotGenerated(
+                f"{op.name}: BCIR writes no tables for a bitmap in more than {MAX_BITMAP} components (X.691 19.3)"
+            )
         heads = [
             _struct(
                 "head",
@@ -1406,7 +1420,11 @@ class _Tables:
         if isinstance(order, _Numbers):
             how, starts, parts = "NUMBERS", order.starts, len(order.ranges)
             ranges = [
-                _struct("range", low=_in_64(low, "an order"), high=_HIGH if high is None else high)
+                _struct(
+                    "range",
+                    low=_in_64(low, "an order"),
+                    high=_in_64(_HIGH if high is None else high, "an order"),
+                )
                 for low, high in order.ranges
             ]
             more = {"range": self._array("range", ranges)}
@@ -1525,7 +1543,7 @@ class _Tables:
             carries=op.carries,
             noted=id(op) in self.plan.noted,
             frames=len(frames),
-            within=self.plan.within.get(id(op), 0),
+            within=self.plan.within[id(op)],
             name=_quoted(op.name),
             frame=self._array("frame", frames),
             place=self._place(op) if isinstance(op, Placed) else "",
@@ -1540,7 +1558,7 @@ class _Tables:
         whole, of = self._whole(self.codec.whole), f"{self.name}_op[{len(ops)}]"
         rows = "\n".join(_folded(f"    {op},", "        ") for op in ops)
         codec = _struct(
-            "codec", whole=whole, keys=len(self.plan.keys), withins=len(self.plan.within)
+            "codec", whole=whole, keys=len(self.plan.keys), withins=max(self.plan.within.values())
         )
         return "\n".join(
             (

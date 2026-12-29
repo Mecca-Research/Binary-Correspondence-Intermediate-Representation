@@ -3619,6 +3619,13 @@
    "path": "bcir/asn1/ecn_builtin.py",
    "old": "        if id(kind) not in self.given:\n",
    "new": "        if True:\n"
+  },
+  {
+   "label": "XE-1111 a structure within itself, whose outermost place counts for another structure (9.12)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_plan.py",
+   "old": "        op.body = at.parts\n",
+   "new": ""
   }
  ]
 }

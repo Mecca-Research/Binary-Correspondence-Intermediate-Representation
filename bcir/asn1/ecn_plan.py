@@ -751,6 +751,7 @@ class Planner:
 
     def _frame(self, op: Op, at: Node, inside: Structured | None) -> None:
         """The structure `at` whose components references name, while the operation of its constructor is at work."""
+        op.body = at.parts
         if inside is not None:
             self._places.setdefault(inside.frame, []).append(at)
             want = self._wants.setdefault(inside.frame, Want())
