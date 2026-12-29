@@ -12,7 +12,8 @@
   "bcir.tests.test_tls:test_extensions_are_held_to_the_messages_rfc_8446_allows",
   "bcir.tests.test_tls:test_the_gate_reads_a_trace_and_pads_as_nss_does",
   "bcir.tests.test_tls:test_the_key_schedule_derives_rfc_8448s_secrets",
-  "bcir.tests.test_tls:test_the_record_layer_refuses_before_it_buffers_and_strips_padding"
+  "bcir.tests.test_tls:test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+  "bcir.tests.test_tls:test_a_key_share_is_drawn_from_the_configurations_own_source"
  ],
  "faults": [
   {
@@ -538,6 +539,20 @@
    "old": "        exts = list(ordered) + ([(wire.PRE_SHARED_KEY, psk_ext)] if psk_ext is not None else [])\n",
    "new": "        exts = ([(wire.PRE_SHARED_KEY, psk_ext)] if psk_ext is not None else []) + list(ordered)\n",
    "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-76 a key pair that cannot be drawn leaves as the provider's error",
+   "old": "            raise TlsError(\"internal_error\", f\"a key share for {name}: {exc.detail}\") from None\n",
+   "new": "            raise\n",
+   "expects": "test_a_key_share_is_drawn_from_the_configurations_own_source",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-77 the key share drawn from another source than the connection's",
+   "old": "self.p.ephemeral(name, random=self.config.random)",
+   "new": "self.p.ephemeral(name)",
+   "expects": "test_a_key_share_is_drawn_from_the_configurations_own_source",
    "path": "bcir/tls/engine.py"
   }
  ]

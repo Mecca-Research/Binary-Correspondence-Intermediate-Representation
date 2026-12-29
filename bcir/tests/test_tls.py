@@ -102,7 +102,7 @@ class _Double(InTreePython):
         sealed = bytes(a ^ b for a, b in zip(plaintext, _stream(key, nonce, len(plaintext))))
         return sealed + hmac.new(key, nonce + aad + sealed, "sha256").digest()[:16]
 
-    def _open(self, alg, key, nonce, aad, sealed):
+    def _open(self, alg, key, nonce, aad, sealed, tag_size):
         body, tag = sealed[:-16], sealed[-16:]
         if not hmac.compare_digest(tag, hmac.new(key, nonce + aad + body, "sha256").digest()[:16]):
             raise CryptoError("auth-failed", "the tag does not verify")
@@ -194,6 +194,26 @@ def _records(octets: bytes) -> list[Record]:
     while (r := reader.next()) is not None:
         out.append(r)
     return out
+
+
+def test_a_key_share_is_drawn_from_the_configurations_own_source():
+    """What a connection draws is of its configuration's source: the same octets make the same ClientHello. A source without
+    a private scalar of the curve ends the handshake with an alert."""
+    p = _openssl()
+    groups = (wire.X25519,) if p is None else (wire.X25519, wire.SECP256R1, wire.SECP384R1)
+    for group in groups:
+
+        def hello(octet: int, group=group) -> bytes:
+            drawn = lambda size: bytes((octet,)) * size  # noqa: E731
+            client = _client(
+                p or _Double(), random=drawn, groups=(group,), key_share_groups=(group,)
+            )
+            client.start()
+            return client.data_to_send()
+
+        assert hello(7) == hello(7) != hello(8), group
+        told = "accepted" if group == wire.X25519 else "internal_error"
+        assert _alert(lambda: hello(0)) == _alert(lambda: hello(255)) == told, group
 
 
 def _alert(action) -> str:

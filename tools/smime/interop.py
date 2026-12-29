@@ -11,7 +11,8 @@ RFC 2045 and RFC 5322, whose grammars IF-12's ABNF corpus pins (pre-TLP, never v
 
 * RFC 9216: every certificate is read by IF-20 and every end entity's path validates to its
   example CA (the RSA one, the Ed25519 one and their cross-signatures); every private key is
-  read by IF-21;
+  read by IF-21; and each end entity signs and is written to with its own certificate, RSA and
+  Curve25519, whose key usages, purposes and mail addresses another CA wrote;
 * RFC 4134: every example message is extracted as the RFC's Appendix A says and read; a
   SignedData's syntax is read and its verification refused as unsupported where the 2005
   algorithms (DSA, SHA-1, RC2, 3DES) fall outside IF-19's policy, never counted as verified;
@@ -70,10 +71,11 @@ CONTENT = b"Content-Type: text/plain; charset=us-ascii\r\n\r\nA message from Ali
 FLOORS = {
     "9216-paths": 8,
     "9216-keys": 10,
+    "9216-mail": 8,
     "4134-read": 19,
-    "grammar": 12,
-    "openssl": 6,
-    "refused": 6,
+    "grammar": 50,
+    "openssl": 8,
+    "refused": 10,
 }
 
 
@@ -244,6 +246,50 @@ def _rfc9216(g: Gate) -> dict:
         "intermediates": inter,
         "by_cn": by_cn,
     }
+
+
+def _persons(g: Gate, ids: dict) -> None:
+    """Each end entity of RFC 9216 writes and is written to with its own certificate: what a key is for, which purposes
+    the certificate has and whose address is in it are as another CA made them."""
+    from bcir.hosted.crypto.openssl import OpenSSL
+
+    provider, trust = OpenSSL(), {"anchors": ids["anchors"], "when": WHEN}
+    trust["certificates"] = ids["intermediates"]
+    held = {provider_public(provider, k): k for _, k in ids["keys"]}
+    for _, cert in ids["certs"]:
+        key = held.get(repr(cert.key.key))
+        if cert.ca or key is None:
+            continue
+        who, usage = cert.subject.text(), cert.key_usage
+        try:
+            if "digitalSignature" in usage:
+                name = "ed25519" if key.kind == "ed25519" else "rsa-pss-sha256"
+                (address,) = smime.addresses(cert)
+                ours = f"From: {address}\r\n".encode()
+                ours += smime.sign(CONTENT, cert, key.key, name, provider, signing_time=WHEN)
+                g.message_fields(ours, f"{who}'s message")
+                read = smime.read(ours, g.providers, **trust)
+                right = read.verified and read.sender == "matches"
+            else:
+                kind = {"rsa": enveloped.KeyTransport, "x25519": enveloped.KeyAgreement}[key.kind]
+                ours = smime.encrypt(CONTENT, [kind(cert)], provider)
+                read = smime.read(ours, g.providers, recipient=kind(cert, key.key))
+                right = read.opened.authenticated and read.inner.raw == CONTENT
+        except (CmsError, mime.MimeError) as exc:
+            g.findings.append(f"RFC 9216 {who}: {exc}")
+            continue
+        if right:
+            g.counts["9216-mail"] += 1
+        else:
+            g.findings.append(f"RFC 9216 {who}: {read}"[:300])
+
+
+def provider_public(provider, key: keys.PrivateKey) -> str:
+    """How `x509` holds the public key of the private one."""
+    if key.kind == "x25519":
+        return repr(provider.x25519_public(key.key))
+    name = "ed25519" if key.kind == "ed25519" else "rsa-pkcs1-sha256"
+    return repr(provider.public_key(name, key.key))
 
 
 def _rfc4134(g: Gate) -> None:
@@ -530,9 +576,9 @@ def run(d: str, require_openssl: bool, json_out: str | None) -> int:
             print(f"FAIL: the sources are not fetched or not the pinned ones: {exc}")
             return 1
         ids = None
-        for part in (_rfc9216, _rfc4134, _grammar_negatives, _openssl):
+        for part in (_rfc9216, _persons, _rfc4134, _grammar_negatives, _openssl):
             try:
-                if part is _openssl:
+                if part in (_openssl, _persons):
                     part(g, ids)
                 else:
                     out = part(g)

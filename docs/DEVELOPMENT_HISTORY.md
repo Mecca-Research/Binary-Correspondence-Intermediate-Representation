@@ -289,6 +289,44 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-19, IF-21, IF-22: CMS and S/MIME held to what RFC 5652, 8551 and 8550 require of who reads a message**
+  (`bcir/crypto/{policy,provider,vectors}.py`, `bcir/hosted/crypto/openssl.py`, `bcir/cms/{signed,enveloped,recipients,
+  compressed,keys}.py`, `bcir/smime/{mime,smime}.py`, `bcir/pkix/x509.py`; `test_cms.py`, `test_cms_recipients.py`,
+  `test_smime.py`, `test_crypto.py`).
+  - What was there went by what OpenSSL's `cms` writes unasked. Read paragraph by paragraph, the RFCs' MUSTs wanted more.
+  - **Recipients.** Key agreement on P-256, P-384 and X25519 (RFC 5753, 8418): the sender's key is a fresh one in the message, or
+    that of a certificate (RFC 6278); X9.63's function or HKDF derives from the shared secret the key that AES key wrap opens.
+    RSAES-PKCS1-v1_5, which RFC 8551 2.3 has a reader take still, goes only where a policy names it, and a key that does not
+    open there is answered with a random one (RFC 3218 2.3.2). A RecipientInfo of a later version or kind is passed over, and
+    each way to name a recipient is known.
+  - **Content.** ChaCha20-Poly1305 (RFC 8103); AES-GCM with tags of 12 to 16 octets, of which RFC 5084 recommends the shortest and
+    the reader took the longest alone; content of other types, whose type is authenticated (RFC 5083 2.1); CompressedData
+    (RFC 3274), one whole stream that inflates to the bound of a message at the most.
+  - **Signers.** Any certificate that had the signer's name and serial number was good for a signature. Its key usage is
+    looked at now, its extended key usage and that of its issuers where the caller says for what (RFC 8550 4.4.2, 4.4.4),
+    the attribute that names it (RFC 2634, 5035), each certificate that an identifier fits, up to 16, and the CRLs that the
+    message or the caller brings. An attribute that has to be signed is not taken where it is not, and the digest is the
+    one that the signature's algorithm has. The writer signs with RSASSA-PSS too. It gave a signing time after 2049 two
+    digits, which say another century.
+  - **S/MIME.** A reader passes over an `smime-type` and a `micalg` that it does not know (RFC 8551 3.2.2, 3.5.3.2) instead of refusing
+    the message, reads certificates alone, compressed content and S/MIME within S/MIME (16 layers), tells what authenticates
+    each layer, and holds From and Sender to the addresses of the signer's certificate, internationalized ones (RFC 8398)
+    among them. A body in `binary` was given line ends on its way in. The writer makes the canonical form, and says what
+    the parts need of a transport.
+  - **Errors and work.** Messages, certificates, CRLs and key packages with a few octets changed made the readers end in the
+    errors of other modules; 20,000 of them end in the readers' own now. An entity has 2^14 parts and a field of addresses
+    2^16 characters at the most.
+  - **Held to.** Bouncy Castle 1.87 (outside of the repository): it reads 140 messages made here, and 91 of its own are read here,
+    over each recipient, scheme, digest, wrap and cipher; eight stand in `cms_vectors.py` beside one of OpenSSL's.
+    OpenSSL 3.0.13 and 3.6.5 in `tools/cms/interop.py` and `tools/smime/interop.py`. 28,393 vectors of Wycheproof and ACVP, those of
+    X9.63's function, RSAES-PKCS1-v1_5 and tags cut short among them.
+  - **Refused by name:** password recipients, triple DES, AES-CCM, SHA-1 and SHA-224 in a derivation, compressed points, id-ecDH and
+    id-ecMQV keys. Not done: a countersignature is not verified; the writer names a signer by its issuer and serial number and
+    writes no SMIMECapabilities; `application/octet-stream` with a file name (RFC 8551 3.10) is no S/MIME here, since 3.2.1 has nobody
+    rely on the name; S/MIME in a part of a multipart/mixed or in a message/rfc822 is not looked for.
+  - **Faults.** `cms-recipients.json` (77, new); `cms.json` (CM-19 to CM-81, thirteen re-anchored, three moved), `smime.json` (SM-22 to
+    SM-96, seven re-anchored), `crypto.json` (CF-45 to CF-79, three re-anchored), `tls.json` (TL-76, TL-77) and
+    `reading-in-proportion.json` (RP-28 to RP-34), all RED.
 - **2026-12-29 — IF-4, IF-7: X.692 has a codec made of its own text, which writes and reads** (`bcir/asn1/ecn_{notation,
   defined,generated,structure,spec,plan,codec,builtin,mappings,transforms}.py`, `cer.py`, `ecn_bcir.py`; `test_asn1_x692.py`,
   `_bits`, `_random` and `_sets` beside it, `test_asn1_ecn_checksum.py`).

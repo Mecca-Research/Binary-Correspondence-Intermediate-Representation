@@ -11,12 +11,25 @@
   "bcir.tests.test_smime:test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
   "bcir.tests.test_smime:test_signed_messages_verify_in_both_forms_and_refuse_every_change",
   "bcir.tests.test_smime:test_transfer_encodings_are_held_to_their_alphabets",
-  "bcir.tests.test_smime:test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it"
+  "bcir.tests.test_smime:test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it",
+  "bcir.tests.test_smime:test_a_body_in_binary_has_no_lines_and_stays_as_it_is",
+  "bcir.tests.test_smime:test_an_entity_is_nested_and_divided_within_bounds",
+  "bcir.tests.test_smime:test_the_addresses_of_a_field_are_read_by_their_grammar",
+  "bcir.tests.test_smime:test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+  "bcir.tests.test_smime:test_a_signer_of_mail_has_a_certificate_for_mail",
+  "bcir.tests.test_smime:test_micalg_names_the_digests_of_the_signers",
+  "bcir.tests.test_smime:test_a_multipart_signed_is_two_parts_and_the_second_is_the_signature",
+  "bcir.tests.test_smime:test_the_smime_type_is_a_hint_that_must_not_be_wrong",
+  "bcir.tests.test_smime:test_certificates_alone_and_compressed_content_go_both_ways",
+  "bcir.tests.test_smime:test_a_signed_message_says_what_its_parts_need_of_a_transport",
+  "bcir.tests.test_smime:test_what_the_caller_trusts_reaches_every_signature",
+  "bcir.tests.test_smime:test_the_layers_of_a_message_are_read_one_in_the_other",
+  "bcir.tests.test_smime:test_garbage_out_of_an_envelope_that_nothing_authenticates_says_nothing"
  ],
  "faults": [
   {
    "label": "SM-1 bare LF left as it is",
-   "old": "    return re.sub(rb\"\\r\\n|\\r|\\n\", b\"\\r\\n\", data)\n",
+   "old": "    return _LINE_END.sub(b\"\\r\\n\", data)\n",
    "new": "    return data\n",
    "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
    "path": "bcir/smime/mime.py"
@@ -79,15 +92,15 @@
   },
   {
    "label": "SM-10 the CRLF before a delimiter given to the part",
-   "old": "    delimiter = b\"\\r\\n--\" + boundary.encode(\"ascii\")\n",
-   "new": "    delimiter = b\"--\" + boundary.encode(\"ascii\")\n",
+   "old": "rb\"(?:\\A|\\r\\n|\\r|\\n)--\"",
+   "new": "rb\"(?:\\A|(?<=\\n)|(?<=\\r)(?!\\n))--\"",
    "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
    "path": "bcir/smime/mime.py"
   },
   {
    "label": "SM-11 a multipart without its close delimiter read",
-   "old": "        if nxt < 0:\n",
-   "new": "        if False:\n",
+   "old": "            raise MimeError(\"syntax\", \"a multipart without its close delimiter\")\n",
+   "new": "            break\n",
    "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
    "path": "bcir/smime/mime.py"
   },
@@ -107,29 +120,29 @@
   },
   {
    "label": "SM-15 a micalg naming another digest accepted",
-   "old": "        if micalg not in wanted:\n",
-   "new": "        if False:\n",
+   "old": "    if names <= _NAMES_OF_DIGESTS and not used <= names:\n",
+   "new": "    if False:\n",
    "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
    "path": "bcir/smime/smime.py"
   },
   {
    "label": "SM-16 a multipart/signed of another protocol read",
-   "old": "        if protocol not in (\"application/pkcs7-signature\", \"application/x-pkcs7-signature\"):\n",
+   "old": "        if protocol not in _SIGNATURE:\n",
    "new": "        if False:\n",
    "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
    "path": "bcir/smime/smime.py"
   },
   {
    "label": "SM-17 the signed part taken decoded rather than as it stands",
-   "old": "content=content.raw,",
-   "new": "content=content.body,",
+   "old": "content=content.raw)",
+   "new": "content=content.body)",
    "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
    "path": "bcir/smime/smime.py"
   },
   {
    "label": "SM-18 an smime-type that names other content accepted",
-   "old": "        elif kind != found:\n",
-   "new": "        elif False:\n",
+   "old": "        if said != form.lower() and said in map(str.lower, _FORMS):\n",
+   "new": "        if False:\n",
    "expects": "test_envelopes_name_their_kind_and_open_for_their_recipient",
    "path": "bcir/smime/smime.py"
   },
@@ -153,6 +166,531 @@
    "new": "    if False:\n",
    "expects": "test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it",
    "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-22 a body in binary read in lines",
+   "old": "    return entity.body if entity.encoding == \"binary\" else _in_lines(entity.body), width\n",
+   "new": "    return _in_lines(entity.body), width\n",
+   "expects": "test_a_signed_message_says_what_its_parts_need_of_a_transport",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-23 what stands before a part left as it is",
+   "old": "out += (_in_lines(entity.body[at:start]), part.raw)",
+   "new": "out += (entity.body[at:start], part.raw)",
+   "expects": "test_a_body_in_binary_has_no_lines_and_stays_as_it_is",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-24 what stands behind the parts left as it is",
+   "old": "        out.append(_in_lines(entity.body[at:]))\n",
+   "new": "        out.append(entity.body[at:])\n",
+   "expects": "test_a_body_in_binary_has_no_lines_and_stays_as_it_is",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-25 a part taken as it stands",
+   "old": "out += (_in_lines(entity.body[at:start]), part.raw)",
+   "new": "out += (_in_lines(entity.body[at:start]), entity.body[start:end])",
+   "expects": "test_a_body_in_binary_has_no_lines_and_stays_as_it_is",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-26 the width of the parts not told by a multipart",
+   "old": "            at, width = end, max(width, part.width)\n",
+   "new": "            at = end\n",
+   "expects": "test_a_body_in_binary_has_no_lines_and_stays_as_it_is",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-27 a message within a message read in lines",
+   "old": "    if entity.encoding in WIDTHS and media == \"message/rfc822\":\n",
+   "new": "    if False:\n",
+   "expects": "test_an_entity_is_nested_and_divided_within_bounds",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-28 the width of a message within a message not told",
+   "old": "        return inner.raw, max(width, inner.width)\n",
+   "new": "        return inner.raw, width\n",
+   "expects": "test_a_body_in_binary_has_no_lines_and_stays_as_it_is",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-29 a multipart in base64 divided",
+   "old": "    if entity.encoding in WIDTHS and media.startswith(\"multipart/\"):\n",
+   "new": "    if media.startswith(\"multipart/\"):\n",
+   "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-30 entities nested to any depth",
+   "old": "    if depth > MAX_DEPTH:\n",
+   "new": "    if False:\n",
+   "expects": "test_an_entity_is_nested_and_divided_within_bounds",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-31 the depth of a part not counted",
+   "old": "part = parse(entity.body[start:end], depth=depth + 1)",
+   "new": "part = parse(entity.body[start:end], depth=depth)",
+   "expects": "test_an_entity_is_nested_and_divided_within_bounds",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-32 the depth of a message within a message not counted",
+   "old": "inner = parse(entity.body, depth=depth + 1)",
+   "new": "inner = parse(entity.body, depth=depth)",
+   "expects": "test_an_entity_is_nested_and_divided_within_bounds",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-33 a bound reached within a part passed over",
+   "old": "        if exc.code == \"bound\":\n            raise\n",
+   "new": "",
+   "expects": "test_an_entity_is_nested_and_divided_within_bounds",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-34 a malformed part ends the reading of all",
+   "old": "        if exc.code == \"bound\":\n            raise\n",
+   "new": "        raise\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-35 any number of parts",
+   "old": "        if len(spans) == MAX_PARTS:\n",
+   "new": "        if False:\n",
+   "expects": "test_an_entity_is_nested_and_divided_within_bounds",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-36 text after a delimiter on its line passed over",
+   "old": "            raise MimeError(\"syntax\", \"text after a delimiter on its line\")\n",
+   "new": "            pass\n",
+   "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-37 the parts of a multipart in base64",
+   "old": "    if entity.encoding not in WIDTHS:\n        raise MimeError(\"syntax\", f\"a multipart in",
+   "new": "    if False:\n        raise MimeError(\"syntax\", f\"a multipart in",
+   "expects": "test_an_entity_is_nested_and_divided_within_bounds",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-38 one CR LF taken for the line's end and the empty line",
+   "old": "rb\"(?>\\r\\n|\\r|\\n)(?>\\r\\n|\\r|\\n)\"",
+   "new": "rb\"(?:\\r\\n|\\r|\\n)(?:\\r\\n|\\r|\\n)\"",
+   "expects": "test_garbage_out_of_an_envelope_that_nothing_authenticates_says_nothing",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-39 an entity without a header refused",
+   "old": "    if first is not None:\n        head, body = b\"\", data[first.end() :]\n    elif end is None:\n",
+   "new": "    if end is None:\n",
+   "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-40 an entity without an empty line read",
+   "old": "        raise MimeError(\"syntax\", \"no empty line ends the header (RFC 5322 \u00a72.1)\")\n",
+   "new": "        head, body = _in_lines(data), b\"\"\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-41 the lines of a header left as they are",
+   "old": "head, body = _in_lines(data[: end.start()]), data[end.end() :]",
+   "new": "head, body = data[: end.start()], data[end.end() :]",
+   "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-42 a field of addresses of any length",
+   "old": "    if len(value) > MAX_ADDRESSES:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-43 an escaped parenthesis counted in a comment",
+   "old": "_ADDRESS_COMMENT = re.compile(r\"\\\\.|[()]\")",
+   "new": "_ADDRESS_COMMENT = re.compile(r\"[()]\")",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-44 a comment ends with the first that is within it",
+   "old": "open_ += {\"(\": 1, \")\": -1}.get(m.group(), 0)",
+   "new": "open_ = {\"(\": 1, \")\": 0}.get(m.group(), open_)",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-45 an empty element of a list of addresses refused",
+   "old": "        elif run:\n",
+   "new": "        else:\n",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-46 anything before an address in angle brackets",
+   "old": "        if kinds[-1] != \">\" or not set(kinds[:at]) <= {\"atom\", \"quoted\", \".\"}:\n",
+   "new": "        if kinds[-1] != \">\":\n",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-47 text behind an address in angle brackets",
+   "old": "        if kinds[-1] != \">\" or not set(kinds[:at]) <= {\"atom\", \"quoted\", \".\"}:\n",
+   "new": "        if not set(kinds[:at]) <= {\"atom\", \"quoted\", \".\"}:\n",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-48 a quoted pair kept in a local name",
+   "old": "re.sub(r\"\\\\(.)\", r\"\\1\", t) if k == \"quoted\" else t",
+   "new": "t",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-49 a local name that has to be quoted is not",
+   "old": "        name = '\"' + re.sub(r'([\"\\\\])', r\"\\\\\\1\", name) + '\"'\n",
+   "new": "        pass\n",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-50 a domain that is a literal refused",
+   "old": "(domain == [\"literal\"] or _dotted(domain, (\"atom\",)))",
+   "new": "_dotted(domain, (\"atom\",))",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-51 a domain with quotation marks",
+   "old": "_dotted(domain, (\"atom\",))",
+   "new": "_dotted(domain, (\"atom\", \"quoted\"))",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-52 words of an address without a dot between them",
+   "old": "k in words if i % 2 == 0 else k == \".\"",
+   "new": "k in (*words, \".\")",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-53 a field of no address read",
+   "old": "    if not out:\n        raise MimeError(\"syntax\", \"a field of addresses without one\")\n",
+   "new": "",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-54 a comment without its end passed over",
+   "old": "    raise MimeError(\"syntax\", \"a comment without its end (RFC 5322 \u00a73.2.2)\")\n",
+   "new": "    return len(text)\n",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-55 a micalg of names that nobody knows refused",
+   "old": "    if names <= _NAMES_OF_DIGESTS and not used <= names:\n",
+   "new": "    if not used <= names:\n",
+   "expects": "test_micalg_names_the_digests_of_the_signers",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-56 a multipart/signed without its micalg read",
+   "old": "    if not names:\n",
+   "new": "    if False:\n",
+   "expects": "test_micalg_names_the_digests_of_the_signers",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-57 a micalg of several digests taken for one name",
+   "old": "value.lower().split(\",\")",
+   "new": "[value.lower()]",
+   "expects": "test_micalg_names_the_digests_of_the_signers",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-58 a micalg that names one of the signers' digests alone",
+   "old": "not used <= names:",
+   "new": "not used & names:",
+   "expects": "test_micalg_names_the_digests_of_the_signers",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-59 an smime-type that nobody knows refused",
+   "old": " and said in map(str.lower, _FORMS):\n",
+   "new": ":\n",
+   "expects": "test_the_smime_type_is_a_hint_that_must_not_be_wrong",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-60 a message verified whose sender is another",
+   "old": "        ours = self.sender not in (\"differs\", \"unreadable\")\n",
+   "new": "        ours = True\n",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-61 a message verified whose sender cannot be read",
+   "old": "not in (\"differs\", \"unreadable\")",
+   "new": "not in (\"differs\",)",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-62 the addresses of a field compared by case",
+   "old": "said = {a.lower() for f in fields",
+   "new": "said = {a for f in fields",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-63 the addresses of a certificate compared by case",
+   "old": "said & {a.lower() for a in known}",
+   "new": "said & known",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-64 the Sender of a message not looked at",
+   "old": "for name in (\"From\", \"Sender\")]",
+   "new": "for name in (\"From\",)]",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-65 every address of a field has to be the signer's",
+   "old": "\"matches\" if said & {a.lower() for a in known}",
+   "new": "\"matches\" if said <= {a.lower() for a in known}",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-66 a certificate without an address told as another's",
+   "old": "        if not known:\n            return \"no-address\"\n",
+   "new": "",
+   "expects": "test_the_layers_of_a_message_are_read_one_in_the_other",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-67 a signer's purpose not asked for",
+   "old": "content=content, purpose=EMAIL_PROTECTION, **self.trust",
+   "new": "content=content, **self.trust",
+   "expects": "test_a_signer_of_mail_has_a_certificate_for_mail",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-68 garbage out of an envelope that nothing authenticates told apart",
+   "old": "            if opened.authenticated:\n                raise\n            raise uniform() from None\n",
+   "new": "            raise\n",
+   "expects": "test_garbage_out_of_an_envelope_that_nothing_authenticates_says_nothing",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-69 a malformed message out of an authenticated envelope told as a wrong key",
+   "old": "            if opened.authenticated:\n                raise\n            raise uniform() from None\n",
+   "new": "            raise uniform() from None\n",
+   "expects": "test_garbage_out_of_an_envelope_that_nothing_authenticates_says_nothing",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-70 the first of the recipients tried alone",
+   "old": "                if exc.code != \"recipient\":\n                    raise\n                refusal = exc\n",
+   "new": "                raise\n",
+   "expects": "test_the_layers_of_a_message_are_read_one_in_the_other",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-71 a failure to open passed over for the next recipient",
+   "old": "                if exc.code != \"recipient\":\n                    raise\n                refusal = exc\n",
+   "new": "                refusal = exc\n",
+   "expects": "test_the_layers_of_a_message_are_read_one_in_the_other",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-72 content of another type than id-data read as MIME",
+   "old": "    return content.content_type == signed.ID_DATA\n",
+   "new": "    return True\n",
+   "expects": "test_certificates_alone_and_compressed_content_go_both_ways",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-73 the addresses of a subject's name not looked at",
+   "old": "found = set(certificate.subject.attributes(EMAIL_ADDRESS))",
+   "new": "found = set()",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-74 an address beyond ASCII not looked at",
+   "old": "        elif name.kind == \"otherName\" and name.value[0] == SMTP_UTF8_MAILBOX:\n",
+   "new": "        elif False:\n",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-75 any other name taken for an address",
+   "old": "        elif name.kind == \"otherName\" and name.value[0] == SMTP_UTF8_MAILBOX:\n",
+   "new": "        elif name.kind == \"otherName\":\n",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-76 any number of layers",
+   "old": "        if len(out) == MAX_LAYERS:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_layers_of_a_message_are_read_one_in_the_other",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-77 the sender of a nested message looked for in its own part",
+   "old": "        out.append(reader.layer(out[-1].inner))\n",
+   "new": "        out.append(dataclasses.replace(reader, message=out[-1].inner).layer(out[-1].inner))\n",
+   "expects": "test_the_layers_of_a_message_are_read_one_in_the_other",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-78 what the parts need of a transport not said",
+   "old": "    if width != \"7bit\":  #",
+   "new": "    if False:  #",
+   "expects": "test_a_signed_message_says_what_its_parts_need_of_a_transport",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-79 a part of eight bits not looked at",
+   "old": "mime.WIDTHS[max(entity.width, 0 if entity.raw.isascii() else 1)]",
+   "new": "mime.WIDTHS[entity.width]",
+   "expects": "test_a_signed_message_says_what_its_parts_need_of_a_transport",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-80 an entity signed as it is given",
+   "old": "    entity = mime.parse(content)\n    der = signed.sign(\n        entity.raw,\n",
+   "new": "    entity = mime.parse(content)\n    der = signed.sign(\n        content,\n",
+   "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-81 an entity sealed as it is given",
+   "old": "    entity = mime.canonical(content)\n",
+   "new": "    entity = content\n",
+   "expects": "test_envelopes_name_their_kind_and_open_for_their_recipient",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-82 an entity compressed as it is given",
+   "old": "compressed.compress(mime.canonical(content))",
+   "new": "compressed.compress(content)",
+   "expects": "test_certificates_alone_and_compressed_content_go_both_ways",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-83 certificates alone read as a message that somebody signed",
+   "old": "            form = form if result.message.signers else \"certs-only\"\n",
+   "new": "",
+   "expects": "test_certificates_alone_and_compressed_content_go_both_ways",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-84 a multipart/signed of more than two parts",
+   "old": "        if len(body) != 2:\n            raise CmsError(\"syntax\", \"a multipart/signed has",
+   "new": "        body = body[:2]\n        if len(body) != 2:\n            raise CmsError(\"syntax\", \"a multipart/signed has",
+   "expects": "test_a_multipart_signed_is_two_parts_and_the_second_is_the_signature",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-85 a signature part of another type",
+   "old": "        if media not in _SIGNATURE:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_multipart_signed_is_two_parts_and_the_second_is_the_signature",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-86 the micalg not held to the signers",
+   "old": "        _hold_micalg(params.get(\"micalg\", \"\"), result.message.signers)\n",
+   "new": "",
+   "expects": "test_micalg_names_the_digests_of_the_signers",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-87 the signing time not given on",
+   "old": "        signing_time=signing_time,\n",
+   "new": "",
+   "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-88 a message in AES-CBC where nobody says how",
+   "old": "cipher: str = \"aes-256-gcm\",",
+   "new": "cipher: str = \"aes-256-cbc\",",
+   "expects": "test_the_layers_of_a_message_are_read_one_in_the_other",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-89 an opened message's envelope named as one that nothing authenticates",
+   "old": "\"enveloped-data\" if plain else \"authEnveloped-data\"",
+   "new": "\"enveloped-data\"",
+   "expects": "test_envelopes_name_their_kind_and_open_for_their_recipient",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-90 a multipart/signed of another protocol taken for S/MIME",
+   "old": "(media == \"multipart/signed\" and protocol in _SIGNATURE)",
+   "new": "media == \"multipart/signed\"",
+   "expects": "test_the_layers_of_a_message_are_read_one_in_the_other",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-91 the older names of the media types not known",
+   "old": "_PKCS7 = (\"application/pkcs7-mime\", \"application/x-pkcs7-mime\")",
+   "new": "_PKCS7 = (\"application/pkcs7-mime\",)",
+   "expects": "test_the_smime_type_is_a_hint_that_must_not_be_wrong",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-92 the older name of a signature's media type not known",
+   "old": "_SIGNATURE = (\"application/pkcs7-signature\", \"application/x-pkcs7-signature\")",
+   "new": "_SIGNATURE = (\"application/pkcs7-signature\",)",
+   "expects": "test_a_multipart_signed_is_two_parts_and_the_second_is_the_signature",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-93 the CRLs given not handed on by the reader of one layer",
+   "old": "    trust |= {\"crls\": crls, \"revocation\": revocation}\n    message = ",
+   "new": "    message = ",
+   "expects": "test_what_the_caller_trusts_reaches_every_signature",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-94 the certificates given not handed on by the reader of one layer",
+   "old": "    trust = {\"anchors\": anchors, \"when\": when, \"certificates\": certificates}\n    trust |= {\"crls\": crls, \"revocation\": revocation}\n    message = ",
+   "new": "    trust = {\"anchors\": anchors, \"when\": when}\n    trust |= {\"crls\": crls, \"revocation\": revocation}\n    message = ",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-95 a digest of ML-DSA or Ed25519 named by the algorithm",
+   "old": "digest = \"sha512\" if name == \"ed25519\" or name.startswith(\"ml-dsa\") else name.rsplit(\"-\", 1)[-1]",
+   "new": "digest = name.rsplit(\"-\", 1)[-1] if name != \"ed25519\" else \"sha256\"",
+   "expects": "test_a_signer_of_mail_has_a_certificate_for_mail",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-96 an otherName without its value",
+   "old": "return GeneralName(kind, (oid(inner[\"type-id\"]), bytes(inner[\"value\"])))",
+   "new": "return GeneralName(kind, (oid(inner[\"type-id\"]), b\"\\x0c\\x00\"))",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/pkix/x509.py"
   }
  ]
 }

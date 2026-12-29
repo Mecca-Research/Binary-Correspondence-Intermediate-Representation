@@ -5,12 +5,15 @@ printable US-ASCII but the colon, folded lines unfolded), RFC 2045's Content-Typ
 parameters (a token or a quoted string each, names without case) and Content-Transfer-Encoding
 (7bit, 8bit, binary, base64 and quoted-printable, base64 held to its alphabet and padding), and
 RFC 2046's multipart bodies: the delimiter is CRLF, two hyphens and the boundary, so the CRLF
-before a delimiter belongs to it and not to the part.
+before a delimiter belongs to it and not to the part. The addresses of a From or Sender field are
+read by RFC 5322 §3.4.
 
 What is signed is the canonical form (RFC 8551 §3.1.1): lines end in CRLF. A reader that is
 given bare LF line ends canonicalizes them, so a message saved by a Unix tool verifies as it was
-signed. Every size is bounded where the data enters: the message, a header line, the number of
-header fields and the nesting of multiparts.
+signed. A body whose transfer encoding is binary has no lines, and stays as it is (§3.1.2): each
+part of a multipart, and the message in a message/rfc822, has the form that its own header asks
+for. Every size is bounded where the data enters: the message, a header line, the number of
+header fields and of parts, the nesting of entities and the length of a field of addresses.
 
 The field values this reader and the writer produce are held to RFC 2045's and RFC 5322's own
 grammars by IF-12's recognizer in `tools/smime/interop.py` (those RFCs predate the IETF Trust's
@@ -30,6 +33,12 @@ MAX_MESSAGE = 64 << 20
 MAX_LINE = 998  # RFC 5322 §2.1.1
 MAX_FIELDS = 256
 MAX_DEPTH = 8
+MAX_PARTS = 1 << 14
+MAX_ADDRESSES = 1 << 16  # the characters of a From or Sender field
+
+_LINE_END = re.compile(rb"\r\n|\r|\n")
+#: The end of a header: its last line's, and an empty line. The groups are atomic, or a CR LF would do for both.
+_HEADER_END = re.compile(rb"(?>\r\n|\r|\n)(?>\r\n|\r|\n)")
 
 _FIELD_NAME = re.compile(rb"[!-9;-~]+\Z")
 _FIELD_BODY = re.compile(r"[\t -~]*\Z")  # RFC 5322 §2.2: a line end in it would begin another field
@@ -56,6 +65,8 @@ class Entity:
     fields: list
     body: bytes
     raw: bytes = b""  # the entity's canonical octets as read (what multipart/signed signs)
+    #: What a transport has to let through for the entity, and for all that is in it: a place in `WIDTHS`.
+    width: int = 0
 
     def get(self, name: str) -> str | None:
         found = [v for n, v in self.fields if n.lower() == name.lower()]
@@ -72,10 +83,15 @@ class Entity:
             else ("text/plain", {"charset": "us-ascii"})
         )
 
+    @property
+    def encoding(self) -> str:
+        """The Content-Transfer-Encoding (RFC 2045 §6.1), in lower case."""
+        return (self.get("Content-Transfer-Encoding") or "7bit").strip().lower()
+
     def decoded(self) -> bytes:
         """The body with its Content-Transfer-Encoding removed."""
-        cte = (self.get("Content-Transfer-Encoding") or "7bit").strip().lower()
-        if cte in ("7bit", "8bit", "binary"):
+        cte = self.encoding
+        if cte in WIDTHS:
             return self.body
         if cte == "base64":
             return decode_base64(self.body)
@@ -84,25 +100,65 @@ class Entity:
         raise MimeError("syntax", f"the transfer encoding {cte!r} (RFC 2045 §6.1)")
 
 
+#: The transfer encodings that leave the octets as they are, each wider than the one before (RFC 2045 §6.2).
+WIDTHS = ("7bit", "8bit", "binary")
+
+
+def _in_lines(data: bytes) -> bytes:
+    """Lines ending in CRLF: a bare LF or CR becomes CRLF."""
+    return _LINE_END.sub(b"\r\n", data)
+
+
 def canonical(data: bytes) -> bytes:
-    """Lines ending in CRLF (RFC 8551 §3.1.1): a bare LF or CR becomes CRLF."""
-    return re.sub(rb"\r\n|\r|\n", b"\r\n", data)
+    """The canonical form of a MIME entity (RFC 8551 §3.1.1)."""
+    return parse(data).raw
 
 
 def parse(data: bytes, *, depth: int = 0) -> Entity:
-    """A MIME entity from its octets, canonicalized to CRLF line ends."""
+    """A MIME entity from its octets, in its canonical form."""
+    data = bytes(data)
     if len(data) > MAX_MESSAGE:
         raise MimeError("bound", f"{len(data)} octets is past the bound {MAX_MESSAGE}")
     if depth > MAX_DEPTH:
-        raise MimeError("bound", f"multiparts nested past {MAX_DEPTH}")
-    data = canonical(bytes(data))
-    end = data.find(b"\r\n\r\n")
-    if data.startswith(b"\r\n"):
-        head, body = b"", data[2:]
-    elif end < 0:
+        raise MimeError("bound", f"entities nested past {MAX_DEPTH}")
+    first, end = _LINE_END.match(data), _HEADER_END.search(data)
+    if first is not None:
+        head, body = b"", data[first.end() :]
+    elif end is None:
         raise MimeError("syntax", "no empty line ends the header (RFC 5322 §2.1)")
     else:
-        head, body = data[:end], data[end + 4 :]
+        head, body = _in_lines(data[: end.start()]), data[end.end() :]
+    entity = Entity(_fields(head), body)
+    try:
+        entity.body, entity.width = _canonical_body(entity, depth)
+    except MimeError as exc:
+        if exc.code == "bound":
+            raise
+        entity.body = _in_lines(body)  # what is wrong in it is told where it is asked for
+    entity.raw = head + (b"\r\n" if head else b"") + b"\r\n" + entity.body
+    return entity
+
+
+def _canonical_body(entity: Entity, depth: int) -> tuple[bytes, int]:
+    """The body of an entity in its canonical form, and its width."""
+    media, params = entity.content_type
+    width = WIDTHS.index(entity.encoding) if entity.encoding in WIDTHS else 0
+    if entity.encoding in WIDTHS and media.startswith("multipart/"):
+        out, at = [], 0
+        for start, end in _divide(entity.body, params.get("boundary")):
+            part = parse(entity.body[start:end], depth=depth + 1)
+            out += (_in_lines(entity.body[at:start]), part.raw)
+            at, width = end, max(width, part.width)
+        out.append(_in_lines(entity.body[at:]))
+        return b"".join(out), width
+    if entity.encoding in WIDTHS and media == "message/rfc822":
+        inner = parse(entity.body, depth=depth + 1)
+        return inner.raw, max(width, inner.width)
+    return entity.body if entity.encoding == "binary" else _in_lines(entity.body), width
+
+
+def _fields(head: bytes) -> list:
+    """The fields of a header, (name, unfolded value) each."""
     fields: list = []
     for line in head.split(b"\r\n") if head else ():
         if len(line) > MAX_LINE:
@@ -119,10 +175,9 @@ def parse(data: bytes, *, depth: int = 0) -> Entity:
         if len(fields) > MAX_FIELDS:
             raise MimeError("bound", f"more than {MAX_FIELDS} header fields")
     try:
-        decoded = [(n.decode("ascii"), b" ".join(lines).decode("ascii")) for n, lines in fields]
+        return [(n.decode("ascii"), b" ".join(lines).decode("ascii")) for n, lines in fields]
     except UnicodeDecodeError:
         raise MimeError("syntax", "a header field that is not US-ASCII (RFC 5322 §2.2)") from None
-    return Entity(decoded, body, data)
 
 
 def parse_content_type(value: str) -> tuple[str, dict]:
@@ -175,32 +230,123 @@ def parts(entity: Entity) -> list[Entity]:
     media, params = entity.content_type
     if not media.startswith("multipart/"):
         raise MimeError("syntax", f"{media} is not a multipart")
-    boundary = params.get("boundary")
+    if entity.encoding not in WIDTHS:
+        raise MimeError("syntax", f"a multipart in {entity.encoding} (RFC 2045 §6.4)")
+    spans = _divide(entity.body, params.get("boundary"))
+    return [parse(entity.body[start:end], depth=1) for start, end in spans]
+
+
+def _divide(body: bytes, boundary: str | None) -> list[tuple[int, int]]:
+    """Where each part of a multipart's body starts and ends: the line end before a delimiter is the delimiter's."""
     if not boundary or len(boundary) > 70 or boundary.endswith(" "):
         raise MimeError(
             "syntax", "a multipart's boundary is 1 to 70 characters, not ending in a space"
         )
-    delimiter = b"\r\n--" + boundary.encode("ascii")
-    body = b"\r\n" + entity.body
-    out = []
-    at = body.find(delimiter)
-    if at < 0:
+    delimiter = re.compile(rb"(?:\A|\r\n|\r|\n)--" + re.escape(boundary.encode("ascii")))
+    found = delimiter.search(body)
+    if found is None:
         raise MimeError("syntax", "a multipart without its first delimiter")
-    while True:
-        line_end = body.find(b"\r\n", at + len(delimiter))
-        tail = body[at + len(delimiter) : line_end if line_end >= 0 else len(body)]
-        if tail.startswith(b"--"):
-            return out  # the close delimiter; what follows is the epilogue
-        if tail.strip(b" \t"):
+    spans: list = []
+    while not body.startswith(b"--", found.end()):  # the close delimiter; the epilogue follows it
+        line = _LINE_END.search(body, found.end())
+        if body[found.end() : line.start() if line else len(body)].strip(b" \t"):
             raise MimeError("syntax", "text after a delimiter on its line")
-        if line_end < 0:
+        found = delimiter.search(body, line.end()) if line else None
+        if found is None:
             raise MimeError("syntax", "a multipart without its close delimiter")
-        start = line_end + 2
-        nxt = body.find(delimiter, start)
-        if nxt < 0:
-            raise MimeError("syntax", "a multipart without its close delimiter")
-        out.append(parse(body[start:nxt], depth=1))
-        at = nxt
+        if len(spans) == MAX_PARTS:
+            raise MimeError("bound", f"a multipart of more than {MAX_PARTS} parts")
+        spans.append((line.end(), found.start()))
+    return spans
+
+
+# --- addresses ---------------------------------------------------------------------------------
+
+_ADDRESS_ATOM = re.compile(r"[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+")
+_ADDRESS_QUOTED = re.compile(r'"((?:[^"\\]++|\\.)*+)"')
+_ADDRESS_LITERAL = re.compile(r"\[[^][\\]*+\]")
+_ADDRESS_COMMENT = re.compile(r"\\.|[()]")
+
+
+def mailboxes(value: str) -> list[str]:
+    """The addresses of a From or Sender field, `local@domain` each (RFC 5322 §3.4), without the names and the comments
+    beside them. Of the obsolete forms, which a reader still takes (§4.4), all but a route; a group is refused."""
+    if len(value) > MAX_ADDRESSES:
+        raise MimeError("bound", f"a field of addresses of {len(value)} characters")
+    out, run = [], []
+    for token in (*_address_tokens(value), (",", "")):
+        if token[0] != ",":
+            run.append(token)
+        elif run:
+            out.append(_mailbox(run))
+            run = []
+    if not out:
+        raise MimeError("syntax", "a field of addresses without one")
+    return out
+
+
+def _address_tokens(text: str) -> list[tuple[str, str]]:
+    """(kind, text) of each token, white space and comments left out: a special is its own kind."""
+    out, at = [], 0
+    while at < len(text):
+        if text[at] in " \t":
+            at += 1
+        elif text[at] == "(":
+            at = _comment_end(text, at)
+        elif text[at] in "<>@,.":
+            out.append((text[at], text[at]))
+            at += 1
+        else:
+            for kind, pattern in (
+                ("atom", _ADDRESS_ATOM),
+                ("quoted", _ADDRESS_QUOTED),
+                ("literal", _ADDRESS_LITERAL),
+            ):
+                if m := pattern.match(text, at):
+                    out.append((kind, m.group(m.lastindex or 0)))
+                    at = m.end()
+                    break
+            else:
+                shown = value_shown(text[at : at + 40])
+                raise MimeError("syntax", f"a field of addresses at {shown} (RFC 5322 §3.4)")
+    return out
+
+
+def _comment_end(text: str, at: int) -> int:
+    open_ = 0
+    for m in _ADDRESS_COMMENT.finditer(text, at):
+        open_ += {"(": 1, ")": -1}.get(m.group(), 0)
+        if open_ == 0:
+            return m.end()
+    raise MimeError("syntax", "a comment without its end (RFC 5322 §3.2.2)")
+
+
+def _mailbox(tokens: list) -> str:
+    kinds = [kind for kind, _ in tokens]
+    if "<" in kinds:
+        at = kinds.index("<")
+        if kinds[-1] != ">" or not set(kinds[:at]) <= {"atom", "quoted", "."}:
+            raise MimeError("syntax", "an address in angle brackets stands after a name alone")
+        tokens, kinds = tokens[at + 1 : -1], kinds[at + 1 : -1]
+    at = kinds.index("@") if "@" in kinds else 0
+    local, domain = kinds[:at], kinds[at + 1 :]
+    if not (
+        _dotted(local, ("atom", "quoted")) and (domain == ["literal"] or _dotted(domain, ("atom",)))
+    ):
+        raise MimeError("syntax", "an address is local@domain (RFC 5322 §3.4.1)")
+    name = "".join(re.sub(r"\\(.)", r"\1", t) if k == "quoted" else t for k, t in tokens[:at])
+    if not re.fullmatch(rf"{_ADDRESS_ATOM.pattern}(?:\.{_ADDRESS_ATOM.pattern})*", name):
+        name = '"' + re.sub(r'(["\\])', r"\\\1", name) + '"'
+    return name + "@" + "".join(t for _, t in tokens[at + 1 :])
+
+
+def _dotted(kinds: list, words: tuple) -> bool:
+    return bool(kinds) and all(
+        k in words if i % 2 == 0 else k == "." for i, k in enumerate(kinds + ["."])
+    )
+
+
+# --- transfer encodings ------------------------------------------------------------------------
 
 
 def decode_base64(data: bytes) -> bytes:
