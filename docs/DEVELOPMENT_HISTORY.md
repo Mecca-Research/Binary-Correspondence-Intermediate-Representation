@@ -289,6 +289,32 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-4, IF-7: X.692 has a codec made of its own text, which writes and reads** (`bcir/asn1/ecn_{notation,
+  defined,generated,structure,spec,plan,codec,builtin,mappings,transforms}.py`, `cer.py`, `ecn_bcir.py`; `test_asn1_x692.py`,
+  `_bits`, `_random` and `_sets` beside it, `test_asn1_ecn_checksum.py`).
+  - The rail of before writes what a set of encoding objects says and reads nothing, and has of the notation what its own
+    modules needed. This one was made from the Recommendation of 02/2021, clause after clause: the notation of clauses 7 to 20
+    with Annexes A to C, the structures that types and renames clauses generate (11, 15), the properties of 21 to 23 and 25,
+    the options of 17.7, the value mappings of 19, the transforms of 24 both ways, and the seven built-in sets, for which CER
+    is written and read as well (X.690 9). LangRef §17.4 says what a value is there, what it costs, and what is refused.
+    The other rail stays until the packet codecs, the generated C and R25 have moved.
+  - **How it is held.** Each clause has rows: a specification, values, and their bits worked out by hand; bits that no encoder
+    writes and a decoder takes; and what is refused, in which words. Specifications are drawn at random, with a peer that
+    works the bits out from the clauses by itself. Each built-in set is held to the rails of X.690 and X.691, as one and part
+    by part. And every encoding is read again with a bit turned over, cut short, and longer.
+  - **BCIR's checksum** has the form that the tables of ACPI and SMBIOS have, the octet that makes all of them sum to zero,
+    beside RFC 1071's and CRC-32. This codec sets and checks all three.
+  - **Where it met what the other rails had learned meanwhile.** An open type's type is told by a type constraint too (X.680
+    51.6), and each way in which it is told may have an encoding of its own (X.692 13.2.10.2). PER, DER and CER keep what a
+    later version added, within a specification as without one. CER orders a SET, and holds one to its order, where there is a
+    component that this version does not know (X.690 9.3). Octets of BER whose type a constraint told stood as they were in an
+    open type of PER within a specification: wrong bits, and no error. They are the value's encoding by PER now. And the
+    encoder of DER refuses a CHOICE given by a name that is no text, where it had failed with Python's own error.
+  - **Faults.** `asn1-x692.json`, `asn1-x692-codec.json`, `asn1-x692-sets.json` and `asn1-ecn-checksum.json`, all RED.
+- **2026-12-29 — IF-4: a generated file asks gcc nothing of its layout** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`). gcc 13
+  looks for `-Wmisleading-indentation`, which `-Wall` has, in time that grows with the square of a file's lines. The 55,830
+  lines for one protocol of 3GPP took it 32.8 s, and 13.3 s without; the largest of them took it over half an hour, and clang
+  four minutes. The file turns that one warning off, for gcc alone: clang still looks. `cgen-3gpp.json` has two rows on it.
 - **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
   GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
   - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the

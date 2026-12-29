@@ -1305,7 +1305,8 @@ emission, because a selected encoding becomes a digested artifact.
 `cer` is excluded by profile, not for want of canonicality: CER is X.690's other canonical
 subset of BER (§9), but §9.1 mandates the indefinite-length constructed form, which a frozen,
 digested artifact cannot carry — BCIR's canonical form is DER, and CER input is refused as
-unsupported, never mislabelled non-canonical.
+unsupported, never mislabelled non-canonical. One place writes and reads it: X.692 §18.2 has a set of its
+objects, so a specification of encodings may ask for it (`bcir/asn1/cer.py`, §17.4).
 
 **Two decode tables, never merged.** X.691 §7.2 and X.696 §6.2 deny PER and OER a
 schema-*free* decode permanently — that is a property of the rules, not a missing feature —
@@ -2106,12 +2107,42 @@ another matter: it is refused as one that this module does not offer, whether a 
 ### 17.4 X.692 ECN — all three parts
 
 ECN is where an encoding stops being a fixed rule and becomes a **specification with its own
-digest**. All three parts are built: the class/object/object-set model with EDM/ELM and the
-seven built-in BER/PER sets (`ecn.py`); the user-defined half — bit-level encoding spaces,
-justification, `#PAD`, stated transmission order, clause 24's nineteen `#TRANSFORM`s and
-`#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an
-`ENCODING-DEFINITIONS` module (`ecn_syntax.py`), so a specification can be hashed rather
-than assembled in Python.
+digest**. Two rails have it.
+
+**The codec** is made of the text of X.692 (02/2021) clause by clause, and writes and reads values.
+
+- **What is read.** `ecn_notation.py` reads an encoding definition module or the encoding link module, with what
+  Annexes A to C change in X.680, X.681 and X.683, writes the one canonical text of it, and digests that.
+  `ecn_defined.py` has the defined syntax of clauses 20 to 25, `ecn_generated.py` the structures that ASN.1 types and
+  renames clauses generate (§11, §15), and `ecn_spec.link` what every name stands for. Each assignment is checked,
+  used or not.
+- **What is decided once.** `ecn_plan.Planner` follows the application point (§13.2.10) from a type to the object that
+  encodes each place, and makes a graph of operations. What the specification alone decides is decided there, and
+  refused there: a class that no object encodes, handles that are not told apart, a condition that nothing meets.
+- **What is encoded.** The spaces, pointers, paddings, justifications, determinants, handles, orders and reversals of
+  clauses 21 to 23, `#OUTER` (§25), a structure in the place of another (§22.1), the options that an object leaves to
+  the encoder (§17.7), the mappings of values (§17.4, §19; `ecn_mappings.py`), clause 24's nineteen transforms both ways
+  (`ecn_transforms.py`), and the seven built-in sets (§18.2; `ecn_builtin.py`), CER among them. PER's constructors
+  stand around parts that other objects encode. BER, CER and DER do not, for a length goes before all that is in them.
+- **What a value is.** What the rules of text have (§17.2): the value of an open type, and of a string with a contents
+  constraint, is its octets of BER, read by the type that a table or a type constraint tells. Each way in which it is
+  told may have an encoding of its own (§13.2.10.2). A part that a later version added is a `schema.Later` (§17.3) in
+  the sets of PER, DER and CER.
+- **What it costs.** Time in proportion to the encoding, and no size, count or pointer is believed beyond the last bit.
+  What takes no bits is counted for the whole message, and 64 structures stand within one another, as on every rail.
+- **What is refused by name, with its clause:** what no structure of an ASN.1 type, no built-in set and no form of
+  Annex D asks for. The longest list is of BER, CER and DER around a part of another object (§18.2.4), of the options
+  in another form than the defined syntax beside a handle (§17.7.3), of a random order beside a component that is there
+  or not and has no handle (§22.10.4), of a structure in the place of a tag (§22.1.3), and of a checksum in reversed bits.
+
+Where the text leaves something open or says two things, the module that has the choice says which reading it has, in
+the words before its code.
+
+**The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
+user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
+transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
+(`ecn_syntax.py`). It writes and does not read. The packet codecs (`bcir/net/`), the generated C (`cgen_ecn.py`) and R25
+stand on it, and it stays until they stand on the other.
 
 `_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
 built and is refused where a clause forbids the way it was written — which is the useful

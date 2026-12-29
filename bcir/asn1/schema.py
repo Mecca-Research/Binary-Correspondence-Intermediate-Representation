@@ -1,25 +1,19 @@
-"""A minimal ASN.1 type model — enough to own the rules a schema-free walk cannot.
+"""The types of ASN.1 as every rail here has them, and X.690's encoding of them.
 
-`der.py` checks every clause 10/11 rule that is visible in the octets alone. Two are
-not, because they are stated in terms of the *type definition*:
+`der.py` checks what is visible in the octets alone. The rest is said of the *type definition*: a component with
+OPTIONAL or DEFAULT may be absent, and stands where the definition has it (X.690 8.9.3); DER leaves out a component
+whose value is its DEFAULT's (11.5); the tag of what is absent, added or unknown decides whose a tag is (X.680 25.6,
+52.7). So this module has the components and alternatives with their tags, optionality, defaults and extensions, and
+the constructors over them; what a table or a type constraint tells an open type (X.682 10, X.680 51.6); what a string
+contains (X.682 11); and what a later version added (`Later`). Each encodes and decodes itself by X.690, and the
+other rules (`per`, `oer`, `xer`, `jer`, `gser`) walk the same objects.
 
-* **§8.9.3** — a component referenced with OPTIONAL or DEFAULT may be absent, and if
-  present must appear at the position the definition gives it. Without the definition
-  a decoder cannot tell an omitted optional component from a misplaced one.
-* **§11.5** — a DER encoder shall not emit a component whose value equals its DEFAULT.
-  Without the definition there is no DEFAULT to compare against.
+The front end (`bcir.frontends.asn1.lower`) makes them of a module, with classes, parameters and constraints
+resolved: what is left of a constraint is a `constraints.Constraint` beside the type. They can be written by
+hand as well, as BCIR's own ABI projections are.
 
-So this module carries just enough of X.680: a component list with tags, optionality
-and defaults, and the SEQUENCE / SEQUENCE OF / CHOICE constructors the BCIR ABI
-projection needs. It is not a general ASN.1 compiler and does not try to be — X.680's
-information object classes (X.681), constraints (X.682) and parameterization (X.683)
-are out of scope, and a type this module cannot express is a type the projection does
-not use.
-
-Tagging follows an IMPLICIT TAGS environment (X.690 §8.14.4): a context tag replaces
-the base type's tag and the encoding stays primitive unless the base is constructed.
-`explicit=True` on a component selects §8.14.3 instead, wrapping the base encoding in
-a constructed tag.
+A tag written with a component is IMPLICIT, replacing the tag of the type (X.690 8.14.4), unless it says
+`explicit=True`, which wraps the encoding in a constructed one (8.14.3).
 """
 
 from __future__ import annotations
