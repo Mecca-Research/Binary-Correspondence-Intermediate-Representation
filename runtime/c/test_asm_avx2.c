@@ -1302,6 +1302,353 @@ static int test_adv_mixer_loss_flash_q15(bcir_tensor_pool *pool2) {
         free(query); free(pats); free(elig);
     }
 
+    /* 6. KERN_18: Head-Major Group-Shared Bc=16 FP32 GQA B=1 Decode parity + 1T==2T */
+    {
+        const size_t H = 4u, HKV = 2u, dh = 64u, ctx_len = 53u, stride = 64u;
+        const size_t grp = H / HKV;
+        const float scale = 1.0f / sqrtf((float)dh);
+        float *q = (float *)malloc(H * dh * sizeof(float));
+        float *kf = (float *)malloc(HKV * stride * dh * sizeof(float));
+        float *vf = (float *)malloc(HKV * stride * dh * sizeof(float));
+        float *o1 = (float *)malloc(H * dh * sizeof(float));
+        float *o2 = (float *)malloc(H * dh * sizeof(float));
+        fill_rand(q, H * dh, &seed, 0.7f);
+        fill_rand(kf, HKV * stride * dh, &seed, 0.7f);
+        fill_rand(vf, HKV * stride * dh, &seed, 0.7f);
+
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(NULL, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o1);
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(pool2, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o2);
+        if (!assert_bit_exact("gqa_hm_fp32_decode_1T2T", o2, o1, H * dh)) return 0;
+
+        double err2 = 0.0, ref2 = 0.0;
+        for (h = 0u; h < H; ++h) {
+            size_t kh = h / grp;
+            const float *qh = q + h * dh;
+            const float *kb = kf + kh * stride * dh;
+            const float *vb = vf + kh * stride * dh;
+            double sc[64], mx = -1e300, z = 0.0;
+            for (t = 0u; t < ctx_len; ++t) {
+                double d = 0.0;
+                for (c = 0u; c < dh; ++c) d += (double)qh[c] * (double)kb[t * dh + c];
+                sc[t] = d * (double)scale;
+                if (sc[t] > mx) mx = sc[t];
+            }
+            for (t = 0u; t < ctx_len; ++t) { sc[t] = exp(sc[t] - mx); z += sc[t]; }
+            for (c = 0u; c < dh; ++c) {
+                double acc = 0.0;
+                for (t = 0u; t < ctx_len; ++t) acc += (sc[t] / z) * (double)vb[t * dh + c];
+                double df = (double)o1[h * dh + c] - acc;
+                err2 += df * df;
+                ref2 += acc * acc;
+            }
+        }
+        if (sqrt(err2 / (ref2 + 1e-30)) > 1e-5) {
+            fprintf(stderr, "FAIL gqa_hm_fp32_decode FP64 parity: rel=%g\n", sqrt(err2 / (ref2 + 1e-30)));
+            return 0;
+        }
+        /* Sharp-logit subnormal-flush test */
+        for (i = 0u; i < H * dh; ++i) q[i] *= 25.0f;
+        for (i = 0u; i < HKV * stride * dh; ++i) kf[i] *= 25.0f;
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(NULL, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o1);
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(pool2, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o2);
+        if (!assert_bit_exact("gqa_hm_fp32_decode_sharp_1T2T", o2, o1, H * dh)) return 0;
+        for (i = 0u; i < H * dh; ++i) {
+            if (!isfinite(o1[i])) {
+                fprintf(stderr, "FAIL gqa_hm_fp32_decode sharp non-finite\n");
+                return 0;
+            }
+        }
+        free(q); free(kf); free(vf); free(o1); free(o2);
+    }
+
+    return 1;
+}
+
+static int test_haswell_v3_q8_prepack_epilogue(bcir_tensor_pool *pool2) {
+    uint32_t seed = 0x51A9C3F7u;
+
+    /* 1. Registry check for KERN_19 and KERN_20 + THP advise smoke + pool_pin smoke */
+    const bcir_asm_kernel_desc *d19 = bcir_asm_avx2_kernel_desc(BCIR_ASM_KERN_Q8_GEMV_4ROW);
+    const bcir_asm_kernel_desc *d20 = bcir_asm_avx2_kernel_desc(BCIR_ASM_KERN_GEMM_PREPACK_EPILOGUE);
+    if (!d19 || d19->id != BCIR_ASM_KERN_Q8_GEMV_4ROW ||
+        !d20 || d20->id != BCIR_ASM_KERN_GEMM_PREPACK_EPILOGUE ||
+        bcir_asm_avx2_kernel_desc(BCIR_ASM_KERN_COUNT) != NULL) {
+        fprintf(stderr, "FAIL v3 registry check for KERN_19..20\n");
+        return 0;
+    }
+    if (bcir_asm_thp_advise(NULL, 0u) != -1) {
+        fprintf(stderr, "FAIL thp_advise NULL check\n");
+        return 0;
+    }
+    if (bcir_tensor_pool_pin(NULL) != 0) {
+        fprintf(stderr, "FAIL pool_pin NULL check\n");
+        return 0;
+    }
+    /* Verify bcir_tensor_pool_stop restores caller affinity across consecutive pinned pools */
+    {
+        size_t psz = bcir_tensor_pool_size(2u);
+        if (psz > 0u) {
+            void *pm1 = malloc(psz);
+            void *pm2 = malloc(psz);
+            if (!pm1 || !pm2) { free(pm1); free(pm2); return 0; }
+            bcir_tensor_pool *tp1 = bcir_tensor_pool_init(pm1, psz, 2u);
+            if (!tp1) { free(pm1); free(pm2); return 0; }
+            int p1 = bcir_tensor_pool_pin(tp1);
+            bcir_tensor_pool_stop(tp1);
+            bcir_tensor_pool *tp2 = bcir_tensor_pool_init(pm2, psz, 2u);
+            if (!tp2) { free(pm1); free(pm2); return 0; }
+            int p2 = bcir_tensor_pool_pin(tp2);
+            bcir_tensor_pool_stop(tp2);
+            free(pm1);
+            free(pm2);
+            if (p1 != p2) {
+                fprintf(stderr, "FAIL pool_pin affinity not restored across stop: p1=%d p2=%d\n", p1, p2);
+                return 0;
+            }
+        }
+    }
+
+    /* 2. KERN_19: Q8_0 GEMV + add + fused SwiGLU GEMV (FP32/F16C/Q8_0), 0-bit 1T==2T & parity */
+    {
+        size_t M = 131u, K = 263u; /* ragged rows & cols! */
+        size_t nb = bcir_asm_q8_blocks_per_row(K);
+        float *W = (float *)malloc(M * K * sizeof(float));
+        float *Wu = (float *)malloc(M * K * sizeof(float));
+        float *x = (float *)malloc(K * sizeof(float));
+        uint16_t *W16 = (uint16_t *)malloc(M * K * sizeof(uint16_t));
+        uint16_t *Wu16 = (uint16_t *)malloc(M * K * sizeof(uint16_t));
+        int8_t *Wq = (int8_t *)malloc(M * nb * BCIR_ASM_Q8_BLK * sizeof(int8_t));
+        float *Wsc = (float *)malloc(M * nb * sizeof(float));
+        int8_t *Wuq = (int8_t *)malloc(M * nb * BCIR_ASM_Q8_BLK * sizeof(int8_t));
+        float *Wusc = (float *)malloc(M * nb * sizeof(float));
+        float *y_ref = (float *)malloc(M * sizeof(float));
+        float *y1 = (float *)malloc(M * sizeof(float));
+        float *y2 = (float *)malloc(M * sizeof(float));
+        float *y_base = (float *)malloc(M * sizeof(float));
+        if (!W || !Wu || !x || !W16 || !Wu16 || !Wq || !Wsc || !Wuq || !Wusc ||
+            !y_ref || !y1 || !y2 || !y_base) return 0;
+
+        fill_rand(W, M * K, &seed, 1.0f);
+        fill_rand(Wu, M * K, &seed, 1.0f);
+        fill_rand(x, K, &seed, 1.0f);
+        fill_rand(y_base, M, &seed, 0.5f);
+        bcir_asm_avx2_f16c_pack_fp16(M * K, W, W16);
+        bcir_asm_avx2_f16c_pack_fp16(M * K, Wu, Wu16);
+        bcir_asm_avx2_q8_pack_weights(M, K, W, Wq, Wsc);
+        bcir_asm_avx2_q8_pack_weights(M, K, Wu, Wuq, Wusc);
+
+        for (size_t r = 0u; r < M; ++r) {
+            double acc = 0.0;
+            for (size_t c = 0u; c < K; ++c) acc += (double)W[r * K + c] * (double)x[c];
+            y_ref[r] = (float)acc;
+        }
+        bcir_asm_avx2_q8_gemv_pool(NULL, M, K, Wq, Wsc, x, y1);
+        bcir_asm_avx2_q8_gemv_pool(pool2, M, K, Wq, Wsc, x, y2);
+        if (!assert_bit_exact("q8_gemv_1T2T", y2, y1, M)) return 0;
+        double err2 = 0.0, ref2 = 0.0;
+        for (size_t r = 0u; r < M; ++r) {
+            double d = (double)y1[r] - (double)y_ref[r];
+            err2 += d * d; ref2 += (double)y_ref[r] * (double)y_ref[r];
+        }
+        if (sqrt(err2 / (ref2 + 1e-30)) > 1.5e-2) {
+            fprintf(stderr, "FAIL q8_gemv rel_L2=%g\n", sqrt(err2 / (ref2 + 1e-30)));
+            return 0;
+        }
+
+        /* Residual-add GEMVs (FP32, F16C, Q8_0) */
+        memcpy(y1, y_base, M * sizeof(float));
+        memcpy(y2, y_base, M * sizeof(float));
+        bcir_asm_avx2_fp32_gemv_add_pool(NULL, M, K, W, x, y1);
+        bcir_asm_avx2_fp32_gemv_add_pool(pool2, M, K, W, x, y2);
+        if (!assert_bit_exact("fp32_gemv_add_1T2T", y2, y1, M)) return 0;
+        for (size_t r = 0u; r < M; ++r) {
+            if (fabsf(y1[r] - (y_base[r] + y_ref[r])) > 1e-4f) {
+                fprintf(stderr, "FAIL fp32_gemv_add parity at %zu\n", r);
+                return 0;
+            }
+        }
+        memcpy(y1, y_base, M * sizeof(float));
+        memcpy(y2, y_base, M * sizeof(float));
+        bcir_asm_avx2_f16c_gemv_add_pool(NULL, M, K, W16, x, y1);
+        bcir_asm_avx2_f16c_gemv_add_pool(pool2, M, K, W16, x, y2);
+        if (!assert_bit_exact("f16c_gemv_add_1T2T", y2, y1, M)) return 0;
+
+        memcpy(y1, y_base, M * sizeof(float));
+        memcpy(y2, y_base, M * sizeof(float));
+        bcir_asm_avx2_q8_gemv_add_pool(NULL, M, K, Wq, Wsc, x, y1);
+        bcir_asm_avx2_q8_gemv_add_pool(pool2, M, K, Wq, Wsc, x, y2);
+        if (!assert_bit_exact("q8_gemv_add_1T2T", y2, y1, M)) return 0;
+
+        /* Fused SwiGLU decode GEMVs (FP32, F16C, Q8_0) */
+        for (size_t r = 0u; r < M; ++r) {
+            double ag = 0.0, au = 0.0;
+            for (size_t c = 0u; c < K; ++c) {
+                ag += (double)W[r * K + c] * (double)x[c];
+                au += (double)Wu[r * K + c] * (double)x[c];
+            }
+            double sg = 1.0 / (1.0 + exp(-ag));
+            y_ref[r] = (float)(ag * sg * au);
+        }
+        bcir_asm_avx2_fp32_swiglu_gemv_pool(NULL, M, K, W, Wu, x, y1);
+        bcir_asm_avx2_fp32_swiglu_gemv_pool(pool2, M, K, W, Wu, x, y2);
+        if (!assert_bit_exact("fp32_swiglu_gemv_1T2T", y2, y1, M)) return 0;
+        err2 = 0.0; ref2 = 0.0;
+        for (size_t r = 0u; r < M; ++r) {
+            double d = (double)y1[r] - (double)y_ref[r];
+            err2 += d * d; ref2 += (double)y_ref[r] * (double)y_ref[r];
+        }
+        if (sqrt(err2 / (ref2 + 1e-30)) > 1e-5) {
+            fprintf(stderr, "FAIL fp32_swiglu_gemv rel_L2=%g\n", sqrt(err2 / (ref2 + 1e-30)));
+            return 0;
+        }
+
+        bcir_asm_avx2_f16c_swiglu_gemv_pool(NULL, M, K, W16, Wu16, x, y1);
+        bcir_asm_avx2_f16c_swiglu_gemv_pool(pool2, M, K, W16, Wu16, x, y2);
+        if (!assert_bit_exact("f16c_swiglu_gemv_1T2T", y2, y1, M)) return 0;
+
+        bcir_asm_avx2_q8_swiglu_gemv_pool(NULL, M, K, Wq, Wsc, Wuq, Wusc, x, y1);
+        bcir_asm_avx2_q8_swiglu_gemv_pool(pool2, M, K, Wq, Wsc, Wuq, Wusc, x, y2);
+        if (!assert_bit_exact("q8_swiglu_gemv_1T2T", y2, y1, M)) return 0;
+        err2 = 0.0;
+        for (size_t r = 0u; r < M; ++r) {
+            double d = (double)y1[r] - (double)y_ref[r];
+            err2 += d * d;
+        }
+        if (sqrt(err2 / (ref2 + 1e-30)) > 2.5e-2) {
+            fprintf(stderr, "FAIL q8_swiglu_gemv rel_L2=%g\n", sqrt(err2 / (ref2 + 1e-30)));
+            return 0;
+        }
+        free(W); free(Wu); free(x); free(W16); free(Wu16);
+        free(Wq); free(Wsc); free(Wuq); free(Wusc);
+        free(y_ref); free(y1); free(y2); free(y_base);
+    }
+
+    /* 3. KERN_20: 0-ULP Prepacked B KBLOCK GEMM, Residual-Add, Prepacked SwiGLU, Prepacked QKV, dW+gnorm */
+    {
+        size_t M = 109u, N = 73u, K = 521u; /* ragged + multi-KBLOCK (>448!) */
+        float *A = (float *)malloc(M * K * sizeof(float));
+        float *B = (float *)malloc(K * N * sizeof(float));
+        float *Bp = (float *)malloc(bcir_asm_avx2_pack_b_kblock_floats(N, K) * sizeof(float));
+        float *res = (float *)malloc(M * N * sizeof(float));
+        float *C_ref = (float *)malloc(M * N * sizeof(float));
+        float *C1 = (float *)malloc(M * N * sizeof(float));
+        float *C2 = (float *)malloc(M * N * sizeof(float));
+        if (!A || !B || !Bp || !res || !C_ref || !C1 || !C2) return 0;
+
+        fill_rand(A, M * K, &seed, 1.0f);
+        fill_rand(B, K * N, &seed, 1.0f);
+        fill_rand(res, M * N, &seed, 0.5f);
+
+        for (int ta = 0; ta <= 1; ++ta) {
+            for (int tb = 0; tb <= 1; ++tb) {
+                bcir_asm_avx2_pack_b_kblock_pool(pool2, tb, N, K, B, Bp);
+                memcpy(C_ref, res, M * N * sizeof(float));
+                memcpy(C1, res, M * N * sizeof(float));
+                memcpy(C2, res, M * N * sizeof(float));
+                bcir_tensor_mm_kblock_pool(NULL, ta, tb, M, N, K, 0.75f, A, B, -0.5f, C_ref);
+                bcir_asm_avx2_mm_kblock_prepacked_pool(NULL, ta, M, N, K, 0.75f, A, Bp, -0.5f, C1);
+                bcir_asm_avx2_mm_kblock_prepacked_pool(pool2, ta, M, N, K, 0.75f, A, Bp, -0.5f, C2);
+                if (!assert_bit_exact("prepacked_kblock_1T_ref", C1, C_ref, M * N)) return 0;
+                if (!assert_bit_exact("prepacked_kblock_2T_ref", C2, C_ref, M * N)) return 0;
+
+                /* Residual-add fusion (0-ULP vs memcpy + beta=1.0) */
+                memcpy(C_ref, res, M * N * sizeof(float));
+                bcir_tensor_mm_kblock_pool(NULL, ta, tb, M, N, K, 1.0f, A, B, 1.0f, C_ref);
+                memset(C1, 0, M * N * sizeof(float));
+                memset(C2, 0, M * N * sizeof(float));
+                bcir_asm_avx2_mm_kblock_prepacked_res_add_pool(NULL, ta, M, N, K, 1.0f, A, Bp, res, C1);
+                bcir_asm_avx2_mm_kblock_prepacked_res_add_pool(pool2, ta, M, N, K, 1.0f, A, Bp, res, C2);
+                if (!assert_bit_exact("prepacked_res_add_1T", C1, C_ref, M * N)) return 0;
+                if (!assert_bit_exact("prepacked_res_add_2T", C2, C_ref, M * N)) return 0;
+
+                /* dW + fused deterministic FP64 ||dW||_2^2 epilogue */
+                double sq1 = -1.0, sq2 = -2.0;
+                memcpy(C_ref, res, M * N * sizeof(float));
+                memcpy(C1, res, M * N * sizeof(float));
+                memcpy(C2, res, M * N * sizeof(float));
+                bcir_tensor_mm_kblock_pool(NULL, ta, tb, M, N, K, 1.0f, A, B, 1.0f, C_ref);
+                bcir_asm_avx2_mm_kblock_dw_gnorm_pool(NULL, ta, tb, M, N, K, 1.0f, A, B, 1.0f, C1, &sq1);
+                bcir_asm_avx2_mm_kblock_dw_gnorm_pool(pool2, ta, tb, M, N, K, 1.0f, A, B, 1.0f, C2, &sq2);
+                if (!assert_bit_exact("dw_gnorm_C_1T", C1, C_ref, M * N)) return 0;
+                if (!assert_bit_exact("dw_gnorm_C_2T", C2, C_ref, M * N)) return 0;
+                if (memcmp(&sq1, &sq2, sizeof(double)) != 0) {
+                    fprintf(stderr, "FAIL dw_gnorm sq 1T!=2T: %.17g vs %.17g\n", sq1, sq2);
+                    return 0;
+                }
+                double sq_ref = 0.0;
+                for (size_t i = 0u; i < M * N; ++i) sq_ref += (double)C_ref[i] * (double)C_ref[i];
+                if (fabs(sq1 - sq_ref) / (sq_ref + 1e-30) > 1e-12) {
+                    fprintf(stderr, "FAIL dw_gnorm sq parity: got=%.17g ref=%.17g\n", sq1, sq_ref);
+                    return 0;
+                }
+            }
+        }
+        free(A); free(B); free(Bp); free(res); free(C_ref); free(C1); free(C2);
+    }
+
+    /* 4. Prepacked SwiGLU dual-proj & Prepacked QKV forward (0-ULP vs KBLOCK + silu_mul_v2) */
+    {
+        size_t rows = 53u, D = 264u, FF = 75u, NQ = 64u, NK = 32u, NV = 32u;
+        float *X = (float *)malloc(rows * D * sizeof(float));
+        float *Wg = (float *)malloc(FF * D * sizeof(float));
+        float *Wu = (float *)malloc(FF * D * sizeof(float));
+        float *Wgp = (float *)malloc(bcir_asm_avx2_pack_b_kblock_floats(FF, D) * sizeof(float));
+        float *Wup = (float *)malloc(bcir_asm_avx2_pack_b_kblock_floats(FF, D) * sizeof(float));
+        float *g_ref = (float *)malloc(rows * FF * sizeof(float));
+        float *u_ref = (float *)malloc(rows * FF * sizeof(float));
+        float *h_ref = (float *)malloc(rows * FF * sizeof(float));
+        float *g1 = (float *)malloc(rows * FF * sizeof(float));
+        float *u1 = (float *)malloc(rows * FF * sizeof(float));
+        float *h1 = (float *)malloc(rows * FF * sizeof(float));
+        float *Wq = (float *)malloc(NQ * D * sizeof(float));
+        float *Wk = (float *)malloc(NK * D * sizeof(float));
+        float *Wv = (float *)malloc(NV * D * sizeof(float));
+        float *Wqp = (float *)malloc(bcir_asm_avx2_pack_b_kblock_floats(NQ, D) * sizeof(float));
+        float *Wkp = (float *)malloc(bcir_asm_avx2_pack_b_kblock_floats(NK, D) * sizeof(float));
+        float *Wvp = (float *)malloc(bcir_asm_avx2_pack_b_kblock_floats(NV, D) * sizeof(float));
+        float *q_ref = (float *)malloc(rows * NQ * sizeof(float));
+        float *k_ref = (float *)malloc(rows * NK * sizeof(float));
+        float *v_ref = (float *)malloc(rows * NV * sizeof(float));
+        float *q1 = (float *)malloc(rows * NQ * sizeof(float));
+        float *k1 = (float *)malloc(rows * NK * sizeof(float));
+        float *v1 = (float *)malloc(rows * NV * sizeof(float));
+        if (!X || !Wg || !Wu || !Wgp || !Wup || !g_ref || !u_ref || !h_ref || !g1 || !u1 || !h1 ||
+            !Wq || !Wk || !Wv || !Wqp || !Wkp || !Wvp || !q_ref || !k_ref || !v_ref || !q1 || !k1 || !v1) return 0;
+
+        fill_rand(X, rows * D, &seed, 1.0f);
+        fill_rand(Wg, FF * D, &seed, 0.5f);
+        fill_rand(Wu, FF * D, &seed, 0.5f);
+        fill_rand(Wq, NQ * D, &seed, 0.5f);
+        fill_rand(Wk, NK * D, &seed, 0.5f);
+        fill_rand(Wv, NV * D, &seed, 0.5f);
+        bcir_asm_avx2_pack_b_kblock_pool(pool2, 1, FF, D, Wg, Wgp);
+        bcir_asm_avx2_pack_b_kblock_pool(pool2, 1, FF, D, Wu, Wup);
+        bcir_asm_avx2_pack_b_kblock_pool(pool2, 1, NQ, D, Wq, Wqp);
+        bcir_asm_avx2_pack_b_kblock_pool(pool2, 1, NK, D, Wk, Wkp);
+        bcir_asm_avx2_pack_b_kblock_pool(pool2, 1, NV, D, Wv, Wvp);
+
+        bcir_tensor_mm_kblock_pool(NULL, 0, 1, rows, FF, D, 1.0f, X, Wg, 0.0f, g_ref);
+        bcir_tensor_mm_kblock_pool(NULL, 0, 1, rows, FF, D, 1.0f, X, Wu, 0.0f, u_ref);
+        bcir_tensor_silu_mul_v2_pool(NULL, rows * FF, g_ref, u_ref, h_ref);
+        bcir_asm_avx2_fused_swiglu_proj_prepacked_fwd_pool(pool2, rows, D, FF, X, Wgp, Wup, g1, u1, h1);
+        if (!assert_bit_exact("swiglu_prepacked_g", g1, g_ref, rows * FF)) return 0;
+        if (!assert_bit_exact("swiglu_prepacked_u", u1, u_ref, rows * FF)) return 0;
+        if (!assert_bit_exact("swiglu_prepacked_h", h1, h_ref, rows * FF)) return 0;
+
+        bcir_tensor_mm_kblock_pool(NULL, 0, 1, rows, NQ, D, 1.0f, X, Wq, 0.0f, q_ref);
+        bcir_tensor_mm_kblock_pool(NULL, 0, 1, rows, NK, D, 1.0f, X, Wk, 0.0f, k_ref);
+        bcir_tensor_mm_kblock_pool(NULL, 0, 1, rows, NV, D, 1.0f, X, Wv, 0.0f, v_ref);
+        bcir_asm_avx2_qkv_prepacked_fwd_pool(pool2, rows, D, NQ, NK, NV, X, Wqp, Wkp, Wvp, q1, k1, v1);
+        if (!assert_bit_exact("qkv_prepacked_q", q1, q_ref, rows * NQ)) return 0;
+        if (!assert_bit_exact("qkv_prepacked_k", k1, k_ref, rows * NK)) return 0;
+        if (!assert_bit_exact("qkv_prepacked_v", v1, v_ref, rows * NV)) return 0;
+
+        free(X); free(Wg); free(Wu); free(Wgp); free(Wup);
+        free(g_ref); free(u_ref); free(h_ref); free(g1); free(u1); free(h1);
+        free(Wq); free(Wk); free(Wv); free(Wqp); free(Wkp); free(Wvp);
+        free(q_ref); free(k_ref); free(v_ref); free(q1); free(k1); free(v1);
+    }
+
     return 1;
 }
 
@@ -1316,6 +1663,7 @@ int main(void) {
     if (!test_rmsnorm_f16c_adamw_gemv(pool2)) return 1;
     if (!test_kv_codesign_and_registry(pool2)) return 1;
     if (!test_adv_mixer_loss_flash_q15(pool2)) return 1;
+    if (!test_haswell_v3_q8_prepack_epilogue(pool2)) return 1;
 
     bcir_tensor_pool_stop(pool2);
     free(pmem);
