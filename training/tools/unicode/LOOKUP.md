@@ -289,6 +289,10 @@ if answer.status == "ambiguous":
   `கோவை` while citing the original spelling. Dropping pulli or changing
   OO to O or Tamil digits to ASCII changes the query. The numeric signs
   and the rupee sign remain literal terms.
+  [Telugu notices](telugu_notices.py) match `చైత్ర` to `చైత్ర` and
+  `మైత్రి` to `మైత్రి` while citing the captured spelling. Omitting virama,
+  changing AI to E or using ASCII digits changes the query. The seven
+  fraction digits and the Tuumu sign remain distinct terms.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

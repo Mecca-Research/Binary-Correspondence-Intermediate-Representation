@@ -39,6 +39,7 @@ from bcir.hosted.training.unicode_profiles import (
     GUJARATI,
     ODIA,
     TAMIL,
+    TELUGU,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

@@ -32,7 +32,8 @@
 > [UC-9 Gujarati](tools/slm/UC9_GUJARATI.md) adds 91 scalars and tests 1,225 conjuncts.
 > [UC-9 Odia](tools/slm/UC9_ODIA.md) adds 91 scalars and tests 1,444 conjuncts.
 > [UC-9 Tamil](tools/slm/UC9_TAMIL.md) adds 72 scalars and checks 1,369 pulli sequences.
-> Next is **UC-9 Telugu**. Keep all sixteen controls frozen. Rebind verifiers,
+> [UC-9 Telugu](tools/slm/UC9_TELUGU.md) adds 101 scalars and tests 1,521 conjuncts.
+> Next is **UC-9 Kannada**. Keep all seventeen controls frozen. Rebind verifiers,
 > record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
@@ -1006,9 +1007,14 @@ has 5,865 records. The 141,878-byte manifest records 4,458 of 14,400
 joint cells. DER takes 768,134 bytes. [The study](tools/slm/UC9_TAMIL.md)
 checks pulli, split vowels, numbers and citations across sixteen profiles.
 
-**Next is UC-9 Telugu.** Check the two-part AI sign, virama boundaries,
-digits, fractions and source spans. The two tables have 2,327 record
-slots and 280,442 bytes left. Continue with the remaining
+**Telugu complete.** The [Telugu profile](UNICODE_LANGREF.md#1415-uc-9-telugu)
+has 5,966 records. The 144,036-byte manifest records 4,550 of 14,860
+joint cells. DER takes 779,768 bytes. [The study](tools/slm/UC9_TELUGU.md)
+checks split AI, length marks, conjuncts, fraction digits and cited bytes.
+
+**Next is UC-9 Kannada.** Check five vowel decompositions, virama,
+digits, U+0CDC and source spans. The two tables have 2,226 record slots
+and 268,808 bytes left. Continue with the remaining
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross

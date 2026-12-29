@@ -251,8 +251,25 @@ TAMIL = (
 TAMIL_DIGITS = str.maketrans("0123456789", "௦௧௨௩௪௫௬௭௮௯")
 
 
+# Use both spellings of Telugu AI in each direction. Captures retain
+# the original bytes even when the query uses the other spelling.
+TELUGU = (
+    ("చైత్రం", "చైత్రం"),
+    ("శైలి", "శైలి"),
+    ("మైత్రి", "మైత్రి"),
+    ("వైశాఖం", "వైశాఖం"),
+    ("రైతు", "రైతు"),
+    ("వైద్యం", "వైద్యం"),
+    ("కైలాసం", "కైలాసం"),
+    ("సైన్యం", "సైన్యం"),
+)
+TELUGU_DIGITS = str.maketrans("0123456789", "౦౧౨౩౪౫౬౭౮౯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Telugu":
+        return label.translate(TELUGU_DIGITS)
     if language == "Tamil":
         return label.translate(TAMIL_DIGITS)
     if language == "Odia":
@@ -325,6 +342,9 @@ def _fields(language, i):
     if language == "Tamil":
         name, prompt = TAMIL[i // 2]
         return name + suffix, prompt + suffix, "நகரம்", "மாவட்டம்", ("சூரியன்", "நிலா")
+    if language == "Telugu":
+        name, prompt = TELUGU[i // 2]
+        return name + suffix, prompt + suffix, "నగరం", "జిల్లా", ("సూర్యుడు", "చంద్రుడు")
     raise ValueError("unknown transfer panel")
 
 

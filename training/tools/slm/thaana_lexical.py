@@ -68,12 +68,15 @@ def run(
     gujarati=False,
     odia=False,
     tamil=False,
+    telugu=False,
 ):
     torch.set_num_threads(1)
     model = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        if tamil:
+        if telugu:
+            language, target, depths = "Telugu", rp.TELUGU, (3, 4, 8)
+        elif tamil:
             language, target, depths = "Tamil", rp.TAMIL, (3, 4, 8)
         elif odia:
             language, target, depths = "Odia", rp.ODIA, (3, 4, 8)
@@ -126,6 +129,9 @@ if __name__ == "__main__":
     target.add_argument(
         "--tamil", action="store_true", help="Measure k=3, 4 and 8 for the Tamil panel"
     )
+    target.add_argument(
+        "--telugu", action="store_true", help="Measure k=3, 4 and 8 for the Telugu panel"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -137,4 +143,5 @@ if __name__ == "__main__":
         gujarati=args.gujarati,
         odia=args.odia,
         tamil=args.tamil,
+        telugu=args.telugu,
     )

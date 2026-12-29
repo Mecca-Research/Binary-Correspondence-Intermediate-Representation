@@ -72,6 +72,8 @@ from unicode import (
     odia_notices,
     tamil_checks,
     tamil_notices,
+    telugu_checks,
+    telugu_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -1164,7 +1166,14 @@ def _host_ucd():
 
 
 def check_differential(
-    rows, *, count=2285, decompositions=2532, cyrillic=False, arabic=False, devanagari=False
+    rows,
+    *,
+    count=2285,
+    decompositions=2532,
+    cyrillic=False,
+    arabic=False,
+    devanagari=False,
+    telugu=False,
 ):
     """Compare the host's single-character answers, never use them to fill a record."""
     unicodedata = _host_ucd()
@@ -1248,6 +1257,9 @@ def check_differential(
     if devanagari and host < (15, 0):
         # U+11B00..U+11B09 entered Devanagari Extended-A in 15.0.
         count -= 10
+    if telugu and host < (17, 0):
+        # U+0C5C TELUGU ARCHAIC SHRII entered the block in Unicode 17.
+        count -= 1
     require(compared == count - int(host < (17, 0)), f"host coverage drift: {compared}")
     require(normalized == decompositions, f"normalization coverage drift: {normalized}")
     require(
@@ -3049,6 +3061,8 @@ CHECKS = {
     "odia-notices": odia_notices.check,
     "tamil": partial(tamil_checks.check, differential=check_differential, order=check_uca_order),
     "tamil-notices": tamil_notices.check,
+    "telugu": partial(telugu_checks.check, differential=check_differential, order=check_uca_order),
+    "telugu-notices": telugu_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

@@ -140,6 +140,14 @@ TAMIL = Repertoire(
     5865,
 )
 
+TELUGU = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-v1",
+    "2a6dad3b16be859b07e99aa99de8a2c0f891d9572575fbc484c30660086df53d",
+    "35372288ee17e2f146c70839f69badff24bfe837637aa01b3f8595ac4472b657",
+    "2c646dafc1179ec04fe4a3eca0f249b542e8a365d25c9f062bd61c435141600c",
+    5966,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -157,6 +165,7 @@ REPERTOIRES = (
     GUJARATI,
     ODIA,
     TAMIL,
+    TELUGU,
 )
 
 
