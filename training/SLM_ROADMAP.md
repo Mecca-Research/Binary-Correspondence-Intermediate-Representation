@@ -21,8 +21,10 @@
 > adds the fifteenth profile and nine fits. [Tamil](tools/slm/UC9_TAMIL.md)
 > adds the sixteenth profile and nine fits. Tamil alone combines three Mn
 > and eleven Mc marks before the digest sort, using eight for training
-> and two for evaluation. Use the usual Mn sample and keep the reader
-> frozen for UC-9 Telugu.
+> and two for evaluation. [Telugu](tools/slm/UC9_TELUGU.md) uses the
+> original Mn sample for nine fits and adds the seventeenth profile.
+> Kannada has eight Mn and fifteen Mc marks. Specify a combined sample
+> for Kannada before training. Keep all previous splits and the reader fixed.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI

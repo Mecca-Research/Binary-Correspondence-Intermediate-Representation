@@ -120,7 +120,9 @@ and Gujarati notice updates across fourteen bindings. [Odia](../training/tools/s
 tests vowel composition, nukta and citations across fifteen bindings.
 [Tamil](../training/tools/slm/UC9_TAMIL.md)
 tests split vowels, pulli and original source spans across sixteen bindings.
-Telugu comes next.
+[Telugu](../training/tools/slm/UC9_TELUGU.md)
+tests split AI, conjuncts and source ranges across seventeen bindings.
+Kannada comes next.
 Cross-service epoch binding
 remains open for AIS-1.
 

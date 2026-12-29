@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Tamil
+# Unicode database reference — UC-1a through UC-9 Telugu
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1561,6 +1561,40 @@ one hundred and one thousand. U+0BF9 is the Tamil rupee sign.
 The [Tamil study](tools/slm/UC9_TAMIL.md) covers retrieval with
 literal numbers and byte-exact citations.
 
+## 14.15 UC-9 Telugu
+
+| Additional block | Records |
+|---|---:|
+| Telugu | 101 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-v1`
+for `g-2a6dad3b16be859b`. The `telugu` block covers the 101 assigned
+characters at U+0C00–U+0C7F. The `Telu` script filter selects these
+same records. Unicode 17 added U+0C5C TELUGU ARCHAIC SHRII. A host
+with an older Unicode database omits that comparison only. Both DER
+tables together hold 4,096 + 1,870 records in 779,768 bytes.
+
+The AI sign U+0C48 decomposes into U+0C46 E and U+0C56 AI LENGTH
+MARK. NFC and NFKC compose this pair. In `కై` the AI sign retains
+the byte ranges [3, 6) and [6, 9). In `కై` the sign spans [3, 6).
+Strict IDNA maps either spelling to `xn--zoc6h`.
+
+U+0C55 LENGTH MARK has class 84. When it intervenes between E and
+the class-91 AI length mark, composition still proceeds. The output
+AI sign in the sequence KA, E, LENGTH MARK, AI LENGTH MARK retains
+[3, 6) and [9, 12). The intervening sign keeps [6, 9).
+
+U+0C4D virama has Indic_Conjunct_Break Linker. All 1,521 ordered
+consonant pairs with virama form one grapheme and one word at every
+UTF-8 split. After virama, ZWJ preserves the conjunct and ZWNJ
+creates a break before the next consonant.
+
+U+0C66–U+0C6F are decimal digits. The seven historical fraction
+digits encode coefficients. U+0C78–U+0C7B represent 0 through 3 for
+odd powers of four. U+0C7C–U+0C7E represent 1 through 3 for even
+powers. The [Telugu study](tools/slm/UC9_TELUGU.md) checks these
+digits as literal terms alongside canonical search and citations.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1653,5 +1687,7 @@ table pins and category projection replay. Use trusted local inputs.
 | odia-notices | Odia notices, canonical spellings, literal terms, qualifiers, denials and original citations |
 | tamil | Tamil block, split vowels, pulli, numbers, IDNA, collation, identifiers and training pins |
 | tamil-notices | Original byte citations, pulli, O versus OO, native digits and quoted order |
+| telugu | Telugu block, AI composition, virama, fraction digits, collation, IDNA and training pins |
+| telugu-notices | Original byte citations, AI versus E, virama, digits and quoted order |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

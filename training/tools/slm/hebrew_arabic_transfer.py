@@ -21,6 +21,7 @@ from unicode import (
     nko_notices,
     odia_notices,
     tamil_notices,
+    telugu_notices,
     syriac_notices,
     thaana_notices,
 )
@@ -36,6 +37,7 @@ BENGALI_MANIFEST = "d12989a7d226e62dd2e928511ce59551c543ed9ada65d80f7c0e306f7341
 GURMUKHI_MANIFEST = "e54d45eee21f9a390b9456906c1b14c82529162a651f210621fc506327f4b57c"
 GUJARATI_MANIFEST = "de0989010e757de236e0b3d4e943feeb3a4287af3b900bb93ea9e76157d35277"
 ODIA_MANIFEST = "0307998793908a553403b93ff0419d29e98236b7506a3a86e3b1abbdee53b2d6"
+TAMIL_MANIFEST = "2cbf404fb69fb5f674bd73a31b88dde3c9f568757e4cc548fd7e0cfd73156a58"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -80,6 +82,7 @@ def run(
     gujarati=False,
     odia=False,
     tamil=False,
+    telugu=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -92,12 +95,14 @@ def run(
         (rp.GUJARATI, "Gujarati", "Gujr", gujarati_notices.PANELS),
         (rp.ODIA, "Odia", "Orya", odia_notices.PANELS),
         (rp.TAMIL, "Tamil", "Taml", tamil_notices.PANELS),
+        (rp.TELUGU, "Telugu", "Telu", telugu_notices.PANELS),
     )
     count = max(
         (
             i
             for i, enabled in enumerate(
-                (syriac, thaana, nko, devanagari, bengali, gurmukhi, gujarati, odia, tamil), 1
+                (syriac, thaana, nko, devanagari, bengali, gurmukhi, gujarati, odia, tamil, telugu),
+                1,
             )
             if enabled
         ),
@@ -129,6 +134,7 @@ def run(
         ("gurmukhi", "bcir-uc9-gurmukhi", GURMUKHI_MANIFEST, 9538),
         ("gujarati", "bcir-uc9-gujarati", GUJARATI_MANIFEST, 10167),
         ("odia", "bcir-uc9-odia", ODIA_MANIFEST, 10796),
+        ("tamil", "bcir-uc9-tamil", TAMIL_MANIFEST, 11425),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -238,6 +244,9 @@ if __name__ == "__main__":
     profile.add_argument(
         "--tamil", action="store_true", help="compare all fifteen controls and add Tamil"
     )
+    profile.add_argument(
+        "--telugu", action="store_true", help="compare all sixteen controls and add Telugu"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -252,4 +261,5 @@ if __name__ == "__main__":
         gujarati=args.gujarati,
         odia=args.odia,
         tamil=args.tamil,
+        telugu=args.telugu,
     )
