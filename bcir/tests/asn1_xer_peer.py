@@ -437,8 +437,11 @@ class Peer:
             _refuse_unless(fraction.strip("0") or not (fraction or found[3]), "a zero too many")
         # 9.2
         self.loose |= not re.fullmatch(r"-?(0|[1-9]\.(0|[0-9]*[1-9])E(0|-?[1-9][0-9]*))", text)
-        if real_bases(kind.constraint) != {2}:
-            return base10_value(text)
+        bases = real_bases(kind.constraint)
+        if bases != {2}:
+            value = base10_value(text)
+            _refuse_unless(bases or not value, "a number, where the type has none")  # X.680 21.8
+            return value
         value = binary64(text)
         if value - value == 0:  # the shortest that is the number's
             self.loose |= Decimal(repr(value)) != Decimal(text)
