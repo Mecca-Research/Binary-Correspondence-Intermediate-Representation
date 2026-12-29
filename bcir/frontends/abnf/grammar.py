@@ -355,16 +355,18 @@ def _key(owner: Grammar, name: str):
 
 def nullable_keys(g: Grammar, roots) -> set:
     """The keys (`Grammar.reach`) of the rules reachable from `roots` that derive the empty
-    string, by fixpoint."""
-    reached = g.reach(roots)
-    out: set = set()
-    changed = True
-    while changed:
-        changed = False
-        for key, owner, _, definition in reached:
-            if key not in out and nullable(definition, out, owner):
-                out.add(key)
-                changed = True
+    string, by fixpoint: a rule is looked at again where one that it names has been found."""
+    todo = g.reach(roots)
+    named_in: dict = {}
+    for rule in todo:
+        for key in {_key(rule[1], r.name) for r in references(rule[3])}:
+            named_in.setdefault(key, []).append(rule)
+    todo, out = list(todo), set()
+    while todo:
+        key, owner, _, definition = todo.pop()
+        if key not in out and nullable(definition, out, owner):
+            out.add(key)
+            todo.extend(named_in.get(key, ()))
     return out
 
 
@@ -394,9 +396,9 @@ def _unit_edges(node, null: set, owner: Grammar, out: set) -> None:
         for i in node.items:
             _unit_edges(i, null, owner, out)
     elif isinstance(node, R.Cat):
-        for k, i in enumerate(node.items):
-            if all(nullable(j, null, owner) for m, j in enumerate(node.items) if m != k):
-                _unit_edges(i, null, owner, out)
+        full = [i for i in node.items if not nullable(i, null, owner)]
+        for i in full if len(full) == 1 else () if full else node.items:
+            _unit_edges(i, null, owner, out)
     elif isinstance(node, R.Rep):
         if (node.max is None or node.max >= 1) and (
             node.min <= 1 or nullable(node.item, null, owner)
@@ -408,7 +410,8 @@ def _unit_edges(node, null: set, owner: Grammar, out: set) -> None:
 
 def require_acyclic(g: Grammar, roots) -> None:
     """Refuse a rule that derives itself without consuming input (a ⇒+ a): its derivations of
-    some input are unbounded, so no count of them is finite."""
+    some input are unbounded, so no count of them is finite. Each rule is looked into once, by an
+    explicit stack."""
     reached = g.reach(roots)
     null = nullable_keys(g, roots)
     edges = {}
@@ -418,21 +421,27 @@ def require_acyclic(g: Grammar, roots) -> None:
         _unit_edges(definition, null, owner, out)
         edges[key] = out
         spelled[key] = owner.spelled.get(name, name)
+    done: set = set()
     for start in edges:
-        stack = list(edges[start])
-        seen = set()
+        if start in done:
+            continue
+        way, stack = {start: None}, [iter(edges[start])]
         while stack:
-            k = stack.pop()
-            if k == start:
+            k = next(stack[-1], None)
+            if k is None:
+                stack.pop()
+                done.add(way.popitem()[0])
+            elif k in way:
+                circle = list(way)[list(way).index(k) :]
+                first = next(key for key in edges if key in circle)
                 raise AbnfGrammarError(
-                    f"rule {spelled[start]} derives itself without consuming input, so some "
+                    f"rule {spelled[first]} derives itself without consuming input, so some "
                     f"input has unboundedly many derivations",
-                    [start[1]],
+                    [first[1]],
                 )
-            if k in seen:
-                continue
-            seen.add(k)
-            stack.extend(edges.get(k, ()))
+            elif k in edges and k not in done:
+                way[k] = None
+                stack.append(iter(edges[k]))
 
 
 @dataclass(frozen=True)

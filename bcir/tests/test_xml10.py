@@ -315,6 +315,43 @@ def test_the_writer_round_trips_and_refuses_what_has_no_xml_form():
         _refused(lambda b=bad: X.write(X.Document(b)), "not-wf", fragment)
 
 
+_OF_ANOTHER_KIND = (None, True, 5, 10**5000, 1.5, b"a", [1], {"a": 1}, "\ud800", object())
+
+
+def test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms():
+    e = X.Element
+    for form in (X.write, X.canonical):
+        for value in _OF_ANOTHER_KIND:
+            for tree in (
+                e(value),
+                e("a", [(value, "b")]),
+                e("a", [("b", value)]),
+                e("a", [value]),
+                e("a", value) if not isinstance(value, list) else e("a", tuple(value)),
+                e("a", [], value) if not isinstance(value, list) else e("a", [], tuple(value)),
+                e("a", [], [value]),
+                e("a", [], [X.Text(value)]),
+                e("a", [], [X.PI(value, "")]),
+                e("a", [], [X.PI("t", value)]),
+                e("a", [], [X.Comment(value)]),
+                value,
+            ):
+                _refused(lambda t=tree, f=form: f(X.Document(t)), "not-wf", "")
+            for around in ({"prolog": value}, {"epilog": value}, {"prolog": [X.Text("a")]}):
+                _refused(lambda a=around, f=form: f(X.Document(e("a"), **a)), "not-wf", "")
+        for root in (X.Text("a"), X.Comment("a"), X.PI("a", "")):
+            _refused(lambda r=root, f=form: f(X.Document(r)), "not-wf", "root is an element")
+        loop = e("a", [], [e("b")])
+        loop.children[0].children.append(loop)
+        _refused(
+            lambda f=form, a=loop: f(X.Document(a)), "not-wf", "the element a is within itself"
+        )
+    # one element in two places is no loop: it is written in both
+    b = e("b", [("c", "d")], [X.Text("t")])
+    assert X.canonical(X.Document(e("a", [], [b, b]))) == '<a><b c="d">t</b><b c="d">t</b></a>'
+    assert X.write(X.Document(e("a", [], [e("b"), b]))).endswith(b'<a><b/><b c="d">t</b></a>')
+
+
 SEEDS = (
     b"<?xml version='1.0'?><!DOCTYPE d [<!ATTLIST d a CDATA 'x'><!ELEMENT d (#PCDATA|e)*>]><d b='1'>t<e/>&amp;<![CDATA[c]]><?p q?><!--c--></d>",
     b"<r xmlns='urn:a' xmlns:p='urn:p'><p:e p:a='1'>&#x41;</p:e></r>",

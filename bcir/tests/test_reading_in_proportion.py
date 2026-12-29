@@ -17,6 +17,7 @@ from bcir.asn1.codec import Asn1Error
 from bcir.asn1.values import decode_oid, encode_oid
 from bcir.contract import document
 from bcir.formats import cddl, protobuf, xdr
+from bcir.frontends.abnf import recognize as abnf
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module
 from bcir.frontends.csn1 import notation as csn1
 from bcir.net import http
@@ -104,6 +105,17 @@ def _of_a_contract(item: dict, values: list):
         )
     )
     return contract, contract.types["A"], values
+
+
+def _of_rules(form: str):
+    """An ABNF grammar of n rules, each `form` of the next one, and of one that is a letter."""
+    return lambda n: (
+        "".join(f"r{k} = {form.replace('#', str(k + 1))}\r\n" for k in range(n)) + f'r{n} = "x"\r\n'
+    )
+
+
+def _abnf(text):
+    return abnf.compile_grammar(text, "r0")
 
 
 #: (what the message is, the parts of the small one, the message of n parts, what reads it)
@@ -211,6 +223,35 @@ _READERS = (
         150,
         _packed,
         lambda given: protobuf.decode(*given),
+    ),
+    ("ABNF rules, each above the one that it is", 400, _of_rules("r#"), _abnf),
+    ("ABNF rules, each above the one that it can do without", 100, _of_rules("[r#]"), _abnf),
+    (
+        "an ABNF rule of parts that can all be left out",
+        200,
+        lambda n: f'r0 = {_each("[a]", " ")(n)}\r\na = "x"\r\n',
+        _abnf,
+    ),
+    (
+        "a contract's types, each above the one that it has",
+        300,
+        lambda n: json.dumps(
+            {
+                "format": "bcir-contract",
+                "version": 0,
+                "name": "a.b",
+                "revision": 1,
+                "root": "A0",
+                "types": {
+                    **{
+                        f"A{k}": {"kind": "list", "min": 1, "max": 2, "item": {"ref": f"A{k + 1}"}}
+                        for k in range(n)
+                    },
+                    f"A{n}": {"kind": "boolean"},
+                },
+            }
+        ),
+        document.read_contract,
     ),
     (
         "a contract's values of a wide enumeration",

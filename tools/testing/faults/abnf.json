@@ -186,6 +186,34 @@
    "new": "            pass\n",
    "expects": "test_extraction_joins_pages_and_rewrites_rfc822_notation_as_stated",
    "path": "bcir/frontends/abnf/corpus.py"
+  },
+  {
+   "label": "ABNF1-U1 a part beside one that takes input stands alone",
+   "old": "        for i in full if len(full) == 1 else () if full else node.items:\n",
+   "new": "        for i in node.items:\n",
+   "expects": "test_a_rule_deriving_itself_without_consuming_input_is_refused",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF1-U2 the one part that takes input does not stand alone",
+   "old": "        for i in full if len(full) == 1 else () if full else node.items:\n",
+   "new": "        for i in () if full else node.items:\n",
+   "expects": "test_a_rule_deriving_itself_without_consuming_input_is_refused",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF1-U3 a rule not looked at again when one that it names is found empty",
+   "old": "            todo.extend(named_in.get(key, ()))\n",
+   "new": "",
+   "expects": "test_a_rule_deriving_itself_without_consuming_input_is_refused",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF1-U4 a circle that is not come to first is passed over",
+   "old": "            elif k in way:\n",
+   "new": "            elif k in way and k != start:\n                continue\n            elif k in way:\n",
+   "expects": "test_a_rule_deriving_itself_without_consuming_input_is_refused",
+   "path": "bcir/frontends/abnf/grammar.py"
   }
  ]
 }

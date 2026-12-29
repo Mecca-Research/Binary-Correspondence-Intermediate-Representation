@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import os
 import struct
@@ -130,6 +131,76 @@ def test_every_header_is_written_and_read_back_with_its_checksum():
     )
     again = packets.read_ethernet(frame)
     assert again.vlans == eth.vlans and again.ether_type == 0x0800 and again.payload == b"payload"
+
+
+_OF_ANOTHER_KIND = (
+    None, True, -1, 1 << 32, 10**5000, 1.5, "x", b"x", b"x" * 7, [1], ["x"], [None], (1, 2), {1: 1}, object(),
+)  # fmt: skip
+
+
+def test_a_layer_that_contradicts_itself_is_not_written():
+    mac = dict(dst=b"\x02" * 6, src=b"\x04" * 6, ether_type=0x0800)
+    ethernet = packets.Ethernet(**mac, vlans=((0x88A8, 5), (0x8100, 7)), payload=b"data")
+    four = _ipv4(17, b"data", options=b"\x01" * 4, ihl=6, total_length=28)
+    routed = b"\x33\x01" + bytes(14), b"\x11\x01" + bytes(10)  # a header names the one after it
+    six = IPv6(0, 1, 32, 43, 64, _SRC6, _DST6, ((43, routed[0]), (51, routed[1])), 17, b"data")
+    udp = UDP(5353, 53, 12, 7, b"data", None)
+    tcp = TCP(40000, 443, 1, 2, 6, 0, 0x18, 501, 7, 0, b"\x02\x04\x05\xb4", b"data", None)
+    layers = {
+        "ethernet": (ethernet, lambda p: p.encode()),
+        "ipv4": (four, lambda p: p.encode(keep_checksum=True)),
+        "ipv6": (six, lambda p: p.encode()),
+        "udp": (udp, lambda p: p.encode(four)),
+        "tcp": (tcp, lambda p: p.encode(six)),
+        "icmp": (ICMP(8, 0, 7, b"data", None), lambda p: p.encode()),
+        "icmpv6": (ICMP(128, 0, 7, b"data", None, v6=True), lambda p: p.encode(six)),
+        "the packet under udp": (four, lambda p: udp.encode(p) and p.encode(keep_checksum=True)),
+        "the packet under tcp": (six, lambda p: tcp.encode(p) and udp.encode(p) and p.encode()),
+    }
+    assert packets.read_ethernet(ethernet.encode()) == ethernet
+    assert packets.read_ipv6(six.encode()) == six
+    assert packets.read_ipv4(four.encode()).payload == b"data"
+    free = {("ethernet", "payload"), ("ipv4", "trailer"), ("ipv6", "trailer"), ("icmp", "rest")}
+    free |= {
+        ("icmpv6", "rest"),
+        ("the packet under udp", "trailer"),
+        ("tcp", "payload"),
+        ("the packet under tcp", "trailer"),
+    }
+    # which hold as many octets as there are
+    for name, (layer, write) in layers.items():
+        write(layer)
+        for field in dataclasses.fields(layer):
+            for value in _OF_ANOTHER_KIND if field.name not in ("checksum_ok", "v6") else ():
+                if (name, field.name) in free and isinstance(value, bytes):
+                    continue
+                changed = dataclasses.replace(layer, **{field.name: value})
+                assert _code(lambda w=write, c=changed: w(c)) == "malformed", (name, field.name)
+    for layer, changes in (
+        (ethernet, (dict(ether_type=5), dict(ether_type=0x8100), dict(vlans=((0x0800, 1),)))),
+        (four, (dict(version=6), dict(ihl=5), dict(ihl=7), dict(total_length=27), dict(total_length=29), dict(options=b"\x01" * 5), dict(options=b""))),
+        (six, (dict(payload_length=31), dict(payload_length=33), dict(next_header=17), dict(next_header=51), dict(upper=6), dict(extensions=()), dict(extensions=((43, routed[0]),)), dict(extensions=((43, routed[0][:8]), (51, routed[1]))), dict(extensions=((43, b""), (51, routed[1]))))),
+    ):  # fmt: skip
+        for change in changes:
+            assert _code(dataclasses.replace(layer, **change).encode) == "malformed", change
+    tags = ((0x8100, 1),) * 3
+    assert _code(dataclasses.replace(ethernet, vlans=tags).encode) == "bound"
+    for segment, changes in (
+        (udp, (dict(length=11), dict(length=13))),
+        (tcp, (dict(data_offset=5), dict(data_offset=7), dict(options=b"\x01"))),
+    ):
+        for change in changes:
+            wrong = dataclasses.replace(segment, **change)
+            for ip in (four, six):
+                assert _code(lambda w=wrong, ip=ip: w.encode(ip)) == "malformed", change
+    # a first fragment states the length of the whole datagram, never less than it carries
+    first = dataclasses.replace(four, flags=1)
+    assert dataclasses.replace(udp, length=1480).encode(first)[4:6] == b"\x05\xc8"
+    assert _code(lambda: dataclasses.replace(udp, length=11).encode(first)) == "malformed"
+    assert _code(lambda: ICMP(128, 0, 0, b"", True, v6=True).encode()) == "malformed"
+    frame = packets.Frame("sll", b"xy", _ipv4(17, b"data"), None)
+    assert frame.encode()[:2] == b"xy"
+    assert _code(dataclasses.replace(frame, link_header="xy").encode) == "malformed"
 
 
 def test_the_readers_refuse_what_contradicts_the_packet():
@@ -357,6 +428,52 @@ def _pcap(link: int, records, *, little=True, nano=False) -> bytes:
 def _block(kind: int, body: bytes) -> bytes:
     size = 12 + len(body)
     return struct.pack("<II", kind, size) + body + struct.pack("<I", size)
+
+
+def test_a_dns_message_that_its_reader_would_refuse_is_not_written():
+    n, root = dns.name("a.example"), dns.Name(())
+    question, record = dns.Question(n, dns.A, 1), dns.Record(n, dns.MX, 1, 60, b"", (5, n))
+    message = dns.Message(7, 0x8180, [question], [record], [], [])
+    assert dns.read(dns.write(message)).answers[0].fields == (5, n)
+    replaced = dataclasses.replace
+    for value in _OF_ANOTHER_KIND:
+        records = [replaced(record, **{k: value}) for k in ("name", "rtype", "rclass", "ttl")]
+        records += [
+            replaced(record, fields=v) for v in (value, (5, value), (value, n), (5,), (5, n, n))
+        ]
+        asked = [
+            replaced(question, **{field.name: value}) for field in dataclasses.fields(question)
+        ]
+        asked += [replaced(question, name=dns.Name(value))]
+        if not isinstance(value, bytes):
+            asked += [replaced(question, name=dns.Name((value,)))]
+            records += [dns.Record(n, 999, 1, 0, value)]
+        wrong = [replaced(message, **{field.name: value}) for field in dataclasses.fields(message)]
+        wrong += [replaced(message, questions=[q]) for q in asked]
+        wrong += [replaced(message, answers=[r]) for r in records]
+        for m in wrong:
+            assert _code(lambda m=m: dns.write(m)) == "malformed", ascii(m)[:300]
+    text, opt = dns.Record(n, dns.TXT, 1, 0, b"\x03abc"), dns.Record(root, dns.OPT, 4096, 0, b"")
+    for right in (
+        dict(answers=[text]),
+        dict(additional=[opt]),
+        dict(
+            answers=[dns.Record(n, dns.MX, 1, 0, b"\0\5" + n.wire())]
+        ),  # its fields read from its RDATA
+    ):
+        assert dns.read(dns.write(replaced(message, **right)))
+    for wrong in (
+        dict(answers=[dns.Record(n, dns.A, 1, 0, b"abc")]),
+        dict(answers=[dns.Record(n, dns.AAAA, 1, 0, bytes(15))]),
+        dict(answers=[replaced(text, rdata=b"\x04abc")]),
+        dict(answers=[replaced(text, rdata=b"")]),
+        dict(answers=[dns.Record(n, dns.MX, 1, 0, b"\0\5" + n.wire() + b"x")]),
+        dict(additional=[opt, opt]),
+        dict(additional=[replaced(opt, name=n)]),
+        dict(answers=[opt]),
+        dict(authority=[opt]),
+    ):
+        assert _code(lambda w=wrong: dns.write(replaced(message, **w))) == "malformed", wrong
 
 
 def test_capture_files_are_read_within_their_bounds():

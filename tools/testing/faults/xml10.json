@@ -12,7 +12,8 @@
   "bcir.tests.test_xml10:test_the_profile_refuses_every_expansion_and_every_fetch",
   "bcir.tests.test_xml10:test_the_reader_is_total_on_mutations",
   "bcir.tests.test_xml10:test_the_w3c_suite_passes_over_the_declared_subset",
-  "bcir.tests.test_xml10:test_the_writer_round_trips_and_refuses_what_has_no_xml_form"
+  "bcir.tests.test_xml10:test_the_writer_round_trips_and_refuses_what_has_no_xml_form",
+  "bcir.tests.test_xml10:test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms"
  ],
  "faults": [
   {
@@ -227,7 +228,7 @@
   },
   {
    "label": "XML-31 a comment holding '--' written",
-   "old": "        if \"--\" in item.data or item.data.endswith(\"-\"):\n",
+   "old": "        if \"--\" in node.data or node.data.endswith(\"-\"):\n",
    "new": "        if False:\n",
    "expects": "test_the_writer_round_trips_and_refuses_what_has_no_xml_form",
    "path": "bcir/formats/xml10.py"
@@ -279,6 +280,76 @@
    "old": "        if up not in _ENCODINGS:\n",
    "new": "        if up not in _ENCODINGS and False:\n",
    "expects": "test_the_encodings_read_and_the_contradictions_refused",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-39 a name need be no text",
+   "old": "    if not isinstance(n, str) or not is_name(n):\n",
+   "new": "    if not is_name(n):\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-40 characters need be none",
+   "old": "    if not isinstance(t, str):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-41 an element within itself is passed over",
+   "old": "                    raise XmlError(\"not-wf\", f\"the element {node.name:.80} is within itself\")\n",
+   "new": "                    continue\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-42 an element in two places is taken for a loop",
+   "old": "            within.remove(id(node))\n",
+   "new": "            pass\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-43 the root need be no element",
+   "old": "    if not isinstance(doc.root, Element):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-44 what goes before the root need be no list",
+   "old": "    if not isinstance(items, (list, tuple)):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-45 text goes before the root",
+   "old": "        if not isinstance(item, (Comment, PI)):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-46 an element's lists need be none",
+   "old": "            if not isinstance(held, (list, tuple)):\n",
+   "new": "            if False:\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-47 an attribute need be no pair",
+   "old": "            if not isinstance(given, (list, tuple)) or len(given) != 2:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-48 what is no part of a tree is passed over",
+   "old": "        raise XmlError(\"not-wf\", f\"no XML form for {value_shown(node)}\")\n",
+   "new": "        pass\n",
+   "expects": "test_a_tree_of_another_kind_or_within_itself_is_refused_in_both_forms",
    "path": "bcir/formats/xml10.py"
   }
  ]

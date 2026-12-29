@@ -24,7 +24,7 @@ import binascii
 import dataclasses
 import re
 
-from bcir.refusals import Refusal, held
+from bcir.refusals import Refusal, held, value_shown
 
 MAX_MESSAGE = 64 << 20
 MAX_LINE = 998  # RFC 5322 §2.1.1
@@ -32,6 +32,7 @@ MAX_FIELDS = 256
 MAX_DEPTH = 8
 
 _FIELD_NAME = re.compile(rb"[!-9;-~]+\Z")
+_FIELD_BODY = re.compile(r"[\t -~]*\Z")  # RFC 5322 §2.2: a line end in it would begin another field
 _TOKEN = re.compile(r"[!#$%&'*+\-.0-9A-Z^_`a-z{|}~]+", re.ASCII)
 _MEDIA = re.compile(rf"({_TOKEN.pattern})/({_TOKEN.pattern})\s*", re.ASCII)
 _PARAMETER = re.compile(rf";\s*({_TOKEN.pattern})\s*=\s*", re.ASCII)
@@ -245,6 +246,10 @@ def decode_qp(data: bytes) -> bytes:
 
 def header(name: str, value: str) -> bytes:
     """One field, folded at parameter boundaries to stay within 78 characters where it can."""
+    if not (isinstance(name, str) and name.isascii() and _FIELD_NAME.match(name.encode("ascii"))):
+        raise MimeError("syntax", f"a field's name is printable ASCII, not {value_shown(name)}")
+    if not (isinstance(value, str) and _FIELD_BODY.match(value)):
+        raise MimeError("syntax", f"a field holds one line of ASCII, not {value_shown(value)}")
     line = f"{name}: {value}"
     if len(line) <= 78:
         return line.encode("ascii") + b"\r\n"
@@ -257,6 +262,10 @@ def header(name: str, value: str) -> bytes:
         else:
             current += "; " + piece
     out.append(current)
+    if max(map(len, out)) > MAX_LINE:
+        raise MimeError(
+            "bound", f"a field with a line past {MAX_LINE} characters (RFC 5322 §2.1.1)"
+        )
     return "\r\n".join(out).encode("ascii") + b"\r\n"
 
 

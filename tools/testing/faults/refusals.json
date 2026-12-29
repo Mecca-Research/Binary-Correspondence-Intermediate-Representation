@@ -695,8 +695,8 @@
    "label": "RF-98 an SDXF chunk's ID that is no number ends in Python's error",
    "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
    "path": "bcir/formats/sdxf.py",
-   "old": "        if not isinstance(self.id, int) or not 1 <= self.id <= 0xFFFF:",
-   "new": "        if not 1 <= self.id <= 0xFFFF:"
+   "old": "        if not _whole(self.id) or not 1 <= self.id <= 0xFFFF:\n",
+   "new": "        if not 1 <= self.id <= 0xFFFF:\n"
   },
   {
    "label": "RF-99 CSN.1's brackets are nested without a bound",
@@ -718,6 +718,118 @@
    "path": "bcir/asn1/schema.py",
    "old": "            alt = self.named().get(chosen) if isinstance(chosen, str) else None\n",
    "new": "            alt = self.named().get(chosen)\n"
+  },
+  {
+   "label": "RF-102 an SDXF chunk's data type need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        if not _whole(self.type) or self.type not in range(7):\n",
+   "new": "        if self.type not in range(7):\n"
+  },
+  {
+   "label": "RF-103 a float of SDXF has a width that is no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "            if not _whole(self.width) or self.width not in (4, 8):\n",
+   "new": "            if self.width not in (4, 8):\n"
+  },
+  {
+   "label": "RF-104 what an SDXF structure or array holds need be no list",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "    if not isinstance(c.value, (list, tuple)):\n",
+   "new": "    if c.value is c:\n"
+  },
+  {
+   "label": "RF-105 a structure of SDXF holds what is no chunk",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "            if not isinstance(x, Chunk):\n",
+   "new": "            if x is c:\n"
+  },
+  {
+   "label": "RF-106 True is a float of SDXF",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        if not isinstance(v, float) and not _whole(v):\n",
+   "new": "        if not isinstance(v, (float, int)):\n"
+  },
+  {
+   "label": "RF-107 a float of SDXF past its width ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        except (OverflowError, struct.error):  # the second for an integer of too many digits\n",
+   "new": "        except KeyError:\n"
+  },
+  {
+   "label": "RF-108 a lone surrogate in SDXF ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        except UnicodeEncodeError:\n",
+   "new": "        except KeyError:\n"
+  },
+  {
+   "label": "RF-109 True is a number of SDXF",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "    return isinstance(v, int) and not isinstance(v, bool)\n",
+   "new": "    return isinstance(v, int)\n"
+  },
+  {
+   "label": "RF-110 a MessagePack extension's type need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not _whole(self.type) or not -128 <= self.type <= 127:\n",
+   "new": "        if not -128 <= self.type <= 127:\n"
+  },
+  {
+   "label": "RF-111 an extension of MessagePack stands for the timestamp",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if self.type == -1:\n",
+   "new": "        if self.type == 128:\n"
+  },
+  {
+   "label": "RF-112 an extension of MessagePack holds what is no octets",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not isinstance(self.data, (bytes, bytearray)):\n",
+   "new": "        if self.data is self:\n"
+  },
+  {
+   "label": "RF-113 a timestamp's nanoseconds need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not _whole(self.nanoseconds) or not 0 <= self.nanoseconds <= 999_999_999:\n",
+   "new": "        if not 0 <= self.nanoseconds <= 999_999_999:\n"
+  },
+  {
+   "label": "RF-114 a timestamp's seconds need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not _whole(self.seconds) or not -(1 << 63) <= self.seconds < 1 << 63:\n",
+   "new": "        if not -(1 << 63) <= self.seconds < 1 << 63:\n"
+  },
+  {
+   "label": "RF-115 True is an integer of MessagePack's classes",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "    return isinstance(v, int) and not isinstance(v, bool)\n",
+   "new": "    return isinstance(v, int)\n"
+  },
+  {
+   "label": "RF-116 a map of MessagePack holds what is no pairs",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "            not isinstance(pair, (list, tuple)) or len(pair) != 2 for pair in pairs\n",
+   "new": "            pair is v for pair in pairs\n"
+  },
+  {
+   "label": "RF-117 the pairs of a map of MessagePack need be no list",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not isinstance(pairs, (list, tuple)) or any(\n",
+   "new": "        if pairs is v or any(\n"
   }
  ]
 }

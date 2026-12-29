@@ -110,6 +110,64 @@ def test_responses_are_framed_by_their_request_and_status():
             raise AssertionError("this side wrote what it would refuse to read")
 
 
+def test_how_a_body_is_framed_is_not_the_callers_to_say():
+    """RFC 9112 §6.2, §6.3: a length beside a transfer coding, two lengths, or another body's, and two
+    readers part the stream in two ways."""
+
+    def answer(status=200, given=(), body=b"", **how) -> bytes:
+        return http.response(status, b"R", list(given), body, **how)
+
+    def ask(given=(), body=b"", method="POST", **how) -> bytes:
+        return http.request(method, b"/", list(given), body, **how)
+
+    three, four = ("Content-Length", b"3"), ("content-length", b"4")
+    coded = ("Transfer-Encoding", b"chunked")
+    for write in (answer, ask):
+        for more in (
+            dict(given=[four], body=b"abc"),
+            dict(given=[three, three], body=b"abc"),
+            dict(given=[("Content-Length", b"+3")], body=b"abc"),
+            dict(given=[three], body=b"abc", chunked=True),
+            dict(given=[coded], body=b"abc"),
+            dict(given=[coded], body=b"abc", chunked=True),
+            *(
+                dict(given=[field])
+                for field in (
+                    ("é", b"v"),
+                    ("n", "v"),
+                    (b"n", b"v"),
+                    ("n",),
+                    ("n", b"v", b"w"),
+                    5,
+                    None,
+                    "nv",
+                )
+            ),
+            dict(given=[("n", b"v\r\nm: w")]),
+        ):
+            assert _raised(lambda w=write, m=more: w(**m)) == 400, more
+        one = write([three], b"abc") if write is ask else write(200, [three], b"abc")
+        assert one.count(b"content-length: 3\r\n") == one.lower().count(b"content-length") == 1
+    assert _raised(lambda: ask(method="G\u00c9T")) == 400
+    # what a GET would send is the caller's to know where the body is not given
+    for status, how in ((200, {"head": True}), (304, {})):
+        assert answer(status, [four], **how).count(b"content-length: 4\r\n") == 1
+        for wrong in ([four, four], [("content-length", b"x")]):
+            assert _raised(lambda s=status, w=wrong, h=how: answer(s, w, **h)) == 400
+    assert _raised(lambda: answer(200, [four], b"abc", head=True)) == 400
+    for status in (100, 204):  # RFC 9110 §8.6
+        assert _raised(lambda s=status: answer(s, [("content-length", b"0")])) == 400
+        assert b"content-length" not in answer(status)
+
+
+def _raised(write) -> int | None:
+    try:
+        write()
+    except HttpError as exc:
+        return exc.status
+    return None
+
+
 def test_every_refusal_names_the_status_a_server_answers_with():
     limits = Limits(line=128, header_block=512, fields=4, body=100, chunk_line=32)
     host = b"Host: x"

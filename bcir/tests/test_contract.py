@@ -560,6 +560,96 @@ def test_compatibility_is_value_set_inclusion_with_a_witness():
     assert verdicts[True] > 15 and verdicts[False] > 15, verdicts
 
 
+def _nested(deep: int, more: dict | None = None, **changed) -> M.Contract:
+    """Each record has the one before it twice, so the last stands for 2^deep of the first."""
+    twice = {
+        f"R{k}": M.Record(tuple(M.Field(i + 1, n, M.Ref(f"R{k - 1}")) for i, n in enumerate("ab")))
+        for k in range(1, deep + 1)
+    }
+    types = {"R0": M.Record((M.Field(1, "x", M.Int(0, 9)),)), **twice, **(more or {}), **changed}
+    return M.validate(M.Contract("a.deep", 1, f"R{deep}", types))
+
+
+def test_a_comparison_makes_a_value_only_to_show_it_and_each_type_once():
+    made, minimal = [], registry.minimal
+    registry.minimal = lambda *given: made.append(given[1]) or minimal(*given)
+    try:
+        assert registry.compatible(_nested(40), _nested(40)).ok and not made
+        less = M.Record((M.Field(1, "x", M.Int(0, 8)),))
+        v = registry.compatible(_nested(12), _nested(12, R0=less))
+        assert not v.ok and v.path == "$" + ".a" * 12 + ".x" and len(made) < 80, len(made)
+    finally:
+        registry.minimal = minimal
+    w = _nested(12)
+    M.check(w, w.root_type(), v.witness)
+    _refused(
+        lambda: M.check(_nested(12, R0=less), w.root_type(), v.witness), "not an integer in 0..8"
+    )
+    assert not registry.compatible(_nested(40), _nested(40, R0=less)).ok
+
+
+def test_a_witness_is_as_small_as_shows_it_and_none_is_past_the_bound():
+    most = registry.MAX_WITNESS
+    for kind, one in ((M.Bytes, b"\0"), (M.Text, "a"), (lambda *n: M.List(M.Int(0, 9), *n), [0])):
+
+        def pair(w, r, kind=kind):
+            """The verdict on a writer's sizes against a reader's, alone and within a record."""
+            alone, within = (
+                [M.Contract("a.b", 1, "T", {"T": t(kind(*size))}) for size in (w, r)]
+                for t in (lambda t: t, lambda t: M.Record((M.Field(1, "x", t),)))
+            )
+            alone, within = registry.compatible(*alone), registry.compatible(*within)
+            assert not alone.ok and not within.ok and within.path == "$.x"
+            assert within.witness == (None if alone.witness is None else {"x": alone.witness})
+            return alone.witness
+
+        assert pair((0, M.MAX_SIZE), (0, 100)) == one * 101
+        assert pair((200, 500), (0, 100)) == one * 200
+        assert pair((3, 500), (5, 500)) == one * 3
+        assert pair((0, M.MAX_SIZE), (0, most - 1)) == one * most
+        assert pair((0, M.MAX_SIZE), (0, most)) is None
+        assert pair((most + 1, most + 9), (most + 2, most + 9)) is None
+        c = M.Contract("a.b", 1, "T", {"T": kind(most + 1, most + 1)})
+        _refused(lambda c=c: registry.minimal(c, c.root_type()), "characters or items is made")
+
+
+def test_the_types_with_a_finite_value_are_found_in_any_order():
+    """Against the least fixed point by its definition: every type looked at until none is new."""
+
+    def by_definition(c):
+        finite: set = set()
+        while True:
+            new = {n for n, t in c.types.items() if n not in finite and M._finite(t, finite)}
+            if not new:
+                return finite
+            finite |= new
+
+    rng = random.Random(8)
+
+    def draw(deep=0):
+        roll = rng.randrange(4 if deep < 3 else 1)
+        if roll == 0:
+            return M.Ref(rng.choice("ABCDEF")) if rng.random() < 0.8 else M.Bool()
+        if roll == 1:
+            return M.List(draw(deep + 1), rng.randrange(2), 3)
+        parts = [M.Field(i + 1, "abc"[i], draw(deep + 1)) for i in range(rng.randint(1, 3))]
+        if roll == 3:
+            return M.Choice(tuple(parts))
+        return M.Record(
+            tuple(
+                M.Field(p.id, p.name, p.type, rng.random() < 0.2) for p in parts[rng.randrange(2) :]
+            )
+        )
+
+    sizes = set()
+    for _ in range(3000 if _THOROUGH else 600):
+        c = M.Contract("a.b", 1, "A", {n: draw() for n in "ABCDEF"})
+        finite = M._finite_types(c)
+        assert finite == by_definition(c), c.types
+        sizes.add(len(finite))
+    assert sizes == set(range(7)), sizes
+
+
 def test_the_registry_admits_revisions_by_policy():
     reg = registry.Registry()
     c1 = _counter()

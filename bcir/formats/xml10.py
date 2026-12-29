@@ -35,6 +35,7 @@ and refuses a name that is not one, a character outside XML 1.0's characters, a 
 `--` or ending in `-`, a processing instruction named `xml` or holding `?>`; `read(write(d))`
 gives back `d`'s elements, attributes and text. `canonical(document)` is James Clark's canonical
 XML, the form the W3C suite's expected outputs take (its second form when notations are declared).
+Both refuse a tree that holds a value of another kind, or an element within itself.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from bcir.refusals import Refusal
+from bcir.refusals import Refusal, value_shown
 
 XML_NS = "http://www.w3.org/XML/1998/namespace"
 XMLNS_NS = "http://www.w3.org/2000/xmlns/"
@@ -1041,11 +1042,13 @@ class _Namespaces:
 
 
 def _check_name(n: str, what: str):
-    if not is_name(n):
-        raise XmlError("not-wf", f"{n!r} is no XML Name for {what}")
+    if not isinstance(n, str) or not is_name(n):
+        raise XmlError("not-wf", f"{value_shown(n)} is no XML Name for {what}")
 
 
 def _check_chars(t: str, what: str):
+    if not isinstance(t, str):
+        raise XmlError("not-wf", f"{what} is characters, not {value_shown(t)}")
     bad = _NOT_CHAR.search(t)
     if bad:
         raise XmlError("not-wf", f"U+{ord(bad.group()):04X} in {what} is no XML character")
@@ -1068,63 +1071,89 @@ def _esc_attr(t: str) -> str:
     )
 
 
-def write(doc: Document) -> bytes:
-    out = ['<?xml version="1.0" encoding="UTF-8"?>\n']
-    for item in doc.prolog:
-        out.append(_misc(item))
-    _write_element(doc.root, out)
-    for item in doc.epilog:
-        out.append(_misc(item))
-    return "".join(out).encode("utf-8")
+def _parts(doc: Document):
+    """Each part of a document in its order, held to what XML has a form for, with True, and each
+    element again where it ends, with False."""
+    yield from ((item, True) for item in _outside(doc.prolog))
+    if not isinstance(doc.root, Element):
+        raise XmlError("not-wf", f"a document's root is an element, not {value_shown(doc.root)}")
+    work, within = [(doc.root, True)], set()
+    while work:
+        node, begins = work.pop()
+        if not begins:
+            within.remove(id(node))
+        else:
+            _hold(node)
+            if isinstance(node, Element):
+                if id(node) in within:
+                    raise XmlError("not-wf", f"the element {node.name:.80} is within itself")
+                within.add(id(node))
+                work.append((node, False))
+                work.extend((child, True) for child in reversed(node.children))
+        yield node, begins
+    yield from ((item, True) for item in _outside(doc.epilog))
 
 
-def _misc(item) -> str:
-    if isinstance(item, Comment):
-        _check_chars(item.data, "a comment")
-        if "--" in item.data or item.data.endswith("-"):
+def _outside(items):
+    if not isinstance(items, (list, tuple)):
+        raise XmlError("not-wf", f"a list goes before and after the root, not {value_shown(items)}")
+    for item in items:
+        if not isinstance(item, (Comment, PI)):
+            raise XmlError("not-wf", f"no XML form for {value_shown(item)} outside the root")
+        _hold(item)
+        yield item
+
+
+def _hold(node):
+    if isinstance(node, Text):
+        _check_chars(node.data, "text")
+    elif isinstance(node, Comment):
+        _check_chars(node.data, "a comment")
+        if "--" in node.data or node.data.endswith("-"):
             raise XmlError("not-wf", "a comment holding '--' or ending in '-' has no XML form")
-        return f"<!--{item.data}-->"
-    if isinstance(item, PI):
-        _check_name(item.target, "a processing instruction")
-        _check_chars(item.data, "a processing instruction")
-        if item.target.lower() == "xml" or "?>" in item.data:
+    elif isinstance(node, PI):
+        _check_name(node.target, "a processing instruction")
+        _check_chars(node.data, "a processing instruction")
+        if node.target.lower() == "xml" or "?>" in node.data:
             raise XmlError(
                 "not-wf", "a processing instruction named xml or holding '?>' has no XML form"
             )
-        return f"<?{item.target} {item.data}?>" if item.data else f"<?{item.target}?>"
-    raise XmlError("not-wf", f"no XML form for {type(item).__name__} outside the root")
-
-
-def _write_element(root: Element, out: list):
-    work: list = [root]
-    while work:
-        node = work.pop()
-        if isinstance(node, str):
-            out.append(node)
-            continue
-        if isinstance(node, Text):
-            _check_chars(node.data, "text")
-            out.append(_esc_text(node.data))
-            continue
-        if not isinstance(node, Element):
-            out.append(_misc(node))
-            continue
+    elif isinstance(node, Element):
         _check_name(node.name, "an element")
+        for held in (node.attributes, node.children):
+            if not isinstance(held, (list, tuple)):
+                raise XmlError("not-wf", f"an element holds two lists, not {value_shown(held)}")
         names = set()
-        tag = [f"<{node.name}"]
-        for n, v in node.attributes:
+        for given in node.attributes:
+            if not isinstance(given, (list, tuple)) or len(given) != 2:
+                raise XmlError(
+                    "not-wf", f"an attribute is a name and a value, not {value_shown(given)}"
+                )
+            n, v = given
             _check_name(n, "an attribute")
             _check_chars(v, "an attribute value")
             if n in names:
                 raise XmlError("not-wf", f"attribute {n} twice has no XML form")
             names.add(n)
-            tag.append(f' {n}="{_esc_attr(v)}"')
-        if not node.children:
-            out.append("".join(tag) + "/>")
-            continue
-        out.append("".join(tag) + ">")
-        work.append(f"</{node.name}>")
-        work.extend(reversed(node.children))
+    else:
+        raise XmlError("not-wf", f"no XML form for {value_shown(node)}")
+
+
+def write(doc: Document) -> bytes:
+    out = ['<?xml version="1.0" encoding="UTF-8"?>\n']
+    for node, begins in _parts(doc):
+        if isinstance(node, Text):
+            out.append(_esc_text(node.data))
+        elif isinstance(node, Comment):
+            out.append(f"<!--{node.data}-->")
+        elif isinstance(node, PI):
+            out.append(f"<?{node.target} {node.data}?>" if node.data else f"<?{node.target}?>")
+        elif begins:
+            tag = "".join(f' {n}="{_esc_attr(v)}"' for n, v in node.attributes)
+            out.append(f"<{node.name}{tag}>" if node.children else f"<{node.name}{tag}/>")
+        elif node.children:
+            out.append(f"</{node.name}>")
+    return "".join(out).encode("utf-8")
 
 
 def canonical(doc: Document) -> str:
@@ -1143,26 +1172,16 @@ def canonical(doc: Document) -> str:
             else:
                 out.append(f"<!NOTATION {name} SYSTEM '{n.system}'>\n")
         out.append("]>\n")
-    for item in doc.prolog:
-        if isinstance(item, PI):
-            out.append(f"<?{item.target} {item.data}?>")
-    work: list = [doc.root]
-    while work:
-        node = work.pop()
-        if isinstance(node, str):
-            out.append(node)
-        elif isinstance(node, Text):
+    for node, begins in _parts(doc):
+        if isinstance(node, Text):
             out.append(_canon(node.data))
         elif isinstance(node, PI):
             out.append(f"<?{node.target} {node.data}?>")
-        elif isinstance(node, Element):
+        elif isinstance(node, Element) and begins:
             attrs = "".join(f' {n}="{_canon(v)}"' for n, v in sorted(node.attributes))
             out.append(f"<{node.name}{attrs}>")
-            work.append(f"</{node.name}>")
-            work.extend(reversed(node.children))
-    for item in doc.epilog:
-        if isinstance(item, PI):
-            out.append(f"<?{item.target} {item.data}?>")
+        elif isinstance(node, Element):
+            out.append(f"</{node.name}>")
     return "".join(out)
 
 
