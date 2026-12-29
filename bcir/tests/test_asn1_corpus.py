@@ -15,18 +15,26 @@ tests (`test_asn1_3gpp`). What is tested here:
 * **The inventory digest separates what differs** -- two modules differing in one tag, one flag,
   one enumeration value or one referenced type differ in their digest; order of assignment does not.
 * **Extraction and import resolution** -- on synthetic RFC text and synthetic module sets.
+* **asn1c's own compiler tests are an exam** (`bcir.frontends.asn1.exam`) -- what the front end says of each is recorded,
+  and each verdict that is not the one asn1c's authors expect has its clause. CI's `compare-harness` job sits it, over the
+  checkout that it builds asn1c from; what a change of the files, of a verdict or of a reason gives is tested here.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib
+import io
 import json
 import os
+import re
 import shutil
 import tempfile
 
 from bcir.frontends.asn1 import compile_module, lower_modules
 from bcir.frontends.asn1 import corpus as C
+from bcir.frontends.asn1 import exam as E
 from bcir.frontends.asn1.parser import parse_module
 from bcir.tests import asn1_lower_fixtures as lf
 
@@ -813,3 +821,189 @@ def test_the_inventory_holds_what_an_open_type_resolves_to():
     assert digest("INTEGER") == reference
     assert digest("BOOLEAN") != reference  # the object's type setting
     assert digest("INTEGER", "") != reference  # the set's extensibility
+
+
+# --- asn1c's compiler tests ----------------------------------------------------------------------------------------
+
+
+def _files(directory: str, texts: dict[str, bytes]) -> None:
+    for name, octets in texts.items():
+        with open(os.path.join(directory, name), "wb") as fh:
+            fh.write(octets)
+
+
+def _module(body: str, name: str = "M") -> bytes:
+    return f"{name} DEFINITIONS ::= BEGIN {body} END\n".encode()
+
+
+def test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise():
+    """OK and SW are read and SE and NP are not, and a name that says nothing is of a file that is read. What is said of a
+    refused one is recorded without its name. A byte order mark is no part of a text, another file no part of an exam, and
+    the modules of one file are one set. Octets that are no UTF-8 are refused where the notation is, and not in a comment."""
+    texts = {
+        "1-OK.asn1": _module("IMPORTS B FROM N; A ::= B") + _module("B ::= INTEGER", "N"),
+        "2-OK.asn1": _module("A ::= SEQUENCE { a BOOLEAN DEFAULT 1 }"),
+        "3-SE.asn1": _module("A ::= B"),
+        "4-SE.asn1": _module("A ::= INTEGER"),
+        "5-SW.asn1": _module("A ::= INTEGER"),
+        "6-NP.asn1": _module("garbage"),
+        "7.asn1": b"\xef\xbb\xbf" + _module("A ::= INTEGER"),
+        "8.txt": b"no module",
+        "9-OK.asn1": _module("A ::= INTEGER") + b"-- \xe9\n",
+        "9-SE.asn1": _module("A ::= INTEGER") + b"\xe9\n",
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        _files(tmp, texts)
+        sat = E.sit(tmp)
+        assert (sat["files"], sat["apart"]) == (9, ["2-OK.asn1", "4-SE.asn1"]), sat
+        assert sorted(sat["refused"]) == ["2-OK.asn1", "3-SE.asn1", "6-NP.asn1", "9-SE.asn1"]
+        assert sat["refused"]["2-OK.asn1"].startswith("A.a: ")
+        assert sat["refused"]["6-NP.asn1"].startswith("1:33: ")
+        # Every octet of a file and its name are in the digest, and nothing else is.
+        os.rename(os.path.join(tmp, "1-OK.asn1"), os.path.join(tmp, "1-SW.asn1"))
+        renamed = E.sit(tmp)
+        assert renamed["sha256"] != sat["sha256"]
+        assert {**renamed, "sha256": sat["sha256"]} == sat
+        os.rename(os.path.join(tmp, "1-SW.asn1"), os.path.join(tmp, "1-OK.asn1"))
+        _files(tmp, {"8.txt": b"another", "7.asn1": texts["7.asn1"] + b"\n"})
+        assert E.sit(tmp)["sha256"] != sat["sha256"]
+        _files(tmp, {"7.asn1": texts["7.asn1"]})
+        assert E.sit(tmp) == sat
+
+
+def test_red_an_exam_without_a_file_and_one_of_too_many_octets_are_refused():
+    with tempfile.TemporaryDirectory() as tmp:
+        _files(tmp, {"a.txt": b""})
+        _expect_corpus_error(lambda: E.sit(tmp), "has no .asn1 file")
+        whole = _module("A ::= INTEGER")
+        _files(tmp, {"a-OK.asn1": whole + b" " * ((1 << 20) - len(whole))})
+        assert E.sit(tmp)["refused"] == {}
+        _files(tmp, {"a-OK.asn1": whole + b" " * ((1 << 20) - len(whole) + 1)})
+        _expect_corpus_error(lambda: E.sit(tmp), "a-OK.asn1", "1048576 octets")
+        _files(tmp, {E.EXAM: b'{"schema": "another"}'})
+        _expect_corpus_error(lambda: E.load_exam(tmp), "'another'", E.EXAM_SCHEMA)
+
+
+def test_red_a_crash_is_said_of_its_file_and_the_others_are_asked():
+    lower = importlib.import_module(
+        "bcir.frontends.asn1.lower"
+    )  # the package has a function of that name
+    whole, crashed = lower.lower_modules, []
+
+    def once(nodes):
+        if not crashed:
+            crashed.append(1)
+            raise ValueError("no refusal")
+        return whole(nodes)
+
+    lower.lower_modules = once
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            _files(tmp, {f"{k}-OK.asn1": _module("A ::= INTEGER") for k in range(2)})
+            assert E.sit(tmp)["refused"] == {"0-OK.asn1": "crash: ValueError: no refusal"}
+    finally:
+        lower.lower_modules = whole
+
+
+def test_an_exam_is_held_to_its_record():
+    """Another verdict, another reason, a verdict apart from asn1c's that has no clause and a clause where there is none to
+    be decided are each a finding; so are other files, of which nothing else is said."""
+    sat = {
+        "files": 4,
+        "sha256": "5a",
+        "refused": {"a-SE": "one", "b-OK": "two"},
+        "apart": ["b-OK", "c-SE"],
+    }
+    record = E.recorded(
+        sat, {"schema": E.EXAM_SCHEMA, "about": "it", "apart": {"b-OK": "x", "d": "y"}}
+    )
+    assert record == {
+        "schema": E.EXAM_SCHEMA,
+        "about": "it",
+        **sat,
+        "apart": {"b-OK": "x", "c-SE": ""},
+    }
+    unsaid = "c-SE: no clause against asn1c's verdict, which is another"
+    assert E.exam_problems(sat, record) == [unsaid]
+    whole = {**record, "apart": {"b-OK": "x", "c-SE": "z"}}
+    assert E.exam_problems(sat, whole) == []
+    for change, said in (
+        ({"refused": {"a-SE": "one"}}, ["b-OK: two (the record: read)"]),
+        ({"refused": {**sat["refused"], "d-SE": "three"}}, ["d-SE: read (the record: three)"]),
+        ({"refused": {"a-SE": "one", "b-OK": "2"}}, ["b-OK: two (the record: 2)"]),
+        ({"apart": {"b-OK": "x"}}, [unsaid]),
+        (
+            {"apart": {**whole["apart"], "a-SE": "w"}},
+            ["a-SE: a clause against asn1c's verdict, which is the same"],
+        ),
+        (
+            {"sha256": "5b", "refused": {}},
+            ["the 4 files are not the 4 that the record is made of"],
+        ),
+    ):
+        assert E.exam_problems(sat, {**whole, **change}) == said, change
+
+
+def test_the_tool_sits_the_exam_and_makes_its_record_again():
+    """With `--update` the record is made again, but no clause is: the exam fails until each verdict that is not asn1c's
+    has its own, which the next update keeps."""
+    from bcir.tests import test_asn1_3gpp
+
+    tool = test_asn1_3gpp._tool()
+    if tool is None:
+        return  # an installed wheel carries no tools
+
+    def ran(*options: str) -> tuple[int, list[str]]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = tool.main(["--exam", files, "--root", root, *options])
+        return code, out.getvalue().splitlines()
+
+    with tempfile.TemporaryDirectory() as files, tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, E.EXAM)
+        _files(files, {"a-OK.asn1": _module("A ::= B"), "b-SE.asn1": _module("A ::= B")})
+        empty = {"files": 0, "sha256": "", "refused": {}, "apart": {}}
+        tool._write_json(path, {"schema": E.EXAM_SCHEMA, "about": "it", **empty})
+        other = "FAIL the 2 files are not the 0 that the record is made of"
+        assert ran() == (1, [other])
+        unsaid = "FAIL a-OK.asn1: no clause against asn1c's verdict, which is another"
+        assert ran("--update") == (1, ["wrote EXAM.json: 2 files, 2 of them refused", unsaid])
+        assert ran() == (1, [unsaid])
+        record = E.load_exam(root)
+        assert record["about"] == "it" and list(record["apart"]) == ["a-OK.asn1"]
+        record["apart"]["a-OK.asn1"] = "B is assigned nowhere"
+        tool._write_json(path, record)
+        holds = "asn1c's exam: holds (2 files, 2 refused; 1 verdicts are not asn1c's, each with its clause)"
+        assert ran() == (0, [holds])
+        assert ran("--update") == (0, ["wrote EXAM.json: 2 files, 2 of them refused", holds])
+        assert E.load_exam(root) == record
+
+
+def test_the_exams_record_has_a_clause_for_each_verdict_that_is_not_asn1cs():
+    record = E.load_exam()
+    refused, apart = record["refused"], record["apart"]
+    assert list(refused) == sorted(refused) and list(apart) == sorted(apart)
+    assert re.fullmatch(r"[0-9a-f]{64}", record["sha256"], re.ASCII)
+    assert {name for name in refused if E.is_to_be_read(name)} <= set(apart)
+    for name, why in apart.items():
+        assert (name in refused) == E.is_to_be_read(name), name
+        assert re.search(r"\(X\.6\d\d (Annex )?[A-Z0-9][^)]*\)", why, re.ASCII), (name, why)
+    for name, said in refused.items():
+        assert said and not said.startswith("crash") and name not in said, (name, said)
+    assert len(refused) > 50 and len(apart) - len(set(refused) & set(apart)) >= 1  # not vacuously
+
+
+def test_ci_sits_the_exam_over_the_checkout_that_asn1c_is_built_from():
+    """The job that fetches asn1c at its pin is the one that has its tests (L2), and there they are asked after."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    workflow = os.path.join(root, ".github", "workflows", "ci.yml")
+    if not os.path.isfile(workflow):
+        return  # an installed wheel carries no workflow
+    with open(workflow, encoding="utf-8") as fh:
+        jobs = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", fh.read())
+    asked = "run: python3 tools/asn1/corpus.py --exam build/compare/src/asn1c/tests/tests-asn1c-compiler\n"
+    (job,) = [j for j in jobs if "corpus.py --exam" in j]
+    assert job.startswith("compare-harness:") and asked in job
+    assert job.index("--work build/compare --fetch --build --require-comparators") < job.index(
+        asked
+    )

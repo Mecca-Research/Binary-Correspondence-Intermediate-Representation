@@ -1777,6 +1777,10 @@ jobs:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
         run: build/compare-venv/bin/python tools/compare/compare.py --work build/compare --fetch --build --require-comparators
 
+      - name: asn1c's own compiler tests, asked of BCIR's front end (IF-1)
+        # Each verdict and each reason is the recorded one, and one that asn1c's authors do not share has its clause.
+        run: python3 tools/asn1/corpus.py --exam build/compare/src/asn1c/tests/tests-asn1c-compiler
+
       - name: Every codec on every dataset, the same work, timed in pairs beside an A/A control
         run: >-
           build/compare-venv/bin/python tools/compare/compare.py --work build/compare --run --require-comparators
