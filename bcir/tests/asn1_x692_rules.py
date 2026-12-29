@@ -779,6 +779,9 @@ SYNTAX = (
     Text("22.1.2.1", on("#CONCATENATION", "REPLACE ALL COMPONENTS WITH #Box ENCODING-SPACE", _BOX)),
     Text("22.1.2.1", on("#CONCATENATION", "REPLACE OPTIONALS WITH #Box ENCODED BY led INSERT AT HEAD #Head ENCODING-SPACE", _BOX)),
     Text("22.1.2.1", on("#CONCATENATION", "REPLACE WITH #Box ENCODING-SPACE", _BOX), "REPLACE says one thing that it replaces"),
+    Text("22.1.2.1", on("#CONCATENATION", "REPLACE COMPONENT ALL COMPONENTS WITH #Box ENCODING-SPACE", _BOX),
+         "REPLACE says one thing that it replaces"),
+    Text("22.1.2.1", times("REPLACE COMPONENT ALL COMPONENTS WITH #Box REPETITION-SPACE", _BOX), "REPLACE says one thing that it replaces"),
     Text("22.1.2.1", on("#CONCATENATION", "REPLACE OPTIONALS NON-OPTIONALS WITH #Box ENCODING-SPACE", _BOX),
          "REPLACE says one thing that it replaces"),
     Text("22.1.2.1", on("#BOOL", "REPLACE COMPONENT WITH #Box ENCODING-SPACE", _BOX), "'COMPONENT' stands where WITH is needed"),
@@ -877,6 +880,8 @@ SYNTAX = (
                            "ENCODER-TRANSFORMS { { INT-TO-INT increment:1 } }"), "INT-TO-INT"),
     Text("22.7.2.5", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-used USING f DECODER-TRANSFORMS {{ {{ BOOL-TO-BOOL }} }}")),
     Text("22.7.2.9", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY pattern HANDLE \"Last\""), "pattern takes no HANDLE"),
+    *(Text("22.7.2.9", times(f"REPETITION-SPACE {size} DETERMINED BY not-needed HANDLE \"Last\""), "has a HANDLE only where it varies")
+      for size in ("", "SIZE self-delimiting-values", "SIZE 2 MULTIPLE OF repetitions")),
     Text("22.7.2.11", times("REPETITION-SPACE PATTERN bits:'0'B"), "only a repetition that a pattern ends has a PATTERN"),
     Text("22.7.2.11", times(f"REPETITION-SPACE {_VARIES} USING f PATTERN bits:'0'B"),
          "only a repetition that a pattern ends has a PATTERN"),
@@ -894,6 +899,8 @@ SYNTAX = (
     Text("22.10.2", on("#CONCATENATION", f"ENCODING-SPACE {_VARIES} MULTIPLE OF octet USING f CONCATENATION ORDER tag ALIGNMENT none")),
     Text("22.4.2", on("#CONCATENATION", "ENCODING-SPACE MULTIPLE OF octet"), "'MULTIPLE' stands after the definition"),
     Text("22.10.2", on("#CONCATENATION", "ENCODING-SPACE CONCATENATION ORDER random HANDLE \"Kind\"")),
+    *(Text("22.10.2", on("#CONCATENATION", f"ENCODING-SPACE {_VARIES} {end} CONCATENATION ORDER random HANDLE \"Kind\""))
+      for end in ("USING f", "DETERMINED BY field-to-be-used USING f", "DETERMINED BY container USING OUTER")),
     Text("23.5.2.3", on("#CONCATENATION", "ENCODING-SPACE SIZE 8"), "the space of a concatenation is self-delimiting-values or"),
     Text("23.5.2.3", on("#CONCATENATION", "ENCODING-SPACE SIZE fixed-to-max"), "the space of a concatenation is self-delimiting-values or"),
     # 22.11 with 23.2 and 23.9: contents
@@ -935,6 +942,15 @@ SYNTAX = (
          "no bitstring whose end can be told"),
     Text("23.9.3.5", on("#OCTETS", "TRANSFORMS { { BITS-TO-BITS SOURCE-LIST { '00'H, 'FF'H } RESULT-LIST { '0'B, '1'B } } } "
                         "REPETITION-ENCODING { REPETITION-SPACE }")),
+    # 24.18.5: bits that are put together do not tell their end, also where they are always as many
+    *(Text(clause, on(cls, f"TRANSFORMS {{ {first} {{ BITS-TO-COMPOSITE-BITS UNIT nibble }}, {{ COMPOSITE-BITS-TO-BITS }} }} "
+                           "REPETITION-ENCODING { REPETITION-SPACE }"), "no bitstring whose end can be told")
+      for clause, cls, first in (("23.2.3.5", "#BITS", "{ BIT-TO-BITS ZERO-PATTERN bits:'0000'B ONE-PATTERN bits:'1111'B },"),
+                                 ("23.4.3.5", "#CHARS", "{ CHAR-TO-BITS AS iso10646 SIZE 8 },"), ("23.9.3.5", "#OCTETS", ""))),
+    Text("23.9.3.5", on("#OCTETS", "TRANSFORMS { { BITS-TO-COMPOSITE-BITS UNIT nibble } } REPETITION-ENCODING { REPETITION-SPACE }"),
+         "the transforms give a composite of bitstrings"),
+    Text("23.9.3.5", on("#OCTETS", "TRANSFORMS { { BITS-TO-COMPOSITE-BITS UNIT nibble }, { COMPOSITE-BITS-TO-BITS }, { BITS-TO-BITS "
+                        "SOURCE-LIST { '00'H, 'FF'H } RESULT-LIST { '0'B, '1'B } } } REPETITION-ENCODING { REPETITION-SPACE }")),
     Text("17.8", on("#CHARS", "TRANSFORMS { t } REPETITION-ENCODING { REPETITION-SPACE }",
                     "t #TRANSFORM ::= NON-ECN-BEGIN { 2 1 9 } case NON-ECN-END"), "Yard.t is defined outside ECN"),
     # 23.3: booleans
@@ -962,6 +978,10 @@ SYNTAX = (
       for unit, one, other, refused in (
           ("bit", "'1'B", "'10'B", None), ("2", "'10'B", "'1000'B", None), ("2", "'1'B", "'10'B", "the patterns do not tell"),
           ("2", "'10'B", "'1'B", "the patterns do not tell"), ("nibble", "'1'B", "'10'B", "the patterns do not tell"))),
+    Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE encoder-option-with-determinant USING f TRUE-PATTERN bits:'1'B FALSE-PATTERN "
+                        "bits:'10'B VALUE-PADDING JUSTIFIED left:0 UNUSED BITS DETERMINED BY not-needed"), "the patterns do not tell"),
+    Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE encoder-option-with-determinant USING f TRUE-PATTERN bits:'11'B FALSE-PATTERN "
+                        "bits:'10'B VALUE-PADDING JUSTIFIED left:0 UNUSED BITS DETERMINED BY not-needed")),
     # 23.6 and 23.7: integers
     Text("23.6.2.2", on("#INT", "ENCODINGS { { IF bounded-with-negatives ENCODING-SPACE SIZE fixed-to-max }, { ENCODING-SPACE SIZE 64 } }")),
     Text("23.6.2.3", on("#INT", "ENCODINGS { { ELSE ENCODING-SPACE SIZE 64 }, { ENCODING-SPACE SIZE 32 } }"),

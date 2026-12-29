@@ -278,7 +278,7 @@ _HANDLE = "[EXHIBITS HANDLE handle:text AT positions:positions [AS values:values
 _TURN = "[BIT-REVERSAL reversal:no-reversal|reverse-bits-in-units|reverse-half-units|reverse-bits-in-half-units]"
 _SWAP = "[REPLACE replace! [STRUCTURE structure!] {} WITH swap:cls [ENCODED BY swap-by:obj {}]{}]"
 _ONLY = _SWAP.format("", "", "")
-_COMPONENTS = "[COMPONENT components!] [ALL COMPONENTS components!]"
+_COMPONENTS = "[COMPONENT components! component!] [ALL COMPONENTS components! all!]"
 _HEAD = "[INSERT AT HEAD head:cls]"
 _FULL = _SWAP.format(
     f"{_COMPONENTS} [OPTIONALS optionals!] [NON-OPTIONALS others!]",
@@ -321,7 +321,7 @@ SYNTAX = {
     "characterstring": _STRING,
     "boolean": f"{_SPACED} [TRUE-PATTERN true:whole] [FALSE-PATTERN false:whole] {_PADS} {_HANDLE} {_TURN}",
     "concatenation": f"""{_FULL} {_ALIGN} ENCODING-SPACE space! {_SPACE}
-        [CONCATENATION [ORDER order:textual|tag|random] [ALIGNMENT alignment:none|aligned] [HANDLE by-handle:text]]
+        [CONCATENATION [ORDER order:textual|tag|random] [ALIGNMENT alignment:none|aligned] [HANDLE order-handle:text]]
         {_PADS} {_HANDLE} {_TURN}""",
     "integer": _LIST.format("ENCODING", "choice"),
     "#CONDITIONAL-INT": f"""{_IF} {_SPACED} [TRANSFORMS transforms:transforms]
@@ -905,6 +905,8 @@ class _Reader:
             raise self.fail(
                 f"{what} is DETERMINED BY {got['by']} only where it varies (X.692 21.3.3 to 21.3.6, 21.7)"
             )
+        elif "by-handle" in got:
+            raise self.fail(f"{what} has a HANDLE only where it varies (X.692 22.7.2.9)")
         if "stop" in got and (determinant is None or determinant.by != PATTERN):
             raise self.fail("only a repetition that a pattern ends has a PATTERN (X.692 22.7.2.11)")
         if got.get("stop", Pattern()).bits is None:  # nor could a decoder know it
@@ -982,7 +984,7 @@ class _Reader:
         """22.1.2: what a replacement names."""
         got, last = self.got, "2" if second else ""
         words = [w for w in ("structure", "components", "optionals", "others") if w in got]
-        if len(words) != 1:
+        if len(words) != 1 or ("component" in got and "all" in got):
             raise self.fail("REPLACE says one thing that it replaces before WITH (X.692 22.1.2.1)")
         what = "optionals" if second else words[0]
         structure = self.definition(got["swap" + last])
@@ -1200,7 +1202,7 @@ def _boolean(r: _Reader, d: Defined) -> Defined:
         raise r.fail("one of the two patterns begins the other one (X.692 23.3.2.5)")
     if d.pads is not None and d.pads.unused.by == NOT_NEEDED:
         unit = d.space.unit
-        exact = d.space.varies and not (true.size % unit or false.size % unit)
+        exact = d.space.size == VARIABLE and not (true.size % unit or false.size % unit)
         if not (exact or _apart(true, false, not d.pads.left)):
             raise r.fail(
                 "the unused bits have to be told: the patterns do not tell how many there are (X.692 23.3.2.6)"
@@ -1237,7 +1239,7 @@ def _concatenation(r: _Reader, d: Defined) -> Defined:
     order = Order(
         got.get("order", "textual"),
         got.get("alignment", "aligned") == "aligned",
-        got.get("by-handle", "default-handle"),
+        got.get("order-handle", "default-handle"),
     )
     return replace(d, order=order)
 

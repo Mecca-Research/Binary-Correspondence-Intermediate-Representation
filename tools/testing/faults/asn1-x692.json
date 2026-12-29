@@ -2766,8 +2766,8 @@
    "label": "XE-858 the patterns of a boolean in a space of whole units though their sizes are none (X.692 23.3.2.6)",
    "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
    "path": "bcir/asn1/ecn_defined.py",
-   "old": "exact = d.space.varies and not (true.size % unit or false.size % unit)",
-   "new": "exact = d.space.varies"
+   "old": "        exact = d.space.size == VARIABLE and not (true.size % unit or false.size % unit)\n",
+   "new": "        exact = d.space.size == VARIABLE\n"
   },
   {
    "label": "XE-859 a pattern for TRUE of no whole number of units taken to tell the unused bits (X.692 23.3.2.6)",
@@ -2866,6 +2866,48 @@
    "path": "bcir/asn1/ecn_defined.py",
    "old": "if isinstance(held, Obj) and held.tree is None:",
    "new": "if isinstance(held, Obj):"
+  },
+  {
+   "label": "XE-997 the unused bits of an encoder's option not told, since the patterns are whole units (23.3.2.6 a)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        exact = d.space.size == VARIABLE and not (true.size % unit or false.size % unit)\n",
+   "new": "        exact = d.space.varies and not (true.size % unit or false.size % unit)\n"
+  },
+  {
+   "label": "XE-998 two phrases that say what is replaced (22.1.2.1)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        if len(words) != 1 or (\"component\" in got and \"all\" in got):\n",
+   "new": "        if len(words) != 1:\n"
+  },
+  {
+   "label": "XE-999 a HANDLE where the space of a repetition does not vary (22.7.2.9)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        elif \"by-handle\" in got:\n",
+   "new": "        elif False:\n"
+  },
+  {
+   "label": "XE-1000 the HANDLE of a random order where another thing tells the end of its space (22.10.1.2)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "[HANDLE order-handle:text]",
+   "new": "[HANDLE by-handle:text]"
+  },
+  {
+   "label": "XE-1101 bits that are put together end the transforms of a string's elements (24.18.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if self.many or self.joined:\n",
+   "new": "        if self.many:\n"
+  },
+  {
+   "label": "XE-1109 several bitstrings end the transforms of a string's elements (23.2.3.5, 23.4.3.5, 23.9.3.5)",
+   "expects": "test_each_rule_of_defined_syntax_gives_its_verdict",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        if self.many or self.joined:\n",
+   "new": "        if self.joined:\n"
   }
  ]
 }

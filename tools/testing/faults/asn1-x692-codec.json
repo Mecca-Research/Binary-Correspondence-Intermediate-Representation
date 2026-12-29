@@ -18,7 +18,8 @@
   "bcir.tests.test_asn1_x692_bits:test_what_a_plan_says_of_sizes_is_what_the_encodings_have",
   "bcir.tests.test_asn1_x692_bits:test_what_a_pointer_can_say_is_looked_for_once",
   "bcir.tests.test_asn1_x692_bits:test_an_encoder_checks_what_it_wrote_by_its_own_side",
-  "bcir.tests.test_asn1_x692_bits:test_what_a_plan_says_of_the_sizes_of_pers_constructors"
+  "bcir.tests.test_asn1_x692_bits:test_what_a_plan_says_of_the_sizes_of_pers_constructors",
+  "bcir.tests.test_asn1_x692_bits:test_what_is_no_value_is_refused_whatever_it_is"
  ],
  "faults": [
   {
@@ -872,8 +873,8 @@
    "label": "XE-504 bits behind what a string contains (25.3.5)",
    "expects": "test_bits_that_are_no_encoding_are_refused",
    "path": "bcir/asn1/ecn_codec.py",
-   "old": "            if used < len(bits) and self.whole.outer.added != \"silently-ignore\":\n                raise EcnError(\n                    f\"{self.name}: {len(bits) - used} bits stand behind what it contains",
-   "new": "            if False:\n                raise EcnError(\n                    f\"{self.name}: {len(bits) - used} bits stand behind what it contains"
+   "old": "            if used < len(bits) and self.whole.outer.added not in _PASSED_OVER:\n",
+   "new": "            if False:\n"
   },
   {
    "label": "XE-505 two objects that tell one type, and the first one's encoding taken (13.2.10.2)",
@@ -1558,7 +1559,7 @@
    "label": "XE-605 a value that the table does not have, taken as it is (19.2.6)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_mappings.py",
-   "old": "            raise EcnError(f\"{value_shown(value)} is mapped {how} nothing (X.692 19.2.6)\")\n",
+   "old": "            raise EcnError(f\"{value_shown(value)} is mapped {how} nothing (X.692 19.2.6)\") from None\n",
    "new": "            return value\n"
   },
   {
@@ -3175,8 +3176,8 @@
    "label": "XE-955 a replaced element takes any number (22.3.3.2)",
    "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
    "path": "bcir/asn1/ecn_codec.py",
-   "old": "            op = next(member.op for member in op.members if member.name == name)\n        op.takes(value)\n",
-   "new": "            op = next(member.op for member in op.members if member.name == name)\n"
+   "old": "        self.op.takes(self._around(value))\n",
+   "new": "        pass\n"
   },
   {
    "label": "XE-956 options take any number (22.3.3.2)",
@@ -3464,6 +3465,153 @@
    "path": "bcir/asn1/constraints.py",
    "old": "        return ((constraint.type, constraint.reference, constraint.notation),)\n",
    "new": "        return ((constraint.type, constraint.reference, None),)\n"
+  },
+  {
+   "label": "XE-983 the handle of a random order set for the end of its space (22.10.1.2)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        got.get(\"order-handle\", \"default-handle\"),\n",
+   "new": "        got.get(\"by-handle\", \"default-handle\"),\n"
+  },
+  {
+   "label": "XE-984 bits behind the contents of a string refused where the application is to hear of them (25.3.5 b)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "_PASSED_OVER = (\"silently-ignore\", \"signal-application\")\n",
+   "new": "_PASSED_OVER = (\"silently-ignore\",)\n"
+  },
+  {
+   "label": "XE-986 zero as a positive-int without a bit (23.7.3.8, 23.7.3.9, 24.8.11)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_transforms.py",
+   "old": "        return f\"{value:b}\"\n",
+   "new": "        return f\"{value:b}\" if value else \"\"\n"
+  },
+  {
+   "label": "XE-987 a value of a mapped field that the source does not have, written (17.4.7, 19.3.13)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "    def there(self, value):\n        if self.held is not None:\n            self.held.hold(value)\n",
+   "new": "    def there(self, value):\n"
+  },
+  {
+   "label": "XE-988 a value of a mapped field that the source does not have, read (17.4.7, 19.3.13)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "        if self.held is not None:\n            self.held.hold(out)\n        return out\n",
+   "new": "        return out\n"
+  },
+  {
+   "label": "XE-989 what is within a mapped field not held to the source (17.4.7, 19.3.13)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "        pairs = () if same_class(one, other) else zip(mine.parts, own.parts)\n",
+   "new": "        pairs = ()\n"
+  },
+  {
+   "label": "XE-990 the characters of a mapped field not held to the source (17.4.7, 19.3.13)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "        if self.category == \"characterstring\":\n            letters",
+   "new": "        if False:\n            letters"
+  },
+  {
+   "label": "XE-991 the numbers of a mapped enumeration not held to the source (17.4.7, 19.3.13)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "        self.all = self.category, self.numbers or (self.low, self.high)\n",
+   "new": "        self.all = self.category, (self.low, self.high)\n"
+  },
+  {
+   "label": "XE-992 the size of a mapped list not held to the source (17.4.7, 19.3.13)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "    \"repetition\": ((list, tuple), len),\n",
+   "new": ""
+  },
+  {
+   "label": "XE-993 a refusal that does not name the field of its value",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "                raise EcnError(f\"{name}: {error}\" if name else str(error)) from None\n",
+   "new": "                raise EcnError(str(error)) from None\n"
+  },
+  {
+   "label": "XE-994 a value that is no key of a table of listed ones ends in another error (19.2.6)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "        except (KeyError, TypeError):  # no table has a tuple with a list in it\n",
+   "new": "        except KeyError:\n"
+  },
+  {
+   "label": "XE-995 a name that is no key of the table of alternatives ends in another error (19.5.6)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "        pair = isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str)\n",
+   "new": "        pair = isinstance(value, tuple) and len(value) == 2\n"
+  },
+  {
+   "label": "XE-985 a name that is no key of the table of a mapped field's alternatives ends in another error",
+   "expects": "test_what_is_no_value_is_refused_whatever_it_is",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "                given = {name: inner} if isinstance(name, str) else {}\n",
+   "new": "                given = {name: inner}\n"
+  },
+  {
+   "label": "XE-1102 the bits that a number has aside forgotten where a field is asked what it can say (22.8.2.1)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        self._fitting(len(to_bits(self._sent(value), self.signed)) + self.more)\n",
+   "new": "        self._fitting(len(to_bits(self._sent(value), self.signed)))\n"
+  },
+  {
+   "label": "XE-1103 the pointer of the object behind the options of an encoder not set to zero (22.3.3.1)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        super().gone(run)\n        for member in self.members:\n            member.op.gone(run)\n",
+   "new": "        for member in self.members:\n            member.op.gone(run)\n"
+  },
+  {
+   "label": "XE-1104 the parts of such a structure not asked what they can say (22.3.3.2)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                member.op.takes(value[member.name])\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-1105 a handle that the object for encoders lacks (17.6.5)",
+   "expects": "test_a_specification_that_no_value_could_be_encoded_by_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if one is None or other is None:\n",
+   "new": "        if other is None:\n"
+  },
+  {
+   "label": "XE-1106 the bounds of a class forgotten where a field is asked what it can say (22.3.3.2)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "            self._written(value, 0)\n            self._hold(value)\n",
+   "new": "            self._written(value, 0)\n"
+  },
+  {
+   "label": "XE-1107 an element at a place that is no whole number of the units of its pointer (22.3.3.1)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        step *= units\n",
+   "new": ""
+  },
+  {
+   "label": "XE-1108 a number for a field of another class where it cannot say what it is told",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if told.category == \"integer\" and _untaken(spot.op, one) is None:\n",
+   "new": "        if _untaken(spot.op, one) is None:\n"
+  },
+  {
+   "label": "XE-996 a value that is no list gone through as one (17.4.7, 19.3.13)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_mappings.py",
+   "old": "            items = require_items(self, value)\n            within",
+   "new": "            items = value\n            within"
   }
  ]
 }

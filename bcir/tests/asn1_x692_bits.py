@@ -187,6 +187,12 @@ SCALARS = (
     Coded("22.4.3.4", after("#INT", "ENCODING { ENCODING-SPACE SIZE encoder-option-with-determinant MULTIPLE OF octet "
                                     "USING r ENCODING positive-int }"),
           (({"v": 7}, "001 00000111", {"n": 1, "v": 7}),), unread=(("000", "a number stands in no bits"),)),
+    # a number has one bit at least, zero too, which the table of 23.7.3.4 by itself has in none
+    Coded("23.7.3.8", number("#INT (0..0)", "IF bounded-without-negatives ENCODING-SPACE SIZE fixed-to-max ENCODING positive-int"),
+          ((0, "0"),), unread=(("10000000", "outside the bounds"),)),
+    Coded("23.7.3.9", after("#INT (0..255)", f"ENCODING {{ ENCODING-SPACE {_VARIES} USING r ENCODING positive-int }}"),
+          (({"v": 0}, "001 0", {"n": 1, "v": 0}), ({"v": 1}, "001 1", {"n": 1, "v": 1})),
+          unread=(("000 00000", "a number stands in no bits"),)),
     Coded("23.7.3.7", number("#INT (0..255)", f"{_BYTE} ENCODING positive-int VALUE-PADDING JUSTIFIED right:2 "
                                               f"POST-PADDING one {_FREE}"),
           ((5, "000101 11"), (63, "111111 11")), ((64, "9 bits do not fit into its space of 8"),)),
@@ -860,6 +866,16 @@ HANDLES = (
     Coded("22.10.4.4", dock(f"#Load ::= #CONCATENATION {{ a #A, b #B }} {_KINDS} mix #CONCATENATION ::= {{ "
                             "ENCODING-SPACE CONCATENATION ORDER random HANDLE \"kind\" }", "a | b | mix"),
           (({"a": 5, "b": 130}, "00000101 10000010"),), unread=(("00000101 11000010", "#Load.b: no handle tells it"),)),
+    # 22.10.1.2: the handle by which the components are told is no part of what tells the end of the space
+    Coded("22.10.1.2", dock(f"#Load ::= #CONCATENATION {{ a #A, b #B }} {_KINDS} mix #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} "
+                            f"DETERMINED BY container USING OUTER CONCATENATION ORDER random HANDLE \"kind\" }}", "a | b | mix"),
+          (({"a": 5, "b": 130}, "00000101 10000010"),), (({"a": 130, "b": 130}, "none of its values"),),
+          read=(("10000010 00000101", {"a": 5, "b": 130}),)),
+    Coded("22.10.1.2", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Both }} #Both ::= #CONCATENATION {{ a #A, b #B }} {_KINDS} "
+                            f"mix {{< REFERENCE:r >}} #CONCATENATION ::= {{ ENCODING-SPACE {_VARIES} MULTIPLE OF octet USING r CONCATENATION "
+                            f"ORDER random HANDLE \"kind\" }} both {{< REFERENCE:r >}} #Both ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH mix "
+                            f"{{< r >}} }} WITH Dock }} load #Load ::= {{ ENCODE STRUCTURE {{ s both {{< n >}} }} WITH Dock }}", "load | a | b"),
+          (({"s": {"a": 5, "b": 130}}, "0010 00000101 10000010", {"n": 2, "s": {"a": 5, "b": 130}}),)),
     Coded("22.10.3.2", dock("#Load ::= #CONCATENATION { a [#TAG(5)] #INT (0..3), b [#TAG(2)] #INT (0..3) } t #TAG ::= { "
                             "ENCODING-SPACE SIZE 3 } line #CONCATENATION ::= { ENCODING-SPACE CONCATENATION ORDER tag }",
                             "t | line"), (({"a": 1, "b": 3}, "010 11 101 01"),)),
@@ -1215,7 +1231,9 @@ STRINGS = (
     Coded("23.9.4.2 a", text("#OCTETS", _FIXED, size="(SIZE (2))", first="VALUE-REVERSAL TRUE"),
           ((b"\x01\x02", "00000010 00000001"),)),
     Coded("23.9.4.2 c", text("#OCTETS", _FIXED, "{ BITS-TO-COMPOSITE-BITS }, { BIT-TO-BITS ZERO-PATTERN bits:'1'B ONE-PATTERN "
-                             "bits:'0'B }, { COMPOSITE-BITS-TO-BITS }", "(SIZE (1))"), ((b"\x0f", "11110000"),)),
+                             "bits:'0'B }, { COMPOSITE-BITS-TO-BITS }, { BITS-TO-BITS SOURCE-LIST { 'F0'H, '00'H } RESULT-LIST { "
+                             "'0'B, '10'B } }", "(SIZE (2))"),
+          ((b"\x0f\xff", "0 10"), (b"\xff\x0f", "10 0")), ((b"\x0f\x0e", "is not in the list"),)),
     Coded("22.7.3.6", text("#OCTETS", _ENDED + "container USING OUTER"), ((b"\x01\x02", "00000001 00000010"), (b"", ""))),
     Coded("23.9.3.5", text("#OCTETS", _ENDED + "container USING OUTER", "{ BITS-TO-BITS SOURCE-LIST { '0'B, 'FF'H } RESULT-LIST { "
                            "'0000'B, '1111'B } }"), ((b"\xff\xff", "1111 1111"),), ((b"\0", "is not in the list"),),
@@ -2084,6 +2102,15 @@ CONTENTS = (
           types=f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
     Coded("25.3.5", dock("o #OUTER ::= { ADDED BITS DECODING silently-ignore }", "o"), ((_HELD, "00000001 10110000", _HAS),),
           read=(("00000010 10110000 11111111", _HAS),), types=f"Load ::= OCTET STRING (CONTAINING Hold){_HOLD}"),
+    # a decoder goes on behind the string: what it gives has no place for the signal, and the next value is none of its own
+    Coded("25.3.5 b", dock("o #OUTER ::= { ADDED BITS DECODING signal-application }", "o"),
+          (({"v": _HELD, "w": True}, "00000001 10110000 1 0000000", {"v": _HAS, "w": True}),),
+          read=(("00000010 10110000 11111111 1 0000000", {"v": _HAS, "w": True}),),
+          types=f"Load ::= SEQUENCE {{ v OCTET STRING (CONTAINING Hold), w BOOLEAN }}{_HOLD}"),
+    *(Coded("25.3.5", dock(f"o #OUTER ::= {{ ADDED BITS DECODING {added} }}", "o"), (({"v": _HELD, "w": True}, "00000001 10110000 1 0000000",
+                                                                                      {"v": _HAS, "w": True}),),
+            unread=(("00000010 10110000 11111111 1 0000000", "8 bits stand behind what it contains"),),
+            types=f"Load ::= SEQUENCE {{ v OCTET STRING (CONTAINING Hold), w BOOLEAN }}{_HOLD}") for added in ("hard-error", "next-value")),
     # 21.3: OUTER is the end of what the string contains, and not that of the message
     Coded("22.7.2.8", dock(f"{_TWO} all #SEQUENCE-OF ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE SIZE variable-with-determinant "
                            "DETERMINED BY container USING OUTER } }", "two | all"),
@@ -2597,6 +2624,8 @@ def said(transforms: str) -> str:
 #: The classes of a field that has no value under 2, and an encoding of it in four bits.
 _FROM_2 = f"#Num ::= #INT (2..9) num #Num ::= {{ ENCODING {{ {_FOUR} }} }}"
 _IN_NIBBLES = "START-POINTER r MULTIPLE OF nibble"
+#: The transforms of a pointer that say 12 for nine units, and 1 for ten.
+_NOT_9 = said("{ INT-TO-INT mapping:{ { source { 9 }, result 12 }, { source { 10 }, result 1 } } }")
 
 #: The class #Box, in whose space a second number is at an octet, and its object, whose constructor has `long`.
 _AT_AN_OCTET = (
@@ -2670,8 +2699,12 @@ POINTERS = (
         ("ALIGNED TO ANY nibble START-POINTER r", "divide:8", "0001 0001 1001", 1), (_IN_NIBBLES, "decrement:2", "0000 0001 1001", 0),
         (f"ALIGNED TO ANY nibble {_IN_NIBBLES}", "decrement:3", "0000 0001 0000 1001", 0),
     )),
-    far("n #INT (0..15), a #INT (0..7)", {"a": 1}, f"ALIGNED TO ANY 6 START-POINTER r MULTIPLE OF 4 {said('{ INT-TO-INT decrement:20 }')}",
-        "0001 001 " + "0" * 77 + " 1001", {"n": 1}),
+    far("n #INT (0..15), a #INT (0..7)", {"a": 1}, f"ALIGNED TO ANY 6 START-POINTER r MULTIPLE OF 4 {said('{ INT-TO-INT decrement:19 }')}",
+        "0010 001 " + "0" * 77 + " 1001", {"n": 2}),
+    far("n #Num, a #INT (0..4294967295)", {"a": 1}, f"ALIGNED TO ANY nibble {_IN_NIBBLES} {_NOT_9}", f"001 0 {1:032b} 0000 1001", {"n": 1},
+        f"#Num ::= #INT (0..15) num #Num ::= {{ ENCODING {{ {_FOUR} VALUE-PADDING JUSTIFIED right:1 {_FREE} }} }} | n num, "),
+    *(far("n #BOOL, a #INT (0..127)", {"a": 1}, f"{_IN_NIBBLES} {said('{ INT-TO-BOOL TRUE-IS { 2 } FALSE-IS { 3 } }')}", "1 0000001 1001", {"n": True}, field)
+      for field in ("", "flag #BOOL ::= { ENCODING-SPACE SIZE 1 } | n flag, ")),
     # whatever encodes the field
     *(far(f"n {tag}#Num, a #INT (0..{high})", {"a": 1}, _IN_NIBBLES, bits, {"n": n}, f"{text} | n {by}, ") for tag, high, bits, n, text, by in (
         ("", 31, "000 00001 1001", 2, _FROM_2, "USE-SET"), ("", 15, "0010 0001 1001", 2, _FROM_2, "num"),
@@ -2680,6 +2713,18 @@ POINTERS = (
         ("", 15, "0000 0001 1001", 2, f"#Num ::= #INT (2..9) #Less ::= #INT (0..7) less #Less ::= {{ ENCODING {{ {_FOUR} }} }} num #Num ::= {{ USE #Less "
                                       "MAPPING TRANSFORMS { { INT-TO-INT decrement:2 } } WITH less }", "num"),
         ("", 7, "10 000 001 1001", 2, f"#Num ::= #INT (2..9) {_SWAPS.partition('marked-by')[0]} num #Num ::= {{ ENCODING {{ {_MARKED} }} }}", "num"),
+        ("", 7, "10 000 001 1001", 2, f"#Num ::= #INT (2..9) {_SWAPS.partition('marked-by')[0]} two {{< #E >}} #Marked {{< #E >}} ::= {{ ENCODE-DECODE marked "
+                                      f"{{< #E >}} DECODE AS IF marked {{< #E >}} }} num #Num ::= {{ ENCODING {{ {_MARKED.replace('BY marked', 'BY two')} }} }}", "num"),
+        ("", 15, "0111 001 0 0001 1001", 3, "#Num ::= #INT (2..9) #Marked {< #E >} ::= #CONCATENATION { in #CONCATENATION { size #INT (0..15), held #E }, end #PAD } "
+                                            "end {< REFERENCE:r >} #PAD ::= { START-POINTER r ENCODING-SPACE SIZE 1 PAD-PATTERN bits:'0'B } marked {< #E >} #Marked {< #E "
+                                            ">} ::= { ENCODE STRUCTURE { end end {< in.size >} } WITH PER-BASIC-UNALIGNED } num #Num ::= { ENCODING { "
+                                            f"{_MARKED} }} }}", "num"),
+        *(("", high, bits, 2, "#Num ::= #INT (2..9) #Marked {< #E >} ::= #CONCATENATION { held #E } #Other ::= " f"{other} marked {{< #E >}} #Marked {{< #E >}} ::= {{ "
+           f"USE #Other MAPPING {by} WITH Pads }} num #Num ::= {{ ENCODING {{ {_MARKED} }} }} x #PAD ::= {{ ENCODING-SPACE SIZE 1 PAD-PATTERN bits:'1'B }} Pads "
+           "#ENCODINGS ::= { x } COMPLETED BY PER-BASIC-UNALIGNED", "num")
+          for high, bits, other, by in ((7, "1 0010 001 1001", "#CONCATENATION { x #PAD, held #INT (0..15) }", "FIELDS"),
+                                        (31, "000 00001 1001", "#INT (0..7)", "ORDERED VALUES"))),
+        ("", 15, "00000010 00000001 00000111 0001 1001", 7, "#Num ::= #INTEGER (2..9) num #Num ::= { ENCODE WITH DER }", "num"),
         ("", 31, "010 00001 1001", 2, f"#Num ::= #INT (2..9) {_FORMS} num #Num ::= {{ OPTIONS {{ small, wide }} WITH how }}", "num"),
     )),
     far("n #Num, a #INT (0..67108863)", {"a": 1}, _NIBBLES, f"1 01000 {1:026b} 1001", {"n": 8}, f"#Num ::= #INT (2..9) {_FORMS} num #Num ::= {{ OPTIONS {{ small, "
@@ -2738,6 +2783,10 @@ POINTERS = (
     # the options of an encoder
     Coded("17.7.3", may_lead(f"#Item ::= #INT (0..31) {behind(_NIBBLES)} item {{< REFERENCE:r >}} #Item ::= {{ OPTIONS {{ small {{< r >}}, wide {{< r >}} }} WITH "
                              "how }"),
+          (({"v": 2}, "00000011 1 111 010", {"n": 3, "p": True, "v": 2}), ({"v": 9}, "00000011 1 111 101001", {"n": 3, "p": True, "v": 9}),
+           ({}, "00000000 0", {"n": 0, "p": False})), unread=(("00000111 0 0000000", _NOWHERE),)),
+    Coded("17.7.3", may_lead(f"#Item ::= #INT (0..31) {_FORMS.replace('how #ALTERNATIVES ::= {', f'how {{< REFERENCE:r >}} #ALTERNATIVES ::= {{ {_NIBBLES}')} "
+                             "item {< REFERENCE:r >} #Item ::= { OPTIONS { small, wide } WITH how {< r >} }"),
           (({"v": 2}, "00000011 1 111 010", {"n": 3, "p": True, "v": 2}), ({"v": 9}, "00000011 1 111 101001", {"n": 3, "p": True, "v": 9}),
            ({}, "00000000 0", {"n": 0, "p": False})), unread=(("00000111 0 0000000", _NOWHERE),)),
     Coded("17.7.3", may_lead(f"#Item ::= #INT (0..31) {behind(_NIBBLES)} {_WIDER.replace('wide #INT', 'near #Item')} item {{< REFERENCE:r >}} #Item ::= {{ OPTIONS "
@@ -3028,6 +3077,9 @@ UNPLANNED = (
                          "Second } } First #ENCODINGS ::= { a } Second #ENCODINGS ::= { wide } wide #A ::= { ENCODING { ENCODING-SPACE "
                          "SIZE 16 ENCODING positive-int } } how #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle HANDLE \"kind\" }",
                          "either | b | how"), "#Load.a does not exhibit the handle 'kind'"),
+    Unplanned("17.6.5", dock(f"#Load ::= #ALTERNATIVES {{ a #A, b #B }} {_KINDS} either #A ::= {{ ENCODE-DECODE wide DECODE AS IF a }} wide #A ::= {{ ENCODING {{ "
+                             "ENCODING-SPACE SIZE 16 ENCODING positive-int } } how #ALTERNATIVES ::= { ALTERNATIVE DETERMINED BY handle HANDLE \"kind\" }",
+                             "either | b | how"), "#Load.a does not exhibit the handle 'kind'"),
     Unplanned("17.6.5", dock(f"#Load ::= #ALTERNATIVES {{ a #A, b #B }} {_KINDS} either #A ::= {{ ENCODE-DECODE a DECODE AS IF wide }} wide #A ::= {{ ENCODING {{ "
                              f"ENCODING-SPACE SIZE 16 ENCODING positive-int {_HANDLED} range:{{ low 0, high 2 }} }} }} how #ALTERNATIVES ::= {{ ALTERNATIVE "
                              "DETERMINED BY handle HANDLE \"kind\" }", "either | b | how"), "#Load.a does not exhibit the handle 'kind'"),

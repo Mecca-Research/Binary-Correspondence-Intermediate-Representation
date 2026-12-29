@@ -33,6 +33,12 @@ Readings, where the text leaves something open or says two things:
   whose padding, or whose handles, could be taken for something else reads what it wrote, and refuses a value that does
   not come back.
 * The end of a container is that of its value, without the padding of its space (22.4.4.3).
+* A number has one bit at least, zero as a positive-int too. By the table of 23.7.3.4 it would have none; but a space has
+  a positive number of units (23.7.3.8, 23.7.3.9), the encoding of the number is that of X.690 8.3 (23.7.3.5), and what
+  INT-TO-BITS makes of zero is a single bit (24.8.11). 23.15.3.2 says so of the numbers of tags alone.
+* What stands behind the contents of a string is passed over for `signal-application` as it is for `silently-ignore`
+  (25.3.5), and the value has no place for the signal. For `next-value` it is refused, since nobody can go on there. Of
+  a whole encoding `Codec.read` says how many bits it has.
 * Where the specification alone fixes how many bits a value has, a decoder knows where it ends: nothing has to tell how
   many bits of its space are unused (21.4.6, 22.8.4.1), where a space ends whose bits are turned over (22.12.4.1) or a
   container that something in it refers to (21.3.6), and what #OUTER adds behind it is no part of its space. No size is
@@ -106,6 +112,9 @@ from .schema import _plain as _without_resolved
 from .tags import Universal
 from .tlv import Asn1Error
 from .values import BitString, value_shown
+
+#: 25.3.5: the ADDED BITS DECODING with which a decoder goes on behind the contents of a string.
+_PASSED_OVER = ("silently-ignore", "signal-application")
 
 #: How often a value is gone over before its lengths count as ones that never settle. Each level of lengths whose own
 #: size depends on their value takes one time more.
@@ -1694,6 +1703,12 @@ class Concatenation(Around):
 
     # Writing.
 
+    def takes(self, value) -> None:
+        """That of its parts which have a value, as those of a structure in the place of a field do."""
+        for member in self.members:
+            if member.name in value:
+                member.op.takes(value[member.name])
+
     def _given(self, value) -> dict:
         """The components that are given, each with the type that others tell for it."""
         value = {} if value is MISSING else require_components(self, value)
@@ -2412,7 +2427,7 @@ class Containing(Wrapped, Op):
                 raise
             except Asn1Error as error:
                 raise EcnError(f"{self.name}: what it contains is damaged: {error}") from None
-            if used < len(bits) and self.whole.outer.added != "silently-ignore":
+            if used < len(bits) and self.whole.outer.added not in _PASSED_OVER:
                 raise EcnError(
                     f"{self.name}: {len(bits) - used} bits stand behind what it contains (X.692 25.3.5)"
                 )
@@ -2631,9 +2646,7 @@ class Held(Wrapped, Placed):
     def sized(self, parts: list[Sized]) -> Sized:
         return Sized() if self._moved else super().sized(parts)
 
-    def gone(self, run: _Run) -> None:
-        Placed.gone(self, run)
-        self.op.gone(run)
+    gone = Placed.gone
 
     def _put(self, run: Writer, value, at: int, way: Wanted, spot: Spot) -> str:
         return self.op.encode(run, value, at, way, spot)
@@ -2729,15 +2742,7 @@ class Replaced(Wrapped, Op):
         return self.op.same(self._around(given), self._around(read))
 
     def takes(self, value) -> None:
-        """What encodes the element within the structure."""
-        op = self.op
-        for name in self.names:
-            while not isinstance(op, Concatenation):
-                op = getattr(op, "op", None) or getattr(op, "opened", None)
-                if op is None:
-                    return
-            op = next(member.op for member in op.members if member.name == name)
-        op.takes(value)
+        self.op.takes(self._around(value))
 
     def shows(self) -> Shown | None:
         return self.op.shows()

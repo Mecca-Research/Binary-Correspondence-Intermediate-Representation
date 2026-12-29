@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import os
 import re
 
 from bcir.asn1 import ecn_codec, ecn_plan, ecn_spec, schema
@@ -20,6 +21,7 @@ from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_bits as rows
 from bcir.tests import asn1_x692_maps as maps
 
+_THOROUGH = os.environ.get("BCIR_THOROUGH") == "1"
 _TABLES = (
     rows.SCALARS,
     rows.PLACES,
@@ -197,6 +199,59 @@ def test_a_value_without_an_encoding_is_refused():
             for value, part in row.unwritten:
                 said = _refusal(_codec(row.text, row.types).bits, value)
                 assert part in said, (row.clause, row.text, value, said)
+
+
+#: Nothing that a class has for a value, and what a few have: some are no keys of a table, and some no pairs.
+_JUNK = (
+    [1],
+    {},
+    ([1], 2),
+    None,
+    1.5,
+    object(),
+    (2, [1]),
+    b"",
+    "\u00e9",
+    ("a",),
+    -1,
+    1 << 70,
+    Contained([1]),
+    [[]],
+    True,
+)
+_JUNK += ((), {1: 2}, (("a",), 2), ("a", [1]), NULL, "", b"\xff" * 3, {"a": [1]}, float("nan"))  # fmt: skip
+
+
+def _with_junk(value, junk):
+    """The value with `junk` in the place of it, and of each part of it."""
+    yield junk
+    if isinstance(value, dict):
+        parts = [(name, lambda new, name=name: {**value, name: new}) for name in value]
+    elif isinstance(value, list):
+        parts = [
+            (i, lambda new, i=i: value[:i] + [new] + value[i + 1 :]) for i in range(len(value))
+        ]
+    elif isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+        yield junk, value[1]
+        parts = [(1, lambda new: (value[0], new))]
+    else:
+        return
+    for at, made in parts:
+        for new in _with_junk(value[at], junk):
+            yield made(new)
+
+
+def test_what_is_no_value_is_refused_whatever_it_is():
+    """Another thing in the place of a value, or of a part of one, has an encoding or is refused: no other error comes."""
+    tried = 0
+    for table in _TABLES:
+        for row in table:
+            for value, *_ in row.bits[:1]:
+                for i in range(tried % 5, len(_JUNK), 1 if _THOROUGH else 5):
+                    for given in _with_junk(value, _JUNK[i]):
+                        _refusal(_codec(row.text, row.types).bits, given)
+                        tried += 1
+    assert tried > 5000, tried
 
 
 def test_bits_that_are_no_encoding_are_refused():
