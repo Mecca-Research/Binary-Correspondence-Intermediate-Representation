@@ -15,6 +15,7 @@ from slm import record_profile as rp, transfer as t
 from unicode import (
     bengali_notices,
     devanagari_notices,
+    gujarati_notices,
     gurmukhi_notices,
     hebrew_arabic_notices as notices,
     nko_notices,
@@ -30,6 +31,7 @@ THAANA_MANIFEST = "17e92345e692d8dea99ded2af7e4b34a7202fbb6ed4cc60b056e501b4bfaa
 NKO_MANIFEST = "eb9f905b67748209da5b6f653f4eb03e25de8b3917110340abbbd545e2080a88"
 DEVANAGARI_MANIFEST = "d34571f94562dcaffd95591664a77ee7341bad57c2b8398823aad880d29073ed"
 BENGALI_MANIFEST = "d12989a7d226e62dd2e928511ce59551c543ed9ada65d80f7c0e306f7341057d"
+GURMUKHI_MANIFEST = "e54d45eee21f9a390b9456906c1b14c82529162a651f210621fc506327f4b57c"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -71,6 +73,7 @@ def run(
     devanagari=False,
     bengali=False,
     gurmukhi=False,
+    gujarati=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -80,11 +83,14 @@ def run(
         (rp.DEVANAGARI, "Devanagari", "Deva", devanagari_notices.PANELS),
         (rp.BENGALI, "Bengali", "Beng", bengali_notices.PANELS),
         (rp.GURMUKHI, "Gurmukhi", "Guru", gurmukhi_notices.PANELS),
+        (rp.GUJARATI, "Gujarati", "Gujr", gujarati_notices.PANELS),
     )
     count = max(
         (
             i
-            for i, enabled in enumerate((syriac, thaana, nko, devanagari, bengali, gurmukhi), 1)
+            for i, enabled in enumerate(
+                (syriac, thaana, nko, devanagari, bengali, gurmukhi, gujarati), 1
+            )
             if enabled
         ),
         default=0,
@@ -112,6 +118,7 @@ def run(
         ("nko", "bcir-uc9-nko", NKO_MANIFEST, 7651),
         ("devanagari", "bcir-uc9-devanagari", DEVANAGARI_MANIFEST, 8280),
         ("bengali", "bcir-uc9-bengali", BENGALI_MANIFEST, 8909),
+        ("gurmukhi", "bcir-uc9-gurmukhi", GURMUKHI_MANIFEST, 9538),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -212,6 +219,9 @@ if __name__ == "__main__":
     profile.add_argument(
         "--gurmukhi", action="store_true", help="compare all twelve controls and add Gurmukhi"
     )
+    profile.add_argument(
+        "--gujarati", action="store_true", help="compare all thirteen controls and add Gujarati"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -223,4 +233,5 @@ if __name__ == "__main__":
         devanagari=args.devanagari,
         bengali=args.bengali,
         gurmukhi=args.gurmukhi,
+        gujarati=args.gujarati,
     )

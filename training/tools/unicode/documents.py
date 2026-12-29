@@ -44,7 +44,7 @@ ALIASES = {
 }
 WORD = {"ALetter", "Numeric", "Hebrew_Letter", "Katakana"}
 # Unrecognized non-ASCII words (including Han) must not silently disappear.
-SEPARATORS = ".,:;?!-+*/_()[]{}<>=|#%&@^~$`'\"\\—–…‘’“”·•«»、，。！？։჻،؛؟۔׃܀܁܂߸߹।॥৽੶"
+SEPARATORS = ".,:;?!-+*/_()[]{}<>=|#%&@^~$`'\"\\—–…‘’“”·•«»、，。！？։჻،؛؟۔׃܀܁܂߸߹।॥৽੶૰"
 # Split the original bytes. A hard line wrap stays inside a sentence. A
 # blank line or Markdown heading ends a passage even without punctuation.
 # Armenian, Georgian, Hebrew, Arabic, Syriac, NKo and Devanagari terminators

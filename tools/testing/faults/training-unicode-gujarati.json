@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "gujarati"
+  ],
+  "faults": [
+    {
+      "expects": "gujarati",
+      "label": "shift the Gujarati block ordinal",
+      "new": "(26,), GUJARATI_ADDITIONS",
+      "old": "(25,), GUJARATI_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "gujarati",
+      "label": "remove virama as a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Extend\") if point == 0xACD else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "gujarati",
+      "label": "split vowel I from its base",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(grapheme=\"Other\") if point == 0xABF else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "gujarati",
+      "label": "illegally compose JA with nukta as ZHA",
+      "new": "composite = 0xAF9 if (first, point) == (0xA9C, 0xABC) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    }
+  ]
+}

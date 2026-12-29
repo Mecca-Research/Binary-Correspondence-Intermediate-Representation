@@ -116,6 +116,14 @@ GURMUKHI = Repertoire(
     5611,
 )
 
+GUJARATI = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-v1",
+    "e9bf337888172a18e8f47062277a273485495c5bc7d24ba713ba88b1fc71a6b5",
+    "679112f860bdb3adc57df5506e506271524a91389ff2bad9edd1e3d9e3b8d20d",
+    "e0cd8f4b14cd6e6a86bf5e4f19bc83ce937a8062f260de829c7afd43ef3d698f",
+    5702,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -130,6 +138,7 @@ REPERTOIRES = (
     DEVANAGARI,
     BENGALI,
     GURMUKHI,
+    GUJARATI,
 )
 
 

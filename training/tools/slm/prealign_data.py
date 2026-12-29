@@ -223,6 +223,11 @@ RTL_PINS = {
         "448368585e0858ce6c51d154eb74d8fa2ea84eb95aa0bfa0cfa1908db500fdb4",
         "9474f6f2853d2600c4f8bce0f40022111e0ed48c8c70ecb87817c397647f37a4",
     ),
+    "Gujr": Pins(
+        "f3ec463b6d29b9b23a6e07c0d0c262b1e0251461b93b9e9e2a1020016a41255e",
+        "15a2236e2214559644321cc3bc54ca2b4ba5eeb56ea35d64ff5ab8a053c6bb6e",
+        "3ef8e5ae7bece8ce76771bc08eb633a16bdd25ce11a9dd87c86903cae760e25d",
+    ),
 }
 
 
