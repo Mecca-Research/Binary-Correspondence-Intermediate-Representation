@@ -16,6 +16,7 @@
 #define MAX_ITEMS 64u                  /* the elements that a list of transforms works on: this runtime's own */
 #define MAX_POSITION ((uint64_t)1 << 62)
 #define MAX_LOOKED 4096u               /* `ecn_codec.MAX_LOOKED` */
+#define MAX_ASKED ((uint64_t)1 << 24)  /* `ecn_defined.MAX_BITS` */
 #define FRAGMENT 16384u                /* X.691 11.9.3.8: a block of elements */
 #define NO_PART 0xFFFFFFFFu
 #define NEVER 0xFFFFu
@@ -506,18 +507,21 @@ static int read_number(const run *r, uint64_t from, uint64_t to, int is_signed, 
 }
 
 static int add_to(int64_t a, int64_t b, int64_t *out) {
-  if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) return 0;
+  if (b > 0 ? a > INT64_MAX - b : a < INT64_MIN - b) return 0;
   *out = a + b;
   return 1;
 }
 
-static int multiply(int64_t a, int64_t b, int64_t *out) {
-  if (a != 0 && b != 0) {
-    if (a > 0 ? (b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a)
-              : (b > 0 ? a < INT64_MIN / b : b < INT64_MAX / a))
-      return 0;
-  }
-  *out = a * b;
+static int take_from(int64_t a, int64_t b, int64_t *out) {
+  if (b > 0 ? a < INT64_MIN + b : a > INT64_MAX + b) return 0;
+  *out = a - b;
+  return 1;
+}
+
+/* `times` is 1 or more. */
+static int multiply(int64_t a, int64_t times, int64_t *out) {
+  if (a > INT64_MAX / times || a < INT64_MIN / times) return 0;
+  *out = a * times;
   return 1;
 }
 
@@ -722,10 +726,6 @@ static int same_value(machine *m, const value_t *one, const value_t *other) {
     other = top->other;
     top->left--;
     if (one != NULL) top->one = one->next;
-    if (other == NULL) {
-      same = 0;
-      break;
-    }
     top->other = other->next;
   }
   m->high = high;
@@ -809,7 +809,7 @@ static int step_one(machine *m, const bcir_ecn_step *s, int back, uint64_t *item
   uint32_t i, bits;
   switch (s->op) {
   case BCIR_ECN_T_ADD:
-    if (back ? (s->number == INT64_MIN || !add_to(number, -s->number, &out)) : !add_to(number, s->number, &out))
+    if (back ? !take_from(number, s->number, &out) : !add_to(number, s->number, &out))
       return out_of_range(m, name);
     break;
   case BCIR_ECN_T_MULTIPLY:
@@ -1610,18 +1610,6 @@ static void exhibits(machine *m, const op_t *op, uint64_t at, uint64_t end) {
   complain(m, op->name, "its handle is none of its values (X.692 22.9.3.1)");
 }
 
-/* So many units of a space, and no more than there are positions. */
-static int too_long(machine *m) {
-  m->pos = ~(uint64_t)0;
-  return fail(m, BCIR_ECN_CAPACITY, NULL, "a space of more bits than there can be");
-}
-
-static int in_units(machine *m, uint64_t units, uint32_t unit, uint64_t *total) {
-  if (units > MAX_POSITION / unit) return too_long(m);
-  *total = units * unit;
-  return 1;
-}
-
 /* The bits of the space for a value that has so many (22.4.3). */
 static int space(machine *m, const op_t *op, uint64_t needed, uint64_t at, uint64_t *total) {
   const bcir_ecn_box *box = op->box;
@@ -1642,25 +1630,29 @@ static int space(machine *m, const op_t *op, uint64_t needed, uint64_t at, uint6
     return 1;
   }
   units = units_of(needed, box->unit);
-  if (box->told == NULL) return in_units(m, units, box->unit, total);
+  *total = units * box->unit;
+  if (box->told == NULL) return 1;
   if (box->told->by == BCIR_ECN_BY_CONTAINER) {
     uint32_t whole = m->run.whole->unit, more = 0;
     /* A number that the whole encoding ends takes the bits that #OUTER would add behind it, and so does what may have
      * more units than it needs. */
     if ((op->kind == BCIR_ECN_OP_NUMBER || box->option) && is_outer(box->told)) {
       while (more < whole && (at + (units + more) * box->unit) % whole) more++;
-      if (more < whole) units += more;
+      if (more < whole) *total += more * box->unit;
     }
-    if (!in_units(m, units, box->unit, total)) return 0;
     return close_by(m, box->told, op->name, at + *total);
   }
   if (box->option && box->told->by == BCIR_ECN_BY_FIELD_USED) { /* 22.4.3.4: that of who fills the field */
     scalar more;
     int found = asked(m, box->told, op->name, &more);
     if (found < 0) return 0;
-    if (found && (int64_t)more.number > 0 && more.number > units) units = more.number;
+    if (found && (int64_t)more.number > 0 && more.number > units) {
+      if (more.number > MAX_ASKED / box->unit)
+        return fail(m, BCIR_ECN_BOUND, op->name, "a field asks for more bits of its space than the bound on them");
+      units = more.number;
+      *total = units * box->unit;
+    }
   }
-  if (!in_units(m, units, box->unit, total)) return 0;
   return say_number(m, box->told, units, op->name);
 }
 
@@ -1702,7 +1694,8 @@ static void put_space(machine *m, const op_t *op, uint64_t at, uint64_t before, 
   run *r = &m->run;
   uint64_t behind = at + before + needed, end = at + total;
   if (end > MAX_POSITION) {
-    too_long(m);
+    m->pos = end;
+    fail(m, BCIR_ECN_CAPACITY, op->name, "it ends behind the last place that there can be");
     return;
   }
   if (box != NULL) {
@@ -2398,9 +2391,7 @@ static int to_bits(machine *m, const bcir_ecn_mapping *p, value_t *value, const 
   uint32_t i;
   for (i = 0; i < p->count; i++)
     if (p->row[i].low <= value->of.number && value->of.number <= p->row[i].high) {
-      m->one.form = BCIR_ECN_BITS;
       m->one.size = p->row[i].size;
-      m->one.count = 1;
       m->one.item[0] = p->row[i].start + ((uint64_t)value->of.number - (uint64_t)p->row[i].low);
       return scattered(m, BCIR_ECN_BITS, value);
     }
@@ -2772,7 +2763,7 @@ static void write_parts(machine *m, frame *f) {
       value = f->given[i];
     }
     f->index++;
-    if (p->bitmap && i != NO_PART && !f->there[i]) {
+    if (p->bitmap && !f->there[i]) {
       if (!put_gone(m, one)) return;
       continue;
     }
@@ -2923,7 +2914,6 @@ static void write_list(machine *m, frame *f) {
 /* Whether an operation has a place of its own, which may be another one than where the encoding of its element
  * begins. */
 static int is_placed(const op_t *op) {
-  if (op->kind == BCIR_ECN_OP_CHECKSUM || op->kind == BCIR_ECN_OP_PER) return 0;
   return op->kind <= BCIR_ECN_OP_LIST || op->kind == BCIR_ECN_OP_HELD;
 }
 
@@ -3132,7 +3122,6 @@ static frame *to_write_whole(machine *m, const bcir_ecn_whole *whole, const valu
   if (m->run.env == NULL) return NULL;
   for (i = 0; i < m->keys; i++) m->run.env[i] = NULL;
   m->run.whole = whole;
-  m->run.sums = NULL;
   m->run.last = NULL;
   m->run.spare = NULL;
   m->run.out = out;
@@ -3197,11 +3186,7 @@ static void complete(machine *m, frame *f) {
     return;
   }
   if (r->sums != NULL && !sums_of(m, at_hand(r, size) ? r->out : NULL, at_hand(r, size) ? r->out : NULL, size)) return;
-  if (whole->strict && size == 0u) {
-    put_zeros(r, 0u, total);
-  } else {
-    put_repeated(r, size, total, &whole->fill);
-  }
+  put_repeated(r, size, total, &whole->fill);
   if (whole->reversal && at_hand(r, total)) turn_over(r->out, 0u, total, whole->unit, whole->reversal);
   put_zeros(r, total, total + lead(total, 8u));
   f->count = total;
@@ -3366,10 +3351,6 @@ static int extent(machine *m, const op_t *op, uint64_t at, uint64_t end, const u
   } else {
     uint64_t rest;
     if (!end_of(m, box->told, op->name, end, &total)) return -1;
-    if (total < at) {
-      refuse(m, op->name, "its space is longer than the encoding");
-      return -1;
-    }
     total -= at;
     rest = box->unit ? total % box->unit : 0u;
     if (size != NULL && need <= total && !box->option && is_padding(m, box->told, at + need, at + total))
@@ -3549,7 +3530,6 @@ static void finish_take(machine *m, frame *f) {
   }
   if (f->turned) {
     m->run.in = f->in;
-    f->turned = 0;
     if (!none_turned(m, f->sums)) return;
   }
   if (f->known) {
@@ -4159,7 +4139,6 @@ static void read_present(machine *m, frame *f) {
     return;
   }
   if (f->catches) m->run.trying = f->tried;
-  m->there = 1;
   pop(m);
 }
 

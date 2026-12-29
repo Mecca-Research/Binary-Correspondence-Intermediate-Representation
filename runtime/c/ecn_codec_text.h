@@ -22,8 +22,10 @@
 static void **ecn_pieces;
 static size_t ecn_held, ecn_most;
 
-/* Memory of just this size, which `ecn_clean` gives back. */
+/* Memory of just this size, which `ecn_clean` gives back. What stands in it at first, at both ends, is nothing that the
+ * runtime could take for its own. */
 static inline void *ecn_room(size_t size) {
+  size_t some = size < 65536u ? size : 65536u;
   void *made = malloc(size ? size : 1u);
   if (ecn_held == ecn_most) {
     ecn_most = 2u * ecn_most + 64u;
@@ -31,6 +33,8 @@ static inline void *ecn_room(size_t size) {
   }
   if (made == NULL || ecn_pieces == NULL) abort();
   ecn_pieces[ecn_held++] = made;
+  memset(made, 0xA5, some);
+  memset((unsigned char *)made + (size - some), 0xA5, some);
   return made;
 }
 

@@ -275,6 +275,31 @@ def told(codec: Codec, way: str, given) -> tuple[str, object]:
         return "REFUSED", str(refusal)
 
 
+def _without_defaults(shape: Shape, value):
+    """A value without each component that is at its DEFAULT."""
+    if isinstance(value, dict) and shape.form == "PARTS":
+        return {
+            name: _without_defaults(part, value[name])
+            for name, part, default in zip(shape.names, shape.parts, shape.defaults)
+            if name in value and value[name] != default
+        }
+    if isinstance(value, list) and shape.form == "LIST":
+        return [_without_defaults(shape.parts[0], one) for one in value]
+    if isinstance(value, tuple) and shape.form == "CHOSEN":
+        return value[0], _without_defaults(shape.part(value[0]), value[1])
+    return value
+
+
+def _written_again(codec: Codec, shape: Shape, given: str, said: str) -> set[str]:
+    """What may be written for the value of the bits `given` without what a decoder marks, where `said` is written for
+    all of it. BASIC-PER writes some DEFAULTs that are given (X.691 19.5), and a component that was absent is not given;
+    so bits that an encoder has written are written again."""
+    given += "0" * (-len(given) % 8)
+    value, size = codec.read(given)
+    ways = {said, codec.bits(_without_defaults(shape, value))}
+    return {given[:size]} & ways or ways
+
+
 #: A refusal of a value that lacks something which nothing sets.
 _UNSET = "no value is given for it, and nothing sets it"
 
@@ -283,7 +308,7 @@ def answered(shape: Shape, codec: Codec, question: Question, got: Answer) -> tup
     """Whether the program answers as the oracle, whose verdict that is. A number of more than 64 bits is RANGE, where the
     oracle refuses the encoding or has a value that the runtime has no form for. What was read is written the same way
     without what is marked, and may be so where the oracle refuses to write a field as it was read, since an encoder sets
-    another value."""
+    another value. An absent component has its DEFAULT whole there, with those of its own components."""
     way, given = question.way, question.given
     verdict, said = told(codec, way, given)
     fine = got.status == verdict
@@ -296,10 +321,11 @@ def answered(shape: Shape, codec: Codec, question: Question, got: Answer) -> tup
     elif fine and verdict == "OK" and way == "d":
         value, bits = said
         body = got.body.replace("'", "").replace('"', "")
-        fine = (got.bits, body) == (bits, written(shape.tree(value)))
+        fine = (got.bits, body) == (bits, written(shape.tree(value, True)))
         fine = fine and question.marked in (None, got.body)
     elif fine and verdict == "OK":
-        fine = (got.bits, got.body) == (len(said), octets_of(said).hex())
+        ways = _written_again(codec, shape, given, said) if way == "g" else {said}
+        fine = (got.bits, got.body) in ((len(one), octets_of(one).hex()) for one in ways)
     return fine, (verdict, value_shown(said, 300))
 
 

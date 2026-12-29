@@ -494,6 +494,21 @@ def test_what_a_pointer_can_say_is_looked_for_once():
         assert costs[0] == costs[1] == costs[2], costs
 
 
+def test_a_field_asks_for_no_more_of_a_space_than_a_bound():
+    """22.4.3.4: a field that a decoder uses says to the encoder how many units its option is to have, and no clause says
+    how many are too many. What the value itself needs is taken, whatever that is."""
+    most = rows._MOST.replace("USING", "DETERMINED BY field-to-be-used USING")
+    syntax = f"ENCODING {{ ENCODING-SPACE {most} ENCODING positive-int }}"
+    codec = _codec(rows.after("#INT (0..99)", syntax, "#INT (0..255)"))
+    with _at_most(ecn_codec, "MAX_BITS", 40):
+        assert codec.bits({"n": 10, "v": 5}) == "00001010" + "101".rjust(40, "0")
+        for units in (11, 255):
+            said = _bound(codec.bits, {"n": units, "v": 5})
+            assert f"{units} units of its space" in said and "more than 40 bits" in said, said
+    with _at_most(ecn_codec, "MAX_BITS", 4):
+        assert codec.bits({"n": 2, "v": 99}) == "0000001001100011"
+
+
 def test_what_a_message_and_a_specification_cost_has_bounds():
     """Elements that take no bits, options that are given up, structures that are put in the place of others and what the
     names of a specification stand for are counted, the elements for the whole message."""

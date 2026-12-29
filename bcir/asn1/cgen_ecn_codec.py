@@ -121,7 +121,7 @@ class _Planner(Planner):
 
     def _standard(self, found, at, encodings, name, component, inside, alone):
         parts = at.cls.category() in CONSTRUCTOR or at.contents is not None
-        if found.rule in PER and at.element is None and parts:
+        if found.rule in PER and parts:
             return self._opened(found, at, encodings, name, component, inside)
         return super()._standard(found, at, encodings, name, component, inside, alone)
 
@@ -361,6 +361,8 @@ def _row(op: Op) -> tuple:
     """What writes the table of an operation, by the first row of `_KINDS` that fits."""
     for row in _KINDS:
         if isinstance(op, row[0]):
+            if isinstance(op, (PerLeaf, PerParts, PerChoice, PerList)):
+                _basic(op)
             return row
     what = next(text for kinds, text in _NONE if isinstance(op, kinds))
     raise NotGenerated(f"{op.name}: {what}")
@@ -562,8 +564,7 @@ def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tupl
             own = tuple(want for _, want in op.frames if want is not None)
             marks |= any(want.used for want in own)
             wants += own
-            pads = getattr(op, "pads", None)
-            marks |= pads is not None and not (isinstance(op, String) and op.each is None)
+            marks |= getattr(op, "pads", None) is not None
             children += [(member.op, (want,)) for _, want, member in getattr(op, "heads", ())]
             if isinstance(op, Repetition):
                 parts = [] if isinstance(op, String) else [op.op]
@@ -573,9 +574,7 @@ def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tupl
                 children.append((one, tuple(want.next[i] for want in wants if i in want.next)))
         elif isinstance(op, (Tagged, Held, Both, Replaced, Mapping, Containing)):
             following = op.op
-            if isinstance(op, Tagged):
-                children.append((op.tag, ()))
-            elif isinstance(op, Containing) and op.whole is not None:
+            if isinstance(op, Containing) and op.whole is not None:
                 marks = True
                 children.append((op.whole.op, ()))
             elif isinstance(op, Mapping):
@@ -1095,7 +1094,6 @@ class _Tables:
     def _list(self, op: Repetition) -> str:
         """What ends a repetition (21.7) or a string."""
         if isinstance(op, PerList):
-            _basic(op)
             if per._size_bounds(op.kind)[2]:
                 raise _of_a_version(op, "a size", "20.4")
             low, high = per._size_root(op.kind)
@@ -1185,7 +1183,6 @@ class _Tables:
 
     def _per(self, op: PerLeaf) -> str:
         """X.691 12 to 18 and 30."""
-        _basic(op)
         form, kind = _type_form(op), resolve(op.kind)
         members = {}
         if form == "INTEGER":
@@ -1306,7 +1303,6 @@ class _Tables:
     def _parts(self, op: Concatenation) -> str:
         """23.5, and X.691 19 and 21."""
         if isinstance(op, PerParts):
-            _basic(op)
             if op.kind.extensible:
                 raise _of_a_version(op, "a structure", "19.1")
         elif op.order == "random":
@@ -1343,7 +1339,6 @@ class _Tables:
         """23.1, and X.691 23."""
         by, bits = "", 0
         if isinstance(op, PerChoice):
-            _basic(op)
             if op.kind.extensible:
                 raise _of_a_version(op, "a choice", "23.5")
             order = list(op.root)

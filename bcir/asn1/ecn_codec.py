@@ -21,7 +21,8 @@ What a hostile encoding can cost. No size, count or pointer that an encoding say
 takes no bits is counted for the whole message (`schema.empty_element`), a component as well as an element of a list; a
 structure within itself is held to the nesting that every rail has (`schema.through`); and an element is read only to
 see whether it is there as often as elements stand within one another, since behind one that is not nothing stands
-(`Reader.tried`). A bound that is reached is an answer to nothing (`schema.BoundReached`).
+(`Reader.tried`). A value costs what it has, but for the units that a field in it asks of an encoder's option (22.4.3.4):
+no more than `MAX_BITS` bits. A bound that is reached is an answer to nothing (`schema.BoundReached`).
 
 Readings, where the text leaves something open or says two things:
 
@@ -72,7 +73,18 @@ from math import gcd
 from typing import NamedTuple
 
 from .ecn_bcir import Beginnings, ChecksumAlgorithm, ChecksumSpec, Coverage, checksum
-from .ecn_defined import CONTAINER, FLAG_USED, HANDLE, POINTER, USED, Align, Handle, Outer, Pattern
+from .ecn_defined import (
+    CONTAINER,
+    FLAG_USED,
+    HANDLE,
+    MAX_BITS,
+    POINTER,
+    USED,
+    Align,
+    Handle,
+    Outer,
+    Pattern,
+)
 from .ecn_notation import EcnError
 from .ecn_transforms import Chain, bits_of, from_bits, octets_of, sized_bits, to_bits, within
 from .schema import (
@@ -1120,10 +1132,16 @@ class Box(Placed):
             total = self._to_the_end(run, units, at) * self.unit
             run.close(self.told, self.name, at + total)
             return total
-        if (
-            self.option and self.told.used
-        ):  # 22.4.3.4: the field that says more is the encoder's option
-            units = max(units, run.asked(self.told, self.name) or 0)
+        # 22.4.3.4: the field that says more is the encoder's option
+        if self.option and self.told.used:
+            more = run.asked(self.told, self.name) or 0
+            if more > units:
+                if more * self.unit > MAX_BITS:
+                    raise Exceeded(
+                        f"{self.name}: {value_shown(more)} units of its space are asked for, and more than {MAX_BITS} "
+                        "bits are not taken: a bound of BCIR's own"
+                    )
+                units = more
         run.say(self.told, units, self.name)
         return units * self.unit
 

@@ -19,7 +19,8 @@
   "bcir.tests.test_asn1_x692_bits:test_what_a_pointer_can_say_is_looked_for_once",
   "bcir.tests.test_asn1_x692_bits:test_an_encoder_checks_what_it_wrote_by_its_own_side",
   "bcir.tests.test_asn1_x692_bits:test_what_a_plan_says_of_the_sizes_of_pers_constructors",
-  "bcir.tests.test_asn1_x692_bits:test_what_is_no_value_is_refused_whatever_it_is"
+  "bcir.tests.test_asn1_x692_bits:test_what_is_no_value_is_refused_whatever_it_is",
+  "bcir.tests.test_asn1_x692_bits:test_a_field_asks_for_no_more_of_a_space_than_a_bound"
  ],
  "faults": [
   {
@@ -496,13 +497,6 @@
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_codec.py",
    "old": "            run.close(self.told, self.name, at + total)\n",
-   "new": "            pass\n"
-  },
-  {
-   "label": "XE-440 no more units than the fewest for encoder-option-with-determinant (22.4.3.4)",
-   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "            units = max(units, run.asked(self.told, self.name) or 0)\n",
    "new": "            pass\n"
   },
   {
@@ -3668,6 +3662,34 @@
    "path": "bcir/asn1/ecn_builtin.py",
    "old": "        if given is MISSING:\n            given = self._empty()\n        if self.opened is not None:\n            return self.opened.same(given, read)\n",
    "new": "        if self.opened is not None:\n            return self.opened.same(given, read)\n"
+  },
+  {
+   "label": "XE-440 no more units than the fewest for encoder-option-with-determinant (22.4.3.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                units = more\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-1118 as many bits for an encoder's option as a field asks for (22.4.3.4)",
+   "expects": "test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                if more * self.unit > MAX_BITS:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "XE-1119 a bound on what a field asks for in units, however many bits these have (22.4.3.4)",
+   "expects": "test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                if more * self.unit > MAX_BITS:\n",
+   "new": "                if more > MAX_BITS:\n"
+  },
+  {
+   "label": "XE-1120 a bound on what the value itself needs (22.4.3.4)",
+   "expects": "test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            if more > units:\n",
+   "new": "            if more:\n"
   }
  ]
 }

@@ -8,8 +8,9 @@
  * Freestanding: <stddef.h> and <stdint.h> only. Nothing is allocated, and nothing calls itself: what is at work stands
  * in the caller's scratch memory, what lasts at its lower end and what passes at its upper one, and the two ends never
  * cross (BCIR_ECN_SCRATCH). A message can cost only what `ecn_codec.py` says: no size, count or pointer in it is
- * believed beyond its last bit; what takes no bits is counted for the whole message; and structures stand within
- * themselves only as deep as every rail of BCIR has it (BCIR_ECN_BOUND for both).
+ * believed beyond its last bit; what takes no bits is counted for the whole message; structures stand within themselves
+ * only as deep as every rail of BCIR has it; and a field that says how many units an encoder's option is to have gets no
+ * more than 2^24 bits (BCIR_ECN_BOUND for all three).
  *
  * Two boundaries are the runtime's own. Integers have 64 bits here, and those of the clauses have no end: a number
  * beyond them is BCIR_ECN_RANGE, never a wrong one, and so is a value of more than 64 bits, octets or characters that a
