@@ -413,6 +413,10 @@ class _Plan:
                 numbers.setdefault(id(op.body), len(numbers) + 1)
         self.within = {id(op): numbers.get(id(op.body), 0) for op in self.ops}
         self.noted = self._noted(whole.op)
+        #: Which determinants an encoder goes by, and the fields that it sets for some of them.
+        own = [one for op in self._written(whole.op) for one in _told_by(op)]
+        self.own = {id(one) for one in own}
+        self.set = {id(one.want) for one in own if one.by in _SETS}
 
     # References (17.5.15).
 
@@ -434,6 +438,22 @@ class _Plan:
     def key_of(self, frame) -> int:
         """The number of a structure, also of one that no constructor of the plan has: that is never there."""
         return self.keys.setdefault(frame, len(self.keys) + 1)
+
+    def sets(self, told: Told) -> bool:
+        """Whether an encoder gives a field its value for this determinant, or, where only a decoder goes by it, for one
+        of its own (17.6)."""
+        return told.by in _SETS if id(told) in self.own else id(told.want) in self.set
+
+    @staticmethod
+    def _written(first: Op) -> list[Op]:
+        """The operations that an encoder goes by."""
+        out, seen = [first], {id(first)}
+        for op in out:
+            for one in (op.op,) if isinstance(op, Both) else _parts_of(op):
+                if id(one) not in seen:
+                    seen.add(id(one))
+                    out.append(one)
+        return out
 
     # Constructors within themselves.
 
@@ -513,6 +533,25 @@ def _frames(op: Op) -> list[tuple[object, Want | None]]:
     return out
 
 
+#: The determinants whose field an encoder sets.
+_SETS = (SET, FLAG_SET)
+
+
+def _told_by(op: Op) -> Iterator[Told]:
+    """The determinants of an operation: of its place and its space, of its elements or alternatives, and of whether its
+    components are there."""
+    pads, starts = getattr(op, "pads", None), [getattr(op, "start", None)]
+    found = [getattr(op, name, None) for name in ("told", "by", "flag")]
+    found.append(None if pads is None else pads.unused)
+    heads = (member for _, _, member in getattr(op, "heads", ()))
+    for member in (*getattr(op, "members", ()), *heads):
+        if member.optional is not None:
+            found.append(member.optional.by)
+            starts.append(member.optional.start)
+    found += [start.told for start in starts if start is not None]
+    return (one for one in found if isinstance(one, Told))
+
+
 def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tuple[Want, ...]]]]:
     """Whether something is kept of an element itself, and the elements in it with what is wanted of each."""
     marks, children = any(want.used for want in wants), []
@@ -557,7 +596,7 @@ _NARROW = {
         number.is_signed number.tag op.carries op.frames op.kind op.noted order.endless order.how pads.left
         pair.size pair.to_size parts.bitmap pattern.any pattern.other per.bits per.form per.least per.most per.octets
         replaced.whole row.size step.flag step.op step.text string.form string.turned string.width told.by told.form
-        value.form value.mark want.used whole.ignore whole.reversal whole.strict""",
+        told.sets value.form value.mark want.used whole.ignore whole.reversal whole.strict""",
     16: """codec.keys codec.withins frame.key frame.slots head.key op.within replaced.absent replaced.key
         replaced.layers told.key told.slot want.first want.slots want.ways""",
     32: """align.unit bits.size box.unit handle.positions handle.spans handle.unit held.at held.parts layer.at
@@ -607,8 +646,8 @@ def _braces(items: Iterable[str]) -> str:
     return "{" + ", ".join(items) + "}"
 
 
-#: What stands on a line until it is full: a literal, or anything up to a blank.
-_WORDS = re.compile(r'(?:"[^"]*"|[^" ])+')
+#: What stands on a line until it is full: a literal, or anything up to a blank that is not one of ` = `.
+_WORDS = re.compile(r'(?:"[^"]*"| = |[^" ])+')
 
 
 def _folded(text: str, lead: str = "    ", most: int = 118) -> str:
@@ -910,7 +949,8 @@ class _Tables:
 
     # Determinants (21.3 to 21.7).
 
-    def _told(self, told: Told, by: str = "") -> str:
+    def _told(self, told: Told, looks: bool = False) -> str:
+        """A determinant, or, as a decoder `looks` for what a handle tells, one of an element that may be none."""
         key = slot = 0
         if told.frame is not None:
             key = self.plan.key_of(told.frame)
@@ -918,8 +958,9 @@ class _Tables:
                 slot, _ = self.plan.slots[id(told.want)]
         return _struct(
             "told",
-            by=_BY[by or told.by],
+            by=_BY[told.by],
             form="BCIR_ECN_" + _form(told.category, "a determinant"),
+            sets=not looks and self.plan.sets(told),
             key=key,
             slot=slot,
             chain=self._chain(told.chain, "a determinant"),
@@ -928,11 +969,11 @@ class _Tables:
     def _told_at(self, told: Told | None) -> str:
         return "" if told is None else self._one("told", self._told(told), told)
 
-    def _pointer(self, start: Pointer | None) -> str:
+    def _pointer(self, start: Pointer | None, looks: bool = False) -> str:
         if start is None:
             return ""
-        text = _struct("pointer", told=self._told(start.told), unit=start.unit)
-        return self._one("pointer", text, start)
+        text = _struct("pointer", told=self._told(start.told, looks), unit=start.unit)
+        return self._one("pointer", text, None if looks else start)
 
     def _want(self, want: Want) -> str:
         """What is wanted of a place and of what is beneath it."""
@@ -979,7 +1020,7 @@ class _Tables:
             positions=len(shown.positions),
             spans=len(spans),
             unit=1 if align is None or align.any else align.unit,
-            start=self._pointer(getattr(shown, "start", None)),
+            start=self._pointer(getattr(shown, "start", None), looks=True),
             own=self._handle(getattr(shown, "own", None)),
         )
         return self._one("handle", text)

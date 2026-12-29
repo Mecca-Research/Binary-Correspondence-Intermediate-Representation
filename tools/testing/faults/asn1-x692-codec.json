@@ -3626,6 +3626,48 @@
    "path": "bcir/asn1/ecn_plan.py",
    "old": "        op.body = at.parts\n",
    "new": ""
+  },
+  {
+   "label": "XE-1112 an alternative that the encoder sets is held to the nothing that was given (21.3)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        return _as_given(next(m.op for m in self.members if m.name == name), inner, read[1])\n",
+   "new": "        return next(m.op for m in self.members if m.name == name).same(inner, read[1])\n"
+  },
+  {
+   "label": "XE-1113 an element that the encoder sets is held to the nothing that was given (21.3)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            _as_given(self.op, one, other) for one, other in zip(given, read)\n",
+   "new": "            self.op.same(one, other) for one, other in zip(given, read)\n"
+  },
+  {
+   "label": "XE-1114 a structure that nobody gives is not held to what is read back in it (21.5.7)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                fine = other is MISSING or _as_given(member.op, one, other)\n",
+   "new": "                fine = True\n"
+  },
+  {
+   "label": "XE-1115 a structure that nobody gives is what was read, whatever is in it (21.5.7)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "    return (given is MISSING and op.carries) or op.same(given, read)\n",
+   "new": "    return given is MISSING or op.same(given, read)\n"
+  },
+  {
+   "label": "XE-1116 a component that is there and that nobody gives counts as given (21.5.7)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                fine = other is MISSING or member.is_default(other)  # what may be absent is\n",
+   "new": "                fine = True  # what may be absent is\n"
+  },
+  {
+   "label": "XE-1117 a type of no value but one has to be given to be the one that is read back (21.5.7)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "        if given is MISSING:\n            given = self._empty()\n        if self.opened is not None:\n            return self.opened.same(given, read)\n",
+   "new": "        if self.opened is not None:\n            return self.opened.same(given, read)\n"
   }
  ]
 }

@@ -5,8 +5,10 @@
 - **Random specifications** (`asn1_x692_peer`) and **random types** (`asn1_x692_types`) under PER-BASIC-UNALIGNED, as
   one, part by part and mapped onto a structure, with damaged encodings of theirs, under ASan and UBSan where a compiler
   here has them.
+- **What a decoder marks** (`marked`): just what nobody gave, and without it the same octets are written again.
 - **The runtime's own**: an output or a scratch memory that is too small by anything, how deep a message goes, and what
   one may announce.
+- **The fixtures** whose tables are in the repository, and the harness in C that has them, `test_ecn_codec.c`.
 
 Skips where there is no C compiler, as in the quick tier. `BCIR_THOROUGH=1` takes more seeds and each bit of a row."""
 
@@ -16,6 +18,8 @@ import functools
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 from collections import Counter
 from random import Random
 
@@ -29,6 +33,7 @@ from bcir.asn1.schema import TEXT, as_octets
 from bcir.asn1.tlv import Asn1Error
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_types
+from bcir.tests import ecn_codec_fixtures as fixtures
 from bcir.tests import test_asn1_ecn_checksum as checksum
 from bcir.tests import test_asn1_x692_bits as bits
 from bcir.tests import test_asn1_x692_sets as sets
@@ -39,9 +44,13 @@ from bcir.tests.ecn_codec_rail import (
     FORMS,
     RUNTIME,
     STATUSES,
+    WARNINGS,
+    Answer,
     Question,
     Rail,
+    answered,
     differences,
+    marked,
     specification,
     told,
 )
@@ -85,8 +94,11 @@ def _hold(pairs: list[_Pair], questions: list[Question], compiler=None, flags=("
     return counts
 
 
-def _asked(i: int, pair: _Pair, values, r: Random | None = None, times: int = 0) -> list[Question]:
-    """Each value, and its encoding to read and to write again, and `times` encodings near it."""
+def _asked(
+    i: int, pair: _Pair, values, r: Random | None = None, times: int = 0, marks: bool = False
+) -> list[Question]:
+    """Each value, and its encoding to read and to write again, and `times` encodings near it. With `marks` the values
+    have nothing that an encoder sets, and what a decoder marks is just that."""
     out = []
     for value in values:
         try:
@@ -95,8 +107,14 @@ def _asked(i: int, pair: _Pair, values, r: Random | None = None, times: int = 0)
             continue  # the oracle takes values that the runtime has no form for, and refuses what is of no form
         out.append(Question(i, "e", value))
         verdict, said = told(pair.oracle, "e", value)
-        if verdict == "OK":
-            out += _read(i, said, r, times)
+        if verdict != "OK":
+            continue
+        verdict, back = told(pair.oracle, "d", said)
+        if marks and verdict == "OK" and back[1] == len(said):  # and none of the zeros behind it
+            shape = pair.shape
+            text = marked(shape.tree(value), shape.tree(back[0]), shape)
+            out.append(Question(i, "d", said, text))
+        out += _read(i, said, r, times)
     return out
 
 
@@ -111,7 +129,7 @@ def _read(i: int, encoding: str, r: Random | None = None, times: int = 0) -> lis
             encoding[:at] + format(r.getrandbits(8), "08b") + encoding[at + 8 :],
         )
         near.append(r.choice(ways))
-    return [Question(i, way, one) for one in near for way in "da"]
+    return [Question(i, way, one) for one in near for way in "dag"]
 
 
 # --- the rows --------------------------------------------------------------------------------------------------------
@@ -316,7 +334,8 @@ def _drawn(seeds, depth: int = 2, values: int = 4, times: int = 6) -> tuple[list
         text, value = drawn(r, depth)
         pairs.append(_Pair(f"seed {seed}: {text}", specification(text)))
         assert _missing(pairs[-1]) is None, (pairs[-1].name, _missing(pairs[-1]))
-        questions += _asked(i, pairs[-1], [value()[0] for _ in range(values)], r, times)
+        given = [value()[0] for _ in range(values)]
+        questions += _asked(i, pairs[-1], given, r, times, marks=True)
     return pairs, questions
 
 
@@ -375,7 +394,7 @@ def test_random_types_by_compiled_tables():
         r, some, values = _typed(seed)
         for pair in some:
             assert _missing(pair) is None, (pair.name, _missing(pair))
-            questions += _asked(len(pairs), pair, values, r, 5)
+            questions += _asked(len(pairs), pair, values, r, 5, marks=True)
             pairs.append(pair)
     counts = _hold(pairs, questions)
     assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 150, counts
@@ -464,9 +483,8 @@ def test_a_message_goes_as_deep_as_the_oracle_lets_it():
                     questions += _read(len(pairs), more * level + last)
             pairs.append(_Pair(types, specification(objects, types)))
     counts = _hold(pairs, questions)
-    each = len(pairs)
-    assert counts == {("e", "OK"): 4 * each, ("d", "OK"): 4 * each, ("a", "OK"): 4 * each,
-                      ("e", "BOUND"): 2 * each, ("d", "BOUND"): 2 * each, ("a", "BOUND"): 2 * each}, counts  # fmt: skip
+    each = {"OK": 4 * len(pairs), "BOUND": 2 * len(pairs)}
+    assert counts == {(way, said): many for way in "edag" for said, many in each.items()}, counts
 
 
 def test_what_a_message_announces_costs_what_the_header_says():
@@ -490,6 +508,82 @@ def test_what_a_message_announces_costs_what_the_header_says():
         ]
     )
     assert [one.status for one in got] == ["OK", "BOUND", "SCRATCH"], [one[:2] for one in got]
+
+
+# --- the fixtures ----------------------------------------------------------------------------------------------------
+
+
+def test_the_files_of_the_fixtures_are_as_they_would_be_written():
+    if not os.path.exists(RUNTIME):
+        return  # the package without the runtime
+    assert not fixtures.stale(), "python3 -m bcir.tests.ecn_codec_fixtures --write"
+
+
+#: What of the header no table has a word for: what the functions answer, what they are asked, and what is there unless
+#: something else is said.
+_NOT_IN_TABLES = {
+    "CODEC_H",
+    *STATUSES,
+    "BY_DEFAULT",
+    "SET_BY_ENCODER",
+    "CHOSEN",
+    "NO_REVERSAL",
+    "BOTH_SIDES",
+}
+
+
+def test_the_fixtures_have_all_that_a_table_can_have():
+    """Each word of the header, and each member that a table of the rows gives a value."""
+    if not os.path.exists(RUNTIME):
+        return
+    source = fixtures.files()[f"{fixtures.PREFIX}codec.c"]
+    words = set(re.findall(r"\bBCIR_ECN_(\w+)", _header()))
+    used = set(re.findall(r"\bBCIR_ECN_(\w+)", source))
+    assert words - used == _NOT_IN_TABLES, (words - used) ^ _NOT_IN_TABLES
+    rows = {f"c{i}": pair.tables for i, (_, pair) in enumerate(_rows()[0])}
+    member = re.compile(r"\.(\w+) = ")
+    more = {*member.findall(cgen.generate(rows, prefix="t_").source)} - {*member.findall(source)}
+    assert not more, more
+
+
+def _harness(compiler: str, flags: tuple[str, ...]) -> list[str]:
+    """What the harness says, and its answers to all that is near the encodings that it has."""
+    sources = ("test_ecn_codec.c", f"{fixtures.PREFIX}codec.c", "bcir_ecn_codec.c")
+    with tempfile.TemporaryDirectory(prefix="bcir-ecn-") as place:
+        program = os.path.join(place, "test_ecn_codec")
+        command = [compiler, "-std=c11", *WARNINGS, *flags, f"-I{RUNTIME}", "-o", program]
+        command += [os.path.join(RUNTIME, one) for one in sources]
+        done = subprocess.run(command, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[:4000]
+        said = []
+        for arguments in ([], ["--answers"]):
+            done = subprocess.run(
+                [program, *arguments], capture_output=True, text=True, timeout=900
+            )
+            assert done.returncode == 0 and not done.stderr, done.stderr[:4000]
+            said += done.stdout.splitlines()
+    return said
+
+
+def test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle():
+    """Each encoding of the fixtures cut at each octet, and with each one bit turned."""
+    if _CC is None:
+        return
+    ok, *lines = _harness(_CC, ("-O0",))
+    assert ok == "test_ecn_codec: OK", ok
+    if _ASAN:
+        assert _harness(_ASAN.compiler(), _SANITIZE) == [ok, *lines]
+    codecs = fixtures.codecs()
+    shapes = {name: Shapes().of(tables.whole.op) for name, (_, tables) in codecs.items()}
+    counts = Counter()
+    for line in lines:
+        name, octets, status, used, body = line.split(" ", 4)
+        question = Question(0, "d", "".join(f"{o:08b}" for o in bytes.fromhex(octets)))
+        got = Answer(STATUSES[int(status)], int(used), body, "", "")
+        fine, said = answered(shapes[name], codecs[name][0], question, got)
+        assert fine, (line, said)
+        counts[got.status] += 1
+    assert counts["OK"] > 500 and counts["REFUSED"] > 800, counts
 
 
 # --- the header and the text -----------------------------------------------------------------------------------------

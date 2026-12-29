@@ -15,8 +15,8 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from bcir.asn1 import cgen_ecn_codec as cgen
-from bcir.asn1.cgen_ecn_codec import NotGenerated, Shapes, Tree
-from bcir.asn1.ecn_codec import Codec
+from bcir.asn1.cgen_ecn_codec import NOTHING, NotGenerated, Shape, Shapes, Tree
+from bcir.asn1.ecn_codec import MISSING, Codec
 from bcir.asn1.ecn_spec import Specification, link
 from bcir.asn1.schema import BoundReached
 from bcir.asn1.tlv import Asn1Error
@@ -29,140 +29,56 @@ _POSIX = "-D_POSIX_C_SOURCE=200809L"
 
 #: Each line of the input asks a codec by its number for one thing,
 #:
-#:     <codec> e|d|a <octets for the encoding> <octets of scratch memory> <a value, or octets in hex>
+#:     <codec> e|d|a|g <octets for the encoding> <octets of scratch memory> <a value, or octets in hex>
 #:
-#: `e` to encode a value, `d` to decode octets, `a` to encode again what was decoded from them. A value is the letter
-#: of its form, `a` for the first one of the header, what it is of its own, a blank, and its parts; in an answer the
-#: mark stands before the blank. An answer is the status, the number of bits, the octets or the value, and where
-#: something is wrong and what, with tabs between them. All that the runtime is given has its own memory of just its
-#: size, so that a sanitizer sees a step beyond any of it.
-_DRIVER = r"""#include <inttypes.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+#: `e` to encode a value, `d` to decode octets, `a` to encode again what was decoded from them, and `g` the same without
+#: what the decoder says that nobody has to give. Values are as `ecn_codec_text.h` has them. An answer is the status, the
+#: number of bits, the octets or the value, and where something is wrong and what, with tabs between them. All that the
+#: runtime is given has its own memory of just its size, so that a sanitizer sees a step beyond any of it.
+_DRIVER = r"""#include "ecn_codec_text.h"
 #include "t_codec.h"
 
 static const bcir_ecn_codec *const codecs[] = {CODECS};
 
-static void **pieces;
-static size_t held;
-static const char *at;
-
-static void *room(size_t size) {
-  void *made = malloc(size ? size : 1u);
-  void **more = realloc(pieces, (held + 1u) * sizeof *more);
-  if (!made || !more) abort();
-  pieces = more;
-  pieces[held++] = made;
-  return made;
-}
-
-static void clean(void) {
-  while (held) free(pieces[--held]);
-}
-
-static size_t number(void) {
-  char *end;
-  size_t got = strtoull(at, &end, 10);
-  at = end + (*end == ' ' || *end == ':' || *end == ',');
-  return got;
-}
-
-static uint8_t *octets(size_t size) {
-  uint8_t *made = room(size);
-  size_t i;
-  for (i = 0; i < size; i++, at += 2) {
-    char two[3] = {at[0], at[1], 0};
-    made[i] = (uint8_t)strtoul(two, NULL, 16);
-  }
-  return made;
-}
-
-static void read_value(bcir_ecn_value *v) {
-  size_t i, parts;
-  memset(v, 0, sizeof *v);
-  v->form = (uint8_t)(*at++ - 'a');
-  if (v->form == BCIR_ECN_INTEGER || v->form == BCIR_ECN_BOOLEAN) {
-    char *end;
-    v->of.number = strtoll(at, &end, 10);
-    at = end;
-  } else if (v->form >= BCIR_ECN_BITS) {
-    v->count = number();
-  }
-  if (v->form == BCIR_ECN_BITS || v->form == BCIR_ECN_OCTETS)
-    v->of.octets = octets(v->form == BCIR_ECN_BITS ? (v->count + 7u) / 8u : v->count);
-  if (v->form == BCIR_ECN_TEXT) {
-    uint32_t *text = room(v->count * sizeof *text);
-    for (i = 0; i < v->count; i++) text[i] = (uint32_t)number();
-    v->of.text = text;
-  }
-  if (*at == ' ') at++;
-  if (v->form < BCIR_ECN_LIST) return;
-  parts = v->form == BCIR_ECN_CHOSEN ? 1u : v->count;
-  if (parts) {
-    bcir_ecn_value *made = room(parts * sizeof *made);
-    for (i = 0; i < parts; i++) {
-      read_value(&made[i]);
-      if (i) made[i - 1u].next = &made[i];
-    }
-    v->of.first = made;
-  }
-}
-
-static void show(const bcir_ecn_value *v) {
-  size_t i, parts;
-  const bcir_ecn_value *one;
-  putchar('a' + v->form);
-  if (v->form == BCIR_ECN_INTEGER || v->form == BCIR_ECN_BOOLEAN) printf("%" PRId64, v->of.number);
-  if (v->form >= BCIR_ECN_BITS) printf("%zu", v->count);
-  if (v->form >= BCIR_ECN_BITS && v->form <= BCIR_ECN_TEXT) putchar(':');
-  if (v->form == BCIR_ECN_BITS || v->form == BCIR_ECN_OCTETS)
-    for (i = 0; i < (v->form == BCIR_ECN_BITS ? (v->count + 7u) / 8u : v->count); i++) printf("%02x", v->of.octets[i]);
-  if (v->form == BCIR_ECN_TEXT)
-    for (i = 0; i < v->count; i++) printf("%" PRIu32 ",", v->of.text[i]);
-  if (v->mark) putchar(v->mark == BCIR_ECN_BY_DEFAULT ? '\'' : v->mark == BCIR_ECN_SET_BY_ENCODER ? '"' : '?');
-  putchar(' ');
-  if (v->form < BCIR_ECN_LIST) return;
-  parts = v->form == BCIR_ECN_CHOSEN ? 1u : v->count;
-  for (i = 0, one = v->of.first; i < parts; i++, one = one->next) show(one);
-}
-
-static void answer(const char *line) {
+static void answer(const char *at) {
   bcir_ecn_why why = {"?", "?"};
   bcir_ecn_status status = BCIR_ECN_OK;
-  uint64_t bits = 0, i;
-  const bcir_ecn_codec *codec;
+  uint64_t bits = 0;
+  const bcir_ecn_codec *codec = codecs[ecn_read_size(&at)];
   const bcir_ecn_value *read = NULL;
   bcir_ecn_value given;
+  ecn_text shown = {NULL, 0, 0}, less = {NULL, 0, 0};
+  char way = *at;
   size_t capacity, scratch;
-  char way;
-  at = line;
-  codec = codecs[number()];
-  way = *at;
   at += 2;
-  capacity = number();
-  scratch = number();
+  capacity = ecn_read_size(&at);
+  scratch = ecn_read_size(&at);
   if (way == 'e') {
-    read_value(&given);
+    ecn_read_value(&at, &given);
     read = &given;
   } else {
     size_t size = strlen(at) / 2u;
-    status = bcir_ecn_decode(codec, octets(size), size, &read, &bits, room(scratch), scratch, &why);
+    status = bcir_ecn_decode(codec, ecn_read_octets(&at, size), size, &read, &bits, ecn_room(scratch), scratch, &why);
+  }
+  if (way == 'g' && status == BCIR_ECN_OK) {
+    ecn_show_value(&less, read, ECN_NEEDED);
+    at = less.of;
+    ecn_read_value(&at, &given);
+    read = &given;
   }
   if (way != 'd' && status == BCIR_ECN_OK) {
-    uint8_t *out = room(capacity);
+    uint8_t *out = ecn_room(capacity);
     memset(out, 0xA5, capacity);
-    status = bcir_ecn_encode(codec, read, out, capacity, &bits, room(scratch), scratch, &why);
-    printf("%d\t%" PRIu64 "\t", (int)status, bits);
-    if (status == BCIR_ECN_OK)
-      for (i = 0; i < (bits + 7u) / 8u; i++) printf("%02x", out[i]);
-  } else {
-    printf("%d\t%" PRIu64 "\t", (int)status, bits);
-    if (status == BCIR_ECN_OK) show(read);
+    status = bcir_ecn_encode(codec, read, out, capacity, &bits, ecn_room(scratch), scratch, &why);
+    if (status == BCIR_ECN_OK) ecn_put_octets(&shown, out, (size_t)((bits + 7u) / 8u));
+  } else if (status == BCIR_ECN_OK) {
+    ecn_show_value(&shown, read, ECN_MARKED);
   }
-  printf("\t%s\t%s\n", why.where ? why.where : "", why.what ? why.what : "");
-  clean();
+  printf("%d\t%" PRIu64 "\t%s\t%s\t%s\n", (int)status, bits, shown.of ? shown.of : "", why.where ? why.where : "",
+         why.what ? why.what : "");
+  free(shown.of);
+  free(less.of);
+  ecn_clean();
 }
 
 int main(void) {
@@ -175,7 +91,6 @@ int main(void) {
     fflush(stdout);
   }
   free(line);
-  free(pieces);
   return 0;
 }
 """
@@ -206,11 +121,13 @@ class Answer(NamedTuple):
 
 
 class Question(NamedTuple):
-    """What codec number `codec` is asked, by the way it goes: a value for "e", and bits for "d" and "a"."""
+    """What codec number `codec` is asked, by the way it goes: a value for "e", and bits for the others. `marked` is what
+    a decoder has to say of the bits with its marks, where that is known."""
 
     codec: int
     way: str
     given: object
+    marked: str | None = None
     capacity: int = 1 << 16
     scratch: int = 1 << 22
 
@@ -230,6 +147,39 @@ def written(tree: Tree) -> str:
     if tree.form in ("LIST", "PARTS", "CHOSEN"):
         out += [written(one) for one in tree.content or ()]
     return "".join(out)
+
+
+def _with(text: str, mark: str) -> str:
+    """The text of a value, with a mark of it."""
+    form, blank, parts = text.partition(" ")
+    return form + mark + blank + parts
+
+
+def marked(given: Tree, read: Tree, shape: Shape, default=MISSING) -> str:
+    """What a decoder says of the encoding of the value `given`, which is `read` back: with a mark at what nobody gave a
+    value, for the DEFAULT that it has, or as an encoder set it. A null needs no mark, and a structure has them within."""
+    if given.form == "NOTHING":
+        if default is not MISSING:
+            return _with(_whole(shape.tree(default, True)), "'")
+        if read.form not in ("NOTHING", "NULL", "PARTS"):
+            return _with(written(read), '"')
+    if read.form not in ("LIST", "PARTS", "CHOSEN"):
+        return written(read)
+    mine = [NOTHING] * read.count if given.form == "NOTHING" else given.content
+    out = [written(read._replace(content=()))]
+    for i, part in enumerate(read.content):
+        inner = shape.parts[{"LIST": 0, "PARTS": i, "CHOSEN": read.count}[read.form]]
+        otherwise = shape.defaults[i] if read.form == "PARTS" else MISSING
+        out.append(marked(mine[i], part, inner, otherwise))
+    return "".join(out)
+
+
+def _whole(tree: Tree) -> str:
+    """A DEFAULT as it stands in the tables: with a mark at each component that is at its own."""
+    if tree.form not in ("LIST", "PARTS", "CHOSEN"):
+        return written(tree)
+    parts = (_with(_whole(one), "'") if one.by_default else _whole(one) for one in tree.content)
+    return written(tree._replace(content=())) + "".join(parts)
 
 
 def octets_of(bits: str) -> bytes:
@@ -275,7 +225,7 @@ class Rail:
         assert done.returncode == 0, done.stderr[:4000]
 
     def _line(self, question: Question) -> str:
-        i, way, given, capacity, scratch = question
+        i, way, given, _, capacity, scratch = question
         body = written(self.shapes[i].tree(given)) if way == "e" else octets_of(given).hex()
         return f"{i} {way} {capacity} {scratch} {body}\n"
 
@@ -325,37 +275,53 @@ def told(codec: Codec, way: str, given) -> tuple[str, object]:
         return "REFUSED", str(refusal)
 
 
+#: A refusal of a value that lacks something which nothing sets.
+_UNSET = "no value is given for it, and nothing sets it"
+
+
+def answered(shape: Shape, codec: Codec, question: Question, got: Answer) -> tuple[bool, tuple]:
+    """Whether the program answers as the oracle, whose verdict that is. A number of more than 64 bits is RANGE, where the
+    oracle refuses the encoding or has a value that the runtime has no form for. What was read is written the same way
+    without what is marked, and may be so where the oracle refuses to write a field as it was read, since an encoder sets
+    another value."""
+    way, given = question.way, question.given
+    verdict, said = told(codec, way, given)
+    fine = got.status == verdict
+    if way == "g" and verdict == "REFUSED" and told(codec, "d", given)[0] == "OK":
+        fine = got.status == "OK" or (_UNSET in said if _UNSET in got.what else fine)
+    elif got.status == "RANGE":
+        fine = verdict == "REFUSED" or (
+            verdict == "OK" and way != "e" and _beyond(shape, way, said)
+        )
+    elif fine and verdict == "OK" and way == "d":
+        value, bits = said
+        body = got.body.replace("'", "").replace('"', "")
+        fine = (got.bits, body) == (bits, written(shape.tree(value)))
+        fine = fine and question.marked in (None, got.body)
+    elif fine and verdict == "OK":
+        fine = (got.bits, got.body) == (len(said), octets_of(said).hex())
+    return fine, (verdict, value_shown(said, 300))
+
+
 def differences(rail: Rail, codecs: list[Codec], questions: list[Question]) -> tuple[Counter, list]:
     """How often each verdict was given by both, and the questions to which the program answers otherwise than the
-    oracle, `codecs` being its codecs. A number of more than 64 bits is RANGE, where the oracle refuses the encoding or
-    has a value that the runtime has no form for."""
+    oracle, `codecs` being its codecs."""
     counts: Counter = Counter()
     differ = []
     for question, got in zip(questions, rail.ask(questions)):
         i, way, given, *_ = question
-        verdict, said = told(codecs[i], way, given)
-        fine = got.status == verdict
-        if got.status == "RANGE":
-            fine = verdict == "REFUSED" or (
-                verdict == "OK" and way != "e" and _beyond(rail, i, way, said)
-            )
-        elif fine and verdict == "OK" and way == "d":
-            value, bits = said
-            body = got.body.replace("'", "").replace('"', "")
-            fine = (got.bits, body) == (bits, written(rail.shapes[i].tree(value)))
-        elif fine and verdict == "OK":
-            fine = (got.bits, got.body) == (len(said), octets_of(said).hex())
+        fine, said = answered(rail.shapes[i], codecs[i], question, got)
         counts[way, got.status] += 1
         if not fine:
-            differ.append((i, way, value_shown(given, 300), verdict, value_shown(said, 300), got))
+            differ.append((i, way, value_shown(given, 300), *said, got))
     return counts, differ
 
 
-def _beyond(rail: Rail, i: int, way: str, said) -> bool:
-    if way == "a":
+def _beyond(shape: Shape, way: str, said) -> bool:
+    if way != "d":
         return True  # it has been read, and `d` was asked for that
     try:
-        rail.shapes[i].tree(said[0])
+        shape.tree(said[0])
     except NotGenerated:
         return True
     return False

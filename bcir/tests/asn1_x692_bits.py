@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from bcir.asn1.codec import NULL
+from bcir.asn1.ecn_codec import MISSING
 from bcir.asn1.schema import Contained, Later
 from bcir.asn1.values import BitString
 
@@ -864,6 +865,20 @@ _MAY_A = (
 )
 _TWO_TYPES = "A ::= INTEGER (0..15) B ::= INTEGER (0..15)"
 
+
+def doubtful(first: str, text: str, encoded: str, objects: str = "") -> str:
+    """The components `first`, and behind them one that may be absent and another, each of the bit that tells which of them it
+    is: so an encoder reads back what it wrote (21.5.7)."""
+    return dock(
+        f"#Load ::= #CONCATENATION {{ {first}, o #One {_MAY}, z #Zero }} #There ::= #OPTIONAL there #There ::= {_BY_KIND} "
+        f"#One ::= #INT (1) #Zero ::= #INT (0) one #One ::= {{ ENCODING {{ ENCODING-SPACE SIZE 1 ENCODING positive-int "
+        f"{_FIRST} number:1 }} }} zero #Zero ::= {{ ENCODING {{ ENCODING-SPACE SIZE 1 ENCODING positive-int {_FIRST} "
+        f"number:0 }} }} {_LINE} {text} load #Load ::= {{ ENCODE STRUCTURE {{ {encoded} o one OPTIONAL-ENCODING there "
+        f"STRUCTURED WITH line }} WITH Dock }}",
+        f"load | one | zero | line {objects}",
+    )  # fmt: skip
+
+
 HANDLES = (
     Coded("22.9.3.1", dock(f"#Load ::= #A {_KINDS}", "a"), ((5, "00000101"), (100, "01100100")),
           ((128, "its handle is 2, none of its values"),)),
@@ -907,6 +922,34 @@ HANDLES = (
                          "::= { a | there | line } COMPLETED BY PER-BASIC-UNALIGNED", "a | box | line"),
           (({"s": {"x": 1, "a": 5}, "c": 7}, "1 1 00000101 00000111", {"s": {"n": 1, "x": 1, "a": 5}, "c": 7}),),
           (({"s": {"x": 1}, "c": 7}, "the encoding does not tell the value"),)),
+    # what an encoder sets in an alternative or an element is given by nobody, and is no other value when it reads it back
+    Coded("21.3.4", doubtful("n #INT (0..1), c #ALTERNATIVES { a #INT (0..7), b #INT (0..7) }, s #BITS",
+                             f"which {{< REFERENCE:r >}} #ALTERNATIVES ::= {{ ALTERNATIVE USING r }} text {{< REFERENCE:r >}} #BITS ::= {{ "
+                             f"REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} USING r }} }}", "c which {< n >}, s text {< c.a >},"),
+          (({"c": ("a", MISSING), "s": BitString(b"\xc0", 6), "o": 1, "z": 0}, "0 010 11 1 0",
+            {"n": 0, "c": ("a", 2), "s": BitString(b"\xc0", 6), "o": 1, "z": 0}),
+           ({"c": ("a", MISSING), "s": BitString(b"\xc0", 6), "z": 0}, "0 010 11 0",
+            {"n": 0, "c": ("a", 2), "s": BitString(b"\xc0", 6), "z": 0}),
+           ({"c": ("a", 2), "s": BitString(b"\xc0", 6), "z": 0}, "0 010 11 0",
+            {"n": 0, "c": ("a", 2), "s": BitString(b"\xc0", 6), "z": 0})),
+          (({"c": ("a", 3), "s": BitString(b"\xc0", 6), "z": 0}, "the value given is 3, and what it tells is 2"),)),
+    Coded("21.3.4", doubtful("l #List", f"#List ::= #REPETITION {{ more #BOOL }} list #List ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH "
+                             f"flags {{< more >}} }} WITH Dock }} flags {{< REFERENCE:r >}} #REPETITION ::= {{ REPETITION-ENCODING {{ "
+                             f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING r }} }}", "", "| list"),
+          (({"l": [MISSING, MISSING], "z": 0}, "1 0 0", {"l": [True, False], "z": 0}), ({"l": [True, False], "z": 0}, "1 0 0")),
+          (({"l": [MISSING, True], "z": 0}, "the value given is True, and what it tells is False"),)),
+    # nor is what a type has that nobody gives, while a structure that nobody gives has nothing in it
+    Coded("21.5.7", doubtful("h #Two, n #Four", "", ""),
+          (({"z": 0}, "0 0", {"h": {}, "n": NULL, "z": 0}), ({"h": {"a": True}, "o": 1, "z": 0}, "11 1 0", {"h": {"a": True}, "n": NULL,
+                                                                                                       "o": 1, "z": 0})),
+          types="Two ::= SEQUENCE { a BOOLEAN OPTIONAL } Four ::= NULL"),
+    Coded("21.5.7", dock(f"#Load ::= #CONCATENATION {{ h #Head, p #NUL }} #Head ::= #CONCATENATION {{ o #INT {_OF} }} there #OPTIONAL ::= "
+                         f"{_BY_KIND} one #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE 1 ENCODING positive-int {_FIRST} number:1 }} }} {_LINE} "
+                         f"head #Head ::= {{ ENCODE STRUCTURE {{ o USE-SET OPTIONAL-ENCODING there STRUCTURED WITH line }} WITH Inner }} "
+                         f"Inner #ENCODINGS ::= {{ one | line }} COMPLETED BY PER-BASIC-UNALIGNED "
+                         f"mark #NUL ::= {{ ENCODING-SPACE SIZE 1 NULL-PATTERN bits:'1'B }}", "head | mark | line"),
+          (({"h": {"o": 1}}, "1 1", {"h": {"o": 1}, "p": NULL}),),
+          (({}, "does not tell the value from another one"), ({"h": {}}, "does not tell the value from another one"))),
     # an encoding with no bit where the handle has one
     Coded("22.9.3.1", after("#INT", f"ENCODING {{ ENCODING-SPACE {_VARIES} USING r ENCODING positive-int EXHIBITS HANDLE \"kind\" AT {{ 1 "
                                     f"}} AS number:1 }}"),

@@ -36,7 +36,7 @@ typedef enum bcir_ecn_status {
   BCIR_ECN_ARG = 6       /* no codec, no value, or no memory where there has to be some */
 } bcir_ecn_status;
 
-/* --- values ------------------------------------------------------------------------------------------------------ */
+/* --- values ------------------------------------------------------------------------------------------------------- */
 
 enum {
   BCIR_ECN_NOTHING = 0, /* no value: of a component that is absent, or that the encoder has to set */
@@ -52,7 +52,7 @@ enum {
 };
 
 /* What a decoder says of a component beside its value: that the encoding did not have it, whose DEFAULT it is, or that
- * nobody gives it a value, as an encoder sets it. */
+ * nobody has to give it one, as an encoder of the same message sets it. */
 enum { BCIR_ECN_BY_DEFAULT = 1, BCIR_ECN_SET_BY_ENCODER = 2 };
 
 typedef struct bcir_ecn_value bcir_ecn_value;
@@ -116,8 +116,8 @@ enum {
 
 typedef struct bcir_ecn_step {
   uint8_t op;
-  uint8_t flag; /* two's complement; "+" before a number; which of TRUE (1) and FALSE (2) have pairs; for a list, whether
-                 * it is one of characters, */
+  uint8_t flag; /* two's complement; "+" before a number; which of TRUE (1) and FALSE (2) have pairs; for a list,
+                 * whether it is one of characters, */
   uint8_t text; /* and whether what they are mapped to are characters */
   uint32_t pad, size, count;
   int64_t number;
@@ -144,6 +144,7 @@ enum {
 typedef struct bcir_ecn_told {
   uint8_t by;
   uint8_t form; /* that of the field's values: INTEGER, BOOLEAN, BITS or TEXT */
+  uint8_t sets; /* whether an encoder gives the field its value for this */
   uint16_t key, slot;
   const bcir_ecn_chain *chain;
 } bcir_ecn_told;
@@ -179,9 +180,9 @@ typedef struct bcir_ecn_pointer { /* 22.3 */
   uint32_t unit;
 } bcir_ecn_pointer;
 
-/* 22.9: the positions of a handle's bits, and the numbers that they make; without spans any (`tag:any`). Where something
- * is told by it, the element that shows it stands behind an alignment to `unit`, or where the pointer `start` leads; `own`
- * is where an encoder has it that reads what it wrote, if a decoder is to look for it elsewhere (17.6). */
+/* 22.9: the positions of a handle's bits, and the numbers that they make; without spans any (`tag:any`). Where
+ * something is told by it, the element that shows it stands behind an alignment to `unit`, or where the pointer `start`
+ * leads; `own` is where an encoder has it that reads what it wrote, if a decoder is to look for it elsewhere (17.6). */
 typedef struct bcir_ecn_handle bcir_ecn_handle;
 struct bcir_ecn_handle {
   const uint32_t *position;
@@ -292,16 +293,16 @@ typedef struct bcir_ecn_list { /* 23.14 */
   const bcir_ecn_handle *shown;
 } bcir_ecn_list;
 
-/* The `size` bits that stand for an element of a string, by its number, or for the whole string: that of `count` elements
- * whose bits, one behind another, are `value`. */
+/* The `size` bits that stand for an element of a string, by its number, or for the whole string: that of `count`
+ * elements whose bits, one behind another, are `value`. */
 typedef struct bcir_ecn_code {
   uint64_t bits, value;
   uint8_t size, count;
 } bcir_ecn_code;
 
-/* 23.2, 23.4, 23.9: `turned` has the elements in the opposite order. Each of them has `width` bits, 0 where they differ.
- * These are its number, or what `code` says, in the order of the elements; `back` has the same in the order of the bits
- * or, where the value of the string tells its end, the bits of each string. */
+/* 23.2, 23.4, 23.9: `turned` has the elements in the opposite order. Each of them has `width` bits, 0 where they
+ * differ. These are its number, or what `code` says, in the order of the elements; `back` has the same in the order of
+ * the bits or, where the value of the string tells its end, the bits of each string. */
 typedef struct bcir_ecn_string {
   bcir_ecn_list list;
   uint8_t form, turned, width;
@@ -320,8 +321,8 @@ typedef struct bcir_ecn_presence { /* 23.11 */
   const bcir_ecn_handle *shown;
 } bcir_ecn_presence;
 
-/* A pointer by the object of a component itself, which leads nowhere where that is absent (22.3.3.1). Of two objects for
- * the two sides (17.6) each has its own. */
+/* A pointer by the object of a component itself, which leads nowhere where that is absent (22.3.3.1). Of two objects
+ * for the two sides (17.6) each has its own. */
 enum { BCIR_ECN_BOTH_SIDES = 0, BCIR_ECN_ENCODERS, BCIR_ECN_DECODERS };
 typedef struct bcir_ecn_gone {
   const bcir_ecn_pointer *start;
@@ -424,9 +425,9 @@ enum { /* 17.4 */
   BCIR_ECN_M_BITS
 };
 
-/* 17.4.7, 19.3.13: what the source of fields has for values where their target takes others too: `limits`, if a place has
- * some of its own, and the same of what stands `at` a component or an alternative of it, which rise, or of the elements of
- * a list in the only one of `parts`. */
+/* 17.4.7, 19.3.13: what the source of fields has for values where their target takes others too: `limits`, if a place
+ * has some of its own, and the same of what stands `at` a component or an alternative of it, which rise, or of the
+ * elements of a list in the only one of `parts`. */
 typedef struct bcir_ecn_held bcir_ecn_held;
 struct bcir_ecn_held {
   uint32_t at, parts;
@@ -540,7 +541,7 @@ typedef struct bcir_ecn_codec {
 
 /* --- the two ways ------------------------------------------------------------------------------------------------- */
 
-/* Where something is wrong, by the name of the component, and what; NULL where nothing is. */
+/* Where something is wrong, by the name of the component if it is one's, and what; both are NULL where nothing is. */
 typedef struct bcir_ecn_why {
   const char *where, *what;
 } bcir_ecn_why;
@@ -550,8 +551,8 @@ typedef struct bcir_ecn_why {
 bcir_ecn_status bcir_ecn_encode(const bcir_ecn_codec *codec, const bcir_ecn_value *value, uint8_t *out,
                                 size_t capacity, uint64_t *bits, void *scratch, size_t size, bcir_ecn_why *why);
 
-/* The value that the `size` octets at `data` begin with, and how many of their bits are its encoding: what may follow it
- * is the caller's to say (25.3.5). The value and all that it leads to stand in the scratch memory. */
+/* The value that the `size` octets at `data` begin with, and how many of their bits are its encoding: what may follow
+ * it is the caller's to say (25.3.5). The value and all that it leads to stand in the scratch memory. */
 bcir_ecn_status bcir_ecn_decode(const bcir_ecn_codec *codec, const uint8_t *data, size_t size,
                                 const bcir_ecn_value **value, uint64_t *bits, void *scratch, size_t room,
                                 bcir_ecn_why *why);

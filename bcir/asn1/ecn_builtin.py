@@ -364,6 +364,8 @@ class Leaf(Op):
 
     def same(self, given, read) -> bool:
         """Two values are one exactly when their DER is one."""
+        if given is MISSING:
+            given = self._empty()
         if self.opened is not None:
             return self.opened.same(given, read)
         try:

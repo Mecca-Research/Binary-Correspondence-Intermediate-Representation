@@ -875,6 +875,12 @@ class Op:
         """Refuses a value that is told to a field and that it has no encoding for, as far as the value alone says so."""
 
 
+def _as_given(op: Op, given, read) -> bool:
+    """Whether an element that was read is the one that was given. One that has a value and was given none was set by the
+    encoder, which refuses it where nothing sets it (21.3)."""
+    return (given is MISSING and op.carries) or op.same(given, read)
+
+
 def _untaken(op: Op, value) -> Asn1Error | None:
     """What is wrong with a value for a field."""
     try:
@@ -1947,14 +1953,13 @@ class Concatenation(Around):
             given = placed(self.kind, given, TEXT)
         for member in self.members:
             one, other = given.get(member.name, MISSING), read.get(member.name, MISSING)
-            if one is MISSING:
-                # An auxiliary field is given by nobody. What may be absent is, or is at its DEFAULT.
-                auxiliary = member.component is None and not (
-                    member.optional or member.whole or member.mapped
-                )
-                if not (other is MISSING or auxiliary or member.is_default(other)):
-                    return False
-            elif other is MISSING or not member.op.same(one, other):
+            if one is not MISSING:
+                fine = other is not MISSING and member.op.same(one, other)
+            elif member.component is not None or member.optional or member.whole or member.mapped:
+                fine = other is MISSING or member.is_default(other)  # what may be absent is
+            else:
+                fine = other is MISSING or _as_given(member.op, one, other)
+            if not fine:
                 return False
         return True
 
@@ -2030,7 +2035,7 @@ class Alternatives(Placed):
         name, inner = choice_parts(self, given)
         if name != read[0]:
             return False
-        return next(m.op for m in self.members if m.name == name).same(inner, read[1])
+        return _as_given(next(m.op for m in self.members if m.name == name), inner, read[1])
 
 
 @dataclass(eq=False)
@@ -2215,7 +2220,9 @@ class Repetition(Around):
         return items
 
     def same(self, given, read) -> bool:
-        return len(given) == len(read) and all(map(self.op.same, given, read))
+        return len(given) == len(read) and all(
+            _as_given(self.op, one, other) for one, other in zip(given, read)
+        )
 
 
 @dataclass(eq=False)
