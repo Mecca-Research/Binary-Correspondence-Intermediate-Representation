@@ -179,13 +179,17 @@ typedef struct bcir_ecn_pointer { /* 22.3 */
   uint32_t unit;
 } bcir_ecn_pointer;
 
-/* 22.9: the positions of a handle's bits, and the numbers that they make; without spans any (`tag:any`). `unit` is what
- * the element is aligned to before. */
-typedef struct bcir_ecn_handle {
+/* 22.9: the positions of a handle's bits, and the numbers that they make; without spans any (`tag:any`). Where something
+ * is told by it, the element that shows it stands behind an alignment to `unit`, or where the pointer `start` leads; `own`
+ * is where an encoder has it that reads what it wrote, if a decoder is to look for it elsewhere (17.6). */
+typedef struct bcir_ecn_handle bcir_ecn_handle;
+struct bcir_ecn_handle {
   const uint32_t *position;
   const bcir_ecn_span *span;
   uint32_t positions, spans, unit;
-} bcir_ecn_handle;
+  const bcir_ecn_pointer *start;
+  const bcir_ecn_handle *own;
+};
 
 typedef struct bcir_ecn_place {
   const bcir_ecn_align *align;
@@ -213,8 +217,9 @@ typedef struct bcir_ecn_box {
   uint8_t fixed;
   uint8_t option; /* whether an encoder may take more units than the fewest */
   uint8_t reversal;
+  uint8_t sure; /* whether what is made of elements always has so many `bits`, or each of a list or a string (21.4.6) */
   uint32_t unit;
-  uint64_t size;
+  uint64_t size, bits;
   const bcir_ecn_told *told;
   const bcir_ecn_pads *pads;
 } bcir_ecn_box;
@@ -315,6 +320,15 @@ typedef struct bcir_ecn_presence { /* 23.11 */
   const bcir_ecn_handle *shown;
 } bcir_ecn_presence;
 
+/* A pointer by the object of a component itself, which leads nowhere where that is absent (22.3.3.1). Of two objects for
+ * the two sides (17.6) each has its own. */
+enum { BCIR_ECN_BOTH_SIDES = 0, BCIR_ECN_ENCODERS, BCIR_ECN_DECODERS };
+typedef struct bcir_ecn_gone {
+  const bcir_ecn_pointer *start;
+  const char *name;
+  uint8_t side;
+} bcir_ecn_gone;
+
 typedef struct bcir_ecn_member {
   const bcir_ecn_op *op;
   const bcir_ecn_presence *optional;
@@ -325,6 +339,8 @@ typedef struct bcir_ecn_member {
   uint8_t mapped; /* whether the bitmap of PER tells its presence */
   uint8_t eager;  /* whether BASIC-PER writes it at its DEFAULT as well (X.691 19.5) */
   uint32_t number; /* of an alternative (22.6.3.4) */
+  uint32_t gones;
+  const bcir_ecn_gone *gone;
 } bcir_ecn_member;
 
 typedef struct bcir_ecn_head { /* 22.1.3.6 */
@@ -348,6 +364,7 @@ typedef struct bcir_ecn_chosen { /* 22.6 */
   bcir_ecn_parts parts;
   bcir_ecn_told by; /* 0 for PER, which has the number in `bits` bits */
   uint8_t bits;
+  uint8_t led; /* whether pointers lead to handles, so that more than one place may show one */
 } bcir_ecn_chosen;
 
 /* 22.1: on the way to the element that a structure stands for, one for each component that leads there: which one it is
@@ -407,6 +424,16 @@ enum { /* 17.4 */
   BCIR_ECN_M_BITS
 };
 
+/* 17.4.7, 19.3.13: what the source of fields has for values where their target takes others too: `limits`, if a place has
+ * some of its own, and the same of what stands `at` a component or an alternative of it, which rise, or of the elements of
+ * a list in the only one of `parts`. */
+typedef struct bcir_ecn_held bcir_ecn_held;
+struct bcir_ecn_held {
+  uint32_t at, parts;
+  const bcir_ecn_limits *limits;
+  const bcir_ecn_held *part;
+};
+
 typedef struct bcir_ecn_mapping {
   uint8_t how;
   uint8_t to;     /* the form of what transforms make */
@@ -428,6 +455,7 @@ typedef struct bcir_ecn_mapping {
   const bcir_ecn_value *others; /* what the components have that nothing goes to */
   const uint32_t *at;           /* which component each of those that are given goes to */
   const uint32_t *stray;
+  const bcir_ecn_held *held;
 } bcir_ecn_mapping;
 
 typedef struct bcir_ecn_whole { /* 25 */
@@ -435,7 +463,7 @@ typedef struct bcir_ecn_whole { /* 25 */
   uint32_t unit;
   bcir_ecn_bits fill;
   uint8_t reversal;
-  uint8_t ignore; /* whether bits behind it are ignored */
+  uint8_t ignore; /* whether bits behind it in the string that contains it are passed over (25.3.5 b, c) */
   uint8_t strict; /* whether X.691 11.1 says how it is filled */
 } bcir_ecn_whole;
 
