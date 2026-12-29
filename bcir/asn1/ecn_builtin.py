@@ -323,6 +323,11 @@ class Leaf(Op):
             if walk.out:
                 raise EcnError(f"{self.name}: {walk.out[0][0].removeprefix('<root>: ')}")
 
+    def takes(self, value) -> None:
+        if self.opened is None:
+            self._written(value, 0)
+            self._hold(value)
+
     def _given(self, value):
         """A value for an encoder, with what it contains as `Contained`."""
         value = _contained(self.name, self.kind, value, TEXT)
@@ -651,6 +656,8 @@ class PerParts(_Opened, Concatenation):
             given = value.get(member.name, MISSING)
             if sent.get(i, True):
                 out += self._member(run, member, given, at + len(out), further(way, i))
+            else:
+                self._gone(run, member)
             self._now(run, member, given)
         if any(later):
             out += _coded(self.variant, at + len(out), per._encode_additions_present, later)
@@ -675,6 +682,8 @@ class PerParts(_Opened, Concatenation):
             if there.get(i, True):
                 found[i], at = self._read(run, member, at, end, further(way, i))
                 self._not_default(member, found[i], there.get(i, False))
+            else:
+                self._gone(run, member)
             self._now(run, member, found.get(i, MISSING))
         later = False
         if extended:
@@ -808,9 +817,10 @@ class PerList(_Opened, Repetition):
     rules: PerRules = PerRules.BASIC
 
     def sized(self, parts: list[Sized]) -> Sized:
-        """X.691 20.5: nothing stands before the elements where their number is fixed."""
+        """X.691 20.5: nothing stands before the elements where their number is fixed, and less than 65,536: a greater one is
+        no bound of a length (11.9.4.1)."""
         (each, bare), (low, high, extensible) = parts[0], per._size_bounds(self.kind)
-        if low != high or low >= 65536 or extensible:
+        if low != high or extensible:
             return Sized()
         return Sized(None if each is None else low * each, bare and low > 0)
 

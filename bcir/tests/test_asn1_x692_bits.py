@@ -33,6 +33,7 @@ _TABLES = (
     rows.TOLD,
     rows.CONTENTS,
     rows.OPTIONS,
+    rows.POINTERS,
     rows.SWAPS,
     maps.MAPPED,
     maps.FIELDS,
@@ -134,6 +135,14 @@ def test_what_a_plan_says_of_sizes_is_what_the_encodings_have():
     assert known == set(kinds.split()), known
 
 
+def test_what_a_plan_says_of_the_sizes_of_pers_constructors():
+    """X.691 11.5.7, 20.5, 23.5: an index and the elements of a list have bits of their own, and a length some more."""
+    for item, types, bits, bare in rows.SIZED:
+        planner, codec = _planned(*rows.by_parts(item, types))
+        said = planner._sized(codec.whole.op)
+        assert said == (bits, bare), (item, types, said)
+
+
 def test_what_is_made_of_itself_is_asked_again_when_more_is_known_of_it():
     """`inner` holds `outer`, which holds `inner` or nothing but what is optional, whichever of them is asked first."""
     may = ecn_codec.Concatenation("may")
@@ -196,6 +205,18 @@ def test_bits_that_are_no_encoding_are_refused():
             for text, part in row.unread:
                 said = _refusal(_codec(row.text, row.types).read, text.replace(" ", ""))
                 assert part in said, (row.clause, row.text, text, said)
+
+
+def test_an_encoder_checks_what_it_wrote_by_its_own_side():
+    """17.6: a decoder may take what an encoder writes for something else, or refuse it. That is no fault of the value."""
+    for row in rows.SIDED:
+        codec, bits = _codec(row.text), row.bits.replace(" ", "")
+        assert codec.bits(row.value) == bits, (row.clause, row.text)
+        if isinstance(row.read, str):
+            said = _refusal(codec.read, bits)
+            assert row.read in said, (row.clause, row.text, said)
+        else:
+            assert codec.read(bits) == row.read, (row.clause, row.text)
 
 
 def test_a_refusal_shows_a_number_of_any_length():
@@ -383,6 +404,37 @@ def test_a_bound_that_is_reached_is_an_answer_to_nothing():
         assert codec.bits(rows.chained(7, True)) == "1" * 8
         said = _bound(codec.bits, rows.chained(8, True))
         assert "deeper than 8 levels" in said, said
+
+
+def test_what_a_pointer_can_say_is_looked_for_once():
+    """An element is where its pointer can say, and a field that cannot say yet what it is told has another value until the
+    next time over the message (22.2.3.2, 22.3.3.2). Both are looked for up to a bound, and not again in vain."""
+    leading = (
+        "ALIGNED TO ANY bit START-POINTER r ENCODER-TRANSFORMS {{ {{ INT-TO-INT decrement:{} }} }}"
+    )
+    parts = "n #INT (0..15), a #INT (0..15), v #Item"
+    many = "#Load ::= #CONCATENATION { n #INT (0..15), l #List } #List ::= #SEQUENCE-OF { i #Item } (SIZE (0..99)) "
+    many += "list {< REFERENCE:r >} #List ::= { ENCODE STRUCTURE { i item {< r >} } WITH PER-BASIC-UNALIGNED } "
+    many += "load #Load ::= { ENCODE STRUCTURE { l list {< n >} } WITH PER-BASIC-UNALIGNED } "
+    tried, was = [], ecn_codec._said
+
+    def counted(*args):
+        tried.append(1)
+        return was(*args)
+
+    with _at_most(ecn_codec, "MAX_LOOKED", 16), _at_most(ecn_codec, "_said", counted):
+        codec = _codec(rows.row(parts, rows.pointed(leading.format(23)), "", "v item {< n >}"))
+        assert codec.bits({"a": 1, "v": 9}) == "00000001" + "0" * 15 + "1001" + "0" * 5
+        codec = _codec(rows.row(parts, rows.pointed(leading.format(24)), "", "v item {< n >}"))
+        said = _refusal(codec.bits, {"a": 1, "v": 9})
+        assert "-16 outside the constrained range 0..15" in said, said
+        codec, costs = _codec(rows.dock(many + rows.pointed(leading.format(999)), "load")), []
+        for elements in (1, 9, 99):
+            tried.clear()
+            said = _refusal(codec.bits, {"l": [9] * elements})
+            assert "outside the constrained range 0..15" in said, said
+            costs.append(len(tried))
+        assert costs[0] == costs[1] == costs[2], costs
 
 
 def test_what_a_message_and_a_specification_cost_has_bounds():

@@ -195,6 +195,9 @@ class Mapping(Wrapped, Op):
     def same(self, given, read) -> bool:
         return self.op.same(self._there(given), self._there(read))
 
+    def takes(self, value) -> None:
+        self.op.takes(self._there(value))
+
     def shows(self) -> Shown | None:
         """17.4.8."""
         return self.op.shows()

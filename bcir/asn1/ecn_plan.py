@@ -41,6 +41,7 @@ from .ecn_codec import (
     Around,
     Blank,
     Both,
+    Box,
     Checksum,
     Codec,
     Concatenation,
@@ -955,15 +956,31 @@ class Planner:
     def _boolean(self, d: Defined, node, encodings, name: str, inside) -> Op:
         true, false = d.patterns
         box = self._box(d, name, lambda: max(true.size, false.size))
-        return Truth(name, **box, true=true, false=false)
+        made = Truth(name, **box, true=true, false=false)
+        for pattern in d.patterns:
+            self._padded(made, pattern.size, "23.3.2.7")
+        return made
+
+    @staticmethod
+    def _padded(op: Box, size: int, clause: str) -> None:
+        """Beside a pattern of so many bits, VALUE-PADDING says what the others of its space are."""
+        unused = (op._least(size) if op.fixed is None else op.fixed) - size
+        if op.pads is None and unused > 0:
+            raise EcnError(
+                f"{op.name}: {unused} bits of its space are unused, and no VALUE-PADDING says how (X.692 {clause})"
+            )
 
     def _checksum(self, d: Defined, node, encodings, name: str, inside) -> Op:
         """An extension of BCIR's own (`ecn_bcir`)."""
         return Checksum(name, d.checksum)
 
     def _null(self, d: Defined, node, encodings, name: str, inside) -> Op:
+        """23.8.2.3: a space of a given size holds the pattern and the bits that are set aside."""
         pattern = d.patterns[0].bits
-        return Blank(name, **self._box(d, name, lambda: len(pattern)), pattern=pattern, value=NULL)
+        made = Blank(name, **self._box(d, name, lambda: len(pattern)), pattern=pattern, value=NULL)
+        made._fitting(len(pattern) + made.aside)
+        self._padded(made, len(pattern), "23.8.2.4")
+        return made
 
     def _pad(self, d: Defined, node, encodings, name: str, inside) -> Op:
         pattern = d.patterns[0].bits
