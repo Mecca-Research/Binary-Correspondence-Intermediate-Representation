@@ -1,8 +1,9 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-27 00:18 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
-answer at 0.8M. A6, the Triad and the Poisson-kernel arms are running at 0.8M and 4.4M, and stage 2 (the
-three-way mix at 13.3M) resumes after them. Tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
+Status at 2026-12-28 11:37 UTC: all runs here are finished. Stage 1 and K1 (key-value shapes), A6, the second-lookup
+study, and the Triad and Poisson-kernel arms at 0.8M and 4.4M are in, and stage 2 ran as the shorter test the
+user chose on 2026-12-27: the three-way mix MGWG against B0 on language at 13.3M, 3 seeds. Everything here is
+experimental and changes no earlier result.
 
 ## Question
 
@@ -216,9 +217,38 @@ structure, MPK slots for exact binding. MGWG tests that split as one model: MPK,
 and WG11 at R2 (recall, 60M tokens) and L2 (language, d 384, 8 layers, 13.3M non-embedding, 60M tokens,
 about 2.5 passes of the curated mix with each later pass in a fresh seeded order), every arm's MLP matched
 to B0's count within 0.5%. Two learning rates per arm on seed 101 (the stage 1 best and half of it; for
-MGWG, MH11's and WG11's bests), one more above if the best is the top point, then seeds 202 and 303. Runs
-checkpoint every 20 minutes and a resumed run repeats the uninterrupted one bit for bit, so a container
-restart costs at most that much. A2 is left out of L2 to save host time.
+MGWG, MH11's and WG11's bests), one more above if the best is the top point, then seeds 202 and 303.
+That full plan needs about 70 host hours, and this host stops background runs a few minutes after the agent's
+turn ends, so on 2026-12-27 the user chose a shorter test first: MGWG against B0 on L2 only, 3 seeds, both at
+lr 2e-3 (B0's 4.4M best and in both arms' sweep lists, so no rate sweep). Runs now checkpoint every 5 minutes.
+The two R2 recall runs finished before that (MGWG seed 101 at lr 5e-4 and 1e-3) stay in the table below.
+
+### Verdict for the shorter test (2026-12-28)
+
+MGWG does not match B0 on language at 13.3M. It trails on every seed: dev BPB +0.0115, +0.0025 and +0.0113
+(mean +0.0084, against seed spreads of ±0.0024 for B0 and ±0.0041 for MGWG), and test BPB +0.019 on the
+mean. It keeps half of B0's 4K decode state (24.1 MiB against 48.0 MiB in FP32, 6,144 against 12,288 key-value
+bytes per token) and trains 12% slower (7,200 against 8,200 tokens per second on this host).
+
+| arm | seeds | dev BPB (pooled) | test BPB (pooled) | dev, BCIR docs | train tok/s | 4K decode state MiB | non-embedding params |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| B0 | 3 | 1.2257 ± 0.0024 | 1.5573 ± 0.0062 | 1.7443 ± 0.0025 | 8,182 | 48.0 | 13,277,568 |
+| MGWG | 3 | 1.2341 ± 0.0041 | 1.5767 ± 0.0155 | 1.7627 ± 0.0027 | 7,204 | 24.1 | 13,213,988 |
+
+Per-seed dev gap, MGWG minus B0: +0.0115, +0.0025, +0.0113 (mean +0.0084)
+
+How to read it against 4.4M: the 6-layer hybrids with one attention layer (A6, the Triad, MWMG) trailed B0 by
+about 0.028 dev BPB at 4.4M, and WG11 (half wedge, half GQA) led B0 by 0.015 while MH11 (half MPK) trailed
+by 0.014. MGWG, half GQA with the other half split between MPK and wedge, lands between those at 13.3M,
+closer to B0 than the one-attention hybrids but not inside B0's noise. The data and tokenizer differ between
+rungs (L1 20M tokens, L2 60M), so the 4.4M and 13.3M gaps compare in direction, not exactly.
+
+What this test leaves open:
+- Learning rate: both arms ran at 2e-3, B0's 4.4M best. MGWG's own sweep list had 4e-3 above it, and WG11's best
+  language rate at 4.4M was 4e-3, so part of the gap may be the rate. One MGWG run at 4e-3 (about
+  2.4 hours) would settle whether it closes.
+- Recall at 13.3M: the R2 recall runs, and MH11 and WG11 at L2, were dropped from the shorter test.
+- Decode speed: the 4K state is measured; tokens per second at 4K decode for this shape were not timed.
 
 
 ### R2
@@ -227,6 +257,13 @@ restart costs at most that much. A2 is left out of L2 to save host time.
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | MGWG | 0.0005 | 101 | 13,213,988 | 0.508 | 100.0 | 95.8 | 89.8 | 58.2 | 69.9 | 82.3 | 100.0 | 99.9 | 100.0 | 6.3 | 87.1 | 10120 |
 | MGWG | 0.001 | 101 | 13,213,988 | 0.497 | 100.0 | 95.9 | 87.8 | 56.2 | 67.4 | 76.2 | 100.0 | 100.0 | 99.9 | 6.0 | 70.8 | 9829 |
+
+### L2 (test BPB at the end; dev BPB chose the rate)
+
+| arm | lr | seeds | non-emb | dev BPB | test BPB | test BCIR docs | test GPT Data | tok/s | 4K state MiB |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| B0 | 0.002 | 101,202,303 | 13,277,568 | 1.2257 ± 0.0024 | 1.5573 ± 0.0062 | 1.6334 ± 0.0014 | 1.5487 ± 0.0068 | 8182 ± 458 | 48.0 |
+| MGWG | 0.002 | 101,202,303 | 13,213,988 | 1.2341 ± 0.0041 | 1.5767 ± 0.0155 | 1.6465 ± 0.0059 | 1.5688 ± 0.0166 | 7204 ± 47 | 24.097 |
 
 ## A6: MPK with 32 slots beside one-group attention (asked for 2026-12-25)
 
