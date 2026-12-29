@@ -1302,6 +1302,65 @@ static int test_adv_mixer_loss_flash_q15(bcir_tensor_pool *pool2) {
         free(query); free(pats); free(elig);
     }
 
+    /* 6. KERN_18: Head-Major Group-Shared Bc=16 FP32 GQA B=1 Decode parity + 1T==2T */
+    {
+        const size_t H = 4u, HKV = 2u, dh = 64u, ctx_len = 53u, stride = 64u;
+        const size_t grp = H / HKV;
+        const float scale = 1.0f / sqrtf((float)dh);
+        float *q = (float *)malloc(H * dh * sizeof(float));
+        float *kf = (float *)malloc(HKV * stride * dh * sizeof(float));
+        float *vf = (float *)malloc(HKV * stride * dh * sizeof(float));
+        float *o1 = (float *)malloc(H * dh * sizeof(float));
+        float *o2 = (float *)malloc(H * dh * sizeof(float));
+        fill_rand(q, H * dh, &seed, 0.7f);
+        fill_rand(kf, HKV * stride * dh, &seed, 0.7f);
+        fill_rand(vf, HKV * stride * dh, &seed, 0.7f);
+
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(NULL, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o1);
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(pool2, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o2);
+        if (!assert_bit_exact("gqa_hm_fp32_decode_1T2T", o2, o1, H * dh)) return 0;
+
+        double err2 = 0.0, ref2 = 0.0;
+        for (h = 0u; h < H; ++h) {
+            size_t kh = h / grp;
+            const float *qh = q + h * dh;
+            const float *kb = kf + kh * stride * dh;
+            const float *vb = vf + kh * stride * dh;
+            double sc[64], mx = -1e300, z = 0.0;
+            for (t = 0u; t < ctx_len; ++t) {
+                double d = 0.0;
+                for (c = 0u; c < dh; ++c) d += (double)qh[c] * (double)kb[t * dh + c];
+                sc[t] = d * (double)scale;
+                if (sc[t] > mx) mx = sc[t];
+            }
+            for (t = 0u; t < ctx_len; ++t) { sc[t] = exp(sc[t] - mx); z += sc[t]; }
+            for (c = 0u; c < dh; ++c) {
+                double acc = 0.0;
+                for (t = 0u; t < ctx_len; ++t) acc += (sc[t] / z) * (double)vb[t * dh + c];
+                double df = (double)o1[h * dh + c] - acc;
+                err2 += df * df;
+                ref2 += acc * acc;
+            }
+        }
+        if (sqrt(err2 / (ref2 + 1e-30)) > 1e-5) {
+            fprintf(stderr, "FAIL gqa_hm_fp32_decode FP64 parity: rel=%g\n", sqrt(err2 / (ref2 + 1e-30)));
+            return 0;
+        }
+        /* Sharp-logit subnormal-flush test */
+        for (i = 0u; i < H * dh; ++i) q[i] *= 25.0f;
+        for (i = 0u; i < HKV * stride * dh; ++i) kf[i] *= 25.0f;
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(NULL, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o1);
+        bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(pool2, H, HKV, dh, ctx_len, stride, scale, q, kf, vf, o2);
+        if (!assert_bit_exact("gqa_hm_fp32_decode_sharp_1T2T", o2, o1, H * dh)) return 0;
+        for (i = 0u; i < H * dh; ++i) {
+            if (!isfinite(o1[i])) {
+                fprintf(stderr, "FAIL gqa_hm_fp32_decode sharp non-finite\n");
+                return 0;
+            }
+        }
+        free(q); free(kf); free(vf); free(o1); free(o2);
+    }
+
     return 1;
 }
 
