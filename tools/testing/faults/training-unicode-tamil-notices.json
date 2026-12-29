@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "tamil-notices"
+  ],
+  "faults": [
+    {
+      "expects": "tamil-notices",
+      "label": "drop Tamil number ten from search",
+      "new": "yield word.replace(\"\u0bf0\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "tamil-notices",
+      "label": "remove Tamil pulli",
+      "new": "yield word.replace(\"\u0bcd\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "tamil-notices",
+      "label": "equate Tamil O and OO",
+      "new": "yield word.replace(\"\u0bcb\", \"\u0bca\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "tamil-notices",
+      "label": "collapse Tamil and ASCII digits",
+      "new": "yield word.replace(\"\u0be7\", \"1\").replace(\"\u0be8\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

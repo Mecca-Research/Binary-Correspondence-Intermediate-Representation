@@ -236,8 +236,25 @@ ODIA = (
 ODIA_DIGITS = str.maketrans("0123456789", "୦୧୨୩୪୫୬୭୮୯")
 
 
+# Exercise independent AU and the three two-part vowel signs in
+# both capture/query directions. Preserve the original source bytes.
+TAMIL = (
+    ("ஔவை", "ஔவை"),
+    ("கொடி", "கொடி"),
+    ("கோவை", "கோவை"),
+    ("கௌரி", "கௌரி"),
+    ("ஔடதம்", "ஔடதம்"),
+    ("மொழி", "மொழி"),
+    ("தோட்டம்", "தோட்டம்"),
+    ("மௌனம்", "மௌனம்"),
+)
+TAMIL_DIGITS = str.maketrans("0123456789", "௦௧௨௩௪௫௬௭௮௯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Tamil":
+        return label.translate(TAMIL_DIGITS)
     if language == "Odia":
         return label.translate(ODIA_DIGITS)
     if language == "Gujarati":
@@ -305,6 +322,9 @@ def _fields(language, i):
     if language == "Odia":
         name, prompt = ODIA[i // 2]
         return name + suffix, prompt + suffix, "ସହର", "ଜିଲ୍ଲା", ("ସୂର୍ଯ୍ୟ", "ଚନ୍ଦ୍ର")
+    if language == "Tamil":
+        name, prompt = TAMIL[i // 2]
+        return name + suffix, prompt + suffix, "நகரம்", "மாவட்டம்", ("சூரியன்", "நிலா")
     raise ValueError("unknown transfer panel")
 
 

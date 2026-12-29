@@ -118,7 +118,9 @@ tests virama, addak and Punjabi notice updates across thirteen bindings.
 [Gujarati](../training/tools/slm/UC9_GUJARATI.md) tests mark order, conjuncts
 and Gujarati notice updates across fourteen bindings. [Odia](../training/tools/slm/UC9_ODIA.md)
 tests vowel composition, nukta and citations across fifteen bindings.
-Tamil comes next.
+[Tamil](../training/tools/slm/UC9_TAMIL.md)
+tests split vowels, pulli and original source spans across sixteen bindings.
+Telugu comes next.
 Cross-service epoch binding
 remains open for AIS-1.
 

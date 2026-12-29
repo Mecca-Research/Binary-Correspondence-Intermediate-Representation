@@ -133,20 +133,22 @@ def rtl_pairs(rows, source, script):
     """Direct SLM-7 control for uncased scripts. Split scalars before pairing."""
     _, _, ids = rp.alphabet(rows)
 
-    def sample(code, category):
+    def sample(code, *categories):
         return sorted(
             (
                 chr(cp)
                 for cp, row in rows.items()
                 if row["script"] == code
-                and row["general_category"] == category
+                and row["general_category"] in categories
                 and rp.nfc_lf(chr(cp)) == chr(cp)
             ),
             key=sha256_text,
         )
 
     letters = sample(script, "Lo")
-    marks = sample(script, "Mn")
+    # Tamil has three Mn and eleven Mc marks. Sample ten distinct marks
+    # in a single digest order, preserving the Mn-only controls elsewhere.
+    marks = sample(script, "Mn", "Mc") if script == "Taml" else sample(script, "Mn")
     latin = sample("Latn", "Ll")
     if len(letters) < 26 or len(marks) < 10 or len(latin) < 26:
         raise ValueError("insufficient uncased examples")
@@ -232,6 +234,11 @@ RTL_PINS = {
         "266d0b32fd01210c834428c376d4938fca37d1c5b91c5fd41eabcfc00b3a120f",
         "61d59e4934df1d8e478ab2ac6cf82738556060ade4eb4cbd333b46b6057cfc1e",
         "4b01ed7c979b19d24e5dcb0b759c90f6368ea8583cc44e2016cd8f83a7a8df2c",
+    ),
+    "Taml": Pins(
+        "cffd3dffb0b1e65d01fb6ca8f553a4317ec157ac53c20f313266c58c2e6f01cb",
+        "80e77ba21175d629a6f48f83c329b091e8169dab3749d95fed6085d2926a889c",
+        "21a2c7a0d891966e3537cf8ed3a8cf5e172a69981ab6dad156be886ab461e6f0",
     ),
 }
 

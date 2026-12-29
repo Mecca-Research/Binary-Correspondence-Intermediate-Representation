@@ -172,6 +172,7 @@ def check(groups):
         ("14.11", records.GURMUKHI_ADDITIONS),
         ("14.12", records.GUJARATI_ADDITIONS),
         ("14.13", records.ODIA_ADDITIONS),
+        ("14.14", records.TAMIL_ADDITIONS),
     ):
         table(
             section,
