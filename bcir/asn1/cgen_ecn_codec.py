@@ -899,11 +899,6 @@ class _Tables:
     # Determinants (21.3 to 21.7).
 
     def _told(self, told: Told, by: str = "") -> str:
-        form = {"integer": "INTEGER", "boolean": "BOOLEAN", "bitstring": "BITS"}.get(told.category)
-        if form is None:
-            raise NotGenerated(
-                f"BCIR writes no tables for a determinant whose field is a {told.category} (X.692 22.4.2.3)"
-            )
         key = slot = 0
         if told.frame is not None:
             key = self.plan.key_of(told.frame)
@@ -912,7 +907,7 @@ class _Tables:
         return _struct(
             "told",
             by=_BY[by or told.by],
-            form=f"BCIR_ECN_{form}",
+            form="BCIR_ECN_" + _form(told.category, "a determinant"),
             key=key,
             slot=slot,
             chain=self._chain(told.chain, "a determinant"),
@@ -1166,7 +1161,7 @@ class _Tables:
         if extensible:
             raise _of_a_version(op, "an integer's constraint", "13.1")
         if low is None:  # whatever the greatest number is, PER does not see it (X.691 13.2.4)
-            above = op.bounded and high is not None
+            above = op.bounded is not None and high is not None
             limits = self._one("limits", self._limits("INTEGER", None, high)) if above else ""
             return {"limits": limits}
         _in_64(low, "a bound")
@@ -1186,7 +1181,7 @@ class _Tables:
         ):  # its size and its alphabet are none that PER sees
             of, limits = Characters(kind.universal, None), ""
             low, high = per._size_root(kind)
-            if op.bounded and (low or high is not None):
+            if op.bounded is not None and (low or high is not None):
                 limits = self._one("limits", self._limits("TEXT", low, high))
             return {"octets": 1, "letters": self._characters(of, op.name), "limits": limits}
         alphabet = per._alphabet_of(kind)

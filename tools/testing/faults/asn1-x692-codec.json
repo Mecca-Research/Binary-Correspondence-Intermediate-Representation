@@ -26,7 +26,7 @@
    "label": "XE-366 a value outside the bounds of a class written (X.692 21.3)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_builtin.py",
-   "old": "        if self.bounded:\n            walk",
+   "old": "        if self.bounded is not None:\n            walk",
    "new": "        if False:\n            walk"
   },
   {
@@ -3612,6 +3612,13 @@
    "path": "bcir/asn1/ecn_mappings.py",
    "old": "            items = require_items(self, value)\n            within",
    "new": "            items = value\n            within"
+  },
+  {
+   "label": "XE-1110 a type of ASN.1 held within a structure to what its rules do not see (X.692 18.2.3)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "        if id(kind) not in self.given:\n",
+   "new": "        if True:\n"
   }
  ]
 }

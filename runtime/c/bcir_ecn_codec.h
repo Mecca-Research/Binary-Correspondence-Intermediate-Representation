@@ -143,7 +143,7 @@ enum {
 
 typedef struct bcir_ecn_told {
   uint8_t by;
-  uint8_t form; /* that of the field's values: INTEGER, BOOLEAN or BITS */
+  uint8_t form; /* that of the field's values: INTEGER, BOOLEAN, BITS or TEXT */
   uint16_t key, slot;
   const bcir_ecn_chain *chain;
 } bcir_ecn_told;

@@ -1578,6 +1578,13 @@ TYPES = (
                            "REPETITION-SPACE "
                            f"{_IN_ALL} }} }}", "s"), (("1 2", "00110001 00100000 00110010"),), (("a", "'a'"),), (("00101111", "'/'"),),
           types="Load ::= NumericString"),
+    # 18.2: what a type says of its values and its rules do not see is asked no more within a structure than of the type
+    # alone, and part by part no less than of the structure as one; the bounds of a class that no type gave are held
+    *(Coded("18.2.3", dock(f"#Load ::= #SEQUENCE {{ a #Few, n #INTEGER (3..MAX), b #BOOLEAN }} {more}", name),
+            (({"a": 2, "n": 5, "b": True}, "0001 00000001 00000010 1"),),
+            unwritten=(({"a": 13, "n": 5, "b": True}, "13 "), ({"a": 2, "n": 2, "b": True}, "2 ")),
+            types="Few ::= INTEGER (1 | 9..12)")
+      for name, more in (("none", "none #NUL ::= { ENCODING-SPACE }"), ("flag", "flag #BOOLEAN ::= { ENCODING-SPACE }"))),
     # 9.12: a structure within itself, by objects, is as deep as one by a built-in set may be
     Coded("9.12", dock("load #Load ::= { ENCODE STRUCTURE { n USE-SET OPTIONAL-ENCODING there {< f >} STRUCTURED WITH line } WITH Rest } "
                        "line #SEQUENCE ::= { ENCODING-SPACE } there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY "

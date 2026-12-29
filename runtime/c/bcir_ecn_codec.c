@@ -23,12 +23,13 @@
 typedef bcir_ecn_value value_t;
 typedef bcir_ecn_op op_t;
 
-/* The value of a field as a determinant has it: a number, a truth or up to 64 bits. */
+/* The value of a field as a determinant has it: a number, a truth, or up to 64 bits or characters. */
 typedef struct scalar {
   uint8_t form;
   uint8_t size;
-  uint8_t wide; /* of more than 64 bits */
+  uint8_t wide; /* of more than 64 */
   uint64_t number;
+  const uint32_t *text;
 } scalar;
 
 typedef struct node node;
@@ -204,6 +205,7 @@ typedef struct machine {
   const uint8_t *made;
   uint64_t made_bits;
   many one, two, three, four, five; /* what transforms are at, and what they hold it against */
+  uint32_t spelled[MAX_ITEMS];      /* the characters that a field was told last */
 } machine;
 
 /* --- what is wrong ------------------------------------------------------------------------------------------------ */
@@ -538,6 +540,13 @@ static value_t octets_value(uint8_t form, const uint8_t *octets, size_t count) {
   return out;
 }
 
+static value_t text_value(const uint32_t *text, size_t count) {
+  value_t out = number_value(BCIR_ECN_TEXT, 0);
+  out.count = count;
+  out.of.text = text;
+  return out;
+}
+
 /* A value in a place of its own, which keeps what comes behind it. */
 static void store(value_t *at, const value_t *value) {
   at->form = value->form;
@@ -560,12 +569,16 @@ static scalar scalar_of(const value_t *value) {
   out.size = 0;
   out.wide = 0;
   out.number = 0;
+  out.text = NULL;
   if (out.form == BCIR_ECN_INTEGER || out.form == BCIR_ECN_BOOLEAN) {
     out.number = (uint64_t)value->of.number;
-  } else if (out.form == BCIR_ECN_BITS) {
+  } else if (out.form == BCIR_ECN_BITS || out.form == BCIR_ECN_TEXT) {
     out.wide = value->count > 64u;
-    if (!out.wide) {
-      out.size = (uint8_t)value->count;
+    if (out.wide) return out;
+    out.size = (uint8_t)value->count;
+    if (out.form == BCIR_ECN_TEXT) {
+      out.text = value->of.text;
+    } else {
       out.number = bits_at(value->of.octets, 0u, out.size);
     }
   }
@@ -575,6 +588,7 @@ static scalar scalar_of(const value_t *value) {
 /* And the value that it is, whose bits stand in eight `octets`. */
 static value_t value_of(const scalar *what, uint8_t *octets) {
   unsigned i;
+  if (what->form == BCIR_ECN_TEXT) return text_value(what->text, what->size);
   if (what->form != BCIR_ECN_BITS) return number_value(what->form, (int64_t)what->number);
   for (i = 0; i < 8u; i++) octets[i] = 0;
   for (i = 0; i < what->size; i++) set_bit(octets, i, (unsigned)(what->number >> (what->size - 1u - i)) & 1u);
@@ -582,7 +596,11 @@ static value_t value_of(const scalar *what, uint8_t *octets) {
 }
 
 static int same_scalar(const scalar *a, const scalar *b) {
-  return a->form == b->form && a->size == b->size && a->wide == b->wide && a->number == b->number;
+  unsigned i;
+  if (a->form != b->form || a->size != b->size || a->wide != b->wide || a->number != b->number) return 0;
+  for (i = 0; a->form == BCIR_ECN_TEXT && i < a->size; i++)
+    if (a->text[i] != b->text[i]) return 0;
+  return 1;
 }
 
 static scalar plain(uint8_t form, uint64_t number) {
@@ -591,6 +609,7 @@ static scalar plain(uint8_t form, uint64_t number) {
   out.size = 0;
   out.wide = 0;
   out.number = number;
+  out.text = NULL;
   return out;
 }
 
@@ -961,22 +980,7 @@ static int chain_apply(machine *m, const bcir_ecn_chain *c, many *v, const char 
   return 1;
 }
 
-/* A field's value as transforms have it, and what they make of it. */
-static int transformed(machine *m, const bcir_ecn_chain *c, int back, scalar *value, const char *name) {
-  if (c == NULL) return 1;
-  if (value->wide) return out_of_range(m, name);
-  m->one.form = value->form;
-  m->one.size = value->size;
-  m->one.count = 1;
-  m->one.item[0] = value->number;
-  if (!(back ? chain_back(m, c, &m->one, name) : chain_apply(m, c, &m->one, name))) return 0;
-  value->form = m->one.form;
-  value->size = (uint8_t)m->one.size;
-  value->number = m->one.item[0];
-  return 1;
-}
-
-/* The same of any value: octets and characters are elements, the bits of a bitstring one. */
+/* A value as transforms have it: octets and characters are elements, the bits of a bitstring one. */
 static int gathered(machine *m, const value_t *value, const char *name) {
   many *v = &m->one;
   size_t i;
@@ -1000,6 +1004,30 @@ static int gathered(machine *m, const value_t *value, const char *name) {
   return 1;
 }
 
+/* What transforms make of a field's value. The characters of the result are there until the next one. */
+static int transformed(machine *m, const bcir_ecn_chain *c, int back, scalar *value, const char *name) {
+  many *v = &m->one;
+  uint8_t octets[8];
+  value_t whole;
+  uint32_t i;
+  if (c == NULL) return 1;
+  if (value->wide) return out_of_range(m, name);
+  whole = value_of(value, octets);
+  if (!gathered(m, &whole, name)) return 0;
+  if (!(back ? chain_back(m, c, v, name) : chain_apply(m, c, v, name))) return 0;
+  *value = plain(v->form, 0u);
+  if (v->form == BCIR_ECN_TEXT) {
+    for (i = 0; i < v->count; i++) m->spelled[i] = (uint32_t)v->item[i];
+    value->size = (uint8_t)v->count;
+    value->text = m->spelled;
+    return 1;
+  }
+  if (v->count != 1u) return refuse(m, name, "the transforms make no single value of it (X.692 24.2.8)");
+  value->size = (uint8_t)v->size;
+  value->number = v->item[0];
+  return 1;
+}
+
 /* And a value of the form `form`, in memory of its own. */
 static int scattered(machine *m, uint8_t form, value_t *out) {
   const many *v = &m->one;
@@ -1012,9 +1040,7 @@ static int scattered(machine *m, uint8_t form, value_t *out) {
     uint32_t *text = (uint32_t *)several(m, v->count, sizeof *text);
     if (text == NULL) return 0;
     for (i = 0; i < v->count; i++) text[i] = (uint32_t)v->item[i];
-    *out = number_value(form, 0);
-    out->count = v->count;
-    out->of.text = text;
+    *out = text_value(text, v->count);
     return 1;
   } else {
     uint32_t octets = form == BCIR_ECN_OCTETS ? v->count : (v->size + 7u) / 8u;
@@ -1139,6 +1165,18 @@ static int any_value(machine *m, const bcir_ecn_told *t, const spot *s, uint64_t
   return 1;
 }
 
+/* What a field is told, with its characters in memory that lasts. */
+static int keep(machine *m, scalar *what) {
+  uint32_t *text;
+  unsigned i;
+  if (what->form != BCIR_ECN_TEXT) return 1;
+  text = (uint32_t *)lasting(m, what->size * sizeof *text);
+  if (text == NULL) return 0;
+  for (i = 0; i < what->size; i++) text[i] = what->text[i];
+  what->text = text;
+  return 1;
+}
+
 /* What lasts of a determinant. */
 static standing *standing_of(machine *m, const bcir_ecn_told *t) {
   standing *one;
@@ -1184,7 +1222,8 @@ static int say(machine *m, const bcir_ecn_told *t, scalar what, const char *name
       return 1;
     } else {
       standing *one = standing_of(m, t);
-      if (one == NULL || (!one->looked && !any_value(m, t, s, near, &one->value, name))) return 0;
+      if (one == NULL) return 0;
+      if (!one->looked && (!any_value(m, t, s, near, &one->value, name) || !keep(m, &one->value))) return 0;
       one->looked = 1;
       if (one->value.form == BCIR_ECN_NOTHING) return 1;
       what = one->value;
@@ -1199,7 +1238,10 @@ static int say(machine *m, const bcir_ecn_told *t, scalar what, const char *name
     r->other.where = name;
     r->other.what = "the value given is not what it tells (X.692 21.3.4)";
   }
-  n->said = what;
+  if (!same_scalar(&n->said, &what)) {
+    if (!keep(m, &what)) return 0;
+    n->said = what;
+  }
   n->said_in = r->turn;
   r->said++;
   return 1;

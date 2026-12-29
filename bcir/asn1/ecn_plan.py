@@ -473,8 +473,8 @@ class Planner:
 
     def _leaf(self, found: Standard, at: Node, encodings, name: str, component) -> Leaf:
         kind = self._kind(found, at, encodings)
-        holds = holds_octets(kind)
-        place, bounded = (found, at, encodings, component), at.kind is None
+        holds, place = holds_octets(kind), (found, at, encodings, component)
+        bounded = None if at.kind is not None else self._types_of(found, encodings).given
         if found.rule in PER:
             return PerLeaf(name, kind, place, None, holds, bounded, *PER[found.rule])
         leaf = CerLeaf if found.rule == "CER" else BerLeaf
@@ -520,7 +520,7 @@ class Planner:
                 raise EcnError(f"{name}: {cls} has not a single size (X.692 18.2.5.3)")
             named = {"#CHARS": "#UTF8String", "#OCTETS": "#OCTET-STRING", "#BITS": "#BIT-STRING"}
             kind = primitive_type(named[cls], size=size)
-        return PerLeaf(name, kind, bounded=True)
+        return PerLeaf(name, kind, bounded={})
 
     def _opened(self, found: Standard, at: Node, encodings, name: str, component, inside) -> Op:
         """What a built-in set says of a constructor whose parts another object encodes, or a reference names."""
@@ -562,9 +562,7 @@ class Planner:
         kind = at.kind
         place = found, at, encodings, None
         bare = derived(kind, contains=None, encoded_by=None)
-        op = Containing(
-            name, PerLeaf(name, bare, place, None, False, False, *PER[found.rule]), kind
-        )
+        op = Containing(name, PerLeaf(name, bare, place, None, False, None, *PER[found.rule]), kind)
         self._later(self._contents, op, at, None, encodings)
         return op
 
