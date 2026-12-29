@@ -1162,12 +1162,11 @@ def _int_ctype(low, high, hint: str) -> str:
 
 # --- C emission: shared prelude --------------------------------------------------------------
 
-#: What a generated file begins with. For one warning, on the layout alone, gcc looks up the line of every statement, and keeps
-#: the places of a hundred lines: that costs the square of a long file's length, half an hour and more of 18 MB of C.
-_LAYOUT = """#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic ignored "-Wmisleading-indentation" /* it costs gcc the square of a file's lines */
-#endif
-"""
+#: What a generated file begins with: a line directive, with the number that the next line has. gcc takes a file with one
+#: for generated, and does not look at its layout. For one warning, -Wmisleading-indentation, it looks up the line of every
+#: statement elsewhere, and keeps the places of a hundred: that costs the square of a long file's length, half an hour and
+#: more of 18 MB of C. A pragma takes the message alone, and gcc looks all the same.
+_LAYOUT = "#line 3 /* so gcc does not look at the layout, which costs it the square of a file's lines */\n"
 
 _PRELUDE = r"""
 #include <stddef.h>

@@ -289,6 +289,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-4: gcc does not look at the layout of a generated file** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`).
+  A pragma had turned off the message of `-Wmisleading-indentation`, and gcc 13 looked for one all the same: the 55,833
+  lines of C for TS 37.473 took its front end 28 s of a processor with the pragma, 22 s without it, and 0.2 s where the
+  option was off. gcc takes a file with a line directive for generated, and does not look at it: 0.2 s. So the file begins
+  with one, which gives the next line the number that it has. The 26 MB of C for TS 38.331 take 4 s. The test holds the
+  time now, and not the silence alone. `cgen-3gpp.json` (CG20 to CG22), RED.
 - **2026-12-29 — IF-5: the generated C has a value for an alternative that a later version added to a CHOICE**
   (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der,schema}.py`, `test_asn1_cgen_later.py`,
   `tools/asn1/codecs.py`).
