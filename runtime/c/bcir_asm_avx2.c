@@ -87,9 +87,11 @@ static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT
     { BCIR_ASM_KERN_WEDGE_GLOBAL_AVX2,     "wedge_global_avx2",     BCIR_ASM_CAP_AVX2_FMA,
       12u,  0u, 32u,  8192u, "FP64 prefix/norm + AVX2 Plucker wedge fwd+bwd; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_FLASH_GQA_AVX2,        "flash_gqa_avx2",        BCIR_ASM_CAP_AVX2_FMA,
-      14u,  0u, 32u, 24576u, "L1d-tiled Bc=32 online-softmax GQA fwd+bwd (O(T) mem); 0-bit 1T==NT" },
+      16u, 45u, 32u, 24576u, "Br=6xBc=16 inline-ASM 6x16 L1d-tiled GQA fwd+bwd (O(T) mem); 0-bit 1T==NT" },
     { BCIR_ASM_KERN_Q15_TOPK_AVX2,         "q15_topk_avx2",         BCIR_ASM_CAP_AVX2_FMA,
-      10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k (scalar exact)" }
+      10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k (scalar exact)" },
+    { BCIR_ASM_KERN_GQA_HM_FP32_DECODE,    "gqa_hm_fp32_decode",    BCIR_ASM_CAP_AVX2_FMA,
+      14u,  0u, 64u, 16384u, "head-major group-shared Bc=16 AVX2 FP32 online softmax; 0-bit 1T==NT" }
 };
 
 const bcir_asm_kernel_desc *bcir_asm_avx2_kernel_desc(bcir_asm_kernel_id id) {
@@ -2259,7 +2261,48 @@ void bcir_asm_avx2_f16c_gemv_pool(bcir_tensor_pool *pool, size_t out_rows,
 #define BCIR_KV_MAX_HBLK    8u
 #define BCIR_MPK_MAX_SLOTS BCIR_ASM_MPK_MAX_SLOTS
 
+/* ---- Shared fast exp(x) for x <= 0 with -60.0f subnormal flush ----
+ * Flush x <= -60.0f to exact 0.0f (exp(-60) = 8.76e-27, ~1e-20 below FP32
+ * machine epsilon relative to 1.0). Prevents Haswell 150-cycle denormal
+ * assist traps once attention logits sharpen during training or decode. */
+static inline float bcir_expf_neg(float x) {
+    return (x > -60.0f) ? expf(x) : 0.0f;
+}
+
 #ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static inline __m256 bcir_exp256_neg(__m256 x) {
+    const __m256 cut = _mm256_set1_ps(-60.0f);
+    const __m256 mask = _mm256_cmp_ps(x, cut, _CMP_GT_OQ);
+    const __m256 l2e = _mm256_set1_ps(1.44269504088896341f);
+    const __m256 ln2hi = _mm256_set1_ps(0.693359375f);
+    const __m256 ln2lo = _mm256_set1_ps(-2.12194440e-4f);
+    const __m256 one = _mm256_set1_ps(1.0f);
+    x = _mm256_max_ps(x, cut);
+    __m256 n = _mm256_round_ps(_mm256_mul_ps(x, l2e),
+                               _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 r = _mm256_fnmadd_ps(n, ln2hi, x);
+    r = _mm256_fnmadd_ps(n, ln2lo, r);
+    __m256 p = _mm256_set1_ps(1.0f / 720.0f);
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 120.0f));
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 24.0f));
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 6.0f));
+    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.5f));
+    p = _mm256_fmadd_ps(p, r, one);
+    p = _mm256_fmadd_ps(p, r, one);
+    __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
+    __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
+    return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
+}
+
+__attribute__((target("avx2,fma")))
+static inline double hsum256_pd(__m256d v) {
+    __m128d lo = _mm256_castpd256_pd128(v);
+    __m128d hi = _mm256_extractf128_pd(v, 1);
+    __m128d s = _mm_add_pd(lo, hi);
+    return _mm_cvtsd_f64(_mm_add_sd(s, _mm_unpackhi_pd(s, s)));
+}
+
 __attribute__((target("avx2,fma")))
 static float kv_hsum256_ps(__m256 v) {
     __m128 lo = _mm256_castps256_ps128(v);
@@ -2323,9 +2366,59 @@ static void kv_rescale_axpy_avx2(float *acc, float alpha_old, float weight_new,
     }
     for (; i < n; ++i) acc[i] = acc[i] * alpha_old + weight_new * v[i];
 }
+
+__attribute__((target("avx2,fma")))
+static inline void kv_scale_avx2(float *acc, float alpha, size_t n) {
+    size_t i = 0u;
+    __m256 va = _mm256_set1_ps(alpha);
+    for (; i + 8u <= n; i += 8u) {
+        _mm256_storeu_ps(acc + i, _mm256_mul_ps(_mm256_loadu_ps(acc + i), va));
+    }
+    for (; i < n; ++i) acc[i] *= alpha;
+}
+
+__attribute__((target("avx2,fma")))
+static inline void kv_axpy4_avx2(float *acc,
+                                 float p0, const float *v0,
+                                 float p1, const float *v1,
+                                 float p2, const float *v2,
+                                 float p3, const float *v3,
+                                 size_t n) {
+    size_t i = 0u;
+    __m256 vp0 = _mm256_set1_ps(p0), vp1 = _mm256_set1_ps(p1);
+    __m256 vp2 = _mm256_set1_ps(p2), vp3 = _mm256_set1_ps(p3);
+    for (; i + 8u <= n; i += 8u) {
+        __m256 a = _mm256_loadu_ps(acc + i);
+        a = _mm256_fmadd_ps(vp0, _mm256_loadu_ps(v0 + i), a);
+        a = _mm256_fmadd_ps(vp1, _mm256_loadu_ps(v1 + i), a);
+        a = _mm256_fmadd_ps(vp2, _mm256_loadu_ps(v2 + i), a);
+        a = _mm256_fmadd_ps(vp3, _mm256_loadu_ps(v3 + i), a);
+        _mm256_storeu_ps(acc + i, a);
+    }
+    for (; i < n; ++i) acc[i] += p0 * v0[i] + p1 * v1[i] + p2 * v2[i] + p3 * v3[i];
+}
+
+__attribute__((target("avx2,fma")))
+static inline float kv_exp_block16_avx2(const float *scores, size_t len, float shift, float *probs) {
+    __m256 vsh = _mm256_set1_ps(shift);
+    __m256 vs = _mm256_setzero_ps();
+    size_t j = 0u;
+    for (; j + 8u <= len; j += 8u) {
+        __m256 ep = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(scores + j), vsh));
+        _mm256_storeu_ps(probs + j, ep);
+        vs = _mm256_add_ps(vs, ep);
+    }
+    float tot = kv_hsum256_ps(vs);
+    for (; j < len; ++j) {
+        float ep = bcir_expf_neg(scores[j] - shift);
+        probs[j] = ep;
+        tot += ep;
+    }
+    return tot;
+}
 #endif
 
-/* ---- KERN_8: Head-Major Group-Shared F16C Online-Softmax GQA Decode ---- */
+/* ---- KERN_8: Head-Major Group-Shared Bc=16 F16C Online-Softmax GQA Decode ---- */
 typedef struct kv_gqa_f16c_job {
     size_t n_heads;
     size_t n_kv_heads;
@@ -2386,30 +2479,58 @@ static void asm_gqa_hm_f16c_task(void *ctx, size_t task) {
         portable_gqa_hm_f16c_task(ctx, task);
         return;
     }
-    float kbuf[BCIR_KV_MAX_DH];
-    float vbuf[BCIR_KV_MAX_DH];
-    float acc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
+    _Alignas(32) float kbuf[BCIR_KV_MAX_DH];
+    _Alignas(32) float vtile[16u][BCIR_KV_MAX_DH];
+    _Alignas(32) float acc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
+    float s_tile[BCIR_KV_MAX_GRP][16u];
+    float p_tile[16u];
     float mx[BCIR_KV_MAX_GRP];
     float lv[BCIR_KV_MAX_GRP];
-    size_t gi, t, c;
+    size_t gi, t0, jj, c;
     for (gi = 0u; gi < grp; ++gi) {
         mx[gi] = -1e30f;
         lv[gi] = 0.0f;
         memset(acc[gi], 0, dh * sizeof(float));
     }
     size_t gbase = g * j->max_ctx_stride * dh;
-    for (t = 0u; t < j->ctx_len; ++t) {
-        kv_unpack_f16_avx2(j->k_f16 + gbase + t * dh, dh, kbuf);
-        kv_unpack_f16_avx2(j->v_f16 + gbase + t * dh, dh, vbuf);
+    for (t0 = 0u; t0 < j->ctx_len; t0 += 16u) {
+        size_t len = (j->ctx_len - t0 < 16u) ? (j->ctx_len - t0) : 16u;
+        float m_tile[BCIR_KV_MAX_GRP];
+        for (gi = 0u; gi < grp; ++gi) m_tile[gi] = -1e30f;
+        for (jj = 0u; jj < len; ++jj) {
+            kv_unpack_f16_avx2(j->k_f16 + gbase + (t0 + jj) * dh, dh, kbuf);
+            kv_unpack_f16_avx2(j->v_f16 + gbase + (t0 + jj) * dh, dh, vtile[jj]);
+            for (gi = 0u; gi < grp; ++gi) {
+                const float *qh = j->q_fp32 + (g * grp + gi) * dh;
+                float sc = kv_dot_f32_avx2(qh, kbuf, dh) * j->scale;
+                s_tile[gi][jj] = sc;
+                if (sc > m_tile[gi]) m_tile[gi] = sc;
+            }
+        }
         for (gi = 0u; gi < grp; ++gi) {
-            const float *qh = j->q_fp32 + (g * grp + gi) * dh;
-            float sc = kv_dot_f32_avx2(qh, kbuf, dh) * j->scale;
-            float nm = (sc > mx[gi]) ? sc : mx[gi];
-            float ef = expf(mx[gi] - nm);
-            float ep = expf(sc - nm);
-            lv[gi] = lv[gi] * ef + ep;
-            kv_rescale_axpy_avx2(acc[gi], ef, ep, vbuf, dh);
-            mx[gi] = nm;
+            float m_new = (m_tile[gi] > mx[gi]) ? m_tile[gi] : mx[gi];
+            float l_tile = kv_exp_block16_avx2(s_tile[gi], len, m_new, p_tile);
+            if (t0 > 0u) {
+                if (m_new > mx[gi]) {
+                    float ef = bcir_expf_neg(mx[gi] - m_new);
+                    kv_scale_avx2(acc[gi], ef, dh);
+                    lv[gi] = lv[gi] * ef + l_tile;
+                } else {
+                    lv[gi] += l_tile;
+                }
+            } else {
+                lv[gi] = l_tile;
+            }
+            mx[gi] = m_new;
+            jj = 0u;
+            for (; jj + 4u <= len; jj += 4u) {
+                kv_axpy4_avx2(acc[gi],
+                              p_tile[jj], vtile[jj], p_tile[jj + 1u], vtile[jj + 1u],
+                              p_tile[jj + 2u], vtile[jj + 2u], p_tile[jj + 3u], vtile[jj + 3u], dh);
+            }
+            for (; jj < len; ++jj) {
+                kv_rescale_axpy_avx2(acc[gi], 1.0f, p_tile[jj], vtile[jj], dh);
+            }
         }
     }
     for (gi = 0u; gi < grp; ++gi) {
@@ -2450,6 +2571,161 @@ void bcir_asm_avx2_gqa_headmajor_f16c_decode_pool(
     }
 #endif
     bcir_tensor_pool_run(pool, portable_gqa_hm_f16c_task, &job, n_kv_heads);
+}
+
+/* ---- KERN_18: Head-Major Group-Shared Bc=16 FP32 Online-Softmax GQA Decode ---- */
+typedef struct kv_gqa_fp32_job {
+    size_t n_heads;
+    size_t n_kv_heads;
+    size_t d_h;
+    size_t ctx_len;
+    size_t max_ctx_stride;
+    float scale;
+    const float *q_fp32;
+    const float *k_fp32;
+    const float *v_fp32;
+    float *out_fp32;
+} kv_gqa_fp32_job;
+
+static void portable_gqa_hm_fp32_task(void *ctx, size_t task) {
+    const kv_gqa_fp32_job *j = (const kv_gqa_fp32_job *)ctx;
+    size_t g = task;
+    size_t grp = j->n_heads / j->n_kv_heads;
+    size_t dh = j->d_h;
+    size_t gbase = g * j->max_ctx_stride * dh;
+    size_t gi, t, c;
+    for (gi = 0u; gi < grp; ++gi) {
+        size_t h = g * grp + gi;
+        const float *qh = j->q_fp32 + h * dh;
+        float *oh = j->out_fp32 + h * dh;
+        for (c = 0u; c < dh; ++c) oh[c] = 0.0f;
+        double mx = -1e300;
+        double lv = 0.0;
+        for (t = 0u; t < j->ctx_len; ++t) {
+            const float *kt = j->k_fp32 + gbase + t * dh;
+            const float *vt = j->v_fp32 + gbase + t * dh;
+            double dot = 0.0;
+            for (c = 0u; c < dh; ++c) dot += (double)qh[c] * (double)kt[c];
+            double sc = dot * (double)j->scale;
+            double nm = (sc > mx) ? sc : mx;
+            double ef = exp(mx - nm);
+            double ep = exp(sc - nm);
+            lv = lv * ef + ep;
+            for (c = 0u; c < dh; ++c) {
+                oh[c] = (float)((double)oh[c] * ef + ep * (double)vt[c]);
+            }
+            mx = nm;
+        }
+        if (lv > 0.0) {
+            float inv = (float)(1.0 / lv);
+            for (c = 0u; c < dh; ++c) oh[c] *= inv;
+        }
+    }
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+__attribute__((target("avx2,fma")))
+static void asm_gqa_hm_fp32_task(void *ctx, size_t task) {
+    const kv_gqa_fp32_job *j = (const kv_gqa_fp32_job *)ctx;
+    size_t g = task;
+    size_t grp = j->n_heads / j->n_kv_heads;
+    size_t dh = j->d_h;
+    if (grp > BCIR_KV_MAX_GRP || dh > BCIR_KV_MAX_DH) {
+        portable_gqa_hm_fp32_task(ctx, task);
+        return;
+    }
+    _Alignas(32) float acc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
+    float s_tile[BCIR_KV_MAX_GRP][16u];
+    float p_tile[16u];
+    float mx[BCIR_KV_MAX_GRP];
+    float lv[BCIR_KV_MAX_GRP];
+    size_t gi, t0, jj, c;
+    for (gi = 0u; gi < grp; ++gi) {
+        mx[gi] = -1e30f;
+        lv[gi] = 0.0f;
+        memset(acc[gi], 0, dh * sizeof(float));
+    }
+    size_t gbase = g * j->max_ctx_stride * dh;
+    const float *kb = j->k_fp32 + gbase;
+    const float *vb = j->v_fp32 + gbase;
+    for (t0 = 0u; t0 < j->ctx_len; t0 += 16u) {
+        size_t len = (j->ctx_len - t0 < 16u) ? (j->ctx_len - t0) : 16u;
+        float m_tile[BCIR_KV_MAX_GRP];
+        for (gi = 0u; gi < grp; ++gi) m_tile[gi] = -1e30f;
+        for (jj = 0u; jj < len; ++jj) {
+            const float *kt = kb + (t0 + jj) * dh;
+            for (gi = 0u; gi < grp; ++gi) {
+                const float *qh = j->q_fp32 + (g * grp + gi) * dh;
+                float sc = kv_dot_f32_avx2(qh, kt, dh) * j->scale;
+                s_tile[gi][jj] = sc;
+                if (sc > m_tile[gi]) m_tile[gi] = sc;
+            }
+        }
+        for (gi = 0u; gi < grp; ++gi) {
+            float m_new = (m_tile[gi] > mx[gi]) ? m_tile[gi] : mx[gi];
+            float l_tile = kv_exp_block16_avx2(s_tile[gi], len, m_new, p_tile);
+            if (t0 > 0u) {
+                if (m_new > mx[gi]) {
+                    float ef = bcir_expf_neg(mx[gi] - m_new);
+                    kv_scale_avx2(acc[gi], ef, dh);
+                    lv[gi] = lv[gi] * ef + l_tile;
+                } else {
+                    lv[gi] += l_tile;
+                }
+            } else {
+                lv[gi] = l_tile;
+            }
+            mx[gi] = m_new;
+            jj = 0u;
+            for (; jj + 4u <= len; jj += 4u) {
+                kv_axpy4_avx2(acc[gi],
+                              p_tile[jj],      vb + (t0 + jj) * dh,
+                              p_tile[jj + 1u], vb + (t0 + jj + 1u) * dh,
+                              p_tile[jj + 2u], vb + (t0 + jj + 2u) * dh,
+                              p_tile[jj + 3u], vb + (t0 + jj + 3u) * dh, dh);
+            }
+            for (; jj < len; ++jj) {
+                kv_rescale_axpy_avx2(acc[gi], 1.0f, p_tile[jj], vb + (t0 + jj) * dh, dh);
+            }
+        }
+    }
+    for (gi = 0u; gi < grp; ++gi) {
+        float *oh = j->out_fp32 + (g * grp + gi) * dh;
+        float inv = (lv[gi] > 0.0f) ? (1.0f / lv[gi]) : 0.0f;
+        for (c = 0u; c < dh; ++c) oh[c] = acc[gi][c] * inv;
+    }
+}
+#endif
+
+void bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(
+    bcir_tensor_pool *pool, size_t n_heads, size_t n_kv_heads, size_t d_h,
+    size_t ctx_len, size_t max_ctx_stride, float scale,
+    const float *q_fp32, const float *k_fp32, const float *v_fp32,
+    float *out_fp32) {
+    if (n_heads == 0u || n_kv_heads == 0u || d_h == 0u ||
+        (n_heads % n_kv_heads) != 0u || ctx_len > max_ctx_stride ||
+        q_fp32 == NULL || out_fp32 == NULL ||
+        (ctx_len > 0u && (k_fp32 == NULL || v_fp32 == NULL))) {
+        return;
+    }
+    kv_gqa_fp32_job job;
+    job.n_heads = n_heads;
+    job.n_kv_heads = n_kv_heads;
+    job.d_h = d_h;
+    job.ctx_len = ctx_len;
+    job.max_ctx_stride = max_ctx_stride;
+    job.scale = scale;
+    job.q_fp32 = q_fp32;
+    job.k_fp32 = k_fp32;
+    job.v_fp32 = v_fp32;
+    job.out_fp32 = out_fp32;
+#ifdef BCIR_ASM_X86_LINUX
+    if ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0) {
+        bcir_tensor_pool_run(pool, asm_gqa_hm_fp32_task, &job, n_kv_heads);
+        return;
+    }
+#endif
+    bcir_tensor_pool_run(pool, portable_gqa_hm_fp32_task, &job, n_kv_heads);
 }
 
 /* ---- KERN_9: Loop-Inverted L1d-Pinned Absorbed MLA/MTLA F16C Decode ---- */
@@ -2903,50 +3179,7 @@ void bcir_asm_avx2_hashevict_popcnt64(uint64_t q_sig, const uint64_t *k_sigs,
  * 10. Advanced Mixer, Training Loss, Attention & SLM Q15 Kernels (KERN_13..17)
  * ============================================================================ */
 
-/* ---- Shared fast exp(x) for x <= 0 with -60.0f subnormal flush ----
- * Flush x <= -60.0f to exact 0.0f (exp(-60) = 8.76e-27, ~1e-20 below FP32
- * machine epsilon relative to 1.0). Clamping to -87.0f instead returns
- * ~1.65e-38, which immediately becomes an IEEE-754 subnormal when scaled by
- * 1/sqrt(dh) in Flash GQA backward, triggering 150-cycle Haswell denormal
- * assist traps once attention logits sharpen during training. */
-static inline float bcir_expf_neg(float x) {
-    return (x > -60.0f) ? expf(x) : 0.0f;
-}
-
-#ifdef BCIR_ASM_X86_LINUX
-__attribute__((target("avx2,fma")))
-static inline __m256 bcir_exp256_neg(__m256 x) {
-    const __m256 cut = _mm256_set1_ps(-60.0f);
-    const __m256 mask = _mm256_cmp_ps(x, cut, _CMP_GT_OQ);
-    const __m256 l2e = _mm256_set1_ps(1.44269504088896341f);
-    const __m256 ln2hi = _mm256_set1_ps(0.693359375f);
-    const __m256 ln2lo = _mm256_set1_ps(-2.12194440e-4f);
-    const __m256 one = _mm256_set1_ps(1.0f);
-    x = _mm256_max_ps(x, cut);
-    __m256 n = _mm256_round_ps(_mm256_mul_ps(x, l2e),
-                               _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-    __m256 r = _mm256_fnmadd_ps(n, ln2hi, x);
-    r = _mm256_fnmadd_ps(n, ln2lo, r);
-    __m256 p = _mm256_set1_ps(1.0f / 720.0f);
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 120.0f));
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 24.0f));
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 6.0f));
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.5f));
-    p = _mm256_fmadd_ps(p, r, one);
-    p = _mm256_fmadd_ps(p, r, one);
-    __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
-    __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
-    return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
-}
-
-__attribute__((target("avx2,fma")))
-static inline double hsum256_pd(__m256d v) {
-    __m128d lo = _mm256_castpd256_pd128(v);
-    __m128d hi = _mm256_extractf128_pd(v, 1);
-    __m128d s = _mm_add_pd(lo, hi);
-    return _mm_cvtsd_f64(_mm_add_sd(s, _mm_unpackhi_pd(s, s)));
-}
-#endif
+/* bcir_expf_neg, bcir_exp256_neg, and hsum256_pd are defined above Section 10. */
 
 /* ---- KERN_13: Single-Pass AVX2+FMA Cross-Entropy Loss & Adjoint ---- */
 typedef struct ce_loss_ctx {
@@ -4112,9 +4345,11 @@ void bcir_asm_avx2_wedge_bwd_pool(
     }
 }
 
-/* ---- KERN_16: L1d-Tiled Flash/Online-Softmax Causal GQA Forward & Backward ---- */
-#define BCIR_FLASH_MAX_DH 128u
-#define BCIR_FLASH_BC     32u
+/* ---- KERN_16: Br=6 x Bc=16 Inline-ASM 6x16 L1d-Tiled Flash Causal GQA ---- */
+#define BCIR_FLASH_MAX_DH     128u
+#define BCIR_FLASH_MAX_CB      8u   /* BCIR_FLASH_MAX_DH / 16 */
+#define BCIR_FLASH_BC         16u
+#define BCIR_FLASH_DCACHE_MAX 4096u
 
 typedef struct flash_gqa_ctx {
     size_t B, T, H, HKV, dh;
@@ -4136,107 +4371,27 @@ static inline float flash_hsum256_ps(__m256 v) {
 }
 
 __attribute__((target("avx2,fma")))
-static inline void flash_axpy_avx2(float a, const float *x, float *y, size_t n) {
-    __m256 va = _mm256_set1_ps(a);
-    size_t c = 0u;
-    for (; c + 8u <= n; c += 8u) {
-        _mm256_storeu_ps(y + c, _mm256_fmadd_ps(va, _mm256_loadu_ps(x + c), _mm256_loadu_ps(y + c)));
-    }
-    for (; c < n; ++c) y[c] += a * x[c];
+static inline float flash_hmax256_ps(__m256 v) {
+    __m128 lo = _mm256_castps256_ps128(v);
+    __m128 hi = _mm256_extractf128_ps(v, 1);
+    lo = _mm_max_ps(lo, hi);
+    lo = _mm_max_ps(lo, _mm_movehl_ps(lo, lo));
+    lo = _mm_max_ss(lo, _mm_shuffle_ps(lo, lo, 1));
+    return _mm_cvtss_f32(lo);
 }
 
 __attribute__((target("avx2,fma")))
-static inline void flash_scale_avx2(float a, float *y, size_t n) {
-    __m256 va = _mm256_set1_ps(a);
-    size_t c = 0u;
-    for (; c + 8u <= n; c += 8u) {
-        _mm256_storeu_ps(y + c, _mm256_mul_ps(va, _mm256_loadu_ps(y + c)));
-    }
-    for (; c < n; ++c) y[c] *= a;
-}
-
-__attribute__((target("avx2,fma")))
-static inline void flash_dot4_avx2(
-    const float *q0, const float *q1, const float *q2, const float *q3,
-    const float *x, size_t n, float out4[4]) {
-    __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
-    __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
-    size_t c = 0u;
-    for (; c + 8u <= n; c += 8u) {
-        __m256 vx = _mm256_loadu_ps(x + c);
-        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q0 + c), vx, a0);
-        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q1 + c), vx, a1);
-        a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q2 + c), vx, a2);
-        a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q3 + c), vx, a3);
-    }
-    float s0 = flash_hsum256_ps(a0), s1 = flash_hsum256_ps(a1);
-    float s2 = flash_hsum256_ps(a2), s3 = flash_hsum256_ps(a3);
-    for (; c < n; ++c) {
-        float xv = x[c];
-        s0 += q0[c] * xv; s1 += q1[c] * xv; s2 += q2[c] * xv; s3 += q3[c] * xv;
-    }
-    out4[0] = s0; out4[1] = s1; out4[2] = s2; out4[3] = s3;
-}
-
-__attribute__((target("avx2,fma")))
-static void flash_pv4_avx2(
-    const float p0[BCIR_FLASH_BC], const float p1[BCIR_FLASH_BC],
-    const float p2[BCIR_FLASH_BC], const float p3[BCIR_FLASH_BC],
-    size_t len, const float *vb, size_t v_stride, size_t dh,
-    float *acc0, float *acc1, float *acc2, float *acc3) {
-    size_t c = 0u, j;
-    for (; c + 8u <= dh; c += 8u) {
-        __m256 y0 = _mm256_loadu_ps(acc0 + c);
-        __m256 y1 = _mm256_loadu_ps(acc1 + c);
-        __m256 y2 = _mm256_loadu_ps(acc2 + c);
-        __m256 y3 = _mm256_loadu_ps(acc3 + c);
-        for (j = 0u; j < len; ++j) {
-            __m256 vv = _mm256_loadu_ps(vb + j * v_stride + c);
-            y0 = _mm256_fmadd_ps(_mm256_set1_ps(p0[j]), vv, y0);
-            y1 = _mm256_fmadd_ps(_mm256_set1_ps(p1[j]), vv, y1);
-            y2 = _mm256_fmadd_ps(_mm256_set1_ps(p2[j]), vv, y2);
-            y3 = _mm256_fmadd_ps(_mm256_set1_ps(p3[j]), vv, y3);
-        }
-        _mm256_storeu_ps(acc0 + c, y0);
-        _mm256_storeu_ps(acc1 + c, y1);
-        _mm256_storeu_ps(acc2 + c, y2);
-        _mm256_storeu_ps(acc3 + c, y3);
-    }
-    for (; c < dh; ++c) {
-        float y0 = acc0[c], y1 = acc1[c], y2 = acc2[c], y3 = acc3[c];
-        for (j = 0u; j < len; ++j) {
-            float vv = vb[j * v_stride + c];
-            y0 += p0[j] * vv; y1 += p1[j] * vv; y2 += p2[j] * vv; y3 += p3[j] * vv;
-        }
-        acc0[c] = y0; acc1[c] = y1; acc2[c] = y2; acc3[c] = y3;
-    }
-}
-
-__attribute__((target("avx2,fma")))
-static void flash_dkv4_avx2(
-    float w0, float w1, float w2, float w3,
-    const float *x0, const float *x1, const float *x2, const float *x3,
-    float *dst, size_t dh) {
-    __m256 vw0 = _mm256_set1_ps(w0), vw1 = _mm256_set1_ps(w1);
-    __m256 vw2 = _mm256_set1_ps(w2), vw3 = _mm256_set1_ps(w3);
-    size_t c = 0u;
-    for (; c + 8u <= dh; c += 8u) {
-        __m256 yd = _mm256_loadu_ps(dst + c);
-        yd = _mm256_fmadd_ps(vw0, _mm256_loadu_ps(x0 + c), yd);
-        yd = _mm256_fmadd_ps(vw1, _mm256_loadu_ps(x1 + c), yd);
-        yd = _mm256_fmadd_ps(vw2, _mm256_loadu_ps(x2 + c), yd);
-        yd = _mm256_fmadd_ps(vw3, _mm256_loadu_ps(x3 + c), yd);
-        _mm256_storeu_ps(dst + c, yd);
-    }
-    for (; c < dh; ++c) {
-        dst[c] += w0 * x0[c] + w1 * x1[c] + w2 * x2[c] + w3 * x3[c];
-    }
-}
-
-__attribute__((target("avx2,fma")))
-static void flash_exp_tile_avx2(const float *scores, size_t len, float shift,
-                                float *probs, float *sum_out) {
+static inline void flash_exp16_avx2(const float *scores, size_t len, float shift,
+                                    float *probs, float *sum_out) {
     __m256 vsh = _mm256_set1_ps(shift);
+    if (len == 16u) {
+        __m256 e0 = bcir_exp256_neg(_mm256_sub_ps(_mm256_load_ps(scores),      vsh));
+        __m256 e1 = bcir_exp256_neg(_mm256_sub_ps(_mm256_load_ps(scores + 8u), vsh));
+        _mm256_store_ps(probs,      e0);
+        _mm256_store_ps(probs + 8u, e1);
+        *sum_out = flash_hsum256_ps(_mm256_add_ps(e0, e1));
+        return;
+    }
     __m256 vs = _mm256_setzero_ps();
     size_t j = 0u;
     for (; j + 8u <= len; j += 8u) {
@@ -4250,7 +4405,313 @@ static void flash_exp_tile_avx2(const float *scores, size_t len, float shift,
         probs[j] = ep;
         tot += ep;
     }
+    for (; j < 16u; ++j) probs[j] = 0.0f;
     *sum_out = tot;
+}
+
+__attribute__((target("avx2,fma")))
+static inline void flash_pack_6x16_to_16x6(const float src[6u * 16u], size_t mr, size_t len,
+                                           float dst[16u * 6u]) {
+    size_t j, r;
+    for (j = 0u; j < len; ++j) {
+        float *d = dst + j * 6u;
+        for (r = 0u; r < mr; ++r) d[r] = src[r * 16u + j];
+        for (; r < 6u; ++r) d[r] = 0.0f;
+    }
+}
+__attribute__((noinline, target("avx2,fma")))
+static void flash_gqa_fwd_avx2_head(
+    size_t T, size_t dh, size_t q_row_stride, size_t kv_row_stride,
+    float scale, const float *qb, const float *kb, const float *vb,
+    float *ob, float *lseb) {
+    size_t n_cb = (dh + 15u) / 16u;
+    _Alignas(64) float q_pack[BCIR_FLASH_MAX_DH * 6u + 16u];
+    _Alignas(64) float k_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
+    _Alignas(64) float v_pack[16u * 16u + 16u];
+    _Alignas(64) float acc[BCIR_FLASH_MAX_CB][6u * 16u];
+    _Alignas(64) float s_tile[6u * 16u];
+    _Alignas(64) float p_tile[6u * 16u];
+    _Alignas(64) float p_pack[16u * 6u + 16u];
+    __m256 vscale = _mm256_set1_ps(scale);
+    size_t i, j0, j, r, cb, c;
+
+    for (i = 0u; i < T; i += 6u) {
+        size_t mr = (T - i < 6u) ? (T - i) : 6u;
+        float m_cur[6], l_cur[6];
+        for (r = 0u; r < 6u; ++r) { m_cur[r] = -1e30f; l_cur[r] = 0.0f; }
+        for (cb = 0u; cb < n_cb; ++cb) memset(acc[cb], 0, 96u * sizeof(float));
+
+        /* Pack Q[i..i+mr, 0..dh] ONCE into contiguous [dh][6] micro-panel */
+        asm_pack_a_block(0, qb, q_row_stride, i, mr, 0u, dh, 0, 1.0f, q_pack, 0u);
+
+        size_t j_end = i + mr;
+        for (j0 = 0u; j0 < j_end; j0 += BCIR_FLASH_BC) {
+            size_t len = (j_end - j0 < BCIR_FLASH_BC) ? (j_end - j0) : BCIR_FLASH_BC;
+            int full_interior = (j0 + BCIR_FLASH_BC <= i);
+
+            /* Pack K[j0..j0+len, 0..dh]^T via AVX2 8x8 transpose -> [dh][16] */
+            asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_pack);
+            /* 100% FMA-bound 6x16 inline-ASM QK^T -> s_tile[6][16] */
+            asm_micro_6x16_acc(q_pack, k_pack, dh, s_tile, 1);
+
+            for (r = 0u; r < mr; ++r) {
+                float *sr = s_tile + r * 16u;
+                float *pr = p_tile + r * 16u;
+                if (!full_interior && j0 > i + r) {
+                    memset(pr, 0, 16u * sizeof(float));
+                    continue;
+                }
+                size_t len_r = full_interior
+                    ? 16u
+                    : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
+                float m_tile;
+                if (len_r == 16u) {
+                    __m256 s0 = _mm256_mul_ps(_mm256_load_ps(sr),      vscale);
+                    __m256 s1 = _mm256_mul_ps(_mm256_load_ps(sr + 8u), vscale);
+                    _mm256_store_ps(sr,      s0);
+                    _mm256_store_ps(sr + 8u, s1);
+                    m_tile = flash_hmax256_ps(_mm256_max_ps(s0, s1));
+                } else {
+                    m_tile = -1e30f;
+                    for (j = 0u; j < len_r; ++j) {
+                        float sc = sr[j] * scale;
+                        sr[j] = sc;
+                        if (sc > m_tile) m_tile = sc;
+                    }
+                }
+                float m_new = (m_tile > m_cur[r]) ? m_tile : m_cur[r];
+                float l_tile = 0.0f;
+                flash_exp16_avx2(sr, len_r, m_new, pr, &l_tile);
+                if (j0 > 0u) {
+                    if (m_new > m_cur[r]) {
+                        float alpha = bcir_expf_neg(m_cur[r] - m_new);
+                        __m256 va = _mm256_set1_ps(alpha);
+                        for (cb = 0u; cb < n_cb; ++cb) {
+                            float *ar = acc[cb] + r * 16u;
+                            _mm256_store_ps(ar,      _mm256_mul_ps(_mm256_load_ps(ar),      va));
+                            _mm256_store_ps(ar + 8u, _mm256_mul_ps(_mm256_load_ps(ar + 8u), va));
+                        }
+                        l_cur[r] = l_cur[r] * alpha + l_tile;
+                    } else {
+                        l_cur[r] += l_tile;
+                    }
+                } else {
+                    l_cur[r] = l_tile;
+                }
+                m_cur[r] = m_new;
+            }
+
+            /* Pack P[mr][len] -> p_pack[len][6] and run 6x16 inline-ASM P @ V */
+            flash_pack_6x16_to_16x6(p_tile, mr, len, p_pack);
+            for (cb = 0u; cb < n_cb; ++cb) {
+                size_t c0 = cb * 16u;
+                size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+                asm_pack_b16(0, vb, kv_row_stride, c0, nc, j0, len, v_pack);
+                asm_micro_6x16_acc(p_pack, v_pack, len, acc[cb], 0);
+            }
+        }
+
+        for (r = 0u; r < mr; ++r) {
+            float inv_l = 1.0f / l_cur[r];
+            __m256 vinv = _mm256_set1_ps(inv_l);
+            float *oi = ob + (i + r) * q_row_stride;
+            for (cb = 0u; cb < n_cb; ++cb) {
+                size_t c0 = cb * 16u;
+                size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+                const float *ar = acc[cb] + r * 16u;
+                if (nc == 16u) {
+                    _mm256_storeu_ps(oi + c0,      _mm256_mul_ps(_mm256_load_ps(ar),      vinv));
+                    _mm256_storeu_ps(oi + c0 + 8u, _mm256_mul_ps(_mm256_load_ps(ar + 8u), vinv));
+                } else {
+                    for (c = 0u; c < nc; ++c) oi[c0 + c] = ar[c] * inv_l;
+                }
+            }
+            lseb[i + r] = m_cur[r] + logf(l_cur[r]);
+        }
+    }
+}
+
+__attribute__((noinline, target("avx2,fma")))
+static void flash_gqa_bwd_avx2_kvhead(
+    const flash_gqa_ctx *ctx, size_t b, size_t kvh,
+    const float *kb, const float *vb, float *dkb, float *dvb) {
+    size_t T = ctx->T, H = ctx->H, HKV = ctx->HKV, dh = ctx->dh;
+    size_t group = H / HKV;
+    size_t q_row_stride = H * dh, kv_row_stride = HKV * dh;
+    size_t n_cb = (dh + 15u) / 16u;
+    int use_dcache = (group > 0u && T <= BCIR_FLASH_DCACHE_MAX / group);
+    float D_cache[BCIR_FLASH_DCACHE_MAX] = {0.0f};
+    _Alignas(64) float k_t_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
+    _Alignas(64) float v_t_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
+    _Alignas(64) float k_n_pack[BCIR_FLASH_MAX_CB][16u * 16u];
+    _Alignas(64) float dk_tiles[BCIR_FLASH_MAX_CB][3u][6u * 16u];
+    _Alignas(64) float dv_tiles[BCIR_FLASH_MAX_CB][3u][6u * 16u];
+    _Alignas(64) float q_pack[BCIR_FLASH_MAX_DH * 6u + 16u];
+    _Alignas(64) float do_pack[BCIR_FLASH_MAX_DH * 6u + 16u];
+    _Alignas(64) float q_n_pack[6u * 16u];
+    _Alignas(64) float do_n_pack[6u * 16u];
+    _Alignas(64) float s_tile[6u * 16u];
+    _Alignas(64) float dp_tile[6u * 16u];
+    _Alignas(64) float p_tile[6u * 16u];
+    _Alignas(64) float ds_tile[6u * 16u];
+    _Alignas(64) float ds_pack[16u * 6u + 16u];
+    _Alignas(64) float p_t_pack[3u][6u * 6u + 8u];
+    _Alignas(64) float ds_t_pack[3u][6u * 6u + 8u];
+    _Alignas(64) float dq_tmp[6u * 16u];
+    __m256 vscale = _mm256_set1_ps(ctx->scale);
+    size_t g, i, j0, j, r, cb, b6, jj, c;
+
+    for (g = 0u; g < group; ++g) {
+        size_t h = kvh * group + g;
+        const float *ob = ctx->o_fwd + b * T * q_row_stride + h * dh;
+        const float *dob = ctx->do_in + b * T * q_row_stride + h * dh;
+        float *dqb = ctx->dq_out + b * T * q_row_stride + h * dh;
+        for (i = 0u; i < T; ++i) {
+            memset(dqb + i * q_row_stride, 0, dh * sizeof(float));
+            if (use_dcache) {
+                D_cache[g * T + i] = kv_dot_f32_avx2(ob + i * q_row_stride, dob + i * q_row_stride, dh);
+            }
+        }
+    }
+
+    for (j0 = 0u; j0 < T; j0 += BCIR_FLASH_BC) {
+        size_t len = (T - j0 < BCIR_FLASH_BC) ? (T - j0) : BCIR_FLASH_BC;
+        size_t n_j6 = (len + 5u) / 6u;
+
+        asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_t_pack);
+        asm_pack_b16(1, vb, kv_row_stride, j0, len, 0u, dh, v_t_pack);
+        for (cb = 0u; cb < n_cb; ++cb) {
+            size_t c0 = cb * 16u;
+            size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+            asm_pack_b16(0, kb, kv_row_stride, c0, nc, j0, len, k_n_pack[cb]);
+            for (b6 = 0u; b6 < n_j6; ++b6) {
+                memset(dk_tiles[cb][b6], 0, 96u * sizeof(float));
+                memset(dv_tiles[cb][b6], 0, 96u * sizeof(float));
+            }
+        }
+
+        for (g = 0u; g < group; ++g) {
+            size_t h = kvh * group + g;
+            const float *qb = ctx->q + b * T * q_row_stride + h * dh;
+            const float *ob = ctx->o_fwd + b * T * q_row_stride + h * dh;
+            const float *dob = ctx->do_in + b * T * q_row_stride + h * dh;
+            const float *lseb = ctx->lse_fwd + (b * H + h) * T;
+            float *dqb = ctx->dq_out + b * T * q_row_stride + h * dh;
+
+            for (i = j0; i < T; i += 6u) {
+                size_t mr = (T - i < 6u) ? (T - i) : 6u;
+                int full_interior = (j0 + len <= i);
+
+                asm_pack_a_block(0, qb,  q_row_stride, i, mr, 0u, dh, 0, 1.0f, q_pack,  0u);
+                asm_pack_a_block(0, dob, q_row_stride, i, mr, 0u, dh, 0, 1.0f, do_pack, 0u);
+
+                asm_micro_6x16_acc(q_pack,  k_t_pack, dh, s_tile,  1);
+                asm_micro_6x16_acc(do_pack, v_t_pack, dh, dp_tile, 1);
+
+                for (r = 0u; r < mr; ++r) {
+                    float *sr  = s_tile  + r * 16u;
+                    float *dpr = dp_tile + r * 16u;
+                    float *pr  = p_tile  + r * 16u;
+                    float *dsr = ds_tile + r * 16u;
+                    float Dv = use_dcache
+                        ? D_cache[g * T + i + r]
+                        : kv_dot_f32_avx2(ob + (i + r) * q_row_stride, dob + (i + r) * q_row_stride, dh);
+                    float lse_r = lseb[i + r];
+                    size_t len_r = full_interior
+                        ? len
+                        : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
+
+                    if (len_r == 16u) {
+                        __m256 s0 = _mm256_mul_ps(_mm256_load_ps(sr),      vscale);
+                        __m256 s1 = _mm256_mul_ps(_mm256_load_ps(sr + 8u), vscale);
+                        __m256 vl = _mm256_set1_ps(lse_r);
+                        __m256 p0 = bcir_exp256_neg(_mm256_sub_ps(s0, vl));
+                        __m256 p1 = bcir_exp256_neg(_mm256_sub_ps(s1, vl));
+                        _mm256_store_ps(pr,      p0);
+                        _mm256_store_ps(pr + 8u, p1);
+                        __m256 vD = _mm256_set1_ps(Dv);
+                        __m256 d0 = _mm256_mul_ps(_mm256_mul_ps(p0, _mm256_sub_ps(_mm256_load_ps(dpr),      vD)), vscale);
+                        __m256 d1 = _mm256_mul_ps(_mm256_mul_ps(p1, _mm256_sub_ps(_mm256_load_ps(dpr + 8u), vD)), vscale);
+                        _mm256_store_ps(dsr,      d0);
+                        _mm256_store_ps(dsr + 8u, d1);
+                    } else {
+                        float dummy_sum = 0.0f;
+                        for (j = 0u; j < len_r; ++j) sr[j] *= ctx->scale;
+                        flash_exp16_avx2(sr, len_r, lse_r, pr, &dummy_sum);
+                        for (j = 0u; j < len_r; ++j) {
+                            dsr[j] = pr[j] * (dpr[j] - Dv) * ctx->scale;
+                        }
+                        for (; j < 16u; ++j) { pr[j] = 0.0f; dsr[j] = 0.0f; }
+                    }
+                }
+
+                flash_pack_6x16_to_16x6(ds_tile, mr, len, ds_pack);
+                for (b6 = 0u; b6 < n_j6; ++b6) {
+                    size_t jb = b6 * 6u;
+                    for (r = 0u; r < mr; ++r) {
+                        const float *pr  = p_tile  + r * 16u + jb;
+                        const float *dsr = ds_tile + r * 16u + jb;
+                        float *pt_d  = p_t_pack[b6]  + r * 6u;
+                        float *dst_d = ds_t_pack[b6] + r * 6u;
+                        size_t n_jj = (len - jb < 6u) ? (len - jb) : 6u;
+                        for (jj = 0u; jj < n_jj; ++jj) {
+                            pt_d[jj]  = pr[jj];
+                            dst_d[jj] = dsr[jj];
+                        }
+                        for (; jj < 6u; ++jj) { pt_d[jj] = 0.0f; dst_d[jj] = 0.0f; }
+                    }
+                }
+
+                for (cb = 0u; cb < n_cb; ++cb) {
+                    size_t c0 = cb * 16u;
+                    size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+
+                    asm_micro_6x16_acc(ds_pack, k_n_pack[cb], len, dq_tmp, 1);
+                    for (r = 0u; r < mr; ++r) {
+                        float *dq_dst = dqb + (i + r) * q_row_stride + c0;
+                        const float *dqt = dq_tmp + r * 16u;
+                        if (nc == 16u) {
+                            _mm256_storeu_ps(dq_dst,      _mm256_add_ps(_mm256_loadu_ps(dq_dst),      _mm256_load_ps(dqt)));
+                            _mm256_storeu_ps(dq_dst + 8u, _mm256_add_ps(_mm256_loadu_ps(dq_dst + 8u), _mm256_load_ps(dqt + 8u)));
+                        } else {
+                            for (c = 0u; c < nc; ++c) dq_dst[c] += dqt[c];
+                        }
+                    }
+
+                    asm_pack_b16(0, dob, q_row_stride, c0, nc, i, mr, do_n_pack);
+                    asm_pack_b16(0, qb,  q_row_stride, c0, nc, i, mr, q_n_pack);
+                    for (b6 = 0u; b6 < n_j6; ++b6) {
+                        asm_micro_6x16_acc(p_t_pack[b6],  do_n_pack, mr, dv_tiles[cb][b6], 0);
+                        asm_micro_6x16_acc(ds_t_pack[b6], q_n_pack,  mr, dk_tiles[cb][b6], 0);
+                    }
+                }
+            }
+        }
+
+        for (cb = 0u; cb < n_cb; ++cb) {
+            size_t c0 = cb * 16u;
+            size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+            for (j = 0u; j < len; ++j) {
+                size_t b6_idx = j / 6u;
+                size_t j_rem  = j % 6u;
+                const float *dks = dk_tiles[cb][b6_idx] + j_rem * 16u;
+                const float *dvs = dv_tiles[cb][b6_idx] + j_rem * 16u;
+                float *dk_dst = dkb + (j0 + j) * kv_row_stride + c0;
+                float *dv_dst = dvb + (j0 + j) * kv_row_stride + c0;
+                if (nc == 16u) {
+                    _mm256_storeu_ps(dk_dst,      _mm256_load_ps(dks));
+                    _mm256_storeu_ps(dk_dst + 8u, _mm256_load_ps(dks + 8u));
+                    _mm256_storeu_ps(dv_dst,      _mm256_load_ps(dvs));
+                    _mm256_storeu_ps(dv_dst + 8u, _mm256_load_ps(dvs + 8u));
+                } else {
+                    for (c = 0u; c < nc; ++c) {
+                        dk_dst[c] = dks[c];
+                        dv_dst[c] = dvs[c];
+                    }
+                }
+            }
+        }
+    }
 }
 #endif
 
@@ -4270,67 +4731,12 @@ static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
         size_t i = 0u, j0, j, c;
 #ifdef BCIR_ASM_X86_LINUX
         if (ctx->use_avx2) {
-            size_t r;
-            for (; i + 4u <= T; i += 4u) {
-                const float *q0 = qb + (i + 0u) * q_row_stride;
-                const float *q1 = qb + (i + 1u) * q_row_stride;
-                const float *q2 = qb + (i + 2u) * q_row_stride;
-                const float *q3 = qb + (i + 3u) * q_row_stride;
-                float acc[4][BCIR_FLASH_MAX_DH];
-                float m_cur[4], l_cur[4];
-                for (r = 0u; r < 4u; ++r) {
-                    for (c = 0u; c < dh; ++c) acc[r][c] = 0.0f;
-                    m_cur[r] = -1e30f;
-                    l_cur[r] = 0.0f;
-                }
-                for (j0 = 0u; j0 <= i + 3u; j0 += BCIR_FLASH_BC) {
-                    size_t len = (i + 4u - j0 < BCIR_FLASH_BC) ? (i + 4u - j0) : BCIR_FLASH_BC;
-                    float s_tile[4][BCIR_FLASH_BC];
-                    float p_tile[4][BCIR_FLASH_BC];
-                    float m_tile[4] = { -1e30f, -1e30f, -1e30f, -1e30f };
-                    for (j = 0u; j < len; ++j) {
-                        float d4[4];
-                        flash_dot4_avx2(q0, q1, q2, q3, kb + (j0 + j) * kv_row_stride, dh, d4);
-                        size_t jg = j0 + j;
-                        for (r = 0u; r < 4u; ++r) {
-                            if (jg <= i + r) {
-                                float sc = d4[r] * ctx->scale;
-                                s_tile[r][j] = sc;
-                                if (sc > m_tile[r]) m_tile[r] = sc;
-                            } else {
-                                s_tile[r][j] = -1e30f;
-                            }
-                        }
-                    }
-                    for (r = 0u; r < 4u; ++r) {
-                        if (j0 > i + r) {
-                            for (j = 0u; j < len; ++j) p_tile[r][j] = 0.0f;
-                            continue;
-                        }
-                        size_t len_r = (i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len;
-                        float m_new = (m_tile[r] > m_cur[r]) ? m_tile[r] : m_cur[r];
-                        float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur[r] - m_new);
-                        float l_tile = 0.0f;
-                        flash_exp_tile_avx2(s_tile[r], len_r, m_new, p_tile[r], &l_tile);
-                        for (j = len_r; j < len; ++j) p_tile[r][j] = 0.0f;
-                        if (j0 > 0u) flash_scale_avx2(alpha, acc[r], dh);
-                        l_cur[r] = l_cur[r] * alpha + l_tile;
-                        m_cur[r] = m_new;
-                    }
-                    flash_pv4_avx2(p_tile[0], p_tile[1], p_tile[2], p_tile[3],
-                                   len, vb + j0 * kv_row_stride, kv_row_stride, dh,
-                                   acc[0], acc[1], acc[2], acc[3]);
-                }
-                for (r = 0u; r < 4u; ++r) {
-                    float inv_l = 1.0f / l_cur[r];
-                    float *oi = ob + (i + r) * q_row_stride;
-                    for (c = 0u; c < dh; ++c) oi[c] = acc[r][c] * inv_l;
-                    lseb[i + r] = m_cur[r] + logf(l_cur[r]);
-                }
-            }
+            flash_gqa_fwd_avx2_head(T, dh, q_row_stride, kv_row_stride,
+                                    ctx->scale, qb, kb, vb, ob, lseb);
+            continue;
         }
 #endif
-        for (; i < T; ++i) {
+        for (i = 0u; i < T; ++i) {
             const float *qi = qb + i * q_row_stride;
             float acc[BCIR_FLASH_MAX_DH];
             for (c = 0u; c < dh; ++c) acc[c] = 0.0f;
@@ -4343,16 +4749,8 @@ static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
                 float m_tile = -1e30f;
                 for (j = 0u; j < len; ++j) {
                     const float *kj = kb + (j0 + j) * kv_row_stride;
-                    float dot;
-#ifdef BCIR_ASM_X86_LINUX
-                    if (ctx->use_avx2) {
-                        dot = kv_dot_f32_avx2(qi, kj, dh);
-                    } else
-#endif
-                    {
-                        dot = 0.0f;
-                        for (c = 0u; c < dh; ++c) dot += qi[c] * kj[c];
-                    }
+                    float dot = 0.0f;
+                    for (c = 0u; c < dh; ++c) dot += qi[c] * kj[c];
                     float sc = dot * ctx->scale;
                     s_tile[j] = sc;
                     if (sc > m_tile) m_tile = sc;
@@ -4360,28 +4758,17 @@ static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
                 float m_new = (m_tile > m_cur) ? m_tile : m_cur;
                 float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur - m_new);
                 float l_tile = 0.0f;
-#ifdef BCIR_ASM_X86_LINUX
-                if (ctx->use_avx2) {
-                    flash_exp_tile_avx2(s_tile, len, m_new, p_tile, &l_tile);
-                    if (j0 > 0u) flash_scale_avx2(alpha, acc, dh);
-                    for (j = 0u; j < len; ++j) {
-                        flash_axpy_avx2(p_tile[j], vb + (j0 + j) * kv_row_stride, acc, dh);
-                    }
-                } else
-#endif
-                {
-                    for (j = 0u; j < len; ++j) {
-                        p_tile[j] = bcir_expf_neg(s_tile[j] - m_new);
-                        l_tile += p_tile[j];
-                    }
-                    if (j0 > 0u) {
-                        for (c = 0u; c < dh; ++c) acc[c] *= alpha;
-                    }
-                    for (j = 0u; j < len; ++j) {
-                        const float *vj = vb + (j0 + j) * kv_row_stride;
-                        float pj = p_tile[j];
-                        for (c = 0u; c < dh; ++c) acc[c] += pj * vj[c];
-                    }
+                for (j = 0u; j < len; ++j) {
+                    p_tile[j] = bcir_expf_neg(s_tile[j] - m_new);
+                    l_tile += p_tile[j];
+                }
+                if (j0 > 0u) {
+                    for (c = 0u; c < dh; ++c) acc[c] *= alpha;
+                }
+                for (j = 0u; j < len; ++j) {
+                    const float *vj = vb + (j0 + j) * kv_row_stride;
+                    float pj = p_tile[j];
+                    for (c = 0u; c < dh; ++c) acc[c] += pj * vj[c];
                 }
                 l_cur = l_cur * alpha + l_tile;
                 m_cur = m_new;
@@ -4443,107 +4830,7 @@ static void flash_gqa_bwd_worker(void *arg, size_t lo, size_t hi) {
         }
 #ifdef BCIR_ASM_X86_LINUX
         if (ctx->use_avx2) {
-            size_t r;
-            for (g = 0u; g < group; ++g) {
-                size_t h = kvh * group + g;
-                const float *qb = ctx->q + b * T * q_row_stride + h * dh;
-                const float *ob = ctx->o_fwd + b * T * q_row_stride + h * dh;
-                const float *dob = ctx->do_in + b * T * q_row_stride + h * dh;
-                const float *lseb = ctx->lse_fwd + (b * H + h) * T;
-                float *dqb = ctx->dq_out + b * T * q_row_stride + h * dh;
-                i = 0u;
-                for (; i + 4u <= T; i += 4u) {
-                    const float *q0 = qb + (i + 0u) * q_row_stride;
-                    const float *q1 = qb + (i + 1u) * q_row_stride;
-                    const float *q2 = qb + (i + 2u) * q_row_stride;
-                    const float *q3 = qb + (i + 3u) * q_row_stride;
-                    const float *do0 = dob + (i + 0u) * q_row_stride;
-                    const float *do1 = dob + (i + 1u) * q_row_stride;
-                    const float *do2 = dob + (i + 2u) * q_row_stride;
-                    const float *do3 = dob + (i + 3u) * q_row_stride;
-                    float D_v[4], lse_v[4];
-                    float dqi[4][BCIR_FLASH_MAX_DH];
-                    for (r = 0u; r < 4u; ++r) {
-                        D_v[r] = kv_dot_f32_avx2(ob + (i + r) * q_row_stride, dob + (i + r) * q_row_stride, dh);
-                        lse_v[r] = lseb[i + r];
-                        for (c = 0u; c < dh; ++c) dqi[r][c] = 0.0f;
-                    }
-                    for (j0 = 0u; j0 <= i + 3u; j0 += BCIR_FLASH_BC) {
-                        size_t len = (i + 4u - j0 < BCIR_FLASH_BC) ? (i + 4u - j0) : BCIR_FLASH_BC;
-                        float s_tile[4][BCIR_FLASH_BC];
-                        float dp_tile[4][BCIR_FLASH_BC];
-                        float p_tile[4][BCIR_FLASH_BC];
-                        float ds_tile[4][BCIR_FLASH_BC];
-                        for (j = 0u; j < len; ++j) {
-                            float sd4[4], dp4[4];
-                            flash_dot4_avx2(q0, q1, q2, q3, kb + (j0 + j) * kv_row_stride, dh, sd4);
-                            flash_dot4_avx2(do0, do1, do2, do3, vb + (j0 + j) * kv_row_stride, dh, dp4);
-                            for (r = 0u; r < 4u; ++r) {
-                                s_tile[r][j] = sd4[r] * ctx->scale;
-                                dp_tile[r][j] = dp4[r];
-                            }
-                        }
-                        for (r = 0u; r < 4u; ++r) {
-                            if (j0 > i + r) {
-                                for (j = 0u; j < len; ++j) { p_tile[r][j] = 0.0f; ds_tile[r][j] = 0.0f; }
-                                continue;
-                            }
-                            size_t len_r = (i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len;
-                            float dummy_sum = 0.0f;
-                            flash_exp_tile_avx2(s_tile[r], len_r, lse_v[r], p_tile[r], &dummy_sum);
-                            for (j = 0u; j < len_r; ++j) {
-                                ds_tile[r][j] = p_tile[r][j] * (dp_tile[r][j] - D_v[r]) * ctx->scale;
-                            }
-                            for (j = len_r; j < len; ++j) { p_tile[r][j] = 0.0f; ds_tile[r][j] = 0.0f; }
-                        }
-                        flash_pv4_avx2(ds_tile[0], ds_tile[1], ds_tile[2], ds_tile[3],
-                                       len, kb + j0 * kv_row_stride, kv_row_stride, dh,
-                                       dqi[0], dqi[1], dqi[2], dqi[3]);
-                        for (j = 0u; j < len; ++j) {
-                            flash_dkv4_avx2(p_tile[0][j], p_tile[1][j], p_tile[2][j], p_tile[3][j],
-                                            do0, do1, do2, do3, dvb + (j0 + j) * kv_row_stride, dh);
-                            flash_dkv4_avx2(ds_tile[0][j], ds_tile[1][j], ds_tile[2][j], ds_tile[3][j],
-                                            q0, q1, q2, q3, dkb + (j0 + j) * kv_row_stride, dh);
-                        }
-                    }
-                    for (r = 0u; r < 4u; ++r) {
-                        float *dq_dst = dqb + (i + r) * q_row_stride;
-                        for (c = 0u; c < dh; ++c) dq_dst[c] = dqi[r][c];
-                    }
-                }
-                for (; i < T; ++i) {
-                    const float *qi = qb + i * q_row_stride;
-                    const float *oi = ob + i * q_row_stride;
-                    const float *doi = dob + i * q_row_stride;
-                    float lse_i = lseb[i];
-                    float D_i = kv_dot_f32_avx2(oi, doi, dh);
-                    float dqi[BCIR_FLASH_MAX_DH];
-                    for (c = 0u; c < dh; ++c) dqi[c] = 0.0f;
-                    for (j0 = 0u; j0 <= i; j0 += BCIR_FLASH_BC) {
-                        size_t len = (i + 1u - j0 < BCIR_FLASH_BC) ? (i + 1u - j0) : BCIR_FLASH_BC;
-                        float s_tile[BCIR_FLASH_BC], p_tile[BCIR_FLASH_BC];
-                        for (j = 0u; j < len; ++j) {
-                            s_tile[j] = kv_dot_f32_avx2(qi, kb + (j0 + j) * kv_row_stride, dh) * ctx->scale;
-                        }
-                        float dummy_sum = 0.0f;
-                        flash_exp_tile_avx2(s_tile, len, lse_i, p_tile, &dummy_sum);
-                        for (j = 0u; j < len; ++j) {
-                            const float *kj = kb + (j0 + j) * kv_row_stride;
-                            const float *vj = vb + (j0 + j) * kv_row_stride;
-                            float *dkj = dkb + (j0 + j) * kv_row_stride;
-                            float *dvj = dvb + (j0 + j) * kv_row_stride;
-                            float pj = p_tile[j];
-                            float dpj = kv_dot_f32_avx2(doi, vj, dh);
-                            float dsj = pj * (dpj - D_i) * ctx->scale;
-                            flash_axpy_avx2(pj, doi, dvj, dh);
-                            flash_axpy_avx2(dsj, qi, dkj, dh);
-                            flash_axpy_avx2(dsj, kj, dqi, dh);
-                        }
-                    }
-                    float *dq_dst = dqb + i * q_row_stride;
-                    for (c = 0u; c < dh; ++c) dq_dst[c] = dqi[c];
-                }
-            }
+            flash_gqa_bwd_avx2_kvhead(ctx, b, kvh, kb, vb, dkb, dvb);
             continue;
         }
 #endif

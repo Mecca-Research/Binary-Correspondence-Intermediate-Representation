@@ -57,7 +57,8 @@ typedef enum bcir_asm_kernel_id {
     BCIR_ASM_KERN_WEDGE_GLOBAL_AVX2     = 15,
     BCIR_ASM_KERN_FLASH_GQA_AVX2        = 16,
     BCIR_ASM_KERN_Q15_TOPK_AVX2         = 17,
-    BCIR_ASM_KERN_COUNT                 = 18
+    BCIR_ASM_KERN_GQA_HM_FP32_DECODE    = 18,
+    BCIR_ASM_KERN_COUNT                 = 19
 } bcir_asm_kernel_id;
 
 typedef struct bcir_asm_kernel_desc {
@@ -197,6 +198,16 @@ BCIR_DT_API void bcir_asm_avx2_gqa_headmajor_f16c_decode_pool(
     bcir_tensor_pool *pool, size_t n_heads, size_t n_kv_heads, size_t d_h,
     size_t ctx_len, size_t max_ctx_stride, float scale,
     const float *q_fp32, const uint16_t *k_f16, const uint16_t *v_f16,
+    float *out_fp32);
+
+/* Head-major group-shared Bc=16 blocked AVX2+FMA FP32 online-softmax GQA B=1 decode (KERN_18).
+ * Reads each FP32 K/V slot once across all (n_heads/n_kv_heads) query heads in the group,
+ * vectorizes online-softmax exp via bcir_exp256_neg (subnormal-flushed at -60.0f), and
+ * rescales accumulators at most once per 16 tokens. Disjoint KV-group pool tasks -> 0-bit 1T==NT. */
+BCIR_DT_API void bcir_asm_avx2_gqa_headmajor_fp32_decode_pool(
+    bcir_tensor_pool *pool, size_t n_heads, size_t n_kv_heads, size_t d_h,
+    size_t ctx_len, size_t max_ctx_stride, float scale,
+    const float *q_fp32, const float *k_fp32, const float *v_fp32,
     float *out_fp32);
 
 /* Loop-inverted L1d-pinned absorbed MLA/MTLA F16C B=1 decode (KERN_9).
