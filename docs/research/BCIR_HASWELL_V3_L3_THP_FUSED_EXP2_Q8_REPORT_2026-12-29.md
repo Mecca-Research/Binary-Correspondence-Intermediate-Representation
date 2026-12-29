@@ -20,9 +20,9 @@
     - **`KERN_20` (Prepacked KBLOCK & Epilogue Training GEMMs):** `pack_b_kblock_pool`, `mm_kblock_prepacked_pool` (`0-ULP` bit-exact to `KERN_0`), `mm_kblock_prepacked_res_add_pool`, `fused_swiglu_proj_prepacked_fwd_pool`, `qkv_prepacked_fwd_pool`, and `mm_kblock_dw_gnorm_pool` (`0-bit 1T == 2T` on both `C` and FP64 `||dW||_2^2`), with POOL-AFFINITY multi-chunk work-stealing on `KERN_0` and `KERN_20`.
   - [`runtime/c/test_asm_avx2.c`](../../runtime/c/test_asm_avx2.c) and [`tools/c/sections/asm_avx2.sh`](../../tools/c/sections/asm_avx2.sh): Full verification of `KERN_0 .. KERN_20`, `thp_advise`, two-cycle `pool_pin`/`pool_stop` affinity restoration, `0-ULP` prepack identity, `0-bit 1T == 2T` determinism, and portable C11 fallback.
 - **Companion Study Archive & Checkpoints:**
-  - Modular-AI PR #281 (`https://github.com/Mecca-Research/Modular-AI/pull/281`, commit `76cb8dcdc5a81f10d63c9268757dbb0506071579`)
-  - Study folder: `BCIR Model Training/bcir-haswell-v3-vs-intel-stacks-study/` (`23` files, `MANIFEST.json` SHA-256 `7e64896312a4116b1c7d1ab101e2e96657fcdda6c8be80f52e11c28f010355f3`, self-verify `bad = 0`)
-  - Binary checkpoints: `BCIR Model Training/checkpoints-2026-12/haswell-v3-2026-12-29/` (`8` step-budget-qualified `.amixckpt` files, `111 MiB`, `CHECKPOINTS_MANIFEST.json` SHA-256 `ad4ba8e7861f4ded8b85fba0278d310201686a52636c37dcec2cfe7e47e35382`, self-verify `bad = 0`)
+  - Modular-AI PR #281 (`https://github.com/Mecca-Research/Modular-AI/pull/281`, commit `6f73ac3cd4c5f635a0df92e63ef28592b861d5e0`)
+  - Study folder: `BCIR Model Training/bcir-haswell-v3-vs-intel-stacks-study/` (`23` files, `MANIFEST.json` SHA-256 `7edbd2442ca94377ba4a9da982f86c1bd8d7aae10966475cb7e9a7df89a3782e`, self-verify `bad = 0`)
+  - Binary checkpoints: `BCIR Model Training/checkpoints-2026-12/haswell-v3-2026-12-29/` (`8` step-budget-qualified `.amixckpt` files, `111 MiB`, `CHECKPOINTS_MANIFEST.json` SHA-256 `e2b4c88627daffd25ce5bcc67f7945cbb25a125d24ae77a43f6fac220b2c11a5`, self-verify `bad = 0`)
 
 ---
 
@@ -36,9 +36,9 @@ Building on PR #883 (v2), the Haswell-EP v3 optimization phase targeted the four
 | **Track 2 `B0_GQA` 4K Decode (`KERN_19` `Q8_0`)** | — (new in v3) | Sub-FP16 L3-resident decode | **`968.1 tok/s` (`q8_kv32`, `41.4 MiB` RSS) / `892.5 tok/s` (`q8_kv16`, `at4096=595.6`, `31.4 MiB` RSS): `2.37×–2.57×` vs `ggml` F16C, `4.59×–4.98×` vs OV `f16KV`, `8.00×–8.68×` vs ORT** | `100.0%` Top-1, real `dev` `ΔPPL = +0.100..+0.135 (+0.01%)`, `0` `1T==2T` diffs |
 | **Track 2 Custom Mixers (`MWMG_Hybrid` `Q8_0`)** | `1,430.5 tok/s` (`F16C`, `47.0 MiB` RSS) | Cross `< 45 MiB` L3 | **`1,643.0 tok/s` 4K mean (`1,471.9 tok/s` at `ctx=4096`), `1.1 MiB` state, `31.4 MiB` RSS: `4.35×` vs `ggml` `B0_GQA` F16C** | Real `dev` `ΔPPL = +0.028 (+0.00%)`, `0` `1T==2T` diffs |
 | **Track 3 `KERN_16` v3 Flash GQA (`L1` / `PR869`)** | `1.14×–1.20×` Graph Fwd (`1.54×–1.68×` Prim Tot) | `1.35×–1.55×` Fwd (`1.85×–2.20×` Fwd+Bwd) | **`1.32×` (`L1`) / `1.55×` (`PR869`) vs oneDNN Graph Fwd; `1.94×–2.04×` vs oneDNN Prim Tot; `1.85×–2.15×` vs MKL Tot** | `0 B` heap vs `32–256 MiB`, `0/0/0/0` `1T==2T`, `relO = 1.80e-7–2.34e-7` |
-| **Track 1A Training vs JAX `0.12.2` (`L1` & `PR869`)** | `1.30×–2.13×` steady | `1.75×–2.80×` steady | **`1.48×–2.41×` steady across all 9 same-session configs** (`L1 MWMG = 2.41×`, `PR869 WG11 = 1.84×`, `L1 B0 = 1.48×`; `2.07×–4.09×` lower RSS) | `5/5` parity `<= 2.56e-6`, `0/0/0` `1T==2T`; honest `L1 B0` gap vs `1.75×` target |
-| **Track 1B/1C E2E Training (`L1` & `R0`)** | `1.40×–2.32×` E2E | `2.0×–3.2×` E2E | **`1.40×–1.86×` (`L1` 120st) and `2.14×–2.38×` (`R0` 2600st/900st)** | `L1` matches JAX to `0.00004–0.0015 BPB`; `R0` `WG11_gNorm_t1` `s303` confirms Plücker pole |
-| **OS / Systems (THP + Pinning + Spin-Barrier)** | Futex barrier, 4 KiB pages | `+8%–18%` across tracks | **`485.2 ns` lock-free 2T barrier; `+50.2%` (`560→842 tok/s`) on `40 MiB` `f16_kv32` decode; `+15.3%` THP gain on `q8_kv16`** | Honest tradeoff: eager `1.15 GiB` THP adds `~7.3 s` `khugepaged` init compaction on `PR869` |
+| **Track 1A Training vs JAX `0.12.2` (`mm_mode=0`)** | `1.30×–2.13×` steady | `1.75×–2.80×` steady | **`1.61×–2.49×` steady across all 9 same-session configs** (`L1 MWMG = 2.49×`, `PR869 MWMG = 2.23×`, `PR869 WG11 = 1.93×`, `PR869 B0 = 1.82×`, `L1 B0 = 1.61×`; `1.91×–3.73×` lower RSS) | `5/5` parity `<= 8.38e-7`, `0/0/0` `1T==2T`; `KERN_20` prepack + fused `dW+gnorm` active |
+| **Track 1B/1C E2E Training (`L1` & `R0`, `mm_mode=0`)** | `1.40×–2.32×` E2E | `2.0×–3.2×` E2E | **`1.59×–2.08×` (`L1` 120st: `99.5–107.8 s`) and `2.26×–2.67×` (`R0` 2600st/900st: `187.4–205.7 s` / `85.8 s`)** | `L1` matches JAX to `0.0001–0.0005 BPB`; `R0` `WG11_gNorm_t1` `s303` confirms Plücker pole |
+| **OS / Systems (THP + Pinning + Spin-Barrier)** | Futex barrier, 4 KiB pages | `+8%–18%` across tracks | **`485.2 ns` lock-free 2T barrier; `+50.2%` (`560→842 tok/s`) on `40 MiB` `f16_kv32` decode; `+15.3%` THP gain on `q8_kv16`; `+6.1%` L1 `KERN_20` prepack; `+6.4%` PR869 THP steady** | `1.25 GiB` `PR869` eager THP adds `~5.0 s` `khugepaged` init compaction (amortized in ~22 steps) |
 
 ---
 
@@ -118,38 +118,38 @@ All `B0_GQA` engines were evaluated in the **same session** on the exact trained
 
 ---
 
-## 4. Track 1: Training vs. Same-Session JAX `0.12.2` OpenXLA CPU & Ablations `[measured]`
+## 4. Track 1: Training vs. Same-Session JAX `0.12.2` OpenXLA CPU & Ablations (`mm_mode=0`) `[measured]`
 
 ### 4.1 Stage 0A Parity & `1T == 2T` Gate
 
-All `5/5` architectures (`B0_GQA`, `WG11_WedgeGQA`, `WG11_gNorm_t1`, `MWMG_Hybrid`, `Triad_GW_UniSLM`) pass full forward + backward + `mup_v1` AdamW parity against JAX `0.12.2` (`fwd rel_L2 = 9.54e-7–1.05e-6`, `grad rel_L2 = 5.62e-7–8.41e-7`, `step1 w rel_L2 = 6.98e-7–2.56e-6`, `|Δloss| <= 4.66e-7`) with **`0/0/0` `1T == 2T` bit diffs**.
+All `5/5` architectures (`B0_GQA`, `WG11_WedgeGQA`, `WG11_gNorm_t1`, `MWMG_Hybrid`, `Triad_GW_UniSLM`) with `mm_mode=0` (`KERN_20` prepacked B-panel cache + fused `dW + ||dW||_2^2` epilogue active) pass full forward + backward + `mup_v1` AdamW parity against JAX `0.12.2` (`fwd rel_L2 = 3.91e-7–4.95e-7`, `grad rel_L2 = 4.14e-7–5.38e-7`, `step1 w rel_L2 = 3.94e-7–8.38e-7`, `|Δloss| <= 4.62e-7`) with **`0/0/0` `1T == 2T` bit diffs**.
 
-### 4.2 Track 1A Same-Session Isolated Subprocess Speed & Peak RSS (`L1` & `PR869`)
+### 4.2 Track 1A Same-Session Isolated Subprocess Speed & Peak RSS (`L1` & `PR869`, `mm_mode=0`)
 
 | Suite | Architecture | BCIR v3 (`ms` / `tok/s` / RSS / THP) | JAX `0.12.2` (`ms` / `tok/s` / comp / RSS) | **Steady Speedup** | **RSS Reduction** |
 |---|---|---|---|---:|---:|
-| `L1 B8×T256` | `B0_GQA` | `895.4ms` / **`2,287`** / `414.1 MiB` / `378 MiB` | `1325.8ms` / `1,545` / `3.88s` / `1114.6 MiB` | **`1.48×`** | **`2.69×`** |
-| `L1 B8×T256` | `WG11_WedgeGQA` | `851.3ms` / **`2,406`** / `420.6 MiB` / `384 MiB` | `1472.4ms` / `1,391` / `5.72s` / `1287.5 MiB` | **`1.73×`** | **`3.06×`** |
-| `L1 B8×T256` | `WG11_gNorm_t1` | `858.1ms` / **`2,387`** / `428.2 MiB` / `392 MiB` | `1425.2ms` / `1,437` / `5.88s` / `1244.5 MiB` | **`1.66×`** | **`2.91×`** |
-| `L1 B8×T256` | `MWMG_Hybrid` | `929.9ms` / **`2,202`** / `442.7 MiB` / `406 MiB` | `2244.8ms` / `912` / `13.38s` / `1808.5 MiB` | **`2.41×`** | **`4.09×`** |
-| `L1 B8×T256` | `Triad_GW_UniSLM` | `1014.6ms` / **`2,019`** / `455.6 MiB` / `416 MiB` | `1794.1ms` / `1,142` / `9.69s` / `1625.8 MiB` | **`1.77×`** | **`3.57×`** |
-| `PR869 B8×T512` | `B0_GQA` | `4024.2ms` / **`1,018`** / `1156.3 MiB` / `1120 MiB` | `6741.3ms` / `608` / `7.38s` / `2402.0 MiB` | **`1.67×`** | **`2.08×`** |
-| `PR869 B8×T512` | `WG11_gNorm_t1` | `3818.1ms` / **`1,073`** / `1192.2 MiB` / `1156 MiB` | `7011.8ms` / `584` / `9.49s` / `2463.6 MiB` | **`1.84×`** | **`2.07×`** |
-| `PR869 B8×T512` | `MWMG_Hybrid` | `4548.9ms` / **`900`** / `1228.7 MiB` / `1192 MiB` | `8057.2ms` / `508` / `16.13s` / `3929.9 MiB` | **`1.77×`** | **`3.20×`** |
-| `PR869 B8×T512` | `Triad_GW_UniSLM` | `4124.6ms` / **`993`** / `1256.1 MiB` / `1216 MiB` | `6896.3ms` / `594` / `15.99s` / `3429.0 MiB` | **`1.67×`** | **`2.73×`** |
+| `L1 B8×T256` | `B0_GQA` | `822.5ms` / **`2,490`** / `474.1 MiB` / `420 MiB` | `1325.8ms` / `1,545` / `3.88s` / `1114.6 MiB` | **`1.61×`** | **`2.35×`** |
+| `L1 B8×T256` | `WG11_WedgeGQA` | `817.0ms` / **`2,507`** / `474.1 MiB` / `424 MiB` | `1472.4ms` / `1,391` / `5.72s` / `1287.5 MiB` | **`1.80×`** | **`2.72×`** |
+| `L1 B8×T256` | `WG11_gNorm_t1` | `846.6ms` / **`2,419`** / `474.1 MiB` / `432 MiB` | `1425.2ms` / `1,437` / `5.88s` / `1244.5 MiB` | **`1.68×`** | **`2.62×`** |
+| `L1 B8×T256` | `MWMG_Hybrid` | `903.1ms` / **`2,268`** / `484.9 MiB` / `448 MiB` | `2244.8ms` / `912` / `13.38s` / `1808.5 MiB` | **`2.49×`** | **`3.73×`** |
+| `L1 B8×T256` | `Triad_GW_UniSLM` | `914.4ms` / **`2,240`** / `495.4 MiB` / `456 MiB` | `1794.1ms` / `1,142` / `9.69s` / `1625.8 MiB` | **`1.96×`** | **`3.28×`** |
+| `PR869 B8×T512` | `B0_GQA` | `3700.4ms` / **`1,107`** / `1250.5 MiB` / `1214 MiB` | `6741.3ms` / `608` / `7.38s` / `2402.0 MiB` | **`1.82×`** | **`1.92×`** |
+| `PR869 B8×T512` | `WG11_gNorm_t1` | `3639.0ms` / **`1,126`** / `1288.3 MiB` / `1252 MiB` | `7011.8ms` / `584` / `9.49s` / `2463.6 MiB` | **`1.93×`** | **`1.91×`** |
+| `PR869 B8×T512` | `MWMG_Hybrid` | `3605.2ms` / **`1,136`** / `1322.6 MiB` / `1286 MiB` | `8057.2ms` / `508` / `16.13s` / `3929.9 MiB` | **`2.23×`** | **`2.97×`** |
+| `PR869 B8×T512` | `Triad_GW_UniSLM` | `3601.2ms` / **`1,137`** / `1350.1 MiB` / `1312 MiB` | `6896.3ms` / `594` / `15.99s` / `3429.0 MiB` | **`1.92×`** | **`2.54×`** |
 
 ### 4.3 Track 1B (`L1` 120-Step Real Text), Track 1C (`R0` Recall) & Honest Engineering Findings
 
-- **Track 1B (`L1` 120 steps, `s101`):** `B0_GQA` `112.8s` (`dev = 3.0883` vs JAX `158.4s / 3.0898`, `1.40×` E2E), `WG11_gNorm_t1` `108.1s` (`dev = 2.8832` vs JAX `173.5s / 2.8820`, `1.61×` E2E), `MWMG_Hybrid` `121.4s` (`dev = 3.1135` vs JAX `224.3s / 3.1135`, `1.85×` E2E), `Triad_GW_UniSLM` `112.5s` (`dev = 3.1143`, `1.86×` vs JAX `209.2s`).
-- **Track 1C (`R0` recall):** `WG11_gNorm_t1` 2,600-step WSD completes in **`217.8–220.7s`** (`2.14×` vs JAX `465.7s`, `4.00×` lower RSS), hitting `100.0%` `ordered_T64` on `s101` & `s202` (`kv1 = 21.9%`, `kv1@256 = 24.2%` on `s202`), while `s303` (`6.0%`) honestly re-confirms the Plücker collinearity pole sensitivity of pre-gate `WG11_gNorm_t1` compared to pole-free post-gate `WG11_oNorm`. `MWMG_Hybrid` 900-step cosine finishes in **`96.2s`** vs JAX `229.3s` (**`2.38×` E2E**, identical `max_gn = 6.26`).
-- **Honest Training Systems Tradeoff (`B0_GQA` Ablation):** On `L1`, `KERN_20` prepack + THP + Pinning delivers **`+8.1%` steady-state speedup** (`967.9 ms` `no_prepack` → `895.4 ms` `full_v3`, `no_thp = 927.5 ms`, `no_pin = 927.2 ms`). On `PR869` (`1.15 GiB` arena inside a `7.8 GiB` VM), eager `MADV_HUGEPAGE` + full-arena `memset` incurs **`~7.3 s`** of Linux `khugepaged` direct memory compaction at init (`1.40s` `no_thp` vs `8.67s` `full_v3`) for only `+0.1%` steady gain (`4027.7 → 4024.2 ms`), because `1.15 GiB` already exceeds Haswell's `64 MiB` 2 MiB L1 DTLB reach. Recommendation: enable 2 MiB THP unconditionally for serving arenas (`<= 64 MiB`) and moderate training arenas (`<= 512 MiB`), and disable eager compaction (`BCIR_NO_THP=1`) for multi-GiB training arenas on tight-RAM VMs.
+- **Track 1B (`L1` 120 steps, `s101`, `mm_mode=0`):** `B0_GQA` **`99.5s`** (`2,469 tok/s`, `dev = 3.0901` vs JAX `158.4s / 3.0898`, **`1.59×` E2E**), `WG11_gNorm_t1` **`102.1s`** (`2,407 tok/s`, `dev = 2.8815` vs JAX `173.5s / 2.8820`, **`1.70×` E2E**), `MWMG_Hybrid` **`107.7s`** (`2,282 tok/s`, `dev = 3.1136` vs JAX `224.3s / 3.1135`, **`2.08×` E2E**), `Triad_GW_UniSLM` **`107.8s`** (`2,279 tok/s`, `dev = 3.1150` vs JAX `209.5s / 3.1146`, **`1.94×` E2E**).
+- **Track 1C (`R0` recall, `mm_mode=0`):** `WG11_gNorm_t1` 2,600-step WSD completes in **`187.4–205.7s`** (`12,942–14,207 tok/s`, **`2.26×–2.49×` E2E** vs JAX `465.7s`), hitting `100.0%` `ordered_T64` on `s101` (`kv1 = 19.5%`, `kv1@256 = 16.4%`) and `s202` (`kv1 = 18.8%`, `pk = 23.3%`, `kv1@256 = 20.3%`), while `s303` (`5.6%`) honestly re-confirms the Plücker collinearity pole sensitivity of pre-gate `WG11_gNorm_t1` compared to pole-free post-gate `WG11_oNorm`. `MWMG_Hybrid` 900-step cosine finishes in **`85.8s`** (`10,747 tok/s`) vs JAX `229.3s` (**`2.67×` E2E**, identical `max_gn = 6.26`).
+- **Honest Training Systems Tradeoff (`B0_GQA` `mm_mode=0` Ablation):** On `L1`, `KERN_20` prepacking alone delivers **`+6.1%` steady-state speedup** (`872.65 ms` `no_prepack` → `822.49 ms` `full_v3`), while `no_thp` (`815.71 ms`, `init = 0.565s`) edges out `full_v3` (`822.49 ms`, `init = 0.856s`) within noise on `474 MiB` arenas. On `PR869` (`1.25 GiB` arena), `KERN_20` prepacking adds **`+1.2%`** (`3745.50 → 3700.40 ms` at `+94.3 MiB` RSS), vCPU pinning adds **`+2.8%`** (`3803.96 → 3700.40 ms`), and **2 MiB THP adds `+6.4%` steady** (`3936.73 → 3700.40 ms`, saving `236.3 ms/step`), trading `~5.0 s` of Linux `khugepaged` init compaction (`1.563s` `no_thp` → `6.572s` `full_v3`) that amortizes in **~22 training steps**. Recommendation: enable 2 MiB THP unconditionally for serving arenas (`<= 64 MiB`) and multi-step training runs (`>= 25` steps), and disable eager THP (`BCIR_NO_THP=1`) only for very short diagnostic probes on tight-RAM VMs.
 - **Affinity Lifecycle Fix Caught in Microbenchmarking:** During initial Track 3 runs, `bcir_tensor_pool_pin()` narrowed the main thread's CPU affinity to CPU 0 without restoring it on `bcir_tensor_pool_stop()`, causing subsequent pools and OpenMP/MKL runs to serialize on CPU 0. Storing `orig_affinity` inside `struct bcir_tensor_pool` and restoring it in `bcir_tensor_pool_stop()` resolved the bug completely (verified by a two-cycle regression test in `runtime/c/test_asm_avx2.c`).
 
 ---
 
 ## 5. Verification Gates Executed
 
-1. **GCC 13 `-std=c11 -Wall -Wextra -Wpedantic -Werror`:** Native AVX2+FMA+F16C, portable fallback (`-mno-avx2 -DBCIR_ASM_AVX2_FORCE_PORTABLE=1`), ASan+UBSan, TSan (`test_asm_avx2`), and GCC `-fanalyzer` on `bcir_tensor.c` + `bcir_asm_avx2.c` — **ALL PASS (0 warnings)**.
-2. **Clang 23.1.6 `-std=c11 -Wall -Wextra -Wpedantic -Werror`:** Native AVX2+FMA+F16C, portable fallback, and ASan+UBSan (`test_asm_avx2` + `tools/c/sections/asm_avx2.sh`) — **ALL PASS (0 warnings)**.
-3. **BCIR Core Runtime Laws:** `tools/build/manifest.py --check`, `tools/c/check_memory_discipline.sh` (zero heap in `bcir_tensor.c` & `bcir_asm_avx2.c`), `test_decoder_train` C11, and `tools/c/sections/decoder_train_tsan.sh` (both race-free lock-free spin-barrier verification and injected-race fault detection) — **ALL PASS**.
-4. **Companion Archive Integrity:** Modular-AI PR #281 (`76cb8dc`), `23` study files + `8` checkpoints, SHA-256 `bad = 0`.
+1. **GCC 13 `-std=c11 -Wall -Wextra -Wpedantic -Werror`:** Native AVX2+FMA+F16C, portable fallback (`-DBCIR_ASM_AVX2_PORTABLE_ONLY`), ASan+UBSan, TSan (`test_asm_avx2`), and GCC `-fanalyzer` on `bcir_tensor.c` + `bcir_asm_avx2.c` — **ALL PASS (0 warnings)**.
+2. **Clang 23.1.6 `-std=c11` / `-std=c23` `-Wall -Wextra -Wpedantic -Werror`:** Native AVX2+FMA+F16C, portable fallback (`-DBCIR_ASM_AVX2_PORTABLE_ONLY`), and ASan+UBSan (`test_asm_avx2` + `tools/c/sections/asm_avx2.sh`) — **ALL PASS (0 warnings)**.
+3. **BCIR Core Runtime Laws:** `tools/build/manifest.py --check`, `tools/c/check_memory_discipline.sh` (zero heap in `bcir_tensor.c` & `bcir_asm_avx2.c`), `test_decoder_train` C11, `tools/c/sections/decoder_train_tsan.sh` (both race-free lock-free spin-barrier verification and injected-race fault detection), and `bcir.tests.test_red_sweep` (`pool-affinity.json` single-anchor check) — **ALL PASS**.
+4. **Companion Archive Integrity:** Modular-AI PR #281 (`6f73ac3`), `23` study files + `8` `mm_mode=0` checkpoints, SHA-256 `bad = 0`.

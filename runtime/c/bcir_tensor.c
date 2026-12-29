@@ -1404,7 +1404,9 @@ static void pool_dispatch(bcir_tensor_pool *p, bcir_tensor_task_fn fn, pool_task
     return;
   }
 #if defined(BCIR_POOL_PTHREADS) || defined(BCIR_POOL_WIN32)
-#if defined(BCIR_POOL_ATOMIC)
+#if !defined(BCIR_POOL_ATOMIC)
+  POOL_LOCK(p);
+#endif
   p->fn=fn; p->fnw=fnw; p->ctx=ctx; p->tasks=tasks;
   {
     unsigned w,workers=p->cap ? p->cap : p->threads;
@@ -1414,6 +1416,7 @@ static void pool_dispatch(bcir_tensor_pool *p, bcir_tensor_task_fn fn, pool_task
       p->blocks[w].end=p->head+pool_block_start(tasks-p->head,workers,w+1);
     }
   }
+#if defined(BCIR_POOL_ATOMIC)
   __atomic_store_n(&p->pending,p->threads-1,__ATOMIC_RELAXED);
   __atomic_store_n(&p->next,(size_t)0,__ATOMIC_RELAXED);
   __atomic_store_n(&p->generation,__atomic_load_n(&p->generation,__ATOMIC_RELAXED)+1,__ATOMIC_SEQ_CST);
@@ -1437,16 +1440,6 @@ static void pool_dispatch(bcir_tensor_pool *p, bcir_tensor_task_fn fn, pool_task
     POOL_UNLOCK(p);
   }
 #else
-  POOL_LOCK(p);
-  p->fn=fn; p->fnw=fnw; p->ctx=ctx; p->tasks=tasks;
-  {
-    unsigned w,workers=p->cap ? p->cap : p->threads;
-    p->head=head<tasks && tasks>workers ? head : tasks;
-    for (w=0;w<workers;w++) {
-      p->blocks[w].next=p->head+pool_block_start(tasks-p->head,workers,w);
-      p->blocks[w].end=p->head+pool_block_start(tasks-p->head,workers,w+1);
-    }
-  }
   p->pending=p->threads-1; p->generation++;
   POOL_BROADCAST(p,wake);
   POOL_UNLOCK(p);
