@@ -29,7 +29,8 @@
 > [UC-9 Devanagari](tools/slm/UC9_DEVANAGARI.md) adds 170 scalars and tests 2,809 conjuncts.
 > [UC-9 Bengali](tools/slm/UC9_BENGALI.md) adds 96 scalars and tests 1,369 conjuncts.
 > [UC-9 Gurmukhi](tools/slm/UC9_GURMUKHI.md) adds 80 scalars and tests 5,202 letter and mark combinations.
-> Next is **UC-9 Gujarati**. Keep all thirteen controls frozen. Rebind verifiers,
+> [UC-9 Gujarati](tools/slm/UC9_GUJARATI.md) adds 91 scalars and tests 1,225 conjuncts.
+> Next is **UC-9 Odia** (Oriya block). Keep all fourteen controls frozen. Rebind verifiers,
 > record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
@@ -988,9 +989,14 @@ has 5,611 records. The 136,563-byte manifest records 4,253 of 13,515
 joint cells. DER takes 739,592 bytes. [The study](tools/slm/UC9_GURMUKHI.md)
 checks nukta, addak, virama, vowel signs and source spans across thirteen profiles.
 
-**Next is UC-9 Gujarati.** Check nukta and virama order, vowel signs,
-conjuncts, digits and source spans. The two tables have 2,581
-record slots and 308,984 bytes left. Continue with the remaining
+**Gujarati complete.** The [Gujarati profile](UNICODE_LANGREF.md#1412-uc-9-gujarati)
+has 5,702 records. The 138,387-byte manifest records 4,321 of 13,808
+joint cells. DER takes 749,920 bytes. [The study](tools/slm/UC9_GUJARATI.md)
+checks mark order, conjuncts, vowel signs, digits and citations across fourteen profiles.
+
+**Next is UC-9 Odia.** Check the Oriya block for two-part vowels, nukta
+exclusions, virama conjuncts, digits and source spans. The two tables
+have 2,490 record slots and 298,656 bytes left. Continue with the remaining
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross

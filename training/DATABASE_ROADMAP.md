@@ -59,7 +59,10 @@ The DER tables use 719,469 bytes.
 cells. DER takes 730,503 bytes.
 [Gurmukhi](tools/slm/UC9_GURMUKHI.md) reaches 5,611 rows in 64 parts across
 48 blocks. The 136,563-byte manifest records 4,253 of 13,515 joint cells.
-DER takes 739,592 bytes. Keep all thirteen profiles for Gujarati.
+DER takes 739,592 bytes.
+[Gujarati](tools/slm/UC9_GUJARATI.md) reaches 5,702 rows in 65 parts across
+49 blocks. The 138,387-byte manifest records 4,321 of 13,808 joint cells.
+DER takes 749,920 bytes. Keep all fourteen profiles for Odia.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

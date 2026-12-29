@@ -40,7 +40,9 @@ def prepare(root, spec, script):
     return features, study.batch(fit), study.batch(held), targets
 
 
-def run(out, *, thaana=False, nko=False, devanagari=False, bengali=False, gurmukhi=False):
+def run(
+    out, *, thaana=False, nko=False, devanagari=False, bengali=False, gurmukhi=False, gujarati=False
+):
     out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -48,7 +50,9 @@ def run(out, *, thaana=False, nko=False, devanagari=False, bengali=False, gurmuk
     with tempfile.TemporaryDirectory() as tmp:
         # Preserve the original 27-run study as the default.
         profiles = PROFILES
-        if gurmukhi:
+        if gujarati:
+            profiles = ((rp.GUJARATI, "Gujr"),)
+        elif gurmukhi:
             profiles = ((rp.GURMUKHI, "Guru"),)
         elif bengali:
             profiles = ((rp.BENGALI, "Beng"),)
@@ -108,6 +112,7 @@ if __name__ == "__main__":
     )
     target.add_argument("--bengali", action="store_true", help="run the nine Bengali fits only")
     target.add_argument("--gurmukhi", action="store_true", help="run the nine Gurmukhi fits only")
+    target.add_argument("--gujarati", action="store_true", help="run the nine Gujarati fits only")
     args = parser.parse_args()
     run(
         args.out,
@@ -116,4 +121,5 @@ if __name__ == "__main__":
         devanagari=args.devanagari,
         bengali=args.bengali,
         gurmukhi=args.gurmukhi,
+        gujarati=args.gujarati,
     )

@@ -206,8 +206,25 @@ GURMUKHI = (
 GURMUKHI_DIGITS = str.maketrans("0123456789", "੦੧੨੩੪੫੬੭੮੯")
 
 
+# Natural names and labels, then two spelling controls with nukta
+# on opposite sides of virama. The capture retains its original order.
+GUJARATI = (
+    ("સુરત", "સુરત"),
+    ("અમદાવાદ", "અમદાવાદ"),
+    ("વડોદરા", "વડોદરા"),
+    ("શાળા", "શાળા"),
+    ("કૉલેજ", "કૉલેજ"),
+    ("શ્રી", "શ્રી"),
+    ("ક\u0acd\u0abcષ", "ક\u0abc\u0acdષ"),
+    ("જ\u0abc\u0acdઞ", "જ\u0acd\u0abcઞ"),
+)
+GUJARATI_DIGITS = str.maketrans("0123456789", "૦૧૨૩૪૫૬૭૮૯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Gujarati":
+        return label.translate(GUJARATI_DIGITS)
     if language == "Gurmukhi":
         return label.translate(GURMUKHI_DIGITS)
     if language == "Bengali":
@@ -265,6 +282,9 @@ def _fields(language, i):
     if language == "Gurmukhi":
         name, prompt = GURMUKHI[i // 2]
         return name + suffix, prompt + suffix, "ਸ਼ਹਿਰ", "ਜ਼ਿਲ੍ਹਾ", ("ਸੂਰਜ", "ਚੰਦ")
+    if language == "Gujarati":
+        name, prompt = GUJARATI[i // 2]
+        return name + suffix, prompt + suffix, "શહેર", "જિલ્લો", ("સૂર્ય", "ચંદ્ર")
     raise ValueError("unknown transfer panel")
 
 

@@ -36,6 +36,7 @@ from bcir.hosted.training.unicode_profiles import (
     DEVANAGARI,
     BENGALI,
     GURMUKHI,
+    GUJARATI,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

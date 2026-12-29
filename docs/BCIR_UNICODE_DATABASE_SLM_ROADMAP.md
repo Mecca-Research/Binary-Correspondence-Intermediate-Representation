@@ -192,7 +192,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Devanagari | complete | [170 assigned characters](../training/UNICODE_LANGREF.md#149-uc-9-devanagari) bring the catalog to 5,435. [Eleven profiles and nine fits](../training/tools/slm/UC9_DEVANAGARI.md) cover canonical exclusions, virama conjuncts and byte citations. |
 | UC-9 Bengali | complete | [96 assigned characters](../training/UNICODE_LANGREF.md#1410-uc-9-bengali) bring the catalog to 5,531. [Twelve profiles and nine fits](../training/tools/slm/UC9_BENGALI.md) cover two-part vowels, nukta, conjuncts and citations. |
 | UC-9 Gurmukhi | complete | [80 assigned characters](../training/UNICODE_LANGREF.md#1411-uc-9-gurmukhi) bring the catalog to 5,611. [Thirteen profiles and nine fits](../training/tools/slm/UC9_GURMUKHI.md) cover nukta, addak, virama and citations. |
-| UC-9 Gujarati | next | Check nukta and virama order, vowel signs, conjuncts, digits and source bytes against thirteen controls. |
+| UC-9 Gujarati | complete | [91 assigned characters](../training/UNICODE_LANGREF.md#1412-uc-9-gujarati) bring the catalog to 5,702. [Fourteen profiles and nine fits](../training/tools/slm/UC9_GUJARATI.md) cover mark order, 1,225 conjuncts and citations. |
+| UC-9 Odia | next | Check the Oriya block for two-part vowels, nukta exclusions, virama conjuncts, digits and source bytes against fourteen controls. |
 | UC-9 remaining scripts | queued | Continue in script order. Check both DER ceilings at each stage. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
@@ -212,10 +213,10 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Gujarati.** Repeat the [thirteen-profile comparison](../training/tools/slm/UC9_GURMUKHI.md)
-with the same reader. Check nukta and virama order, vowel signs,
-conjuncts and digits. Retain the original byte spans for citations.
-The Gurmukhi profile leaves 2,581 record slots and 308,984 bytes
+**Next build — UC-9 Odia.** Repeat the [fourteen-profile comparison](../training/tools/slm/UC9_GUJARATI.md)
+with the same reader. Check two-part vowels, nukta exclusions, virama
+conjuncts and digits in the Oriya block. Retain the original byte spans
+for citations. The Gujarati profile leaves 2,490 record slots and 298,656 bytes
 under the two-page and 1 MiB limits. Reissue projection and
 scalar feature pins. Check every shared row by ID, confusables and
 byte spans, then compare fixed-reader outcomes. Require zero unauthorized
@@ -244,7 +245,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-all twelve UC-9 generations fixed for Gujarati comparisons. Driver work
+all thirteen UC-9 generations fixed for Odia comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke
