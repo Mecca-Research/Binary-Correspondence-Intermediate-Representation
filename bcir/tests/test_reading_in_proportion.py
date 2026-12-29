@@ -281,27 +281,45 @@ _READERS = (
 )
 
 
-def _cost(read, message) -> float:
-    """The least processor time of three readings of `message`."""
+def _clock(processor=time.process_time):
+    """`processor`, where it is seen to go in steps of less than a tenth of a millisecond, and else the time of day.
+    Windows counts a process's time in steps of 15.6 ms, whatever `time.get_clock_info` says of it: a short message is
+    read in none of them, and a long one in one."""
+    for _ in range(3):  # a step may be long once, where the machine did other work
+        began = now = processor()
+        while now == began:
+            now = processor()
+        if now - began < 1e-4:
+            return processor
+    return time.perf_counter
+
+
+def _cost(clock, read, message) -> float:
+    """The least time of three readings of `message`."""
     best = float("inf")
     for _ in range(3):
-        began = time.process_time()
+        began = clock()
         read(message)
-        best = min(best, time.process_time() - began)
+        best = min(best, clock() - began)
     return best
 
 
 def test_sixteen_times_the_parts_are_not_the_square_of_the_work():
-    over = []
+    clock, over = _clock(), []
     for what, parts, make, read in _READERS:
         small, large = make(parts), make(16 * parts)
         for _ in range(3):  # a machine that does other work may say more once, and not three times
-            ratio = _cost(read, large) / max(_cost(read, small), 1e-5)
+            ratio = _cost(clock, read, large) / max(_cost(clock, read, small), 1e-5)
             if ratio < 64:
                 break
         else:
             over.append(f"{what}: {ratio:.0f} times the work")
     assert not over, over
+
+
+def test_a_clock_that_goes_in_long_steps_measures_nothing_here():
+    coarse, fine = (lambda: time.perf_counter() // 0.015625 * 0.015625), time.perf_counter
+    assert _clock(coarse) is time.perf_counter and _clock(lambda: fine()) is not time.perf_counter
 
 
 def test_each_message_is_read_as_it_was():
