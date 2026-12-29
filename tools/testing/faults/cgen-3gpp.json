@@ -154,11 +154,18 @@
    "new": "-- do not edit. */\\n#include"
   },
   {
-   "label": "CG21 no compiler asked of the layout",
+   "label": "CG21 a line of the file numbered as the next one is",
    "expects": "test_a_generated_file_asks_gcc_nothing_of_its_layout",
    "path": "bcir/asn1/cgen.py",
-   "old": "_LAYOUT = \"\"\"#if defined(__GNUC__) && !defined(__clang__)\n",
-   "new": "_LAYOUT = \"\"\"#if defined(__GNUC__)\n"
+   "old": "_LAYOUT = \"#line 3 ",
+   "new": "_LAYOUT = \"#line 4 "
+  },
+  {
+   "label": "CG22 gcc's message about the layout turned off, for which it looks all the same",
+   "expects": "test_a_generated_file_asks_gcc_nothing_of_its_layout",
+   "path": "bcir/asn1/cgen.py",
+   "old": "_LAYOUT = \"#line 3 /* so gcc does not look at the layout, which costs it the square of a file's lines */\\n\"\n",
+   "new": "_LAYOUT = \"\"\"#if defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic ignored \"-Wmisleading-indentation\"\n#endif\n\"\"\"\n"
   }
  ]
 }

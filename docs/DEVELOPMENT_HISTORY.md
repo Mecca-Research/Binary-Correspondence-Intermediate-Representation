@@ -289,6 +289,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-4: gcc does not look at the layout of a generated file** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`).
+  A pragma had turned off the message of `-Wmisleading-indentation`, and gcc 13 looked for one all the same: the 55,833
+  lines of C for TS 37.473 took its front end 28 s of a processor with the pragma, 22 s without it, and 0.2 s where the
+  option was off. gcc takes a file with a line directive for generated, and does not look at it: 0.2 s. So the file begins
+  with one, which gives the next line the number that it has. The 26 MB of C for TS 38.331 take 4 s. The test holds the
+  time now, and not the silence alone. `cgen-3gpp.json` (CG20 to CG22), RED.
 - **2026-12-29 — IF-19, IF-21, IF-22: CMS and S/MIME held to what RFC 5652, 8551 and 8550 require of who reads a message**
   (`bcir/crypto/{policy,provider,vectors}.py`, `bcir/hosted/crypto/openssl.py`, `bcir/cms/{signed,enveloped,recipients,
   compressed,keys}.py`, `bcir/smime/{mime,smime}.py`, `bcir/pkix/x509.py`; `test_cms.py`, `test_cms_recipients.py`,
@@ -358,7 +364,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 - **2026-12-29 — IF-4: a generated file asks gcc nothing of its layout** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`). gcc 13
   looks for `-Wmisleading-indentation`, which `-Wall` has, in time that grows with the square of a file's lines. The 55,830
   lines for one protocol of 3GPP took it 32.8 s, and 13.3 s without; the largest of them took it over half an hour, and clang
-  four minutes. The file turns that one warning off, for gcc alone: clang still looks. `cgen-3gpp.json` has two rows on it.
+  four minutes. The file turns that one warning off, for gcc alone: clang still looks. (That took the message and not the
+  time, which the entry above on gcc repairs.) `cgen-3gpp.json` has two rows on it.
 - **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
   GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
   - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the
