@@ -135,6 +135,30 @@ def test_a_member_of_a_struct_has_a_name_that_no_other_has():
     )  # fmt: skip
 
 
+def test_a_component_may_have_the_name_of_a_variable():
+    """A codec has variables of its own, among them the cursor `r` or `w`, which one whose components are all read and
+    written by codecs of their own does not use. It has no warning of that where a component is called so."""
+    part = {"b": True}
+    names = ("r", "w", "v", "a", "st", "rs", "ws", "rin", "win", "depth")
+    each = ", ".join(f"{name} SEQUENCE {{ b BOOLEAN }}" for name in names)
+    _named(
+        f"""
+        R ::= SEQUENCE {{ r SEQUENCE {{ b BOOLEAN }} }}
+        W ::= SEQUENCE {{ w SEQUENCE {{ b BOOLEAN }} }}
+        X ::= SEQUENCE {{ b BOOLEAN, ..., r SEQUENCE OF BOOLEAN, w SEQUENCE {{ b BOOLEAN }} OPTIONAL }}
+        C ::= CHOICE {{ r SEQUENCE {{ b BOOLEAN }}, ..., w SEQUENCE {{ b BOOLEAN }} }}
+        All ::= SEQUENCE {{ {each} }}
+        """,
+        {
+            "R": [{"r": part}],
+            "W": [{"w": part}],
+            "X": [{"b": True, "r": [True, False], "w": part}, {"b": False, "r": []}, {"b": True}],
+            "C": [("r", part), ("w", part)],
+            "All": [dict.fromkeys(names, part)],
+        },
+    )
+
+
 def test_a_constant_has_a_name_that_no_other_has():
     """An alternative's number is a constant, and so is that of each type that an open type may be: `a-b` of the
     CHOICE `S-c` and `b` of the CHOICE `S-c-a` would have one name, and the second has a `_` behind it."""

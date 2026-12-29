@@ -289,6 +289,16 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-5: the generated C has room for every number of an ENUMERATED, and a component may be called `r`**
+  (`bcir/asn1/cgen.py`; `test_asn1_cgen_forms.py`, `test_asn1_cgen_names.py`).
+  - The C type of an ENUMERATED is chosen by the numbers of its additions too. By the root's alone it was `uint32_t` for
+    `ENUMERATED { a, ..., b(-1) }`: PER's decoder gave 4294967295 for `b`, COER's encoder sent that, and the decoders of
+    COER and DER answered `E_LIMIT` to -1. Every other type keeps its C type. An item past 64 bits, whose C did not
+    compile, is refused by name where the C is generated.
+  - A codec whose components are all read and written by codecs of their own does not use its cursor, `r` or `w`, and
+    tells the compiler so, where a component has that name too: the C of `SEQUENCE { r SEQUENCE { b BOOLEAN } }` was
+    refused by a compiler to which a warning is an error.
+  - **Faults.** `cgen-forms.json` (CF37, CF38) and `cgen-names.json` (NM13, NM14), all RED.
 - **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
   GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
   - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the

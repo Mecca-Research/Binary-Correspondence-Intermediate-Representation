@@ -906,11 +906,16 @@ class CModel:
         if u == Universal.BOOLEAN:
             return CType("bool", kind, ctype="uint8_t")
         if u == Universal.ENUMERATED:
-            # A number outside 0..127 takes X.696 11.4's long form, a SIGNED number after a
-            # count: the C type is then int64_t, which every such number fits (the oracle's
-            # values are Python ints; one past int64_t is refused when it is written).
-            numbers = [n for _name, n in kind.enumeration]
-            wide = any(n < 0 or n > 127 for n in numbers)
+            # A root's number outside 0..127 takes X.696 11.4's long form, a SIGNED number after a
+            # count, and the C type is int64_t then, as it is where an addition's has no room in
+            # uint32_t. One past int64_t has none in C.
+            for name, n in kind.enum_items():
+                if not -(1 << 63) <= n < 1 << 63:
+                    raise Asn1Error(
+                        f"cgen: {hint} has an item {name!r} with the number {n}, past 64 bits"
+                    )
+            wide = any(not 0 <= n <= 127 for _name, n in kind.enumeration)
+            wide |= any(not 0 <= n < 1 << 32 for _name, n in kind.enum_items())
             return CType(
                 "enum",
                 kind,
@@ -6943,8 +6948,8 @@ def _unused(name: str, body: str) -> str:
     """`(void)name;` when `body` never names `name` -- the cursor pointer of a SEQUENCE whose every
     member is constructed, reached only through the calls' write-back, or the value of a SEQUENCE
     with no components -- since an unused one is an error under the -Wall -Wextra -Werror these
-    files are held to."""
-    return "" if re.search(rf"\b{name}\b", body) else f"  (void){name};\n"
+    files are held to. A member that has the name, `v->r` or `v->u.r`, is another."""
+    return "" if re.search(rf"(?<!->)(?<!\.)\b{name}\b", body) else f"  (void){name};\n"
 
 
 #: The most bits one P_put or P_get carries: a 64-bit word less the 7 a cursor can already sit

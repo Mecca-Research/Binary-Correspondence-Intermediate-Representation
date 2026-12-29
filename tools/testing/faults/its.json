@@ -177,7 +177,7 @@
       "expects": "test_a_vector_grows_in_place_in_the_arena",
       "label": "RV7 a function that never names its cursor leaves it unused",
       "new": "    return \"\"\n",
-      "old": "    return \"\" if re.search(rf\"\\b{name}\\b\", body) else f\"  (void){name};\\n\"\n",
+      "old": "    return \"\" if re.search(rf\"(?<!->)(?<!\\.)\\b{name}\\b\", body) else f\"  (void){name};\\n\"\n",
       "path": "bcir/asn1/cgen.py"
     },
     {
