@@ -24,23 +24,28 @@ import binascii
 import dataclasses
 import re
 
+from bcir.refusals import Refusal, held, value_shown
+
 MAX_MESSAGE = 64 << 20
 MAX_LINE = 998  # RFC 5322 §2.1.1
 MAX_FIELDS = 256
 MAX_DEPTH = 8
 
 _FIELD_NAME = re.compile(rb"[!-9;-~]+\Z")
+_FIELD_BODY = re.compile(r"[\t -~]*\Z")  # RFC 5322 §2.2: a line end in it would begin another field
 _TOKEN = re.compile(r"[!#$%&'*+\-.0-9A-Z^_`a-z{|}~]+", re.ASCII)
+_MEDIA = re.compile(rf"({_TOKEN.pattern})/({_TOKEN.pattern})\s*", re.ASCII)
+_PARAMETER = re.compile(rf";\s*({_TOKEN.pattern})\s*=\s*", re.ASCII)
 _B64 = re.compile(rb"[A-Za-z0-9+/]*={0,2}\Z")
 
 
-class MimeError(Exception):
+class MimeError(Refusal):
     """A refusal of the MIME layer; `code` is 'syntax' or 'bound'."""
 
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
         self.code = code
-        self.detail = detail
+        self.detail = held(detail)
 
 
 @dataclasses.dataclass
@@ -105,61 +110,63 @@ def parse(data: bytes, *, depth: int = 0) -> Entity:
         if line[:1] in (b" ", b"\t"):
             if not fields:
                 raise MimeError("syntax", "a folded line before any field")
-            fields[-1][1] += b" " + line.strip(b" \t")
+            fields[-1][1].append(line.strip(b" \t"))
             continue
         name, colon, value = line.partition(b":")
         if not colon or not _FIELD_NAME.match(name):
             raise MimeError("syntax", f"a header line that is no field: {line[:60]!r}")
-        fields.append([name, value.strip(b" \t")])
+        fields.append((name, [value.strip(b" \t")]))
         if len(fields) > MAX_FIELDS:
             raise MimeError("bound", f"more than {MAX_FIELDS} header fields")
     try:
-        decoded = [(n.decode("ascii"), v.decode("ascii")) for n, v in fields]
+        decoded = [(n.decode("ascii"), b" ".join(lines).decode("ascii")) for n, lines in fields]
     except UnicodeDecodeError:
         raise MimeError("syntax", "a header field that is not US-ASCII (RFC 5322 §2.2)") from None
     return Entity(decoded, body, data)
 
 
 def parse_content_type(value: str) -> tuple[str, dict]:
-    """(type/subtype in lower case, parameters by lower-case name) of a Content-Type value."""
+    """(type/subtype in lower case, parameters by lower-case name) of a Content-Type value, read once from its
+    start to its end: a value of many parameters is as long as its message lets it be."""
     text = value.strip()
-    m = re.match(
-        r"([!#$%&'*+\-.0-9A-Z^_`a-z{|}~]+)/([!#$%&'*+\-.0-9A-Z^_`a-z{|}~]+)\s*", text, re.ASCII
-    )
+    m = _MEDIA.match(text)
     if not m:
-        raise MimeError("syntax", f"a Content-Type is type/subtype: {value!r}")
+        raise MimeError("syntax", f"a Content-Type is type/subtype: {value!r:.80}")
     media = f"{m.group(1)}/{m.group(2)}".lower()
     params: dict = {}
-    rest = text[m.end() :]
-    while rest:
-        m = re.match(r";\s*([!#$%&'*+\-.0-9A-Z^_`a-z{|}~]+)\s*=\s*", rest, re.ASCII)
+    at, end = m.end(), len(text)
+    while at < end:
+        m = _PARAMETER.match(text, at)
         if not m:
-            if rest.strip() in ("", ";"):
+            if text[at:].strip() in ("", ";"):
                 break
-            raise MimeError("syntax", f"a malformed Content-Type parameter: {rest[:40]!r}")
-        name = m.group(1).lower()
-        rest = rest[m.end() :]
-        if rest.startswith('"'):
-            out, i = [], 1
-            while i < len(rest) and rest[i] != '"':
-                if rest[i] == "\\" and i + 1 < len(rest):
-                    i += 1
-                out.append(rest[i])
-                i += 1
-            if i >= len(rest):
+            raise MimeError("syntax", f"a malformed Content-Type parameter: {text[at : at + 40]!r}")
+        name, at = m.group(1).lower(), m.end()
+        if text.startswith('"', at):
+            out = []
+            at += 1
+            while at < end and text[at] != '"':
+                if text[at] == "\\" and at + 1 < end:
+                    at += 1
+                out.append(text[at])
+                at += 1
+            if at >= end:
                 raise MimeError("syntax", "an unterminated quoted parameter value")
-            value_text, rest = "".join(out), rest[i + 1 :]
+            value_text = "".join(out)
+            at += 1
         else:
-            t = _TOKEN.match(rest)
+            t = _TOKEN.match(text, at)
             if not t:
+                shown = text[at : at + 40]
                 raise MimeError(
-                    "syntax", f"a parameter value is a token or a quoted string: {rest[:40]!r}"
+                    "syntax", f"a parameter value is a token or a quoted string: {shown!r}"
                 )
-            value_text, rest = t.group(0), rest[t.end() :]
+            value_text, at = t.group(0), t.end()
         if name in params:
-            raise MimeError("syntax", f"the parameter {name} appears twice")
+            raise MimeError("syntax", f"the parameter {name:.80} appears twice")
         params[name] = value_text
-        rest = rest.lstrip(" \t")
+        while at < end and text[at] in " \t":
+            at += 1
     return media, params
 
 
@@ -239,6 +246,10 @@ def decode_qp(data: bytes) -> bytes:
 
 def header(name: str, value: str) -> bytes:
     """One field, folded at parameter boundaries to stay within 78 characters where it can."""
+    if not (isinstance(name, str) and name.isascii() and _FIELD_NAME.match(name.encode("ascii"))):
+        raise MimeError("syntax", f"a field's name is printable ASCII, not {value_shown(name)}")
+    if not (isinstance(value, str) and _FIELD_BODY.match(value)):
+        raise MimeError("syntax", f"a field holds one line of ASCII, not {value_shown(value)}")
     line = f"{name}: {value}"
     if len(line) <= 78:
         return line.encode("ascii") + b"\r\n"
@@ -251,6 +262,10 @@ def header(name: str, value: str) -> bytes:
         else:
             current += "; " + piece
     out.append(current)
+    if max(map(len, out)) > MAX_LINE:
+        raise MimeError(
+            "bound", f"a field with a line past {MAX_LINE} characters (RFC 5322 §2.1.1)"
+        )
     return "\r\n".join(out).encode("ascii") + b"\r\n"
 
 

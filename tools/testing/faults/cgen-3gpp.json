@@ -9,7 +9,8 @@
   "bcir.tests.test_asn1_cgen:test_a_value_is_refused_where_c_has_the_octets_that_contain_it",
   "bcir.tests.test_asn1_cgen:test_a_string_is_held_to_its_size_and_its_alphabet_under_every_rule",
   "bcir.tests.test_asn1_cgen:test_an_open_type_from_a_later_version_is_written_anew_and_sent_on_as_it_came",
-  "bcir.tests.test_asn1_cgen:test_a_constant_that_c_would_hold_as_another_value_is_refused"
+  "bcir.tests.test_asn1_cgen:test_a_constant_that_c_would_hold_as_another_value_is_refused",
+  "bcir.tests.test_asn1_cgen:test_a_generated_file_asks_gcc_nothing_of_its_layout"
  ],
  "faults": [
   {
@@ -144,6 +145,20 @@
    "path": "bcir/asn1/cgen.py",
    "old": "    if (P_alpha_index(t, letters, cp) < 0) return 0;\n",
    "new": "    if (P_alpha_index(t, letters, cp) < 0 && cp > 0xFFFFu) return 0;\n"
+  },
+  {
+   "label": "CG20 gcc asked of the layout of a long file, which costs it the square of the length",
+   "expects": "test_a_generated_file_asks_gcc_nothing_of_its_layout",
+   "path": "bcir/asn1/cgen.py",
+   "old": "-- do not edit. */\\n{_LAYOUT}#include",
+   "new": "-- do not edit. */\\n#include"
+  },
+  {
+   "label": "CG21 no compiler asked of the layout",
+   "expects": "test_a_generated_file_asks_gcc_nothing_of_its_layout",
+   "path": "bcir/asn1/cgen.py",
+   "old": "_LAYOUT = \"\"\"#if defined(__GNUC__) && !defined(__clang__)\n",
+   "new": "_LAYOUT = \"\"\"#if defined(__GNUC__)\n"
   }
  ]
 }

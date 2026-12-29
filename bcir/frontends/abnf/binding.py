@@ -47,6 +47,7 @@ from dataclasses import dataclass
 
 from bcir.asn1 import admit, schema
 from bcir.gen.lexer import Status
+from bcir.refusals import Refusal, read_number
 
 from . import grammar as G
 from . import recognize as RC
@@ -63,7 +64,7 @@ _ASCII_ONLY = frozenset({18, 19, 22, 26})  # Numeric, Printable, IA5, Visible
 _CONVERSIONS = ("integer", "text", "octets", "boolean", "enumerated", "present", "sequence", "list")
 
 
-class BindingError(ValueError):
+class BindingError(Refusal, ValueError):
     """A sidecar refused at compile time, or a value refused by `encode`."""
 
 
@@ -344,7 +345,7 @@ class Descriptor:
         return out
 
 
-class _CaptureError(Exception):
+class _CaptureError(Refusal):
     pass
 
 
@@ -369,7 +370,7 @@ def _convert(f: Field, node: RC.Node, data: bytes, matched: bool = True):
         body = text[1:] if text[:1] == b"-" else text
         if not body or not all(0x30 <= b <= 0x39 for b in body):
             raise _CaptureError(f"{f.name}: {text!r} is not an optional '-' and ASCII digits")
-        return int(text.decode("ascii"))
+        return read_number(text.decode("ascii"), _CaptureError, f"{f.name}: ")
     if f.conv == "octets":
         return bytes(text)
     if f.conv == "text":

@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
+from ..refusals import MAX_DIGITS as MAX_DECIMAL_DIGITS
+from ..refusals import value_shown
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import Tlv
 
@@ -306,9 +308,9 @@ def _require_der_real(content: bytes) -> None:
         return
     form, raw = _real_decimal_field(content)
     if raw != raw.strip(" "):  # §11.3.2.2 forbids SPACE outright; ISO 6093 permits it
-        raise Asn1Error(f"decimal real {raw!a} contains SPACE; DER forbids it (X.690 11.3.2.2)")
+        raise Asn1Error(f"decimal real {raw!a:.80} contains SPACE; DER forbids it (X.690 11.3.2.2)")
     if not _NR_GRAMMAR[form].match(raw):
-        raise Asn1Error(f"{raw!a} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
+        raise Asn1Error(f"{raw!a:.80} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
     _require_der_nr3(form, raw)
 
 
@@ -492,7 +494,7 @@ def _decode_real_decimal(content: bytes) -> float | Decimal:
     form, raw = _real_decimal_field(content)
     text = raw.lstrip(" ")  # ISO 6093 permits leading SPACE; DER does not (§11.3.2.2)
     if not _NR_GRAMMAR[form].match(text):
-        raise Asn1Error(f"{text!a} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
+        raise Asn1Error(f"{text!a:.80} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
     # ISO 6093 allows the comma. The value is held exactly, in base 10: read as the nearest
     # binary64, as it was, `15.E-1` was written back in base 2, another value (§11.3.2).
     return base10_value(text.replace(",", "."))
@@ -524,7 +526,7 @@ def _require_der_nr3(form: int, text: str) -> None:
         raise Asn1Error(
             f"a DER decimal REAL is the mantissa's digits, neither the first nor the last a 0, "
             f"then FULL STOP and E, then an exponent with no PLUS SIGN or leading zero unless "
-            f"it is +0; got {text!a} (X.690 11.3.2.4-11.3.2.6)"
+            f"it is +0; got {text!a:.80} (X.690 11.3.2.4-11.3.2.6)"
         )
 
 
@@ -736,6 +738,11 @@ def decode_null(content: bytes) -> None:
 # --- 8.19 object identifier, 8.20 relative object identifier -----------------------
 
 
+#: The greatest subidentifier that is written or read, on every rule. X.690 8.19.2 has no bound, and a UUID, the greatest
+#: arc that is in use (X.667), is below it.
+MAX_SUBIDENTIFIER = 1 << 128
+
+
 def _encode_subidentifier(value: int) -> bytes:
     """Base-128, most significant group first, bit 8 set on all but the last octet."""
     groups = [value & 0x7F]
@@ -760,8 +767,8 @@ def _decode_subidentifiers(content: bytes, what: str) -> list[int]:
             )
         started = True
         value = (value << 7) | (octet & 0x7F)
-        if value > 1 << 128:
-            raise Asn1Error(f"{what} subidentifier exceeds the decode bound", i)
+        if value > MAX_SUBIDENTIFIER:
+            raise Asn1Error(f"{what} subidentifier is past 2^128", i)
         if not octet & 0x80:
             out.append(value)
             value = 0
@@ -769,6 +776,11 @@ def _decode_subidentifiers(content: bytes, what: str) -> list[int]:
     if started:
         raise Asn1Error(f"{what} ends mid-subidentifier (X.690 8.19.2)", len(content))
     return out
+
+
+_TOO_GREAT = (
+    "a subidentifier of an object identifier is at most 2^128 here (X.690 8.19.2 has no bound)"
+)
 
 
 def oid_violation(arcs, *, relative: bool = False) -> str | None:
@@ -783,14 +795,20 @@ def oid_violation(arcs, *, relative: bool = False) -> str | None:
     if any(isinstance(arc, bool) or not isinstance(arc, int) or arc < 0 for arc in arcs):
         return "an object identifier component is a number, zero or above (X.680 32.9)"
     if relative:
-        return None
+        return _TOO_GREAT if max(arcs) > MAX_SUBIDENTIFIER else None
     first, second = arcs[0], arcs[1]
     if first > 2:
         return (
-            f"the first object identifier component is 0, 1 or 2 (X.690 8.19.4 NOTE), got {first}"
+            f"the first object identifier component is 0, 1 or 2 (X.690 8.19.4 NOTE), got "
+            f"{value_shown(first)}"
         )
     if first < 2 and second >= 40:
-        return f"under arc {first} the second component is 0..39 (X.690 8.19.4 NOTE), got {second}"
+        return (
+            f"under arc {first} the second component is 0..39 (X.690 8.19.4 NOTE), got "
+            f"{value_shown(second)}"
+        )
+    if max((first * 40 + second, *arcs[2:])) > MAX_SUBIDENTIFIER:
+        return _TOO_GREAT
     return None
 
 
@@ -800,10 +818,7 @@ def encode_oid(arcs: tuple[int, ...] | list[int]) -> bytes:
     problem = oid_violation(arcs)
     if problem:
         raise Asn1Error(problem)
-    out = _encode_subidentifier(arcs[0] * 40 + arcs[1])
-    for arc in arcs[2:]:
-        out += _encode_subidentifier(arc)
-    return out
+    return b"".join(map(_encode_subidentifier, (arcs[0] * 40 + arcs[1], *arcs[2:])))
 
 
 def decode_oid(content: bytes) -> tuple[int, ...]:
@@ -873,28 +888,28 @@ def iri_violation(universal: int, text: str) -> str | None:
     name = "an OID-IRI" if absolute else "a RELATIVE-OID-IRI"
     if text.startswith("/") is not absolute:
         rule = "begins with" if absolute else "does not begin with"
-        return f"{text!a}: {name} {rule} a solidus (X.680 34.3, 35.3)"
+        return f"{text!a:.80}: {name} {rule} a solidus (X.680 34.3, 35.3)"
     arcs = (text[1:] if absolute else text).split("/")
     for arc in arcs:
         if not arc:
-            return f"{text!a}: {name} has an empty arc (X.680 34.3)"
+            return f"{text!a:.80}: {name} has an empty arc (X.680 34.3)"
         if is_ascii_digits(arc):
             if not is_number_form(arc):
-                return f"{text!a}: the arc {arc!a} has a leading zero (X.680 12.26)"
+                return f"{text!a:.80}: the arc {arc!a:.80} has a leading zero (X.680 12.26)"
         elif not all(map(_label_character, arc)):
-            return f"{text!a}: the arc {arc!a} is not a Unicode label (X.680 12.27)"
+            return f"{text!a:.80}: the arc {arc!a:.80} is not a Unicode label (X.680 12.27)"
         elif arc[0] == "-" or arc[-1] == "-" or arc[2:4] == "--":
             return (
-                f"{text!a}: the arc {arc!a} is not a Unicode label: a hyphen begins it or ends it, or two "
+                f"{text!a:.80}: the arc {arc!a:.80} is not a Unicode label: a hyphen begins it or ends it, or two "
                 f"are its third and fourth characters (X.660 7.5.4)"
             )
     if not absolute:
         return None
     if is_ascii_digits(arcs[0]) and arcs[0] not in ("0", "1", "2"):
-        return f"{text!a}: the arc of the root is 0, 1 or 2, or a label (X.660 7.6)"
+        return f"{text!a:.80}: the arc of the root is 0, 1 or 2, or a label (X.660 7.6)"
     if arcs[0] in _FORTY_BENEATH and len(arcs) > 1 and is_ascii_digits(arcs[1]):
         if len(arcs[1]) > 2 or int(arcs[1]) > 39:
-            return f"{text!a}: under arc {arcs[0]!a} a number is 0..39 (X.660 7.6)"
+            return f"{text!a:.80}: under arc {arcs[0]!a:.80} a number is 0..39 (X.660 7.6)"
     return None
 
 
@@ -1002,11 +1017,6 @@ def is_number_form(text: str) -> bool:
     return is_ascii_digits(text) and (len(text) == 1 or text[0] != "0")
 
 
-#: The most digits one decimal number has on a rail that writes it as text, CPython's own bound on
-#: the conversion, which takes quadratic time (`sys.int_info.default_max_str_digits`).
-MAX_DECIMAL_DIGITS = 4300
-
-
 def decimal_integer(text: str) -> int:
     """`text`, decimal digits with an optional minus sign, as an int. CPython answers a number past
     its bound with a ValueError; a peer's octets reach this, so here it is a refusal (laws.md L1)."""
@@ -1028,19 +1038,6 @@ def integer_text(value: int) -> str:
             f"a number of {value.bit_length()} bits is longer than this rail writes in decimal "
             f"({MAX_DECIMAL_DIGITS} digits)"
         ) from None
-
-
-def value_shown(value, most: int = 80) -> str:
-    """`value` as the text of a refusal has it, in at most `most` characters. A peer can send a number of more
-    digits than Python converts, and a refusal that fails while it is written is none (laws.md L1)."""
-    try:
-        return f"{value!r:.{most}}"
-    except ValueError:
-        if isinstance(value, int):
-            return f"a number of {value.bit_length()} bits"
-        return (
-            f"a {type(value).__name__} with a number of more than {MAX_DECIMAL_DIGITS} digits in it"
-        )
 
 
 def dotted_arcs(where: str, text: str) -> tuple[int, ...]:
@@ -1160,21 +1157,22 @@ def _check_repertoire(number: int, value: str, offset: int = -1) -> None:
         bad = sorted(set(value) - _PRINTABLE)
         if bad:
             raise Asn1Error(
-                f"character(s) {bad!a} are outside the PrintableString repertoire (X.680 41.4)",
+                f"character(s) {bad!a:.80} are outside the PrintableString repertoire (X.680 41.4)",
                 offset,
             )
     elif number == Universal.NUMERIC_STRING:
         bad = sorted(set(value) - _NUMERIC)
         if bad:
             raise Asn1Error(
-                f"character(s) {bad!a} are outside the NumericString repertoire (X.680 41.2)",
+                f"character(s) {bad!a:.80} are outside the NumericString repertoire (X.680 41.2)",
                 offset,
             )
     elif number in _RANGED_REPERTOIRES:
         bad = sorted({c for c in value if not char_admitted(number, ord(c))})
         if bad:
             raise Asn1Error(
-                f"character(s) {bad!a} are outside the {Universal(number).name} repertoire", offset
+                f"character(s) {bad!a:.80} are outside the {Universal(number).name} repertoire",
+                offset,
             )
 
 
@@ -1354,7 +1352,7 @@ def time_violation(universal: int, text: str) -> str | None:
     if universal == Universal.UTC_TIME:
         m = _UTC.fullmatch(text)
         if m is None:
-            return f"{text!a} is not YYMMDDhhmm[ss] with Z or a +-hhmm offset (X.680 47.3)"
+            return f"{text!a:.80} is not YYMMDDhhmm[ss] with Z or a +-hhmm offset (X.680 47.3)"
         yy, mo, dd, hh, mi, ss, zone = m.groups()
         year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way
         if not (
@@ -1364,12 +1362,12 @@ def time_violation(universal: int, text: str) -> str | None:
             and (ss is None or int(ss) <= 59)
             and _zone_ok(zone)
         ):
-            return f"{text!a} names no instant of the calendar (X.680 47.3)"
+            return f"{text!a:.80} names no instant of the calendar (X.680 47.3)"
         return None
     if universal == Universal.GENERALIZED_TIME:
         m = _GENERALIZED.fullmatch(text)
         if m is None:
-            return f"{text!a} is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]"
+            return f"{text!a:.80} is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]"
         yyyy, mo, dd, hh, mi, ss, _frac, zone = m.groups()
         if not (
             _day_ok(int(yyyy), int(mo), int(dd))
@@ -1379,7 +1377,7 @@ def time_violation(universal: int, text: str) -> str | None:
             and (ss is None or int(ss) <= 60)
             and _zone_ok(zone)
         ):
-            return f"{text!a} names no instant of the calendar (X.680 46.3)"
+            return f"{text!a:.80} names no instant of the calendar (X.680 46.3)"
         return None
     if universal == Universal.DATE:
         m = _DATE.fullmatch(text)
@@ -1388,12 +1386,12 @@ def time_violation(universal: int, text: str) -> str | None:
             or int(m[1]) < _FIRST_BASIC_YEAR
             or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
         ):
-            return f"{text!a} is not a DATE (X.680 38.4.1, YYYY-MM-DD from 1582 on)"
+            return f"{text!a:.80} is not a DATE (X.680 38.4.1, YYYY-MM-DD from 1582 on)"
         return None
     if universal == Universal.TIME_OF_DAY:
         m = _TIME_OF_DAY.fullmatch(text)
         if m is None or not _clock_ok(int(m[1]), int(m[2]), int(m[3])):
-            return f"{text!a} is not a TIME-OF-DAY (X.680 38.4.2, hh:mm:ss)"
+            return f"{text!a:.80} is not a TIME-OF-DAY (X.680 38.4.2, hh:mm:ss)"
         return None
     if universal == Universal.DATE_TIME:
         m = _DATE_TIME.fullmatch(text)
@@ -1403,7 +1401,9 @@ def time_violation(universal: int, text: str) -> str | None:
             or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
             or not _clock_ok(int(m[4]), int(m[5]), int(m[6]))
         ):
-            return f"{text!a} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss from 1582 on)"
+            return (
+                f"{text!a:.80} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss from 1582 on)"
+            )
         return None
     if universal == Universal.DURATION:
         if len(text) > MAX_DECIMAL_DIGITS:
@@ -1490,7 +1490,7 @@ def _in_utc(universal: int, text: str) -> str:
     fraction = "" if utc else clock.pop() or ""
     if zone is None:
         raise Asn1Error(
-            f"{text!a} is a local time that does not say how far it is from UTC, and the canonical "
+            f"{text!a:.80} is a local time that does not say how far it is from UTC, and the canonical "
             f"rules have a GeneralizedTime in UTC alone (X.690 11.7.1)"
         )
     # The fraction is one of the last element there: of a minute, or of an hour (X.680 46.3 a 3).
@@ -1511,7 +1511,7 @@ def _in_utc(universal: int, text: str) -> str:
         year += 2000 if year < 50 else 1900
     year, month, day = _day_beside(year, month, day, step)
     if not 0 <= year <= 9999:
-        raise Asn1Error(f"{text!a} is in UTC of a year that has not four digits (X.690 11.7.1)")
+        raise Asn1Error(f"{text!a:.80} is in UTC of a year that has not four digits (X.690 11.7.1)")
     out = f"{year % 100:02d}" if utc else f"{year:04d}"
     out += f"{month:02d}{day:02d}{minutes // 60:02d}{minutes % 60:02d}{seconds:02d}"
     return out + (f".{fraction}Z" if fraction else "Z")
@@ -1549,10 +1549,10 @@ def decode_utctime(content: bytes, *, der: bool = False) -> str:
     except UnicodeDecodeError as exc:
         raise Asn1Error(f"UTCTime contents are not ASCII: {exc}") from exc
     if der and not _UTCTIME_DER.fullmatch(value):
-        raise Asn1Error(f"DER UTCTime must be YYMMDDHHMMSSZ (X.690 11.8), got {value!a}")
+        raise Asn1Error(f"DER UTCTime must be YYMMDDHHMMSSZ (X.690 11.8), got {value!a:.80}")
     if not _UTCTIME_BER.fullmatch(value):
         raise Asn1Error(
-            f"UTCTime contents are not X.680 47.3's YYMMDDhhmm[ss](Z|+-hhmm): {value!a}"
+            f"UTCTime contents are not X.680 47.3's YYMMDDhhmm[ss](Z|+-hhmm): {value!a:.80}"
         )
     _hold_calendar(Universal.UTC_TIME, value)
     return value
@@ -1573,16 +1573,16 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
     if der:
         if not _GENTIME_DER.fullmatch(value):
             raise Asn1Error(
-                f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7), got {value!a}"
+                f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7), got {value!a:.80}"
             )
         if "." in value and value.rstrip("Z").endswith("0"):
             raise Asn1Error(
-                f"DER GeneralizedTime omits trailing fractional zeros (X.690 11.7.3), got {value!a}"
+                f"DER GeneralizedTime omits trailing fractional zeros (X.690 11.7.3), got {value!a:.80}"
             )
     if not _GENTIME_BER.fullmatch(value):
         raise Asn1Error(
             f"GeneralizedTime contents are not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]: "
-            f"{value!a}"
+            f"{value!a:.80}"
         )
     _hold_calendar(Universal.GENERALIZED_TIME, value)
     return value
@@ -1620,7 +1620,7 @@ def decode_time(universal: int, content: bytes, *, der: bool = False) -> str:
     if universal in _TIME_DIGITS:
         widths, shape = _TIME_DIGITS[universal]
         if len(text) != sum(widths) or not is_ascii_digits(text):
-            raise Asn1Error(f"{name} contents {text!a} are not its X.690 8.26 form")
+            raise Asn1Error(f"{name} contents {text!a:.80} are not its X.690 8.26 form")
         cuts = [0]
         for width in widths:
             cuts.append(cuts[-1] + width)
@@ -1628,7 +1628,7 @@ def decode_time(universal: int, content: bytes, *, der: bool = False) -> str:
     canonical = canonical_time(universal, f"P{text}")
     if der and canonical != f"P{text}":
         raise Asn1Error(
-            f"DER writes the {name} {text!a} as {canonical[1:]!a}: a full stop before a fraction, "
+            f"DER writes the {name} {text!a:.80} as {canonical[1:]!a:.80}: a full stop before a fraction, "
             f"and no zero element but the last (X.690 11.9.1)"
         )
     return canonical
@@ -1641,6 +1641,7 @@ __all__ = [
     "MAX_NAMED_BITS",
     "TIME_TYPES",
     "MAX_REAL_EXPONENT",
+    "MAX_SUBIDENTIFIER",
     "base2_parts",
     "base10_parts",
     "base10_value",

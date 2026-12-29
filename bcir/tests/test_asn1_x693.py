@@ -7,6 +7,7 @@ text that a sender may choose; and what is no encoding of the type is refused un
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from decimal import Decimal
 from typing import NamedTuple
@@ -355,6 +356,49 @@ def test_a_real_of_base_2_comes_back_as_one_of_base_10():
     )
     read = decode_xer(text, held, **named)
     assert read == {"r": 2.5} and type(read["r"]) is float
+
+
+def test_a_number_has_a_base_that_its_type_has():
+    """X.680 21.8: the type says the base of a `realnumber`. A number of another base was written as the text of a value
+    that it is not, and one that is too long or too large for base 2 as a text that the reader refused."""
+    only = "REAL (0 | -0 | PLUS-INFINITY | WITH COMPONENTS {{..., base ({})}})"
+    more = Decimal("9.06139012921147333205269501E55")
+    of_two = (Decimal("1.5"), more, Decimal("1E400"))
+    for text, holds, refuses, why in (
+        (
+            only.format(2),
+            (1.5, -0.0, 0.0, math.inf),
+            of_two,
+            "a number of base 10, and those of the type have base 2",
+        ),
+        (
+            only.format(10),
+            (Decimal("1.5"), more, -0.0, 0.0, math.inf),
+            (1.5,),
+            "of base 2, and those of the type have",
+        ),
+        ("REAL (0 | PLUS-INFINITY)", (0.0, math.inf), (1.5, *of_two), "and the type has none"),
+        ("REAL", (1.5, 0.0, math.inf, *of_two), (), ""),
+        (
+            "REAL (0..1)",
+            (1.5, Decimal("1.5"), -0.0),
+            (),
+            "",
+        ),  # to its bounds only the checker holds it
+    ):
+        kind, named = _type(f"T ::= {text}")
+        for rules in (BASIC, CANONICAL):
+            for value in holds:
+                wrote = encode_xer(kind, value, rules=rules, **named)
+                read = decode_xer(wrote, kind, rules=rules, **named)
+                assert encode_xer(kind, read, rules=rules, **named) == wrote, (text, value)
+            for value in refuses:
+                told = str(_refusal(encode_xer, kind, value, rules=rules, **named))
+                assert why in told and "21.8" in told, (text, value, told)
+    none, named = _type("T ::= REAL (0 | PLUS-INFINITY)")
+    for rules in (BASIC, CANONICAL):
+        told = str(_refusal(decode_xer, "<T>1.5E0</T>", none, rules=rules, **named))
+        assert "a number of base 10, and the type has none (X.680 21.8)" in told, told
 
 
 def test_the_instructions_of_extended_xer_say_nothing_to_these_rules():

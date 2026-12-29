@@ -40,7 +40,7 @@ def prepare(root, spec, script):
     return features, study.batch(fit), study.batch(held), targets
 
 
-def run(out, *, thaana=False, nko=False, devanagari=False):
+def run(out, *, thaana=False, nko=False, devanagari=False, bengali=False):
     out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -48,7 +48,9 @@ def run(out, *, thaana=False, nko=False, devanagari=False):
     with tempfile.TemporaryDirectory() as tmp:
         # Preserve the original 27-run study as the default.
         profiles = PROFILES
-        if devanagari:
+        if bengali:
+            profiles = ((rp.BENGALI, "Beng"),)
+        elif devanagari:
             profiles = ((rp.DEVANAGARI, "Deva"),)
         elif nko:
             profiles = ((rp.NKO, "Nkoo"),)
@@ -102,5 +104,8 @@ if __name__ == "__main__":
     target.add_argument(
         "--devanagari", action="store_true", help="run the nine Devanagari fits only"
     )
+    target.add_argument("--bengali", action="store_true", help="run the nine Bengali fits only")
     args = parser.parse_args()
-    run(args.out, thaana=args.thaana, nko=args.nko, devanagari=args.devanagari)
+    run(
+        args.out, thaana=args.thaana, nko=args.nko, devanagari=args.devanagari, bengali=args.bengali
+    )

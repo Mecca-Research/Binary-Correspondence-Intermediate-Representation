@@ -11,7 +11,8 @@ scope (§6.4 (4)); a size that is not an unsigned constant declared before it (�
 switching on a type that is not integral, or a case value outside its discriminant's type or
 given twice (§6.4 (5)); and a quadruple-precision float, because this profile carries no binary128
 (RFC 4506 §4.8 is optional for an implementation, and an unsupported type is refused rather than
-approximated).
+approximated). TRUE and FALSE are what `bool` has them be (§4.4), unless the text defines them
+itself; a `void;` in a struct (§6.3 has it) takes no octets and has no name in the value.
 
 **The value model.** int, unsigned int, hyper and unsigned hyper as `int` in range; `float` for
 float and double (a float is a binary32 value exactly: one binary32 cannot hold is refused, not
@@ -26,7 +27,9 @@ octets, padding that is not zero, a length past its declared maximum (or past th
 where the schema writes `<>`), a bool or an optional's flag that is neither 0 nor 1, an enum value
 the enum does not declare, a union discriminant no case or default selects, a string holding NUL,
 nesting past the profile's depth, and an array count its remaining octets cannot hold (each item's
-smallest encoding is known from the schema; zero-width items are held to `max_items`). Every exit
+smallest encoding is known from the schema; zero-width items are held to `max_items`). A type is
+looked into once for its least size, and a read makes at most `max_items` values past those that its
+octets can hold, however many times a schema names one type within another. Every exit
 is a value or an `XdrError` (L1). libtirpc is laxer on six of these -- non-zero padding, a bool
 or optional flag past 1, an undeclared enum value, NUL in a string, and an unbounded length past
 this profile's bound -- and the tests hold that those are the only places the two disagree.
@@ -34,9 +37,12 @@ this profile's bound -- and the tests hold that those are the only places the tw
 
 from __future__ import annotations
 
+import functools
 import re
 import struct
 from dataclasses import dataclass, field
+
+from bcir.refusals import Refusal, read_number, value_shown
 
 MAX_DEPTH = 64
 #: The bound a `<>` (unbounded) length takes in this profile: a control message is small.
@@ -46,7 +52,10 @@ MAX_ITEMS = 1 << 20
 _U32 = (1 << 32) - 1
 
 
-class XdrError(ValueError):
+MAX_NUMBER = 1024  # the characters of a constant, a bound of BCIR's own
+
+
+class XdrError(Refusal, ValueError):
     """An XDR text, a value or octets refused."""
 
 
@@ -61,6 +70,14 @@ class Base:
 @dataclass(frozen=True)
 class Enum:
     items: tuple  # (identifier, value)
+
+    @functools.cached_property
+    def numbers(self) -> dict:
+        return dict(self.items)
+
+    @functools.cached_property
+    def names(self) -> dict:
+        return {n: name for name, n in reversed(self.items)}  # of two for one value the first
 
 
 @dataclass(frozen=True)
@@ -98,6 +115,14 @@ class Union:
     cases: tuple  # (case value, (name or None, type))
     default: object  # (name or None, type) or None
 
+    @functools.cached_property
+    def _arms(self) -> dict:
+        return dict(self.cases)
+
+    def arm(self, number: int):
+        """The arm that a discriminant of this value selects: (name or None, type), or None."""
+        return self._arms.get(number, self.default)
+
 
 @dataclass(frozen=True)
 class Ref:
@@ -109,15 +134,23 @@ class Schema:
     types: dict = field(default_factory=dict)
     consts: dict = field(default_factory=dict)
 
+    ends: dict = field(default_factory=dict, repr=False, compare=False)  # what `resolve` has found
+    least: dict = field(default_factory=dict, repr=False, compare=False)  # the octets at least
+
     def resolve(self, t):
-        seen = set()
+        """The type at the end of a chain of typedefs, which is walked once."""
+        way: dict = {}
         while isinstance(t, Ref):
+            if t.name in self.ends:
+                t = self.ends[t.name]
+                break
             if t.name not in self.types:
                 raise XdrError(f"{t.name} is not a defined type")
-            if t.name in seen:
+            if t.name in way:
                 raise XdrError(f"a typedef cycle through {t.name}")
-            seen.add(t.name)
+            way[t.name] = None
             t = self.types[t.name]
+        self.ends.update(dict.fromkeys(way, t))
         return t
 
 
@@ -127,6 +160,7 @@ _KEYWORDS = frozenset(
     "bool case const default double quadruple enum float hyper int opaque string struct switch "
     "typedef union unsigned void".split()
 )
+_BOOL = {"FALSE": 0, "TRUE": 1}  # the identifiers that `bool` has (RFC 4506 §4.4)
 _TOKEN = re.compile(
     r"\s+|/\*.*?\*/|([A-Za-z][A-Za-z0-9_]*)|(0x[0-9A-Fa-f]+|0[0-7]*|-?[1-9][0-9]*)|([{}()\[\]<>;:,=*])",
     re.S | re.A,
@@ -149,7 +183,8 @@ def _tokens(text: str) -> list:
                 raise XdrError(
                     f"line {line}: {t}{text[m.end()]!r}... is no XDR constant (RFC 4506 §6.2)"
                 )
-            v = int(t[2:], 16) if t.startswith("0x") else int(t, 8) if t.startswith("0") else int(t)
+            base = 16 if t.startswith("0x") else 8 if t.startswith("0") else 10
+            v = read_number(t, XdrError, f"line {line}: ", MAX_NUMBER, base)
             out.append(("num", v, line))
         elif m.group(3):
             out.append(("p", m.group(3), line))
@@ -208,6 +243,8 @@ class _Parser:
                 n = self.s.consts[v]
             elif v in self.items and not size:
                 n = self.items[v]
+            elif v in _BOOL and v not in self.s.types and not size:
+                n = _BOOL[v]
             else:
                 kind = "an unsigned constant declared before it" if size else "a defined constant"
                 self.fail(f"{kind} ({v} is none)")
@@ -269,12 +306,7 @@ class _Parser:
             n = self.value()
             if not -(1 << 31) <= n < 1 << 31:
                 raise XdrError(f"{name} = {n} is outside a signed 32-bit enum (RFC 4506 §4.3)")
-            if (
-                any(name == x for x, _ in items)
-                or name in self.items
-                or name in self.s.consts
-                or name in self.s.types
-            ):
+            if name in self.items or name in self.s.consts or name in self.s.types:
                 raise XdrError(f"{name} is defined twice (RFC 4506 §6.4 (3): one name space)")
             items.append((name, n))
             self.items[name] = n
@@ -291,18 +323,17 @@ class _Parser:
     def struct_body(self) -> Struct:
         self.nest()
         self.take("p", "{")
-        fields = []
+        fields: dict = {}
         while True:
             name, t = self.declaration()
-            if name is None:
-                self.fail("a named struct member (void is no member)")
             self.take("p", ";")
-            if any(name == x for x, _ in fields):
+            if name in fields:
                 raise XdrError(f"member {name} is declared twice")
-            fields.append((name, t))
+            if name is not None:  # a void has no name, no octets and no value (§4.16)
+                fields[name] = t
             if self.opt("}"):
                 self.depth -= 1
-                return Struct(tuple(fields))
+                return Struct(tuple(fields.items()))
 
     def union_body(self) -> Union:
         self.nest()
@@ -311,7 +342,7 @@ class _Parser:
         dname, dtype = self.declaration()
         self.take("p", ")")
         self.take("p", "{")
-        cases = []
+        cases: dict = {}
         default = None
         while True:
             if self.opt("default"):
@@ -331,22 +362,23 @@ class _Parser:
             arm = self.declaration()
             self.take("p", ";")
             for v in values:
-                if any(v == c for c, _ in cases):
+                if v in cases:
                     raise XdrError(f"case {v} appears twice in one union")
-                cases.append((v, arm))
+                cases[v] = arm
         if not cases:
             raise XdrError("a union has at least one case (RFC 4506 §6.3)")
-        arms = {id(a): a for _, a in cases}
+        arms = {id(a): a for a in cases.values()}
         names = (
             [dname]
             + [a[0] for a in arms.values() if a[0] is not None]
             + ([default[0]] if default and default[0] else [])
         )
-        dup = next((n for n in names if names.count(n) > 1), None)
+        seen: set = set()
+        dup = next((n for n in names if n in seen or seen.add(n)), None)
         if dup is not None:
             raise XdrError(f"{dup} is declared twice in one union (RFC 4506 §6.4 (4))")
         self.depth -= 1
-        return Union(dname, dtype, tuple(cases), default)
+        return Union(dname, dtype, tuple(cases.items()), default)
 
     def type_spec(self):
         k, v, _ = self.peek()
@@ -412,26 +444,17 @@ def parse(text: str) -> Schema:
     s = _Parser(text).spec()
     for name, t in s.types.items():
         _check(s, t, set())
-    for name, body in s.types.items():
-        _embeds(s, body, name, set())
+    _hold_finite(s)
     return s
 
 
-def _embeds(s: Schema, t, root: str, visited: set) -> None:
-    """Refuse a type that contains itself other than through optional data or a variable-length
-    array: it has no finite value, and the C rpcgen writes for it would not compile. An explicit
-    stack: a chain of typedefs is as long as its text."""
+def _embedded(t):
+    """The names of the types that each value of `t` has a value of within it."""
     stack = [t]
     while stack:
         t = stack.pop()
         if isinstance(t, Ref):
-            if t.name == root:
-                raise XdrError(
-                    f"{root} contains itself other than through optional data or a variable-length array"
-                )
-            if t.name not in visited:
-                visited.add(t.name)
-                stack.append(s.types[t.name])
+            yield t.name
         elif isinstance(t, Array) and t.fixed is not None:
             stack.append(t.item)
         elif isinstance(t, Struct):
@@ -440,6 +463,30 @@ def _embeds(s: Schema, t, root: str, visited: set) -> None:
             stack.extend(a[1] for _, a in t.cases)
             if t.default is not None:
                 stack.append(t.default[1])
+
+
+def _hold_finite(s: Schema) -> None:
+    """Refuse a type that contains itself other than through optional data or a variable-length
+    array: it has no finite value, and the C rpcgen writes for it would not compile. Each type is
+    looked into once, however many lead to it, and by an explicit stack: a chain of typedefs is as
+    long as its text. The octets that each takes at least are found on the way, an inner type first."""
+    for name in s.types:
+        if name in s.least:
+            continue
+        way, stack = {name: None}, [_embedded(s.types[name])]
+        while stack:
+            inner = next(stack[-1], None)
+            if inner is None:
+                stack.pop()
+                done = way.popitem()[0]
+                s.least[done] = min(1 << 64, _least(s, s.types[done]))  # past any message
+            elif inner in way:
+                raise XdrError(
+                    f"{inner} contains itself other than through optional data or a variable-length array"
+                )
+            elif inner not in s.least:
+                way[inner] = None
+                stack.append(_embedded(s.types[inner]))
 
 
 def _check(s: Schema, t, seen: set) -> None:
@@ -536,24 +583,22 @@ def _float_value(raw: bytes) -> float:
 
 def _least(s: Schema, t) -> int:
     """The fewest octets any value of `t` encodes in: what bounds an array count before it is read.
-    Finite: `parse` refused every type that embeds itself (`_embeds`)."""
-    t = s.resolve(t)
+    `parse` has found it for each name."""
+    if isinstance(t, Ref):
+        s.resolve(t)  # refuses a name that is not defined
+        return s.least[t.name]
     if isinstance(t, Base):
         return {"void": 0, "hyper": 8, "unsigned hyper": 8, "double": 8}.get(t.name, 4)
-    if isinstance(t, Enum):
-        return 4
-    if isinstance(t, Opaque):
-        return t.fixed + _pad(t.fixed) if t.fixed is not None else 4
-    if isinstance(t, (String, Optional)):
-        return 4
-    if isinstance(t, Array):
-        return t.fixed * _least(s, t.item) if t.fixed is not None else 4
+    if isinstance(t, Opaque) and t.fixed is not None:
+        return t.fixed + _pad(t.fixed)
+    if isinstance(t, Array) and t.fixed is not None:
+        return t.fixed * _least(s, t.item)
     if isinstance(t, Struct):
         return sum(_least(s, ft) for _, ft in t.fields)
     if isinstance(t, Union):
         arms = [a for _, a in t.cases] + ([t.default] if t.default else [])
         return 4 + min(_least(s, a[1]) for a in arms)
-    return 0
+    return 4  # an enumerated value, a count or a flag
 
 
 def encode(schema: Schema, t, value, profile: Profile = DEFAULT) -> bytes:
@@ -578,23 +623,22 @@ def _enc(s: Schema, t, v, out: bytearray, p: Profile, depth: int) -> None:
             return
         if t.name in ("float", "double"):
             if not isinstance(v, (int, float)) or isinstance(v, bool):
-                raise XdrError(f"{v!r} is no {t.name}")
+                raise XdrError(f"{value_shown(v)} is no {t.name}")
             try:
                 out += _float_bits(float(v)) if t.name == "float" else struct.pack(">d", float(v))
             except OverflowError:
-                raise XdrError(f"{v!r} is past binary64's range") from None
+                raise XdrError(f"{value_shown(v)} is past binary64's range") from None
             return
         lo, hi, fmt = _RANGES[t.name]
         if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
-            raise XdrError(f"{v!r} is outside {t.name}")
+            raise XdrError(f"{value_shown(v)} is outside {t.name}")
         out += struct.pack(fmt, v)
         return
     if isinstance(t, Enum):
-        for name, n in t.items:
-            if name == v:
-                out += struct.pack(">i", n)
-                return
-        raise XdrError(f"{v!r} is not an identifier of the enum")
+        if not isinstance(v, str) or v not in t.numbers:
+            raise XdrError(f"{value_shown(v)} is not an identifier of the enum")
+        out += struct.pack(">i", t.numbers[v])
+        return
     if isinstance(t, Opaque):
         b = bytes(v) if isinstance(v, (bytes, bytearray)) else None
         if b is None:
@@ -651,9 +695,11 @@ def _enc(s: Schema, t, v, out: bytearray, p: Profile, depth: int) -> None:
         disc = s.resolve(t.disc)
         _enc(s, disc, d, out, p, depth + 1)
         n = _disc_number(disc, d)
-        arm = next((a for c, a in t.cases if c == n), t.default)
+        arm = t.arm(n)
         if arm is None:
-            raise XdrError(f"discriminant {d!r} selects no arm and the union has no default")
+            raise XdrError(
+                f"discriminant {value_shown(d)} selects no arm and the union has no default"
+            )
         _enc(s, arm[1], x, out, p, depth + 1)
         return
     raise XdrError(f"no XDR form for {type(t).__name__}")
@@ -661,7 +707,7 @@ def _enc(s: Schema, t, v, out: bytearray, p: Profile, depth: int) -> None:
 
 def _disc_number(disc, d) -> int:
     if isinstance(disc, Enum):
-        return dict(disc.items)[d]
+        return disc.numbers[d]
     if isinstance(d, bool):
         return int(d)
     return d
@@ -674,7 +720,8 @@ class _Reader:
         self.i = 0
         self.p = p
         self.zero = 0
-        self.least: dict = {}
+        self.values = 0  # each that takes octets has four of them for itself at its depth
+        self.most = p.max_items + (p.max_depth + 1) * (len(data) // 4)
 
     def fail(self, message: str):
         raise XdrError(f"offset {self.i}: {message}")
@@ -698,6 +745,9 @@ class _Reader:
     def read(self, t, depth: int):
         if depth > self.p.max_depth:
             self.fail(f"nesting past {self.p.max_depth}")
+        self.values += 1
+        if self.values > self.most:
+            self.fail(f"more than {self.p.max_items} zero-width items in one read")
         t = self.s.resolve(t)
         if isinstance(t, Base):
             if t.name == "void":
@@ -718,9 +768,8 @@ class _Reader:
         if isinstance(t, Enum):
             at = self.i
             n = struct.unpack(">i", self.take(4))[0]
-            for name, m in t.items:
-                if m == n:
-                    return name
+            if n in t.names:
+                return t.names[n]
             self.i = at
             self.fail(f"{n} is no value of the enum (RFC 4506 §4.3)")
         if isinstance(t, Opaque):
@@ -757,9 +806,7 @@ class _Reader:
                 if n > _bound(t, self.p):
                     self.i = at
                     self.fail(f"an array count of {n} passes the maximum {_bound(t, self.p)}")
-            least = self.least.get(id(t))
-            if least is None:
-                least = self.least[id(t)] = _least(self.s, t.item)
+            least = _least(self.s, t.item)
             if n * least > len(self.d) - self.i:
                 self.fail(
                     f"an array of {n} items of at least {least} octets cannot fit the {len(self.d) - self.i} octets left"
@@ -783,7 +830,7 @@ class _Reader:
             at = self.i
             d = self.read(disc, depth + 1)
             n = _disc_number(disc, d)
-            arm = next((a for c, a in t.cases if c == n), t.default)
+            arm = t.arm(n)
             if arm is None:
                 self.i = at
                 self.fail(

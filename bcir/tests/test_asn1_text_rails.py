@@ -228,7 +228,8 @@ def test_the_text_rails_still_round_trip_everything_they_encode() -> None:
 
 def test_a_number_too_long_to_write_is_refused_by_the_rails_own_error() -> None:
     """DER brings a number of any length, and Python writes none of more than 4,300 digits: a value that a rail has no
-    text of is refused as such, one of an enumeration that has no such item too, whose number is only in the refusal."""
+    text of is refused as such. One of an enumeration that has no such item is refused for that, and the refusal says how
+    long its number is."""
     long = b"\x82\x07\xd0\x01" + bytes(1999)
     integer = Primitive(Universal.INTEGER, "INTEGER")
     listed = Primitive(
@@ -236,12 +237,13 @@ def test_a_number_too_long_to_write_is_refused_by_the_rails_own_error() -> None:
     )
     rails = {rule: partial(tool.encode, rule=rule) for rule in ("xer", "cxer", "jer", "cjer")}
     rails["GSER"] = encode_gser
-    for kind, octets in ((integer, b"\x02" + long), (listed, b"\x0a" + long)):
+    cases = (integer, b"\x02" + long, "digits)"), (listed, b"\x0a" + long, "a number of 15993 bits")
+    for kind, octets, words in cases:
         value = tool.decode(kind, octets, "der")
         assert value == 1 << 8 * 1999, kind
         for name, write in rails.items():
             said = _refused(partial(write, kind, value), f"{name} of {kind.name}")
-            assert "digits)" in said, (kind.name, name, said)
+            assert words in said, (kind.name, name, said)
     for name, write in rails.items():
         said = _refused(partial(write, listed, 7), name)
         assert "7 names no enumeration item" in said or name == "GSER" and "7 is no value" in said

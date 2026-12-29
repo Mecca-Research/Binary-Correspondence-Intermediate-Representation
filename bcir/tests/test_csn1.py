@@ -166,6 +166,57 @@ def test_every_construction_the_reader_does_not_know_is_a_refusal_naming_it():
     _refused(p, "{ 0 | reserved }", contains="no description starts with")
     _refused(p, "{ 0 | }", contains="an empty description")
     _refused(p, "< : bit >", contains="a label needs a name")
+    _refused(p, "bit (val( ))", contains="val() without the name of a label")
+
+
+def test_a_description_is_read_to_a_bound_of_brackets_and_of_digits():
+    """The bounds are BCIR's own. A bracket that a reading gives back, as that of a name in `<` and `>`, is not counted."""
+    p, most = N.parse_one, N.MAX_DEPTH
+    for left, right, within in (("{ ", " }", "0"), ("< a : ", " >", "0"), ("(", ")", "1")):
+        whole = "bit (%s)" if left == "(" else "%s"
+        p(whole % (left * most + within + right * most))
+        deeper = whole % (left * (most + 1) + within + right * (most + 1))
+        _refused(p, deeper, contains=f"brackets nested past {most}")
+    many = p("{ " + " | ".join(["< a > < b : bit >"] * 200) + " }")
+    assert len(many.alts) == 200
+    given_back = "< bit ((x)) y > < b : bit > " * 2 * most  # a name, after it was tried as a bit
+    assert len(p(given_back).items) == 4 * most
+    digits = "7" * N.MAX_NUMBER
+    for form in ("bit (%s)", "bit*%s", "bit (val(N) + %s)", "bit (val(N + %s))"):
+        p(form % digits)
+        _refused(p, form % (digits + "7"), contains=f"a number of {N.MAX_NUMBER + 1} characters")
+
+
+def test_a_list_written_by_recursion_is_read_to_a_bound_and_then_refused_by_name():
+    """`< v > ::= { 1 < b > < v > | 0 }` is a list, and each of its items a definition within the one before it."""
+    c = _codec("< v > ::= { 1 < b : bit (2) > < v > | 0 } ;")
+    bits = "110" * 60 + "0"
+    parts = c.decode("v", bits)
+    assert len(parts) == 60 and c.encode("v", parts) == bits
+    for n in (1_000, 20_000):
+        long = "110" * n + "0"
+        for what, given in ((c.decode, long), (c.accepts, long), (c.encode, parts[:1] * n)):
+            _refused(
+                what,
+                "v",
+                given,
+                contains="over the bound of nesting: < v > has definitions within definitions",
+            )
+    star = _codec(
+        "< v > ::= { 1 < b : bit (2) > } ** 0 ;"
+    )  # and one written with an exponent is not
+    parts = star.decode("v", "110" * 5_000 + "0")
+    assert len(parts) == 5_000 and star.encode("v", parts) == "110" * 5_000 + "0"
+
+
+def test_the_name_in_val_has_one_blank_where_it_is_written_with_more():
+    p = N.parse_one
+    assert p("bit (val(  Length  of\n L3\t))") == p("bit (val(Length of L3))")
+    assert p("bit (val( N  3 \n+\t1 ))") == N.Repeat(
+        N.AnyBit(), N.BinOp("+", N.Val("N 3"), N.Num(1))
+    )
+    assert p("bit (val(N -1))") == N.Repeat(N.AnyBit(), N.BinOp("-", N.Val("N"), N.Num(1)))
+    assert p("bit (val(N+1))") == N.Repeat(N.AnyBit(), N.Val("N+1"))  # one word: a name
 
 
 # --- the extraction --------------------------------------------------------------------------------

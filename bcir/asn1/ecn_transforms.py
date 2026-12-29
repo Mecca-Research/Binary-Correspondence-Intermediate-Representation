@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
 from .ecn_notation import EcnError
+from .values import MAX_DECIMAL_DIGITS, value_shown
 
 #: 21.15: the size of a result.
 VARIABLE, FIXED_TO_MAX = -1, 0
@@ -51,15 +52,18 @@ def self_delimiting(codes) -> bool:
 class Kind:
     """What a source or a result is: `integer`, `boolean`, `characterstring`, `bitstring`, `octetstring`, `character`
     or `bit`, or a composite of them (`many`). Of bitstrings, `size` is the number of bits of each where all have the
-    same, else 0; `codes` are all that there can be, where a list says them."""
+    same, else 0; `codes` are all that there can be, where a list says them. A composite of always as many elements has
+    their number in `count`."""
 
     name: str
     many: bool = False
     size: int = 0
     codes: tuple[str, ...] | None = field(default=None, repr=False)
+    count: int = 0
 
     def __str__(self) -> str:
-        return f"a composite of {self.name}s" if self.many else f"a {self.name}"
+        article = "an" if self.name in ("integer", "octetstring") else "a"
+        return f"a composite of {self.name}s" if self.many else f"{article} {self.name}"
 
     @property
     def delimited(self) -> bool:
@@ -116,7 +120,9 @@ def to_bits(value: int, signed: bool) -> str:
     """The shortest bitstring that is the number (24.8.11)."""
     if not signed:
         if value < 0:
-            raise EcnError(f"{value} is negative, and a positive-int is to be made of it")
+            raise EcnError(
+                f"{value_shown(value)} is negative, and a positive-int is to be made of it"
+            )
         return f"{value:b}"
     size = (value if value >= 0 else ~value).bit_length() + 1
     return f"{value & ((1 << size) - 1):0{size}b}"
@@ -126,7 +132,7 @@ def sized_bits(value: int, signed: bool, size: int) -> str:
     """The number in `size` bits, or in as few as it needs where that is 0 (24.8.13 to 24.8.17)."""
     out = to_bits(value, signed)
     if size and len(out) > size:
-        raise EcnError(f"{value} does not fit into {size} bits (X.692 24.8.16)")
+        raise EcnError(f"{value_shown(value)} does not fit into {size} bits (X.692 24.8.16)")
     return out.rjust(size, out[0] if signed else "0")
 
 
@@ -138,9 +144,15 @@ def from_bits(bits: str, signed: bool) -> int:
 
 
 def _decimal(value: int, step: Step) -> str:
+    if abs(value) >= 10**MAX_DECIMAL_DIGITS:
+        raise EcnError(
+            f"{value_shown(value)} has more than {MAX_DECIMAL_DIGITS} digits, a bound of BCIR's own"
+        )
     out = f"+{value}" if step.plus and value > 0 else str(value)
     if step.size and len(out) > step.size:
-        raise EcnError(f"{out} does not fit into {step.size} characters (X.692 24.7.12)")
+        raise EcnError(
+            f"{value_shown(out)} does not fit into {step.size} characters (X.692 24.7.12)"
+        )
     return out.rjust(step.size, step.pad)
 
 
@@ -148,8 +160,8 @@ def _from_decimal(text: str, step: Step) -> int:
     """The number that is written so: the padding stands before the sign (24.7.13)."""
     digits = text.lstrip(step.pad if step.size else "") or "0"
     number = digits[1:] if digits[0] in "+-" else digits
-    if not (number.isascii() and number.isdigit()) or len(number) > 4300:
-        raise EcnError(f"{text!a} is no number that INT-TO-CHARS writes")
+    if not (number.isascii() and number.isdigit()) or len(number) > MAX_DECIMAL_DIGITS:
+        raise EcnError(f"{value_shown(text)} is no number that INT-TO-CHARS writes")
     return -int(number) if digits[0] == "-" else int(number)
 
 
@@ -157,14 +169,14 @@ def _listed(value, step: Step, clause: str):
     for source, result in step.table:
         if source == value:
             return result
-    raise EcnError(f"{value!a} is not in the list (X.692 {clause})")
+    raise EcnError(f"{value_shown(value)} is not in the list (X.692 {clause})")
 
 
 def _mapped(value: int, step: Step) -> int:
     for source, result in step.table:
         if within(value, source):
             return result
-    raise EcnError(f"{value} is in no source of the mapping (X.692 24.3.10)")
+    raise EcnError(f"{value_shown(value)} is in no source of the mapping (X.692 24.3.10)")
 
 
 def _truth(value: int, step: Step) -> bool:
@@ -173,20 +185,22 @@ def _truth(value: int, step: Step) -> bool:
     if step.false is not None and within(value, step.false):
         return False
     if step.true is not None and step.false is not None:
-        raise EcnError(f"{value} is neither true nor false (X.692 24.6.8)")
+        raise EcnError(f"{value_shown(value)} is neither true nor false (X.692 24.6.8)")
     return step.true is None
 
 
 def _character(bits: str, step: Step) -> str:
     code = from_bits(bits, False)
     if code > step.number:
-        raise EcnError(f"{code} is no number of a character here (X.692 24.10.11.3, 24.11.5)")
+        raise EcnError(
+            f"{value_shown(code)} is no number of a character here (X.692 24.10.11.3, 24.11.5)"
+        )
     return chr(code)
 
 
 def _code(char: str, step: Step) -> str:
     if ord(char) > step.number:
-        raise EcnError(f"{char!a} is not among the characters here (X.692 24.10.11.3)")
+        raise EcnError(f"{value_shown(char)} is not among the characters here (X.692 24.10.11.3)")
     return sized_bits(ord(char), False, step.size)
 
 
@@ -283,7 +297,9 @@ class Chain:
         for step in self.steps:
             out = _done(_FORWARD, step, out)
         if self.reversible and self.back(out) != value:
-            raise EcnError(f"{value!a} does not come back from its transform (X.692 24.2.8)")
+            raise EcnError(
+                f"{value_shown(value)} does not come back from its transform (X.692 24.2.8)"
+            )
         return out
 
     def back(self, value):
@@ -291,9 +307,26 @@ class Chain:
         for step in reversed(self.steps):
             before = _done(_BACK, step, value)
             if _done(_FORWARD, step, before) != value:
-                raise EcnError(f"{value!a} is no result of the transform")
+                raise EcnError(f"{value_shown(value)} is no result of the transform")
             value = before
         return value
+
+    def reach(self, low: int, high: int) -> tuple[int, int]:
+        """The least and the greatest number that a chain of INT-TO-INT makes of those from `low` to `high`: each of its
+        steps keeps their order or turns it round, but for a mapping, whose results are looked through."""
+        for step in self.steps:
+            if step.op == "map":
+                results = [
+                    result
+                    for source, result in step.table
+                    if any(a <= high and b >= low for a, b in source)
+                ]
+            else:
+                results = [_FORWARD[step.op](n, step) for n in (low, high)]
+            if not results:
+                raise EcnError(f"a mapping has no result for a number from {low} to {high}")
+            low, high = min(results), max(results)
+        return low, high
 
 
 # --- a list of transforms for a source ---------------------------------------------------------------------------------
@@ -329,18 +362,18 @@ def _int_to_int(t: Transform, source: Source, kind: Kind, first: bool) -> tuple[
         return Step("add", number=t.number if t.how == "increment" else -t.number), kind, True
     if t.how == "subtract":
         low = source.bounds[0]
-        if not first or kind.many or low is None:
+        if not first or low is None:
             raise EcnError(
                 "subtract:lower-bound is the first transform of a class with a lower bound (X.692 24.3.9)"
             )
         return Step("add", number=-low), kind, True
     if t.how == "mapping":
-        single = all(len(s) == 1 and s[0][0] == s[0][1] for s, _ in t.table)
+        single = all(len(source) == 1 for source, _ in t.table)
         distinct = len({result for _, result in t.table}) == len(t.table)
-        return Step("map", table=t.table), kind, single and distinct and not kind.many
-    # 24.3.11: a quotient has one source where the value is a multiple; a composite's elements are not looked at.
-    reversible = {"multiply": True, "negate": True, "divide": not kind.many, "modulo": False}
-    return Step(t.how, number=t.number), kind, reversible[t.how]
+        return Step("map", table=t.table), kind, single and distinct
+    # 24.3.11: a quotient has one source where the value is a multiple. That of a composite has none, and no composite of
+    # integers stands in a list that is reversible, as BITS-TO-INT, which makes them, never is.
+    return Step(t.how, number=t.number), kind, t.how != "modulo"
 
 
 def _int_to_chars(t: Transform, source: Source, kind: Kind, first: bool):
@@ -374,7 +407,7 @@ def _char_to_bits(t: Transform, source: Source, kind: Kind, first: bool):
             raise EcnError(f"{t} of a composite has bitstrings of one size (X.692 24.10.6)")
         result = Kind("bitstring", kind.many, sizes.pop() if len(sizes) == 1 else 0, codes)
         return Step("char-in-list", table=t.table), result, len(set(codes)) == len(codes)
-    alphabet = source.alphabet if first and not kind.many else None
+    alphabet = source.alphabet if first else None
     if t.how == "compact":
         if not alphabet:
             raise EcnError(f"{t} AS compact needs an effective permitted alphabet (X.692 24.10.12)")
@@ -412,10 +445,8 @@ def _bits_to_bits(t: Transform, source: Source, kind: Kind, first: bool):
 
 def _bit_to_bits(t: Transform, source: Source, kind: Kind, first: bool):
     codes = tuple(bits for _, bits in t.table)
-    if kind.many and (kind.size != 1 or len(codes[0]) != len(codes[1])):
-        raise EcnError(
-            f"{t} of a composite is of single bits, with patterns of one size (X.692 24.12.4, 24.12.5)"
-        )
+    if kind.many and len(codes[0]) != len(codes[1]):
+        raise EcnError(f"{t} of a composite has patterns of one size (X.692 24.12.5)")
     size = len(codes[0]) if len(codes[0]) == len(codes[1]) else 0
     return Step("bit-to-bits", table=t.table), Kind("bitstring", kind.many, size, codes), True
 
@@ -478,11 +509,14 @@ def chain(transforms: Sequence[Transform], source: Source, reversible: bool = Tr
                 raise EcnError(f"{t} does not take {kind} (X.692 24.2.4.1)")
             size = kind.size
             if op == "split-bits":
-                size, result = t.unit, replace(result, size=t.unit)
+                size = t.unit
+                result = replace(result, size=size, count=kind.size // size)
             elif op == "join-octets" and kind.size != 8:
                 raise EcnError(f"{t} takes elements of eight bits (X.692 24.19.1)")
             elif op == "join-bits" and not kind.size:
                 raise EcnError(f"{t} does not tell how many elements of no bits there are")
+            elif op == "join-bits":
+                result = replace(result, size=kind.count * size)
             steps.append(Step(op, size=size))
             kind = result
             continue
@@ -490,8 +524,9 @@ def chain(transforms: Sequence[Transform], source: Source, reversible: bool = Tr
         name = "bit" if t.name == "BIT-TO-BITS" and kind.many and kind.size == 1 else kind.name
         if name not in takes:
             raise EcnError(f"{t} does not take {kind} (X.692 24.2.4.1)")
-        many = kind.many
+        many, count = kind.many, kind.count
         step, kind, fits = prepare(t, source, kind, i == 0)
+        kind = replace(kind, count=count)
         if reversible and not fits:
             raise EcnError(f"{t} is not reversible, as it is to be here (X.692 24.2.8)")
         steps.append(replace(step, each=many))

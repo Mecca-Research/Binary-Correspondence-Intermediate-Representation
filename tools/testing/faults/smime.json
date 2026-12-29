@@ -10,7 +10,8 @@
   "bcir.tests.test_smime:test_envelopes_name_their_kind_and_open_for_their_recipient",
   "bcir.tests.test_smime:test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
   "bcir.tests.test_smime:test_signed_messages_verify_in_both_forms_and_refuse_every_change",
-  "bcir.tests.test_smime:test_transfer_encodings_are_held_to_their_alphabets"
+  "bcir.tests.test_smime:test_transfer_encodings_are_held_to_their_alphabets",
+  "bcir.tests.test_smime:test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it"
  ],
  "faults": [
   {
@@ -64,7 +65,7 @@
   },
   {
    "label": "SM-8 an unterminated quoted value read",
-   "old": "            if i >= len(rest):\n",
+   "old": "            if at >= end:\n",
    "new": "            if False:\n",
    "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
    "path": "bcir/smime/mime.py"
@@ -131,6 +132,27 @@
    "new": "        elif False:\n",
    "expects": "test_envelopes_name_their_kind_and_open_for_their_recipient",
    "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-19 a field's value holds a line end",
+   "old": "    if not (isinstance(value, str) and _FIELD_BODY.match(value)):\n",
+   "new": "    if not isinstance(value, str):\n",
+   "expects": "test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-20 a field's name is not held",
+   "old": "    if not (isinstance(name, str) and name.isascii() and _FIELD_NAME.match(name.encode(\"ascii\"))):\n",
+   "new": "    if not isinstance(name, str):\n",
+   "expects": "test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-21 a line past 998 characters is written",
+   "old": "    if max(map(len, out)) > MAX_LINE:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_field_is_written_on_its_own_lines_and_no_other_field_with_it",
+   "path": "bcir/smime/mime.py"
   }
  ]
 }

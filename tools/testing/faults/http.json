@@ -9,7 +9,9 @@
   "bcir.tests.test_transport:test_ci_runs_the_transport_gate",
   "bcir.tests.test_transport:test_http_is_served_and_asked_for_over_tcp_and_tls",
   "bcir.tests.test_transport:test_split_io_deadlines_and_resets_are_each_a_structured_ending",
-  "bcir.tests.test_transport:test_udp_and_io_uring_carry_datagrams"
+  "bcir.tests.test_transport:test_udp_and_io_uring_carry_datagrams",
+  "bcir.tests.test_http:test_a_line_is_held_to_the_rfcs_rule_by_an_automaton_as_by_its_chart",
+  "bcir.tests.test_http:test_how_a_body_is_framed_is_not_the_callers_to_say"
  ],
  "faults": [
   {
@@ -347,6 +349,90 @@
    "new": "        if False:\n",
    "expects": "test_udp_and_io_uring_carry_datagrams",
    "path": "bcir/hosted/net/uring.py"
+  },
+  {
+   "label": "HT-37 a line held to the rule of a trailer's field whatever it is",
+   "old": "        name: native.Plan(g, name)\n",
+   "new": "        name: native.Plan(g, \"field-line\")\n",
+   "expects": "test_a_line_is_held_to_the_rfcs_rule_by_an_automaton_as_by_its_chart",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-39 a field need be no name and octets",
+   "old": "        if (\n            not isinstance(name, str)\n",
+   "new": "        if False and (\n            not isinstance(name, str)\n",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-40 a field's name outside ASCII ends in Python's error",
+   "old": "            or not name.isascii()\n",
+   "new": "",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-41 a caller says the transfer coding",
+   "old": "    if any(name == \"transfer-encoding\" for name, _ in out):\n",
+   "new": "    if False:\n",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-42 a length stands beside a transfer coding",
+   "old": "        chunked\n        or len(lengths) > 1\n",
+   "new": "        len(lengths) > 1\n",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-43 two lengths are written",
+   "old": "        or len(lengths) > 1\n",
+   "new": "",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-44 another body's length is written",
+   "old": "lengths[0] != b\"%d\" % length if length is not None",
+   "new": "False if length is not None",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-45 a length that is no number is written",
+   "old": "else not lengths[0].isdigit()",
+   "new": "else False",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-46 a method outside ASCII ends in Python's error",
+   "old": "        not method.isascii()\n        or ",
+   "new": "        ",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-47 a response repeats the length that it is given",
+   "old": "    elif not no_body and not measured:\n",
+   "new": "    elif not no_body:\n",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-48 a response of status 204 has a length",
+   "old": "    if measured and (status < 200 or status == 204):\n",
+   "new": "    if False:\n",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-49 a HEAD's length is held to no body",
+   "old": "    unsent = (head or status == 304) and not body  # the length is what a GET would send\n",
+   "new": "    unsent = False\n",
+   "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
+   "path": "bcir/net/http.py"
   }
  ]
 }

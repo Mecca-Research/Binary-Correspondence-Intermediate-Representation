@@ -1239,8 +1239,6 @@ def _of_sizes(constraint) -> bool:
         return all(_of_sizes(part) for part in constraint.parts)
     if isinstance(constraint, _c.Extensible):
         return _of_sizes(constraint.root) and _of_sizes(constraint.additions)
-    if isinstance(constraint, _c.Except):
-        return _of_sizes(constraint.base) and _of_sizes(constraint.excluded)
     return constraint is None or isinstance(constraint, _c.Size)
 
 

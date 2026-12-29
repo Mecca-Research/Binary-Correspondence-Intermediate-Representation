@@ -11,7 +11,8 @@
   "bcir.tests.test_asn1_expansion:test_what_is_made_once_is_known_by_a_few_characters",
   "bcir.tests.test_asn1_expansion:test_a_name_is_of_at_most_1024_characters",
   "bcir.tests.test_asn1_expansion:test_what_is_taken_of_a_module_read_before_is_read_once",
-  "bcir.tests.test_asn1_order:test_each_reading_may_have_to_wait"
+  "bcir.tests.test_asn1_order:test_each_reading_may_have_to_wait",
+  "bcir.tests.test_asn1_expansion:test_a_number_is_of_at_most_4096_characters"
  ],
  "faults": [
   {
@@ -692,6 +693,27 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        with self._counted(again=True):\n            changes = tuple(\n",
    "new": "        with self._counted():\n            changes = tuple(\n"
+  },
+  {
+   "label": "EX-98 a number of any length read",
+   "expects": "test_a_number_is_of_at_most_4096_characters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "        if len(text) > MAX_NUMBER:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "EX-99 a number as long as the longest refused",
+   "expects": "test_a_number_is_of_at_most_4096_characters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "        if len(text) > MAX_NUMBER:\n",
+   "new": "        if len(text) >= MAX_NUMBER:\n"
+  },
+  {
+   "label": "EX-100 a number of 8192 characters read",
+   "expects": "test_a_number_is_of_at_most_4096_characters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "MAX_NUMBER = 4096\n",
+   "new": "MAX_NUMBER = 8192\n"
   }
  ]
 }

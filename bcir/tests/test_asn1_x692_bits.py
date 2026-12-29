@@ -1,0 +1,336 @@
+"""X.692 value by value: the encodings that objects say, written and read, and what a damaged one is.
+
+The rows are in `asn1_x692_bits` and `asn1_x692_maps`; `test_asn1_x692` has the notation, the names and the transforms."""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import re
+
+from bcir.asn1 import ecn_codec, ecn_plan, ecn_spec, schema
+from bcir.asn1.codec import NULL
+from bcir.asn1.ecn_codec import Codec
+from bcir.asn1.ecn_plan import Planner
+from bcir.asn1.ecn_spec import link
+from bcir.asn1.schema import Contained
+from bcir.asn1.tlv import Asn1Error
+from bcir.asn1.values import value_shown
+from bcir.frontends.asn1 import compile_module
+from bcir.tests import asn1_x692_bits as rows
+from bcir.tests import asn1_x692_maps as maps
+
+_TABLES = (
+    rows.SCALARS,
+    rows.PLACES,
+    rows.PARTS,
+    rows.HANDLES,
+    rows.LISTS,
+    rows.STRINGS,
+    rows.WHOLES,
+    rows.TYPES,
+    rows.OPENED,
+    rows.TOLD,
+    rows.CONTENTS,
+    rows.OPTIONS,
+    rows.SWAPS,
+    maps.MAPPED,
+    maps.FIELDS,
+)
+
+
+@functools.cache
+def _codec(text: str, types: str = "") -> Codec:
+    """The codec for #Load by the set Dock of a module with this body, which imports what it names of the types."""
+    imports, modules = "", ()
+    if types:
+        module = compile_module(f"Harbour DEFINITIONS AUTOMATIC TAGS ::= BEGIN {types} END")
+        named = {"Load", *re.findall(r"#([A-Z][A-Za-z]*)", text)} & set(module.module.types)
+        imports = f"IMPORTS {', '.join(f'#{name}' for name in sorted(named))} FROM Harbour;"
+        modules = (module,)
+    spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {imports} {text} END", modules)
+    return Planner(spec).codec(spec.structure("Yard", "#Load"), spec.set("Yard", "Dock"))
+
+
+def _bits(row: rows.Coded, text: str) -> str:
+    """The bits of a row, filled up to an octet as #OUTER does without an object of its own (25.1.8)."""
+    bits = text.replace(" ", "")
+    return bits if row.clause.startswith("25.2") else bits + "0" * (-len(bits) % 8)
+
+
+def _refusal(fn, *args) -> str:
+    try:
+        got = fn(*args)
+    except Asn1Error as refusal:
+        return str(refusal)
+    return f"taken: {value_shown(got, 100_000)}"
+
+
+def test_each_object_gives_the_bits_of_its_clause_and_takes_them_back():
+    for table in _TABLES:
+        for row in table:
+            codec = _codec(row.text, row.types)
+            for value, text, *read in row.bits:
+                bits = _bits(row, text)
+                assert codec.bits(value) == bits, (row.clause, row.text, value)
+                got = codec.read(bits)
+                assert got == (read[0] if read else value, len(bits)), (row.clause, row.text, got)
+            for text, value in row.read:
+                got = codec.read(_bits(row, text))[0]
+                assert got == value, (row.clause, row.text, text, got)
+
+
+def test_a_condition_holds_for_the_bounds_that_its_clause_names():
+    for clause, condition, all_bounds, met in rows.CONDITIONS:
+        for bounds in all_bounds:
+            sizes = all_bounds is rows.SIZES
+            codec = _codec(rows.conditional(condition, bounds, sizes))
+            holds = bounds in met.split("|")
+            if sizes:
+                value = [False] * int(bounds.strip("()").split("..")[0] or 0)
+                bits = "0" * len(value) + ("1" if holds else "11")
+            else:
+                value, bits = 5, f"{5:0{9 if holds else 11}b}"
+            bits += "0" * (-len(bits) % 8)
+            assert codec.bits(value) == bits, (clause, condition, bounds, codec.bits(value))
+
+
+def test_a_value_without_an_encoding_is_refused():
+    for table in _TABLES:
+        for row in table:
+            for value, part in row.unwritten:
+                said = _refusal(_codec(row.text, row.types).bits, value)
+                assert part in said, (row.clause, row.text, value, said)
+
+
+def test_bits_that_are_no_encoding_are_refused():
+    for table in _TABLES:
+        for row in table:
+            for text, part in row.unread:
+                said = _refusal(_codec(row.text, row.types).read, text.replace(" ", ""))
+                assert part in said, (row.clause, row.text, text, said)
+
+
+def test_a_refusal_shows_a_number_of_any_length():
+    """Python writes no number of more than 4300 digits, and what refuses one is a refusal all the same (laws.md L1)."""
+    for row in (*rows.LONG, *maps.LONG):
+        codec = _codec(row.text)
+        said = _refusal(
+            *((codec.read,) if isinstance(row.value, str) else (codec.bits,)), row.value
+        )
+        assert row.said in said, (row.clause, row.text, said)
+
+
+def test_a_specification_that_no_value_could_be_encoded_by_is_refused():
+    for row in (*rows.UNPLANNED, *maps.UNPLANNED):
+        said = _refusal(_codec, row.text, row.types)
+        assert row.refused in said, (row.clause, row.text, said)
+
+
+def test_definitions_lead_to_one_another_on_a_way_of_any_length():
+    """What a name stands for is found at the end of the way, however long that is; a way without an end is a circle."""
+    for way in (*rows.WAYS, *maps.WAYS):
+        codec = _codec.__wrapped__(way.text(1100))
+        assert codec.bits(way.value) == way.bits, (way.clause, way.before, codec.bits(way.value))
+        assert codec.read(way.bits) == (way.value, len(way.bits)), (way.clause, way.before)
+        for long in (0, 1, 2, 5):
+            said = _refusal(_codec, way.text(long, circle=True))
+            assert way.refused in said, (way.clause, way.before, long, said)
+
+
+def test_a_planner_that_has_refused_something_has_nothing_left_of_it():
+    """The next structure has its codec, and the one that is refused is refused again."""
+    text = f"#Load ::= #CONCATENATION {{ a #Other, b #INT }} #Other ::= #CONCATENATION {{ a #BOOL }} {rows._LINE} a #BOOL ::= {{ "
+    text += "ENCODING-SPACE } Dock #ENCODINGS ::= { line | a }"
+    spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {text} END")
+    planner, dock = Planner(spec), spec.set("Yard", "Dock")
+    for _ in range(2):
+        said = _refusal(planner.codec, spec.structure("Yard", "#Load"), dock)
+        assert "#Load.b: the set has no encoding object for #INT" in said, said
+        assert planner.codec(spec.structure("Yard", "#Other"), dock).bits({"a": True}) == "10000000"
+
+
+def test_a_damaged_encoding_is_that_of_another_value_or_refused():
+    """Each bit turned over, each end cut off and a bit more: an error of the codec's own, or a value that comes back
+    from an encoding of it. Two things a decoder takes that no encoder writes: a pointer that leads further than it has
+    to (22.3.4.5), and a handle that is none of the object's values where nothing is told by it (22.9.4.1). And the
+    decoder of an ENCODE-DECODE may take what the encoder has nothing for (17.6)."""
+
+    def again(codec: Codec, value):
+        return codec.read(codec.bits(value))[0]
+
+    for table in _TABLES:
+        for row in table:
+            codec = _codec(row.text, row.types)
+            for _, text, *_ in row.bits:
+                bits = _bits(row, text)
+                damaged = [bits[:i] + "10"[int(bits[i])] + bits[i + 1 :] for i in range(len(bits))]
+                damaged += [bits[:i] for i in range(len(bits))] + [bits + "0", bits + "1" * 8]
+                for one in damaged:
+                    try:
+                        value = codec.read(one)[0]
+                    except Asn1Error:
+                        continue
+                    said = _refusal(again, codec, value)
+                    free = "and what it tells is" in said or "none of its values" in said
+                    free |= "DECODE AS IF" in row.text and (
+                        "no option of" in said or "in its order" in said
+                    )
+                    assert free or said == f"taken: {value!r}", (row.clause, row.text, one, said)
+
+
+@contextlib.contextmanager
+def _at_most(module, bound: str, limit: int):
+    """A bound of the module as `limit`. The one that it has takes long to reach."""
+    before = getattr(module, bound)
+    setattr(module, bound, limit)
+    try:
+        yield
+    finally:
+        setattr(module, bound, before)
+
+
+def test_octets_are_whole_and_what_stands_behind_them_is_refused():
+    """25.3.5: a decoder of octets gives a value alone, so that only what is ignored in silence may follow it."""
+
+    def codec(outer: str) -> Codec:
+        objects = "load #Load ::= { ENCODING { ENCODING-SPACE SIZE 4 ENCODING positive-int } }"
+        text = f"#Load ::= #INT (0..15) {objects} outer #OUTER ::= {{ {outer} }}"
+        return _codec(rows.dock(text, "load | outer"))
+
+    assert codec("PADDING MULTIPLE OF nibble").bits(5) == "0101"
+    said = _refusal(codec("PADDING MULTIPLE OF nibble").encode, 5)
+    assert "the encoding has 4 bits, which are no whole octets" in said, said
+    for added in ("", "ADDED BITS DECODING signal-application", "ADDED BITS DECODING next-value"):
+        one = codec(f"PADDING MULTIPLE OF octet {added}")
+        assert one.encode(5) == b"\x50" and one.decode(b"\x50") == 5
+        assert one.read("0101" + "0" * 12) == (5, 8)
+        said = _refusal(one.decode, b"\x50\x00")
+        assert "8 bits stand behind the encoding (X.692 25.3.5)" in said, (added, said)
+    ignored = codec("PADDING MULTIPLE OF octet ADDED BITS DECODING silently-ignore")
+    assert ignored.decode(b"\x50\xff") == 5
+    said = _refusal(ignored.decode, b"")
+    assert "ends" in said or "longer than" in said, said
+
+
+@contextlib.contextmanager
+def _counting(cls):
+    """How many elements a `Reader` or a `Writer` goes through."""
+    was, count = cls.element, []
+
+    def element(self, *args, **more):
+        count.append(1)
+        return was(self, *args, **more)
+
+    cls.element = element
+    try:
+        yield count
+    finally:
+        cls.element = was
+
+
+def test_each_level_of_what_a_value_contains_costs_the_same():
+    """An encoding within another one is gone over once, in a string and in an open type, whose type is told late. One that
+    is within itself too deep is refused as every rail refuses it, or as the interpreter's stack has no room for it."""
+    numbered = rows._CARGO.replace("NUMBER 5 HOLDS INTEGER (0..65535)", "NUMBER 6 HOLDS Load")
+    opened = f"{numbered} SEQUENCE {{ {rows._ID}, v {rows._ANY} }}"
+    string = "Load ::= SEQUENCE { a BOOLEAN, v OCTET STRING (CONTAINING Load) OPTIONAL }"
+    for types, last, around in (
+        (opened, {"id": 1, "v": Contained(True)}, {"id": 6}),
+        (string, {"a": True}, {"a": True}),
+    ):
+        codec, value, costs = _codec(rows.dock(rows._TWO, "two"), types), last, []
+        for level in range(1, 21):
+            value = {**around, "v": Contained(value)}
+            if level % 5:
+                continue
+            with _counting(ecn_codec.Writer) as wrote:
+                bits = codec.bits(value)
+            with _counting(ecn_codec.Reader) as read:
+                codec.read(bits)
+            costs.append((len(wrote), len(read)))
+        steps = {(b[0] - a[0], b[1] - a[1]) for a, b in zip(costs, costs[1:])}
+        assert len(costs) == 4 and steps == {(15, 15)}, (types, costs)
+        for _ in range(60):
+            value = {**around, "v": Contained(value)}
+        said = _refusal(codec.bits, value)
+        assert "deeper than" in said, said
+    said = _refusal(
+        _codec(rows.dock(rows._TWO, "two"), opened).read, rows.nested(80).replace(" ", "")
+    )
+    assert "deeper than" in said, said
+
+
+def _bound(fn, *args) -> str:
+    """The refusal of `fn` by a bound of BCIR's own."""
+    try:
+        got = fn(*args)
+    except schema.BoundReached as refusal:
+        return str(refusal)
+    raise AssertionError(f"taken: {got!r}")
+
+
+def test_a_bound_that_is_reached_is_an_answer_to_nothing():
+    """What nests deeper than every rail has it is refused for that, wherever it stands: no other option is taken for it,
+    and nothing in its place counts as absent, as another value or as octets that nobody knows."""
+    itself = "Deep ::= SEQUENCE { f BOOLEAN, n Deep OPTIONAL }"
+    held = f"SEQUENCE {{ {rows._ID}, v {rows._ANY} }} {itself}"
+    deep = rows.chained(12, True)
+    values = (
+        (f"Load ::= Deep {itself}", deep),
+        (f"Load ::= OCTET STRING (CONTAINING Deep) {itself}", Contained(deep)),
+        (rows._CARGO.replace("INTEGER (0..65535)", "Deep") + held, {"id": 5, "v": Contained(deep)}),
+    )
+    parts, whole = rows.dock(rows._TWO, "two"), "Dock #ENCODINGS ::= PER-BASIC-UNALIGNED"
+    cases = [(text, types, value) for text in (parts, whole) for types, value in values]
+    cases.append((rows._EITHER, rows._NESTED, rows.linked(12, 1)))
+    for text, types, value in cases:
+        codec = _codec(text, types)
+        bits = codec.bits(value)
+        with _at_most(schema, "MAX_RECURSION", 8), _at_most(ecn_codec, "MAX_RECURSION", 8):
+            for fn, given in ((codec.bits, value), (codec.read, bits)):
+                said = _bound(fn, given)
+                assert "deeper than 8 levels" in said, (types, said)
+    with _at_most(schema, "MAX_RECURSION", 8), _at_most(ecn_codec, "MAX_RECURSION", 8):
+        codec = _codec(rows._ONWARD)  # whose encoder reads the padding as more levels
+        assert codec.bits(rows.chained(7, True)) == "1" * 8
+        said = _bound(codec.bits, rows.chained(8, True))
+        assert "deeper than 8 levels" in said, said
+
+
+def test_what_a_message_and_a_specification_cost_has_bounds():
+    """Elements that take no bits, options that are given up, structures that are put in the place of others and what the
+    names of a specification stand for are counted, the elements for the whole message."""
+    listed = "#Load ::= #CONCATENATION { n #INT (0..255), l #SEQUENCE-OF { #NUL } } line #CONCATENATION ::= { ENCODING-SPACE } "
+    listed += "l {< REFERENCE:r >} #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
+    listed += "MULTIPLE OF repetitions DETERMINED BY field-to-be-set USING r } } load #Load ::= { ENCODE STRUCTURE { l { ENCODE "
+    listed += "STRUCTURE { STRUCTURED WITH l {< n >} } WITH PER-BASIC-UNALIGNED } STRUCTURED WITH line } WITH PER-BASIC-UNALIGNED }"
+    codec = _codec(rows.dock(listed, "load"))
+    with _at_most(schema, "MAX_EMPTY_ELEMENTS", 100):  # the list takes no bits either
+        value = {"n": 99, "l": [NULL] * 99}
+        assert codec.bits(value) == "01100011" and codec.read("01100011") == (value, 8)
+        said = _bound(codec.read, "01100100")
+        assert "more than 100 list elements" in said, said
+    codec = _codec(rows.options())
+    with _at_most(ecn_codec, "MAX_CHOICES", 0):
+        assert codec.bits(3) == "01100000"
+        said = _refusal(codec.bits, 4)
+        assert "options are given up for others more than 0 times" in said, said
+    marked = f"load #BOOL ::= {{ {rows._MARKED} }}"
+    text = rows.swapped(f"#Load ::= #CONCATENATION {{ a #BOOL, b #BOOL }} {marked}")
+    for bound, enough, words in (
+        ("MAX_SWAPS", 2, "structures are put in the place of others"),
+        ("MAX_WALK", 4, "has more than 3 parts"),
+    ):
+        with _at_most(ecn_plan, bound, enough):
+            assert _codec.__wrapped__(text).bits({"a": True, "b": False}) == "10110000"
+        with _at_most(ecn_plan, bound, enough - 1):
+            said = _refusal(_codec.__wrapped__, text)
+            assert words in said and "a bound of BCIR's own" in said, (bound, said)
+    text = "#Two {< #X >} ::= #CONCATENATION { a #X, b #X } #Load ::= #Two {< #BOOL >} #Next ::= #Two {< #Load >} load"
+    text = rows.dock(f"{text} #Load ::= {{ ENCODE WITH PER-BASIC-UNALIGNED }}", "load")
+    with _at_most(ecn_spec, "MAX_MADE", 7):  # five names, of which one has two more meanings
+        assert _codec.__wrapped__(text).bits({"a": True, "b": False}) == "10000000"
+    with _at_most(ecn_spec, "MAX_MADE", 6):
+        said = _refusal(_codec.__wrapped__, text)
+        assert "the names stand for more than 6 classes, objects and sets" in said, said

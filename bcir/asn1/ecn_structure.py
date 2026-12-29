@@ -7,15 +7,14 @@ the same class (17.1.7) where they lead to the same object, however long the cha
 A `Node` is a place in a structure: the class that stands there and what the place itself says, its bounds, its
 size, its components, a tag's number, the ASN.1 type whose values it has. `Node.beneath` replaces the class by what it
 stands for and keeps what the place says, which is the de-referencing of 13.2.10.7. Each node makes the
-one beneath it once, and a class its structure once, so that the structure of a recursive type is a finite graph."""
+one beneath it once, and a class its structure once, whose components are the same nodes wherever the class
+stands, so that the structure of a recursive type is a finite graph."""
 
 from __future__ import annotations
 
 from .ecn_classes import ASSOCIATED, BUILTIN, DERIVED, OWN, category
 from .ecn_notation import EcnError, Range
-
-#: How many names may lead from one to the next before a class counts as one that names no structure.
-MAX_CHAIN = 1000
+from .schema import Way
 
 
 class Opaque(EcnError):
@@ -65,8 +64,8 @@ class Cls:
     def category(self) -> str:
         """The category of the class (16.1.14, 16.2.2): that of what a tag stands before for a class with tags, and
         `structure` for a constructor with its components."""
-        cls = self
-        for _ in range(MAX_CHAIN):
+        cls, way = self, Way()
+        while way.on(cls):
             if cls.builtin and not cls.dummy:
                 return category(cls.name)
             node = cls.node()
@@ -89,7 +88,7 @@ class Part:
 
 
 class Node:
-    """A place in a structure. `parts`, `element` and `contents` may be given as functions, asked once."""
+    """A place in a structure. `parts`, `element`, `contents` and `types` may be given as functions, asked once."""
 
     __slots__ = (
         "cls",
@@ -99,8 +98,12 @@ class Node:
         "number",
         "kind",
         "encoded_by",
+        "among",
+        "source",
+        "written",
         "_lazy",
         "_next",
+        "_having",
     )
 
     def __init__(
@@ -116,6 +119,7 @@ class Node:
         element=None,
         parts=None,
         contents=None,
+        types=None,
     ):
         #: The class; the bounds of an integer; the size of a string or a repetition; the characters of a string
         #: type that a constraint leaves; the number of a tag.
@@ -123,14 +127,26 @@ class Node:
         self.number = number
         #: The ASN.1 type whose values the place has, and the rules that ENCODED BY names for its contents.
         self.kind, self.encoded_by = kind, encoded_by
-        self._lazy = [element, parts, contents]
+        #: What maps other values to those of the place, where it says all that these are (19.2, 19.7).
+        self.among = None
+        #: Where fields are mapped (19.3): the type of the field whose values the place has, with its tags, and the place
+        #: of the text, of which this is a copy.
+        self.source = None
+        self.written: Node = self
+        self._lazy = [element, parts, contents, types]
         self._next: Node | None = None
+        self._having: dict[int, Node] = {}
 
     def _asked(self, at: int):
         held = self._lazy[at]
         if callable(held):
             held = self._lazy[at] = held()
         return held
+
+    def _shared(self, at: int):
+        """The same for another node, which gets what this one has and makes none of its own."""
+        held = self._lazy[at]
+        return (lambda: self._asked(at)) if callable(held) else held
 
     @property
     def element(self) -> Node | None:
@@ -148,13 +164,18 @@ class Node:
         return self._asked(2)
 
     @property
+    def types(self) -> tuple[tuple[object, tuple, Node], ...]:
+        """The types that an open type can be told, each with how it is written there and with its place."""
+        return self._asked(3) or ()
+
+    @property
     def built(self) -> bool:
         """Whether more than a class stands here: a tag before a class, or a constructor's components."""
         return self.element is not None or self.parts is not None
 
     def at(self, cls: Cls) -> Node:
         """This place with another class in it."""
-        return Node(
+        out = Node(
             cls,
             bounds=self.bounds,
             size=self.size,
@@ -162,20 +183,35 @@ class Node:
             number=self.number,
             kind=self.kind,
             encoded_by=self.encoded_by,
-            element=self._lazy[0],
-            parts=self._lazy[1],
-            contents=self._lazy[2],
+            element=self._shared(0),
+            parts=self._shared(1),
+            contents=self._shared(2),
+            types=self._shared(3),
         )
+        out.among, out.source, out.written = self.among, self.source, self.written
+        return out
+
+    def typed(self, kind) -> Node:
+        """This place with the values of another type, `kind`."""
+        out = self.at(self.cls)
+        out.kind = kind
+        return out
+
+    def having(self, source) -> Node:
+        """This place with the values of a field of the type `source`: one copy for each, however often it is asked."""
+        held = self._having.get(id(source))
+        if held is None:
+            held = self._having[id(source)] = self.at(self.cls)
+            held.source = source
+        return held
 
     def leads(self, cls: Cls) -> Node | None:
         """This place where de-referencing (13.2.10.7) has brought it to the class `cls`, None where it never does."""
-        node = self
-        for _ in range(MAX_CHAIN):
+        node, way = self, Way()
+        while node is not None and way.on(node.cls):
             if node.cls is cls:
                 return node
             node = node.beneath()
-            if node is None:
-                break
         return None
 
     def beneath(self) -> Node | None:
@@ -190,9 +226,11 @@ class Node:
 def _placed(body: Node, use: Node) -> Node:
     """`body`, the structure of a class, where `use` has that class."""
     if body.element is not None:
-        return Node(body.cls, number=body.number, element=_placed(body.element, use), kind=use.kind)
+        out = Node(body.cls, number=body.number, element=_placed(body.element, use), kind=use.kind)
+        out.source = use.source
+        return out
     if not body.built:
-        return Node(
+        out = Node(
             body.cls,
             bounds=use.bounds or body.bounds,
             size=use.size or body.size,
@@ -200,15 +238,20 @@ def _placed(body: Node, use: Node) -> Node:
             number=use.number if body.number is None else body.number,
             kind=use.kind or body.kind,
             encoded_by=use.encoded_by or body.encoded_by,
-            element=use._lazy[0],
-            parts=use._lazy[1],
-            contents=use._lazy[2] or body._lazy[2],
+            element=use._shared(0),
+            parts=use._shared(1),
+            contents=use._shared(2) or body._shared(2),
+            types=use._shared(3) or body._shared(3),
         )
-    if use.kind is None and use.size is None:
-        return body
-    return Node(
-        body.cls, size=use.size or body.size, kind=use.kind or body.kind, parts=body._lazy[1]
+        out.among, out.source = use.among, use.source
+        return out
+    if use.kind is None and use.source is None:
+        return body  # a name in a text has no size of its own (16.2.6)
+    out = Node(
+        body.cls, size=use.size or body.size, kind=use.kind or body.kind, parts=body._shared(1)
     )
+    out.source = use.source
+    return out
 
 
 def _built_in() -> dict[str, Cls]:
@@ -278,4 +321,4 @@ def shown(node: Node, depth: int = 30) -> str:
     return out
 
 
-__all__ = ["BUILT", "MAX_CHAIN", "Cls", "Node", "Opaque", "Part", "shown"]
+__all__ = ["BUILT", "Cls", "Node", "Opaque", "Part", "shown"]

@@ -18,14 +18,12 @@ reason, never as a silent skip:
 
 from __future__ import annotations
 
-import base64
 import dataclasses
 import datetime
 import json
 import os
-import re
 
-from bcir.pkix import path, x509
+from bcir.pkix import path, pem, x509
 
 EXCLUDED_FEATURES = {
     "pedantic-webpki-eku": "the CA/Browser Forum's extended key usage rules (BR 7.1.2.7.10)",
@@ -102,11 +100,8 @@ class Verdict:
         return self.expected == self.got
 
 
-_PEM = re.compile(r"-----BEGIN [A-Z0-9 ]+-----(.*?)-----END [A-Z0-9 ]+-----", re.S)
-
-
 def pem_blocks(text: str) -> list[bytes]:
-    return [base64.b64decode("".join(b.split()), validate=True) for b in _PEM.findall(text)]
+    return [octets for _, octets in pem.blocks(text)]
 
 
 def _read_all(texts, refused: list) -> list:

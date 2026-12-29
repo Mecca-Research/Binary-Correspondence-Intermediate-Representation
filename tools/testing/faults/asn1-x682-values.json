@@ -76,8 +76,8 @@
    "label": "TV-5 an object without its type stops the reader",
    "expects": "test_what_no_row_tells_stays_the_octets_it_arrived_in",
    "path": "bcir/asn1/schema.py",
-   "old": "            if column in row:\n                way = Told(row[column], getattr(row, \"names\", {}).get(column))\n                ways.setdefault((id(way.type), way.reference), way)\n",
-   "new": "            way = Told(row[column], getattr(row, \"names\", {}).get(column))\n            ways.setdefault((id(way.type), way.reference), way)\n"
+   "old": "            if column in row:\n                said = (getattr(row, each, {}).get(column) for each in (\"names\", \"notations\"))\n                way = Told(row[column], *said)\n                ways.setdefault((id(way.type), *way[1:]), way)\n",
+   "new": "            said = (getattr(row, each, {}).get(column) for each in (\"names\", \"notations\"))\n            way = Told(row[column], *said)\n            ways.setdefault((id(way.type), *way[1:]), way)\n"
   },
   {
    "label": "TV-6 the first of several types where rows do not agree",

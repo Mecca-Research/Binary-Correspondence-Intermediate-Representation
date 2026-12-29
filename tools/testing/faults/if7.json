@@ -131,8 +131,8 @@
     },
     {
       "label": "IF7-C3 RFC 1071's sum without its end-around carry",
-      "old": "    while total >> 16:\n",
-      "new": "    while False:\n",
+      "old": "        while self.total >> 16:\n",
+      "new": "        while False:\n",
       "expects": "test_a_checksum_field_carries_rfc_1071s_sum_of_an_ipv4_header",
       "path": "bcir/asn1/ecn_bcir.py"
     },

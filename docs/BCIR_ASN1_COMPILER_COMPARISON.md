@@ -8,16 +8,23 @@ The three are not interchangeable reference points. **asn1c** (Lev Walkin) and *
 the application. **ffasn1dump** is the free demo binary of Fabrice Bellard's FFASN1 compiler —
 the generator itself is not in the distribution, so what can be examined is a transcoding tool
 and its documentation. BCIR's ASN.1 is a fourth thing: an interpreting oracle in Python, a set
-of hand-written freestanding C twins, and a law rail in MLIR that has to agree with both.
+of hand-written freestanding C twins, a law rail in MLIR that has to agree with both, and since
+the interface phase a C generator held to the oracle.
 
 That difference decides which gaps below are defects and which are category differences. A
 missing `asn1c -P` in BCIR is not a hole in BCIR's ASN.1; a missing `COMPONENTS OF` is.
+
+> **State (2026-12-28).** The comparison was written before the interface phase. All seven
+> imports of §6 have been built since (IF-1 to IF-7). The tables of §2 and §3 say what BCIR has
+> now, and each part of §5 ends with what was built for it. Speeds and sizes are not compared
+> here: `tools/compare/compare.py` runs asn1c and asn1scc beside BCIR's codecs (IF-8), and its
+> records are under `docs/research/`.
 
 ## 1. What each one is
 
 | | BCIR | ffasn1dump | asn1c | asn1scc |
 |---|---|---|---|---|
-| Kind | interpreting oracle + hand-written C twins + MLIR law rail | transcoder (demo of a C generator) | C code generator | C / Ada / Scala code generator |
+| Kind | interpreting oracle + hand-written C twins + generated C codecs + MLIR law rail | transcoder (demo of a C generator) | C code generator | C / Ada / Scala code generator |
 | Source available | yes | **no** — `ffasn1dump.exe` only | yes | yes |
 | Implementation | Python + C + MLIR/C++ | — | C | F# (.NET), StringTemplate backends |
 | Primary output | a *decision* (which encoding, with a certificate) plus decoded values | a re-encoded message | `.c`/`.h` per ASN.1 type | `.c`/`.h`, `.adb`/`.ads`, `.scala` per type |
@@ -35,7 +42,7 @@ missing `asn1c -P` in BCIR is not a hole in BCIR's ASN.1; a missing `COMPONENTS 
 | X.696 OER / COER | encode + decode | encode + decode | encode + decode | — |
 | X.693 XER / CXER | encode + decode | encode + decode | encode + decode | encode + decode |
 | X.697 JER | encode + decode | encode + decode | — | — |
-| RFC 3641 GSER | — | encode + decode | — | — |
+| RFC 3641 GSER | encode + decode (IF-12), never selected by a certificate | encode + decode | — | — |
 | X.692 ECN | **all three parts** | — | — | — (has ACN instead) |
 | ACN | — | — | — | encode + decode |
 
@@ -56,14 +63,14 @@ of the telecom corpus it is used on.
 
 | Feature | BCIR | ffasn1 | asn1c | asn1scc |
 |---|---|---|---|---|
-| X.680 core, AUTOMATIC TAGS, nested SET OF, REAL, TIME/DURATION, EXTERNAL | yes | yes | yes | partial (embedded subset) |
+| X.680 core, AUTOMATIC TAGS, nested SET OF, REAL, TIME/DURATION, EXTERNAL | yes; of the time types TIME itself is refused by name | yes | yes | partial (embedded subset) |
 | X.681 information object classes / object sets | yes | yes | yes | — |
-| X.682 table + component-relation constraints | yes | open types only | yes | — |
+| X.682 table + component-relation constraints | yes, and what a string contains (`CONTAINING`, `ENCODED BY`) | open types only | yes | — |
 | X.683 parameterization | yes | yes | yes | — |
 | `COMPONENTS OF` | yes (IF-2) | yes | yes (`pull_components_of`) | yes |
 | Selection type (`field < Type`) | yes (IF-2) | yes | yes | — |
 | `WITH SUCCESSORS` / `WITH DESCENDANTS` imports | yes (IF-2) | yes | yes | — |
-| `CONTAINING` honoured on decode | XER + JER | XER + JER + GSER (`-c`) | — | — |
+| `CONTAINING` honoured on decode | every rule | XER + JER + GSER (`-c`) | — | — |
 | X.208 `ANY` | — | yes | yes | — |
 
 The three refusals were confirmed by feeding each construct to `compile_module` and reading the
@@ -128,6 +135,11 @@ value generation feeds encode → decode → compare across all three rails, whi
 differential test BCIR's triple-rail design exists to support and currently cannot seed
 automatically.
 
+**Built since (IF-3).** `bcir/asn1/generate.py` draws a value of any type from a schema and a
+seed, with its bounds, its additions and what its open types hold. The constraint checker
+`bcir/asn1/admit.py` says whether a value is one of the type, and
+`bcir/tests/test_asn1_random_values.py` takes the values through every rule on every rail.
+
 ### 5.3 A security regression corpus (asn1scc)
 
 `v4Tests/security-regression` holds three directories, one per fixed memory-safety bug: an XER
@@ -142,6 +154,10 @@ covered by tests, but as ordinary conformance tests. Nothing in the tree says "t
 once a memory-safety bug, here is the octet string that triggered it". That framing is what
 makes a regression corpus readable to someone auditing the codec three years from now.
 
+**Built since (IF-7).** `runtime/c/security-regression/` has a directory for each of the four,
+with the input that triggered the defect. Its gate, `tools/c/security_regression.py`, runs each
+input on today's code and on the code as it was before the fix, and the second run must fail.
+
 ### 5.4 Interface Control Document generation (asn1scc)
 
 asn1scc's `StgVarious` backend emits ICDs — human-readable documents laying out, field by
@@ -152,6 +168,10 @@ BCIR has no equivalent. It knows the layout precisely — the plan format *is* a
 nothing renders it for a human. For a project whose central claim is that an encoding choice is
 certified and auditable, "here is the bit layout that was certified" is a document the
 certificate implies but does not produce.
+
+**Built since (IF-7).** `bcir/asn1/layout.py` renders the layout of a type under UPER, APER and
+COER, field by field: the form with its clause, and the fewest and the most bits the field takes.
+`select_certified(..., layout=True)` puts it into the certificate.
 
 ### 5.5 ACN features X.692 does not have (asn1scc)
 
@@ -177,6 +197,10 @@ JER frames), not user-declarable hooks:
 * **`mapping-function`.** An application-supplied value mapping, beyond clause 24's transforms.
 * **`encoding BCD` and `encoding ASCII`** as first-class integer encodings.
 
+**Built since (IF-7).** One of them: a checksum over the finished encoding, `#BCIR-CHECKSUM` in
+`bcir/asn1/ecn_bcir.py`, in a namespace outside X.692 and refused unless a caller enables it. The
+others are left out.
+
 ### 5.6 A CLI (all three)
 
 `ffasn1dump module.asn Type in.der -O uper out.uper` transcodes between any two encodings in
@@ -188,6 +212,9 @@ BCIR's ASN.1 is reachable only from Python. There is no `tools/asn1` CLI. Every 
 a transcoder exists — six transfer syntaxes, encode and decode on each — but nothing exposes
 them at a shell prompt, which is the difference between a codec someone can try in thirty
 seconds and one they have to read the test suite to use.
+
+**Built since (IF-7).** `tools/asn1/cli.py` transcodes between any two rules, validates an
+encoding, and prints a layout.
 
 ### 5.7 Code generation (asn1c, asn1scc, FFASN1)
 
@@ -202,8 +229,13 @@ has the fourth rail §7 allows for: `bcir.asn1.cgen` compiles a module to straig
 CANONICAL-OER, UNALIGNED PER and a byte-oriented rule (no heap, an arena for decoded variable
 data, a bounded depth, canonical-only decoders), and holds every generated codec to the Python
 oracle by octet parity, an ASan/UBSan differential and a libFuzzer campaign that reports a
-second spelling of one value like a crash (`test_asn1_cgen.py`). It is a study-scale rail: no
-StreamPack path, plan format or R-law consumes it.
+second spelling of one value like a crash (`test_asn1_cgen.py`).
+
+**Built since (IF-4 to IF-6).** What began at the scale of that study now has every type of X.680
+but TIME, under CANONICAL-OER, both variants of PER with the basic rules on request, and X.690
+(DER out, BER in). It is held to the oracle over every type of the grammar corpus and of the
+protocols of 3GPP. A selection certificate can name the generated codec that realizes it
+(`bcir/asn1/realization.py`).
 
 ### 5.8 Formal verification of generated code (asn1scc)
 
@@ -217,13 +249,10 @@ into the generated encoder's own control flow.
 
 ## 6. What to import, ranked
 
-> **Scheduled (2026-11-08).** None of the seven items below had landed by 2026-11-08. They are
-> the interface phase's stage A ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md)
-> §3):
-> - items 1–3 are IF-1–IF-3;
-> - items 4–7 are IF-7.
->
-> IF-4–IF-6 carry `cgen` from §5.7's study scale to a production backend.
+> **All seven have landed** as the interface phase's stage A
+> ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3): items 1–3 as
+> IF-1–IF-3, items 4–7 as IF-7. IF-4–IF-6 carried `cgen` from §5.7's study to the artifact path.
+> The reasons are kept as they were written.
 
 **1. asn1c's and asn1scc's grammar corpora, as front-end conformance input.** Highest value per
 unit of work and no architectural commitment: vendor a set of real protocol modules and assert
@@ -293,4 +322,6 @@ octets become values — the boundary the recent PER strictness work spent five 
 
 **GSER.** RFC 3641 is a human-readable directory-oriented syntax with no canonical form and no
 security-critical deployment. BCIR already has three readable encodings (XER, CXER, JER) and its
-selection rule excludes non-canonical syntaxes from emission anyway.
+selection rule excludes non-canonical syntaxes from emission anyway. The second half still holds:
+IF-12 built GSER (`bcir/asn1/gser.py`) as the first text form that an ABNF grammar is derived for,
+and no certificate, digest or rule selection may name it.

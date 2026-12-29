@@ -1,8 +1,10 @@
 """IF-25: HTTP/1.1 messages (RFC 9112) read and written, sans I/O, on IF-12's grammar.
 
 **The grammar.** The status line, every field line, every chunk's size and extensions are
-recognized by RFC 9112's and RFC 9110's own ABNF (vendored in IF-12's corpus) through IF-12's
-recognizer before a value is believed. The request target is checked here against RFC 9112
+recognized by RFC 9112's and RFC 9110's own ABNF (vendored in IF-12's corpus) before a value is
+believed, through the automata that IF-12 makes of these rules (ABNF-8): RFC 9110's `field-value`
+derives each value in very many ways, and the recognizer that charts them all spends the cube of
+the value's length on it. The request target is checked here against RFC 9112
 §3.2's four forms over RFC 3986's character sets (RFC 3986 predates the IETF Trust's BSD terms,
 so its grammar is not vendored; `tools/net/transports.py` fetches it by pin and holds this check
 to its `request-target`).
@@ -29,6 +31,8 @@ import dataclasses
 import functools
 import re
 
+from bcir.refusals import Refusal, held, value_shown
+
 CRLF = b"\r\n"
 MAX_LEADING_CRLF = 4
 STATUS = {
@@ -40,10 +44,10 @@ STATUS = {
 }
 
 
-class HttpError(Exception):
+class HttpError(Refusal):
     def __init__(self, status: int, detail: str) -> None:
         super().__init__(f"{status} {STATUS.get(status, '')}: {detail}")
-        self.status, self.detail = status, detail
+        self.status, self.detail = status, held(detail)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -57,12 +61,11 @@ class Limits:
 
 @functools.cache
 def _rules():
-    from bcir.frontends.abnf import corpus
-    from bcir.frontends.abnf.recognize import Compiled
+    from bcir.frontends.abnf import corpus, native
 
     g = corpus.compose(corpus.load_vendored(), corpus.load_manifest(), "rfc9112")
     return {
-        name: Compiled(g, name)
+        name: native.Plan(g, name)
         for name in (
             "status-line",
             "field-line",
@@ -75,7 +78,9 @@ def _rules():
 
 
 def _holds(rule: str, octets: bytes) -> bool:
-    return _rules()[rule].recognize(octets).accepted
+    from bcir.frontends.abnf import native
+
+    return native.recognize_reference(_rules()[rule], octets)[0] == native.Status.COMPLETE
 
 
 # RFC 3986's ABNF (§2, §3, Appendix A), transcribed rule for rule into ASCII-only expressions
@@ -418,6 +423,35 @@ def _version(text: bytes) -> tuple[int, int]:
 # --- writing ----------------------------------------------------------------------------------
 
 
+def _given(headers, length: int | None, chunked: bool) -> list:
+    """The fields that a caller gives, their names in lower case. How a body is framed is this side's to say
+    (RFC 9112 §6): a length is given at most once, and only the body's own, `length`; none stands beside a
+    transfer coding (§6.2), and a coding is asked for by `chunked`. Two readers that go by two framings part
+    the stream in two ways. `length` is None where the body is not sent and is not given."""
+    out = []
+    for given in headers:
+        name, value = (
+            given if isinstance(given, (tuple, list)) and len(given) == 2 else (None, None)
+        )
+        if (
+            not isinstance(name, str)
+            or not name.isascii()
+            or not isinstance(value, (bytes, bytearray))
+        ):
+            raise HttpError(400, f"a field is a name in ASCII and octets, not {value_shown(given)}")
+        out.append((name.lower(), bytes(value)))
+    if any(name == "transfer-encoding" for name, _ in out):
+        raise HttpError(400, "a transfer coding this side writes is asked for by `chunked`")
+    lengths = [value for name, value in out if name == "content-length"]
+    if lengths and (
+        chunked
+        or len(lengths) > 1
+        or (lengths[0] != b"%d" % length if length is not None else not lengths[0].isdigit())
+    ):
+        raise HttpError(400, "a length this side would write is not its body's, or not alone")
+    return out
+
+
 def _fields(headers) -> bytes:
     out = b""
     for name, value in headers:
@@ -431,9 +465,13 @@ def _fields(headers) -> bytes:
 def request(
     method: str, target: bytes, headers, body: bytes = b"", *, chunked: bool = False
 ) -> bytes:
-    if request_target_form(method, target) is None or not _holds("method", method.encode("ascii")):
+    if (
+        not method.isascii()
+        or request_target_form(method, target) is None
+        or not _holds("method", method.encode("ascii"))
+    ):
         raise HttpError(400, "a request this side would write is not one")
-    headers = [(n.lower(), v) for n, v in headers]
+    headers = _given(headers, len(body), chunked)
     names = {n for n, _ in headers}
     if chunked:
         headers.append(("transfer-encoding", b"chunked"))
@@ -452,11 +490,15 @@ def response(
     chunked: bool = False,
     head: bool = False,
 ) -> bytes:
-    headers = [(n.lower(), v) for n, v in headers]
     no_body = status < 200 or status in (204, 304)
+    unsent = (head or status == 304) and not body  # the length is what a GET would send
+    headers = _given(headers, None if unsent else len(body), chunked)
+    measured = any(name == "content-length" for name, _ in headers)
+    if measured and (status < 200 or status == 204):
+        raise HttpError(400, f"a response of status {status} has no length (RFC 9110 §8.6)")
     if chunked and not no_body:
         headers.append(("transfer-encoding", b"chunked"))
-    elif not no_body:
+    elif not no_body and not measured:
         headers.append(("content-length", str(len(body)).encode()))
     line = b"HTTP/1.1 %d " % status + reason
     if not _holds("status-line", line):

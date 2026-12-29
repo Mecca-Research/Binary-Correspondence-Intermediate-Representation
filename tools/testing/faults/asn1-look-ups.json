@@ -57,8 +57,8 @@
    "label": "LU-5 a column of a linked object that it does not have",
    "expects": "test_a_field_an_object_leaves_out_has_its_default_there",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                {\n                    name: (obj.row[name], called.get(name), written.get(name))\n                    for name in names\n                    if name in obj.row\n                }\n",
-   "new": "                {\n                    name: (obj.row.get(name), called.get(name), written.get(name))\n                    for name in names\n                }\n"
+   "old": "                {\n                    name: (obj.row[name], *(each.get(name) for each in said))\n                    for name in names\n                    if name in obj.row\n                }\n",
+   "new": "                {\n                    name: (obj.row.get(name), *(each.get(name) for each in said))\n                    for name in names\n                }\n"
   },
   {
    "label": "LU-6 a type under a tag made anew, its alternatives held to have distinct tags again",

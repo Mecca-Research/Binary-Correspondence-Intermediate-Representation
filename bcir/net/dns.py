@@ -13,12 +13,15 @@ expanded for the types RFC 1035 defines that carry one (NS, CNAME, PTR, MX, SOA,
 obsolete MB, MD, MF, MG, MINFO, MR) and SRV (RFC 2782 forbids compression there; senders use it
 anyway, and readers expand it); written, only RFC 1035's are compressed (RFC 3597 §4).
 
-The structural refusals are `DnsError` with one of `CODES`.
+The structural refusals are `DnsError` with one of `CODES`. A writer is held to the same: a message
+that the reader would refuse, or that holds a value of another kind, is refused and not written.
 """
 
 from __future__ import annotations
 
 import dataclasses
+
+from bcir.refusals import Refusal, held, value_shown
 
 CODES = {
     "truncated": "the message ends inside a field",
@@ -56,12 +59,12 @@ LAYOUT = {
 COMPRESSIBLE = {NS, MD, MF, CNAME, SOA, MB, MG, MR, PTR, MINFO, MX}
 
 
-class DnsError(Exception):
+class DnsError(Refusal):
     def __init__(self, code: str, detail: str = "") -> None:
         if code not in CODES:
             raise ValueError(f"unknown DNS refusal {code!r}")
         super().__init__(f"{code}: {detail}")
-        self.code, self.detail = code, detail
+        self.code, self.detail = code, held(detail)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -100,6 +103,8 @@ class Name:
 
 def name(text: str) -> Name:
     """A name from ASCII text (no escapes): 'www.example.com.' or 'www.example.com'."""
+    if not text.isascii():
+        raise DnsError("malformed", f"a name in ASCII is expected, not {text!a}")
     text = text.rstrip(".")
     labels = tuple(t.encode("ascii") for t in text.split(".")) if text else ()
     out = Name(labels)
@@ -108,7 +113,11 @@ def name(text: str) -> Name:
 
 
 def _check(n: Name) -> None:
+    if not isinstance(n, Name) or not isinstance(n.labels, (tuple, list)):
+        raise DnsError("malformed", f"a name is a `Name` of labels, not {value_shown(n)}")
     for label in n.labels:
+        if not isinstance(label, (bytes, bytearray)):
+            raise DnsError("malformed", f"a label is octets, not {value_shown(label)}")
         if not label:
             raise DnsError("malformed", "an empty label inside a name")
         if len(label) > MAX_LABEL:
@@ -273,15 +282,37 @@ def read(message: bytes) -> Message:
         sections.append(records)
     if at != len(message):
         raise DnsError("trailing", f"{len(message) - at} octets after the last record")
-    opts = [r for r in sections[2] if r.rtype == OPT]
-    if len(opts) > 1 or any(r.name.labels for r in opts):
-        raise DnsError("malformed", "an OPT record twice, or not at the root (RFC 6891 §6.1.1)")
-    if any(r.rtype == OPT for r in sections[0] + sections[1]):
-        raise DnsError("malformed", "an OPT record outside the additional section")
+    _hold_opt(*sections)
     return Message(ident, flags, questions, *sections)
 
 
+def _hold_opt(answers: list, authority: list, additional: list) -> None:
+    opts = [r for r in additional if r.rtype == OPT]
+    if len(opts) > 1 or any(r.name.labels for r in opts):
+        raise DnsError("malformed", "an OPT record twice, or not at the root (RFC 6891 §6.1.1)")
+    if any(r.rtype == OPT for section in (answers, authority) for r in section):
+        raise DnsError("malformed", "an OPT record outside the additional section")
+
+
 # --- writing ----------------------------------------------------------------------------------
+
+
+def _number(given, size: int, what: str) -> bytes:
+    if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given < 1 << 8 * size:
+        raise DnsError(
+            "malformed", f"{what} is a number of {size} octets, not {value_shown(given)}"
+        )
+    return given.to_bytes(size, "big")
+
+
+def _section(given, holds: type, what: str) -> list:
+    if not isinstance(given, (list, tuple)) or not all(isinstance(x, holds) for x in given):
+        raise DnsError(
+            "malformed", f"{what} is a list of `{holds.__name__}`, not {value_shown(given)}"
+        )
+    if len(given) > 0xFFFF:
+        raise DnsError("malformed", "a section of more than 65535 entries")
+    return given
 
 
 class _Writer:
@@ -305,20 +336,28 @@ class _Writer:
 
     def record(self, r: Record) -> None:
         self.name(r.name, True)
-        self.out += (
-            r.rtype.to_bytes(2, "big") + r.rclass.to_bytes(2, "big") + r.ttl.to_bytes(4, "big")
-        )
+        self.out += _number(r.rtype, 2, "a type") + _number(r.rclass, 2, "a class")
+        self.out += _number(r.ttl, 4, "a time to live")
         at = len(self.out)
         self.out += b"\x00\x00"
-        layout = LAYOUT.get(r.rtype)
-        if layout is None or r.fields is None:
-            self.out += r.rdata
+        layout, fields = LAYOUT.get(r.rtype), r.fields
+        if layout is None or fields is None:
+            if not isinstance(r.rdata, (bytes, bytearray)):
+                raise DnsError("malformed", f"RDATA is octets, not {value_shown(r.rdata)}")
+            rdata, fields = _rdata(bytes(r.rdata), 0, r.rtype, len(r.rdata))
+        if layout is None:
+            self.out += rdata
+        elif not isinstance(fields, (tuple, list)) or len(fields) != len(layout):
+            raise DnsError(
+                "malformed",
+                f"a type {r.rtype} record has {len(layout)} fields, not {value_shown(fields)}",
+            )
         else:
-            for part, value in zip(layout, r.fields, strict=True):
+            for part, value in zip(layout, fields, strict=True):
                 if part == "n":
                     self.name(value, r.rtype in COMPRESSIBLE)
                 else:
-                    self.out += value.to_bytes(int(part), "big")
+                    self.out += _number(value, int(part), "an RDATA field")
         size = len(self.out) - at - 2
         if size > 0xFFFF:
             raise DnsError("malformed", "RDATA past 65535 octets")
@@ -327,17 +366,21 @@ class _Writer:
 
 def write(message: Message, *, compress: bool = True) -> bytes:
     w = _Writer(compress)
-    w.out += message.ident.to_bytes(2, "big") + message.flags.to_bytes(2, "big")
-    for section in (message.questions, message.answers, message.authority, message.additional):
-        if len(section) > 0xFFFF:
-            raise DnsError("malformed", "a section of more than 65535 entries")
+    w.out += _number(message.ident, 2, "an ID") + _number(message.flags, 2, "the flags")
+    questions = _section(message.questions, Question, "the questions")
+    sections = [
+        _section(getattr(message, what), Record, f"the {what} section")
+        for what in ("answers", "authority", "additional")
+    ]
+    for section in (questions, *sections):
         w.out += len(section).to_bytes(2, "big")
-    for q in message.questions:
+    for q in questions:
         w.name(q.name, True)
-        w.out += q.rtype.to_bytes(2, "big") + q.rclass.to_bytes(2, "big")
-    for section in (message.answers, message.authority, message.additional):
+        w.out += _number(q.rtype, 2, "a type") + _number(q.rclass, 2, "a class")
+    for section in sections:
         for r in section:
             w.record(r)
+    _hold_opt(*sections)
     return bytes(w.out)
 
 

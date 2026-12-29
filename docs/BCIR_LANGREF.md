@@ -1305,7 +1305,8 @@ emission, because a selected encoding becomes a digested artifact.
 `cer` is excluded by profile, not for want of canonicality: CER is X.690's other canonical
 subset of BER (§9), but §9.1 mandates the indefinite-length constructed form, which a frozen,
 digested artifact cannot carry — BCIR's canonical form is DER, and CER input is refused as
-unsupported, never mislabelled non-canonical.
+unsupported, never mislabelled non-canonical. One place writes and reads it: X.692 §18.2 has a set of its
+objects, so a specification of encodings may ask for it (`bcir/asn1/cer.py`, §17.4).
 
 **Two decode tables, never merged.** X.691 §7.2 and X.696 §6.2 deny PER and OER a
 schema-*free* decode permanently — that is a property of the rules, not a missing feature —
@@ -1363,6 +1364,23 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
   none (X.690 §8.23.5), so the canonical rules do not check that a string uses the one sequence
   X.690 §11.4 allows.
 
+**What a rule sees of a constraint, it holds a value to**, when it writes and when it reads. It shapes the
+encodings of the type, so a value outside of it has none: a decoder would refuse what an encoder wrote of it, or
+would read another value.
+
+| Rules | What they see |
+|---|---|
+| PER | the bounds of an INTEGER, sizes and alphabets (X.691 §10.3). BCIR also holds a REAL to its base and its special values there, which X.691 §10.3.14 does not see |
+| OER | the bounds of an INTEGER, and one range of sizes of an OCTET STRING, a BIT STRING and a string of a known-multiplier type (X.696 §8.2); the base and the special values of a REAL |
+| JER | one range of sizes of a BIT STRING (X.697 §7.2.8); the base and the special values of a REAL |
+| XER | the base of a REAL, which its text does not say (X.680 §21.8) |
+| BER, DER, GSER | nothing |
+
+To the rest of a constraint only the checker holds a value (`admit.violations`). A rule that does not see an element
+writes the value as it would without it: OER a list of any number of elements, and DER any value of the unconstrained
+type. The generated C holds more under DER and COER, the bounds and sizes of its types. `test_asn1_seen_constraints.py`
+has values outside of each kind of constraint, and asks every rule of them.
+
 **What a constraint says of a REAL.** X.680 §51.4.2 puts the values of REAL in one order:
 MINUS-INFINITY, the numbers below zero, minus zero, zero, the numbers above it, PLUS-INFINITY and
 NOT-A-NUMBER. A range takes its values from that order. `WITH COMPONENTS` constrains the SEQUENCE of
@@ -1379,7 +1397,7 @@ Two questions are asked of such a constraint, and they have two answers:
 
 - **What an encoding sees** (`constraints.real_seen`). A single number, a range and an extensible
   constraint are not visible, an EXCEPT is ignored, and a union with a part that is not visible is not
-  visible either (X.696 §8.2, X.697 §7.2). Every codec holds a value to that, both ways. OER takes
+  visible either (X.696 §8.2, X.697 §7.2). PER, OER and JER hold a value to that, both ways. OER takes
   from it whether a REAL is a binary32, a binary64 or a length and X.690's contents (X.696 §12), and
   JER whether a base-10 number is a bare JSON number or `{"base10Value": ...}` (X.697 §23.1). PER
   sees no constraint on a REAL (X.691 §10.3.14).
@@ -1403,8 +1421,9 @@ refuse any other:
 
 **What OER sees of a SIZE is one range**, from the shortest length that the constraint leaves to the longest
 (X.696 §8.2.8), and nothing of a SIZE with an extension marker (§8.2.2 g). PER sees a set of sizes, and the
-marker beside it (X.691 §10.3.10). Two things follow from the range:
+marker beside it (X.691 §10.3.10). Three things follow from the range:
 
+- a string whose number of octets, bits or characters is outside of it is neither written nor read;
 - a string has no length determinant where the range is one number (§13.2, §14.1, §27.2);
 - CANONICAL-OER sends a value of named bits in the fewest bits that lie in it (§31.6). With named bits `a`, `b`
   and `c`, the value `{c}` of a type with `SIZE (2 | 5)` is `001` there, `02 05 20`, and PER sends five bits. A
@@ -1563,6 +1582,10 @@ string, UTF-8, and why something else begins at a place. Its header says what it
   characters of an alphabet of one take none either (X.691 §30.5.2), and count with them; in ALIGNED PER each
   takes one bit. What the open types and the strings of the message hold counts with the rest. An open type or a
   string with more than is left stays the octets that came, without the value beside them.
+- An arc of an OBJECT IDENTIFIER or a RELATIVE-OID is at most 2^128 (`values.MAX_SUBIDENTIFIER`), in the notation, on
+  every rule, written and read. X.690 §8.19.2 has no bound. The longest in common use are UUIDs, beneath 2.25 (Rec.
+  ITU-T X.667), of 128 bits.
+- A refusal shows at most 80 characters of a value, a name or a text, in the same words on both front ends.
 - A number that a rule has as text, in XER, JER and GSER, is at most 4,300 decimal digits long
   (`values.MAX_DECIMAL_DIGITS`). The other rules have an INTEGER of any length.
 - A value passes through the references of a recursive type at most 64 times (`schema.MAX_RECURSION`), on every
@@ -2090,12 +2113,42 @@ another matter: it is refused as one that this module does not offer, whether a 
 ### 17.4 X.692 ECN — all three parts
 
 ECN is where an encoding stops being a fixed rule and becomes a **specification with its own
-digest**. All three parts are built: the class/object/object-set model with EDM/ELM and the
-seven built-in BER/PER sets (`ecn.py`); the user-defined half — bit-level encoding spaces,
-justification, `#PAD`, stated transmission order, clause 24's nineteen `#TRANSFORM`s and
-`#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an
-`ENCODING-DEFINITIONS` module (`ecn_syntax.py`), so a specification can be hashed rather
-than assembled in Python.
+digest**. Two rails have it.
+
+**The codec** is made of the text of X.692 (02/2021) clause by clause, and writes and reads values.
+
+- **What is read.** `ecn_notation.py` reads an encoding definition module or the encoding link module, with what
+  Annexes A to C change in X.680, X.681 and X.683, writes the one canonical text of it, and digests that.
+  `ecn_defined.py` has the defined syntax of clauses 20 to 25, `ecn_generated.py` the structures that ASN.1 types and
+  renames clauses generate (§11, §15), and `ecn_spec.link` what every name stands for. Each assignment is checked,
+  used or not.
+- **What is decided once.** `ecn_plan.Planner` follows the application point (§13.2.10) from a type to the object that
+  encodes each place, and makes a graph of operations. What the specification alone decides is decided there, and
+  refused there: a class that no object encodes, handles that are not told apart, a condition that nothing meets.
+- **What is encoded.** The spaces, pointers, paddings, justifications, determinants, handles, orders and reversals of
+  clauses 21 to 23, `#OUTER` (§25), a structure in the place of another (§22.1), the options that an object leaves to
+  the encoder (§17.7), the mappings of values (§17.4, §19; `ecn_mappings.py`), clause 24's nineteen transforms both ways
+  (`ecn_transforms.py`), and the seven built-in sets (§18.2; `ecn_builtin.py`), CER among them. PER's constructors
+  stand around parts that other objects encode. BER, CER and DER do not, for a length goes before all that is in them.
+- **What a value is.** What the rules of text have (§17.2): the value of an open type, and of a string with a contents
+  constraint, is its octets of BER, read by the type that a table or a type constraint tells. Each way in which it is
+  told may have an encoding of its own (§13.2.10.2). A part that a later version added is a `schema.Later` (§17.3) in
+  the sets of PER, DER and CER.
+- **What it costs.** Time in proportion to the encoding, and no size, count or pointer is believed beyond the last bit.
+  What takes no bits is counted for the whole message, and 64 structures stand within one another, as on every rail.
+- **What is refused by name, with its clause:** what no structure of an ASN.1 type, no built-in set and no form of
+  Annex D asks for. The longest list is of BER, CER and DER around a part of another object (§18.2.4), of the options
+  in another form than the defined syntax beside a handle (§17.7.3), of a random order beside a component that is there
+  or not and has no handle (§22.10.4), of a structure in the place of a tag (§22.1.3), and of a checksum in reversed bits.
+
+Where the text leaves something open or says two things, the module that has the choice says which reading it has, in
+the words before its code.
+
+**The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
+user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
+transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
+(`ecn_syntax.py`). It writes and does not read. The packet codecs (`bcir/net/`), the generated C (`cgen_ecn.py`) and R25
+stand on it, and it stays until they stand on the other.
 
 `_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
 built and is refused where a clause forbids the way it was written — which is the useful

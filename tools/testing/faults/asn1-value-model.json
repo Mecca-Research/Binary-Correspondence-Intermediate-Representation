@@ -103,14 +103,14 @@
   {
    "label": "VM-14 a refusal's text fails on a number that Python does not write",
    "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
-   "path": "bcir/asn1/values.py",
+   "path": "bcir/refusals.py",
    "old": "    except ValueError:\n        if isinstance(value, int):\n",
    "new": "    except ZeroDivisionError:\n        if isinstance(value, int):\n"
   },
   {
    "label": "VM-15 a refusal is as long as what it refuses",
    "expects": "test_a_number_of_thousands_of_digits_is_refused_as_any_other",
-   "path": "bcir/asn1/values.py",
+   "path": "bcir/refusals.py",
    "old": "return f\"{value!r:.{most}}\"",
    "new": "return f\"{value!r}\""
   },

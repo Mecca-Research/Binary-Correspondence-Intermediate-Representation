@@ -20,16 +20,6 @@
 
 namespace bcir::asn1_lower {
 
-// The first `width` characters of `repr(text)`: `f"{text!r:.{width}}"`.
-inline S repr_cut(std::string_view text, std::size_t width, Mem *m) {
-  S whole(m);
-  put_repr(whole, text);
-  std::size_t end = 0;
-  for (std::size_t n = 0; n < width && end < whole.size(); ++n) next_cp(whole, end);
-  whole.resize(end);
-  return whole;
-}
-
 // --- decimal magnitudes to octets ----------------------------------------------------------------------------------
 
 inline int low_zeros(std::uint64_t v) {  // the 0 bits below the lowest 1 of a value other than 0
@@ -300,8 +290,7 @@ inline V<DurationPart> duration_parts(std::string_view text, Mem *m) {
 
 // `time_violation`: the one calendar predicate every rail holds a time to.
 inline S time_violation(int universal, std::string_view text, Mem *m) {
-  S shown(m);
-  put_repr(shown, text);
+  S shown = repr_cut(text, 80, m);
   Digits d{text};
   int year = 0, month = 0, day = 0, hours = 0, minutes = 0, seconds = 0;
   auto answer = [&](std::string_view why) { return text_of(m, {shown, why}); };
@@ -348,7 +337,6 @@ inline S time_violation(int universal, std::string_view text, Mem *m) {
         return text_of(m, {"a DURATION of ", big_of(static_cast<long long>(length), m),
                            " characters is longer than this model holds"});
       if (!duration_parts(text, m).empty()) return S(m);
-      shown = repr_cut(text, 80, m);
       return answer(" is not a DURATION (X.680 38.4.4, PnYnMnDTnHnMnS or PnW)");
     }
     default: {

@@ -30,8 +30,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from bcir.refusals import Refusal, read_number
 
-class Csn1Error(ValueError):
+MAX_NUMBER = 1024  # the digits of a number, and
+MAX_DEPTH = 64  # the brackets that stand open at once: bounds of BCIR's own
+
+_DIGITS, _BITS = re.compile("[0-9]+"), re.compile("[01]+")
+_STRING = re.compile(r"(-|[ \t]+)string\b")
+
+
+class Csn1Error(Refusal, ValueError):
     """A description this reader refuses, with where."""
 
     def __init__(self, message: str, at: int = -1):
@@ -205,6 +213,7 @@ class _Reader:
     def __init__(self, text: str):
         self.s = text
         self.i = 0
+        self.depth = 0
 
     # -- characters ---------------------------------------------------------------------------
 
@@ -336,38 +345,48 @@ class _Reader:
         out = []
         while True:
             self.ws()
-            m = re.match(r"[01]+", self.s[self.i :])
+            m = _BITS.match(self.s, self.i)
             if not m:
                 break
-            out.append(m.group(0))
-            self.i += len(m.group(0))
+            out.append(m[0])
+            self.i = m.end()
         if not out:
             raise Csn1Error("'==' takes literal bits", self.i)
         return "".join(out)
 
     def number(self) -> Num:
         self.ws()
-        m = re.match(r"\d+", self.s[self.i :])
+        m = _DIGITS.match(self.s, self.i)
         if not m:
             raise Csn1Error("expected a number", self.i)
-        self.i += len(m.group(0))
-        return Num(int(m.group(0)))
+        self.i = m.end()
+        return Num(read_number(m[0], Csn1Error, most=MAX_NUMBER))
+
+    def within_brackets(self, read):
+        """What `read` reads behind a bracket: at most `MAX_DEPTH` stand open at once."""
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise Csn1Error(f"brackets nested past {MAX_DEPTH}", self.i)
+        try:
+            return read()
+        finally:
+            self.depth -= 1
 
     def primary(self):
         c = self.peek()
         if c == "…":
             raise Csn1Error("an ellipsis stands for omitted text: no description", self.i)
         if c in "01":
-            m = re.match(r"[01]+", self.s[self.i :])
-            self.i += len(m.group(0))
-            return Bits(m.group(0))
+            m = _BITS.match(self.s, self.i)
+            self.i = m.end()
+            return Bits(m[0])
         if c == "{":
             self.take("{")
-            body = self.expr()
+            body = self.within_brackets(self.expr)
             self.expect("}")
             return body
         if c == "<":
-            return self.angle()
+            return self.within_brackets(self.angle)
         w = self.word()
         if w and self.take_word(w):
             if w == "null":
@@ -375,9 +394,9 @@ class _Reader:
             if w == "bit":
                 # TS 24.008 writes "bit-string(n)" and "bit string(n)" for "bit (n)"; with no
                 # exponent the string is "bit**" (B.1.3's < bit string >)
-                m = re.match(r"(-|[ \t]+)string\b", self.s[self.i :])
+                m = _STRING.match(self.s, self.i)
                 if m:
-                    self.i += len(m.group(0))
+                    self.i = m.end()
                     if self.peek() != "(":
                         return Repeat(AnyBit(), None)
                 return AnyBit()
@@ -459,7 +478,7 @@ class _Reader:
             return self.number()
         if c == "(":
             self.take("(")
-            node = self.arith()
+            node = self.within_brackets(self.arith)
             self.expect(")")
             return node
         if self.take_word("val"):
@@ -467,12 +486,19 @@ class _Reader:
             self.expect("(")
             name = self.raw_until(")")
             self.i += 1
-            m = re.fullmatch(r"\s*(.*?\S)\s+([-+])\s*(\d+)\s*", name)
+            name = " ".join(name.split())
+            if not name:
+                raise Csn1Error("val() without the name of a label", at)
+            m = re.fullmatch(r"(.+) ([-+]) ?([0-9]+)", name)
             if m:  # TS 44.060 writes "val(N_3G + 1)" for "val(N_3G) + 1", eight times alike
-                return BinOp(m.group(2), Val(" ".join(m.group(1).split())), Num(int(m.group(3))))
-            if re.search(r"\s[-+*/]\s|\s[-+*/]\d|^\s*\d+\s*$", name):
-                raise Csn1Error(f"val() of an expression, not a name: val({name.strip()})", at)
-            return Val(" ".join(name.split()))
+                return BinOp(
+                    m.group(2),
+                    Val(m.group(1)),
+                    Num(read_number(m.group(3), Csn1Error, most=MAX_NUMBER)),
+                )
+            if re.search(r" [-+*/] | [-+*/][0-9]|^[0-9]+$", name):
+                raise Csn1Error(f"val() of an expression, not a name: val({name})", at)
+            return Val(name)
         m = _WORD.match(self.s, self.i)
         if m:
             raise Csn1Error(

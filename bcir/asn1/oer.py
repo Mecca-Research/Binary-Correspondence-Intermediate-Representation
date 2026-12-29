@@ -43,6 +43,7 @@ from .constraints import (
     ieee_width,
     real_spelling_held,
     real_violation_of,
+    size_violation,
 )
 from .oer_time import OER_TIMES
 from .pdv import external_violation
@@ -81,12 +82,12 @@ from .schema import (
     require_components,
     require_items,
     resolve,
+    settled_bits,
+    split_root,
     string_octets,
     tags_named,
     through,
     unknown_components,
-    settled_bits,
-    split_root,
 )
 from .tags import MAX_TAG_NUMBER, Asn1Error, Tag, TagClass, Universal, tag_groups
 from .values import (
@@ -96,9 +97,9 @@ from .values import (
     padding_set,
     set_of_key,
     set_of_order_break,
-    value_shown,
     time_violation,
     trimmed_bits,
+    value_shown,
     widened_bits,
 )
 
@@ -349,6 +350,14 @@ def _fixed_size(kind) -> int | None:
     return None
 
 
+def _size_held(kind, count: int, what: str, clause: str, offset: int = -1) -> None:
+    """A string of `count` octets, bits or characters is held to its effective size constraint (§8.2.8) by the
+    encoder and by the decoder, as an INTEGER is to its bounds: what no encoder writes no decoder reads."""
+    problem = size_violation(kind.constraint, count, what)
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem} (X.696 {clause})", offset)
+
+
 def _string_octets(universal: int, value: str) -> bytes:
     """§27.4 — the octets that encode a character string value of this type."""
     from .values import encode_string
@@ -408,13 +417,8 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     if universal == Universal.OCTET_STRING:  # §14
         if not isinstance(value, (bytes, bytearray)):
             raise Asn1Error(f"{kind.name}: expected bytes, got {type(value).__name__}")
-        fixed = _fixed_size(kind)
-        if fixed is not None:  # §14.1: no length determinant
-            if len(value) != fixed:
-                raise Asn1Error(
-                    f"{kind.name}: SIZE ({fixed}) requires exactly {fixed} octets, got "
-                    f"{len(value)} (X.696 14.1)"
-                )
+        _size_held(kind, len(value), "octets", "14")
+        if _fixed_size(kind) is not None:  # §14.1: no length determinant
             return bytes(value)
         return encode_length(len(value)) + bytes(value)  # §14.2
 
@@ -429,15 +433,11 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
         # §27.2 drops the length determinant only for a KNOWN-MULTIPLIER type whose
         # effective size constraint is a single value: only then does the character count
         # fix the octet count. UTF8String never qualifies (§27.1) -- a character costs
-        # 1..4 octets there, so its length is never implied.
-        if universal in _KNOWN_MULTIPLIER and _fixed_size(kind) is not None:
-            fixed = _fixed_size(kind)
-            if len(value) != fixed:
-                raise Asn1Error(
-                    f"{kind.name}: SIZE ({fixed}) requires exactly {fixed} characters, "
-                    f"got {len(value)} (X.696 27.2)"
-                )
-            return octets
+        # 1..4 octets there, so its length is never implied, and OER does not see its SIZE (§8.2.2 h).
+        if universal in _KNOWN_MULTIPLIER:
+            _size_held(kind, len(value), "characters", "27")
+            if _fixed_size(kind) is not None:
+                return octets
         return encode_length(len(octets)) + octets  # §27.3
 
     if universal == Universal.BIT_STRING:  # §13
@@ -502,14 +502,9 @@ def _encode_bitstring(kind: Primitive, value) -> bytes:
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.696 13.2.2, 13.3.3)")
     value = _sent_bits(kind, settled_bits(kind, value))  # X.680 22.7
+    _size_held(kind, value.bit_length, "bits", "13")
     octets = bytes(value.octets)
-    fixed = _fixed_size(kind)
-    if fixed is not None:
-        if value.bit_length != fixed:
-            raise Asn1Error(
-                f"{kind.name}: SIZE ({fixed}) requires exactly {fixed} bits, got "
-                f"{value.bit_length} (X.696 13.2)"
-            )
+    if _fixed_size(kind) is not None:
         return octets
     return encode_length(len(octets) + 1) + bytes([value.unused]) + octets
 
@@ -531,7 +526,7 @@ def _encode_time(kind: Primitive, value, rules: OerRules) -> bytes:
         try:
             octets = value.encode("ascii")
         except UnicodeEncodeError:
-            raise Asn1Error(f"{kind.name}: {value!r} is not ASCII") from None
+            raise Asn1Error(f"{kind.name}: {value!r:.80} is not ASCII") from None
         (decode_utctime if utc else decode_generalizedtime)(octets)  # X.680 syntax
     return encode_length(len(octets)) + octets
 
@@ -603,6 +598,7 @@ def _decode_primitive(
         end = cursor + length
         if end > len(data):
             raise Asn1Error("truncated OCTET STRING", offset)
+        _size_held(kind, length, "octets", "14", offset)
         return data[cursor:end], end
 
     if universal in CONTENTS_CODECS:  # §21 to §24
@@ -632,7 +628,10 @@ def _decode_primitive(
         end = cursor + length
         if end > len(data):
             raise Asn1Error(f"truncated {kind.name}", offset)
-        return decode_string(Tlv(Tag(TagClass.UNIVERSAL, universal), data[cursor:end])), end
+        text = decode_string(Tlv(Tag(TagClass.UNIVERSAL, universal), data[cursor:end]))
+        if universal in _KNOWN_MULTIPLIER:
+            _size_held(kind, len(text), "characters", "27", offset)
+        return text, end
 
     if universal == Universal.BIT_STRING:  # §13
         return _decode_bitstring(kind, data, offset, rules)
@@ -724,13 +723,7 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
     value = BitString(bytes(body), unused)
     if padding_set(value):
         raise Asn1Error("an unused bit of a BIT STRING is set (X.696 13.3.3)", offset)
-    low, high = effective_size_constraint(getattr(kind, "constraint", None))
-    if (low is not None and value.bit_length < low) or (
-        high is not None and value.bit_length > high
-    ):
-        raise Asn1Error(
-            f"{kind.name}: {value.bit_length} bits is outside its SIZE (X.696 13.3)", offset
-        )
+    _size_held(kind, value.bit_length, "bits", "13", offset)
     if rules is OerRules.CANONICAL and _sent_bits(kind, value) != value:
         raise Asn1Error(
             f"{kind.name}: {value.bit_length} bits, and CANONICAL-OER carries the value of a BIT STRING with a "
@@ -792,7 +785,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     root, additions = split_root(kind)
     unknown = unknown_components(flat_components(root + additions), value)
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+        raise Asn1Error(f"{kind.name}: unknown component(s) {value_shown(unknown)}")
     rule = _CARRIERS[rules]
     value = comparable(kind, value, rule)
     violation = additions_violation(kind, value)
@@ -998,7 +991,7 @@ def _alternative(kind: Choice, name: str) -> Component:
     for alt in kind.alternatives:
         if alt.name == name:
             return alt
-    raise Asn1Error(f"{kind.name}: {name!r} is not an alternative")
+    raise Asn1Error(f"{kind.name}: {value_shown(name)} is not an alternative")
 
 
 def _decode_choice(kind: Choice, data: bytes, offset: int, rules: OerRules):

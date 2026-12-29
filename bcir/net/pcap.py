@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 
 from bcir.net import packets
+from bcir.refusals import Refusal
 
 MAX_RECORD = 1 << 18
 LINK_NULL, LINK_ETHERNET, LINK_RAW, LINK_LOOP = 0, 1, 101, 108
@@ -19,7 +20,7 @@ LINK_SLL, LINK_SLL2, LINK_IPV4, LINK_IPV6 = 113, 276, 228, 229
 RAW_ALIASES = {12, 14}
 
 
-class CaptureError(Exception):
+class CaptureError(Refusal):
     pass
 
 

@@ -119,8 +119,8 @@
    "label": "JR-14 a member written twice in one object, the last kept",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/jer.py",
-   "old": "    if len(named) != len(members):\n        names = ",
-   "new": "    if False:\n        names = "
+   "old": "    if len(named) != len(members):\n        seen",
+   "new": "    if False:\n        seen"
   },
   {
    "label": "JR-15 an encoder silent on a component name that the type has not",
@@ -966,14 +966,14 @@
    "label": "JR-135 the refusal of an enumeration's number with all of its digits",
    "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
    "path": "bcir/asn1/jer.py",
-   "old": "        f\"{kind.name}: {integer_text(value)} names no enumeration item",
+   "old": "        f\"{kind.name}: {value_shown(value)} names no enumeration item",
    "new": "        f\"{kind.name}: {value} names no enumeration item"
   },
   {
    "label": "JR-136 GSER's refusal of an enumeration's number with all of its digits",
    "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
    "path": "bcir/asn1/gser.py",
-   "old": "f\"{integer_text(number)} is no value of the enumeration\"",
+   "old": "f\"{value_shown(number)} is no value of the enumeration\"",
    "new": "f\"{number} is no value of the enumeration\""
   },
   {
@@ -998,49 +998,63 @@
    "new": "    runs = EVERY if constraint is None else size_ranges(constraint, additions=False)\n"
   },
   {
-   "label": "JR-140 the identifier that a TEXT renames written as an item of a later version (22.2)",
+   "label": "JR-140 bits outside of their SIZE written (24.1)",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
+   "path": "bcir/asn1/jer.py",
+   "old": "    _hold_size(kind, value.bit_length)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-141 bits outside of their SIZE read (24.1)",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/jer.py",
+   "old": "        _hold_size(kind, bits)\n",
+   "new": ""
+  },
+  {
+   "label": "JR-142 the identifier that a TEXT renames written as an item of a later version (22.2)",
    "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
    "path": "bcir/asn1/jer.py",
    "old": "            ours = {_item_text(opts, kind, name) for name, _number in kind.enum_items()}\n",
    "new": "            ours = {name for name, _number in kind.enum_items()}\n"
   },
   {
-   "label": "JR-141 the name that a NAME gives to an alternative written as a later one's (31.3)",
+   "label": "JR-143 the name that a NAME gives to an alternative written as a later one's (31.3)",
    "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
    "path": "bcir/asn1/jer.py",
    "old": "        ours = [] if unwrapped else [_member_name(opts, alt) for alt in _flatten(kind.alternatives)]\n",
    "new": "        ours = [] if unwrapped else [alt.name for alt in _flatten(kind.alternatives)]\n"
   },
   {
-   "label": "JR-142 an object of a later version read as the one alternative here that is an object (31.2)",
+   "label": "JR-144 an object of a later version read as the one alternative here that is an object (31.2)",
    "expects": "test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
    "path": "bcir/asn1/jer.py",
    "old": "        len(alternatives) > 1 or (kind.extensible and all(map(_told_by_names, alternatives)))\n",
    "new": "        len(alternatives) > 1\n"
   },
   {
-   "label": "JR-143 an object that no names tell looked at for them (19.2.3)",
+   "label": "JR-145 an object that no names tell looked at for them (19.2.3)",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/jer.py",
    "old": "        len(alternatives) > 1 or (kind.extensible and all(map(_told_by_names, alternatives)))\n",
    "new": "        len(alternatives) > 1 or kind.extensible\n"
   },
   {
-   "label": "JR-144 a value of an alternative of an UNWRAPPED choice written as one of a later version (31.2)",
+   "label": "JR-146 a value of an alternative of an UNWRAPPED choice written as one of a later version (31.2)",
    "expects": "test_a_value_that_is_none_of_the_type_is_refused_in_each_form_that_the_type_has",
    "path": "bcir/asn1/jer.py",
    "old": "    elif later.key is None and (alt := _alternative_of(node, kind, opts)) is not None:\n",
    "new": "    elif False:\n"
   },
   {
-   "label": "JR-145 what a later version added to an UNWRAPPED choice told by a name (31.2)",
+   "label": "JR-147 what a later version added to an UNWRAPPED choice told by a name (31.2)",
    "expects": "test_a_later_versions_text_is_read_and_what_this_version_knows_of_it_is_held",
    "path": "bcir/asn1/jer.py",
    "old": "        hold_later(kind, later, opts.syntax, type(None) if unwrapped else str, ours)\n",
    "new": "        hold_later(kind, later, opts.syntax, str, ours)\n"
   },
   {
-   "label": "JR-146 a value of no alternative of an UNWRAPPED choice taken where no version adds to it (31.2)",
+   "label": "JR-148 a value of no alternative of an UNWRAPPED choice taken where no version adds to it (31.2)",
    "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
    "path": "bcir/asn1/jer.py",
    "old": "    if kind.extensible:\n        return Later(opts.syntax, None), ",

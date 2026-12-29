@@ -18,9 +18,12 @@ are never taken for compatibility (`registry.compatible` decides that).
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from dataclasses import dataclass, field
+
+from bcir.refusals import Refusal, value_shown
 
 MAX_DEPTH = 64
 MAX_SIZE = (1 << 31) - 1
@@ -29,7 +32,7 @@ TYPE_NAME = re.compile(r"[A-Z](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*")
 MEMBER_NAME = re.compile(r"[a-z](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*")
 
 
-class ContractError(ValueError):
+class ContractError(Refusal, ValueError):
     """A contract or a value refused, with the path to what was refused."""
 
 
@@ -60,6 +63,14 @@ class Text:
 class Enum:
     items: tuple  # (name, number), in declaration order
 
+    @functools.cached_property
+    def numbers(self) -> dict:
+        return dict(self.items)
+
+    @functools.cached_property
+    def names(self) -> dict:
+        return {number: name for name, number in self.items}
+
 
 @dataclass(frozen=True)
 class List:
@@ -84,6 +95,14 @@ class Record:
 @dataclass(frozen=True)
 class Choice:
     alternatives: tuple  # Fields; `optional` is False for every one
+
+    @functools.cached_property
+    def _by_name(self) -> dict:
+        return {f.name: f for f in self.alternatives}
+
+    def named(self, name) -> Field | None:
+        """The alternative of this name, None where there is none."""
+        return self._by_name.get(name) if isinstance(name, str) else None
 
 
 @dataclass(frozen=True)
@@ -210,15 +229,39 @@ def _validate_type(c: Contract, t, path: str) -> None:
 def _finite_types(c: Contract) -> set:
     """The types with a finite value, as a least fixed point: a type contained in itself through
     required members alone has none; containment through an optional field, a choice with another
-    way out or a list that may be empty is finite. No recursion over reference chains."""
+    way out or a list that may be empty is finite. No recursion over reference chains, and each part
+    of a type is looked at once, in whichever order the types stand."""
     finite: set = set()
-    changed = True
-    while changed:
-        changed = False
-        for name, t in c.types.items():
-            if name not in finite and _finite(t, finite):
-                finite.add(name)
-                changed = True
+    waiting: dict = {}  # by the name of a type, what waits for it to be finite
+    found: list = []  # what has one part less to wait for
+    for name, t in c.types.items():
+        stack = [(t, [1, None, name])]  # how many parts it waits for, what holds it, its name
+        while stack:
+            t, holder = stack.pop()
+            if isinstance(t, Ref):
+                waiting.setdefault(t.name, []).append(holder)
+                continue
+            parts, need = [], 0
+            if isinstance(t, Record):
+                parts = [f.type for f in t.fields if not f.optional]
+                need = len(parts)
+            elif isinstance(t, Choice):
+                parts, need = [f.type for f in t.alternatives], 1
+            elif isinstance(t, List) and t.min:
+                parts, need = [t.item], 1
+            if need:
+                holder = [need, holder, None]
+                stack.extend((part, holder) for part in parts)
+            else:
+                found.append(holder)
+    while found:
+        part = found.pop()
+        part[0] -= 1
+        if part[0] == 0 and part[1] is not None:
+            found.append(part[1])
+        elif part[0] == 0:
+            finite.add(part[2])
+            found.extend(waiting.pop(part[2], ()))
     return finite
 
 
@@ -244,10 +287,12 @@ def check(c: Contract, t, value, path: str = "$") -> None:
         t = c.resolve(t)
         if isinstance(t, Int):
             if not isinstance(v, int) or isinstance(v, bool) or not t.lo <= v <= t.hi:
-                raise ContractError(f"{path}: {v!r} is not an integer in {t.lo}..{t.hi}")
+                raise ContractError(
+                    f"{path}: {value_shown(v)} is not an integer in {value_shown(t.lo)}..{value_shown(t.hi)}"
+                )
         elif isinstance(t, Bool):
             if not isinstance(v, bool):
-                raise ContractError(f"{path}: {v!r} is not a boolean")
+                raise ContractError(f"{path}: {value_shown(v)} is not a boolean")
         elif isinstance(t, Bytes):
             if not isinstance(v, bytes) or not t.min <= len(v) <= t.max:
                 raise ContractError(f"{path}: not bytes of {t.min}..{t.max} octets")
@@ -257,8 +302,8 @@ def check(c: Contract, t, value, path: str = "$") -> None:
             if any(0xD800 <= ord(ch) <= 0xDFFF for ch in v):
                 raise ContractError(f"{path}: text holding a surrogate is no Unicode scalar value")
         elif isinstance(t, Enum):
-            if not any(v == n for n, _ in t.items):
-                raise ContractError(f"{path}: {v!r} is no item of the enumeration")
+            if not isinstance(v, str) or v not in t.numbers:
+                raise ContractError(f"{path}: {value_shown(v)} is no item of the enumeration")
         elif isinstance(t, List):
             if not isinstance(v, list) or not t.min <= len(v) <= t.max:
                 raise ContractError(f"{path}: not a list of {t.min}..{t.max} items")
@@ -269,7 +314,7 @@ def check(c: Contract, t, value, path: str = "$") -> None:
             names = {f.name for f in t.fields}
             extra = [k for k in v if k not in names]
             if extra:
-                raise ContractError(f"{path}: {extra[0]!r} is no field of the record")
+                raise ContractError(f"{path}: {value_shown(extra[0])} is no field of the record")
             for f in t.fields:
                 if f.name in v:
                     stack.append((f.type, v[f.name], f"{path}.{f.name}", depth + 1))
@@ -278,9 +323,9 @@ def check(c: Contract, t, value, path: str = "$") -> None:
         elif isinstance(t, Choice):
             if not (isinstance(v, tuple) and len(v) == 2):
                 raise ContractError(f"{path}: a choice is (alternative, value)")
-            alt = next((f for f in t.alternatives if f.name == v[0]), None)
+            alt = t.named(v[0])
             if alt is None:
-                raise ContractError(f"{path}: {v[0]!r} is no alternative of the choice")
+                raise ContractError(f"{path}: {value_shown(v[0])} is no alternative of the choice")
             stack.append((alt.type, v[1], f"{path}.{alt.name}", depth + 1))
 
 

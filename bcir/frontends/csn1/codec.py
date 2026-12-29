@@ -35,6 +35,7 @@ the bits A spans; "{ ... } //" may be cut by the end of the message, bits '0' as
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 from .notation import (
@@ -530,6 +531,23 @@ class _Frame:
 # --- the codec -----------------------------------------------------------------------------------
 
 
+def _one_message(entry):
+    """An entry of the codec, which reads or writes one message. A definition that stands within itself, as a list is often
+    written, takes stack for each time, and a message can have it as often as it has bits: past the stack that there is
+    (some 150 times), it is refused by name."""
+
+    @functools.wraps(entry)
+    def run(self, name, *args, **kw):
+        try:
+            return entry(self, name, *args, **kw)
+        except RecursionError:
+            raise Csn1Error(
+                f"over the bound of nesting: < {name} > has definitions within definitions, too deep to follow"
+            ) from None
+
+    return run
+
+
 class Codec:
     """Decode and encode over a `Grammar`."""
 
@@ -557,6 +575,7 @@ class Codec:
 
     # -- decoding ---------------------------------------------------------------------------
 
+    @_one_message
     def decode(
         self, name: str, bits: str, scope: int | None = None, offset: int = 0
     ) -> list[Entry]:
@@ -748,6 +767,7 @@ class Codec:
 
     # -- encoding ---------------------------------------------------------------------------
 
+    @_one_message
     def encode(
         self,
         name: str,
@@ -1182,6 +1202,8 @@ def _sample_node(
         s = _Sample(self, rng, length)
         try:
             ok = s.run(body, home)
+        except RecursionError:
+            continue
         except Csn1Error as exc:
             if "bound" in str(exc):
                 continue

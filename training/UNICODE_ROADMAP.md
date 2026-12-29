@@ -27,7 +27,8 @@
 > [UC-9 Thaana](tools/slm/UC9_THAANA.md) adds 50 scalars and tests all 429 letter and sign pairs.
 > [UC-9 NKo](tools/slm/UC9_NKO.md) adds 62 scalars and tests 330 letter and sign pairs.
 > [UC-9 Devanagari](tools/slm/UC9_DEVANAGARI.md) adds 170 scalars and tests 2,809 conjuncts.
-> Next is **UC-9 Bengali**. Keep all eleven controls frozen. Rebind verifiers,
+> [UC-9 Bengali](tools/slm/UC9_BENGALI.md) adds 96 scalars and tests 1,369 conjuncts.
+> Next is **UC-9 Gurmukhi**. Keep all twelve controls frozen. Rebind verifiers,
 > record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
@@ -976,9 +977,14 @@ bring the catalog to 5,435 records. The 132,889-byte manifest contains
 [The study](tools/slm/UC9_DEVANAGARI.md) checks composition exclusions,
 nukta order, conjuncts and citations across eleven generations.
 
-**Next is UC-9 Bengali.** Check nukta exclusions, two-part vowel signs,
-virama conjuncts and logical byte spans. The two tables have 2,757
-record slots and 329,107 bytes left. Continue with the remaining
+**Bengali complete.** The [Bengali profile](UNICODE_LANGREF.md#1410-uc-9-bengali)
+reaches 5,531 rows. The manifest takes 134,792 bytes and records 4,189
+of 13,224 joint cells. The DER tables use 730,503 bytes. [The study](tools/slm/UC9_BENGALI.md)
+checks two-part vowels, conjuncts, nukta and source bytes across twelve profiles.
+
+**Next is UC-9 Gurmukhi.** Check nukta exclusions, addak, vowel signs,
+virama boundaries and original byte spans. The two tables have 2,661
+record slots and 318,073 bytes left. Continue with the remaining
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross

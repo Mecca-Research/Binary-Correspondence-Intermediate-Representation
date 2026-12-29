@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from bcir.gen import cemit, gir, lexer
 from bcir.gen import regex as X
+from bcir.gen.lexer import Status
 
 from . import grammar as G
 from . import recognize as RC
@@ -196,8 +197,6 @@ class Plan:
 def recognize_reference(plan: Plan, data: bytes, cuts=()) -> tuple:
     """(status, offset, reason) by the plan over BCIR-GEN's Python scanner, fed in windows split at
     `cuts`: ABNF-3's verdict less the count (COMPLETE for every accepted input)."""
-    from bcir.gen.lexer import Status
-
     if not data:
         return (Status.COMPLETE, 0, "") if plan.nullable else (Status.SYNTAX, 0, "truncated")
     s = lexer.Scanner(plan.tables)

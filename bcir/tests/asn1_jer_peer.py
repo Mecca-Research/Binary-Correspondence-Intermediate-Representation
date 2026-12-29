@@ -472,6 +472,12 @@ class Peer:
             node,
             "as many octets as bits (24.2.1)",
         )
+        least, _, most = node.terms["size"].partition("..")
+        _refuse_unless(
+            not most or int(least) <= length and (most == "MAX" or length <= int(most)),
+            node,
+            "a number of bits that the size constraint has (7.2.8)",
+        )
         bits = BitString(octets, -length % 8)
         _refuse_unless(
             not octets or not octets[-1] & (1 << bits.unused) - 1,

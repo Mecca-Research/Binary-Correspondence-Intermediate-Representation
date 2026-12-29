@@ -203,6 +203,44 @@ def test_a_size_is_aimed_at_wherever_it_lies():
         assert min(sizes) == 200 and max(sizes) <= 300 and len(sizes) > 1, (written, sizes)
 
 
+def test_what_except_leaves_is_made_and_not_waited_for():
+    """X.680 50.5: a value of what stands before EXCEPT, in each place where the generator reads a constraint."""
+    many = "WITH COMPONENTS { a (%d) }"
+    for text, of, wanted in (
+        ("OCTET STRING (SIZE ((3 | 400) EXCEPT 7))", len, {3, 400}),
+        ("BIT STRING ((SIZE (3 | 400)) EXCEPT SIZE (7))", lambda bits: bits.bit_length, {3, 400}),
+        ("SEQUENCE ((SIZE (300 | 400)) EXCEPT SIZE (3)) OF NULL", len, {300, 400}),
+        ('IA5String ((FROM ("x".."z")) EXCEPT "y")', set, {"x", "y", "z"}),
+        ('IA5String (FROM (("x".."z") EXCEPT "y"))', set, {"x", "z"}),
+        ("INTEGER ((-70000 | 99999) EXCEPT 5)", None, {-70000, 99999}),
+        ("REAL ((0.3 | 1.7) EXCEPT 5)", None, {Decimal("0.3"), Decimal("1.7")}),
+        (
+            f"SEQUENCE {{ a INTEGER }} (({many % 12345} | {many % 54321}) EXCEPT {many % 3})",
+            lambda value: value["a"],
+            {12345, 54321},
+        ),
+    ):
+        kind, seen = _type("T ::= " + text), set()
+        for seed in range(40):
+            value = random_value(kind, seed)
+            assert not violations(kind, value), (text, value)
+            one = value if of is None else of(value)
+            seen |= one if isinstance(one, set) else {one}
+        assert seen == wanted, (text, seen)
+
+
+def test_the_checker_names_what_it_does_not_evaluate_on_either_side_of_except():
+    for text, value, named in (
+        ('IA5String ("ab" EXCEPT PATTERN "a+")', "ab", 'PATTERN "a+"'),
+        ('IA5String ((PATTERN "b+") EXCEPT "ab")', "b", 'PATTERN "b+"'),
+        ('IA5String ((PATTERN "b+") EXCEPT PATTERN "a+")', "b", 'PATTERN "b+"'),
+        ('IA5String (ALL EXCEPT PATTERN "a+")', "b", 'PATTERN "a+"'),
+    ):
+        (told,) = violations(_type("T ::= " + text), value)
+        assert told.endswith(f" turns on {named}, which this checker does not evaluate"), told
+    assert not violations(_type('T ::= IA5String (ALL EXCEPT ("ab" ^ PATTERN "a+"))'), "b")
+
+
 def test_the_checker_refuses_each_way_a_value_leaves_its_type():
     """Every way out, one witness each, so a checker that stopped looking at one of them fails
     here rather than admitting the values a broken generator makes."""

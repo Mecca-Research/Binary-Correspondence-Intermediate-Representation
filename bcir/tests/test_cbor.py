@@ -9,8 +9,11 @@
   value: a longer head, an indefinite length, a wider float, an unsorted map, a duplicate key,
   a bignum that fits 64 bits -- and the strict decoder reads each to the same value (Class A:
   both halves).
-* **Declared policies** -- duplicate keys refused, last or first wins as declared; validity of
-  the tags §3.4 defines; depth and item bounds.
+* **Declared policies** -- duplicate keys refused, last or first wins as declared, where two keys are
+  one that §5.6.1 has equal; what the tags §3.4 defines may hold, on reading and on writing alike;
+  depth and item bounds.
+* **Items one behind another** (RFC 8742), and the diagnostic notation, whose reader ends in a value or
+  a refusal by name too.
 
 `tools/testing/faults/cbor.json` breaks each of these.
 """
@@ -188,7 +191,6 @@ def test_one_spelling_the_deterministic_profile_refuses_every_second_spelling():
     for hexed in ("9f01ff", "fa3fc00000", "a2616201616101", "c2420100"):
         B.decode(bytes.fromhex(hexed))
         _refused(lambda h=hexed: B.decode(bytes.fromhex(h), B.DETERMINISTIC))
-    _refused(lambda: B.encode(B.CborMap(((1, 2), (1, 3))), deterministic=True), "duplicate key")
 
 
 def _canon(item):
@@ -210,6 +212,208 @@ def test_duplicate_key_policies_are_declared():
     _refused(lambda: B.decode(raw), "duplicate map key")
     assert B.decode(raw, B.Policy(duplicates="last")) == B.CborMap((("a", 2),))
     assert B.decode(raw, B.Policy(duplicates="first")) == B.CborMap((("a", 1),))
+
+
+_EQUAL_KEYS = (  # the octets of two keys that §5.6.1 has equal, and that this reader's values have
+    ("01", "1801"),
+    ("20", "3900" + "00"),
+    ("01", "c24101"),  # the bignum of the integer's value
+    ("c249010000000000000000", "c24a00010000000000000000"),
+    ("6161", "7f6161ff"),
+    ("426162", "5f41614162ff"),
+    ("820102", "9f0102ff"),
+    ("80", "9fff"),
+    ("a201020304", "a203040102"),
+    ("a201020304", "bf03040102ff"),
+    ("81a201020304", "81a203040102"),
+    ("a1a20102030400", "a1a20304010200"),
+    ("f90000", "f98000"),  # 0.0 and -0.0
+    ("f93e00", "fa3fc00000"),
+    ("f97e00", "fa7fc00001"),  # a NaN is a NaN here
+    ("d903e801", "da000003e801"),
+    ("f4", "f4"),
+)
+_OTHER_KEYS = (  # and of two that are not
+    ("01", "f93c00"),
+    ("01", "f5"),
+    ("00", "f4"),
+    ("01", "20"),
+    ("02", "e2"),
+    ("f6", "f7"),
+    ("6161", "4161"),
+    ("01", "8101"),
+    ("80", "a0"),
+    ("820102", "820201"),
+    ("8101", "82010" + "1"),
+    ("a10102", "a10201"),
+    ("a10102", "820102"),
+    ("d903e801", "01"),
+    ("d903e801", "d903e901"),
+    ("f93e00", "f9be00"),
+)
+
+
+def test_two_keys_are_one_where_the_data_model_has_them_equal():
+    for rows, equal in ((_EQUAL_KEYS, True), (_OTHER_KEYS, False)):
+        for one, other in rows:
+            a, b = (B.decode(bytes.fromhex(x)) for x in (one, other))
+            assert (B.identity(a) == B.identity(b)) is equal, (one, other)
+            read = bytes.fromhex(f"a2{one}00{other}01")
+            pairs = B.CborMap(((a, 0), (b, 1)))
+            if not equal:
+                assert len(B.decode(read).pairs) == 2 and _same(B.decode(B.encode(pairs)), pairs)
+                continue
+            _refused(lambda r=read: B.decode(r), "duplicate map key")
+            for deterministic in (False, True):
+                _refused(
+                    lambda p=pairs, d=deterministic: B.encode(p, deterministic=d), "two equal keys"
+                )
+            for wins, value in (("first", 0), ("last", 1)):
+                ((_, v),) = B.decode(read, B.Policy(duplicates=wins)).pairs
+                assert v == value, (one, other, wins)
+    try:
+        B.Policy(duplicates="Last")
+    except ValueError as exc:
+        assert "refused, first or last" in str(exc)
+    else:
+        raise AssertionError("a policy that nobody defines was taken")
+
+
+def test_a_key_within_keys_is_gone_through_once():
+    asked = 0
+    identity = B.identity
+
+    def counted(item, known=None):
+        nonlocal asked
+        asked += 1
+        return identity(item, known)
+
+    deep = b"\xa1\x81" * 100 + b"\x99\x27\x10" + b"\x01" * 10_000 + b"\x00" * 100
+    B.identity = counted
+    try:
+        for work in (lambda: B.decode(deep), lambda x=B.decode(deep): B.encode(x)):
+            asked = 0
+            work()
+            assert asked < 11_000, asked
+    finally:
+        B.identity = identity
+
+
+_TAGS = (  # (tags, what they hold, what they do not)
+    ((0, 32, 33, 34, 35, 36), ("", "x"), (0, b"x", None, ["x"])),
+    ((1,), (0, -1, (1 << 64) - 1, 1.5, math.inf), ("x", None, True, 1 << 64, [1], B.Tag(1000, 1))),
+    ((2, 3), (), (1, "x", [b"x"], None)),
+    (
+        (4, 5),
+        ([-2, 27315], [0, 1 << 70], [-(1 << 64), -(1 << 70)]),
+        ([1], [1, 2, 3], [1.0, 2], [1, 2.0], [1, "x"], [1 << 64, 1], [True, 1], [1, True], "x", 1),
+    ),
+    ((24,), (b"", b"\x01"), ("x", 1, [b"\x01"])),
+    ((21, 22, 23, 37, 1000), (1, "x", b"x", [b"x"], None), ()),
+)
+
+
+def test_a_tag_holds_what_its_definition_says_on_both_sides():
+    other = B.Policy(tags=False)
+    for numbers, good, bad in _TAGS:
+        for n in numbers:
+            for x in good:
+                assert _same(B.decode(B.encode(B.Tag(n, x))), B.Tag(n, x)), (n, x)
+            for x in bad:
+                raw = B._head(6, n) + B.encode(x)
+                for act in (lambda r=raw: B.decode(r), lambda t=B.Tag(n, x): B.encode(t)):
+                    _refused(act, f"tag {n} ")
+                assert isinstance(B.decode(raw, other), B.Tag)
+    # an integer that is written as a bignum is one of neither major type 0 nor 1
+    for hexed in ("c1c24101", "c482c2410101", "c49802c2410101", "c59fc2410101ff"):
+        _refused(lambda h=hexed: B.decode(bytes.fromhex(h)), "a bignum")
+    assert B.decode(bytes.fromhex("c48201c24101")) == B.Tag(4, [1, 1])
+
+
+def test_a_bignum_is_written_as_the_integer_it_is():
+    for number, octets, hexed in (
+        (2, b"", "00"),
+        (2, b"\0\x01", "01"),
+        (3, b"", "20"),
+        (3, b"\xff" * 8, "3bffffffffffffffff"),
+        (2, b"\0\x01" + bytes(8), "c249010000000000000000"),
+        (3, bytearray(b"\x01" + bytes(8)), "c349010000000000000000"),
+    ):
+        raw = B.encode(B.Tag(number, octets), deterministic=True)
+        assert raw.hex() == hexed, (number, octets, raw.hex())
+        assert B.encode(B.decode(raw, B.DETERMINISTIC)) == raw
+
+
+def test_a_sequence_is_its_items_one_behind_another():
+    rng = random.Random(8742)
+    assert B.decode_sequence(b"") == []
+    assert B.decode_sequence(bytearray(b"\x01\x61a\x80")) == [1, "a", []]
+    for _ in range(300 if _THOROUGH else 60):
+        items = [_random_item(rng) for _ in range(rng.randint(0, 5))]
+        raw = b"".join(map(B.encode, items))
+        read = B.decode_sequence(raw)
+        assert len(read) == len(items) and all(map(_same, read, items))
+    for hexed, policy, words in (
+        ("016261", B.STRICT, "octet 2: the item is truncated"),
+        ("01ff", B.STRICT, "octet 1: a break outside"),
+        ("011801", B.DETERMINISTIC, "octet 2: 1 written in 1 octets"),
+        ("010203", B.Policy(max_items=2), "more than 2 items"),
+        ("01" + "81" * 300 + "00", B.STRICT, "nesting past"),
+    ):
+        _refused(lambda h=hexed, p=policy: B.decode_sequence(bytes.fromhex(h), p), words)
+    for act in (B.decode, B.decode_sequence):
+        _refused(lambda a=act: a("01"), "CBOR is read from octets")
+
+
+def test_the_diagnostic_notation_reads_what_it_writes_and_refuses_by_name():
+    rng = random.Random(8950)
+    for item in (
+        *(_random_item(rng) for _ in range(400 if _THOROUGH else 100)),
+        'a"\\\n\x01\u2028\U0001f600',
+        1 << 20_000,
+        -(1 << 20_000),
+        10**1023,
+        [{"a": bytearray(b"x")}, (1.0, 1e16, -0.0)],
+    ):
+        text = B.diagnostic(item)
+        assert _same(B.parse_diagnostic(text), B.decode(B.encode(item))), text[:80]
+    assert B.parse_diagnostic("(_ h'01 02', h'\t03')") == b"\1\2\3"
+    assert B.parse_diagnostic('"\\ud83d\\ude00\\/"') == "\U0001f600/"
+    for text, words in (
+        ("", "expected a data item"),
+        ("tru", "expected a data item"),
+        ("nullx", "expected a data item"),
+        ("+1", "expected a data item"),
+        ("\u0663", "expected a data item"),
+        ("01", "text follows the item"),
+        ("1.", "text follows the item"),
+        ("0x10", "text follows the item"),
+        ("1 2", "text follows the item"),
+        ("1" * 5000, "a number of more than 1024 digits"),
+        ("h'0", "expected octets in hexadecimal"),
+        ("h'012'", "expected octets in hexadecimal"),
+        ("h'zz'", "expected octets in hexadecimal"),
+        ('"a', "expected a string"),
+        ('"\\', "expected a string"),
+        ('"\\x"', "expected a string"),
+        ('"\\u00g0"', "expected a string"),
+        ('"a\nb"', "expected a string"),
+        ('"\\ud800"', "half a surrogate pair"),
+        ("simple(1.5)", "a simple value has an integer"),
+        ("simple(24)", "simple(24)"),
+        ("simple(1", "expected ')'"),
+        ("-1(0)", "a tag number is outside"),
+        (f"{1 << 64}(0)", "a tag number is outside"),
+        ("1(0", "expected ')'"),
+        ("[1 2]", "expected ']'"),
+        ("{1}", "expected ':'"),
+        ("{1: 2", "expected '}'"),
+        ("(_ 1, 2)", "chunks of two types"),
+        ("(_ \"a\", h'00')", "chunks of two types"),
+        ("[" * 5000, "nesting past"),
+    ):
+        exc = _refused(lambda t=text: B.parse_diagnostic(t), words)
+        assert len(str(exc)) < 120, exc
 
 
 def test_bounds_end_in_a_refusal():

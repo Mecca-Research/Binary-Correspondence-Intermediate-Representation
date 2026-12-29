@@ -1,0 +1,224 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_ecn_checksum:test_each_algorithm_gives_the_checksum_of_the_octets",
+  "bcir.tests.test_asn1_ecn_checksum:test_the_validator_finds_the_field_and_what_it_covers",
+  "bcir.tests.test_asn1_ecn_checksum:test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+  "bcir.tests.test_asn1_ecn_checksum:test_all_octets_of_a_table_sum_to_zero",
+  "bcir.tests.test_asn1_ecn_checksum:test_each_octet_is_counted_once_for_the_checksums_behind_it",
+  "bcir.tests.test_asn1_ecn_checksum:test_the_extension_is_taken_only_where_it_is_enabled"
+ ],
+ "faults": [
+  {
+   "label": "XE-878 the sum of the octets, and not what is missing to zero",
+   "expects": "test_each_algorithm_gives_the_checksum_of_the_octets",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "            return -self.total & 0xFF\n",
+   "new": "            return self.total & 0xFF\n"
+  },
+  {
+   "label": "XE-879 a word of RFC 1071 begun anew at an odd octet",
+   "expects": "test_each_algorithm_gives_the_checksum_of_the_octets",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "more, odd, self.at = data[self.at : end], self.at % 2, end",
+   "new": "more, odd, self.at = data[self.at : end], 0, end"
+  },
+  {
+   "label": "XE-880 the carry of RFC 1071's sum folded in once",
+   "expects": "test_each_algorithm_gives_the_checksum_of_the_octets",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "        while self.total >> 16:\n",
+   "new": "        if self.total >> 16:\n"
+  },
+  {
+   "label": "XE-881 a CRC-32 that forgets what came before",
+   "expects": "test_each_algorithm_gives_the_checksum_of_the_octets",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "            self.total = zlib.crc32(more, self.total)\n",
+   "new": "            self.total = zlib.crc32(more)\n"
+  },
+  {
+   "label": "XE-882 octets counted twice in a longer beginning",
+   "expects": "test_each_algorithm_gives_the_checksum_of_the_octets",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "more, odd, self.at = data[self.at : end], self.at % 2, end",
+   "new": "more, odd, self.at = data[:end], self.at % 2, end"
+  },
+  {
+   "label": "XE-883 a checksum of one octet with the field of another",
+   "expects": "test_each_algorithm_gives_the_checksum_of_the_octets",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "    ChecksumAlgorithm.ZERO_SUM: 8,\n",
+   "new": "    ChecksumAlgorithm.ZERO_SUM: 16,\n"
+  },
+  {
+   "label": "XE-884 a field that the validator finds within an octet",
+   "expects": "test_the_validator_finds_the_field_and_what_it_covers",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "    if field_bit_offset % 8 or field_bit_offset // 8 + width > len(octets):\n",
+   "new": "    if field_bit_offset // 8 + width > len(octets):\n"
+  },
+  {
+   "label": "XE-885 a field that the validator finds behind the octets",
+   "expects": "test_the_validator_finds_the_field_and_what_it_covers",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "    if field_bit_offset % 8 or field_bit_offset // 8 + width > len(octets):\n",
+   "new": "    if field_bit_offset % 8:\n"
+  },
+  {
+   "label": "XE-886 the validator's field in what it covers",
+   "expects": "test_the_validator_finds_the_field_and_what_it_covers",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "    zeroed = octets[:at] + bytes(width) + octets[at + width :]\n",
+   "new": "    zeroed = octets\n"
+  },
+  {
+   "label": "XE-887 the validator deaf to COVERS preceding",
+   "expects": "test_the_validator_finds_the_field_and_what_it_covers",
+   "path": "bcir/asn1/ecn_bcir.py",
+   "old": "        return checksum(algorithm, octets[:at]) == stated\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XE-888 a checksum that somebody gives",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            raise EcnError(f\"{self.name}: a value is given, and only the encoding gives a checksum\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-889 a checksum that nobody sets",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        run.sums.append((pos, self))\n        return \"0\" * self.spec.width\n",
+   "new": "        return \"0\" * self.spec.width\n"
+  },
+  {
+   "label": "XE-890 a checksum that nobody checks",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        run.sums.append((pos, self))\n        return MISSING, pos + self.spec.width\n",
+   "new": "        return MISSING, pos + self.spec.width\n"
+  },
+  {
+   "label": "XE-891 a checksum cut short taken",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            raise EcnError(f\"{self.name}: the encoding ends within it\")\n        run.sums",
+   "new": "            pass\n        run.sums"
+  },
+  {
+   "label": "XE-892 a checksum looked for in the bits of a space that are turned over",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        _none_turned(self, sums)\n",
+   "new": ""
+  },
+  {
+   "label": "XE-893 a checksum looked for in a message whose bits are turned over",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if self.outer.reversal:\n            _none_turned(run, 0)\n        right =",
+   "new": "        right ="
+  },
+  {
+   "label": "XE-894 a checksum of the whole that another one behind it changes",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "    if any(op.spec.covers is Coverage.WHOLE for _, op in run.sums[:-1]):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XE-895 a checksum within an octet",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if at % 8:\n            raise EcnError(f\"{op.name}: a checksum stands",
+   "new": "        if False:\n            raise EcnError(f\"{op.name}: a checksum stands"
+  },
+  {
+   "label": "XE-896 a checksum over a part of an octet",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        elif len(bits) % 8:\n",
+   "new": "        elif False:\n"
+  },
+  {
+   "label": "XE-897 a decoder's checksum over its own octets",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            data[first : first + size] = bytes(size)\n",
+   "new": ""
+  },
+  {
+   "label": "XE-898 what stands behind covered too (COVERS preceding)",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if op.spec.covers is Coverage.PRECEDING:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XE-899 a checksum in what turned out to be padding",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        del self.sums[sums:]\n",
+   "new": ""
+  },
+  {
+   "label": "XE-900 a checksum behind which its own octets are chosen",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            for _, sum_ in later.sums:",
+   "new": "            for _, sum_ in ():"
+  },
+  {
+   "label": "XE-901 a message whose checksum says something else sent (X.692 9.9)",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if run.doubt or run.sums or (",
+   "new": "        if run.doubt or ("
+  },
+  {
+   "label": "XE-902 what #OUTER adds in what a checksum covers (X.692 25.1.3)",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            self._hold(run, bits[:used])\n",
+   "new": "            self._hold(run, bits)\n"
+  },
+  {
+   "label": "XE-903 a wrong checksum taken",
+   "expects": "test_all_octets_of_a_table_sum_to_zero",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                raise EcnError(f\"{op.name}: it is not the checksum of the octets that it covers\")\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-904 the octets before a checksum counted again for each one",
+   "expects": "test_each_octet_is_counted_once_for_the_checksums_behind_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "beginnings.setdefault(how, Beginnings(how)).of(data, first)",
+   "new": "Beginnings(how).of(data, first)"
+  },
+  {
+   "label": "XE-905 a checksum without COVERS over what precedes it alone",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "Coverage(r.got.get(\"covers\", \"whole\"))",
+   "new": "Coverage(r.got.get(\"covers\", \"preceding\"))"
+  },
+  {
+   "label": "XE-906 an extension of BCIR's own taken where it is not enabled",
+   "expects": "test_the_extension_is_taken_only_where_it_is_enabled",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            if name not in allowed:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "XE-907 a class of BCIR's namespace that BCIR does not have",
+   "expects": "test_the_extension_is_taken_only_where_it_is_enabled",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            if name is None:\n",
+   "new": "            if False:\n"
+  }
+ ]
+}

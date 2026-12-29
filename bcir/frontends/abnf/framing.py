@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from bcir.gen.lexer import Status
 
 from . import grammar as G
+from . import native
 from . import recognize as RC
 
 MAX_HEAD = 1 << 16
@@ -97,8 +98,10 @@ class Framer:
 
     def __init__(self, http: G.Grammar):
         self.heads = {k: RC.Compiled(head_grammar(http, k), "message-head") for k in _HEADS}
-        self.chunk_ext = RC.Compiled(http, "chunk-ext")
-        self.field_line = RC.Compiled(http, "field-line")
+        # no tree is asked of these two, so ABNF-8's automata read them: RFC 9110's own
+        # `field-value` costs a chart of its derivations the cube of its length
+        self.chunk_ext = native.Plan(http, "chunk-ext")
+        self.field_line = native.Plan(http, "field-line")
 
     def frame(self, data: bytes, *, role: str = "request", request_method: str = "") -> Frame:
         if role not in ("request", "response"):
@@ -179,7 +182,9 @@ class Framer:
                 )
             text = cl[0].strip()
             if not text or not text.isascii() or not text.isdigit() or len(text) > 18:
-                return Frame("refused", f"Content-Length {text!r} is not 1*DIGIT (RFC 9110 §8.6)")
+                return Frame(
+                    "refused", f"Content-Length {text!r:.80} is not 1*DIGIT (RFC 9110 §8.6)"
+                )
             n = int(text)
             if len(data) < head_len + n:
                 return Frame("incomplete", "the body has not all arrived")
@@ -259,6 +264,10 @@ def _read_head(tree: RC.Node, data: bytes):
 _HEX = b"0123456789abcdefABCDEF"
 
 
+def _in(rule: native.Plan, octets: bytes) -> bool:
+    return native.recognize_reference(rule, octets)[0] == Status.COMPLETE
+
+
 def _chunked(data: bytes, at: int, fields: tuple, start: tuple, framer) -> Frame:
     """RFC 9112 §7.1: chunks, the last chunk, the trailer section and the final CRLF -- each
     chunk-ext and each trailer field line recognized by RFC 9112's own rule."""
@@ -282,7 +291,7 @@ def _chunked(data: bytes, at: int, fields: tuple, start: tuple, framer) -> Frame
             return Frame("incomplete", "a chunk line has not ended")
         if b"\n" in data[j:line] or b"\r" in data[j:line]:
             return Frame("refused", "a chunk line ends in a bare LF or CR (RFC 9112 §7.1: CRLF)")
-        if not framer.chunk_ext.recognize(data[j:line]).accepted:
+        if not _in(framer.chunk_ext, data[j:line]):
             return Frame(
                 "refused", f"octets after the chunk-size that are not a chunk-ext (octet {j})"
             )
@@ -305,7 +314,7 @@ def _chunked(data: bytes, at: int, fields: tuple, start: tuple, framer) -> Frame
         if line == i:
             i += 2
             break
-        if not framer.field_line.recognize(data[i:line]).accepted:
+        if not _in(framer.field_line, data[i:line]):
             return Frame("refused", f"a trailer line that is not a field-line (octet {i})")
         i = line + 2
     return Frame("complete", "", at, fields, (at, i), bytes(content), i, start)

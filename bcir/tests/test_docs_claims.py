@@ -38,6 +38,8 @@ def _worktree(tmp: str) -> str:
         dst = os.path.join(root, part)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "build"))
+    # `bcir.asn1` and `bcir.gen` say their refusals by it.
+    shutil.copy2(os.path.join(_ROOT, "bcir", "refusals.py"), os.path.join(root, "bcir"))
     # `bcir.asn1` and `bcir.gen` are imported by predicates, so the package roots have to exist.
     for pkg in ("bcir", os.path.join("bcir", "asn1")):
         init = os.path.join(root, pkg, "__init__.py")

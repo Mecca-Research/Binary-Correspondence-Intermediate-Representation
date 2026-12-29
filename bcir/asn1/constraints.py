@@ -735,6 +735,8 @@ class OfType(Unevaluated):
     #: The type reference that the type is written as, its tags aside, "" for any other: the name of a value of it in
     #: XER (X.681 §14.12). None where no notation says.
     reference: str | None = field(default=None, compare=False)
+    #: How it is written, as `schema.Component.notation` has it.
+    notation: tuple | None = field(default=None, compare=False)
 
     def __str__(self) -> str:
         return f"({self.name})"
@@ -826,12 +828,13 @@ def types_in(constraint: Constraint | None) -> tuple:
     return tuple(kind for kind in held if kind)
 
 
-def type_of_all(constraint: Constraint | None, one_type) -> tuple[tuple[object, str | None], ...]:
+def type_of_all(constraint: Constraint | None, one_type) -> tuple[tuple, ...]:
     """The type of which a type constraint says that every value of an open type under `constraint` is (X.680 51.6), as it
-    is there each time, with the type reference that it is: one type, as `one_type` tells of two. Or (): where nothing
-    says that, where they are of several types, and behind an extension marker, where a later version may have another."""
+    is there each time, with the type reference that it is and how it is written: one type, as `one_type` tells of two. Or
+    (): where nothing says that, where they are of several types, and behind an extension marker, where a later version
+    may have another."""
     if isinstance(constraint, OfType):
-        return ((constraint.type, constraint.reference),)
+        return ((constraint.type, constraint.reference, constraint.notation),)
     if isinstance(constraint, Except):
         return type_of_all(constraint.base, one_type)
     if not isinstance(constraint, (Union, Intersection)):
@@ -839,9 +842,9 @@ def type_of_all(constraint: Constraint | None, one_type) -> tuple[tuple[object, 
     said = [type_of_all(part, one_type) for part in constraint.parts]
     if isinstance(constraint, Union) and not all(said):
         return ()
-    ways = {(id(of), reference): (of, reference) for each in said for of, reference in each}
-    first, *others = ways.values() if ways else ((None, None),)
-    return tuple(ways.values()) if all(one_type(of, first[0]) for of, _name in others) else ()
+    ways = {(id(of), *called): (of, *called) for each in said for of, *called in each}
+    first, *others = ways.values() if ways else ((None,),)
+    return tuple(ways.values()) if all(one_type(other[0], first[0]) for other in others) else ()
 
 
 @dataclass(frozen=True)
@@ -1210,7 +1213,7 @@ def real_violation_of(constraint: Constraint | None, value) -> str | None:
 
 def real_bases(constraint: Constraint | None) -> frozenset[int]:
     """The bases a number of a REAL of `constraint` may have, by its value set: what decides whether
-    a realnumber written for it is a base-2 value (X.680 21.8)."""
+    a realnumber written for it is a base-2 value (X.680 21.8), and so what XER sees of the constraint."""
     return frozenset((2, 10)) if constraint is None else constraint.bases
 
 
@@ -1579,6 +1582,17 @@ def effective_value_constraint(constraint: Constraint | None) -> Bounds:
 def effective_size_constraint(constraint: Constraint | None) -> Bounds:
     """X.696 §8.2.8 — the same, over the lengths of a string / SET OF / SEQUENCE OF."""
     return UNBOUNDED if constraint is None else constraint.size_bounds()
+
+
+def size_violation(constraint: Constraint | None, count: int, what: str) -> str | None:
+    """Why a string of `count` bits, octets or characters (`what`) is no value of a type of `constraint` by all that OER
+    and JER see of it, which is one range of sizes (X.696 8.2.8, X.697 7.2.8), or None. Their codecs hold a string to
+    this much, as they hold an INTEGER to its bounds: the rest is the constraint checker's (`admit`)."""
+    low, high = effective_size_constraint(constraint)
+    if (low is None or low <= count) and (high is None or count <= high):
+        return None
+    sizes = high if low == high else f"{low or 0}..{'MAX' if high is None else high}"
+    return f"{count} {what}, and the effective size constraint is SIZE ({sizes})"
 
 
 def _additions(constraint: Constraint | None) -> Constraint | None:
@@ -2059,6 +2073,7 @@ __all__ = [
     "serial",
     "size_carrying",
     "size_ranges",
+    "size_violation",
     "sizes_seen",
     "type_alphabet",
     "elements",

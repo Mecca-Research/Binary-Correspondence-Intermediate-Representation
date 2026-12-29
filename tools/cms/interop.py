@@ -6,7 +6,8 @@ Every fixture is made at run time by the OpenSSL command line (`openssl cms`, `g
 `req`) or by this implementation, so the gate needs no vendored data:
 
 * **theirs to ours**: SignedData from `openssl cms -sign` (RSA PKCS #1 v1.5, RSA-PSS, ECDSA
-  P-256, Ed25519; attached and detached) verifies; EnvelopedData from `openssl cms -encrypt`
+  P-256, Ed25519; a signer named by its key identifier, one without signed attributes, two
+  signers; attached and detached) verifies; EnvelopedData from `openssl cms -encrypt`
   (RSAES-OAEP and KEK recipients, AES-CBC) and AuthEnvelopedData (AES-GCM) open; keys from
   `genpkey` read; requests from `req -new` verify their proof of possession;
 * **ours to theirs**: what `bcir.cms` signs, `openssl cms -verify` accepts; what it encrypts,
@@ -39,7 +40,7 @@ from bcir.cms.signed import CmsError  # noqa: E402
 from bcir.pkix import x509  # noqa: E402
 
 CONTENT = b"IF-21 SI-09: a message to sign and to seal.\n" * 3
-FLOORS = {"verified": 8, "opened": 4, "refused": 20, "ours-accepted": 8}
+FLOORS = {"verified": 19, "opened": 9, "refused": 57, "ours-accepted": 15}
 
 
 class Gate:
@@ -180,15 +181,24 @@ def _signatures(g: Gate) -> None:
     if not all(certs.values()) or other is None:
         return
     pss = ["-keyopt", "rsa_padding_mode:pss", "-keyopt", "rsa_pss_saltlen:32"]
-    # `-keyid` names the signer by its key identifier, not by issuer and serial number (§5.3).
-    variants = [("rsa", []), ("rsa", pss), ("ec", []), ("ec", ["-keyid"]), ("ed25519", [])]
-    for tag, extra in variants:
-        label = f"openssl cms -sign {' '.join([tag, *extra[-1:]])}"
+    second = ["-signer", g.path("rsa.pem"), "-inkey", g.path("rsa.key")]
+    variants = [
+        ("rsa", "", []),
+        ("rsa", " pss", pss),
+        ("ec", "", []),
+        ("ed25519", "", []),
+        # a signer named by its key identifier; one that signs the content itself; two signers
+        ("ec", " keyid", ["-keyid"]),
+        ("ec", " noattr", ["-noattr"]),
+        ("ec", " and rsa", second),
+    ]
+    for tag, form, extra in variants:
+        label = f"openssl cms -sign {tag}{form}"
         if tag == "ed25519" and not g.eddsa_cms():
             g.skipped.append(f"{label}: OpenSSL's cms has no EdDSA before 3.2 (RFC 8419)")
             continue
         for detached in (False, True):
-            out = f"sig-{tag}-{len(extra)}-{detached}.der"
+            out = f"sig-{tag}{form.replace(' ', '-')}-{detached}.der"
             args = [
                 "cms",
                 "-sign",
@@ -219,7 +229,7 @@ def _signatures(g: Gate) -> None:
             # the content changed
             g.expect_refused(
                 f"{name}, content changed",
-                {"digest"},
+                {"signature" if "-noattr" in extra else "digest"},
                 lambda der=der, detached=detached: signed.verify(
                     der.replace(CONTENT[:20], b"X" + CONTENT[1:20], 1) if not detached else der,
                     g.providers,
@@ -391,6 +401,11 @@ def _envelopes(g: Gate) -> None:
         cases = (
             ("OAEP", ["-recip", g.path("recip.pem"), *oaep], enveloped.KeyTransport(rsa, key.key)),
             (
+                "OAEP keyid",
+                ["-recip", g.path("recip.pem"), *oaep, "-keyid"],
+                enveloped.KeyTransport(rsa, key.key),
+            ),
+            (
                 "KEK",
                 ["-secretkey", kek.hex(), "-secretkeyid", kek_id.hex()],
                 enveloped.Kek(kek_id, kek),
@@ -398,7 +413,7 @@ def _envelopes(g: Gate) -> None:
         )
         for label, args, recipient in cases:
             name = f"openssl cms -encrypt {label} {cipher}"
-            out = f"env-{label}{cipher}.der"
+            out = f"env-{label.replace(' ', '-')}{cipher}.der"
             if not g.need(
                 g.run(
                     "cms",

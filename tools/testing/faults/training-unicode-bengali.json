@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "bengali"
+  ],
+  "faults": [
+    {
+      "expects": "bengali",
+      "label": "shift the Bengali block ordinal",
+      "new": "(24,), BENGALI_ADDITIONS",
+      "old": "(23,), BENGALI_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "bengali",
+      "label": "split virama conjuncts at the second consonant",
+      "new": "or False  # GB9c",
+      "old": "or (conjunct == 2 and prop.incb == \"Consonant\")  # GB9c",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "bengali",
+      "label": "illegally compose DDA with nukta",
+      "new": "composite = 0x9DC if (first, point) == (0x9A1, 0x9BC) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "bengali",
+      "label": "prevent Bengali AU from composing",
+      "new": "composite = None if (first, point) == (0x9C7, 0x9D7) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    }
+  ]
+}

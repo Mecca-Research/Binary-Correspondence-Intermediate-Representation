@@ -1,0 +1,835 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_refusals:test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+  "bcir.tests.test_refusals:test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+  "bcir.tests.test_refusals:test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+  "bcir.tests.test_refusals:test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+  "bcir.tests.test_refusals:test_each_error_of_a_reader_holds_its_text",
+  "bcir.tests.test_refusals:test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+  "bcir.tests.test_refusals:test_a_writer_refuses_a_value_that_it_has_no_form_for",
+  "bcir.tests.test_refusals:test_what_protocol_buffers_writes_is_read_as_it_was"
+ ],
+ "faults": [
+  {
+   "label": "RF-1 a text is given whole where a part is asked for",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/refusals.py",
+   "old": "    return text if len(text) <= MOST else ",
+   "new": "    return text if len(text) else "
+  },
+  {
+   "label": "RF-2 the class of the errors does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/refusals.py",
+   "old": "super().__init__(held(text))",
+   "new": "super().__init__(text)"
+  },
+  {
+   "label": "RF-3 a number of more digits than Python writes is shown as Python has it",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/refusals.py",
+   "old": "    except ValueError:\n        if isinstance(value, int):",
+   "new": "    except KeyError:\n        if isinstance(value, int):"
+  },
+  {
+   "label": "RF-4 such a number within a value is shown as Python has it",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/refusals.py",
+   "old": "        return f\"a {type(value).__name__} with a number of more than {MAX_DIGITS} digits in it\"",
+   "new": "        return f\"{value}\""
+  },
+  {
+   "label": "RF-5 a number is converted however many digits it has",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/refusals.py",
+   "old": "    if len(text.removeprefix(\"-\")) <= most:",
+   "new": "    if text:"
+  },
+  {
+   "label": "RF-6 the first arc of an OBJECT IDENTIFIER is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/values.py",
+   "old": "            f\"{value_shown(first)}\"\n",
+   "new": "            f\"{first!r}\"\n"
+  },
+  {
+   "label": "RF-7 an arc of an IRI is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/values.py",
+   "old": "            return f\"{text!a:.80}: the arc {arc!a:.80} is not a Unicode label (X.680 12.27)\"\n",
+   "new": "            return f\"{text!a:.80}: the arc {arc!a} is not a Unicode label (X.680 12.27)\"\n"
+  },
+  {
+   "label": "RF-8 a time is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/values.py",
+   "old": "        raise Asn1Error(f\"{where}: {text!a:.80} is not numbers apart by full stops (X.680 32.3)\")\n",
+   "new": "        raise Asn1Error(f\"{where}: {text!a} is not numbers apart by full stops (X.680 32.3)\")\n"
+  },
+  {
+   "label": "RF-9 a DATE or a TIME-OF-DAY is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/values.py",
+   "old": "            return f\"{text!a:.80} is not YYMMDDhhmm[ss] with Z or a +-hhmm offset (X.680 47.3)\"\n",
+   "new": "            return f\"{text!a} is not YYMMDDhhmm[ss] with Z or a +-hhmm offset (X.680 47.3)\"\n"
+  },
+  {
+   "label": "RF-10 DER's text of a REAL is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/values.py",
+   "old": "        raise Asn1Error(f\"decimal real {raw!a:.80} contains SPACE; DER forbids it (X.690 11.3.2.2)\")\n",
+   "new": "        raise Asn1Error(f\"decimal real {raw!a} contains SPACE; DER forbids it (X.690 11.3.2.2)\")\n"
+  },
+  {
+   "label": "RF-11 a GeneralizedTime with zeros behind it is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/values.py",
+   "old": "                f\"DER GeneralizedTime omits trailing fractional zeros (X.690 11.7.3), got {value!a:.80}\"\n",
+   "new": "                f\"DER GeneralizedTime omits trailing fractional zeros (X.690 11.7.3), got {value!a}\"\n"
+  },
+  {
+   "label": "RF-12 what is no value for a type is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/codec.py",
+   "old": "            f\"{where}: the value of a NULL is codec.NULL, not {value_shown(value)}{absent}\"\n",
+   "new": "            f\"{where}: the value of a NULL is codec.NULL, not {value!r}{absent}\"\n"
+  },
+  {
+   "label": "RF-13 an ENUMERATED's name is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return f\"{kind.name}: {value_shown(value)} names none of its enumerators (X.680 20)\"\n",
+   "new": "    return f\"{kind.name}: {value!r} names none of its enumerators (X.680 20)\"\n"
+  },
+  {
+   "label": "RF-14 the list of components that a type does not have is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/schema.py",
+   "old": "        # A version bracket's members are components of this SEQUENCE (X.690 \u00a78.9.2).\n        components = flat_components(self.components)\n        unknown = unknown_components(components, require_components(self, value))\n        if unknown:\n            raise Asn1Error(f\"{self.name}: unknown component(s) {value_shown(unknown)}\")\n",
+   "new": "        # A version bracket's members are components of this SEQUENCE (X.690 \u00a78.9.2).\n        components = flat_components(self.components)\n        unknown = unknown_components(components, require_components(self, value))\n        if unknown:\n            raise Asn1Error(f\"{self.name}: unknown component(s) {unknown!r}\")\n"
+  },
+  {
+   "label": "RF-15 the name of no alternative is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/schema.py",
+   "old": "            raise Asn1Error(f\"{self.name}: {value_shown(chosen)} is not an alternative\")\n",
+   "new": "            raise Asn1Error(f\"{self.name}: {chosen!r} is not an alternative\")\n"
+  },
+  {
+   "label": "RF-16 OER's INTEGER outside its bounds is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/oer.py",
+   "old": "                f\"{kind.name}: {value_shown(value)} is outside {low}..{high}, the constraint its OER \"\n",
+   "new": "                f\"{kind.name}: {value!r} is outside {low}..{high}, the constraint its OER \"\n"
+  },
+  {
+   "label": "RF-17 the name of no alternative under OER is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/oer.py",
+   "old": "    raise Asn1Error(f\"{kind.name}: {value_shown(name)} is not an alternative\")\n",
+   "new": "    raise Asn1Error(f\"{kind.name}: {name!r} is not an alternative\")\n"
+  },
+  {
+   "label": "RF-18 what OER cannot take for an enumeration is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/oer.py",
+   "old": "                f\"{kind.name}: {value_shown(value)} does not fit the {width}-octet \"\n",
+   "new": "                f\"{kind.name}: {value!r} does not fit the {width}-octet \"\n"
+  },
+  {
+   "label": "RF-19 PER's INTEGER outside its bounds is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/per.py",
+   "old": "        raise Asn1Error(f\"PER: {value_shown(value)} outside the constrained range {lower}..{upper}\")\n",
+   "new": "        raise Asn1Error(f\"PER: {value!r} outside the constrained range {lower}..{upper}\")\n"
+  },
+  {
+   "label": "RF-20 the name of no alternative under PER is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/per.py",
+   "old": "    raise Asn1Error(f\"{kind.name}: {value_shown(name)} is not an alternative of this CHOICE\")\n",
+   "new": "    raise Asn1Error(f\"{kind.name}: {name!r} is not an alternative of this CHOICE\")\n"
+  },
+  {
+   "label": "RF-21 what is no message of PER is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/per.py",
+   "old": "                f\"one zero octet; got {value_shown(data)}\"\n",
+   "new": "                f\"one zero octet; got {data!r}\"\n"
+  },
+  {
+   "label": "RF-22 a string outside PER's sizes is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/per.py",
+   "old": "            f\"PER 13.1: {value_shown(value)} is outside {kind.name}'s root, yet the extension bit is not set\"\n",
+   "new": "            f\"PER 13.1: {value!r} is outside {kind.name}'s root, yet the extension bit is not set\"\n"
+  },
+  {
+   "label": "RF-23 GSER's number of no item is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/gser.py",
+   "old": "    raise Asn1Error(f\"{value_shown(number)} is no value of the enumeration\")\n",
+   "new": "    raise Asn1Error(f\"{number!r} is no value of the enumeration\")\n"
+  },
+  {
+   "label": "RF-24 GSER's name of no item is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "            self.fail(f\"CHOICE has no alternative {name!r:.80}\")\n",
+   "new": "            self.fail(f\"CHOICE has no alternative {name!r}\")\n"
+  },
+  {
+   "label": "RF-25 GSER's name of no alternative is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "            self.fail(f\"{name!r:.80} is no identifier of the enumeration\")\n",
+   "new": "            self.fail(f\"{name!r} is no identifier of the enumeration\")\n"
+  },
+  {
+   "label": "RF-26 a reference that XER does not have is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "            f\"{text[at : end + 1 if end > 0 else at + 12]!r:.80} is none of the escapes of a string: those are \"\n",
+   "new": "            f\"{text[at : end + 1 if end > 0 else at + 12]!r} is none of the escapes of a string: those are \"\n"
+  },
+  {
+   "label": "RF-27 what is in a NULL of XER is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "            raise _wrong(node, kind, f\"a NULL has nothing in it, not {text!r:.80} (X.680 24.3)\")\n",
+   "new": "            raise _wrong(node, kind, f\"a NULL has nothing in it, not {text!r} (X.680 24.3)\")\n"
+  },
+  {
+   "label": "RF-28 XER's name of no item is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        raise _wrong(element, kind, f\"{name!r:.80} is not an enumeration identifier\")\n",
+   "new": "        raise _wrong(element, kind, f\"{name!r} is not an enumeration identifier\")\n"
+  },
+  {
+   "label": "RF-29 what is no number of XER is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        raise _wrong(node, kind, f\"{text!r:.80} is not a realnumber (X.680 12.9)\")\n",
+   "new": "        raise _wrong(node, kind, f\"{text!r} is not a realnumber (X.680 12.9)\")\n"
+  },
+  {
+   "label": "RF-30 what is no number for JER is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/jer.py",
+   "old": "            raise Asn1Error(f\"{kind.name}: {value!r:.80} is not an enumeration identifier\")\n",
+   "new": "            raise Asn1Error(f\"{kind.name}: {value!r} is not an enumeration identifier\")\n"
+  },
+  {
+   "label": "RF-31 what is no value of JER is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/jer.py",
+   "old": "                f\"{kind.name}: {node!r:.80} is not one of Table 2's special real values\"\n",
+   "new": "                f\"{kind.name}: {node!r} is not one of Table 2's special real values\"\n"
+  },
+  {
+   "label": "RF-32 the list of JER's members that are none is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_message_that_it_does_not_read",
+   "path": "bcir/asn1/jer.py",
+   "old": "                f'\"base10Value\"; got {value_shown(sorted(members))}'\n",
+   "new": "                f'\"base10Value\"; got {sorted(members)!r}'\n"
+  },
+  {
+   "label": "RF-33 JER's string of another form is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/jer.py",
+   "old": "        raise Asn1Error(f\"{kind.name}: {text!r:.80} is not Base64 (25.2, RFC 2045 6.8)\")\n",
+   "new": "        raise Asn1Error(f\"{kind.name}: {text!r} is not Base64 (25.2, RFC 2045 6.8)\")\n"
+  },
+  {
+   "label": "RF-34 what the checker refuses is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/admit.py",
+   "old": "                    path, f\"{name}: the value of a NULL is codec.NULL, not {value_shown(value)}\"\n",
+   "new": "                    path, f\"{name}: the value of a NULL is codec.NULL, not {value!r}\"\n"
+  },
+  {
+   "label": "RF-35 what the checker finds in no row is shown whole",
+   "expects": "test_a_text_that_a_message_gives_is_cut_wherever_a_rule_of_asn1_shows_it",
+   "path": "bcir/asn1/admit.py",
+   "old": "                f\"{kind.name}: whether {value!r:.80} is in a value set of its table turns on an element that \"\n",
+   "new": "                f\"{kind.name}: whether {value!r} is in a value set of its table turns on an element that \"\n"
+  },
+  {
+   "label": "RF-36 the plan rail's list of unknown components is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/emit.py",
+   "old": "            raise Asn1Error(f\"{path}: unknown component(s) {value_shown(unknown)}\")\n",
+   "new": "            raise Asn1Error(f\"{path}: unknown component(s) {unknown!r}\")\n"
+  },
+  {
+   "label": "RF-37 the plan rail's name of no alternative is shown whole",
+   "expects": "test_a_rule_of_asn1_shows_a_part_of_the_value_that_it_does_not_write",
+   "path": "bcir/asn1/emit.py",
+   "old": "            raise Asn1Error(f\"{path}: {value_shown(name)} is not an alternative of this CHOICE\")\n",
+   "new": "            raise Asn1Error(f\"{path}: {name!r} is not an alternative of this CHOICE\")\n"
+  },
+  {
+   "label": "RF-38 XmlError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/xml10.py",
+   "old": "class XmlError(Refusal, ValueError):",
+   "new": "class XmlError(ValueError):"
+  },
+  {
+   "label": "RF-39 CborError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/cbor.py",
+   "old": "class CborError(Refusal, ValueError):",
+   "new": "class CborError(ValueError):"
+  },
+  {
+   "label": "RF-40 ProtoError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/protobuf.py",
+   "old": "class ProtoError(Refusal, ValueError):",
+   "new": "class ProtoError(ValueError):"
+  },
+  {
+   "label": "RF-41 XdrError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/xdr.py",
+   "old": "class XdrError(Refusal, ValueError):",
+   "new": "class XdrError(ValueError):"
+  },
+  {
+   "label": "RF-42 CddlError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/cddl.py",
+   "old": "class CddlError(Refusal, ValueError):",
+   "new": "class CddlError(ValueError):"
+  },
+  {
+   "label": "RF-43 RegexError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "class RegexError(Refusal, ValueError):",
+   "new": "class RegexError(ValueError):"
+  },
+  {
+   "label": "RF-44 SdxfError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/sdxf.py",
+   "old": "class SdxfError(Refusal, ValueError):",
+   "new": "class SdxfError(ValueError):"
+  },
+  {
+   "label": "RF-45 MsgpackError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/formats/msgpack.py",
+   "old": "class MsgpackError(Refusal, ValueError):",
+   "new": "class MsgpackError(ValueError):"
+  },
+  {
+   "label": "RF-46 JsonError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/contract/jsontext.py",
+   "old": "class JsonError(Refusal, ValueError):",
+   "new": "class JsonError(ValueError):"
+  },
+  {
+   "label": "RF-47 ContractError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/contract/model.py",
+   "old": "class ContractError(Refusal, ValueError):",
+   "new": "class ContractError(ValueError):"
+  },
+  {
+   "label": "RF-48 Csn1Error does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "class Csn1Error(Refusal, ValueError):",
+   "new": "class Csn1Error(ValueError):"
+  },
+  {
+   "label": "RF-49 AbnfSyntaxError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/frontends/abnf/reader.py",
+   "old": "class AbnfSyntaxError(Refusal, ValueError):",
+   "new": "class AbnfSyntaxError(ValueError):"
+  },
+  {
+   "label": "RF-50 AbnfGrammarError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/frontends/abnf/grammar.py",
+   "old": "class AbnfGrammarError(Refusal, ValueError):",
+   "new": "class AbnfGrammarError(ValueError):"
+  },
+  {
+   "label": "RF-51 BindingError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/frontends/abnf/binding.py",
+   "old": "class BindingError(Refusal, ValueError):",
+   "new": "class BindingError(ValueError):"
+  },
+  {
+   "label": "RF-52 PemError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/pkix/pem.py",
+   "old": "class PemError(Refusal, ValueError):",
+   "new": "class PemError(ValueError):"
+  },
+  {
+   "label": "RF-53 CaptureError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/net/pcap.py",
+   "old": "class CaptureError(Refusal):",
+   "new": "class CaptureError(Exception):"
+  },
+  {
+   "label": "RF-54 DnsError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/net/dns.py",
+   "old": "class DnsError(Refusal):",
+   "new": "class DnsError(Exception):"
+  },
+  {
+   "label": "RF-55 HttpError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/net/http.py",
+   "old": "class HttpError(Refusal):",
+   "new": "class HttpError(Exception):"
+  },
+  {
+   "label": "RF-56 PacketError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/net/packets.py",
+   "old": "class PacketError(Refusal):",
+   "new": "class PacketError(Exception):"
+  },
+  {
+   "label": "RF-57 MimeError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/smime/mime.py",
+   "old": "class MimeError(Refusal):",
+   "new": "class MimeError(Exception):"
+  },
+  {
+   "label": "RF-58 PkixError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/pkix/x509.py",
+   "old": "class PkixError(Refusal):",
+   "new": "class PkixError(Exception):"
+  },
+  {
+   "label": "RF-59 TlsError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/tls/wire.py",
+   "old": "class TlsError(Refusal):",
+   "new": "class TlsError(Exception):"
+  },
+  {
+   "label": "RF-60 CryptoError does not hold its text",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/crypto/policy.py",
+   "old": "class CryptoError(Refusal):",
+   "new": "class CryptoError(Exception):"
+  },
+  {
+   "label": "RF-61 the detail beside an error of dns is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/net/dns.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-62 the detail beside an error of http is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/net/http.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-63 the detail beside an error of packets is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/net/packets.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-64 the detail beside an error of x509 is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/pkix/x509.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-65 the detail beside an error of wire is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/tls/wire.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-66 the detail beside an error of policy is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/crypto/policy.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-67 the detail beside an error of mime is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/smime/mime.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-68 the detail beside an error of path is whole",
+   "expects": "test_each_error_of_a_reader_holds_its_text",
+   "path": "bcir/pkix/path.py",
+   "old": "held(detail)",
+   "new": "detail"
+  },
+  {
+   "label": "RF-69 the plan rail takes any value for its boolean",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"boolean\": (bool, \"bool\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-70 the plan rail takes any value for its integer",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"integer\": (int, \"int\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-71 the plan rail takes any value for its enumerated",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"enumerated\": (int, \"int\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-72 the plan rail takes any value for its octetstring",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"octetstring\": ((bytes, bytearray), \"bytes\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-73 the plan rail takes any value for its string",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"string\": (str, \"str\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-74 the plan rail takes any value for its oid",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"oid\": (tuple, \"a tuple of arcs\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-75 the plan rail takes any value for its sequence",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"sequence\": (dict, \"a dict\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-76 the plan rail takes any value for its sequence-of",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "    \"sequence-of\": ((list, tuple), \"a list\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RF-77 the plan rail takes a BOOLEAN's value for a number",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "if not isinstance(value, given) or (given is int and isinstance(value, bool)):",
+   "new": "if not isinstance(value, given):"
+  },
+  {
+   "label": "RF-78 the plan rail takes any value for a NULL",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "        require_null(value, path)\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "RF-79 the plan rail drops a component that its type does not have",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/emit.py",
+   "old": "        if unknown:\n            raise Asn1Error(f\"{path}: unknown",
+   "new": "        if False:\n            raise Asn1Error(f\"{path}: unknown"
+  },
+  {
+   "label": "RF-80 a surrogate in a .proto file is written into its string",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/formats/protobuf.py",
+   "old": "            if \"\\ud800\" <= c <= \"\\udfff\":\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "RF-81 an integer default past every double ends in Python's error",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/formats/protobuf.py",
+   "old": "            except OverflowError:  # an integer past every double is infinite, as `strtod` has it\n",
+   "new": "            except KeyError:\n"
+  },
+  {
+   "label": "RF-82 a number outside its field's range is written by its low bits",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "right = isinstance(x, int) and not isinstance(x, bool) and lo <= x <= hi",
+   "new": "right = isinstance(x, int) and not isinstance(x, bool)"
+  },
+  {
+   "label": "RF-83 a bool is written as an integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "right = isinstance(x, int) and not isinstance(x, bool) and lo <= x <= hi",
+   "new": "right = isinstance(x, int) and lo <= x <= hi"
+  },
+  {
+   "label": "RF-84 a bool is written as a float",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "and (t == \"bool\" or not isinstance(x, bool))",
+   "new": ""
+  },
+  {
+   "label": "RF-85 an integer past every double ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "            except OverflowError:  # an integer past every double\n                right = False\n",
+   "new": "            except KeyError:\n                right = False\n"
+  },
+  {
+   "label": "RF-86 a number that a closed enum does not have is written",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "    if right and t == \"enum\" and not pool.enums[f.type_name].has(x):",
+   "new": "    if False:"
+  },
+  {
+   "label": "RF-87 a message of another type is written in a field",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "    if not isinstance(x, Value) or x.type.full_name != f.type_name:\n",
+   "new": "    if not isinstance(x, Value):\n"
+  },
+  {
+   "label": "RF-88 a repeated field takes one value for a list",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "    if f.repeated and not isinstance(x, dict if f.map else (list, tuple)):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "RF-89 a map's key is not held to its type",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "        for k in x:\n            _hold(pool, kf, k)\n",
+   "new": ""
+  },
+  {
+   "label": "RF-90 a surrogate that stands for no octet is written",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "if raw is None or raw.decode(\"utf-8\", \"surrogateescape\") != x:",
+   "new": "if raw is None:"
+  },
+  {
+   "label": "RF-91 a surrogate that has no octet ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/protobuf.py",
+   "old": "            except UnicodeEncodeError:\n",
+   "new": "            except KeyError:\n"
+  },
+  {
+   "label": "RF-92 a lone surrogate in a JSON text is read",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/contract/jsontext.py",
+   "old": "    if lone:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "RF-93 a JSON number of too many digits ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/contract/jsontext.py",
+   "old": "            except ValueError:\n                raise JsonError(\n                    f\"a number of more",
+   "new": "            except KeyError:\n                raise JsonError(\n                    f\"a number of more"
+  },
+  {
+   "label": "RF-94 a member whose name is no string is written",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/contract/jsontext.py",
+   "old": "                if not isinstance(name, str):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "RF-95 the zeros of a character reference are counted as its digits",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/formats/xml10.py",
+   "old": "        digits = digits.lstrip(\"0\")\n",
+   "new": ""
+  },
+  {
+   "label": "RF-96 a character reference is converted whatever its length",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/formats/xml10.py",
+   "old": "if len(digits) < 8 else 0x110000",
+   "new": ""
+  },
+  {
+   "label": "RF-97 a name of characters that are no ASCII ends in Python's error",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/net/dns.py",
+   "old": "    if not text.isascii():\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "RF-98 an SDXF chunk's ID that is no number ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        if not _whole(self.id) or not 1 <= self.id <= 0xFFFF:\n",
+   "new": "        if not 1 <= self.id <= 0xFFFF:\n"
+  },
+  {
+   "label": "RF-99 CSN.1's brackets are nested without a bound",
+   "expects": "test_a_reader_ends_in_its_own_refusal_whatever_a_text_holds",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "        if self.depth > MAX_DEPTH:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "RF-100 the greatest number of a field's range is refused",
+   "expects": "test_what_protocol_buffers_writes_is_read_as_it_was",
+   "path": "bcir/formats/protobuf.py",
+   "old": "not isinstance(x, bool) and lo <= x <= hi\n",
+   "new": "not isinstance(x, bool) and lo <= x < hi\n"
+  },
+  {
+   "label": "RF-101 an alternative's name that is no string looked up by DER",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "            alt = self.named().get(chosen) if isinstance(chosen, str) else None\n",
+   "new": "            alt = self.named().get(chosen)\n"
+  },
+  {
+   "label": "RF-102 an SDXF chunk's data type need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        if not _whole(self.type) or self.type not in range(7):\n",
+   "new": "        if self.type not in range(7):\n"
+  },
+  {
+   "label": "RF-103 a float of SDXF has a width that is no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "            if not _whole(self.width) or self.width not in (4, 8):\n",
+   "new": "            if self.width not in (4, 8):\n"
+  },
+  {
+   "label": "RF-104 what an SDXF structure or array holds need be no list",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "    if not isinstance(c.value, (list, tuple)):\n",
+   "new": "    if c.value is c:\n"
+  },
+  {
+   "label": "RF-105 a structure of SDXF holds what is no chunk",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "            if not isinstance(x, Chunk):\n",
+   "new": "            if x is c:\n"
+  },
+  {
+   "label": "RF-106 True is a float of SDXF",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        if not isinstance(v, float) and not _whole(v):\n",
+   "new": "        if not isinstance(v, (float, int)):\n"
+  },
+  {
+   "label": "RF-107 a float of SDXF past its width ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        except (OverflowError, struct.error):  # the second for an integer of too many digits\n",
+   "new": "        except KeyError:\n"
+  },
+  {
+   "label": "RF-108 a lone surrogate in SDXF ends in Python's error",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "        except UnicodeEncodeError:\n",
+   "new": "        except KeyError:\n"
+  },
+  {
+   "label": "RF-109 True is a number of SDXF",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/sdxf.py",
+   "old": "    return isinstance(v, int) and not isinstance(v, bool)\n",
+   "new": "    return isinstance(v, int)\n"
+  },
+  {
+   "label": "RF-110 a MessagePack extension's type need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not _whole(self.type) or not -128 <= self.type <= 127:\n",
+   "new": "        if not -128 <= self.type <= 127:\n"
+  },
+  {
+   "label": "RF-111 an extension of MessagePack stands for the timestamp",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if self.type == -1:\n",
+   "new": "        if self.type == 128:\n"
+  },
+  {
+   "label": "RF-112 an extension of MessagePack holds what is no octets",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not isinstance(self.data, (bytes, bytearray)):\n",
+   "new": "        if self.data is self:\n"
+  },
+  {
+   "label": "RF-113 a timestamp's nanoseconds need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not _whole(self.nanoseconds) or not 0 <= self.nanoseconds <= 999_999_999:\n",
+   "new": "        if not 0 <= self.nanoseconds <= 999_999_999:\n"
+  },
+  {
+   "label": "RF-114 a timestamp's seconds need be no integer",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not _whole(self.seconds) or not -(1 << 63) <= self.seconds < 1 << 63:\n",
+   "new": "        if not -(1 << 63) <= self.seconds < 1 << 63:\n"
+  },
+  {
+   "label": "RF-115 True is an integer of MessagePack's classes",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "    return isinstance(v, int) and not isinstance(v, bool)\n",
+   "new": "    return isinstance(v, int)\n"
+  },
+  {
+   "label": "RF-116 a map of MessagePack holds what is no pairs",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "            not isinstance(pair, (list, tuple)) or len(pair) != 2 for pair in pairs\n",
+   "new": "            pair is v for pair in pairs\n"
+  },
+  {
+   "label": "RF-117 the pairs of a map of MessagePack need be no list",
+   "expects": "test_a_writer_refuses_a_value_that_it_has_no_form_for",
+   "path": "bcir/formats/msgpack.py",
+   "old": "        if not isinstance(pairs, (list, tuple)) or any(\n",
+   "new": "        if pairs is v or any(\n"
+  }
+ ]
+}

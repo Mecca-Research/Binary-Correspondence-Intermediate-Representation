@@ -991,8 +991,8 @@
    "label": "XR-136 a decoder not told how what a string contains is written",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/asn1/schema.py",
-   "old": "    way = Told(kind.contains, kind.reference)\n",
-   "new": "    way = Told(kind.contains, None)\n"
+   "old": "    way = Told(kind.contains, kind.reference, kind.notation)\n",
+   "new": "    way = Told(kind.contains, None, kind.notation)\n"
   },
   {
    "label": "XR-137 the names that a type has in the objects in no order of theirs",
@@ -1047,8 +1047,8 @@
    "label": "XR-143 the types of linked objects without their names",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            called, written = obj.called, obj.row.names\n",
-   "new": "            called, written = obj.called, obj.row.names if links else {}\n"
+   "old": "            said = obj.called, obj.row.names, obj.row.notations\n",
+   "new": "            said = obj.called, obj.row.names if links else {}, obj.row.notations\n"
   },
   {
    "label": "XR-144 what a string contains called by the reference under its constraint",
@@ -1250,8 +1250,29 @@
    "label": "XR-174 the refusal of an enumeration's number with all of its digits",
    "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
    "path": "bcir/asn1/xer.py",
-   "old": "        f\"{kind.name}: {integer_text(value)} names no enumeration item",
+   "old": "        f\"{kind.name}: {value_shown(value)} names no enumeration item",
    "new": "        f\"{kind.name}: {value} names no enumeration item"
+  },
+  {
+   "label": "XR-176 a number of a base that the type does not have written",
+   "expects": "test_a_number_has_a_base_that_its_type_has",
+   "path": "bcir/asn1/xer.py",
+   "old": "    _held_base(kind, value)\n    if isinstance(value, Decimal)",
+   "new": "    if isinstance(value, Decimal)"
+  },
+  {
+   "label": "XR-177 a number read for a type that has none",
+   "expects": "test_a_number_has_a_base_that_its_type_has",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return _held_base(kind, binary64(text) if base2 else base10_value(text))\n",
+   "new": "    return binary64(text) if base2 else base10_value(text)\n"
+  },
+  {
+   "label": "XR-178 a zero held to the base of the numbers",
+   "expects": "test_a_number_has_a_base_that_its_type_has",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if base not in bases and \"*\" in real_key(value):  # a zero has no base (\u00a721.5 NOTE 2)\n",
+   "new": "    if base not in bases:\n"
   }
  ]
 }

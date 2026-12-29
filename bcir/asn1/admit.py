@@ -509,8 +509,8 @@ class _Walk:
         if answer is None:
             self.fail(
                 path,
-                f"{kind.name}: {said} is within {kind.constraint} only if "
-                f"{_unevaluated(kind.constraint)} admits it, which this checker does not evaluate",
+                f"{kind.name}: whether {said} is within {kind.constraint} turns on "
+                f"{_unevaluated(kind.constraint)}, which this checker does not evaluate",
                 sure=False,
             )
         elif not answer:
@@ -618,8 +618,8 @@ class _Walk:
         if answer is None:
             self.fail(
                 path,
-                f"{kind.name}: {value!r:.80} is in a value set of its table only if an element that "
-                f"this checker does not evaluate admits it",
+                f"{kind.name}: whether {value!r:.80} is in a value set of its table turns on an element that "
+                f"this checker does not evaluate",
                 sure=False,
             )
         elif not answer:
@@ -670,7 +670,9 @@ class _Walk:
                 return
         elif u == Universal.NULL:
             if value is not NULL:
-                self.fail(path, f"{name}: the value of a NULL is codec.NULL, not {value!r}")
+                self.fail(
+                    path, f"{name}: the value of a NULL is codec.NULL, not {value_shown(value)}"
+                )
                 return
         elif u == Universal.BIT_STRING:
             if not isinstance(value, BitString):
@@ -787,7 +789,7 @@ class _Walk:
             k for k in value if k not in names and not str(k).endswith(RESOLVED_SUFFIX)
         )
         if unknown:
-            self.fail(path, f"{kind.name}: unknown component(s) {unknown}")
+            self.fail(path, f"{kind.name}: unknown component(s) {value_shown(unknown)}")
         for violation in (
             additions_violation(kind, value, rule=self.rule, around=around),
             external_violation(kind, value, self.rule),
@@ -872,7 +874,7 @@ class _Walk:
             if alt.name == name:
                 self.check(alt.type, inner, f"{path}:{name}", around)
                 return
-        self.fail(path, f"{kind.name}: no alternative is named {name!r}")
+        self.fail(path, f"{kind.name}: no alternative is named {value_shown(name)}")
 
     def open_type(self, kind: OpenType, value, path: str, around: Enclosing | None) -> None:
         """X.681 §14: the value is the contained value's complete encoding, or that value itself, in

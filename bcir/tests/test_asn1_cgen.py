@@ -206,6 +206,35 @@ def test_a_file_compiles_alone_however_few_helpers_it_needs():
             assert proc.returncode == 0, (body, rules, proc.stderr[-1500:])
 
 
+def test_a_generated_file_asks_gcc_nothing_of_its_layout():
+    """For -Wmisleading-indentation gcc looks up the line of every statement, and it keeps the places of a hundred: that is
+    the square of a long file's length, more than half an hour of 18 MB of C. The file turns the warning off for gcc, and
+    for no other compiler, so that its layout is still asked of one."""
+    import subprocess
+
+    from bcir.tests.asn1_c_codecs import CLANG, GCC
+
+    types = _types("M DEFINITIONS ::= BEGIN S ::= SEQUENCE { a BOOLEAN } END")
+    out = generate(types, ["S"], prefix="t_", rules=[COER])
+    misled = "int t_misled(int x);\nint t_misled(int x) {\n  if (x)\n    x = 1;\n    x += 2;\n  return x;\n}\n"
+    for cc, says in ((GCC, False), (CLANG, True)):
+        if cc is None:
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in ((out.header_name, out.header), ("t_codec.c", out.source + misled)):
+                with open(os.path.join(tmp, name), "w") as f:
+                    f.write(text)
+            flags = ["-std=c11", "-Wall", "-Wextra", "-fsyntax-only", "-I", tmp]
+            proc = subprocess.run(
+                [cc, *flags, os.path.join(tmp, "t_codec.c")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        assert proc.returncode == 0, (cc, proc.stderr[-1500:])
+        assert ("misleading" in proc.stderr) == says, (cc, proc.stderr[-1500:])
+
+
 def test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule():
     """Its functions do nothing with the value they are handed, and DER's encoder nothing with the
     cursor either: each was an unused parameter, an error under the -Werror these files are held to,

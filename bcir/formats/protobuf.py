@@ -46,17 +46,24 @@ written; groups for delimited messages.
 
 from __future__ import annotations
 
+import functools
+import math
 import os
 import re
 import struct
 from dataclasses import dataclass, field
+
+from bcir.refusals import Refusal, read_number, value_shown
 
 MAX_DEPTH = 100
 MAX_FIELD = (1 << 29) - 1
 _RESERVED_LO, _RESERVED_HI = 19000, 19999
 
 
-class ProtoError(ValueError):
+MAX_NUMBER = 1024  # the characters of an integer literal, a bound of BCIR's own
+
+
+class ProtoError(Refusal, ValueError):
     """A `.proto` text, a value or octets refused."""
 
 
@@ -200,6 +207,14 @@ class Enum:
     def closed(self) -> bool:
         return self.features["enum_type"] == "CLOSED"
 
+    @functools.cached_property
+    def numbers(self) -> frozenset[int]:
+        return frozenset(self.values.values())
+
+    def has(self, number: int) -> bool:
+        """Is `number` a value of this type? An open one has every int32."""
+        return not self.closed or number in self.numbers
+
 
 # --- the language -------------------------------------------------------------------------------
 
@@ -230,12 +245,18 @@ _ESCAPES = {
 }
 
 
+_HEX = re.compile("[0-9A-Fa-f]{1,2}")
+_OCTAL = re.compile("[0-7]{1,3}")
+
+
 def _unquote(body: str, line: int) -> bytes:
     out = bytearray()
     i = 0
     while i < len(body):
         c = body[i]
         if c != "\\":
+            if "\ud800" <= c <= "\udfff":
+                raise ProtoError(f"line {line}: a surrogate, which UTF-8 has none of")
             out += c.encode("utf-8")
             i += 1
             continue
@@ -244,13 +265,13 @@ def _unquote(body: str, line: int) -> bytes:
             out.append(_ESCAPES[e])
             i += 2
         elif e in "xX":
-            m = re.match(r"[0-9A-Fa-f]{1,2}", body[i + 2 :])
+            m = _HEX.match(body, i + 2)
             if not m:
                 raise ProtoError(f"line {line}: \\x with no hex digit")
             out.append(int(m.group(0), 16))
             i += 2 + len(m.group(0))
         elif e in "01234567":
-            m = re.match(r"[0-7]{1,3}", body[i + 1 :])
+            m = _OCTAL.match(body, i + 1)
             n = int(m.group(0), 8)
             if n > 255:
                 raise ProtoError(f"line {line}: octal escape \\{m.group(0)} is past one octet")
@@ -288,13 +309,8 @@ def _tokens(text: str) -> list:
         if kind == "str":
             out.append(("str", _unquote(tok[1:-1], line), line))
         elif kind == "int":
-            v = (
-                int(tok, 16)
-                if tok[:2] in ("0x", "0X")
-                else int(tok, 8)
-                if tok.startswith("0") and len(tok) > 1
-                else int(tok)
-            )
+            base = 16 if tok[:2] in ("0x", "0X") else 8 if tok[0] == "0" and len(tok) > 1 else 10
+            v = read_number(tok, ProtoError, f"line {line}: ", MAX_NUMBER, base)
             out.append(("int", v, line))
         elif kind == "float":
             out.append(("float", float(tok), line))
@@ -1108,7 +1124,10 @@ class Pool:
                 return float(v)
             if not isinstance(v, (int, float)):
                 raise ProtoError(f"{where}: a {f.type}'s default is a number")
-            return float(v)
+            try:
+                return float(v)
+            except OverflowError:  # an integer past every double is infinite, as `strtod` has it
+                return math.inf if v > 0 else -math.inf
         if not isinstance(v, int):
             raise ProtoError(f"{where}: an integer's default is an integer")
         lo, hi = _INT_RANGE[f.type]
@@ -1431,11 +1450,7 @@ class _Reader:
             while j < stop:
                 k = j
                 x, j = self.scalar("enum" if t == "enum" else t, elem_wire, j, stop, utf8)
-                if (
-                    t == "enum"
-                    and self.pool.enums[f.type_name].closed
-                    and x not in self.pool.enums[f.type_name].values.values()
-                ):
+                if t == "enum" and not self.pool.enums[f.type_name].has(x):
                     self._wide(k, stop)
                     v.unknown += _varint(f.number << 3) + _varint(x)  # re-encoded, as C++ does
                     continue
@@ -1463,11 +1478,7 @@ class _Reader:
             v.set(f, sub)
             return i
         x, j = self.scalar("enum" if t == "enum" else t, wire, i, end, utf8)
-        if (
-            t == "enum"
-            and self.pool.enums[f.type_name].closed
-            and x not in self.pool.enums[f.type_name].values.values()
-        ):
+        if t == "enum" and not self.pool.enums[f.type_name].has(x):
             self._wide(i, end)
             v.unknown += _varint(f.number << 3) + _varint(x)  # re-encoded, as C++ does
             return j
@@ -1528,8 +1539,8 @@ class _Reader:
             else:
                 self.note("map-entry-extra")  # C++ drops it; upb keeps the whole entry unknown
                 j = self.skip(number, wire, j, stop, depth + 1)
-        if vf.type == "enum" and self.pool.enums[vf.type_name].closed:
-            if value not in self.pool.enums[vf.type_name].values.values():
+        if vf.type == "enum":
+            if not self.pool.enums[vf.type_name].has(value):
                 self.note("map-enum-unknown")  # C++ re-writes key and int32; upb the entry
                 body = bytearray()
                 _one(self.pool, kf, key, _varint(1 << 3 | kf.wire), body, depth + 1)
@@ -1589,13 +1600,15 @@ def _missing(pool: Pool, v: Value, path: str = "") -> str | None:
 
 def encode(pool: Pool, v: Value, *, check: bool = True, deterministic: bool = False) -> bytes:
     """`v` in the wire format; `deterministic` writes map entries in key order (as upb's
-    deterministic serializer does), so one value has one encoding whatever order it was built in."""
+    deterministic serializer does), so one value has one encoding whatever order it was built in.
+    A value that is none of its field's type is refused: the wire takes the low bits of any number,
+    and the reader would give another."""
+    out = bytearray()
+    _write(pool, v, out, 0, deterministic)
     if check:
         missing = _missing(pool, v)
         if missing:
             raise ProtoError(f"required field {missing} is missing")
-    out = bytearray()
-    _write(pool, v, out, 0, deterministic)
     return bytes(out)
 
 
@@ -1610,6 +1623,7 @@ def _write(pool: Pool, v: Value, out: bytearray, depth: int, det: bool = False) 
             raise ProtoError(f"{m.full_name} has no field {number}")
         x = v.fields[number]
         if m.message_set and f.extendee:
+            _hold_message(f, x)
             body = bytearray()
             _write(pool, x, body, depth + 1, det)
             out += (
@@ -1620,10 +1634,35 @@ def _write(pool: Pool, v: Value, out: bytearray, depth: int, det: bool = False) 
     out += v.unknown
 
 
-def _scalar_bytes(f: Field, t: str, x) -> bytes:
+def _hold_message(f: Field, x) -> None:
+    if not isinstance(x, Value) or x.type.full_name != f.type_name:
+        shown = x.type.full_name if isinstance(x, Value) else value_shown(x)
+        raise ProtoError(f"{f.full_name}: {shown} is no {f.type_name}")
+
+
+def _hold(pool: Pool, f: Field, x) -> None:
+    """`x` is a value of the field's scalar type, or it is refused."""
+    t = f.type
+    if t in _HELD_AS:
+        right = isinstance(x, _HELD_AS[t]) and (t == "bool" or not isinstance(x, bool))
+        if right and t in ("float", "double"):
+            try:
+                float(x)
+            except OverflowError:  # an integer past every double
+                right = False
+    else:
+        lo, hi = _INT_RANGE["int32" if t == "enum" else t]
+        right = isinstance(x, int) and not isinstance(x, bool) and lo <= x <= hi
+    if right and t == "enum" and not pool.enums[f.type_name].has(x):
+        raise ProtoError(f"{f.full_name}: {x} is no value of the closed enum {f.type_name}")
+    if not right:
+        raise ProtoError(f"{f.full_name}: {value_shown(x)} is no {t}")
+
+
+def _scalar_bytes(pool: Pool, f: Field, x) -> bytes:
+    _hold(pool, f, x)
+    t = f.type
     if t in ("int32", "int64", "enum"):
-        if not isinstance(x, int) or isinstance(x, bool):
-            raise ProtoError(f"{f.full_name}: {x!r} is no integer")
         return _varint(x)
     if t in ("uint32", "uint64"):
         return _varint(x)
@@ -1651,11 +1690,26 @@ def _scalar_bytes(f: Field, t: str, x) -> bytes:
         except UnicodeEncodeError:
             if f.features["utf8_validation"] == "VERIFY":
                 raise ProtoError(f"{f.full_name}: a string that is not UTF-8") from None
-            raw = x.encode("utf-8", "surrogateescape")
+            try:
+                raw = x.encode("utf-8", "surrogateescape")
+            except UnicodeEncodeError:
+                raw = None
+            if raw is None or raw.decode("utf-8", "surrogateescape") != x:
+                raise ProtoError(f"{f.full_name}: a surrogate that stands for no octet") from None
         return _varint(len(raw)) + raw
     if t == "bytes":
         return _varint(len(x)) + bytes(x)
     raise AssertionError(t)
+
+
+#: What a value is in Python, of the types whose values are no integers.
+_HELD_AS = {
+    "bool": bool,
+    "string": str,
+    "bytes": (bytes, bytearray, memoryview),
+    "float": (int, float),
+    "double": (int, float),
+}
 
 
 def _is_default(f: Field, x) -> bool:
@@ -1669,9 +1723,13 @@ def _is_default(f: Field, x) -> bool:
 def _field(pool: Pool, f: Field, x, out: bytearray, depth: int, det: bool = False) -> None:
     t = f.type
     key = _varint(f.number << 3 | f.wire) if not f.delimited else _varint(f.number << 3 | 3)
+    if f.repeated and not isinstance(x, dict if f.map else (list, tuple)):
+        raise ProtoError(f"{f.full_name}: {value_shown(x)} is no {'map' if f.map else 'list'}")
     if f.map:
         entry = pool.messages[f.type_name]
         kf, vf = entry.fields[1], entry.fields[2]
+        for k in x:
+            _hold(pool, kf, k)
         for k, val in sorted(x.items(), key=lambda kv: kv[0]) if det else x.items():
             body = bytearray()  # an entry always carries its key and its value
             _one(pool, kf, k, _varint(1 << 3 | kf.wire), body, depth + 1, det)
@@ -1690,7 +1748,7 @@ def _field(pool: Pool, f: Field, x, out: bytearray, depth: int, det: bool = Fals
         if f.packed:
             if not x:
                 return
-            body = b"".join(_scalar_bytes(f, t, e) for e in x)
+            body = b"".join(_scalar_bytes(pool, f, e) for e in x)
             out += _varint(f.number << 3 | 2) + _varint(len(body)) + body
             return
         for e in x:
@@ -1705,6 +1763,7 @@ def _one(
     pool: Pool, f: Field, x, key: bytes, out: bytearray, depth: int, det: bool = False
 ) -> None:
     if f.type == "message":
+        _hold_message(f, x)
         body = bytearray()
         _write(pool, x, body, depth + 1, det)
         if f.delimited:
@@ -1712,7 +1771,7 @@ def _one(
         else:
             out += key + _varint(len(body)) + body
         return
-    out += key + _scalar_bytes(f, f.type, x)
+    out += key + _scalar_bytes(pool, f, x)
 
 
 __all__ = [

@@ -72,9 +72,13 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   and BER in, `cgen_der.py` over `runtime/c/bcir_asn1.c`; a generated codec named in a selection
   certificate, `realization.py`; the CLI `tools/asn1/cli.py` over `tool.py`, and the bit-layout report
   `layout.py`; the security-regression corpus `runtime/c/security-regression/`, gated by
-  `tools/c/security_regression.py`; BCIR's own ECN extensions, outside X.692 and refused unless
-  enabled, `ecn_bcir.py`; ECN-defined encodings, `cgen_ecn.py` over
-  `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
+  `tools/c/security_regression.py`; X.697's encoding instructions, `jer_instructions.py`; when two schemas are
+  one, `identity.py`; a refusal that shows a value cuts it, `value_shown`, as `bcir/refusals.py` does outside ASN.1. X.692's codec is
+  `ecn_notation.py`, `ecn_defined.py`, `ecn_generated.py`, `ecn_structure.py` and `ecn_spec.py` for what a specification
+  says, `ecn_plan.py` for what it decides, `ecn_codec.py`, `ecn_builtin.py`, `ecn_mappings.py`, `ecn_transforms.py` and `cer.py`
+  for the bits; the rail before it, `ecn.py`, `ecn_user.py`, `ecn_syntax.py` and their kin, writes only, and stays until
+  `bcir/net/packets.py`, `cgen_ecn.py` over `runtime/c/bcir_ecn.c` and R25 have moved; BCIR's own ECN extensions,
+  outside X.692 and refused unless enabled, are `ecn_bcir.py`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`.
   3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`);

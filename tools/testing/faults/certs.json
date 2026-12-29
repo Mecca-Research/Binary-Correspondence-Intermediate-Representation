@@ -107,10 +107,10 @@
   },
   {
    "label": "CE-6 a bundle block read as lenient base64",
-   "old": "            out.append(base64.b64decode(\"\".join(block.split()), validate=True))",
-   "new": "            out.append(base64.b64decode(\"\".join(block.split())))",
+   "old": "validate=True)",
+   "new": "validate=False)",
    "expects": "test_the_certificate_bundle_reads_strictly_and_the_harness_pins_it",
-   "path": "bcir/compare/certs.py"
+   "path": "bcir/pkix/pem.py"
   },
   {
    "label": "CE-7 a multi-octet length's octets misread",
