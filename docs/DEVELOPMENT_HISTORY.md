@@ -315,6 +315,58 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   option was off. gcc takes a file with a line directive for generated, and does not look at it: 0.2 s. So the file begins
   with one, which gives the next line the number that it has. The 26 MB of C for TS 38.331 take 4 s. The test holds the
   time now, and not the silence alone. `cgen-3gpp.json` (CG20 to CG22), RED.
+- **2026-12-29 — IF-5: the generated C has a value for an alternative that a later version added to a CHOICE**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der,schema}.py`, `test_asn1_cgen_later.py`,
+  `tools/asn1/codecs.py`).
+  - The option that gives an item a value gives one to an alternative: `later_` in the union, with the tag or the index
+    that tells it, its octets, and the number of the syntax that they came in. PER, COER and DER send it on in that
+    syntax alone, `encode_basic` what a canonical decoder read too, and DER what BER sent where that is DER. An index has
+    64 bits there. The number of a tag has the 32 that every rail reads.
+  - The C's encoder refuses what the oracle's does: one that this version has a name for, an empty open type in PER,
+    octets with another tag than the one that tells them, and one that a decoder would take for another component of its
+    place (X.680 52.7, 25.6, 27.3, 29.3). There a tag that no component has is the untagged CHOICE's, in COER and DER.
+    Two alternatives are equal by what tells them, their octets, and the variant of their syntax.
+  - `tools/asn1/codecs.py` generates its C with the option, so 3GPP's protocols are held to what the oracle sends on of
+    their next versions. Of the 2575 CHOICEs of the 24 protocols 573 have a marker and 325 grow, most of them from 8, 24
+    or 32 octets to 40. The structs of all 21436 types are 1.3 % larger together, the largest, one of TS
+    38.331, 41168 octets for 41000, and the C is 8.8 % longer. Without the option nothing changes.
+  - The harness gives an encoder every room up to the one that it needs: it answers `E_SPACE` to each that is too small,
+    and writes nothing past it.
+  - **Faults.** `asn1-cgen-later.json` (VC25 to VC72) and `asn1-codecs.json` (TC46 to TC52); in `asn1-later.json`,
+    `asn1-x696.json`, `per-presence.json` and `telecom.json` the rows of the C that moved are anchored anew. All RED.
+- **2026-12-29 — IF-4: OER's encoder refuses by name what another syntax sent of an untagged CHOICE's later version**
+  (`bcir/asn1/oer.py`; `test_asn1_later_versions.py`).
+  - Before a CHOICE OER has the tag that what is in it begins with (X.696 20.1 NOTE 3). Of an alternative that a later
+    version added that is its key, and the encoder took the key for a tag before anything had asked whether OER sent it:
+    PER's index 0 in `CHOICE { c CHOICE { a [0] NULL, ... }, b [1] NULL }` raised an `AttributeError`.
+  - **Faults.** `asn1-later.json` (LV100), RED.
+- **2026-12-29 — IF-5: the generated C has a value for an item that a later version added to an ENUMERATED**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der}.py`, `test_asn1_cgen_later.py`).
+  - X.680 6 lets no decoder signal an error at one, and lets a relay send it on in the transfer syntax that it came in.
+    COER, BER and DER send the number of an item, which C has. PER sends its index among the additions (X.691 14.3), and
+    C answered `E_LIMIT`. With the option one of the last 65536 numbers of the C type stands for it, 16384 for each of
+    PER's four syntaxes, and an encoder of another syntax answers `E_VALUE`. Without it the C is what it was.
+  - What a basic decoder read is not known to be canonical, so the canonical encoder refuses it, as the oracle does.
+    With `basic` there is `<rule>_encode_basic_<T>` beside it, one writer told which it is, and the same for what a BIT
+    STRING contains. All else both write alike.
+  - An index past 16383 is `E_LIMIT`, and so is an item to which COER, BER or DER gives one of those numbers. A type
+    that has such an item itself is refused where its C is generated.
+  - The harness (`asn1_c_codecs.py`) can have any rule write what another has read. The C is the oracle's twin over
+    random types in two versions, over octets by hand on both sides of each bound, and over what a caller puts in the
+    struct, compiled by gcc and by clang without a warning.
+  - **Faults.** `asn1-cgen-later.json` (VC1 to VC24), and TC-34 of `telecom.json`, LV40 and LV46 of `asn1-later.json`
+    anchored anew, all RED. LV40 had been caught by a table whose key is an ENUMERATED, of which C opens no type. The
+    test has one whose key is an INTEGER now.
+- **2026-12-29 — IF-5: the generated C has room for every number of an ENUMERATED, and a component may be called `r`**
+  (`bcir/asn1/cgen.py`; `test_asn1_cgen_forms.py`, `test_asn1_cgen_names.py`).
+  - The C type of an ENUMERATED is chosen by the numbers of its additions too. By the root's alone it was `uint32_t` for
+    `ENUMERATED { a, ..., b(-1) }`: PER's decoder gave 4294967295 for `b`, COER's encoder sent that, and the decoders of
+    COER and DER answered `E_LIMIT` to -1. Every other type keeps its C type. An item past 64 bits, whose C did not
+    compile, is refused by name where the C is generated.
+  - A codec whose components are all read and written by codecs of their own does not use its cursor, `r` or `w`, and
+    tells the compiler so, where a component has that name too: the C of `SEQUENCE { r SEQUENCE { b BOOLEAN } }` was
+    refused by a compiler to which a warning is an error.
+  - **Faults.** `cgen-forms.json` (CF37, CF38) and `cgen-names.json` (NM13, NM14), all RED.
 - **2026-12-29 — IF-19, IF-21, IF-22: CMS and S/MIME held to what RFC 5652, 8551 and 8550 require of who reads a message**
   (`bcir/crypto/{policy,provider,vectors}.py`, `bcir/hosted/crypto/openssl.py`, `bcir/cms/{signed,enveloped,recipients,
   compressed,keys}.py`, `bcir/smime/{mime,smime}.py`, `bcir/pkix/x509.py`; `test_cms.py`, `test_cms_recipients.py`,

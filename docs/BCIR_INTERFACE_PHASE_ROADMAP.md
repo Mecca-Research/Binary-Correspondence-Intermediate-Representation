@@ -12,10 +12,9 @@
 > comparator harness and its measurements (IF-8 to IF-10) have landed, asn1scc included. The audit of
 > the ASN.1 rails against the ITU-T Recommendations themselves has gone through all of them: X.680 to X.683, X.690
 > with its Erratum 1, X.691, X.693 (clauses 8 to 10), X.695 to X.697 (02/2021) and X.660, and X.692 has a codec
-> made of its text. What remains is C: what a later version added has no value in the generated code, and
-> the generated C for ECN is that of the rail before the codec.** BCIR-GEN's first milestone, Stage G's
-> GEN-0 to GEN-5, landed beside them (2026-12-05). IF-12 (ABNF) is expanded below into ten slices with GSER as its
-> ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
+> made of its text. What remains is C: the generated C for ECN is that of the rail before the codec.** BCIR-GEN's
+> first milestone, Stage G's GEN-0 to GEN-5, landed beside them (2026-12-05). IF-12 (ABNF) is expanded below into ten
+> slices with GSER as its ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)
 > §3.1) for consumers that require a new codec or transport.
 > **2026-12-20 clarification.** The [offline sequence](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)

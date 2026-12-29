@@ -107,8 +107,8 @@
    "label": "BT14 the C sends the place 63 of an item in octets",
    "expects": "test_an_alternative_and_an_item_behind_the_marker_are_a_normally_small_number",
    "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    if ({x} <= 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
-   "new": "                f\"    if ({x} < 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n"
+   "old": "            f\"    if ({x} <= 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
+   "new": "            f\"    if ({x} < 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n"
   },
   {
    "label": "BT15 the C reads the place 63 from octets",

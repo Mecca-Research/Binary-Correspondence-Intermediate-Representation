@@ -11,6 +11,7 @@
   "bcir.tests.test_asn1_cgen_forms:test_what_takes_no_bits_is_counted_to_one_bound_in_the_whole_message",
   "bcir.tests.test_asn1_cgen_forms:test_a_character_of_an_alphabet_of_one_takes_no_bits_in_uper_and_one_in_aper",
   "bcir.tests.test_asn1_cgen_forms:test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant",
+  "bcir.tests.test_asn1_cgen_forms:test_the_c_type_of_an_enumerated_has_room_for_every_addition",
   "bcir.tests.test_asn1_cgen_forms:test_a_string_and_a_default_of_no_octets_are_c_without_a_warning",
   "bcir.tests.test_asn1_cgen_forms:test_der_has_no_form_for_an_extensible_size_and_reads_every_count",
   "bcir.tests.test_asn1_cgen_forms:test_a_default_whose_type_is_told_beside_it_is_another_value_by_each_key",
@@ -271,6 +272,20 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        if self.passes_over(CMember(m.name, m.kind)):\n",
    "new": "        if False:\n"
+  },
+  {
+   "label": "CF37 the C type of an ENUMERATED by the numbers of its root alone",
+   "expects": "test_the_c_type_of_an_enumerated_has_room_for_every_addition",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            wide |= any(not 0 <= n < 1 << 32 for _name, n in kind.enum_items())\n",
+   "new": ""
+  },
+  {
+   "label": "CF38 an item past 64 bits built",
+   "expects": "test_what_this_compiler_does_not_build_is_refused_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if not -(1 << 63) <= n < 1 << 63:\n",
+   "new": "                if False:\n"
   }
  ]
 }
