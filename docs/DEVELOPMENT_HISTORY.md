@@ -289,6 +289,23 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-5: the generated C has a value for an item that a later version added to an ENUMERATED**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der}.py`, `test_asn1_cgen_later.py`).
+  - X.680 6 lets no decoder signal an error at one, and lets a relay send it on in the transfer syntax that it came in.
+    COER, BER and DER send the number of an item, which C has. PER sends its index among the additions (X.691 14.3), and
+    C answered `E_LIMIT`. With the option one of the last 65536 numbers of the C type stands for it, 16384 for each of
+    PER's four syntaxes, and an encoder of another syntax answers `E_VALUE`. Without it the C is what it was.
+  - What a basic decoder read is not known to be canonical, so the canonical encoder refuses it, as the oracle does.
+    With `basic` there is `<rule>_encode_basic_<T>` beside it, one writer told which it is, and the same for what a BIT
+    STRING contains. All else both write alike.
+  - An index past 16383 is `E_LIMIT`, and so is an item to which COER, BER or DER gives one of those numbers. A type
+    that has such an item itself is refused where its C is generated.
+  - The harness (`asn1_c_codecs.py`) can have any rule write what another has read. The C is the oracle's twin over
+    random types in two versions, over octets by hand on both sides of each bound, and over what a caller puts in the
+    struct, compiled by gcc and by clang without a warning.
+  - **Faults.** `asn1-cgen-later.json` (VC1 to VC24), and TC-34 of `telecom.json`, LV40 and LV46 of `asn1-later.json`
+    anchored anew, all RED. LV40 had been caught by a table whose key is an ENUMERATED, of which C opens no type. The
+    test has one whose key is an INTEGER now.
 - **2026-12-29 — IF-5: the generated C has room for every number of an ENUMERATED, and a component may be called `r`**
   (`bcir/asn1/cgen.py`; `test_asn1_cgen_forms.py`, `test_asn1_cgen_names.py`).
   - The C type of an ENUMERATED is chosen by the numbers of its additions too. By the root's alone it was `uint32_t` for

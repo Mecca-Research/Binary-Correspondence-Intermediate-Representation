@@ -314,8 +314,8 @@
    "label": "LV40 an open type with one in it looked for as a value of the C's",
    "expects": "test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
    "path": "bcir/tests/asn1_c_codecs.py",
-   "old": "        if has_later(value.value):\n            return came\n",
-   "new": ""
+   "old": "                without = has_later(read, items=not later) or _has_no_number(told, read, later)\n",
+   "new": "                without = _has_no_number(told, read, later)\n"
   },
   {
    "label": "LV41 a tag of this version's told with whether it is constructed",
@@ -356,8 +356,8 @@
    "label": "LV46 a value that a later version alone has said to have nothing of it",
    "expects": "test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
    "path": "bcir/tests/asn1_c_codecs.py",
-   "old": "        return any(has_later(v) for name, v in value.items() if not name.endswith(RESOLVED_SUFFIX))\n",
-   "new": "        return any(has_later(v) for name, v in value.items())\n"
+   "old": "        each = (v for name, v in value.items() if not name.endswith(RESOLVED_SUFFIX))\n",
+   "new": "        each = value.values()\n"
   },
   {
    "label": "LV47 no alternative added to a random type by its later version",

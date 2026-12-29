@@ -1703,8 +1703,12 @@ text. In BER, DER and OER it is its number, as every other item is.
 - **What the rest of the model says of it.** The checker says that a later version added it, in words of its own, and
   that it is no value of this one. It is at no DEFAULT and selects no row of a table, two of them are one value where
   their octets are, and `generate` makes none.
-- **The generated C has no value for one.** Its decoder's status is `E_LIMIT`; where an untagged CHOICE is one of
-  other components, DER's C calls a tag of none of them malformed.
+- **The generated C** answers `E_LIMIT` to one; where an untagged CHOICE is one of other components, DER's C calls a
+  tag of none of them malformed. An item that COER, BER or DER sends is its number there too. With
+  `cgen.generate(..., later=True)` one that PER sends has a value as well: of the last 65536 numbers of its C type, each
+  stands for an index under one of PER's four syntaxes, and for no more than 2^14 of them. The encoder of that syntax
+  sends it on, and any other answers `E_VALUE`. With `basic` an encoder of BASIC-PER, `encode_basic`, sends on what
+  `decode_basic` read. A type that has an item among those numbers is refused where the C is generated.
 
 **A SET's components and a CHOICE's alternatives.** Canonical PER and OER send a SET's components,
 and number a CHOICE's alternatives, by the tags of the extension root alone (X.680 §8.6); the

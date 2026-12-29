@@ -26,7 +26,8 @@ memory, and a difference in their cost is a difference of encoding rule -- never
   semi-constrained one, `int64_t` for an unconstrained or extensible one). With `wide`, an
   unconstrained INTEGER, which no bound limits, is `P_octets` instead: its minimal two's
   complement octets, big-endian (X.690 8.3.2), any length -- an X.509 serial number's twenty.
-* ENUMERATED: `uint32_t`, the enumerator's NUMBER (BCIR's value convention on every rail).
+* ENUMERATED: the enumerator's NUMBER (BCIR's value convention on every rail), in a `uint32_t`, or
+  in an `int64_t` where a number of the type asks for one.
 * OCTET STRING: `prefix_octN` (an `N`-octet array in a struct) when the SIZE is fixed, else
   `prefix_octets`, a `(pointer, length)` view. A byte-aligned decoder points the view INTO the
   input -- zero copy -- and UPER, whose strings start at any bit, copies into the arena.
@@ -77,6 +78,15 @@ addition and an encoding inside a string are read by the rule of the encoding ar
 chooses by the entry point, not by an argument that could be passed wrong, and a file generated
 without `basic` has neither. The encoders write the canonical form alone, so a relay that must send
 a message on as it came keeps the octets.
+
+**What a later version added** is no error to a decoder, and a relay may send it on in the transfer
+syntax that it came in (X.680 6, `schema.Later`). An item of an ENUMERATED is its number under COER,
+BER and DER, whoever has a name for it. PER sends its index among the additions, for which the C type
+has a number with `generate(..., later=True)`: 16384 of its last 65536 each stand for the indices of
+one of PER's four syntaxes, so that an encoder knows what it may send on (`P_sends_on`). Any other
+answers `P_E_VALUE`. What a basic decoder read may be no canonical encoding, and only the encoder of
+BASIC-PER, `prefix_<rule>_encode_basic_T`, which there is with `basic` then, sends it on. Without
+`later`, and for what is added to a CHOICE, the decoder's answer is `P_E_LIMIT`.
 
 **Refusal is at generation time.** A construct this compiler does not translate -- a TIME, a
 DEFAULT of a recursive type, a SEQUENCE whose presence bits PER sends in fragments -- raises
@@ -142,6 +152,26 @@ def _enum_literal(k: "CType", n: int) -> str:
     """An enumerator's number as a C literal of its type: unsigned in `uint32_t`, signed (and
     INT64_MIN spelled as an expression) in the long form's `int64_t`."""
     return _c_int(n) if k.ctype == "int64_t" else f"{n}u"
+
+
+#: The transfer syntaxes that the generated C tells apart where a later version added something, by the name that
+#: `Later.syntax` has for each, as the C names them, `PREFIX_SYNTAX_...`, and numbers them, from 1 on.
+_SYNTAXES = {
+    "CANONICAL-PER, UNALIGNED": "UPER",
+    "BASIC-PER, UNALIGNED": "BASIC_UPER",
+    "CANONICAL-PER, ALIGNED": "APER",
+    "BASIC-PER, ALIGNED": "BASIC_APER",
+}
+#: Of the first four, PER's, the C type of an ENUMERATED has as many numbers each for the indices of X.691 14.3.
+_LATER_ITEMS = 1 << 14
+_ITEM_NUMBERS = 4 * _LATER_ITEMS
+
+
+def _later_items(k: "CType") -> tuple[str, int]:
+    """With `CModel.later`, the first of the last numbers of the C type of the extensible ENUMERATED `k`, which stand
+    for the items that a later version added and PER sent, by index and not by number: C's name for it, and it."""
+    first = _ctype_range(k.ctype)[1] + 1 - _ITEM_NUMBERS
+    return ("P_LATER_ITEM_I64" if k.ctype == "int64_t" else "P_LATER_ITEM_U32"), first
 
 
 _ALIGNED_CALL = re.compile(
@@ -510,9 +540,11 @@ def _c_ident(name: str) -> str:
 class CModel:
     """The C types of everything reachable from `roots`, in a definable order."""
 
-    def __init__(self, types: dict, roots, prefix: str, wide: bool = False):
+    def __init__(self, types: dict, roots, prefix: str, wide: bool = False, later: bool = False):
         self.prefix = prefix
         self.wide = wide
+        #: Whether C has a value for the items that a later version added to an ENUMERATED (`generate`).
+        self.later = later
         self.types = types
         self.roots = list(roots)
         self._by_id: dict[int, CType] = {}
@@ -916,12 +948,19 @@ class CModel:
                     )
             wide = any(not 0 <= n <= 127 for _name, n in kind.enumeration)
             wide |= any(not 0 <= n < 1 << 32 for _name, n in kind.enum_items())
-            return CType(
+            c = CType(
                 "enum",
                 kind,
                 ctype="int64_t" if wide else "uint32_t",
                 extensible=bool(kind.enum_extensible),
             )
+            taken = [name for name, n in kind.enum_items() if n >= _later_items(c)[1]]
+            if self.later and c.extensible and taken:
+                raise Asn1Error(
+                    f"cgen: {hint} has an item {taken[0]!r} among the last {_ITEM_NUMBERS} numbers of its C type, "
+                    f"which stand for those that a later version adds"
+                )
+            return c
         if u == Universal.INTEGER:
             constraint = getattr(kind, "constraint", None)
             if constraint is None and self.wide:  # no bound: its octets, however many
@@ -2933,6 +2972,30 @@ static inline P_HOT int P_get_svar(P_pr *r, int64_t *v) {
   *v = (int64_t)u;
   return P_OK;
 }
+/* X.680 6: what a later version added is sent on in the transfer syntax that it was `read` in; and what a canonical
+ * rule sent, in the basic one of its variant too, of which it is an encoding. */
+static int P_sends_on(uint64_t read, uint32_t syntax) {
+  const int basic = syntax == P_SYNTAX_BASIC_UPER || syntax == P_SYNTAX_BASIC_APER;
+  return read == syntax || (basic && read == syntax - 1u);
+}
+/* 14.3: which of the 65536 numbers that stand in C for the items of a later version, counted from the first of them,
+ * is that of the `index` that `syntax` sent ... */
+static int P_item_number(uint64_t index, uint32_t syntax, uint64_t *far) {
+  if (index >= 16384u) return P_E_LIMIT;
+  *far = (uint64_t)(syntax - 1u) << 14 | index;
+  return P_OK;
+}
+/* ... and back: the index, or UINT64_MAX for any other number, for the index of one of the `ours` that this version
+ * has, and for one that `syntax` does not send on. */
+static uint64_t P_item_index(uint64_t far, uint32_t syntax, unsigned ours) {
+  const uint64_t index = far & 16383u;
+  return index >= ours && P_sends_on((far >> 14) + 1u, syntax) ? index : UINT64_MAX;
+}
+/* Whether two items, counted from there, are one: also where a canonical rule read the one and the basic one of its
+ * variant the other. */
+static int P_item_same(uint64_t a, uint64_t b) {
+  return a == b || (a < 65536u && (a ^ b) == 16384u);
+}
 /* APER (X.691 11.1.4): an octet-aligned field starts on an octet boundary, the bits before it
  * zero -- written so, and on reading a set pad bit refused, as the oracle's BitReader does. */
 static inline P_HOT int P_align(P_pw *w) {
@@ -3162,7 +3225,8 @@ class _Emitter:
         self._size_mode: dict[int, str] = {}
         #: Whether this file's bit cursors keep where a first padding begins (`marks`; `generate`).
         self.keeps_marks = False
-        #: Whether this rule's decoder reads BASIC-PER too, as its reader's `basic` says (`generate`).
+        #: Whether this rule's decoder reads BASIC-PER too, as its reader's `basic` says (`generate`); and with
+        #: `CModel.later` its encoder writes it, as its writer's says.
         self.basic = False
         #: Whether this file's readers count what takes no bits (`empties`; `generate`).
         self.counts_empty = False
@@ -3187,6 +3251,22 @@ class _Emitter:
         reads the canonical spelling never asks, and of the caller's cursor, so that the local one does not
         carry it."""
         return f"({test}) && !rin->basic" if self.basic else test
+
+    def _syntax(self, cursor: str) -> str:
+        """C for the transfer syntax that the caller's `cursor`, `rin` or `win`, reads or writes (`_SYNTAXES`)."""
+        own = {UPER: "UPER", APER: "APER"}[self.rule]
+        return (
+            f"({cursor}->basic ? P_SYNTAX_BASIC_{own} : P_SYNTAX_{own})"
+            if self.basic
+            else f"P_SYNTAX_{own}"
+        )
+
+    def _later_item(self, k: CType, lv: str, status: str) -> str:
+        """COER and DER send an item's number, whatever version has it, and those that stand in C for what PER sent
+        (`_later_items`) are not to be taken for one."""
+        if not (self.m.later and k.extensible):
+            return ""
+        return f"  if ({lv} >= {_later_items(k)[0]}) return {status};\n"
 
     # -- prototypes and bodies -----------------------------------------------------------------
 
@@ -3293,12 +3373,21 @@ class _Emitter:
                     f"  return r.p == r.end ? P_OK : P_E_MALFORMED; /* nothing may follow */\n}}\n"
                 )
             else:
+                writes = f"const {T} *v, uint8_t *out, size_t cap, size_t *len"
+                own, given = f"int {pub_e}({writes})", ""
+                if self.sends_basic:  # one writer, told which of the two rule sets it writes
+                    root = f"{self.P}{self.rname}_write_{c.cname}"
+                    own = f"static int {root}({writes}, int basic)"
+                    given = "".join(
+                        f"int {name}({writes}) {{\n  return {root}(v, out, cap, len, {i});\n}}\n"
+                        for i, name in enumerate((pub_e, self.basic_entry(c, "encode")))
+                    )
                 out.append(
-                    f"int {pub_e}(const {T} *v, uint8_t *out, size_t cap, size_t *len) {{\n"
+                    f"{own} {{\n"
                     f"  {self.W} w;\n  int st;\n"
                     + self._whole(c, self._written(c))
                     + "  if (st == P_OK) st = P_pw_finish(&w);\n  if (st != P_OK) return st;\n"
-                    "  *len = (size_t)(w.p - out);\n  return P_OK;\n}\n"
+                    "  *len = (size_t)(w.p - out);\n  return P_OK;\n}\n" + given
                 )
                 takes, given = f"const uint8_t *in, size_t len, {T} *v, {self.P}arena *a", ""
                 own, basic = f"int {pub_d}({takes})", "0"
@@ -3321,18 +3410,26 @@ class _Emitter:
                 out += self._bit_codecs(c)
         return out
 
-    def basic_entry(self, c: CType) -> str:
-        """The name of the entry point that reads BASIC-PER."""
-        return f"{self.P}{self.rname}_decode_basic_{c.cname}"
+    @property
+    def sends_basic(self) -> bool:
+        """Whether there is an encoder of BASIC-PER too. It writes what the other one does, and sends on what a decoder
+        of BASIC-PER read of a later version, which the other refuses (`P_sends_on`)."""
+        return self.basic and self.m.later
+
+    def basic_entry(self, c: CType, verb: str = "decode") -> str:
+        """The name of the entry point that reads, or with `encode` writes, BASIC-PER."""
+        return f"{self.P}{self.rname}_{verb}_basic_{c.cname}"
 
     def bit_entries(self, c: CType) -> dict[str, str]:
         """The entry points for what a BIT STRING contains, where one contains the root `c`, and their
-        prototypes: an encoder, a decoder and, with `basic`, one of BASIC-PER."""
+        prototypes: the encoders, then the decoders, of each the one of BASIC-PER after the other."""
         if self.rule != UPER or id(c) not in self.m.in_bit_strings:
             return {}
         T, stem = f"{self.P}{c.cname}", f"{self.P}{self.rname}"
-        name = f"{stem}_encode_bits_{c.cname}"
-        out = {name: f"int {name}(const {T} *v, uint8_t *out, size_t cap, size_t *bits)"}
+        out = {}
+        for how in ("encode", "encode_basic") if self.sends_basic else ("encode",):
+            name = f"{stem}_{how}_bits_{c.cname}"
+            out[name] = f"int {name}(const {T} *v, uint8_t *out, size_t cap, size_t *bits)"
         for how in ("decode", "decode_basic") if self.basic else ("decode",):
             name = f"{stem}_{how}_bits_{c.cname}"
             out[name] = f"int {name}(const uint8_t *in, size_t bits, {T} *v, {self.P}arena *a)"
@@ -3344,11 +3441,16 @@ class _Emitter:
         named = self.bit_entries(c)
         if not named:
             return []
-        encoder, *decoders = named.values()
+        encoders = list(named.values())[: 1 + self.sends_basic]
+        decoders = list(named.values())[len(encoders) :]
         own = decoders[0].replace("_decode_bits_", "_root_bits_").replace("int ", "static int ", 1)
         own, whole = (own[:-1] + ", int basic)", "basic") if self.basic else (decoders[0], "0")
+        writes = encoders[0]
+        if self.sends_basic:
+            writes = writes.replace("_encode_bits_", "_write_bits_")
+            writes = "static " + writes[:-1] + ", int basic)"
         out = [
-            f"{encoder} {{\n  {self.W} w;\n  int st;\n  size_t n = 0u;\n"
+            f"{writes} {{\n  {self.W} w;\n  int st;\n  size_t n = 0u;\n"
             "  if (cap > SIZE_MAX / 8u) cap = SIZE_MAX / 8u; /* `bits` holds the number of them */\n"
             + self._whole(c, self._written(c))
             + "  if (st == P_OK) {\n    n = 8u * (size_t)(w.p - out) + w.n;\n"
@@ -3364,6 +3466,12 @@ class _Emitter:
             "  if (used != bits) return used > bits ? P_E_TRUNC : P_E_MALFORMED;\n"
             "  return r.pos == 0u && in[0] >= 0x80u ? P_E_MALFORMED : P_OK;\n}\n",
         ]
+        if self.sends_basic:
+            root = writes[len("static int ") : writes.index("(")]
+            out += (
+                f"{gives} {{\n  return {root}(v, out, cap, bits, {i});\n}}\n"
+                for i, gives in enumerate(encoders)
+            )
         if self.basic:
             root = own[len("static int ") : own.index("(")]
             out += (
@@ -3376,7 +3484,7 @@ class _Emitter:
         """A PER writer over all of `out`, and `c` written with it."""
         return (
             "  w.p = out; w.end = out + cap; w.start = out; w.acc = 0; w.n = 0;"
-            f"{self._begins('w', False)}\n  st = {self.fn('enc', c)}(&w, v, 0u);\n"
+            f"{self._begins('w', False, whole='basic')}\n  st = {self.fn('enc', c)}(&w, v, 0u);\n"
         )
 
     def _whole(self, c: CType, written: str) -> str:
@@ -3990,11 +4098,12 @@ class _Emitter:
         for it (`CModel.counts_later`), and is the caller's reader's: a decoder writes it through `rin`,
         so that the local copy of the cursor stays the cursor alone. No padding of this encoding is
         to be marked, until an element of a SET OF begins (`marks`). The encoding around it says by which
-        rules it is read (`basic`) and counts what takes no bits in it (`empties`); a `whole` message has
-        none around it, and `whole` says by which rules that is read."""
+        rules it is read or written (`basic`) and counts what takes no bits in it (`empties`); a `whole`
+        message has none around it, and `whole` says by which rules that is read or written."""
         out = f" {cursor}.later = 0u;" if reader and self.m.counts_later else ""
-        if reader and self.basic:
-            out += f" {cursor}.basic = {'rin->basic' if whole is None else whole};"
+        around = "rin" if reader else "win"
+        if self.basic if reader else self.sends_basic:
+            out += f" {cursor}.basic = {f'{around}->basic' if whole is None else whole};"
         if reader and self.counts_empty:
             out += f" {cursor}.empty = {'rin->empty' if whole is None else '&empty'};"
         return out + (f" {cursor}.mark = 0u;" if self.keeps_marks else "")
@@ -5593,7 +5702,9 @@ class _Emitter:
             # bit set) and the number SIGNED in the fewest octets. An extensible type also carries
             # a number its root does not name -- one a newer version added -- since the number
             # itself is on the wire (unlike PER, whose extension index needs the list).
-            check = "" if k.extensible else self._enum_check(k, lv)
+            check = (
+                self._later_item(k, lv, "P_E_VALUE") if k.extensible else self._enum_check(k, lv)
+            )
             signed = k.ctype == "int64_t"
             low = f"{lv} >= 0 && {lv} < 128" if signed else f"{lv} < 128u"
             value = f"(int64_t){lv}"
@@ -5725,7 +5836,9 @@ class _Emitter:
             # 11.3 and 11.4, as the oracle reads them: a short form, or a long one carrying a
             # number the short form cannot (31: a long 0..127 is its second spelling) in the
             # fewest octets; a number past this C type is past what this codec carries.
-            check = "" if k.extensible else self._enum_check(k, lv, "P_E_MALFORMED")
+            check = self._later_item(k, lv, "P_E_LIMIT")
+            if not k.extensible:
+                check = self._enum_check(k, lv, "P_E_MALFORMED")
             signed = k.ctype == "int64_t"
             fits = (
                 ""
@@ -5875,7 +5988,8 @@ class _Emitter:
             index = f"(uint64_t)({self._enum_index_expr(k, numbers, lv)})"
             root = self._index_put(index, len(numbers), k.extensible)
             additions = _enum_additions(k)
-            if not additions:
+            later = self.m.later and k.extensible
+            if not additions and not later:
                 return self._enum_check(k, lv) + root
             # 14.3: an addition is the extension bit, then its index among the additions as a
             # normally small number (11.6), as the oracle writes it (`per._enum_additions`)
@@ -5883,10 +5997,17 @@ class _Emitter:
             pick = self._enum_index_expr(k, additions, lv, "UINT64_MAX")
             if len(additions) > _FEW:
                 pick = f"(uint64_t)(int64_t){pick}"
+            item = f"    const uint64_t {x} = {pick};\n"
+            if later:  # one that a later version added has its index in its number
+                far = f"(uint64_t){lv} - (uint64_t){_later_items(k)[0]}"
+                item = (
+                    f"    uint64_t {x} = {pick};\n    if ({x} == UINT64_MAX)\n"
+                    f"      {x} = P_item_index({far}, {self._syntax('win')}, {len(additions)}u);\n"
+                )
             return (
                 f"  if ({self._enum_in(k, numbers, lv)}) {{\n"
                 + _indent(root)
-                + f"  }} else {{\n    const uint64_t {x} = {pick};\n"
+                + f"  }} else {{\n{item}"
                 f"    if ({x} == UINT64_MAX) return P_E_VALUE;\n"
                 "    st = P_put(w, 1u, 1u);\n    if (st != P_OK) return st;\n"
                 f"    if ({x} <= 63u) {{\n      st = P_put(w, {x}, 7u);\n"
@@ -6196,6 +6317,14 @@ class _Emitter:
             out = [f"  {{\n    uint64_t {t} = 0;\n"]
             if k.extensible:  # 14.3: the bit first; an addition by its normally small index
                 additions = _enum_additions(k)
+                unknown = " return P_E_LIMIT; /* an enumerator a newer version added */\n"
+                if self.m.later:
+                    unknown = (
+                        " /* an enumerator a newer version added */\n"
+                        f"        st = P_item_number({t}, {self._syntax('rin')}, &{t});\n"
+                        "        if (st != P_OK) return st;\n"
+                        f"        {lv} = {_later_items(k)[0]} + ({k.ctype}){t};\n        break;\n"
+                    )
                 out.append(
                     f"    st = P_get(r, 1u, &{t});\n    if (st != P_OK) return st;\n"
                     f"    if ({t}) {{\n"
@@ -6205,7 +6334,7 @@ class _Emitter:
                         f"      case {i}u: {lv} = {_enum_literal(k, n)}; break;\n"
                         for i, n in enumerate(additions)
                     )
-                    + "      default: return P_E_LIMIT; /* an enumerator a newer version added */\n"
+                    + f"      default:{unknown}"
                     "      }\n    } else {\n"
                 )
             out.append(_indent(self._index_get(t, len(numbers))))
@@ -7328,6 +7457,9 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         if m.pointer:
             return f"{a} != NULL && {b} != NULL && {P}eq_{k.cname}({a}, {b})"
         return f"{P}eq_{k.cname}(&{a}, &{b})"
+    if k.kind == "enum" and model.later and k.extensible:
+        first = f"(uint64_t){_later_items(k)[0]}"
+        return f"P_item_same((uint64_t){a} - {first}, (uint64_t){b} - {first})"
     return f"{a} == {b}"
 
 
@@ -7476,6 +7608,8 @@ class ValueWriter:
             return f"{float(value).hex()}{'f' if k.ctype == 'float' else ''}"
         if k.kind == "bool":
             return "1" if value else "0"
+        if k.kind == "enum":
+            value = self._item(m, value)
         if k.kind in ("int", "enum"):
             low, high = _ctype_range(k.ctype)
             if not low <= int(value) <= high:  # C keeps the low bits of what its type does not hold
@@ -7484,6 +7618,21 @@ class ValueWriter:
                 _c_int(int(value)) if k.kind == "int" or k.ctype == "int64_t" else f"{int(value)}u"
             )
         raise Asn1Error(f"cgen: no initializer for {k.kind}")  # pragma: no cover
+
+    def _item(self, m: CMember, value) -> int:
+        """The number that C has for the item `value` of the ENUMERATED `m` (`_later_items`)."""
+        from .schema import Later
+
+        stand = self.m.later and m.kind.extensible
+        first = _later_items(m.kind)[1]
+        if isinstance(value, Later):
+            syntaxes = list(_SYNTAXES)[: _ITEM_NUMBERS // _LATER_ITEMS if stand else 0]
+            if value.syntax not in syntaxes or not 0 <= value.key < _LATER_ITEMS:
+                raise Asn1Error(f"cgen: {m.name} is {value}, for which no number of C's stands")
+            return first + syntaxes.index(value.syntax) * _LATER_ITEMS + value.key
+        if stand and value >= first:
+            raise Asn1Error(f"cgen: {m.name} is {value}, which stands for an item that PER sent")
+        return value
 
 
 class _DefaultWriter(ValueWriter):
@@ -7531,18 +7680,22 @@ def generate(
     sinks=None,
     wide: bool = False,
     basic: bool = False,
+    later: bool = False,
 ) -> CSource:
     """Compile `roots` (type names in `types`) to C for every rule in `rules`. `sinks` maps a
     root that is a SEQUENCE OF INTEGER to a C integer type: each PER and COER rule then also
     decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c).
     `wide` carries every unconstrained INTEGER as its octets (`P_octets`), with no 64-bit bound.
-    `basic` gives every PER rule a second decoder, `<rule>_decode_basic_<T>`, that reads BASIC-PER."""
+    `basic` gives every PER rule a second decoder, `<rule>_decode_basic_<T>`, that reads BASIC-PER.
+    `later` gives an item that a later version added to an ENUMERATED a value, which is sent on as it came (X.680 6),
+    where without it a PER decoder answers P_E_LIMIT; and with `basic`, every PER rule a second encoder,
+    `<rule>_encode_basic_<T>`, that sends on what the second decoder read too."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", prefix):
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
     from .cgen_der import DER, DER_IO, DerEmitter
     from .schema import MAX_EMPTY_ELEMENTS
 
-    model = CModel(types, roots, prefix, wide=wide)
+    model = CModel(types, roots, prefix, wide=wide, later=later)
     emitters = [DerEmitter(model) if rule == DER else _Emitter(model, rule) for rule in rules]
     der = any(isinstance(e, DerEmitter) for e in emitters)
     marks = any(e.marks for e in emitters)
@@ -7582,6 +7735,11 @@ def generate(
                 entry.append(e.basic_entry(c))
                 proto.append(
                     proto[-1].replace(f"_decode_{c.cname}(", f"_decode_basic_{c.cname}(", 1)
+                )
+            if e.sends_basic:
+                entry.append(e.basic_entry(c, "encode"))
+                proto.append(
+                    proto[-3].replace(f"_encode_{c.cname}(", f"_encode_basic_{c.cname}(", 1)
                 )
             in_bits = e.bit_entries(c)
             entry += in_bits
@@ -7623,6 +7781,8 @@ def generate(
             " * a time in another of X.680's ways, which it holds as `decode` would have it, if it says how far it\n"
             " * is from UTC. The encoder writes one spelling, so what was read is not always written as it came. */\n"
         )
+    if later:
+        statuses += _later_words(up, any(e.sends_basic for e in emitters))
     if any(e.rule == UPER for e in emitters) and model.in_bit_strings:
         statuses += (
             "/* `encode_bits` and `decode_bits` are for a type that a BIT STRING contains. Its encoding there is not\n"
@@ -7651,6 +7811,8 @@ def generate(
         library = _with_fields(library, "size_t later", "P_br", "P_pr")
     if any(e.basic for e in emitters):
         library = _with_fields(library, "int basic", "P_pr")
+    if any(e.sends_basic for e in emitters):
+        library = _with_fields(library, "int basic", "P_pw")
     library = _with_fields(library, "size_t *empty", *sorted(empties))
     library = _tagged(library, "empty", "P_pr" in empties)
     library = _tagged(library, "mark", marks)
@@ -7712,6 +7874,26 @@ def generate(
         header_name=header_name,
         links=links,
     )
+
+
+def _later_words(up: str, basic: bool) -> str:
+    """What the header of a file says of what a later version added, with the names that the C has for it."""
+    text = (
+        "/* An item that a later version added to an ENUMERATED has a value here. COER, BER and DER send its number, and\n"
+        " * that is it. PER sends its index among the additions, for which one of the last 65536 numbers of the C type\n"
+        " * stands: the one that is 16384 * (P_SYNTAX_... - 1) + the index behind the first of them. It is sent on in the\n"
+        " * transfer syntax that it came in, in no other (X.680 6): to an encoder of another it is P_E_VALUE. An index\n"
+        " * past 16383 is P_E_LIMIT, and so is an item that another rule sends with one of those numbers. */\n"
+    )
+    text += "".join(f"#define P_SYNTAX_{c} {i}u\n" for i, c in enumerate(_SYNTAXES.values(), 1))
+    text += "#define P_LATER_ITEM_U32 0xFFFF0000u\n#define P_LATER_ITEM_I64 (INT64_MAX - 0xFFFF)\n"
+    if basic:
+        text += (
+            "/* What `decode` read is an encoding of the basic form too, so `encode_basic` sends it on as `encode` does.\n"
+            " * It sends on what `decode_basic` read as well, which `encode` does not, since nothing here can hold that\n"
+            " * to the canonical form. All else they write alike. */\n"
+        )
+    return text.replace("P_", up)
 
 
 def _tagged(library: str, tag: str, kept: bool) -> str:

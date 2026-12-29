@@ -805,7 +805,9 @@ class DerEmitter(_Emitter):
                 return check + f"  st = P_der_sint(w, {lit}, {n}u, (int64_t){lv});\n" + done
             return check + f"  st = P_der_uint(w, {lit}, {n}u, (uint64_t){lv});\n" + done
         if k.kind == "enum":
-            check = "" if k.extensible else self._enum_check(k, lv)
+            check = (
+                self._later_item(k, lv, "P_E_VALUE") if k.extensible else self._enum_check(k, lv)
+            )
             return check + f"  st = P_der_sint(w, {lit}, {n}u, (int64_t){lv});\n" + done
         if k.kind == "octfix":
             return f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.b, {k.size}u);\n" + done
@@ -1045,7 +1047,9 @@ class DerEmitter(_Emitter):
                 if k.ctype == "int64_t"
                 else f"    if ({t} < 0 || {t} > (int64_t)UINT32_MAX) return P_E_LIMIT;\n"
             )
-            check = "" if k.extensible else self._enum_check(k, lv, "P_E_MALFORMED")
+            check = self._later_item(k, lv, "P_E_LIMIT")
+            if not k.extensible:
+                check = self._enum_check(k, lv, "P_E_MALFORMED")
             return (
                 f"  {{\n    int64_t {t};\n    st = P_ber_int(&{cur}, &{t});\n  "
                 + done

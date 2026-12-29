@@ -857,10 +857,16 @@ def test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects():
         for opened in (anew["l"][1]["v"], anew["s"]):
             assert isinstance(opened, Contained), (rule, anew)
         assert tool.encode(old, anew, rule) == octets, (rule, anew)
-    # C has no value for one, and so none for what an open type with one in it contains: that stays octets.
+    # C has no value for one, and so none for what an open type with one in it contains: that stays octets. An open type
+    # whose type an INTEGER tells has a value in C else.
+    kinds = {"T": old, "O": _types(_HOLDS % ("", ""))["O"]}
     value = {"l": [five, pick], "s": Contained(("k", 8))}
     sent = [("T", rule, tool.encode(new, value, rule)) for rule in rules]
-    said = held({"T": old}, rules, {"T": []}, extra=sent)
+    new = _types(_HOLDS % (", three", ", k INTEGER"))["O"]
+    for number, one in ((1, ("k", 7)), (1, ("a", 5)), (2, 2), (2, 1)):
+        value = {"id": number, "v": Contained(one)}
+        sent += [("O", rule, tool.encode(new, value, rule)) for rule in rules]
+    said = held(kinds, rules, {"T": [], "O": []}, extra=sent)
     assert set(said) == {(rule, "OK") for rule in (*rules, "der!", "buper", "baper")}, said
 
 

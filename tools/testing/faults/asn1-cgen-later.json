@@ -1,0 +1,187 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_later:_CC",
+  "bcir.tests.test_asn1_cgen_later:test_an_item_is_there_and_is_sent_on_as_it_came",
+  "bcir.tests.test_asn1_cgen_later:test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+  "bcir.tests.test_asn1_cgen_later:test_a_number_that_stands_for_an_index_is_held_to_it",
+  "bcir.tests.test_asn1_cgen_later:test_two_items_are_one_where_their_index_and_variant_are",
+  "bcir.tests.test_asn1_cgen_later:test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+  "bcir.tests.test_asn1_cgen_later:test_a_constant_in_c_has_the_number_of_its_item",
+  "bcir.tests.test_asn1_cgen_later:test_an_item_is_one_wherever_an_enumerated_stands",
+  "bcir.tests.test_asn1_cgen_later:test_what_a_bit_string_contains_has_both_encoders_too",
+  "bcir.tests.test_asn1_cgen_later:test_c_relays_what_the_oracle_relays_of_random_types_in_two_versions"
+ ],
+ "faults": [
+  {
+   "label": "VC1 an index of 2^14 taken for one of the next syntax",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (index >= 16384u) return P_E_LIMIT;\n",
+   "new": "  if (index >= 65536u) return P_E_LIMIT;\n"
+  },
+  {
+   "label": "VC2 the last index that a number stands for refused",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (index >= 16384u) return P_E_LIMIT;\n",
+   "new": "  if (index >= 16383u) return P_E_LIMIT;\n"
+  },
+  {
+   "label": "VC3 one number for an index, whatever syntax sent it",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  *far = (uint64_t)(syntax - 1u) << 14 | index;\n",
+   "new": "  *far = (uint64_t)(syntax - syntax) << 14 | index;\n"
+  },
+  {
+   "label": "VC4 COER sending a number that stands for an index",
+   "expects": "test_a_number_that_stands_for_an_index_is_held_to_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "self._later_item(k, lv, \"P_E_VALUE\") if k.extensible else self._enum_check(k, lv)",
+   "new": "\"\" if k.extensible else self._enum_check(k, lv)"
+  },
+  {
+   "label": "VC5 DER sending a number that stands for an index",
+   "expects": "test_a_number_that_stands_for_an_index_is_held_to_it",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "self._later_item(k, lv, \"P_E_VALUE\") if k.extensible else self._enum_check(k, lv)",
+   "new": "\"\" if k.extensible else self._enum_check(k, lv)"
+  },
+  {
+   "label": "VC6 COER taking an item's number for an index",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            check = self._later_item(k, lv, \"P_E_LIMIT\")\n",
+   "new": "            check = \"\"\n"
+  },
+  {
+   "label": "VC7 DER taking an item's number for an index",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            check = self._later_item(k, lv, \"P_E_LIMIT\")\n",
+   "new": "            check = \"\"\n"
+  },
+  {
+   "label": "VC8 what a basic decoder read sent on as canonical",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return read == syntax || (basic && read == syntax - 1u);\n",
+   "new": "  return read == syntax || (read - 1u) / 2u == (syntax - 1u - (unsigned)basic) / 2u;\n"
+  },
+  {
+   "label": "VC9 what a canonical decoder read refused by the basic encoder",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(basic && read == syntax - 1u)",
+   "new": "(basic && read == syntax - 4u)"
+  },
+  {
+   "label": "VC10 an item sent on in any syntax",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return read == syntax || (basic && read == syntax - 1u);\n",
+   "new": "  return basic >= 0 || read == syntax;\n"
+  },
+  {
+   "label": "VC11 an index written that this version has a name for",
+   "expects": "test_a_number_that_stands_for_an_index_is_held_to_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return index >= ours && P_sends_on(",
+   "new": "  return index + 1u >= ours && P_sends_on("
+  },
+  {
+   "label": "VC12 two items one by their number alone",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return a == b || (a < 65536u && (a ^ b) == 16384u);\n",
+   "new": "  return a == b;\n"
+  },
+  {
+   "label": "VC13 two numbers of items one where they differ in one bit",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(a < 65536u && (a ^ b) == 16384u)",
+   "new": "((a ^ b) == 16384u)"
+  },
+  {
+   "label": "VC14 two items one in any two syntaxes",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(a < 65536u && (a ^ b) == 16384u)",
+   "new": "(a < 65536u && b < 65536u && ((a ^ b) & 16383u) == 0u)"
+  },
+  {
+   "label": "VC15 an item with a number that stands for an index",
+   "expects": "test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if self.later and c.extensible and taken:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "VC16 the first of those numbers left to an item",
+   "expects": "test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if n >= _later_items(c)[1]]",
+   "new": "if n > _later_items(c)[1]]"
+  },
+  {
+   "label": "VC17 a type without a marker refused for such a number",
+   "expects": "test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if self.later and c.extensible and taken:\n",
+   "new": "            if self.later and taken:\n"
+  },
+  {
+   "label": "VC18 a constant with an index past those that have a number",
+   "expects": "test_a_constant_in_c_has_the_number_of_its_item",
+   "path": "bcir/asn1/cgen.py",
+   "old": " or not 0 <= value.key < _LATER_ITEMS:\n",
+   "new": ":\n"
+  },
+  {
+   "label": "VC19 a constant with a number that stands for an index",
+   "expects": "test_a_constant_in_c_has_the_number_of_its_item",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if stand and value >= first:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "VC20 an ENUMERATED without additions held to its root by PER",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if not additions and not later:\n",
+   "new": "            if not additions:\n"
+  },
+  {
+   "label": "VC21 the encoder of BASIC-PER the canonical one",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return {root}(v, out, cap, len, {i});",
+   "new": "return {root}(v, out, cap, len, {0 * i});"
+  },
+  {
+   "label": "VC22 the encoder of BASIC-PER for a BIT STRING the canonical one",
+   "expects": "test_what_a_bit_string_contains_has_both_encoders_too",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return {root}(v, out, cap, bits, {i});",
+   "new": "return {root}(v, out, cap, bits, {0 * i});"
+  },
+  {
+   "label": "VC23 an open type written by the canonical rules in BASIC-PER",
+   "expects": "test_an_item_is_one_wherever_an_enumerated_stands",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f'{around}->basic' if whole is None else whole",
+   "new": "f'{around}->basic && {int(reader)}' if whole is None else whole"
+  },
+  {
+   "label": "VC24 an item's number compared as it is where a DEFAULT is asked for",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if k.kind == \"enum\" and model.later and k.extensible:\n",
+   "new": "    if False:\n"
+  }
+ ]
+}

@@ -241,8 +241,8 @@
   {
    "label": "TC-34 cgen reading a newer version's addition as malformed",
    "path": "bcir/asn1/cgen.py",
-   "old": "default: return P_E_LIMIT; /* an enumerator a newer version added */",
-   "new": "default: return P_E_MALFORMED;",
+   "old": "\" return P_E_LIMIT; /* an enumerator a newer version added */",
+   "new": "\" return P_E_MALFORMED;",
    "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
   },
   {

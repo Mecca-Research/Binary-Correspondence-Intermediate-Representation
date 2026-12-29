@@ -133,7 +133,7 @@ def _read(kind, octets: bytes, reading: str, writing: str) -> str:
         return "ERR 5"
     bits = f" {value.bit_length}" if isinstance(value, BitString) else ""
     try:
-        value = in_c(as_contained(kind, value, tool.carrier(writing)), value)
+        value = in_c(kind, as_contained(kind, value, tool.carrier(writing)), value, writing)
         return f"OK {tool.encode(kind, value, writing).hex()}{bits}"
     except Asn1Error:
         return "UNWRITABLE 4"
