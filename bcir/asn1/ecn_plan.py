@@ -90,7 +90,7 @@ from .ecn_defined import (
     meets,
     read,
 )
-from .ecn_mappings import Mapping, checker, ended, mapped, numbers_of, others_of
+from .ecn_mappings import Characters, Mapping, ended, mapped, numbers_of, others_of
 from .ecn_notation import USE_SET, EcnError, NonEcn
 from .ecn_spec import (
     Applied,
@@ -1183,7 +1183,12 @@ class Planner:
             )
         symbol = Symbol(name, made, width)
         op = String(
-            name, **told, op=symbol, category=d.category, turned=d.turned, check=checker(end)
+            name,
+            **told,
+            op=symbol,
+            category=d.category,
+            turned=d.turned,
+            characters=Characters.of(end),
         )
         self._measured(op)
         if op.ends == "values":

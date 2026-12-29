@@ -1419,7 +1419,7 @@
    "label": "XE-585 a character that a class does not have (11.3.4.2)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_mappings.py",
-   "old": "        if problem is None and letters is not None and not letters.issuperset(text):\n",
+   "old": "        if problem is None and self.letters is not None and not self.letters.issuperset(text):\n",
    "new": "        if False:\n"
   },
   {
@@ -3512,8 +3512,8 @@
    "label": "XE-990 the characters of a mapped field not held to the source (17.4.7, 19.3.13)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_mappings.py",
-   "old": "        if self.category == \"characterstring\":\n            letters",
-   "new": "        if False:\n            letters"
+   "old": "        if self.category == \"characterstring\":\n            self.all += (self.characters,)",
+   "new": "        if False:\n            self.all += (self.characters,)"
   },
   {
    "label": "XE-991 the numbers of a mapped enumeration not held to the source (17.4.7, 19.3.13)",

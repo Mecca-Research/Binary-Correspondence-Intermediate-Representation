@@ -2251,12 +2251,12 @@ class Symbol(Op):
 @dataclass(eq=False)
 class String(Repetition):
     """23.2, 23.4, 23.9: a string as the repetition of its bits, octets or characters (`category`). `turned` has them in
-    the opposite order, and `check` says what is wrong with a value of its type. Where `ends` is `values`, `codes` has
-    the bits of each value that the string can have, none of which begin those of another one (23.2.3.9)."""
+    the opposite order, and `characters` are those of its class (`ecn_mappings.Characters`). Where `ends` is `values`,
+    `codes` has the bits of each value that the string can have, none of which begin those of another one (23.2.3.9)."""
 
     category: str = "bitstring"
     turned: bool = False
-    check: object = None
+    characters: object = None
     codes: dict[str, object] | None = None
     sizes: tuple[int, ...] = ()
 
@@ -2296,7 +2296,7 @@ class String(Repetition):
         return self._checked("".join(items))
 
     def _checked(self, text: str) -> str:
-        problem = None if self.check is None else self.check(text)
+        problem = self.characters.problem(text)
         if problem:
             raise EcnError(f"{self.name}: {problem}")
         return text

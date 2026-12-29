@@ -85,18 +85,26 @@ def numbers_of(end: Node) -> frozenset[int] | None:
     return None
 
 
-def checker(end: Node):
-    """What is wrong with a text for the characters that a class has."""
-    kind = end.kind
-    letters = None if end.alphabet is None else frozenset(end.alphabet)
+@dataclass(frozen=True)
+class Characters:
+    """The characters that a class has: those of its ASN.1 type, whose tag number is `universal`, or any where it has no
+    type; and of these the `letters` of its effective alphabet, or all."""
 
-    def check(text: str) -> str | None:
-        problem = text_violation(kind.universal, text) if isinstance(kind, Primitive) else None
-        if problem is None and letters is not None and not letters.issuperset(text):
-            problem = f"{next(c for c in text if c not in letters)!a} is no character of its class"
+    universal: int | None
+    letters: frozenset[str] | None
+
+    @classmethod
+    def of(cls, end: Node) -> Characters:
+        letters = None if end.alphabet is None else frozenset(end.alphabet)
+        return cls(end.kind.universal if isinstance(end.kind, Primitive) else None, letters)
+
+    def problem(self, text: str) -> str | None:
+        """What is wrong with a text."""
+        problem = None if self.universal is None else text_violation(self.universal, text)
+        if problem is None and self.letters is not None and not self.letters.issuperset(text):
+            wrong = next(c for c in text if c not in self.letters)
+            problem = f"{wrong!a} is no character of its class"
         return problem
-
-    return check
 
 
 #: What a value of each category is here, and how many bits, octets or characters it has.
@@ -124,15 +132,14 @@ class Limits:
         end = ended(node)
         self.category = end.cls.category()
         self.low = self.high = None
-        self.numbers, self._problem = numbers_of(end), checker(end)
+        self.numbers, self.characters = numbers_of(end), Characters.of(end)
         limits = end.bounds if self.category == "integer" else end.size
         if limits is not None:
             self.low, self.high = limits.low, limits.high
         #: What tells these limits from others.
         self.all = self.category, self.numbers or (self.low, self.high)
         if self.category == "characterstring":
-            letters = None if end.alphabet is None else frozenset(end.alphabet)
-            self.all += letters, getattr(end.kind, "universal", None)
+            self.all += (self.characters,)
 
     def hold(self, value) -> None:
         wanted, size = _VALUES.get(self.category, (object, None))
@@ -150,7 +157,7 @@ class Limits:
             raise EcnError(f"{what} is outside the bounds of its class")
         if self.numbers is not None and number not in self.numbers:
             raise EcnError(f"{value_shown(number)} is no value of its type")
-        problem = self._problem(value) if self.category == "characterstring" else None
+        problem = self.characters.problem(value) if self.category == "characterstring" else None
         if problem:
             raise EcnError(problem)
 
@@ -1034,9 +1041,9 @@ def mapped(body: Mapped, node: Node) -> tuple[Node, object, object]:
 
 __all__ = [
     "MAX_NESTED",
+    "Characters",
     "Limits",
     "Mapping",
-    "checker",
     "ended",
     "mapped",
     "numbers_of",
