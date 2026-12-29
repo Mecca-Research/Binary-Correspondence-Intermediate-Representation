@@ -63,6 +63,8 @@ from unicode import (
     bengali_notices,
     devanagari_checks,
     devanagari_notices,
+    gurmukhi_checks,
+    gurmukhi_notices,
     nko_notices,
     projection_checks,
     rag_checks,
@@ -3029,6 +3031,10 @@ CHECKS = {
         bengali_checks.check, differential=check_differential, order=check_uca_order
     ),
     "bengali-notices": bengali_notices.check,
+    "gurmukhi": partial(
+        gurmukhi_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "gurmukhi-notices": gurmukhi_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

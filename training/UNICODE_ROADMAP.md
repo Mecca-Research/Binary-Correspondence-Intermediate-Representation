@@ -28,7 +28,8 @@
 > [UC-9 NKo](tools/slm/UC9_NKO.md) adds 62 scalars and tests 330 letter and sign pairs.
 > [UC-9 Devanagari](tools/slm/UC9_DEVANAGARI.md) adds 170 scalars and tests 2,809 conjuncts.
 > [UC-9 Bengali](tools/slm/UC9_BENGALI.md) adds 96 scalars and tests 1,369 conjuncts.
-> Next is **UC-9 Gurmukhi**. Keep all twelve controls frozen. Rebind verifiers,
+> [UC-9 Gurmukhi](tools/slm/UC9_GURMUKHI.md) adds 80 scalars and tests 5,202 letter and mark combinations.
+> Next is **UC-9 Gujarati**. Keep all thirteen controls frozen. Rebind verifiers,
 > record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
@@ -982,9 +983,14 @@ reaches 5,531 rows. The manifest takes 134,792 bytes and records 4,189
 of 13,224 joint cells. The DER tables use 730,503 bytes. [The study](tools/slm/UC9_BENGALI.md)
 checks two-part vowels, conjuncts, nukta and source bytes across twelve profiles.
 
-**Next is UC-9 Gurmukhi.** Check nukta exclusions, addak, vowel signs,
-virama boundaries and original byte spans. The two tables have 2,661
-record slots and 318,073 bytes left. Continue with the remaining
+**Gurmukhi complete.** The [Gurmukhi profile](UNICODE_LANGREF.md#1411-uc-9-gurmukhi)
+has 5,611 records. The 136,563-byte manifest records 4,253 of 13,515
+joint cells. DER takes 739,592 bytes. [The study](tools/slm/UC9_GURMUKHI.md)
+checks nukta, addak, virama, vowel signs and source spans across thirteen profiles.
+
+**Next is UC-9 Gujarati.** Check nukta and virama order, vowel signs,
+conjuncts, digits and source spans. The two tables have 2,581
+record slots and 308,984 bytes left. Continue with the remaining
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross

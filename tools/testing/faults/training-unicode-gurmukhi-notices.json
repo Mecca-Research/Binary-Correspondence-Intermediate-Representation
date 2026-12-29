@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "gurmukhi-notices"
+  ],
+  "faults": [
+    {
+      "expects": "gurmukhi-notices",
+      "label": "read the abbreviation sign as a word",
+      "new": "",
+      "old": "\u0a76",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "gurmukhi-notices",
+      "label": "remove nukta from words",
+      "new": "yield word.replace(\"\u0a3c\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "gurmukhi-notices",
+      "label": "discard addak",
+      "new": "yield word.replace(\"\u0a71\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "gurmukhi-notices",
+      "label": "collapse native and ASCII digits",
+      "new": "yield word.replace(\"\u0a67\", \"1\").replace(\"\u0a68\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

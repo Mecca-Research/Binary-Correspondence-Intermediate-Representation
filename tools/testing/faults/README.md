@@ -51,6 +51,8 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-devanagari-notices.json` | `verify_unicode.py --group devanagari-notices` | double danda, literal nukta, virama and digits |
 | `training-unicode-bengali.json` | `verify_unicode.py --group bengali` | block ordinal, GB9c, excluded nukta letter and AU composition |
 | `training-unicode-bengali-notices.json` | `verify_unicode.py --group bengali-notices` | abbreviation, literal nukta, distinct vowels and digits |
+| `training-unicode-gurmukhi.json` | `verify_unicode.py --group gurmukhi` | block ordinal, virama, addak boundary and excluded nukta letter |
+| `training-unicode-gurmukhi-notices.json` | `verify_unicode.py --group gurmukhi-notices` | abbreviation, literal nukta, addak and digits |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |
