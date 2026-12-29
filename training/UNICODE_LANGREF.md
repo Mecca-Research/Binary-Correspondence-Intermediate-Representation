@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Gurmukhi
+# Unicode database reference — UC-1a through UC-9 Gujarati
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1468,6 +1468,36 @@ to `xn--k9b1ah5el8z.example`. The [Gurmukhi study](tools/slm/UC9_GURMUKHI.md)
 tests the effect of nukta, addak and digit changes on Punjabi notices
 and checks each citation against the source bytes.
 
+## 14.12 UC-9 Gujarati
+
+| Additional block | Records |
+|---|---:|
+| Gujarati | 91 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-v1`
+for `g-e9bf337888172a18`. All 91 assigned characters in U+0A80–U+0AFF
+have script Gujr. The catalog reaches 5,702 records. The DER tables
+hold 4,096 and 1,606 rows in 749,920 bytes.
+
+Each scalar stays unchanged in all four normalization forms. In a
+sequence, U+0ABC nukta (class 7) moves before U+0ACD virama (class 9).
+For KA, VIRAMA, NUKTA, SSA the output points back to [0, 3), [6, 9),
+[3, 6) and [9, 12) in the input bytes. A class-zero sign blocks
+reordering. U+0AF9 ZHA stays distinct from JA with nukta. Candra O
+and O stay distinct, as do O and the pair E plus AA.
+
+Unicode 17 assigns Gujarati virama the Indic_Conjunct_Break value
+Linker. Each of the 1,225 ordered pairs of Gujarati consonants forms
+one grapheme and one word with virama between them. The checks take
+all ten UTF-8 splits of each sequence. In `ક્ષિ` the vowel sign I
+comes last in byte order. ZWJ after virama preserves the conjunct
+boundary behavior of `ક્ષ`. ZWNJ creates a break before SSA.
+
+U+0AE6–U+0AEF encode zero through nine. Strict IDNA encodes `ગુજરાતી`
+as `xn--2dcky1czdnc`. The [Gujarati study](tools/slm/UC9_GUJARATI.md)
+checks which queries tolerate reordered marks and how citations
+preserve the original spelling, digits and rupee sign.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1554,5 +1584,7 @@ table pins and category projection replay. Use trusted local inputs.
 | bengali-notices | Literal nukta, vowel and digit distinctions, abbreviations, changed facts, access denials and original bytes |
 | gurmukhi | Gurmukhi assignments, digits, nukta, addak, virama, vowel spans, IDNA, feature pins and DER pages |
 | gurmukhi-notices | Punjabi notices, canonical variants, literal marks and digits, qualifiers, access denials and citations |
+| gujarati | Gujarati assignments, numbers, nukta order, virama conjuncts, vowel signs, IDNA, feature pins and DER pages |
+| gujarati-notices | Gujarati notices, reordered marks, distinct vowel signs and digits, qualifiers, access denials and citations |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

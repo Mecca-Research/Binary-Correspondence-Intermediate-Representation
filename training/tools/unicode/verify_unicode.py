@@ -65,6 +65,8 @@ from unicode import (
     devanagari_notices,
     gurmukhi_checks,
     gurmukhi_notices,
+    gujarati_checks,
+    gujarati_notices,
     nko_notices,
     projection_checks,
     rag_checks,
@@ -3035,6 +3037,10 @@ CHECKS = {
         gurmukhi_checks.check, differential=check_differential, order=check_uca_order
     ),
     "gurmukhi-notices": gurmukhi_notices.check,
+    "gujarati": partial(
+        gujarati_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "gujarati-notices": gujarati_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

@@ -86,6 +86,8 @@ BENGALI_PROFILE = (
 BENGALI_ADDITIONS = {"Bengali": 96}
 GURMUKHI_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-v1"
 GURMUKHI_ADDITIONS = {"Gurmukhi": 80}
+GUJARATI_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-v1"
+GUJARATI_ADDITIONS = {"Gujarati": 91}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
@@ -102,6 +104,7 @@ BLOCKS.update(zip((16,), NKO_ADDITIONS, strict=True))
 BLOCKS.update(zip((22, 133, 246), DEVANAGARI_ADDITIONS, strict=True))
 BLOCKS.update(zip((23,), BENGALI_ADDITIONS, strict=True))
 BLOCKS.update(zip((24,), GURMUKHI_ADDITIONS, strict=True))
+BLOCKS.update(zip((25,), GUJARATI_ADDITIONS, strict=True))
 
 
 def _ordered(counts):
@@ -121,6 +124,7 @@ NKO_BLOCKS = _ordered(THAANA_BLOCKS | NKO_ADDITIONS)
 DEVANAGARI_BLOCKS = _ordered(NKO_BLOCKS | DEVANAGARI_ADDITIONS)
 BENGALI_BLOCKS = _ordered(DEVANAGARI_BLOCKS | BENGALI_ADDITIONS)
 GURMUKHI_BLOCKS = _ordered(BENGALI_BLOCKS | GURMUKHI_ADDITIONS)
+GUJARATI_BLOCKS = _ordered(GURMUKHI_BLOCKS | GUJARATI_ADDITIONS)
 REPERTOIRES = {
     LATIN_PROFILE: LATIN_BLOCKS,
     GREEK_PROFILE: GREEK_BLOCKS,
@@ -135,6 +139,7 @@ REPERTOIRES = {
     DEVANAGARI_PROFILE: DEVANAGARI_BLOCKS,
     BENGALI_PROFILE: BENGALI_BLOCKS,
     GURMUKHI_PROFILE: GURMUKHI_BLOCKS,
+    GUJARATI_PROFILE: GUJARATI_BLOCKS,
 }
 
 
