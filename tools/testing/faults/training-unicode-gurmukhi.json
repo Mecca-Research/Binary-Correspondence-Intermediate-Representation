@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "gurmukhi"
+  ],
+  "faults": [
+    {
+      "expects": "gurmukhi",
+      "label": "shift the Gurmukhi block ordinal",
+      "new": "(25,), GURMUKHI_ADDITIONS",
+      "old": "(24,), GURMUKHI_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "gurmukhi",
+      "label": "treat virama as a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Linker\") if point == 0xA4D else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "gurmukhi",
+      "label": "split addak from the preceding letter",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(grapheme=\"Other\") if point == 0xA71 else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "gurmukhi",
+      "label": "illegally compose KHA with nukta",
+      "new": "composite = 0xA59 if (first, point) == (0xA16, 0xA3C) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    }
+  ]
+}

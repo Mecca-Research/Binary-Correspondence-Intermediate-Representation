@@ -108,6 +108,14 @@ BENGALI = Repertoire(
     5531,
 )
 
+GURMUKHI = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-v1",
+    "6a211f73bf90c6f286a0efccbcb02e23959383c51dac17278d3766944c6e86a7",
+    "0aabe1658eaa83723eaaf8bf3f928ecfbf421f6e88059f7218cd6e05b0f598ef",
+    "a83a130ab06466d0a5fc6e2e024c488b99e313dbb478c09c7c0d058c856a4b57",
+    5611,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -121,6 +129,7 @@ REPERTOIRES = (
     NKO,
     DEVANAGARI,
     BENGALI,
+    GURMUKHI,
 )
 
 
