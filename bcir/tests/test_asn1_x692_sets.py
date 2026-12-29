@@ -17,7 +17,17 @@ from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_plan import Planner
 from bcir.asn1.ecn_spec import constructed, link
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
-from bcir.asn1.schema import BER, DER, TEXT, Sequence, Set, as_contained, as_octets, finished
+from bcir.asn1.schema import (
+    BER,
+    DER,
+    TEXT,
+    Later,
+    Sequence,
+    Set,
+    as_contained,
+    as_octets,
+    finished,
+)
 from bcir.asn1.tlv import Asn1Error, decode_one, encode_tlv
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_sets as rows
@@ -123,7 +133,10 @@ def _read_by_ber(kind, data: bytes):
 
 def _definite(value):
     """The value with the octets in it that are an encoding in the definite form. Those of an open type that nothing
-    tells are the message's own, which CER has in the other form."""
+    tells are the message's own, which CER has in the other form, and so are those of an alternative that has no name
+    here, beside which stands the syntax that they came in."""
+    if isinstance(value, Later):
+        return Later("BER", value.key)
     if isinstance(value, bytes):
         try:
             return encode_tlv(decode_one(value))
