@@ -1180,7 +1180,7 @@ class Planner:
             raise EcnError(
                 f"{name}: its bits, octets or characters have no handle that tells its end"
             )
-        symbol = Symbol(name, made, width)
+        symbol = Symbol(name, made, width, 8 if d.category == "octetstring" else 1)
         op = String(
             name,
             **told,

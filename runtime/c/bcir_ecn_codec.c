@@ -3777,7 +3777,9 @@ static const bcir_ecn_code *code_at(const run *r, const bcir_ecn_string *s, uint
 static int take_item(machine *m, const op_t *op, growing *g, uint64_t *pos, uint64_t end) {
   const bcir_ecn_string *s = op->of.string;
   uint64_t item;
-  if (s->width && s->width > end - *pos) return refuse(m, op->name, "the encoding ends within it");
+  if (s->list.most && g->count == s->list.high)
+    return refuse(m, op->name, "more elements than the bounds of its class have");
+  if (*pos > end || (s->width && s->width > end - *pos)) return refuse(m, op->name, "the encoding ends within it");
   if (s->code == NULL) {
     item = take(&m->run, *pos, s->width);
     *pos += s->width;
@@ -3820,7 +3822,7 @@ static void read_items(machine *m, frame *f) {
     if (grown(m, &g, 0)) finish_take(m, f);
     return;
   }
-  if (is_plain(s) && f->bounded) {
+  if (is_plain(s) && f->bounded && !is_outer(op->box->told)) {
     count = (f->last - pos) / s->width;
     if (!hold_count(m, l, count, op->name)) return;
     for (; count > 0u; count--)
@@ -3833,26 +3835,19 @@ static void read_items(machine *m, frame *f) {
     }
     while (l->ends != BCIR_ECN_ENDS_BY_COUNT || g.count < count) {
       uint64_t at = pos, start = after(l->each, pos);
-      if (l->ends == BCIR_ECN_ENDS_BY_SPACE && at >= f->last) break;
+      int catches;
+      if (l->ends == BCIR_ECN_ENDS_BY_SPACE && (at >= f->last || (is_plain(s) && f->last - at < s->width))) break;
       if (l->pattern.size && l->pattern.size <= f->end - at && at <= f->end &&
           is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
         pos = at + l->pattern.size;
         break;
       }
-      if (l->most && g.count == l->high) {
-        refuse(m, op->name, "more elements than the bounds of its class have");
-        return;
-      }
-      if (start > f->end) {
-        refuse(m, op->name, "the encoding ends within it");
-        return;
-      }
-      if (is_padding(m, op->box->told, at, f->end) && m->run.outer.closed) break;
+      catches = is_padding(m, op->box->told, at, f->end);
+      if (catches && m->run.outer.closed) break;
       pos = start;
       if (!take_item(m, op, &g, &pos, f->end)) {
         /* What cannot be an element may be what #OUTER added behind the last one. */
-        if (m->status != BCIR_ECN_REFUSED || !is_padding(m, op->box->told, at, f->end)) return;
-        if (!is_repeated(&m->run, at, f->end, &m->run.whole->fill)) return;
+        if (m->status != BCIR_ECN_REFUSED || !catches || !is_repeated(&m->run, at, f->end, &m->run.whole->fill)) return;
         m->status = BCIR_ECN_OK;
         pos = at;
         break;
@@ -4459,19 +4454,21 @@ static void read_list(machine *m, frame *f) {
         is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
       m->pos = at + l->pattern.size;
     } else if (another) {
-      int catches = is_padding(m, op->box == NULL ? NULL : op->box->told, at, f->end);
-      frame *made;
-      if (l->ends != BCIR_ECN_ENDS_BY_PER && l->most && f->index == l->high) {
-        refuse(m, op->name, "more elements than the bounds of its class have");
-        return;
-      }
-      if (start > f->end) {
-        refuse(m, op->name, "the encoding ends within it");
-        return;
-      }
+      int catches = is_padding(m, op->box == NULL ? NULL : op->box->told, at, f->end), none;
+      const char *wrong = NULL;
+      if (start > f->end) wrong = "the encoding ends within it";
+      if (l->ends != BCIR_ECN_ENDS_BY_PER && l->most && f->index == l->high)
+        wrong = "more elements than the bounds of its class have";
+      none = catches && (m->run.outer.closed ||
+                         (wrong != NULL && is_repeated(&m->run, at, f->end, &m->run.whole->fill)));
       forget(f->way, 0u);
       f->pos = at;
-      if (!catches || !m->run.outer.closed) {
+      if (!none) {
+        frame *made;
+        if (wrong != NULL) {
+          refuse(m, op->name, wrong);
+          return;
+        }
         f->cell = (value_t *)several(m, 1u, sizeof *f->cell);
         if (f->cell == NULL) return;
         made = catches ? to_try(m, op, NULL, start, at, f->end, 1) : to_read(m, op->op, start, f->end);

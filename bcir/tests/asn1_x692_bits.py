@@ -1123,6 +1123,14 @@ LISTS = (
           (([True] * 8, "1" * 8),), (([True] * 7, "does not tell the value from another one"),)),
     Coded("22.7.3.6", several("REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY container USING OUTER", "#NUL"),
           (([], ""),), (([NULL], "does not tell elements of no bits"),)),
+    # behind the last element that there can be stands what #OUTER adds, and nothing else
+    Coded("25.3.4", several("REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY container USING OUTER", "#INT (0..3)",
+                            "(SIZE (0..3))"),
+          (([1, 2, 3], "01 10 11 00"), ([], "")), (([1, 2], "does not tell the value from another one"),),
+          (("01 10 11 01", "more than 3 elements are outside the bounds"),)),
+    Coded("25.2.3", several(f"ALIGNED TO NEXT octet REPETITION-SPACE {_VARIES} DETERMINED BY container USING OUTER ALIGNMENT aligned",
+                            "#INT (0..3)", more="fill #OUTER ::= { PADDING MULTIPLE OF nibble POST-PADDING one }", objects="fill"),
+          (([1], "01 11"), ([1, 2], "01 000000 10 11")), unread=(("01 000000 10 01", "the encoding ends within it"),)),
     Coded("22.7.3.12", several("REPETITION-SPACE SIZE variable-with-determinant DETERMINED BY pattern PATTERN bits:'1111'B"),
           (([1, 2], "0001 0010 1111"), ([], "1111")), (([1, 15], "the pattern that ends it stands where an element begins"),),
           (("0001 0010", "truncated encoding"),)),
@@ -1289,11 +1297,23 @@ STRINGS = (
           ((b"\x0f\xff", "0 10"), (b"\xff\x0f", "10 0")), ((b"\x0f\x0e", "is not in the list"),)),
     Coded("22.7.3.6", text("#OCTETS", _ENDED + "container USING OUTER"), ((b"\x01\x02", "00000001 00000010"), (b"", ""))),
     Coded("23.9.3.5", text("#OCTETS", _ENDED + "container USING OUTER", "{ BITS-TO-BITS SOURCE-LIST { '0'B, 'FF'H } RESULT-LIST { "
-                           "'0000'B, '1111'B } }"), ((b"\xff\xff", "1111 1111"),), ((b"\0", "is not in the list"),),
-          (("1111 0000", "9 bits are no whole number of octets"),)),
+                           "'0000'B, '1111'B } }"), ((b"\xff\xff", "1111 1111"), (b"\xff", "1111 0000")), ((b"\0", "is not in the list"),),
+          (("1111 0000 00000000", "'0000' stands for '0', which is no element of a string"),)),
+    Coded("24.13.8", text("#OCTETS", _ENDED + "pattern PATTERN bits:'11111111'B", "{ BITS-TO-BITS SOURCE-LIST { '0000'B, '1111'B, "
+                          "'00000001'B } RESULT-LIST { '00'B, '01'B, '10'B } }"), ((b"\1\1", "10 10 11111111"),),
+          ((b"\x0f", "is not in the list"),), (("00 01 11111111", "'00' stands for '0000', which is no element of a string"),)),
     Coded("22.7.3.6", dock("#Load ::= #CONCATENATION { a #BOOL, v #OCTETS } o #OCTETS ::= { ALIGNED TO octet PADDING one "
                            f"REPETITION-ENCODING {{ {_ENDED} container USING OUTER }} }}", "o"),
           (({"a": True, "v": b"\x05"}, "1 1111111 00000101"), ({"a": True, "v": b""}, "1 1111111"))),
+    # nor is what #OUTER adds an element that a string can have
+    Coded("25.3.4", text("#BITS", _ENDED + "container USING OUTER", size="(SIZE (0..5))"),
+          ((BitString(b"\xb0", 3), "10110 000"), (BitString(b"", 0), "")),
+          ((BitString(b"\xb0", 4), "does not tell the value from another one"),),
+          (("10110 001", "more than 5 elements are outside the bounds"),)),
+    Coded("25.3.4", text("#CHARS", _ENDED + "container USING OUTER", "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"a\", \"b\", \"c\" } BITS-LIST "
+                         "{ '001'B, '010'B, '111'B } }"),
+          (("a", "001 00000"), ("ab", "001 010 00"), ("cab", "111 001 010 0000000"), ("", "")),
+          unread=(("001 00001", "is not in the list"), ("001 010 111 0000001", "is not in the list")), read=(("001 010 01", "ab"),)),
     # 23.4: a string of characters
     Coded("23.4.4.2", text("#CHARS", _ENDED + "pattern PATTERN bits:'00000000'B", _CHAR), (("ab", "01100001 01100010 00000000"),
           ("", "00000000")), (("a\0b", "the pattern that ends it stands"), ("\u0100", "256 does not fit into 8 bits"), (b"a", "a str is needed")),

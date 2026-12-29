@@ -2209,20 +2209,15 @@ class Repetition(Around):
                 break
             if self.ends == "handle" and run.shows(self.shown, start, end) is None:
                 break
-            if len(out) == self.high:
-                raise EcnError(
-                    f"{self.name}: more than {self.high} elements are outside the bounds of its class"
-                )
-            if start > end:
-                raise EcnError(f"{self.name}: the encoding ends within it")
             forget(inside)
+            more = run, len(out), start, end, inside
             if run.is_padding(self.told, at, end):
-                found = run.tried(self, at, end, run.element, self.op, start, end, inside)
+                found = run.tried(self, at, end, self._one_more, *more)
                 if found is None:
                     break
                 value, after = found
             else:
-                value, after = run.element(self.op, start, end, inside)
+                value, after = self._one_more(*more)
             if self.ends == "space" and after == at:
                 raise EcnError(
                     f"{self.name}: the end of its space does not tell elements of no bits"
@@ -2233,6 +2228,18 @@ class Repetition(Around):
                 break
         self._hold(len(out))
         return self._value(out), at
+
+    def _one_more(
+        self, run: Reader, many: int, start: int, end: int, inside: Wanted
+    ) -> tuple[object, int]:
+        """The element behind so many others."""
+        if many == self.high:
+            raise EcnError(
+                f"{self.name}: more than {many} elements are outside the bounds of its class"
+            )
+        if start > end:
+            raise EcnError(f"{self.name}: the encoding ends within it")
+        return run.element(self.op, start, end, inside)
 
     def _value(self, items: list):
         return items
@@ -2245,11 +2252,12 @@ class Repetition(Around):
 
 @dataclass(eq=False)
 class Symbol(Op):
-    """One bit, octet or character of a string, as a str: by its `chain`, or as it is. `width` is the number of bits
-    that each has, 0 where they differ."""
+    """One bit, octet or character of a string, as a str of so many bits or characters (`size`): by its `chain`, or as it
+    is. `width` is the number of bits that each has, 0 where they differ."""
 
     chain: Chain | None = None
     width: int = 0
+    size: int = 1
 
     def sized(self, parts: list[Sized]) -> Sized:
         return Sized(self.width or None)
@@ -2274,7 +2282,15 @@ class Symbol(Op):
         raise EcnError(f"{self.name}: no bit, octet or character has the code that stands here")
 
     def of(self, code: str) -> str:
-        return code if self.chain is None else self.chain.back(code)
+        """What a code stands for. A list may have a source that is no octet, which no string has an element for."""
+        if self.chain is None:
+            return code
+        one = self.chain.back(code)
+        if len(one) != self.size:
+            raise EcnError(
+                f"{self.name}: {value_shown(code)} stands for {value_shown(one)}, which is no element of a string"
+            )
+        return one
 
 
 @dataclass(eq=False)
@@ -2349,8 +2365,15 @@ class String(Repetition):
     ) -> tuple[object, int]:
         if self.codes is not None:
             return self._known(run, at, end)
-        if not self._plainly:
-            return super()._parts_of(way, run, at, end, last)
+        if self._plainly:
+            try:
+                return self._plain_parts(run, at, end, last)
+            except EcnError:  # the last of them may be what #OUTER adds, which is no element
+                if self.told is None or not self.told.outer:
+                    raise
+        return super()._parts_of(way, run, at, end, last)
+
+    def _plain_parts(self, run: Reader, at: int, end: int, last: int | None) -> tuple[object, int]:
         width = self.op.width
         if last is None:  # as many as a field says, or as there always are
             last = at + self._number(run) * width

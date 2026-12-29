@@ -18,7 +18,7 @@ from bcir.asn1 import cgen_ecn_codec as cgen
 from bcir.asn1.cgen_ecn_codec import NOTHING, NotGenerated, Shape, Shapes, Tree
 from bcir.asn1.ecn_codec import MISSING, Codec
 from bcir.asn1.ecn_spec import Specification, link
-from bcir.asn1.schema import BoundReached
+from bcir.asn1.schema import BoundReached, Contained
 from bcir.asn1.tlv import Asn1Error
 from bcir.asn1.values import value_shown
 from bcir.frontends.asn1 import compile_module
@@ -275,46 +275,51 @@ def told(codec: Codec, way: str, given) -> tuple[str, object]:
         return "REFUSED", str(refusal)
 
 
-def _without_defaults(shape: Shape, value):
-    """A value without each component that is at its DEFAULT."""
-    if isinstance(value, dict) and shape.form == "PARTS":
-        return {
-            name: _without_defaults(part, value[name])
-            for name, part, default in zip(shape.names, shape.parts, shape.defaults)
-            if name in value and value[name] != default
-        }
-    if isinstance(value, list) and shape.form == "LIST":
-        return [_without_defaults(shape.parts[0], one) for one in value]
-    if isinstance(value, tuple) and shape.form == "CHOSEN":
-        return value[0], _without_defaults(shape.part(value[0]), value[1])
-    return value
+def _parsed(text: str) -> tuple:
+    """A value as the program writes it: its form, whether nobody has to give it, and its parts."""
+    waiting = text.split(" ")[::-1]
+
+    def one() -> tuple:
+        word = waiting.pop()
+        form, own = FORMS[ord(word[0]) - ord("a")], word[1:].rstrip("\"'")
+        many = {"LIST": own, "PARTS": own, "CHOSEN": 1}.get(form, 0)
+        return form, word[-1] in "\"'", [one() for _ in range(int(many))]
+
+    return one()
 
 
-def _written_again(codec: Codec, shape: Shape, given: str, said: str) -> set[str]:
-    """What may be written for the value of the bits `given` without what a decoder marks, where `said` is written for
-    all of it. BASIC-PER writes some DEFAULTs that are given (X.691 19.5), and a component that was absent is not given;
-    so bits that an encoder has written are written again."""
-    given += "0" * (-len(given) % 8)
-    value, size = codec.read(given)
-    ways = {said, codec.bits(_without_defaults(shape, value))}
-    return {given[:size]} & ways or ways
+def _needed(shape: Shape, value, shown: tuple):
+    """A value that the oracle has read without what the program marks in its own (`shown`), which nobody has to give."""
+    form, marked, parts = shown
+    if marked or value is MISSING or form == "NOTHING":
+        return MISSING
+    if isinstance(value, Contained) or not isinstance(value, (dict, list, tuple)):
+        return value
+    if form == "CHOSEN":
+        return value[0], _needed(shape.part(value[0]), value[1], *parts)
+    if form == "LIST":
+        return [_needed(shape.parts[0], one, part) for one, part in zip(value, parts)]
+    out = {
+        name: _needed(inner, value.get(name, MISSING), part)
+        for name, inner, part in zip(shape.names, shape.parts, parts)
+    }
+    return {name: one for name, one in out.items() if one is not MISSING}
 
 
-#: A refusal of a value that lacks something which nothing sets.
-_UNSET = "no value is given for it, and nothing sets it"
-
-
-def answered(shape: Shape, codec: Codec, question: Question, got: Answer) -> tuple[bool, tuple]:
+def answered(
+    shape: Shape, codec: Codec, question: Question, got: Answer, read: Answer | None = None
+) -> tuple[bool, tuple]:
     """Whether the program answers as the oracle, whose verdict that is. A number of more than 64 bits is RANGE, where the
-    oracle refuses the encoding or has a value that the runtime has no form for. What was read is written the same way
-    without what is marked, and may be so where the oracle refuses to write a field as it was read, since an encoder sets
-    another value. An absent component has its DEFAULT whole there, with those of its own components."""
+    oracle refuses the encoding or has a value that the runtime has no form for. An absent component has its DEFAULT whole
+    there, with those of its own components. What is left of a value without its marks is written as the oracle writes
+    just that; `read` is what the program has read then."""
     way, given = question.way, question.given
-    verdict, said = told(codec, way, given)
+    marks = read is not None and read.status == "OK"
+    verdict, said = told(codec, "d" if marks else way, given)
+    if marks and verdict == "OK":
+        verdict, said = told(codec, "e", _needed(shape, said[0], _parsed(read.body)))
     fine = got.status == verdict
-    if way == "g" and verdict == "REFUSED" and told(codec, "d", given)[0] == "OK":
-        fine = got.status == "OK" or (_UNSET in said if _UNSET in got.what else fine)
-    elif got.status == "RANGE":
+    if got.status == "RANGE":
         fine = verdict == "REFUSED" or (
             verdict == "OK" and way != "e" and _beyond(shape, way, said)
         )
@@ -324,8 +329,7 @@ def answered(shape: Shape, codec: Codec, question: Question, got: Answer) -> tup
         fine = (got.bits, body) == (bits, written(shape.tree(value, True)))
         fine = fine and question.marked in (None, got.body)
     elif fine and verdict == "OK":
-        ways = _written_again(codec, shape, given, said) if way == "g" else {said}
-        fine = (got.bits, got.body) in ((len(one), octets_of(one).hex()) for one in ways)
+        fine = (got.bits, got.body) == (len(said), octets_of(said).hex())
     return fine, (verdict, value_shown(said, 300))
 
 
@@ -333,10 +337,13 @@ def differences(rail: Rail, codecs: list[Codec], questions: list[Question]) -> t
     """How often each verdict was given by both, and the questions to which the program answers otherwise than the
     oracle, `codecs` being its codecs."""
     counts: Counter = Counter()
-    differ = []
+    differ, read = [], {}
     for question, got in zip(questions, rail.ask(questions)):
         i, way, given, *_ = question
-        fine, said = answered(rail.shapes[i], codecs[i], question, got)
+        if way == "d":
+            read[i, given] = got
+        before = read.get((i, given)) if way == "g" else None
+        fine, said = answered(rail.shapes[i], codecs[i], question, got, before)
         counts[way, got.status] += 1
         if not fine:
             differ.append((i, way, value_shown(given, 300), *said, got))

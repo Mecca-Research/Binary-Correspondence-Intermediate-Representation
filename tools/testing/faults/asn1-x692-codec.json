@@ -3690,6 +3690,41 @@
    "path": "bcir/asn1/ecn_codec.py",
    "old": "            if more > units:\n",
    "new": "            if more:\n"
+  },
+  {
+   "label": "XE-1121 an element beyond a list's greatest number of them that #OUTER's padding would be (25.3.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "found = run.tried(self, at, end, self._one_more, *more)\n",
+   "new": "found = run.tried(self, at, end, run.element, self.op, start, end, inside)\n"
+  },
+  {
+   "label": "XE-1122 bits of a string that #OUTER adds for elements beyond its size (25.3.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                if self.told is None or not self.told.outer:\n                    raise\n",
+   "new": "                raise\n"
+  },
+  {
+   "label": "XE-1123 a code that stands for no octet, in a string of octets (24.13.8)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if len(one) != self.size:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XE-1124 one bit for each element of a string of octets (24.13.8)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_plan.py",
+   "old": "symbol = Symbol(name, made, width, 8 if d.category == \"octetstring\" else 1)\n",
+   "new": "symbol = Symbol(name, made, width)\n"
+  },
+  {
+   "label": "XE-1125 an element that begins behind the end of what a list may have (22.7.3.6)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if start > end:\n            raise EcnError(f\"{self.name}: the encoding ends within it\")\n        return run.element(self.op, start, end, inside)\n",
+   "new": "        return run.element(self.op, start, end, inside)\n"
   }
  ]
 }
