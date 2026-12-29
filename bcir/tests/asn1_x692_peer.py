@@ -68,8 +68,9 @@ class Draw:
 
     def __init__(self, r: Random):
         self.r, self.text, self.count = r, ["#There ::= #OPTIONAL"], 0
-        #: Whether the end of the whole encoding says something.
-        self.ends = False
+        #: Whether the end of the whole encoding says something for which what #OUTER adds would be too much, and the
+        #: space of a number that it ends.
+        self.ends, self.number = False, None
         #: Whether somebody can give the fields of the element that is drawn: those of a structure that stands in the
         #: place of another one are nobody's (22.1.2.6).
         self.used = True
@@ -268,7 +269,7 @@ class Room:
         known: bool = False,
     ):
         r, self.number, self.count, self.unused = place.r, number, None, None
-        self.unit = r.choice((1, 2, 3, 4, 8, 16))
+        self.unit, self.outer = r.choice((1, 2, 3, 4, 8, 16)), 1
         ended, counted = place.last and r.random() < 0.3, r.random() < 0.35
         alone = known and not ended and not counted and r.random() < 0.7
         aside, self.units = r.choice((0, 0, 0, 1, 3)), None
@@ -278,7 +279,10 @@ class Room:
         self.sides, unit = Sides(r, aside), _UNITS[self.unit]
         if ended:
             # What #OUTER adds is no part of a space that is as large whatever the value is.
-            place.draw.ends |= number or len({-(-size // self.unit) for size in sizes}) > 1
+            if number:
+                place.draw.number = self
+            else:
+                place.draw.ends |= len({-(-size // self.unit) for size in sizes}) > 1
             self.size = f" SIZE variable-with-determinant MULTIPLE OF {unit} DETERMINED BY container USING OUTER"
         elif alone:
             self.size = r.choice(
@@ -305,17 +309,19 @@ class Room:
             self.rest = self.sides.syntax + how
         self.rest += self.turn.syntax
 
-    def _space(self, needed: int) -> int:
-        """The bits of the space for a value of so many."""
+    def _space(self, needed: int, at: int = 0) -> int:
+        """The bits of the space at `at` for a value of so many. A number that the end of the whole ends has the units too
+        that stand in what #OUTER would add behind it: it cannot be told from them (22.4.3.6, 23.7.3.7)."""
         needed += self.sides.aside * self.number
-        return self.unit * (self.units or -(-needed // self.unit))
+        units = self.units or -(-needed // self.unit)
+        return (units + -(at + units * self.unit) % self.outer // self.unit) * self.unit
 
-    def wide(self, needed: int) -> int:
+    def wide(self, needed: int, at: int = 0) -> int:
         """How many bits a number has that needs so many."""
-        return self._space(needed) - self.sides.aside
+        return self._space(needed, at) - self.sides.aside
 
-    def laid(self, bits: str, say: dict) -> str:
-        space = self._space(len(bits))
+    def laid(self, bits: str, say: dict, at: int = 0) -> str:
+        space = self._space(len(bits), at)
         unused = space - len(bits)
         if self.count is not None:
             say[self.count] = space // self.unit
@@ -371,9 +377,10 @@ class Int(Place):
 
     def bits(self, value: int, at: int, say: dict) -> tuple[str, object]:
         number, lead = self.change(value), self.before(at, say)
-        size = self.room.wide(self._needed(number))
+        at += len(lead)
+        size = self.room.wide(self._needed(number), at)
         out = format(number % 2**size, f"0{size}b")
-        return lead + self.room.laid(out[::-1] if self.backwards else out, say), value
+        return lead + self.room.laid(out[::-1] if self.backwards else out, say, at), value
 
 
 class Bool(Place):
@@ -960,6 +967,8 @@ def drawn(r: Random, depth: int = 2) -> tuple[str, object]:
     draw = Draw(r)
     load = Line(draw, depth, last=True, whole=True)
     unit = 1 if draw.ends else r.choice((1, 8, 8, 16, 32))
+    if draw.number is not None:
+        draw.number.outer = unit
     fill, bit = r.choice((("", "0"), (" POST-PADDING one", "1")))
     turn = Turn(r, unit)
     text = [

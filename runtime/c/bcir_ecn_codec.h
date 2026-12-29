@@ -254,7 +254,8 @@ typedef struct bcir_ecn_blank { /* 23.8; 23.12, whose pattern fills the space */
   bcir_ecn_bits pattern;
 } bcir_ecn_blank;
 
-typedef struct bcir_ecn_pattern { /* 21.10: `any` bits, or `other` ones than the pattern beside it has */
+/* 21.10: what an encoder writes, for a decoder `any` bits, or `other` ones than the pattern beside it has */
+typedef struct bcir_ecn_pattern {
   uint8_t any, other;
   bcir_ecn_bits bits;
 } bcir_ecn_pattern;

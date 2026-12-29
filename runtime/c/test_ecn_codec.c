@@ -283,6 +283,9 @@ static void test_a_value_by_the_names_of_its_components(void) {
   rest[ecn_fixture_table_rest_body].of.octets = body;
   a = encode(&ecn_fixture_table, &whole, 64, SCRATCH);
   CHECK(a.status == BCIR_ECN_OK && a.bits == 96, "a table of twelve octets");
+  rest[ecn_fixture_table_rest_sum] = rest[ecn_fixture_table_rest_revision];
+  rest[ecn_fixture_table_rest_sum].next = &rest[ecn_fixture_table_rest_sum + 1];
+  CHECK(encode(&ecn_fixture_table, &whole, 64, SCRATCH).status == BCIR_ECN_REFUSED, "a value for a checksum");
   a = decode(&ecn_fixture_table, a.octets, 12, SCRATCH);
   CHECK(a.status == BCIR_ECN_OK, "a table");
   if (a.status != BCIR_ECN_OK) return;

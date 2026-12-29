@@ -30,6 +30,7 @@ from bcir.asn1 import cgen_ecn_codec as cgen
 from bcir.asn1.cgen_ecn_codec import NotGenerated, Shapes
 from bcir.asn1.codec import NULL
 from bcir.asn1.ecn_codec import Codec
+from bcir.asn1.ecn_defined import MAX_BITS
 from bcir.asn1.ecn_plan import Planner
 from bcir.asn1.ecn_transforms import Step
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
@@ -42,7 +43,7 @@ from bcir.tests import ecn_codec_fixtures as fixtures
 from bcir.tests import test_asn1_ecn_checksum as checksum
 from bcir.tests import test_asn1_x692_bits as bits
 from bcir.tests import test_asn1_x692_sets as sets
-from bcir.tests.asn1_x692_bits import _CHAR, _ENDED, _FIXED, dock, text
+from bcir.tests.asn1_x692_bits import _CHAR, _ENDED, _FIXED, after, dock, text
 from bcir.tests.asn1_x692_maps import _ALONE, onto
 from bcir.tests.asn1_x692_peer import drawn
 from bcir.tests.ecn_codec_rail import (
@@ -175,7 +176,7 @@ def test_the_rows_of_the_oracle_by_compiled_tables():
         questions += _asked(i, pair, values, r, 3)
         for one in read:
             questions += _read(i, one)
-    counts = _hold([pair for _, pair in kept], questions)
+    counts = _hold([pair for _, pair in kept], questions, *_watched())
     assert counts["e", "OK"] > 700 and counts["e", "REFUSED"] > 200, counts
     assert counts["d", "OK"] > 1200 and counts["d", "REFUSED"] > 500, counts
     assert counts["e", "BOUND"] and counts["d", "BOUND"], counts
@@ -199,14 +200,19 @@ def _own(name: str) -> tuple[list[_Pair], list[Question]]:
             for number in every if _THOROUGH or length < 4 else r.sample(every, 10):
                 asked += _read(i, format(number, f"0{length}b"))
         pairs.append(pair)
-        questions += asked
+        questions += [one._replace(scratch=row.scratch) for one in asked]
     return pairs, questions
+
+
+def _watched() -> tuple:
+    """A compiler with sanitizers, where there is one."""
+    return (_ASAN.compiler(), _SANITIZE) if _ASAN else (_CC, ("-O0",))
 
 
 def _hold_own(name: str) -> None:
     if _CC is None:
         return
-    counts = _hold(*_own(name))
+    counts = _hold(*_own(name), *_watched())
     assert min(counts[way, said] for way in "edag" for said in ("OK", "REFUSED")) > 4, counts
 
 
@@ -251,7 +257,7 @@ def test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken()
         asked.append((Question(i, row.way, row.beyond), "RANGE"))
         if row.next_to is not None:
             asked.append((Question(i, row.way, row.next_to), "OK"))
-    rail = Rail([pair.tables for pair in pairs], _CC)
+    rail = Rail([pair.tables for pair in pairs], *_watched())
     for (question, status), got in zip(asked, rail.ask([one for one, _ in asked])):
         i = question.codec
         assert got.status == status, (pairs[i].name, question, got)
@@ -532,7 +538,8 @@ def test_random_types_by_compiled_tables():
         r, some, values = _typed(seed)
         for pair in some:
             assert _missing(pair) is None, (pair.name, _missing(pair))
-            questions += _asked(len(pairs), pair, values, r, 5, marks=True)
+            asked = _asked(len(pairs), pair, values, r, 5, marks=True)
+            questions += [one._replace(scratch=1 << 22) for one in asked]  # elements without bits
             pairs.append(pair)
     counts = _hold(pairs, questions)
     assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 150, counts
@@ -561,8 +568,7 @@ def test_room_that_is_too_small_is_said_and_no_other_answer_given():
     if _CC is None:
         return
     pairs, questions = _few()
-    how = (_ASAN.compiler(), _SANITIZE) if _ASAN else (_CC, ("-O0",))
-    rail = Rail([pair.tables for pair in pairs], *how)
+    rail = Rail([pair.tables for pair in pairs], *_watched())
     full = rail.ask(questions)
     short, wanted = [], []
     for question, got in zip(questions, full):
@@ -574,7 +580,7 @@ def test_room_that_is_too_small_is_said_and_no_other_answer_given():
     for question, got, said in zip(short, rail.ask(short), wanted):
         assert got[: len(said)] == said, (pairs[question.codec].name, question, got, said)
     assert len(short) > 100, len(short)
-    low, high = [0] * len(questions), [1 << 22] * len(questions)
+    low, high = [0] * len(questions), [one.scratch for one in questions]
     while any(b - a > 8 for a, b in zip(low, high)):
         tried = [(a + b) // 16 * 8 for a, b in zip(low, high)]
         for i, got in enumerate(
@@ -666,6 +672,25 @@ def test_what_a_message_announces_costs_what_the_header_says():
         ]
     )
     assert [one.status for one in got] == ["OK", "BOUND", "SCRATCH"], [one[:2] for one in got]
+
+
+def test_a_field_asks_for_no_more_of_a_space_than_a_bound():
+    """22.4.3.4: how many units an encoder's option is to have, a field says that a decoder uses."""
+    if _CC is None:
+        return
+    space = "SIZE encoder-option-with-determinant MULTIPLE OF nibble DETERMINED BY field-to-be-used USING r"
+    text = after("#INT", f"ENCODING {{ ENCODING-SPACE {space} }}", "#INT (0..1099511627775)")
+    pair = _Pair("units", specification(text))
+    most = MAX_BITS // 4
+    ask = [
+        Question(0, "e", {"n": n, "v": -2}, capacity=1 << 22) for n in (2, most, most + 1, 1 << 39)
+    ]
+    got = Rail([pair.tables], _CC, ("-O1",)).ask(ask)
+    assert [one[:2] for one in got[:2]] == [("OK", 48), ("OK", 40 + MAX_BITS)], [
+        one[:2] for one in got
+    ]
+    assert got[1].body == f"{most:010x}" + "f" * (most - 1) + "e", got[1].body[-20:]
+    assert [one.status for one in got[2:]] == ["BOUND"] * 2, [one[:2] for one in got]
 
 
 # --- the fixtures ----------------------------------------------------------------------------------------------------

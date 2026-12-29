@@ -6,6 +6,7 @@ verdicts that are the runtime's own are named there."""
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import subprocess
@@ -129,7 +130,7 @@ class Question(NamedTuple):
     given: object
     marked: str | None = None
     capacity: int = 1 << 16
-    scratch: int = 1 << 22
+    scratch: int = 1 << 17
 
 
 def written(tree: Tree) -> str:
@@ -188,6 +189,21 @@ def octets_of(bits: str) -> bytes:
     return int(bits or "0", 2).to_bytes(len(bits) // 8, "big")
 
 
+def _compiled(compiler: str, flags: Iterable[str], *given: str) -> None:
+    command = [compiler, "-std=c11", _POSIX, *WARNINGS, *flags, f"-I{RUNTIME}", *given]
+    done = subprocess.run(command, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[:4000]
+
+
+@functools.cache
+def _runtime(compiler: str, flags: tuple[str, ...]) -> tempfile.TemporaryDirectory:
+    """Where the runtime is, compiled once for all tables that are asked with these flags."""
+    place = tempfile.TemporaryDirectory(prefix="bcir-ecn-")
+    source = os.path.join(RUNTIME, "bcir_ecn_codec.c")
+    _compiled(compiler, flags, "-c", source, "-o", os.path.join(place.name, "runtime.o"))
+    return place
+
+
 class Rail:
     """The program that has the tables of some codecs."""
 
@@ -207,22 +223,9 @@ class Rail:
                 file.write(text)
         self._program = os.path.join(self._place.name, "driver")
         sources = [os.path.join(self._place.name, name) for name in ("t_codec.c", "driver.c")]
-        sources.append(os.path.join(RUNTIME, "bcir_ecn_codec.c"))
-        done = subprocess.run(
-            [
-                compiler,
-                "-std=c11",
-                _POSIX,
-                *WARNINGS,
-                *flags,
-                f"-I{RUNTIME}",
-                f"-I{self._place.name}",
-            ]
-            + ["-o", self._program, *sources],
-            capture_output=True,
-            text=True,
-        )
-        assert done.returncode == 0, done.stderr[:4000]
+        runtime = os.path.join(_runtime(compiler, tuple(flags)).name, "runtime.o")
+        given = (f"-I{self._place.name}", *sources, runtime, "-o", self._program)
+        _compiled(compiler, flags, *given)
 
     def _line(self, question: Question) -> str:
         i, way, given, _, capacity, scratch = question
@@ -335,15 +338,19 @@ def answered(
 
 def differences(rail: Rail, codecs: list[Codec], questions: list[Question]) -> tuple[Counter, list]:
     """How often each verdict was given by both, and the questions to which the program answers otherwise than the
-    oracle, `codecs` being its codecs."""
+    oracle, `codecs` being its codecs. What can be written as it was read has to be written without its marks as well."""
     counts: Counter = Counter()
-    differ, read = [], {}
+    differ, read, again = [], {}, {}
     for question, got in zip(questions, rail.ask(questions)):
         i, way, given, *_ = question
         if way == "d":
             read[i, given] = got
+        elif way == "a":
+            again[i, given] = got.status
         before = read.get((i, given)) if way == "g" else None
         fine, said = answered(rail.shapes[i], codecs[i], question, got, before)
+        if way == "g" and again.get((i, given)) == "OK":
+            fine = fine and got.status == "OK"
         counts[way, got.status] += 1
         if not fine:
             differ.append((i, way, value_shown(given, 300), *said, got))

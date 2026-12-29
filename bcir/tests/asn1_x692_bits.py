@@ -1456,6 +1456,9 @@ STRINGS = (
           read=(("00000101 11001100", {"a": b"\x05"}),)),
 )  # fmt: skip
 
+#: A number up to the end of the whole, in units of so many bits.
+_TO_THE_LAST = f"ENCODING {{{{ ENCODING-SPACE {_VARIES} MULTIPLE OF {{}} DETERMINED BY container USING OUTER ENCODING positive-int }}}}"
+
 WHOLES = (
     # 25: what the whole encoding has beside that of the value
     Coded("25.2.3", dock("#Load ::= #BOOL o #OUTER ::= { PADDING MULTIPLE OF nibble POST-PADDING one }", "o"),
@@ -1548,15 +1551,34 @@ WHOLES = (
                           "ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF 15 VALUE-PADDING JUSTIFIED right:0 PRE-PADDING one "
                           "UNUSED BITS USING r }", "", "v item {< u >}"),
           unwritten=(({"v": {"a": True, "b": 9}}, "the lengths in it do not settle"),)),
-    # 22.4.3.6: where no number of units ends with the encoding, what is read back is another number
-    Coded("22.4.3.6", dock("#Load ::= #CONCATENATION { a #BOOL, v #Item } " + item(f"ENCODING {{ ENCODING-SPACE {_VARIES} MULTIPLE OF 2 "
-                           "DETERMINED BY container USING OUTER ENCODING positive-int }", "#INT (0..MAX)"), "item"),
-          unwritten=(({"a": True, "v": 5}, "does not tell the value from another one"),)),
-    Coded("22.4.3.6", dock("#Load ::= #REPETITION { #CONCATENATION { a #BOOL, v #Item } } (SIZE (1)) " + item(f"ENCODING {{ ENCODING-SPACE "
-            f"{_VARIES} "
-                           "MULTIPLE OF 2 DETERMINED BY container USING OUTER ENCODING positive-int }", "#INT (0..MAX)") +
+    # 22.4.3.6: of the bits that #OUTER would add behind a number, as many whole units are the number's as a decoder takes
+    Coded("22.4.3.6", dock("#Load ::= #CONCATENATION { a #BOOL, v #Item } " + item(_TO_THE_LAST.format(2), "#INT (0..MAX)"), "item"),
+          (({"a": True, "v": 5}, "1 000101 0"), ({"a": True, "v": 300}, "1 00000100101100 0"))),
+    Coded("22.4.3.6", dock("#Load ::= #REPETITION { #CONCATENATION { a #BOOL, v #Item } } (SIZE (1)) " + item(_TO_THE_LAST.format(2), "#INT (0..MAX)") +
                            f" load #REPETITION ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE SIZE 1 {_AS} }} }}", "load | item"),
-          unwritten=(([{"a": True, "v": 5}], "does not tell the value from another one"),)),
+          (([{"a": True, "v": 5}], "1 000101 0"),)),
+    Coded("22.4.3.6", dock("#Load ::= #CONCATENATION { n #INT (0..15), v #Item } " + item(_TO_THE_LAST.format(3)), "item"),
+          (({"n": 1, "v": 5}, "0001 101 0"), ({"n": 1, "v": 9}, "0001 000000001001")),
+          unread=(("0001 000000000101", "its space has 4 units, where 1 hold its value"),)),
+    # 22.4.2.7: behind what the end of the whole ends stands no bit, also where #OUTER has added some
+    *(Coded("22.4.2.7", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), v [#TAG(5)] #Item }} #Item ::= {cls} mark #TAG ::= {{ ENCODING-SPACE {_VARIES} "
+                             f"MULTIPLE OF 3 DETERMINED BY container USING OUTER }} {text} load #Load ::= {{ ENCODE STRUCTURE {{ v [mark] {how} }} "
+                             "WITH PER-BASIC-UNALIGNED }", "load"), encoded, ((value, "stands behind what"),), unread, read)
+      for cls, how, text, encoded, value, unread, read in (
+          ("#BITS", "all", f"all #Item ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} DETERMINED BY container USING OUTER }} }}",
+           (({"n": 1, "v": BitString(b"", 0)}, "0001 101 0"),), {"n": 1, "v": BitString(b"\0", 7)}, (), (("0001 101 1", {"n": 1, "v": BitString(b"", 0)}),)),
+          ("#INT (0..1)", "USE-SET", "", (), {"n": 1, "v": 0}, (("0001 101 0", "stands behind what"),), ()),
+          ("#NUL", "nil", "nil #Item ::= { ENCODING-SPACE SIZE 1 NULL-PATTERN bits:'0'B }", (), {"n": 1, "v": NULL}, (("0001 101 0", "stands behind what"),), ()))),
+    Coded("22.4.2.7", dock("#Load ::= #CONCATENATION { n #INT (0..15), v #REPETITION { #Item } } stop #REPETITION ::= { REPETITION-ENCODING { REPETITION-SPACE "
+                           f"{_VARIES} DETERMINED BY pattern PATTERN bits:'0'B }} }} load #Load ::= {{ ENCODE STRUCTURE {{ v {{ ENCODE STRUCTURE {{ item "
+                           "STRUCTURED WITH stop } WITH PER-BASIC-UNALIGNED } } WITH PER-BASIC-UNALIGNED } " + item(_TO_THE_LAST.format(3)), "load"),
+          (({"n": 1, "v": []}, "0001 0 000"),), unwritten=(({"n": 1, "v": [5]}, "stands behind what"),), unread=(("0001 101 0", "stands behind what"),)),
+    Coded("22.5.2.10", dock(f"#Load ::= #CONCATENATION {{ n #INT (0..15), s #Box }} #Box ::= #CONCATENATION {{ b #INT (0..7), v #INT (0..15) {_MAY} }} "
+                            f"#There ::= #OPTIONAL there #There ::= {{ PRESENCE DETERMINED BY container USING OUTER }} box #Box ::= {{ ENCODE STRUCTURE {{ "
+                            f"v USE-SET OPTIONAL-ENCODING there STRUCTURED WITH {{ ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF nibble {_LEFT} }} }} "
+                            "WITH PER-BASIC-UNALIGNED } load #Load ::= { ENCODE STRUCTURE { s box } WITH PER-BASIC-UNALIGNED }", "load"),
+          (({"n": 1, "s": {"b": 2, "v": 5}}, "0001 0100 1010 0000"),), unwritten=(({"n": 1, "s": {"b": 2}}, "stands behind what"),),
+          unread=(("0001 010 0", "stands behind what"),)),
     Coded("25.2.5", dock("#Load ::= #INT (0..255) o #OUTER ::= { PADDING MULTIPLE OF octet BIT-REVERSAL reverse-bits-in-units }", "o"),
           unread=(("1010000", "7 bits are no whole number of units"),)),
     # 17.6: a decoder has a structure of its own

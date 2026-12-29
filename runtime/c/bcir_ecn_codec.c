@@ -85,7 +85,7 @@ typedef struct closing closing;
 struct closing { /* what a container was before its end ended an element that may turn out to be none */
   closing *next;
   spot *of;
-  uint64_t count;
+  uint64_t count, at;
   uint8_t closed;
 };
 
@@ -1301,8 +1301,8 @@ static spot *container(machine *m, const bcir_ecn_told *t, const char *name) {
   return s;
 }
 
-/* The end of the container ends an element here, or says that one is absent: nothing may follow, no bit that is written
- * and no element that is read (22.4.2.7, 22.5.2.10, 22.7.2.8). A reader has 0 for the position. */
+/* The end of the container ends an element at `pos`, or says that one is absent: nothing may follow, no bit and no
+ * element (22.4.2.7, 22.5.2.10, 22.7.2.8). */
 static int close_by(machine *m, const bcir_ecn_told *t, const char *name, uint64_t pos) {
   run *r = &m->run;
   spot *s = container(m, t, name);
@@ -1316,6 +1316,7 @@ static int close_by(machine *m, const bcir_ecn_told *t, const char *name, uint64
     one->of = s;
     one->closed = s->closed;
     one->count = s->closed_count;
+    one->at = s->closed_at;
     r->closings = one;
   }
   s->closed = 1;
@@ -1324,7 +1325,7 @@ static int close_by(machine *m, const bcir_ecn_told *t, const char *name, uint64
   return 1;
 }
 
-/* The value of a container ends here. */
+/* The value of a container ends at `pos`. */
 static int ended(machine *m, const spot *s, const char *name, uint64_t pos) {
   if (s != NULL && s->closed && (s->closed_count != m->run.count || s->closed_at != pos))
     return refuse(m, name, "something stands behind what its end ends (X.692 22.4.2.7)");
@@ -1453,11 +1454,9 @@ static uint32_t sum_begun(uint8_t how) {
   return how == BCIR_ECN_SUM_CRC32 ? 0xFFFFFFFFu : 0u;
 }
 
+/* What stands in the message for a sum: the last octets of this, as many as it has. */
 static uint32_t sum_done(uint8_t how, uint32_t total) {
-  if (how == BCIR_ECN_SUM_ZERO) return (0u - total) & 0xFFu;
-  if (how == BCIR_ECN_SUM_CRC32) return ~total;
-  while (total >> 16) total = (total & 0xFFFFu) + (total >> 16);
-  return ~total & 0xFFFFu;
+  return how == BCIR_ECN_SUM_ZERO ? 0u - total : ~total;
 }
 
 /* The checksums of a complete encoding of `size` bits, one behind another: a writer sets them, a reader holds the
@@ -1633,13 +1632,10 @@ static int space(machine *m, const op_t *op, uint64_t needed, uint64_t at, uint6
   *total = units * box->unit;
   if (box->told == NULL) return 1;
   if (box->told->by == BCIR_ECN_BY_CONTAINER) {
-    uint32_t whole = m->run.whole->unit, more = 0;
-    /* A number that the whole encoding ends takes the bits that #OUTER would add behind it, and so does what may have
-     * more units than it needs. */
-    if ((op->kind == BCIR_ECN_OP_NUMBER || box->option) && is_outer(box->told)) {
-      while (more < whole && (at + (units + more) * box->unit) % whole) more++;
-      if (more < whole) *total += more * box->unit;
-    }
+    /* A number that the whole encoding ends takes the units that #OUTER would fill as well, and so does what may have
+     * more of them than it needs: a reader takes as many. */
+    if ((op->kind == BCIR_ECN_OP_NUMBER || box->option) && is_outer(box->told))
+      *total += lead(at + *total, m->run.whole->unit) / box->unit * box->unit;
     return close_by(m, box->told, op->name, at + *total);
   }
   if (box->option && box->told->by == BCIR_ECN_BY_FIELD_USED) { /* 22.4.3.4: that of who fills the field */
@@ -1778,11 +1774,7 @@ static void write_truth(machine *m, const op_t *op, const value_t *value, uint64
   }
   mine = value->of.number ? &op->of.truth->yes : &op->of.truth->no;
   if (!filled(m, op, at, mine->bits.size, &before, &total)) return;
-  if (mine->any) {
-    put_zeros(&m->run, at + before, at + before + mine->bits.size);
-  } else {
-    put_bits(&m->run, at + before, mine->bits.octets, mine->bits.size);
-  }
+  put_bits(&m->run, at + before, mine->bits.octets, mine->bits.size);
   put_space(m, op, at, before, mine->bits.size, total);
 }
 
@@ -2911,14 +2903,8 @@ static void write_list(machine *m, frame *f) {
 
 /* --- an encoder: elements, and one operation around another ------------------------------------------------------- */
 
-/* Whether an operation has a place of its own, which may be another one than where the encoding of its element
- * begins. */
-static int is_placed(const op_t *op) {
-  return op->kind <= BCIR_ECN_OP_LIST || op->kind == BCIR_ECN_OP_HELD;
-}
-
-/* The value by an operation, for the element at work. What is made of elements, and what comes behind something else,
- * is left to frames. */
+/* The value by an operation, for the element at work, which begins where the last operation for it does. What is made
+ * of elements, and what comes behind something else, is left to frames. */
 static void write_op(machine *m, const op_t *op, const value_t *value, uint64_t pos, way *of) {
   for (;;) {
     spot *here = m->run.here;
@@ -2926,10 +2912,8 @@ static void write_op(machine *m, const op_t *op, const value_t *value, uint64_t 
     value_t *made;
     frame *f;
     if (op->place != NULL && !put_start(m, op->place->align, op->place->start, pos, op->name, &at)) return;
-    if (is_placed(op)) {
-      m->begun = at;
-      if (here != NULL) here->start = at;
-    }
+    m->begun = at;
+    if (here != NULL) here->start = at;
     switch (op->kind) {
     case BCIR_ECN_OP_NUMBER:
       write_number(m, op, value, at);
@@ -3062,7 +3046,7 @@ static void write_element(machine *m, frame *f) {
     }
   if (!is_nothing(f->value) || !op->carries) {
     if (n != NULL) {
-      if (wanted && op->carries) n->given_in = r->turn;
+      n->given_in = r->turn;
       n->spot.value = scalar_of(f->value);
     }
     write_op(m, op, f->value, f->pos, f->way);
@@ -3398,25 +3382,28 @@ static int spare(machine *m, const op_t *op, uint64_t unused) {
 }
 
 /* Whether an encoder makes this space for a value which has so many bits of it: one that varies has the fewest units
- * that hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds. */
-static int is_least(const machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t stop) {
+ * that hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds. That is none of the
+ * space, whose end is `stop` then. */
+static int is_least(const machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t *stop) {
   const bcir_ecn_box *box = op->box;
   uint64_t last;
-  if (box == NULL || box->unit == 0u || box->told == NULL || box->option) return 1;
-  last = at + units_of(bits, box->unit) * box->unit;
-  return last == stop || is_padding(m, box->told, last, stop);
+  if (box == NULL || box->told == NULL || box->option) return 1;
+  last = at + fewest(box, bits);
+  if (last != *stop && !is_padding(m, box->told, last, *stop)) return 0;
+  *stop = last;
+  return 1;
 }
 
-static int least(machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t stop) {
+static int least(machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t *stop) {
   if (!is_least(m, op, bits, at, stop)) return refuse(m, op->name, "its space has more units than hold its value");
   return 1;
 }
 
-/* An element is read whose space the end of a container ends. */
+/* An element is read up to where the reader is, whose space the end of a container may end. */
 static int close_space(machine *m, const op_t *op) {
   const bcir_ecn_told *told = op->box == NULL ? NULL : op->box->told;
   if (told == NULL || told->by != BCIR_ECN_BY_CONTAINER) return 1;
-  return close_by(m, told, op->name, 0u);
+  return close_by(m, told, op->name, m->pos);
 }
 
 /* The bits between two positions in the order that they had before their reversal (22.12.3), which are all that there
@@ -3523,7 +3510,7 @@ static void finish_take(machine *m, frame *f) {
   const bcir_ecn_told *told = op->box == NULL ? NULL : op->box->told;
   uint64_t size = m->pos - f->first;
   leave_within(m, f);
-  if (!ended(m, m->run.here, op->name, 0u)) return;
+  if (!ended(m, m->run.here, op->name, m->pos)) return;
   if (f->bounded && m->pos != f->last && !is_padding(m, told, m->pos, f->last)) {
     refuse(m, op->name, "bits of its space belong to nothing in it");
     return;
@@ -3533,7 +3520,7 @@ static void finish_take(machine *m, frame *f) {
     if (!none_turned(m, f->sums)) return;
   }
   if (f->known) {
-    if (!least(m, op, size, f->at, f->stop)) return;
+    if (!least(m, op, size, f->at, &f->stop)) return;
   } else {
     uint32_t unit = op->box == NULL || op->box->unit == 0u ? 1u : op->box->unit;
     f->stop = f->at + units_of(size, unit) * unit;
@@ -3552,7 +3539,8 @@ static void finish_take(machine *m, frame *f) {
 static void read_number_op(machine *m, const op_t *op, uint64_t at, uint64_t end) {
   const bcir_ecn_number *n = op->of.number;
   const bcir_ecn_pads *pads = op->box->pads;
-  uint64_t aside = pads == NULL ? 0u : pads->aside, before = pads != NULL && pads->left ? aside : 0u, stop, unused;
+  uint64_t aside = pads == NULL ? 0u : pads->aside, before = pads != NULL && pads->left ? aside : 0u;
+  uint64_t stop, last, unused;
   view held = m->run.in;
   size_t high = m->high;
   int64_t number;
@@ -3586,7 +3574,8 @@ static void read_number_op(machine *m, const op_t *op, uint64_t at, uint64_t end
     }
     return;
   }
-  if (!least(m, op, least_bits(number, n->is_signed) + aside, at, stop)) return;
+  last = stop; /* the number has all the bits up to there, also where fewer would hold it */
+  if (!least(m, op, least_bits(number, n->is_signed) + aside, at, &last)) return;
   if (n->tag) {
     if (number != n->number) {
       refuse(m, op->name, "another tag stands where it is");
@@ -3617,7 +3606,7 @@ static void read_blank(machine *m, const op_t *op, uint64_t at, uint64_t end) {
     refuse(m, op->name, "its space does not hold its pattern");
     return;
   }
-  if (!least(m, op, size, at, stop)) return;
+  if (!least(m, op, size, at, &stop)) return;
   if (!b->filled && !spare(m, op, stop - at - size)) return;
   m->result = number_value(b->filled ? BCIR_ECN_NOTHING : BCIR_ECN_NULL, 0);
   m->pos = stop;
@@ -3666,7 +3655,7 @@ static void read_truth(machine *m, const op_t *op, uint64_t at, uint64_t end) {
     if (extent(m, op, at, end, &size, &last) < 0) return;
     is = has_truth(m, op, truth, at, last);
     if (is < 0) return;
-    if (is && is_least(m, op, size, at, last)) {
+    if (is && is_least(m, op, size, at, &last)) {
       fits++;
       found = truth;
       behind = last;
@@ -4147,6 +4136,7 @@ static int is_none(machine *m, frame *f) {
     closing *one = r->closings;
     one->of->closed = one->closed;
     one->of->closed_count = one->count;
+    one->of->closed_at = one->at;
     r->closings = one->next;
   }
   r->last = f->sums;
@@ -4205,14 +4195,14 @@ static int leads_nowhere(machine *m, const bcir_ecn_pointer *start, const char *
   return 1;
 }
 
-/* A component is absent: the end of the container that tells it ends what is around it, and what points to it, or would
- * point to what encodes it, leads nowhere. */
-static int is_absent(machine *m, const bcir_ecn_member *one) {
+/* A component is absent, behind which the reader goes on at `pos`: the end of the container that tells it ends what is
+ * around it, and what points to it, or would point to what encodes it, leads nowhere. */
+static int is_absent(machine *m, const bcir_ecn_member *one, uint64_t pos) {
   const bcir_ecn_presence *how = one->optional;
   uint8_t others = m->run.mirror ? BCIR_ECN_DECODERS : BCIR_ECN_ENCODERS;
   uint32_t i;
   if (how != NULL) {
-    if (how->by.by == BCIR_ECN_BY_CONTAINER && !close_by(m, &how->by, how->name, 0u)) return 0;
+    if (how->by.by == BCIR_ECN_BY_CONTAINER && !close_by(m, &how->by, how->name, pos)) return 0;
     if (how->start != NULL && !leads_nowhere(m, how->start, how->name)) return 0;
   }
   for (i = 0; i < one->gones; i++) {
@@ -4283,7 +4273,7 @@ static void read_parts(machine *m, frame *f) {
     int there = m->there;
     if (!there) {
       forget(f->way, f->part);
-      if (!is_absent(m, f->member)) return;
+      if (!is_absent(m, f->member, f->pos)) return;
       m->pos = f->pos;
     }
     if (f->part != NO_PART && !put_part(m, &f->made[f->part], f->member, there)) return;
@@ -4302,7 +4292,7 @@ static void read_parts(machine *m, frame *f) {
     f->member = one;
     f->index++;
     if (p->bitmap && head == NULL && !f->there[f->part]) {
-      if (!is_absent(m, one) || !put_part(m, &f->made[f->part], one, 0)) return;
+      if (!is_absent(m, one, m->pos) || !put_part(m, &f->made[f->part], one, 0)) return;
       continue;
     }
     if (one->optional == NULL) {
@@ -4321,7 +4311,7 @@ static void read_parts(machine *m, frame *f) {
         forget(f->way, f->part);
       }
       if (!there) {
-        if (!is_absent(m, one) || !put_part(m, &f->made[f->part], one, 0)) return;
+        if (!is_absent(m, one, f->pos) || !put_part(m, &f->made[f->part], one, 0)) return;
         m->pos = f->pos;
         continue;
       }
@@ -4494,7 +4484,7 @@ static void read_op(machine *m, const op_t *op, uint64_t pos, uint64_t end, way 
     uint8_t kind = 0;
     frame *f;
     if (op->place != NULL && !find_start(m, op->place->align, op->place->start, pos, end, op->name, &at)) return;
-    if (is_placed(op)) m->run.here->start = at;
+    m->run.here->start = at;
     switch (op->kind) {
     case BCIR_ECN_OP_NUMBER:
       read_number_op(m, op, at, end);
@@ -4675,7 +4665,7 @@ static void read_whole(machine *m, frame *f) {
     return;
   }
   used = m->pos;
-  if (!ended(m, &r->outer, f->op->name, 0u)) return;
+  if (!ended(m, &r->outer, f->op->name, used)) return;
   if (r->sums != NULL && ((whole->reversal && !none_turned(m, NULL)) || !sums_of(m, r->in.bits, NULL, used))) return;
   filled = whole_size(whole, used);
   if (filled > r->in.have) {

@@ -13,9 +13,10 @@ What this module has no table for is refused by name (`NotGenerated`):
   23.5, and any extensible constraint), named bits (X.691 16.2), and the types REAL, OBJECT IDENTIFIER and those of time
   and of the strings that X.691 30.6 has, but for UTF8String;
 * contents by the rules after ENCODED BY, where no object has others in their place (22.11.2.2);
-* a determinant whose field is a character string (22.4.2.3);
+* values of the categories real, objectidentifier and time, and the characters of GeneralString and its like;
 * a DEFAULT in which the order of a SET OF or the zeros at the end of named bits mean nothing;
-* numbers beyond 64 bits, and bitstrings beyond 64 bits in a transform or where they tell their own end.
+* numbers beyond 64 bits, and bitstrings beyond 64 bits in a transform or where they tell their own end;
+* strings whose elements have more than `MAX_CODES` codes that no rule makes.
 
 The shape of the values comes from the plan as well (`Shape`). It says in which order the runtime has the components of a
 structure, and gives a value of the Python rail in the form that the runtime has."""
