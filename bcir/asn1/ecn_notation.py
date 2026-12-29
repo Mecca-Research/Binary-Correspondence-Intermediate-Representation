@@ -187,7 +187,7 @@ class Cursor:
 
     def __init__(self, of: Items, at: tuple[int, int] = (0, 0), end: tuple[int, int] | None = None):
         self.items, self.i, self.at = tuple(of), 0, at
-        self._end = Atom("end", "", end or at)
+        self._end = Atom("end", "", end or (self.items[-1].at if self.items else at))
 
     @classmethod
     def within(cls, group: Group) -> Cursor:

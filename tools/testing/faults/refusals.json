@@ -711,6 +711,13 @@
    "path": "bcir/formats/protobuf.py",
    "old": "not isinstance(x, bool) and lo <= x <= hi\n",
    "new": "not isinstance(x, bool) and lo <= x < hi\n"
+  },
+  {
+   "label": "RF-101 an alternative's name that is no string looked up by DER",
+   "expects": "test_a_rule_of_asn1_writes_a_value_of_its_types_kind_and_no_other",
+   "path": "bcir/asn1/schema.py",
+   "old": "            alt = self.named().get(chosen) if isinstance(chosen, str) else None\n",
+   "new": "            alt = self.named().get(chosen)\n"
   }
  ]
 }

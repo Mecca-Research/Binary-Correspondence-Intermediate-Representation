@@ -192,6 +192,8 @@ NOTATION = (
     Text("A.1", "Yard { yard(2) one(1) 7 } ENCODING-DEFINITIONS ::= BEGIN END"),
     Text("A.1", "Yard { yard 1 7 } ENCODING-DEFINITIONS ::= BEGIN END", "no arc is called 'yard' here"),
     Text("A.1", "Yard { itu-r(0) recommendation 7 } ENCODING-DEFINITIONS ::= BEGIN END", "written with its number"),
+    Text("A.1", "Yard { joint-iso-itu-t country(16) 7 } ENCODING-DEFINITIONS ::= BEGIN END"),
+    Text("A.1", "Yard { joint-iso-itu-t country 7 } ENCODING-DEFINITIONS ::= BEGIN END", "'country' is written with its number"),
     Text("A.1", "Yard { 1 40 7 } ENCODING-DEFINITIONS ::= BEGIN END", "is no object identifier"),
     Text("A.1", "Yard { } ENCODING-DEFINITIONS ::= BEGIN END", "is no object identifier"),
     Text("A.1", "IMPORTS #Crane, lift, Lifts FROM Harbour { 2 1 9 } WITH SUCCESSORS #B FROM Pier WITH DESCENDANTS;"),
@@ -495,6 +497,9 @@ LINK = (
     Text("18.1.3", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { b | A } a #INT ::= b b #BOOL ::= b", "contains itself"),
     Text("18.1.3", "A #ENCODINGS ::= { a } COMPLETED BY A a #INT ::= " + _INT, "contains itself"),
     Text("18.1.3", "A {< REFERENCE:r >} #ENCODINGS ::= { a | A {< r >} } a #INT ::= " + _INT, "contains itself"),
+    # a set whose dummy is not known yet is no set that contains itself when it is asked for again
+    Text("18.1.3", "A {< #ENCODINGS:X >} #ENCODINGS ::= { X } a {< #ENCODINGS:X >} #INT ::= { ENCODE WITH A {< X >} } B #ENCODINGS ::= { b } "
+         "b #INT ::= " + _INT + " c #INT ::= a {< B >}"),
     Text("18.1.5", "A #ENCODINGS ::= { a | B } B #ENCODINGS ::= { b } a #INT ::= " + _INT + " b #BOOL ::= " + _SPACE),
     Text("18.1.5", "A {< REFERENCE:r >} #ENCODINGS ::= { r }", "r is no encoding object"),
     Text("18.1.7", "A #ENCODINGS ::= { a | b } a #INT ::= " + _INT + " b #INT ::= " + _INT, "two objects of the class #INT"),
@@ -540,6 +545,11 @@ LINK = (
     Text("C.4", "a {< REFERENCE:x >} #INT ::= x", "is a list of objects or a class, where one object stands"),
     Text("C.4", "a {< REFERENCE:x >} #Load ::= " + _PER + " b #Load ::= a {< OUTER, OUTER >}", "a takes 1 parameters, and 2"),
     Text("C.4", "a {< #TRANSFORM:t >} #Load ::= " + _PER + " b #Load ::= a {< { { INT-TO-INT negate:value }, u } >} u #TRANSFORM ::= { INT-TO-INT negate:value }"),
+    Text("C.4", linked("IMPORTS u FROM Shed u FROM Loft; a {< #TRANSFORM:t >} #INT ::= { ENCODING { ENCODING-SPACE SIZE 8 TRANSFORMS t } } "
+                       "b #INT ::= a {< { Shed.u } >}")
+         + also("u #TRANSFORM ::= { INT-TO-INT negate:value }") + also("u #TRANSFORM ::= { BOOL-TO-BOOL }", "Loft")),
+    Text("C.4", "a {< #TRANSFORM:t >} #INT ::= { ENCODING { ENCODING-SPACE SIZE 8 TRANSFORMS t } } "
+         "b #INT ::= a {< { NON-ECN-BEGIN { 2 1 9 } twice NON-ECN-END } >}", "is defined outside ECN"),
     Text("C.4", "a {< INTEGER:n >} #INT ::= { ENCODING { ENCODING-SPACE SIZE n } } b #INT ::= a {< 8 >} c {< INTEGER:m >} #INT ::= a {< m >}"),
     Text("C.4", "a {< #X >} #X ::= b {< #Wrap {< #X >} >} b {< #X >} #X ::= a {< #X >} #Wrap {< #X >} ::= #SEQUENCE { x #X } c #INT ::= a {< #INT >}",
          "does not lead to"),
@@ -639,6 +649,7 @@ SYNTAX = (
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE -2 DETERMINED BY container USING f")),
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE -4"), "-4 is no size of a space"),
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE variable"), "'variable' is no size of a space"),
+    Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE 16777216")),
     Text("21.2", on("#BOOL", "ENCODING-SPACE SIZE 16777217"), "a bound of BCIR's own"),
     # 21.3 to 21.7 with 22.4.2: what tells a size
     Text("22.4.2.2", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f")),
@@ -649,7 +660,7 @@ SYNTAX = (
     Text("22.4.2.2", on("#BOOL", "ENCODING-SPACE USING f"), "ENCODING-SPACE has USING only where it varies"),
     Text("22.4.2.2", on("#BOOL", "ENCODING-SPACE SIZE 8 USING f"), "ENCODING-SPACE has USING only where it varies"),
     Text("22.4.2.2", on("#BOOL", "ENCODING-SPACE SIZE 8 DETERMINED BY container"), "is DETERMINED BY container only where it varies"),
-    Text("21.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY pointer USING f"), "'pointer' stands where one of"),
+    Text("21.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY pointer USING f"), "1:216: 'pointer' stands where one of"),
     Text("21.3.6", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING OUTER"), "OUTER is a container and no field"),
     Text("22.4.2.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f ENCODER-TRANSFORMS {{ {{ INT-TO-INT increment:1 }} }}")),
     Text("22.4.2.3", on("#BOOL", f"ENCODING-SPACE {_VARIES} DETERMINED BY field-to-be-used USING f "
@@ -675,6 +686,7 @@ SYNTAX = (
          "'middle' is neither left nor right"),
     Text("21.8", on("#BOOL", "ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED left:-1 UNUSED BITS USING f"),
          "-1 stands where a number of 0 or more is needed"),
+    Text("21.8", on("#BOOL", "ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED left:16777216 UNUSED BITS USING f")),
     Text("21.8", on("#BOOL", "ENCODING-SPACE SIZE 8 VALUE-PADDING JUSTIFIED left:16777217 UNUSED BITS USING f"),
          "a bound of BCIR's own"),
     Text("21.9", on("#BOOL", "ALIGNED TO octet PADDING encoder-option ENCODING-SPACE")),
@@ -686,7 +698,11 @@ SYNTAX = (
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN char16:\"\U0001f600\""), "a character is beyond those of the type"),
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:1"), "stands where a bstring or an hstring is needed"),
     Text("21.10", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:3")),
+    Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN char16:\"\uffff\"")),
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN any-of-length:0"), "any-of-length has a length of one bit"),
+    Text("21.10", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:16777216")),
+    Text("21.10", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:16777217"),
+         "1:237: any-of-length has a length of one bit"),
     Text("21.10", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN different:one"), "stands where any is needed"),
     Text("21.10.2", on("#BOOL", "ALIGNED TO octet PADDING pattern PATTERN bits:''B ENCODING-SPACE"),
          "a pattern without a bit stands where"),
@@ -732,6 +748,11 @@ SYNTAX = (
          "a position lies between"),
     Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0 | 65536 } AS number:0"),
          "a position lies between"),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 65535 } AS number:0")),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0 1 } AS number:0"),
+         "'1' stands after an item of a list"),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 80 EXHIBITS HANDLE \"Kind\" AT { 0..63 } AS number:0")),
+    Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 80 EXHIBITS HANDLE \"Kind\" AT { 40..44 } AS number:0")),
     Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 80 EXHIBITS HANDLE \"Kind\" AT { 0..64 } AS number:0"), "a bound of BCIR's own"),
     Text("22.9.1.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 5..2 } AS number:0"),
          "no value lies between 5 and 2"),
@@ -748,6 +769,8 @@ SYNTAX = (
     Text("21.16.1", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0 } AS value:1"), "is no kind of a handle's values"),
     Text("21.16.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0..7 } AS range:{ low 3, high 2 }"),
          "high is 2, and low is 3"),
+    Text("21.16.6", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0..7 } AS range:{ low 0, high 1 2 }"),
+         "'2' stands after a range"),
     Text("21.16.7", on("#BOOL", "ENCODING-SPACE SIZE 8 EXHIBITS HANDLE \"Kind\" AT { 0..7 } AS "
                        "ranges:{ { low 0, high 3 }, { low 3, high 9 } }"), "two ranges of a handle's values overlap"),
     # 22.1: replacement
@@ -780,6 +803,17 @@ SYNTAX = (
          "e has for its parameters"),
     Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY e", _BOX + " e {< #E >} #Box {< #INT >} ::= box {< #INT >}"),
          "e does not encode #Box {< #E >}"),
+    *(Text("22.1.2.4", linked("IMPORTS #Box, e FROM Shed; a #BOOL ::= { REPLACE STRUCTURE WITH #Box ENCODED BY e }")
+           + also(f"#Box {{< #E >}} ::= #CONCATENATION {{ e #E }} e {{< #E >}} {box} ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH c }} "
+                  "WITH PER-BASIC-UNALIGNED } c #CONCATENATION ::= { ENCODING-SPACE }"), refused)
+      for box, refused in (("#Box {< #E >}", None), ("#Box", "e does not encode #Box {< #E >}"),
+                           ("#Box {< #E (0..1) >}", "e does not encode"), ("#Box {< { #E } >}", "e does not encode"))),
+    Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY e",
+                        _BOX + " e {< #E, #ENCODINGS:S, #ENCODINGS:T >} #Box {< #E >} ::= box {< #E >}"), "e has for its parameters"),
+    Text("22.1.2.2", linked("IMPORTS #Box FROM Shed #Box FROM Lock; a {< #Box >} #BOOL ::= { REPLACE STRUCTURE WITH Shed.#Box ENCODED BY "
+                            "box } box {< #E >} Shed.#Box {< #E >} ::= { ENCODE STRUCTURE { STRUCTURED WITH c } WITH PER-BASIC-UNALIGNED } "
+                            "c #CONCATENATION ::= { ENCODING-SPACE }")
+                     + also("#Box {< #E >} ::= #CONCATENATION { e #E }") + also("#Box {< #E >} ::= #CONCATENATION { e #E }", "Lock")),
     Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Lid ENCODED BY box", _BOX + " #Lid {< #E >} ::= #SEQUENCE { e #E }"),
          "box does not encode #Lid {< #E >}"),
     Text("22.1.2.8", on("#BOOL", "REPLACE STRUCTURE WITH #Box", _BOX), "REPLACE STRUCTURE needs ENCODED BY"),
@@ -827,12 +861,16 @@ SYNTAX = (
          "is DETERMINED BY pattern only where it varies"),
     Text("22.7.2.2", times("REPETITION-SPACE SIZE encoder-option-with-determinant DETERMINED BY pattern"),
          "encoder-option-with-determinant is not told by pattern"),
+    Text("22.7.2.9", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY handle HANDLE \"Kind\" "
+                           "VALUE-PADDING JUSTIFIED left:0 UNUSED BITS USING f")),
     Text("22.7.2.7", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING f")),
     Text("22.7.2.7", times(f"REPLACE COMPONENT WITH #Link REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING more",
                            "#Link {< #E >} ::= #SEQUENCE { e #E, more #BOOL }")),
     Text("22.7.2.7", times(f"REPLACE COMPONENT WITH #Link REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING less",
                            "#Link {< #E >} ::= #SEQUENCE { e #E, more #BOOL }"), "less"),
     Text("22.7.2.7", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING more"), "more"),
+    Text("22.7.2.7", times(f"REPLACE COMPONENT WITH #Link REPETITION-SPACE {_VARIES} DETERMINED BY field-to-be-set USING size",
+                           "#Link {< #E >} ::= #SEQUENCE { e #E, size #INT }"), "no component around this text is called size"),
     Text("22.7.2.3", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING f "
                            "ENCODER-TRANSFORMS { { BOOL-TO-BOOL AS logical:not } }")),
     Text("22.7.2.3", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY flag-to-be-set USING f "
@@ -842,7 +880,8 @@ SYNTAX = (
     Text("22.7.2.11", times("REPETITION-SPACE PATTERN bits:'0'B"), "only a repetition that a pattern ends has a PATTERN"),
     Text("22.7.2.11", times(f"REPETITION-SPACE {_VARIES} USING f PATTERN bits:'0'B"),
          "only a repetition that a pattern ends has a PATTERN"),
-    Text("22.7.1.1", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY pattern PATTERN different:any"), "is no different:any"),
+    *(Text("22.7.1.1", times(f"REPETITION-SPACE {_VARIES} DETERMINED BY pattern PATTERN {pattern}"),
+           "is no different:any, and none that its encoder chooses") for pattern in ("different:any", "any-of-length:3")),
     Text("23.14.2.5", times("REPETITION-SPACE SIZE fixed-to-max"), "is not fixed-to-max"),
     Text("23.13.2", on("#REPETITION", "REPETITION-ENCODINGS { { IF fixed-size REPETITION-SPACE }, { REPETITION-SPACE } }")),
     Text("23.13.2", on("#REPETITION", "REPETITION-ENCODINGS { { REPETITION-SPACE }, { IF fixed-size REPETITION-SPACE } }"),
@@ -903,16 +942,26 @@ SYNTAX = (
     Text("23.3.2.3", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN different:any FALSE-PATTERN different:any"), "one of the two patterns at most"),
     Text("21.10.9", on("#BOOL", "ENCODING-SPACE SIZE 1 TRUE-PATTERN different:any FALSE-PATTERN bits:''B"), "no pattern of no bits is another one"),
     Text("21.2.7", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:'0'B"), "TRUE and FALSE have the same pattern"),
+    *(Text("23.3.2.4", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN {one} FALSE-PATTERN {other}"),
+           "a pattern of any bits has another length than the one beside it")
+      for one, other in (("any-of-length:3", "different:any"), ("different:any", "any-of-length:3"))),
     Text("23.3.2.4", on("#BOOL", f"ENCODING-SPACE {_VARIES} USING f TRUE-PATTERN any-of-length:3 FALSE-PATTERN bits:'101'B"),
          "a pattern of any bits has another length"),
     Text("23.3.2.5", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'1'B"), "one of the two patterns begins the other"),
     Text("23.3.2.5", on("#BOOL", "ENCODING-SPACE TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'0'B")),
+    *(Text("23.3.2.5", on("#BOOL", f"ENCODING-SPACE TRUE-PATTERN {one} FALSE-PATTERN {other}"), "one of the two patterns begins the other")
+      for one, other in (("any-of-length:3", "bits:'10'B"), ("bits:'10'B", "any-of-length:3"))),
     Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE 8 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'1'B VALUE-PADDING JUSTIFIED left:0 "
                         "UNUSED BITS DETERMINED BY not-needed"), "the patterns do not tell how many there are"),
     Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE 8 TRUE-PATTERN bits:'10'B FALSE-PATTERN bits:'1'B VALUE-PADDING JUSTIFIED right:0 "
                         "UNUSED BITS DETERMINED BY not-needed")),
     Text("23.3.2.6", on("#BOOL", "ENCODING-SPACE SIZE 8 TRUE-PATTERN bits:'01'B FALSE-PATTERN bits:'1'B VALUE-PADDING JUSTIFIED right:0 "
                         "UNUSED BITS DETERMINED BY not-needed"), "the patterns do not tell how many there are"),
+    *(Text("23.3.2.6", on("#BOOL", f"ENCODING-SPACE {_VARIES} MULTIPLE OF {unit} USING f TRUE-PATTERN bits:{one} FALSE-PATTERN "
+                          f"bits:{other} VALUE-PADDING JUSTIFIED left:0 UNUSED BITS DETERMINED BY not-needed"), refused)
+      for unit, one, other, refused in (
+          ("bit", "'1'B", "'10'B", None), ("2", "'10'B", "'1000'B", None), ("2", "'1'B", "'10'B", "the patterns do not tell"),
+          ("2", "'10'B", "'1'B", "the patterns do not tell"), ("nibble", "'1'B", "'10'B", "the patterns do not tell"))),
     # 23.6 and 23.7: integers
     Text("23.6.2.2", on("#INT", "ENCODINGS { { IF bounded-with-negatives ENCODING-SPACE SIZE fixed-to-max }, { ENCODING-SPACE SIZE 64 } }")),
     Text("23.6.2.3", on("#INT", "ENCODINGS { { ELSE ENCODING-SPACE SIZE 64 }, { ENCODING-SPACE SIZE 32 } }"),
@@ -922,11 +971,13 @@ SYNTAX = (
          "fixed-to-max }, c } >} c #CONDITIONAL-INT ::= { ENCODING-SPACE SIZE 16 }"),
     Text("23.6.2.2", "a {< #CONDITIONAL-INT:o >} #INT ::= { ENCODING o } b #INT ::= a {< { c, c } >} c #CONDITIONAL-INT ::= "
          "{ ENCODING-SPACE SIZE 16 }", "o"),
+    Text("23.6.2.2", "a {< #CONDITIONAL-INT:o >} #INT ::= { ENCODINGS o } b #INT ::= a {< c >} c #CONDITIONAL-INT ::= "
+         "{ ENCODING-SPACE SIZE 16 }", "a list of encoding objects is needed"),
     Text("23.7.2.7", whole("IF semi-bounded-without-negatives ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT subtract:lower-bound } }")),
     Text("23.7.2.7", whole("ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT subtract:lower-bound } }"), "subtract:lower-bound is the first transform"),
     Text("23.7.2.7", whole("IF semi-bounded-without-negatives ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-INT increment:1 }, "
                            "{ INT-TO-INT subtract:lower-bound } }"), "subtract:lower-bound is the first transform"),
-    Text("23.7.2.6", whole("ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-BITS SIZE 8 } }"), "where a integer is needed"),
+    Text("23.7.2.6", whole("ENCODING-SPACE SIZE 8 TRANSFORMS { { INT-TO-BITS SIZE 8 } }"), "where an integer is needed"),
     Text("23.7.2.8", whole("IF semi-bounded-with-negatives ENCODING-SPACE SIZE fixed-to-max"), "both bounds only"),
     Text("23.7.2.8", whole("IF-ALL { test-lower-bound, test-upper-bound } { greater-than, less-than } { 0, 9 } ENCODING-SPACE SIZE fixed-to-max")),
     Text("23.7.2.8", whole("IF test-upper-bound less-than 9 ENCODING-SPACE SIZE fixed-to-max"), "both bounds only"),
@@ -941,6 +992,7 @@ SYNTAX = (
     Text("23.12.1", on("#PAD", "ENCODING-SPACE SIZE 8 PAD-PATTERN different:any"), "the only pattern here is no different:any"),
     Text("23.12.2.2", on("#PAD", "ENCODING-SPACE SIZE 8"), "a pad of a given size has a pattern with a bit in it"),
     Text("23.12.2.2", on("#PAD", "ENCODING-SPACE")),
+    Text("23.12.2.2", on("#PAD", "ENCODING-SPACE SIZE fixed-to-max")),
     # 23.10 and 23.15: open types and tags
     Text("23.10.3", on("#OPEN-TYPE", f"ENCODING-SPACE {_VARIES} USING f ENCODED WITH DER UNKNOWN IS #OCTETS ENCODED WITH DER")),
     Text("23.10.3", on("#OPEN-TYPE", "ENCODING-SPACE UNKNOWN IS #OCTETS")),
@@ -955,15 +1007,18 @@ SYNTAX = (
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT multiply:2")),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT increment:0"), "increment has a number of 1 or more"),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT multiply:1"), "multiply has a number of 2 or more"),
+    Text("24.3.1", on("#TRANSFORM", "INT-TO-INT increment:" + "9" * 4000)),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT increment:" + "9" * 4001), "a number has 4000 digits at most"),
     Text("24.3.1", on("#TRANSFORM", "INT-TO-INT square:2"), "'square' is no operation of INT-TO-INT"),
     Text("24.3.10", on("#TRANSFORM", "INT-TO-INT mapping:{ { source { 1, 2 }, result 9 }, { source { 3 }, result -1 } }")),
+    Text("24.3.10", on("#TRANSFORM", "INT-TO-INT mapping:{ { source { 1 }, result 5 6 } }"), "'6' stands after a pair of the mapping"),
     Text("24.3.10", on("#TRANSFORM", "INT-TO-INT mapping:{ { source { 1, 2 }, result 9 }, { source { 2 }, result 8 } }"),
          "a number is in two sources of the mapping"),
     Text("24.4.1", on("#TRANSFORM", "BOOL-TO-BOOL")),
     Text("24.4.1", on("#TRANSFORM", "BOOL-TO-BOOL AS logical:and"), "stands where not is needed"),
     Text("24.6.4", on("#TRANSFORM", "INT-TO-BOOL TRUE-IS { 1 | 5..9 } FALSE-IS { 0 }")),
     Text("24.6.4", on("#TRANSFORM", "INT-TO-BOOL AS zero-true TRUE-IS { 0 }"), "AS excludes TRUE-IS and FALSE-IS"),
+    Text("24.6.4", on("#TRANSFORM", "INT-TO-BOOL AS zero-true FALSE-IS { 1 }"), "AS excludes TRUE-IS and FALSE-IS"),
     Text("24.6.8", on("#TRANSFORM", "INT-TO-BOOL TRUE-IS { 1..5 } FALSE-IS { 5 }"), "a number is in TRUE-IS and in FALSE-IS"),
     Text("24.7.1", on("#TRANSFORM", "INT-TO-CHARS SIZE fixed-to-max PLUS-SIGN TRUE PADDING spaces")),
     Text("24.7.1", on("#TRANSFORM", "INT-TO-CHARS SIZE -2"), "-2 is no size of a result"),
@@ -974,13 +1029,21 @@ SYNTAX = (
     Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {1, 2, 3} } BITS-LIST { '0'B }"), "is a tuple or a quadruple"),
     Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {8, 0} } BITS-LIST { '0'B }"), "is a tuple or a quadruple"),
     Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {0, 0, 216, 0} } BITS-LIST { '0'B }"), "there is no character at this place"),
+    Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {0, 0, 223, 255} } BITS-LIST { '0'B }"), "there is no character at this place"),
+    Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {0, 17, 0, 0} } BITS-LIST { '0'B }"), "there is no character at this place"),
+    Text("24.10.1", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { {7, 15}, {0, 0, 215, 255}, {0, 0, 224, 0}, {0, 16, 255, 255} } "
+                       "BITS-LIST { '00'B, '01'B, '10'B, '11'B }")),
     Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { \"a\", \"b\" } BITS-LIST { '0'B }"), "as many characters as bitstrings"),
     Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped"), "as many characters as bitstrings"),
+    Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { \"a\" }"), "as many characters as bitstrings"),
+    Text("24.11.6", on("#TRANSFORM", "BITS-TO-CHAR AS mapped BITS-LIST { '0'B }"), "as many characters as bitstrings"),
     Text("24.10.10", on("#TRANSFORM", "CHAR-TO-BITS AS mapped CHAR-LIST { \"a\", \"a\" } BITS-LIST { '0'B, '1'B }"), "an item stands twice in a list"),
     Text("24.11.6", on("#TRANSFORM", "BITS-TO-CHAR AS mapped BITS-LIST { '0'B, '1'B } CHAR-LIST { \"a\", \"b\" }")),
     Text("24.11.6", on("#TRANSFORM", "BITS-TO-CHAR AS mapped BITS-LIST { '0'B, '0'B } CHAR-LIST { \"a\", \"b\" }"), "an item stands twice in a list"),
     Text("24.12.6", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN different:any ONE-PATTERN different:any"), "one of the two patterns at most"),
-    Text("24.12.7", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN any-of-length:2"), "a bit does not become any-of-length"),
+    *(Text("24.12.7", on("#TRANSFORM", f"BIT-TO-BITS {patterns}"), "a bit does not become any-of-length")
+      for patterns in ("ZERO-PATTERN any-of-length:2", "ONE-PATTERN any-of-length:2",
+                       "ZERO-PATTERN different:any ONE-PATTERN any-of-length:2", "ZERO-PATTERN any-of-length:2 ONE-PATTERN different:any")),
     Text("24.12.9", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN bits:'1'B"), "one of the two patterns begins the other one"),
     Text("24.12.9", on("#TRANSFORM", "BIT-TO-BITS ZERO-PATTERN bits:'0'B ONE-PATTERN bits:'01'B"), "one of the two patterns begins the other one"),
     Text("24.13.7", on("#TRANSFORM", "BITS-TO-BITS SOURCE-LIST { '0'B, '1'B } RESULT-LIST { '1'B, '1'B }")),
@@ -1009,6 +1072,9 @@ STRUCTURES = (
          "B ::= NULL", "#SEQUENCE { a M.#B, b M.#B, c [#TAG(3)] #INTEGER }"),
     Made("11.3.4.1 e", "A ::= [1] [2] [3] INTEGER", "[#TAG(1)] #INTEGER"),
     Made("11.3.4.1 e", "A ::= [1] B B ::= [2] INTEGER", "[#TAG(1)] M.#B"),
+    # an encoding prefix is for its own rules, and says nothing here (X.680 31.3)
+    Made("11.3.4.1 e", 'A ::= SEQUENCE { a [JER:NAME AS "x"] [5] B (0..5), b [6] [JER:BASE64] OCTET STRING } B ::= INTEGER',
+         "#SEQUENCE { a [#TAG(5)] M.#B (0..5), b [#TAG(6)] #OCTET-STRING }"),
     # 11.3.4.2: what is done until nothing is left of it
     Made("11.3.4.2 a", "A ::= SEQUENCE { a P { B } } B ::= NULL P {X} ::= [4] SEQUENCE { x X }",
          "#SEQUENCE { a [#TAG(4)] #SEQUENCE { x M.#B } }"),
@@ -1146,4 +1212,171 @@ SETS = (
         "#OPEN-TYPE": "PER-BASIC-ALIGNED #OPEN-TYPE", "#EXTERNAL": "PER-BASIC-ALIGNED #EXTERNAL", "#OUTER": None}),
     ("C.4", "A #ENCODINGS ::= B {< DER, a >} B {< #ENCODINGS:X, #INT:y >} #ENCODINGS ::= { y } COMPLETED BY X a #INT ::= "
      + _INT, {"#INT": "Yard.a", "#BOOL": "built-in #BOOL", "#NULL": "DER #NULL"}),
+)  # fmt: skip
+
+
+# --- the transforms: clause 24 ----------------------------------------------------------------------------------------
+
+
+class Turn(NamedTuple):
+    """A list of transforms, `source` being what its first one gets: what it makes of each value of `pairs`, which comes
+    back from it, the values that it refuses, and the results that no value gives. A list that never comes back is asked
+    for as one that decoders alone use."""
+
+    clause: str
+    text: str
+    source: str
+    pairs: tuple[tuple, ...]
+    known: dict = {}
+    refused: tuple[tuple[object, str], ...] = ()
+    none: tuple = ()
+    reversible: bool = True
+
+
+_BYTES = "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS iso10646 SIZE 8 }, "
+#: A number of more digits than Python writes, which a refusal shows by its bits.
+_LONG = 1 << 20000
+
+TRANSFORMS = (
+    Turn("24.3.6", "{ INT-TO-INT increment:3 }", "integer", ((4, 7), (-5, -2))),
+    Turn("24.3.6", "{ INT-TO-INT decrement:3 }", "integer", ((4, 1), (0, -3))),
+    Turn("24.3.6", "{ INT-TO-INT multiply:4 }", "integer", ((3, 12), (-3, -12), (0, 0)),
+         none=(13, -2, _LONG + 1)),
+    Turn("24.3.6", "{ INT-TO-INT negate:value }", "integer", ((5, -5), (0, 0))),
+    Turn("24.3.7", "{ INT-TO-INT divide:4 }", "integer", ((8, 2), (-8, -2), (0, 0)),
+         refused=((7, "does not come back"), (-1, "does not come back"), (_LONG + 1, "of 20001 bits does not come back"))),
+    Turn("24.3.7", "{ INT-TO-INT divide:2 }", "integer", ((-1, 0), (7, 3), (-7, -3)), reversible=False),
+    Turn("24.3.8", "{ INT-TO-INT modulo:8 }", "integer", ((13, 5), (-13, -5), (16, 0)), reversible=False),
+    Turn("24.3.9", "{ INT-TO-INT subtract:lower-bound }", "integer", ((12, 2), (10, 0)), {"bounds": (10, None)}),
+    Turn("24.3.10", "{ INT-TO-INT mapping:{ { source { 1 }, result 5 }, { source { -2 }, result 1 } } }", "integer",
+         ((1, 5), (-2, 1)), refused=((3, "in no source of the mapping"), (_LONG, "of 20001 bits is in no source of the mapping")),
+         none=(2, _LONG)),
+    Turn("24.3.10", "{ INT-TO-INT mapping:{ { source { 1, 4 }, result 5 }, { source { 2 }, result 6 } } }", "integer",
+         ((1, 5), (4, 5), (2, 6)), reversible=False),
+    Turn("24.4.5", "{ BOOL-TO-BOOL }", "boolean", ((True, False), (False, True))),
+    Turn("24.4.5", "{ BOOL-TO-BOOL AS logical:not }", "boolean", ((True, False),)),
+    Turn("24.5.5", "{ BOOL-TO-INT AS true-zero }", "boolean", ((True, 0), (False, 1)), none=(2,)),
+    Turn("24.5.5", "{ BOOL-TO-INT }", "boolean", ((True, 1), (False, 0)), none=(-1,)),
+    Turn("24.6.5", "{ INT-TO-BOOL AS zero-true }", "integer", ((0, True), (5, False)), reversible=False),
+    Turn("24.6.5", "{ INT-TO-BOOL }", "integer", ((0, False), (5, True), (-1, True)), reversible=False),
+    Turn("24.6.6", "{ INT-TO-BOOL TRUE-IS { 1 | 3..5 } }", "integer", ((1, True), (4, True), (2, False)),
+         reversible=False),
+    Turn("24.6.7", "{ INT-TO-BOOL FALSE-IS { 2 } }", "integer", ((2, False), (9, True)), reversible=False),
+    Turn("24.6.8", "{ INT-TO-BOOL TRUE-IS { 1 } FALSE-IS { 4 } }", "integer", ((1, True), (4, False)),
+         refused=((7, "neither true nor false"), (_LONG, "of 20001 bits is neither true nor false"))),
+    Turn("24.7.9", "{ INT-TO-CHARS }", "integer", ((42, "42"), (0, "0"), (-7, "-7"), (-(10**4299), "-1" + "0" * 4299)),
+         refused=((10**4300, "of 14285 bits has more than 4300 digits"),),
+         none=("007", "+7", "-0", "", "4a", " 4", "\N{SUPERSCRIPT TWO}", "\N{ARABIC-INDIC DIGIT TWO}", "1" * 4301)),
+    Turn("24.7.9", "{ INT-TO-CHARS PLUS-SIGN TRUE }", "integer", ((42, "+42"), (0, "0"), (-7, "-7")), none=("42",)),
+    Turn("24.7.13", "{ INT-TO-CHARS SIZE 4 }", "integer", ((42, "0042"), (-7, "00-7"), (0, "0000"), (1234, "1234")),
+         refused=((12345, "does not fit into 4 characters"), (10**4299, "'100000")), none=("42", "  42")),
+    Turn("24.7.13", "{ INT-TO-CHARS SIZE 4 PADDING spaces }", "integer", ((42, "  42"), (0, "   0")), none=("0042",)),
+    Turn("24.7.8", "{ INT-TO-CHARS SIZE fixed-to-max }", "integer", ((7, "0007"), (-5, "00-5")), {"bounds": (-100, 9)}),
+    Turn("24.8.11", "{ INT-TO-BITS }", "integer",
+         ((0, "0"), (1, "01"), (5, "0101"), (-1, "1"), (-4, "100"), (-5, "1011")), none=("00", "0001", "11", "1100", "")),
+    Turn("24.8.12", "{ INT-TO-BITS AS positive-int }", "integer", ((0, "0"), (5, "101")),
+         refused=((-1, "is negative"), (-_LONG, "of 20001 bits is negative")), none=("0101", "")),
+    Turn("24.8.17", "{ INT-TO-BITS SIZE 8 }", "integer", ((5, "00000101"), (-5, "11111011"), (-128, "10000000")),
+         refused=((128, "does not fit into 8 bits"), (_LONG, "of 20001 bits does not fit into 8 bits")), none=("0101",)),
+    Turn("24.8.14", "{ INT-TO-BITS AS positive-int SIZE 2 MULTIPLE OF nibble }", "integer", ((5, "00000101"),),
+         refused=((256, "does not fit into 8 bits"),)),
+    Turn("24.8.15", "{ INT-TO-BITS AS positive-int SIZE fixed-to-max MULTIPLE OF nibble }", "integer",
+         ((3, "000000000011"),), {"bounds": (0, 1000), "mapping": True}),
+    Turn("24.8.15", "{ INT-TO-BITS SIZE fixed-to-max }", "integer", ((3, "0011"), (-8, "1000")),
+         {"bounds": (-8, 3), "mapping": True}),
+    Turn("24.9.5", "{ BITS-TO-INT }", "bitstring", (("101", -3), ("0101", 5)), refused=(("", "no bits are no number"),),
+         reversible=False),
+    Turn("24.9.5", "{ BITS-TO-INT AS positive-int }", "bitstring", (("101", 5), ("0101", 5)), reversible=False),
+    Turn("24.10.11", "{ CHAR-TO-BITS AS iso10646 }", "character", (("A", "1000001"), ("\0", "0"))),
+    Turn("24.10.11", "{ CHAR-TO-BITS AS iso10646 SIZE fixed-to-max }", "character", (("A", "000000001000001"),),
+         refused=(("\u8000", "not among the characters"),)),
+    Turn("24.10.11", "{ CHAR-TO-BITS AS iso10646 SIZE fixed-to-max }", "character", (("A", "1000001"),),
+         {"alphabet": "ABC"}, none=("1111111",)),
+    Turn("24.10.12", "{ CHAR-TO-BITS SIZE fixed-to-max }", "character", (("A", "00"), ("C", "10")), {"alphabet": "CAB"},
+         refused=(("D", "is not in the list"),), none=("11",)),
+    Turn("24.10.12", "{ CHAR-TO-BITS SIZE fixed-to-max MULTIPLE OF nibble }", "character", (("B", "0001"),),
+         {"alphabet": "ABC"}),
+    Turn("24.10.10", "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"x\", \"y\" } BITS-LIST { '0'B, '10'B } }", "character",
+         (("x", "0"), ("y", "10")), refused=(("z", "is not in the list"),), none=("11",)),
+    Turn("24.11.5", "{ INT-TO-BITS SIZE 8 }, { BITS-TO-CHAR }", "integer", ((65, "A"),)),
+    Turn("24.11.5", "{ BITS-TO-CHAR AS iso10646 }", "bitstring", (("1000001", "A"),),
+         refused=(("1" * 16, "no number of a character"), ("01000001", "does not come back"))),
+    Turn("24.11.6", "{ BITS-TO-CHAR AS mapped BITS-LIST { '0'B, '1'B } CHAR-LIST { \"n\", \"y\" } }", "bitstring",
+         (("0", "n"), ("1", "y")), refused=(("00", "is not in the list"),)),
+    Turn("24.12.8", "{ BIT-TO-BITS ZERO-PATTERN bits:'01'B ONE-PATTERN bits:'10'B }", "bit", (("0", "01"), ("1", "10")),
+         none=("11",)),
+    Turn("24.12.6", "{ BIT-TO-BITS ZERO-PATTERN different:any ONE-PATTERN bits:'110'B }", "bit", (("0", "001"), ("1", "110"))),
+    Turn("24.12.6", "{ BIT-TO-BITS ZERO-PATTERN bits:'110'B ONE-PATTERN different:any }", "bit",
+         (("0", "110"), ("1", "001"))),
+    Turn("24.13.8", "{ BITS-TO-BITS SOURCE-LIST { '0'B, '1'B, '00'B } RESULT-LIST { '1'B, '01'B, '00'B } }", "bitstring",
+         (("0", "1"), ("1", "01"), ("00", "00")), refused=(("11", "is not in the list"),)),
+    Turn("24.10.6", "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS mapped CHAR-LIST { \"x\", \"y\" } BITS-LIST { '01'B, '10'B } }, "
+         "{ COMPOSITE-BITS-TO-BITS }", "characterstring", (("xyx", "011001"), ("", "")), none=("0111", "011")),
+    Turn("24.18", "{ INT-TO-BITS SIZE 8 }, { BITS-TO-COMPOSITE-BITS UNIT nibble }, { COMPOSITE-BITS-TO-BITS }, { BITS-TO-CHAR }", "integer",
+         ((65, "A"),)),
+    Turn("24.14 to 24.18", _BYTES + "{ COMPOSITE-BITS-TO-BITS }", "characterstring",
+         (("AB", "0100000101000010"), ("", "")), none=("0100000",)),
+    Turn("24.19", _BYTES + "{ COMPOSITE-BITS-TO-OCTETS }", "characterstring", (("AB", b"AB"), ("", b""))),
+    Turn("24.17", "{ OCTETS-TO-COMPOSITE-BITS }, { BITS-TO-CHAR }, { COMPOSITE-CHAR-TO-CHARS }", "octetstring",
+         ((b"AB", "AB"), (b"", ""))),
+    Turn("24.15.6", "{ BITS-TO-COMPOSITE-BITS UNIT nibble }, { COMPOSITE-BITS-TO-BITS }", "bitstring",
+         (("01011010", "01011010"),), refused=(("010110", "no multiple of 4"),)),
+    Turn("24.2.5", "{ BITS-TO-COMPOSITE-BITS UNIT nibble }, { BITS-TO-INT AS positive-int }, { INT-TO-INT increment:1 }, "
+         "{ INT-TO-BITS AS positive-int SIZE 8 }, { COMPOSITE-BITS-TO-OCTETS }", "bitstring", (("01011111", b"\x06\x10"),),
+         reversible=False),
+    Turn("24.2.4.1", "{ BOOL-TO-INT }, { INT-TO-INT increment:1 }, { INT-TO-CHARS }", "boolean",
+         ((True, "2"), (False, "1")), none=("3",)),
+)  # fmt: skip
+
+#: Lists of transforms that no source of the kind may have, each with what the refusal says.
+NO_TURNS = (
+    ("24.3.9", "{ INT-TO-INT subtract:lower-bound }", "integer", {}, "with a lower bound"),
+    ("24.3.9", "{ INT-TO-INT increment:1 }, { INT-TO-INT subtract:lower-bound }", "integer", {"bounds": (0, 1)},
+     "is the first transform"),
+    ("24.3.11", "{ INT-TO-INT modulo:2 }", "integer", {}, "is not reversible"),
+    ("24.3.11", "{ INT-TO-INT mapping:{ { source { 1, 2 }, result 5 } } }", "integer", {}, "is not reversible"),
+    ("24.3.11", "{ INT-TO-INT mapping:{ { source { 1 }, result 5 }, { source { 2 }, result 5 } } }", "integer", {},
+     "is not reversible"),
+    ("24.6.9", "{ INT-TO-BOOL TRUE-IS { 1 } }", "integer", {}, "is not reversible"),
+    ("24.6.9", "{ INT-TO-BOOL TRUE-IS { 1..2 } FALSE-IS { 0 } }", "integer", {}, "is not reversible"),
+    ("24.6.9", "{ INT-TO-BOOL TRUE-IS { 1 | 3 } FALSE-IS { 0 } }", "integer", {}, "is not reversible"),
+    ("24.7.8", "{ INT-TO-CHARS SIZE fixed-to-max }", "integer", {"bounds": (0, None)}, "fixed-to-max"),
+    ("24.7.8", "{ INT-TO-CHARS SIZE fixed-to-max }", "integer", {"bounds": (None, 9)}, "fixed-to-max"),
+    ("24.7.8", "{ INT-TO-INT increment:1 }, { INT-TO-CHARS SIZE fixed-to-max }", "integer", {"bounds": (0, 9)},
+     "fixed-to-max"),
+    ("24.8.8", "{ INT-TO-BITS SIZE fixed-to-max }", "integer", {"bounds": (0, 9)}, "fixed-to-max"),
+    ("24.8.8", "{ INT-TO-INT increment:1 }, { INT-TO-BITS SIZE fixed-to-max }", "integer", {"bounds": (0, 9), "mapping": True},
+     "fixed-to-max"),
+    ("24.9.6", "{ BITS-TO-INT }", "bitstring", {}, "is not reversible"),
+    ("24.10.6", "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS mapped CHAR-LIST { \"x\", \"y\" } "
+     "BITS-LIST { '0'B, '10'B } }", "characterstring", {}, "has bitstrings of one size"),
+    ("24.8.7", "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS iso10646 }", "characterstring", {}, "needs a SIZE"),
+    ("24.8.7", "{ BITS-TO-COMPOSITE-BITS UNIT 8 }, { BITS-TO-INT }, { INT-TO-BITS }", "bitstring", {"reversible": False},
+     "needs a SIZE"),
+    ("24.8.7", "{ BITS-TO-COMPOSITE-BITS UNIT 8 }, { BITS-TO-INT }, { INT-TO-BITS SIZE fixed-to-max }", "bitstring",
+     {"reversible": False}, "needs a SIZE"),
+    ("24.9.6", "{ BITS-TO-COMPOSITE-BITS UNIT 8 }, { BITS-TO-INT }, { INT-TO-INT divide:2 }", "bitstring", {}, "BITS-TO-INT is not reversible"),
+    ("24.10.10.5", "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"x\", \"y\" } BITS-LIST { '0'B, '0'B } }", "character", {},
+     "is not reversible"),
+    ("24.10.12", "{ CHAR-TO-BITS }", "character", {}, "needs an effective permitted alphabet"),
+    ("24.10.12", "{ CHAR-TO-BITS AS iso10646 SIZE 8 }, { BITS-TO-CHAR }, { CHAR-TO-BITS AS compact }", "character", {"alphabet": "ABC"},
+     "needs an effective permitted alphabet"),
+    ("24.12.4", "{ BITS-TO-COMPOSITE-BITS UNIT 4 }, { BIT-TO-BITS ZERO-PATTERN bits:'0'B ONE-PATTERN bits:'1'B }", "bitstring", {},
+     "BIT-TO-BITS does not take a composite of bitstrings"),
+    ("24.12.4", "{ INT-TO-BITS SIZE 1 }, { BIT-TO-BITS ZERO-PATTERN bits:'0'B ONE-PATTERN bits:'1'B }", "integer", {},
+     "BIT-TO-BITS does not take a bitstring"),
+    ("24.12.5", "{ BITS-TO-COMPOSITE-BITS UNIT 1 }, { BIT-TO-BITS ZERO-PATTERN bits:'0'B ONE-PATTERN bits:'10'B }",
+     "bitstring", {}, "patterns of one size"),
+    ("24.13.9", "{ BITS-TO-COMPOSITE-BITS UNIT 1 }, { BITS-TO-BITS SOURCE-LIST { '0'B, '1'B } RESULT-LIST { '0'B, '10'B } }",
+     "bitstring", {}, "results of one size"),
+    ("24.13.11", "{ BITS-TO-BITS SOURCE-LIST { '0'B, '1'B } RESULT-LIST { '0'B, '0'B } }", "bitstring", {},
+     "is not reversible"),
+    ("24.19.1", "{ BITS-TO-COMPOSITE-BITS UNIT 4 }, { COMPOSITE-BITS-TO-OCTETS }", "bitstring", {}, "elements of eight bits"),
+    ("24.2.4.1", "{ INT-TO-BITS }, { BOOL-TO-BOOL }", "integer", {}, "BOOL-TO-BOOL does not take a bitstring"),
+    ("24.2.4.1", "{ COMPOSITE-BITS-TO-BITS }", "bitstring", {}, "does not take a bitstring"),
+    ("24.2.4.1", "{ CHARS-TO-COMPOSITE-CHAR }, { COMPOSITE-BITS-TO-BITS }", "characterstring", {}, "does not take a composite of characters"),
+    ("24.18", "{ CHARS-TO-COMPOSITE-CHAR }, { CHAR-TO-BITS AS mapped CHAR-LIST { \"x\" } BITS-LIST { ''B } }, { COMPOSITE-BITS-TO-BITS }",
+     "characterstring", {}, "does not tell how many elements of no bits there are"),
+    ("24.2.4.1", "{ CHARS-TO-COMPOSITE-CHAR }, { CHARS-TO-COMPOSITE-CHAR }", "characterstring", {},
+     "does not take a composite of characters"),
 )  # fmt: skip

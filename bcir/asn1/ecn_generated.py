@@ -22,7 +22,20 @@ from .ecn_notation import EcnError, Generation, NameChange, Range, Region
 from .ecn_structure import BUILT, Cls, Node, Part
 from .pdv import associated_type, pdv_name
 from .per import _KNOWN_MULTIPLIER, _alphabet_of, _size_root, _value_bounds
-from .schema import Choice, OpenType, Primitive, Sequence, SequenceOf, Set, SetOf, resolve
+from .schema import (
+    Choice,
+    OpenType,
+    Primitive,
+    Reference,
+    Sequence,
+    SequenceOf,
+    Set,
+    SetOf,
+    Way,
+    all_ways,
+    derived,
+    resolve,
+)
 from .tags import Universal
 
 #: Column 2 of Table 2 for the types that are no strings of characters (11.2.2).
@@ -148,6 +161,9 @@ class Implicit:
             own = self._place(module, cls, resolve(kind))
         else:
             own = self._in_full(module, resolve(kind))
+        whole = _under_its_tags(kind)
+        if whole is not own.kind:
+            own = own.typed(whole)
         if number is not None:
             return Node(BUILT["#TAG"], number=number, element=own)
         return own
@@ -161,9 +177,25 @@ class Implicit:
                 return self.node(module, contained, kind.notation)
 
         encoded_by = getattr(kind, "encoded_by", None) if contained is not None else None
+        types = (lambda: self._told(module, kind)) if isinstance(kind, OpenType) else None
         return Node(
-            cls, kind=kind, contents=contents, encoded_by=encoded_by, **_limits_of(kind), **more
+            cls,
+            kind=kind,
+            contents=contents,
+            encoded_by=encoded_by,
+            types=types,
+            **_limits_of(kind),
+            **more,
         )
+
+    def _told(self, module, kind: OpenType) -> tuple[tuple[object, tuple, Node], ...]:
+        """The types that an open type can be told, each as it is written there: those in its column of the table, by the
+        components around it (X.682 10.7), and the one that a type constraint names (X.680 51.6)."""
+        out = {}
+        for one, _reference, notation in all_ways(kind):
+            if (id(one), notation) not in out:
+                out[id(one), notation] = one, notation, self.node(module, one, notation)
+        return tuple(out.values())
 
     def _in_full(self, module, kind) -> Node:
         held = self._full.get(id(kind))
@@ -173,7 +205,7 @@ class Implicit:
 
     def _written_out(self, module, kind) -> Node:
         if isinstance(kind, OpenType):
-            return Node(BUILT["#OPEN-TYPE"], kind=kind)
+            return self._place(module, BUILT["#OPEN-TYPE"], kind)
         if isinstance(kind, Primitive):
             name = _CLASS_OF.get(kind.universal)
             if name is None:
@@ -210,6 +242,15 @@ class Implicit:
         return tuple(out)
 
 
+def _under_its_tags(kind):
+    """The type that a reference leads to, with the tags that the reference has: those before the name of a type which
+    was still being defined there (X.680 31)."""
+    tags, way = (), Way()
+    while isinstance(kind, Reference) and way.on(kind):
+        tags, kind = tags + kind.tags, kind.resolved()
+    return derived(kind, tags=tags + kind.tags) if tags else kind
+
+
 def associated(name: str) -> Node:
     """What 11.4.3 has beneath the classes of the types that X.680 associates another with."""
     if name not in _PDV_UNIVERSAL:
@@ -221,18 +262,20 @@ def associated(name: str) -> Node:
     return Node(BUILT["#SEQUENCE"], kind=kind, parts=lambda: Implicit().parts(None, kind))
 
 
-def _known(module, index):
-    """The module whose names `index` has: `module`, or one that it imports from, however far."""
-    seen, waiting = {id(module)}, [module]
+def _reached(modules):
+    """These modules, and those that they import from, however far, each once."""
+    seen, waiting = set(), [one for one in reversed(modules) if one is not None]
     while waiting:
         here = waiting.pop()
-        if here.index is index:
-            return here
-        for other in here.imports.values():
-            if hasattr(other, "notations") and id(other) not in seen:
-                seen.add(id(other))
-                waiting.append(other)
-    return None
+        if id(here) not in seen:
+            seen.add(id(here))
+            yield here
+            waiting += [one for one in here.imports.values() if hasattr(one, "notations")]
+
+
+def _known(module, index):
+    """The module whose names `index` has: `module`, or one that it imports from, however far."""
+    return next((here for here in _reached([module]) if here.index is index), None)
 
 
 def _maker(module, name: str):
@@ -474,6 +517,12 @@ class Renamed:
         def contents():
             return None if node.contents is None else self._view(module, node.contents, state)
 
+        def types():
+            return tuple(
+                (kind, notation, self._view(module, one, state))
+                for kind, notation, one in node.types
+            )
+
         def parts():
             if node.parts is None:
                 return None
@@ -497,6 +546,7 @@ class Renamed:
             element=element,
             parts=parts,
             contents=contents,
+            types=types,
         )
         self._views[id(node), id(module), state] = node, made
         return made

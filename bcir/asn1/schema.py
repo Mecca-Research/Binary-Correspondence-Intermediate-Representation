@@ -60,6 +60,18 @@ MAX_RECURSION = DEFAULT_MAX_DEPTH
 _RECURSION_LEVEL = contextvars.ContextVar("bcir_asn1_recursion_level", default=0)
 
 
+class BoundReached(Asn1Error):
+    """A message has reached a bound of BCIR's own, which says nothing of a value in it. Who takes a refusal for an
+    answer, as that an element is not there, lets this one pass."""
+
+
+def _too_deep(rail: str, reference: "Reference") -> BoundReached:
+    return BoundReached(
+        f"{rail}: {reference.target_name} recurses deeper than {MAX_RECURSION} levels, "
+        f"the bound every rail keeps on a recursive type (the BER reader's nesting bound)"
+    )
+
+
 def through(rail: str, reference: "Reference", fn, *args, **kwargs):
     """`fn(*args, **kwargs)` one level deeper into the recursive `reference`, refused past
     MAX_RECURSION: the one guard every rail takes when it passes through a `Reference`
@@ -68,10 +80,7 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
     manager: it runs once per level of every recursive value."""
     level = _RECURSION_LEVEL.get()
     if level >= MAX_RECURSION:
-        raise Asn1Error(
-            f"{rail}: {reference.target_name} recurses deeper than {MAX_RECURSION} levels, "
-            f"the bound every rail keeps on a recursive type (the BER reader's nesting bound)"
-        )
+        raise _too_deep(rail, reference)
     token = _RECURSION_LEVEL.set(level + 1)
     try:
         return fn(*args, **kwargs)
@@ -127,7 +136,7 @@ def one_message(fn):
             return in_message(fn, *args, **kwargs)
         except RecursionError:
             names = [each.name for each in (*args, *kwargs.values()) if isinstance(each, Asn1Type)]
-            raise Asn1Error(f"{(names or ['ASN.1'])[0]}: {TOO_DEEP}") from None
+            raise BoundReached(f"{(names or ['ASN.1'])[0]}: {TOO_DEEP}") from None
 
     return called
 
@@ -151,7 +160,7 @@ def empty_element(rail: str, kind, many: int = 1) -> None:
     message = _MESSAGE.get()
     message.empty += many
     if message.empty > MAX_EMPTY_ELEMENTS:
-        raise Asn1Error(
+        raise BoundReached(
             f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
             f"that take no bits, or characters that take none, the bound this decoder keeps on them"
         )
@@ -186,7 +195,7 @@ def text_within(kind: "Primitive", write, *args) -> bytes:
     if message.texts:
         message.inner += len(text)
         if message.inner > MAX_INNER_TEXT:
-            raise Asn1Error(
+            raise BoundReached(
                 f"{kind.name}: the texts that strings contain, within the text that another string contains, have "
                 f"more than {MAX_INNER_TEXT} octets in this message, the bound this encoder keeps on them: each "
                 f"string doubles the text in it, whose octets it has as digits"
@@ -1586,23 +1595,27 @@ _STRING_UNIVERSALS = frozenset(
 
 
 class Told(NamedTuple):
-    """A type that something says an open type's value is of, and the type reference that it is there, its tags aside:
-    "" for a type that is written in any other way, None where no notation says (`Row.names`, X.681 14.12)."""
+    """A type that something says an open type's value is of, the type reference that it is there, its tags aside: "" for
+    a type that is written in any other way, None where no notation says (`Row.names`, X.681 14.12), and how it is
+    written there, as `Component.notation` has it: of that ECN makes its class (X.692 11.3)."""
 
     type: "Asn1Type"
     reference: str | None = None
+    notation: tuple | None = None
 
 
 class Row(dict):
     """A row of an `ObjectSetTable`, by the names of its columns. `names` has, for a type among the cells, the
     type reference that it is in its object, its tags aside, "" for one that is written in any other way: it is
-    the name of the element in which XER has a value of that type (X.681 §14.12)."""
+    the name of the element in which XER has a value of that type (X.681 §14.12). `notations` has how the object
+    writes it, as in `Component.notation`: of that ECN makes its class (X.692 11.3)."""
 
-    __slots__ = ("names",)
+    __slots__ = ("names", "notations")
 
-    def __init__(self, cells=(), names: dict[str, str] | None = None):
+    def __init__(self, cells=(), names: dict[str, str] | None = None, notations=None):
         super().__init__(cells)
         self.names = {} if names is None else names
+        self.notations = {} if notations is None else notations
 
 
 @dataclass(frozen=True)
@@ -1670,12 +1683,13 @@ class ObjectSetTable:
 
     @staticmethod
     def _ways(rows, column: str) -> tuple[Told, ...]:
-        """Each type in `column` of `rows` with the reference that it is there, once and in their order."""
+        """Each type in `column` of `rows` with what it is there, once and in their order."""
         ways: dict[tuple, Told] = {}
         for row in rows:
             if column in row:
-                way = Told(row[column], getattr(row, "names", {}).get(column))
-                ways.setdefault((id(way.type), way.reference), way)
+                said = (getattr(row, each, {}).get(column) for each in ("names", "notations"))
+                way = Told(row[column], *said)
+                ways.setdefault((id(way.type), *way[1:]), way)
         return tuple(ways.values())
 
     def is_one(self, one: Asn1Type, other: Asn1Type) -> bool:
@@ -2245,7 +2259,7 @@ class Choice(Asn1Type):
             if Tag(tlv.tag.cls, tlv.tag.number) != chosen.key:
                 raise Asn1Error(f"{self.name}: {chosen}: its octets begin with {tlv.tag}")
         else:
-            alt = self.named().get(chosen)
+            alt = self.named().get(chosen) if isinstance(chosen, str) else None
             if alt is None:
                 raise Asn1Error(f"{self.name}: {value_shown(chosen)} is not an alternative")
             tlv = _apply_tag(alt, alt.type.encode(payload))
@@ -3121,7 +3135,7 @@ def _open_contents(kind: Primitive, value, around, rule: Carrier):
     """`_open`, of a string with a contents constraint (X.682 11.4, 11.6)."""
     own = contents_rule(kind, rule)
     if isinstance(value, Unread):  # a text rule's, which has the value itself
-        read = value.read(kind.contains, (Told(kind.contains, kind.reference),))
+        read = value.read(kind.contains, (Told(kind.contains, kind.reference, kind.notation),))
         inside, typed, state = _open_beyond(kind.contains, read, around, rule)
         written = _beside(kind, inside, around, BER, kind.name)
         value = _as_string(kind, _made(kind.contains, inside, rule, written))
@@ -3247,17 +3261,18 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
     octets into another's needs (X.691 11.2, X.696 30, X.682 11.4). An open type whose type no table
     told stays the octets it arrived in, in a string too; so does a string with ENCODED BY, whose octets
     no rule changes (11.6), and one that is no encoding of what it is to contain. A component at its
-    DEFAULT is left out where that has such an open type in it: its octets, the schema's, are DER's."""
+    DEFAULT is left out where that has such an open type in it: its octets, the schema's, are DER's.
+    A component that the type does not have stays, for an encoder to refuse."""
     if isinstance(kind, Reference):
         # Every value within one of its own type, or in an open type of its own table, passes here, as
         # it does in a decoder (`through`).
         if depth >= MAX_RECURSION:
-            raise Asn1Error(f"{kind.target_name}: nested past {MAX_RECURSION} levels")
+            raise _too_deep(rule.name, kind)
         return as_contained(kind.resolved(), value, rule, depth + 1)
     if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
-        here = Enclosing(kind, value, around, rule)
-        out = {}
-        for comp in flat_components(kind.components):
+        here, flat = Enclosing(kind, value, around, rule), flat_components(kind.components)
+        out = {name: value[name] for name in unknown_components(flat, value)}
+        for comp in flat:
             if comp.name not in value:
                 continue
             given, typed = value[comp.name], value.get(comp.name + RESOLVED_SUFFIX, _ABSENT)
@@ -3276,8 +3291,9 @@ def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosin
         alt = _named(kind.alternatives, value[0])
         if alt is not None:
             return value[0], as_contained(alt.type, value[1], rule, depth, around=around)
-    if isinstance(kind, OpenType):  # in a list with one that no table told
-        told = told_type(kind, around)
+    if isinstance(kind, OpenType):  # in a list with one that no table told, or as an encoder has it
+        told = value.told if isinstance(value, Placed) else told_type(kind, around)
+        value = value.given if isinstance(value, Placed) else value
         if told is not None and isinstance(value, Contained):  # as in a string, below
             return Contained(as_contained(told, value.value, rule, depth))
         try:
@@ -3485,11 +3501,11 @@ def _place_all(kind, value, rule: Carrier):
 
 
 def as_octets(kind, value, rule: Carrier):
-    """`value` with the octets of `rule` in the place of each `Contained`, as a decoder of that rule
+    """`value` with the octets of `rule` in the place of each `Contained` that it has them for, as a decoder of that rule
     gives it: the inverse of `as_contained`."""
     kind = resolve(kind)
     if isinstance(kind, OpenType):
-        return open_octets(kind, value, rule)
+        return _or_itself(open_octets, kind, value, rule)
     if isinstance(kind, (SequenceOf, SetOf, Choice)):
         return _each(kind, value, lambda of, inner: as_octets(of, inner, rule))
     if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
@@ -3498,7 +3514,7 @@ def as_octets(kind, value, rule: Carrier):
             name: as_octets(types[name], inner, rule) if name in types else inner
             for name, inner in placed(kind, value, rule).items()
         }
-    return string_octets(kind, value, rule) if isinstance(value, Contained) else value
+    return _or_itself(string_octets, kind, value, rule) if isinstance(value, Contained) else value
 
 
 def typed_value(kind: OpenType, value) -> tuple[Asn1Type, object] | None:
@@ -3525,6 +3541,14 @@ def ways_told(kind: OpenType, value) -> tuple[Told, ...]:
     return value.ways if isinstance(value, Placed) else _said(kind)
 
 
+def all_ways(kind: OpenType) -> tuple[Told, ...]:
+    """Every way in which a value of an open type can be told its type: by the objects of its table, where components
+    around it select them, and by its constraint."""
+    by_objects = kind.table is not None and kind.governing
+    ways = kind.table._ways(kind.table.rows, kind.field) if by_objects else ()
+    return (*ways, *_said(kind))
+
+
 def from_open(kind: OpenType, read: Callable[["Asn1Type", tuple], object], untold):
     """The value of an open type, for a decoder that `read`s what is in it: `Unread` where the components around it
     tell its type; or of the type that its constraint names, the octets of that in DER, or the value itself, as
@@ -3546,12 +3570,21 @@ def own_contents(kind: Primitive) -> bool:
 
 def from_contents(kind: Primitive, read: Callable[["Asn1Type", tuple], object]):
     """The value of a string, for a decoder that `read`s what it contains (`Unread.read`): the octets of that
-    in DER, canonical and so the same for every spelling, or the value itself where DER has none (`_made`), or
-    `Unread` where the components around the string are needed to read it."""
+    in DER, canonical and so the same for every spelling, or by the rules after ENCODED BY; the value itself where
+    these have none (`OtherSyntax`); or `Unread` where the components around the string are needed to read it."""
     if waits(kind):
         return Unread(read, lambda _error: None)
-    way = Told(kind.contains, kind.reference)
-    return _as_string(kind, _made(way.type, read(way.type, (way,)), BER))
+    way = Told(kind.contains, kind.reference, kind.notation)
+    return _or_itself(string_octets, kind, Contained(read(way.type, (way,))), BER)
+
+
+def _or_itself(octets, kind, given, rule: Carrier):
+    """What `octets` has for what is `given`; or the `Contained` that this is, where a later version added something in it,
+    of which `rule` has no octets (X.680 6)."""
+    try:
+        return octets(kind, given, rule)
+    except OtherSyntax:
+        return given.given if isinstance(given, Placed) else given
 
 
 def held_component(comp: Component, held: bool, read: Callable[[bool], object]):

@@ -95,9 +95,13 @@ WSMT and PRMT. The rails then generate what a hand-written loader would otherwis
 - the encoder BCIR's own generated tables use (§5.7's "generated ACPI/SMBIOS content"), so the
   tables BCIR emits and the tables it reads are one schema's two directions.
 
-**The checksum** is not an ASN.1 construct. It is the checksum construct IF-7 plans as a BCIR ECN
-extension in its own namespace, refused unless enabled, here in its 8-bit sum-to-zero form. The
-decoder checks it and the encoder computes it.
+**The checksum** is not an ASN.1 construct. It is BCIR's own ECN extension `#BCIR-CHECKSUM`
+(`bcir/asn1/ecn_bcir.py`), in a namespace outside X.692 and refused unless enabled, here in its form
+`octets-sum-to-zero`. The encoder sets the octet once the encoding around it stands, and the decoder
+refuses a table whose octets do not sum to zero; `checksum_holds` asks the same of octets that were
+read in another way. The RSDP's two checksums are one complete encoding within another: that of the
+first 20 octets, and that of the whole. `bcir/tests/test_asn1_ecn_checksum.py` has a table with this
+header as its example.
 
 **What ACPI-1 must prove first.** The header and the FADT are fixed records. The MADT, SRAT and
 DMAR carry lists of type-length subtables, and whether X.692 alone describes them, or an

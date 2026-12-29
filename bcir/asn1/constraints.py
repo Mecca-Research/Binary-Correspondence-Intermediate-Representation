@@ -735,6 +735,8 @@ class OfType(Unevaluated):
     #: The type reference that the type is written as, its tags aside, "" for any other: the name of a value of it in
     #: XER (X.681 §14.12). None where no notation says.
     reference: str | None = field(default=None, compare=False)
+    #: How it is written, as `schema.Component.notation` has it.
+    notation: tuple | None = field(default=None, compare=False)
 
     def __str__(self) -> str:
         return f"({self.name})"
@@ -826,12 +828,13 @@ def types_in(constraint: Constraint | None) -> tuple:
     return tuple(kind for kind in held if kind)
 
 
-def type_of_all(constraint: Constraint | None, one_type) -> tuple[tuple[object, str | None], ...]:
+def type_of_all(constraint: Constraint | None, one_type) -> tuple[tuple, ...]:
     """The type of which a type constraint says that every value of an open type under `constraint` is (X.680 51.6), as it
-    is there each time, with the type reference that it is: one type, as `one_type` tells of two. Or (): where nothing
-    says that, where they are of several types, and behind an extension marker, where a later version may have another."""
+    is there each time, with the type reference that it is and how it is written: one type, as `one_type` tells of two. Or
+    (): where nothing says that, where they are of several types, and behind an extension marker, where a later version
+    may have another."""
     if isinstance(constraint, OfType):
-        return ((constraint.type, constraint.reference),)
+        return ((constraint.type, constraint.reference, constraint.notation),)
     if isinstance(constraint, Except):
         return type_of_all(constraint.base, one_type)
     if not isinstance(constraint, (Union, Intersection)):
@@ -839,9 +842,9 @@ def type_of_all(constraint: Constraint | None, one_type) -> tuple[tuple[object, 
     said = [type_of_all(part, one_type) for part in constraint.parts]
     if isinstance(constraint, Union) and not all(said):
         return ()
-    ways = {(id(of), reference): (of, reference) for each in said for of, reference in each}
-    first, *others = ways.values() if ways else ((None, None),)
-    return tuple(ways.values()) if all(one_type(of, first[0]) for of, _name in others) else ()
+    ways = {(id(of), *called): (of, *called) for each in said for of, *called in each}
+    first, *others = ways.values() if ways else ((None,),)
+    return tuple(ways.values()) if all(one_type(other[0], first[0]) for other in others) else ()
 
 
 @dataclass(frozen=True)

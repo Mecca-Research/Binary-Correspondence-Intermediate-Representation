@@ -26,12 +26,14 @@ from bcir.asn1.generate import random_value
 from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import Base64, JerInstructions, JerRules, Name, decode_jer, encode_jer
 from bcir.asn1.schema import (
+    BER,
     MAX_RECURSION,
     Choice,
     Component,
     Contained,
     Enclosing,
     Later,
+    Placed,
     Primitive,
     Reference,
     Sequence,
@@ -1198,6 +1200,15 @@ D ::= SEQUENCE {{ v KLT.&Type ({{SY}}) (Num) }}
         {"id": 9},
     ):  # the DEFAULT, by the type that is told of it in each place
         _holds(types["B"], value, {"v.resolved": 5}, CANONICAL, whole=False)
+    # an encoder that has the value in its place has the type with it, whatever the constraint alone says
+    (held,), flag = types["D"].components, _types("Flag ::= BOOLEAN\n" + _MORE)["Flag"]
+    for told, given, contained in (
+        (flag, b"\x01\x01\xff", C(True)),
+        (None, FIVE, FIVE),
+        (flag, FIVE, FIVE),
+        (flag, C(True), C(True)),
+    ):
+        assert as_contained(held.type, Placed(given, told, BER), BER) == contained, (told, given)
     # a value of the row's type that is none of the constraint's, and one of the constraint's that no row has
     (words,) = violations(types["A"], {"id": 2, "v": C(True)})
     assert words == ".v: KLT&Type: the value is outside the constraint (Num)", words
@@ -1608,7 +1619,7 @@ def test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads():
     given = as_contained(kind, value, carrier("der"))
     assert encode(kind, given, "der") == encode(kind, value, "der")
     words = _refusal(as_contained, kind, {"l": value, "o": b""}, carrier("der"))
-    assert words == f"L: nested past {MAX_RECURSION} levels"
+    assert f"L recurses deeper than {MAX_RECURSION} levels" in words, words
 
 
 def _places(value, at=()):

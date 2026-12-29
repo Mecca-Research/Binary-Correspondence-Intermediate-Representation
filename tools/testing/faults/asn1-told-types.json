@@ -44,7 +44,7 @@
    "label": "TY-4 the first of several types that a constraint names",
    "expects": "test_a_constraint_names_a_type_where_every_value_is_of_that_one",
    "path": "bcir/asn1/constraints.py",
-   "old": "    return tuple(ways.values()) if all(one_type(of, first[0]) for of, _name in others) else ()\n",
+   "old": "    return tuple(ways.values()) if all(one_type(other[0], first[0]) for other in others) else ()\n",
    "new": "    return tuple(ways.values())\n"
   },
   {
@@ -268,8 +268,8 @@
    "label": "TY-36 the reference that a type constraint names forgotten",
    "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return [_constraints.OfType(target, *self._told(node), _reference_itself(node))]\n",
-   "new": "            return [_constraints.OfType(target, *self._told(node))]\n"
+   "old": "            written = _reference_itself(node), self._notation(node, label)\n",
+   "new": "            written = None, self._notation(node, label)\n"
   },
   {
    "label": "TY-37 the reference that a type constraint names not in the inventory",
@@ -284,6 +284,13 @@
    "path": "bcir/asn1/schema.py",
    "old": "        if isinstance(one, (SequenceOf, SetOf)) and item_identifier(one):\n",
    "new": "        if False:\n"
+  },
+  {
+   "label": "TY-39 a value that an encoder has in its place read by the constraint",
+   "expects": "test_a_table_tells_the_type_before_a_constraint_does",
+   "path": "bcir/asn1/schema.py",
+   "old": "        told = value.told if isinstance(value, Placed) else told_type(kind, around)\n",
+   "new": "        told = told_type(kind, around)\n"
   }
  ]
 }

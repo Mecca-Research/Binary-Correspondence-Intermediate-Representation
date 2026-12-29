@@ -14,21 +14,26 @@ from dataclasses import replace
 
 from bcir.asn1 import ecn_notation as notation
 from bcir.asn1.ecn_classes import BOUNDED, BUILTIN, SIZED
+from bcir.asn1.ecn_defined import read
 from bcir.asn1.ecn_generated import Implicit
 from bcir.asn1.ecn_spec import LinkError, Reference, link
-from bcir.asn1.ecn_structure import shown
+from bcir.asn1.ecn_structure import BUILT, shown
+from bcir.asn1.ecn_transforms import Kind, Source, chain
+from bcir.asn1.values import value_shown
 from bcir.frontends.asn1 import compile_module, lower_modules, parse_module
 from bcir.tests.asn1_x692_rules import (
     CHANGES,
     ELSEWHERE,
     HARBOUR,
     LINK,
+    NO_TURNS,
     NOTATION,
     PIER,
     SETS,
     STRUCTURES,
     SYNTAX,
     TABLE_2,
+    TRANSFORMS,
     edm,
     linked,
 )
@@ -431,7 +436,7 @@ def _refusal(what, *arguments) -> str:
         what(*arguments)
     except notation.EcnError as refusal:
         return str(refusal)
-    raise AssertionError(f"{what} takes {arguments}")
+    raise AssertionError(f"{what} takes {value_shown(arguments, 400)}")
 
 
 def test_modules_that_are_not_at_hand_are_named():
@@ -445,6 +450,17 @@ def test_modules_that_are_not_at_hand_are_named():
     assert "Bay is neither defined nor imported" in _refusal(spec.set, "Yard", "Bay")
 
 
+def test_a_class_and_a_set_are_asked_for_by_their_names():
+    text = "#Beam ::= #INT beam #Beam ::= { ENCODE WITH DER } Bay #ENCODINGS ::= { beam }"
+    spec = link(linked(text), _ports())
+    assert [cls.name for cls in spec.set("Yard", "Bay").objects] == ["#Beam"]
+    assert spec.structure("Yard", "#Beam").name == "#Beam"
+    for name in ("Bay", "beam"):
+        assert f"'{name}' is no name of an encoding class" in _refusal(spec.structure, "Yard", name)
+    for name in ("#Beam", "beam"):
+        assert f"{name} is no set of encoding objects" in _refusal(spec.set, "Yard", name)
+
+
 def test_each_type_generates_the_class_of_table_2():
     for text, name, primitive in TABLE_2:
         node = _implicit(f"A ::= {text}").node()
@@ -452,6 +468,43 @@ def test_each_type_generates_the_class_of_table_2():
         while end.beneath() is not None:
             end = end.beneath()
         assert (node.cls.name, end.cls.name) == (name, primitive), text
+
+
+def test_an_open_type_has_the_places_of_the_types_that_its_table_tells():
+    texts = (
+        "Shed DEFINITIONS AUTOMATIC TAGS ::= BEGIN Crate ::= INTEGER (0..3) END",
+        "Yard DEFINITIONS AUTOMATIC TAGS ::= BEGIN CARGO ::= CLASS { &id INTEGER, &T DEFAULT Lid } WITH SYNTAX { ID &id [IS &T] } "
+        "Lid ::= BOOLEAN END",
+        "Quay DEFINITIONS AUTOMATIC TAGS ::= BEGIN IMPORTS Crate FROM Shed CARGO FROM Yard; Cargo CARGO ::= { { ID 1 IS Crate } | { ID 2 IS Crate } | { ID 3 IS [7] Crate } | "
+        "{ ID 4 IS NULL } | { ID 5 IS [8] BOOLEAN } | { ID 6 IS [9] Crate (1..2) } | { ID 7 IS Row (SIZE (1)) } | boxed {Crate} | "
+        "{ ID 9 IS CARGO.&id } | { ID 10 } } boxed {T} CARGO ::= { ID 8 IS [5] T (0) } Row ::= SEQUENCE OF Crate Load ::= SEQUENCE { i "
+        "CARGO.&id ({Cargo}), v CARGO.&T ({Cargo}{@i}), w CARGO.&T ({Cargo}), x CARGO.&T } HOLD ::= CLASS { &id "
+        "INTEGER, &cargo CARGO } Holds HOLD ::= { { &id 1, &cargo { ID 1 IS [6] Crate (3) } } } Deck ::= SEQUENCE { i HOLD.&id "
+        "({Holds}), v HOLD.&cargo.&T ({Holds}{@i}) } Lid ::= NULL END",
+    )
+    lowered = lower_modules({node.name: node for node in map(parse_module, texts)})
+    shed, quay = lowered["Shed"], lowered["Quay"]
+    made = Implicit(tuple(lowered.values()))
+    places = [part.node.types for part in made.of(quay, "Load").node().parts]
+    told = [(notation[-1], shown(place)) for _, notation, place in places[1]]
+    assert told == [
+        ("Crate", "Shed.#Crate (0..3)"),
+        ("Crate", "[#TAG(7)] Shed.#Crate (0..3)"),
+        ("", "#NULL"),
+        ("", "[#TAG(8)] #BOOLEAN"),
+        ("Crate", "[#TAG(9)] Shed.#Crate (1..2)"),
+        ("Row", "Quay.#Row (SIZE (1))"),
+        ("Crate", "[#TAG(5)] Shed.#Crate (0)"),
+        ("", "#INTEGER"),
+        ("Lid", "Yard.#Lid"),
+    ], told
+    assert places[1][0][0] is shed.module.types["Crate"]
+    ((_, linked_to, place),) = made.of(quay, "Deck").node().parts[1].node.types
+    assert (linked_to[-1], shown(place)) == ("Crate", "[#TAG(6)] Shed.#Crate (3)")
+    assert places[0] == places[2] == places[3] == (), "nothing around these tells a type"
+    lost = lower_modules({"Quay": quay.node}, {**lowered, "Shed": shed.module})["Quay"]
+    place = Implicit((lost,)).of(lost, "Load").node().parts[1].node
+    assert "assigns the type Crate is not at hand" in _refusal(lambda: place.types)
 
 
 def test_types_generate_the_structures_of_clause_11():
@@ -566,3 +619,34 @@ def test_a_reference_of_a_structure_within_itself_means_the_right_one():
         assert above.path == (() if outer is None else (0,))
         one, outer = beneath.base(), body.frame
     assert len({id(o) for o in objects}) == 3 and objects[1] is objects[3] is objects[5]
+
+
+def _transforms(text: str) -> tuple:
+    """The transforms of an ordered list, each as an object of a module says it."""
+    spec = link("Yard ENCODING-DEFINITIONS ::= BEGIN END")
+    yard, place = spec.modules["Yard"], spec.place(BUILT["#TRANSFORM"])
+    c = notation.Cursor(notation.items(f"{{ {text} }}")[0])
+    return tuple(read(yard.obj(one, yard.top, place)).transform for one in notation.object_list(c))
+
+
+def test_each_transform_gives_its_result_and_takes_it_back():
+    for row in TRANSFORMS:
+        made = chain(_transforms(row.text), Source(Kind(row.source), **row.known), row.reversible)
+        for value, result in row.pairs:
+            got, what = made.apply(value), (row.clause, row.text, value_shown(value))
+            assert got == result and type(got) is type(result), (what, value_shown(got))
+            if row.reversible:
+                back = made.back(result)
+                assert back == value and type(back) is type(value), (what, value_shown(back))
+        for value, reason in row.refused:
+            assert reason in _refusal(made.apply, value), (row.clause, row.text, value_shown(value))
+        for result in row.none:
+            _refusal(made.back, result)
+
+
+def test_a_list_of_transforms_begins_with_what_its_source_is():
+    for clause, text, source, known, reason in NO_TURNS:
+        known = dict(known)
+        reversible = known.pop("reversible", True)
+        got = _refusal(chain, _transforms(text), Source(Kind(source), **known), reversible)
+        assert reason in got, (clause, text, got)

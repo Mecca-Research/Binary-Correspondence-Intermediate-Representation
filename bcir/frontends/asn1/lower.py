@@ -2131,7 +2131,8 @@ class Lowerer:
         name, node = reference.name, self._contained_type(reference, label)
         target = self._type(node, f"{label}.contained")
         if isinstance(built, OpenType):
-            return [_constraints.OfType(target, *self._told(node), _reference_itself(node))]
+            written = _reference_itself(node), self._notation(node, label)
+            return [_constraints.OfType(target, *self._told(node), *written)]
         if pdv_name(built) is not None:
             raise Asn1SemanticError(
                 f"{label}: contained subtype {name} constrains {built.name}, which takes none (X.680 51.1)"
@@ -2635,6 +2636,7 @@ class Lowerer:
             made[where] = cell
             obj.called[name] = _reference_name(node) or where
             obj.row.names[name] = _reference_itself(node)
+            obj.row.notations[name] = owner._notation(node, where)
         obj.cells[name] = obj.row[name] = made[where]
         return made[where]
 
@@ -3136,14 +3138,14 @@ class Lowerer:
 
         def rows(obj: _Object, names, links: dict) -> list[dict]:
             """The rows `obj` gives, of its own columns `names` and of those that its `links` are to give: each
-            cell with what its type is called, and with what it is written as (`Row.names`)."""
+            cell with what its type is called, and with how it is written (`Row.names`, `Row.notations`)."""
             nonlocal extensible, asked
             asked += 1 + len(names) + len(links)
             self._complete(obj)
-            called, written = obj.called, obj.row.names
+            said = obj.called, obj.row.names, obj.row.notations
             found = [
                 {
-                    name: (obj.row[name], called.get(name), written.get(name))
+                    name: (obj.row[name], *(each.get(name) for each in said))
                     for name in names
                     if name in obj.row
                 }
@@ -3172,9 +3174,14 @@ class Lowerer:
         self._spend(asked + sum(map(len, filled)))
         made = []
         for row in filled:
-            written = {name: each for name, (*_, each) in row.items() if each is not None}
-            made.append(Row({name: cell for name, (cell, *_) in row.items()}, written))
-            self._shared.rows.append((made[-1], {name: said for name, (_, said, _) in row.items()}))
+            cells, called, *written = (
+                {name: each[at] for name, each in row.items()} for at in range(4)
+            )
+            names, notations = (
+                {name: each for name, each in of.items() if each is not None} for of in written
+            )
+            made.append(Row(cells, names, notations))
+            self._shared.rows.append((made[-1], called))
         object.__setattr__(wide, "rows", tuple(made))
         object.__setattr__(wide, "extensible", extensible)
 
