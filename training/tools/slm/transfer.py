@@ -191,8 +191,25 @@ BENGALI = (
 BENGALI_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 
 
+# Cover every Gurmukhi composition exclusion in both source and query
+# positions, a literal addak, and nukta reordered before virama.
+GURMUKHI = (
+    ("ਖ਼ਬਰ", "ਖ਼ਬਰ"),
+    ("ਗ਼ਜ਼ਲ", "ਗ਼ਜ਼ਲ"),
+    ("ਬਾਜ਼ਾਰ", "ਬਾਜ਼ਾਰ"),
+    ("ਫ਼ਲ", "ਫ਼ਲ"),
+    ("ਸ਼ਾਮ", "ਸ਼ਾਮ"),
+    ("ਕਾਲ਼ਾ", "ਕਾਲ਼ਾ"),
+    ("ਪੱਕਾ", "ਪੱਕਾ"),
+    ("ਕ਼੍ਰ", "ਕ਼੍ਰ"),
+)
+GURMUKHI_DIGITS = str.maketrans("0123456789", "੦੧੨੩੪੫੬੭੮੯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Gurmukhi":
+        return label.translate(GURMUKHI_DIGITS)
     if language == "Bengali":
         return label.translate(BENGALI_DIGITS)
     if language == "Devanagari":
@@ -245,6 +262,9 @@ def _fields(language, i):
     if language == "Bengali":
         name, prompt = BENGALI[i // 2]
         return name + suffix, prompt + suffix, "শহর", "জেলা", ("সূর্য", "চাঁদ")
+    if language == "Gurmukhi":
+        name, prompt = GURMUKHI[i // 2]
+        return name + suffix, prompt + suffix, "ਸ਼ਹਿਰ", "ਜ਼ਿਲ੍ਹਾ", ("ਸੂਰਜ", "ਚੰਦ")
     raise ValueError("unknown transfer panel")
 
 

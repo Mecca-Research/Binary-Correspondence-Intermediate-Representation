@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Bengali
+# Unicode database reference — UC-1a through UC-9 Gurmukhi
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1437,6 +1437,37 @@ Strict IDNA maps `বাংলা.example` to `xn--54b7fta0cc.example`. The
 notices and cites original bytes even when a query uses another
 canonically equivalent spelling.
 
+## 14.11 UC-9 Gurmukhi
+
+| Additional block | Records |
+|---|---:|
+| Gurmukhi | 80 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-v1`
+for `g-6a211f73bf90c6f2`. The 80 assigned characters in U+0A00–U+0A7F
+all have script Guru. The catalog contains 5,611 records. The DER tables
+hold 4,096 and 1,515 records in 739,592 bytes.
+
+U+0A33, U+0A36, U+0A59, U+0A5A, U+0A5B and U+0A5E are composition
+exclusions. All four normalization forms expand each into a base and
+U+0A3C nukta. For `ਖ਼`, both output scalars point to [0, 3). For
+`ਖ਼`, the base and nukta point to [0, 3) and [3, 6) respectively.
+U+0A5C RRA is independent. Normalization puts nukta (class 7) before
+virama (class 9) without moving either across addak (class 0).
+
+Unicode 17 assigns U+0A4D virama the Indic_Conjunct_Break value
+Extend. In `ਕ੍ਖ`, UAX #29 gives one word and two graphemes. The
+interior grapheme break is at scalar 2, byte 6. U+0A71 addak in `ਪੱਕ`
+also attaches to the preceding letter. The checks cover both marks
+between every ordered pair of the block's 51 Lo letters, with all
+ten UTF-8 splits per string. A left-rendering vowel sign such as
+U+0A3F in `ਕਿ` follows the base in logical and byte order.
+
+U+0A66–U+0A6F encode zero through nine. Strict IDNA maps `ਪੰਜਾਬੀ.example`
+to `xn--k9b1ah5el8z.example`. The [Gurmukhi study](tools/slm/UC9_GURMUKHI.md)
+tests the effect of nukta, addak and digit changes on Punjabi notices
+and checks each citation against the source bytes.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1521,5 +1552,7 @@ table pins and category projection replay. Use trusted local inputs.
 | devanagari-notices | Canonical spellings, danda boundaries, virama and digit distinctions, changed facts and cited bytes |
 | bengali | Bengali script, numeric values, two-part vowels, nukta exclusions, GB9c, IDNA, feature pins and DER pages |
 | bengali-notices | Literal nukta, vowel and digit distinctions, abbreviations, changed facts, access denials and original bytes |
+| gurmukhi | Gurmukhi assignments, digits, nukta, addak, virama, vowel spans, IDNA, feature pins and DER pages |
+| gurmukhi-notices | Punjabi notices, canonical variants, literal marks and digits, qualifiers, access denials and citations |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |
