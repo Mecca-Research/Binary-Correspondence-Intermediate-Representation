@@ -2,6 +2,8 @@
 
 - **The rows** of `asn1_x692_bits`, `asn1_x692_maps` and the checksum: each value, each encoding, what is refused, and
   which of them have no tables, by the name of what they need.
+- **Rows of its own** (`cgen_ecn_codec_rows`), for what those do not ask of tables, with all encodings of few bits; and
+  the numbers beyond 64 bits, which the runtime has none of.
 - **Random specifications** (`asn1_x692_peer`) and **random types** (`asn1_x692_types`) under PER-BASIC-UNALIGNED, as
   one, part by part and mapped onto a structure, with damaged encodings of theirs, under ASan and UBSan where a compiler
   here has them.
@@ -15,6 +17,7 @@ Skips where there is no C compiler, as in the quick tier. `BCIR_THOROUGH=1` take
 from __future__ import annotations
 
 import functools
+import importlib
 import os
 import re
 import shutil
@@ -28,17 +31,19 @@ from bcir.asn1.cgen_ecn_codec import NotGenerated, Shapes
 from bcir.asn1.codec import NULL
 from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_plan import Planner
+from bcir.asn1.ecn_transforms import Step
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
 from bcir.asn1.schema import TEXT, as_octets
 from bcir.asn1.tlv import Asn1Error
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_types
+from bcir.tests import cgen_ecn_codec_rows as own_rows
 from bcir.tests import ecn_codec_fixtures as fixtures
 from bcir.tests import test_asn1_ecn_checksum as checksum
 from bcir.tests import test_asn1_x692_bits as bits
 from bcir.tests import test_asn1_x692_sets as sets
 from bcir.tests.asn1_x692_bits import _CHAR, _ENDED, _FIXED, dock, text
-from bcir.tests.asn1_x692_maps import onto
+from bcir.tests.asn1_x692_maps import _ALONE, onto
 from bcir.tests.asn1_x692_peer import drawn
 from bcir.tests.ecn_codec_rail import (
     FORMS,
@@ -176,6 +181,85 @@ def test_the_rows_of_the_oracle_by_compiled_tables():
     assert counts["e", "BOUND"] and counts["d", "BOUND"], counts
 
 
+@functools.cache
+def _own(name: str) -> tuple[list[_Pair], list[Question]]:
+    """What a table of `cgen_ecn_codec_rows` asks: its values, their encodings and some near them, the bits that it has,
+    and of the encodings of up to nine bits, as many bits as one of its values has, all or some."""
+    pairs, questions, r = [], [], Random(11)
+    for i, row in enumerate(own_rows.TABLES[name]):
+        pair = _Pair(row.what, specification(row.text, row.types, row.extensions))
+        assert _missing(pair) is None, (row.what, _missing(pair))
+        asked = _asked(i, pair, row.values, r, 9 if _THOROUGH else 2)
+        lengths = {len(one.given) for one in asked if one.way == "d"}
+        assert row.none == (not lengths), row.what
+        for one in row.read:
+            asked += _read(i, one.replace(" ", ""))
+        for length in sorted(one for one in lengths if 0 < one < 10):
+            every = range(1 << length)
+            for number in every if _THOROUGH or length < 4 else r.sample(every, 10):
+                asked += _read(i, format(number, f"0{length}b"))
+        pairs.append(pair)
+        questions += asked
+    return pairs, questions
+
+
+def _hold_own(name: str) -> None:
+    if _CC is None:
+        return
+    counts = _hold(*_own(name))
+    assert min(counts[way, said] for way in "edag" for said in ("OK", "REFUSED")) > 4, counts
+
+
+def test_what_per_writes_itself_by_compiled_tables():
+    _hold_own("by PER")
+
+
+def test_transforms_by_compiled_tables():
+    _hold_own("by steps")
+
+
+def test_values_that_others_stand_for_by_compiled_tables():
+    _hold_own("mapped")
+
+
+def test_what_tells_something_by_compiled_tables():
+    _hold_own("telling")
+
+
+def test_strings_and_lists_by_compiled_tables():
+    _hold_own("strings")
+
+
+def test_places_by_compiled_tables():
+    _hold_own("places")
+
+
+def test_spaces_by_compiled_tables():
+    _hold_own("spaces")
+
+
+def test_what_is_read_back_by_compiled_tables():
+    _hold_own("read back")
+
+
+def test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken():
+    if _CC is None:
+        return
+    pairs, asked = [], []
+    for i, row in enumerate(own_rows.FAR):
+        pairs.append(_Pair(str(row), specification(row.text, row.types)))
+        asked.append((Question(i, row.way, row.beyond), "RANGE"))
+        if row.next_to is not None:
+            asked.append((Question(i, row.way, row.next_to), "OK"))
+    rail = Rail([pair.tables for pair in pairs], _CC)
+    for (question, status), got in zip(asked, rail.ask([one for one, _ in asked])):
+        i = question.codec
+        assert got.status == status, (pairs[i].name, question, got)
+        if status == "OK":
+            fine, said = answered(rail.shapes[i], pairs[i].oracle, question, got)
+            assert fine, (pairs[i].name, question, got, said)
+
+
 #: What the rows need that has no table, and what it says: all that is refused by name for what a specification has.
 _NO_TABLES = {
     "BCIR writes no tables for open types (X.692 23.10)",
@@ -226,6 +310,8 @@ _TOO_FAR = (
     ("63 bits for what a list is of, and 64 for what it is to",
      onto("#BITS (SIZE (1))", f"TRANSFORMS {{ {{ BITS-TO-BITS SOURCE-LIST {{ '{_LONG}'B, '{'0' * 70}'B }} "
                              "RESULT-LIST { '1'B, '0'B } } }"), "BIT STRING (SIZE (70))"),
+    ("the runtime maps integers to 64 bits at most", onto("#BITS", f"TO BITS {{ 0 TO '{_LONG}'B }}", _ALONE, encoded="alone"),
+     "INTEGER (0..5)"),
     ("the runtime has no characters of the type GeneralString",
      dock(f"load #GeneralString ::= {{ TRANSFORMS {{ {_CHAR} }} REPETITION-ENCODING {{ {_ENDED} container USING OUTER }} }}",
           "load"), "GeneralString"),
@@ -237,6 +323,8 @@ _TOO_FAR = (
     ("a DEFAULT of a type in which there is a SET OF, or named bits", _BY_PER, "SEQUENCE { a SET OF NULL DEFAULT {NULL} }"),
     ("a DEFAULT of a type in which there is a SET OF, or named bits", _BY_PER,
      "SEQUENCE { a SEQUENCE { b SEQUENCE OF BIT STRING { x(1) } } DEFAULT { b { {x} } } }"),
+    ("a DEFAULT of a type in which there is a SET OF, or named bits", _BY_PER,
+     "SEQUENCE { a CHOICE { b INTEGER, c SET OF NULL } DEFAULT b : 1 }"),
     ("an integer's constraint that has an extension marker (X.691 13.1)", _BY_PER, "INTEGER (0..5, ...)"),
     ("a size that has an extension marker (X.691 16.6, 17.3, 30.4)", _BY_PER, "OCTET STRING (SIZE (0..5, ...))"),
     ("a size that has an extension marker (X.691 16.6, 17.3, 30.4)", _BY_PER, "IA5String (SIZE (0..5, ...))"),
@@ -275,7 +363,9 @@ def test_what_is_too_long_for_the_runtime_is_refused_by_name():
     )
     assert _missing(codes) is None and _missing(bitmap) is None
     for name, most, pair, said in (
+        ("MAX_CODES", 2, codes, None),
         ("MAX_CODES", 1, codes, "BCIR writes no tables of more than 1 codes"),
+        ("MAX_BITMAP", 2, bitmap, None),
         (
             "MAX_BITMAP",
             1,
@@ -284,17 +374,50 @@ def test_what_is_too_long_for_the_runtime_is_refused_by_name():
         ),
     ):
         with bits._at_most(cgen, name, most):
-            assert _missing(pair) == said, _missing(pair)
+            assert _missing(pair) == said, (name, most, _missing(pair))
+
+
+def test_the_text_of_a_table():
+    """What no specification brings about: other characters in a name than those of a name, a number too wide for its
+    member, and a list of character strings within a list of transforms (X.692 24.7.5)."""
+    assert cgen._quoted('#a"b\\c?\n~\u00e9') == '"#a\\042b\\134c\\077\\012~\\303\\251"'
+    assert (
+        cgen._struct("bits", octets="o", size=(1 << 32) - 1)
+        == "{.octets = o, .size = INT64_C(4294967295)}"
+    )
+    step = Step("int-to-chars", each=True)
+    for fn, said in (
+        (
+            lambda: cgen._struct("bits", size=1 << 32),
+            "has 32 bits for `size` of a bits, and 4294967296 stands here",
+        ),
+        (
+            lambda: cgen._Tables._step(None, step, True, "#A"),
+            "#A: the runtime has no composites of character strings",
+        ),
+    ):
+        try:
+            fn()
+        except NotGenerated as refusal:
+            assert said in str(refusal), refusal
+        else:
+            raise AssertionError(said)
 
 
 def test_a_value_of_no_form_that_the_runtime_has_is_none():
     shape = _Pair(
         "", specification(_BY_PER, "Load ::= SEQUENCE { a INTEGER, b CHOICE { c NULL } }")
     ).shape
-    shape.tree({"a": 1, "b": ("c", NULL)})
+    for number in (1, -1 << 63, (1 << 63) - 1):
+        assert shape.tree({"a": number, "b": ("c", NULL)}).content[0].content == number
     for value, said in (
         ({"a": 1.5, "b": ("c", NULL)}, "no form for a value of the type float"),
+        ({"a": {}, "b": ("c", NULL)}, "no form for a value of the type dict"),
+        (("a", 1), "no form for a value of the type tuple"),
+        ({"a": 1, "b": ("d", NULL)}, "no form for a value of the type tuple"),
         ({"a": int(_FAR), "b": ("c", NULL)}, "no numbers beyond 64 bits, and a value has one"),
+        ({"a": 1 << 63}, "no numbers beyond 64 bits, and a value has one"),
+        ({"a": (-1 << 63) - 1}, "no numbers beyond 64 bits, and a value has one"),
         ({"a": 1, "b": ("c", NULL), "z": 1}, "no components but those of the structure"),
     ):
         try:
@@ -311,6 +434,21 @@ def test_the_names_of_what_is_generated():
     assert made.entry_points == ("net_one", "net_an_other"), made.entry_points
     assert made.header_name == "net_codec.h" and made.links == ("bcir_ecn_codec.c",)
     assert cgen.generate({"one": codec, "an-other": codec}, prefix="net_") == made
+    # what a component is called may be the name of another codec, of one of its components or of a table
+    first = "Load ::= SEQUENCE { op NULL, member-1 BOOLEAN, b SEQUENCE { c NULL, d NULL } }"
+    second = "Load ::= SEQUENCE { c NULL, d NULL }"
+    both = {
+        name: _Pair("", specification(_BY_PER, types)).tables
+        for name, types in (("a", first), ("a-b", second))
+    }
+    made = cgen.generate(both, prefix="t_")
+    numbers = " ".join(re.findall(r"enum \{(.*?)\};", made.header, re.S))
+    names = re.findall(r"(\w+) = \d+", numbers)
+    assert names == "t_a_op t_a_member_1 t_a_b_ t_a_b_c t_a_b_d t_a_b_c_ t_a_b_d_".split(), names
+    tables = {*re.findall(r"^static const \w+ (\w+)", made.source, re.M)}
+    assert tables > {"t_a_op_", "t_a_member_1_"} and not tables & {*names, *made.entry_points}, (
+        tables
+    )
     for codecs, prefix in (
         ({"one": codec}, "9_"),
         ({"one": codec}, "a b"),
@@ -406,8 +544,13 @@ def test_random_types_by_compiled_tables():
 def _few() -> tuple[list, list]:
     """Some of the rows and some random specifications, each with a value to write, its encoding, and one near it."""
     pairs, questions = _drawn(_some(12, 60, 7000), 3, values=1, times=1)
-    for row, pair in _rows()[0][:: 3 if _THOROUGH else 12]:
-        questions += _asked(len(pairs), pair, _values_and_bits(row)[0][:2], Random(2), 1)
+    rows = [(pair, _values_and_bits(row)[0][:2]) for row, pair in _rows()[0]]
+    some = rows[:: 3 if _THOROUGH else 12]
+    for name, table in own_rows.TABLES.items():
+        rows = [(pair, row.values[:2]) for row, pair in zip(table, _own(name)[0])]
+        some += rows[:: 1 if _THOROUGH else 6]
+    for pair, values in some:
+        questions += _asked(len(pairs), pair, values, Random(2), 1)
         pairs.append(pair)
     return pairs, questions
 
@@ -451,7 +594,8 @@ def test_room_that_is_too_small_is_said_and_no_other_answer_given():
 
 
 #: Types that stand within themselves, what is a level around a value, the innermost value, and the bits of both by PER.
-#: The last one has two structures on each level, more than the interpreter has room for part by part.
+#: Those with `Two` have two structures on each level, more than the interpreter has room for part by part. In the last
+#: two another value of the type stands on each level beside the next one, and is left again.
 _WITHIN = (
     ("Load ::= SEQUENCE { n Load OPTIONAL }", lambda n: {"n": n}, {}, "1", "0"),
     ("Load ::= CHOICE { n Load, b BOOLEAN }", lambda n: ("n", n), ("b", True), "0", "11"),
@@ -462,6 +606,20 @@ _WITHIN = (
         {"b": False},
         "11",
         "00",
+    ),
+    (
+        "Load ::= SEQUENCE { a Load OPTIONAL, n Load OPTIONAL }",
+        lambda n: {"a": {}, "n": n},
+        {},
+        "1100",
+        "00",
+    ),
+    (
+        "Load ::= CHOICE { t Two, e NULL } Two ::= SEQUENCE { a Load, b Load }",
+        lambda n: ("t", {"a": ("e", NULL), "b": n}),
+        ("e", NULL),
+        "01",
+        "1",
     ),
 )
 
@@ -524,7 +682,6 @@ def test_the_files_of_the_fixtures_are_as_they_would_be_written():
 _NOT_IN_TABLES = {
     "CODEC_H",
     *STATUSES,
-    "BY_DEFAULT",
     "SET_BY_ENCODER",
     "CHOSEN",
     "NO_REVERSAL",
@@ -540,7 +697,10 @@ def test_the_fixtures_have_all_that_a_table_can_have():
     words = set(re.findall(r"\bBCIR_ECN_(\w+)", _header()))
     used = set(re.findall(r"\bBCIR_ECN_(\w+)", source))
     assert words - used == _NOT_IN_TABLES, (words - used) ^ _NOT_IN_TABLES
-    rows = {f"c{i}": pair.tables for i, (_, pair) in enumerate(_rows()[0])}
+    pairs = [pair for _, pair in _rows()[0]] + [
+        one for name in own_rows.TABLES for one in _own(name)[0]
+    ]
+    rows = {f"c{i}": pair.tables for i, pair in enumerate(pairs)}
     member = re.compile(r"\.(\w+) = ")
     more = {*member.findall(cgen.generate(rows, prefix="t_").source)} - {*member.findall(source)}
     assert not more, more
@@ -608,6 +768,13 @@ def test_the_generator_knows_the_numbers_and_the_widths_of_the_header():
         for width, members in re.findall(r"\buint(8|16|32)_t ([\w, ]+);", body):
             found |= {f"{name}.{member}": int(width) for member in members.split(", ")}
     assert found == cgen._BITS, set(found.items()) ^ set(cgen._BITS.items())
+    with open(os.path.join(RUNTIME, "bcir_ecn_codec.c"), encoding="utf-8") as file:
+        bounds = re.findall(r"#define (\w+) (.+?) +/\* `(\w+)\.(\w+)` \*/", file.read())
+    assert len(bounds) == 5, bounds
+    for name, number, module, known in bounds:
+        low, _, shift = re.sub(r"\(\w+\)|[()u]", "", number).partition("<<")
+        wanted = getattr(importlib.import_module(f"bcir.asn1.{module}"), known)
+        assert int(low) << int(shift or 0) == wanted, (name, number, wanted)
 
 
 def _compilers() -> list[str]:
@@ -620,6 +787,7 @@ def test_no_compiler_has_a_word_to_say_about_the_tables_or_the_runtime():
     if _CC is None:
         return
     rows = [pair.tables for _, pair in _rows()[0]]
+    rows += [pair.tables for name in own_rows.TABLES for pair in _own(name)[0]]
     for compiler in _compilers():
         for standard in ("-std=c11", "-std=c2x")[: 2 if _THOROUGH else 1]:
             Rail(rows, compiler, (standard, "-O2", "-Wcast-qual", "-Wmissing-prototypes"))

@@ -81,4 +81,8 @@ enum { ecn_fixture_fields_kind = 0, ecn_fixture_fields_places = 1, ecn_fixture_f
 enum { ecn_fixture_fields_places_x = 0, ecn_fixture_fields_places_y = 1 };
 extern const bcir_ecn_codec ecn_fixture_fields;
 
+enum { ecn_fixture_sign_lamp = 0, ecn_fixture_sign_text = 1 };
+enum { ecn_fixture_sign_lamp_colour = 0, ecn_fixture_sign_lamp_power = 1 };
+extern const bcir_ecn_codec ecn_fixture_sign;
+
 #endif

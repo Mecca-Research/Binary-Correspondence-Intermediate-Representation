@@ -4,7 +4,8 @@
  * bcir/tests/ecn_codec_fixtures.py, and together they have all that a table can have. `ecn_fixture_cases.inc` has what
  * bcir/asn1/ecn_codec.py says of some values and octets of each. This holds the runtime to them, and to what its header
  * says beside: which components a decoder marks, and that these need not be given to write the same again; an output or
- * a scratch memory that is too small by anything, one that stands anywhere, and arguments that are missing.
+ * a scratch memory that is too small by anything, one that stands anywhere, and arguments that are missing. Values that
+ * are put together wrong, and tables that nothing generates, have an answer too.
  *
  *   test_ecn_codec            prints `test_ecn_codec: OK`, or what does not hold
  *   test_ecn_codec --answers  prints the answer to each encoding with any one bit of it turned, or cut at any octet:
@@ -301,6 +302,116 @@ static void test_a_value_by_the_names_of_its_components(void) {
   ecn_clean();
 }
 
+/* The part number `n` of all that are in a value, itself being the first, or NULL where there are fewer. */
+static bcir_ecn_value *any_part(bcir_ecn_value *value, size_t *n) {
+  const bcir_ecn_value *at;
+  bcir_ecn_value *found = NULL;
+  if ((*n)-- == 0u) return value;
+  if (value->form != BCIR_ECN_LIST && value->form != BCIR_ECN_PARTS && value->form != BCIR_ECN_CHOSEN) return NULL;
+  for (at = value->of.first; at != NULL && found == NULL; at = at->next) found = any_part((bcir_ecn_value *)at, n);
+  return found;
+}
+
+/* Parts of no form or of one that nothing at their place has, and fewer parts than a value says: an answer, and for a
+ * list or one part more than there are always a refusal. What a structure or a choice lacks is NOTHING. */
+static void test_a_value_that_is_put_together_wrong(void) {
+  static const uint8_t forms[] = {BCIR_ECN_NOTHING, BCIR_ECN_NULL, BCIR_ECN_BOOLEAN, BCIR_ECN_CHOSEN + 1, 255};
+  size_t i, at, way, tried = 0;
+  for (i = 0; i < COUNT(kWritten); i++) {
+    const sample *of = &kWritten[i];
+    int there = 1;
+    for (at = 0; there; at++) {
+      for (way = 0; way < COUNT(forms) + 8u; way++, ecn_clean()) {
+        const char *text = of->value;
+        bcir_ecn_value value, *part;
+        size_t n = at;
+        int wrong;
+        answer a;
+        ecn_read_value(&text, &value);
+        part = any_part(&value, &n);
+        there = part != NULL;
+        if (!there) break;
+        if (way < COUNT(forms)) {
+          part->form = forms[way];
+          part->of.number = 0;
+          wrong = forms[way] > BCIR_ECN_CHOSEN;
+        } else {
+          const bcir_ecn_value **from = &part->of.first;
+          size_t left = way - COUNT(forms);
+          wrong = part->form == BCIR_ECN_LIST || (part->form == BCIR_ECN_PARTS && left == 0u);
+          if (part->form != BCIR_ECN_LIST && part->form != BCIR_ECN_PARTS && part->form != BCIR_ECN_CHOSEN) break;
+          if (left == 0u) {
+            part->count++;
+          } else {
+            for (; left > 1u && *from != NULL; left--) from = &((bcir_ecn_value *)*from)->next;
+            if (*from == NULL) break;
+            *from = NULL;
+          }
+        }
+        tried++;
+        a = encode(of->codec, &value, 256, SCRATCH);
+        CHECK(a.status == BCIR_ECN_REFUSED || (!wrong && a.status == BCIR_ECN_OK), of->name);
+      }
+    }
+    ecn_clean();
+  }
+  CHECK(tried > 500, "values that are put together wrong");
+}
+
+/* Tables with another operation in the place of a component's, or of the outermost one. */
+typedef struct patched {
+  bcir_ecn_codec codec;
+  bcir_ecn_whole whole;
+  bcir_ecn_op op, component;
+  bcir_ecn_parts parts;
+  bcir_ecn_member member[8];
+} patched;
+
+static void patch(patched *p, const bcir_ecn_codec *codec, uint32_t component) {
+  p->codec = *codec;
+  p->whole = *codec->whole;
+  p->op = *p->whole.op;
+  p->parts = *p->op.of.parts;
+  memcpy(p->member, p->parts.member, p->parts.members * sizeof p->member[0]);
+  p->component = *p->member[component].op;
+  p->member[component].op = &p->component;
+  p->parts.member = p->member;
+  p->op.of.parts = &p->parts;
+  p->whole.op = &p->op;
+  p->codec.whole = &p->whole;
+}
+
+/* What bcir/asn1/cgen_ecn_codec.py does not write: an operation that there is not, and nothing kept of a component that
+ * something asks for, that a determinant sets, or that contains an encoding. */
+static void test_tables_that_nothing_generates(void) {
+  static const struct {
+    const bcir_ecn_codec *codec;
+    const char *value, *what;
+    uint32_t component;
+  } unkept[] = {
+      {&ecn_fixture_frame, "i3 a h1 c1 a ", "the tables keep nothing of what something refers to", 0},
+      {&ecn_fixture_parcel, "i2 c2 i2 c300 d1 ", "the tables keep nothing of what a string contains", 1},
+  };
+  patched p;
+  size_t i;
+  answer a;
+  patch(&p, &ecn_fixture_parcel, 1);
+  a = encode(&p.codec, value_of(unkept[1].value), 64, SCRATCH);
+  CHECK(a.status == BCIR_ECN_OK && a.bits == 24, "the same tables in another place");
+  p.component.kind = BCIR_ECN_OP_CONTAINING + 1;
+  a = encode(&p.codec, value_of(unkept[1].value), 64, SCRATCH);
+  CHECK(a.status == BCIR_ECN_ARG && strcmp(a.why.what, "the tables have an operation that there is not") == 0, "write");
+  a = decode(&p.codec, (const uint8_t *)"\x29\x66\x00", 3, SCRATCH);
+  CHECK(a.status == BCIR_ECN_ARG && strcmp(a.why.what, "the tables have an operation that there is not") == 0, "read");
+  for (i = 0; i < COUNT(unkept); i++) {
+    patch(&p, unkept[i].codec, unkept[i].component);
+    p.component.noted = 0;
+    a = encode(&p.codec, value_of(unkept[i].value), 64, SCRATCH);
+    CHECK(a.status == BCIR_ECN_ARG && strcmp(a.why.what, unkept[i].what) == 0, unkept[i].what);
+  }
+  ecn_clean();
+}
+
 /* --- all that is near --------------------------------------------------------------------------------------------- */
 
 static void say(const sample *of, const uint8_t *octets, size_t size) {
@@ -351,6 +462,8 @@ int main(int argc, char **argv) {
   test_a_scratch_memory_of_any_size_and_place();
   test_arguments_that_are_missing();
   test_a_value_by_the_names_of_its_components();
+  test_a_value_that_is_put_together_wrong();
+  test_tables_that_nothing_generates();
   if (failures) {
     fprintf(stderr, "test_ecn_codec: %d failure(s)\n", failures);
     return 1;

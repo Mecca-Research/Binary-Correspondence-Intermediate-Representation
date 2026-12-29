@@ -426,6 +426,26 @@ FIXTURES = (
       DEFAULT { x 1, y 2 }, far INTEGER (0..MAX) }""",
       ({"kind": 9, "places": {"x": 3, "y": 4}, "far": 2}, {"kind": 1, "far": 70}),
       ({"kind": 2, "far": 0},), ("880a10", "38")),
+    # A text behind the two digits of its size, and what is as usual left out, a part of it as usual itself.
+    Fixture("sign", """
+      load #Load ::= { USE #Sign MAPPING FIELDS WITH { ENCODE STRUCTURE { lamp USE-SET OPTIONAL-ENCODING there {< lit >},
+        text text {< size >} STRUCTURED WITH line } WITH Sign } }
+      #Sign ::= #CONCATENATION { lit #BOOL, size #Digits, lamp #Lamp OPTIONAL-ENCODING #OPTIONAL, text #Text }
+      #Digits ::= #CHARS (SIZE (2))
+      #Text ::= #IA5String
+      digits #Digits ::= { TRANSFORMS { { CHAR-TO-BITS AS iso10646 SIZE 8 } } REPETITION-ENCODING { REPETITION-SPACE
+        SIZE self-delimiting-values MULTIPLE OF repetitions } }
+      text {< REFERENCE:r >} #Text ::= { TRANSFORMS { { CHAR-TO-BITS AS iso10646 SIZE 8 } } REPETITION-ENCODING {
+        REPETITION-SPACE SIZE variable-with-determinant MULTIPLE OF repetitions USING r ENCODER-TRANSFORMS {
+        { INT-TO-CHARS SIZE 2 PADDING zeros } } } }
+      there {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE USING r }
+      line #CONCATENATION ::= { ENCODING-SPACE }
+      Sign #ENCODINGS ::= { digits | line } COMPLETED BY PER-BASIC-UNALIGNED
+      Dock #ENCODINGS ::= { load } COMPLETED BY PER-BASIC-UNALIGNED""",
+      """Load ::= SEQUENCE { lamp Lamp DEFAULT { power 40 }, text IA5String }
+      Lamp ::= SEQUENCE { colour INTEGER (0..7) DEFAULT 3, power INTEGER (0..255) }""",
+      ({"text": "Quay 3"}, {"lamp": {"colour": 1, "power": 9}, "text": ""}, {"lamp": {"power": 41}, "text": "in"}),
+      ({"lamp": {"colour": 8, "power": 9}, "text": ""}, {"text": "x" * 100}), ("189d00", "181b28ba", "1818c13f80")),
 )  # fmt: skip
 
 
