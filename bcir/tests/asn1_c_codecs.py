@@ -7,6 +7,9 @@
 - `("dec", rule, root, octets)`, `octets` read as a value of `root`, and what was read written again:
   `OK <hex>`, or `UNWRITABLE <status>` where the encoder refuses it. Where `probes` has a C expression for the
   root, over `v`, the value that was read, its number stands behind. With a rule more, that rule writes it;
+- `("room", rule, root, octets, writing)`, the same, and written once more into each room up to the one that its octets
+  take: `OK <hex>`, or `ROOM <n>` for the first in which the encoder does not do what it has to, which is to answer
+  `P_E_SPACE` and to write nothing past the end of one that is too small;
 - `("into", rule, root, octets)`, `octets` read as a list into the array of the C type that `sinks` has for the
   root: `OK <count> <sum>`, of its elements;
 - `("enc bits", "uper", i)` and `("dec bits", rule, root, bits)`, by `uper` or `buper`, the first two of what a BIT
@@ -76,6 +79,21 @@ _MAIN = r"""
 static int nibble(char c) {
   return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
+/* The first room, up to the `len` octets that `enc` writes, where it does not answer 1, or 0 to the last, or writes
+ * past the end. */
+static size_t room_for(int (*enc)(const void *, uint8_t *, size_t, size_t *), const void *value, size_t len) {
+  uint8_t *out = malloc(len + 1u);
+  size_t cap, n, i;
+  if (out == NULL) exit(3);
+  for (cap = 0; cap <= len; cap++) {
+    memset(out, 0xA5, len + 1u);
+    if (enc(value, out, cap, &n) != (cap < len)) break;
+    for (i = cap; i <= len && out[i] == 0xA5; i++) {}
+    if (i <= len) break;
+  }
+  free(out);
+  return cap;
+}
 int main(void) {
   static char line[LINE];
   static _Alignas(64) uint8_t room[ROOM];
@@ -84,7 +102,7 @@ int main(void) {
   while (fgets(line, sizeof line, stdin)) {
     char *at = line + 1;
     unsigned long i = strtoul(at, &at, 10), k = strtoul(at, &at, 10);
-    unsigned long to = line[0] == 'd' || line[0] == 'B' ? strtoul(at, &at, 10) : 0u; /* the writer */
+    unsigned long to = strchr("drB", line[0]) != NULL ? strtoul(at, &at, 10) : 0u; /* the writer */
     unsigned long unused = line[0] == 'B' ? strtoul(at, &at, 10) : 0u;
     size_t len = 0, n = 0;
     const char *what = "ERR";
@@ -125,16 +143,20 @@ int main(void) {
       } else {
         st = DEC[i][k](in, n, value, &a);
       }
-      if (st == 0 && line[0] == 'd') {
+      if (st == 0 && (line[0] == 'd' || line[0] == 'r')) {
         if (PROBES[k] != NULL) snprintf(probed, sizeof probed, " %llu", PROBES[k](value));
         st = ENC[to][k](value, out, LINE, &len);
         what = "UNWRITABLE";
+        if (st == 0 && line[0] == 'r' && (n = room_for(ENC[to][k], value, len)) <= len) {
+          st = (int)n;
+          what = "ROOM";
+        }
       }
       free(in);
       free(value);
     }
-    if (st != 0) printf("%s %d\n", what, st);
-    if (st != 0 || line[0] == 'i') continue;
+    if (st != 0 || what[0] == 'R') printf("%s %d\n", what, st);
+    if (st != 0 || what[0] == 'R' || line[0] == 'i') continue;
     if (line[0] == 'b' || line[0] == 'B') {
       snprintf(probed, sizeof probed, " %lu", (unsigned long)len);
       len = (len + 7u) / 8u;
@@ -313,11 +335,11 @@ class Codecs:
                 lines.append(
                     f"B{at} {self.roots.index(root)} {to} {bits.unused} {bits.octets.hex() or '-'}"
                 )
-            elif what == "dec":
+            elif what in ("dec", "room"):
                 root, octets, *to = rest
                 to = self.writes.index(*to or (writer(rule, rule in self.writes),))
                 lines.append(
-                    f"d{self.reads.index(rule)} {self.roots.index(root)} {to} {octets.hex() or '-'}"
+                    f"{what[0]}{self.reads.index(rule)} {self.roots.index(root)} {to} {octets.hex() or '-'}"
                 )
             else:
                 root, octets = rest
@@ -379,17 +401,22 @@ def _objected(kind, value, rule: str) -> str:
     return "no" if not found else "maybe" if all(", ..." in one for one in found) else "yes"
 
 
-def has_later(value, items: bool = True) -> bool:
-    """Whether `value`, as a decoder of the oracle has it, has a `Later` in it, but for what is in an open type: an
-    alternative, or with `items` an item."""
+def has_later(value) -> bool:
+    """Whether `value`, as a decoder of the oracle has it, has a `Later` in it, but for what is in an open type."""
+    return any(True for _ in _laters(value))
+
+
+def _laters(value):
+    """Each `Later` in `value`, but for what is in an open type."""
     if isinstance(value, dict):
-        each = (v for name, v in value.items() if not name.endswith(RESOLVED_SUFFIX))
-        return any(has_later(v, items) for v in each)
-    if isinstance(value, tuple) and isinstance(value[0], Later):
-        return True
-    if isinstance(value, (list, tuple)):
-        return any(has_later(v, items) for v in value)
-    return items and isinstance(value, Later)
+        for name, v in value.items():
+            if not name.endswith(RESOLVED_SUFFIX):
+                yield from _laters(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _laters(v)
+    elif isinstance(value, Later):
+        yield value
 
 
 def _opens(kind, name: str) -> bool:
@@ -411,7 +438,7 @@ def _opens(kind, name: str) -> bool:
 def in_c(kind, value, came, rule: str, *, later: bool = False):
     """`value`, which is what `rule` has read, `came`, with what each open type and string contains (`as_contained`), as
     C has it: the octets that came, but for an open type that C opens (`_opens`). One that holds what C has no value
-    for stays those too: a `Later`, but with `later` for an item; an item without a number; one past 64 bits."""
+    for stays those too: a `Later` without `later`, or past what C has for one (`_beyond_c`); a number past 64 bits."""
     kind = resolve(kind)
     if isinstance(value, Contained):
         return came
@@ -424,8 +451,8 @@ def in_c(kind, value, came, rule: str, *, later: bool = False):
             if isinstance(held, Contained) and _opens(kind, comp.name):
                 told = told_type(resolve(comp.type), here)
                 read = came.get(comp.name + RESOLVED_SUFFIX, held.value)
-                without = has_later(read, items=not later) or _has_no_number(told, read, later)
-                if not (without or _past_64_bits(read)):
+                without = not later and has_later(read)
+                if not (without or _beyond_c(told, read, later) or _past_64_bits(read)):
                     made[comp.name] = Contained(in_c(told, held.value, read, rule, later=later))
                     continue
             made[comp.name] = in_c(comp.type, held, octets, rule, later=later)
@@ -437,16 +464,16 @@ def in_c(kind, value, came, rule: str, *, later: bool = False):
     return value
 
 
-def _as_canonical(value):
+def as_canonical(value):
     """`value` with each `Later` in it as the canonical rule of its variant would have read it."""
     if isinstance(value, Later):
         return value.canonical()
     if isinstance(value, Contained):
-        return Contained(_as_canonical(value.value))
+        return Contained(as_canonical(value.value))
     if isinstance(value, dict):
-        return {name: _as_canonical(v) for name, v in value.items()}
+        return {name: as_canonical(v) for name, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return type(value)(map(_as_canonical, value))
+        return type(value)(map(as_canonical, value))
     return value
 
 
@@ -472,7 +499,7 @@ def _written(kind, value, reading: str, writing: str, later: bool = False) -> st
                 return "UNWRITABLE"
         octets = tool.encode(kind, value, writing)
         if writing in WRITES:
-            octets = tool.encode(kind, _as_canonical(value), WRITES[writing][0])
+            octets = tool.encode(kind, as_canonical(value), WRITES[writing][0])
         return "OK " + octets.hex()
     except Asn1Error:
         return "UNWRITABLE"
@@ -490,11 +517,12 @@ def _past_64_bits(value) -> bool:
     return isinstance(value, int) and not -(1 << 63) <= value < 1 << 63
 
 
-def _has_no_number(kind, value, later: bool) -> bool:
-    """Whether an item of an ENUMERATED in `value` has no number in C, or with `later` none that is its own: one of a
-    later version is past the C type, or is one of the last 65536 of that, or has an index past the 2^14 that those
-    stand for in each syntax (`cgen._later_items`). One in what an open type was read as is not in question."""
-    without = []
+def _beyond_c(kind, value, later: bool) -> bool:
+    """Whether what a later version added has no value in C, which has 64 bits for an alternative's index, and for an
+    item one of the numbers of the C type, or with `later` one that is its own: past the last 65536 of them, which stand
+    for an index each, up to 2^14 in a syntax (`cgen._later_items`). One in what an open type was read as is not in
+    question."""
+    without = [later and isinstance(one.key, int) and one.key >> 64 for one in _laters(value)]
 
     def leaf(kind, value):
         if getattr(kind, "enum_extensible", False):
@@ -529,7 +557,7 @@ def oracles(
 
     It has a status of its own, a limit, for a number past 64 bits, in the decoder of DER alone for an addition that a
     later version made to a SEQUENCE or SET, and in each for an alternative, or for an item of an ENUMERATED: with
-    `later` for one alone that has no number in C (`_has_no_number`)."""
+    `later` for one alone that C has no value for (`_beyond_c`)."""
     own = READS.get(reading, (reading,))[0]
     writing = writing or writer(reading, later)
     given = {"der": "ber", "der!": "der"}.get(reading, reading)
@@ -542,13 +570,11 @@ def oracles(
     )
     if objected == "yes" and own == "der" and holds:
         return ("ERR",)
-    if has_later(value, items=not later):
+    if (has_later(value) and not later) or _beyond_c(kind, value, later):
         # Which of several things is wrong C says first is its own to say; and an untagged CHOICE among other components
-        # is told by its tags in the C of DER, and by those alone.
+        # is told by its tags in the C of DER without `later`, and by those alone.
         limit = ("ERR 5", "ERR 3") if own == "der" else ("ERR 5",)
         return limit if objected == "no" else ("ERR",)
-    if _has_no_number(kind, value, later):
-        return ("ERR 5",) if objected == "no" else ("ERR",)
     said = _written(kind, value, given, writing, later)
     if reading == "der!" and _written(kind, value, given, "der", later) != "OK " + octets.hex():
         said = "ERR 5"

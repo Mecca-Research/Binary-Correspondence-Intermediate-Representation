@@ -1705,10 +1705,12 @@ text. In BER, DER and OER it is its number, as every other item is.
   their octets are, and `generate` makes none.
 - **The generated C** answers `E_LIMIT` to one; where an untagged CHOICE is one of other components, DER's C calls a
   tag of none of them malformed. An item that COER, BER or DER sends is its number there too. With
-  `cgen.generate(..., later=True)` one that PER sends has a value as well: of the last 65536 numbers of its C type, each
-  stands for an index under one of PER's four syntaxes, and for no more than 2^14 of them. The encoder of that syntax
-  sends it on, and any other answers `E_VALUE`. With `basic` an encoder of BASIC-PER, `encode_basic`, sends on what
-  `decode_basic` read. A type that has an item among those numbers is refused where the C is generated.
+  `cgen.generate(..., later=True)` the rest has a value as well, by the rules above. An alternative is `later_` in the
+  union of its CHOICE: a `key`, which is the tag, its class in the top two of 64 bits, or PER's index of up to 64 bits;
+  the octets; and the number of the syntax. An item that PER sends is a number: of the last 65536 of its C type, each
+  stands for an index under one of PER's four syntaxes, and for no more than 2^14 of them. A type that has an item among
+  those numbers is refused where the C is generated. An encoder answers `E_VALUE` to what it may not send on. With
+  `basic` an encoder of BASIC-PER, `encode_basic`, sends on what `decode_basic` read.
 
 **A SET's components and a CHOICE's alternatives.** Canonical PER and OER send a SET's components,
 and number a CHOICE's alternatives, by the tags of the extension root alone (X.680 §8.6); the

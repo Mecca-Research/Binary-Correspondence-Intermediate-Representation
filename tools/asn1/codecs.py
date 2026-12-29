@@ -26,8 +26,8 @@ type that has a value:
   of the canonical form it is refused, or left in its open type as octets, as on the oracle.
 - **The next version.** Of a protocol with one alternative and one item more in each type that has an extension
   marker, a value is read and sent on by the oracle of this version, and is the same value to the next one, less
-  the components that this one does not know (X.680 6, 7.1). The C reads the same octets as the oracle does, or
-  says that they are past what it has a value for.
+  the components that this one does not know (X.680 6, 7.1). The C, which has a value for such an alternative and
+  such an item (`cgen.generate(..., later=True)`), sends on the same octets.
 
 What is not held: a type whose table has no row to take a value from. What an OCTET STRING contains (X.682 11)
 is octets to the C, and its type is held on its own.
@@ -58,12 +58,18 @@ from bcir.asn1 import cgen, tool  # noqa: E402
 from bcir.asn1.admit import canonical, violations  # noqa: E402
 from bcir.asn1.generate import GenerationRefused, random_value  # noqa: E402
 from bcir.asn1.length import encode_length  # noqa: E402
-from bcir.asn1.schema import RESOLVED_SUFFIX, Contained, as_contained, as_octets  # noqa: E402
+from bcir.asn1.schema import (  # noqa: E402
+    RESOLVED_SUFFIX,
+    Contained,
+    Later,
+    as_contained,
+    as_octets,
+)
 from bcir.asn1.tags import Asn1Error, encode_tag  # noqa: E402
 from bcir.asn1.tlv import decode_one  # noqa: E402
 from bcir.frontends.asn1 import Asn1SemanticError, Asn1SyntaxError  # noqa: E402
 from bcir.frontends.asn1 import corpus as C  # noqa: E402
-from bcir.tests.asn1_c_codecs import OF_LATER, has_later  # noqa: E402
+from bcir.tests.asn1_c_codecs import OF_LATER, as_canonical  # noqa: E402
 from bcir.tests.asn1_per_sender import BEYOND, LEFT, Sender  # noqa: E402
 from bcir.tests.asn1_random_schemas import known, later_version  # noqa: E402
 
@@ -140,20 +146,33 @@ class Row:
 # --- a value as the C model has it --------------------------------------------------------------------------------
 
 
-def _in_c(value):
-    """`value`, as the oracle has read it, without the value of each open type that has a `Later` in it: C has no value
-    for what a later version added, and has the octets that came for such an open type."""
-    if isinstance(value, dict):
-        made = {name: _in_c(part) for name, part in value.items()}
-        return {n: p for n, p in made.items() if not (n.endswith(RESOLVED_SUFFIX) and has_later(p))}
-    if isinstance(value, (list, tuple)):
-        return type(value)(map(_in_c, value))
+def _in_c(k, value):
+    """`value`, as the oracle has read it, without the value of each open type that has a part in it for which C has
+    none (`_fits`): that is the octets that came to C."""
+    if k.kind == "seq":
+        made = dict(value)
+        for m in k.members:
+            if m.name in value:
+                made[m.name] = _in_c(m.kind, value[m.name])
+            typed = value.get(m.name + RESOLVED_SUFFIX) if m.keys else None
+            of = _contained(m, value) if typed is not None else None
+            if of is not None:
+                inner = _in_c(of, {"value": typed} if of.wrapper else typed)
+                made[m.name + RESOLVED_SUFFIX] = inner["value"] if of.wrapper else inner
+                if not _fits(of, inner):
+                    del made[m.name + RESOLVED_SUFFIX]
+        return made
+    if k.kind == "choice" and not isinstance(value[0], Later):
+        return value[0], _in_c(next(m.kind for m in k.members if m.name == value[0]), value[1])
+    if k.kind == "seqof":
+        return [_in_c(k.element.kind, item) for item in value]
     return value
 
 
 def _parts(k, value):
     """Every part of `value`, a value of the C type `k`, that is an INTEGER, an ENUMERATED or an open type with a
-    table: as (member, the part), a part being None where the open type is not there as a value."""
+    table: as (member, the part), a part being None where the open type is not there as a value. And an alternative of
+    a later version, as what tells it, with None for its member."""
     if k.kind == "seq":
         for m in k.members:
             if m.name not in value:
@@ -168,6 +187,8 @@ def _parts(k, value):
                     yield from _parts(of, {"value": typed} if of.wrapper else typed)
             else:
                 yield from _part(m, held)
+    elif k.kind == "choice" and isinstance(value[0], Later):
+        yield None, value[0]
     elif k.kind == "choice":
         yield from _part(next(m for m in k.members if m.name == value[0]), value[1])
     elif k.kind == "seqof":
@@ -191,7 +212,7 @@ def _contained(m, siblings: dict):
 
 def _opened(k, value) -> int:
     """How many open types in `value` are there as values, at any depth, among those that C resolves."""
-    return sum(1 for m, part in _parts(k, value) if m.keys and part is not None)
+    return sum(1 for m, part in _parts(k, value) if m and m.keys and part is not None)
 
 
 def _typed(k, value):
@@ -209,7 +230,7 @@ def _typed(k, value):
                     )
                 held[m.name] = Contained(inner)
         return held
-    if k.kind == "choice":
+    if k.kind == "choice" and not isinstance(value[0], Later):
         return value[0], _typed(next(m.kind for m in k.members if m.name == value[0]), value[1])
     if k.kind == "seqof":
         return [_typed(k.element.kind, item) for item in value]
@@ -217,12 +238,22 @@ def _typed(k, value):
 
 
 def _fits(k, value) -> bool:
-    """Whether each INTEGER and each enumerator in `value` is a number that its C type holds."""
+    """Whether C has a value for each part of `value`: a number that the C type of an INTEGER or an ENUMERATED holds,
+    and of what a later version added an index that it has the bits for (`cgen._later_items`)."""
     for m, part in _parts(k, value):
-        if not m.keys:
-            low, high = cgen._ctype_range(m.kind.ctype)
-            if not low <= part <= high:
-                return False
+        if m is None:
+            low, end, part = 0, 1 << 64, part.key if isinstance(part.key, int) else 0
+        elif m.keys:
+            continue
+        elif isinstance(part, Later):
+            low, end, part = 0, 1 << 14, part.key
+        elif m.kind.kind == "enum" and m.kind.extensible:  # whose last numbers are such indices
+            low, end = cgen._ctype_range(m.kind.ctype)[0], cgen._later_items(m.kind)[1]
+        else:
+            low, end = cgen._ctype_range(m.kind.ctype)
+            end += 1
+        if not low <= part < end:
+            return False
     return True
 
 
@@ -331,7 +362,7 @@ int main(void) {
       st = (line[1] == '!' ? TYPES[i].strict : TYPES[i].dec)(in, n, value, &a);
       if (st == 0) {
         opened = TYPES[i].opened(value);
-        st = TYPES[i].enc(value, out, LINE, &len);
+        st = (line[1] == '!' ? TYPES[i].enc : TYPES[i].send)(value, out, LINE, &len);
         if (st != 0) printf("UNWRITABLE ");
       }
       free(in);
@@ -356,6 +387,7 @@ def _driver(
     """The C program that reads and writes values of `roots` as its standard input asks."""
     P, writes = model.prefix, _WRITES[rule]
     peers, strict = ("decode", "decode_der") if rule == "ber" else ("decode_basic", "decode")
+    sends = "encode" if rule == "ber" else "encode_basic"  # what a peer's octets had, as it came
     counters, names = _counters(model, P) if rule != "ber" else ("", {})
     out = ["#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n"]
     out.append(f'#include "{source.header_name}"\n')
@@ -364,9 +396,10 @@ def _driver(
     rows = []
     for i, root in enumerate(roots):
         T = model.root_type(root).cname
-        out.append(
-            f"static int e{i}(const void *v, uint8_t *o, size_t c, size_t *n) "
-            f"{{ return {P}{writes}_encode_{T}((const {P}{T} *)v, o, c, n); }}\n"
+        out += (
+            f"static int {name}{i}(const void *v, uint8_t *o, size_t c, size_t *n) "
+            f"{{ return {P}{writes}_{entry}_{T}((const {P}{T} *)v, o, c, n); }}\n"
+            for name, entry in (("e", "encode"), ("r", sends))
         )
         for name, entry in (("d", peers), ("s", strict)):
             out.append(
@@ -379,9 +412,10 @@ def _driver(
             out.append(
                 f"static unsigned long o{i}(const void *v) {{ return {names[T]}((const {P}{T} *)v); }}\n"
             )
-        rows.append(f"{{e{i}, d{i}, s{i}, {opened}, sizeof({P}{T})}}")
+        rows.append(f"{{e{i}, r{i}, d{i}, s{i}, {opened}, sizeof({P}{T})}}")
     out.append(
         "static const struct {\n  int (*enc)(const void *, uint8_t *, size_t, size_t *);\n"
+        "  int (*send)(const void *, uint8_t *, size_t, size_t *);\n"
         f"  int (*dec)(const uint8_t *, size_t, void *, {P}arena *);\n"
         f"  int (*strict)(const uint8_t *, size_t, void *, {P}arena *);\n"
         "  unsigned long (*opened)(const void *);\n  size_t size;\n} TYPES[] = {\n"
@@ -438,11 +472,11 @@ def _oracle(model, root: str, data: bytes, reading: str) -> str:
     canonical form as the oracle does, or `ERR`, with the status where it is known.
 
     The generated decoders hold each value to the constraints of its type, which the oracle's X.690 decoders
-    leave to `admit`: there its word is asked as well. Three things that the oracle reads are past what C
-    reads: a number that its C type does not hold; an alternative of a later version, or its item where that has no
-    number; and in DER, where no value of this version has one, an addition of a later version. And BER and
-    BASIC-PER are read where the canonical form has no octets, for a time in another syntax, or in BER for what is no
-    DER in an open type: the encoder refuses what was read."""
+    leave to `admit`: there its word is asked as well. Two things that the oracle reads are past what C reads: a
+    number that its C type does not hold, or an index of a later version (`_fits`); and in DER, where no value of this
+    version has one, a component of a later version. And BER and BASIC-PER are read where the canonical form has no
+    octets, for a time in another syntax, or in BER for what is no DER in an open type or in an alternative of a later
+    version: the encoder refuses what was read."""
     kind, c, writes = model.types[root], model.root_type(root), _WRITES.get(reading, reading)
     try:
         value = tool.decode(kind, data, reading)
@@ -452,13 +486,13 @@ def _oracle(model, root: str, data: bytes, reading: str) -> str:
         for found in violations(kind, value):
             if not any(words in found for words in OF_LATER):
                 return "ERR"
-    value = _in_c(value)
-    if has_later(value):  # which is malformed for DER's C where its tag is told from a component's
-        return "ERR" if writes == "der" else f"ERR {_LIMIT}"
-    held = {"value": value} if c.wrapper else value
+    held = _in_c(c, {"value": value} if c.wrapper else value)
     if not _fits(c, held):
         return f"ERR {_LIMIT}"
     typed = _typed(c, held)
+    if writes != "der":
+        # What a peer sent of a later version goes on as it came: by the encoder of BASIC-PER.
+        typed = as_canonical(typed)
     try:
         again = tool.encode(kind, typed["value"] if c.wrapper else typed, writes)
     except Asn1Error:
@@ -594,14 +628,14 @@ def _held(
     roots = []
     for root in types:
         try:
-            cgen.CModel(types, [root], "t_", wide=True)
+            cgen.CModel(types, [root], "t_", wide=True, later=True)
             roots.append(root)
         except Asn1Error as exc:
             row.findings.append(f"{root}: no codec: {exc}")
-    model = cgen.CModel(types, roots, "t_", wide=True)
-    basic = row.rule != "ber"
+    model = cgen.CModel(types, roots, "t_", wide=True, later=True)
+    basic, rules = row.rule != "ber", [_WRITES[row.rule]]
     source = cgen.generate(
-        types, roots, rules=[_WRITES[row.rule]], prefix="t_", wide=True, basic=basic
+        types, roots, rules=rules, prefix="t_", wide=True, basic=basic, later=True
     )
     row.types, row.source = len(roots), len(source.source)
     asked = _Questions(row, model, seeds, damaged, damage, later)

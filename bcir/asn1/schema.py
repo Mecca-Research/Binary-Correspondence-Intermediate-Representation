@@ -646,19 +646,22 @@ def _instead_of(flat, at: int) -> list[Component]:
     return found[1:]
 
 
-def _instead(kind, comp: Component, tag: Tag) -> Component | None:
-    """The other component of `kind`, a SEQUENCE, SET or CHOICE, that begins with `tag` and that an encoding can have
-    where `comp` would be. Where `comp` can begin with a tag that this version does not name (`_added_to`), each one
-    that is none of theirs is its own: X.680 25.6, 25.7, 27.3 and 29.3 keep their tags apart from those that it has in
-    any version, and 52.7 has nothing that a later version adds among them."""
+def others_there(kind, comp: Component) -> list[Component]:
+    """The other components of `kind`, a SEQUENCE, SET or CHOICE, that an encoding can have where `comp` would be."""
 
     def others():
         flat = kind.alternatives if isinstance(kind, Choice) else flat_components(kind.components)
         at = [member.name for member in flat].index(comp.name)
         return _instead_of(flat, at) if isinstance(kind, Sequence) else flat[:at] + flat[at + 1 :]
 
-    there = kind.told(f"instead of {comp.name}", others)
-    return next((other for other in there if _begins(other, tag)), None)
+    return kind.told(f"instead of {comp.name}", others)
+
+
+def _instead(kind, comp: Component, tag: Tag) -> Component | None:
+    """The one of `others_there` that begins with `tag`. Where `comp` can begin with a tag that this version does not
+    name (`_added_to`), each one that is none of theirs is its own: X.680 25.6, 25.7, 27.3 and 29.3 keep their tags apart
+    from those that it has in any version, and 52.7 has nothing that a later version adds among them."""
+    return next((other for other in others_there(kind, comp) if _begins(other, tag)), None)
 
 
 def _is_in_place(kind, comp: Component, tag: Tag) -> bool:

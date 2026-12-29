@@ -52,6 +52,7 @@ from .cgen import (
     _Emitter,
     _indent,
     _least_size,
+    _none_of,
     _oid_check,
     _sizes_of,
     _time_check,
@@ -60,7 +61,7 @@ from .cgen import (
     _to_told,
     _unused,
 )
-from .schema import flat_components, insertion_point
+from .schema import _added_to, flat_components, insertion_point, later_in, others_there, tags_named
 from .tags import Asn1Error, Tag, Universal, encode_tag
 
 DER = "der"
@@ -75,6 +76,7 @@ typedef struct {
   const uint8_t *d;
   size_t n;
   int *later; /* set when an addition of a later version was passed over */
+  uint32_t syntax; /* by which rules the input is read, BER's or DER's: @syntax */
 } P_ber;
 
 /* An identifier, then 10.1's definite length in the fewest octets. */
@@ -179,6 +181,8 @@ static uint32_t P_der_tag_number(const uint8_t *p) {
   } while (p[i++] & 0x80u);
   return n;
 }
+/* The tag at `p` as `P_later.key` has it: @syntax */
+static uint64_t P_der_key(const uint8_t *p) { return (uint64_t)(p[0] >> 6) << 62 | P_der_tag_number(p); } /* @syntax */
 /* X.680 8.6's order of two tags: the class, then the number; the constructed bit no part. */
 static int P_der_tag_cmp(const uint8_t *a, const uint8_t *b) {
   uint32_t na, nb;
@@ -678,6 +682,8 @@ class DerEmitter(_Emitter):
             P = self.P
             root = f"{P}der_root_{c.cname}"
             enc, dec = self._enc_tlv(m, lv), self._dec_tlv(m, lv, "x", matched=False)
+            tells = self.m.later
+            ber, der = (f", P_SYNTAX_{rule}" if tells else "" for rule in ("BER", "DER"))
             out.append(
                 f"int {P}der_encode_{c.cname}(const {T} *v, uint8_t *out, size_t cap, "
                 f"size_t *len) {{\n"
@@ -689,18 +695,19 @@ class DerEmitter(_Emitter):
             )
             out.append(
                 f"static int {root}(const uint8_t *in, size_t len, {T} *v, {P}arena *a, "
-                f"int *later) {{\n"
+                f"int *later{', uint32_t syntax' if tells else ''}) {{\n"
                 f"  P_ber bs;\n  const P_ber *b = &bs;\n  bcir_asn1_tlv x;\n  int st;\n"
                 f"  unsigned depth = 0u;\n  (void)depth;\n  (void)b;\n  (void)a;\n"
                 f"  if (in == NULL) return P_E_TRUNC;\n"
                 f"  bs.d = in;\n  bs.n = len;\n  bs.later = later;\n"
+                f"{'  bs.syntax = syntax;' + chr(10) if tells else ''}"
                 f"  /* exactly one encoding: whatever follows it is malformed (X.690 12.1) */\n"
                 f"  st = P_ber_st(bcir_asn1_decode_exact(in, len, &x));\n"
                 f"  if (st != P_OK) return st;\n" + _unused("v", dec) + dec + "  return P_OK;\n}\n"
             )
             out.append(
                 f"int {P}der_decode_{c.cname}(const uint8_t *in, size_t len, {T} *v, "
-                f"{P}arena *a) {{\n  int later = 0;\n  return {root}(in, len, v, a, &later);\n}}\n"
+                f"{P}arena *a) {{\n  int later = 0;\n  return {root}(in, len, v, a, &later{ber});\n}}\n"
             )
             out.append(
                 f"/* DER in: BER's reading, then the value's DER compared with the input -- the\n"
@@ -712,7 +719,7 @@ class DerEmitter(_Emitter):
                 f"int {P}der_decode_der_{c.cname}(const uint8_t *in, size_t len, {T} *v, "
                 f"{P}arena *a) {{\n"
                 f"  size_t used, n = 0u;\n  uint8_t *s;\n  int later = 0;\n"
-                f"  int st = {root}(in, len, v, a, &later);\n"
+                f"  int st = {root}(in, len, v, a, &later{der});\n"
                 f"  if (st != P_OK) return st;\n  if (later) return P_E_LIMIT;\n"
                 f"  used = a->used;\n"
                 f"  s = (uint8_t *)P_alloc(a, len ? len : 1u, 1u, 1u);\n"
@@ -903,6 +910,7 @@ class DerEmitter(_Emitter):
             code = (
                 self._enc_tlv(m, f"v->{m.field}") if m.kind.kind != "null" else self._enc_tlv(m, "")
             )
+            code = self._placed(c, m, code)
             present = self._present(m)
             out.append(code if present == "1" else f"  if ({present}) {{\n{_indent(code)}  }}\n")
         if sort:  # 10.3: by tag, a CHOICE's by the alternative's
@@ -927,9 +935,33 @@ class DerEmitter(_Emitter):
         out = ["  switch (v->tag) {\n"]
         for i, m in enumerate(c.members):
             lv = f"v->u.{m.field}" if m.kind.kind != "null" else ""
-            out.append(f"  case {i}u:\n" + _indent(self._enc_tlv(m, lv)) + "    break;\n")
+            code = self._placed(c, m, self._enc_tlv(m, lv))
+            out.append(f"  case {i}u:\n" + _indent(code) + "    break;\n")
+        if self.m.later_in(c) is not None:
+            out.append(self._enc_later(c))
         out.append("  default:\n    return P_E_VALUE;\n  }\n")
         return "".join(out)
+
+    def _placed(self, c: CType, m: CMember, code: str) -> str:
+        """`code`, which writes the member `m` of `c`, and what it wrote held to its place (`_hold_place`)."""
+        if not self.m.later:
+            return code
+        at = self.t()
+        held = self._hold_place(c, m, f"P_der_key({at})")
+        return f"  {{\n  const uint8_t *const {at} = w->p;\n{code}{held}  }}\n" if held else code
+
+    def _enc_later(self, c: CType) -> str:
+        """An alternative that a later version added, sent on as it came: one encoding, DER as far as that shows
+        without its type, with the tag that tells it, which no alternative of this version has."""
+        x, at = self.t(), self.t()
+        return (
+            f"  case {self.m.later_in(c)}u: {{ /* what a later version added */\n"
+            f"    const P_later {x} = v->u.later_;\n    const uint8_t *const {at} = w->p;\n"
+            f"    if (!P_sends_on({x}.syntax, P_SYNTAX_DER)) return P_E_VALUE;\n"
+            + _indent(_none_of(f"{x}.key", tags_named(c.asn1)))
+            + f"    st = P_der_open_type(w, {x}.o.p, {x}.o.n);\n    if (st != P_OK) return st;\n"
+            f"    if (P_der_key({at}) != {x}.key) return P_E_VALUE;\n  }} break;\n"
+        )
 
     # -- decoding: one member from a TLV ---------------------------------------------------------
 
@@ -943,6 +975,16 @@ class DerEmitter(_Emitter):
         if m.kind.kind == "choice":
             return "(" + " || ".join(self._match(alt, var) for alt in m.kind.members) + ")"
         return "1"
+
+    def _in_place(self, c: CType, m: CMember, var: str) -> str:
+        """`_match` where the encoding `var` stands in one of `c`. An untagged CHOICE to which a later version adds has
+        each tag there that is none of what can be in its place (X.680 52.7, `schema._is_in_place`): its own among
+        them, which 25.6 and 27.3 keep apart from those."""
+        if not self.m.later or not _added_to(m.comp):
+            return self._match(m, var)
+        by_name = {member.name: member for member in c.members}
+        others = [self._match(by_name[other.name], var) for other in others_there(c.asn1, m.comp)]
+        return f"!({' || '.join(others)})" if others else "1"
 
     def _shown(self, m: CMember, var: str) -> list[str]:
         """That test for each tag member `m` shows apart: an untagged open type shows none."""
@@ -1192,7 +1234,7 @@ class DerEmitter(_Emitter):
             out.append("  while (more == P_OK) {\n")
             for i, m in enumerate(c.members):
                 out.append(
-                    f"    {'if' if i == 0 else '} else if'} ({self._match(m, 'c')}) {{\n"
+                    f"    {'if' if i == 0 else '} else if'} ({self._in_place(c, m, 'c')}) {{\n"
                     f"    if ({seen[i]}) return P_E_MALFORMED;\n    {seen[i]} = 1u;\n"
                     + _indent(_indent(self._found(m, "c")))
                 )
@@ -1214,7 +1256,7 @@ class DerEmitter(_Emitter):
                 if at == later:
                     out.append(self._pass_later(members[:at], members[at:], told))
                 out.append(
-                    f"  if (more == P_OK && {self._match(m, 'c')}) {{\n"
+                    f"  if (more == P_OK && {self._in_place(c, m, 'c')}) {{\n"
                     + _indent(self._found(m, "c"))
                     + "    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n"
                     + "  } else {\n"
@@ -1261,6 +1303,18 @@ class DerEmitter(_Emitter):
 
     def _der_dec_choice(self, c: CType) -> str:
         unknown = "P_E_LIMIT" if c.extensible else "P_E_MALFORMED"
+        last = f"  return {unknown}; /* no alternative's tag (X.680 29.1) */\n"
+        others, later = later_in(c.asn1) if self.m.later else None, self.m.later_in(c)
+        if others is not None:  # the untagged CHOICE that has a tag of none of them (X.680 52.7)
+            i, m = next(e for e in enumerate(c.members) if e[1].name == others.name)
+            code = self._dec_tlv(m, f"v->u.{m.field}", "x", matched=True)
+            last = f"  v->tag = {i}u; /* what a later version added there */\n{code}"
+        elif later is not None:
+            last = (
+                f"  v->tag = {later}u; /* what a later version added */\n"
+                "  v->u.later_.key = (uint64_t)x.cls << 62 | x.number;\n  v->u.later_.syntax = b->syntax;\n"
+                "  st = P_ber_open_type(b, &x, a, &v->u.later_.o);\n"
+            )
         out = ["  const bcir_asn1_tlv x = *t;\n"]
         for i, m in enumerate(c.members):
             lv = f"v->u.{m.field}" if m.kind.kind != "null" else ""
@@ -1269,8 +1323,7 @@ class DerEmitter(_Emitter):
                 + _indent(self._dec_tlv(m, lv, "x", matched=True))
                 + "    return P_OK;\n  }\n"
             )
-        out.append(f"  return {unknown}; /* no alternative's tag (X.680 29.1) */\n")
-        return "".join(out)
+        return "".join(out) + last
 
 
 __all__ = ["DER", "DER_IO", "DerEmitter", "wire_tags"]

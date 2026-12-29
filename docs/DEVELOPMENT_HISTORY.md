@@ -289,6 +289,25 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-5: the generated C has a value for an alternative that a later version added to a CHOICE**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der,schema}.py`, `test_asn1_cgen_later.py`,
+  `tools/asn1/codecs.py`).
+  - The option that gives an item a value gives one to an alternative: `later_` in the union, with the tag or the index
+    that tells it, its octets, and the number of the syntax that they came in. PER, COER and DER send it on in that
+    syntax alone, `encode_basic` what a canonical decoder read too, and DER what BER sent where that is DER. An index has
+    64 bits there. The number of a tag has the 32 that every rail reads.
+  - The C's encoder refuses what the oracle's does: one that this version has a name for, an empty open type in PER,
+    octets with another tag than the one that tells them, and one that a decoder would take for another component of its
+    place (X.680 52.7, 25.6, 27.3, 29.3). There a tag that no component has is the untagged CHOICE's, in COER and DER.
+    Two alternatives are equal by what tells them, their octets, and the variant of their syntax.
+  - `tools/asn1/codecs.py` generates its C with the option, so 3GPP's protocols are held to what the oracle sends on of
+    their next versions. Of the 2575 CHOICEs of the 24 protocols 573 have a marker and 325 grow, most of them from 8, 24
+    or 32 octets to 40. The structs of all 21436 types are 1.3 % larger together, the largest, one of TS
+    38.331, 41168 octets for 41000, and the C is 8.8 % longer. Without the option nothing changes.
+  - The harness gives an encoder every room up to the one that it needs: it answers `E_SPACE` to each that is too small,
+    and writes nothing past it.
+  - **Faults.** `asn1-cgen-later.json` (VC25 to VC72) and `asn1-codecs.json` (TC46 to TC52); in `asn1-later.json`,
+    `asn1-x696.json`, `per-presence.json` and `telecom.json` the rows of the C that moved are anchored anew. All RED.
 - **2026-12-29 — IF-4: OER's encoder refuses by name what another syntax sent of an untagged CHOICE's later version**
   (`bcir/asn1/oer.py`; `test_asn1_later_versions.py`).
   - Before a CHOICE OER has the tag that what is in it begins with (X.696 20.1 NOTE 3). Of an alternative that a later

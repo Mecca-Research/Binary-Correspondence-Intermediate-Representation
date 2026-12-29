@@ -81,12 +81,15 @@ a message on as it came keeps the octets.
 
 **What a later version added** is no error to a decoder, and a relay may send it on in the transfer
 syntax that it came in (X.680 6, `schema.Later`). An item of an ENUMERATED is its number under COER,
-BER and DER, whoever has a name for it. PER sends its index among the additions, for which the C type
-has a number with `generate(..., later=True)`: 16384 of its last 65536 each stand for the indices of
-one of PER's four syntaxes, so that an encoder knows what it may send on (`P_sends_on`). Any other
-answers `P_E_VALUE`. What a basic decoder read may be no canonical encoding, and only the encoder of
-BASIC-PER, `prefix_<rule>_encode_basic_T`, which there is with `basic` then, sends it on. Without
-`later`, and for what is added to a CHOICE, the decoder's answer is `P_E_LIMIT`.
+BER and DER, whoever has a name for it. For the rest there is a value with `generate(..., later=True)`,
+and without it the decoder's answer is `P_E_LIMIT`. An alternative of a CHOICE is `u.later_` in the
+struct, a `prefix_later`: what tells it from the others in the syntax it came in, its octets, and that
+syntax. An item that PER sent is one of the last 65536 numbers of the C type, of which 16384 each stand
+for the indices of one of PER's four syntaxes. So an encoder knows what it may send on (`P_sends_on`),
+and answers `P_E_VALUE` to any other. What a basic decoder read may be no canonical encoding, and only
+the encoder of BASIC-PER, `prefix_<rule>_encode_basic_T`, which there is with `basic` then, sends it on.
+An untagged CHOICE to which a later version adds has every tag that is none of what could be in its
+place (X.680 52.7), and an encoder refuses an alternative that a decoder would take for one of those.
 
 **Refusal is at generation time.** A construct this compiler does not translate -- a TIME, a
 DEFAULT of a recursive type, a SEQUENCE whose presence bits PER sends in fragments -- raises
@@ -122,7 +125,7 @@ import re
 from dataclasses import dataclass, field
 
 from .schema import Primitive
-from .tags import Asn1Error, Universal
+from .tags import MAX_TAG_NUMBER, Asn1Error, Universal
 from .values import (
     CONTENTS_CODECS,
     DURATION_ELEMENTS,
@@ -155,16 +158,34 @@ def _enum_literal(k: "CType", n: int) -> str:
 
 
 #: The transfer syntaxes that the generated C tells apart where a later version added something, by the name that
-#: `Later.syntax` has for each, as the C names them, `PREFIX_SYNTAX_...`, and numbers them, from 1 on.
+#: `Later.syntax` has for each, as the C names them, `PREFIX_SYNTAX_...`, and numbers them, from 1 on: a canonical one
+#: has an odd number, and the basic one of its variant the next.
 _SYNTAXES = {
     "CANONICAL-PER, UNALIGNED": "UPER",
     "BASIC-PER, UNALIGNED": "BASIC_UPER",
     "CANONICAL-PER, ALIGNED": "APER",
     "BASIC-PER, ALIGNED": "BASIC_APER",
+    "DER": "DER",
+    "BER": "BER",
+    "CANONICAL-OER": "COER",
 }
 #: Of the first four, PER's, the C type of an ENUMERATED has as many numbers each for the indices of X.691 14.3.
 _LATER_ITEMS = 1 << 14
 _ITEM_NUMBERS = 4 * _LATER_ITEMS
+
+
+def _tag_key(tag) -> int:
+    """A tag as `prefix_later.key` has it: its class in the highest two of 64 bits, and its number."""
+    return int(tag.cls) << 62 | tag.number
+
+
+def _none_of(var: str, tags) -> str:
+    """C that answers P_E_VALUE where `var`, a tag (`_tag_key`), is one of `tags`."""
+    keys = sorted({_tag_key(tag) for tag in tags})
+    if not keys:
+        return ""
+    cases = "".join(f"  case UINT64_C(0x{key:x}):\n" for key in keys)
+    return f"  switch ({var}) {{\n{cases}    return P_E_VALUE;\n  default:\n    break;\n  }}\n"
 
 
 def _later_items(k: "CType") -> tuple[str, int]:
@@ -543,7 +564,7 @@ class CModel:
     def __init__(self, types: dict, roots, prefix: str, wide: bool = False, later: bool = False):
         self.prefix = prefix
         self.wide = wide
-        #: Whether C has a value for the items that a later version added to an ENUMERATED (`generate`).
+        #: Whether C has a value for what a later version added to a CHOICE or an ENUMERATED (`generate`).
         self.later = later
         self.types = types
         self.roots = list(roots)
@@ -580,6 +601,11 @@ class CModel:
             wrapper.members.append(CMember("value", c))
             self._wrappers[id(c)] = wrapper
         return wrapper
+
+    def later_in(self, c: CType) -> "int | None":
+        """The tag that the CHOICE `c` has where a later version added the alternative, which is the number of its own,
+        or None where C has no value for one: `u.later_` is a `prefix_later`."""
+        return len(c.members) if self.later and c.extensible else None
 
     def held(self):
         """Every C type of the model: each struct's own, and those of what it holds."""
@@ -2972,30 +2998,6 @@ static inline P_HOT int P_get_svar(P_pr *r, int64_t *v) {
   *v = (int64_t)u;
   return P_OK;
 }
-/* X.680 6: what a later version added is sent on in the transfer syntax that it was `read` in; and what a canonical
- * rule sent, in the basic one of its variant too, of which it is an encoding. */
-static int P_sends_on(uint64_t read, uint32_t syntax) {
-  const int basic = syntax == P_SYNTAX_BASIC_UPER || syntax == P_SYNTAX_BASIC_APER;
-  return read == syntax || (basic && read == syntax - 1u);
-}
-/* 14.3: which of the 65536 numbers that stand in C for the items of a later version, counted from the first of them,
- * is that of the `index` that `syntax` sent ... */
-static int P_item_number(uint64_t index, uint32_t syntax, uint64_t *far) {
-  if (index >= 16384u) return P_E_LIMIT;
-  *far = (uint64_t)(syntax - 1u) << 14 | index;
-  return P_OK;
-}
-/* ... and back: the index, or UINT64_MAX for any other number, for the index of one of the `ours` that this version
- * has, and for one that `syntax` does not send on. */
-static uint64_t P_item_index(uint64_t far, uint32_t syntax, unsigned ours) {
-  const uint64_t index = far & 16383u;
-  return index >= ours && P_sends_on((far >> 14) + 1u, syntax) ? index : UINT64_MAX;
-}
-/* Whether two items, counted from there, are one: also where a canonical rule read the one and the basic one of its
- * variant the other. */
-static int P_item_same(uint64_t a, uint64_t b) {
-  return a == b || (a < 65536u && (a ^ b) == 16384u);
-}
 /* APER (X.691 11.1.4): an octet-aligned field starts on an octet boundary, the bits before it
  * zero -- written so, and on reading a set pad bit refused, as the oracle's BitReader does. */
 static inline P_HOT int P_align(P_pw *w) {
@@ -3197,6 +3199,74 @@ _PER_END = r"""  /* 11.1: the encoding is the value's bits padded with ZERO bits
   } else if (r.pos == 0u && in[0] != 0u) return P_E_MALFORMED;
 """
 
+#: What a file with `CModel.later` has beside the rest of the library.
+_LATER_IO = r"""
+/* X.680 6: what a later version added is sent on in the transfer syntax that it was `read` in; and what a canonical
+ * rule sent, in the basic one of its variant too, of which it is an encoding. The octets that BER sent show what DER
+ * asks of them, and are held to it where DER sends them on. */
+static int P_sends_on(uint64_t read, uint32_t syntax) {
+  const int basic = syntax == P_SYNTAX_BASIC_UPER || syntax == P_SYNTAX_BASIC_APER;
+  return read == syntax || (basic && read == syntax - 1u) || (syntax == P_SYNTAX_DER && read == P_SYNTAX_BER);
+}
+/* Whether two alternatives of a later version are one value: also where a canonical rule read the one and the basic
+ * one of its variant the other. */
+static int P_later_same(const P_later *x, const P_later *y) {
+  return x->key == y->key && (x->syntax - 1u) / 2u == (y->syntax - 1u) / 2u && x->o.n == y->o.n &&
+         (x->o.n == 0u || memcmp(x->o.p, y->o.p, x->o.n) == 0);
+}
+/* X.696 8.7.2: a tag that `P_oer_get_tag` gave, as `P_later.key` has it, ... */
+static uint64_t P_oer_key(uint64_t tag) {
+  return tag > 0xFFu ? (tag >> 38) << 62 | (tag & 0xFFFFFFFFu) : (tag >> 6) << 62 | (tag & 0x3Fu);
+}
+/* ... the one of them that is in front of the octets at `p`, which this file wrote, ... */
+static uint64_t P_oer_key_at(const uint8_t *p) {
+  uint64_t n = p[0] & 0x3Fu;
+  if (n == 0x3Fu) {
+    const uint8_t *at = p;
+    n = 0u;
+    do {
+      n = (n << 7) | (*++at & 0x7Fu);
+    } while ((*at & 0x80u) != 0u);
+  }
+  return (uint64_t)(p[0] >> 6) << 62 | n;
+}
+/* ... and one written, whose number has 32 bits, as those that the decoders here read. */
+static int P_oer_put_tag(P_bw *w, uint64_t key) {
+  const uint64_t n = key << 2 >> 2;
+  const unsigned cls = (unsigned)(key >> 62) << 6;
+  unsigned k = 1u;
+  if (n > 0xFFFFFFFFu) return P_E_VALUE;
+  if (n < 63u) {
+    P_NEED(w, 1);
+    *w->p++ = (uint8_t)(cls | (unsigned)n);
+    return P_OK;
+  }
+  while (n >> (7u * k) != 0u) k++; /* 8.7.2.3: seven bits in each, the fewest octets */
+  P_NEED(w, 1u + k);
+  *w->p++ = (uint8_t)(cls | 0x3Fu);
+  while (k-- > 0u) *w->p++ = (uint8_t)((k != 0u ? 0x80u : 0u) | ((unsigned)(n >> (7u * k)) & 0x7Fu));
+  return P_OK;
+}
+/* 14.3: which of the 65536 numbers that stand in C for the items of a later version, counted from the first of them,
+ * is that of the `index` that `syntax` sent ... */
+static int P_item_number(uint64_t index, uint32_t syntax, uint64_t *far) {
+  if (index >= 16384u) return P_E_LIMIT;
+  *far = (uint64_t)(syntax - 1u) << 14 | index;
+  return P_OK;
+}
+/* ... and back: the index, or UINT64_MAX for any other number, for the index of one of the `ours` that this version
+ * has, and for one that `syntax` does not send on. */
+static uint64_t P_item_index(uint64_t far, uint32_t syntax, unsigned ours) {
+  const uint64_t index = far & 16383u;
+  return index >= ours && P_sends_on((far >> 14) + 1u, syntax) ? index : UINT64_MAX;
+}
+/* Whether two items, counted from there, are one: also where a canonical rule read the one and the basic one of its
+ * variant the other. */
+static int P_item_same(uint64_t a, uint64_t b) {
+  return a == b || (a < 65536u && (a ^ b) == 16384u);
+}
+"""
+
 
 # --- per-rule code emission ------------------------------------------------------------------
 
@@ -3254,7 +3324,7 @@ class _Emitter:
 
     def _syntax(self, cursor: str) -> str:
         """C for the transfer syntax that the caller's `cursor`, `rin` or `win`, reads or writes (`_SYNTAXES`)."""
-        own = {UPER: "UPER", APER: "APER"}[self.rule]
+        own = {UPER: "UPER", APER: "APER", COER: "COER"}[self.rule]
         return (
             f"({cursor}->basic ? P_SYNTAX_BASIC_{own} : P_SYNTAX_{own})"
             if self.basic
@@ -4410,6 +4480,7 @@ class _Emitter:
                     t = self.t()
                     out.append(f"    {{\n      uint8_t *{t} = w->p;\n" + _indent(_indent(code)))
                     if again:
+                        out.append(_indent(_indent(self._hold_place(c, m, f"P_oer_key_at({t})"))))
                         out.append(
                             f"      st = P_oer_tag_again(w, &{t});\n"
                             f"      if (st != P_OK) return st;\n"
@@ -4448,13 +4519,73 @@ class _Emitter:
                 out.append(f"    P_NEED(w, 1);\n    *w->p++ = {codes[m.name]}u;\n")
             out.append(_indent(code))
             out.append("    break;\n")
+        if (self.per or self.rule == COER) and self.m.later_in(c) is not None:
+            out.append(self._enc_later(c))
         out.append("  default:\n    return P_E_VALUE;\n  }\n")
         return "".join(out)
 
+    def _enc_later(self, c: CType) -> str:
+        """An alternative that a later version added, sent on as it came (`schema.hold_later`): in its own transfer
+        syntax, and told by what no alternative of this version is."""
+        from .schema import tags_named
+
+        x, done = self.t(), "    if (st != P_OK) return st;\n"
+        head = f"  case {self.m.later_in(c)}u: {{ /* what a later version added */\n    const P_later {x} = v->u.later_;\n"
+        held = f"    if (!P_sends_on({x}.syntax, {self._syntax('win')})) return P_E_VALUE;\n"
+        if self.rule == COER:
+            # 20.2: its tag, and what the open type holds, which may be of no octets.
+            return (
+                head
+                + held
+                + _indent(_none_of(f"{x}.key", tags_named(c.asn1)))
+                + f"    if ({x}.o.n != 0u && {x}.o.p == NULL) return P_E_VALUE;\n"
+                f"    st = P_oer_put_tag(w, {x}.key);\n{done}    st = P_oer_put_len(w, {x}.o.n);\n{done}"
+                f"    P_NEED(w, {x}.o.n);\n    if ({x}.o.n != 0u) memcpy(w->p, {x}.o.p, {x}.o.n);\n"
+                f"    w->p += {x}.o.n;\n  }} break;\n"
+            )
+        # 23.8: its index among the additions, and what the open type holds, an octet at least (11.1.4).
+        ours = len(self._per_index(c)[1])
+        if ours:
+            held += f"    if ({x}.key < {ours}u) return P_E_VALUE;\n"
+        return (
+            head + held + f"    if ({x}.o.n == 0u || {x}.o.p == NULL) return P_E_VALUE;\n"
+            f"    st = P_put(w, 1u, 1u);\n{done}{self._nsmall_put(f'{x}.key')}{_indent(self._octets_put(f'{x}.o'))}"
+            "  } break;\n"
+        )
+
+    def _hold_place(self, c: CType, m: CMember, tag: str) -> str:
+        """C that refuses what was written for the member `m` of `c` where a decoder takes it for another's: an
+        alternative that a later version added elsewhere, with a tag that is that one's here (X.680 52.7,
+        `schema.hold_place`). `tag` is the one it begins with, which no other value has of one of theirs."""
+        from .schema import _added_to, others_there
+
+        if not self.m.later or m.comp is None or not _added_to(m.comp):
+            return ""
+        return _none_of(
+            tag, [t for other in others_there(c.asn1, m.comp) for t in other.expected_tags()]
+        )
+
+    def _dec_later(self, c: CType) -> str:
+        """`_enc_later` read back into `u.later_`, whose `key` is there: the open type's octets, as they came."""
+        o = "v->u.later_.o"
+        if self.rule == COER:
+            code = (
+                f"  st = P_oer_get_len(r, &{o}.n);\n  if (st != P_OK) return st;\n  P_HAVE(r, {o}.n);\n"
+                f"  {o}.p = r->p;\n  r->p += {o}.n;\n"
+            )
+        else:
+            code = self._octets_get(f"{o}.p", f"{o}.n")
+            code += (
+                f"  if ({o}.n == 0u) return P_E_MALFORMED; /* 11.1.4: no encoding is of none */\n"
+            )
+        code += f"  v->u.later_.syntax = {self._syntax('rin')};\n  break;\n"
+        return f"  case {self.m.later_in(c)}u: /* what a later version added */\n" + _indent(code)
+
     def _dec_choice(self, c: CType) -> str:
-        from .schema import open_ended
+        from .schema import later_in, open_ended
 
         out = []
+        later = self.m.later_in(c)
         t = self.t()
         n_root = sum(1 for m in c.members if not m.ext_alt)
         again = (
@@ -4463,6 +4594,9 @@ class _Emitter:
         if self.rule == COER:
             tags = [self._oer_tags(c, m) for m in c.members]
             wide = any(len(octets) > 1 for each in tags for octets in each)
+            # The untagged CHOICE that has what begins with a tag of none of them (X.680 52.7).
+            others = later_in(c.asn1) if self.m.later else None
+            wide = wide or others is not None
             read = (
                 "st = P_oer_get_tag({cursor}, &{to});\nif (st != P_OK) return st;\n"
                 if wide
@@ -4486,7 +4620,22 @@ class _Emitter:
             unknown = "P_E_MALFORMED"
             if open_ended(c.asn1):
                 unknown = "P_E_LIMIT" if wide else "P_oer_unknown(r)"
-            out.append(f"  default: return {unknown};\n  }}\n")
+            unknown = f"  default: return {unknown};\n"
+            if others is not None:
+                at = next(i for i, m in enumerate(c.members) if m.name == others.name)
+                unknown = (
+                    f"  default: v->tag = {at}u; break; /* what a later version added there */\n"
+                )
+            elif later is not None:
+                its = f"v->tag = {later}u; v->u.later_.key = P_oer_key(%s); break;"
+                unknown = f"  default: {its % t}\n"
+                if not wide:  # of a tag in more octets than one the first was read
+                    k = self.t()
+                    unknown = (
+                        f"  default: {{\n    uint64_t {k};\n    r->p--;\n    st = P_oer_get_tag(r, &{k});\n"
+                        f"    if (st != P_OK) return st;\n    {its % k}\n  }}\n"
+                    )
+            out.append(unknown + "  }\n")
             if any(m.comp.outer_tag() is None for m in c.members):  # 20.1 NOTE 3
                 o, p = self.t(), self.t()
                 again = (
@@ -4505,10 +4654,10 @@ class _Emitter:
                 for i, m in enumerate(c.members):
                     if m.ext_alt:
                         out.append(f"      case {ext_index[m.name]}u: v->tag = {i}u; break;\n")
-                out.append(
-                    "      default: return P_E_LIMIT; /* an alternative a newer version added */\n"
-                    "      }\n    } else {\n"
-                )
+                unknown = "return P_E_LIMIT; /* an alternative a newer version added */"
+                if later is not None:
+                    unknown = f"v->tag = {later}u; v->u.later_.key = {t}; break;"
+                out.append(f"      default: {unknown}\n      }}\n    }} else {{\n")
             out.append(_indent(self._index_get(t, n_root)))
             out.append(f"    switch ({t}) {{\n")
             for i, m in enumerate(c.members):
@@ -4553,6 +4702,8 @@ class _Emitter:
                 out.append(_indent(_indent(again)))
             out.append(_indent(code))
             out.append("    break;\n")
+        if (self.per or self.rule == COER) and later is not None:
+            out.append(self._dec_later(c))
         out.append("  default:\n    return P_E_MALFORMED;\n  }\n")
         return "".join(out)
 
@@ -6009,11 +6160,7 @@ class _Emitter:
                 + _indent(root)
                 + f"  }} else {{\n{item}"
                 f"    if ({x} == UINT64_MAX) return P_E_VALUE;\n"
-                "    st = P_put(w, 1u, 1u);\n    if (st != P_OK) return st;\n"
-                f"    if ({x} <= 63u) {{\n      st = P_put(w, {x}, 7u);\n"
-                "      if (st != P_OK) return st;\n    } else {\n"
-                "      st = P_put(w, 1u, 1u);\n      if (st != P_OK) return st;\n"
-                f"      st = P_put_uvar(w, {x});\n      if (st != P_OK) return st;\n    }}\n  }}\n"
+                f"    st = P_put(w, 1u, 1u);\n    if (st != P_OK) return st;\n{self._nsmall_put(x)}  }}\n"
             )
         if k.kind == "octfix":  # 17.6/17.7: no length below 64K; UNALIGNED never aligns
             bit = self._outside_bit("enc") if k.outside else ""
@@ -6610,6 +6757,16 @@ class _Emitter:
         return f"P_enum_index({sym}, {len(numbers)}u, (int64_t){lv})"
 
     @staticmethod
+    def _nsmall_put(x: str) -> str:
+        """X.691 11.6: the normally small number `x`, in 11.6.1's seven bits or, past 63, behind a bit."""
+        return (
+            f"    if ({x} <= 63u) {{\n      st = P_put(w, {x}, 7u);\n"
+            "      if (st != P_OK) return st;\n    } else {\n"
+            "      st = P_put(w, 1u, 1u);\n      if (st != P_OK) return st;\n"
+            f"      st = P_put_uvar(w, {x});\n      if (st != P_OK) return st;\n    }}\n"
+        )
+
+    @staticmethod
     def _nsmall_get(t: str) -> str:
         """X.691 11.6: a normally small number read into `t`, six spaces in -- a CHOICE's
         extension index (23.8) and an ENUMERATED's addition (14.3) both -- its 11.6.2 form
@@ -7131,6 +7288,15 @@ def _type_decls(model: CModel) -> str:
         f"typedef struct {{ const uint8_t *p; size_t n; }} {P}bits; /* n: bits */\n",
         f"typedef struct {{ uint8_t *base; size_t cap; size_t used; }} {P}arena;\n",
     ]
+    if model.later:
+        out.append(
+            "/* An alternative that a later version added to a CHOICE, whose `tag` is then the constant `..._later_`.\n"
+            " * `key` tells it from the others in the `syntax` that it came in: in PER its index among the additions, up\n"
+            " * to 64 bits, and in COER, DER and BER its tag, the class in the highest two bits and the number, up to 32\n"
+            " * bits. `o` is its encoding: what the open type around it holds in PER, an octet at least, and in COER; and\n"
+            " * in DER and BER all of it, with the tag and the length. */\n"
+            f"typedef struct {{ uint64_t key; {P}octets o; uint32_t syntax; }} {P}later;\n"
+        )
     held = {c.kind for c in model.held()}
     for time in _TIMES.values():  # a DATE-TIME has the other two in it
         if time.name in held or "date_time" in held:
@@ -7208,6 +7374,10 @@ def _struct_def(model: CModel, c: CType, constants: set[str]) -> str:
     if c.kind == "choice":
         consts = "".join(constant(m.field, i) for i, m in enumerate(c.members))
         lines = [f"    {d}" for d in (_member_decl(model, m) for m in c.members) if d]
+        later = model.later_in(c)
+        if later is not None:  # no ASN.1 name has a `_`, or ends in what would be one
+            consts += constant("later_", later)
+            lines.append(f"    {P}later later_;")
         if not lines:
             lines.append("    uint8_t empty_;")
         return (
@@ -7249,6 +7419,9 @@ def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
             for i, m in enumerate(c.members):
                 cond = _eq_member(model, m, f"x->u.{m.field}", f"y->u.{m.field}")
                 body.append(f"  case {i}u: return {cond or '1'};\n")
+            if model.later_in(c) is not None:
+                same = "P_later_same(&x->u.later_, &y->u.later_)"
+                body.append(f"  case {model.later_in(c)}u: return {same};\n")
             body.append("  default: return 0;\n  }\n")
         elif c.counted:
             body.append("  if (x->n != y->n) return 0;\n")
@@ -7515,7 +7688,7 @@ class ValueWriter:
         return parts
 
     def _init(self, m: CMember, value) -> str:
-        from .schema import RESOLVED_SUFFIX, Contained
+        from .schema import RESOLVED_SUFFIX, Contained, Later
 
         P = self.m.prefix
         k = m.kind
@@ -7546,6 +7719,8 @@ class ValueWriter:
             return "{" + ", ".join(parts) + "}" if parts else "{0}"
         if k.kind == "choice":
             name, inner = value
+            if isinstance(name, Later):
+                return self._alternative(k, name, inner)
             index = next(i for i, mm in enumerate(k.members) if mm.name == name)
             mm = k.members[index]
             if mm.kind.kind == "null":
@@ -7634,6 +7809,19 @@ class ValueWriter:
             raise Asn1Error(f"cgen: {m.name} is {value}, which stands for an item that PER sent")
         return value
 
+    def _alternative(self, c: CType, later, octets) -> str:
+        """The initializer of the CHOICE `c` with the alternative `later`, which a later version added, and what the
+        encoding had for it."""
+        at, by_index = self.m.later_in(c), isinstance(later.key, int)
+        if at is None or later.syntax not in _SYNTAXES or by_index != ("PER" in later.syntax):
+            raise Asn1Error(f"cgen: {c.cname} is {later}, for which C has no value")
+        key = later.key if by_index else _tag_key(later.key)
+        if not (0 <= key < 1 << 64 and (by_index or later.key.number <= MAX_TAG_NUMBER)):
+            raise Asn1Error(f"cgen: {c.cname} is {later}, past what C has the bits for")
+        syntax = list(_SYNTAXES).index(later.syntax) + 1
+        held = self._init(CMember("later_", CType("octvar", None)), octets)
+        return f"{{.tag = {at}u, .u.later_ = {{UINT64_C(0x{key:x}), {held}, {syntax}u}}}}"
+
 
 class _DefaultWriter(ValueWriter):
     """`ValueWriter` for the constants of DEFAULTs. One of no octets points to some all the same: compilers warn
@@ -7687,8 +7875,8 @@ def generate(
     decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c).
     `wide` carries every unconstrained INTEGER as its octets (`P_octets`), with no 64-bit bound.
     `basic` gives every PER rule a second decoder, `<rule>_decode_basic_<T>`, that reads BASIC-PER.
-    `later` gives an item that a later version added to an ENUMERATED a value, which is sent on as it came (X.680 6),
-    where without it a PER decoder answers P_E_LIMIT; and with `basic`, every PER rule a second encoder,
+    `later` gives what a later version added to a CHOICE or an ENUMERATED a value, which is sent on as it came (X.680
+    6), where without it the decoder answers P_E_LIMIT; and with `basic`, every PER rule a second encoder,
     `<rule>_encode_basic_<T>`, that sends on what the second decoder read too."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", prefix):
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
@@ -7820,8 +8008,10 @@ def generate(
         library = _with_fields(library, "size_t mark", "P_pw", "P_pr")
     if any(e.sorts for e in emitters):
         library = _with_fields(library, "int sort", "P_bw", "P_pw")
+    if later:
+        library += _LATER_IO
     if der:
-        library += DER_IO
+        library += _tagged(DER_IO, "syntax", later)
     byte_rules = [r for r in rules if isinstance(r, ByteRule)]
     if byte_rules:
         if len({r.intx_max for r in byte_rules}) != 1:
@@ -7879,11 +8069,13 @@ def generate(
 def _later_words(up: str, basic: bool) -> str:
     """What the header of a file says of what a later version added, with the names that the C has for it."""
     text = (
-        "/* An item that a later version added to an ENUMERATED has a value here. COER, BER and DER send its number, and\n"
-        " * that is it. PER sends its index among the additions, for which one of the last 65536 numbers of the C type\n"
-        " * stands: the one that is 16384 * (P_SYNTAX_... - 1) + the index behind the first of them. It is sent on in the\n"
-        " * transfer syntax that it came in, in no other (X.680 6): to an encoder of another it is P_E_VALUE. An index\n"
-        " * past 16383 is P_E_LIMIT, and so is an item that another rule sends with one of those numbers. */\n"
+        "/* What a later version of a type added to it has a value here, and is sent on in the transfer syntax that it\n"
+        " * came in, in no other (X.680 6): to an encoder of another it is P_E_VALUE. That of DER takes what BER sent\n"
+        " * where its octets are DER. An alternative of a CHOICE is the `later_` of its union. An item of an ENUMERATED\n"
+        " * is its number, which COER, BER and DER send. PER sends its index among the additions, for which one of the\n"
+        " * last 65536 numbers of the C type stands: the one that is 16384 * (P_SYNTAX_... - 1) + the index behind the\n"
+        " * first of them. An index past 16383 is P_E_LIMIT, and so is an item that another rule sends with one of those\n"
+        " * numbers. */\n"
     )
     text += "".join(f"#define P_SYNTAX_{c} {i}u\n" for i, c in enumerate(_SYNTAXES.values(), 1))
     text += "#define P_LATER_ITEM_U32 0xFFFF0000u\n#define P_LATER_ITEM_I64 (INT64_MAX - 0xFFFF)\n"

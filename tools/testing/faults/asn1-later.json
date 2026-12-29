@@ -314,8 +314,8 @@
    "label": "LV40 an open type with one in it looked for as a value of the C's",
    "expects": "test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
    "path": "bcir/tests/asn1_c_codecs.py",
-   "old": "                without = has_later(read, items=not later) or _has_no_number(told, read, later)\n",
-   "new": "                without = _has_no_number(told, read, later)\n"
+   "old": "                without = not later and has_later(read)\n",
+   "new": "                without = False\n"
   },
   {
    "label": "LV41 a tag of this version's told with whether it is constructed",
@@ -342,22 +342,22 @@
    "label": "LV44 the C of PER calls an alternative of a later version malformed",
    "expects": "test_the_generated_codec_has_a_status_for_one_and_no_value",
    "path": "bcir/asn1/cgen.py",
-   "old": "                    \"      default: return P_E_LIMIT; /* an alternative a newer version added */\\n\"\n",
-   "new": "                    \"      default: return P_E_MALFORMED; /* an alternative a newer version added */\\n\"\n"
+   "old": "                unknown = \"return P_E_LIMIT; /* an alternative a newer version added */\"\n",
+   "new": "                unknown = \"return P_E_MALFORMED; /* an alternative a newer version added */\"\n"
   },
   {
    "label": "LV45 the C of DER calls an alternative of a later version malformed",
    "expects": "test_the_generated_codec_has_a_status_for_one_and_no_value",
    "path": "bcir/asn1/cgen_der.py",
-   "old": "        unknown = \"P_E_LIMIT\" if c.extensible else \"P_E_MALFORMED\"\n        out = [\"  const bcir_asn1_tlv x = *t;\\n\"]\n",
-   "new": "        unknown = \"P_E_MALFORMED\"\n        out = [\"  const bcir_asn1_tlv x = *t;\\n\"]\n"
+   "old": "        unknown = \"P_E_LIMIT\" if c.extensible else \"P_E_MALFORMED\"\n        last = ",
+   "new": "        unknown = \"P_E_MALFORMED\"\n        last = "
   },
   {
    "label": "LV46 a value that a later version alone has said to have nothing of it",
    "expects": "test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects",
    "path": "bcir/tests/asn1_c_codecs.py",
-   "old": "        each = (v for name, v in value.items() if not name.endswith(RESOLVED_SUFFIX))\n",
-   "new": "        each = value.values()\n"
+   "old": "            if not name.endswith(RESOLVED_SUFFIX):\n                yield from _laters(v)\n",
+   "new": "            yield from _laters(v)\n"
   },
   {
    "label": "LV47 no alternative added to a random type by its later version",
