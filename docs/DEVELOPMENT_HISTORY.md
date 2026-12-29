@@ -348,6 +348,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     component that this version does not know (X.690 9.3). Octets of BER whose type a constraint told stood as they were in an
     open type of PER within a specification: wrong bits, and no error. They are the value's encoding by PER now. And the
     encoder of DER refuses a CHOICE given by a name that is no text, where it had failed with Python's own error.
+  - **A second reading.** The clauses were gone through once more against the code, each finding worked out by hand, and
+    sixteen places were wrong. In three the bits meant something else to the decoder, or two spellings of one specification
+    had two encodings: a string of a fixed size in a space with padding, an alternative whose handle stands behind a
+    pointer, a pointer's field that has a tag. Six refused what is legal, six took what is none, and one ended in Python's
+    own error. They are repaired with what is like them elsewhere, and the peer draws such specifications now: it finds the
+    first of them within sixty. Where the text has two readings, the modules say which of them they have.
   - **Faults.** `asn1-x692.json`, `asn1-x692-codec.json`, `asn1-x692-sets.json` and `asn1-ecn-checksum.json`, all RED.
 - **2026-12-29 — IF-4: a generated file asks gcc nothing of its layout** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`). gcc 13
   looks for `-Wmisleading-indentation`, which `-Wall` has, in time that grows with the square of a file's lines. The 55,830

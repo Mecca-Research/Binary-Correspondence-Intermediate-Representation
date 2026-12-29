@@ -2130,6 +2130,8 @@ digest**. Two rails have it.
   the sets of PER, DER and CER.
 - **What it costs.** Time in proportion to the encoding, and no size, count or pointer is believed beyond the last bit.
   What takes no bits is counted for the whole message, and 64 structures stand within one another, as on every rail.
+  An encoder looks at 4,096 places at the most for an element that a pointer leads to, and at as many numbers on either
+  side where a field cannot say the one that it is told.
 - **What is refused by name, with its clause:** what no structure of an ASN.1 type, no built-in set and no form of
   Annex D asks for. The longest list is of BER, CER and DER around a part of another object (§18.2.4), of the options
   in another form than the defined syntax beside a handle (§17.7.3), of a random order beside a component that is there
