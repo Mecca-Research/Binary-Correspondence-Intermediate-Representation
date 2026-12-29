@@ -62,7 +62,10 @@ cells. DER takes 730,503 bytes.
 DER takes 739,592 bytes.
 [Gujarati](tools/slm/UC9_GUJARATI.md) reaches 5,702 rows in 65 parts across
 49 blocks. The 138,387-byte manifest records 4,321 of 13,808 joint cells.
-DER takes 749,920 bytes. Keep all fourteen profiles for Odia.
+DER takes 749,920 bytes.
+[Odia](tools/slm/UC9_ODIA.md) reaches 5,793 rows in 66 parts across
+50 blocks. The 140,128-byte manifest records 4,390 of 14,103 joint cells.
+DER takes 760,108 bytes. Keep all fifteen profiles for Tamil.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

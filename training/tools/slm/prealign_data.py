@@ -228,6 +228,11 @@ RTL_PINS = {
         "15a2236e2214559644321cc3bc54ca2b4ba5eeb56ea35d64ff5ab8a053c6bb6e",
         "3ef8e5ae7bece8ce76771bc08eb633a16bdd25ce11a9dd87c86903cae760e25d",
     ),
+    "Orya": Pins(
+        "266d0b32fd01210c834428c376d4938fca37d1c5b91c5fd41eabcfc00b3a120f",
+        "61d59e4934df1d8e478ab2ac6cf82738556060ade4eb4cbd333b46b6057cfc1e",
+        "4b01ed7c979b19d24e5dcb0b759c90f6368ea8583cc44e2016cd8f83a7a8df2c",
+    ),
 }
 
 

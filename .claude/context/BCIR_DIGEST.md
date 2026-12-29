@@ -57,7 +57,7 @@ The offline **foundation phase** runs alongside #838 under
 | Program | Landed | Before the drivers resume |
 |---|---|---|
 | Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4, source registry, exact Q15 lookup and offline fact and passage retrieval | Follow the joint tracker for generation and service work |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-8b frozen at 2,285 rows. UC-9 through Gujarati has 5,702 rows and fourteen frozen controls including UC-8b | UC-9 Odia next, UC-10–11 after AIS-4 |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-8b frozen at 2,285 rows. UC-9 through Odia has 5,793 rows and fifteen frozen controls including UC-8b | UC-9 Tamil next, UC-10–11 after AIS-4 |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | Hosted SLM-1–7, paired reader replay and passage tests | Keep four-layer GQA for recall. SLM-8–13 remain deferred |
 
 **SLM-1 can run independently** with UC-8b frozen after #850. The source

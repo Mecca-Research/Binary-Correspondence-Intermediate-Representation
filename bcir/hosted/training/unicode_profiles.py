@@ -124,6 +124,14 @@ GUJARATI = Repertoire(
     5702,
 )
 
+ODIA = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-v1",
+    "14e09a7a713b5634a3b10ea55c993e60d049a3fca62058e45b45b2fc75e00067",
+    "1b6eb0e53040853df7c72f53fc06a0979cf5c8d9f1fedea21a5716ab6751058c",
+    "e368bef4fffc061eed7e5ac11f9d572c0259153332e76ce87cb053f71305ecf4",
+    5793,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -139,6 +147,7 @@ REPERTOIRES = (
     BENGALI,
     GURMUKHI,
     GUJARATI,
+    ODIA,
 )
 
 
