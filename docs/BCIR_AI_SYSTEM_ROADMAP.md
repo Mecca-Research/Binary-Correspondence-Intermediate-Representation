@@ -169,7 +169,7 @@ Training already is (NDT-GEM, PX-2b). The table names the claim family for each 
 | Workload | Claim family | Status |
 |---|---|---|
 | A training step | kernel calls, launches, arena spans | landed (PX-2b) |
-| A lookup | `resolve` (predicate → selection), `intersect` (postings), `seek` (sorted index), `topk` (Q15 kernel, masked), `fuse` (shards, two spaces), `fetch` (late materialization) | proposed (AIS-2) |
+| A lookup | `resolve` (predicate → selection), `intersect` (postings), `seek` (sorted index), `topk` (Q15 kernel, masked), `fuse` (shards, two spaces), `fetch` (late materialization) | [implemented for hosted Q15](../training/tools/unicode/LOOKUP.md#query-programs) (AIS-2) |
 | A text batch | `decode` (UTF-8, bounded), `nfc` (quick-check then full), `segment` (UAX #29), `bpe` (byte_bpe.v2), `features` (character records) | proposed (AIS-5) |
 | An inference request | lookup, prompt assembly, decoder steps (L0) | proposed (AIS-6) |
 | An agent action | retrieve, propose, build, verify, record | proposed (AIS-8) |
@@ -186,6 +186,12 @@ plan and row for row (the parity gate, §2 seam 3). What this buys:
 - one schedule for a training step together with the lookups it consumes (G23's SDF rates);
 - TMSAO-1/2 certificates on small query plans from the exact solvers (G4, G28);
 - signed plans (G21) for every service request.
+
+The [AIS-2 study](../training/tools/slm/UC9_SINHALA.md) compares 6,720
+candidates and 984 decisions, then replays 2,560 Sinhala requests over
+twenty profiles. Each program uses the existing dispatch opcode. Exact
+selection and placement certificates apply to the dispatch graph.
+The service signature and co-scheduling goals above remain separate.
 
 ### 3.3 One certificate family
 
@@ -384,7 +390,7 @@ its parity gate corpus-side.
 |---|---|---|---|
 | **AIS-0** | this design | — | docs governance |
 | **AIS-1** | the knowledge epoch: the record, its binding in every certificate, its declaration in `ExecutionScopeV1`'s `G` component | SLM-4, UC-8 | an epoch-mixed plan is refused; every certificate kind names one epoch; the scope digest moves when the epoch does and only then |
-| **AIS-2** | the lookup as a StreamPack program: the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
+| **AIS-2** | [hosted lookup implemented](../training/tools/unicode/LOOKUP.md#query-programs) as a StreamPack program with the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
 | **AIS-3** | batched multi-query lookup (AL2) and the expected-cost cache (AL4) | AIS-2 | each query's result equals its solo result; the cache never serves another epoch; the admission price reproduces from the recorded profile |
 | **AIS-4** | equi-joins (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
 | **AIS-5** | the fused native text pipeline (AL3) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |

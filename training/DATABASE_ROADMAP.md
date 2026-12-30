@@ -76,8 +76,11 @@ DER takes 779,768 bytes.
 across 53 blocks. The 145,872-byte manifest records 4,621 of 15,163
 joint cells. DER takes 790,210 bytes. [Malayalam and AIS-1](tools/slm/UC9_MALAYALAM.md) reach 6,176 records
 in 70 parts across 54 blocks. The manifest takes 147,810 bytes with
-4,692 of 15,468 joint cells occupied. DER takes 804,062 bytes. Keep
-nineteen profiles for the next parity test with Sinhala and AIS-2.
+4,692 of 15,468 joint cells occupied. DER takes 804,062 bytes.
+[Sinhala and AIS-2](tools/slm/UC9_SINHALA.md) reach 6,287 records in 72
+parts across 56 blocks. The manifest uses 151,167 bytes for 4,770 of
+15,913 joint cells and DER occupies 817,986 bytes. Retain all twenty
+profiles to test batching and cache admission with Thai.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
@@ -191,7 +194,8 @@ sections 3.2 and 11 is the design input; its new providers are not dependencies 
 | SLM-2 → SLM-5 | Legal request and price → exact two-space merge → replay envelope → frozen projection | Refuse each illegal request before cost; compare whole scan to shards including boundary ties; replay results and prices against the named generation. Synthetic above 65,536 rows until UC-10. |
 | UC-9/10 | Measure real pressure before changing the index | Record manifest open cost, locator limits, joint-statistics size, bytes read per selected row and recall against exact search. Reopen ANN near 50k rows only as a comparison under an explicit error budget. |
 | AIS-1 · implemented | [Detached receipts](tools/unicode/LOOKUP.md#knowledge-epochs) for one snapshot and request authority | Refuse mixed reads before cost. Recheck grants on delivery and verify old receipts without authorizing access. |
-| AIS-2 → AIS-5 | Reproduce the plan in K_BCIR, batch, cache, join and fuse text processing | Check plan and row parity, solo against batch, cold against warm, joins against nested loops and native tokens against the reference. Keep legality independent of learned scores. |
+| AIS-2 · implemented | [Lookup programs](tools/unicode/LOOKUP.md#query-programs) in K_BCIR and GEM+ | Compare all 984 baseline choices and 6,720 candidates. Execute DER StreamPacks through both Q15 paths and compare rows and materialization. |
+| AIS-3 → AIS-5 | Batch, cache, join and fuse text processing | Check solo against batch, cold against warm, joins against nested loops and native tokens against the reference. Keep legality independent of learned scores. |
 
 ### Measure the cost of answering the question
 

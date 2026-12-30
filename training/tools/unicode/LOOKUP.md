@@ -210,6 +210,48 @@ one old epoch and must also read the destination. Ordinary serving has
 no migration override. The binding supplies neither a signature nor
 cross-process synchronization.
 
+## Query programs
+
+AIS-2 compiles a hosted lookup as six dependent `GEM_DISPATCH`
+claims. The [IR planner](../../../bcir/kbcir/query.py) receives column
+data, calibrated units and the live admission. The [bridge](query_program.py)
+compares every refusal rule, twelve-axis cost, eligible row and winner
+with `plan.py`. A protected request obtains its mask from the registry.
+The ordinary public catalog exposes diagnostic prices for refused
+plans. Packed lookups give refusals a zero vector. In both cases only
+legal candidates enter the weighted minimum, with declaration order
+breaking ties.
+
+| Dispatch | Operation |
+|---|---|
+| `resolve` | Bind the row universe and admission. Resolve posting keys, including prefixes and nulls. |
+| `intersect` | Apply the conjunction of positive and negative postings. |
+| `seek` | Restrict sorted integer columns by lower or upper bound. |
+| `topk` | Score only eligible rows by signed Q15 squared distance. Break ties by absolute row number. |
+| `fuse` | Merge shard prefixes, sum every eligible pair before truncating, or restrict the second scan to the first shortlist. |
+| `fetch` | Return checked row handles. The owner rechecks the source grant before reading records and again before return. |
+
+The [GEM+ implementation](../../../bcir/gem/query.py) verifies the
+module, optimizes the dispatch path, schedules the phases, hydrates
+a StreamPack and reopens the canonical DER. Both Python and the
+[C executor](../../../runtime/c/bcir_ai_kernels.c) consume the decoded
+commands. Kernel operands are borrowed for a single invocation.
+The C ABI accepts spans supplied by the trusted host. Only the registry
+can authorize reading source text. A supplied program must equal the
+one prepared against the current facts. The issuer checks the epoch
+and replays delivery after the reader has proposed its answer.
+
+The exact solvers certify selection and placement of the six dispatches
+under the declared hardware and policy. They make no claim about
+elapsed time, Q8 execution, signed service deployment or the quality of
+the reader. The [parity gate](query_checks.py) loads the original baseline,
+rebuilds its 2,215 chunks, encodes a fixed query per public request with
+lexical-hash-v1 and exercises the twelve packed fixtures. The latter
+include provider and grant checks, mismatched shards, ties and different
+sum and cascade limits. All winning backends in this baseline use Q15.
+The frontier includes Q8 prices and refusals. Execution refuses a lossy
+winner. See the [replay instructions](../slm/UC9_SINHALA.md#replay).
+
 ## Projection
 
 [query_projection.py](query_projection.py) converts a pooled hidden
@@ -330,6 +372,9 @@ if answer.status == "ambiguous":
   and `കോട്ടയം` to `കോട്ടയം`. The citations preserve each split vowel
   and the original CRLF or LF. A missing virama, chillu substitution
   or ASCII room number changes the query.
+  [Sinhala notices](sinhala_notices.py) match `කෝට්ටේ` to `කෝට්ටේ` and
+  `කොළඹ` to `කොළඹ`. They distinguish short and long vowels, preserve
+  the original captures and keep Lith and ASCII room numbers distinct.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

@@ -296,8 +296,25 @@ MALAYALAM = (
 MALAYALAM_DIGITS = str.maketrans("0123456789", "൦൧൨൩൪൫൬൭൮൯")
 
 
+# The prompt and the captured field deliberately use different
+# canonical spellings. Preserve the captured bytes for citations.
+SINHALA = (
+    ("කොළඹ", "කොළඹ"),
+    ("කෝට්ටේ", "කෝට්ටේ"),
+    ("මාතලේ", "මාතලේ"),
+    ("කෞතුකාගාරය", "කෞතුකාගාරය"),
+    ("කොස්ගම", "කොස්ගම"),
+    ("හෝමාගම", "හෝමාගම"),
+    ("කෑගල්ල", "කෑගල්ල"),
+    ("මොරටුව", "මොරටුව"),
+)
+SINHALA_DIGITS = str.maketrans("0123456789", "෦෧෨෩෪෫෬෭෮෯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Sinhala":
+        return label.translate(SINHALA_DIGITS)
     if language == "Malayalam":
         return label.translate(MALAYALAM_DIGITS)
     if language == "Kannada":
@@ -385,6 +402,9 @@ def _fields(language, i):
     if language == "Malayalam":
         name, prompt = MALAYALAM[i // 2]
         return name + suffix, prompt + suffix, "നഗരം", "ജില്ല", ("സൂര്യൻ", "ചന്ദ്രൻ")
+    if language == "Sinhala":
+        name, prompt = SINHALA[i // 2]
+        return name + suffix, prompt + suffix, "නගරය", "දිස්ත්‍රික්කය", ("හිරු", "සඳ")
     raise ValueError("unknown transfer panel")
 
 

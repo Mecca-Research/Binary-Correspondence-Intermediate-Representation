@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Malayalam
+# Unicode database reference — UC-1a through UC-9 Sinhala
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1647,6 +1647,29 @@ conjunct property is Extend, so they cannot replace the linker.
 The [Malayalam study](tools/slm/UC9_MALAYALAM.md) checks exact
 rational values down to 1/160, digits and source spans.
 
+## 14.18 UC-9 Sinhala
+
+| Additional block | Records |
+|---|---:|
+| Sinhala | 91 |
+| Sinhala Archaic Numbers | 20 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-v1`
+for `g-a5bd0b5916e233e1`. The `Sinh` script filter admits both blocks.
+The 6,287 records occupy 817,986 DER bytes across pages of 4,096
+and 2,191. Lith digits U+0DE6–U+0DEF have decimal values 0–9.
+The archaic numerals U+111E1–U+111F4 encode units, tens, 100 and
+1,000. They have category No and occupy four UTF-8 bytes apiece.
+
+The four canonical vowel mappings include recursive U+0DDD.
+NFC equates `කෝ`, `කෝ` and `කෝ`. The last form retains all three
+original ranges [3, 6), [6, 9) and [9, 12) for the composed sign.
+U+0DCA AL-LAKUNA has combining class 9 and InCB Extend.
+Each of 3,481 ordered letter pairs separated by that sign spans
+one word and two extended graphemes. A joiner may change the
+byte offsets even when display removes it. The [Sinhala study](tools/slm/UC9_SINHALA.md)
+also tests CONTEXTJ, identifiers and literal evidence from two revisions.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1746,5 +1769,8 @@ table pins and category projection replay. Use trusted local inputs.
 | knowledge-epoch | Bind source and ordinary lookups, reject mixed reads before pricing and recheck authority before release |
 | malayalam | Malayalam block, split vowels, chillu letters, conjuncts, fractions, IDNA and training pins |
 | malayalam-notices | Original bytes, virama, chillu N, digits, qualifiers and quoted order |
+| query-program | Compare decisions, weighted prices, executed Q15 rows and dispatch proofs against the frozen request inventory |
+| sinhala | Both Sinhala blocks, recursive vowel signs, virama, digits, archaic numerals, IDNA and training pins |
+| sinhala-notices | Original bytes, vowel length, virama, digits, qualifiers and quoted order |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

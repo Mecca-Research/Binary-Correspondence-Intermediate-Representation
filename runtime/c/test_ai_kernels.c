@@ -956,12 +956,61 @@ static int q4_group_test(void) {
   return 0;
 }
 
+static int query_test(void) {
+  uint8_t program[6] = {1u, 2u, 3u, 4u, 5u, 6u};
+  uint8_t grant[5] = {0u, 1u, 1u, 1u, 1u}, mask[5], marks[5];
+  uint32_t ids[5] = {0u, 1u, 2u, 3u, 4u};
+  int64_t values[5] = {-4, 0, 1, 1, 8};
+  const int16_t vector[1] = {0};
+  const int16_t a[5] = {0, -4, -3, 3, 4};
+  const int16_t b[5] = {0, 1, 4, -4, 2};
+  bcir_ai_query_term terms[2] = {{0u, ids, NULL, 4u, 0}, {5u, ids, values, 5u, 0}};
+  bcir_ai_query_space spaces[2] = {{vector, a, 1u, 5u, 3u}, {vector, b, 1u, 5u, 2u}};
+  uint64_t sums[5];
+  bcir_ai_match local[5], out[5];
+  size_t n = 0u;
+#define QUERY(k, breadth, fusion, capacity) \
+  bcir_ai_query_execute(program, 6u, grant, 5u, terms, 2u, spaces, \
+                        (fusion) ? 2u : 1u, k, breadth, fusion, mask, marks, \
+                        sums, local, out, capacity, &n)
+  CHECK(QUERY(2u, 1u, 0u, 5u) == 0 && n == 2u);
+  CHECK(out[0].index == 2u && out[1].index == 3u && out[1].squared_distance == 9u);
+  CHECK(QUERY(1u, 1u, 1u, 5u) == 0 && n == 1u);
+  CHECK(out[0].index == 1u && out[0].squared_distance == 17u);
+  CHECK(QUERY(1u, 2u, 2u, 5u) == 0 && n == 1u);
+  CHECK(out[0].index == 2u && out[0].squared_distance == 16u);
+  terms[0].kind = 1u;
+  CHECK(QUERY(2u, 1u, 0u, 5u) == 0 && n == 1u && out[0].index == 4u);
+  terms[1].kind = 2u;
+  CHECK(QUERY(2u, 1u, 0u, 5u) == 0 && n == 0u);
+  CHECK(QUERY(2u, 1u, 0u, 4u) != 0 && !n);
+  CHECK(QUERY(2u, SIZE_MAX, 2u, 5u) != 0 && !n);
+  CHECK(QUERY(0u, 1u, 0u, 5u) != 0 && !n);
+  spaces[0].elements = 4u;
+  CHECK(QUERY(1u, 1u, 0u, 5u) != 0 && !n);
+  spaces[0].elements = 5u;
+  values[1] = 2;
+  CHECK(QUERY(1u, 1u, 0u, 5u) != 0 && !n);
+  values[1] = 0;
+  ids[4] = 5u;
+  CHECK(QUERY(1u, 1u, 0u, 5u) != 0 && !n);
+  ids[4] = 4u;
+  grant[0] = 2u;
+  CHECK(QUERY(1u, 1u, 0u, 5u) != 0 && !n);
+  grant[0] = 0u;
+  program[3] = 5u;
+  CHECK(QUERY(1u, 1u, 0u, 5u) != 0 && !n);
+#undef QUERY
+  return 0;
+}
+
 int main(void) {
   CHECK(bcir_ai_abi_version() == BCIR_AI_ABI_VERSION);
   CHECK(quantization_test() == 0);
   CHECK(q8_matrix_test() == 0);
   CHECK(q8_lanes_test() == 0);
   CHECK(q15_test() == 0);
+  CHECK(query_test() == 0);
   CHECK(facts_admit_test() == 0);
   CHECK(q4_group_test() == 0);
   puts("native AI kernels: all gates passed");

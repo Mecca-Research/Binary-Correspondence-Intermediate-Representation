@@ -37,8 +37,8 @@
     {
       "expects": "malayalam",
       "label": "change the Malayalam mark sample",
-      "new": "if script in (\"Taml\", \"Knda\", \"Mlym\") else sample(script, \"Mn\")",
-      "old": "if script in (\"Taml\", \"Knda\") else sample(script, \"Mn\")",
+      "new": "if script in (\"Taml\", \"Knda\", \"Sinh\", \"Mlym\") else sample(script, \"Mn\")",
+      "old": "if script in (\"Taml\", \"Knda\", \"Sinh\") else sample(script, \"Mn\")",
       "path": "training/tools/slm/prealign_data.py"
     }
   ]

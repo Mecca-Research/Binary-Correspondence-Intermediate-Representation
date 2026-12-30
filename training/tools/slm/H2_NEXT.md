@@ -16,9 +16,12 @@ an eleventh, [Bengali](UC9_BENGALI.md) a twelfth, [Gurmukhi](UC9_GURMUKHI.md)
 a thirteenth, [Gujarati](UC9_GUJARATI.md) a fourteenth, [Odia](UC9_ODIA.md)
 a fifteenth, [Tamil](UC9_TAMIL.md) a sixteenth and [Telugu](UC9_TELUGU.md)
 a seventeenth. [Kannada](UC9_KANNADA.md) adds an eighteenth.
-[Malayalam and AIS-1](UC9_MALAYALAM.md) add a nineteenth. Keep the
-reader and these profiles fixed for Sinhala and compare the planned
-lookup to the reference before measuring any speed change.
+[Malayalam and AIS-1](UC9_MALAYALAM.md) add a nineteenth.
+[Sinhala and AIS-2](UC9_SINHALA.md) add a twentieth. Keep the reader,
+the four-way lexical tie and the two district relation controls for
+Thai. Compare every batched and cached lookup against solo execution.
+Record the cache admission calculation and force misses on a changed
+grant, principal or knowledge epoch.
 The [Armenian reader diagnostic](UC9_ARMENIAN_GEORGIAN.md#why-the-reader-abstained)
 isolated two abstentions on one place name. In the next reader study,
 vary overlap between subject and relation independently of relevance.

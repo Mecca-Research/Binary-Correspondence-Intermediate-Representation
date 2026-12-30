@@ -71,12 +71,15 @@ def run(
     telugu=False,
     kannada=False,
     malayalam=False,
+    sinhala=False,
 ):
     torch.set_num_threads(1)
     model = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        if malayalam:
+        if sinhala:
+            language, target, depths = "Sinhala", rp.SINHALA, (3, 4, 8)
+        elif malayalam:
             language, target, depths = "Malayalam", rp.MALAYALAM, (3, 4, 8)
         elif kannada:
             language, target, depths = "Kannada", rp.KANNADA, (3, 4, 8)
@@ -144,6 +147,9 @@ if __name__ == "__main__":
     target.add_argument(
         "--malayalam", action="store_true", help="Measure k=3, 4 and 8 for the Malayalam panel"
     )
+    target.add_argument(
+        "--sinhala", action="store_true", help="Measure k=3, 4 and 8 for the Sinhala panel"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -158,4 +164,5 @@ if __name__ == "__main__":
         telugu=args.telugu,
         kannada=args.kannada,
         malayalam=args.malayalam,
+        sinhala=args.sinhala,
     )

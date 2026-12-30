@@ -46,6 +46,26 @@ _COMPILE_FLAGS = (
 )
 
 
+class _QueryTerm(ctypes.Structure):
+    _fields_ = [
+        ("kind", ctypes.c_uint32),
+        ("ids", ctypes.POINTER(ctypes.c_uint32)),
+        ("values", ctypes.POINTER(ctypes.c_int64)),
+        ("count", ctypes.c_size_t),
+        ("bound", ctypes.c_int64),
+    ]
+
+
+class _QuerySpace(ctypes.Structure):
+    _fields_ = [
+        ("vector", ctypes.POINTER(ctypes.c_int16)),
+        ("codes", ctypes.POINTER(ctypes.c_int16)),
+        ("dimension", ctypes.c_size_t),
+        ("elements", ctypes.c_size_t),
+        ("shard", ctypes.c_size_t),
+    ]
+
+
 class _CMatch(ctypes.Structure):
     _fields_ = [("index", ctypes.c_uint32), ("squared_distance", ctypes.c_uint64)]
 
@@ -824,6 +844,120 @@ class NativeAIKernels:
             (int(matches[index].index), int(matches[index].squared_distance))
             for index in range(count.value)
         )
+
+    def query_q15(self, query, commands: bytes):
+        """Run the decoded dispatch stream. Never pass the Python oracle's selected rows."""
+        u8, u32, i16, i64, u64, size = (
+            ctypes.c_uint8,
+            ctypes.c_uint32,
+            ctypes.c_int16,
+            ctypes.c_int64,
+            ctypes.c_uint64,
+            ctypes.c_size_t,
+        )
+        pointer = ctypes.POINTER
+        run = self._library.bcir_ai_query_execute
+        run.argtypes = [
+            pointer(u8),
+            size,
+            pointer(u8),
+            size,
+            pointer(_QueryTerm),
+            size,
+            pointer(_QuerySpace),
+            size,
+            size,
+            size,
+            u32,
+            pointer(u8),
+            pointer(u8),
+            pointer(u64),
+            pointer(_CMatch),
+            pointer(_CMatch),
+            size,
+            pointer(size),
+        ]
+        run.restype = ctypes.c_int
+        selection = query.selection
+        n = selection.count
+        if (
+            not 1 <= n <= _MAX_ELEMENTS
+            or not 1 <= query.k <= 0xFFFFFFFF
+            or not 1 <= query.breadth <= 0xFFFFFFFF
+        ):
+            raise ValueError("invalid native query size")
+        initial, postings, ranges = selection.resolve()
+        admission = (u8 * n)()
+        for i in initial:
+            if not 0 <= i < n:
+                raise ValueError("invalid native admission")
+            admission[i] = 1
+        terms = []
+        for negative, rows in postings:
+            terms.append(_QueryTerm(int(negative), (u32 * len(rows))(*rows), None, len(rows), 0))
+        for term in ranges:
+            length = len(term.ordered)
+            ids = (u32 * length)(*(row for _, row in term.ordered))
+            values = [x for x, _ in term.ordered]
+            bound = int(term.values[0])
+            if any(not -(1 << 63) <= v < 1 << 63 for v in [*values, bound]):
+                raise ValueError("native range overflow")
+            terms.append(
+                _QueryTerm(
+                    2 + ("lt", "le", "gt", "ge").index(term.op),
+                    ids,
+                    (i64 * length)(*values),
+                    length,
+                    bound,
+                )
+            )
+        spaces = []
+        for s in query.spaces:
+            if (
+                not 1 <= s.dim <= 4096
+                or len(s.vector) != s.dim
+                or len(s.packed) != n * s.dim * 2
+                or not 1 <= s.shard <= 65536
+                or any(not -32767 <= x <= 32767 for x in s.vector)
+            ):
+                raise ValueError("invalid native space")
+            vector = (i16 * s.dim)(*s.vector)
+            # The owner keeps the immutable ingest buffer alive through the call.
+            # Use an aligned copy only on an implementation with unaligned bytes.
+            if type(s.packed) is not bytes:
+                raise ValueError("mutable Q15 codes")
+            codes = ctypes.cast(ctypes.c_char_p(s.packed), pointer(i16))
+            if ctypes.addressof(codes.contents) % ctypes.alignment(i16):
+                codes = (i16 * (n * s.dim)).from_buffer_copy(s.packed)
+            spaces.append(_QuerySpace(vector, codes, s.dim, n * s.dim, s.shard))
+        count = size()
+        out = (_CMatch * n)()
+        marks = (u8 * n)()
+        status = run(
+            (u8 * len(commands)).from_buffer_copy(commands),
+            len(commands),
+            admission,
+            n,
+            (_QueryTerm * len(terms))(*terms),
+            len(terms),
+            (_QuerySpace * len(spaces))(*spaces),
+            len(spaces),
+            query.k,
+            query.breadth,
+            (None, "sum", "cascade").index(query.fusion),
+            (u8 * n)(),
+            marks,
+            (u64 * n)(),
+            (_CMatch * n)(),
+            out,
+            n,
+            ctypes.byref(count),
+        )
+        if status or count.value > n:
+            raise ValueError("native query refused")
+        hits = tuple((out[i].index, out[i].squared_distance) for i in range(count.value))
+        shortlist = tuple(i for i in range(n) if marks[i]) if query.fusion == "cascade" else None
+        return hits, shortlist
 
     def _facts_admit(
         self, offsets: array, ids: array, pattern_count: int, active: bytes, fact_count: int
