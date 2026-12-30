@@ -33,7 +33,8 @@
 > [UC-9 Odia](tools/slm/UC9_ODIA.md) adds 91 scalars and tests 1,444 conjuncts.
 > [UC-9 Tamil](tools/slm/UC9_TAMIL.md) adds 72 scalars and checks 1,369 pulli sequences.
 > [UC-9 Telugu](tools/slm/UC9_TELUGU.md) adds 101 scalars and tests 1,521 conjuncts.
-> Next is **UC-9 Kannada**. Keep all seventeen controls frozen. Rebind verifiers,
+> [UC-9 Kannada](tools/slm/UC9_KANNADA.md) adds 92 scalars and tests 3,364 virama sequences.
+> Next is **UC-9 Malayalam**. Keep all eighteen controls frozen. Rebind verifiers,
 > record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
@@ -1012,9 +1013,14 @@ has 5,966 records. The 144,036-byte manifest records 4,550 of 14,860
 joint cells. DER takes 779,768 bytes. [The study](tools/slm/UC9_TELUGU.md)
 checks split AI, length marks, conjuncts, fraction digits and cited bytes.
 
-**Next is UC-9 Kannada.** Check five vowel decompositions, virama,
-digits, U+0CDC and source spans. The two tables have 2,226 record slots
-and 268,808 bytes left. Continue with the remaining
+**Kannada complete.** The [Kannada profile](UNICODE_LANGREF.md#1416-uc-9-kannada)
+has 6,058 records. The 145,872-byte manifest records 4,621 of 15,163
+joint cells. DER takes 790,210 bytes. [The study](tools/slm/UC9_KANNADA.md)
+checks recursive OO, virama, reordered marks, digits and source ranges.
+
+**Next is UC-9 Malayalam.** Check the three vowel decompositions,
+chillu letters, virama, fractions and cited bytes. The two tables
+have 2,134 record slots and 258,366 bytes left. Continue with the remaining
 Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
 extension of the admitted block list with the full conformance suites, and a
 recorded measurement of `catalog.json`'s size and the joint-statistics cross

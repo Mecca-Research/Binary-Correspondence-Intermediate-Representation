@@ -71,7 +71,10 @@ DER takes 760,108 bytes.
 DER takes 768,134 bytes.
 [Telugu](tools/slm/UC9_TELUGU.md) reaches 5,966 records in 68 parts across
 52 blocks. The 144,036-byte manifest records 4,550 of 14,860 joint cells.
-DER takes 779,768 bytes. Keep all seventeen profiles for Kannada.
+DER takes 779,768 bytes.
+[Kannada](tools/slm/UC9_KANNADA.md) reaches 6,058 records in 69 parts
+across 53 blocks. The 145,872-byte manifest records 4,621 of 15,163
+joint cells. DER takes 790,210 bytes. Keep all eighteen profiles for Malayalam.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

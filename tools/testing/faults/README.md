@@ -61,6 +61,8 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-tamil-notices.json` | `verify_unicode.py --group tamil-notices` | number ten, pulli, O versus OO and digit substitutions |
 | `training-unicode-telugu.json` | `verify_unicode.py --group telugu` | Telugu block ordinal, virama, AI composition, fraction digits and training mark selection |
 | `training-unicode-telugu-notices.json` | `verify_unicode.py --group telugu-notices` | fraction digits, virama, AI versus E and digit substitutions |
+| `training-unicode-kannada.json` | `verify_unicode.py --group kannada` | Kannada block ordinal, virama boundaries, both stages of OO composition and mark sampling |
+| `training-unicode-kannada-notices.json` | `verify_unicode.py --group kannada-notices` | virama, OO versus O, EE versus E and digit substitutions |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |

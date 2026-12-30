@@ -20,7 +20,9 @@ tests 1,225 conjuncts and compares fourteen profiles. [Odia](UC9_ODIA.md) tests
 three two-part vowels and 1,444 conjuncts across fifteen profiles.
 [Tamil](UC9_TAMIL.md) covers four vowel compositions, pulli and the
 Tamil-only mark sample across nine fits. [Telugu](UC9_TELUGU.md) covers
-two-part AI, fraction digits and 1,521 conjuncts. UC-9 Kannada is next.
+two-part AI, fraction digits and 1,521 conjuncts. [Kannada](UC9_KANNADA.md)
+covers recursive OO, 3,364 virama sequences and combined mark sampling.
+UC-9 Malayalam is next.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

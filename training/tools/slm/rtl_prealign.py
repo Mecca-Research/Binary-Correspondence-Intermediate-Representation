@@ -52,6 +52,7 @@ def run(
     odia=False,
     tamil=False,
     telugu=False,
+    kannada=False,
 ):
     out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
@@ -60,7 +61,9 @@ def run(
     with tempfile.TemporaryDirectory() as tmp:
         # Preserve the original 27-run study as the default.
         profiles = PROFILES
-        if telugu:
+        if kannada:
+            profiles = ((rp.KANNADA, "Knda"),)
+        elif telugu:
             profiles = ((rp.TELUGU, "Telu"),)
         elif tamil:
             profiles = ((rp.TAMIL, "Taml"),)
@@ -132,6 +135,7 @@ if __name__ == "__main__":
     target.add_argument("--odia", action="store_true", help="run the nine Odia fits only")
     target.add_argument("--tamil", action="store_true", help="run the nine Tamil fits only")
     target.add_argument("--telugu", action="store_true", help="run the nine Telugu fits only")
+    target.add_argument("--kannada", action="store_true", help="run the nine Kannada fits only")
     args = parser.parse_args()
     run(
         args.out,
@@ -144,4 +148,5 @@ if __name__ == "__main__":
         odia=args.odia,
         tamil=args.tamil,
         telugu=args.telugu,
+        kannada=args.kannada,
     )

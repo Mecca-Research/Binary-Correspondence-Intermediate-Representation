@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Telugu
+# Unicode database reference — UC-1a through UC-9 Kannada
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1595,6 +1595,33 @@ odd powers of four. U+0C7C–U+0C7E represent 1 through 3 for even
 powers. The [Telugu study](tools/slm/UC9_TELUGU.md) checks these
 digits as literal terms alongside canonical search and citations.
 
+## 14.16 UC-9 Kannada
+
+| Additional block | Records |
+|---|---:|
+| Kannada | 92 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-v1`
+for `g-41ba48395f3e7523`. The `kannada` block and the `Knda` script
+filter select the same 92 records in U+0C80–U+0CFF. Unicode 15 added
+U+0CF3 and Unicode 17 added U+0CDC KANNADA ARCHAIC SHRII. The pinned
+catalog retains both on older hosts. The DER tables hold 4,096 and
+1,962 records in a combined 790,210 bytes.
+
+The vowel signs II, EE, AI, O and OO have canonical decompositions.
+U+0CCB OO decomposes to U+0CCA O and U+0CD5 LENGTH MARK. O in turn
+decomposes to U+0CC6 E and U+0CC2 UU. NFC and NFKC compose in reverse
+order. Strict IDNA maps `ಕೋ`, `ಕೋ` and `ಕೋ` to `xn--nsc2i`.
+The normalized sign in the last spelling retains the three original
+byte ranges [3, 6), [6, 9) and [9, 12).
+
+U+0CCD virama has Indic_Conjunct_Break Extend. Each of the 3,364
+ordered letter pairs with intervening virama forms one word and
+two extended grapheme clusters under Unicode 17. The first cluster
+ends after virama. U+0CBC nukta has combining class 7 and precedes
+class 9 virama in canonical order. The [Kannada study](tools/slm/UC9_KANNADA.md)
+also tests digits U+0CE6–U+0CEF, source spans and retrieval.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1689,5 +1716,7 @@ table pins and category projection replay. Use trusted local inputs.
 | tamil-notices | Original byte citations, pulli, O versus OO, native digits and quoted order |
 | telugu | Telugu block, AI composition, virama, fraction digits, collation, IDNA and training pins |
 | telugu-notices | Original byte citations, AI versus E, virama, digits and quoted order |
+| kannada | Kannada block, five vowel compositions, virama, digits, collation, IDNA and training pins |
+| kannada-notices | Original byte citations, OO versus O, virama, digits and quoted order |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

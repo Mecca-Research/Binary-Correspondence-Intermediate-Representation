@@ -74,6 +74,8 @@ from unicode import (
     tamil_notices,
     telugu_checks,
     telugu_notices,
+    kannada_checks,
+    kannada_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -1174,6 +1176,7 @@ def check_differential(
     arabic=False,
     devanagari=False,
     telugu=False,
+    kannada=False,
 ):
     """Compare the host's single-character answers, never use them to fill a record."""
     unicodedata = _host_ucd()
@@ -1260,6 +1263,9 @@ def check_differential(
     if telugu and host < (17, 0):
         # U+0C5C TELUGU ARCHAIC SHRII entered the block in Unicode 17.
         count -= 1
+    if kannada:
+        # U+0CF3 was added in Unicode 15 and U+0CDC in Unicode 17.
+        count -= int(host < (15, 0)) + int(host < (17, 0))
     require(compared == count - int(host < (17, 0)), f"host coverage drift: {compared}")
     require(normalized == decompositions, f"normalization coverage drift: {normalized}")
     require(
@@ -3063,6 +3069,10 @@ CHECKS = {
     "tamil-notices": tamil_notices.check,
     "telugu": partial(telugu_checks.check, differential=check_differential, order=check_uca_order),
     "telugu-notices": telugu_notices.check,
+    "kannada": partial(
+        kannada_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "kannada-notices": kannada_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

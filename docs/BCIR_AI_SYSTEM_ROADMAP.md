@@ -122,7 +122,8 @@ tests vowel composition, nukta and citations across fifteen bindings.
 tests split vowels, pulli and original source spans across sixteen bindings.
 [Telugu](../training/tools/slm/UC9_TELUGU.md)
 tests split AI, conjuncts and source ranges across seventeen bindings.
-Kannada comes next.
+[Kannada](../training/tools/slm/UC9_KANNADA.md) checks recursive OO,
+virama and original byte ranges across eighteen profiles. Malayalam comes next.
 Cross-service epoch binding
 remains open for AIS-1.
 

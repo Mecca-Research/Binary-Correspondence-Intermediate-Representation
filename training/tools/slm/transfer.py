@@ -266,8 +266,25 @@ TELUGU = (
 TELUGU_DIGITS = str.maketrans("0123456789", "౦౧౨౩౪౫౬౭౮౯")
 
 
+# Exercise all five Kannada vowel compositions. OO can be written
+# with one, two or three signs. Keep the actual bytes in each capture.
+KANNADA = (
+    ("ಕೀರ್ತಿ", "ಕೀರ್ತಿ"),
+    ("ಸೇತುವೆ", "ಸೇತುವೆ"),
+    ("ಮೈಸೂರು", "ಮೈಸೂರು"),
+    ("ಕೊಡಗು", "ಕೊಡಗು"),
+    ("ಕೋಲಾರ", "ಕೋಲಾರ"),
+    ("ಕೋಣೆ", "ಕೋಣೆ"),
+    ("ತೋಟ", "ತೋಟ"),
+    ("ಕೋಳಿ", "ಕೋಳಿ"),
+)
+KANNADA_DIGITS = str.maketrans("0123456789", "೦೧೨೩೪೫೬೭೮೯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Kannada":
+        return label.translate(KANNADA_DIGITS)
     if language == "Telugu":
         return label.translate(TELUGU_DIGITS)
     if language == "Tamil":
@@ -345,6 +362,9 @@ def _fields(language, i):
     if language == "Telugu":
         name, prompt = TELUGU[i // 2]
         return name + suffix, prompt + suffix, "నగరం", "జిల్లా", ("సూర్యుడు", "చంద్రుడు")
+    if language == "Kannada":
+        name, prompt = KANNADA[i // 2]
+        return name + suffix, prompt + suffix, "ನಗರ", "ಜಿಲ್ಲೆ", ("ಸೂರ್ಯ", "ಚಂದ್ರ")
     raise ValueError("unknown transfer panel")
 
 

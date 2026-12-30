@@ -293,6 +293,10 @@ if answer.status == "ambiguous":
   `మైత్రి` to `మైత్రి` while citing the captured spelling. Omitting virama,
   changing AI to E or using ASCII digits changes the query. The seven
   fraction digits and the Tuumu sign remain distinct terms.
+  [Kannada notices](kannada_notices.py) match `ಕೋಲಾರ` to `ಕೋಲಾರ`
+  and `ಮೈಸೂರು` to `ಮೈಸೂರು` while citing the captured spelling.
+  Changing OO to O, omitting virama or substituting ASCII digits
+  changes the query.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.
