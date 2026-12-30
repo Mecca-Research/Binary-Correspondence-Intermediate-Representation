@@ -1,0 +1,52 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "knowledge-epoch"
+  ],
+  "faults": [
+    {
+      "expects": "knowledge-epoch",
+      "label": "omit request authority from the receipt",
+      "new": "return None",
+      "old": "return envelope._pin(asdict(request.admission))",
+      "path": "training/tools/unicode/epoch_lookup.py"
+    },
+    {
+      "expects": "knowledge-epoch",
+      "label": "permit reads from a different epoch",
+      "new": "if False:",
+      "old": "if seen != allowed:",
+      "path": "bcir/kbcir/knowledge.py"
+    },
+    {
+      "expects": "knowledge-epoch",
+      "label": "permit publication while a reader is active",
+      "new": "previous != self._epoch",
+      "old": "previous != self._epoch or self._readers",
+      "path": "bcir/kbcir/knowledge.py"
+    },
+    {
+      "expects": "knowledge-epoch",
+      "label": "allow a stale execution after publication",
+      "new": "if False:",
+      "old": "if binding.epoch != self._epoch:",
+      "path": "bcir/kbcir/knowledge.py"
+    },
+    {
+      "expects": "knowledge-epoch",
+      "label": "forget the live registry head",
+      "new": "bytes(32)",
+      "old": "bytes.fromhex(index.authority.registry.current())",
+      "path": "training/tools/unicode/epoch_lookup.py"
+    },
+    {
+      "expects": "knowledge-epoch",
+      "label": "ignore a lookup proof substitution",
+      "new": "return\n        self.binding.verify(\n",
+      "old": "self.binding.verify(\n",
+      "path": "training/tools/unicode/epoch_lookup.py"
+    }
+  ]
+}

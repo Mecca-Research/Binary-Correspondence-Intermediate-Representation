@@ -74,7 +74,10 @@ DER takes 768,134 bytes.
 DER takes 779,768 bytes.
 [Kannada](tools/slm/UC9_KANNADA.md) reaches 6,058 records in 69 parts
 across 53 blocks. The 145,872-byte manifest records 4,621 of 15,163
-joint cells. DER takes 790,210 bytes. Keep all eighteen profiles for Malayalam.
+joint cells. DER takes 790,210 bytes. [Malayalam and AIS-1](tools/slm/UC9_MALAYALAM.md) reach 6,176 records
+in 70 parts across 54 blocks. The manifest takes 147,810 bytes with
+4,692 of 15,468 joint cells occupied. DER takes 804,062 bytes. Keep
+nineteen profiles for the next parity test with Sinhala and AIS-2.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
@@ -187,7 +190,8 @@ sections 3.2 and 11 is the design input; its new providers are not dependencies 
 | UC-8a · implemented | Typed character value ↔ canonical JSONL and DER; BER only on admitted input | Independent cross-decode fixtures; absent/default/null, bounds, truncation, unknown fields and canonical re-emit. Distinguish original wire bytes from semantic equality. |
 | SLM-2 → SLM-5 | Legal request and price → exact two-space merge → replay envelope → frozen projection | Refuse each illegal request before cost; compare whole scan to shards including boundary ties; replay results and prices against the named generation. Synthetic above 65,536 rows until UC-10. |
 | UC-9/10 | Measure real pressure before changing the index | Record manifest open cost, locator limits, joint-statistics size, bytes read per selected row and recall against exact search. Reopen ANN near 50k rows only as a comparison under an explicit error budget. |
-| AIS-1 → AIS-4 | Bind a knowledge epoch, reproduce the plan in K_BCIR, then batch/cache and join | Plan and row parity; cold vs warm, solo vs batch, stale-epoch rejection, join vs nested loop. No learned change to legality. |
+| AIS-1 · implemented | [Detached receipts](tools/unicode/LOOKUP.md#knowledge-epochs) for one snapshot and request authority | Refuse mixed reads before cost. Recheck grants on delivery and verify old receipts without authorizing access. |
+| AIS-2 → AIS-5 | Reproduce the plan in K_BCIR, batch, cache, join and fuse text processing | Check plan and row parity, solo against batch, cold against warm, joins against nested loops and native tokens against the reference. Keep legality independent of learned scores. |
 
 ### Measure the cost of answering the question
 

@@ -59,6 +59,7 @@ def check_arcs():
     if (
         rows != expected
         or arcs.get(5) != "unicode_record.py"
+        or arcs.get(6) != "knowledge_epoch.py"
         or not all(i in arcs for i in range(1, 5))
     ):
         raise ValueError(f"ASN.1 module inventory differs from ABI section 2.3: {expected}")
@@ -175,6 +176,7 @@ def check(groups):
         ("14.14", records.TAMIL_ADDITIONS),
         ("14.15", records.TELUGU_ADDITIONS),
         ("14.16", records.KANNADA_ADDITIONS),
+        ("14.17", records.MALAYALAM_ADDITIONS),
     ):
         table(
             section,

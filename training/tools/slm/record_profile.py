@@ -41,6 +41,7 @@ from bcir.hosted.training.unicode_profiles import (
     TAMIL,
     TELUGU,
     KANNADA,
+    MALAYALAM,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

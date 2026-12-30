@@ -250,6 +250,11 @@ RTL_PINS = {
         "28bf25886ec4cfaf8f239ddf44c57b7e83d946b97268cb3813436c65fe7c4dfe",
         "e1fc6b18835b09e55998cbfe16ff87a5c6b21e193d3cdb627af2b54edcccba83",
     ),
+    "Mlym": Pins(
+        "18aa3bd8864b6e92c737be96bdf7cfff3bd31e02a96b815c7e75d8c802fa5721",
+        "b133e1407b89bdde483a4a288631f645365bd85b30955d813cdbbaf564fa5f1f",
+        "520e7bbfc82f7ea5f55f4fe02f570e092e34e03b6861256247486abd43a93a7a",
+    ),
 }
 
 

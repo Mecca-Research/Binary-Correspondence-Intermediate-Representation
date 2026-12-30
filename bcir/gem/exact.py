@@ -539,6 +539,7 @@ def exact_schedule(
     budget: int = DEFAULT_EXACT_BUDGET,
     hazards: dict[int, dict[int, list[int]]] | None = None,
     resume: SearchState | None = None,
+    knowledge_epoch=None,
 ) -> ExactSchedule:
     """Certify the phase-barriered placement of `durations`: the heuristic's makespan, the
     best makespan found, the strongest valid lower bound and the incumbent's placement.
@@ -556,6 +557,10 @@ def exact_schedule(
     if hazards is None:
         hazards = phase_hazards(module)
     inputs = _inputs_digest(module, durations, domains, knee)
+    if knowledge_epoch is not None:
+        from ..kbcir.knowledge import input_key
+
+        inputs = input_key(inputs, knowledge_epoch, role="schedule search")
     if resume is not None and resume.inputs != inputs:
         raise ValueError(
             "the search state was taken from other inputs (module, durations or target)"
@@ -715,6 +720,7 @@ def certify_schedule(
     requested: str = "TMSAO-2",
     resume: SearchState | None = None,
     workload=None,
+    knowledge_epoch=None,
 ) -> ScheduleCertificate:
     """Certify the canonical placement of a selected plan (`schedule.schedule_plan`): dispatch
     the rail the law names for (`schedule`, the plan's size, `requested`, `budget`), run it
@@ -730,10 +736,18 @@ def certify_schedule(
     durations = durations_from(result)
     decision = dispatch(DispatchRequest("schedule", len(result.steps), requested, budget))
     if decision.rail == "fast":
-        exact = exact_schedule(module, durations, target, budget=0, hazards=hazards)
+        exact = exact_schedule(
+            module, durations, target, budget=0, hazards=hazards, knowledge_epoch=knowledge_epoch
+        )
     else:
         exact = exact_schedule(
-            module, durations, target, budget=decision.budget, hazards=hazards, resume=resume
+            module,
+            durations,
+            target,
+            budget=decision.budget,
+            hazards=hazards,
+            resume=resume,
+            knowledge_epoch=knowledge_epoch,
         )
     scope = scope_for(
         module,
@@ -741,6 +755,7 @@ def certify_schedule(
         theta,
         policy,
         workload=workload,
+        knowledge_epoch=knowledge_epoch,
         budget={"exact_search_expansions": budget},
         objective={"name": "makespan", "artifact": "schedule_plan(mode=eft)"},
     )
@@ -814,7 +829,7 @@ class SelectionCertificate:
 
 
 def certify_selection(
-    module: Module, result, target, theta=None, policy=None, *, workload=None
+    module: Module, result, target, theta=None, policy=None, *, workload=None, knowledge_epoch=None
 ) -> SelectionCertificate:
     """Certify a plan's selection: re-run the exact min-plus path through the dispatch law's
     path rail, hold the plan's score to it, and report the region graph's structural floor.
@@ -848,6 +863,7 @@ def certify_selection(
         theta,
         policy,
         workload=workload,
+        knowledge_epoch=knowledge_epoch,
         objective={"name": "min_plus", "artifact": "realize.optimize"},
         budget={"path_relaxations": record.spent},
     )
@@ -948,6 +964,7 @@ def exact_selection(
     *,
     limit: int = 20_000,
     resume: SelectionSearchState | None = None,
+    knowledge_epoch=None,
 ) -> ExactSelection:
     """Enumerate every candidate assignment of `module` (at most `limit` per call, then stop
     on the budget with the best seen), pricing each through the one-sweep search's own
@@ -977,6 +994,10 @@ def exact_selection(
             separators=(",", ":"),
         ).encode("utf-8")
     ).hexdigest()
+    if knowledge_epoch is not None:
+        from ..kbcir.knowledge import input_key
+
+        inputs = input_key(inputs, knowledge_epoch, role="selection search")
     if resume is not None and resume.inputs != inputs:
         raise ValueError("the selection state was taken from other inputs")
     swept, price = optimize_scheduled(module, h, theta, policy)
@@ -1104,6 +1125,7 @@ def certify_measured(
     measurement: dict | None = None,
     requested: str = "TMSAO-3",
     incumbent=None,
+    knowledge_epoch=None,
 ) -> MeasuredCertificate:
     """Certify the measured-best plan among `policies` for (module, target, workload, Theta)
     from the corpus's evidence: dispatch through the law (the measured rail iff `W` is
@@ -1116,15 +1138,25 @@ def certify_measured(
     from .dispatch import DispatchRecord, DispatchRequest, solve_measured
 
     census = list(policies)
-    program, target_key, workload_digest = scope_key(module, target, workload)
+    program, target_key, workload_digest = scope_key(
+        module, target, workload, knowledge_epoch=knowledge_epoch
+    )
     episode = theta_key(theta)
     rows = corpus.lookup(program, target_key, workload_digest, theta=episode)
     size = sum(len(phase.claims) for phase in module.phases)
     request = DispatchRequest(
-        "selection", size, requested, 1, workload=workload.digest(), evidence=len(rows)
+        "selection", size, requested, 1, workload=workload_digest, evidence=len(rows)
     )
     (policy, result), record = solve_measured(
-        request, corpus, module, target, theta, census, workload=workload, incumbent=incumbent
+        request,
+        corpus,
+        module,
+        target,
+        theta,
+        census,
+        workload=workload,
+        incumbent=incumbent,
+        knowledge_epoch=knowledge_epoch,
     )
     plan = assignment_digest(result)
     live = [row for row in rows if row.policy == policy.name and row.plan == plan]
@@ -1155,7 +1187,10 @@ def certify_measured(
     else:
         median, interval = 0, (0, 0, 0, 0)
     tenancy = live[0].tenancy if live else "unattested"
-    silicon = bool(live) and all(row.silicon for row in live) and corpus.physical_targets() >= 2
+    physical = corpus.physical_targets(
+        workload=workload_digest if knowledge_epoch is not None else None
+    )
+    silicon = bool(live) and all(row.silicon for row in live) and physical >= 2
     if measurement is None:
         repeats = sorted(len(row.samples) for row in rows) or [0]
         measurement = {
@@ -1170,6 +1205,7 @@ def certify_measured(
         theta,
         policy,
         workload=workload,
+        knowledge_epoch=knowledge_epoch,
         measurement=measurement,
         objective={"name": "wall_ns", "artifact": "measured corpus"},
         budget={"samples": record.spent},
@@ -1194,7 +1230,7 @@ def certify_measured(
         len(corpus.episodes(program, target_key, workload_digest)),
         len(walls),
         tenancy,
-        corpus.physical_targets(),
+        physical,
         corpus.head,
         DispatchRecord(
             record.decision, record.stop_reason, record.spent, record.bound_source, klass

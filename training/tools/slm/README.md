@@ -22,7 +22,9 @@ three two-part vowels and 1,444 conjuncts across fifteen profiles.
 Tamil-only mark sample across nine fits. [Telugu](UC9_TELUGU.md) covers
 two-part AI, fraction digits and 1,521 conjuncts. [Kannada](UC9_KANNADA.md)
 covers recursive OO, 3,364 virama sequences and combined mark sampling.
-UC-9 Malayalam is next.
+[Malayalam and AIS-1](UC9_MALAYALAM.md) bind the original lookup
+bytes, proposals, release decisions, stages and checkpoints to knowledge
+epochs. Next compare execution plans and rows for Sinhala and AIS-2.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

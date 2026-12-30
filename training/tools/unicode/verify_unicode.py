@@ -55,6 +55,7 @@ from unicode import (
     cyrillic_checks,
     cyrillic_notices,
     document_checks,
+    epoch_checks,
     envelope_checks,
     fusion_checks,
     greek_checks,
@@ -76,6 +77,8 @@ from unicode import (
     telugu_notices,
     kannada_checks,
     kannada_notices,
+    malayalam_checks,
+    malayalam_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -3073,6 +3076,11 @@ CHECKS = {
         kannada_checks.check, differential=check_differential, order=check_uca_order
     ),
     "kannada-notices": kannada_notices.check,
+    "knowledge-epoch": epoch_checks.check,
+    "malayalam": partial(
+        malayalam_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "malayalam-notices": malayalam_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }
