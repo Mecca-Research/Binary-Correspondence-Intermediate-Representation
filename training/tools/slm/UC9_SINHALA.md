@@ -117,8 +117,11 @@ include repeated profiles.
 
 ## Executable lookup
 
-The [parity gate](../unicode/query_checks.py) first reconstructs the
-original 2,215 chunks and their lexical-hash-v1 vectors. For each of
+The [parity gate](../unicode/query_checks.py) reconstructs all 2,215
+chunks and their lexical-hash-v1 vectors. The updated [cost guide](../../llvm/22-bcir-approach/02-what-k-bcir-prices.md)
+changes the corpus fingerprint. Rebuilding the baseline changed only
+that fingerprint. All stored decisions and group counts are unchanged.
+The 49 knowledge epochs bind the updated baseline digest. For each of
 29 public requests it evaluates three availability sets, two column
 storage states and four objectives. The pinned baseline records
 selection decisions without a query vector. For the row comparison
@@ -133,7 +136,10 @@ and protected cascades, empty grants and sums on either side of the
 order. The comparison includes refusal rules, all twelve cost axes,
 eligibility, the winner and ranked handles. The packed path also checks
 actual shard scans and realized costs against the reference. A grant
-expiring after C scoring blocks the late fetch.
+expiring after C scoring blocks the late fetch. A separate check requests
+2,048 results from a 2,048-row shard with zero, one and 1,024 eligible
+rows. The C kernel checks the eligible population for wide requests.
+An over-limit dense request still fails.
 
 The [planner](../../../bcir/kbcir/query.py) prices legal alternatives.
 [GEM+](../../../bcir/gem/query.py) selects, schedules and hydrates

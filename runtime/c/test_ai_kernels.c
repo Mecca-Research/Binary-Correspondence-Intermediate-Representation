@@ -956,6 +956,34 @@ static int q4_group_test(void) {
   return 0;
 }
 
+static int sparse_query_test(void) {
+  enum { rows = 2 * BCIR_AI_MAX_TOP_K };
+  const uint8_t program[6] = {1u, 2u, 3u, 4u, 5u, 6u};
+  const int16_t vector[1] = {0};
+  static int16_t codes[rows];
+  static uint8_t admission[rows], mask[rows], marks[rows];
+  static uint64_t sums[rows];
+  static bcir_ai_match local[rows], out[rows];
+  const bcir_ai_query_space space = {vector, codes, 1u, rows, rows};
+  size_t n = 0u;
+#define WIDE_QUERY() \
+  bcir_ai_query_execute(program, 6u, admission, rows, NULL, 0u, &space, 1u, \
+                        rows, 1u, 0u, mask, marks, sums, local, out, rows, &n)
+  memset(admission, 0, sizeof admission);
+  CHECK(WIDE_QUERY() == BCIR_AI_OK && n == 0u);
+  admission[rows - 1u] = 1u;
+  codes[rows - 1u] = -3;
+  CHECK(WIDE_QUERY() == BCIR_AI_OK && n == 1u);
+  CHECK(out[0].index == rows - 1u && out[0].squared_distance == 9u);
+  memset(admission, 1, BCIR_AI_MAX_TOP_K - 1u);
+  CHECK(WIDE_QUERY() == BCIR_AI_OK && n == BCIR_AI_MAX_TOP_K);
+  CHECK(out[n - 1u].index == rows - 1u);
+  admission[BCIR_AI_MAX_TOP_K - 1u] = 1u;
+  CHECK(WIDE_QUERY() == BCIR_AI_INVALID_ARGUMENT && n == 0u);
+#undef WIDE_QUERY
+  return 0;
+}
+
 static int query_test(void) {
   uint8_t program[6] = {1u, 2u, 3u, 4u, 5u, 6u};
   uint8_t grant[5] = {0u, 1u, 1u, 1u, 1u}, mask[5], marks[5];
@@ -1011,6 +1039,7 @@ int main(void) {
   CHECK(q8_lanes_test() == 0);
   CHECK(q15_test() == 0);
   CHECK(query_test() == 0);
+  CHECK(sparse_query_test() == 0);
   CHECK(facts_admit_test() == 0);
   CHECK(q4_group_test() == 0);
   puts("native AI kernels: all gates passed");

@@ -71,6 +71,26 @@ def _chunks(directory, stored, programs):
     return records
 
 
+def _sparse_shards():
+    """A wide global request can be legal after filtering each physical shard."""
+    n = 2 * ir.MAX_K
+    index, req = lookup_examples.example(n, 1, n)
+    q, _ = bridge.operands(index, replace(req, k=n))
+    host = ir.Host(frozenset({"native"}), True)
+    units = asdict(l.plan.DEFAULT_MODEL)
+    kernels = l.native.load_kernels()
+    for rows in ((), (1,), tuple(range(0, n, 2))):
+        filtered = replace(q, selection=ir.Selection(n, rows), protected=True)
+        args = filtered, host, "EXACTNESS", units
+        decision, program = gem.prepare(*args)
+        require(decision.winner.backend == "native", "sparse shard refused")
+        expected = gem.execute(*args, program)
+        require(len(expected) == len(rows), "sparse shard truncated")
+        require(gem.execute(*args, program, native=kernels) == expected, "sparse shard drift")
+    refused = ir.plan(q, host, "EXACTNESS", units)
+    require(refused.winner is None, "oversized dense shard accepted")
+
+
 def _negative(directory):
     index, req, _ = lookup_examples.protected(directory)
     other = replace(req, generation="b" * 64)
@@ -125,6 +145,7 @@ def audit(directory, programs=None):
                 objective=objective,
                 programs=programs,
             )
+    _sparse_shards()
     _negative(directory / "negatives")
     chunks = _chunks(directory / "real", stored, programs)
     require((len(chunks), len(lookup)) == (696, 288), "query census drift")

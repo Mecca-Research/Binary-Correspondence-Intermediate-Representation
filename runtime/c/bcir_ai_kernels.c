@@ -1418,6 +1418,16 @@ static int query_rank(const bcir_ai_query_space *s, size_t rows,
     if (span > s->shard) span = s->shard;
     if (sums && span > BCIR_AI_MAX_TOP_K) span = BCIR_AI_MAX_TOP_K;
     take = sums || span < limit ? span : limit;
+    /* A wide request can fit after masking. Count only on the oversized
+     * path and let the kernel reject a genuinely over-limit population. */
+    if (take > BCIR_AI_MAX_TOP_K) {
+      take = 0u;
+      for (i = 0u; i < span; ++i) take += mask[start + i];
+      if (!take) {
+        start += span;
+        continue;
+      }
+    }
     if (bcir_ai_q15_topk(s->vector, s->codes + start * s->dimension, mask + start,
                          span, s->dimension, take, local, span, &got) != BCIR_AI_OK)
       return BCIR_AI_INVALID_ARGUMENT;

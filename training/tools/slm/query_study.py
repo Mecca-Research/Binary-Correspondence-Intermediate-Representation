@@ -140,7 +140,9 @@ def main():
         serving=records,
     )
     args.out.write_text(
-        json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
+        json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
     if args.timings:
         transfer.save(args.timings, timings)
