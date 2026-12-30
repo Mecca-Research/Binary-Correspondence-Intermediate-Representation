@@ -79,6 +79,9 @@ from unicode import (
     kannada_notices,
     malayalam_checks,
     malayalam_notices,
+    query_checks,
+    sinhala_checks,
+    sinhala_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -3081,6 +3084,11 @@ CHECKS = {
         malayalam_checks.check, differential=check_differential, order=check_uca_order
     ),
     "malayalam-notices": malayalam_notices.check,
+    "query-program": query_checks.check,
+    "sinhala": partial(
+        sinhala_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "sinhala-notices": sinhala_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

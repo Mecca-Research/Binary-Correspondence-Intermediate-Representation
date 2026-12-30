@@ -198,8 +198,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Telugu | complete | [101 assigned characters](../training/UNICODE_LANGREF.md#1415-uc-9-telugu) bring the catalog to 5,966. [Seventeen profiles and nine fits](../training/tools/slm/UC9_TELUGU.md) cover AI composition, length marks, 1,521 conjuncts, fraction digits and citations. |
 | UC-9 Kannada | complete | [92 assigned characters](../training/UNICODE_LANGREF.md#1416-uc-9-kannada) bring the catalog to 6,058. [Eighteen profiles and nine fits](../training/tools/slm/UC9_KANNADA.md) cover recursive OO, virama, pooling of spacing and nonspacing marks and citations. |
 | UC-9 Malayalam + AIS-1 | complete | [118 characters](../training/UNICODE_LANGREF.md#1417-uc-9-malayalam) bring the catalog to 6,176. [Bind the epoch](../training/tools/slm/UC9_MALAYALAM.md) in `ExecutionScopeV1.G`. Reject mixed snapshots, retain original DER and recheck access at release. |
-| UC-9 Sinhala + AIS-2 | next | Compare the K_BCIR, GEM+ and StreamPack lookup and its C twin with the reference planner on every baseline request, candidate, price and returned row. Test small plans with the exact solvers. |
-| UC-9 Thai + AIS-3 | queued | Compare each batched query to its solo result. Reproduce cache admission cost and reject reuse across epochs, principals or eligibility changes. |
+| UC-9 Sinhala + AIS-2 | complete | [111 characters](../training/UNICODE_LANGREF.md#1418-uc-9-sinhala) bring the catalog to 6,287. [StreamPack parity](../training/tools/slm/UC9_SINHALA.md) covers 984 decisions, 6,720 candidates and 2,560 serving lookups over twenty profiles. |
+| UC-9 Thai + AIS-3 | next | Compare each batched query to its solo result. Reproduce cache admission cost and reject reuse across epochs, principals or eligibility changes. |
 | UC-9 Lao + AIS-4 | queued | Compare indexed equi-joins and predicted sizes to nested loops including duplicate and absent keys. Reject incompatible types and generations. |
 | UC-9 Tibetan + AIS-5 | queued | Compare fused normalization, segmentation and tokenization byte for byte with conformance and corpus oracles. Fuzz the native boundary under ASan and UBSan. |
 | UC-9 Hangul | queued | Qualify a larger bounded layout, read earlier DER unchanged, then check algorithmic decomposition, composition, jamo, syllable boundaries and retrieval. |
@@ -218,15 +218,18 @@ trials follow Hangul and retain the driver roadmap's prerequisites.
 
 ## 4. Model selection and the next handoff
 
-**Next build — AIS-2 and UC-9 Sinhala.** Preserve the [nineteen profiles](../training/tools/slm/UC9_MALAYALAM.md),
+**Next build — AIS-3 and UC-9 Thai.** Preserve the [twenty profiles](../training/tools/slm/UC9_SINHALA.md),
 their original evidence, the frozen reader and the training splits.
 Rebind each new generation, projection and scalar profile. For every
 paired step run the new script and all earlier profiles. Compare
 rankings including ties, raw proposals, releases, abstentions, exact
 source spans, changed revisions and access denials. Check plan and row
-parity before pricing any performance change. Keep the Malayalam
-four-way ties and the district relation errors as regressions.
-The two DER pages leave 2,016 record slots and 244,514 bytes.
+parity before pricing any performance change. Use the Malayalam and Sinhala
+four-way lexical ties and the district relation errors as regressions.
+Require each batch member and cache hit to match its solo execution.
+Recompute expected-cost admission from recorded inputs and reject hits
+after any change in authority or epoch.
+The two DER pages leave 1,905 record slots and 230,590 bytes.
 
 After Hangul, separate whole-system measurements from kernel timings.
 Record host features, dispatch, compiler, precision, thread count,
@@ -269,7 +272,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-all eighteen UC-9 generations fixed for Sinhala comparisons. Driver work
+all nineteen UC-9 generations fixed for Thai comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke

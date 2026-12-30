@@ -164,6 +164,14 @@ MALAYALAM = Repertoire(
     6176,
 )
 
+SINHALA = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-v1",
+    "a5bd0b5916e233e13f9f3a8ab9279eb357a8b4f52082c7910af113c3ca5234db",
+    "7403703d5235ad6f0082cab76296c889886e19e7b1e31d4ea29b90f982b0b2ed",
+    "ea41a6c3a7e256cd1846255af41534c606027d6aa9b26ecf14fc10603fc805f0",
+    6287,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -184,6 +192,7 @@ REPERTOIRES = (
     TELUGU,
     KANNADA,
     MALAYALAM,
+    SINHALA,
 )
 
 

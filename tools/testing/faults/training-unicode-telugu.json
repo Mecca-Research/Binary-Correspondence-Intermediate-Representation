@@ -37,8 +37,8 @@
     {
       "expects": "telugu",
       "label": "extend the combined mark sample to Telugu",
-      "new": "script in (\"Taml\", \"Knda\", \"Telu\")",
-      "old": "script in (\"Taml\", \"Knda\")",
+      "new": "script in (\"Taml\", \"Knda\", \"Sinh\", \"Telu\")",
+      "old": "script in (\"Taml\", \"Knda\", \"Sinh\")",
       "path": "training/tools/slm/prealign_data.py"
     }
   ]

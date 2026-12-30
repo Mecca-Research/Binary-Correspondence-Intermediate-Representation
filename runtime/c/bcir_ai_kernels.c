@@ -1371,6 +1371,162 @@ int bcir_ai_q15_topk(const int16_t *query, const int16_t *patterns,
   return BCIR_AI_OK;
 }
 
+/* AIS-2. The ordered rows are late handles. Authorization to dereference
+ * them is checked by the owner after this call, even on an empty result. */
+static void query_filter(const bcir_ai_query_term *t, uint8_t *mask,
+                         uint8_t *marks, size_t rows) {
+  size_t lo = 0u, hi = t->count, first = 0u, end = hi, i;
+  if (t->kind >= 2u) {
+    /* Strictly-less and greater-or-equal share the lower bound. */
+    while (lo < hi) {
+      size_t mid = lo + (hi - lo) / 2u;
+      if (t->values[mid] < t->bound ||
+          ((t->kind == 3u || t->kind == 4u) && t->values[mid] == t->bound))
+        lo = mid + 1u;
+      else
+        hi = mid;
+    }
+    if (t->kind < 4u) end = lo;
+    else first = lo;
+  }
+  memset(marks, t->kind == 1u, rows);
+  for (i = first; i < end; ++i) marks[t->ids[i]] = (uint8_t)(t->kind != 1u);
+  for (i = 0u; i < rows; ++i) mask[i] &= marks[i];
+}
+
+static void query_merge(bcir_ai_match candidate, bcir_ai_match *out,
+                        size_t limit, size_t *count) {
+  size_t pos = *count;
+  if (pos < limit) ++*count;
+  else if (!match_less(&candidate, &out[--pos])) return;
+  while (pos && match_less(&candidate, &out[pos - 1u])) {
+    out[pos] = out[pos - 1u];
+    --pos;
+  }
+  out[pos] = candidate;
+}
+
+/* Sum needs all eligible distances, including rows beyond local top-k.
+ * Split long shards into kernel-sized calls when collecting all scores. */
+static int query_rank(const bcir_ai_query_space *s, size_t rows,
+                      const uint8_t *mask, size_t limit, uint64_t *sums,
+                      bcir_ai_match *local, bcir_ai_match *out, size_t *count) {
+  size_t start = 0u;
+  *count = 0u;
+  while (start < rows) {
+    size_t span = rows - start, take, got = 0u, i;
+    if (span > s->shard) span = s->shard;
+    if (sums && span > BCIR_AI_MAX_TOP_K) span = BCIR_AI_MAX_TOP_K;
+    take = sums || span < limit ? span : limit;
+    /* A wide request can fit after masking. Count only on the oversized
+     * path and let the kernel reject a genuinely over-limit population. */
+    if (take > BCIR_AI_MAX_TOP_K) {
+      take = 0u;
+      for (i = 0u; i < span; ++i) take += mask[start + i];
+      if (!take) {
+        start += span;
+        continue;
+      }
+    }
+    if (bcir_ai_q15_topk(s->vector, s->codes + start * s->dimension, mask + start,
+                         span, s->dimension, take, local, span, &got) != BCIR_AI_OK)
+      return BCIR_AI_INVALID_ARGUMENT;
+    for (i = 0u; i < got; ++i) {
+      bcir_ai_match hit = local[i];
+      hit.index += (uint32_t)start;
+      if (sums) sums[hit.index] += hit.squared_distance;
+      else query_merge(hit, out, limit, count);
+    }
+    start += span;
+  }
+  return BCIR_AI_OK;
+}
+
+int bcir_ai_query_execute(
+    const uint8_t *commands, size_t command_count,
+    const uint8_t *admission, size_t rows,
+    const bcir_ai_query_term *terms, size_t term_count,
+    const bcir_ai_query_space *spaces, size_t space_count,
+    size_t k, size_t breadth, uint32_t fusion,
+    uint8_t *mask, uint8_t *marks, uint64_t *sums, bcir_ai_match *local,
+    bcir_ai_match *out, size_t capacity, size_t *count) {
+  size_t i, j, pc, found = 0u;
+  if (!count) return BCIR_AI_INVALID_ARGUMENT;
+  *count = 0u;
+  if (!commands || command_count != 6u || !admission || !rows ||
+      rows > BCIR_AI_MAX_ELEMENTS || !spaces || fusion > 2u ||
+      space_count != (fusion ? 2u : 1u) || !k || !breadth ||
+      (fusion != 2u && breadth != 1u) ||
+      (fusion == 2u && k > BCIR_AI_MAX_TOP_K / breadth) ||
+      (term_count && !terms) || term_count > BCIR_AI_MAX_FACTS ||
+      !mask || !marks || !sums || !local || !out || capacity < rows)
+    return BCIR_AI_INVALID_ARGUMENT;
+  for (i = 0u; i < command_count; ++i)
+    if (commands[i] != i + 1u) return BCIR_AI_INVALID_ARGUMENT;
+  for (i = 0u; i < space_count; ++i) {
+    const bcir_ai_query_space *s = spaces + i;
+    if (!s->vector || !s->codes || !s->dimension || s->dimension > BCIR_AI_MAX_DIMENSION ||
+        !s->shard || s->shard > BCIR_AI_MAX_PATTERNS ||
+        rows > SIZE_MAX / sizeof(int16_t) / s->dimension ||
+        s->elements != rows * s->dimension)
+      return BCIR_AI_INVALID_ARGUMENT;
+  }
+  for (i = 0u; i < rows; ++i)
+    if (admission[i] > 1u) return BCIR_AI_INVALID_ARGUMENT;
+  for (j = 0u; j < term_count; ++j) {
+    const bcir_ai_query_term *t = terms + j;
+    if (t->kind > 5u || t->count > rows || (t->count && !t->ids) ||
+        (t->kind >= 2u && t->count && !t->values))
+      return BCIR_AI_INVALID_ARGUMENT;
+    for (i = 0u; i < t->count; ++i)
+      if (t->ids[i] >= rows ||
+          (i && t->kind >= 2u && t->values[i] < t->values[i - 1u]))
+        return BCIR_AI_INVALID_ARGUMENT;
+  }
+  for (pc = 0u; pc < command_count; ++pc) {
+    switch (commands[pc]) {
+    case 1u:
+      memcpy(mask, admission, rows);
+      if (fusion == 1u) memset(sums, 0, rows * sizeof(*sums));
+      break;
+    case 2u:
+    case 3u:
+      for (j = 0u; j < term_count; ++j)
+        if ((terms[j].kind < 2u) == (commands[pc] == 2u))
+          query_filter(terms + j, mask, marks, rows);
+      break;
+    case 4u:
+      if (query_rank(spaces, rows, mask, k * breadth, fusion == 1u ? sums : NULL,
+                     local, out, &found)) return BCIR_AI_INVALID_ARGUMENT;
+      break;
+    case 5u:
+      if (fusion == 2u) {
+        memset(marks, 0, rows);
+        for (i = 0u; i < found; ++i) marks[out[i].index] = 1u;
+        if (query_rank(spaces + 1, rows, marks, k, NULL, local, out, &found))
+          return BCIR_AI_INVALID_ARGUMENT;
+      } else if (fusion == 1u) {
+        if (query_rank(spaces + 1, rows, mask, k, sums, local, out, &found))
+          return BCIR_AI_INVALID_ARGUMENT;
+        for (i = 0u; i < rows; ++i) {
+          bcir_ai_match hit;
+          if (!mask[i]) continue;
+          hit.index = (uint32_t)i;
+          hit.squared_distance = sums[i];
+          query_merge(hit, out, k, &found);
+        }
+      }
+      break;
+    case 6u:
+      for (i = 0u; i < found; ++i)
+        if (!mask[out[i].index]) return BCIR_AI_INVALID_ARGUMENT;
+      *count = found;
+      return BCIR_AI_OK;
+    }
+  }
+  return BCIR_AI_INVALID_ARGUMENT;
+}
+
 int bcir_ai_facts_admit(const uint32_t *required_offsets, const uint32_t *required_ids,
                         size_t required_count, size_t pattern_count, const uint8_t *active,
                         size_t fact_count, uint8_t *eligible) {

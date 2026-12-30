@@ -1,4 +1,4 @@
-"""AIS-1 evidence for the UC-9 Malayalam study. Run with training/tools on PYTHONPATH.
+"""AIS-1 evidence for the UC-9 Malayalam and Sinhala studies. Run with training/tools on PYTHONPATH.
 
 Replay the four serving modes, not the synthetic adversarial controls.
 Keep the original DER bytes and separate proposal evidence from release.
@@ -22,8 +22,6 @@ from slm import greek_transfer as gt, record_profile as rp, transfer as t
 from unicode import epoch_lookup as el, generation, offline_rag as rag
 from unicode.lookup_checks import require
 
-PROFILES = rp.REPERTOIRES[: rp.REPERTOIRES.index(rp.MALAYALAM) + 1]
-
 
 def _json(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii")
@@ -45,22 +43,23 @@ def _seal(binding, kind, raw, admission=None):
     return proof.hex()
 
 
-def training(root, fits, out, baseline, tokenizer):
+def training(root, fits, out, baseline, tokenizer, spec=rp.MALAYALAM):
     """Bind the stage records and exact checkpoint file for each independent fit."""
-    snap = generation.publish(root, profile=rp.MALAYALAM.profile)
-    require(snap.digest == rp.MALAYALAM.generation, "training generation")
+    script = "Sinh" if spec == rp.SINHALA else "Mlym"
+    snap = generation.publish(root, profile=spec.profile)
+    require(snap.digest == spec.generation, "training generation")
     ref = el.catalog_ref(snap)
     for seed in (101, 202, 303):
         for arm in ("off", "shuffled", "true"):
             key = f"{seed}-{arm}-direct"
-            stages = gt.read(fits / "Mlym" / (key + ".json"))["ledger"]["records"]
+            stages = gt.read(fits / script / (key + ".json"))["ledger"]["records"]
             require(
                 [s["stage"] for s in stages] == ["data", "tokenizer", "prealign"]
                 and stages[0]["output_sha256"] == snap.digest
                 and stages[1]["output_sha256"] == tokenizer.hex(),
                 "training stages",
             )
-            raw = (fits / "Mlym" / (key + ".safetensors")).read_bytes()
+            raw = (fits / script / (key + ".safetensors")).read_bytes()
             epoch = KnowledgeEpoch(
                 ref.generation, (ref,), (), tokenizer, baseline, checkpoint=digest(raw)
             )
@@ -139,16 +138,16 @@ def _serve(run, model, reader, row, admission, stream, samples):
     )
 
 
-def serving(root, model, spec, table, out, baseline, tokenizer, timings):
+def serving(root, model, spec, table, out, baseline, tokenizer, timings, language="Malayalam"):
     reg = sources.Registry(root)
-    panel = gt.read(table / "Malayalam-cases.json")
+    panel = gt.read(table / f"{language}-cases.json")
     previous = prior = None
     for revision in (0, 1):
         at = revision + 1
-        caps, queries = t.fixture("Malayalam", revision)
+        caps, queries = t.fixture(language, revision)
         for cap in caps:
             require(
-                cap.raw == (table / f"Malayalam-{revision}-{cap.source}.tsv").read_bytes(),
+                cap.raw == (table / f"{language}-{revision}-{cap.source}.tsv").read_bytes(),
                 "source capture",
             )
         pub = t.ingest(reg, caps, at, spec.generation, first=revision == 0)
@@ -203,7 +202,11 @@ def main():
     parser.add_argument(
         "--timings", type=Path, help="also time paired legacy and bound requests in a separate file"
     )
+    parser.add_argument("--sinhala", action="store_true")
     args = parser.parse_args()
+    target = rp.SINHALA if args.sinhala else rp.MALAYALAM
+    language = "Sinhala" if args.sinhala else "Malayalam"
+    profiles = rp.REPERTOIRES[: rp.REPERTOIRES.index(target) + 1]
     timings = {} if args.timings else None
     torch.set_num_threads(1)
     model = gt.verified_reader(args.studies / "bcir-offline-rag-slm67")
@@ -213,7 +216,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        for spec in PROFILES:
+        for spec in profiles:
             table = args.results / spec.profile / "transfer"
             tokenizer = digest((table / "scalar.json").read_bytes())
             record = report[spec.profile]
@@ -222,12 +225,22 @@ def main():
                 and record["record_features"]["tokenizer"] == tokenizer.hex(),
                 "wrong transfer inputs",
             )
-            serving(root / spec.profile, model, spec, table, args.out, baseline, tokenizer, timings)
+            serving(
+                root / spec.profile,
+                model,
+                spec,
+                table,
+                args.out,
+                baseline,
+                tokenizer,
+                timings,
+                language,
+            )
             print("Bound", spec.profile, flush=True)
-        training(root / "train", args.fits, args.out, baseline, tokenizer)
+        training(root / "train", args.fits, args.out, baseline, tokenizer, target)
     if args.timings:
         t.save(args.timings, timings)
-    print(f"Verified two revisions for {len(PROFILES)} profiles and nine training ledgers")
+    print(f"Verified two revisions for {len(profiles)} profiles and nine training ledgers")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "sinhala-notices"
+  ],
+  "faults": [
+    {
+      "expects": "sinhala-notices",
+      "label": "drop Sinhala virama",
+      "new": "yield word.replace(\"\u0dca\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "sinhala-notices",
+      "label": "collapse OO into short O",
+      "new": "yield word.replace(\"\u0ddd\", \"\u0ddc\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "sinhala-notices",
+      "label": "fold away a distinct Sinhala vowel",
+      "new": "yield word.replace(\"\u0dde\", \"\u0dda\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "sinhala-notices",
+      "label": "convert Lith digits to ASCII room numbers",
+      "new": "yield word.replace(\"\u0de7\", \"1\").replace(\"\u0de8\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "sinhala-notices",
+      "label": "erase Kunddaliya from original words",
+      "new": "yield word.replace(\"\u0df4\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

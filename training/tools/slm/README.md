@@ -24,7 +24,9 @@ two-part AI, fraction digits and 1,521 conjuncts. [Kannada](UC9_KANNADA.md)
 covers recursive OO, 3,364 virama sequences and combined mark sampling.
 [Malayalam and AIS-1](UC9_MALAYALAM.md) bind the original lookup
 bytes, proposals, release decisions, stages and checkpoints to knowledge
-epochs. Next compare execution plans and rows for Sinhala and AIS-2.
+epochs. [Sinhala and AIS-2](UC9_SINHALA.md) reproduce the lookup frontier
+and compare reference, Python StreamPack and C results on twenty
+profiles. Thai and AIS-3 will compare solo, batched and cached execution.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

@@ -27,7 +27,9 @@
 > marks in digest order. The nine fits use eight training marks and
 > two held-out marks. [Malayalam](tools/slm/UC9_MALAYALAM.md) uses
 > the original Mn sample and binds nine checkpoints and their stages
-> to AIS-1 epochs. Keep all nineteen profiles and the reader fixed for Sinhala.
+> to AIS-1 epochs. [Sinhala](tools/slm/UC9_SINHALA.md) pools six Mn and
+> fifteen Mc marks, checks nine fits and reruns the reader on the
+> planned Q15 results. Keep all twenty profiles and the reader fixed for Thai.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI
