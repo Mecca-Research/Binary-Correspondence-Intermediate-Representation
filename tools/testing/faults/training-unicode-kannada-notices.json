@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "kannada-notices"
+  ],
+  "faults": [
+    {
+      "expects": "kannada-notices",
+      "label": "remove Kannada virama",
+      "new": "yield word.replace(\"\u0ccd\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "kannada-notices",
+      "label": "equate Kannada OO and O",
+      "new": "yield word.replace(\"\u0ccb\", \"\u0cca\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "kannada-notices",
+      "label": "equate Kannada EE and E",
+      "new": "yield word.replace(\"\u0cc7\", \"\u0cc6\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "kannada-notices",
+      "label": "collapse Kannada and ASCII digits",
+      "new": "yield word.replace(\"\u0ce7\", \"1\").replace(\"\u0ce8\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

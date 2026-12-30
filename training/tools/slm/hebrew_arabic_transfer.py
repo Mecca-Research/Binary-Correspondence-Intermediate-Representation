@@ -22,6 +22,7 @@ from unicode import (
     odia_notices,
     tamil_notices,
     telugu_notices,
+    kannada_notices,
     syriac_notices,
     thaana_notices,
 )
@@ -38,6 +39,7 @@ GURMUKHI_MANIFEST = "e54d45eee21f9a390b9456906c1b14c82529162a651f210621fc506327f
 GUJARATI_MANIFEST = "de0989010e757de236e0b3d4e943feeb3a4287af3b900bb93ea9e76157d35277"
 ODIA_MANIFEST = "0307998793908a553403b93ff0419d29e98236b7506a3a86e3b1abbdee53b2d6"
 TAMIL_MANIFEST = "2cbf404fb69fb5f674bd73a31b88dde3c9f568757e4cc548fd7e0cfd73156a58"
+TELUGU_MANIFEST = "82646717ec5a7c5d61346809c1f98bcba29b8c09ba5acb6f3254119e113be6c2"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -83,6 +85,7 @@ def run(
     odia=False,
     tamil=False,
     telugu=False,
+    kannada=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -96,12 +99,25 @@ def run(
         (rp.ODIA, "Odia", "Orya", odia_notices.PANELS),
         (rp.TAMIL, "Tamil", "Taml", tamil_notices.PANELS),
         (rp.TELUGU, "Telugu", "Telu", telugu_notices.PANELS),
+        (rp.KANNADA, "Kannada", "Knda", kannada_notices.PANELS),
     )
     count = max(
         (
             i
             for i, enabled in enumerate(
-                (syriac, thaana, nko, devanagari, bengali, gurmukhi, gujarati, odia, tamil, telugu),
+                (
+                    syriac,
+                    thaana,
+                    nko,
+                    devanagari,
+                    bengali,
+                    gurmukhi,
+                    gujarati,
+                    odia,
+                    tamil,
+                    telugu,
+                    kannada,
+                ),
                 1,
             )
             if enabled
@@ -135,6 +151,7 @@ def run(
         ("gujarati", "bcir-uc9-gujarati", GUJARATI_MANIFEST, 10167),
         ("odia", "bcir-uc9-odia", ODIA_MANIFEST, 10796),
         ("tamil", "bcir-uc9-tamil", TAMIL_MANIFEST, 11425),
+        ("telugu", "bcir-uc9-telugu", TELUGU_MANIFEST, 12054),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -247,6 +264,9 @@ if __name__ == "__main__":
     profile.add_argument(
         "--telugu", action="store_true", help="compare all sixteen controls and add Telugu"
     )
+    profile.add_argument(
+        "--kannada", action="store_true", help="compare all seventeen controls and add Kannada"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -262,4 +282,5 @@ if __name__ == "__main__":
         odia=args.odia,
         tamil=args.tamil,
         telugu=args.telugu,
+        kannada=args.kannada,
     )

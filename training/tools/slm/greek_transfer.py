@@ -116,6 +116,7 @@ def projection(snap, rows, out, *, scripts=("Grek",)):
             "Orya": "odia",
             "Taml": "tamil",
             "Telu": "telugu",
+            "Knda": "kannada",
         }[script]
         sub = replace(req, terms=("script=" + script,))
         selection, encoded = envelope.record(index, sub)

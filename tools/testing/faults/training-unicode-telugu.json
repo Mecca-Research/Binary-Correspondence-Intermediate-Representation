@@ -36,9 +36,9 @@
     },
     {
       "expects": "telugu",
-      "label": "extend the Tamil mark exception to Telugu",
-      "new": "if script in (\"Taml\", \"Telu\") else sample(script, \"Mn\")",
-      "old": "if script == \"Taml\" else sample(script, \"Mn\")",
+      "label": "extend the combined mark sample to Telugu",
+      "new": "script in (\"Taml\", \"Knda\", \"Telu\")",
+      "old": "script in (\"Taml\", \"Knda\")",
       "path": "training/tools/slm/prealign_data.py"
     }
   ]

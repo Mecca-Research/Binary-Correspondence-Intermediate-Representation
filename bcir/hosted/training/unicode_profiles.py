@@ -148,6 +148,14 @@ TELUGU = Repertoire(
     5966,
 )
 
+KANNADA = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-v1",
+    "41ba48395f3e75231552ff0addb7b5988aaa10267fec5a1c490cc6742bca9401",
+    "98168bc5c5478aced2db60ca1157dd68af36dddb8ec6dc158484313307f93ef6",
+    "6f122181c3759379392b233ea119e654688a44b3f53ed5c90eabb7da653b6aa0",
+    6058,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -166,6 +174,7 @@ REPERTOIRES = (
     ODIA,
     TAMIL,
     TELUGU,
+    KANNADA,
 )
 
 

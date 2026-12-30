@@ -146,9 +146,9 @@ def rtl_pairs(rows, source, script):
         )
 
     letters = sample(script, "Lo")
-    # Tamil has three Mn and eleven Mc marks. Sample ten distinct marks
-    # in a single digest order, preserving the Mn-only controls elsewhere.
-    marks = sample(script, "Mn", "Mc") if script == "Taml" else sample(script, "Mn")
+    # Tamil (3 Mn) and Kannada (8 Mn) need spacing marks to supply ten
+    # distinct signs. Sort the combined pool once before splitting.
+    marks = sample(script, "Mn", "Mc") if script in ("Taml", "Knda") else sample(script, "Mn")
     latin = sample("Latn", "Ll")
     if len(letters) < 26 or len(marks) < 10 or len(latin) < 26:
         raise ValueError("insufficient uncased examples")
@@ -244,6 +244,11 @@ RTL_PINS = {
         "d95a2468f6e259c79850eedb5b8fa73a3da4bc7c39e6d16b062cb57b399ffcb3",
         "20ec5faab2041f28f888d79b9ba2329d0280e3fc11a84d876ee0c47dd6f2b68a",
         "550738dfd2dfbc7d3adb4dd1851e5fb9399e6275c42570d5ed7714d792415421",
+    ),
+    "Knda": Pins(
+        "21dd6aa7d98f4316242f0c3cce938257a8d911b5fc119c80297cff2ddb9c0bd7",
+        "28bf25886ec4cfaf8f239ddf44c57b7e83d946b97268cb3813436c65fe7c4dfe",
+        "e1fc6b18835b09e55998cbfe16ff87a5c6b21e193d3cdb627af2b54edcccba83",
     ),
 }
 
