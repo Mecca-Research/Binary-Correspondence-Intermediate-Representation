@@ -181,6 +181,35 @@ record. The [wire and policy checks](envelope_checks.py) also exercise
 two independent registry roots, the UC-8 record fixture, R24 and the C
 structural reader. Persistent Han shards remain UC-10 work.
 
+## Knowledge epochs
+
+The opt-in [AIS-1 API](epoch_lookup.py) leaves every SLM-4 envelope
+intact. The host calls `from_index` with the trusted tokenizer, plan
+baseline and optional checkpoint digests. It binds the catalog,
+ordered IDs, embedding descriptors, code buffers, any projection and,
+for protected data, the current registry head and revision set.
+The host passes the resulting epoch and execution scope to `Binding`.
+`Publication` admits only readers of the active epoch. Publishing a
+replacement compares the expected prior epoch and requires zero readers.
+
+`Execution.record` checks the actual index and optional dependency
+epochs before pricing. The receipt pairs the original DER with a
+[detached certificate](../../../bcir/asn1/BCIR-Knowledge.asn1).
+`Execution.replay` verifies both before returning a result. For protected
+requests the certificate includes a digest of the complete admission,
+including principal, organization, purpose, time, terms and ordered mask.
+`Execution.ask` keeps the lease through selection, replay and the final
+authority check. A changed head invalidates the execution even if the
+vector bytes are identical.
+
+`Binding.verify` checks historical integrity against independently trusted
+inputs. It grants no access. `check_reads` compares epoch membership
+only, so verify the input certificates against the expected artifacts,
+scopes and admissions separately. An explicit migration names exactly
+one old epoch and must also read the destination. Ordinary serving has
+no migration override. The binding supplies neither a signature nor
+cross-process synchronization.
+
 ## Projection
 
 [query_projection.py](query_projection.py) converts a pooled hidden
@@ -297,6 +326,10 @@ if answer.status == "ambiguous":
   and `ಮೈಸೂರು` to `ಮೈಸೂರು` while citing the captured spelling.
   Changing OO to O, omitting virama or substituting ASCII digits
   changes the query.
+  [Malayalam notices](malayalam_notices.py) match `കൊച്ചി` to `കൊച്ചി`
+  and `കോട്ടയം` to `കോട്ടയം`. The citations preserve each split vowel
+  and the original CRLF or LF. A missing virama, chillu substitution
+  or ASCII room number changes the query.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

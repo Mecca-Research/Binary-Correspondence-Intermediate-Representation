@@ -156,6 +156,14 @@ KANNADA = Repertoire(
     6058,
 )
 
+MALAYALAM = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-v1",
+    "e3cfb13698cbb68044c09ec5ca6e0195ed2e1e160ef0e757610ef12807e1e1ef",
+    "eb0dfb90d5d23b06242e0ed8b32cdb8e0461d8d293405ee6b84a280e826e7f30",
+    "4c17c27ed733629c9fb01b380922c24557424c3cfacc1526a38a02fedd98962c",
+    6176,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -175,6 +183,7 @@ REPERTOIRES = (
     TAMIL,
     TELUGU,
     KANNADA,
+    MALAYALAM,
 )
 
 

@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "malayalam-notices"
+  ],
+  "faults": [
+    {
+      "expects": "malayalam-notices",
+      "label": "remove Malayalam virama",
+      "new": "yield word.replace(\"\u0d4d\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "malayalam-notices",
+      "label": "equate Malayalam OO and O",
+      "new": "yield word.replace(\"\u0d4b\", \"\u0d4a\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "malayalam-notices",
+      "label": "equate chillu N with dead NA",
+      "new": "yield word.replace(\"\u0d7b\", \"\u0d28\u0d4d\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "malayalam-notices",
+      "label": "collapse Malayalam and ASCII digits",
+      "new": "yield word.replace(\"\u0d67\", \"1\").replace(\"\u0d68\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "malayalam-notices",
+      "label": "equate AU sign and AU length mark",
+      "new": "yield word.replace(\"\u0d4c\", \"\u0d57\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

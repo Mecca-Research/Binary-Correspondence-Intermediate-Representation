@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Kannada
+# Unicode database reference — UC-1a through UC-9 Malayalam
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1622,6 +1622,31 @@ ends after virama. U+0CBC nukta has combining class 7 and precedes
 class 9 virama in canonical order. The [Kannada study](tools/slm/UC9_KANNADA.md)
 also tests digits U+0CE6–U+0CEF, source spans and retrieval.
 
+## 14.17 UC-9 Malayalam
+
+| Additional block | Records |
+|---|---:|
+| Malayalam | 118 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-v1`
+for `g-e3cfb13698cbb680`. The `malayalam` block and `Mlym` script
+select the same 118 assigned characters in U+0D00–U+0D7F. The two
+DER pages hold 4,096 and 2,080 records in 804,062 bytes.
+
+Vowel signs O, OO and AU decompose to E + AA, EE + AA and E + AU
+length mark respectively. NFC matches `കൊ` to `കൊ` while the sign
+retains both original byte ranges [3, 6) and [6, 9). `കൌ` (U+0D4C)
+and `കൗ` (U+0D57) remain distinct. A chillu letter and a sequence
+of consonant, virama and ZWJ also remain distinct under NFC. The
+identifier skeleton can still flag `ൻ` and `ന്‍` as confusable.
+
+The 38 consonants U+0D15–U+0D3A give 1,444 ordered pairs. Each
+pair joined by U+0D4D VIRAMA forms one extended grapheme cluster.
+U+0D3B and U+0D3C also have combining class 9 but their Indic
+conjunct property is Extend, so they cannot replace the linker.
+The [Malayalam study](tools/slm/UC9_MALAYALAM.md) checks exact
+rational values down to 1/160, digits and source spans.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1718,5 +1743,8 @@ table pins and category projection replay. Use trusted local inputs.
 | telugu-notices | Original byte citations, AI versus E, virama, digits and quoted order |
 | kannada | Kannada block, five vowel compositions, virama, digits, collation, IDNA and training pins |
 | kannada-notices | Original byte citations, OO versus O, virama, digits and quoted order |
+| knowledge-epoch | Bind source and ordinary lookups, reject mixed reads before pricing and recheck authority before release |
+| malayalam | Malayalam block, split vowels, chillu letters, conjuncts, fractions, IDNA and training pins |
+| malayalam-notices | Original bytes, virama, chillu N, digits, qualifiers and quoted order |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

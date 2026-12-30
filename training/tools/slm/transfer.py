@@ -281,8 +281,25 @@ KANNADA = (
 KANNADA_DIGITS = str.maketrans("0123456789", "೦೧೨೩೪೫೬೭೮೯")
 
 
+# Keep the captured O, OO and AU spellings. A single AU length mark and
+# atomic chillus remain distinct from superficially similar sequences.
+MALAYALAM = (
+    ("കൊച്ചി", "കൊച്ചി"),
+    ("കോട്ടയം", "കോട്ടയം"),
+    ("കൌതുകം", "കൌതുകം"),
+    ("കൊല്ലം", "കൊല്ലം"),
+    ("ലോകം", "ലോകം"),
+    ("തോണി", "തോണി"),
+    ("കൊടുങ്ങല്ലൂർ", "കൊടുങ്ങല്ലൂർ"),
+    ("കോഴിക്കോട്", "കോഴിക്കോട്"),
+)
+MALAYALAM_DIGITS = str.maketrans("0123456789", "൦൧൨൩൪൫൬൭൮൯")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Malayalam":
+        return label.translate(MALAYALAM_DIGITS)
     if language == "Kannada":
         return label.translate(KANNADA_DIGITS)
     if language == "Telugu":
@@ -365,6 +382,9 @@ def _fields(language, i):
     if language == "Kannada":
         name, prompt = KANNADA[i // 2]
         return name + suffix, prompt + suffix, "ನಗರ", "ಜಿಲ್ಲೆ", ("ಸೂರ್ಯ", "ಚಂದ್ರ")
+    if language == "Malayalam":
+        name, prompt = MALAYALAM[i // 2]
+        return name + suffix, prompt + suffix, "നഗരം", "ജില്ല", ("സൂര്യൻ", "ചന്ദ്രൻ")
     raise ValueError("unknown transfer panel")
 
 
