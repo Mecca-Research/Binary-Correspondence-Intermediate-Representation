@@ -57,7 +57,7 @@ The offline **foundation phase** runs alongside #838 under
 | Program | Landed | Before the drivers resume |
 |---|---|---|
 | Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4, source registry, exact Q15 lookup and offline fact and passage retrieval | Follow the joint tracker for generation and service work |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-8b frozen at 2,285 rows. UC-9 through Thai has 6,374 rows and twenty-one profiles including UC-8b. AIS-1 binds evidence, AIS-2 executes Q15 lookups and AIS-3 shares scans and caches handles | Pair Lao and Tibetan with AIS-4–5, then Hangul and optimization trials before UC-10–11 |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-8b frozen at 2,285 rows. UC-9 through Lao has 6,457 rows and twenty-two profiles including UC-8b. AIS-1 binds evidence, AIS-2 executes Q15 lookups and AIS-3 shares scans and caches handles. AIS-4 joins typed keys | Pair Tibetan with AIS-5, then Hangul and optimization trials before UC-10–11 |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | Hosted SLM-1–7, paired reader replay and passage tests | Keep four-layer GQA for recall. SLM-8–13 remain deferred |
 
 **SLM-1 can run independently** with UC-8b frozen after #850. The source

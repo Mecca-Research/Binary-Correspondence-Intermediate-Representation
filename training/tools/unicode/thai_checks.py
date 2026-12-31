@@ -7,17 +7,7 @@ from slm import record_profile as rp
 from unicode import generation, repertoire_checks
 from unicode.hebrew_arabic_checks import check_pages, check_uncased_catalog
 from unicode.lookup_checks import refuse, require
-
-
-def _splits(segmenter, text, grapheme, word):
-    raw = text.encode()
-    for kind, stops in (("grapheme", grapheme), ("word", word)):
-        expected = [(i, 3 * i) for i in stops]
-        for i in range(len(raw) + 1):
-            require(
-                list(segmenter.utf8_boundaries((raw[:i], raw[i:]), kind=kind)) == expected,
-                f"Thai {kind} at byte {i} in {text!r}",
-            )
+from unicode.vowel_checks import check_mark_orders, splits
 
 
 def _marks(collator, segmenter, rows):
@@ -27,33 +17,7 @@ def _marks(collator, segmenter, rows):
         == {0xE38: 103, 0xE39: 103, 0xE3A: 9, **dict.fromkeys(range(0xE48, 0xE4C), 107)},
         "Thai mark classes",
     )
-    for cp in range(0xE01, 0xE2F):
-        letter = chr(cp)
-        for vowel in "เแโใไ":
-            # DUCET contracts a preposed vowel with the following consonant.
-            require(
-                collator.elements(vowel + letter)
-                == collator.elements(letter) + collator.elements(vowel),
-                "Thai contextual collation",
-            )
-            _splits(segmenter, vowel + letter, (0, 1, 2), (0, 1, 2))
-        for low in "ฺุู":
-            for tone in "่้๊๋":
-                raw = letter + tone + low
-                canon = letter + low + tone
-                require(
-                    all(
-                        engine.normalize(f, raw, quick=q) == canon
-                        for f in ("NFD", "NFC", "NFKD", "NFKC")
-                        for q in (False, True)
-                    )
-                    and rp.nfc_lf(raw) == canon
-                    and tuple(rp.raw_alignment(raw)) == (((0, 3),), ((6, 9),), ((3, 6),))
-                    and collator.sort_key(raw) == collator.sort_key(canon),
-                    "Thai mark order and exact origins",
-                )
-                _splits(segmenter, raw, (0, 3), (0, 3))
-                _splits(segmenter, canon, (0, 3), (0, 3))
+    check_mark_orders(collator, segmenter, range(0xE01, 0xE2F), "เแโใไ", "ฺุู", "่้๊๋")
     for sample in ("ก่้", "ก้่", "กุู", "กูุ"):
         require(rp.nfc_lf(sample) == sample, "equal classes must retain order")
     for form in ("NFD", "NFC", "NFKD", "NFKC"):
@@ -64,9 +28,9 @@ def _marks(collator, segmenter, rows):
         and tuple(rp.raw_alignment("กำ")) == (((0, 3),), ((3, 6),)),
         "SARA AM input",
     )
-    _splits(segmenter, "น้ำ", (0, 3), (0, 2, 3))
-    _splits(segmenter, "ไทย", (0, 1, 2, 3), (0, 1, 2, 3))
-    _splits(segmenter, "๑๒๓", (0, 1, 2, 3), (0, 3))
+    splits(segmenter, "น้ำ", (0, 3), (0, 2, 3))
+    splits(segmenter, "ไทย", (0, 1, 2, 3), (0, 1, 2, 3))
+    splits(segmenter, "๑๒๓", (0, 1, 2, 3), (0, 3))
 
 
 def check(directory, differential, order):

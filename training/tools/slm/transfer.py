@@ -326,8 +326,25 @@ THAI = (
 THAI_DIGITS = str.maketrans("0123456789", "๐๑๒๓๔๕๖๗๘๙")
 
 
+# Capture the first tone before its lower vowel. NFC restores the prompt
+# order. The LAO VOWEL SIGN AM in the second place stays intact under NFC.
+LAO = (
+    ("ທຸ່ງໄຫຫີນ", "ທຸ່ງໄຫຫີນ"),
+    ("ຫຼວງນ້ຳທາ", "ຫຼວງນ້ຳທາ"),
+    ("ວຽງຈັນ", "ວຽງຈັນ"),
+    ("ຫຼວງພະບາງ", "ຫຼວງພະບາງ"),
+    ("ປາກເຊ", "ປາກເຊ"),
+    ("ສະຫວັນນະເຂດ", "ສະຫວັນນະເຂດ"),
+    ("ວັງວຽງ", "ວັງວຽງ"),
+    ("ທ່າແຂກ", "ທ່າແຂກ"),
+)
+LAO_DIGITS = str.maketrans("0123456789", "໐໑໒໓໔໕໖໗໘໙")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Lao":
+        return label.translate(LAO_DIGITS)
     if language == "Thai":
         return label.translate(THAI_DIGITS)
     if language == "Sinhala":
@@ -425,6 +442,9 @@ def _fields(language, i):
     if language == "Thai":
         name, prompt = THAI[i // 2]
         return name + suffix, prompt + suffix, "เมือง", "จังหวัด", ("อาทิตย์", "จันทร์")
+    if language == "Lao":
+        name, prompt = LAO[i // 2]
+        return name + suffix, prompt + suffix, "ເມືອງ", "ແຂວງ", ("ແດດ", "ຝົນ")
     raise ValueError("unknown transfer panel")
 
 

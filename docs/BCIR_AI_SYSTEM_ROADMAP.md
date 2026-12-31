@@ -199,6 +199,12 @@ each solo receipt and records the shared packed bytes separately. G22
 prices handle reuse from observed replay counts. Live admission and
 independent delivery checks remain mandatory on hits.
 
+The [AIS-4 study](../training/tools/slm/UC9_LAO.md) joins catalog
+indexes and restricts reader inputs using the subject and relation
+of each ranked fact. Its [next experiments](../training/tools/slm/UC9_LAO.md#next-experiments)
+separate syntax supervision, compressed retrieval and review of generated
+records so each change has an independent baseline.
+
 ### 3.3 One certificate family
 
 Certificates are DER out, BER in. Each records its legal and refused candidates and the chosen
@@ -398,7 +404,7 @@ its parity gate corpus-side.
 | **AIS-1** | the knowledge epoch: the record, its binding in every certificate, its declaration in `ExecutionScopeV1`'s `G` component | SLM-4, UC-8 | an epoch-mixed plan is refused; every certificate kind names one epoch; the scope digest moves when the epoch does and only then |
 | **AIS-2** | [hosted lookup implemented](../training/tools/unicode/LOOKUP.md#query-programs) as a StreamPack program with the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
 | **AIS-3** | [implemented](../training/tools/unicode/LOOKUP.md#batched-lookup) batched multi-query lookup (AL2) and the expected-cost cache (AL4) | AIS-2 | each query's result equals its solo result; the cache never serves another epoch; the admission price reproduces from the recorded profile |
-| **AIS-4** | equi-joins (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
+| **AIS-4** | [implemented catalog equi-joins](../training/tools/unicode/LOOKUP.md#catalog-joins) (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
 | **AIS-5** | the fused native text pipeline (AL3) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |
 | **AIS-6** | services at rung I1: text, store, train, infer and ledger in one process over RuntimeChannel; the control record's v2 request and completion kinds, on both rails; the pipeline priced as G23/G24 regions | AIS-2, AIS-5 | results identical to the direct calls; every v1 record still decodes byte-identically and every malformed v2 record is refused on both rails; the cycle-time certificate reproduces |
 | **AIS-7** | services at rung I2: separate processes, read-only generation mappings, leased buffers, channel-mode selection (AL5) | AIS-6; DMA's lease laws (driver order 2) | rung I2's comparator (memfd + futex2 + eventfd); zero copies of generation bytes, counted; peer-death and stale-generation semantics |

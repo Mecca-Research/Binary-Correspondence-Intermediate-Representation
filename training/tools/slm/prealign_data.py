@@ -267,6 +267,11 @@ RTL_PINS = {
         "599907ef55d04210106513c58ed45e6face8a5c7d4c173da2f50d2295ed065a2",
         "3f143cba9ddf62264e33158c693a32c4251fcd0a83323084aee46076daf009ee",
     ),
+    "Laoo": Pins(
+        "1ee249ad9ec0625f37fbf07f25fc1dcfc59d89b2c170fa33e07b5b163ecf2d1d",
+        "23b489a5e15098dc449227c4f8da626edbc0857aac14ced351af6e68ce388283",
+        "46a6858a68830980c258db456a9f19afadfa34e389b1f59e28b0bffd0d861c71",
+    ),
 }
 
 

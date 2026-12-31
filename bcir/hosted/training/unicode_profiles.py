@@ -180,6 +180,14 @@ THAI = Repertoire(
     6374,
 )
 
+LAO = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-v1",
+    "47dac33bad4a7b4dde4ff8a29266c8410e670310537f9fe927f756ecf4a983cb",
+    "81c735fbe0fa0e70c6a2674b9a2a0e6e8886c5b58807e5e0118ef145fa8522de",
+    "8f013c9ed1e2c1662bdd42e820905403c10352fd7ab3a5d73554058ba38c9728",
+    6457,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -202,6 +210,7 @@ REPERTOIRES = (
     MALAYALAM,
     SINHALA,
     THAI,
+    LAO,
 )
 
 

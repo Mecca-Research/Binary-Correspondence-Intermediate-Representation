@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Thai
+# Unicode database reference — UC-1a through UC-9 Lao
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1690,6 +1690,32 @@ do not implement Thai dictionary segmentation. DUCET contracts a preposed
 vowel with the following letter. See the [Thai study](tools/slm/UC9_THAI.md)
 for notice retrieval and [batching](tools/unicode/LOOKUP.md#batched-lookup).
 
+## 14.20 UC-9 Lao
+
+| Additional block | Records |
+|---|---:|
+| Lao | 83 |
+
+All 83 assigned scalars in U+0E80–U+0EFF have script `Laoo`.
+The catalog holds 6,457 records, including 55 new letters of category
+Lo, one Lm, 17 nonspacing marks and ten decimal digits. Two DER pages
+hold 4,096 and 2,361 records. The 837,326 encoded bytes leave 211,250
+bytes and 1,735 record slots under the current limits.
+
+In `ທຸ່ງໄຫຫີນ`, NFC places the lower sign before the tone. The first
+three output scalars point back to input byte ranges [0,3), [6,9) and
+[3,6). The Pali virama has combining class 9, the lower vowels 118 and
+the tones 122. Equal classes preserve input order. The gate checks all
+540 letter, lower-sign and tone triples in both input orders, including
+UTF-8 splits. The five preposed vowels also exercise 225 DUCET
+contractions. Default word boundaries do not recover lexical words.
+
+NFC preserves `ຳ`, `ໜ` and `ໝ`. Compatibility normalization expands
+them to `ໍາ`, `ຫນ` and `ຫມ` respectively. Domain processing applies
+the UTS #46 mappings. A matching skeleton or primary collation weight
+alone never identifies a source row. [The study](tools/slm/UC9_LAO.md)
+checks canonical matching, original spans and role-sensitive retrieval.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1791,9 +1817,12 @@ table pins and category projection replay. Use trusted local inputs.
 | malayalam-notices | Original bytes, virama, chillu N, digits, qualifiers and quoted order |
 | query-program | Compare decisions, weighted prices, executed Q15 rows and dispatch proofs against the frozen request inventory |
 | query-batch | Masked union, fractional charges, Q15 parity, request cache and live authority |
+| equijoin | Typed merge and postings joins, exact bag sizes, role masks and live authority |
 | sinhala | Both Sinhala blocks, recursive vowel signs, virama, digits, archaic numerals, IDNA and training pins |
 | sinhala-notices | Original bytes, vowel length, virama, digits, qualifiers and quoted order |
 | thai | Assigned Thai, baht, digits, tones, SARA AM, contextual collation, IDNA and training pins |
 | thai-notices | Original UTF-8, canonical mark order, quoted phrases, digits and directions |
+| lao | Repertoire, compatibility digraphs, preposed vowels, combining marks, UCA, identifiers and IDNA |
+| lao-notices | Lao timetable revisions, native digits, canonical equivalence and literal byte citations |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

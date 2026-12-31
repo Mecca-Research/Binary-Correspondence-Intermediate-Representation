@@ -27,7 +27,9 @@ bytes, proposals, release decisions, stages and checkpoints to knowledge
 epochs. [Sinhala and AIS-2](UC9_SINHALA.md) reproduce the lookup frontier
 and compare reference, Python StreamPack and C results on twenty
 profiles. [Thai and AIS-3](UC9_THAI.md) compare solo, batched and cached
-execution on twenty-one profiles. Next test joins with Lao and AIS-4.
+execution on twenty-one profiles. [Lao and AIS-4](UC9_LAO.md) join
+indexed rows and gate reader inputs by their ordered roles. Next test
+streaming text fusion with Tibetan and AIS-5.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

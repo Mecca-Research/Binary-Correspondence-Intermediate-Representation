@@ -40,7 +40,8 @@
 > and checks planned Q15 lookups across twenty profiles.
 > [UC-9 Thai with AIS-3](tools/slm/UC9_THAI.md) adds 87 records and
 > compares batched and cached results across twenty-one profiles.
-> Pair Lao with AIS-4 and Tibetan with AIS-5. Complete
+> [UC-9 Lao with AIS-4](tools/slm/UC9_LAO.md) adds 83 records and
+> checks both join paths. Pair Tibetan with AIS-5. Complete
 > Hangul and system optimization trials before UC-10 and UC-11.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
@@ -1038,10 +1039,15 @@ the catalog to 6,374 records. The 152,818-byte manifest records 4,831
 of 16,223 joint cells. The [study](tools/slm/UC9_THAI.md) checks mark
 order, preposed vowels, literal citations and 2,688 batch members.
 
-**Next is Lao with AIS-4.** Run the same conformance and retrieval
-gates over Lao and Tibetan as [their paired slices](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-land. Record the manifest size, joint cross product and both DER limits
-each time. The remaining capacity is 1,818 slots and 220,491 bytes. Before
+**Lao complete.** [Lao](UNICODE_LANGREF.md#1420-uc-9-lao) brings
+the catalog to 6,457 rows and 58 blocks. The 154,475-byte manifest
+records 4,893 of 16,535 joint cells. The [join study](tools/slm/UC9_LAO.md)
+checks 30 keys, paired revisions and rejection of unsupported roles.
+
+**Next is Tibetan with AIS-5.** Keep the Unicode conformance and retrieval
+gates in the [paired schedule](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker).
+Check fused tokens, boundaries and source spans. Record manifest size,
+joint cross product and both DER limits. Capacity is 1,735 slots and 211,250 bytes. Before
 adding Hangul, specify and test bounded sharding with compatibility for
 every earlier single-table and two-page artifact. Hangul syllables alone
 exceed the two-page limit. Keep normalization and segmentation algorithms

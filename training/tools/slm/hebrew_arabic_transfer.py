@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import resource
 import tempfile
@@ -26,6 +27,7 @@ from unicode import (
     malayalam_notices,
     sinhala_notices,
     thai_notices,
+    lao_notices,
     syriac_notices,
     thaana_notices,
 )
@@ -46,6 +48,7 @@ TELUGU_MANIFEST = "82646717ec5a7c5d61346809c1f98bcba29b8c09ba5acb6f3254119e113be
 KANNADA_MANIFEST = "ba8e56147b9b52a01fd219fafb58a1ad240d2f68eedef81108e28d3cca273103"
 MALAYALAM_MANIFEST = "b5b79402674d7277ab93f9fbb74c3f8a528ed43ecca8d93d02984bea7934f789"
 SINHALA_MANIFEST = "ad721f3020e5193ba04a8c00a934af6207457e63343166b0990984ca928ac2e7"
+THAI_MANIFEST = "639cef443386239cdb89752f7ee841f33f28128e6a5eccebb799f5fb70f50385"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -76,6 +79,52 @@ def compare_control(archive, dest, receipt, *, panels, folders, expected):
     return total
 
 
+def _extend(root, out, spec, reader, inputs, panels, scripts, folders):
+    """Carry forward authenticated observations only. Rebuild all feature and UCA bindings."""
+    previous, manifest, summary = inputs
+    tag = spec.profile
+    prior = summary[tag]
+    dest, receipt, rows = ct.catalog(root, out, spec, panels, scripts)
+    require(prior["catalog"]["generation"] == spec.generation, "wrong control generation")
+    # Copy only named, pinned files. Never link into or modify an earlier experiment.
+    for name, entry in manifest.items():
+        path = Path(name)
+        if path.parts[:2] != ("results", tag):
+            continue
+        rel = path.relative_to(Path("results") / tag)
+        if rel.parts[0] not in folders and not (
+            rel.parts[0] == "transfer"
+            and rel.name.endswith((".tsv", "-cases.json", "-denials.json"))
+        ):
+            continue
+        raw = (previous / path).read_bytes()
+        require(t.rag.digest(raw) == entry["sha256"], "changed control " + name)
+        target = dest.parent / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+    for language in panels[:-1]:
+        receipt[language] = prior[language]
+        for revision in (0, 1):
+            for capture in t.fixture(language, revision)[0]:
+                path = dest / f"{language}-{revision}-{capture.source}.tsv"
+                require(path.read_bytes() == capture.raw, "changed control capture")
+    receipt["Lao"] = t.run(
+        root / tag / "Lao", dest, "Lao", reader, rows, generation=spec.generation
+    )
+    if "archive_replay" in prior:
+        receipt["archive_replay"] = prior["archive_replay"]
+    baseline = out / rp.LATIN.profile
+    if spec != rp.LATIN:
+        receipt["paired_replay"] = gt.compare(
+            baseline / "transfer", dest, control=False, languages=panels
+        )
+    probes = prior["probes"].copy()
+    probes.update(
+        ag.extra_notices(root / tag, dest.parent, spec, baseline, panels=lao_notices.PANELS)
+    )
+    return receipt, probes
+
+
 def run(
     studies,
     out,
@@ -95,6 +144,8 @@ def run(
     malayalam=False,
     sinhala=False,
     thai=False,
+    lao=False,
+    reuse_thai=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -112,6 +163,7 @@ def run(
         (rp.MALAYALAM, "Malayalam", "Mlym", malayalam_notices.PANELS),
         (rp.SINHALA, "Sinhala", "Sinh", sinhala_notices.PANELS),
         (rp.THAI, "Thai", "Thai", thai_notices.PANELS),
+        (rp.LAO, "Lao", "Laoo", lao_notices.PANELS),
     )
     count = max(
         (
@@ -132,6 +184,7 @@ def run(
                     malayalam,
                     sinhala,
                     thai,
+                    lao,
                 ),
                 1,
             )
@@ -170,6 +223,7 @@ def run(
         ("kannada", "bcir-uc9-kannada", KANNADA_MANIFEST, 12683),
         ("malayalam", "bcir-uc9-malayalam", MALAYALAM_MANIFEST, 13312),
         ("sinhala", "bcir-uc9-sinhala", SINHALA_MANIFEST, 13941),
+        ("thai", "bcir-uc9-thai", THAI_MANIFEST, 14570),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -185,19 +239,46 @@ def run(
     )
     for name, _, digest, _ in predecessors:
         report[name + "_manifest"] = digest
+    reuse = None
+    if reuse_thai:
+        require(lao and stages[-1] == rp.LAO, "--reuse-thai requires --lao")
+        previous = studies / "bcir-uc9-thai"
+        # check_archive authenticated this inventory, including clocks, above.
+        inventory = (previous / "manifest.json").read_bytes()
+        require(t.rag.digest(inventory) == THAI_MANIFEST, "changed Thai inventory")
+        files = json.loads(inventory)["files"]
+        raw = (previous / "results/summary.json").read_bytes()
+        require(t.rag.digest(raw) == files["results/summary.json"]["sha256"], "control summary")
+        reuse = previous, files, json.loads(raw)
+        report["reused_thai_profiles"] = [spec.profile for spec in stages[:-2]]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for index, spec in enumerate(stages):
             tag = spec.profile
             print("Running", tag, flush=True)
-            receipt = ct.evaluate(root, out, reader, spec, greek, panels=panels, scripts=scripts)
             dest = out / tag
-            baseline = out / rp.LATIN.profile
-            probes = ct.prose(root / tag, dest, repo, spec, greek, baseline)
-            probes.update(ag.extra_notices(root / tag, dest, spec, baseline))
-            probes.update(ag.extra_notices(root / tag, dest, spec, baseline, panels=notices.PANELS))
-            for _, _, _, extra in extensions:
-                probes.update(ag.extra_notices(root / tag, dest, spec, baseline, panels=extra))
+            if reuse and spec not in (rp.THAI, rp.LAO):
+                previous_folders = (
+                    *folders,
+                    "hebrew",
+                    "arabic",
+                    *(e[1].lower() for e in extensions[:-1]),
+                )
+                receipt, probes = _extend(
+                    root, out, spec, reader, reuse, panels, scripts, previous_folders
+                )
+            else:
+                receipt = ct.evaluate(
+                    root, out, reader, spec, greek, panels=panels, scripts=scripts
+                )
+                baseline = out / rp.LATIN.profile
+                probes = ct.prose(root / tag, dest, repo, spec, greek, baseline)
+                probes.update(ag.extra_notices(root / tag, dest, spec, baseline))
+                probes.update(
+                    ag.extra_notices(root / tag, dest, spec, baseline, panels=notices.PANELS)
+                )
+                for _, _, _, extra in extensions:
+                    probes.update(ag.extra_notices(root / tag, dest, spec, baseline, panels=extra))
             for offset, (name, folder, _, expected) in enumerate(predecessors):
                 if index >= len(STAGES) + offset:
                     continue
@@ -294,6 +375,14 @@ if __name__ == "__main__":
     profile.add_argument(
         "--thai", action="store_true", help="compare all twenty controls and add Thai"
     )
+    profile.add_argument(
+        "--lao", action="store_true", help="compare all twenty-one controls and add Lao"
+    )
+    parser.add_argument(
+        "--reuse-thai",
+        action="store_true",
+        help="reuse pinned non-Lao observations before Thai, rerun both latest profiles fully",
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -313,4 +402,6 @@ if __name__ == "__main__":
         malayalam=args.malayalam,
         sinhala=args.sinhala,
         thai=args.thai,
+        lao=args.lao,
+        reuse_thai=args.reuse_thai,
     )
