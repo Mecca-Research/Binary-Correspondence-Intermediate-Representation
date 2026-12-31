@@ -58,13 +58,18 @@ class Plan:
     count: int
 
 
-def plan(left: Key, right: Key) -> Plan:
+def method(left: Key, right: Key) -> str:
+    """Check compatibility and choose a traversal without counting unrestricted pairs."""
     if left.generation != right.generation:
         raise ValueError("cross-generation join")
     if left.kind != right.kind:
         raise ValueError("different key types")
-    merge = left.layout == right.layout == "order"
+    return "merge" if left.layout == right.layout == "order" else "postings"
+
+
+def plan(left: Key, right: Key) -> Plan:
+    strategy = method(left, right)
     small, large = sorted((left, right), key=lambda key: len(key.runs))
     counts = {value: len(ids) for value, ids in small.runs}
     total = sum(len(ids) * counts.get(value, 0) for value, ids in large.runs)
-    return Plan("merge" if merge else "postings", total)
+    return Plan(strategy, total)

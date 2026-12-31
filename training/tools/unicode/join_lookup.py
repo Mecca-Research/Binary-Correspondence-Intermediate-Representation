@@ -38,16 +38,16 @@ def masks(pin, pairs, facts, ranked):
     """Intersect two posting joins with each member's actual ranked edges."""
     if len(pairs) != len(ranked):
         raise ValueError("join batch length")
-    union = sorted({i for rows in ranked for i in rows})
-    if any(type(i) is not int or not 0 <= i < len(facts) for i in union):
+    if any(type(i) is not int or not 0 <= i < len(facts) for rows in ranked for i in rows):
         raise ValueError("invalid fact row")
+    union = sorted({i for rows in ranked for i in rows})
     nodes = [(i, facts[i].pair) for i in union]
-    edges = {(q, i) for q, rows in enumerate(ranked) for i in rows}
+    allowed = ranked
     for slot in (0, 1):
         queries = _slots(pin, len(pairs), ((j, pair[slot]) for j, pair in enumerate(pairs)))
         records = _slots(pin, len(facts), ((i, pair[slot]) for i, pair in nodes))
-        edges.intersection_update(equijoin.execute(queries, records))
-    return tuple(tuple(i for i in rows if (q, i) in edges) for q, rows in enumerate(ranked))
+        allowed = equijoin.restrict(queries, records, allowed)
+    return allowed
 
 
 @dataclass(frozen=True)

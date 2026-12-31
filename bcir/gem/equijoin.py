@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bcir.kbcir.equijoin import MAX_PAIRS, Key, plan
+from bcir.kbcir.equijoin import MAX_PAIRS, Key, method, plan
 
 
 def _merge(a, b):
@@ -45,3 +45,28 @@ def execute(left: Key, right: Key, *, limit: int = MAX_PAIRS) -> tuple[tuple[int
     if sum(map(len, matched.values())) != choice.count:
         raise ValueError("join cardinality drift")
     return tuple((i, j) for i in sorted(matched) for j in matched[i])
+
+
+def restrict(
+    left: Key, right: Key, ranked: tuple[tuple[int, ...], ...]
+) -> tuple[tuple[int, ...], ...]:
+    """Intersect equality with each left row's ranked right handles, in rank order."""
+    if len(ranked) != left.rows:
+        raise ValueError("join batch length")
+    if sum(map(len, ranked)) > MAX_PAIRS:
+        raise ValueError("join exceeds result budget")
+    walk = _merge if method(left, right) == "merge" else _postings
+    # Share one membership index per matching run, even for a very hot key.
+    # The unrestricted cardinality is irrelevant to this bounded intersection.
+    matched = {}
+    for a, b in walk(left.runs, right.runs):
+        members = frozenset(b)
+        for i in a:
+            matched[i] = members
+    result = []
+    for i, rows in enumerate(ranked):
+        if any(type(j) is not int or not 0 <= j < right.rows for j in rows):
+            raise ValueError("invalid ranked row")
+        allowed = matched.get(i, ())
+        result.append(tuple(j for j in rows if j in allowed))
+    return tuple(result)

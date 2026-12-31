@@ -177,7 +177,32 @@ def _protected(directory):
     refuse(ask, first)
 
 
+def _ranked_masks():
+    @dataclass(frozen=True)
+    class Row:
+        pair: tuple[str, str]
+
+    pin = "ab" * 32
+    # 16,448 edges, but either hot slot would expand to 1,052,672 pairs.
+    width = 257
+    ranked = tuple(tuple(reversed(range(i * width, (i + 1) * width))) for i in range(64))
+    for hot in (0, 1):
+        pairs = tuple(("hot", str(i)) if hot == 0 else (str(i), "hot") for i in range(64))
+        facts = tuple(Row(pair) for pair in pairs for _ in range(width))
+        require(len(facts) * len(pairs) > ir.MAX_PAIRS, "unrestricted join must exceed budget")
+        require(join_lookup.masks(pin, pairs, facts, ranked) == ranked, "sparse ranked join")
+    pair = ("s", "r")
+    facts = tuple(Row(p) for p in (pair, ("s", "x"), pair, ("x", "r"), pair))
+    rows = ((4, 1, 0, 3), (3, 2, 1), ())
+    require(
+        join_lookup.masks(pin, (pair,) * 3, facts, rows) == ((4, 0), (2,), ()),
+        "rank and member isolation",
+    )
+    refuse(join_lookup.masks, pin, (pair,), facts, ((1, True),))
+
+
 def check(directory):
+    _ranked_masks()
     _tables(directory)
     _protected(directory / "live")
     snap = generation.publish(directory / "catalog", profile=rp.LAO.profile)

@@ -127,8 +127,11 @@ Across 44 serving epochs the experiment replays 2,816 requests through
 the AIS-1 lease, AIS-2 query and AIS-3 batch paths. It verifies the
 original address, top-three ranking, proposal fingerprint, release,
 revision and cited bytes. Inside the lease two posting joins intersect
-the subject and relation with the ranked edges for each request. The
-reader gets only the surviving rows. Each test question has one exact
+the subject and relation with the ranked edges for each request. A
+separate regression checks both a shared subject and a shared relation
+across 64 requests with 257 disjoint hits each. It preserves all 16,448
+edges in rank order without emitting the 1,052,672 possible pairs.
+The reader gets only the surviving rows. Each test question has one exact
 support. This reduces proposals scored from 8,448 candidates to 2,816
 in the masked path. The experiment also runs the full scoring path as
 a control. It does not claim a threefold latency gain.

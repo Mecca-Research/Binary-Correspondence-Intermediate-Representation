@@ -324,8 +324,12 @@ Both engines refuse a smaller caller budget before emitting any pair.
 
 For protected facts, `ground` holds a knowledge lease and obtains
 fresh admissions for each query. Two posting joins intersect subject
-and relation with the actual ranked edges for each request. An admitted
-row ranked only for another request cannot enter this mask. A proposal
+and relation with the actual ranked edges for each request. GEM shares
+one membership set per matching key and probes only that request's
+ranked rows, retaining their order. The pair budget bounds the input
+edges here. A popular subject or relation never requires materializing
+the Cartesian product with other members' rankings. An admitted row
+ranked only for another request cannot enter this mask. A proposal
 outside the mask is refused. The normal DER replay, conflict scan across
 the full grant, citation and final authority checks still run. Returned
 handles and traces remain internal to the service. The [Lao experiment](../slm/UC9_LAO.md)
