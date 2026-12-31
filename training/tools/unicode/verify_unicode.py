@@ -88,6 +88,8 @@ from unicode import (
     thai_notices,
     lao_checks,
     lao_notices,
+    tibetan_checks,
+    tibetan_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -3105,6 +3107,10 @@ CHECKS = {
     "thai-notices": thai_notices.check,
     "lao": partial(lao_checks.check, differential=check_differential, order=check_uca_order),
     "lao-notices": lao_notices.check,
+    "tibetan": partial(
+        tibetan_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "tibetan-notices": tibetan_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

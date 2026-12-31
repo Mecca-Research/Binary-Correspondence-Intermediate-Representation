@@ -10,6 +10,7 @@ import ctypes as c
 import hashlib
 import sys
 from array import array
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...model import Module, Resource
@@ -50,6 +51,27 @@ class View(c.Structure):
     ]
 
 
+@dataclass(frozen=True)
+class TextBatch:
+    """A completed NFC+LF operation. Cuts are (scalar, UTF-8 byte) offsets."""
+
+    source: tuple[bytes, ...]
+    normalized: str
+    tokens: tuple[int, ...]
+    source_graphemes: tuple[tuple[int, int], ...]
+    source_words: tuple[tuple[int, int], ...]
+    graphemes: tuple[tuple[int, int], ...]
+    words: tuple[tuple[int, int], ...]
+
+
+class _Buffers(c.Structure):
+    _fields_ = [(name, P) for name in ("tokens", "normalized", "source_g", "source_w", "g", "w")]
+
+
+class _Counts(c.Structure):
+    _fields_ = [(name, L) for name, _ in _Buffers._fields_]
+
+
 class Ranks(c.Structure):
     _fields_ = [("rules", P), ("table", P), ("count", U), ("mask", U)]
 
@@ -81,6 +103,8 @@ def library(path):
         "field": [P, L, P, L, U, U, P, P],
         "rank": [P, P, L, P, L],
         "encode": [P, P, L, U, P, P, P],
+        "text_begin": [P, P, P, P, P, L, U],
+        "text_feed": [P, P, L, U, P],
         "decode": [P, P, L, P, P, L, P],
         "fit": [P, L, P, L, U, U, c.c_uint64, P, P, L, P],
         "pages": [P, L, U, U, P, P, L, P],
@@ -88,6 +112,8 @@ def library(path):
         f = getattr(lib, "bcir_uc_" + name)
         f.argtypes = args
         f.restype = c.POINTER(U) if name == "lookup" else c.c_int
+    lib.bcir_uc_text_size.argtypes = []
+    lib.bcir_uc_text_size.restype = L
     return lib
 
 
@@ -405,25 +431,84 @@ class NativeTokenizer:
             )
         )
 
+    def pipeline(self, chunks) -> TextBatch:
+        """Feed immutable chunks without joining them. Retain source bytes for citation."""
+        source = []
+        size = 0
+        for chunk in chunks:
+            if type(chunk) is not bytes or len(chunk) > MAX - size or len(source) >= 65536:
+                raise ValueError("expected bounded UTF-8 chunks")
+            source.append(chunk)
+            size += len(chunk)
+        return self._text(tuple(source), size, details=True)
+
     def encode(self, text, *, add_bos=False, add_eos=False):
-        data = self.engine.normalized_bytes(text)
+        if not isinstance(text, str):
+            raise ValueError("expected text")
+        data = text.encode("utf-8")
         if len(data) > MAX:
             raise ValueError("native token budget exceeded")
-        # Both strategies consume the same immutable rank table. Keep the
-        # heap outside the measured small-vocabulary region. Short strings
-        # avoid extra scans regardless of script.
+        ids = self._text((data,), len(data), details=False)
+        return ([1] if add_bos else []) + ids + ([2] if add_eos else [])
+
+    def _text(self, source, size, *, details):
+        lib = self.engine.lib
+        state = (c.c_uint64 * ((lib.bcir_uc_text_size() + 7) // 8))()
         passes = self.strategy == "passes"
-        if self.strategy == "auto" and len(data) >= 4096:
-            passes = self._plan.count <= (256 if text.isascii() else 32)
-        out = (U * len(data))()
-        work = (U * (5 * len(data)))()
-        n = L()
-        _check(
-            self.engine.lib.bcir_uc_encode(
-                c.byref(self._plan), data, len(data), int(passes), work, out, c.byref(n)
+        if self.strategy == "auto" and size >= 4096:
+            passes = self._plan.count <= (256 if all(b.isascii() for b in source) else 32)
+        cap = min(MAX, max(64, size + 1))
+        while True:
+            work = (U * (5 * cap))()
+            tokens = (U * cap)()
+            scalars = (U * cap)() if details else None
+            cuts = [(c.c_uint64 * (2 * cap))() if details else None for _ in range(4)]
+            buffers = _Buffers(
+                *(c.addressof(a) if a is not None else None for a in (tokens, scalars, *cuts))
             )
-        )
-        return ([1] if add_bos else []) + out[: n.value] + ([2] if add_eos else [])
+            counts = _Counts()
+            _check(
+                lib.bcir_uc_text_begin(
+                    state,
+                    self.engine._live(),
+                    c.byref(self._plan),
+                    c.byref(buffers),
+                    work,
+                    cap,
+                    int(passes),
+                )
+            )
+            for i, chunk in enumerate(source or (b"",)):
+                final = i + 1 >= len(source)
+                status = lib.bcir_uc_text_feed(
+                    state, chunk, len(chunk), int(final), c.byref(counts)
+                )
+                if status:
+                    break
+            # Canonical exclusions may expand the scalar and byte counts.
+            # Replay the immutable chunks only on a capacity refusal.
+            if status == 2 and cap < MAX:
+                cap = min(MAX, 2 * cap)
+                continue
+            _check(status)
+            self.engine._live()
+            if not details:
+                return tokens[: counts.tokens]
+
+            def boundaries(data, n):
+                return tuple((data[2 * i], data[2 * i + 1]) for i in range(n))
+
+            return TextBatch(
+                source,
+                "".join(map(chr, scalars[: counts.normalized])),
+                tuple(tokens[: counts.tokens]),
+                *(
+                    boundaries(a, n)
+                    for a, n in zip(
+                        cuts, (counts.source_g, counts.source_w, counts.g, counts.w), strict=True
+                    )
+                ),
+            )
 
     def decode(self, ids):
         self.engine._live()

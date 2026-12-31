@@ -104,6 +104,8 @@ THAI_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaa
 THAI_ADDITIONS = {"Thai": 87}
 LAO_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-v1"
 LAO_ADDITIONS = {"Lao": 83}
+TIBETAN_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-tibetan-v1"
+TIBETAN_ADDITIONS = {"Tibetan": 211}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
@@ -129,6 +131,7 @@ BLOCKS.update(zip((30,), MALAYALAM_ADDITIONS, strict=True))
 BLOCKS.update(zip((31, 224), SINHALA_ADDITIONS, strict=True))
 BLOCKS.update(zip((32,), THAI_ADDITIONS, strict=True))
 BLOCKS.update(zip((33,), LAO_ADDITIONS, strict=True))
+BLOCKS.update(zip((34,), TIBETAN_ADDITIONS, strict=True))
 
 
 def _ordered(counts):
@@ -157,6 +160,7 @@ MALAYALAM_BLOCKS = _ordered(KANNADA_BLOCKS | MALAYALAM_ADDITIONS)
 SINHALA_BLOCKS = _ordered(MALAYALAM_BLOCKS | SINHALA_ADDITIONS)
 THAI_BLOCKS = _ordered(SINHALA_BLOCKS | THAI_ADDITIONS)
 LAO_BLOCKS = _ordered(THAI_BLOCKS | LAO_ADDITIONS)
+TIBETAN_BLOCKS = _ordered(LAO_BLOCKS | TIBETAN_ADDITIONS)
 REPERTOIRES = {
     LATIN_PROFILE: LATIN_BLOCKS,
     GREEK_PROFILE: GREEK_BLOCKS,
@@ -180,6 +184,7 @@ REPERTOIRES = {
     SINHALA_PROFILE: SINHALA_BLOCKS,
     THAI_PROFILE: THAI_BLOCKS,
     LAO_PROFILE: LAO_BLOCKS,
+    TIBETAN_PROFILE: TIBETAN_BLOCKS,
 }
 
 

@@ -24,7 +24,7 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 
 | Table | Gate | Faults |
 |---|---|---|
-| `unicode-native.json` | `training/tools/unicode/verify_native.py --probe` after `python3 training/tools/unicode/native_build.py` | Rebuild C and C++ for each mutation of field selection, composition, grapheme breaks, folding, merge rank and pair ties. Reuse only the immutable input data. |
+| `unicode-native.json` | `training/tools/unicode/verify_native.py --probe` after `python3 training/tools/unicode/native_build.py` | Rebuild C and C++ for each mutation of field selection, composition, grapheme breaks, folding, split CRLF handling, merge rank and pair ties. Reuse only the immutable input data. |
 | `training-lookup-legality.json` | `training/tools/unicode/verify_unicode.py --group legality` | six SLM-2 refusal rules, protected masks and revocation |
 | `training-lookup-pricing.json` | `training/tools/unicode/verify_unicode.py --group pricing` | Q8 crossover, hot factors, per-shard rounding and second pass |
 | `training-lookup-fusion.json` | `training/tools/unicode/verify_unicode.py --group fusion` | SLM-3 masks, base offsets, ties, fanout, sum identity, independent parity and live revocation |
@@ -71,6 +71,8 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-query-program.json` | `verify_unicode.py --group query-program` | Mask bytes, Q8 refusal, pressure, dispatch order, sum fusion and native grants |
 | `training-unicode-thai.json` | `verify_unicode.py --group thai` | Thai block, currency, digits, mark order and vowel contractions |
 | `training-unicode-thai-notices.json` | `verify_unicode.py --group thai-notices` | Thai digits, tone, SARA AM and direction |
+| `training-unicode-tibetan.json` | `verify_unicode.py --group tibetan` | Block ID, Common symbols, signed half zero and vowel order |
+| `training-unicode-tibetan-notices.json` | `verify_unicode.py --group tibetan-notices` | Native digits, shad boundaries and tsheg separation |
 | `training-unicode-query-batch.json` | `verify_unicode.py --group query-batch` | Fractional shares, masks, reranking, epochs, prices and C lane accumulation |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |

@@ -1,4 +1,4 @@
-"""AIS-3 on the frozen Thai or Lao transfer panel. Keep wall times out of the replay."""
+"""AIS-3 on the frozen Thai, Lao or Tibetan transfer panel. Keep wall times out of the replay."""
 
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def _rational(value):
     return [value.numerator, value.denominator]
 
 
-def _trial(native, run, reader, cases, model, folder, order):
+def _trial(native, run, reader, cases, model, folder, order, language):
     requests = [
         reader._request(tuple(map(rag.key, r["query"])), rag.MODES[r["arm"]], 3) for r in cases
     ]
@@ -114,10 +114,25 @@ def _trial(native, run, reader, cases, model, folder, order):
     width = len(requests)
     profile = measure(trace, width)
     cache = ResultCache(width, profile)
+    # Cases 0 and 7 share a lexical Q15 vector in the Tibetan fixture.
+    # Cache rankings by address, but perform delivery separately for each
+    # original question. One is supported and the other must abstain.
+    unique = len(set(trace))
+    expected = width - int(language == "Tibetan")
     require(
-        len(set(trace)) == width and profile.counts["hit"] == (width, 2 * width),
+        trace[:width] == trace[width:]
+        and unique == expected
+        and profile.counts["hit"] == (2 * width - unique, 2 * width),
         "unexpected request reuse",
     )
+    if language == "Tibetan":
+        require(
+            trace[0] == trace[28]
+            and cases[0]["query"] != cases[28]["query"]
+            and cases[0]["status"] == "supported"
+            and cases[28]["status"] == "abstain",
+            "lexical collision lost question-specific grounding",
+        )
     members = reference.members
     certs = gt.read(folder / "certificates.json")
     ledger = []
@@ -230,7 +245,9 @@ def serving(root, spec, table, epochs, native, model, language="Thai"):
         # Balance the order of the two cold runs. Warm follows cold by construction.
         order = ["cold", "warm", "solo"] if revision else ["solo", "cold", "warm"]
         with publication.read(run.binding):
-            results[name], timings[name] = _trial(native, run, reader, cases, model, folder, order)
+            results[name], timings[name] = _trial(
+                native, run, reader, cases, model, folder, order, language
+            )
             if not revision:
                 old_index = reader.index
                 old_requests = [
@@ -303,6 +320,12 @@ def controls(root, studies, native):
 
 
 def _distractors(studies, lang):
+    if lang == "Tibetan":
+        places = ("སྣེ་གདོང", "སྟག་རྩེ", "ཆུ་ཤུར", "འཕན་པོ", "འདམ་གཞུང", "སྙེ་མོ", "སྟོད་ལུང", "མལ་གྲོ")
+        for relation, other in (("རྫོང་དཔོན", "རྫོང་དཔོན་གཞོན་པ"), ("རྫོང་གཞུང", "ཤང་གཞུང")):
+            for suffix in ("", " བོད"):
+                yield [((name + suffix, relation), (name + suffix, other)) for name in places]
+        return
     if lang == "Lao":
         places = (
             "ຈັນທະບູລີ",
@@ -333,12 +356,14 @@ def _distractors(studies, lang):
             yield [((name + suffix, relation), (name + suffix, other)) for name in places]
 
 
-def districts(root, studies, results, native, model, *, lao=False):
+def districts(root, studies, results, native, model, *, lao=False, tibetan=False):
     """Only wrong relations are present. Even a confident proposal must fail support."""
     output = {}
     panels_by_script = (("Malayalam", rp.MALAYALAM), ("Sinhala", rp.SINHALA), ("Thai", rp.THAI))
-    if lao:
+    if lao or tibetan:
         panels_by_script += (("Lao", rp.LAO),)
+    if tibetan:
+        panels_by_script += (("Tibetan", rp.TIBETAN),)
     for lang, spec in panels_by_script:
         tokenizer = digest((results / spec.profile / "transfer" / "scalar.json").read_bytes())
         panels = []
@@ -415,9 +440,14 @@ def main():
     for name in ("studies", "results", "epochs", "out"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--timings", type=Path)
-    parser.add_argument("--lao", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--lao", action="store_true")
+    group.add_argument("--tibetan", action="store_true")
     args = parser.parse_args()
-    target, language = (rp.LAO, "Lao") if args.lao else (rp.THAI, "Thai")
+    if args.tibetan:
+        target, language = rp.TIBETAN, "Tibetan"
+    else:
+        target, language = (rp.LAO, "Lao") if args.lao else (rp.THAI, "Thai")
     torch.set_num_threads(1)
     native = lookup.native.load_kernels()
     model = gt.verified_reader(args.studies / "bcir-offline-rag-slm67")
@@ -426,7 +456,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         legacy = controls(root, args.studies, native)
-        distractors = districts(root, args.studies, args.results, native, model, lao=args.lao)
+        distractors = districts(
+            root, args.studies, args.results, native, model, lao=args.lao, tibetan=args.tibetan
+        )
         for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(target) + 1]:
             rows, samples = serving(
                 root / spec.profile,

@@ -1,4 +1,4 @@
-"""AIS-2. Reproduce the frozen baseline and serve Sinhala, Thai or Lao under each AIS-1 lease."""
+"""AIS-2. Reproduce the frozen baseline and serve Sinhala, Thai, Lao or Tibetan under each AIS-1 lease."""
 
 from __future__ import annotations
 
@@ -118,9 +118,12 @@ def main():
     parser.add_argument("--timings", type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--lao", action="store_true")
+    group.add_argument("--tibetan", action="store_true")
     group.add_argument("--thai", action="store_true")
     args = parser.parse_args()
-    if args.lao:
+    if args.tibetan:
+        target, language = rp.TIBETAN, "Tibetan"
+    elif args.lao:
         target, language = rp.LAO, "Lao"
     else:
         target, language = (rp.THAI, "Thai") if args.thai else (rp.SINHALA, "Sinhala")

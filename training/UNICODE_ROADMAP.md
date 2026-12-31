@@ -1044,10 +1044,13 @@ the catalog to 6,457 rows and 58 blocks. The 154,475-byte manifest
 records 4,893 of 16,535 joint cells. The [join study](tools/slm/UC9_LAO.md)
 checks 30 keys, paired revisions and rejection of unsupported roles.
 
-**Next is Tibetan with AIS-5.** Keep the Unicode conformance and retrieval
-gates in the [paired schedule](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker).
-Check fused tokens, boundaries and source spans. Record manifest size,
-joint cross product and both DER limits. Capacity is 1,735 slots and 211,250 bytes. Before
+**Tibetan complete.** [Tibetan](UNICODE_LANGREF.md#1421-uc-9-tibetan)
+brings the catalog to 6,668 rows and 59 blocks. The 157,423-byte
+manifest records 4,996 of 16,849 joint cells. [AIS-5](tools/slm/UC9_TIBETAN.md)
+checks fused text against the pinned scalar oracles for 23 profiles.
+
+**Next is bounded catalog sharding.** Two DER pages leave 1,524 slots
+and 185,521 bytes. Before
 adding Hangul, specify and test bounded sharding with compatibility for
 every earlier single-table and two-page artifact. Hangul syllables alone
 exceed the two-page limit. Keep normalization and segmentation algorithms

@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "tibetan"
+  ],
+  "faults": [
+    {
+      "expects": "tibetan",
+      "label": "wrong Tibetan block identifier",
+      "new": "(33,), TIBETAN_ADDITIONS",
+      "old": "(34,), TIBETAN_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "tibetan",
+      "label": "treat a shared symbol as a Tibetan letter",
+      "new": "\"script\": \"Tibt\" if record.code_point == 0xFD5 else record.script,",
+      "old": "\"script\": record.script,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "tibetan",
+      "label": "lose the sign on Tibetan half zero",
+      "new": "\"numeric_num\": 1 if record.code_point == 0xF33 else numerator,",
+      "old": "\"numeric_num\": numerator,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "tibetan",
+      "label": "leave short i ahead of length mark",
+      "new": "key=lambda p: 1 if p == 0xF72 else self.combining[p]",
+      "old": "key=self.combining.__getitem__",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    }
+  ]
+}

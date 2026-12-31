@@ -1716,6 +1716,32 @@ the UTS #46 mappings. A matching skeleton or primary collation weight
 alone never identifies a source row. [The study](tools/slm/UC9_LAO.md)
 checks canonical matching, original spans and role-sensitive retrieval.
 
+## 14.21 UC-9 Tibetan
+
+| Additional block | Records |
+|---|---:|
+| Tibetan | 211 |
+
+Of the 211 assigned characters in U+0F00–U+0FFF, 207 have script
+`Tibt`. U+0FD5 through U+0FD8 are Common (`Zyyy`). The catalog has
+6,668 records in 59 blocks. Its two DER pages contain 4,096 and 2,572
+records. The 863,055 bytes leave 185,521 bytes and 1,524 slots.
+Keep decimal digits distinct from the ten half digits. U+0F33 has
+numeric value −1/2 and must retain the signed numerator.
+
+NFC expands all 17 canonical exclusions. For example, `དྷ` expands to
+`དྷ`. Both normalized scalars cite the same three source bytes. NFC
+reorders `ཀཱི` to `ཀཱི`, so the original byte ranges appear in the order
+[0,3), [6,9), [3,6). U+0F77 and U+0F79 expand only in compatibility
+forms. The class of the encoded scalar alone cannot identify an NFC
+boundary. U+0F73 has class zero and decomposes into two nonstarters.
+
+Default UAX #29 boundaries keep a base and its subjoined letter together.
+The notice index splits at the tsheg in `ལྷ་ས` and retains the shad
+or double shad in the cited bytes. These are mechanical boundaries.
+[The AIS-5 study](tools/slm/UC9_TIBETAN.md) checks byte splits,
+source and normalized boundaries and the scalar token inventory.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1824,5 +1850,7 @@ table pins and category projection replay. Use trusted local inputs.
 | thai-notices | Original UTF-8, canonical mark order, quoted phrases, digits and directions |
 | lao | Repertoire, compatibility digraphs, preposed vowels, combining marks, UCA, identifiers and IDNA |
 | lao-notices | Lao timetable revisions, native digits, canonical equivalence and literal byte citations |
+| tibetan | Tibetan stacks, composition exclusions, mark order, signed half digits, UCA, identifiers and IDNA |
+| tibetan-notices | Tibetan shad boundaries, native digits, revision changes and exact source citations |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

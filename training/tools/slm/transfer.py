@@ -341,8 +341,25 @@ LAO = (
 LAO_DIGITS = str.maketrans("0123456789", "໐໑໒໓໔໕໖໗໘໙")
 
 
+# DHA is a canonical composition exclusion. Keep the source scalar
+# in the capture while asking with DA and SUBJOINED HA in the prompt.
+TIBETAN = (
+    ("དྷ་རམ་ས་ལ", "དྷ་རམ་ས་ལ"),
+    ("ལྷ་ས", "ལྷ་ས"),
+    ("གཞིས་ཀ་རྩེ", "གཞིས་ཀ་རྩེ"),
+    ("རྒྱལ་རྩེ", "རྒྱལ་རྩེ"),
+    ("སྐྱིད་གྲོང", "སྐྱིད་གྲོང"),
+    ("རྩེ་ཐང", "རྩེ་ཐང"),
+    ("ཆབ་མདོ", "ཆབ་མདོ"),
+    ("ནག་ཆུ", "ནག་ཆུ"),
+)
+TIBETAN_DIGITS = str.maketrans("0123456789", "༠༡༢༣༤༥༦༧༨༩")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Tibetan":
+        return label.translate(TIBETAN_DIGITS)
     if language == "Lao":
         return label.translate(LAO_DIGITS)
     if language == "Thai":
@@ -445,6 +462,9 @@ def _fields(language, i):
     if language == "Lao":
         name, prompt = LAO[i // 2]
         return name + suffix, prompt + suffix, "ເມືອງ", "ແຂວງ", ("ແດດ", "ຝົນ")
+    if language == "Tibetan":
+        name, prompt = TIBETAN[i // 2]
+        return name + suffix, prompt + suffix, "གྲོང་ཁྱེར", "རྫོང", ("ཉི་མ", "ཆར་པ")
     raise ValueError("unknown transfer panel")
 
 

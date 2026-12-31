@@ -28,6 +28,7 @@ from unicode import (
     sinhala_notices,
     thai_notices,
     lao_notices,
+    tibetan_notices,
     syriac_notices,
     thaana_notices,
 )
@@ -49,6 +50,7 @@ KANNADA_MANIFEST = "ba8e56147b9b52a01fd219fafb58a1ad240d2f68eedef81108e28d3cca27
 MALAYALAM_MANIFEST = "b5b79402674d7277ab93f9fbb74c3f8a528ed43ecca8d93d02984bea7934f789"
 SINHALA_MANIFEST = "ad721f3020e5193ba04a8c00a934af6207457e63343166b0990984ca928ac2e7"
 THAI_MANIFEST = "639cef443386239cdb89752f7ee841f33f28128e6a5eccebb799f5fb70f50385"
+LAO_MANIFEST = "56cfe0060df20439bdcd863df520e7424a450891490801b1b082263053b46670"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -79,7 +81,7 @@ def compare_control(archive, dest, receipt, *, panels, folders, expected):
     return total
 
 
-def _extend(root, out, spec, reader, inputs, panels, scripts, folders):
+def _extend(root, out, spec, reader, inputs, panels, scripts, folders, notices):
     """Carry forward authenticated observations only. Rebuild all feature and UCA bindings."""
     previous, manifest, summary = inputs
     tag = spec.profile
@@ -108,8 +110,9 @@ def _extend(root, out, spec, reader, inputs, panels, scripts, folders):
             for capture in t.fixture(language, revision)[0]:
                 path = dest / f"{language}-{revision}-{capture.source}.tsv"
                 require(path.read_bytes() == capture.raw, "changed control capture")
-    receipt["Lao"] = t.run(
-        root / tag / "Lao", dest, "Lao", reader, rows, generation=spec.generation
+    target = panels[-1]
+    receipt[target] = t.run(
+        root / tag / target, dest, target, reader, rows, generation=spec.generation
     )
     if "archive_replay" in prior:
         receipt["archive_replay"] = prior["archive_replay"]
@@ -119,9 +122,7 @@ def _extend(root, out, spec, reader, inputs, panels, scripts, folders):
             baseline / "transfer", dest, control=False, languages=panels
         )
     probes = prior["probes"].copy()
-    probes.update(
-        ag.extra_notices(root / tag, dest.parent, spec, baseline, panels=lao_notices.PANELS)
-    )
+    probes.update(ag.extra_notices(root / tag, dest.parent, spec, baseline, panels=notices))
     return receipt, probes
 
 
@@ -145,7 +146,9 @@ def run(
     sinhala=False,
     thai=False,
     lao=False,
+    tibetan=False,
     reuse_thai=False,
+    reuse_lao=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -164,6 +167,7 @@ def run(
         (rp.SINHALA, "Sinhala", "Sinh", sinhala_notices.PANELS),
         (rp.THAI, "Thai", "Thai", thai_notices.PANELS),
         (rp.LAO, "Lao", "Laoo", lao_notices.PANELS),
+        (rp.TIBETAN, "Tibetan", "Tibt", tibetan_notices.PANELS),
     )
     count = max(
         (
@@ -185,6 +189,7 @@ def run(
                     sinhala,
                     thai,
                     lao,
+                    tibetan,
                 ),
                 1,
             )
@@ -224,6 +229,7 @@ def run(
         ("malayalam", "bcir-uc9-malayalam", MALAYALAM_MANIFEST, 13312),
         ("sinhala", "bcir-uc9-sinhala", SINHALA_MANIFEST, 13941),
         ("thai", "bcir-uc9-thai", THAI_MANIFEST, 14570),
+        ("lao", "bcir-uc9-lao", LAO_MANIFEST, 15199),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -240,24 +246,29 @@ def run(
     for name, _, digest, _ in predecessors:
         report[name + "_manifest"] = digest
     reuse = None
-    if reuse_thai:
-        require(lao and stages[-1] == rp.LAO, "--reuse-thai requires --lao")
-        previous = studies / "bcir-uc9-thai"
+    if reuse_thai or reuse_lao:
+        require(not (reuse_thai and reuse_lao), "choose one predecessor")
+        if reuse_lao:
+            require(tibetan and stages[-1] == rp.TIBETAN, "--reuse-lao requires --tibetan")
+        else:
+            require(lao and stages[-1] == rp.LAO, "--reuse-thai requires --lao")
+        name, folder, pin, _ = predecessors[-1]
+        predecessor = studies / folder
         # check_archive authenticated this inventory, including clocks, above.
-        inventory = (previous / "manifest.json").read_bytes()
-        require(t.rag.digest(inventory) == THAI_MANIFEST, "changed Thai inventory")
+        inventory = (predecessor / "manifest.json").read_bytes()
+        require(t.rag.digest(inventory) == pin, "changed predecessor inventory")
         files = json.loads(inventory)["files"]
-        raw = (previous / "results/summary.json").read_bytes()
+        raw = (predecessor / "results/summary.json").read_bytes()
         require(t.rag.digest(raw) == files["results/summary.json"]["sha256"], "control summary")
-        reuse = previous, files, json.loads(raw)
-        report["reused_thai_profiles"] = [spec.profile for spec in stages[:-2]]
+        reuse = predecessor, files, json.loads(raw)
+        report[f"reused_{name}_profiles"] = [spec.profile for spec in stages[:-2]]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for index, spec in enumerate(stages):
             tag = spec.profile
             print("Running", tag, flush=True)
             dest = out / tag
-            if reuse and spec not in (rp.THAI, rp.LAO):
+            if reuse and spec not in stages[-2:]:
                 previous_folders = (
                     *folders,
                     "hebrew",
@@ -265,7 +276,15 @@ def run(
                     *(e[1].lower() for e in extensions[:-1]),
                 )
                 receipt, probes = _extend(
-                    root, out, spec, reader, reuse, panels, scripts, previous_folders
+                    root,
+                    out,
+                    spec,
+                    reader,
+                    reuse,
+                    panels,
+                    scripts,
+                    previous_folders,
+                    extensions[-1][3],
                 )
             else:
                 receipt = ct.evaluate(
@@ -383,6 +402,14 @@ if __name__ == "__main__":
         action="store_true",
         help="reuse pinned non-Lao observations before Thai, rerun both latest profiles fully",
     )
+    profile.add_argument(
+        "--tibetan", action="store_true", help="compare all twenty-two controls and add Tibetan"
+    )
+    parser.add_argument(
+        "--reuse-lao",
+        action="store_true",
+        help="reuse pinned non-Tibetan observations before Lao, rerun both latest profiles fully",
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -403,5 +430,7 @@ if __name__ == "__main__":
         sinhala=args.sinhala,
         thai=args.thai,
         lao=args.lao,
+        tibetan=args.tibetan,
         reuse_thai=args.reuse_thai,
+        reuse_lao=args.reuse_lao,
     )

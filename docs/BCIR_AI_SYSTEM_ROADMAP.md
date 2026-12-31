@@ -170,7 +170,7 @@ Training already is (NDT-GEM, PX-2b). The table names the claim family for each 
 |---|---|---|
 | A training step | kernel calls, launches, arena spans | landed (PX-2b) |
 | A lookup | `resolve` (predicate → selection), `intersect` (postings), `seek` (sorted index), `topk` (Q15 kernel, masked), `fuse` (shards, two spaces), `fetch` (late materialization) | [implemented for hosted Q15](../training/tools/unicode/LOOKUP.md#query-programs) (AIS-2) |
-| A text batch | `decode` (UTF-8, bounded), `nfc` (quick-check then full), `segment` (UAX #29), `bpe` (byte_bpe.v2), `features` (character records) | proposed (AIS-5) |
+| A text batch | `decode` (UTF-8, bounded), `nfc` (quick-check then full), `segment` (UAX #29), `bpe` (byte_bpe.v2), `features` (character records) | [AIS-5](../training/tools/slm/UC9_TIBETAN.md) native text and hosted feature alignment |
 | An inference request | lookup, prompt assembly, decoder steps (L0) | proposed (AIS-6) |
 | An agent action | retrieve, propose, build, verify, record | proposed (AIS-8) |
 
@@ -204,6 +204,14 @@ indexes and restricts reader inputs using the subject and relation
 of each ranked fact. Its [next experiments](../training/tools/slm/UC9_LAO.md#next-experiments)
 separate syntax supervision, compressed retrieval and review of generated
 records so each change has an independent baseline.
+
+The [AIS-5 study](../training/tools/slm/UC9_TIBETAN.md) decodes borrowed
+UTF-8 chunks in C. The result distinguishes original from normalized
+offsets. The caller can retain the original chunks for citations and
+use the existing SLM-1 records for features. The tokenizer may merge
+across word or chunk boundaries. For retrieval, the Tibetan controls
+also check that a shared lexical vector can reuse a ranking while the
+two questions require different decisions.
 
 ### 3.3 One certificate family
 
@@ -405,7 +413,7 @@ its parity gate corpus-side.
 | **AIS-2** | [hosted lookup implemented](../training/tools/unicode/LOOKUP.md#query-programs) as a StreamPack program with the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
 | **AIS-3** | [implemented](../training/tools/unicode/LOOKUP.md#batched-lookup) batched multi-query lookup (AL2) and the expected-cost cache (AL4) | AIS-2 | each query's result equals its solo result; the cache never serves another epoch; the admission price reproduces from the recorded profile |
 | **AIS-4** | [implemented catalog equi-joins](../training/tools/unicode/LOOKUP.md#catalog-joins) (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
-| **AIS-5** | the fused native text pipeline (AL3) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |
+| **AIS-5** | [fused native text pipeline](../training/tools/slm/UC9_TIBETAN.md) (AL3, complete) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |
 | **AIS-6** | services at rung I1: text, store, train, infer and ledger in one process over RuntimeChannel; the control record's v2 request and completion kinds, on both rails; the pipeline priced as G23/G24 regions | AIS-2, AIS-5 | results identical to the direct calls; every v1 record still decodes byte-identically and every malformed v2 record is refused on both rails; the cycle-time certificate reproduces |
 | **AIS-7** | services at rung I2: separate processes, read-only generation mappings, leased buffers, channel-mode selection (AL5) | AIS-6; DMA's lease laws (driver order 2) | rung I2's comparator (memfd + futex2 + eventfd); zero copies of generation bytes, counted; peer-death and stale-generation semantics |
 | **AIS-8** | the agent loop: verify as a service, `bounded_reasoning_search` over code proposals, the sandbox's bounds | AIS-6, SLM-6 | a candidate failing any verify engine is never accepted, even when a witness gives it the best score; every accepted action names its epoch and certificate |

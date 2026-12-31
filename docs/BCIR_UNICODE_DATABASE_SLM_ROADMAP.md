@@ -201,8 +201,9 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Sinhala + AIS-2 | complete | [111 characters](../training/UNICODE_LANGREF.md#1418-uc-9-sinhala) bring the catalog to 6,287. [StreamPack parity](../training/tools/slm/UC9_SINHALA.md) covers 984 decisions, 6,720 candidates and 2,560 serving lookups over twenty profiles. |
 | UC-9 Thai + AIS-3 | complete | [87 records](../training/UNICODE_LANGREF.md#1419-uc-9-thai) bring the catalog to 6,374. [Masked Q15 batches and G22 admission](../training/tools/slm/UC9_THAI.md) preserve 2,688 solo decisions across 42 serving epochs. |
 | UC-9 Lao + AIS-4 | complete | [83 records](../training/UNICODE_LANGREF.md#1420-uc-9-lao) bring the catalog to 6,457. [Equi-joins](../training/tools/slm/UC9_LAO.md) check 522 typed joins and restrict candidate roles across 44 serving epochs. |
-| UC-9 Tibetan + AIS-5 | next | Compare fused normalization, segmentation and tokenization byte for byte with conformance and corpus oracles. Fuzz the native boundary under ASan and UBSan. |
-| UC-9 Hangul | queued | Qualify a larger bounded layout, read earlier DER unchanged, then check algorithmic decomposition, composition, jamo, syllable boundaries and retrieval. |
+| UC-9 Tibetan + AIS-5 | complete | [211 records](../training/UNICODE_LANGREF.md#1421-uc-9-tibetan), [native streaming text](../training/tools/slm/UC9_TIBETAN.md), 23 scalar controls and B1 corpus replay. |
+| UC-9 Hangul storage | next | Qualify bounded catalog sharding with stable row IDs and byte-identical reads of all earlier DER generations. |
+| UC-9 Hangul | queued | Check algorithmic decomposition, composition, jamo, syllable boundaries and retrieval. |
 | System optimization trials | queued | Profile end-to-end runs, test host dispatch and portable fallbacks and measure fused kernels and peephole changes before Han. |
 | UC-10 | queued | Repeat exact fusion on real Han radical and stroke spaces. Benchmark approximation against exact search before any adoption. |
 | UC-11 | queued | Reconcile the full Unicode 17 release and conformance counts. |
@@ -218,7 +219,12 @@ trials follow Hangul and retain the driver roadmap's prerequisites.
 
 ## 4. Model selection and the next handoff
 
-**Next build — AIS-5 and UC-9 Tibetan.** Preserve the [twenty-two profiles](../training/tools/slm/UC9_LAO.md),
+**Next build — bounded catalog sharding before Hangul.** Prove that
+old single-table and two-page generations still open unchanged. Check
+global row identities and ranges across shards, including the last
+row of one shard and the first row of the next. Refuse mixed generations,
+gaps, overlaps and oversized manifests. Preserve the
+[twenty-three profiles](../training/tools/slm/UC9_TIBETAN.md),
 their original evidence, the frozen reader and the training splits.
 Rebind each new generation, projection and scalar profile. For every
 paired step run the new script and all earlier profiles. Compare
@@ -234,7 +240,7 @@ and the actual nested-loop rows. Refuse incompatible types and generations.
 Preserve exact masks for supported roles, even when the reader scores a
 distractor highly. Compare fused text against each scalar stage, including
 malformed UTF-8, retained source bytes and boundaries across buffer splits.
-The two DER pages leave 1,735 record slots and 211,250 bytes.
+The two DER pages leave 1,524 record slots and 185,521 bytes.
 
 After Hangul, separate whole-system measurements from kernel timings.
 Record host features, dispatch, compiler, precision, thread count,
