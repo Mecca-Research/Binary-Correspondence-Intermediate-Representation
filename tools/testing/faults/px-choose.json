@@ -147,8 +147,15 @@
     {
       "expects": "test_the_estimate_is_the_paired_geometric_mean_and_its_interval",
       "label": "PC6 Q8 truncated, not rounded half up",
-      "new": "        return int(Q8 * math.exp(x))\n",
-      "old": "        return int(math.floor(Q8 * math.exp(x) + 0.5))\n",
+      "new": "        return max(1, int(Q8 * math.exp(x)))\n",
+      "old": "        return max(1, int(math.floor(Q8 * math.exp(x) + 0.5)))\n",
+      "path": "bcir/hosted/models/native_choose.py"
+    },
+    {
+      "expects": "test_the_estimate_is_the_paired_geometric_mean_and_its_interval",
+      "label": "PC6b a positive timing ratio rounds to zero",
+      "new": "        return int(math.floor(Q8 * math.exp(x) + 0.5))\n",
+      "old": "        return max(1, int(math.floor(Q8 * math.exp(x) + 0.5)))\n",
       "path": "bcir/hosted/models/native_choose.py"
     },
     {
