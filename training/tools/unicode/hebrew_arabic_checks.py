@@ -30,7 +30,7 @@ def check_uncased_catalog(directory, spec, metrics, differential, order, samples
         (stats["joint_tables"], stats["joint_cells"], stats["joint_cross_product"])
         == (171, cells, product)
         and stats["manifest_bytes"] == manifest
-        and stats["der_bytes"] == size < g.wire.der.MAX_BYTES,
+        and stats["der_bytes"] == size <= g._record_limit(spec.profile),
         "catalog extent drift",
     )
     added = by_cp.keys() - prior[controls[-1]].keys()
@@ -53,6 +53,7 @@ def check_uncased_catalog(directory, spec, metrics, differential, order, samples
         rp.THAI: ("Thai", {"Thai": 86, "Zyyy": 1}),
         rp.LAO: ("Laoo", {"Laoo": 83}),
         rp.TIBETAN: ("Tibt", {"Tibt": 207, "Zyyy": 4}),
+        rp.HANGUL: ("Hang", {"Hang": 11623}),
     }[spec]
     require(Counter(by_cp[cp]["script"] for cp in added) == expected, "block and script coverage")
     selected = relational.resolve_selection(snap.catalog, ["script=" + script])

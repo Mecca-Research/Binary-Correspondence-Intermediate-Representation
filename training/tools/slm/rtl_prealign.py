@@ -58,6 +58,7 @@ def run(
     thai=False,
     lao=False,
     tibetan=False,
+    hangul=False,
 ):
     out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
@@ -66,7 +67,9 @@ def run(
     with tempfile.TemporaryDirectory() as tmp:
         # Preserve the original 27-run study as the default.
         profiles = PROFILES
-        if tibetan:
+        if hangul:
+            profiles = ((rp.HANGUL, "Hang"),)
+        elif tibetan:
             profiles = ((rp.TIBETAN, "Tibt"),)
         elif lao:
             profiles = ((rp.LAO, "Laoo"),)
@@ -155,6 +158,7 @@ if __name__ == "__main__":
     target.add_argument("--sinhala", action="store_true", help="run the nine Sinhala fits only")
     target.add_argument("--thai", action="store_true", help="run the nine Thai fits only")
     target.add_argument("--lao", action="store_true", help="run the nine Lao fits only")
+    target.add_argument("--hangul", action="store_true", help="run the nine Hangul fits only")
     target.add_argument("--tibetan", action="store_true", help="run the nine Tibetan fits only")
     args = parser.parse_args()
     run(
@@ -174,4 +178,5 @@ if __name__ == "__main__":
         thai=args.thai,
         lao=args.lao,
         tibetan=args.tibetan,
+        hangul=args.hangul,
     )

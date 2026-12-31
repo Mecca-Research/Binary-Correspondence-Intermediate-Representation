@@ -1,4 +1,4 @@
-"""AIS-1 evidence for the UC-9 Malayalam, Sinhala, Thai, Lao and Tibetan studies. Run with training/tools on PYTHONPATH.
+"""AIS-1 evidence for the UC-9 Malayalam, Sinhala, Thai, Lao, Tibetan and Hangul studies. Run with training/tools on PYTHONPATH.
 
 Replay the four serving modes, not the synthetic adversarial controls.
 Keep the original DER bytes and separate proposal evidence from release.
@@ -51,6 +51,7 @@ def training(root, fits, out, baseline, tokenizer, spec=rp.MALAYALAM):
         rp.THAI: "Thai",
         rp.LAO: "Laoo",
         rp.TIBETAN: "Tibt",
+        rp.HANGUL: "Hang",
     }[spec]
     snap = generation.publish(root, profile=spec.profile)
     require(snap.digest == spec.generation, "training generation")
@@ -212,9 +213,12 @@ def main():
     group.add_argument("--sinhala", action="store_true")
     group.add_argument("--lao", action="store_true")
     group.add_argument("--tibetan", action="store_true")
+    group.add_argument("--hangul", action="store_true")
     group.add_argument("--thai", action="store_true")
     args = parser.parse_args()
-    if args.tibetan:
+    if args.hangul:
+        target, language = rp.HANGUL, "Hangul"
+    elif args.tibetan:
         target, language = rp.TIBETAN, "Tibetan"
     elif args.lao:
         target, language = rp.LAO, "Lao"

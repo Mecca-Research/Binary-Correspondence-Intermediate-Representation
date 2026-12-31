@@ -203,8 +203,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Lao + AIS-4 | complete | [83 records](../training/UNICODE_LANGREF.md#1420-uc-9-lao) bring the catalog to 6,457. [Equi-joins](../training/tools/slm/UC9_LAO.md) check 522 typed joins and restrict candidate roles across 44 serving epochs. |
 | UC-9 Tibetan + AIS-5 | complete | [211 records](../training/UNICODE_LANGREF.md#1421-uc-9-tibetan), [native streaming text](../training/tools/slm/UC9_TIBETAN.md), 23 scalar controls and B1 corpus replay. |
 | UC-9 Hangul storage | complete | [18,291 records in five bounded tables](../training/UNICODE_LANGREF.md#1422-uc-9-hangul-storage). Check all four row boundaries and preserve six single-table and seventeen two-page DER generations byte for byte. |
-| UC-9 Hangul | next | Check algorithmic decomposition, composition, jamo, syllable boundaries and retrieval. |
-| System optimization trials | queued | Profile end-to-end runs, test host dispatch and portable fallbacks and measure fused kernels and peephole changes before Han. |
+| UC-9 Hangul | complete | [11,172 modern syllables and 451 Jamo](../training/UNICODE_LANGREF.md#1423-uc-9-hangul), [nine fits, retrieval and AIS-1 through AIS-5](../training/tools/slm/UC9_HANGUL.md) across 24 profiles. |
+| System optimization trials | next | Profile end-to-end runs, test host dispatch and portable fallbacks and measure fused kernels and peephole changes before Han. |
 | UC-10 | queued | Repeat exact fusion on real Han radical and stroke spaces. Benchmark approximation against exact search before any adoption. |
 | UC-11 | queued | Reconcile the full Unicode 17 release and conformance counts. |
 | Online synchronization | queued | Qualify the web provider, refresh budgets, offline fallback and reproducible citations across page changes. |
@@ -219,15 +219,12 @@ trials follow Hangul and retain the driver roadmap's prerequisites.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Hangul.** Use the qualified five-table generation.
-Check algorithmic decomposition and recomposition across all 11,172
-modern syllables. Cover conjoining, compatibility and extended Jamo,
-word and grapheme boundaries, collation and retrieval with exact source
-spans. Preserve the
-[twenty-three profiles](../training/tools/slm/UC9_TIBETAN.md),
-their original evidence, the frozen reader and the training splits.
-Rebind each new generation, projection and scalar profile. For every
-paired step run the new script and all earlier profiles. Compare
+**Next build — system optimization trials.** First capture a reproducible
+end-to-end baseline before tuning kernels or changing dispatch. Use the
+[five-table Hangul study and its 23 controls](../training/tools/slm/UC9_HANGUL.md),
+the frozen reader and the original training splits. Rebind each generation,
+projection and scalar profile. Compare
+Compare
 rankings including ties, raw proposals, releases, abstentions, exact
 source spans, changed revisions and access denials. Check plan and row
 parity before pricing any performance change. Use the Malayalam and Sinhala
@@ -240,9 +237,10 @@ and the actual nested-loop rows. Refuse incompatible types and generations.
 Preserve exact masks for supported roles, even when the reader scores a
 distractor highly. Compare fused text against each scalar stage, including
 malformed UTF-8, retained source bytes and boundaries across buffer splits.
-The two DER pages leave 1,524 record slots and 185,521 bytes.
+Count join products before emission. Preserve the result budget, checking
+complete matching groups and bounded windows for oversized products.
 
-After Hangul, separate whole-system measurements from kernel timings.
+Separate whole-system measurements from kernel timings.
 Record host features, dispatch, compiler, precision, thread count,
 cold and warm latency distributions, throughput and peak memory.
 Compare scalar, portable vector and feature-gated assembly paths using

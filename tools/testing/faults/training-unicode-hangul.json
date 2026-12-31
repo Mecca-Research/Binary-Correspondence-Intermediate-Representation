@@ -1,0 +1,24 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "hangul"
+  ],
+  "faults": [
+    {
+      "expects": "hangul",
+      "label": "Confuse final rieul-kiyeok with rieul-mieum",
+      "new": "N NJ NH D L LM LG",
+      "old": "N NJ NH D L LG LM",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "hangul",
+      "label": "Omit the last modern final from LV composition",
+      "new": "0 < second - _T < _T_COUNT - 1",
+      "old": "0 < second - _T < _T_COUNT",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    }
+  ]
+}

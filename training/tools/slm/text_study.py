@@ -98,7 +98,45 @@ def execute(run, parts):
     )
 
 
-def profile_case(profile, engine, root):
+def syllable_cases(profile, engine):
+    """One LV family at a time. Every syllable must map to its own atomic ID."""
+    from unicode.hangul_checks import syllables
+
+    run = profile.native_pipeline(engine)
+    atomic = rp.alphabet(profile.rows)[2]
+    receipts = []
+    family = []
+    for syl, lv, tail in syllables():
+        family.append((syl, lv + tail, rp.nfc_lf(lv) + tail))
+        if len(family) < 28:
+            continue
+        composed = "".join(row[0] for row in family)
+        ids = tuple(atomic[c] for c in composed)
+        for form in zip(*family, strict=True):
+            source = "".join(form)
+            raw = source.encode()
+            reference = scalar(profile, source)
+            check(reference[:2] == (composed, ids), "Hangul scalar IDs")
+            # Split through all UTF-8 continuation bytes and Jamo boundaries.
+            chunks = tuple(raw[i : i + 1] for i in range(len(raw)))
+            check(
+                execute(run, chunks) == reference == execute(run, (raw,)),
+                "Hangul fused IDs or cuts",
+            )
+            receipts.append(
+                (
+                    digest(raw),
+                    digest(composed.encode()),
+                    ids,
+                    digest(rp.canonical_json(reference[2:]).encode()),
+                )
+            )
+        family.clear()
+    check(not family and len(receipts) == 19 * 21 * 3, "incomplete syllable families")
+    return receipts
+
+
+def profile_case(profile, engine, root, panels):
     run = profile.native_pipeline(engine)
     ledger = []
     stats = []
@@ -143,7 +181,7 @@ def profile_case(profile, engine, root):
                 alignment=digest(rp.canonical_json(aligned).encode()),
             )
         ledger.append(item)
-    check(len(ledger) == 26 * 6 and stats, "incomplete transfer corpus")
+    check(len(ledger) == panels * 6 and stats, "incomplete transfer corpus")
     return ledger, stats
 
 
@@ -156,7 +194,8 @@ def main():
     )
     args = parser.parse_args()
     seed = verify_native.load(args.built)
-    check(seed[0].generation == rp.TIBETAN.generation, "wrong final profile")
+    target = rp.pinned(seed[0].generation)
+    check(target in (rp.TIBETAN, rp.HANGUL), "wrong final profile")
     cache = {}
     if args.cache:
         for path in args.cache.glob("*-native/receipt.json"):
@@ -165,27 +204,33 @@ def main():
                 cache[meta["generation"]] = path.parent
     profiles = {}
     timings = {}
-    for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(rp.TIBETAN) + 1]:
+    for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(target) + 1]:
         engine, der = engine_for(spec, seed, cache)
-        data = unicode_record.decode_catalog(der, paged=spec.count > unicode_record.MAX_RECORDS)
+        data = (
+            unicode_record.decode_shards(der)
+            if spec == rp.HANGUL
+            else unicode_record.decode_catalog(der, paged=spec.count > unicode_record.MAX_RECORDS)
+        )
         rows = {v["codePoint"]: rp.wire.row_of(v) for v in data}
         root = args.results / spec.profile / "transfer"
         profile = rp.UnicodeRecordInterface.from_json(
             (root / "scalar.json").read_text(encoding="utf-8"), rows
         )
         check(profile.spec == spec and digest(der) == spec.records, "wrong scalar profile")
-        if spec != rp.TIBETAN:
+        if spec != target:
             verify_native.refuses(profile.native_pipeline, seed[0])
         if spec == rp.LATIN:
             b1 = corpus(profile, engine, args.b1)
             print("B1 archived split and all 2,058,249 IDs matched", flush=True)
-        entries, samples = profile_case(profile, engine, root)
+        entries, samples = profile_case(profile, engine, root, 27 if target == rp.HANGUL else 26)
         profiles[spec.profile] = dict(
             generation=spec.generation,
             records=spec.records,
             tokenizer=profile.digest,
             cases=entries,
         )
+        if spec == rp.HANGUL:
+            profiles[spec.profile]["syllable_families"] = syllable_cases(profile, engine)
         timings[spec.profile] = samples
         print("AIS-5", spec.count, len(entries), len(samples), "supported", flush=True)
     for name, obj in (

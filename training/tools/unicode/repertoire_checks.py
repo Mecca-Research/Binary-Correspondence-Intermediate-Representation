@@ -79,16 +79,24 @@ def catalog(directory, spec, controls):
     require(len(source.characters) == db.rows_total == spec.count, "wrong Unicode extent")
     raw = (directory / snap.generation_id / "data" / g.wire.FILE).read_bytes()
     der = g.wire.der
-    paged = spec.count > der.MAX_RECORDS
-    values = der.decode_catalog(raw, paged=paged)
     module = compiled()
-    root = der.PAGES if paged else der.ROOT
-    tables = [values[: der.MAX_RECORDS], values[der.MAX_RECORDS :]] if paged else values
-    require(
-        module.encode(root, tables) == raw == der.encode_catalog(values)
-        and module.decode(root, raw) == tables,
-        "DER schema drift",
-    )
+    if spec.count > 2 * der.MAX_RECORDS:
+        values = der.decode_shards(raw, ids_sha256=db.manifest["artifacts"]["ids"]["sha256"])
+        envelope = module.decode(der.SHARDS, raw)
+        require(
+            module.encode(der.SHARDS, envelope) == raw == der.encode_shards(values),
+            "shard schema drift",
+        )
+    else:
+        paged = spec.count > der.MAX_RECORDS
+        values = der.decode_catalog(raw, paged=paged)
+        root = der.PAGES if paged else der.ROOT
+        tables = [values[: der.MAX_RECORDS], values[der.MAX_RECORDS :]] if paged else values
+        require(
+            module.encode(root, tables) == raw == der.encode_catalog(values)
+            and module.decode(root, raw) == tables,
+            "DER schema drift",
+        )
     by_cp = rp.records(directory, spec.generation)
     rows = list(by_cp.values())
     require(

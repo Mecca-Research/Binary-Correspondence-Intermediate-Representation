@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "hangul-notices"
+  ],
+  "faults": [
+    {
+      "expects": "hangul-notices",
+      "label": "Replace canonical keys with compatibility keys",
+      "new": "text = norm.normalize(\"NFKC\", norm.casefold(norm.normalize(\"NFKC\", text)))",
+      "old": "text = norm.normalize(\"NFC\", norm.casefold(norm.normalize(\"NFC\", text)))",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "hangul-notices",
+      "label": "Lose original decomposed source spans",
+      "new": "\uc11c\uc6b8 \ub3c4\uc11c\uad00",
+      "old": "{SEOUL} \ub3c4\uc11c\uad00",
+      "path": "training/tools/unicode/hangul_notices.py"
+    },
+    {
+      "expects": "hangul-notices",
+      "label": "Collapse two qualified platforms",
+      "new": "\uc218\uc6d0 \ubc84\uc2a4 \ubd81\ubb38 2\ubc88",
+      "old": "\uc218\uc6d0 \ubc84\uc2a4 \ub0a8\ubb38 2\ubc88",
+      "path": "training/tools/unicode/hangul_notices.py"
+    }
+  ]
+}

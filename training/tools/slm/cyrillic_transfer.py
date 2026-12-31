@@ -104,7 +104,8 @@ def catalog(root, out, spec, panels, scripts):
         cyrillic_rows=len(ids),
         cyrillic_jsonl_bytes=selected,
         remaining_der_rows=(-len(rows)) % rp.der.MAX_RECORDS,
-        remaining_der_bytes=rp.der.MAX_BYTES - catalog["der_bytes"],
+        remaining_der_bytes=(rp.der.MAX_SHARDED_BYTES if spec == rp.HANGUL else rp.der.MAX_BYTES)
+        - catalog["der_bytes"],
     )
     require(len(ids) == (0 if spec in (rp.LATIN, rp.GREEK) else 504), "script admission")
     return dest, receipt, rows

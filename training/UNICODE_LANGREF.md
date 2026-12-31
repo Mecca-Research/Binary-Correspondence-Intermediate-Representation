@@ -1799,6 +1799,43 @@ python3 training/tools/unicode/verify_native.py --built build/hangul-native
 ```
 
 
+## 14.23 UC-9 Hangul
+
+The twenty-fourth record profile uses the exact generation in
+[§14.22](#1422-uc-9-hangul-storage). `HANGUL` and `HANGUL_STORAGE`
+denote the same pin. A syllable record retains its range fields.
+`CharacterRecord.resolved_name` computes its Unicode name from the
+leading, vowel and trailing short names in Unicode 17 §3.12. The
+leading IEUNG contributes the empty string. The final IEUNG contributes NG.
+The host differential checks all four normalization forms independently.
+An API exposing only explicit decompositions returns an empty mapping
+for each syllable. An API exposing algorithmic mappings must return
+the exact conjoining Jamo sequence for every syllable.
+
+For a modern syllable at offset *s* from U+AC00, divide by 588 to obtain
+the leading index and divide the remainder by 28 to obtain the vowel
+and trailing indices. Zero trailing index means no final. The three
+bases are U+1100, U+1161 and U+11A7. Compose adjacent modern L and V
+first, then an optional T. An LV syllable can also accept a trailing
+consonant directly. U+11A7 itself cannot serve as a final. Extended Jamo
+and intervening combining marks must never cause a spurious composition.
+
+The [Hangul gate](tools/unicode/hangul_checks.py) enumerates 19 × 21 × 28
+spellings. Each has the same full collation key as its composed syllable.
+It occupies one grapheme cluster and retains all six or nine input bytes
+as two or three contributors to its NFC token. Adjacent syllables in
+`한글` form two grapheme clusters in one word. All 94 compatibility Jamo
+retain their spelling in NFC and NFD. Compatibility normalization expands
+them using their recorded mappings. It cannot guess that the last
+consonant of `ㄱㅏㄱ` means a final.
+
+[Notice queries](tools/unicode/hangul_notices.py) match composed and
+decomposed spellings of 서울 and 부산 in both directions. They retain
+original byte spans through a revision. Compatibility lookalikes, missing
+qualifiers and mismatched quoted phrases must not authorize a citation.
+The [training study](tools/slm/UC9_HANGUL.md) keeps the original splits,
+checkpoints and earlier record profiles as controls.
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1910,5 +1947,7 @@ table pins and category projection replay. Use trusted local inputs.
 | tibetan | Tibetan stacks, composition exclusions, mark order, signed half digits, UCA, identifiers and IDNA |
 | tibetan-notices | Tibetan shad boundaries, native digits, revision changes and exact source citations |
 | hangul-storage | Five canonical tables, global row IDs and ranges, corrupt directories, mixed tables and 23 historical DER pins |
+| hangul | Modern syllables, Jamo, algorithmic names, raw contributors, normalization, boundaries, collation and domains |
+| hangul-notices | Korean notices, canonical queries, original spans, changed revisions, ambiguity and abstention |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

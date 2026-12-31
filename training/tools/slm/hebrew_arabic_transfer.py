@@ -29,6 +29,7 @@ from unicode import (
     thai_notices,
     lao_notices,
     tibetan_notices,
+    hangul_notices,
     syriac_notices,
     thaana_notices,
 )
@@ -51,6 +52,7 @@ MALAYALAM_MANIFEST = "b5b79402674d7277ab93f9fbb74c3f8a528ed43ecca8d93d02984bea79
 SINHALA_MANIFEST = "ad721f3020e5193ba04a8c00a934af6207457e63343166b0990984ca928ac2e7"
 THAI_MANIFEST = "639cef443386239cdb89752f7ee841f33f28128e6a5eccebb799f5fb70f50385"
 LAO_MANIFEST = "56cfe0060df20439bdcd863df520e7424a450891490801b1b082263053b46670"
+TIBETAN_MANIFEST = "84639214e263331e2d79782f9e0794bfd0585d5ccc1b44750cfdff6b3d1cb540"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -147,8 +149,10 @@ def run(
     thai=False,
     lao=False,
     tibetan=False,
+    hangul=False,
     reuse_thai=False,
     reuse_lao=False,
+    reuse_tibetan=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -168,6 +172,7 @@ def run(
         (rp.THAI, "Thai", "Thai", thai_notices.PANELS),
         (rp.LAO, "Lao", "Laoo", lao_notices.PANELS),
         (rp.TIBETAN, "Tibetan", "Tibt", tibetan_notices.PANELS),
+        (rp.HANGUL, "Hangul", "Hang", hangul_notices.PANELS),
     )
     count = max(
         (
@@ -190,6 +195,7 @@ def run(
                     thai,
                     lao,
                     tibetan,
+                    hangul,
                 ),
                 1,
             )
@@ -230,6 +236,7 @@ def run(
         ("sinhala", "bcir-uc9-sinhala", SINHALA_MANIFEST, 13941),
         ("thai", "bcir-uc9-thai", THAI_MANIFEST, 14570),
         ("lao", "bcir-uc9-lao", LAO_MANIFEST, 15199),
+        ("tibetan", "bcir-uc9-tibetan", TIBETAN_MANIFEST, 15828),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -246,9 +253,11 @@ def run(
     for name, _, digest, _ in predecessors:
         report[name + "_manifest"] = digest
     reuse = None
-    if reuse_thai or reuse_lao:
-        require(not (reuse_thai and reuse_lao), "choose one predecessor")
-        if reuse_lao:
+    if reuse_thai or reuse_lao or reuse_tibetan:
+        require(sum((reuse_thai, reuse_lao, reuse_tibetan)) == 1, "choose one predecessor")
+        if reuse_tibetan:
+            require(hangul and stages[-1] == rp.HANGUL, "--reuse-tibetan requires --hangul")
+        elif reuse_lao:
             require(tibetan and stages[-1] == rp.TIBETAN, "--reuse-lao requires --tibetan")
         else:
             require(lao and stages[-1] == rp.LAO, "--reuse-thai requires --lao")
@@ -410,6 +419,14 @@ if __name__ == "__main__":
         action="store_true",
         help="reuse pinned non-Tibetan observations before Lao, rerun both latest profiles fully",
     )
+    profile.add_argument(
+        "--hangul", action="store_true", help="compare all 23 controls and add Hangul"
+    )
+    parser.add_argument(
+        "--reuse-tibetan",
+        action="store_true",
+        help="reuse pinned older observations and rerun Tibetan and Hangul fully",
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -431,6 +448,8 @@ if __name__ == "__main__":
         thai=args.thai,
         lao=args.lao,
         tibetan=args.tibetan,
+        hangul=args.hangul,
+        reuse_tibetan=args.reuse_tibetan,
         reuse_thai=args.reuse_thai,
         reuse_lao=args.reuse_lao,
     )

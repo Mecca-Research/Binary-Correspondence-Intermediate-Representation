@@ -21,6 +21,42 @@ _N_COUNT = _V_COUNT * _T_COUNT
 _S_COUNT = _L_COUNT * _N_COUNT
 
 
+# Unicode 17 §3.12. The initial IEUNG and absent final consonant have
+# empty short names. Do not persist derived names in UnicodeData range rows.
+_L_NAMES = (
+    "G",
+    "GG",
+    "N",
+    "D",
+    "DD",
+    "R",
+    "M",
+    "B",
+    "BB",
+    "S",
+    "SS",
+    "",
+    "J",
+    "JJ",
+    "C",
+    "K",
+    "T",
+    "P",
+    "H",
+)
+_V_NAMES = tuple("A AE YA YAE EO E YEO YE O WA WAE OE YO U WEO WE WI YU EU YI I".split())
+_T_NAMES = ("", *"G GG GS N NJ NH D L LG LM LB LS LT LP LH M B BS S SS NG J C K T P H".split())
+
+
+def hangul_syllable_name(point: int) -> str | None:
+    """Resolve a precomposed modern syllable's algorithmic Unicode name."""
+    if not _S <= point < _S + _S_COUNT:
+        return None
+    lead, rest = divmod(point - _S, _N_COUNT)
+    vowel, tail = divmod(rest, _T_COUNT)
+    return "HANGUL SYLLABLE " + _L_NAMES[lead] + _V_NAMES[vowel] + _T_NAMES[tail]
+
+
 def _validate(text: str) -> None:
     if not isinstance(text, str):
         raise TypeError("expected Unicode text")

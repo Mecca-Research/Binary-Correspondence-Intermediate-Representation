@@ -35,7 +35,9 @@
 > subject and relation masks and release evidence. [Tibetan and AIS-5](tools/slm/UC9_TIBETAN.md)
 > check streaming text against all 23 record profiles and the original
 > SLM-1 corpus. [Hangul storage](UNICODE_LANGREF.md#1422-uc-9-hangul-storage)
-> preserves these profiles. Keep them as controls for Hangul training.
+> preserves these profiles. [Hangul](tools/slm/UC9_HANGUL.md) holds out
+> entire leading Jamo groups and checks all 24 profiles. Keep these
+> results as controls for system optimization trials before Han.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI
