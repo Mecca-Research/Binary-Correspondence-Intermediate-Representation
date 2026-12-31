@@ -1,0 +1,52 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "query-batch"
+  ],
+  "faults": [
+    {
+      "expects": "query-batch",
+      "label": "round away fractional row charges",
+      "new": "Fraction(2 * matrix.dim * n // readers)",
+      "old": "Fraction(2 * matrix.dim * n, readers)",
+      "path": "bcir/gem/batch.py"
+    },
+    {
+      "expects": "query-batch",
+      "label": "ignore the lane mask",
+      "new": "for vec, mask, scores in lanes if True",
+      "old": "for vec, mask, scores in lanes if mask[i]",
+      "path": "bcir/gem/batch.py"
+    },
+    {
+      "expects": "query-batch",
+      "label": "discard dependent shortlist",
+      "new": "_mask(n, None)",
+      "old": "_mask(n, shortlists[i])",
+      "path": "bcir/gem/batch.py"
+    },
+    {
+      "expects": "query-batch",
+      "label": "reuse handles across epochs",
+      "new": "address.hex()",
+      "old": "input_key(address.hex(), epoch, role=\"lookup.q15\")",
+      "path": "bcir/kbcir/query_cache.py"
+    },
+    {
+      "expects": "query-batch",
+      "label": "never admit profitable entries",
+      "new": "self.expected(profile) < 0",
+      "old": "self.expected(profile) < self.scan",
+      "path": "bcir/kbcir/query_cache.py"
+    },
+    {
+      "expects": "query-batch",
+      "label": "drop a native lane contribution",
+      "new": "delta[j] += j ? 0u : (uint64_t)(d * d);",
+      "old": "delta[j] += (uint64_t)(d * d);",
+      "path": "runtime/c/bcir_ai_kernels.c"
+    }
+  ]
+}

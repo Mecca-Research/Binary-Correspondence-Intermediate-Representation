@@ -43,6 +43,7 @@ from bcir.hosted.training.unicode_profiles import (
     KANNADA,
     MALAYALAM,
     SINHALA,
+    THAI,
     REPERTOIRES,
     pinned,
 )  # noqa: E402

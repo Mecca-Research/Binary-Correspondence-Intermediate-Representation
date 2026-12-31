@@ -49,6 +49,7 @@ from slm import prealign_data
 from unicode import (
     armenian_georgian_checks,
     armenian_georgian_notices,
+    batch_checks,
     bidi_checks,
     hebrew_arabic_checks,
     hebrew_arabic_notices,
@@ -82,6 +83,8 @@ from unicode import (
     query_checks,
     sinhala_checks,
     sinhala_notices,
+    thai_checks,
+    thai_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -3085,10 +3088,13 @@ CHECKS = {
     ),
     "malayalam-notices": malayalam_notices.check,
     "query-program": query_checks.check,
+    "query-batch": batch_checks.check,
     "sinhala": partial(
         sinhala_checks.check, differential=check_differential, order=check_uca_order
     ),
     "sinhala-notices": sinhala_notices.check,
+    "thai": partial(thai_checks.check, differential=check_differential, order=check_uca_order),
+    "thai-notices": thai_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

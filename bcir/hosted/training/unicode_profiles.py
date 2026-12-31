@@ -172,6 +172,14 @@ SINHALA = Repertoire(
     6287,
 )
 
+THAI = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-v1",
+    "3c205ee96e659ad4bee8c4ecc698d941d24522bf0414c3aa6c659dff6f07250b",
+    "841cce8a568e0cf168b86dad33a0251e9b2e8a3fb53c9bc7360ef17557ce0453",
+    "31e366c3aad8c2e79c0aa69811d3e18f8a6cf1e05b5af508fc7cdd4e32d145d8",
+    6374,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -193,6 +201,7 @@ REPERTOIRES = (
     KANNADA,
     MALAYALAM,
     SINHALA,
+    THAI,
 )
 
 

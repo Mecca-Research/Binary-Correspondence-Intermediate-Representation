@@ -311,8 +311,25 @@ SINHALA = (
 SINHALA_DIGITS = str.maketrans("0123456789", "෦෧෨෩෪෫෬෭෮෯")
 
 
+# Capture the first tone before its lower vowel. NFC restores the prompt
+# order. The SARA AM in the second place stays intact under NFC.
+THAI = (
+    ("ทุ่งสง", "ทุ่งสง"),
+    ("ลำปาง", "ลำปาง"),
+    ("เชียงใหม่", "เชียงใหม่"),
+    ("กรุงเทพ", "กรุงเทพ"),
+    ("ขอนแก่น", "ขอนแก่น"),
+    ("ภูเก็ต", "ภูเก็ต"),
+    ("ตรัง", "ตรัง"),
+    ("ระยอง", "ระยอง"),
+)
+THAI_DIGITS = str.maketrans("0123456789", "๐๑๒๓๔๕๖๗๘๙")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Thai":
+        return label.translate(THAI_DIGITS)
     if language == "Sinhala":
         return label.translate(SINHALA_DIGITS)
     if language == "Malayalam":
@@ -405,6 +422,9 @@ def _fields(language, i):
     if language == "Sinhala":
         name, prompt = SINHALA[i // 2]
         return name + suffix, prompt + suffix, "නගරය", "දිස්ත්‍රික්කය", ("හිරු", "සඳ")
+    if language == "Thai":
+        name, prompt = THAI[i // 2]
+        return name + suffix, prompt + suffix, "เมือง", "จังหวัด", ("อาทิตย์", "จันทร์")
     raise ValueError("unknown transfer panel")
 
 

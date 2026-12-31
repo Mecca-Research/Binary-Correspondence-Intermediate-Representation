@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "thai"
+  ],
+  "faults": [
+    {
+      "expects": "thai",
+      "label": "wrong Thai block identifier",
+      "new": "(33,), THAI_ADDITIONS",
+      "old": "(32,), THAI_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "thai",
+      "label": "treat baht as Script Thai",
+      "new": "\"script\": \"Thai\" if record.code_point == 0xE3F else record.script,",
+      "old": "\"script\": record.script,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "thai",
+      "label": "change Thai zero",
+      "new": "\"numeric_num\": 1 if record.code_point == 0xE50 else numerator,",
+      "old": "\"numeric_num\": numerator,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "thai",
+      "label": "leave Thai tones ahead of lower vowels",
+      "new": "key=lambda p: 1 if p == 0xE48 else self.combining[p]",
+      "old": "key=self.combining.__getitem__",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "thai",
+      "label": "skip preposed vowel contractions",
+      "new": "while probe != \"\u0e44\" and probe in prefixes and",
+      "old": "while probe in prefixes and",
+      "path": "training/tools/unicode/collate.py"
+    }
+  ]
+}

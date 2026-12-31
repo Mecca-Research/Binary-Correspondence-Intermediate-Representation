@@ -207,7 +207,7 @@ class ProtectedSearch:
         self.index = lookup.Index.protected(cat, spaces, authority)
         self.catalog = cat
 
-    def _rank(self, pair, providers, k):
+    def _request(self, pair, providers, k):
         auth = self.index.authority
         receipt = auth.registry.admit(
             self.catalog, org=auth.org, user=auth.user, purpose=auth.purpose, at=auth.clock()
@@ -222,6 +222,10 @@ class ProtectedSearch:
             fusion="sum" if len(q) == 2 else None,
             want_text=True,
         )
+        return req
+
+    def _rank(self, pair, providers, k):
+        req = self._request(pair, providers, k)
         result, raw = envelope.record(self.index, req)
         return req, result, raw
 

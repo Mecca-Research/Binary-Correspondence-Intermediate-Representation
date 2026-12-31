@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Sinhala
+# Unicode database reference — UC-1a through UC-9 Thai
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1670,6 +1670,26 @@ one word and two extended graphemes. A joiner may change the
 byte offsets even when display removes it. The [Sinhala study](tools/slm/UC9_SINHALA.md)
 also tests CONTEXTJ, identifiers and literal evidence from two revisions.
 
+## 14.19 UC-9 Thai
+
+| Additional block | Records |
+|---|---:|
+| Thai | 87 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-v1`
+for `g-3c205ee96e659ad4`. U+0E01–U+0E3A and U+0E3F–U+0E5B
+bring the catalog to 6,374 records in pages of 4,096 and 2,278
+(828,085 DER bytes). The `Thai` script filter selects 86 records.
+The baht sign has script `Zyyy`. U+0E50–U+0E59 encode decimal digits.
+
+NFC maps `กุ่` to `กุ่`. The output retains original byte intervals
+[0, 3), [6, 9) and [3, 6) in that order. Equal classes remain stable.
+SARA AM (U+0E33) stays distinct from U+0E4D U+0E32 in NFC. Compatibility
+normalization and UTS #46 map it to that pair. Default word boundaries
+do not implement Thai dictionary segmentation. DUCET contracts a preposed
+vowel with the following letter. See the [Thai study](tools/slm/UC9_THAI.md)
+for notice retrieval and [batching](tools/unicode/LOOKUP.md#batched-lookup).
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1770,7 +1790,10 @@ table pins and category projection replay. Use trusted local inputs.
 | malayalam | Malayalam block, split vowels, chillu letters, conjuncts, fractions, IDNA and training pins |
 | malayalam-notices | Original bytes, virama, chillu N, digits, qualifiers and quoted order |
 | query-program | Compare decisions, weighted prices, executed Q15 rows and dispatch proofs against the frozen request inventory |
+| query-batch | Masked union, fractional charges, Q15 parity, request cache and live authority |
 | sinhala | Both Sinhala blocks, recursive vowel signs, virama, digits, archaic numerals, IDNA and training pins |
 | sinhala-notices | Original bytes, vowel length, virama, digits, qualifiers and quoted order |
+| thai | Assigned Thai, baht, digits, tones, SARA AM, contextual collation, IDNA and training pins |
+| thai-notices | Original UTF-8, canonical mark order, quoted phrases, digits and directions |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

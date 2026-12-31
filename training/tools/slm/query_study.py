@@ -1,4 +1,4 @@
-"""AIS-2. Reproduce the frozen baseline and serve Sinhala under each AIS-1 lease."""
+"""AIS-2. Reproduce the frozen baseline and serve Sinhala or Thai under each AIS-1 lease."""
 
 from __future__ import annotations
 
@@ -24,9 +24,9 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def serving(root, spec, table, epochs, programs, timings, model):
+def serving(root, spec, table, epochs, programs, timings, model, language="Sinhala"):
     registry = sources.Registry(root)
-    panel = read(table / "Sinhala-cases.json")
+    panel = read(table / f"{language}-cases.json")
     rows = {}
     previous = None
     for revision in (0, 1):
@@ -48,7 +48,7 @@ def serving(root, spec, table, epochs, programs, timings, model):
         binding = Binding(epoch, ExecutionScope(P="bcir.offline-facts.v1"))
         lease = el.Execution(publication, binding)
         at = revision + 1
-        caps, _ = transfer.fixture("Sinhala", revision)
+        caps, _ = transfer.fixture(language, revision)
         published = transfer.ingest(registry, caps, at, spec.generation, first=revision == 0)
         reader = transfer.reader(registry, published, lambda at=at: at)
         cases = [r for r in panel if r["epoch"] == revision and r["arm"] in rag.MODES]
@@ -116,7 +116,9 @@ def main():
     for name in ("studies", "results", "epochs", "out"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--timings", type=Path)
+    parser.add_argument("--thai", action="store_true")
     args = parser.parse_args()
+    target, language = (rp.THAI, "Thai") if args.thai else (rp.SINHALA, "Sinhala")
     torch.set_num_threads(1)
     model = gt.verified_reader(args.studies / "bcir-offline-rag-slm67")
     programs = {}
@@ -125,10 +127,19 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         baseline = query_checks.audit(root / "baseline", programs)
-        for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(rp.SINHALA) + 1]:
+        for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(target) + 1]:
             table = args.results / spec.profile / "transfer"
             records.update(
-                serving(root / spec.profile, spec, table, args.epochs, programs, timings, model)
+                serving(
+                    root / spec.profile,
+                    spec,
+                    table,
+                    args.epochs,
+                    programs,
+                    timings,
+                    model,
+                    language,
+                )
             )
             print("Executed", spec.profile, flush=True)
     data = dict(

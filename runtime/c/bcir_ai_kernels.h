@@ -178,6 +178,25 @@ BCIR_AI_API int bcir_ai_q15_topk(
     size_t top_k, bcir_ai_match *matches, size_t match_capacity,
     size_t *match_count);
 
+/* AIS-3. Borrow one Q15 matrix, lane vectors (dimension each), binary
+ * masks (rows each), and distinct caller-owned running sums (rows each).
+ * Up to 64 lanes. Start sums at zero. On failure discard all scratch.
+ * visited counts physical rows read, irrespective of the number of lanes. */
+typedef struct bcir_ai_batch_lane {
+  const int16_t *vector;
+  const uint8_t *mask;
+  uint64_t *sums;
+} bcir_ai_batch_lane;
+
+BCIR_AI_API int bcir_ai_q15_batch(
+    const int16_t *codes, size_t elements, size_t rows, size_t dimension,
+    const bcir_ai_batch_lane *lanes, size_t width, size_t *visited);
+
+/* Rank a single lane across shards. Output capacity >= min(k, rows). */
+BCIR_AI_API int bcir_ai_batch_prefix(
+    const uint8_t *mask, const uint64_t *sums, size_t rows, size_t k,
+    bcir_ai_match *out, size_t capacity, size_t *count);
+
 /* AIS-2: query dispatch operands. The caller owns all spans for one call.
  * Commands 1..6 are resolve, intersect, seek, topk, fuse and fetch in
  * hydrated order. Posting terms (0 include, 1 exclude) carry row ids.

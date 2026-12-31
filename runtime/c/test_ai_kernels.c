@@ -956,6 +956,38 @@ static int q4_group_test(void) {
   return 0;
 }
 
+static int batch_test(void) {
+  const int16_t codes[5] = {-32767, 2, 6, 2, 0};
+  const int16_t a[1] = {32767}, b[1] = {4};
+  uint8_t left[5] = {1, 0, 1, 0, 0}, right[5] = {0, 1, 1, 1, 0};
+  uint64_t x[5] = {0}, y[5] = {0};
+  bcir_ai_batch_lane lanes[2] = {{a, left, x}, {b, right, y}};
+  bcir_ai_match out[5];
+  size_t n;
+#define BATCH(w) bcir_ai_q15_batch(codes, 5u, 5u, 1u, lanes, w, &n)
+  CHECK(BATCH(2u) == BCIR_AI_OK && n == 4u);
+  CHECK(x[0] == UINT64_C(4294705156) && !x[1] && !y[0] && y[2] == 4u);
+  CHECK(BATCH(2u) == BCIR_AI_OK && x[0] == UINT64_C(8589410312));
+  CHECK(bcir_ai_batch_prefix(right, y, 5u, 2u, out, 2u, &n) == 0 && n == 2u);
+  CHECK(out[0].index == 1u && out[1].index == 2u && out[1].squared_distance == 8u);
+  CHECK(bcir_ai_batch_prefix(left, x, 5u, 3u, out, 2u, &n) != 0 && !n);
+  CHECK(BATCH(65u) != 0 && !n);
+  CHECK(BATCH(0u) != 0 && !n);
+  left[0] = 2u;
+  CHECK(BATCH(1u) != 0 && !n);
+  CHECK(bcir_ai_batch_prefix(left, x, 5u, 1u, out, 1u, &n) != 0 && !n);
+  left[0] = 1u;
+  x[0] = UINT64_MAX;
+  CHECK(BATCH(1u) != 0 && !n);
+  memset(left, 0, sizeof left);
+  CHECK(BATCH(1u) == 0 && !n && x[0] == UINT64_MAX);
+  lanes[1].sums = NULL;
+  CHECK(BATCH(2u) != 0 && !n);
+  CHECK(bcir_ai_q15_batch(codes, 4u, 5u, 1u, lanes, 1u, &n) != 0 && !n);
+#undef BATCH
+  return 0;
+}
+
 static int sparse_query_test(void) {
   enum { rows = 2 * BCIR_AI_MAX_TOP_K };
   const uint8_t program[6] = {1u, 2u, 3u, 4u, 5u, 6u};
@@ -1040,6 +1072,7 @@ int main(void) {
   CHECK(q15_test() == 0);
   CHECK(query_test() == 0);
   CHECK(sparse_query_test() == 0);
+  CHECK(batch_test() == 0);
   CHECK(facts_admit_test() == 0);
   CHECK(q4_group_test() == 0);
   puts("native AI kernels: all gates passed");

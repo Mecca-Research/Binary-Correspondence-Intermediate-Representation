@@ -1,4 +1,4 @@
-"""AIS-1 evidence for the UC-9 Malayalam and Sinhala studies. Run with training/tools on PYTHONPATH.
+"""AIS-1 evidence for the UC-9 Malayalam, Sinhala and Thai studies. Run with training/tools on PYTHONPATH.
 
 Replay the four serving modes, not the synthetic adversarial controls.
 Keep the original DER bytes and separate proposal evidence from release.
@@ -45,7 +45,7 @@ def _seal(binding, kind, raw, admission=None):
 
 def training(root, fits, out, baseline, tokenizer, spec=rp.MALAYALAM):
     """Bind the stage records and exact checkpoint file for each independent fit."""
-    script = "Sinh" if spec == rp.SINHALA else "Mlym"
+    script = {rp.MALAYALAM: "Mlym", rp.SINHALA: "Sinh", rp.THAI: "Thai"}[spec]
     snap = generation.publish(root, profile=spec.profile)
     require(snap.digest == spec.generation, "training generation")
     ref = el.catalog_ref(snap)
@@ -202,10 +202,16 @@ def main():
     parser.add_argument(
         "--timings", type=Path, help="also time paired legacy and bound requests in a separate file"
     )
-    parser.add_argument("--sinhala", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--sinhala", action="store_true")
+    group.add_argument("--thai", action="store_true")
     args = parser.parse_args()
-    target = rp.SINHALA if args.sinhala else rp.MALAYALAM
-    language = "Sinhala" if args.sinhala else "Malayalam"
+    if args.thai:
+        target, language = rp.THAI, "Thai"
+    elif args.sinhala:
+        target, language = rp.SINHALA, "Sinhala"
+    else:
+        target, language = rp.MALAYALAM, "Malayalam"
     profiles = rp.REPERTOIRES[: rp.REPERTOIRES.index(target) + 1]
     timings = {} if args.timings else None
     torch.set_num_threads(1)

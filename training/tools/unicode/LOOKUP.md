@@ -252,6 +252,45 @@ sum and cascade limits. All winning backends in this baseline use Q15.
 The frontier includes Q8 prices and refusals. Execution refuses a lossy
 winner. See the [replay instructions](../slm/UC9_SINHALA.md#replay).
 
+## Batched lookup
+
+AIS-3 exposes [lookup_many](batch_lookup.py) for 1–64 exact requests
+against one live index, epoch and pressure setting. Each member retains
+its own predicates, admission, query vector, k, ranking and receipt.
+The service rebuilds the AIS-2 inputs. It validates each plan before
+dispatching any missing member. A [GEM batch](../../../bcir/gem/batch.py)
+groups lanes by immutable packed matrix identity and provider metadata.
+The native Q15 kernel visits each row with at least one eligible lane
+once per compatible group and wave. It broadcasts each code only to
+eligible lanes, sums contributions before top-k and breaks ties by
+ascending row ID. A cascade's second pass uses its own sorted shortlist.
+
+For a row of dimension `d` read by `r` lanes, each pays `2d/r` bytes
+as an exact fraction. Sum charges across groups and waves. This ledger
+counts packed payload touched by ranking. It excludes mask reads, scratch,
+validation, proof generation and independent release replay. The DER
+envelope retains the solo logical scans and cost so old evidence remains
+comparable. A hit pays zero in the physical scan ledger.
+
+The [bounded cache](../../../bcir/kbcir/query_cache.py) holds only row
+IDs, distances and any cascade shortlist. Use one service-owned cache
+per workload. Measure hits by replaying an observed address trace under
+the same LRU capacity. For an observed hit fraction `p`, G22 prices
+`probe + p × hit + (1 − p) × (scan + fill)`. Admit only when strictly
+cheaper than `scan`. Unobserved branches bypass the cache. The study
+counts 64 bytes for two digests, 12 per ranked handle and 4 per shortlist
+ID. The counterfactual is a standalone packed scan, including the
+bounded second pass for a cascade. The estimate does not predict wall
+time or a miss's marginal cost inside an overlapping batch.
+
+The key binds the knowledge epoch and DER lookup input digest. That
+digest covers vectors, selection and the complete request admission.
+The caller supplies no cache keys. The service checks current authority
+before probing, fetches from the live source and rechecks before return.
+Release replays the original lookup, including on a hit. Updated
+admissions, a new tokenizer or a replacement epoch cannot inherit a hit.
+See [the Thai replay](../slm/UC9_THAI.md) for measurements.
+
 ## Projection
 
 [query_projection.py](query_projection.py) converts a pooled hidden
@@ -375,6 +414,8 @@ if answer.status == "ambiguous":
   [Sinhala notices](sinhala_notices.py) match `කෝට්ටේ` to `කෝට්ටේ` and
   `කොළඹ` to `කොළඹ`. They distinguish short and long vowels, preserve
   the original captures and keep Lith and ASCII room numbers distinct.
+  [Thai notices](thai_notices.py) recover the bytes of `กลุ่ม` from a
+  query for `กลุ่ม`. They preserve tone, SARA AM and Thai digits.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.
