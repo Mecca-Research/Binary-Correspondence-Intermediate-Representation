@@ -110,7 +110,9 @@ int bcir_uc_canonical(const bcir_uc_view *v, const uint8_t *data, size_t bytes, 
                       uint8_t *out, size_t cap, size_t *written);
 
 /* Index the digest-bound, canonical UC-8a publication once. Each descriptor
- * borrows the complete DER record. Return context field contents by tag. */
+ * borrows the complete DER record. The caller supplies the pinned row count
+ * as capacity (up to 8192 legacy or 65536 sharded). Offsets are absolute
+ * across all tables. Return context field contents by tag. */
 typedef struct bcir_uc_record {
   uint32_t point, offset, length;
 } bcir_uc_record;

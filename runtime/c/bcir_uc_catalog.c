@@ -4,6 +4,9 @@
 #include "bcir_sha256.h"
 #include "bcir_unicode_internal.h"
 
+#define UC_TABLE_BYTES 1048576u
+#define UC_SHARDED_BYTES (16u * UC_TABLE_BYTES + 2048u + 16u)
+
 static int index_page(const uint8_t *der, size_t bytes, const bcir_asn1_tlv *table,
                       bcir_uc_record *rows, size_t cap, size_t *used) {
   if (table->cls != BCIR_ASN1_UNIVERSAL || table->number != 16 || !table->constructed)
@@ -35,9 +38,109 @@ static int index_page(const uint8_t *der, size_t bytes, const bcir_asn1_tlv *tab
   return 0;
 }
 
+/* Read the exact implicit tags of the envelope, manifest or directory entry.
+ * Only the manifest's final component is constructed. */
+static int shard_fields(const uint8_t *p, size_t bytes, const bcir_asn1_tlv *seq,
+                        bcir_asn1_tlv *fields, size_t count) {
+  if (seq->cls != BCIR_ASN1_UNIVERSAL || seq->number != 16 || !seq->constructed)
+    return BCIR_UC_INVALID;
+  bcir_asn1_tlv t;
+  bcir_asn1_status st = bcir_asn1_first_child(p, bytes, seq, &t);
+  for (size_t i = 0; i < count; i++) {
+    if (st != BCIR_ASN1_OK || t.cls != BCIR_ASN1_CONTEXT || t.number != i ||
+        !!t.constructed != (count == 4 && i == 3))
+      return BCIR_UC_INVALID;
+    fields[i] = t;
+    st = bcir_asn1_next(p, bytes, seq, &t);
+  }
+  return st == BCIR_ASN1_END ? BCIR_UC_OK : BCIR_UC_INVALID;
+}
+
+/* A nonnegative, minimally encoded integer. Even the largest allowed
+ * scalar, byte length and row count fit in three signed DER octets. */
+static int shard_number(const bcir_asn1_tlv *t, uint32_t *value) {
+  if (!t->content_len || t->content_len > 3 || t->content[0] >= 128 ||
+      (t->content_len > 1 && !t->content[0] && t->content[1] < 128))
+    return BCIR_UC_INVALID;
+  *value = 0;
+  for (size_t i = 0; i < t->content_len; i++)
+    *value = *value * 256 + t->content[i];
+  return 0;
+}
+
+static void hash_row_id(bcir_sha256 *ids, uint32_t cp) {
+  uint8_t key[9];
+  size_t n = cp < 65536 ? 4 : cp < 1048576 ? 5 : 6;
+  key[0] = 'U';
+  key[1] = '+';
+  key[2 + n] = '\n';
+  for (size_t i = 0; i < n; i++) {
+    uint32_t digit = cp & 15;
+    key[1 + n - i] = (uint8_t)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+    cp >>= 4;
+  }
+  bcir_sha256_update(ids, key, 3 + n);
+}
+
+static int index_shards(const uint8_t *der, size_t bytes, const bcir_asn1_tlv *root,
+                        bcir_uc_record *rows, size_t cap, size_t *used) {
+  bcir_asn1_tlv envelope[2], manifest, fields[4], entry;
+  UC_TRY(shard_fields(der, bytes, root, envelope, 2));
+  const uint8_t *p = envelope[0].content;
+  size_t len = envelope[0].content_len;
+  if (len > 2048 || envelope[1].content_len > 16 * UC_TABLE_BYTES ||
+      bcir_asn1_validate_der(p, len, 4) || bcir_asn1_decode_exact(p, len, &manifest))
+    return BCIR_UC_INVALID;
+  UC_TRY(shard_fields(p, len, &manifest, fields, 4));
+  uint32_t version, total;
+  UC_TRY(shard_number(&fields[0], &version));
+  UC_TRY(shard_number(&fields[1], &total));
+  if (version != 1 || total <= 8192 || total > 65536 || fields[2].content_len != 32)
+    return BCIR_UC_INVALID;
+  if (total > cap)
+    return BCIR_UC_SPACE;
+
+  uint8_t digest[32];
+  bcir_sha256 ids;
+  bcir_sha256_init(&ids);
+  size_t at = (size_t)(envelope[1].content - der);
+  bcir_asn1_status st = bcir_asn1_first_child(p, len, &fields[3], &entry);
+  while (st == BCIR_ASN1_OK) {
+    bcir_asn1_tlv f[6], table;
+    uint32_t base, count, first, last, octets;
+    UC_TRY(shard_fields(p, len, &entry, f, 6));
+    UC_TRY(shard_number(&f[0], &base));
+    UC_TRY(shard_number(&f[1], &count));
+    UC_TRY(shard_number(&f[2], &first));
+    UC_TRY(shard_number(&f[3], &last));
+    UC_TRY(shard_number(&f[4], &octets));
+    if (base != *used || base % 4096 || !count || count > 4096 || base + count > total ||
+        !octets || octets > UC_TABLE_BYTES || octets > bytes - at || f[5].content_len != 32)
+      return BCIR_UC_INVALID;
+    bcir_sha256_digest(der + at, octets, digest);
+    if (!bcir_sha256_equal(digest, f[5].content, 32) ||
+        bcir_asn1_validate_der(der + at, octets, 16) ||
+        bcir_asn1_decode(der, bytes, at, &table) || table.total_len != octets)
+      return BCIR_UC_INVALID;
+    /* Decode from the outer buffer, so every field retains an absolute offset. */
+    UC_TRY(index_page(der, bytes, &table, rows, total, used));
+    if (*used != base + count || rows[base].point != first || rows[*used - 1].point != last)
+      return BCIR_UC_INVALID;
+    for (size_t i = base; i < *used; i++)
+      hash_row_id(&ids, rows[i].point);
+    at += octets;
+    st = bcir_asn1_next(p, len, &fields[3], &entry);
+  }
+  bcir_sha256_final(&ids, digest);
+  if (st != BCIR_ASN1_END || at != bytes || *used != total ||
+      !bcir_sha256_equal(digest, fields[2].content, 32))
+    return BCIR_UC_INVALID;
+  return 0;
+}
+
 int bcir_uc_records(const bcir_uc_view *v, const uint8_t *der, size_t bytes, bcir_uc_record *rows,
                     size_t cap, size_t *count) {
-  if (!v || !der || !count || !rows || !bytes || bytes > 1048576)
+  if (!v || !der || !count || !rows || !bytes || bytes > UC_SHARDED_BYTES)
     return BCIR_UC_INVALID;
   *count = 0;
   uint8_t digest[32];
@@ -48,12 +151,16 @@ int bcir_uc_records(const bcir_uc_view *v, const uint8_t *der, size_t bytes, bci
   if (bcir_asn1_validate_der(der, bytes, 16) || bcir_asn1_decode_exact(der, bytes, &root) ||
       root.cls != BCIR_ASN1_UNIVERSAL || root.number != 16 || !root.constructed)
     return BCIR_UC_INVALID;
-  /* The pinned digest selects a unique image. Both layouts keep absolute offsets
+  /* The pinned digest selects a unique image. All layouts keep absolute offsets
    * into that image and a single increasing scalar index across table boundaries. */
   size_t used = 0;
-  if (bcir_asn1_first_child(der, bytes, &root, &r) || bcir_asn1_first_child(der, bytes, &r, &point))
+  if (bcir_asn1_first_child(der, bytes, &root, &r))
     return BCIR_UC_INVALID;
-  if (point.cls == BCIR_ASN1_CONTEXT) {
+  if (r.cls == BCIR_ASN1_CONTEXT) {
+    UC_TRY(index_shards(der, bytes, &root, rows, cap, &used));
+  } else if (bytes > UC_TABLE_BYTES || bcir_asn1_first_child(der, bytes, &r, &point)) {
+    return BCIR_UC_INVALID;
+  } else if (point.cls == BCIR_ASN1_CONTEXT) {
     UC_TRY(index_page(der, bytes, &root, rows, cap, &used));
   } else {
     UC_TRY(index_page(der, bytes, &r, rows, cap, &used));
@@ -68,7 +175,7 @@ int bcir_uc_records(const bcir_uc_view *v, const uint8_t *der, size_t bytes, bci
 }
 int bcir_uc_field(const uint8_t *der, size_t bytes, const bcir_uc_record *rows, size_t count,
                   uint32_t point, unsigned tag, const uint8_t **data, size_t *length) {
-  if (!der || !rows || !data || !length || count > 8192 || !uc_scalar(point) || tag > 18 ||
+  if (!der || !rows || !data || !length || count > 65536 || !uc_scalar(point) || tag > 18 ||
       tag == 13)
     return BCIR_UC_INVALID;
   size_t lo = 0, hi = count;
@@ -300,7 +407,7 @@ int bcir_uc_alias(const bcir_uc_view *v, const char *scope, size_t size, const c
  * single-octet identifiers. The final generation digest is the authority
  * for order, presence, tag types and canonical primitive content. */
 static int seal_tlv(uint8_t tag, uint8_t *out, size_t cap, size_t start, size_t *at) {
-  size_t n = *at - start - 2, extra = n < 128 ? 0 : n < 256 ? 1 : n < 65536 ? 2 : 3;
+  size_t n = *at - start - 2, extra = n < 128 ? 0 : n < 256 ? 1 : n < 65536 ? 2 : n < 16777216 ? 3 : 4;
   if (extra > cap - *at)
     return BCIR_UC_SPACE;
   if (extra)
@@ -362,12 +469,14 @@ static int emit_tlv(const uint8_t *data, size_t bytes, const bcir_asn1_tlv *root
 
 int bcir_uc_canonical(const bcir_uc_view *v, const uint8_t *data, size_t bytes, int ber,
                       uint8_t *out, size_t cap, size_t *written) {
-  if (!v || !data || !out || !written || !bytes || bytes > 1048576 || (ber != 0 && ber != 1))
+  if (!v || !data || !out || !written || !bytes || bytes > UC_SHARDED_BYTES || (ber != 0 && ber != 1))
     return BCIR_UC_INVALID;
   *written = 0;
   bcir_asn1_tlv t;
   if (bcir_asn1_decode_exact(data, bytes, &t) || data[0] != 0x30 ||
       (!ber && bcir_asn1_validate_der(data, bytes, 16)))
+    return BCIR_UC_INVALID;
+  if (bytes > UC_TABLE_BYTES && (!t.content_len || t.content[0] != 0x80))
     return BCIR_UC_INVALID;
   size_t total = 0;
   UC_TRY(emit_tlv(data, bytes, &t, out, cap, &total));

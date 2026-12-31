@@ -102,6 +102,30 @@ bcir.asn1.module @BCIR_Unicode attributes {
   }
   bcir.asn1.type @Digest attributes { kind = "primitive", universal = 4 : i64, size_low = 32 : i64, size_high = 32 : i64 } {
   }
+  bcir.asn1.type @UnicodeShard attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "base", type = @U32, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "count", type = @U16, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "first", type = @Scalar, tag = 2 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "last", type = @Scalar, tag = 3 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "octets", type = @U32, tag = 4 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "digest", type = @Digest, tag = 5 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
+  bcir.asn1.type @ShardDirectory attributes { kind = "sequence_of", element = @UnicodeShard, size_low = 3 : i64, size_high = 16 : i64 } {
+  }
+  bcir.asn1.type @UnicodeShardManifest attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "version", type = @U8, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "rows", type = @U32, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "rowIds", type = @Digest, tag = 2 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "shards", type = @ShardDirectory, tag = 3 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
+  bcir.asn1.type @ManifestBytes attributes { kind = "primitive", universal = 4 : i64, size_low = 1 : i64, size_high = 2048 : i64 } {
+  }
+  bcir.asn1.type @ShardBytes attributes { kind = "primitive", universal = 4 : i64, size_low = 1 : i64, size_high = 16777216 : i64 } {
+  }
+  bcir.asn1.type @UnicodeRecordShards attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "manifest", type = @ManifestBytes, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "payload", type = @ShardBytes, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
   bcir.asn1.type @QueryCodes attributes { kind = "primitive", universal = 4 : i64, size_low = 2 : i64, size_high = 8192 : i64 } {
   }
   bcir.asn1.type @ScoreBytes attributes { kind = "primitive", universal = 4 : i64, size_low = 8 : i64, size_high = 8 : i64 } {
@@ -184,6 +208,8 @@ bcir.asn1.module @BCIR_Unicode attributes {
   bcir.asn1.projection @unicode_projection { type = @UnicodeRecords, native = "unicode_character", additive }
   bcir.asn1.encode @emit_pages { type = @UnicodeRecordPages, rules = #bcir.asn1_rules<der> }
   bcir.asn1.decode @accept_pages { type = @UnicodeRecordPages, rules = #bcir.asn1_rules<der>, strict_der }
+  bcir.asn1.encode @emit_shards { type = @UnicodeRecordShards, rules = #bcir.asn1_rules<der> }
+  bcir.asn1.decode @accept_shards { type = @UnicodeRecordShards, rules = #bcir.asn1_rules<der>, strict_der }
   bcir.asn1.encode @emit_lookup { type = @LookupEnvelope, rules = #bcir.asn1_rules<der> }
   bcir.asn1.decode @accept_lookup { type = @LookupEnvelope, rules = #bcir.asn1_rules<ber> }
   bcir.asn1.projection @lookup_projection { type = @LookupEnvelope, native = "lookup", additive }
@@ -193,6 +219,8 @@ bcir.asn1.module @BCIR_Unicode attributes {
 // CHECK: bcir.asn1.type @UnicodeCharacterRecord
 // CHECK: bcir.asn1.type @UnicodeRecords
 // CHECK: bcir.asn1.type @UnicodeRecordPages
+// CHECK: bcir.asn1.type @UnicodeShardManifest
+// CHECK: bcir.asn1.type @UnicodeRecordShards
 // CHECK: bcir.asn1.encode @emit_records
 // CHECK: bcir.asn1.decode @accept_records
 // CHECK: bcir.asn1.projection @unicode_projection

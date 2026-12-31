@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "hangul-storage"
+  ],
+  "faults": [
+    {
+      "expects": "hangul-storage",
+      "label": "accept a gap or overlap in the global row ordinals",
+      "new": "False",
+      "old": "shard[\"base\"] != rows",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "hangul-storage",
+      "label": "ignore the digest of a substituted table",
+      "new": "False",
+      "old": "hashlib.sha256(payload[offset:end]).digest() != shard[\"digest\"]",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "hangul-storage",
+      "label": "trust a stale row identity vector",
+      "new": "False",
+      "old": "ids.digest() != manifest[\"rowIds\"]",
+      "path": "bcir/asn1/unicode_record.py"
+    }
+  ]
+}

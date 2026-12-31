@@ -73,6 +73,7 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-thai-notices.json` | `verify_unicode.py --group thai-notices` | Thai digits, tone, SARA AM and direction |
 | `training-unicode-tibetan.json` | `verify_unicode.py --group tibetan` | Block ID, Common symbols, signed half zero and vowel order |
 | `training-unicode-tibetan-notices.json` | `verify_unicode.py --group tibetan-notices` | Native digits, shad boundaries and tsheg separation |
+| `training-unicode-hangul-storage.json` | `verify_unicode.py --group hangul-storage` | Global row offsets, table digests and ordered IDs |
 | `training-unicode-query-batch.json` | `verify_unicode.py --group query-batch` | Fractional shares, masks, reranking, epochs, prices and C lane accumulation |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |

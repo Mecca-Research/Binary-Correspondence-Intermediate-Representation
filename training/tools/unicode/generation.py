@@ -99,6 +99,14 @@ def _profile(pins: bytes, db: catalog.Catalog, name: str = PROFILE) -> dict:
     }
 
 
+def _record_limit(profile: str) -> int:
+    return (
+        wire.der.MAX_SHARDED_BYTES
+        if profile == records.HANGUL_STORAGE_PROFILE
+        else wire.der.MAX_BYTES
+    )
+
+
 def _check_files(data: Path) -> str:
     files = ["manifest.json", "LICENSE", "profile.json"]
     if (data / wire.FILE).exists():
@@ -109,6 +117,8 @@ def _check_files(data: Path) -> str:
         raise ValueError("unknown Unicode profile")
     if (profile in records.REPERTOIRES) != (wire.FILE in files):
         raise ValueError("incompatible Unicode record inventory")
+    if wire.FILE in files and not 0 < (data / wire.FILE).stat().st_size <= _record_limit(profile):
+        raise ValueError("Unicode generation record byte limit")
     _inventory(data / "pins", [f"{name}.json" for name in PROFILES[profile][0]])
     root = data / "catalog"
     _inventory(root, (catalog.CURRENT_FILE,), (catalog.SETS_DIR,))
@@ -171,10 +181,16 @@ def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None, st
         if db.distinct("block") != {n.replace(" ", "-").lower(): c for n, c in inventory.items()}:
             raise ValueError("wrong character block distribution")
         with (data / wire.FILE).open("rb") as stream:
-            raw = stream.read(wire.der.MAX_BYTES + 1)
+            raw = stream.read(_record_limit(profile_name) + 1)
         records_sha256 = hashlib.sha256(raw).hexdigest()
         expected["records_sha256"] = records_sha256
-        if wire.projected_digest(raw, db.rows_total > wire.der.MAX_RECORDS) != rows.hexdigest():
+        sharded = profile_name == records.HANGUL_STORAGE_PROFILE
+        projection = wire.projected_digest(
+            raw,
+            paged=not sharded and db.rows_total > wire.der.MAX_RECORDS,
+            shard_ids=db.manifest["artifacts"]["ids"]["sha256"] if sharded else None,
+        )
+        if projection != rows.hexdigest():
             raise ValueError("Unicode DER and JSONL records disagree")
     if receipt != expected:
         raise ValueError("mismatched character receipt")
