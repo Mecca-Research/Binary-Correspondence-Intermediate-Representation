@@ -202,8 +202,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Thai + AIS-3 | complete | [87 records](../training/UNICODE_LANGREF.md#1419-uc-9-thai) bring the catalog to 6,374. [Masked Q15 batches and G22 admission](../training/tools/slm/UC9_THAI.md) preserve 2,688 solo decisions across 42 serving epochs. |
 | UC-9 Lao + AIS-4 | complete | [83 records](../training/UNICODE_LANGREF.md#1420-uc-9-lao) bring the catalog to 6,457. [Equi-joins](../training/tools/slm/UC9_LAO.md) check 522 typed joins and restrict candidate roles across 44 serving epochs. |
 | UC-9 Tibetan + AIS-5 | complete | [211 records](../training/UNICODE_LANGREF.md#1421-uc-9-tibetan), [native streaming text](../training/tools/slm/UC9_TIBETAN.md), 23 scalar controls and B1 corpus replay. |
-| UC-9 Hangul storage | next | Qualify bounded catalog sharding with stable row IDs and byte-identical reads of all earlier DER generations. |
-| UC-9 Hangul | queued | Check algorithmic decomposition, composition, jamo, syllable boundaries and retrieval. |
+| UC-9 Hangul storage | complete | [18,291 records in five bounded tables](../training/UNICODE_LANGREF.md#1422-uc-9-hangul-storage). Check all four row boundaries and preserve six single-table and seventeen two-page DER generations byte for byte. |
+| UC-9 Hangul | next | Check algorithmic decomposition, composition, jamo, syllable boundaries and retrieval. |
 | System optimization trials | queued | Profile end-to-end runs, test host dispatch and portable fallbacks and measure fused kernels and peephole changes before Han. |
 | UC-10 | queued | Repeat exact fusion on real Han radical and stroke spaces. Benchmark approximation against exact search before any adoption. |
 | UC-11 | queued | Reconcile the full Unicode 17 release and conformance counts. |
@@ -219,11 +219,11 @@ trials follow Hangul and retain the driver roadmap's prerequisites.
 
 ## 4. Model selection and the next handoff
 
-**Next build — bounded catalog sharding before Hangul.** Prove that
-old single-table and two-page generations still open unchanged. Check
-global row identities and ranges across shards, including the last
-row of one shard and the first row of the next. Refuse mixed generations,
-gaps, overlaps and oversized manifests. Preserve the
+**Next build — UC-9 Hangul.** Use the qualified five-table generation.
+Check algorithmic decomposition and recomposition across all 11,172
+modern syllables. Cover conjoining, compatibility and extended Jamo,
+word and grapheme boundaries, collation and retrieval with exact source
+spans. Preserve the
 [twenty-three profiles](../training/tools/slm/UC9_TIBETAN.md),
 their original evidence, the frozen reader and the training splits.
 Rebind each new generation, projection and scalar profile. For every

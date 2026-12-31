@@ -228,3 +228,17 @@ def pinned(digest: str) -> Repertoire:
         if digest == item.generation:
             return item
     raise ValueError("unsupported Unicode generation")
+
+
+# Read-only storage qualification. Keep the 23 language experiments frozen.
+HANGUL_STORAGE = Repertoire(
+    "hangul-storage-v1",
+    "a1a79305c214b9dd09c8b4c4adc7619921706cee7becd1f2f878dbf1f2e9efc0",
+    "03cb848abc1f861a4794941de2c15c8fe21a38fd09310c1b68c56980f717530e",
+    "fc81f454d2a9e377af6f272659a4f7029a45327a00063b161a99faf034f020d0",
+    18291,
+)
+
+
+def catalog_pin(digest: str) -> Repertoire:
+    return HANGUL_STORAGE if digest == HANGUL_STORAGE.generation else pinned(digest)

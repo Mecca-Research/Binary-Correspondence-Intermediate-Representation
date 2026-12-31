@@ -106,6 +106,15 @@ LAO_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaan
 LAO_ADDITIONS = {"Lao": 83}
 TIBETAN_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-tibetan-v1"
 TIBETAN_ADDITIONS = {"Tibetan": 211}
+# Storage qualification only. No language or model profile is selected by default.
+HANGUL_STORAGE_PROFILE = "hangul-storage-v1"
+HANGUL_STORAGE_ADDITIONS = {
+    "Hangul Jamo": 256,
+    "Hangul Compatibility Jamo": 94,
+    "Hangul Jamo Extended-A": 29,
+    "Hangul Syllables": 11172,
+    "Hangul Jamo Extended-B": 72,
+}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
@@ -132,6 +141,7 @@ BLOCKS.update(zip((31, 224), SINHALA_ADDITIONS, strict=True))
 BLOCKS.update(zip((32,), THAI_ADDITIONS, strict=True))
 BLOCKS.update(zip((33,), LAO_ADDITIONS, strict=True))
 BLOCKS.update(zip((34,), TIBETAN_ADDITIONS, strict=True))
+BLOCKS.update(zip((37, 111, 136, 147, 148), HANGUL_STORAGE_ADDITIONS, strict=True))
 
 
 def _ordered(counts):
@@ -161,6 +171,7 @@ SINHALA_BLOCKS = _ordered(MALAYALAM_BLOCKS | SINHALA_ADDITIONS)
 THAI_BLOCKS = _ordered(SINHALA_BLOCKS | THAI_ADDITIONS)
 LAO_BLOCKS = _ordered(THAI_BLOCKS | LAO_ADDITIONS)
 TIBETAN_BLOCKS = _ordered(LAO_BLOCKS | TIBETAN_ADDITIONS)
+HANGUL_STORAGE_BLOCKS = _ordered(TIBETAN_BLOCKS | HANGUL_STORAGE_ADDITIONS)
 REPERTOIRES = {
     LATIN_PROFILE: LATIN_BLOCKS,
     GREEK_PROFILE: GREEK_BLOCKS,
@@ -185,6 +196,7 @@ REPERTOIRES = {
     THAI_PROFILE: THAI_BLOCKS,
     LAO_PROFILE: LAO_BLOCKS,
     TIBETAN_PROFILE: TIBETAN_BLOCKS,
+    HANGUL_STORAGE_PROFILE: HANGUL_STORAGE_BLOCKS,
 }
 
 

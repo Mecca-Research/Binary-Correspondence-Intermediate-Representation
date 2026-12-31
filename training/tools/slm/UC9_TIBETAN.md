@@ -144,8 +144,8 @@ question. The earlier 64 × 257 sparse regression remains in the
 
 ## Next build
 
-Exercise bounded sharding before Hangul. The existing DER pages leave
-1,524 slots and 185,521 bytes. Retain the current 23 generations, stable
+[Bounded storage](../../UNICODE_LANGREF.md#1422-uc-9-hangul-storage)
+now qualifies five tables for Hangul. Retain the current 23 generations, stable
 row identities, the B1 document digests and all four boundary streams.
 Compare end-to-end throughput and hardware-specific kernels separately
 after Hangul. Keep a portable scalar path for each optimized operation.

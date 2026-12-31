@@ -90,6 +90,7 @@ from unicode import (
     lao_notices,
     tibetan_checks,
     tibetan_notices,
+    hangul_storage_checks,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -3111,6 +3112,7 @@ CHECKS = {
         tibetan_checks.check, differential=check_differential, order=check_uca_order
     ),
     "tibetan-notices": tibetan_notices.check,
+    "hangul-storage": hangul_storage_checks.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

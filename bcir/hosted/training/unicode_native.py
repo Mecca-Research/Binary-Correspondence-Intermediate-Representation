@@ -13,6 +13,7 @@ from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...asn1 import unicode_record
 from ...model import Module, Resource
 from ...registry_tool import RegistryInspector
 from . import unicode_breaks, unicode_profiles, unicode_tables
@@ -158,7 +159,7 @@ class NativeUnicode:
             or digest != hashlib.sha256(image).hexdigest()
         ):
             raise ValueError("native image digest mismatch")
-        spec = unicode_profiles.pinned(generation)
+        spec = unicode_profiles.catalog_pin(generation)
         if (
             image[32:64].hex() != spec.generation
             or image[96:128].hex() != spec.records
@@ -179,6 +180,11 @@ class NativeUnicode:
         module = Module(name="unicode17")
         self.digest = digest
         self._records = records
+        self._record_limit = (
+            unicode_record.MAX_SHARDED_BYTES
+            if spec == unicode_profiles.HANGUL_STORAGE
+            else unicode_record.MAX_BYTES
+        )
         self._count = L()
         self._index = (Record * spec.count)()
         self._bindings = []
@@ -252,7 +258,7 @@ class NativeUnicode:
         return "".join(map(chr, data[: n.value]))
 
     def canonical_records(self, raw, *, allow_ber=False):
-        if type(raw) is not bytes or len(raw) > 1048576 or type(allow_ber) is not bool:
+        if type(raw) is not bytes or len(raw) > self._record_limit or type(allow_ber) is not bool:
             raise ValueError("invalid record envelope")
         result = c.create_string_buffer(len(raw) + 4)
         size = L()

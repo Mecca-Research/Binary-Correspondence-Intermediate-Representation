@@ -41,8 +41,9 @@
 > [UC-9 Thai with AIS-3](tools/slm/UC9_THAI.md) adds 87 records and
 > compares batched and cached results across twenty-one profiles.
 > [UC-9 Lao with AIS-4](tools/slm/UC9_LAO.md) adds 83 records and
-> checks both join paths. Pair Tibetan with AIS-5. Complete
-> Hangul and system optimization trials before UC-10 and UC-11.
+> checks both join paths. [Tibetan with AIS-5](tools/slm/UC9_TIBETAN.md)
+> checks fused text against 23 controls. [Hangul storage](UNICODE_LANGREF.md#1422-uc-9-hangul-storage)
+> qualifies five tables. Complete Hangul and system optimization trials before UC-10 and UC-11.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
@@ -1049,12 +1050,15 @@ brings the catalog to 6,668 rows and 59 blocks. The 157,423-byte
 manifest records 4,996 of 16,849 joint cells. [AIS-5](tools/slm/UC9_TIBETAN.md)
 checks fused text against the pinned scalar oracles for 23 profiles.
 
-**Next is bounded catalog sharding.** Two DER pages leave 1,524 slots
-and 185,521 bytes. Before
-adding Hangul, specify and test bounded sharding with compatibility for
-every earlier single-table and two-page artifact. Hangul syllables alone
-exceed the two-page limit. Keep normalization and segmentation algorithms
-independent of the choice of storage layout.
+**[Hangul storage](UNICODE_LANGREF.md#1422-uc-9-hangul-storage) complete.**
+The new root holds 18,291 records in five bounded tables. Six single-table
+and seventeen two-page generations retain their exact DER bytes and primary
+keys. Global row ordinals apply only inside their generation.
+
+**Next is UC-9 Hangul.** Check algorithmic decomposition and composition
+for all 11,172 modern syllables, Jamo compatibility and segmentation,
+collation and cited retrieval. Keep normalization and segmentation
+independent of the storage layout. Recheck the 23 earlier profiles.
 
 *Gate:* the same battery over the larger admitted set; the manifest-size
 measurement recorded in the slice's PR (class `wall`, indicative). *RED:* the

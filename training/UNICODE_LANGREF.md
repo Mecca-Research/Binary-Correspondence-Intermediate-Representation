@@ -1016,12 +1016,13 @@ at the document edges.
 | Byte limit | 1048576 |
 
 The table above describes the original root and the limit on one page.
-An admitted catalog above 4,096 rows uses `UnicodeRecordPages`, an outer
+An admitted catalog of 4,097–8,192 rows uses `UnicodeRecordPages`, an outer
 DER sequence containing exactly two `UnicodeRecords` tables. The first
 has 4,096 rows, the second has 1–4,096 and the last scalar in the first
 precedes the first scalar in the second. The same 1 MiB limit and one
 SHA-256 cover the **entire** file. Select `paged=True` on `load_records`
-only for pinned profiles above the page limit. The profile fixes the
+only for pinned two-page profiles. Larger publications use the
+[sharded root](#1422-uc-9-hangul-storage). The profile fixes the
 root before decoding. This preserves the original wire bytes on all
 smaller profiles. C and C++ use the image pin and absolute byte offsets
 into the same payload. Replay uses the generation and complete DER digest.
@@ -1742,6 +1743,62 @@ or double shad in the cited bytes. These are mechanical boundaries.
 [The AIS-5 study](tools/slm/UC9_TIBETAN.md) checks byte splits,
 source and normalized boundaries and the scalar token inventory.
 
+## 14.22 UC-9 Hangul storage
+
+| Additional block | Records |
+|---|---:|
+| Hangul Jamo | 256 |
+| Hangul Compatibility Jamo | 94 |
+| Hangul Jamo Extended-A | 29 |
+| Hangul Syllables | 11172 |
+| Hangul Jamo Extended-B | 72 |
+
+The opt-in `hangul-storage-v1` generation has 18,291 assigned characters
+in 64 blocks. The Hangul Syllables range ends at U+D7A3. The gap through
+U+D7AF contains no records. The storage profile leaves the 23 language
+profiles, normalization tables, training splits and default generation
+unchanged. Algorithmic Hangul decomposition stays in the normalization
+engine. A missing explicit UnicodeData mapping stays absent on the wire.
+
+**Storage contract.** A trusted generation selects `UnicodeRecordShards`.
+Use `load_records(path, records_sha256=pin, sharded=True)` for this root.
+The first OCTET STRING holds a DER `UnicodeShardManifest` of at most 2,048
+bytes. Version 1 commits to the total row count, the SHA-256 of the ordered
+`ids.txt` bytes and a directory of 3–16 tables. The second OCTET STRING
+concatenates canonical `UnicodeRecords` tables. Each table has at most
+4,096 records and 1 MiB. Every table except the last is full. The complete
+file, including DER headers, is bounded at 16,779,280 bytes.
+
+Each entry gives the zero-based global row ordinal of its first record,
+row count, first and last scalar, byte length and SHA-256. Row and byte
+intervals start at zero and cover the publication once. Scalar intervals
+must increase strictly and may omit unassigned or out-of-profile code
+points. Check actual endpoints and every decoded row against the directory.
+The outer digest authenticates the complete selection of tables. Replacing
+a table and computing a fresh leaf digest cannot change the pinned image.
+
+**Identity and access.** The primary key is `U+` followed by the uppercase
+hexadecimal scalar padded to at least four digits. Hash the keys as ASCII,
+each followed by LF. Ordinals belong to one generation and may move when
+a new block is inserted. Resolve keys again after changing generation.
+Catalog ranges are inclusive. Native field descriptors borrow absolute
+byte offsets into the entire immutable file.
+
+**Measured publication.** Generation `g-a1a79305c214b9dd` uses 1,991,206
+DER bytes with a 339-byte shard manifest. Four tables have 4,096 rows
+and the fifth has 1,907. The separate database catalog manifest is
+236,444 bytes and stores 5,122 of 17,733 possible joint cells. The
+[storage gate](tools/unicode/hangul_storage_checks.py) verifies all four
+boundaries and reconstructs each earlier DER digest from the same rows.
+
+```sh
+python3 training/tools/unicode/verify_unicode.py --group hangul-storage
+python3 training/tools/unicode/generation.py --publish --profile hangul-storage-v1 --root build/hangul
+python3 training/tools/unicode/native_build.py --profile hangul-storage-v1 --out build/hangul-native
+python3 training/tools/unicode/verify_native.py --built build/hangul-native
+```
+
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1852,5 +1909,6 @@ table pins and category projection replay. Use trusted local inputs.
 | lao-notices | Lao timetable revisions, native digits, canonical equivalence and literal byte citations |
 | tibetan | Tibetan stacks, composition exclusions, mark order, signed half digits, UCA, identifiers and IDNA |
 | tibetan-notices | Tibetan shad boundaries, native digits, revision changes and exact source citations |
+| hangul-storage | Five canonical tables, global row IDs and ranges, corrupt directories, mixed tables and 23 historical DER pins |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |
