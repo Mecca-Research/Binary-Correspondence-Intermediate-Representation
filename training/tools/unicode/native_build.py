@@ -199,7 +199,7 @@ def attest_driver(stage, work, *, driver=None):
             stdout=subprocess.DEVNULL,
         )
         driver = tree / "runtime/c/bcir-cc"
-    # Hold all six freestanding units to the same verifier as the CSUB ratchet.
+    # Hold all freestanding units to the same verifier as the CSUB ratchet.
     manifest = json.loads((ROOT / "runtime/manifest.json").read_text(encoding="utf-8"))
     accepted = {}
     for name in manifest["libraries"]["bcir_unicode"]["sources"]:

@@ -74,12 +74,15 @@ def run(
     sinhala=False,
     thai=False,
     lao=False,
+    tibetan=False,
 ):
     torch.set_num_threads(1)
     model = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        if lao:
+        if tibetan:
+            language, target, depths = "Tibetan", rp.TIBETAN, (3, 4, 8)
+        elif lao:
             language, target, depths = "Lao", rp.LAO, (3, 4, 8)
         elif thai:
             language, target, depths = "Thai", rp.THAI, (3, 4, 8)
@@ -160,6 +163,9 @@ if __name__ == "__main__":
         "--thai", action="store_true", help="Measure k=3, 4 and 8 for the Thai panel"
     )
     target.add_argument("--lao", action="store_true", help="Measure k=3, 4 and 8 for the Lao panel")
+    target.add_argument(
+        "--tibetan", action="store_true", help="Measure k=3, 4 and 8 for the Tibetan panel"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -177,4 +183,5 @@ if __name__ == "__main__":
         sinhala=args.sinhala,
         thai=args.thai,
         lao=args.lao,
+        tibetan=args.tibetan,
     )

@@ -46,6 +46,13 @@
       "new": "return l > r;",
       "old": "return l < r;",
       "path": "runtime/cpp/bcir_uc_compiler.cpp"
+    },
+    {
+      "expects": "text",
+      "label": "drop the CRLF carry between chunks",
+      "new": "unsigned skip = 0;",
+      "old": "unsigned skip = s->cr && cp == 10;",
+      "path": "runtime/c/bcir_uc_text.c"
     }
   ]
 }

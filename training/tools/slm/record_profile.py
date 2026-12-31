@@ -45,6 +45,7 @@ from bcir.hosted.training.unicode_profiles import (
     SINHALA,
     THAI,
     LAO,
+    TIBETAN,
     REPERTOIRES,
     pinned,
 )  # noqa: E402
@@ -283,15 +284,35 @@ class UnicodeRecordInterface:
     def encode(self, raw):
         text = decode_raw_bytes(raw, errors="strict")
         normalized = nfc_lf(text)
+        self._admit(normalized)
+        ids = self.bpe.encode(text)
+        self._validate(normalized, ids)
+        return ids
+
+    def _admit(self, normalized):
         if any(ord(ch) not in self.rows for ch in normalized):
             raise ValueError("outside pinned record inventory")
-        ids = self.bpe.encode(text)
+
+    def _validate(self, normalized, ids):
         if (
             any(tok not in self.features for tok in ids)
             or b"".join(self.payload[tok] for tok in ids) != normalized.encode()
         ):
             raise ValueError("incomplete scalar alignment")
-        return ids
+
+    def native_pipeline(self, engine):
+        """Bind the scalar inventory once. The native engine checks its live registry per call."""
+        if engine.generation != self.spec.generation:
+            raise ValueError("mismatched record generation")
+        tokenizer = engine.tokenizer(self.bpe)
+
+        def execute(chunks):
+            batch = tokenizer.pipeline(chunks)
+            self._admit(batch.normalized)
+            self._validate(batch.normalized, batch.tokens)
+            return batch
+
+        return execute
 
     def aligned(self, raw):
         ids = self.encode(raw)

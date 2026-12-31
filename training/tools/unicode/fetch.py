@@ -420,6 +420,7 @@ def sources_for(profile: str) -> tuple[str, ...]:
         records.SINHALA_PROFILE,
         records.THAI_PROFILE,
         records.LAO_PROFILE,
+        records.TIBETAN_PROFILE,
     ):
         return (*LATIN_PROFILES, "rtl")
     return LATIN_PROFILES

@@ -77,6 +77,11 @@ static inline int uc_push(uc_buf *b, uint32_t p) {
     if (uc_error_)                                                                                 \
       return uc_error_;                                                                            \
   } while (0)
+struct bcir_uc_ranks;
+int bcir_uc_merge_ids(const struct bcir_uc_ranks *, size_t, unsigned, uint32_t *, uint32_t *,
+                      size_t *);
+int bcir_uc_break_point(bcir_uc_stream *, uint32_t, uint64_t, bcir_uc_boundary *, size_t, size_t *);
+int bcir_uc_break_end(bcir_uc_stream *, uint64_t, bcir_uc_boundary *, size_t, size_t *);
 int bcir_uc_norm(const bcir_uc_view *, unsigned, uc_buf, uc_buf *, uc_buf, int);
 int bcir_uc_domain(const bcir_uc_view *, unsigned, unsigned, uc_buf, uc_buf, uc_buf, uc_buf,
                    uc_buf *, unsigned *);

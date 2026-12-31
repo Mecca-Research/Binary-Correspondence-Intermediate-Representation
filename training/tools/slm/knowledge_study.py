@@ -1,4 +1,4 @@
-"""AIS-1 evidence for the UC-9 Malayalam, Sinhala, Thai and Lao studies. Run with training/tools on PYTHONPATH.
+"""AIS-1 evidence for the UC-9 Malayalam, Sinhala, Thai, Lao and Tibetan studies. Run with training/tools on PYTHONPATH.
 
 Replay the four serving modes, not the synthetic adversarial controls.
 Keep the original DER bytes and separate proposal evidence from release.
@@ -45,7 +45,13 @@ def _seal(binding, kind, raw, admission=None):
 
 def training(root, fits, out, baseline, tokenizer, spec=rp.MALAYALAM):
     """Bind the stage records and exact checkpoint file for each independent fit."""
-    script = {rp.MALAYALAM: "Mlym", rp.SINHALA: "Sinh", rp.THAI: "Thai", rp.LAO: "Laoo"}[spec]
+    script = {
+        rp.MALAYALAM: "Mlym",
+        rp.SINHALA: "Sinh",
+        rp.THAI: "Thai",
+        rp.LAO: "Laoo",
+        rp.TIBETAN: "Tibt",
+    }[spec]
     snap = generation.publish(root, profile=spec.profile)
     require(snap.digest == spec.generation, "training generation")
     ref = el.catalog_ref(snap)
@@ -205,9 +211,12 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--sinhala", action="store_true")
     group.add_argument("--lao", action="store_true")
+    group.add_argument("--tibetan", action="store_true")
     group.add_argument("--thai", action="store_true")
     args = parser.parse_args()
-    if args.lao:
+    if args.tibetan:
+        target, language = rp.TIBETAN, "Tibetan"
+    elif args.lao:
         target, language = rp.LAO, "Lao"
     elif args.thai:
         target, language = rp.THAI, "Thai"

@@ -36,6 +36,7 @@ from bcir.hosted.models.native_choose import (
     choose,
     choose_dispatch,
     dispatch_kind,
+    estimate,
     measure,
     trainer_shape,
 )
@@ -607,6 +608,18 @@ def test_a_run_leaves_the_pool_as_it_found_it():
             assert cap(pool, 0) == 2
         finally:
             trainer.close()
+
+
+def test_a_slow_default_round_keeps_the_dispatch_interval_representable():
+    """A slow baseline can put the lower bound below half a Q8 unit. Keep
+    the wide interval and the default dispatch even though the mean favors t1."""
+    shape = _shape(instances=dict(_MASKS))
+    reading = estimate([1_000] * 4 + [10_000_000], [1_000] * 5)
+    entry = ChoiceEntry("dispatch:qkv.fwd", "t1", *reading, 5)
+    table = ChoiceTable(1, shape, {"probe": "test"}, (entry,))
+    assert reading == (41, 1, 6746)
+    assert ChoiceTable.from_json(table.to_json()) == table
+    assert choose_dispatch(table, _SPEC, shape) == {}
 
 
 def test_a_dispatch_measurement_is_a_table_at_the_hosts_instances():

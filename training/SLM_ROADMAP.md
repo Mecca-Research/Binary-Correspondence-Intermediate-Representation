@@ -32,8 +32,9 @@
 > planned Q15 results. [Thai](tools/slm/UC9_THAI.md) checks nine fits
 > and compares solo, batch and cache decisions on 42 serving epochs.
 > [Lao and AIS-4](tools/slm/UC9_LAO.md) check aligned features, ordered
-> subject and relation masks and release evidence. Hold all twenty-two
-> profiles and the reader fixed for Tibetan.
+> subject and relation masks and release evidence. [Tibetan and AIS-5](tools/slm/UC9_TIBETAN.md)
+> check streaming text against all 23 record profiles and the original
+> SLM-1 corpus. Keep these controls through sharding and Hangul.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI

@@ -188,6 +188,14 @@ LAO = Repertoire(
     6457,
 )
 
+TIBETAN = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-tibetan-v1",
+    "4c184f4e4ba3051f2c80e427a655aa608f528bed7adc26554093bfa9ef3245d4",
+    "1aba2da2924d13c6486b981cba7b958555af10548f8d5369d08f0e67211097a9",
+    "de7105e94546eff569ac1fcfb8e3f83f53a796f58fbb767ae4e776861b8208c5",
+    6668,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -211,6 +219,7 @@ REPERTOIRES = (
     SINHALA,
     THAI,
     LAO,
+    TIBETAN,
 )
 
 

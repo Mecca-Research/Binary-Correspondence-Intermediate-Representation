@@ -16,6 +16,7 @@ import idna
 import normalize
 import security
 import segment
+import text_checks
 import ucd
 import wire
 from bcir.asn1.length import decode_length, encode_length
@@ -406,6 +407,9 @@ def probes(e):
     witness("fold", "strasse", e.run, "fold", "Straße")
     witness("idna", ("xn--bcher-kva.de", False), e.run, "ToASCII", "bücher.de", 31)
     model = BytePairTokenizer(((101, 102, 260), (101, 102, 261)))
+    witness(
+        "text", "é\n", lambda: e.tokenizer(model).pipeline((b"e\xcc", b"\x81\r", b"\n")).normalized
+    )
     witness("rank", [260], e.tokenizer(model).encode, "ab")
     witness("fit", ((101, 102, 260),), lambda: e.fit(["cdcd", "abab"], vocab_size=261).merges)
     witness("lookup", 1, lambda: e.lookup(65)[17])
@@ -437,11 +441,19 @@ def run(directory):
     normalization(e, source.idna.normalizer)
     domains(e, source)
     breaks(e)
+    text_checks.check(
+        e,
+        normalize.parse(fetch.verified(profile="normalization")[1]).vectors,
+        segment.parse(fetch.verified(profile="segment")[1]),
+        normalize._IDENTITIES["NFC"],
+        check,
+        refuses,
+    )
     collation(e, source.collator)
     training(e)
     layouts(e, image, der)
     print(
-        "Native Unicode gate: PASSED (catalog, normalize, security, idna, segment, collate, training, registry)"
+        "Native Unicode gate: PASSED (catalog, normalize, security, idna, segment, text, collate, training, registry)"
     )
 
 
