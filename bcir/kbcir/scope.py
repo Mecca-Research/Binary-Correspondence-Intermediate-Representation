@@ -268,6 +268,7 @@ def scope_for(
     measurement=None,
     uncertainty=None,
     generations=None,
+    knowledge_epoch=None,
     note: str = "",
 ) -> ExecutionScope:
     """Build a scope from the objects BCIR already has, declaring only what is supplied.
@@ -328,7 +329,7 @@ def scope_for(
         # cost was priced under, so two plans priced under different profiles differ in U
         uncertainty = uncertainty.component()
 
-    return ExecutionScope(
+    scope = ExecutionScope(
         P=program,
         H=hardware,
         W=workload if workload is not None else UNDECLARED,
@@ -341,6 +342,11 @@ def scope_for(
         G=generations if generations is not None else UNDECLARED,
         note=note,
     )
+    if knowledge_epoch is not None:
+        from .knowledge import bind_scope
+
+        return bind_scope(scope, knowledge_epoch)
+    return scope
 
 
 # --- the certificate classes ---------------------------------------------------------------

@@ -186,6 +186,7 @@ def test_the_estimate_is_the_paired_geometric_mean_and_its_interval():
     the row below (the wider interval) -- and it refuses unpaired, short or non-positive rounds and
     times that are not integers."""
     assert estimate([100] * 5, [90] * 5) == (230, 230, 230)
+    assert estimate([1_000] * 5, [1] * 5) == (1, 1, 1)  # all three below half a unit
     assert estimate([100] * 5, [90, 110, 100, 95, 105]) == (255, 231, 282)
     assert estimate([1000] * 16, [900 if i % 2 else 950 for i in range(16)]) == (237, 233, 240)
     assert estimate((7, 7, 7, 7, 7), (7, 7, 7, 7, 7)) == (Q8, Q8, Q8)

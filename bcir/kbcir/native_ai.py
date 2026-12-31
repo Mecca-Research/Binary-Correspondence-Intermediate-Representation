@@ -46,6 +46,34 @@ _COMPILE_FLAGS = (
 )
 
 
+class _BatchLane(ctypes.Structure):
+    _fields_ = [
+        ("vector", ctypes.POINTER(ctypes.c_int16)),
+        ("mask", ctypes.POINTER(ctypes.c_uint8)),
+        ("sums", ctypes.POINTER(ctypes.c_uint64)),
+    ]
+
+
+class _QueryTerm(ctypes.Structure):
+    _fields_ = [
+        ("kind", ctypes.c_uint32),
+        ("ids", ctypes.POINTER(ctypes.c_uint32)),
+        ("values", ctypes.POINTER(ctypes.c_int64)),
+        ("count", ctypes.c_size_t),
+        ("bound", ctypes.c_int64),
+    ]
+
+
+class _QuerySpace(ctypes.Structure):
+    _fields_ = [
+        ("vector", ctypes.POINTER(ctypes.c_int16)),
+        ("codes", ctypes.POINTER(ctypes.c_int16)),
+        ("dimension", ctypes.c_size_t),
+        ("elements", ctypes.c_size_t),
+        ("shard", ctypes.c_size_t),
+    ]
+
+
 class _CMatch(ctypes.Structure):
     _fields_ = [("index", ctypes.c_uint32), ("squared_distance", ctypes.c_uint64)]
 
@@ -824,6 +852,203 @@ class NativeAIKernels:
             (int(matches[index].index), int(matches[index].squared_distance))
             for index in range(count.value)
         )
+
+    @staticmethod
+    def _batch_buffers(mask, scores, n):
+        if (
+            type(mask) is not bytes
+            or len(mask) != n
+            or type(scores) is not array
+            or scores.typecode != "Q"
+            or scores.itemsize != 8
+            or len(scores) != n
+        ):
+            raise ValueError("invalid batch scratch")
+        return (ctypes.c_uint8 * n).from_buffer_copy(mask), (ctypes.c_uint64 * n).from_buffer(
+            scores
+        )
+
+    def batch_q15(self, matrix, lanes):
+        """Broadcast an immutable row once. Scores are caller-owned and additive."""
+        size, i16 = ctypes.c_size_t, ctypes.c_int16
+        n, d = len(matrix.ids), matrix.dim
+        if (
+            not 1 <= len(lanes) <= 64
+            or not 1 <= n <= _MAX_ELEMENTS // len(lanes)
+            or type(d) is not int
+            or not 1 <= d <= 4096
+            or type(matrix.packed) is not bytes
+            or len(matrix.packed) != n * d * 2
+        ):
+            raise ValueError("invalid batch matrix")
+        args = []
+        for vector, mask, scores in lanes:
+            if len(vector) != d or any(
+                type(v) is not int or not -32767 <= v <= 32767 for v in vector
+            ):
+                raise ValueError("invalid batch vector")
+            args.append(_BatchLane((i16 * d)(*vector), *self._batch_buffers(mask, scores, n)))
+        codes = ctypes.cast(ctypes.c_char_p(matrix.packed), ctypes.POINTER(i16))
+        if ctypes.addressof(codes.contents) % ctypes.alignment(i16):
+            codes = (i16 * (n * d)).from_buffer_copy(matrix.packed)
+        visited = size()
+        run = self._library.bcir_ai_q15_batch
+        run.argtypes = [
+            ctypes.POINTER(i16),
+            size,
+            size,
+            size,
+            ctypes.POINTER(_BatchLane),
+            size,
+            ctypes.POINTER(size),
+        ]
+        run.restype = ctypes.c_int
+        if run(
+            codes, n * d, n, d, (_BatchLane * len(args))(*args), len(args), ctypes.byref(visited)
+        ):
+            raise ValueError("native batch refused")
+        return visited.value
+
+    def batch_prefix(self, mask, scores, k):
+        size = ctypes.c_size_t
+        n = len(mask)
+        if not 1 <= n <= _MAX_ELEMENTS or type(k) is not int or k < 1:
+            raise ValueError("invalid batch prefix")
+        limit = min(k, n)
+        masks, distances = self._batch_buffers(mask, scores, n)
+        matches = (_CMatch * limit)()
+        found = size()
+        run = self._library.bcir_ai_batch_prefix
+        run.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_uint64),
+            size,
+            size,
+            ctypes.POINTER(_CMatch),
+            size,
+            ctypes.POINTER(size),
+        ]
+        run.restype = ctypes.c_int
+        if (
+            run(masks, distances, n, limit, matches, limit, ctypes.byref(found))
+            or found.value > limit
+        ):
+            raise ValueError("native batch prefix refused")
+        return tuple((x.index, x.squared_distance) for x in matches[: found.value])
+
+    def query_q15(self, query, commands: bytes):
+        """Run the decoded dispatch stream. Never pass the Python oracle's selected rows."""
+        u8, u32, i16, i64, u64, size = (
+            ctypes.c_uint8,
+            ctypes.c_uint32,
+            ctypes.c_int16,
+            ctypes.c_int64,
+            ctypes.c_uint64,
+            ctypes.c_size_t,
+        )
+        pointer = ctypes.POINTER
+        run = self._library.bcir_ai_query_execute
+        run.argtypes = [
+            pointer(u8),
+            size,
+            pointer(u8),
+            size,
+            pointer(_QueryTerm),
+            size,
+            pointer(_QuerySpace),
+            size,
+            size,
+            size,
+            u32,
+            pointer(u8),
+            pointer(u8),
+            pointer(u64),
+            pointer(_CMatch),
+            pointer(_CMatch),
+            size,
+            pointer(size),
+        ]
+        run.restype = ctypes.c_int
+        selection = query.selection
+        n = selection.count
+        if (
+            not 1 <= n <= _MAX_ELEMENTS
+            or not 1 <= query.k <= 0xFFFFFFFF
+            or not 1 <= query.breadth <= 0xFFFFFFFF
+        ):
+            raise ValueError("invalid native query size")
+        initial, postings, ranges = selection.resolve()
+        admission = (u8 * n)()
+        for i in initial:
+            if not 0 <= i < n:
+                raise ValueError("invalid native admission")
+            admission[i] = 1
+        terms = []
+        for negative, rows in postings:
+            terms.append(_QueryTerm(int(negative), (u32 * len(rows))(*rows), None, len(rows), 0))
+        for term in ranges:
+            length = len(term.ordered)
+            ids = (u32 * length)(*(row for _, row in term.ordered))
+            values = [x for x, _ in term.ordered]
+            bound = int(term.values[0])
+            if any(not -(1 << 63) <= v < 1 << 63 for v in [*values, bound]):
+                raise ValueError("native range overflow")
+            terms.append(
+                _QueryTerm(
+                    2 + ("lt", "le", "gt", "ge").index(term.op),
+                    ids,
+                    (i64 * length)(*values),
+                    length,
+                    bound,
+                )
+            )
+        spaces = []
+        for s in query.spaces:
+            if (
+                not 1 <= s.dim <= 4096
+                or len(s.vector) != s.dim
+                or len(s.packed) != n * s.dim * 2
+                or not 1 <= s.shard <= 65536
+                or any(not -32767 <= x <= 32767 for x in s.vector)
+            ):
+                raise ValueError("invalid native space")
+            vector = (i16 * s.dim)(*s.vector)
+            # The owner keeps the immutable ingest buffer alive through the call.
+            # Use an aligned copy only on an implementation with unaligned bytes.
+            if type(s.packed) is not bytes:
+                raise ValueError("mutable Q15 codes")
+            codes = ctypes.cast(ctypes.c_char_p(s.packed), pointer(i16))
+            if ctypes.addressof(codes.contents) % ctypes.alignment(i16):
+                codes = (i16 * (n * s.dim)).from_buffer_copy(s.packed)
+            spaces.append(_QuerySpace(vector, codes, s.dim, n * s.dim, s.shard))
+        count = size()
+        out = (_CMatch * n)()
+        marks = (u8 * n)()
+        status = run(
+            (u8 * len(commands)).from_buffer_copy(commands),
+            len(commands),
+            admission,
+            n,
+            (_QueryTerm * len(terms))(*terms),
+            len(terms),
+            (_QuerySpace * len(spaces))(*spaces),
+            len(spaces),
+            query.k,
+            query.breadth,
+            (None, "sum", "cascade").index(query.fusion),
+            (u8 * n)(),
+            marks,
+            (u64 * n)(),
+            (_CMatch * n)(),
+            out,
+            n,
+            ctypes.byref(count),
+        )
+        if status or count.value > n:
+            raise ValueError("native query refused")
+        hits = tuple((out[i].index, out[i].squared_distance) for i in range(count.value))
+        shortlist = tuple(i for i in range(n) if marks[i]) if query.fusion == "cascade" else None
+        return hits, shortlist
 
     def _facts_admit(
         self, offsets: array, ids: array, pattern_count: int, active: bytes, fact_count: int

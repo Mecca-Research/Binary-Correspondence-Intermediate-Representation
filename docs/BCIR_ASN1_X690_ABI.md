@@ -98,9 +98,19 @@ against this inventory. Arc 5 was the first free positive arc.
 | 3 | execution_plan.py |
 | 4 | control_plane.py |
 | 5 | unicode_record.py |
+| 6 | knowledge_epoch.py |
 | 32 | dialect.py |
 | 33 | manifest.py |
 | 34 | graph.py |
+
+[BCIR-Knowledge](../bcir/asn1/BCIR-Knowledge.asn1) adds `KnowledgeEpochV1`
+and `EpochCertificateV1`. The [installed reader](../bcir/asn1/knowledge_epoch.py)
+bounds each input at 65,536 bytes. The epoch contains 1–64 unique
+catalog generations in digest order and at most 256 sets ordered by
+catalog and descriptor. Each set references the exact row order of
+its catalog. Registry and selected-revision pins appear together.
+Identity hashes canonical DER even after BER input. The detached
+certificate hashes the exact artifact bytes. See [AIS-1](BCIR_AI_SYSTEM_ROADMAP.md#31-one-identity-the-knowledge-epoch-ais-1).
 
 [BCIR-Unicode](../bcir/asn1/BCIR-Unicode.asn1) carries an ordered sequence of
 character records. The [wire contract](../training/UNICODE_LANGREF.md#12-der-character-records)

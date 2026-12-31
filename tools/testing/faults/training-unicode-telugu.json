@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "telugu"
+  ],
+  "faults": [
+    {
+      "expects": "telugu",
+      "label": "shift the Telugu block ordinal",
+      "new": "(29,), TELUGU_ADDITIONS",
+      "old": "(28,), TELUGU_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "telugu",
+      "label": "remove Telugu virama as a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Extend\") if point == 0xC4D else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "telugu",
+      "label": "prevent Telugu AI from composing",
+      "new": "composite = None if (first, point) == (0xC46, 0xC56) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "telugu",
+      "label": "treat the first even-power fraction digit as zero",
+      "new": "\"numeric_num\": 0 if record.code_point == 0xC7C else numerator,",
+      "old": "\"numeric_num\": numerator,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "telugu",
+      "label": "extend the combined mark sample to Telugu",
+      "new": "script in (\"Taml\", \"Knda\", \"Sinh\", \"Telu\")",
+      "old": "script in (\"Taml\", \"Knda\", \"Sinh\")",
+      "path": "training/tools/slm/prealign_data.py"
+    }
+  ]
+}

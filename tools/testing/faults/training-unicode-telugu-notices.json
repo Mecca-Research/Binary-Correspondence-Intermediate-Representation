@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "telugu-notices"
+  ],
+  "faults": [
+    {
+      "expects": "telugu-notices",
+      "label": "collapse distinct Telugu fraction digits",
+      "new": "yield word.replace(\"\u0c7c\", \"\u0c79\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "telugu-notices",
+      "label": "remove Telugu virama",
+      "new": "yield word.replace(\"\u0c4d\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "telugu-notices",
+      "label": "equate Telugu AI and E",
+      "new": "yield word.replace(\"\u0c48\", \"\u0c46\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "telugu-notices",
+      "label": "collapse Telugu and ASCII digits",
+      "new": "yield word.replace(\"\u0c67\", \"1\").replace(\"\u0c68\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "kannada"
+  ],
+  "faults": [
+    {
+      "expects": "kannada",
+      "label": "shift the Kannada block ordinal",
+      "new": "(30,), KANNADA_ADDITIONS",
+      "old": "(29,), KANNADA_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "kannada",
+      "label": "make Kannada virama a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Linker\") if point == 0xCCD else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "kannada",
+      "label": "prevent Kannada O from composing",
+      "new": "composite = None if (first, point) == (0xCC6, 0xCC2) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "kannada",
+      "label": "prevent Kannada OO from composing",
+      "new": "composite = None if (first, point) == (0xCCA, 0xCD5) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "kannada",
+      "label": "omit Kannada spacing marks",
+      "new": "if script in (\"Taml\", \"Sinh\") else sample(script, \"Mn\")",
+      "old": "if script in (\"Taml\", \"Knda\", \"Sinh\") else sample(script, \"Mn\")",
+      "path": "training/tools/slm/prealign_data.py"
+    }
+  ]
+}

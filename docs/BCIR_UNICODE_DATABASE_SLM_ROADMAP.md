@@ -194,12 +194,17 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Gurmukhi | complete | [80 assigned characters](../training/UNICODE_LANGREF.md#1411-uc-9-gurmukhi) bring the catalog to 5,611. [Thirteen profiles and nine fits](../training/tools/slm/UC9_GURMUKHI.md) cover nukta, addak, virama and citations. |
 | UC-9 Gujarati | complete | [91 assigned characters](../training/UNICODE_LANGREF.md#1412-uc-9-gujarati) bring the catalog to 5,702. [Fourteen profiles and nine fits](../training/tools/slm/UC9_GUJARATI.md) cover mark order, 1,225 conjuncts and citations. |
 | UC-9 Odia | complete | [91 assigned characters](../training/UNICODE_LANGREF.md#1413-uc-9-odia) bring the catalog to 5,793. [Fifteen profiles and nine fits](../training/tools/slm/UC9_ODIA.md) cover two-part vowels, nukta exclusions, fractions, 1,444 conjuncts and citations. |
-| UC-9 Tamil | next | Check AU, split vowel signs, virama, digits, numeric signs and source bytes against fifteen controls. |
-| UC-9 remaining scripts | queued | Continue in script order. Check both DER ceilings at each stage. |
-| AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
-| AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
-| AIS-3 | queued | Compare batches with individual requests. Prevent cache reuse across epochs or eligibility changes. |
-| AIS-4 | queued | Verify joins against a nested-loop reference and reject incompatible keys. |
+| UC-9 Tamil | complete | [72 assigned characters](../training/UNICODE_LANGREF.md#1414-uc-9-tamil) bring the catalog to 5,865. [Sixteen profiles and nine fits](../training/tools/slm/UC9_TAMIL.md) cover four vowel compositions, pulli, numeric signs, combined mark sampling and cited answers. |
+| UC-9 Telugu | complete | [101 assigned characters](../training/UNICODE_LANGREF.md#1415-uc-9-telugu) bring the catalog to 5,966. [Seventeen profiles and nine fits](../training/tools/slm/UC9_TELUGU.md) cover AI composition, length marks, 1,521 conjuncts, fraction digits and citations. |
+| UC-9 Kannada | complete | [92 assigned characters](../training/UNICODE_LANGREF.md#1416-uc-9-kannada) bring the catalog to 6,058. [Eighteen profiles and nine fits](../training/tools/slm/UC9_KANNADA.md) cover recursive OO, virama, pooling of spacing and nonspacing marks and citations. |
+| UC-9 Malayalam + AIS-1 | complete | [118 characters](../training/UNICODE_LANGREF.md#1417-uc-9-malayalam) bring the catalog to 6,176. [Bind the epoch](../training/tools/slm/UC9_MALAYALAM.md) in `ExecutionScopeV1.G`. Reject mixed snapshots, retain original DER and recheck access at release. |
+| UC-9 Sinhala + AIS-2 | complete | [111 characters](../training/UNICODE_LANGREF.md#1418-uc-9-sinhala) bring the catalog to 6,287. [StreamPack parity](../training/tools/slm/UC9_SINHALA.md) covers 984 decisions, 6,720 candidates and 2,560 serving lookups over twenty profiles. |
+| UC-9 Thai + AIS-3 | complete | [87 records](../training/UNICODE_LANGREF.md#1419-uc-9-thai) bring the catalog to 6,374. [Masked Q15 batches and G22 admission](../training/tools/slm/UC9_THAI.md) preserve 2,688 solo decisions across 42 serving epochs. |
+| UC-9 Lao + AIS-4 | complete | [83 records](../training/UNICODE_LANGREF.md#1420-uc-9-lao) bring the catalog to 6,457. [Equi-joins](../training/tools/slm/UC9_LAO.md) check 522 typed joins and restrict candidate roles across 44 serving epochs. |
+| UC-9 Tibetan + AIS-5 | complete | [211 records](../training/UNICODE_LANGREF.md#1421-uc-9-tibetan), [native streaming text](../training/tools/slm/UC9_TIBETAN.md), 23 scalar controls and B1 corpus replay. |
+| UC-9 Hangul storage | complete | [18,291 records in five bounded tables](../training/UNICODE_LANGREF.md#1422-uc-9-hangul-storage). Check all four row boundaries and preserve six single-table and seventeen two-page DER generations byte for byte. |
+| UC-9 Hangul | next | Check algorithmic decomposition, composition, jamo, syllable boundaries and retrieval. |
+| System optimization trials | queued | Profile end-to-end runs, test host dispatch and portable fallbacks and measure fused kernels and peephole changes before Han. |
 | UC-10 | queued | Repeat exact fusion on real Han radical and stroke spaces. Benchmark approximation against exact search before any adoption. |
 | UC-11 | queued | Reconcile the full Unicode 17 release and conformance counts. |
 | Online synchronization | queued | Qualify the web provider, refresh budgets, offline fallback and reproducible citations across page changes. |
@@ -209,23 +214,53 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 The [database roadmap](../training/DATABASE_ROADMAP.md#one-interface-for-distributed-memory)
 defines memory roles and the online boundary. No offline step requires
 unmerged #838 code. Qualify BCIR-JSON, provider mappings and live transport
-against their own merged interface gates before using them. Driver, kernel,
-HAM and hardware tuning stay deferred.
+against their own merged interface gates before using them. Hardware
+trials follow Hangul and retain the driver roadmap's prerequisites.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Tamil.** Repeat the [fifteen-profile comparison](../training/tools/slm/UC9_ODIA.md)
-with the same reader. Check AU, split vowel signs, virama boundaries,
-numeric signs and original byte spans. The sampler needs ten distinct
-marks. Tamil has three Mn and eleven Mc characters, so evaluate a
-Tamil-only combined sample and keep earlier inputs fixed.
-The Odia profile leaves 2,399 record slots and 288,468 bytes
-under the two-page and 1 MiB limits. Reissue projection and
-scalar feature pins. Check every shared row by ID, confusables and
-byte spans, then compare fixed-reader outcomes. Require zero unauthorized
-releases. Defer deeper decoder work until the repertoire checks and an
-independent retrieval panel justify it. Keep SLM-7b optional and retain
-four-layer GQA as the recall baseline.
+**Next build — UC-9 Hangul.** Use the qualified five-table generation.
+Check algorithmic decomposition and recomposition across all 11,172
+modern syllables. Cover conjoining, compatibility and extended Jamo,
+word and grapheme boundaries, collation and retrieval with exact source
+spans. Preserve the
+[twenty-three profiles](../training/tools/slm/UC9_TIBETAN.md),
+their original evidence, the frozen reader and the training splits.
+Rebind each new generation, projection and scalar profile. For every
+paired step run the new script and all earlier profiles. Compare
+rankings including ties, raw proposals, releases, abstentions, exact
+source spans, changed revisions and access denials. Check plan and row
+parity before pricing any performance change. Use the Malayalam and Sinhala
+four-way lexical ties and the district relation errors as regressions.
+Require each batch member and cache hit to match its solo execution.
+Recompute expected-cost admission from recorded inputs and reject hits
+after any change in authority or epoch.
+Check indexed equi-join sizes against the sum of matching count products
+and the actual nested-loop rows. Refuse incompatible types and generations.
+Preserve exact masks for supported roles, even when the reader scores a
+distractor highly. Compare fused text against each scalar stage, including
+malformed UTF-8, retained source bytes and boundaries across buffer splits.
+The two DER pages leave 1,524 record slots and 185,521 bytes.
+
+After Hangul, separate whole-system measurements from kernel timings.
+Record host features, dispatch, compiler, precision, thread count,
+cold and warm latency distributions, throughput and peak memory.
+Compare scalar, portable vector and feature-gated assembly paths using
+identical requests, training seeds and checkpoints. Require exact
+outcomes for discrete operations and predeclare numeric tolerances
+and held-out accuracy gates for learned operations. Include unsupported
+hosts and tails. Keep proposals separate from verified decisions.
+
+Once the relevant #838 interfaces merge and pass their codec gates,
+measure writing a validated token representation once and reading
+selected fields repeatedly. Compare full decode, indexed field reads
+and direct binary layouts under the same schema and validation rules.
+Report construction cost, size, copies, allocations, cold and warm
+read cost and the reuse count at break-even. Test malformed lengths,
+schema changes, canonical round trips, epoch isolation and revocation.
+A direct read still needs validated bounds, types and authority. Any
+claim about faster serialization or eliminating parsing needs these
+measurements.
 
 The [staged follow-up](../training/tools/slm/H2_STAGED.md) held out 96 new
 characters. Keep four-layer GQA as the recall baseline. No fresh
@@ -248,7 +283,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-all fourteen UC-9 generations fixed for Tamil comparisons. Driver work
+all nineteen UC-9 generations fixed for Thai comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke

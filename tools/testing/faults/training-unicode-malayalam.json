@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "malayalam"
+  ],
+  "faults": [
+    {
+      "expects": "malayalam",
+      "label": "shift the Malayalam block ordinal",
+      "new": "(31,), MALAYALAM_ADDITIONS",
+      "old": "(30,), MALAYALAM_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "malayalam",
+      "label": "drop Malayalam virama as a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Extend\") if point == 0xD4D else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "malayalam",
+      "label": "prevent Malayalam AU from composing",
+      "new": "composite = None if (first, point) == (0xD46, 0xD57) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "malayalam",
+      "label": "change Malayalam one one-hundred-and-sixtieth to one eightieth",
+      "new": "\"numeric_num\": 2 if record.code_point == 0xD58 else numerator,",
+      "old": "\"numeric_num\": numerator,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "malayalam",
+      "label": "change the Malayalam mark sample",
+      "new": "if script in (\"Taml\", \"Knda\", \"Sinh\", \"Mlym\") else sample(script, \"Mn\")",
+      "old": "if script in (\"Taml\", \"Knda\", \"Sinh\") else sample(script, \"Mn\")",
+      "path": "training/tools/slm/prealign_data.py"
+    }
+  ]
+}

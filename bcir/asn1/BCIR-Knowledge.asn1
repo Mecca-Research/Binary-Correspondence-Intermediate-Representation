@@ -1,0 +1,22 @@
+BCIR-Knowledge { iso(1) identified-organization(3) dod(6) internet(1)
+                 private(4) enterprise(1) 62596 6 }
+DEFINITIONS IMPLICIT TAGS ::= BEGIN
+  Digest ::= OCTET STRING (SIZE (32))
+  CatalogRef ::= SEQUENCE {
+    generation [0] Digest, fingerprint [1] Digest, rowIds [2] Digest }
+  Catalogs ::= SEQUENCE (SIZE (1..64)) OF CatalogRef
+  SetRef ::= SEQUENCE {
+    catalog [0] Digest, rowIds [1] Digest, descriptor [2] Digest,
+    codes [3] Digest, projection [4] Digest OPTIONAL }
+  Sets ::= SEQUENCE (SIZE (0..256)) OF SetRef
+  KnowledgeEpochV1 ::= SEQUENCE {
+    unicode [0] Digest, catalogs [1] Catalogs, sets [2] Sets, tokenizer [3] Digest,
+    projection [4] Digest OPTIONAL, checkpoint [5] Digest OPTIONAL,
+    planBaseline [6] Digest, registry [7] Digest OPTIONAL, revisions [8] Digest OPTIONAL }
+  Kind ::= ENUMERATED {
+    selection(0), lookup(1), plan(2), tmsao(3), stage(4),
+    checkpoint(5), inference(6), action(7) }
+  EpochCertificateV1 ::= SEQUENCE {
+    kind [0] Kind, epoch [1] Digest, scope [2] Digest, payload [3] Digest,
+    admission [4] Digest OPTIONAL }
+END

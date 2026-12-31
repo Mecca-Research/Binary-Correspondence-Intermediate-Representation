@@ -65,6 +65,18 @@ DEFINITIONS IMPLICIT TAGS ::= BEGIN
 
   -- SLM-4. Independent lookup root on the existing module arc.
   Digest ::= OCTET STRING (SIZE (32..32))
+  -- UC-9. The manifest is DER for UnicodeShardManifest. Each byte range
+  -- in the payload is an independent, canonical UnicodeRecords table.
+  UnicodeShard ::= SEQUENCE {
+    base [0] U32, count [1] U16, first [2] Scalar, last [3] Scalar,
+    octets [4] U32, digest [5] Digest }
+  ShardDirectory ::= SEQUENCE (SIZE (3..16)) OF UnicodeShard
+  UnicodeShardManifest ::= SEQUENCE {
+    version [0] U8, rows [1] U32, rowIds [2] Digest, shards [3] ShardDirectory }
+  ManifestBytes ::= OCTET STRING (SIZE (1..2048))
+  ShardBytes ::= OCTET STRING (SIZE (1..16777216))
+  UnicodeRecordShards ::= SEQUENCE { manifest [0] ManifestBytes, payload [1] ShardBytes }
+
   QueryCodes ::= OCTET STRING (SIZE (2..8192))
   ScoreBytes ::= OCTET STRING (SIZE (8..8))
   Charge ::= INTEGER (0..9223372036854775807)

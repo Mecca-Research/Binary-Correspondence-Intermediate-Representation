@@ -70,7 +70,10 @@ def value_of(source: fetch.CharacterInput, r: records.CharacterRecord) -> dict:
 
 
 def encode(source: fetch.CharacterInput) -> bytes:
-    return der.encode_catalog([value_of(source, r) for r in source.characters])
+    values = (value_of(source, r) for r in source.characters)
+    if source.profile == records.HANGUL_STORAGE_PROFILE:
+        return der.encode_shards(values)
+    return der.encode_catalog(list(values))
 
 
 def row_of(value: dict) -> dict:
@@ -123,9 +126,14 @@ def row_of(value: dict) -> dict:
 
 
 @lru_cache(maxsize=2)
-def projected_digest(raw: bytes, paged: bool = False) -> str:
+def projected_digest(raw: bytes, paged: bool = False, *, shard_ids: str | None = None) -> str:
     """Cache only successful projections by exact bytes, never by path or claimed digest."""
     digest = hashlib.sha256()
-    for value in der.decode_catalog(raw, paged=paged):
+    values = (
+        der.decode_shards(raw, ids_sha256=shard_ids)
+        if shard_ids is not None
+        else der.decode_catalog(raw, paged=paged)
+    )
+    for value in values:
         digest.update((canonical_json(row_of(value)) + "\n").encode())
     return digest.hexdigest()

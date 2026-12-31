@@ -121,6 +121,14 @@ int bcir_uc_encode(const bcir_uc_ranks *p, const uint8_t *s, size_t n, unsigned 
   }
   if (need)
     return BCIR_UC_INVALID;
+  return bcir_uc_merge_ids(p, n, strategy, work, out, written);
+}
+
+/* Both entry points produce the same byte IDs. Initialize the heap only
+ * after the last input byte so merges may cross arbitrary chunk boundaries. */
+int bcir_uc_merge_ids(const bcir_uc_ranks *p, size_t n, unsigned strategy, uint32_t *work,
+                      uint32_t *out, size_t *written) {
+  *written = 0;
   if (!n || !p->count) {
     *written = n;
     return 0;

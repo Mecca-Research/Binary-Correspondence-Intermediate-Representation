@@ -16,6 +16,7 @@ import idna
 import normalize
 import security
 import segment
+import text_checks
 import ucd
 import wire
 from bcir.asn1.length import decode_length, encode_length
@@ -124,6 +125,45 @@ def records(e, source, raw):
     check(e.canonical_records(ber, allow_ber=True) == raw, "BER re-emission")
     for bad in (raw[:-1], raw + b"\x00", raw[:-1] + bytes([raw[-1] ^ 1])):
         refuses(e.canonical_records, bad)
+    if source.profile == nt.unicode_profiles.HANGUL_STORAGE.profile:
+        values = wire.der.decode_shards(raw)
+    else:
+        check_nested_ber(e, raw, ber, offset)
+        values = wire.der.decode_catalog(raw, paged=len(source.characters) > wire.der.MAX_RECORDS)
+    check_fields(e, source, raw, values)
+
+
+def shard_index(e, raw):
+    """Test the C directory checks independently of a stale outer digest."""
+    from bcir.tests.test_asn1_unicode import shard_fixture
+    from unicode.hangul_storage_checks import malformed_shards
+
+    if e.generation != nt.unicode_profiles.HANGUL_STORAGE.generation:
+        # The normal CI build uses Latin. Cover the third root there too.
+        _, raw = shard_fixture()
+    envelope = wire.der.MODULE.decode(wire.der.SHARDS, raw)
+    manifest = wire.der.MODULE.decode(wire.der.MANIFEST, envelope["manifest"])
+    rows = (native.Record * manifest["rows"])()
+
+    def index(data, capacity):
+        # A private copy of the header keeps the live engine immutable.
+        header = (native.U * 50).from_buffer_copy(e._image)
+        header[24:32] = nt.words(bytes.fromhex(build.sha(data)))
+        view = native.View.from_buffer_copy(e.view)
+        view.header = ct.addressof(header)
+        written = ct.c_size_t()
+        status = e.lib.bcir_uc_records(
+            ct.byref(view), data, len(data), rows, capacity, ct.byref(written)
+        )
+        return status, written.value
+
+    check(index(raw, len(rows)) == (0, len(rows)), "shard index")
+    check(index(raw, len(rows) - 1) == (2, 0), "short shard index")
+    for broken in malformed_shards(manifest, envelope["payload"]):
+        check(index(broken, len(rows)) == (1, 0), "malformed shard directory")
+
+
+def check_nested_ber(e, raw, ber, offset):
     first, body = decode_length(raw, offset + 1)
     check(first.value is not None, "definite first record")
     length = first.value
@@ -137,9 +177,11 @@ def records(e, source, raw):
     )
     refuses(e.canonical_records, nested)
     check(e.canonical_records(nested, allow_ber=True) == raw, "nested BER")
-    values = wire.der.decode_catalog(raw, paged=len(source.characters) > wire.der.MAX_RECORDS)
+
+
+def check_fields(e, source, raw, values):
     check(
-        len(values) == e._count.value == nt.unicode_profiles.pinned(e.generation).count,
+        len(values) == e._count.value == nt.unicode_profiles.catalog_pin(e.generation).count,
         "catalog extent",
     )
     for i, (record, oracle) in enumerate(zip(source.characters, values, strict=True)):
@@ -406,6 +448,9 @@ def probes(e):
     witness("fold", "strasse", e.run, "fold", "Straße")
     witness("idna", ("xn--bcher-kva.de", False), e.run, "ToASCII", "bücher.de", 31)
     model = BytePairTokenizer(((101, 102, 260), (101, 102, 261)))
+    witness(
+        "text", "é\n", lambda: e.tokenizer(model).pipeline((b"e\xcc", b"\x81\r", b"\n")).normalized
+    )
     witness("rank", [260], e.tokenizer(model).encode, "ab")
     witness("fit", ((101, 102, 260),), lambda: e.fit(["cdcd", "abab"], vocab_size=261).merges)
     witness("lookup", 1, lambda: e.lookup(65)[17])
@@ -430,18 +475,27 @@ def fault_control(directory):
 
 def run(directory):
     e, image, der = load(directory)
-    source = fetch.character_input(nt.unicode_profiles.pinned(e.generation).profile)
+    source = fetch.character_input(nt.unicode_profiles.catalog_pin(e.generation).profile)
     probes(e)
     index_source(e)
     records(e, source, der)
+    shard_index(e, der)
     normalization(e, source.idna.normalizer)
     domains(e, source)
     breaks(e)
+    text_checks.check(
+        e,
+        normalize.parse(fetch.verified(profile="normalization")[1]).vectors,
+        segment.parse(fetch.verified(profile="segment")[1]),
+        normalize._IDENTITIES["NFC"],
+        check,
+        refuses,
+    )
     collation(e, source.collator)
     training(e)
     layouts(e, image, der)
     print(
-        "Native Unicode gate: PASSED (catalog, normalize, security, idna, segment, collate, training, registry)"
+        "Native Unicode gate: PASSED (catalog, normalize, security, idna, segment, text, collate, training, registry)"
     )
 
 

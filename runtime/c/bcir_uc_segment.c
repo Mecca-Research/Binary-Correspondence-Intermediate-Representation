@@ -120,6 +120,44 @@ static int emit(bcir_uc_boundary *out, size_t cap, size_t *n, bcir_uc_boundary p
   out[(*n)++] = p;
   return 0;
 }
+/* The fused consumer already decoded the scalar. Use exactly the same
+ * UAX #29 state transitions as the byte-stream entry point. */
+int bcir_uc_break_point(bcir_uc_stream *s, uint32_t f, uint64_t start, bcir_uc_boundary *out,
+                        size_t cap, size_t *n) {
+  bcir_uc_boundary pos = {s->scalars, start};
+  if (!s->word) {
+    if (grapheme(s, f))
+      UC_TRY(emit(out, cap, n, pos));
+  } else {
+    uint32_t w = (f >> 13) & 31u;
+    if (s->pending.kind != UINT32_MAX && !newline(s->pending.kind) &&
+        (w == W_EXTEND || w == W_FORMAT || w == W_ZWJ))
+      s->pending.last = w;
+    else {
+      if (s->pending.kind != UINT32_MAX) {
+        if (word_break(s, w))
+          UC_TRY(emit(out, cap, n, s->pending.pos));
+        s->before = s->prior.kind;
+        s->prior = s->pending;
+        s->parity = s->prior.kind == W_RI ? !s->parity : 0;
+      }
+      bcir_uc_unit next = {pos, w, w, (f >> 20) & 1u};
+      s->pending = next;
+    }
+  }
+  s->scalars++;
+  return 0;
+}
+int bcir_uc_break_end(bcir_uc_stream *s, uint64_t bytes, bcir_uc_boundary *out, size_t cap,
+                      size_t *n) {
+  if (s->scalars) {
+    if (s->word && word_break(s, UINT32_MAX))
+      UC_TRY(emit(out, cap, n, s->pending.pos));
+    bcir_uc_boundary end = {s->scalars, bytes};
+    UC_TRY(emit(out, cap, n, end));
+  }
+  return 0;
+}
 int bcir_uc_feed(bcir_uc_stream *s, const uint8_t *input, size_t bytes, unsigned final,
                  bcir_uc_boundary *out, size_t cap, size_t *length) {
   if (!s || !s->v || s->closed || final > 1 || (!input && bytes) || !length || (!out && cap) ||
@@ -137,39 +175,12 @@ int bcir_uc_feed(bcir_uc_stream *s, const uint8_t *input, size_t bytes, unsigned
       return BCIR_UC_INVALID;
     if (!state)
       continue;
-    uint32_t f = uc_props(s->v, s->point);
-    bcir_uc_boundary pos = {s->scalars, s->start};
-    if (!s->word) {
-      if (grapheme(s, f))
-        UC_TRY(emit(out, cap, &n, pos));
-    } else {
-      uint32_t w = (f >> 13) & 31u;
-      if (s->pending.kind != UINT32_MAX && !newline(s->pending.kind) &&
-          (w == W_EXTEND || w == W_FORMAT || w == W_ZWJ))
-        s->pending.last = w;
-      else {
-        if (s->pending.kind != UINT32_MAX) {
-          if (word_break(s, w))
-            UC_TRY(emit(out, cap, &n, s->pending.pos));
-          s->before = s->prior.kind;
-          s->prior = s->pending;
-          s->parity = s->prior.kind == W_RI ? !s->parity : 0;
-        }
-        bcir_uc_unit next = {pos, w, w, (f >> 20) & 1u};
-        s->pending = next;
-      }
-    }
-    s->scalars++;
+    UC_TRY(bcir_uc_break_point(s, uc_props(s->v, s->point), s->start, out, cap, &n));
   }
   if (final) {
     if (s->need)
       return BCIR_UC_INVALID;
-    if (s->scalars) {
-      if (s->word && word_break(s, UINT32_MAX))
-        UC_TRY(emit(out, cap, &n, s->pending.pos));
-      bcir_uc_boundary end = {s->scalars, s->bytes};
-      UC_TRY(emit(out, cap, &n, end));
-    }
+    UC_TRY(bcir_uc_break_end(s, s->bytes, out, cap, &n));
   }
   s->closed = final;
   *length = n;

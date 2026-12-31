@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "tamil"
+  ],
+  "faults": [
+    {
+      "expects": "tamil",
+      "label": "shift the Tamil block ordinal",
+      "new": "(28,), TAMIL_ADDITIONS",
+      "old": "(27,), TAMIL_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "tamil",
+      "label": "treat pulli as a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Linker\") if point == 0xBCD else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "tamil",
+      "label": "prevent independent Tamil AU from composing",
+      "new": "composite = None if (first, point) == (0xB92, 0xBD7) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "tamil",
+      "label": "prevent the Tamil OO sign from composing",
+      "new": "composite = None if (first, point) == (0xBC7, 0xBBE) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "tamil",
+      "label": "drop Tamil spacing marks from training",
+      "new": "sample(script, \"Mn\")",
+      "old": "sample(script, \"Mn\", \"Mc\")",
+      "path": "training/tools/slm/prealign_data.py"
+    }
+  ]
+}

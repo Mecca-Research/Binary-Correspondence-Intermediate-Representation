@@ -25,6 +25,37 @@ int bcir_uc_encode(const bcir_uc_ranks *plan, const uint8_t *utf8, size_t bytes,
 /* stack has count+1 words. UNK and ill-formed output are refused. */
 int bcir_uc_decode(const bcir_uc_ranks *plan, const uint32_t *ids, size_t n, uint32_t *stack,
                    uint8_t *out, size_t cap, size_t *written);
+/* AIS-5. A strict UTF-8 stream, NFC+LF and byte_bpe.v2. All storage is
+ * caller-owned and disjoint. Keep the opened view, prepared ranks and
+ * buffers alive through final. Each input chunk is borrowed for one call.
+ * Tokens need capacity words, work needs 5*capacity words. Optional outputs
+ * each need capacity elements. Source cuts count original bytes/scalars,
+ * normalized cuts count NFC+LF bytes/scalars. No implicit BOS or EOS. */
+typedef struct bcir_uc_text_buffers {
+  uint32_t *tokens, *normalized;
+  bcir_uc_boundary *source_graphemes, *source_words, *graphemes, *words;
+} bcir_uc_text_buffers;
+typedef struct bcir_uc_text_result {
+  size_t tokens, scalars, source_graphemes, source_words, graphemes, words;
+} bcir_uc_text_result;
+typedef struct bcir_uc_text {
+  const bcir_uc_view *v;
+  const bcir_uc_ranks *ranks;
+  bcir_uc_text_buffers out;
+  bcir_uc_text_result counts;
+  bcir_uc_stream source_g, source_w, g, w;
+  uint32_t *work;
+  size_t cap, bytes, start, pending, ids;
+  uint32_t point, need, minimum, cr, closed, strategy;
+} bcir_uc_text;
+size_t bcir_uc_text_size(void);
+/* strategy 0 = heap, 1 = passes. A failed feed poisons this operation.
+ * Only a successful final feed publishes lengths. Discard all other output. */
+int bcir_uc_text_begin(bcir_uc_text *s, const bcir_uc_view *v, const bcir_uc_ranks *ranks,
+                       const bcir_uc_text_buffers *out, uint32_t *work, size_t capacity,
+                       unsigned strategy);
+int bcir_uc_text_feed(bcir_uc_text *s, const uint8_t *input, size_t bytes, unsigned final,
+                      bcir_uc_text_result *result);
 #ifdef __cplusplus
 }
 #endif

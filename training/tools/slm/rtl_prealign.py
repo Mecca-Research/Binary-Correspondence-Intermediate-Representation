@@ -50,6 +50,14 @@ def run(
     gurmukhi=False,
     gujarati=False,
     odia=False,
+    tamil=False,
+    telugu=False,
+    kannada=False,
+    malayalam=False,
+    sinhala=False,
+    thai=False,
+    lao=False,
+    tibetan=False,
 ):
     out.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
@@ -58,7 +66,23 @@ def run(
     with tempfile.TemporaryDirectory() as tmp:
         # Preserve the original 27-run study as the default.
         profiles = PROFILES
-        if odia:
+        if tibetan:
+            profiles = ((rp.TIBETAN, "Tibt"),)
+        elif lao:
+            profiles = ((rp.LAO, "Laoo"),)
+        elif thai:
+            profiles = ((rp.THAI, "Thai"),)
+        elif sinhala:
+            profiles = ((rp.SINHALA, "Sinh"),)
+        elif malayalam:
+            profiles = ((rp.MALAYALAM, "Mlym"),)
+        elif kannada:
+            profiles = ((rp.KANNADA, "Knda"),)
+        elif telugu:
+            profiles = ((rp.TELUGU, "Telu"),)
+        elif tamil:
+            profiles = ((rp.TAMIL, "Taml"),)
+        elif odia:
             profiles = ((rp.ODIA, "Orya"),)
         elif gujarati:
             profiles = ((rp.GUJARATI, "Gujr"),)
@@ -124,6 +148,14 @@ if __name__ == "__main__":
     target.add_argument("--gurmukhi", action="store_true", help="run the nine Gurmukhi fits only")
     target.add_argument("--gujarati", action="store_true", help="run the nine Gujarati fits only")
     target.add_argument("--odia", action="store_true", help="run the nine Odia fits only")
+    target.add_argument("--tamil", action="store_true", help="run the nine Tamil fits only")
+    target.add_argument("--telugu", action="store_true", help="run the nine Telugu fits only")
+    target.add_argument("--kannada", action="store_true", help="run the nine Kannada fits only")
+    target.add_argument("--malayalam", action="store_true", help="run the nine Malayalam fits only")
+    target.add_argument("--sinhala", action="store_true", help="run the nine Sinhala fits only")
+    target.add_argument("--thai", action="store_true", help="run the nine Thai fits only")
+    target.add_argument("--lao", action="store_true", help="run the nine Lao fits only")
+    target.add_argument("--tibetan", action="store_true", help="run the nine Tibetan fits only")
     args = parser.parse_args()
     run(
         args.out,
@@ -134,4 +166,12 @@ if __name__ == "__main__":
         gurmukhi=args.gurmukhi,
         gujarati=args.gujarati,
         odia=args.odia,
+        tamil=args.tamil,
+        telugu=args.telugu,
+        kannada=args.kannada,
+        malayalam=args.malayalam,
+        sinhala=args.sinhala,
+        thai=args.thai,
+        lao=args.lao,
+        tibetan=args.tibetan,
     )

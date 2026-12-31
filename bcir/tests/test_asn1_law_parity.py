@@ -397,6 +397,8 @@ def _unicode_dialect():
             ),
             d.DialectOperation("encode", "emit_pages", u.PAGES, rules="der"),
             d.DialectOperation("decode", "accept_pages", u.PAGES, rules="der", strict_der=True),
+            d.DialectOperation("encode", "emit_shards", u.SHARDS, rules="der"),
+            d.DialectOperation("decode", "accept_shards", u.SHARDS, rules="der", strict_der=True),
             d.DialectOperation("encode", "emit_lookup", "LookupEnvelope", rules="der"),
             d.DialectOperation("decode", "accept_lookup", "LookupEnvelope", rules="ber"),
             d.DialectOperation(

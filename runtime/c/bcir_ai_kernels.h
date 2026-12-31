@@ -178,6 +178,56 @@ BCIR_AI_API int bcir_ai_q15_topk(
     size_t top_k, bcir_ai_match *matches, size_t match_capacity,
     size_t *match_count);
 
+/* AIS-3. Borrow one Q15 matrix, lane vectors (dimension each), binary
+ * masks (rows each), and distinct caller-owned running sums (rows each).
+ * Up to 64 lanes. Start sums at zero. On failure discard all scratch.
+ * visited counts physical rows read, irrespective of the number of lanes. */
+typedef struct bcir_ai_batch_lane {
+  const int16_t *vector;
+  const uint8_t *mask;
+  uint64_t *sums;
+} bcir_ai_batch_lane;
+
+BCIR_AI_API int bcir_ai_q15_batch(
+    const int16_t *codes, size_t elements, size_t rows, size_t dimension,
+    const bcir_ai_batch_lane *lanes, size_t width, size_t *visited);
+
+/* Rank a single lane across shards. Output capacity >= min(k, rows). */
+BCIR_AI_API int bcir_ai_batch_prefix(
+    const uint8_t *mask, const uint64_t *sums, size_t rows, size_t k,
+    bcir_ai_match *out, size_t capacity, size_t *count);
+
+/* AIS-2: query dispatch operands. The caller owns all spans for one call.
+ * Commands 1..6 are resolve, intersect, seek, topk, fuse and fetch in
+ * hydrated order. Posting terms (0 include, 1 exclude) carry row ids.
+ * Range terms (2 <, 3 <=, 4 >, 5 >=) carry sorted (value, row) pairs.
+ * Each space carries rows*dimension native int16 values and one vector.
+ * mask, marks, sums, local and out are distinct scratch/output spans of
+ * at least rows elements each. Fetch yields late handles, never text. */
+typedef struct bcir_ai_query_term {
+  uint32_t kind;
+  const uint32_t *ids;
+  const int64_t *values;
+  size_t count;
+  int64_t bound;
+} bcir_ai_query_term;
+
+typedef struct bcir_ai_query_space {
+  const int16_t *vector;
+  const int16_t *codes;
+  size_t dimension, elements, shard;
+} bcir_ai_query_space;
+
+BCIR_AI_API int bcir_ai_query_execute(
+    const uint8_t *commands, size_t command_count,
+    const uint8_t *admission, size_t rows,
+    const bcir_ai_query_term *terms, size_t term_count,
+    const bcir_ai_query_space *spaces, size_t space_count,
+    size_t k, size_t breadth, uint32_t fusion,
+    uint8_t *mask, uint8_t *marks, uint64_t *sums, bcir_ai_match *local,
+    bcir_ai_match *out, size_t capacity, size_t *count);
+
+
 /* The optimization memory's hard rail (bcir/kbcir/optimization_memory.py): pattern i is admitted when
  * every fact it requires is active, so a fuzzy match can never stand in for a missing hardware or
  * program fact. Pattern i requires facts required_ids[required_offsets[i] .. required_offsets[i + 1]),

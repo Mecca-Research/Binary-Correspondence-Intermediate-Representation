@@ -18,9 +18,24 @@
 > adds the twelfth profile and nine fits. [Gurmukhi](tools/slm/UC9_GURMUKHI.md)
 > adds the thirteenth profile and nine fits. [Gujarati](tools/slm/UC9_GUJARATI.md)
 > adds the fourteenth profile and nine fits. [Odia](tools/slm/UC9_ODIA.md)
-> adds the fifteenth profile and nine fits. Keep the reader frozen for UC-9 Tamil.
-> Tamil has only three nonspacing marks. Specify a Tamil-only mark sample
-> before training so that ten distinct training and evaluation marks remain possible.
+> adds the fifteenth profile and nine fits. [Tamil](tools/slm/UC9_TAMIL.md)
+> adds the sixteenth profile and nine fits. Tamil alone combines three Mn
+> and eleven Mc marks before the digest sort, using eight for training
+> and two for evaluation. [Telugu](tools/slm/UC9_TELUGU.md) uses the
+> original Mn sample for nine fits and adds the seventeenth profile.
+> [Kannada](tools/slm/UC9_KANNADA.md) pools eight Mn and fifteen Mc
+> marks in digest order. The nine fits use eight training marks and
+> two held-out marks. [Malayalam](tools/slm/UC9_MALAYALAM.md) uses
+> the original Mn sample and binds nine checkpoints and their stages
+> to AIS-1 epochs. [Sinhala](tools/slm/UC9_SINHALA.md) pools six Mn and
+> fifteen Mc marks, checks nine fits and reruns the reader on the
+> planned Q15 results. [Thai](tools/slm/UC9_THAI.md) checks nine fits
+> and compares solo, batch and cache decisions on 42 serving epochs.
+> [Lao and AIS-4](tools/slm/UC9_LAO.md) check aligned features, ordered
+> subject and relation masks and release evidence. [Tibetan and AIS-5](tools/slm/UC9_TIBETAN.md)
+> check streaming text against all 23 record profiles and the original
+> SLM-1 corpus. [Hangul storage](UNICODE_LANGREF.md#1422-uc-9-hangul-storage)
+> preserves these profiles. Keep them as controls for Hangul training.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI

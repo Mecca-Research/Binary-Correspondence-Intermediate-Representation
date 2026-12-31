@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from itertools import islice
 from pathlib import Path
 
 from .codec import Strictness
@@ -112,6 +113,36 @@ PAGES = "UnicodeRecordPages"
 _PAGES = SequenceOf(_TABLE, PAGES, Size(ValueRange(2, 2)))
 # Append-only. Older UnicodeRecords retain their tags, encodings and constraints.
 _Digest = Primitive(Universal.OCTET_STRING, "Digest", Size(ValueRange(32, 32)))
+SHARDS = "UnicodeRecordShards"
+MANIFEST = "UnicodeShardManifest"
+MAX_SHARDS = 16
+MAX_MANIFEST_BYTES = 2048
+# Three DER headers: outer sequence (6), manifest (4), payload (6).
+MAX_SHARDED_BYTES = MAX_SHARDS * MAX_BYTES + MAX_MANIFEST_BYTES + 16
+_Shard = _sequence(
+    "UnicodeShard",
+    ("base", _U32),
+    ("count", _U16),
+    ("first", _POINT),
+    ("last", _POINT),
+    ("octets", _U32),
+    ("digest", _Digest),
+)
+_Directory = SequenceOf(_Shard, "ShardDirectory", Size(ValueRange(3, MAX_SHARDS)))
+_Manifest = _sequence(
+    MANIFEST,
+    ("version", _U8),
+    ("rows", _U32),
+    ("rowIds", _Digest),
+    ("shards", _Directory),
+)
+_ManifestBytes = Primitive(
+    Universal.OCTET_STRING, "ManifestBytes", Size(ValueRange(1, MAX_MANIFEST_BYTES))
+)
+_ShardBytes = Primitive(
+    Universal.OCTET_STRING, "ShardBytes", Size(ValueRange(1, MAX_SHARDS * MAX_BYTES))
+)
+_Shards = _sequence(SHARDS, ("manifest", _ManifestBytes), ("payload", _ShardBytes))
 _QueryCodes = Primitive(Universal.OCTET_STRING, "QueryCodes", Size(ValueRange(2, 8192)))
 _ScoreBytes = Primitive(Universal.OCTET_STRING, "ScoreBytes", Size(ValueRange(8, 8)))
 _Charge = _int("Charge", 2**63 - 1)
@@ -214,6 +245,12 @@ MODULE = Module(
             _TABLE,
             _PAGES,
             _Digest,
+            _Shard,
+            _Directory,
+            _Manifest,
+            _ManifestBytes,
+            _ShardBytes,
+            _Shards,
             _QueryCodes,
             _ScoreBytes,
             _Charge,
@@ -348,6 +385,103 @@ def encode_catalog(values: list[dict]) -> bytes:
     return raw
 
 
+def _add_ids(digest, values):
+    # Same ordered, newline-terminated primary keys as the catalog's ids.txt.
+    for row in values:
+        digest.update(f"U+{row['codePoint']:04X}\n".encode("ascii"))
+
+
+def encode_shards(values) -> bytes:
+    """Consume at most one table of values at a time. Leave both older roots alone."""
+    source = iter(values)
+    ids = hashlib.sha256()
+    entries = []
+    payload = bytearray()
+    rows = 0
+    while page := list(islice(source, MAX_RECORDS)):
+        if len(entries) == MAX_SHARDS:
+            raise Asn1Error("Unicode shard limit")
+        raw = encode_records(page)
+        if entries and entries[-1]["last"] >= page[0]["codePoint"]:
+            raise Asn1Error("overlapping Unicode shards")
+        entries.append(
+            {
+                "base": rows,
+                "count": len(page),
+                "first": page[0]["codePoint"],
+                "last": page[-1]["codePoint"],
+                "octets": len(raw),
+                "digest": hashlib.sha256(raw).digest(),
+            }
+        )
+        payload.extend(raw)
+        _add_ids(ids, page)
+        rows += len(page)
+    manifest = {"version": 1, "rows": rows, "rowIds": ids.digest(), "shards": entries}
+    _check(_Manifest, manifest)
+    value = {"manifest": MODULE.encode(MANIFEST, manifest), "payload": bytes(payload)}
+    _check(_Shards, value)
+    return MODULE.encode(SHARDS, value)
+
+
+def _shard_directory(raw: bytes):
+    """Bound the directory before decoding any sequence of entries or any record."""
+    if type(raw) is not bytes or not 0 < len(raw) <= MAX_SHARDED_BYTES:
+        raise Asn1Error("Unicode shard envelope byte limit")
+    envelope = MODULE.decode(SHARDS, raw, strictness=Strictness.DER)
+    _check(_Shards, envelope)
+    manifest = MODULE.decode(MANIFEST, envelope["manifest"], strictness=Strictness.DER)
+    _check(_Manifest, manifest)
+    if manifest["version"] != 1 or MODULE.encode(MANIFEST, manifest) != envelope["manifest"]:
+        raise Asn1Error("unsupported or noncanonical Unicode shard manifest")
+    payload = envelope["payload"]
+    rows = offset = 0
+    last = -1
+    for shard in manifest["shards"]:
+        if (
+            shard["base"] != rows
+            or rows % MAX_RECORDS
+            or not 1 <= shard["count"] <= MAX_RECORDS
+            or not last < shard["first"] <= shard["last"]
+            or not 1 <= shard["octets"] <= MAX_BYTES
+        ):
+            raise Asn1Error("invalid Unicode shard range")
+        end = offset + shard["octets"]
+        if end > len(payload) or hashlib.sha256(payload[offset:end]).digest() != shard["digest"]:
+            raise Asn1Error("wrong Unicode shard digest or length")
+        last = shard["last"]
+        rows += shard["count"]
+        offset = end
+    if rows != manifest["rows"] or offset != len(payload):
+        raise Asn1Error("incomplete Unicode shard coverage")
+    return manifest, payload
+
+
+def decode_shards(raw: bytes, *, ids_sha256: str | None = None) -> list[dict]:
+    """Check every shard before releasing rows, even when a request touches only one."""
+    manifest, payload = _shard_directory(raw)
+    ids = hashlib.sha256()
+    values = []
+    offset = 0
+    for shard in manifest["shards"]:
+        end = offset + shard["octets"]
+        page = decode_records(payload[offset:end])
+        if (
+            len(page) != shard["count"]
+            or page[0]["codePoint"] != shard["first"]
+            or page[-1]["codePoint"] != shard["last"]
+        ):
+            raise Asn1Error("Unicode shard contents disagree with directory")
+        _add_ids(ids, page)
+        values.extend(page)
+        offset = end
+    if ids.digest() != manifest["rowIds"] or (
+        ids_sha256 is not None and ids.hexdigest() != ids_sha256
+    ):
+        raise Asn1Error("wrong Unicode shard row identities")
+    return values
+
+
 def decode_catalog(raw: bytes, *, paged: bool) -> list[dict]:
     """The trusted profile selects the root. Never retry a failed decode as another type."""
     if not paged:
@@ -359,12 +493,17 @@ def decode_catalog(raw: bytes, *, paged: bool) -> list[dict]:
     return pages[0] + pages[1]
 
 
-def load_records(path: Path, *, records_sha256: str, paged: bool = False) -> list[dict]:
+def load_records(
+    path: Path, *, records_sha256: str, paged: bool = False, sharded: bool = False
+) -> list[dict]:
+    if sharded and paged:
+        raise Asn1Error("ambiguous Unicode record root")
+    limit = MAX_SHARDED_BYTES if sharded else MAX_BYTES
     with path.open("rb") as stream:
-        raw = stream.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES or hashlib.sha256(raw).hexdigest() != records_sha256:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit or hashlib.sha256(raw).hexdigest() != records_sha256:
         raise Asn1Error("wrong Unicode record digest or length")
-    return decode_catalog(raw, paged=paged)
+    return decode_shards(raw) if sharded else decode_catalog(raw, paged=paged)
 
 
 # SLM-4. Wire validation is intentionally independent of service policy.

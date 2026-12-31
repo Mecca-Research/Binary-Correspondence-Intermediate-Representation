@@ -88,7 +88,7 @@ def check_control(archive, spec, dest, receipt):
     return gt.compare(prior, dest, control=True)
 
 
-def evaluate(root, out, reader, spec, archive, *, panels=PANELS, scripts=("Grek", "Cyrl")):
+def catalog(root, out, spec, panels, scripts):
     db = root / "uc"
     snap = generation.publish(db, profile=spec.profile)
     require(snap.digest == spec.generation, "wrong generation")
@@ -107,6 +107,11 @@ def evaluate(root, out, reader, spec, archive, *, panels=PANELS, scripts=("Grek"
         remaining_der_bytes=rp.der.MAX_BYTES - catalog["der_bytes"],
     )
     require(len(ids) == (0 if spec in (rp.LATIN, rp.GREEK) else 504), "script admission")
+    return dest, receipt, rows
+
+
+def evaluate(root, out, reader, spec, archive, *, panels=PANELS, scripts=("Grek", "Cyrl")):
+    dest, receipt, rows = catalog(root, out, spec, panels, scripts)
     for lang in panels:
         receipt[lang] = t.run(
             root / spec.profile / lang, dest, lang, reader, rows, generation=spec.generation

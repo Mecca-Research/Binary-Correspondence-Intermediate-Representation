@@ -67,12 +67,36 @@ def run(
     gurmukhi=False,
     gujarati=False,
     odia=False,
+    tamil=False,
+    telugu=False,
+    kannada=False,
+    malayalam=False,
+    sinhala=False,
+    thai=False,
+    lao=False,
+    tibetan=False,
 ):
     torch.set_num_threads(1)
     model = gt.verified_reader(studies / "bcir-offline-rag-slm67")
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        if odia:
+        if tibetan:
+            language, target, depths = "Tibetan", rp.TIBETAN, (3, 4, 8)
+        elif lao:
+            language, target, depths = "Lao", rp.LAO, (3, 4, 8)
+        elif thai:
+            language, target, depths = "Thai", rp.THAI, (3, 4, 8)
+        elif sinhala:
+            language, target, depths = "Sinhala", rp.SINHALA, (3, 4, 8)
+        elif malayalam:
+            language, target, depths = "Malayalam", rp.MALAYALAM, (3, 4, 8)
+        elif kannada:
+            language, target, depths = "Kannada", rp.KANNADA, (3, 4, 8)
+        elif telugu:
+            language, target, depths = "Telugu", rp.TELUGU, (3, 4, 8)
+        elif tamil:
+            language, target, depths = "Tamil", rp.TAMIL, (3, 4, 8)
+        elif odia:
             language, target, depths = "Odia", rp.ODIA, (3, 4, 8)
         elif gujarati:
             language, target, depths = "Gujarati", rp.GUJARATI, (3, 4, 8)
@@ -120,6 +144,28 @@ if __name__ == "__main__":
     target.add_argument(
         "--odia", action="store_true", help="Measure k=3, 4 and 8 for the Odia panel"
     )
+    target.add_argument(
+        "--tamil", action="store_true", help="Measure k=3, 4 and 8 for the Tamil panel"
+    )
+    target.add_argument(
+        "--telugu", action="store_true", help="Measure k=3, 4 and 8 for the Telugu panel"
+    )
+    target.add_argument(
+        "--kannada", action="store_true", help="Measure k=3, 4 and 8 for the Kannada panel"
+    )
+    target.add_argument(
+        "--malayalam", action="store_true", help="Measure k=3, 4 and 8 for the Malayalam panel"
+    )
+    target.add_argument(
+        "--sinhala", action="store_true", help="Measure k=3, 4 and 8 for the Sinhala panel"
+    )
+    target.add_argument(
+        "--thai", action="store_true", help="Measure k=3, 4 and 8 for the Thai panel"
+    )
+    target.add_argument("--lao", action="store_true", help="Measure k=3, 4 and 8 for the Lao panel")
+    target.add_argument(
+        "--tibetan", action="store_true", help="Measure k=3, 4 and 8 for the Tibetan panel"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -130,4 +176,12 @@ if __name__ == "__main__":
         gurmukhi=args.gurmukhi,
         gujarati=args.gujarati,
         odia=args.odia,
+        tamil=args.tamil,
+        telugu=args.telugu,
+        kannada=args.kannada,
+        malayalam=args.malayalam,
+        sinhala=args.sinhala,
+        thai=args.thai,
+        lao=args.lao,
+        tibetan=args.tibetan,
     )

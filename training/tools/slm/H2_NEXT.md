@@ -13,8 +13,16 @@ extend the comparison. [Hebrew and Arabic](UC9_HEBREW_ARABIC.md) add
 two more. [Syriac](UC9_SYRIAC.md) adds an eighth. [Thaana](UC9_THAANA.md)
 adds a ninth, [NKo](UC9_NKO.md) a tenth, [Devanagari](UC9_DEVANAGARI.md)
 an eleventh, [Bengali](UC9_BENGALI.md) a twelfth, [Gurmukhi](UC9_GURMUKHI.md)
-a thirteenth, [Gujarati](UC9_GUJARATI.md) a fourteenth and [Odia](UC9_ODIA.md)
-a fifteenth. Preserve all fifteen profiles and the original reader for UC-9 Tamil.
+a thirteenth, [Gujarati](UC9_GUJARATI.md) a fourteenth, [Odia](UC9_ODIA.md)
+a fifteenth, [Tamil](UC9_TAMIL.md) a sixteenth and [Telugu](UC9_TELUGU.md)
+a seventeenth. [Kannada](UC9_KANNADA.md) adds an eighteenth.
+[Malayalam and AIS-1](UC9_MALAYALAM.md) add a nineteenth.
+[Sinhala and AIS-2](UC9_SINHALA.md) add a twentieth.
+[Thai and AIS-3](UC9_THAI.md) add a twenty-first. Keep the reader,
+the four-way lexical ties and the district relation controls for Lao.
+Check each join against nested loops before comparing speed. Include
+absent and duplicate keys, mixed types and stale generations. Replay
+the solo, batched and cached decisions under fresh authority.
 The [Armenian reader diagnostic](UC9_ARMENIAN_GEORGIAN.md#why-the-reader-abstained)
 isolated two abstentions on one place name. In the next reader study,
 vary overlap between subject and relation independently of relevance.
