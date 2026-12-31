@@ -69,6 +69,9 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-sinhala.json` | `verify_unicode.py --group sinhala` | Block IDs, virama, recursive vowels, numerals and held-out marks |
 | `training-unicode-sinhala-notices.json` | `verify_unicode.py --group sinhala-notices` | Virama, vowel length and quality, Lith digits and punctuation |
 | `training-unicode-query-program.json` | `verify_unicode.py --group query-program` | Mask bytes, Q8 refusal, pressure, dispatch order, sum fusion and native grants |
+| `training-unicode-thai.json` | `verify_unicode.py --group thai` | Thai block, currency, digits, mark order and vowel contractions |
+| `training-unicode-thai-notices.json` | `verify_unicode.py --group thai-notices` | Thai digits, tone, SARA AM and direction |
+| `training-unicode-query-batch.json` | `verify_unicode.py --group query-batch` | Fractional shares, masks, reranking, epochs, prices and C lane accumulation |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |

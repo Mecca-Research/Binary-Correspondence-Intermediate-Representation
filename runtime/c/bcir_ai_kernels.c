@@ -1406,6 +1406,76 @@ static void query_merge(bcir_ai_match candidate, bcir_ai_match *out,
   out[pos] = candidate;
 }
 
+/* Row-major broadcast. A denied lane never participates in arithmetic.
+ * Each squared difference fits in 32 unsigned bits and each vector sum
+ * in 44. Check accumulation into the caller's running totals separately. */
+int bcir_ai_q15_batch(
+    const int16_t *codes, size_t elements, size_t rows, size_t dimension,
+    const bcir_ai_batch_lane *lanes, size_t width, size_t *visited) {
+  size_t i, j, col, visits = 0u;
+  size_t active[64];
+  uint64_t delta[64];
+  if (!visited) return BCIR_AI_INVALID_ARGUMENT;
+  *visited = 0u;
+  if (!codes || !lanes || !width || width > 64u || !rows ||
+      rows > BCIR_AI_MAX_ELEMENTS / width || !dimension ||
+      dimension > BCIR_AI_MAX_DIMENSION ||
+      rows > SIZE_MAX / sizeof(*codes) / dimension ||
+      elements != rows * dimension)
+    return BCIR_AI_INVALID_ARGUMENT;
+  for (j = 0u; j < width; ++j)
+    if (!lanes[j].vector || !lanes[j].mask || !lanes[j].sums)
+      return BCIR_AI_INVALID_ARGUMENT;
+  for (i = 0u; i < rows; ++i) {
+    size_t n = 0u;
+    for (j = 0u; j < width; ++j) {
+      uint8_t bit = lanes[j].mask[i];
+      if (bit > 1u) return BCIR_AI_INVALID_ARGUMENT;
+      if (bit) {
+        active[n] = j;
+        delta[n++] = 0u;
+      }
+    }
+    if (!n) continue;
+    ++visits;
+    for (col = 0u; col < dimension; ++col) {
+      int32_t code = codes[i * dimension + col];
+      for (j = 0u; j < n; ++j) {
+        int64_t d = (int64_t)code - lanes[active[j]].vector[col];
+        delta[j] += (uint64_t)(d * d);
+      }
+    }
+    for (j = 0u; j < n; ++j) {
+      uint64_t *sum = &lanes[active[j]].sums[i];
+      if (*sum > UINT64_MAX - delta[j]) return BCIR_AI_INVALID_ARGUMENT;
+      *sum += delta[j];
+    }
+  }
+  *visited = visits;
+  return BCIR_AI_OK;
+}
+
+int bcir_ai_batch_prefix(
+    const uint8_t *mask, const uint64_t *sums, size_t rows, size_t k,
+    bcir_ai_match *out, size_t capacity, size_t *count) {
+  size_t i, n = 0u;
+  if (!count) return BCIR_AI_INVALID_ARGUMENT;
+  *count = 0u;
+  if (!mask || !sums || !rows || rows > BCIR_AI_MAX_ELEMENTS || !k ||
+      !out || capacity < (rows < k ? rows : k))
+    return BCIR_AI_INVALID_ARGUMENT;
+  for (i = 0u; i < rows; ++i) {
+    bcir_ai_match hit;
+    if (mask[i] > 1u) return BCIR_AI_INVALID_ARGUMENT;
+    if (!mask[i]) continue;
+    hit.index = (uint32_t)i;
+    hit.squared_distance = sums[i];
+    query_merge(hit, out, k, &n);
+  }
+  *count = n;
+  return BCIR_AI_OK;
+}
+
 /* Sum needs all eligible distances, including rows beyond local top-k.
  * Split long shards into kernel-sized calls when collecting all scores. */
 static int query_rank(const bcir_ai_query_space *s, size_t rows,

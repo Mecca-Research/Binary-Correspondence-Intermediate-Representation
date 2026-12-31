@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "thai-notices"
+  ],
+  "faults": [
+    {
+      "expects": "thai-notices",
+      "label": "fold Thai room numbers into ASCII",
+      "new": "yield word.replace(\"\u0e51\", \"1\").replace(\"\u0e52\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "thai-notices",
+      "label": "strip Thai tones",
+      "new": "yield word.replace(\"\u0e48\", \"\").replace(\"\u0e49\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "thai-notices",
+      "label": "fold SARA AM and the expanded spelling into one",
+      "new": "text = ARMENIAN_QUESTION.sub(\"\", text).replace(\"\u0e33\", \"\u0e4d\u0e32\").replace(\"\u0e4d\u0e49\u0e32\", \"\u0e49\u0e4d\u0e32\")",
+      "old": "text = ARMENIAN_QUESTION.sub(\"\", text)",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "thai-notices",
+      "label": "merge directions",
+      "new": "text = ARMENIAN_QUESTION.sub(\"\", text).replace(\"\u0e40\u0e2b\u0e19\u0e37\u0e2d\", \"\u0e43\u0e15\u0e49\")",
+      "old": "text = ARMENIAN_QUESTION.sub(\"\", text)",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

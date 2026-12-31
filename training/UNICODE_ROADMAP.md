@@ -37,8 +37,10 @@
 > [UC-9 Malayalam with AIS-1](tools/slm/UC9_MALAYALAM.md) adds 118 records.
 > Rebind the verifiers, feature tables and projections at each step.
 > [UC-9 Sinhala with AIS-2](tools/slm/UC9_SINHALA.md) adds 111 records
-> and checks planned Q15 lookups across twenty profiles. Pair Thai,
-> Lao and Tibetan with AIS-3, AIS-4 and AIS-5 respectively. Complete
+> and checks planned Q15 lookups across twenty profiles.
+> [UC-9 Thai with AIS-3](tools/slm/UC9_THAI.md) adds 87 records and
+> compares batched and cached results across twenty-one profiles.
+> Pair Lao with AIS-4 and Tibetan with AIS-5. Complete
 > Hangul and system optimization trials before UC-10 and UC-11.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
@@ -1031,10 +1033,15 @@ the catalog to 6,287 records. The 151,167-byte manifest records 4,770 of
 15,913 joint cells. The [study](tools/slm/UC9_SINHALA.md) checks 3,481 virama
 sequences and covers 2,560 epoch-bound requests with Python and C.
 
-**Next is Thai with AIS-3.** Run the same conformance and retrieval
-gates over Thai, Lao and Tibetan as [their paired slices](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+**Thai complete.** [The Thai block](UNICODE_LANGREF.md#1419-uc-9-thai) brings
+the catalog to 6,374 records. The 152,818-byte manifest records 4,831
+of 16,223 joint cells. The [study](tools/slm/UC9_THAI.md) checks mark
+order, preposed vowels, literal citations and 2,688 batch members.
+
+**Next is Lao with AIS-4.** Run the same conformance and retrieval
+gates over Lao and Tibetan as [their paired slices](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
 land. Record the manifest size, joint cross product and both DER limits
-each time. The remaining capacity is 1,905 slots and 230,590 bytes. Before
+each time. The remaining capacity is 1,818 slots and 220,491 bytes. Before
 adding Hangul, specify and test bounded sharding with compatibility for
 every earlier single-table and two-page artifact. Hangul syllables alone
 exceed the two-page limit. Keep normalization and segmentation algorithms

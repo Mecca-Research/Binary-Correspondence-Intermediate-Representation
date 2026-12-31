@@ -25,6 +25,7 @@ from unicode import (
     kannada_notices,
     malayalam_notices,
     sinhala_notices,
+    thai_notices,
     syriac_notices,
     thaana_notices,
 )
@@ -44,6 +45,7 @@ TAMIL_MANIFEST = "2cbf404fb69fb5f674bd73a31b88dde3c9f568757e4cc548fd7e0cfd73156a
 TELUGU_MANIFEST = "82646717ec5a7c5d61346809c1f98bcba29b8c09ba5acb6f3254119e113be6c2"
 KANNADA_MANIFEST = "ba8e56147b9b52a01fd219fafb58a1ad240d2f68eedef81108e28d3cca273103"
 MALAYALAM_MANIFEST = "b5b79402674d7277ab93f9fbb74c3f8a528ed43ecca8d93d02984bea7934f789"
+SINHALA_MANIFEST = "ad721f3020e5193ba04a8c00a934af6207457e63343166b0990984ca928ac2e7"
 STAGES = (*ag.STAGES, rp.HEBREW, rp.ARABIC)
 PANELS = (*ag.PANELS, "Hebrew", "Arabic", "Bidirectional")
 SCRIPTS = (*ag.SCRIPTS, "Hebr", "Arab")
@@ -92,6 +94,7 @@ def run(
     kannada=False,
     malayalam=False,
     sinhala=False,
+    thai=False,
 ):
     # Each extension replays the complete study immediately preceding it.
     available = (
@@ -108,6 +111,7 @@ def run(
         (rp.KANNADA, "Kannada", "Knda", kannada_notices.PANELS),
         (rp.MALAYALAM, "Malayalam", "Mlym", malayalam_notices.PANELS),
         (rp.SINHALA, "Sinhala", "Sinh", sinhala_notices.PANELS),
+        (rp.THAI, "Thai", "Thai", thai_notices.PANELS),
     )
     count = max(
         (
@@ -127,6 +131,7 @@ def run(
                     kannada,
                     malayalam,
                     sinhala,
+                    thai,
                 ),
                 1,
             )
@@ -164,6 +169,7 @@ def run(
         ("telugu", "bcir-uc9-telugu", TELUGU_MANIFEST, 12054),
         ("kannada", "bcir-uc9-kannada", KANNADA_MANIFEST, 12683),
         ("malayalam", "bcir-uc9-malayalam", MALAYALAM_MANIFEST, 13312),
+        ("sinhala", "bcir-uc9-sinhala", SINHALA_MANIFEST, 13941),
     )[:count]
     for _, folder, digest, _ in predecessors:
         ct.check_archive(studies / folder, digest)
@@ -285,6 +291,9 @@ if __name__ == "__main__":
     profile.add_argument(
         "--sinhala", action="store_true", help="compare all nineteen controls and add Sinhala"
     )
+    profile.add_argument(
+        "--thai", action="store_true", help="compare all twenty controls and add Thai"
+    )
     args = parser.parse_args()
     run(
         args.studies,
@@ -303,4 +312,5 @@ if __name__ == "__main__":
         kannada=args.kannada,
         malayalam=args.malayalam,
         sinhala=args.sinhala,
+        thai=args.thai,
     )
