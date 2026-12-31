@@ -1,4 +1,4 @@
-"""AIS-2. Reproduce the frozen baseline and serve Sinhala or Thai under each AIS-1 lease."""
+"""AIS-2. Reproduce the frozen baseline and serve Sinhala, Thai or Lao under each AIS-1 lease."""
 
 from __future__ import annotations
 
@@ -116,9 +116,14 @@ def main():
     for name in ("studies", "results", "epochs", "out"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--timings", type=Path)
-    parser.add_argument("--thai", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--lao", action="store_true")
+    group.add_argument("--thai", action="store_true")
     args = parser.parse_args()
-    target, language = (rp.THAI, "Thai") if args.thai else (rp.SINHALA, "Sinhala")
+    if args.lao:
+        target, language = rp.LAO, "Lao"
+    else:
+        target, language = (rp.THAI, "Thai") if args.thai else (rp.SINHALA, "Sinhala")
     torch.set_num_threads(1)
     model = gt.verified_reader(args.studies / "bcir-offline-rag-slm67")
     programs = {}

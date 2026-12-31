@@ -50,6 +50,7 @@ from unicode import (
     armenian_georgian_checks,
     armenian_georgian_notices,
     batch_checks,
+    join_checks,
     bidi_checks,
     hebrew_arabic_checks,
     hebrew_arabic_notices,
@@ -85,6 +86,8 @@ from unicode import (
     sinhala_notices,
     thai_checks,
     thai_notices,
+    lao_checks,
+    lao_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -1186,6 +1189,7 @@ def check_differential(
     devanagari=False,
     telugu=False,
     kannada=False,
+    lao=False,
 ):
     """Compare the host's single-character answers, never use them to fill a record."""
     unicodedata = _host_ucd()
@@ -1275,6 +1279,9 @@ def check_differential(
     if kannada:
         # U+0CF3 was added in Unicode 15 and U+0CDC in Unicode 17.
         count -= int(host < (15, 0)) + int(host < (17, 0))
+    if lao and host < (15, 0):
+        # U+0ECE LAO YAMAKKAN was first assigned in Unicode 15.0.
+        count -= 1
     require(compared == count - int(host < (17, 0)), f"host coverage drift: {compared}")
     require(normalized == decompositions, f"normalization coverage drift: {normalized}")
     require(
@@ -3089,12 +3096,15 @@ CHECKS = {
     "malayalam-notices": malayalam_notices.check,
     "query-program": query_checks.check,
     "query-batch": batch_checks.check,
+    "equijoin": join_checks.check,
     "sinhala": partial(
         sinhala_checks.check, differential=check_differential, order=check_uca_order
     ),
     "sinhala-notices": sinhala_notices.check,
     "thai": partial(thai_checks.check, differential=check_differential, order=check_uca_order),
     "thai-notices": thai_notices.check,
+    "lao": partial(lao_checks.check, differential=check_differential, order=check_uca_order),
+    "lao-notices": lao_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

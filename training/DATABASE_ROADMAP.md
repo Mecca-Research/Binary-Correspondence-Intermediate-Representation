@@ -82,8 +82,10 @@ parts across 56 blocks. The manifest uses 151,167 bytes for 4,770 of
 15,913 joint cells and DER occupies 817,986 bytes.
 [Thai and AIS-3](tools/slm/UC9_THAI.md) reach 6,374 records in 73 parts
 across 57 blocks. The manifest takes 152,818 bytes for 4,831 of 16,223
-joint cells and DER uses 828,085 bytes. Retain all twenty-one profiles
-for the indexed join checks with Lao.
+joint cells and DER uses 828,085 bytes. [Lao and AIS-4](tools/slm/UC9_LAO.md)
+reach 6,457 records in 74 parts. The 154,475-byte manifest has 4,893
+of 16,535 joint cells. DER uses 837,326 bytes. Preserve all twenty-two
+profiles for fused text tests with Tibetan.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
@@ -199,7 +201,8 @@ sections 3.2 and 11 is the design input; its new providers are not dependencies 
 | AIS-1 · implemented | [Detached receipts](tools/unicode/LOOKUP.md#knowledge-epochs) for one snapshot and request authority | Refuse mixed reads before cost. Recheck grants on delivery and verify old receipts without authorizing access. |
 | AIS-2 · implemented | [Lookup programs](tools/unicode/LOOKUP.md#query-programs) in K_BCIR and GEM+ | Compare all 984 baseline choices and 6,720 candidates. Execute DER StreamPacks through both Q15 paths and compare rows and materialization. |
 | AIS-3 · implemented | [Shared masked scans and G22 admission](tools/unicode/LOOKUP.md#batched-lookup) | Compare solo, cold and warm ranks, scores, receipts and answers. Reconstruct rational byte charges and reject stale authority or epoch. |
-| AIS-4 → AIS-5 | Join and fuse text processing | Check joins against nested loops and native tokens against the reference. Keep legality independent of learned scores. |
+| AIS-4 · implemented | [Equi-joins](tools/unicode/LOOKUP.md#catalog-joins) | Check cardinalities, row order, duplicate keys and typed generation boundaries. Recheck live grants at release. |
+| AIS-5 | Fuse text processing | Compare native tokens and source ranges against the reference. Keep legality independent of learned scores. |
 
 ### Measure the cost of answering the question
 

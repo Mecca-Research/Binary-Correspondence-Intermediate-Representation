@@ -1,4 +1,4 @@
-"""AIS-3 on the frozen Thai transfer panel. Keep wall times out of the replay."""
+"""AIS-3 on the frozen Thai or Lao transfer panel. Keep wall times out of the replay."""
 
 from __future__ import annotations
 
@@ -183,9 +183,9 @@ def _trial(native, run, reader, cases, model, folder, order):
     ), measurements
 
 
-def serving(root, spec, table, epochs, native, model):
+def serving(root, spec, table, epochs, native, model, language="Thai"):
     registry = sources.Registry(root)
-    panel = gt.read(table / "Thai-cases.json")
+    panel = gt.read(table / f"{language}-cases.json")
     results = {}
     timings = {}
     previous = None
@@ -194,7 +194,7 @@ def serving(root, spec, table, epochs, native, model):
         name = f"{spec.profile}-{revision}"
         folder = epochs / name
         epoch = KnowledgeEpoch.decode((folder / "epoch.der").read_bytes())
-        caps, _ = transfer.fixture("Thai", revision)
+        caps, _ = transfer.fixture(language, revision)
         at = revision + 1
         pub = transfer.ingest(registry, caps, at, spec.generation, first=revision == 0)
         reader = transfer.reader(registry, pub, lambda at=at: at)
@@ -303,6 +303,21 @@ def controls(root, studies, native):
 
 
 def _distractors(studies, lang):
+    if lang == "Lao":
+        places = (
+            "ຈັນທະບູລີ",
+            "ສີໂຄດຕະບອງ",
+            "ໄຊເສດຖາ",
+            "ສີສັດຕະນາກ",
+            "ນາຊາຍທອງ",
+            "ໄຊທານີ",
+            "ຫາດຊາຍຟອງ",
+            "ສັງທອງ",
+        )
+        for relation, other in (("ເຈົ້າເມືອງ", "ຮອງເຈົ້າເມືອງ"), ("ຫ້ອງການເມືອງ", "ຫ້ອງການແຂວງ")):
+            for suffix in ("", " ນະຄອນຫຼວງວຽງຈັນ"):
+                yield [((name + suffix, relation), (name + suffix, other)) for name in places]
+        return
     if lang != "Thai":
         path = studies / f"bcir-uc9-{lang.lower()}" / "reader-diagnostic.json"
         for panel in gt.read(path)["districts"]:
@@ -318,10 +333,13 @@ def _distractors(studies, lang):
             yield [((name + suffix, relation), (name + suffix, other)) for name in places]
 
 
-def districts(root, studies, results, native, model):
+def districts(root, studies, results, native, model, *, lao=False):
     """Only wrong relations are present. Even a confident proposal must fail support."""
     output = {}
-    for lang, spec in (("Malayalam", rp.MALAYALAM), ("Sinhala", rp.SINHALA), ("Thai", rp.THAI)):
+    panels_by_script = (("Malayalam", rp.MALAYALAM), ("Sinhala", rp.SINHALA), ("Thai", rp.THAI))
+    if lao:
+        panels_by_script += (("Lao", rp.LAO),)
+    for lang, spec in panels_by_script:
         tokenizer = digest((results / spec.profile / "transfer" / "scalar.json").read_bytes())
         panels = []
         for j, cases in enumerate(_distractors(studies, lang)):
@@ -397,7 +415,9 @@ def main():
     for name in ("studies", "results", "epochs", "out"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--timings", type=Path)
+    parser.add_argument("--lao", action="store_true")
     args = parser.parse_args()
+    target, language = (rp.LAO, "Lao") if args.lao else (rp.THAI, "Thai")
     torch.set_num_threads(1)
     native = lookup.native.load_kernels()
     model = gt.verified_reader(args.studies / "bcir-offline-rag-slm67")
@@ -406,8 +426,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         legacy = controls(root, args.studies, native)
-        distractors = districts(root, args.studies, args.results, native, model)
-        for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(rp.THAI) + 1]:
+        distractors = districts(root, args.studies, args.results, native, model, lao=args.lao)
+        for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(target) + 1]:
             rows, samples = serving(
                 root / spec.profile,
                 spec,
@@ -415,6 +435,7 @@ def main():
                 args.epochs,
                 native,
                 model,
+                language,
             )
             records.update(rows)
             timings.update(samples)

@@ -291,6 +291,50 @@ Release replays the original lookup, including on a hit. Updated
 admissions, a new tokenizer or a replacement epoch cannot inherit a hit.
 See [the Thai replay](../slm/UC9_THAI.md) for measurements.
 
+## Catalog joins
+
+AIS-4 accepts two trusted immutable snapshots. Each side supplies one
+index and a tuple of ordinary predicate terms. The catalog service binds
+the generation. An untrusted caller cannot confer a shared generation
+on two unrelated publications. The training oracle is [db.joins](../db/joins.py).
+Its [lowering](join_lookup.py) projects immutable groups into
+[K_BCIR](../../../bcir/kbcir/equijoin.py). [GEM](../../../bcir/gem/equijoin.py)
+returns a bag ordered by the original left and right row ordinals.
+
+```python
+from db import joins
+from unicode.join_lookup import lower
+from bcir.gem import equijoin
+
+a = joins.Side(snapshot, "numeric_num", ("script=Laoo",))
+b = joins.Side(snapshot, "numeric_num", ("script=Thai",))
+count = joins.cardinality(a, b)
+assert count == 10
+assert equijoin.execute(lower(a), lower(b), limit=count) == joins.execute(a, b)
+```
+
+Two measurements use the measured prefixes of `order.bin`. Other
+compatible keys probe postings, including primary IDs and path indexes.
+Join equality compares values of one declared type. A null never matches,
+even another null. Duplicates contribute their full Cartesian product.
+The cardinality is the sum of the products of per-value counts after
+both selections. Unfiltered indexed counts come from the manifest.
+A count can exceed the materialization ceiling of 1,048,576 pairs.
+Both engines refuse a smaller caller budget before emitting any pair.
+
+For protected facts, `ground` holds a knowledge lease and obtains
+fresh admissions for each query. Two posting joins intersect subject
+and relation with the actual ranked edges for each request. GEM shares
+one membership set per matching key and probes only that request's
+ranked rows, retaining their order. The pair budget bounds the input
+edges here. A popular subject or relation never requires materializing
+the Cartesian product with other members' rankings. An admitted row
+ranked only for another request cannot enter this mask. A proposal
+outside the mask is refused. The normal DER replay, conflict scan across
+the full grant, citation and final authority checks still run. Returned
+handles and traces remain internal to the service. The [Lao experiment](../slm/UC9_LAO.md)
+records both eligible and released rows.
+
 ## Projection
 
 [query_projection.py](query_projection.py) converts a pooled hidden

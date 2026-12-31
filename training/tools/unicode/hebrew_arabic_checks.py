@@ -23,6 +23,7 @@ def check_uncased_catalog(directory, spec, metrics, differential, order, samples
         devanagari=rp.DEVANAGARI in (*controls, spec),
         telugu=rp.TELUGU in (*controls, spec),
         kannada=rp.KANNADA in (*controls, spec),
+        lao=rp.LAO in (*controls, spec),
     )
     order(snap.catalog, list(by_cp.values()), source.collator, primaries=primary, ignorables=zero)
     require(
@@ -50,6 +51,7 @@ def check_uncased_catalog(directory, spec, metrics, differential, order, samples
         rp.MALAYALAM: ("Mlym", {"Mlym": 118}),
         rp.SINHALA: ("Sinh", {"Sinh": 111}),
         rp.THAI: ("Thai", {"Thai": 86, "Zyyy": 1}),
+        rp.LAO: ("Laoo", {"Laoo": 83}),
     }[spec]
     require(Counter(by_cp[cp]["script"] for cp in added) == expected, "block and script coverage")
     selected = relational.resolve_selection(snap.catalog, ["script=" + script])

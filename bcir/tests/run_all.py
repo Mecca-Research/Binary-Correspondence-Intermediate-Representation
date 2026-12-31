@@ -432,6 +432,7 @@ _MODULES = [
     "bcir.tests.test_knowledge_epoch",
     "bcir.tests.test_query_program",
     "bcir.tests.test_query_batch",
+    "bcir.tests.test_equijoin",
     "bcir.tests.test_asn1_artifact_bundle",
     "bcir.tests.test_c_asn1",
     "bcir.tests.test_asn1_law_parity",

@@ -684,6 +684,22 @@ count is answered from statistics the build already wrote and reads no row at al
 a filtered one intersects postings. Which of the two ran is reported, because "it
 was fast" and "it read nothing" are different claims.
 
+### 9.4 Equi-joins
+
+Each `joins.Side` selects an indexed scalar column and optional predicates
+from an authenticated catalog. The two sides must share a generation and
+a declared key type. Missing values never match. After selection,
+`joins.cardinality` sums the products of the two counts for each shared
+key. Duplicate values on either side therefore contribute every matching
+row pair.
+
+`joins.execute` returns pairs in left then right row order. It refuses
+an oversized result before emission. The caller may lower the maximum
+of 1,048,576 pairs. For [ranked grounding](tools/unicode/LOOKUP.md#catalog-joins),
+the reader instead intersects each request's ranked rows with the matching
+subject and relation postings. Only those ranked edges count against
+the bound, and surviving rows keep their original rank order.
+
 ---
 
 ## 10. Generations and publication
@@ -731,7 +747,7 @@ a reuse rate nobody prints is a correctness claim nobody checks.
 
 ## 12. Subsystem interfaces
 
-Six modules under `training/tools/db/`, one per kind of question. They exist so
+Seven modules under `training/tools/db/`, one per kind of question. They exist so
 that a caller depends on the question it is asking rather than on the whole
 engine, and so that two callers asking the same question cannot answer it two
 ways.
@@ -740,6 +756,7 @@ ways.
 |---|---|---|
 | `engine` | how to load a module and open a catalog | decide anything about the data |
 | `relational` | rows, in an order, without vectors | rank |
+| `joins` | how many and which row pairs have equal keys | rank or authorize rows |
 | `retrieval` | which rows a search may consider, and what they say | score, or know what a kernel is |
 | `analytics` | how many, grouped by what, aggregated how | return rows |
 | `ingest` | row order, parts, and what changed | query |

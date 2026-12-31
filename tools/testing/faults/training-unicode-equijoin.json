@@ -1,0 +1,80 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "equijoin"
+  ],
+  "faults": [
+    {
+      "expects": "equijoin",
+      "label": "price the wrong bag",
+      "new": "a[key] + b[key]",
+      "old": "a[key] * b[key]",
+      "path": "training/tools/db/joins.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "omit the measured prefix split",
+      "new": "catalog.rows_total",
+      "old": "catalog.measured(name)",
+      "path": "training/tools/db/joins.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "drop a literal matching the null sentinel",
+      "new": "hits = ()",
+      "old": "hits = self._literal_rows(hits)",
+      "path": "training/tools/db/joins.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "allow cross-generation pairs",
+      "new": "if False:",
+      "old": "if left.generation != right.generation:",
+      "path": "bcir/kbcir/equijoin.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "coerce mismatched key types",
+      "new": "if False:",
+      "old": "if left.kind != right.kind:",
+      "path": "bcir/kbcir/equijoin.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "forget the budget check",
+      "new": "if False:",
+      "old": "if choice.count > limit:",
+      "path": "bcir/gem/equijoin.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "lose duplicate right rows",
+      "new": "for j in matched[i][:1]",
+      "old": "for j in matched[i]",
+      "path": "bcir/gem/equijoin.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "expand every query against the ranked union",
+      "new": "equijoin.execute(queries, records)\n        allowed = equijoin.restrict(queries, records, allowed)",
+      "old": "allowed = equijoin.restrict(queries, records, allowed)",
+      "path": "training/tools/unicode/join_lookup.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "skip relation constraint",
+      "new": "for slot in (0,):",
+      "old": "for slot in (0, 1):",
+      "path": "training/tools/unicode/join_lookup.py"
+    },
+    {
+      "expects": "equijoin",
+      "label": "accept proposals outside the mask",
+      "new": "selected not in hits",
+      "old": "selected not in eligible",
+      "path": "training/tools/unicode/join_lookup.py"
+    }
+  ]
+}
