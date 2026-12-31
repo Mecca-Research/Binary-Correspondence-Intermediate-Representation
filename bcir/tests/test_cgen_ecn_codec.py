@@ -93,9 +93,11 @@ def _missing(pair: _Pair) -> str | None:
     return None
 
 
-def _hold(pairs: list[_Pair], questions: list[Question], compiler=None, flags=("-O0",)) -> Counter:
+def _hold(
+    pairs: list[_Pair], questions: list[Question], compiler=None, flags=("-O0",), damaged=False
+) -> Counter:
     rail = Rail([pair.tables for pair in pairs], compiler or _CC, flags)
-    counts, differ = differences(rail, [pair.oracle for pair in pairs], questions)
+    counts, differ = differences(rail, [pair.oracle for pair in pairs], questions, damaged)
     assert not differ, (len(differ), len(questions), pairs[differ[0][0]].name, *differ[0])
     return counts
 
@@ -491,7 +493,7 @@ def test_random_specifications_by_compiled_tables():
     if _CC is None:
         return
     pairs, questions = _drawn(_some(60, 1200, 5000))
-    counts = _hold(pairs, questions)
+    counts = _hold(pairs, questions, damaged=True)
     assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 200, counts
 
 
@@ -499,7 +501,7 @@ def test_deeper_ones_and_damaged_bits_of_theirs_under_sanitizers():
     if _CC is None or not _ASAN:
         return
     pairs, questions = _drawn(_some(24, 400, 9000), 4, times=10)
-    counts = _hold(pairs, questions, _ASAN.compiler(), _SANITIZE)
+    counts = _hold(pairs, questions, _ASAN.compiler(), _SANITIZE, damaged=True)
     assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 90, counts
 
 
@@ -541,7 +543,7 @@ def test_random_types_by_compiled_tables():
             asked = _asked(len(pairs), pair, values, r, 5, marks=True)
             questions += [one._replace(scratch=1 << 22) for one in asked]  # elements without bits
             pairs.append(pair)
-    counts = _hold(pairs, questions)
+    counts = _hold(pairs, questions, damaged=True)
     assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 150, counts
 
 
@@ -672,6 +674,19 @@ def test_what_a_message_announces_costs_what_the_header_says():
         ]
     )
     assert [one.status for one in got] == ["OK", "BOUND", "SCRATCH"], [one[:2] for one in got]
+    how = f"TRANSFORMS {{ {own_rows._NO_BITS} }} REPETITION-ENCODING {{ REPETITION-SPACE {own_rows._BY_NUMBER} }}"
+    pair = _Pair(
+        "characters without bits", specification(after("#CHARS", how, "#INT (0..2097151)"))
+    )
+    most = (1 << 20) - 1  # the string itself has no bits either
+    ask = [Question(0, "d", format(n, "021b"), scratch=1 << 27) for n in (most, most + 1)]
+    got = Rail([pair.tables], _CC, ("-O1",)).ask(ask)
+    assert [one.status for one in got] == ["OK", "BOUND"], [one[:2] for one in got]
+    types = 'Load ::= IA5String (FROM ("a"))'
+    pair = _Pair(types, specification(f"Dock #ENCODINGS ::= {_PER}", types))
+    ask = [Question(0, "d", block * 16 + more, scratch=1 << 27) for more in (end, "00000001")]
+    got = Rail([pair.tables], _CC, ("-O1",)).ask(ask)
+    assert [one.status for one in got] == ["OK", "BOUND"], [one[:2] for one in got]
 
 
 def test_a_field_asks_for_no_more_of_a_space_than_a_bound():

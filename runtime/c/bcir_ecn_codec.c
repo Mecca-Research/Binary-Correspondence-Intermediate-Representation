@@ -82,11 +82,9 @@ struct sum { /* a checksum, and where it stands */
 };
 
 typedef struct closing closing;
-struct closing { /* what a container was before its end ended an element that may turn out to be none */
+struct closing { /* a container whose end ended an element that may turn out to be none */
   closing *next;
   spot *of;
-  uint64_t count, at;
-  uint8_t closed;
 };
 
 typedef struct note {
@@ -1309,14 +1307,11 @@ static int close_by(machine *m, const bcir_ecn_told *t, const char *name, uint64
   if (s == NULL) return 0;
   if (s->closed && (s->closed_count != r->count || s->closed_at != pos))
     return refuse(m, name, "it stands behind what the end of its container ends (X.692 22.4.2.7)");
-  if (r->trying != NULL) {
+  if (r->trying != NULL && !s->closed) {
     closing *one = (closing *)lasting(m, sizeof *one);
     if (one == NULL) return 0;
     one->next = r->closings;
     one->of = s;
-    one->closed = s->closed;
-    one->count = s->closed_count;
-    one->at = s->closed_at;
     r->closings = one;
   }
   s->closed = 1;
@@ -1698,8 +1693,6 @@ static void put_space(machine *m, const op_t *op, uint64_t at, uint64_t before, 
     if (box->pads != NULL) {
       put_repeated(r, at, at + before, &box->pads->before);
       put_repeated(r, behind, end, &box->pads->behind);
-    } else {
-      put_zeros(r, behind, end);
     }
     if (box->reversal && at_hand(r, end)) turn_over(r->out, at, total, box->unit, box->reversal);
   }
@@ -2999,7 +2992,6 @@ static void write_element(machine *m, frame *f) {
   if (f->stage != 0u) {
     n = f->node;
     r->here = f->here;
-    r->link = f->link;
     if (n != NULL) {
       n->spot.done = 1;
       r->link = &n->next;
@@ -3122,7 +3114,6 @@ static frame *to_write_whole(machine *m, const bcir_ecn_whole *whole, const valu
 
 static void leave_run(machine *m, frame *f) {
   if (f->entered) m->run = *f->saved;
-  f->entered = 0;
 }
 
 /* One time more over the value. */
@@ -3811,44 +3802,37 @@ static void read_items(machine *m, frame *f) {
     if (grown(m, &g, 0)) finish_take(m, f);
     return;
   }
-  if (is_plain(s) && f->bounded && !is_outer(op->box->told)) {
-    count = (f->last - pos) / s->width;
-    if (!hold_count(m, l, count, op->name)) return;
-    for (; count > 0u; count--)
-      if (!take_item(m, op, &g, &pos, f->last)) return;
-  } else {
-    if (l->ends == BCIR_ECN_ENDS_BY_COUNT && !counted(m, op, l, &count)) return;
-    if (is_plain(s) && (pos > f->end || count > (f->end - pos) / s->width)) {
-      refuse(m, op->name, "the encoding ends within it");
+  if (l->ends == BCIR_ECN_ENDS_BY_COUNT && !counted(m, op, l, &count)) return;
+  if (is_plain(s) && (pos > f->end || count > (f->end - pos) / s->width)) {
+    refuse(m, op->name, "the encoding ends within it");
+    return;
+  }
+  while (l->ends != BCIR_ECN_ENDS_BY_COUNT || g.count < count) {
+    uint64_t at = pos, start = after(l->each, pos);
+    int catches;
+    if (l->ends == BCIR_ECN_ENDS_BY_SPACE && (at >= f->last || (is_plain(s) && f->last - at < s->width))) break;
+    if (l->pattern.size && l->pattern.size <= f->end - at && at <= f->end &&
+        is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
+      pos = at + l->pattern.size;
+      break;
+    }
+    catches = is_padding(m, op->box->told, at, f->end);
+    if (catches && m->run.outer.closed) break;
+    pos = start;
+    if (!take_item(m, op, &g, &pos, f->end)) {
+      /* What cannot be an element may be what #OUTER added behind the last one. */
+      if (m->status != BCIR_ECN_REFUSED || !catches || !is_repeated(&m->run, at, f->end, &m->run.whole->fill)) return;
+      m->status = BCIR_ECN_OK;
+      pos = at;
+      break;
+    }
+    if (pos == start && !count_empty(m, 1u, op->name)) return;
+    if (l->ends == BCIR_ECN_ENDS_BY_SPACE && pos == at) {
+      refuse(m, op->name, "the end of its space does not tell elements of no bits");
       return;
     }
-    while (l->ends != BCIR_ECN_ENDS_BY_COUNT || g.count < count) {
-      uint64_t at = pos, start = after(l->each, pos);
-      int catches;
-      if (l->ends == BCIR_ECN_ENDS_BY_SPACE && (at >= f->last || (is_plain(s) && f->last - at < s->width))) break;
-      if (l->pattern.size && l->pattern.size <= f->end - at && at <= f->end &&
-          is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
-        pos = at + l->pattern.size;
-        break;
-      }
-      catches = is_padding(m, op->box->told, at, f->end);
-      if (catches && m->run.outer.closed) break;
-      pos = start;
-      if (!take_item(m, op, &g, &pos, f->end)) {
-        /* What cannot be an element may be what #OUTER added behind the last one. */
-        if (m->status != BCIR_ECN_REFUSED || !catches || !is_repeated(&m->run, at, f->end, &m->run.whole->fill)) return;
-        m->status = BCIR_ECN_OK;
-        pos = at;
-        break;
-      }
-      if (pos == start && !count_empty(m, 1u, op->name)) return;
-      if (l->ends == BCIR_ECN_ENDS_BY_SPACE && pos == at) {
-        refuse(m, op->name, "the end of its space does not tell elements of no bits");
-        return;
-      }
-    }
-    if (!hold_count(m, l, g.count, op->name)) return;
   }
+  if (!hold_count(m, l, g.count, op->name)) return;
   m->pos = pos;
   if (grown(m, &g, s->turned)) finish_take(m, f);
 }
@@ -4098,7 +4082,6 @@ static frame *to_try(machine *m, const op_t *op, const bcir_ecn_member *member, 
   f->at = from;
   f->pos = pos;
   f->end = end;
-  f->way = NULL;
   f->low = m->low;
   f->closings = r->closings;
   f->sums = r->last;
@@ -4122,7 +4105,7 @@ static void read_present(machine *m, frame *f) {
     refuse(m, f->op->name, "no bits do not tell that it is there (X.692 22.5.2.11)");
     return;
   }
-  if (f->catches) m->run.trying = f->tried;
+  m->run.trying = f->tried;
   pop(m);
 }
 
@@ -4134,9 +4117,7 @@ static int is_none(machine *m, frame *f) {
   if (m->status != BCIR_ECN_REFUSED || !is_repeated(r, f->pos, f->end, &r->whole->fill)) return 0;
   while (r->closings != f->closings) {
     closing *one = r->closings;
-    one->of->closed = one->closed;
-    one->of->closed_count = one->count;
-    one->of->closed_at = one->at;
+    one->of->closed = 0;
     r->closings = one->next;
   }
   r->last = f->sums;
@@ -4463,7 +4444,7 @@ static void read_list(machine *m, frame *f) {
         if (f->cell == NULL) return;
         made = catches ? to_try(m, op, NULL, start, at, f->end, 1) : to_read(m, op->op, start, f->end);
         if (made == NULL) return;
-        if (!catches) made->cell = f->cell;
+        made->cell = f->cell;
         further(m, f->way, 0u, &made->way);
         return;
       }
@@ -4779,14 +4760,10 @@ static void undo(machine *m, frame *f) {
   if (f->turned) r->in = f->in;
   if (f->kind == W_WHOLE || f->kind == R_WHOLE) leave_run(m, f);
   if (f->kind == R_ELEMENT && f->stage) r->here = f->here;
-  if (f->kind == W_ELEMENT && f->stage) {
-    if (f->catches && complained(m)) { /* it takes no bits as yet */
-      m->pos = f->pos;
-      write_element(m, f);
-      return;
-    }
-    r->here = f->here;
-    r->link = f->link;
+  if (f->kind == W_ELEMENT && f->catches && complained(m)) { /* it takes no bits as yet */
+    m->pos = f->pos;
+    write_element(m, f);
+    return;
   }
   if (f->kind == R_PRESENT) is_none(m, f);
   pop(m);

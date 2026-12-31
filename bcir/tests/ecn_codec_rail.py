@@ -312,10 +312,9 @@ def _needed(shape: Shape, value, shown: tuple):
 def answered(
     shape: Shape, codec: Codec, question: Question, got: Answer, read: Answer | None = None
 ) -> tuple[bool, tuple]:
-    """Whether the program answers as the oracle, whose verdict that is. A number of more than 64 bits is RANGE, where the
-    oracle refuses the encoding or has a value that the runtime has no form for. An absent component has its DEFAULT whole
-    there, with those of its own components. What is left of a value without its marks is written as the oracle writes
-    just that; `read` is what the program has read then."""
+    """Whether the program answers as the oracle, whose verdict that is. Where the oracle reads a value that the runtime has
+    no form for, that is RANGE. An absent component has its DEFAULT whole there, with those of its own components. What is
+    left of a value without its marks is written as the oracle writes just that; `read` is what the program has read then."""
     way, given = question.way, question.given
     marks = read is not None and read.status == "OK"
     verdict, said = told(codec, "d" if marks else way, given)
@@ -323,9 +322,9 @@ def answered(
         verdict, said = told(codec, "e", _needed(shape, said[0], _parsed(read.body)))
     fine = got.status == verdict
     if got.status == "RANGE":
-        fine = verdict == "REFUSED" or (
-            verdict == "OK" and way != "e" and _beyond(shape, way, said)
-        )
+        fine = verdict == "OK" and way != "e" and _beyond(shape, way, said)
+    elif fine and verdict == "OK" and way == "d" and _beyond(shape, way, said):
+        fine = False
     elif fine and verdict == "OK" and way == "d":
         value, bits = said
         body = got.body.replace("'", "").replace('"', "")
@@ -336,9 +335,13 @@ def answered(
     return fine, (verdict, value_shown(said, 300))
 
 
-def differences(rail: Rail, codecs: list[Codec], questions: list[Question]) -> tuple[Counter, list]:
+def differences(
+    rail: Rail, codecs: list[Codec], questions: list[Question], damaged: bool = False
+) -> tuple[Counter, list]:
     """How often each verdict was given by both, and the questions to which the program answers otherwise than the
-    oracle, `codecs` being its codecs. What can be written as it was read has to be written without its marks as well."""
+    oracle, `codecs` being its codecs. What can be written as it was read has to be written without its marks as well. In
+    bits that are `damaged` there may be something wrong behind a number of more than 64 bits, which the program does not
+    get to."""
     counts: Counter = Counter()
     differ, read, again = [], {}, {}
     for question, got in zip(questions, rail.ask(questions)):
@@ -349,6 +352,7 @@ def differences(rail: Rail, codecs: list[Codec], questions: list[Question]) -> t
             again[i, given] = got.status
         before = read.get((i, given)) if way == "g" else None
         fine, said = answered(rail.shapes[i], codecs[i], question, got, before)
+        fine = fine or (damaged and way != "e" and (got.status, said[0]) == ("RANGE", "REFUSED"))
         if way == "g" and again.get((i, given)) == "OK":
             fine = fine and got.status == "OK"
         counts[way, got.status] += 1

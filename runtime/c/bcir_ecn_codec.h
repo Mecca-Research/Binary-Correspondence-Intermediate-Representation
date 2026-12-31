@@ -67,7 +67,7 @@ struct bcir_ecn_value {
     const uint32_t *text;
     const bcir_ecn_value *first;
   } of;
-  const bcir_ecn_value *next;
+  const bcir_ecn_value *next; /* the next one of `count` in its list or structure; that of the last is not looked at */
 };
 
 /* --- the tables -------------------------------------------------------------------------------------------------- *

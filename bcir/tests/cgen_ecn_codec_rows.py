@@ -13,6 +13,7 @@ from bcir.asn1.codec import NULL
 from bcir.asn1.schema import Contained
 from bcir.asn1.values import BitString
 from bcir.tests.asn1_x692_bits import (
+    SIDED,
     _BY_KIND,
     _ENDED,
     _FIXED,
@@ -30,6 +31,8 @@ from bcir.tests.asn1_x692_bits import (
     dock,
     ended,
     item,
+    kind,
+    led,
     number,
     one,
     pointed,
@@ -92,6 +95,15 @@ _WRONG = (
 _NESTED = ({}, {"a": {"c": 5}}, {"a": {"b": 3, "c": 5}}, {"a": {"b": 4, "c": 5}}, {"a": {"c": 6}})
 _EACH = {"l": [("x", True), ("y", "ab")], "b": bits("101"), "h": b"\xa5", "e": 1}
 
+
+def _within(levels: int) -> list:
+    """An empty list within so many others."""
+    out: list = []
+    for _ in range(levels):
+        out = [out]
+    return out
+
+
 BY_PER = (
     Asked("bits in blocks of 16K", _PER, "Load ::= BIT STRING",
           tuple(bits("1" * n) for n in (127, 128, 16383, 16384, 16385, 65536, 81925))),
@@ -140,7 +152,8 @@ BY_PER = (
           "member-1 BOOLEAN }", ({"a": {"b-c": NULL, "b": {"c": NULL}}, "a-b": {"c": NULL}, "op": NULL, "parts-1": NULL, "member-1": True},)),
     Asked("values of another kind", _PER, _PLAIN, (_FINE, *_WRONG)),
     Asked("the same part by part", _in_parts("STRUCTURED WITH line", _LINE), _PLAIN, (_FINE, *_WRONG)),
-    Asked("a list within itself", _PER, "Load ::= SEQUENCE OF Load", ([], [[]], [[], [[]]])),
+    Asked("a list within itself", _PER, "Load ::= SEQUENCE OF Load",
+          ([], [[]], [[], [[]]], *([_within(3), _within(n)] for n in (62, 63, 64)), [_within(60), _within(63)])),
     Asked("a DEFAULT in a DEFAULT", _PER, "Load ::= SEQUENCE { a SEQUENCE { b INTEGER DEFAULT 3, c INTEGER } DEFAULT { c 5 } }", _NESTED),
     Asked("a DEFAULT with others of each kind", _PER,
           "Load ::= SEQUENCE { a BOOLEAN, d SEQUENCE { n NULL, o INTEGER OPTIONAL, l SEQUENCE OF CHOICE { x BOOLEAN, y IA5String }, "
@@ -149,6 +162,9 @@ BY_PER = (
               {}, {"n": NULL}, {"o": 1}, {"l": []}, {"l": [("x", True), ("y", "ac")]}, {"l": [("x", True), ("y", "a")]},
               {"l": [("y", "ab"), ("x", True)]}, {"l": [("x", False), ("y", "ab")]}, {"b": bits("100")}, {"b": bits("1010")},
               {"h": b"\xa4"}, {"h": b""}, {"e": 0})))),
+    Asked("DEFAULTs of strings", _PER, "Load ::= SEQUENCE { a BIT STRING DEFAULT '101'B, b OCTET STRING DEFAULT 'A5'H, c IA5String DEFAULT \"ab\" }",
+          ({}, *({"a": bits(a), "b": b, "c": c} for a, b, c in (
+              ("101", b"\xa5", "ab"), ("100", b"\xa5", "ab"), ("101", b"\xa4", "ab"), ("101", b"\xa5", "ac"), ("10", b"", "a"))))),
     Asked("a DEFAULT in a type within itself", _PER, "Load ::= SEQUENCE { a INTEGER (0..3) DEFAULT 2, n Load OPTIONAL }",
           ({}, {"a": 2}, {"a": 1, "n": {}}, {"n": {"a": 2, "n": {"a": 3}}})),
 )  # fmt: skip
@@ -203,6 +219,11 @@ STEPS = (
       for size in (8, 6)),
     _mapped("a number by its characters to bits", "INTEGER (0..99)", "#BITS (SIZE (16))", _by_steps(
         "INT-TO-CHARS SIZE 2 PADDING zeros", "CHARS-TO-COMPOSITE-CHAR", "CHAR-TO-BITS AS iso10646 SIZE 8", "COMPOSITE-BITS-TO-BITS"), (0, 7, 42, 99, 100)),
+    _mapped("a number by as many bits as it needs to others", "INTEGER (-2..1)", "#BITS (SIZE (2))", _by_steps(
+        "INT-TO-BITS AS twos-complement SIZE variable",
+        "BITS-TO-BITS SOURCE-LIST { '0'B, '1'B, '01'B, '10'B } RESULT-LIST { '00'B, '01'B, '10'B, '11'B }"), range(-2, 2)),
+    _mapped("a character beyond those that iso10646 has", "UTF8String (SIZE (1))", "#BITS (SIZE (16))", _by_steps(
+        "CHARS-TO-COMPOSITE-CHAR", "CHAR-TO-BITS AS iso10646 SIZE 16", "COMPOSITE-BITS-TO-BITS"), ("a", "\u7fff", "\u8000", "\ufffd")),
     _mapped("a number by its bits to others", "INTEGER (0..15)", "#BITS (SIZE (4))", _by_steps(
         "INT-TO-BITS AS positive-int SIZE 4", "BITS-TO-COMPOSITE-BITS UNIT 2",
         "BITS-TO-BITS SOURCE-LIST { '00'B, '01'B, '10'B } RESULT-LIST { '11'B, '10'B, '00'B }",
@@ -232,7 +253,7 @@ _SIXTY_FOUR = "10" * 32
 
 MAPPED = (
     Asked("an order with nulls in it", onto("#INT (0..9)", "ORDERED VALUES"), _ORDERED,
-          (("a", {}), ("a", {"n": NULL}), ("b", NULL), ("c", {"b": True}), ("c", {"b": False}), ("d", 3), ("d", 5), ("d", 6), ("c", {}),
+          (("a", {}), ("a", {"n": NULL}), ("b", NULL), ("c", {"b": True}), ("c", {"b": False}), ("d", 3), ("d", 5), ("d", 6), ("d", 2), ("c", {}),
            ("a", 5), ("d", NULL), ("c", ("b", True)))),
     _mapped("far in an order", "INTEGER (0..MAX)", "#INT (5..MAX)", "ORDERED VALUES", (0, 7, _LAST - 5), _WIDE, encoded="alone"),
     _mapped("an order of as many values as there are numbers", "INTEGER (0..9223372036854775806)", "#INT (0..9223372036854775806)",
@@ -335,10 +356,28 @@ TELLING = (
         f"{_THERE} {{ PRESENCE {_USED} DECODER-{_by_steps('INT-TO-BOOL TRUE-IS { 2..4 }')} }} {item(_NUMBER, '#INT (0..MAX)', 'r')}", "",
         "v item {< n >}, w USE-SET OPTIONAL-ENCODING there {< n >}"), "",
         (*({"v": v, **w} for v in (0, 1, 2, 5, 15, 16, 127, 128) for w in ({}, {"w": 6})), {"n": 3, "v": 5, "w": 1}, {"n": 2, "v": 5, "w": 1})),
+    _used("#INT (-8..7)", (-1, -5, 3, 5), "INT-TO-BITS AS positive-int SIZE 4", "BITS-TO-INT AS positive-int"),
+    _used("#CHARS (SIZE (1))", ("\x03", "\u7ffb", "\u8003"), "CHARS-TO-COMPOSITE-CHAR", "CHAR-TO-BITS AS iso10646 SIZE 16", "COMPOSITE-BITS-TO-BITS",
+          "BITS-TO-INT AS positive-int", "INT-TO-INT modulo:8"),
+    _used("#BITS (SIZE (5))", (bits("00011"), bits("11000")), "BITS-TO-COMPOSITE-BITS UNIT 2", "COMPOSITE-BITS-TO-BITS",
+          "BITS-TO-INT AS positive-int")._replace(none=True),  # which has no two bits for the last
     Asked("presence by a field behind what the padding is not", row(
         f"n #BOOL, v #INT (0..255) OPTIONAL-ENCODING #OPTIONAL, w #BOOL {_MAY}", "last #OPTIONAL ::= { PRESENCE DETERMINED BY container USING OUTER } "
         f"{_THERE} {{ PRESENCE {_SET} }}", "", "v USE-SET OPTIONAL-ENCODING last, w USE-SET OPTIONAL-ENCODING there {< n >}"), "",
         ({}, {"v": 5}, {"v": 5, "w": True}, {"w": True}), ("1 0000000", "0 0000000", "1 00000101 1", "0 00000101")),
+    Asked("a structure within itself, and behind the inner one what the outer one tells", dock(
+        f"item {{< REFERENCE:r >}} #Item ::= {{ ENCODING {{ ENCODING-SPACE {_VARIES} {_USED} ENCODING positive-int }} }} {_ASKED} load #Load ::= {{ ENCODE "
+        "STRUCTURE { i USE-SET OPTIONAL-ENCODING there {< m >}, v item {< n >} STRUCTURED WITH line } WITH Rest } line #SEQUENCE ::= { ENCODING-SPACE } "
+        "Rest #ENCODINGS ::= { load | line } COMPLETED BY PER-BASIC-UNALIGNED", "load"),
+        "Load ::= SEQUENCE { m BOOLEAN, n INTEGER (0..7), i Load OPTIONAL, v Item } Item ::= INTEGER (0..15)",
+        ({"m": False, "n": 3, "v": 5}, {"m": True, "n": 3, "i": {"m": False, "n": 4, "v": 9}, "v": 5}, {"m": True, "n": 3, "i": {"m": False, "n": 2, "v": 1}, "v": 5},
+         {"m": True, "n": 4, "i": {"m": True, "n": 2, "i": {"m": False, "n": 1, "v": 1}, "v": 3}, "v": 9}), ("1 011 0 010 01 101 0 00",)),
+    Asked("two checksums in a message whose fields are told", dock(
+        f"#Load ::= #CONCATENATION {{ n #INT (0..255), v #Item, f #Front, s #BCIR-CHECKSUM }} #Front ::= #BCIR-CHECKSUM front #Front ::= {{ ALGORITHM "
+        f"octets-sum-to-zero COVERS preceding }} sum #BCIR-CHECKSUM ::= {{ ALGORITHM octets-sum-to-zero }} {_LINE} "
+        f"{item(f'ENCODING {{ ENCODING-SPACE {_VARIES} MULTIPLE OF octet USING r ENCODING positive-int }}', '#INT', 'r')} load #Load ::= {{ ENCODE STRUCTURE "
+        "{ v item {< n >} STRUCTURED WITH line } WITH Rest } Rest #ENCODINGS ::= { sum | front | line } COMPLETED BY PER-BASIC-UNALIGNED", "load"), "",
+        ({"v": 5}, {"v": 300}, {"n": 1, "v": 5}, {"n": 2, "v": 5}), ("00000001 00000101 11111010 00000000", "00000001 00000101 11111010 00000001"), ("checksum",)),
     *(Asked(f"a field in a structure that is absent and tells a size, {what}", row(
         "a #BOOL, s #S, v #Item, b #BOOL", f"#S ::= #CONCATENATION {{ n #INT (0..3) {_OF} }} {_ASKED} {item(syntax, '#INT (0..15)', 'r')} "
         "inner {< REFERENCE:r >} #S ::= { ENCODE STRUCTURE { n USE-SET OPTIONAL-ENCODING there {< r >} STRUCTURED WITH line } WITH PER-BASIC-UNALIGNED }",
@@ -380,6 +419,7 @@ _CODES = (
     "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"a\", \"b\", \"c\" } BITS-LIST { '0'B, '10'B, '110'B } }"
 )
 _NO_BITS = "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"a\" } BITS-LIST { ''B } }"
+_BY_NUMBER = f"{_VARIES} MULTIPLE OF repetitions {_SET}"
 _NO_CODE = "{ CHAR-TO-BITS AS mapped CHAR-LIST { \"a\", \"b\", \"c\" } BITS-LIST { '001'B, '010'B, '100'B } }"
 _TEXTS = ("", "a", "b", "ab", "ba", "cab", "ccc", "aaaa", "abcabcab", "d", "ad")
 _TO_OUTER = f"REPETITION-SPACE {_VARIES} DETERMINED BY container USING OUTER"
@@ -429,8 +469,15 @@ STRINGS = (
     _coded("no more than three of them", f"{_VARIES} {_SET}", size="(SIZE (2..3))"),
     _coded("no more than three of them, told in characters", f"{_VARIES} MULTIPLE OF repetitions {_SET}", size="(SIZE (2..3))"),
     _coded("no more than three of them that a pattern ends", f"{_VARIES} DETERMINED BY pattern PATTERN bits:'111'B", size="(SIZE (2..3))", n=5),
-    _coded("characters without bits told by their number", f"{_VARIES} MULTIPLE OF repetitions {_SET}", _NO_BITS),
+    _coded("characters without bits told by their number", _BY_NUMBER, _NO_BITS),
     _coded("characters without bits told in bits", f"{_VARIES} {_SET}", _NO_BITS),
+    Asked("characters whose bits are turned over, and ones behind the last", dock(
+        "#Load ::= #CONCATENATION { b #BOOL, s #REPETITION { #CHARS (SIZE (1)) } } char #CHARS ::= { TRANSFORMS { { CHAR-TO-BITS AS mapped CHAR-LIST "
+        "{ \"a\", \"b\", \"c\" } BITS-LIST { '00'B, '01'B, '10'B } } } REPETITION-ENCODING { REPETITION-SPACE SIZE 1 MULTIPLE OF 2 BIT-REVERSAL "
+        f"reverse-bits-in-units }} }} list #REPETITION ::= {{ REPETITION-ENCODING {{ {_TO_OUTER} }} }} {_LINE} fill #OUTER ::= {{ PADDING MULTIPLE OF octet "
+        "POST-PADDING one } load #Load ::= { ENCODE STRUCTURE { s { ENCODE STRUCTURE { STRUCTURED WITH list } WITH Dock } STRUCTURED WITH line } WITH Dock }",
+        "load | fill | char | line"), "", tuple({"b": True, "s": list(s)} for s in ("", "a", "ab", "abc", "ccba", "d", "bcab")),
+        ("1 00 10 01 1", "1 00 11 11 1", "1 00 11 01 1", "1 1111111")),
     *(Asked(f"characters of {alphabet} AS {how}", dock(
         f"load #Load ::= {{ TRANSFORMS {{ {{ CHAR-TO-BITS AS {how} SIZE fixed-to-max }} }} REPETITION-ENCODING {{ {_TO_OUTER} }} }}", "load"),
         f'Load ::= IA5String (FROM ("{alphabet}"))', ("", "a", "aa", "bc", "cab", "bcab", "x"), ("", "0", "00000000"))
@@ -528,6 +575,8 @@ _AS_ONE = (
 _ON_A_NIBBLE = "#Num ::= #INT (0..255) num #Num ::= { ENCODING { ALIGNED TO NEXT nibble PADDING one ENCODING-SPACE SIZE 8 ENCODING positive-int } }"
 _NUM = _APART.replace("#INT (0..255)", "#Num")
 
+_FAR_OCTETS = "ALIGNED TO ANY bit PADDING one START-POINTER r MULTIPLE OF octet"
+
 PLACES = (
     *(_pointing(f"a multiple of {unit} by steps of {step}", _APART, _any(unit, step))
       for unit, step in ((3, 8), (5, 12), (7, 12), (6, 4), (12, 8), (8, 6), (9, 15), (4, 14))),
@@ -536,8 +585,33 @@ PLACES = (
     # no place is a multiple of the one and as many steps of the other behind the first bit
     *(_pointing(f"a multiple of {unit} by steps of {step} where there is none", f"b #BOOL, {_APART}", _any(unit, step),
                 values=({"b": True, **v} for v in _NINE))._replace(none=True) for unit, step in ((6, 4), (9, 15))),
-    Asked("a pointer that takes no bits", after("#INT", "ENCODING { START-POINTER r ENCODING-SPACE SIZE 4 }", "#INT (0..0)"), "",
-          ({"v": 5}, {"v": -8}), ("0101",), none=True),
+    Asked("a number that a field can say once the others have their bits", row(
+        "a #BOOL, m #INT (0..15), p #INT (0..6), v #Item", "#Item ::= #INT (0..15) item {< REFERENCE:r, REFERENCE:q >} #Item ::= { ENCODING { ALIGNED TO NEXT octet "
+        f"START-POINTER q ENCODING-SPACE {_VARIES} USING r ENCODING positive-int }} }}", "", "v item {< m, p >}"), "",
+        ({"a": True, "v": 5}, {"a": False, "v": 9}), ("1 0011 011 101 00000",)),
+    Asked("a number that a field can say once the others have their bits, by a transform", row(
+        "a #BOOL, m #INT (0..15), p #Num, v #Item", "#Num ::= #INT (0..7) num #Num ::= { ENCODING { ENCODING-SPACE SIZE 3 ENCODING positive-int } } "
+        "#Item ::= #INT (0..15) item {< REFERENCE:r, REFERENCE:q >} #Item ::= { ENCODING { ALIGNED TO NEXT dword32 "
+        f"START-POINTER q ENCODER-{_by_steps('INT-TO-INT decrement:22')} ENCODING-SPACE {_VARIES} USING r ENCODING positive-int }} }}", "", "p num, v item {< m, p >}"),
+        "", ({"a": True, "v": 5}, {"a": False, "v": 9})),
+    Asked("a handle where a far pointer leads", led("#ALTERNATIVES", 'ALTERNATIVE DETERMINED BY handle HANDLE "kind"', kind("a", "0", _FAR_OCTETS) + kind(
+        "b", "1", _FAR_OCTETS)).replace("#INT (0..255)", "#INT (0..4611686018427387903)"), "", ({"x": True, "s": ("a", 9)}, {"x": True, "s": ("b", 9)}),
+        tuple(format(n, "062b") + "1 1 01001" for n in (8, (1 << 60) + 8, (1 << 61) + 8, (1 << 62) - 1, 0, 1))),
+    Asked("a null of PER behind the last aligned place", dock(
+        "#Load ::= #CONCATENATION { s #S, z #BOOL } #S ::= #CONCATENATION { b #BOOL, n #NULL } s #S ::= { ENCODE STRUCTURE { STRUCTURED WITH apart } WITH "
+        "PER-BASIC-UNALIGNED } apart #CONCATENATION ::= { ALIGNED TO NEXT nibble ENCODING-SPACE CONCATENATION ALIGNMENT aligned }", "s"), "",
+        ({"s": {"b": True, "n": NULL}, "z": True}, {"s": {"b": True}, "z": True}, {"s": {"b": False}, "z": True}), ("1 000 1 000", "1 1 000000")),
+    *(Asked(f"a pad that begins with 0 and says that it shows {bit}", row(
+        "p #PAD, b #BOOL", f"p #PAD ::= {{ ENCODING-SPACE SIZE 4 PAD-PATTERN bits:'0101'B {_SHOWS}'{bit}'B }}", "p"), "", ({"b": True}, {"b": False}),
+        none=bit == "1") for bit in "01"),
+    Asked("alternatives that show something else than one of them has", dock(
+        "#Load ::= #CONCATENATION { n #INT (0..3), v #Either } #Either ::= #ALTERNATIVES { a #A, b #B } #A ::= #INT (0..7) #B ::= #INT (0..7) a #A ::= { ENCODING { "
+        f"ENCODING-SPACE SIZE 4 ENCODING positive-int }} }} b #B ::= {{ ENCODING {{ ENCODING-SPACE SIZE 4 {_by_steps('INT-TO-INT increment:8')} ENCODING positive-int }} }} "
+        f"either {{< REFERENCE:r >}} #ALTERNATIVES ::= {{ ALTERNATIVE USING r {_SHOWS}'1'B }} v {{< REFERENCE:r >}} #Either ::= {{ ENCODE STRUCTURE {{ STRUCTURED WITH "
+        "either {< r >} } WITH Both } Both #ENCODINGS ::= { a | b } load #Load ::= { ENCODE STRUCTURE { v v {< n >} } WITH PER-BASIC-UNALIGNED }", "load"), "",
+        ({"v": ("a", 5)}, {"v": ("b", 5)}), ("00 0101 00", "01 1101 00")),
+    *(Asked(f"a pointer that takes no bits and says {n}", after("#INT", "ENCODING { START-POINTER r ENCODING-SPACE SIZE 4 }", f"#INT ({n}..{n})"), "",
+            ({"v": 5}, {"v": -8}), ("0101",), none=True) for n in (0, 1)),
     _pointing("a field that cannot say the first place", _APART.replace("0..255", "5..20"), _any(4, 8)),
     _pointing("one that cannot say any but those before", _APART.replace("0..255", "0..9"), _any(4, 1)),
     _pointing("a field whose number goes to alternatives with a hole", _NUM, f"{_HOLE} {_any(4, 8)}", "num", "n num, ",
@@ -563,9 +637,9 @@ PLACES = (
         "v one {< n >} OPTIONAL-ENCODING there, z two"), "", tuple({"v": v, "z": 2} for v in (4, 3, 2, 5, 0)), ("010 1110 0", "000 1010 0", "011 100 1010 000000")),
     _leading("#INT (0..4611686018427387903)", "octet", ({"a": 0, "v": 5, "z": 3}, {"a": 3, "z": 3}),
              tuple(format(n, "062b") + "01 1101 0011" for n in (8, _FAR + 6, (1 << 61) + 8, (1 << 62) - 1, 0, 1))),
-    *(Asked(f"{what} {more} up to the end of its container", ended(parts, item(syntax, cls, "r"), "a item"), "", values, none="before" in more)
-      for what, cls, syntax, ways in (
-          ("a boolean", "#BOOL", _TO_THE_END, (True, False)), ("a null", "#NUL", f"{_TO_THE_END} NULL-PATTERN bits:'101'B", (NULL,)))
+    *(Asked(f"{what} {more} up to the end of its container", ended(parts, item(syntax, cls, "r"), "a item"), "", values, read, none="before" in more)
+      for what, cls, syntax, ways, read in (
+          ("a boolean", "#BOOL", _TO_THE_END, (True, False), ("0001 1", "0001 0")), ("a null", "#NUL", f"{_TO_THE_END} NULL-PATTERN bits:'101'B", (NULL,), ("0011 101",)))
       for more, parts, values in (("behind another one", "z #BOOL, a #Item", tuple({"s": {"z": True, "a": a}} for a in ways)),
                                   ("before what has no bits", "a #Item, z #NUL", tuple({"s": {"a": a, "z": NULL}} for a in ways)))),
     Asked("an optional element without bits that the end tells", row(
@@ -600,7 +674,8 @@ _LATE = (
     f"#Size ::= #INT (0..63) size {{< REFERENCE:r >}} #Size ::= {{ ENCODING {{ ENCODING-SPACE {_VARIES} {_SET} ENCODING positive-int }} }} "
     f"#Item ::= #BITS item {{< REFERENCE:r >}} #Item ::= {{ REPETITION-ENCODING {{ REPETITION-SPACE {_VARIES} {_SET} }} }} "
     "late {< REFERENCE:u >} #Late ::= { ENCODE STRUCTURE { n size {< m >}, v item {< n >} STRUCTURED WITH space {< u >} } WITH PER-BASIC-UNALIGNED } "
-    "space {< REFERENCE:u >} #CONCATENATION ::= { ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF word16 VALUE-PADDING JUSTIFIED right:0 UNUSED BITS USING u } #Late ::= #CONCATENATION { m #INT (0..7), n #Size, v #Item }"
+    "space {< REFERENCE:u >} #CONCATENATION ::= { ENCODING-SPACE SIZE self-delimiting-values MULTIPLE OF word16 VALUE-PADDING JUSTIFIED right:0 "
+    "UNUSED BITS USING u } #Late ::= #CONCATENATION { m #INT (0..7), n #Size, v #Item }"
 )  # fmt: skip
 _MANY = tuple({"v": bits(("10110" * 9)[:n])} for n in (0, 1, 3, 4, 7, 8, 9, 10, 15, 16, 20, 40))
 _PADS = tuple(f"VALUE-PADDING JUSTIFIED {lean} {_FREE}" for lean in ("left:0", "left:3", "right:3"))
@@ -672,6 +747,12 @@ READ_BACK = (
         f"{_ONE_OF} {_ASKED} line #SEQUENCE ::= {{ ENCODING-SPACE }}")),
         "Load ::= SEQUENCE { p BOOLEAN, v INTEGER (0..15) DEFAULT 7, c CHOICE { a A, b B } } A ::= INTEGER (0..7) B ::= INTEGER (0..7)",
         tuple({"p": p, "c": (c, 5), **v} for p in (True, False) for c in "ab" for v in ({}, {"v": 7}, {"v": 5}))),
+    Asked("a DEFAULT that a field asks for, in what an encoder reads", _in_parts(
+        "v USE-SET OPTIONAL-ENCODING there {< p >}, o a OPTIONAL-ENCODING shown, c b STRUCTURED WITH line", (
+            f"{_ONE_OF.partition(' which ')[0]} {_ASKED} shown #OPTIONAL ::= {{ PRESENCE DETERMINED BY handle HANDLE \"kind\" }} line #SEQUENCE ::= {{ "
+            "ENCODING-SPACE }")),
+        "Load ::= SEQUENCE { p BOOLEAN, v INTEGER (0..15) DEFAULT 7, o A OPTIONAL, c B } A ::= INTEGER (0..7) B ::= INTEGER (0..7)",
+        tuple({"p": p, "c": 5, **o, **v} for p in (True, False) for o in ({}, {"o": 5}) for v in ({}, {"v": 7}, {"v": 5}))),
     Asked("fields that are set within alternatives and lists", _in_parts(f"l {{ ENCODE WITH Lists }}, c {_WHICH}", (
         f"{_ONE_OF} #Load ::= #CONCATENATION {{ l #List, c #Pick }} #List ::= #SEQUENCE-OF {{ #Cell }} (SIZE (0..3)) #Cell ::= #CONCATENATION {{ n #INT (0..7), v "
         f"#Item }} #Pick ::= #CHOICE {{ a #A, b #B }} #A ::= #INT (0..7) #B ::= #INT (0..7) #Item ::= #INT (0..MAX) item {{< REFERENCE:r >}} #Item ::= {{ "
@@ -679,6 +760,7 @@ READ_BACK = (
         "cell #Cell ::= { ENCODE STRUCTURE { v item {< n >} } WITH PER-BASIC-UNALIGNED } Lists #ENCODINGS ::= { cell } COMPLETED BY PER-BASIC-UNALIGNED")), "",
         (*({"l": [{"v": v} for v in vs], "c": (c, 5)} for vs in ((), (1,), (5, 200, 3)) for c in "ab"), {"l": [{"n": 4, "v": 5}], "c": ("a", 1)},
          {"l": [{"n": 3, "v": 5}], "c": ("a", 1)})),
+    *(Asked(f"{one.clause}: a value that its own side reads, {i}", one.text, "", (one.value,), (one.bits,)) for i, one in enumerate(SIDED)),
     Asked("a structure of nulls that nobody gives", dock(
         f"#Load ::= #CONCATENATION {{ h #Head, a #A {_MAY}, c #C, s #Nulls }} #Head ::= #CONCATENATION {{ p #NUL, q #Nulls }} #Nulls ::= #CONCATENATION {{ r #NUL }} "
         f"{_KINDS} #There ::= #OPTIONAL there #There ::= {_BY_KIND} {_LINE}", "a | c | there | line"), "",
@@ -769,6 +851,8 @@ FAR = (
     Far(_number_by("negate:value"), "", "d", _in_two(-_LAST - 1, 72), _in_two(-_LAST, 72)),
     Far(_number_by(), "", "d", _in_two(_LAST + 1, 72), _in_two(_LAST, 72)),
     Far(_number_by(), "", "d", _in_two(-_LAST - 2, 72), _in_two(-_LAST - 1, 72)),
+    Far(number("#INT (MIN..0)", "ENCODING-SPACE SIZE 72"), "", "d", _in_two(-_LAST - 2, 72), _in_two(-_LAST - 1, 72)),
+    Far(number("#INT (0..MAX)", "ENCODING-SPACE SIZE 72"), "", "d", _in_two(_LAST + 1, 72), _in_two(_LAST, 72)),
     Far(number("#INT", "ENCODING-SPACE SIZE 64 ENCODING positive-int"), "", "d", _in_two(_LAST + 1, 64), _in_two(_LAST, 64)),
     Far(number("#INT", "ENCODING-SPACE SIZE 64 ENCODING reverse-positive-int"), "", "d", _in_two(_LAST + 1, 64)[::-1], _in_two(_LAST, 64)[::-1]),
     Far(onto("#BITS (SIZE (64))", _by_steps("INT-TO-BITS AS positive-int SIZE 64")), "Load ::= INTEGER (0..MAX)", "d",
@@ -782,6 +866,7 @@ FAR = (
     Far(_AS_TEXT, "Load ::= OCTET STRING", "d", "100" * 65, "100" * 64),
     Far(_BY_BITS, "", "d", _in_two(1 << 63 | 4, 64) + "0101", _in_two(4, 64) + "0101"),
     Far(_BY_BITS.replace("SIZE (64)", "SIZE (72)"), "", "d", _in_two(4, 72) + "0101", None),
+    Far(_BY_BITS.replace("SIZE (64)", "SIZE (260)"), "", "d", "0100" + "0" * 256 + "0101", None),
     Far(_FAR_ON, "Load ::= INTEGER (0..MAX)", "e", _LAST - 4, _LAST - 5),
     Far(_FAR_ON, "Load ::= INTEGER (0..MAX)", "d", _in_two(_LAST + 1, 80), _in_two(_LAST, 80)),
     Far(_BEHIND, _TWO_RANGES, "e", ("b", -4), ("b", -5)),

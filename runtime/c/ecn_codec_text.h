@@ -91,6 +91,7 @@ static inline void ecn_read_value(const char **at, bcir_ecn_value *v) {
       ecn_read_value(at, &made[i]);
       if (i) made[i - 1u].next = &made[i];
     }
+    made[parts - 1u].next = (const bcir_ecn_value *)(uintptr_t)8u; /* where nobody may look */
     v->of.first = made;
   }
 }

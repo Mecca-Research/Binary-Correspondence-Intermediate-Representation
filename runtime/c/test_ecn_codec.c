@@ -68,18 +68,27 @@ typedef struct answer {
   uint8_t *octets;             /* what an encoder wrote */
 } answer;
 
+/* A cause belongs to each answer but OK, whatever stood where it goes. */
+static void has_a_cause(const answer *a) {
+  CHECK(a->status == BCIR_ECN_OK ? a->why.where == NULL && a->why.what == NULL : a->why.what != NULL, "a cause");
+}
+
 static answer decode(const bcir_ecn_codec *codec, const uint8_t *octets, size_t size, size_t scratch) {
   answer a;
   memset(&a, 0, sizeof a);
+  a.why.where = a.why.what = "";
   a.status = bcir_ecn_decode(codec, octets, size, &a.value, &a.bits, ecn_room(scratch), scratch, &a.why);
+  has_a_cause(&a);
   return a;
 }
 
 static answer encode(const bcir_ecn_codec *codec, const bcir_ecn_value *value, size_t capacity, size_t scratch) {
   answer a;
   memset(&a, 0, sizeof a);
+  a.why.where = a.why.what = "";
   a.octets = (uint8_t *)ecn_room(capacity);
   a.status = bcir_ecn_encode(codec, value, a.octets, capacity, &a.bits, ecn_room(scratch), scratch, &a.why);
+  has_a_cause(&a);
   return a;
 }
 
@@ -305,6 +314,19 @@ static void test_a_value_by_the_names_of_its_components(void) {
   ecn_clean();
 }
 
+/* The last part of each list, structure and choice in a value leads nowhere, so that one part more than there are is
+ * one that is lacking. */
+static void end_parts(bcir_ecn_value *value) {
+  size_t left = value->form == BCIR_ECN_CHOSEN ? 1u : value->count;
+  bcir_ecn_value *at = NULL;
+  if (value->form != BCIR_ECN_LIST && value->form != BCIR_ECN_PARTS && value->form != BCIR_ECN_CHOSEN) return;
+  for (; left > 0u; left--) {
+    at = (bcir_ecn_value *)(at == NULL ? value->of.first : at->next);
+    end_parts(at);
+  }
+  if (at != NULL) at->next = NULL;
+}
+
 /* The part number `n` of all that are in a value, itself being the first, or NULL where there are fewer. */
 static bcir_ecn_value *any_part(bcir_ecn_value *value, size_t *n) {
   const bcir_ecn_value *at;
@@ -331,6 +353,7 @@ static void test_a_value_that_is_put_together_wrong(void) {
         int wrong;
         answer a;
         ecn_read_value(&text, &value);
+        end_parts(&value);
         part = any_part(&value, &n);
         there = part != NULL;
         if (!there) break;
