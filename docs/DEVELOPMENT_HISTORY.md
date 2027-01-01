@@ -289,6 +289,41 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-5: the four sets of PER in X.692's codec in C**
+  (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`, `bcir/asn1/ecn_builtin.py`;
+  `test_cgen_ecn_codec.py`, `cgen_ecn_codec_rows.py`, `test_asn1_x692_sets.py`).
+  - **What it is.** The owner sent X.691 and asked for the packed encoding rules in the C codec. The tables had
+    PER-BASIC-UNALIGNED alone. They have PER-BASIC-ALIGNED, PER-CANONICAL-ALIGNED and PER-CANONICAL-UNALIGNED now,
+    as the set that a specification names and as the set that completes it. The ALIGNED variant is a mark on what
+    begins an octet (X.691 11.1.4, 11.5.7, 11.9, 16, 17, 30.5). CANONICAL-PER is two marks: the elements of a SET
+    OF stand in the order of their encodings (22.1), and no component is there at its DEFAULT (19.5).
+  - **A set in order.** An encoder encodes each element by itself in the scratch memory, puts the encodings in
+    order with a heap, and writes them where the set stands, aligned as that place asks. A decoder compares each
+    element with the one before it as it reads, and keeps none of them for that. What an encoder reads back of a
+    set it compares whatever the order.
+  - **What stays refused.** BER, DER and CER, by name. Contents by the rules after `ENCODED BY`: the oracle has the
+    octets of such contents as the value and the runtime the value itself, so tables for them do not follow from
+    the rest. A set in order where an object of the specification encodes something within it: the oracle refuses
+    that plan, and the generator refuses it in the same words.
+  - **What was wrong in the oracle.** A bit string that contains an encoding by rules of whole octets was taken
+    with bits that are no whole octets where a set has the type as one, and refused where its parts are encoded
+    one by one. Both refuse it now (`ecn_builtin._strictly`).
+  - **Readings.** X.691 11.5.7.4 leaves the number of a number's octets to other clauses, of which only 13.2.6 a)
+    says how it is encoded: that is taken for an enumeration and a choice too. 22.1 is held on each element as it
+    is by itself, with its own alignment. Zeros before an octet are held on a decoder under BASIC-PER too. The
+    generator's docstring has each reading.
+  - **Evidence.** Each of the 258 rows that name PER-BASIC-UNALIGNED is asked by each other set. 240 rows have what
+    the ALIGNED variant aligns, behind a bit, and 54 what CANONICAL-PER leaves no choice of, as one and part by
+    part. Random types run by each set, with and without DEFAULTs. The gate's section holds -O0 and -O3 to one
+    answer. Two runs of the fuzz target on LLVM 23 under ASan and UBSan, 3.46 million executions from the
+    fixtures' seeds, found nothing. `cgen-ecn-codec.json` has 94 more rows and six that moved, each seen caught by
+    the test that it names, and `asn1-x692-sets.json` one for the oracle's repair.
+  - **No row.** Three statements of the runtime have no fault row, as no table that the generator writes shows
+    them. The comparison of two elements fills the shorter one with zeros, and no encoding of PER begins another
+    one of its type. What an encoder reads back of a set is the set that it was given, so a comparison that lets
+    one element stand for two is not told from the right one. And a set is always aligned before what a string
+    in it contains begins, so that a new run forgets the sets around it changes nothing.
+
 - **2027-01-01 — IF-5: R25 and the frame header on X.692's codec, and five readings settled against the text**
   (`bcir/asn1/ecn_defined.py`, `ecn_spec.py`, `ecn_plan.py`, `ecn_props.py`, `BCIR-FrameHeader.ecn`;
   `mlir/include/BCIR/BCIREcnOps.td`, `mlir/lib/passes/BCIRVerifyPass.cpp`, `mlir/test/passes/verify_ecn.mlir`;

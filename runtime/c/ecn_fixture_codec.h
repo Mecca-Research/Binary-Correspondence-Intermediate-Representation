@@ -85,4 +85,19 @@ enum { ecn_fixture_sign_lamp = 0, ecn_fixture_sign_text = 1 };
 enum { ecn_fixture_sign_lamp_colour = 0, ecn_fixture_sign_lamp_power = 1 };
 extern const bcir_ecn_codec ecn_fixture_sign;
 
+enum { ecn_fixture_berth_ready = 0, ecn_fixture_berth_length = 1, ecn_fixture_berth_name = 2,
+    ecn_fixture_berth_code = 3, ecn_fixture_berth_crew = 4, ecn_fixture_berth_kind = 5, ecn_fixture_berth_lights = 6
+    };
+enum { ecn_fixture_berth_kind_cargo = 0, ecn_fixture_berth_kind_idle = 1 };
+extern const bcir_ecn_codec ecn_fixture_berth;
+
+enum { ecn_fixture_manifest_ports = 0, ecn_fixture_manifest_draught = 1, ecn_fixture_manifest_pilot = 2 };
+enum { ecn_fixture_manifest_pilot_name = 0, ecn_fixture_manifest_pilot_grade = 1 };
+enum { ecn_fixture_manifest_ports_near = 0, ecn_fixture_manifest_ports_far = 1 };
+extern const bcir_ecn_codec ecn_fixture_manifest;
+
+enum { ecn_fixture_ledger_first = 0, ecn_fixture_ledger_paid = 1, ecn_fixture_ledger_notes = 2,
+    ecn_fixture_ledger_tags = 3 };
+extern const bcir_ecn_codec ecn_fixture_ledger;
+
 #endif

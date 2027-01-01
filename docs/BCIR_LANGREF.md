@@ -2169,10 +2169,15 @@ digest**. Two rails have it.
   that the caller gives, and too little of it is an answer of its own. How much a specification needs is not told
   ahead of a call. Two boundaries are the runtime's: a number has
   64 bits (`BCIR_ECN_RANGE` beyond them, never a wrong number), and a list of transforms works on 64 elements at the
-  most. The generator refuses by name what it does not write as tables: the options of an encoder (§17.7), a random
-  order (§22.10.4), open types (§23.10), every built-in set but PER-BASIC-UNALIGNED (§18.2), contents by the rules
-  after `ENCODED BY` (§22.11.2.2), and of PER-BASIC-UNALIGNED what has an extension marker or named bits, and the
-  types whose contents are X.690's (REAL, OBJECT IDENTIFIER, the time types, GeneralString and its like).
+  most. The four sets of PER have tables (§18.2). The ALIGNED variant fills up to an octet where X.691 §11.1.4 has
+  one begin, and a decoder refuses another bit than a zero there. By CANONICAL-PER the elements of a SET OF stand in
+  the order of their encodings (X.691 §22.1) and no component is there at its DEFAULT (§19.5), and a decoder refuses
+  what is otherwise. A set in that order has tables where the oracle has the set and all within it in one operation.
+  Where an object of the specification encodes something within it, the oracle refuses the plan, and the generator
+  refuses it in the same words. The generator refuses by name what it does not write as tables: the options of an
+  encoder (§17.7), a random order (§22.10.4), open types (§23.10), the sets of BER, DER and CER (§18.2), contents by
+  the rules after `ENCODED BY` (§22.11.2.2), and of PER what has an extension marker or named bits, and the types
+  whose contents are X.690's (REAL, OBJECT IDENTIFIER, the time types, GeneralString and its like).
 - **What is refused by name, with its clause:** what no structure of an ASN.1 type, no built-in set and no form of
   Annex D asks for. The longest list is of BER, CER and DER around a part of another object (§18.2.4), of the options
   in another form than the defined syntax beside a handle (§17.7.3), of a random order beside a component that is there

@@ -379,7 +379,9 @@ class _Unreadable(Exception):
 
 
 def _strictly(rule: Carrier | None) -> Carrier | None:
-    """`rule`, whose refusal of what is contained nobody takes for another way to have it."""
+    """`rule`, whose refusal of what is contained nobody takes for another way to have it. A rule whose encodings are
+    whole octets has such in a bit string too (X.682 11.4, X.691 11.1.4): bits that are none are no encoding, as any
+    others that it does not read."""
     if rule is None:
         return None
 
@@ -392,10 +394,18 @@ def _strictly(rule: Carrier | None) -> Carrier | None:
 
         return None if read is None else decode
 
+    def in_octets(kind, given):
+        if given.unused:
+            raise Asn1Error(
+                f"{given.bit_length} bits are no whole octets, which an encoding by {rule.name} has"
+            )
+        return rule.decode(kind, bytes(given.octets))
+
+    bits = rule.decode_bits
+    if bits is None and rule.read is None:
+        bits = in_octets
     return rule._replace(
-        decode=strictly(rule.decode),
-        decode_bits=strictly(rule.decode_bits),
-        contents=_strictly(rule.contents),
+        decode=strictly(rule.decode), decode_bits=strictly(bits), contents=_strictly(rule.contents)
     )
 
 

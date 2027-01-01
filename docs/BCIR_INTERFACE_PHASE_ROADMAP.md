@@ -28,7 +28,9 @@
 >   went out with a guard that held nothing. The tables of the C were swept whole after that: three more rows got a witness
 >   or the test that catches them, and every row is caught.
 > - *ECN in C.* Landed on 2027-01-01: `cgen_ecn_codec.py` writes the plan of a specification as tables, and
->   `runtime/c/bcir_ecn_codec.c` encodes and decodes by them. R25 and the frame header stand on X.692's codec since the
+>   `runtime/c/bcir_ecn_codec.c` encodes and decodes by them. The four sets of PER have tables: the ALIGNED variant,
+>   and CANONICAL-PER with the order of a SET OF and no DEFAULT that is written. BER, DER and CER are refused by name,
+>   and so are contents by the rules after `ENCODED BY`. R25 and the frame header stand on X.692's codec since the
 >   follow-up of 2027-01-01. The law's oracle twin is `ecn_defined.py` with `ecn_spec.py` and `ecn_plan.py`: the
 >   enumerations have the codec's words in its order, and each rule has the fixture that trips it and a text that the
 >   codec refuses for the same reason (`test_asn1_ecn_law_parity`). `BCIR-FrameHeader.ecn` is X.692's notation, written

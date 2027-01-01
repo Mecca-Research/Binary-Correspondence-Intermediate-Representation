@@ -168,12 +168,46 @@ def marked(given: Tree, read: Tree, shape: Shape, default=MISSING) -> str:
     if read.form not in ("LIST", "PARTS", "CHOSEN"):
         return written(read)
     mine = [NOTHING] * read.count if given.form == "NOTHING" else given.content
+    if shape.in_order and given.form == "LIST":
+        mine = _as_read(list(mine), read.content, shape.parts[0])
     out = [written(read._replace(content=()))]
     for i, part in enumerate(read.content):
         inner = shape.parts[{"LIST": 0, "PARTS": i, "CHOSEN": read.count}[read.form]]
         otherwise = shape.defaults[i] if read.form == "PARTS" else MISSING
         out.append(marked(mine[i], part, inner, otherwise))
     return "".join(out)
+
+
+def _as_read(given: list[Tree], read: tuple[Tree, ...], shape: Shape) -> list[Tree]:
+    """The elements that were given in the order in which they are read: that of their encodings (X.691 22.1)."""
+    out = []
+    for one in read:
+        at = next((i for i, mine in enumerate(given) if _read_as(mine, one, shape)), None)
+        if at is None:
+            return given + out  # what was read is another value, which is said elsewhere
+        out.append(given.pop(at))
+    return out
+
+
+def _read_as(given: Tree, read: Tree, shape: Shape, default=MISSING) -> bool:
+    """Whether a value that is given is read so. What nobody gives is read as nothing, or as its DEFAULT."""
+    if given.form == "NOTHING":
+        if default is MISSING:
+            return read.form == "NOTHING"
+        return written(shape.tree(default, True)) == written(read)
+    if given.form != read.form or given.count != read.count:
+        return False
+    if read.form not in ("LIST", "PARTS", "CHOSEN"):
+        return given.content == read.content
+    mine = list(given.content)
+    if shape.in_order and read.form == "LIST":
+        mine = _as_read(mine, read.content, shape.parts[0])
+    for i, (one, other) in enumerate(zip(mine, read.content)):
+        inner = shape.parts[{"LIST": 0, "PARTS": i, "CHOSEN": read.count}[read.form]]
+        otherwise = shape.defaults[i] if read.form == "PARTS" else MISSING
+        if not _read_as(one, other, inner, otherwise):
+            return False
+    return True
 
 
 def _whole(tree: Tree) -> str:

@@ -831,6 +831,369 @@ TABLES = {
 }
 
 
+# --- the other sets of PER -----------------------------------------------------------------------------------------
+
+#: The sets of PER beside PER-BASIC-UNALIGNED (X.692 18.2).
+OTHERS = ("PER-BASIC-ALIGNED", "PER-CANONICAL-ALIGNED", "PER-CANONICAL-UNALIGNED")
+
+
+def under(by: str) -> dict:
+    """The rows above that name PER-BASIC-UNALIGNED, with another set in its place, by the names of their tables."""
+    return {
+        f"{name}, {by}": tuple(
+            row._replace(what=f"{row.what}, {by}", text=row.text.replace("PER-BASIC-UNALIGNED", by))
+            for row in table
+            if "PER-BASIC-UNALIGNED" in row.text
+        )
+        for name, table in TABLES.items()
+    }
+
+
+UNDER = {by: under(by) for by in OTHERS}
+
+#: Objects that say what X.691 says of a BOOLEAN and of a NULL: with one of them in it, a type is encoded part by part
+#: on the Python rail too.
+_AS_PER = "flag #BOOLEAN ::= { ENCODING-SPACE } nil #NULL ::= { ENCODING-SPACE }"
+
+
+def _whole(by: str) -> str:
+    return f"Dock #ENCODINGS ::= {by}"
+
+
+def _parted(by: str) -> str:
+    return f"{_AS_PER} Dock #ENCODINGS ::= {{ flag | nil }} COMPLETED BY {by}"
+
+
+def _after_a_bit(what: str, kind: str, values, read=(), more: str = "", **how) -> tuple:
+    """A type behind one bit, where the ALIGNED variant has to fill up to an octet before what it aligns (X.691 11.1.4),
+    by each of its two sets, as one and part by part."""
+    types = f"Load ::= SEQUENCE {{ b BOOLEAN, v {kind} }} {more}"
+    given = tuple({"b": True, "v": value} for value in values)
+    return tuple(
+        Asked(f"{what} behind a bit, {by}{parts}", set_of(by), types, given, tuple(read), **how)
+        for by in ("PER-BASIC-ALIGNED", "PER-CANONICAL-ALIGNED")
+        for parts, set_of in (("", _whole), (", part by part", _parted))
+    )
+
+
+def _items(count: int) -> str:
+    return ", ".join(f"v{i}" for i in range(count))
+
+
+def _nulls(count: int) -> str:
+    """So many alternatives, the last of which has bits."""
+    return ", ".join([*(f"c{i} NULL" for i in range(count - 1)), f"c{count - 1} INTEGER (0..3)"])
+
+
+_OCTETS = tuple(
+    bytes(i % 251 for i in range(n)) for n in (0, 1, 2, 3, 127, 128, 254, 255, 256, 257, 300)
+)
+_BYTES = "01100001 01100010 01100011"
+_FAR_OFF = "INTEGER (-9223372036854775808..9223372036854775807)"
+
+#: What the ALIGNED variant has otherwise than the other one (X.691 11.1.4, 11.5.7, 11.9, 16, 17, 30.5), behind a bit.
+#: The bits to read have another bit than a zero before an octet, a number in more octets than it needs, or in more
+#: than its bounds have, and encodings that end before the octet.
+ALIGNED = (
+    *_after_a_bit("a number of 255 values, which is not aligned", "INTEGER (0..254)", (0, 1, 254, 255),
+                  ("1 00000101", "1 11111111", "1 0000")),
+    *_after_a_bit("a number of 256 values in an octet", "INTEGER (0..255)", (0, 5, 255, 256, -1),
+                  ("1 0000000 00000101", "1 0000001 00000101", "1 1000000 00000101", "1 0000000 0000010", "1 000", "1")),
+    *_after_a_bit("a number from 1 to 256 in an octet", "INTEGER (1..256)", (1, 2, 256, 0, 257)),
+    *_after_a_bit("a number of 257 values in two octets", "INTEGER (0..256)", (0, 255, 256, 257),
+                  ("1 0000000 00000001 00000000", "1 0000000 00000001 00000001", "1 0010000 00000000 00000101",
+                   "1 0000000 00000000")),
+    *_after_a_bit("a number of 64K values in two octets", "INTEGER (-1..65534)", (-1, 0, 65534, 65535, -2)),
+    *_after_a_bit("a number of 64K values and one in as few octets as hold it", "INTEGER (0..65536)",
+                  (0, 255, 256, 65535, 65536, 65537),
+                  ("1 00 00000 00000101", "1 01 00000 00000000 00000101", "1 11 00000 00000000 00000000 00000000 00000101",
+                   "1 10 00000 00000001 00000000 00000001", "1 00 10000 00000101", "1 10 00000 00000001 00000000",
+                   "1 01 00000 00000001 00000000", "1 0")),
+    *_after_a_bit("a number of any 64 bits in as few octets as hold it", _FAR_OFF, (-_LAST - 1, -_LAST, -1, 0, 255, 256, _LAST),
+                  ("1 000 0000 00000000", "1 111 0000 " + "1" * 64, "1 001 0000 00000000 00000001", "1 111 1000 " + "1" * 64)),
+    *_after_a_bit("a number of 2^32 values and one", "INTEGER (1..4294967297)", (1, 256, 4294967296, 4294967297, 0, 4294967298),
+                  ("1 100 0000 00000001 00000000 00000000 00000000 00000000", "1 100 0000 00000001 00000000 00000000 00000000 00000001",
+                   "1 101 0000 00000001 00000000 00000000 00000000 00000000 00000000")),
+    *_after_a_bit("a number without bounds", "INTEGER", (0, 127, 128, -128, -129, 1 << 40, -_LAST - 1, _LAST),
+                  ("1 0000000 00000001 00000101", "1 0100000 00000001 00000101", "1 0000000 00000010 00000000 00000101",
+                   "1 0000000 00000000", "1 0000000 00001001 00000001" + "0" * 64, "1 0000000")),
+    *_after_a_bit("a number with a least value", "INTEGER (5..MAX)", (5, 260, 261, 70000, _LAST, 4),
+                  ("1 0000000 00000001 00000000", "1 0000000 00000010 00000000 00000001", "1 0000001 00000001 00000000")),
+    *_after_a_bit("an enumeration of 255 items, which is not aligned", f"ENUMERATED {{ {_items(255)} }}", (0, 1, 254, 255),
+                  ("1 11111110", "1 11111111")),
+    *_after_a_bit("an enumeration of 256 items in an octet", f"ENUMERATED {{ {_items(256)} }}", (0, 1, 255, 256),
+                  ("1 0000000 11111111", "1 0001000 11111111", "1 0000000 1111111")),
+    *_after_a_bit("an enumeration of 257 items in two octets", f"ENUMERATED {{ {_items(257)} }}", (0, 255, 256, 257),
+                  ("1 0000000 00000001 00000000", "1 0000000 00000001 00000001", "1 0000010 00000001 00000000")),
+    *_after_a_bit("a choice of 255, which is not aligned", f"CHOICE {{ {_nulls(255)} }}",
+                  (("c0", NULL), ("c253", NULL), ("c254", 3), ("c255", NULL)), ("1 11111110 11", "1 11111111 11")),
+    *_after_a_bit("a choice of 256 by an octet", f"CHOICE {{ {_nulls(256)} }}",
+                  (("c0", NULL), ("c254", NULL), ("c255", 3)), ("1 0000000 11111111 11", "1 0000100 11111111 11", "1 0000000 1111111")),
+    *_after_a_bit("a choice of 257 by two octets", f"CHOICE {{ {_nulls(257)} }}",
+                  (("c0", NULL), ("c255", NULL), ("c256", 3)),
+                  ("1 0000000 00000001 00000000 11", "1 0000000 00000001 00000001 11", "1 1000000 00000001 00000000 11")),
+    *(one for size, read in (
+        ("0..254", ("1 00000011" + _BYTES, "1 11111111")),
+        ("0..255", ("1 0000000 00000011" + _BYTES, "1 0000010 00000011" + _BYTES, "1 0000000 0000001")),
+        ("1..256", ("1 0000000 00000010" + _BYTES, "1 0000000 11111111")),
+        ("0..256", ("1 0000000 00000000 00000011" + _BYTES, "1 0000000 00000001 00000001", "1 0100000 00000000 00000011" + _BYTES)),
+        ("0..65535", ("1 0000000 00000000 00000011" + _BYTES,)),
+        ("0..65536", ("1 0000000 00000011" + _BYTES, "1 0000001 00000011" + _BYTES)),
+    ) for one in _after_a_bit(f"octets of the sizes {size} behind their number", f"OCTET STRING (SIZE ({size}))", _OCTETS, read)),
+    *_after_a_bit("two octets, which are not aligned", "OCTET STRING (SIZE (2))", (b"ab", b"\0\xff", b"a", b"abc"),
+                  ("1 01100001 01100010", "1 0110000")),
+    *_after_a_bit("three octets, which are", "OCTET STRING (SIZE (3))", (b"abc", b"\0\xff\0", b"ab", b"abcd"),
+                  ("1 0000000" + _BYTES, "1 0000100" + _BYTES, "1" + _BYTES, "1 0000000 01100001 01100010")),
+    *_after_a_bit("no more than two octets behind their number", "OCTET STRING (SIZE (0..2))", (b"", b"a", b"ab", b"abc"),
+                  ("1 00", "1 01 00000 01100001", "1 01 01000 01100001", "1 10 00000 01100001 01100010", "1 11 00000" + _BYTES)),
+    *_after_a_bit("octets of any number", "OCTET STRING", (b"", b"a", bytes(127), bytes(128), bytes(16384), bytes(16385)),
+                  ("1 0000000 00000000", "1 0000000 00000001 01100001", "1 0001000 00000001 01100001", "1 00000001 01100001"),
+                  scratch=1 << 20),
+    *_after_a_bit("sixteen bits, which are not aligned", "BIT STRING (SIZE (16))", (bits("10" * 8), bits("1" * 16), bits("1" * 15)),
+                  ("1 1010101010101010", "1 101010101010101")),
+    *_after_a_bit("seventeen bits, which are", "BIT STRING (SIZE (17))", (bits("10" * 8 + "1"), bits("0" * 17), bits("1" * 16)),
+                  ("1 0000000 10101010 10101010 1", "1 0000001 10101010 10101010 1", "1 10101010 10101010 1")),
+    *_after_a_bit("no more than seventeen bits behind their number", "BIT STRING (SIZE (0..17))",
+                  (bits(""), bits("1"), bits("10" * 8), bits("10" * 8 + "1"), bits("1" * 18)),
+                  ("1 00000", "1 00001 00 1", "1 00001 01 1", "1 10001 00 10101010 10101010 1", "1 10010 00 10101010 10101010 10")),
+    *_after_a_bit("bits of any number", "BIT STRING", (bits(""), bits("1"), bits("1" * 127), bits("1" * 128), bits("10" * 8192), bits("1" * 16385)),
+                  ("1 0000000 00000000", "1 0000000 00000001 1", "1 0000010 00000001 1"), scratch=1 << 20),
+    *(one for what, kind, values, read in (
+        ("four characters of four bits each, which are not aligned", "NumericString (SIZE (4))", ("1234", " 0 9", "123", "12345", "12a4"),
+         ("1 0010 0011 0100 0101", "1 1111 0011 0100 0101")),
+        ("five of them, which are", "NumericString (SIZE (5))", ("12345", "     ", "1234"),
+         ("1 0000000 0010 0011 0100 0101 0110", "1 0000001 0010 0011 0100 0101 0110")),
+        ("no more than three of them behind their number", "NumericString (SIZE (0..3))", ("", "1", "123", "1234"),
+         ("1 00", "1 01 0010", "1 11 0010 0011 0100")),
+        ("no more than four of them, which are aligned", "NumericString (SIZE (0..4))", ("", "1", "1234", "12345"),
+         ("1 000", "1 001 0000 0010", "1 001 0100 0010", "1 100 0000 0010 0011 0100 0101", "1 101 0000 0010 0011 0100 0101 0110")),
+        ("two characters of an octet each, which are not aligned", "IA5String (SIZE (2))", ("ab", "\x7f\x00", "a", "\x80b"),
+         ("1 01100001 01100010", "1 11100001 01100010")),
+        ("no more than two of them, which are", "IA5String (SIZE (0..2))", ("", "a", "ab", "abc"),
+         ("1 00", "1 01 00000 01100001", "1 01 00100 01100001", "1 10 00000 01100001 01100010", "1 10 00000 11100001 01100010")),
+        ("three of them", "IA5String (SIZE (3))", ("abc", "ab"), ("1 0000000" + _BYTES, "1 1000000" + _BYTES)),
+        ("characters of one bit each", 'IA5String (FROM ("ab")) (SIZE (0..20))', ("", "a", "ab" * 8, "b" * 17, "ab" * 10, "c"),
+         ("1 00000", "1 10000 000 01010101 01010101", "1 10000 100 01010101 01010101")),
+        ("characters of two bits each", 'IA5String (FROM ("abc")) (SIZE (8))', ("abcabcab", "a" * 8, "a" * 7, "abcabcad"),
+         ("1 0001100001100001", "1 1101100001100001")),
+        ("nine of them", 'IA5String (FROM ("abc")) (SIZE (9))', ("abcabcabc", "a" * 8), ("1 0000000 00011000 01100001 10", "1 0000011 00011000 01100001 10")),
+        ("characters of four bits each where three would tell them apart", 'IA5String (FROM ("abcde")) (SIZE (0..7))', ("", "abcde", "eeeeeee", "f"),
+         ("1 000", "1 010 0000 0000 0001", "1 010 0100 0000 0001", "1 010 0000 0000 0101")),
+        ("characters of an octet where five bits would tell them apart", 'IA5String (FROM ("a".."q")) (SIZE (0..3))', ("", "aq", "qqq", "r"),
+         ("1 00", "1 10 00000 01100001 01110001", "1 10 00000 00000000 00010000")),
+        ("a character of two octets, which is not aligned", "BMPString (SIZE (1))", ("a", "\ufffd", "", "ab"), ("1 00000000 01100001",)),
+        ("no more than one of them, which is", "BMPString (SIZE (0..1))", ("", "a", "\u4e2d", "ab"),
+         ("1 0", "1 1 000000 00000000 01100001", "1 1 000010 00000000 01100001")),
+        ("a character of four octets", "UniversalString (SIZE (1))", ("a", "\U0010ffff", "\ud800"),
+         ("1 0000000 00000000 00000000 00000000 01100001", "1 0000000 00000000 00010001 00000000 00000000")),
+        ("characters of any number", "VisibleString", ("", "a", "abc", "a" * 128, "\x7f"),
+         ("1 0000000 00000001 01100001", "1 0000100 00000001 01100001")),
+        ("UTF-8", "UTF8String", ("", "a", "\u00e9", "\u4e2d\U0010ffff", "a" * 128),
+         ("1 0000000 00000001 01100001", "1 0000000 00000010 11000011 10101001", "1 0010000 00000001 01100001")),
+    ) for one in _after_a_bit(what, kind, values, read)),
+    *_after_a_bit("a list of octets behind its number", "SEQUENCE OF INTEGER (0..255)",
+                  ([], [1], [1, 2, 3], list(range(128)), [256]),
+                  ("1 0000000 00000000", "1 0000000 00000001 00000101", "1 0000001 00000001 00000101")),
+    *_after_a_bit("no more than 300 numbers of a bit and of an octet", "SEQUENCE (SIZE (0..300)) OF Pair",
+                  ([], [{"f": True, "n": 5}], [{"f": i % 2 == 0, "n": i % 256} for i in range(300)], [{"f": True, "n": 256}]),
+                  ("1 0000000 00000000 00000000", "1 0000000 00000000 00000001 1 0000000 00000101",
+                   "1 0000000 00000000 00000001 1 0010000 00000101"), "Pair ::= SEQUENCE { f BOOLEAN, n INTEGER (0..255) }"),
+    *_after_a_bit("a list in blocks", "SEQUENCE OF INTEGER (0..1)", tuple([i % 3 % 2 for i in range(n)] for n in (127, 128, 16383, 16384, 16390)),
+                  ("1 0000000 11000001" + "01" * 8192 + "00000000", "1 0000000 11000001" + "01" * 8192 + "0000000 00000000"),
+                  scratch=1 << 22),
+    *_after_a_bit("two numbers in as few octets as hold them", "SEQUENCE (SIZE (2)) OF INTEGER (0..70000)", ([0, 70000], [255, 256], [1])),
+    *_after_a_bit("a set as a list", "SET OF INTEGER (0..70000)", ([], [66000, 3, 300, 0], [5, 5])),
+    *_after_a_bit("a structure whose components may be absent", "SEQUENCE { o OCTET STRING (SIZE (3)) OPTIONAL, p INTEGER (0..255) OPTIONAL, "
+                  "q Inner DEFAULT { x 1 } }", ({}, {"o": b"abc"}, {"p": 7}, {"o": b"abc", "p": 7, "q": {"x": 2}}, {"q": {"x": 1}}),
+                  (), "Inner ::= SEQUENCE { x INTEGER (0..3) }"),
+    *(Asked(f"{what} of no elements before a bit, {by}{parts}", set_of(by), f"Load ::= SEQUENCE {{ b BOOLEAN, v {kind}, z BOOLEAN }}",
+            tuple({"b": True, "v": value, "z": True} for value in values), read)
+      for what, kind, values, read in (
+          ("octets", "OCTET STRING (SIZE (0..2))", (b"", b"ab"), ("1 00 1", "1 00 00000 1", "1 01 00000 01100001 1")),
+          ("bits", "BIT STRING (SIZE (0..17))", (bits(""), bits("1" * 17)), ("1 00000 1", "1 00000 00 1")),
+          ("characters of an octet", "IA5String (SIZE (0..2))", ("", "ab"), ("1 00 1", "1 00 00000 1")),
+          ("characters of four bits", "NumericString (SIZE (0..4))", ("", "1234"), ("1 000 1", "1 000 0000 1")),
+          ("a list of octets", "SEQUENCE (SIZE (0..2)) OF INTEGER (0..255)", ([], [1, 2]), ("1 00 1", "1 00 00000 1")))
+      for by in ("PER-BASIC-ALIGNED", "PER-CANONICAL-ALIGNED")
+      for parts, set_of in (("", _whole), (", part by part", _parted))),
+    *_after_a_bit("octets that contain an encoding", "OCTET STRING (CONTAINING Inner)",
+                  (Contained({"x": True, "y": 0}), Contained({"x": False, "y": 70000})),
+                  ("1 0000000 00000010 10000000 00000000", "1 0000000 00000010 10100000 00000000", "1 0000000 00000001 10000000",
+                   "1 0000000 00000011 10000000 00000000 00000000"), "Inner ::= SEQUENCE { x BOOLEAN, y INTEGER (0..70000) }"),
+    *_after_a_bit("bits that contain one, in whole octets", "BIT STRING (CONTAINING Inner)",
+                  (Contained({"x": True, "y": 0}), Contained({"x": False, "y": 70000})),
+                  ("1 0000000 00010000 10000000 00000000", "1 0000000 00001101 10000000 00000", "1 0000000 00001001 10000000 0",
+                   "1 0000000 00011000 10000000 00000000 00000000"), "Inner ::= SEQUENCE { x BOOLEAN, y INTEGER (0..70000) }"),
+)  # fmt: skip
+
+
+# --- what CANONICAL-PER leaves no choice of --------------------------------------------------------------------------
+
+_SIMPLE = (
+    'Load ::= SEQUENCE { a BOOLEAN DEFAULT TRUE, b INTEGER (0..7) DEFAULT 3, c IA5String (SIZE (2)) DEFAULT "ab", '
+    "d ENUMERATED { p, q } DEFAULT q, e OCTET STRING (SIZE (1)) DEFAULT 'A5'H, f BIT STRING (SIZE (3)) DEFAULT '101'B, z BOOLEAN }"
+)
+_SIMPLY = {"a": True, "b": 3, "c": "ab", "d": 1, "e": b"\xa5", "f": bits("101")}
+_OTHERWISE = {"a": False, "b": 4, "c": "ac", "d": 0, "e": b"\xa4", "f": bits("100")}
+_BUILT = (
+    "Load ::= SEQUENCE { s Inner DEFAULT { y 2 }, l SEQUENCE OF INTEGER (0..3) DEFAULT { 1, 2 }, c CHOICE { u INTEGER (0..3), w NULL } "
+    "DEFAULT u : 2, z BOOLEAN } Inner ::= SEQUENCE { x INTEGER (0..3) DEFAULT 1, y INTEGER (0..3) }"
+)
+_DEEP = "11 10 " + "01 " * 65 + "00"
+
+
+def _sets(by: str) -> tuple:
+    """(how the set is named, what is said of it): as one, and part by part, where a component's own DEFAULT is said
+    at once and that of a type within it, which PER has as one, at its end."""
+    return (_whole(by), f", {by}"), (_parted(by), f", {by}, part by part")
+
+
+def _canonical(by: str) -> tuple:
+    """X.691 19.5, as one and part by part; and a set in order within what is part by part, which PER has as one."""
+    return tuple(row for objects, said in _sets(by) for row in (
+        Asked(f"a DEFAULT of each simple type{said}", objects, _SIMPLE,
+              ({"z": True}, {**_SIMPLY, "z": True}, {**_OTHERWISE, "z": False},
+               *({**_SIMPLY, name: _OTHERWISE[name], "z": True} for name in _SIMPLY),
+               *({name: _SIMPLY[name], "z": False} for name in _SIMPLY)),
+              ("000000 1", "100000 1 1", "100000 0 1", "010000 011 1", "010000 100 1", "000100 1 1", "000100 0 1", "110000 0 011 1")),
+        Asked(f"a DEFAULT of each type with parts{said}", objects, _BUILT,
+              ({"z": True}, {"s": {"y": 2}, "l": [1, 2], "c": ("u", 2), "z": True}, {"s": {"x": 1, "y": 2}, "z": True},
+               {"s": {"x": 2, "y": 2}, "l": [2, 1], "c": ("w", NULL), "z": False}, {"s": {"y": 3}, "l": [], "c": ("u", 0), "z": True}),
+              ("000 1", "100 0 10 1", "100 1 01 10 1", "100 0 11 1", "001 0 10 1", "001 0 11 1", "001 1 1")),
+        Asked(f"a DEFAULT that is written, and a number beyond 64 bits behind it{said}", objects,
+              "Load ::= SEQUENCE { a INTEGER (0..3) DEFAULT 2, z BOOLEAN, n Far } Far ::= SEQUENCE { m INTEGER (0..MAX) }",
+              ({"z": True, "n": {"m": 5}}, {"a": 2, "z": True, "n": {"m": _LAST}}, {"a": 1, "z": False, "n": {"m": 0}}),
+              (*(f"1 10 1 {filled} 00001001 00000001" + "0" * 64 for filled in ("", "0000")), "1 01 1 00000001 00000101",
+               "0 1 00001001 00000001" + "0" * 64)),
+        Asked(f"a DEFAULT that is written above more levels than there may be{said}", objects,
+              "Load ::= SEQUENCE { a INTEGER (0..3) DEFAULT 2, z BOOLEAN, n Load OPTIONAL }",
+              ({"z": True}, {"a": 2, "z": True, "n": {"z": False}}, {"a": 1, "z": True, "n": {"a": 3, "z": True}}),
+              ("11 10 1 " + "01 1 " * 65 + "00 1", "11 10 1 " + "01 1 " * 62 + "00 1", "01 1 " * 65 + "00 1", "11 10 1 00 1")),
+        Asked(f"a set in order beside a bit{said}", objects,
+              "Load ::= SEQUENCE { z BOOLEAN, s SET OF INTEGER (0..255), t SET (SIZE (2..3)) OF Pair } "
+              "Pair ::= SEQUENCE { x INTEGER (0..3) DEFAULT 1, y INTEGER (0..3) }",
+              ({"z": True, "s": [], "t": [{"y": 1}, {"y": 0}]},
+               {"z": False, "s": [3, 1, 2], "t": [{"x": 2, "y": 0}, {"y": 3}, {"x": 1, "y": 0}]},
+               {"z": True, "s": [255, 0, 255, 0], "t": [{"x": 0, "y": 0}, {"x": 0, "y": 0}]}, {"z": True, "s": [5], "t": [{"y": 1}]})),
+    ))  # fmt: skip
+
+
+_AB = "A ::= INTEGER (0..7) B ::= INTEGER (0..7)"
+
+
+def _back(by: str, more: str = "") -> str:
+    """Objects by which an encoder reads back what it has written: a handle tells whether the component `o` is there
+    (X.692 22.9), and no other place may show it."""
+    return _in_parts(f"o a OPTIONAL-ENCODING shown, c b{more} STRUCTURED WITH line", (
+        f"{_ONE_OF.partition(' which ')[0]} shown #OPTIONAL ::= {{ PRESENCE DETERMINED BY handle HANDLE \"kind\" }} "
+        "line #SEQUENCE ::= { ENCODING-SPACE }")).replace("PER-BASIC-UNALIGNED", by)  # fmt: skip
+
+
+def _in_order(by: str) -> tuple:
+    """X.691 22.1, for what PER has as one: another order of the elements is no encoding."""
+    objects, said, octet = _whole(by), f", {by}", "" if "UNALIGNED" in by else "0000000 "
+    return (
+        Asked(f"a set of numbers{said}", objects, "Load ::= SET OF INTEGER (0..255)", ([], [7], [3, 1, 2], [5, 5, 0], [255, 0, 255], [256]),
+              ("00000010 00000001 00000010", "00000010 00000010 00000001", "00000010 00000010 00000010",
+               "00000011 00000001 00000011 00000010", "00000011 00000001 00000010")),
+        Asked(f"a set of numbers and a number beyond 64 bits behind one that is out of order{said}", objects, "Load ::= SET OF INTEGER",
+              ([], [5, -5, 300, 0], [1 << 40, -1]),
+              ("00000010 00000001 00000101 00000001 00000100", "00000010 00000001 00000101 00000001 00000110",
+               "00000011 00000001 00000101 00000001 00000100 00001001 00000001" + "0" * 64,
+               "00000011 00000001 00000100 00000001 00000101 00001001 00000001" + "0" * 64)),
+        Asked(f"a set whose elements begin with a bit, before what PER aligns{said}", objects,
+              "Load ::= SET OF CHOICE { a BOOLEAN, b OCTET STRING (SIZE (3)), c INTEGER (0..70000), d NULL }",
+              ([], [("b", b"abc"), ("a", True), ("d", NULL), ("a", False)], [("a", True), ("b", b"\0\0\0"), ("a", True), ("b", b"\0\0\1")],
+               [("c", 70000), ("c", 0), ("c", 256), ("a", False), ("c", 255)], [("d", NULL)] * 3, [("b", b"abc")] * 2 + [("a", True)])),
+        Asked(f"a set of sets{said}", objects, "Load ::= SET OF SET OF INTEGER (0..7)",
+              ([], [[]], [[3, 1], [0], [], [7, 7, 1]], [[1], [0]], [[1, 2], [2, 1], [1, 2]], [[7] * 9, [7] * 8]),
+              ("00000010 00000001 001 00000001 000", "00000010 00000001 000 00000001 001", "00000001 00000010 001 000", "00000001 00000010 000 001")),
+        Asked(f"a set of structures with what may be absent{said}", objects,
+              "Load ::= SET OF SEQUENCE { o OCTET STRING OPTIONAL, x INTEGER (0..3) DEFAULT 1, y BOOLEAN }",
+              ([], [{"y": True}, {"x": 1, "y": True}, {"o": b"", "y": False}, {"o": b"zz", "x": 0, "y": True}, {"x": 3, "y": False}],
+               [{"o": bytes(200), "y": True}, {"o": bytes(199) + b"\1", "y": True}, {"y": False}])),
+        Asked(f"a set of nulls{said}", objects, "Load ::= SET OF NULL", ([], [NULL], [NULL] * 5, [NULL] * 200), ("00000011", "10000000 10000000"),
+              scratch=1 << 23),
+        Asked(f"a set in blocks{said}", objects, "Load ::= SET OF INTEGER (0..1)",
+              tuple([i % 3 % 2 for i in range(n)] for n in (127, 128, 16384, 16390)),
+              ("11000001" + "0" * 8192 + "1" * 8192 + "00000000", "11000001" + "0" * 8191 + "1" * 8193 + "00000000",
+               "11000001" + "0" * 8193 + "1" * 8190 + "01" + "00000000", "11000001" + "1" * 16384 + f"{octet}00000001 0"),
+              scratch=1 << 23),
+        Asked(f"a set of two or three{said}", objects, "Load ::= SET (SIZE (2..3)) OF IA5String (SIZE (0..3))",
+              (["b", "a"], ["", "abc", "ab"], ["a"], ["a"] * 4, ["b", "a", "ab"])),
+        Asked(f"a set within itself{said}", objects, "Load ::= SET OF Load",
+              ([], [[]], [[], [[]]], [[[]], []], *([_within(3), _within(n)] for n in (62, 63, 64)), [_within(60), _within(63)]), scratch=1 << 20),
+        Asked(f"a set of what contains an encoding{said}", objects, "Load ::= SET OF OCTET STRING (CONTAINING INTEGER (0..70000))",
+              ([], [Contained(70000), Contained(0), Contained(300)], [Contained(5), Contained(5)], [Contained(70001)])),
+        Asked(f"sets in order beside what an encoder reads back{said}", _back(by),
+              f"Load ::= SEQUENCE {{ o A OPTIONAL, c B, s SET OF INTEGER (0..300), t SET OF SET OF INTEGER (0..1) }} {_AB}",
+              tuple({"c": 5, **o, "s": s, "t": t} for o in ({}, {"o": 5}) for s in ([], [300, 1, 2], [5, 5, 0, 260])
+                    for t in ([], [[1, 0], [], [0]], [[1], [0, 1], [1], [0, 0]]))),
+        Asked(f"sets in order in the alternatives that an encoder reads back{said}", _back(by),
+              f"Load ::= SEQUENCE {{ o A OPTIONAL, c B, u CHOICE {{ s SET OF INTEGER (0..300), n NULL }}, t SET OF CHOICE {{ s SET OF "
+              f"INTEGER (0..1), n NULL }} }} {_AB}",
+              tuple({"c": 5, **o, "u": u, "t": t} for o in ({}, {"o": 5}) for u in (("n", NULL), ("s", [300, 1, 2]), ("s", [5, 5, 0, 260]))
+                    for t in ([], [("s", [1, 0]), ("n", NULL), ("s", [])], [("s", [1]), ("s", [0, 1]), ("n", NULL), ("s", [0, 0])]))),
+        Asked(f"a set in order for the elements of a list{said}", dock(
+            "load #Load ::= { USE #Other MAPPING FIELDS WITH In } #Other ::= #SET-OF { #SEQUENCE { v #INTEGER (0..255) } } "
+            f"In #ENCODINGS ::= {by}", "load", f" COMPLETED BY {by}"), "Load ::= SET OF v INTEGER (0..255)",
+            ([], [3, 1, 2], [255, 0, 255], [7], [256]), ("00000010 00000001 00000010", "00000010 00000010 00000001")),
+        Asked(f"the same beside what an encoder reads back{said}", _back(by, ", s sets").replace("line #SEQUENCE", (
+            "sets #S ::= { USE #Other MAPPING FIELDS WITH In } #Other ::= #SET-OF { #SEQUENCE { v #INTEGER (0..255) } } "
+            f"In #ENCODINGS ::= {by} line #SEQUENCE")),
+            f"Load ::= SEQUENCE {{ o A OPTIONAL, c B, s S }} S ::= SET OF v INTEGER (0..255) {_AB}",
+            tuple({"c": 5, **o, "s": s} for o in ({}, {"o": 5}) for s in ([], [3, 1, 2], [255, 0, 255], [7]))),
+        Asked(f"what contains a set in order{said}", objects,
+              "Load ::= SEQUENCE { b BOOLEAN, c OCTET STRING (CONTAINING SET OF INTEGER (0..300)) }",
+              ({"b": True, "c": Contained([])}, {"b": False, "c": Contained([300, 1, 2])}, {"b": True, "c": Contained([5, 5, 0, 260])})),
+        Asked(f"the same in what an encoder reads back{said}", _back(by),
+              f"Load ::= SEQUENCE {{ o A OPTIONAL, c B, k OCTET STRING (CONTAINING SET OF INTEGER (0..300)), "
+              f"l BIT STRING (CONTAINING SEQUENCE {{ s SET OF BOOLEAN }}) }} {_AB}",
+              tuple({"c": 5, **o, "k": Contained(k), "l": Contained({"s": l})} for o in ({}, {"o": 5})
+                    for k in ([], [300, 1, 2], [5, 5, 0, 260]) for l in ([], [True, False, True]))),
+    )  # fmt: skip
+
+
+def _told(by: str) -> tuple:
+    """X.691 19.5 says nothing of a component whose presence an object of the specification tells: PER has no bit for
+    it, and its DEFAULT may be written."""
+    return (
+        Asked(f"a DEFAULT that a field tells, which PER says nothing of, {by}",
+              _in_parts("v USE-SET OPTIONAL-ENCODING there {< p >}", _ASKED).replace("PER-BASIC-UNALIGNED", by),
+              "Load ::= SEQUENCE { p BOOLEAN, v INTEGER (0..15) DEFAULT 7, w INTEGER (0..3) DEFAULT 2 }",
+              tuple({"p": p, **v, **w} for p in (True, False) for v in ({}, {"v": 7}, {"v": 5}) for w in ({}, {"w": 2}, {"w": 1})),
+              ("1 0111 0", "1 0111 1 10", "1 0111 1 01", "0 0", "0 1 10")),
+    )  # fmt: skip
+
+
+CANONICAL = tuple(
+    row for by in OTHERS[1:] for make in (_canonical, _in_order, _told) for row in make(by)
+)
+
+#: What CANONICAL-PER has no encoding for on any rail of BCIR: a set in the order of its elements' encodings, where an
+#: object of the specification has these (X.691 22.1). (What is said, the objects, the types.)
+UNORDERED = tuple(
+    ("orders the elements of a #SET-OF by their encodings", objects, types)
+    for by in OTHERS[1:]
+    for objects, types in (
+        (_parted(by), "Load ::= SET OF BOOLEAN"),
+        (_parted(by), "Load ::= SEQUENCE { a INTEGER (0..3), s SET OF SEQUENCE { n NULL } }"),
+        (_in_parts("s { ENCODE STRUCTURE { USE-SET } WITH Dock }").replace("PER-BASIC-UNALIGNED", by),
+         "Load ::= SEQUENCE { s SET OF INTEGER (0..3) }"),
+        (_in_parts("s { ENCODE STRUCTURE { four } WITH Dock }", "four #INTEGER ::= { ENCODING { ENCODING-SPACE SIZE 4 } }")
+         .replace("PER-BASIC-UNALIGNED", by), "Load ::= SEQUENCE { s SET OF INTEGER (0..3) }"),
+    )
+)  # fmt: skip
+
+#: Each table by its name: those above, the same by each other set, and what is of the other sets alone.
+EVERY = {
+    **TABLES,
+    **{name: table for by in OTHERS for name, table in UNDER[by].items()},
+    "aligned": ALIGNED,
+    "canonical": CANONICAL,
+}
+
+
 # --- beyond 64 bits ------------------------------------------------------------------------------------------------
 
 

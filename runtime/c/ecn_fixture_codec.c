@@ -646,8 +646,8 @@ static const uint32_t ecn_fixture_tree_text_1[8] = {97u, 98u, 99u, 100u, 101u, 1
 static const bcir_ecn_per ecn_fixture_tree_per_1 = {.form = BCIR_ECN_TEXT, .bits = 3, .most = 1, .small = 1,
     .great = 8, .letters = &ecn_fixture_tree_letters_1, .letter = ecn_fixture_tree_text_1, .codes = 8};
 static const int64_t ecn_fixture_tree_items_1[2] = {2, 5};
-static const bcir_ecn_per ecn_fixture_tree_per_2 = {.form = BCIR_ECN_INTEGER, .bits = 1,
-    .number = ecn_fixture_tree_items_1, .numbers = 2};
+static const bcir_ecn_per ecn_fixture_tree_per_2 = {.form = BCIR_ECN_INTEGER, .number = ecn_fixture_tree_items_1,
+    .numbers = 2};
 static const bcir_ecn_per ecn_fixture_tree_per_3 = {.form = BCIR_ECN_INTEGER};
 static const bcir_ecn_per ecn_fixture_tree_per_4 = {.form = BCIR_ECN_BITS};
 static const bcir_ecn_list ecn_fixture_tree_list_1 = {.ends = BCIR_ECN_ENDS_BY_PER, .most = 1, .high = 3};
@@ -1177,8 +1177,8 @@ static const bcir_ecn_parts ecn_fixture_fields_parts_1 = {.member = ecn_fixture_
     .bitmap = 1};
 static const bcir_ecn_per ecn_fixture_fields_per_1 = {.form = BCIR_ECN_NULL};
 static const int64_t ecn_fixture_fields_items_1[3] = {1, 4, 9};
-static const bcir_ecn_per ecn_fixture_fields_per_2 = {.form = BCIR_ECN_INTEGER, .bits = 2,
-    .number = ecn_fixture_fields_items_1, .numbers = 3};
+static const bcir_ecn_per ecn_fixture_fields_per_2 = {.form = BCIR_ECN_INTEGER, .number = ecn_fixture_fields_items_1,
+    .numbers = 3};
 static const bcir_ecn_per ecn_fixture_fields_per_3 = {.form = BCIR_ECN_BOOLEAN};
 static const bcir_ecn_member ecn_fixture_fields_member_2[2] = {{.op = &ecn_fixture_fields_op[7], .given = 1},
     {.op = &ecn_fixture_fields_op[8], .given = 1}};
@@ -1202,7 +1202,7 @@ static const bcir_ecn_member ecn_fixture_fields_member_3[2] = {{.op = &ecn_fixtu
     {.op = &ecn_fixture_fields_op[11], .number = 1}};
 static const uint32_t ecn_fixture_fields_at_3[2] = {0u, 1u};
 static const bcir_ecn_chosen ecn_fixture_fields_chosen_1 = {.parts = {.member = ecn_fixture_fields_member_3,
-    .order = ecn_fixture_fields_at_3, .members = 2}, .bits = 1};
+    .order = ecn_fixture_fields_at_3, .members = 2}};
 static const bcir_ecn_per ecn_fixture_fields_per_5 = {.form = BCIR_ECN_INTEGER, .least = 1, .most = 1, .high = 3};
 static const bcir_ecn_per ecn_fixture_fields_per_6 = {.form = BCIR_ECN_INTEGER, .least = 1};
 static const uint8_t ecn_fixture_fields_octets_1[1] = {0x00};
@@ -1297,3 +1297,146 @@ static const bcir_ecn_op ecn_fixture_sign_op[8] = {
 {.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.lamp.power", .of = {.per = &ecn_fixture_sign_per_3}},
 };
 const bcir_ecn_codec ecn_fixture_sign = {.whole = &ecn_fixture_sign_whole_1, .keys = 1};
+
+static const bcir_ecn_op ecn_fixture_berth_op[11];
+static const bcir_ecn_member ecn_fixture_berth_member_1[7] = {{.op = &ecn_fixture_berth_op[1], .given = 1},
+    {.op = &ecn_fixture_berth_op[2], .given = 1}, {.op = &ecn_fixture_berth_op[3], .given = 1},
+    {.op = &ecn_fixture_berth_op[4], .given = 1}, {.op = &ecn_fixture_berth_op[5], .given = 1},
+    {.op = &ecn_fixture_berth_op[6], .given = 1}, {.op = &ecn_fixture_berth_op[7], .given = 1, .mapped = 1}};
+static const bcir_ecn_parts ecn_fixture_berth_parts_1 = {.member = ecn_fixture_berth_member_1, .members = 7,
+    .bitmap = 1};
+static const bcir_ecn_per ecn_fixture_berth_per_1 = {.form = BCIR_ECN_BOOLEAN, .aligned = 1};
+static const bcir_ecn_per ecn_fixture_berth_per_2 = {.form = BCIR_ECN_INTEGER, .aligned = 1, .least = 1, .most = 1,
+    .high = 70000};
+static const bcir_ecn_range ecn_fixture_berth_range_1[1] = {{.high = 127}};
+static const bcir_ecn_letters ecn_fixture_berth_letters_1 = {.range = ecn_fixture_berth_range_1, .ranges = 1};
+static const bcir_ecn_per ecn_fixture_berth_per_3 = {.form = BCIR_ECN_TEXT, .aligned = 1, .bits = 8, .most = 1,
+    .small = 1, .great = 12, .on_octet = 1, .letters = &ecn_fixture_berth_letters_1};
+static const bcir_ecn_range ecn_fixture_berth_range_2[2] = {{.low = 32, .high = 32}, {.low = 48, .high = 57}};
+static const bcir_ecn_letters ecn_fixture_berth_letters_2 = {.range = ecn_fixture_berth_range_2, .ranges = 2};
+static const uint32_t ecn_fixture_berth_text_1[11] = {32u, 48u, 49u, 50u, 51u, 52u, 53u, 54u, 55u, 56u, 57u};
+static const bcir_ecn_per ecn_fixture_berth_per_4 = {.form = BCIR_ECN_TEXT, .aligned = 1, .bits = 4, .most = 1,
+    .small = 4, .great = 4, .letters = &ecn_fixture_berth_letters_2, .letter = ecn_fixture_berth_text_1, .codes = 11};
+static const bcir_ecn_list ecn_fixture_berth_list_1 = {.ends = BCIR_ECN_ENDS_BY_PER, .aligned = 1};
+static const bcir_ecn_member ecn_fixture_berth_member_2[2] = {{.op = &ecn_fixture_berth_op[9], .given = 1},
+    {.op = &ecn_fixture_berth_op[10], .given = 1, .number = 1}};
+static const uint32_t ecn_fixture_berth_at_1[2] = {0u, 1u};
+static const bcir_ecn_chosen ecn_fixture_berth_chosen_1 = {.parts = {.member = ecn_fixture_berth_member_2,
+    .order = ecn_fixture_berth_at_1, .members = 2}, .aligned = 1};
+static const bcir_ecn_per ecn_fixture_berth_per_5 = {.form = BCIR_ECN_BITS, .aligned = 1, .most = 1, .small = 17,
+    .great = 17, .on_octet = 1};
+static const bcir_ecn_per ecn_fixture_berth_per_6 = {.form = BCIR_ECN_INTEGER, .aligned = 1, .least = 1, .most = 1,
+    .high = 255};
+static const bcir_ecn_per ecn_fixture_berth_per_7 = {.form = BCIR_ECN_OCTETS, .aligned = 1, .most = 1, .small = 3,
+    .great = 3, .on_octet = 1};
+static const bcir_ecn_per ecn_fixture_berth_per_8 = {.form = BCIR_ECN_NULL, .aligned = 1};
+static const uint8_t ecn_fixture_berth_octets_1[1] = {0x00};
+static const bcir_ecn_whole ecn_fixture_berth_whole_1 = {.op = &ecn_fixture_berth_op[0], .unit = 8,
+    .fill = {.octets = ecn_fixture_berth_octets_1, .size = 1}, .strict = 1};
+static const bcir_ecn_op ecn_fixture_berth_op[11] = {
+{.kind = BCIR_ECN_OP_PARTS, .name = "#Load", .of = {.parts = &ecn_fixture_berth_parts_1}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.ready", .of = {.per = &ecn_fixture_berth_per_1}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.length", .of = {.per = &ecn_fixture_berth_per_2}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.name", .of = {.per = &ecn_fixture_berth_per_3}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.code", .of = {.per = &ecn_fixture_berth_per_4}},
+{.kind = BCIR_ECN_OP_LIST, .carries = 1, .name = "#Load.crew", .op = &ecn_fixture_berth_op[8],
+        .of = {.list = &ecn_fixture_berth_list_1}},
+{.kind = BCIR_ECN_OP_CHOSEN, .carries = 1, .name = "#Load.kind", .of = {.chosen = &ecn_fixture_berth_chosen_1}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.lights", .of = {.per = &ecn_fixture_berth_per_5}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.crew.*", .of = {.per = &ecn_fixture_berth_per_6}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.kind.cargo", .of = {.per = &ecn_fixture_berth_per_7}},
+{.kind = BCIR_ECN_OP_PER, .name = "#Load.kind.idle", .of = {.per = &ecn_fixture_berth_per_8}},
+};
+const bcir_ecn_codec ecn_fixture_berth = {.whole = &ecn_fixture_berth_whole_1};
+
+static const bcir_ecn_op ecn_fixture_manifest_op[9];
+static const bcir_ecn_value ecn_fixture_manifest_value_1[1] = {{.form = BCIR_ECN_INTEGER, .of = {.number = 9}}};
+static const uint32_t ecn_fixture_manifest_text_1[4] = {110u, 111u, 110u, 101u};
+static const bcir_ecn_value ecn_fixture_manifest_value_2[2] = {{.form = BCIR_ECN_TEXT, .count = 4,
+    .of = {.text = ecn_fixture_manifest_text_1}, .next = &ecn_fixture_manifest_value_2[1]}, {.form = BCIR_ECN_INTEGER,
+    .mark = BCIR_ECN_BY_DEFAULT, .of = {.number = 1}}};
+static const bcir_ecn_value ecn_fixture_manifest_value_3[1] = {{.form = BCIR_ECN_PARTS, .count = 2,
+    .of = {.first = ecn_fixture_manifest_value_2}}};
+static const bcir_ecn_member ecn_fixture_manifest_member_1[3] = {{.op = &ecn_fixture_manifest_op[1], .given = 1},
+    {.op = &ecn_fixture_manifest_op[2], .otherwise = ecn_fixture_manifest_value_1, .given = 1, .mapped = 1},
+    {.op = &ecn_fixture_manifest_op[3], .otherwise = ecn_fixture_manifest_value_3, .given = 1, .mapped = 1}};
+static const bcir_ecn_parts ecn_fixture_manifest_parts_1 = {.member = ecn_fixture_manifest_member_1, .members = 3,
+    .bitmap = 1, .canonical = BCIR_ECN_AT_THE_END};
+static const bcir_ecn_whole ecn_fixture_manifest_whole_1 = {.op = &ecn_fixture_manifest_op[4], .unit = 1};
+static const bcir_ecn_list ecn_fixture_manifest_list_1 = {.ends = BCIR_ECN_ENDS_BY_PER, .aligned = 1, .sorted = 1,
+    .alone = &ecn_fixture_manifest_whole_1};
+static const bcir_ecn_per ecn_fixture_manifest_per_1 = {.form = BCIR_ECN_INTEGER, .aligned = 1, .least = 1, .most = 1,
+    .high = 31};
+static const bcir_ecn_value ecn_fixture_manifest_value_4[1] = {{.form = BCIR_ECN_INTEGER, .of = {.number = 1}}};
+static const bcir_ecn_member ecn_fixture_manifest_member_2[2] = {{.op = &ecn_fixture_manifest_op[5], .given = 1},
+    {.op = &ecn_fixture_manifest_op[6], .otherwise = ecn_fixture_manifest_value_4, .given = 1, .mapped = 1}};
+static const bcir_ecn_parts ecn_fixture_manifest_parts_2 = {.member = ecn_fixture_manifest_member_2, .members = 2,
+    .bitmap = 1, .canonical = BCIR_ECN_AT_THE_END};
+static const bcir_ecn_member ecn_fixture_manifest_member_3[2] = {{.op = &ecn_fixture_manifest_op[7], .given = 1},
+    {.op = &ecn_fixture_manifest_op[8], .given = 1, .number = 1}};
+static const uint32_t ecn_fixture_manifest_at_1[2] = {0u, 1u};
+static const bcir_ecn_chosen ecn_fixture_manifest_chosen_1 = {.parts = {.member = ecn_fixture_manifest_member_3,
+    .order = ecn_fixture_manifest_at_1, .members = 2}, .aligned = 1};
+static const bcir_ecn_range ecn_fixture_manifest_range_1[1] = {{.high = 127}};
+static const bcir_ecn_letters ecn_fixture_manifest_letters_1 = {.range = ecn_fixture_manifest_range_1, .ranges = 1};
+static const bcir_ecn_per ecn_fixture_manifest_per_2 = {.form = BCIR_ECN_TEXT, .aligned = 1, .bits = 8, .most = 1,
+    .great = 8, .on_octet = 1, .letters = &ecn_fixture_manifest_letters_1};
+static const bcir_ecn_per ecn_fixture_manifest_per_3 = {.form = BCIR_ECN_INTEGER, .aligned = 1, .least = 1, .most = 1,
+    .high = 3};
+static const bcir_ecn_per ecn_fixture_manifest_per_4 = {.form = BCIR_ECN_BOOLEAN, .aligned = 1};
+static const bcir_ecn_per ecn_fixture_manifest_per_5 = {.form = BCIR_ECN_OCTETS, .aligned = 1, .most = 1, .small = 3,
+    .great = 3, .on_octet = 1};
+static const uint8_t ecn_fixture_manifest_octets_1[1] = {0x00};
+static const bcir_ecn_whole ecn_fixture_manifest_whole_2 = {.op = &ecn_fixture_manifest_op[0], .unit = 8,
+    .fill = {.octets = ecn_fixture_manifest_octets_1, .size = 1}, .strict = 1};
+static const bcir_ecn_op ecn_fixture_manifest_op[9] = {
+{.kind = BCIR_ECN_OP_PARTS, .noted = 1, .name = "#Load", .of = {.parts = &ecn_fixture_manifest_parts_1}},
+{.kind = BCIR_ECN_OP_LIST, .carries = 1, .noted = 1, .name = "#Load.ports", .op = &ecn_fixture_manifest_op[4],
+        .of = {.list = &ecn_fixture_manifest_list_1}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.draught", .of = {.per = &ecn_fixture_manifest_per_1}},
+{.kind = BCIR_ECN_OP_PARTS, .name = "#Load.pilot", .of = {.parts = &ecn_fixture_manifest_parts_2}},
+{.kind = BCIR_ECN_OP_CHOSEN, .carries = 1, .name = "#Load.ports.*", .of = {.chosen = &ecn_fixture_manifest_chosen_1}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.pilot.name", .of = {.per = &ecn_fixture_manifest_per_2}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.pilot.grade", .of = {.per = &ecn_fixture_manifest_per_3}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.ports.*.near", .of = {.per = &ecn_fixture_manifest_per_4}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.ports.*.far", .of = {.per = &ecn_fixture_manifest_per_5}},
+};
+const bcir_ecn_codec ecn_fixture_manifest = {.whole = &ecn_fixture_manifest_whole_2};
+
+static const bcir_ecn_op ecn_fixture_ledger_op[7];
+static const bcir_ecn_value ecn_fixture_ledger_value_1[1] = {{.form = BCIR_ECN_BOOLEAN}};
+static const bcir_ecn_value ecn_fixture_ledger_value_2[1] = {{.form = BCIR_ECN_INTEGER, .of = {.number = 7}}};
+static const bcir_ecn_value ecn_fixture_ledger_value_3[1] = {{.form = BCIR_ECN_LIST, .count = 1,
+    .of = {.first = ecn_fixture_ledger_value_2}}};
+static const bcir_ecn_member ecn_fixture_ledger_member_1[4] = {{.op = &ecn_fixture_ledger_op[1], .given = 1},
+    {.op = &ecn_fixture_ledger_op[2], .otherwise = ecn_fixture_ledger_value_1, .given = 1, .mapped = 1},
+    {.op = &ecn_fixture_ledger_op[3], .otherwise = ecn_fixture_ledger_value_3, .given = 1, .mapped = 1},
+    {.op = &ecn_fixture_ledger_op[4], .given = 1}};
+static const bcir_ecn_parts ecn_fixture_ledger_parts_1 = {.member = ecn_fixture_ledger_member_1, .members = 4,
+    .bitmap = 1, .canonical = BCIR_ECN_AT_ONCE};
+static const bcir_ecn_number ecn_fixture_ledger_number_1 = {.limits = {.form = BCIR_ECN_INTEGER, .least = 1,
+    .most = 1, .high = 4095}};
+static const bcir_ecn_box ecn_fixture_ledger_box_1 = {.fixed = 1, .unit = 1, .size = 12};
+static const bcir_ecn_per ecn_fixture_ledger_per_1 = {.form = BCIR_ECN_BOOLEAN};
+static const bcir_ecn_list ecn_fixture_ledger_list_1 = {.ends = BCIR_ECN_ENDS_BY_PER};
+static const bcir_ecn_whole ecn_fixture_ledger_whole_1 = {.op = &ecn_fixture_ledger_op[6], .unit = 1};
+static const bcir_ecn_list ecn_fixture_ledger_list_2 = {.ends = BCIR_ECN_ENDS_BY_PER, .sorted = 1,
+    .alone = &ecn_fixture_ledger_whole_1};
+static const bcir_ecn_per ecn_fixture_ledger_per_2 = {.form = BCIR_ECN_INTEGER, .least = 1, .most = 1, .high = 15};
+static const uint8_t ecn_fixture_ledger_octets_1[1] = {0x00};
+static const bcir_ecn_whole ecn_fixture_ledger_whole_2 = {.op = &ecn_fixture_ledger_op[0], .unit = 8,
+    .fill = {.octets = ecn_fixture_ledger_octets_1, .size = 1}, .strict = 1};
+static const bcir_ecn_op ecn_fixture_ledger_op[7] = {
+{.kind = BCIR_ECN_OP_PARTS, .noted = 1, .name = "#Load", .of = {.parts = &ecn_fixture_ledger_parts_1}},
+{.kind = BCIR_ECN_OP_NUMBER, .carries = 1, .name = "#Load.first", .box = &ecn_fixture_ledger_box_1,
+        .of = {.number = &ecn_fixture_ledger_number_1}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.paid", .of = {.per = &ecn_fixture_ledger_per_1}},
+{.kind = BCIR_ECN_OP_LIST, .carries = 1, .name = "#Load.notes", .op = &ecn_fixture_ledger_op[5],
+        .of = {.list = &ecn_fixture_ledger_list_1}},
+{.kind = BCIR_ECN_OP_LIST, .carries = 1, .noted = 1, .name = "#Load.tags", .op = &ecn_fixture_ledger_op[6],
+        .of = {.list = &ecn_fixture_ledger_list_2}},
+{.kind = BCIR_ECN_OP_NUMBER, .carries = 1, .name = "#Load.notes.*", .box = &ecn_fixture_ledger_box_1,
+        .of = {.number = &ecn_fixture_ledger_number_1}},
+{.kind = BCIR_ECN_OP_PER, .carries = 1, .name = "#Load.tags.*", .of = {.per = &ecn_fixture_ledger_per_2}},
+};
+const bcir_ecn_codec ecn_fixture_ledger = {.whole = &ecn_fixture_ledger_whole_2};

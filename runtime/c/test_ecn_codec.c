@@ -5,7 +5,8 @@
  * bcir/asn1/ecn_codec.py says of some values and octets of each. This holds the runtime to them, and to what its header
  * says beside: which components a decoder marks, and that these need not be given to write the same again; an output or
  * a scratch memory that is too small by anything, one that stands anywhere, and arguments that are missing. Values that
- * are put together wrong, and tables that nothing generates, have an answer too.
+ * are put together wrong, a set that says more elements than the memory holds, and tables that nothing generates, have
+ * an answer too.
  *
  *   test_ecn_codec            prints `test_ecn_codec: OK`, or what does not hold
  *   test_ecn_codec --answers  prints the answer to each encoding with any one bit of it turned, or cut at any octet:
@@ -407,8 +408,25 @@ static void patch(patched *p, const bcir_ecn_codec *codec, uint32_t component) {
   p->codec.whole = &p->whole;
 }
 
+/* X.691 22.1: each element of a set in the order of its elements' encodings is kept by itself, so a set that says more
+ * of them than the memory has room for is told so before one is looked at: also where what all of them take is a
+ * number that begins anew, as it does for this many on a machine of 64 bits. */
+static void test_a_set_that_says_more_elements_than_the_memory_holds(void) {
+  const char *text = "i3 h2 j0 d1 j0 d0 a a ";
+  const size_t many[] = {SCRATCH, (size_t)-1 / 24u + 2u, (size_t)-1};
+  bcir_ecn_value value;
+  size_t i;
+  ecn_read_value(&text, &value);
+  CHECK(encode(&ecn_fixture_manifest, &value, 64, SCRATCH).status == BCIR_ECN_OK, "a set of two");
+  for (i = 0; i < COUNT(many); i++) {
+    ((bcir_ecn_value *)value.of.first)->count = many[i];
+    CHECK(encode(&ecn_fixture_manifest, &value, 64, SCRATCH).status == BCIR_ECN_SCRATCH, "a set of too many");
+  }
+  ecn_clean();
+}
+
 /* What bcir/asn1/cgen_ecn_codec.py does not write: an operation that there is not, and nothing kept of a component that
- * something asks for, that a determinant sets, or that contains an encoding. */
+ * something asks for, that a determinant sets, that contains an encoding, or whose elements are put in order. */
 static void test_tables_that_nothing_generates(void) {
   static const struct {
     const bcir_ecn_codec *codec;
@@ -417,6 +435,8 @@ static void test_tables_that_nothing_generates(void) {
   } unkept[] = {
       {&ecn_fixture_frame, "i3 a h1 c1 a ", "the tables keep nothing of what something refers to", 0},
       {&ecn_fixture_parcel, "i2 c2 i2 c300 d1 ", "the tables keep nothing of what a string contains", 1},
+      {&ecn_fixture_manifest, "i3 h2 j0 d1 j0 d0 a a ",
+       "the tables keep nothing of a list that is in the order of its elements", 0},
   };
   patched p;
   size_t i;
@@ -489,6 +509,7 @@ int main(int argc, char **argv) {
   test_arguments_that_are_missing();
   test_a_value_by_the_names_of_its_components();
   test_a_value_that_is_put_together_wrong();
+  test_a_set_that_says_more_elements_than_the_memory_holds();
   test_tables_that_nothing_generates();
   if (failures) {
     fprintf(stderr, "test_ecn_codec: %d failure(s)\n", failures);

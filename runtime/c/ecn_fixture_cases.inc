@@ -257,3 +257,37 @@ ECN_NO_ENCODING(sign, "i2 a g100:120,120,120,120,120,120,120,120,120,120,120,120
 ECN_REFUSES(sign, "189d00", "#Load.text")
 ECN_REFUSES(sign, "181b28ba", "#Load.text")
 ECN_REFUSES(sign, "1818c13f80", "#Load")
+ECN_CODEC(berth)
+ECN_WRITES(berth, 176, "d0012c505175617920331528020cc800746561a55a80",
+    "i7 d1 c300 g6:81,117,97,121,32,51, g4:48,52,49,55, h2 c12 c200 j0 f3:746561 e17:a55a80 ",
+    "i7 d1 c300 g6:81,117,97,121,32,51, g4:48,52,49,55, h2 c12 c200 j0 f3:746561 e17:a55a80 ")
+ECN_WRITES(berth, 80, "20011170007800000080",
+    "i7 d0 c70000 g1:120, g4:32,32,32,32, h0 j1 b a ",
+    "i7 d0 c70000 g1:120, g4:32,32,32,32, h0 j1 b a ")
+ECN_NO_ENCODING(berth, "i7 d1 c70001 g1:120, g4:48,48,48,48, h0 j1 b a ", "#Load")
+ECN_NO_ENCODING(berth, "i7 d1 c0 g1:120, g4:49,50,97,52, h0 j1 b a ", "#Load")
+ECN_REFUSES(berth, "d8012c505175617920331528020cc800746561a55a80", "#Load")
+ECN_REFUSES(berth, "f0012c505175617920331528020cc800746561a55a80", "#Load")
+ECN_REFUSES(berth, "d0012c50", "#Load")
+ECN_CODEC(manifest)
+ECN_WRITES(manifest, 88, "8004184179728052696f60",
+    "i3 h4 j1 f3:52696f j0 d1 j1 f3:417972 j0 d0 c12 a ",
+    "i3 h4 j0 d0 j0 d1 j1 f3:417972 j1 f3:52696f c12 i2' g4:110,111,110,101, c1' ")
+ECN_WRITES(manifest, 56, "400098416e6ec0",
+    "i3 h0 a i2 g3:65,110,110, c3 ",
+    "i3 h0 c9' i2 g3:65,110,110, c3 ")
+ECN_NO_ENCODING(manifest, "i3 h1 j0 d1 c32 a ", "#Load")
+ECN_REFUSES(manifest, "8004484179728052696f60", "#Load")
+ECN_REFUSES(manifest, "800048", "#Load")
+ECN_REFUSES(manifest, "4000206e6f6e65", "#Load")
+ECN_CODEC(ledger)
+ECN_WRITES(ledger, 72, "fffe04002004067380",
+    "i4 c4095 d1 h2 c1 c2 h3 c9 c3 c12 ",
+    "i4 c4095 d1 h2 c1 c2 h3 c3 c9 c12 ")
+ECN_WRITES(ledger, 24, "000000",
+    "i4 c0 a a h0 ",
+    "i4 c0 d0' h1' c7 h0 ")
+ECN_NO_ENCODING(ledger, "i4 c4096 a a h0 ", "#Load.first")
+ECN_REFUSES(ledger, "800000", "#Load.paid")
+ECN_REFUSES(ledger, "40000401c000", "#Load.notes")
+ECN_REFUSES(ledger, "00000a4c", "#Load.tags")

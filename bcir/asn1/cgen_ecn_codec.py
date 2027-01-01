@@ -9,17 +9,40 @@ What this module has no table for is refused by name (`NotGenerated`):
 
 * the options of an encoder (17.7) and an order that is random (22.10.4), as an encoder would have to try them out;
 * open types (23.10, X.691 11.2);
-* the built-in sets but for PER-BASIC-UNALIGNED (18.2) and, by that one, what a later version may add (X.691 14.3, 19.1,
+* the built-in sets of BER, DER and CER (18.2) and, by the four of PER, what a later version may add (X.691 14.3, 19.1,
   23.5, and any extensible constraint), named bits (X.691 16.2), and the types REAL, OBJECT IDENTIFIER and those of time
   and of the strings that X.691 30.6 has, but for UTF8String;
-* contents by the rules after ENCODED BY, where no object has others in their place (22.11.2.2);
+* contents by the rules after ENCODED BY, where no object has others in their place (22.11.2.2), whichever rules those
+  are: the Python rail has the octets of such contents as the value, and the runtime the value itself;
 * values of the categories real, objectidentifier and time, and the characters of GeneralString and its like;
 * a DEFAULT in which the order of a SET OF or the zeros at the end of named bits mean nothing;
 * numbers beyond 64 bits, and bitstrings beyond 64 bits in a transform or where they tell their own end;
 * strings whose elements have more than `MAX_CODES` codes that no rule makes.
 
+The four sets of PER (18.2) are the same tables. The ALIGNED variant is a mark on what begins an octet (X.691 11.1.4):
+a number or a length of an octet or more (11.5.7, 11.9), and the bits, octets and characters that 16, 17 and 30.5 align.
+CANONICAL-PER is two marks. One is on a SET OF, whose elements stand in the order of their encodings (22.1). The other
+is on a structure, none of whose components is there at its DEFAULT (19.5). Where the standard can be read in two ways,
+the tables have what `per` and `ecn_builtin` have:
+
+* 11.5.7.4 has a number of more than 64K values in as few octets as hold it, and leaves their number to "other
+  clauses", of which only 13.2.6 a) says how it is encoded. That is taken wherever 11.5.7.4 is asked for: for the item
+  of an enumeration (14.2) and the alternative of a choice (23.6) too.
+* 22.1 compares the encodings of the elements as octets, the shorter one with zeros behind it. Each element is encoded
+  by itself, as a complete encoding without its last filling (11.1), so what it aligns is aligned from its own first
+  bit, and stands in the set with the zeros that its place there asks for. Elements that are the same so are in
+  either order.
+* 11.1.4 has zeros before an octet. A decoder refuses any other bit there, under BASIC-PER too.
+* 19.5 says of BASIC-PER that a DEFAULT of a type with parts may be written. An encoder writes it where the value has
+  it, and leaves out one of a simple type; a decoder takes a simple one that is written, under BASIC-PER.
+* A set in order is planned only where the Python rail has one operation for the set and all that is in it. Where an
+  object of the specification encodes something within the set, `ecn_builtin` refuses the plan, and so does this module,
+  in its words. A DEFAULT that is written is refused when the structure has been read where the Python rail has the
+  structure as one, and at once where it has each component by itself; the tables say which (`canonical`).
+
 The shape of the values comes from the plan as well (`Shape`). It says in which order the runtime has the components of a
-structure, and gives a value of the Python rail in the form that the runtime has."""
+structure, and gives a value of the Python rail in the form that the runtime has. A set in order is read in the order of
+its encoding, which `Shape.in_order` says."""
 
 from __future__ import annotations
 
@@ -98,6 +121,7 @@ from .ecn_mappings import (
 from .ecn_notation import EcnError
 from .ecn_plan import Planner
 from .ecn_transforms import Chain, Step
+from .per import PerRules, PerVariant
 from .schema import Choice, Primitive, SequenceOf, SetOf, Sequence, Set, resolve
 from .tags import Universal
 from .values import BitString, type_characters
@@ -118,13 +142,49 @@ class NotGenerated(EcnError):
 
 
 class _Planner(Planner):
-    """The planner of the Python rail, by which no set of PER encodes a constructor or contents as one."""
+    """The planner of the Python rail, by which no set of PER encodes a constructor or contents as one. A constructor
+    that the Python rail has one operation for, with all that is in it, is `as_one` here. The rules of such a one are
+    those of `per` itself, which differ from the constructors of `ecn_builtin` under CANONICAL-PER: the elements of a
+    SET OF stand in the order of their encodings (X.691 22.1), where `ecn_builtin` refuses the set, and a DEFAULT that is
+    written (19.5) is refused once the structure is read, and not at once."""
 
     def _standard(self, found, at, encodings, name, component, inside, alone):
         parts = at.cls.category() in CONSTRUCTOR or at.contents is not None
         if found.rule in PER and parts:
-            return self._opened(found, at, encodings, name, component, inside)
+            op = self._opened(found, at, encodings, name, component, inside)
+            opened = inside is not None or self._late(found, at) or not self._uniform(at, encodings)
+            op.as_one = not opened
+            return op
         return super()._standard(found, at, encodings, name, component, inside, alone)
+
+    def _per_element(self, op, at, encodings, inside):
+        """The elements of a list of PER, also of one that has them in the order of their encodings: that is refused
+        in the end, unless the Python rail has the list in one operation."""
+        if not _in_order(op):
+            return super()._per_element(op, at, encodings, inside)
+        op.op = self._element(op, at, encodings, inside)
+        self._checks.append(
+            lambda: op.as_one or Planner._per_element(self, op, at, encodings, inside)
+        )
+
+    def _open_beneath(self) -> None:
+        """`Planner._open_beneath`: what a reference leads beneath is encoded part by part on the Python rail too."""
+        waiting, seen = list(self._framed), set()
+        while waiting:
+            op, want = waiting.pop()
+            if not want.next or (id(op), id(want)) in seen:
+                continue
+            seen.add((id(op), id(want)))
+            for one in self._stand(op, (PerParts, PerChoice, PerList), (Tagged, Held)):
+                one.as_one = False
+            for i, inner in want.next.items():
+                waiting += [(one, inner) for one in op.beneath(i)]
+        super()._open_beneath()
+
+
+def _in_order(op: Op) -> bool:
+    """X.691 22.1: whether the elements of a list stand in the order of their encodings."""
+    return isinstance(op, PerList) and isinstance(op.kind, SetOf) and op.rules is PerRules.CANONICAL
 
 
 def plan(spec, cls, encodings) -> Codec:
@@ -176,7 +236,8 @@ def _in_64(value: int, what: str) -> int:
 class Shape:
     """The form of the values of a place. `names` are those of the components of a structure, or of the alternatives, and
     `parts` the shapes of these, or the one of a list's elements. `defaults` has for each component what stands for it
-    where it is absent."""
+    where it is absent. A list that is `in_order` is read in the order of its elements' encodings, whatever order it
+    was given in (X.691 22.1)."""
 
     def __init__(
         self,
@@ -184,8 +245,10 @@ class Shape:
         names: tuple = (),
         parts: Callable[[], Iterable[Shape]] = tuple,
         defaults: tuple = (),
+        in_order: bool = False,
     ):
         self.form, self.names, self._parts, self.defaults = form, names, parts, defaults
+        self.in_order = in_order
 
     @cached_property
     def parts(self) -> tuple[Shape, ...]:
@@ -220,7 +283,9 @@ class _Contents(Shape):
     """That of what a string contains (22.11), in any form in which the Python rail has it."""
 
     def __init__(self, op: Containing, inner: Shape):
-        super().__init__(inner.form, inner.names, lambda: inner.parts, inner.defaults)
+        super().__init__(
+            inner.form, inner.names, lambda: inner.parts, inner.defaults, inner.in_order
+        )
         self._op, self._inner = op, inner
 
     def tree(self, value, full: bool = False) -> Tree:
@@ -318,7 +383,7 @@ class Shapes:
                 _defaults(member.component for member in op.members),
             )
         if isinstance(op, Repetition):
-            return Shape("LIST", parts=lambda: (self.of(op.op),))
+            return Shape("LIST", parts=lambda: (self.of(op.op),), in_order=_in_order(op))
         if isinstance(op, Containing) and op.whole is not None:
             return _Contents(op, self.of(op.whole.op))
         if isinstance(op, Mapping):
@@ -333,7 +398,8 @@ class Shapes:
         values, target = op.values, self.of(op.op)
         if isinstance(values, _Fields):
             if values.only is not None:
-                return Shape("LIST", parts=lambda: (target.parts[0].part(values.only),))
+                each = target.parts[0].part
+                return Shape("LIST", parts=lambda: (each(values.only),), in_order=target.in_order)
             return Shape(
                 "PARTS",
                 tuple(part.name for part in values.given),
@@ -362,8 +428,6 @@ def _row(op: Op) -> tuple:
     """What writes the table of an operation, by the first row of `_KINDS` that fits."""
     for row in _KINDS:
         if isinstance(op, row[0]):
-            if isinstance(op, (PerLeaf, PerParts, PerChoice, PerList)):
-                _basic(op)
             return row
     what = next(text for kinds, text in _NONE if isinstance(op, kinds))
     raise NotGenerated(f"{op.name}: {what}")
@@ -569,6 +633,7 @@ def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tupl
             children += [(member.op, (want,)) for _, want, member in getattr(op, "heads", ())]
             if isinstance(op, Repetition):
                 parts = [] if isinstance(op, String) else [op.op]
+                marks |= _in_order(op)
             else:
                 parts = [member.op for member in op.members]
             for i, one in enumerate(parts):
@@ -590,13 +655,14 @@ def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tupl
 #: The members of the header's structures that have fewer than 64 bits, all of them without a sign.
 _NARROW = {
     8: """align.any blank.filled box.fixed box.option box.reversal box.sure chain.count chain.reversible checksum.how
-        checksum.octets checksum.whole chosen.bits chosen.led code.count code.size contents.octets gone.side
-        limits.form limits.least limits.most link.chosen list.ends list.known list.most mapping.chosen mapping.each
-        mapping.how mapping.to member.eager member.given member.mapped member.whole number.backwards
-        number.is_signed number.tag op.carries op.frames op.kind op.noted order.endless order.how pads.left
-        pair.size pair.to_size parts.bitmap pattern.any pattern.other per.bits per.form per.least per.most per.octets
-        replaced.whole row.size step.flag step.op step.text string.form string.turned string.width told.by told.form
-        told.sets value.form value.mark want.used whole.ignore whole.reversal whole.strict""",
+        checksum.octets checksum.whole chosen.aligned chosen.led code.count code.size contents.octets gone.side
+        limits.form limits.least limits.most link.chosen list.aligned list.ends list.known list.most list.sorted
+        mapping.chosen mapping.each mapping.how mapping.to member.eager member.given member.mapped member.whole
+        number.backwards number.is_signed number.tag op.carries op.frames op.kind op.noted order.endless order.how
+        pads.left pair.size pair.to_size parts.bitmap parts.canonical pattern.any pattern.other per.aligned per.bits
+        per.form per.least per.most per.octets per.on_octet replaced.whole row.size step.flag step.op step.text
+        string.form string.turned string.width told.by told.form told.sets value.form value.mark want.used
+        whole.ignore whole.reversal whole.strict""",
     16: """codec.keys codec.withins frame.key frame.slots head.key op.within replaced.absent replaced.key
         replaced.layers told.key told.slot want.first want.slots want.ways""",
     32: """align.unit bits.size box.unit handle.positions handle.spans handle.unit held.at held.parts layer.at
@@ -1107,8 +1173,18 @@ class _Tables:
             if per._size_bounds(op.kind)[2]:
                 raise _of_a_version(op, "a size", "20.4")
             low, high = per._size_root(op.kind)
+            alone = ""
+            if _in_order(op):  # each element by itself, in no more bits than it has (X.691 22.1)
+                alone = self._one("whole", _struct("whole", op=self._op(op.op), unit=1))
             return _struct(
-                "list", ends="BCIR_ECN_ENDS_BY_PER", most=high is not None, low=low, high=high
+                "list",
+                ends="BCIR_ECN_ENDS_BY_PER",
+                most=high is not None,
+                aligned=_aligned(op),
+                sorted=_in_order(op),
+                low=low,
+                high=high,
+                alone=alone,
             )
         return _struct(
             "list",
@@ -1189,7 +1265,7 @@ class _Tables:
                 continue
         return out
 
-    # What PER-BASIC-UNALIGNED encodes itself.
+    # What a set of PER encodes itself.
 
     def _per(self, op: PerLeaf) -> str:
         """X.691 12 to 18 and 30."""
@@ -1202,8 +1278,8 @@ class _Tables:
         elif form in ("BITS", "OCTETS"):
             if kind.named_bits:
                 raise NotGenerated(f"{op.name}: BCIR writes no tables for named bits (X.691 16.2)")
-            members = self._per_size(op, kind)
-        return _struct("per", form=f"BCIR_ECN_{form}", **members)
+            members = self._per_size(op, kind, 17 if form == "BITS" else 3)
+        return _struct("per", form=f"BCIR_ECN_{form}", aligned=_aligned(op), **members)
 
     def _per_number(self, op: PerLeaf, kind) -> dict:
         if kind.universal == Universal.ENUMERATED:
@@ -1212,11 +1288,7 @@ class _Tables:
             numbers = [
                 number for number, _ in sorted(kind.enum_indices().items(), key=lambda i: i[1])
             ]
-            return {
-                "bits": (len(numbers) - 1).bit_length(),
-                "number": self._numbers(numbers),
-                "numbers": len(numbers),
-            }
+            return {"number": self._numbers(numbers), "numbers": len(numbers)}
         (low, high), extensible = per._value_bounds(kind)
         if extensible:
             raise _of_a_version(op, "an integer's constraint", "13.1")
@@ -1229,11 +1301,15 @@ class _Tables:
         return {"least": 1, "most": high is not None, "low": low, "high": high}
 
     @staticmethod
-    def _per_size(op: PerLeaf, kind) -> dict:
-        if per._size_bounds(kind)[2]:
+    def _per_size(op: PerLeaf, kind, apart: int) -> dict:
+        """The bounds of a size. The ALIGNED variant has the elements begin an octet unless their number is fixed, below
+        64K, and all of them take fewer than `apart` bits (X.691 16.9 to 16.11, 17.6 to 17.8)."""
+        low, high, extensible = per._size_bounds(kind)
+        if extensible:
             raise _of_a_version(op, "a size", "16.6, 17.3, 30.4")
         small, great = per._size_root(kind)
-        return {"most": great is not None, "small": small, "great": great}
+        on_octet = _aligned(op) and (high is None or low != high or high >= apart)
+        return {"most": great is not None, "small": small, "great": great, "on_octet": on_octet}
 
     def _per_text(self, op: PerLeaf, kind) -> dict:
         if (
@@ -1248,9 +1324,11 @@ class _Tables:
         bits, forward, _ = per.char_bits_for(kind.universal, alphabet, op.variant)
         letters = None if alphabet is None else frozenset(alphabet)
         codes = [ord(letter) for letter in sorted(forward, key=forward.get)] if letters else []
+        low, high, _ = per._size_bounds(kind)  # X.691 30.5.6, 30.5.7
         return {
             "bits": bits,
-            **self._per_size(op, kind),
+            **self._per_size(op, kind, 0),
+            "on_octet": _aligned(op) and per.characters_aligned(low, high, bits),
             "letters": self._characters(Characters(kind.universal, letters), op.name),
             "letter": self._text(codes),
             "codes": len(codes),
@@ -1287,13 +1365,16 @@ class _Tables:
             out += self._gone(op.op, side)
         return out
 
-    def _member(self, member: Member, number: int = 0) -> str:
-        """A component, or an alternative with its `number`."""
+    def _member(self, member: Member, number: int = 0, basic: bool = True) -> str:
+        """A component, or an alternative with its `number`. BASIC-PER leaves a DEFAULT of a type with parts to the
+        sender, who writes it here (X.691 19.5)."""
         component, otherwise = member.component, ""
         if member.has_default:
             _comparable(component.type, member.op.name)
             otherwise = self._values((self.shapes.of(member.op).tree(component.default, True),))
-        eager = member.mapped and (component is None or per._is_composite(component.type))
+        eager = member.mapped and (
+            component is None or (basic and per._is_composite(component.type))
+        )
         gone = [] if member.optional is None and not member.mapped else self._gone(member.op)
         return _struct(
             "member",
@@ -1312,9 +1393,12 @@ class _Tables:
 
     def _parts(self, op: Concatenation) -> str:
         """23.5, and X.691 19 and 21."""
+        canonical = 0
         if isinstance(op, PerParts):
             if op.kind.extensible:
                 raise _of_a_version(op, "a structure", "19.1")
+            if op.rules is PerRules.CANONICAL:
+                canonical = "BCIR_ECN_AT_THE_END" if op.as_one else "BCIR_ECN_AT_ONCE"
         elif op.order == "random":
             raise NotGenerated(
                 f"{op.name}: BCIR writes no tables for an order that is random (X.692 22.10.4)"
@@ -1334,25 +1418,26 @@ class _Tables:
             )
             for key, want, member in op.heads
         ]
+        members = [self._member(one, basic=not canonical) for one in op.members]
         return _struct(
             "parts",
-            member=self._array("member", [self._member(one) for one in op.members]),
+            member=self._array("member", members),
             order="" if order == sorted(order) else self._indices(order),
             members=len(op.members),
             heads=len(heads),
             head=self._array("head", heads),
             each=self._align(op.each),
             bitmap=mapped,
+            canonical=canonical,
         )
 
     def _chosen(self, op: Alternatives) -> str:
         """23.1, and X.691 23."""
-        by, bits = "", 0
+        by, aligned = "", False
         if isinstance(op, PerChoice):
             if op.kind.extensible:
                 raise _of_a_version(op, "a choice", "23.5")
-            order = list(op.root)
-            bits = (len(order) - 1).bit_length()
+            order, aligned = list(op.root), _aligned(op)
         else:
             order, by = op._index(), self._told(op.by)
         members = [self._member(one, order.index(i)) for i, one in enumerate(op.members)]
@@ -1363,7 +1448,7 @@ class _Tables:
             members=len(members),
         )
         led = any(one.shown is not None and one.shown.led for one in op.members)
-        return _struct("chosen", parts=parts, by=by, bits=bits, led=led)
+        return _struct("chosen", parts=parts, by=by, aligned=aligned, led=led)
 
     # What stands around another operation.
 
@@ -1645,11 +1730,9 @@ def _to_characters(chain: Chain, i: int) -> bool:
     return chain.result.name in ("character", "characterstring")
 
 
-def _basic(op) -> None:
-    """That an operation of PER is one of PER-BASIC-UNALIGNED."""
-    name = next(one for one, held in PER.items() if held == (op.variant, op.rules))
-    if name != "PER-BASIC-UNALIGNED":
-        raise NotGenerated(f"{op.name}: BCIR writes no tables for {name} (X.692 18.2)")
+def _aligned(op) -> bool:
+    """Whether an operation of PER is one of the ALIGNED variant."""
+    return op.variant is PerVariant.ALIGNED
 
 
 def _comparable(kind, name: str) -> None:

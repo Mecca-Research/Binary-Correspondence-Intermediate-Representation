@@ -19,6 +19,7 @@ from bcir.asn1.ecn_spec import constructed, link
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
 from bcir.asn1.schema import BER, DER, TEXT, Later, Sequence, Set, as_contained, as_octets, finished
 from bcir.asn1.tlv import Asn1Error, decode_one, encode_tlv
+from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_sets as rows
 from bcir.tests.asn1_random_schemas import versions
@@ -263,6 +264,33 @@ _OPEN = (
     "variable-with-determinant MULTIPLE OF octet USING r VALUE-PADDING JUSTIFIED left:0 UNUSED BITS DETERMINED BY "
     "not-needed } open #OPEN-TYPE ::= { REPLACE STRUCTURE WITH #Counted ENCODED BY counted } "
 )
+
+
+def test_bits_that_are_no_whole_octets_contain_no_encoding_by_rules_of_octets():
+    """X.682 11.4, X.691 11.1.4: a set that has the type as one refuses them as its parts do, to read and to write."""
+    types = (
+        "Load ::= SEQUENCE { b BOOLEAN, c BIT STRING (CONTAINING Four) } Four ::= INTEGER (0..15)"
+    )
+    module, said = _harbour(types), "5 bits are no whole octets, which an encoding by"
+    whole = {"b": True, "c": BitString(b"\x02\x01\x05", 0)}
+    five = {"b": True, "c": BitString(b"\x50", 3)}
+    for by, octets, short in (
+        ("PER-BASIC-ALIGNED", "800850", "800550"),
+        ("PER-CANONICAL-ALIGNED", "800850", "800550"),
+        ("CER", "30808001ff8104000201050000", "30808001ff810203500000"),
+    ):
+        codecs = [_whole(module, "Load", by)]
+        codecs += [_in_parts(module, "Load", by)] if by in PER else []
+        for codec in codecs:
+            assert codec.encode(whole) == bytes.fromhex(octets), (by, codec.encode(whole).hex())
+            assert codec.decode(bytes.fromhex(octets)) == whole, by
+            for ask, given in ((codec.decode, bytes.fromhex(short)), (codec.encode, five)):
+                try:
+                    ask(given)
+                except Asn1Error as refusal:
+                    assert said in str(refusal), (by, str(refusal))
+                else:
+                    raise AssertionError((by, "bits that are no whole octets are taken"))
 
 
 def test_an_object_for_open_types_that_says_what_per_does_gives_what_per_gives():

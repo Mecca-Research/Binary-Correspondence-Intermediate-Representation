@@ -26,7 +26,12 @@
   "bcir.tests.test_cgen_ecn_codec:test_what_a_message_announces_costs_what_the_header_says",
   "bcir.tests.test_cgen_ecn_codec:test_what_is_too_long_for_the_runtime_is_refused_by_name",
   "bcir.tests.test_cgen_ecn_codec:test_what_the_rows_need_that_has_no_table_is_refused_by_name",
-  "bcir.tests.test_cgen_ecn_codec:test_what_is_kept_of_an_element_is_said_of_all_that_it_stands_in"
+  "bcir.tests.test_cgen_ecn_codec:test_what_is_kept_of_an_element_is_said_of_all_that_it_stands_in",
+  "bcir.tests.test_cgen_ecn_codec:test_what_the_aligned_variant_aligns_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_a_constructor_is_as_one_where_the_oracle_has_one_operation_for_it",
+  "bcir.tests.test_cgen_ecn_codec:test_a_set_in_order_where_another_object_has_its_elements_is_not_planned",
+  "bcir.tests.test_cgen_ecn_codec:test_a_set_in_order_is_told_in_the_order_of_its_elements_encodings"
  ],
  "faults": [
   {
@@ -45,10 +50,10 @@
   },
   {
    "label": "CX-3 PER-BASIC-ALIGNED written as the variant without alignment",
-   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
    "path": "bcir/asn1/cgen_ecn_codec.py",
-   "old": "    if name != \"PER-BASIC-UNALIGNED\":\n",
-   "new": "    if name not in (\"PER-BASIC-UNALIGNED\", \"PER-BASIC-ALIGNED\"):\n"
+   "old": "    return op.variant is PerVariant.ALIGNED\n",
+   "new": "    return False\n"
   },
   {
    "label": "CX-4 the extension bit of a structure left out",
@@ -75,14 +80,14 @@
    "label": "CX-7 the extension bit of an integer's constraint left out",
    "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
    "path": "bcir/asn1/cgen_ecn_codec.py",
-   "old": "        if extensible:\n",
-   "new": "        if False:\n"
+   "old": "        if extensible:\n            raise _of_a_version(op, \"an integer's constraint\", \"13.1\")\n",
+   "new": "        if False:\n            raise _of_a_version(op, \"an integer's constraint\", \"13.1\")\n"
   },
   {
    "label": "CX-8 the extension bit of a string's size left out",
    "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
    "path": "bcir/asn1/cgen_ecn_codec.py",
-   "old": "        if per._size_bounds(kind)[2]:\n            raise _of_a_version(op, \"a size\", \"16.6, 17.3, 30.4\")\n",
+   "old": "        if extensible:\n            raise _of_a_version(op, \"a size\", \"16.6, 17.3, 30.4\")\n",
    "new": "        if False:\n            raise _of_a_version(op, \"a size\", \"16.6, 17.3, 30.4\")\n"
   },
   {
@@ -390,7 +395,7 @@
    "label": "CX-52 a component that is not simple left out at its DEFAULT",
    "expects": "test_what_per_writes_itself_by_compiled_tables",
    "path": "bcir/asn1/cgen_ecn_codec.py",
-   "old": "        eager = member.mapped and (component is None or per._is_composite(component.type))\n",
+   "old": "        eager = member.mapped and (\n            component is None or (basic and per._is_composite(component.type))\n        )\n",
    "new": "        eager = False\n"
   },
   {
@@ -530,7 +535,7 @@
    "label": "CX-72 a value read back where nobody gave one",
    "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
    "path": "runtime/c/bcir_ecn_codec.c",
-   "old": "      } else if (other->form != BCIR_ECN_NOTHING && (top == NULL ? other->form != BCIR_ECN_NULL : !other->mark)) {\n        same = 0;\n      }\n",
+   "old": "      } else if (other->form != BCIR_ECN_NOTHING && (top == NULL ? other->form != BCIR_ECN_NULL : !mark_of(other))) {\n        same = 0;\n      }\n",
    "new": "      }\n"
   },
   {
@@ -1342,8 +1347,8 @@
    "label": "CX-188 an alternative that is a null which nobody gives, read back as a value",
    "expects": "test_what_is_read_back_by_compiled_tables",
    "path": "runtime/c/bcir_ecn_codec.c",
-   "old": "  *f->cell = m->result;\n  f->cell->mark = first_mark(m, 1);\n",
-   "new": "  *f->cell = m->result;\n"
+   "old": "  leave_within(m, f);\n  *f->cell = m->result;\n  f->cell->mark = (uint8_t)(first_mark(m, 1) | (f->cell->mark & IN_ORDER));\n",
+   "new": "  leave_within(m, f);\n  *f->cell = m->result;\n  f->cell->mark = (uint8_t)(f->cell->mark & IN_ORDER);\n"
   },
   {
    "label": "CX-189 a null that nobody gives, behind an alignment that takes bits",
@@ -1379,6 +1384,664 @@
    "path": "runtime/c/bcir_ecn_codec.c",
    "old": "    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size != 8u)\n",
    "new": "    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size > 8u)\n"
+  },
+  {
+   "label": "CX-194 a constructor that an object encodes a part of taken for one that PER has as one",
+   "expects": "test_a_constructor_is_as_one_where_the_oracle_has_one_operation_for_it",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            opened = inside is not None or self._late(found, at) or not self._uniform(at, encodings)\n",
+   "new": "            opened = inside is not None or self._late(found, at)\n"
+  },
+  {
+   "label": "CX-195 what a reference leads beneath taken for what PER has as one",
+   "expects": "test_a_constructor_is_as_one_where_the_oracle_has_one_operation_for_it",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                one.as_one = False\n",
+   "new": "                one.as_one = True\n"
+  },
+  {
+   "label": "CX-196 a set in order planned where another object has its elements (X.691 22.1)",
+   "expects": "test_a_set_in_order_where_another_object_has_its_elements_is_not_planned",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            lambda: op.as_one or Planner._per_element(self, op, at, encodings, inside)\n",
+   "new": "            lambda: None\n"
+  },
+  {
+   "label": "CX-197 a list that is no set put in the order of its elements' encodings",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    return isinstance(op, PerList) and isinstance(op.kind, SetOf) and op.rules is PerRules.CANONICAL\n",
+   "new": "    return isinstance(op, PerList) and op.rules is PerRules.CANONICAL\n"
+  },
+  {
+   "label": "CX-198 a set put in order by BASIC-PER, which leaves it as it is given",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    return isinstance(op, PerList) and isinstance(op.kind, SetOf) and op.rules is PerRules.CANONICAL\n",
+   "new": "    return isinstance(op, PerList) and isinstance(op.kind, SetOf)\n"
+  },
+  {
+   "label": "CX-199 the elements of a set left as they were given by CANONICAL-PER (X.691 22.1)",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                sorted=_in_order(op),\n",
+   "new": "                sorted=False,\n"
+  },
+  {
+   "label": "CX-200 the number of a list's elements not aligned (X.691 11.9)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                aligned=_aligned(op),\n",
+   "new": "                aligned=False,\n"
+  },
+  {
+   "label": "CX-201 an element by itself filled up to an octet",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                alone = self._one(\"whole\", _struct(\"whole\", op=self._op(op.op), unit=1))\n",
+   "new": "                alone = self._one(\"whole\", _struct(\"whole\", op=self._op(op.op), unit=8))\n"
+  },
+  {
+   "label": "CX-202 nothing kept of a set in order, whose elements an encoder has by themselves",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                marks |= _in_order(op)\n",
+   "new": "                marks |= False\n"
+  },
+  {
+   "label": "CX-203 a set in order said to be told as it was given",
+   "expects": "test_a_set_in_order_is_told_in_the_order_of_its_elements_encodings",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            return Shape(\"LIST\", parts=lambda: (self.of(op.op),), in_order=_in_order(op))\n",
+   "new": "            return Shape(\"LIST\", parts=lambda: (self.of(op.op),), in_order=False)\n"
+  },
+  {
+   "label": "CX-204 a set that the elements of a list stand for said to be told as it was given",
+   "expects": "test_a_set_in_order_is_told_in_the_order_of_its_elements_encodings",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                return Shape(\"LIST\", parts=lambda: (each(values.only),), in_order=target.in_order)\n",
+   "new": "                return Shape(\"LIST\", parts=lambda: (each(values.only),), in_order=False)\n"
+  },
+  {
+   "label": "CX-205 a set that a string contains said to be told as it was given",
+   "expects": "test_a_set_in_order_is_told_in_the_order_of_its_elements_encodings",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            inner.form, inner.names, lambda: inner.parts, inner.defaults, inner.in_order\n",
+   "new": "            inner.form, inner.names, lambda: inner.parts, inner.defaults, False\n"
+  },
+  {
+   "label": "CX-206 a number of an octet or more not aligned (X.691 11.5.7)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        return _struct(\"per\", form=f\"BCIR_ECN_{form}\", aligned=_aligned(op), **members)\n",
+   "new": "        return _struct(\"per\", form=f\"BCIR_ECN_{form}\", aligned=False, **members)\n"
+  },
+  {
+   "label": "CX-207 sixteen bits aligned (X.691 16.9)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            members = self._per_size(op, kind, 17 if form == \"BITS\" else 3)\n",
+   "new": "            members = self._per_size(op, kind, 16 if form == \"BITS\" else 3)\n"
+  },
+  {
+   "label": "CX-208 two octets aligned (X.691 17.6)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            members = self._per_size(op, kind, 17 if form == \"BITS\" else 3)\n",
+   "new": "            members = self._per_size(op, kind, 17 if form == \"BITS\" else 2)\n"
+  },
+  {
+   "label": "CX-209 a string of a few sizes not aligned behind its length (X.691 16.11, 17.8)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        on_octet = _aligned(op) and (high is None or low != high or high >= apart)\n",
+   "new": "        on_octet = _aligned(op) and (high is None or high >= apart)\n"
+  },
+  {
+   "label": "CX-210 a string of one size never aligned (X.691 16.10, 17.7)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        on_octet = _aligned(op) and (high is None or low != high or high >= apart)\n",
+   "new": "        on_octet = _aligned(op) and (high is None or low != high)\n"
+  },
+  {
+   "label": "CX-211 characters in the bits that the other variant has for them (X.691 30.5.2)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        bits, forward, _ = per.char_bits_for(kind.universal, alphabet, op.variant)\n",
+   "new": "        bits, forward, _ = per.char_bits_for(kind.universal, alphabet, PerVariant.UNALIGNED)\n"
+  },
+  {
+   "label": "CX-212 characters aligned however few they are (X.691 30.5.6)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            \"on_octet\": _aligned(op) and per.characters_aligned(low, high, bits),\n",
+   "new": "            \"on_octet\": _aligned(op),\n"
+  },
+  {
+   "label": "CX-213 characters never aligned (X.691 30.5.7)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            \"on_octet\": _aligned(op) and per.characters_aligned(low, high, bits),\n",
+   "new": "            \"on_octet\": False,\n"
+  },
+  {
+   "label": "CX-214 a DEFAULT of a type with parts written by CANONICAL-PER (X.691 19.5)",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            component is None or (basic and per._is_composite(component.type))\n",
+   "new": "            component is None or per._is_composite(component.type)\n"
+  },
+  {
+   "label": "CX-215 a DEFAULT that is written taken by CANONICAL-PER",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if op.rules is PerRules.CANONICAL:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CX-216 a DEFAULT that is written said at once where PER has the structure as one",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                canonical = \"BCIR_ECN_AT_THE_END\" if op.as_one else \"BCIR_ECN_AT_ONCE\"\n",
+   "new": "                canonical = \"BCIR_ECN_AT_ONCE\"\n"
+  },
+  {
+   "label": "CX-217 a DEFAULT that is written said in the end where each component is read by itself",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                canonical = \"BCIR_ECN_AT_THE_END\" if op.as_one else \"BCIR_ECN_AT_ONCE\"\n",
+   "new": "                canonical = \"BCIR_ECN_AT_THE_END\"\n"
+  },
+  {
+   "label": "CX-218 the number of an alternative not aligned (X.691 23.6)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            order, aligned = list(op.root), _aligned(op)\n",
+   "new": "            order, aligned = list(op.root), False\n"
+  },
+  {
+   "label": "CX-219 a member of a list's table that the generator takes for wider",
+   "expects": "test_the_generator_knows_the_numbers_and_the_widths_of_the_header",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "list.known list.most list.sorted\n",
+   "new": "list.known list.most\n"
+  },
+  {
+   "label": "CX-220 the zeros before an octet not written (X.691 11.1.4)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  put_zeros(r, pos, at);\n  return at;\n",
+   "new": "  return at;\n"
+  },
+  {
+   "label": "CX-221 another bit than a zero taken before an octet",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (take(&m->run, m->pos, (unsigned)(at - m->pos)))\n    return refuse(m, name, \"a bit before the octet that it is aligned to is no zero (X.691 11.1.4)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-222 a number of 256 values in eight bits that are not aligned (X.691 11.5.7.2)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!aligned || most < 255u) {\n    put(r, pos, number, size);\n",
+   "new": "  if (!aligned || most < 256u) {\n    put(r, pos, number, size);\n"
+  },
+  {
+   "label": "CX-223 a number of 255 values aligned (X.691 11.5.7.1)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!aligned || most < 255u) {\n    put(r, pos, number, size);\n",
+   "new": "  if (!aligned || most < 254u) {\n    put(r, pos, number, size);\n"
+  },
+  {
+   "label": "CX-224 a number of 64K values written in as few octets as hold it (X.691 11.5.7.3)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (most < 65536u) {\n    size = most == 255u ? 8u : 16u;\n    pos = put_lined(r, pos);\n",
+   "new": "  if (most < 65535u) {\n    size = most == 255u ? 8u : 16u;\n    pos = put_lined(r, pos);\n"
+  },
+  {
+   "label": "CX-225 a number of 64K values and one written in two octets (X.691 11.5.7.4)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (most < 65536u) {\n    size = most == 255u ? 8u : 16u;\n    pos = put_lined(r, pos);\n",
+   "new": "  if (most < 65537u) {\n    size = most == 255u ? 8u : 16u;\n    pos = put_lined(r, pos);\n"
+  },
+  {
+   "label": "CX-226 a number of 256 values written in two octets",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    size = most == 255u ? 8u : 16u;\n    pos = put_lined(r, pos);\n",
+   "new": "    size = 16u;\n    pos = put_lined(r, pos);\n"
+  },
+  {
+   "label": "CX-227 a number in one or two octets written where it stands, and not from the next octet on",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    size = most == 255u ? 8u : 16u;\n    pos = put_lined(r, pos);\n",
+   "new": "    size = most == 255u ? 8u : 16u;\n"
+  },
+  {
+   "label": "CX-228 zero written in no octets where a number has as few as hold it (X.691 11.5.7.4)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (octets == 0u) octets = 1u;\n  size = length_of((size + 7u) / 8u - 1u);\n",
+   "new": "  size = length_of((size + 7u) / 8u - 1u);\n"
+  },
+  {
+   "label": "CX-229 the number of a number's octets in the bits for one more than there can be (X.691 13.2.6)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  size = length_of((size + 7u) / 8u - 1u);\n  put(r, pos, octets - 1u, size);\n",
+   "new": "  size = length_of((size + 7u) / 8u);\n  put(r, pos, octets - 1u, size);\n"
+  },
+  {
+   "label": "CX-230 the octets of a number written behind the number of them, and not from the next octet on",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  pos = put_lined(r, pos + size);\n  put(r, pos, number, 8u * octets);\n",
+   "new": "  pos += size;\n  put(r, pos, number, 8u * octets);\n"
+  },
+  {
+   "label": "CX-231 a length within bounds written in bits where the ALIGNED variant has octets (X.691 11.9.3.3)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (bounded) return put_ranged(r, aligned, pos, left - small, great - small);\n",
+   "new": "  if (bounded) return put_ranged(r, 0, pos, left - small, great - small);\n"
+  },
+  {
+   "label": "CX-232 a length without bounds written where it stands (X.691 11.9.3.5)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (bounded) return put_ranged(r, aligned, pos, left - small, great - small);\n  if (aligned) pos = put_lined(r, pos);\n",
+   "new": "  if (bounded) return put_ranged(r, aligned, pos, left - small, great - small);\n"
+  },
+  {
+   "label": "CX-233 a number within bounds written as the other variant has it",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    return put_ranged(r, p->aligned, pos, (uint64_t)number - (uint64_t)p->low, (uint64_t)p->high - (uint64_t)p->low);\n",
+   "new": "    return put_ranged(r, 0, pos, (uint64_t)number - (uint64_t)p->low, (uint64_t)p->high - (uint64_t)p->low);\n"
+  },
+  {
+   "label": "CX-234 a number without both bounds written where it stands (X.691 13.2.5, 13.2.6)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (p->aligned) pos = put_lined(r, pos);\n  if (p->least) {\n",
+   "new": "  if (p->least) {\n"
+  },
+  {
+   "label": "CX-235 the item of an enumeration written as the other variant has it (X.691 14.2)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      pos = put_ranged(r, p->aligned, pos, i, p->numbers - 1u);\n",
+   "new": "      pos = put_ranged(r, 0, pos, i, p->numbers - 1u);\n"
+  },
+  {
+   "label": "CX-236 the elements of a string written behind their length, and not from the next octet on",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (some && p->on_octet) pos = put_lined(r, pos);\n",
+   "new": ""
+  },
+  {
+   "label": "CX-237 an octet begun for a string of no elements",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (some && p->on_octet) pos = put_lined(r, pos);\n",
+   "new": "      if (p->on_octet) pos = put_lined(r, pos);\n"
+  },
+  {
+   "label": "CX-238 the number of an alternative written as the other variant has it (X.691 23.6)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      m->pos = put_ranged(&m->run, c->aligned, m->pos, c->parts.member[i].number, c->parts.members - 1u);\n",
+   "new": "      m->pos = put_ranged(&m->run, 0, m->pos, c->parts.member[i].number, c->parts.members - 1u);\n"
+  },
+  {
+   "label": "CX-239 the number of a list's elements written as the other variant has it",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "\n  while (f->left == 0u && f->more)\n    m->pos = put_length(&m->run, l->aligned, m->pos, l->low, l->high, is_short(l->most, l->high),\n",
+   "new": "\n  while (f->left == 0u && f->more)\n    m->pos = put_length(&m->run, 0, m->pos, l->low, l->high, is_short(l->most, l->high),\n"
+  },
+  {
+   "label": "CX-240 the number of a set's elements written as the other variant has it",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "\n    while (f->left == 0u && f->more)\n      m->pos = put_length(&m->run, l->aligned, m->pos, l->low, l->high, is_short(l->most, l->high),\n",
+   "new": "\n    while (f->left == 0u && f->more)\n      m->pos = put_length(&m->run, 0, m->pos, l->low, l->high, is_short(l->most, l->high),\n"
+  },
+  {
+   "label": "CX-241 a number of more than 64K values read in two octets (X.691 11.5.7.4)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (aligned && most >= 65536u) { /* 11.5.7.4: as few octets as hold it, behind the number of those */\n",
+   "new": "  if (aligned && most >= 65537u) { /* 11.5.7.4: as few octets as hold it, behind the number of those */\n"
+  },
+  {
+   "label": "CX-242 the number of a number's octets read one too few (X.691 13.2.6)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    count = (unsigned)take(r, m->pos, size) + 1u; /* 8",
+   "new": "    count = (unsigned)take(r, m->pos, size); /* 8"
+  },
+  {
+   "label": "CX-243 the octets of a number read behind the number of them, and not from the next octet on",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!take_lined(m, end, name)) return 0;\n    size = 8u * count;\n",
+   "new": "    size = 8u * count;\n"
+  },
+  {
+   "label": "CX-244 a number in more than the fewest octets (X.691 11.5.7.4)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (size <= end - m->pos && count > 1u && take(r, m->pos, 8u) == 0u)\n      return refuse(m, name, \"it stands in more than the minimum number of octets (X.691 11.5.7.4)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-245 zero in one octet taken for a number in more than the fewest octets",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (size <= end - m->pos && count > 1u && take(r, m->pos, 8u) == 0u)\n",
+   "new": "    if (size <= end - m->pos && take(r, m->pos, 8u) == 0u)\n"
+  },
+  {
+   "label": "CX-246 a number of 255 values read from an octet (X.691 11.5.7.1)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  } else if (aligned && most >= 255u) {\n",
+   "new": "  } else if (aligned && most >= 254u) {\n"
+  },
+  {
+   "label": "CX-247 a number of 256 values read from bits that are not aligned (X.691 11.5.7.2)",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  } else if (aligned && most >= 255u) {\n",
+   "new": "  } else if (aligned && most >= 256u) {\n"
+  },
+  {
+   "label": "CX-248 a number of 256 values read from two octets",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    size = most == 255u ? 8u : 16u;\n    if (!take_lined(m, end, name)) return 0;\n",
+   "new": "    size = 16u;\n    if (!take_lined(m, end, name)) return 0;\n"
+  },
+  {
+   "label": "CX-249 a number in one or two octets read where it stands, and not from the next octet on",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    size = most == 255u ? 8u : 16u;\n    if (!take_lined(m, end, name)) return 0;\n",
+   "new": "    size = most == 255u ? 8u : 16u;\n"
+  },
+  {
+   "label": "CX-250 a length within bounds read as the other variant has it",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!take_ranged(m, aligned, end, high - low, &first, name)) return 0;\n",
+   "new": "    if (!take_ranged(m, 0, end, high - low, &first, name)) return 0;\n"
+  },
+  {
+   "label": "CX-251 a length without bounds read where it stands",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (aligned && !take_lined(m, end, name)) return 0;\n  if (end - m->pos < 8u) return refuse(m, name, \"the encoding ends within its length\");\n  first = take(r, m->pos, 8u);\n",
+   "new": "  if (end - m->pos < 8u) return refuse(m, name, \"the encoding ends within its length\");\n  first = take(r, m->pos, 8u);\n"
+  },
+  {
+   "label": "CX-252 the elements of a string read behind their length, and not from the next octet on",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (some && p->on_octet && !take_lined(m, end, name)) return;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-253 an octet begun to read a string of no elements",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (some && p->on_octet && !take_lined(m, end, name)) return;\n",
+   "new": "    if (p->on_octet && !take_lined(m, end, name)) return;\n"
+  },
+  {
+   "label": "CX-254 a number within bounds, or the item of an enumeration, read as the other variant has it",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!take_ranged(m, p->aligned, end, width, &number, name)) return;\n",
+   "new": "    if (!take_ranged(m, 0, end, width, &number, name)) return;\n"
+  },
+  {
+   "label": "CX-255 the length of a number without both bounds, or of UTF-8, read where it stands",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!take_length(m, p->aligned, end, 0u, 0u, 0, &some, &more, &few, name)) return;\n",
+   "new": "  if (!take_length(m, 0, end, 0u, 0u, 0, &some, &more, &few, name)) return;\n"
+  },
+  {
+   "label": "CX-256 the number of an alternative read as the other variant has it",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "        if (pos > f->end || !take_ranged(m, c->aligned, f->end, c->parts.members - 1u, &number, op->name)) {\n",
+   "new": "        if (pos > f->end || !take_ranged(m, 0, f->end, c->parts.members - 1u, &number, op->name)) {\n"
+  },
+  {
+   "label": "CX-257 the number of a list's elements read as the other variant has it",
+   "expects": "test_what_the_aligned_variant_aligns_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!take_length(m, l->aligned, f->end, l->low, l->high, is_short(l->most, l->high), &f->left, &f->more,\n",
+   "new": "    if (!take_length(m, 0, f->end, l->low, l->high, is_short(l->most, l->high), &f->left, &f->more,\n"
+  },
+  {
+   "label": "CX-258 the elements of a set in the other order (X.691 22.1)",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (one->octets[(size_t)i] != other->octets[(size_t)i]) return one->octets[(size_t)i] > other->octets[(size_t)i];\n  return mine > its;\n",
+   "new": "    if (one->octets[(size_t)i] != other->octets[(size_t)i]) return one->octets[(size_t)i] < other->octets[(size_t)i];\n  return mine > its;\n"
+  },
+  {
+   "label": "CX-259 the elements of a set by their first octets alone",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  for (i = 0; i < both; i++)\n    if (one->octets[(size_t)i] != other->octets[(size_t)i]) return one->octets[(size_t)i] > other->octets[(size_t)i];\n",
+   "new": "  for (i = 0; i < both && i < 1u; i++)\n    if (one->octets[(size_t)i] != other->octets[(size_t)i]) return one->octets[(size_t)i] > other->octets[(size_t)i];\n"
+  },
+  {
+   "label": "CX-260 the greater of two elements beneath one in the heap not looked for",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (next + 1u < last && is_behind(&of[(size_t)(next + 1u)], &of[(size_t)next])) next++;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-261 no heap made of the elements before the greatest is taken",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  uint64_t first = count / 2u, last = count, at, next;\n",
+   "new": "  uint64_t first = 0, last = count, at, next;\n"
+  },
+  {
+   "label": "CX-262 an element in its place aligned as it is by itself",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    m->pos = put_lined(r, m->pos);\n    put_bits(r, m->pos, one->octets + (size_t)(lined / 8u), one->bits - lined);\n",
+   "new": "    put_zeros(r, m->pos, m->pos + lined - one->loose);\n    m->pos += lined - one->loose;\n    put_bits(r, m->pos, one->octets + (size_t)(lined / 8u), one->bits - lined);\n"
+  },
+  {
+   "label": "CX-263 the last place at which an element is aligned kept, and not the first",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!r->lined) {\n    r->lined = 1;\n    r->loose = pos;\n  }\n",
+   "new": "  r->lined = 1;\n  r->loose = pos;\n"
+  },
+  {
+   "label": "CX-264 what was aligned in one element taken for aligned in the next",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  r->link = &r->root;\n  r->lined = 0;\n",
+   "new": "  r->link = &r->root;\n"
+  },
+  {
+   "label": "CX-265 an element that PER aligns nothing in taken for one that it aligns from its first bit",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    m->made_loose = r->lined ? r->loose : f->count;\n",
+   "new": "    m->made_loose = r->lined ? r->loose : 0u;\n"
+  },
+  {
+   "label": "CX-266 an element that PER aligns something in taken for one without that",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    m->made_loose = r->lined ? r->loose : f->count;\n",
+   "new": "    m->made_loose = f->count;\n"
+  },
+  {
+   "label": "CX-267 a set in order that the tables keep nothing of, said of the value",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    fail(m, BCIR_ECN_ARG, op->name, \"the tables keep nothing of a list that is in the order of its elements\");\n",
+   "new": "    refuse(m, op->name, \"the tables keep nothing of a list that is in the order of its elements\");\n"
+  },
+  {
+   "label": "CX-268 a set that says more elements than a number of octets can count, taken for one of few",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (f->count > (uint64_t)((m->high - m->low) / sizeof *f->sorted.alone)) {\n        fail(m, BCIR_ECN_SCRATCH, NULL, \"the scratch memory is too small\");\n        return;\n      }\n",
+   "new": ""
+  },
+  {
+   "label": "CX-269 a set in order with fewer elements than it says",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (f->item == NULL) {\n        refuse(m, op->name, \"it has fewer elements than it says\");\n        return;\n      }\n      to_write_whole(m, l->alone, f->item, NULL, 0u);\n",
+   "new": "      if (f->item == NULL) {\n        f->count = f->index;\n        return;\n      }\n      to_write_whole(m, l->alone, f->item, NULL, 0u);\n"
+  },
+  {
+   "label": "CX-270 the elements of a set written as they were given, though each is there by itself",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    sort_alone(f->sorted.alone, f->count);\n",
+   "new": "    sort_alone(f->sorted.alone, 1u);\n"
+  },
+  {
+   "label": "CX-271 a set in another order than that of its elements' encodings taken (X.691 22.1)",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!hold_count(m, l, f->index, op->name)) return;\n  if (f->late != NULL) {\n    too_late(m, f);\n    return;\n  }\n",
+   "new": "  if (!hold_count(m, l, f->index, op->name)) return;\n"
+  },
+  {
+   "label": "CX-272 a set in the order of its elements' encodings refused, and one in the other order taken",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (f->index > 0u && span_behind(&m->run, &f->sorted.span[0], here)) f->late = op->name;\n",
+   "new": "      if (f->index > 0u && span_behind(&m->run, here, &f->sorted.span[0])) f->late = op->name;\n"
+  },
+  {
+   "label": "CX-273 each element of a set held to stand behind the first one, and not behind the one before it",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      f->sorted.span[0] = *here;\n",
+   "new": "      if (f->index == 0u) f->sorted.span[0] = *here;\n"
+  },
+  {
+   "label": "CX-274 an element held to its order by its bits as they stand, and not as they are by themselves",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "          f->sorted.span[1].start = at;\n          f->lined = 0;\n",
+   "new": "          f->sorted.span[1].start = f->sorted.span[1].loose = f->sorted.span[1].lined = at;\n          f->lined = 1;\n"
+  },
+  {
+   "label": "CX-275 a set around another one does not learn where its element is aligned",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  for (f = m->run.sorting; f != NULL && !f->lined; f = f->tried) {\n",
+   "new": "  for (f = m->run.sorting; f != NULL && !f->lined; f = NULL) {\n"
+  },
+  {
+   "label": "CX-276 a set no longer held to its order once a set within it has been read",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    m->run.sorting = f->tried;\n    if (m->run.mirror) m->result.mark = IN_ORDER;\n",
+   "new": "    m->run.sorting = NULL;\n    if (m->run.mirror) m->result.mark = IN_ORDER;\n"
+  },
+  {
+   "label": "CX-277 a set out of order before a number of more than 64 bits said to be of that number",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (f->late != NULL && m->status == BCIR_ECN_RANGE) too_late(m, f);\n",
+   "new": ""
+  },
+  {
+   "label": "CX-278 a set that is read back held to the order that it was given in",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (m->run.mirror) m->result.mark = IN_ORDER;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-279 a set that is a component, read back, held to the order that it was given in",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  made->mark = (uint8_t)(first_mark(m, is_auxiliary(one)) | (made->mark & IN_ORDER));\n",
+   "new": "  made->mark = first_mark(m, is_auxiliary(one));\n"
+  },
+  {
+   "label": "CX-280 a set that is an element, read back, held to the order that it was given in",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    *f->cell = m->result;\n    f->cell->mark = (uint8_t)(first_mark(m, 1) | (f->cell->mark & IN_ORDER));\n",
+   "new": "    *f->cell = m->result;\n    f->cell->mark = first_mark(m, 1);\n"
+  },
+  {
+   "label": "CX-281 a set that is an alternative, read back, held to the order that it was given in",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  *f->cell = m->result;\n  f->cell->mark = (uint8_t)(first_mark(m, 1) | (f->cell->mark & IN_ORDER));\n",
+   "new": "  *f->cell = m->result;\n  f->cell->mark = first_mark(m, 1);\n"
+  },
+  {
+   "label": "CX-282 a set that the elements of a list stand for, read back, held to the order that it was given in",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  value->mark = (uint8_t)i;\n  return p->held == NULL || hold_within(m, p->held, value, name);\n",
+   "new": "  return p->held == NULL || hold_within(m, p->held, value, name);\n"
+  },
+  {
+   "label": "CX-283 only the first element that no other one was, tried for one that was given",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "        same = top->at < top->count;\n        if (same) break;\n",
+   "new": "        same = 0;\n        if (same) break;\n"
+  },
+  {
+   "label": "CX-284 a DEFAULT that is written taken, where it is said at once (X.691 19.5)",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (same && canonical == BCIR_ECN_AT_ONCE) return too_late(m, f);\n",
+   "new": ""
+  },
+  {
+   "label": "CX-285 a DEFAULT that is written taken, where it is said in the end",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (same && canonical) f->late = one->op->name;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-286 a DEFAULT that is written taken once the structure has all its components",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (f->late != NULL) {\n    too_late(m, f);\n    return;\n  }\n  m->result = group(BCIR_ECN_PARTS, p->members, f->made);\n",
+   "new": "  m->result = group(BCIR_ECN_PARTS, p->members, f->made);\n"
+  },
+  {
+   "label": "CX-287 a component that has a value of its own held to a DEFAULT, by the rules of the structure around it",
+   "expects": "test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  const uint8_t canonical = one->mapped ? f->op->of.parts->canonical : 0u;\n",
+   "new": "  const uint8_t canonical = f->op->of.parts->canonical;\n"
   }
  ]
 }

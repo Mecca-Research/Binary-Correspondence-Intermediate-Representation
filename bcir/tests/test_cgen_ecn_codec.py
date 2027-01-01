@@ -4,8 +4,11 @@
   which of them have no tables, by the name of what they need.
 - **Rows of its own** (`cgen_ecn_codec_rows`), for what those do not ask of tables, with all encodings of few bits; and
   the numbers beyond 64 bits, which the runtime has none of.
-- **Random specifications** (`asn1_x692_peer`) and **random types** (`asn1_x692_types`) under PER-BASIC-UNALIGNED, as
-  one, part by part and mapped onto a structure, with damaged encodings of theirs, under ASan and UBSan where a compiler
+- **The four sets of PER**: each of those rows that names PER-BASIC-UNALIGNED by each of the three others; what the
+  ALIGNED variant fills up to an octet, behind a bit; what CANONICAL-PER leaves no choice of, a DEFAULT and the order
+  of a SET OF, said when the oracle says it; and what the oracle does not plan.
+- **Random specifications** (`asn1_x692_peer`) and **random types** (`asn1_x692_types`) under each set of PER, as one,
+  part by part and mapped onto a structure, with damaged encodings of theirs, under ASan and UBSan where a compiler
   here has them.
 - **What a decoder marks** (`marked`): just what nobody gave, and without it the same octets are written again.
 - **The runtime's own**: an output or a scratch memory that is too small by anything, how deep a message goes, and what
@@ -29,12 +32,25 @@ from random import Random
 from bcir.asn1 import cgen_ecn_codec as cgen
 from bcir.asn1.cgen_ecn_codec import NotGenerated, Shapes
 from bcir.asn1.codec import NULL
+from bcir.asn1.ecn_builtin import PerChoice, PerList, PerParts
 from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_defined import MAX_BITS
 from bcir.asn1.ecn_plan import Planner
 from bcir.asn1.ecn_transforms import Step
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
-from bcir.asn1.schema import TEXT, as_octets
+from bcir.asn1 import per
+from bcir.asn1.schema import (
+    TEXT,
+    Choice,
+    Contained,
+    Sequence,
+    SequenceOf,
+    Set,
+    SetOf,
+    as_octets,
+    holds_default,
+    resolve,
+)
 from bcir.asn1.tlv import Asn1Error
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_types
@@ -103,10 +119,17 @@ def _hold(
 
 
 def _asked(
-    i: int, pair: _Pair, values, r: Random | None = None, times: int = 0, marks: bool = False
+    i: int,
+    pair: _Pair,
+    values,
+    r: Random | None = None,
+    times: int = 0,
+    marks: bool = False,
+    sent=lambda value: value,
 ) -> list[Question]:
     """Each value, and its encoding to read and to write again, and `times` encodings near it. With `marks` the values
-    have nothing that an encoder sets, and what a decoder marks is just that."""
+    have nothing that an encoder sets, and what a decoder marks is just that: what nobody gave, and what `sent` says
+    that an encoder leaves out of what it is given."""
     out = []
     for value in values:
         try:
@@ -120,7 +143,7 @@ def _asked(
         verdict, back = told(pair.oracle, "d", said)
         if marks and verdict == "OK" and back[1] == len(said):  # and none of the zeros behind it
             shape = pair.shape
-            text = marked(shape.tree(value), shape.tree(back[0]), shape)
+            text = marked(shape.tree(sent(value)), shape.tree(back[0]), shape)
             out.append(Question(i, "d", said, text))
         out += _read(i, said, r, times)
     return out
@@ -189,7 +212,7 @@ def _own(name: str) -> tuple[list[_Pair], list[Question]]:
     """What a table of `cgen_ecn_codec_rows` asks: its values, their encodings and some near them, the bits that it has,
     and of the encodings of up to nine bits, as many bits as one of its values has, all or some."""
     pairs, questions, r = [], [], Random(11)
-    for i, row in enumerate(own_rows.TABLES[name]):
+    for i, row in enumerate(own_rows.EVERY[name]):
         pair = _Pair(row.what, specification(row.text, row.types, row.extensions))
         assert _missing(pair) is None, (row.what, _missing(pair))
         asked = _asked(i, pair, row.values, r, 9 if _THOROUGH else 2)
@@ -218,8 +241,38 @@ def _hold_own(name: str) -> None:
     assert min(counts[way, said] for way in "edag" for said in ("OK", "REFUSED")) > 4, counts
 
 
+def _hold_under(by: str) -> None:
+    """Each row that names PER-BASIC-UNALIGNED, by another set of PER."""
+    if _CC is None:
+        return
+    counts: Counter = Counter()
+    for name in own_rows.UNDER[by]:
+        counts += _hold(*_own(name), *_watched())
+    assert min(counts[way, said] for way in "edag" for said in ("OK", "REFUSED")) > 400, counts
+
+
 def test_what_per_writes_itself_by_compiled_tables():
     _hold_own("by PER")
+
+
+def test_what_the_aligned_variant_aligns_by_compiled_tables():
+    _hold_own("aligned")
+
+
+def test_what_canonical_per_leaves_no_choice_of_by_compiled_tables():
+    _hold_own("canonical")
+
+
+def test_each_row_by_per_basic_aligned():
+    _hold_under("PER-BASIC-ALIGNED")
+
+
+def test_each_row_by_per_canonical_aligned():
+    _hold_under("PER-CANONICAL-ALIGNED")
+
+
+def test_each_row_by_per_canonical_unaligned():
+    _hold_under("PER-CANONICAL-UNALIGNED")
 
 
 def test_transforms_by_compiled_tables():
@@ -274,8 +327,6 @@ _NO_TABLES = {
     "BCIR writes no tables for BER, DER and CER (X.692 18.2)",
     "BCIR writes no tables for the options of an encoder (X.692 17.7)",
     "BCIR writes no tables for an order that is random (X.692 22.10.4)",
-    "BCIR writes no tables for PER-BASIC-ALIGNED (X.692 18.2)",
-    "BCIR writes no tables for PER-CANONICAL-UNALIGNED (X.692 18.2)",
     "BCIR writes no tables for a structure that has an extension marker (X.691 19.1)",
     "BCIR writes no tables for a choice that has an extension marker (X.691 23.5)",
     "BCIR writes no tables for an enumeration that has an extension marker (X.691 14.3)",
@@ -518,24 +569,69 @@ def test_deeper_ones_and_damaged_bits_of_theirs_under_sanitizers():
 # --- random types ----------------------------------------------------------------------------------------------------
 
 
-def _typed(seed: int):
-    """The specifications that have a random type encoded: as one, part by part, and mapped onto a structure that is
-    written like it; and some values of the type."""
+def _as_sent(kind, value, canonical: bool):
+    """A value without the components that PER leaves out at their DEFAULT, which a decoder marks: each of them by
+    CANONICAL-PER, and those of a simple type by BASIC-PER (X.691 19.5)."""
+    kind = resolve(kind)
+    if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
+        out = {}
+        for part in kind.components:
+            if part.name not in value:
+                continue
+            left_out = part.has_default and (canonical or not per._is_composite(part.type))
+            if not (left_out and holds_default(part, value[part.name], TEXT)):
+                out[part.name] = _as_sent(part.type, value[part.name], canonical)
+        return out
+    if isinstance(kind, (SequenceOf, SetOf)) and isinstance(value, list):
+        return [_as_sent(kind.element, one, canonical) for one in value]
+    if isinstance(kind, Choice) and isinstance(value, tuple):
+        inner = next(one.type for one in kind.alternatives if one.name == value[0])
+        return value[0], _as_sent(inner, value[1], canonical)
+    return value
+
+
+def _typed(seed: int, by: str = _PER, defaults: bool = False):
+    """The specifications that have a random type encoded by a set of PER: as one, part by part, and mapped onto a
+    structure that is written like it; some values of the type; and the type. What the oracle does not plan has no
+    tables either, and the same words say so."""
     r = Random(seed)
-    types = asn1_x692_types.drawn(r)
+    types = asn1_x692_types.drawn(r, defaults)
     kind = _harbour(types).module.types["Load"]
     values = []
     for length, items in ((4, 2), (30, 3), (200, 5), (20, 1)):
         budget = Budget(length=length, bits=9 * length, depth=4, items=items)
         value = random_value(kind, r, budget=budget, octets=None)
         values.append(as_octets(kind, value, TEXT))
-    texts = [f"Dock #ENCODINGS ::= {_PER}", sets._parted(_PER)]
+    texts = [f"Dock #ENCODINGS ::= {by}", sets._parted(by)]
     mapped = sets._mapped_alike(_harbour(types), "Load", set())
-    for own in (_PER, f"{{ flag }} COMPLETED BY {_PER}") if mapped else ():
-        more = f"In #ENCODINGS ::= {own} Dock #ENCODINGS ::= {{ mapped }} COMPLETED BY {_PER}"
+    for own in (by, f"{{ flag }} COMPLETED BY {by}") if mapped else ():
+        more = f"In #ENCODINGS ::= {own} Dock #ENCODINGS ::= {{ mapped }} COMPLETED BY {by}"
         texts.append(f"{mapped} {sets._SAME} {more}")
-    pairs = [_Pair(f"seed {seed}: {text} {types}", specification(text, types)) for text in texts]
-    return r, pairs, values
+    pairs = []
+    for objects in texts:
+        spec = specification(objects, types)
+        said = _unplanned(spec)
+        if said is None:
+            pairs.append(_Pair(f"seed {seed}: {objects} {types}", spec))
+        else:
+            assert "CANONICAL" in by and "elements of a #SET-OF" in said, (seed, objects, said)
+    return r, pairs, values, kind
+
+
+def _unplanned(spec, structure: str = "#Load") -> str | None:
+    """What the oracle says of a specification that it does not plan, which is what is said of its tables; None of one
+    that it plans."""
+    asked = spec.structure("Yard", structure), spec.set("Yard", "Dock")
+    try:
+        Planner(spec).codec(*asked)
+    except Asn1Error as refusal:
+        try:
+            cgen.plan(spec, *asked)
+        except Asn1Error as mine:
+            assert str(mine) == str(refusal), (str(mine), str(refusal))
+            return str(refusal)
+        raise AssertionError(f"tables are planned for what the oracle refuses: {refusal}") from None
+    return None
 
 
 def _harbour(types: str):
@@ -547,7 +643,7 @@ def test_random_types_by_compiled_tables():
         return
     pairs, questions = [], []
     for seed in _some(30, 500):
-        r, some, values = _typed(seed)
+        r, some, values, _ = _typed(seed)
         for pair in some:
             assert _missing(pair) is None, (pair.name, _missing(pair))
             asked = _asked(len(pairs), pair, values, r, 5, marks=True)
@@ -555,6 +651,116 @@ def test_random_types_by_compiled_tables():
             pairs.append(pair)
     counts = _hold(pairs, questions, damaged=True)
     assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 150, counts
+
+
+def test_random_types_by_each_set_of_per():
+    """The other three sets, and each of the four with components that have a DEFAULT."""
+    if _CC is None:
+        return
+    for by, defaults in (
+        *((by, False) for by in own_rows.OTHERS),
+        *((by, True) for by in (_PER, *own_rows.OTHERS)),
+    ):
+        pairs, questions = [], []
+        for seed in _some(16, 300, 100):
+            r, some, values, kind = _typed(seed, by, defaults)
+            for pair in some:
+                assert _missing(pair) is None, (pair.name, _missing(pair))
+                sent = functools.partial(_as_sent, kind, canonical="CANONICAL" in by)
+                asked = _asked(len(pairs), pair, values, r, 5, marks=True, sent=sent)
+                questions += [one._replace(scratch=1 << 22) for one in asked]
+                pairs.append(pair)
+        counts = _hold(pairs, questions, damaged=True)
+        assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 100, (by, counts)
+
+
+def test_a_set_in_order_is_told_in_the_order_of_its_elements_encodings():
+    """What a decoder marks in the elements of a set it says of them as they were read, whatever order they were given
+    in: of a set, of one that the elements of a list stand for, and of one that a string contains."""
+    if _CC is None:
+        return
+    pair = "Pair ::= SEQUENCE { x INTEGER (0..3) DEFAULT 1, y INTEGER (0..7) }"
+    some = [{"y": 5}, {"x": 2, "y": 0}, {"y": 1}, {"x": 0, "y": 7}, {"y": 0}]
+    pairs, questions, r = [], [], Random(5)
+    for by in own_rows.OTHERS[1:]:
+        mapped = dock(
+            "load #Load ::= { USE #Other MAPPING FIELDS WITH In } #Other ::= #SET-OF { #SEQUENCE { v #Pair } } "
+            f"In #ENCODINGS ::= {by}",
+            "load",
+            f" COMPLETED BY {by}",
+        )
+        for objects, types, values in (
+            (f"Dock #ENCODINGS ::= {by}", f"Load ::= SET OF Pair {pair}", (some, some[::-1])),
+            (mapped, f"Load ::= SET OF v Pair {pair}", (some, some[::-1])),
+            (
+                f"Dock #ENCODINGS ::= {by}",
+                f"Load ::= OCTET STRING (CONTAINING SET OF Pair) {pair}",
+                (Contained(some), Contained(some[::-1])),
+            ),
+        ):
+            made = _Pair(f"{by}: {types}", specification(objects, types))
+            assert _missing(made) is None, (made.name, _missing(made))
+            questions += _asked(len(pairs), made, values, r, 3, marks=True)
+            pairs.append(made)
+    counts = _hold(pairs, questions)
+    assert counts["d", "OK"] >= 2 * len(pairs), counts
+
+
+def test_a_set_in_order_where_another_object_has_its_elements_is_not_planned():
+    """X.691 22.1: the oracle has no encoding for it, and says so of the tables' plan as of its own."""
+    for said, objects, types in own_rows.UNORDERED:
+        refusal = _unplanned(specification(objects, types))
+        assert refusal is not None and said in refusal, (objects, types, refusal)
+
+
+def _constructors(op, found: dict) -> dict:
+    """The constructors of PER in a plan, by their names."""
+    waiting, seen = [op], set()
+    for one in waiting:
+        if id(one) in seen:
+            continue
+        seen.add(id(one))
+        if isinstance(one, (PerParts, PerChoice, PerList)):
+            found.setdefault(one.name, []).append(one)
+        waiting += cgen._parts_of(one)
+        waiting += [inner for inner in (getattr(one, "opened", None),) if inner is not None]
+    return found
+
+
+_S = "Load ::= SEQUENCE { s S, v Item } S ::= SEQUENCE { d INTEGER (0..3) DEFAULT 2, n INTEGER (0..7) } Item ::= INTEGER (0..MAX)"
+
+
+def _as_one(by: str) -> tuple:
+    """(the objects, the types, whether each structure is one operation of the oracle): a type that PER has as one, one
+    with a part that an object encodes, in itself or in what is around it, and one that a reference leads beneath."""
+    used = own_rows._NUMBER.replace("USING r", own_rows._USED)
+    beneath = (
+        f"item {{< REFERENCE:r >}} #Item ::= {{ {used} }} load #Load ::= {{ ENCODE STRUCTURE {{ v item {{< s.n >}} }} "
+        f"WITH {by} }}"
+    )
+    return (
+        (f"Dock #ENCODINGS ::= {by}", _S, {"#Load": True, "#Load.s": True}),
+        (sets._parted(by), _S.replace("n INTEGER (0..7)", "n INTEGER (0..7), f BOOLEAN"), {"#Load": False, "#Load.s": False}),
+        (sets._parted(by), _S.replace("v Item", "v Item, f BOOLEAN"), {"#Load": False, "#Load.s": True}),
+        (dock(beneath, "load", f" COMPLETED BY {by}"), _S, {"#Load": False, "#Load.s": False}),
+    )  # fmt: skip
+
+
+def test_a_constructor_is_as_one_where_the_oracle_has_one_operation_for_it():
+    """What CANONICAL-PER says of a DEFAULT when all components are read, and not at once, goes by that (X.691 19.5)."""
+    for by in (_PER, *own_rows.OTHERS):
+        for objects, types, wanted in _as_one(by):
+            pair = _Pair(objects, specification(objects, types))
+            mine = _constructors(pair.tables.whole.op, {})
+            theirs = _constructors(pair.oracle.whole.op, {})
+            got = {name: all(one.as_one for one in ops) for name, ops in mine.items()}
+            assert got == wanted, (objects, got)
+            assert {name for name, one in got.items() if not one} == set(theirs), (objects, theirs)
+            made = cgen.generate({"c": pair.tables}, prefix="t_").source
+            ones = sum(wanted.values()) if "CANONICAL" in by else 0
+            others = len(wanted) - sum(wanted.values()) if "CANONICAL" in by else 0
+            found = [made.count(f".canonical = BCIR_ECN_{w}") for w in ("AT_THE_END", "AT_ONCE")]
+            assert found == [ones, others], (objects, found)
 
 
 # --- what is the runtime's own ---------------------------------------------------------------------------------------
@@ -565,9 +771,9 @@ def _few() -> tuple[list, list]:
     pairs, questions = _drawn(_some(12, 60, 7000), 3, values=1, times=1)
     rows = [(pair, _values_and_bits(row)[0][:2]) for row, pair in _rows()[0]]
     some = rows[:: 3 if _THOROUGH else 12]
-    for name, table in own_rows.TABLES.items():
+    for name, table in own_rows.EVERY.items():
         rows = [(pair, row.values[:2]) for row, pair in zip(table, _own(name)[0])]
-        some += rows[:: 1 if _THOROUGH else 6]
+        some += rows[:: 1 if _THOROUGH else 6 if name in own_rows.TABLES else 24]
     for pair, values in some:
         questions += _asked(len(pairs), pair, values, Random(2), 1)
         pairs.append(pair)
@@ -643,22 +849,24 @@ _WITHIN = (
 
 
 def test_a_message_goes_as_deep_as_the_oracle_lets_it():
-    """64 levels within one another are taken and written, and 65 are not, however the type is encoded."""
+    """64 levels within one another are taken and written, and 65 are not, however the type is encoded: by each set of
+    PER, none of which has another bit for these types than the others."""
     if _CC is None:
         return
     pairs, questions = [], []
-    for types, around, value, more, last in _WITHIN:
-        for objects in (f"Dock #ENCODINGS ::= {_PER}", sets._parted(_PER)):
-            if "Two" in types and pairs[-1].name == types:
-                continue
-            deep = value
-            for level in range(1, 67):
-                deep = around(deep)
-                if level in (1, 33) or level > 62:
-                    questions.append(Question(len(pairs), "e", deep))
-                    questions += _read(len(pairs), more * level + last)
-            pairs.append(_Pair(types, specification(objects, types)))
-    counts = _hold(pairs, questions)
+    for by in (_PER, *own_rows.OTHERS):
+        for types, around, value, more, last in _WITHIN:
+            for objects in (f"Dock #ENCODINGS ::= {by}", sets._parted(by)):
+                if "Two" in types and pairs[-1].name == types:
+                    continue
+                deep = value
+                for level in range(1, 67):
+                    deep = around(deep)
+                    if level in (1, 33) or level > 62:
+                        questions.append(Question(len(pairs), "e", deep))
+                        questions += _read(len(pairs), more * level + last)
+                pairs.append(_Pair(types, specification(objects, types)))
+    counts = _hold(pairs, [one._replace(scratch=1 << 18) for one in questions])
     each = {"OK": 4 * len(pairs), "BOUND": 2 * len(pairs)}
     assert counts == {(way, said): many for way in "edag" for said, many in each.items()}, counts
 
@@ -667,23 +875,30 @@ def test_what_a_message_announces_costs_what_the_header_says():
     """Elements without bits are counted for the whole message, and stand in the scratch memory."""
     if _CC is None:
         return
-    types = "Load ::= SEQUENCE OF SEQUENCE OF NULL"
-    pair = _Pair(types, specification(f"Dock #ENCODINGS ::= {_PER}", types))
     block, end = "11000100", "00000000"  # 64K elements, and none
     said = (
         "00000010" + (block * 8 + end) * 2 + end
     )  # two lists of 2**19, with a third one behind them
-    rail = Rail([pair.tables], _CC, ("-O1",))
-    got = rail.ask(
-        [
-            Question(0, "d", said, scratch=1 << 27),
-            Question(
-                0, "d", said.replace("00000010", "00000011", 1)[:-8] + "00000001", scratch=1 << 27
-            ),
-            Question(0, "d", said, scratch=1 << 20),
-        ]
-    )
-    assert [one.status for one in got] == ["OK", "BOUND", "SCRATCH"], [one[:2] for one in got]
+    ask = [
+        Question(0, "d", said, scratch=1 << 27),
+        Question(
+            0, "d", said.replace("00000010", "00000011", 1)[:-8] + "00000001", scratch=1 << 27
+        ),
+        Question(0, "d", said, scratch=1 << 20),
+    ]
+    # A set in the order of its elements' encodings costs the same to read: none of them is kept to be compared.
+    for types, by in (
+        ("Load ::= SEQUENCE OF SEQUENCE OF NULL", _PER),
+        ("Load ::= SEQUENCE OF SEQUENCE OF NULL", "PER-BASIC-ALIGNED"),
+        ("Load ::= SET OF SET OF NULL", "PER-CANONICAL-ALIGNED"),
+        ("Load ::= SET OF SET OF NULL", "PER-CANONICAL-UNALIGNED"),
+    ):
+        pair = _Pair(types, specification(f"Dock #ENCODINGS ::= {by}", types))
+        got = Rail([pair.tables], _CC, ("-O1",)).ask(ask)
+        assert [one.status for one in got] == ["OK", "BOUND", "SCRATCH"], (
+            by,
+            [one[:2] for one in got],
+        )
     how = f"TRANSFORMS {{ {own_rows._NO_BITS} }} REPETITION-ENCODING {{ REPETITION-SPACE {own_rows._BY_NUMBER} }}"
     pair = _Pair(
         "characters without bits", specification(after("#CHARS", how, "#INT (0..2097151)"))
@@ -748,7 +963,7 @@ def test_the_fixtures_have_all_that_a_table_can_have():
     used = set(re.findall(r"\bBCIR_ECN_(\w+)", source))
     assert words - used == _NOT_IN_TABLES, (words - used) ^ _NOT_IN_TABLES
     pairs = [pair for _, pair in _rows()[0]] + [
-        one for name in own_rows.TABLES for one in _own(name)[0]
+        one for name in own_rows.EVERY for one in _own(name)[0]
     ]
     rows = {f"c{i}": pair.tables for i, pair in enumerate(pairs)}
     member = re.compile(r"\.(\w+) = ")
@@ -836,7 +1051,7 @@ def test_no_compiler_has_a_word_to_say_about_the_tables_or_the_runtime():
     if _CC is None:
         return
     rows = [pair.tables for _, pair in _rows()[0]]
-    rows += [pair.tables for name in own_rows.TABLES for pair in _own(name)[0]]
+    rows += [pair.tables for name in own_rows.EVERY for pair in _own(name)[0]]
     for compiler in _compilers():
         for standard in ("-std=c11", "-std=c2x")[: 2 if _THOROUGH else 1]:
             Rail(rows, compiler, (standard, "-O2", "-Wcast-qual", "-Wmissing-prototypes"))
