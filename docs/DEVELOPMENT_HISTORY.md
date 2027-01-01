@@ -289,6 +289,23 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-5: the analyzer's two findings in the codec's C, and a second gate that I had not run**
+  (`runtime/c/bcir_ecn_codec.c`).
+  - **What was wrong.** CI's static analysis was red on the head that has the packed encoding rules. `clang
+    --analyze` says that `put` may shift by 64, and clang 23 says as well that `utf8_octet` may shift by a count
+    below nought. Neither happens. The first count is what an octet has room for, eight at most; the second is
+    kept below a character's size by the one caller. Both are new with this work: the ALIGNED variant writes its
+    zeros through `put` 64 at a time, which gave the analyzer a number to go by, and the octets of UTF-8 are new.
+    On the changed C I had run the compilers with their warnings, the sanitizers, the fuzz target and the gate's
+    section, and not the analyzer, which is a gate of its own (`tools/c/analyze_hosted.sh`).
+  - **What is built.** `put` takes fewer bits than an octet has room for where fewer than eight are left. That is
+    what it did, written so that the bound is plain: it writes the same octets as before at every offset, for
+    every size up to 64 and for many numbers. `utf8_octet` tells the analyzer alone what its caller keeps, as
+    `bcir_tensor.c` does, so the machine code stays what was run.
+  - **Evidence.** The whole of `analyze_hosted.sh` passes on clang 18 and on clang 23, 37 units without a
+    diagnostic. The gate's section passes with gcc, clang 18 and clang 23, the harness under ASan and UBSan, and the
+    C subset's ratchet; the fuzz target found nothing in a bounded run.
+
 - **2027-01-01 — IF-1S: the gate of the C++ library names the entry that the earlier reading added, and the suite reads its list without a compiler**
   (`tools/cpp/check_solver.sh`, `runtime/cpp/fuzz_asn1_lower.cpp`; `test_build_manifest.py`; `cpp-facade.json`).
   - **What was wrong.** The corpus slice gave the C++ lowering a second entry, `bcir_asn1_census_read`, for a module

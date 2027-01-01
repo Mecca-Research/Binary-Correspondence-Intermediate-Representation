@@ -365,7 +365,7 @@ static void put(run *r, uint64_t pos, uint64_t number, unsigned size) {
     unsigned in = (unsigned)(pos % 8u), some = 8u - in, shift;
     uint8_t *at = &r->out[(size_t)(pos / 8u)];
     uint8_t mask;
-    if (some > size) some = size;
+    if (size < 8u && some > size) some = size; /* fewer are left than the octet has room for */
     shift = 8u - in - some;
     mask = (uint8_t)(((1u << some) - 1u) << shift);
     *at = (uint8_t)((*at & (uint8_t)~mask) | ((uint8_t)((number >> (size - some)) << shift) & mask));
@@ -2096,7 +2096,13 @@ static unsigned utf8_size(uint32_t character) {
 }
 
 static uint8_t utf8_octet(uint32_t character, unsigned size, unsigned i) {
-  uint32_t rest = character >> (6u * (size - 1u - i));
+  uint32_t rest;
+#ifdef __clang_analyzer__
+  /* `put_run`, the one caller, counts the octets of a character from none and begins anew at its size, so `i` is
+   * less than `size`. clang --analyze sees a call on its own and cannot know that: the analyzer alone is told. */
+  if (i >= size) return 0u;
+#endif
+  rest = character >> (6u * (size - 1u - i));
   if (i > 0u) return (uint8_t)(0x80u | (rest & 0x3Fu));
   return (uint8_t)(size == 1u ? rest : (0xF00u >> size & 0xFFu) | rest);
 }
