@@ -262,6 +262,13 @@ def test_every_unsupported_type_and_malformed_text_is_refused():
     X.parse("enum e { A = 1, B = 2 }; union u switch (e d) { case A: case B: void; };")
     chain = X.parse("typedef int t0; " + " ".join(f"typedef t{i} t{i + 1};" for i in range(2000)))
     assert X.decode(chain, X.Ref("t2000"), bytes.fromhex("ffffffff")) == -1
+    # and written from its far end; then walked whole in one go, as before anything of the schema has been resolved
+    far = X.parse(
+        " ".join(f"typedef t{i} t{i + 1};" for i in reversed(range(2000))) + " typedef int t0;"
+    )
+    assert X.decode(far, X.Ref("t2000"), bytes.fromhex("ffffffff")) == -1
+    far.ends.clear()
+    assert far.resolve(X.Ref("t2000")) == far.resolve(X.Ref("t0")) and len(far.ends) == 2001
 
 
 def test_a_float_is_a_binary32_value_exactly():

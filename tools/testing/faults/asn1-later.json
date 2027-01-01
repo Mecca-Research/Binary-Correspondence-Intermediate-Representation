@@ -438,7 +438,7 @@
   },
   {
    "label": "LV58 the bits of a string made of a value that has none",
-   "expects": "test_a_text_has_it_within_an_open_type_and_a_string_too",
+   "expects": "test_a_string_has_one_whose_type_is_told_outside_of_it",
    "path": "bcir/asn1/schema.py",
    "old": "    if kind.universal == Universal.OCTET_STRING or isinstance(made, Contained):\n",
    "new": "    if kind.universal == Universal.OCTET_STRING:\n"

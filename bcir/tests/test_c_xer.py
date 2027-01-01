@@ -249,6 +249,13 @@ def test_a_string_has_the_same_characters():
             return
         texts = [element.text[element.inner : element.close].encode() for element in contents]
         lines = [f"unescape {numeric} {_hex(text)}" for text in texts for numeric in (1, 0)]
+        # a numeric escape of each width that UTF-8 has, up to the last character: the cases' writers use few
+        wide = (0xE9, 0x7FF, 0x800, 0xFFFD, 0x10000, 0x1F600, 0x10FFFF)
+        lines += [
+            f"unescape 1 {_hex(escape.encode())}"
+            for code in wide
+            for escape in (f"&#x{code:X};", f"&#{code};")
+        ]
         answers = iter(_run(binary, lines))
     canonical = 0
     for element, text in zip(contents, texts):
@@ -258,6 +265,9 @@ def test_a_string_has_the_same_characters():
         assert next(answers) == (f"OK {_hex(value.encode())}" if own else "ERR 3"), (text, value)
         canonical += own
     assert canonical > 200 and len(contents) - canonical > 50, (canonical, len(contents))
+    for code in wide:
+        for _spelling in ("hexadecimal", "decimal"):
+            assert next(answers) == f"OK {_hex(chr(code).encode())}", hex(code)
 
 
 # --- the escaper -------------------------------------------------------------------------

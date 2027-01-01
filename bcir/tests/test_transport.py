@@ -457,6 +457,11 @@ def test_an_exchange_takes_the_final_responses_and_keeps_what_was_whole():
     assert len(error.responses) == 1 and bytes(stream.written).count(b"GET / ") == 2
 
 
+def _written(stream, data: bytes, reading, times: int) -> None:
+    for _ in range(times):
+        stream.write(data, reading)
+
+
 def _buffers(sock, size: int = 1 << 16) -> None:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, size)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, size)
@@ -486,12 +491,15 @@ def test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile():
     thread.join(10)
     stream.close(), b.close()
     assert taken[0] == size and time.monotonic() - began > 0.5
-    # a peer that takes nothing is one that stalls, with a reader as without
+    # a peer that takes nothing is one that stalls, with a reader as without. A transport may take a first write
+    # whole, however large it is and whatever its buffer (Windows' does): then it is the next one that waits
     for reading in (None, lambda data: None):
         a, b = socket.socketpair()
         _buffers(a), _buffers(b)
         stream = transport.Stream(a, 0.2)
-        stalled = _raised(transport.Timeout, functools.partial(stream.write, bytes(size), reading))
+        stalled = _raised(
+            transport.Timeout, functools.partial(_written, stream, bytes(size), reading, 4)
+        )
         assert "took" in str(stalled)
         stream.close(), b.close()
     # each side writes a megabyte before it reads any
