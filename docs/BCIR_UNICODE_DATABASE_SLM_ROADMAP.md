@@ -204,7 +204,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Tibetan + AIS-5 | complete | [211 records](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_LANGREF.md#1421-uc-9-tibetan), [native streaming text](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_TIBETAN.md), 23 scalar controls and B1 corpus replay. |
 | UC-9 Hangul storage | complete | [18,291 records in five bounded tables](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_LANGREF.md#1422-uc-9-hangul-storage). Check all four row boundaries and preserve six single-table and seventeen two-page DER generations byte for byte. |
 | UC-9 Hangul | complete | [11,172 modern syllables and 451 Jamo](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_LANGREF.md#1423-uc-9-hangul), [nine fits, retrieval and AIS-1 through AIS-5](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_HANGUL.md) across 24 profiles. |
-| System optimization trials | next | Profile end-to-end runs, test host dispatch and portable fallbacks and measure fused kernels and peephole changes before Han. |
+| Portable Unicode pass | implemented | [Direct scalar IDs and bounded journal reuse](../database/README.md#portable-unicode-execution). Compare all 24 profiles against independent ranked-byte and fresh journal paths. |
+| System optimization trials | in progress | Freeze the portable accuracy and performance baseline before language evaluation and any kernel or host dispatch work. |
 | UC-10 | queued | Repeat exact fusion on real Han radical and stroke spaces. Benchmark approximation against exact search before any adoption. |
 | UC-11 | queued | Reconcile the full Unicode 17 release and conformance counts. |
 | Online synchronization | queued | Qualify the web provider, refresh budgets, offline fallback and reproducible citations across page changes. |
@@ -227,12 +228,11 @@ Unicode optimization and kernel trials are complete, start the
 [LLVM-based coding curriculum](BCIR_CODING_ROADMAP.md) as separate
 experiments. These plans preserve the UC-10 and UC-11 gates above.
 
-**Next build — system optimization trials.** First capture a reproducible
+**System optimization trials.** First capture a reproducible
 end-to-end baseline before tuning kernels or changing dispatch. Use the
 [five-table Hangul study and its 23 controls](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_HANGUL.md),
 the frozen reader and the original training splits. Rebind each generation,
 projection and scalar profile. Compare
-Compare
 rankings including ties, raw proposals, releases, abstentions, exact
 source spans, changed revisions and access denials. Check plan and row
 parity before pricing any performance change. Use the Malayalam and Sinhala

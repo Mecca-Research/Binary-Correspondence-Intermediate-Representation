@@ -20,6 +20,8 @@ SCHEMA = "bcir-training/sources/v1"
 KINDS = ("file", "download", "link", "enterprise", "model", "system")
 PURPOSES = ("retrieve", "train")
 MAX_LOG_BYTES = 16 * 1024 * 1024
+# Bound retention independently of the maximum accepted publication size.
+MAX_REUSED_LOG_BYTES = 1024 * 1024
 MAX_CLOCK = (1 << 63) - 1
 
 
@@ -313,7 +315,9 @@ class Admission:
 class Registry:
     """A single trusted writer commits compare-and-swap batches under a separate root."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, reuse_snapshot=True):
+        self._reuse_snapshot = reuse_snapshot
+        self._snapshot = None
         self.root = Path(root) / "sources.v1"
         _require(not self.root.is_symlink(), "unexpected registry link")
 
@@ -326,13 +330,17 @@ class Registry:
         _require(len(raw) == 65 and raw.endswith(b"\n"), "invalid pointer")
         return _digest(raw[:-1].decode("ascii"))
 
-    def _load(self, head):
+    def _read(self, head):
         directory = self.root / _digest(head)
         path = directory / "events.json"
         _require(not directory.is_symlink() and not path.is_symlink(), "unexpected snapshot link")
         with path.open("rb") as stream:
             raw = stream.read(MAX_LOG_BYTES + 1)
         _require(_sha(raw) == head, "damaged snapshot")
+        return raw
+
+    @staticmethod
+    def _decode(raw):
         log = parse_json(raw)
         _fields(log, "schema events")
         events = log["events"]
@@ -347,6 +355,25 @@ class Registry:
         for event in events:
             state.apply(event)
         return events, state
+
+    def _load(self, head):
+        # Publication needs a private mutable copy. Explicit verification,
+        # metadata returned to callers and historical replay also stay fresh.
+        return self._decode(self._read(head))
+
+    def _admission_state(self, head):
+        """Reuse only the derivation of one verified journal, never its decisions."""
+        raw = self._read(head)
+        if not self._reuse_snapshot or len(raw) > MAX_REUSED_LOG_BYTES:
+            self._snapshot = None
+            return self._decode(raw)[1]
+        # Keep the key and value together even if another reader publishes
+        # a different entry. No writer or caller receives this state.
+        cached = self._snapshot
+        if cached is None or cached[0] != head:
+            cached = (head, self._decode(raw)[1])
+            self._snapshot = cached
+        return cached[1]
 
     def verify(self, generation=None):
         head = self.current() if generation is None else generation
@@ -447,7 +474,7 @@ class Registry:
 
     def _scope(self, catalog, terms, *, org, user, purpose, at):
         head = self.current()
-        _, state = self._load(head)
+        state = self._admission_state(head)
         _context(state, org, user, purpose, at)
         manifest = _sha(_encode(catalog.manifest))
         permitted = {}

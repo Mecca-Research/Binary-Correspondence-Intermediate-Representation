@@ -138,3 +138,25 @@ The local packaging, transport and drift contracts run with
 The embedding provider accepts lexical hashing and the supported
 sentence-transformers IDs. The learned provider in the [original experiment](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/LEARNED_EMBEDDING_GATE.md)
 remains unregistrable. <!-- claim: learned-provider-unregistrable -->
+
+## Portable Unicode execution
+
+For a scalar-only vocabulary the canonical UTF-8 inventory gives exactly one
+ID per normalized character. The record interface binds that table once,
+decodes strictly and applies pinned NFC and line-ending normalization once.
+It still checks membership and reconstructs the bytes from the emitted IDs.
+Use `encode_reference(raw)` for an independent byte-merge comparison.
+Vocabularies with additional learned merges use that ranked path by default.
+
+For repeated admissions a source registry can reuse one derived journal
+state per instance for logs up to 1 MiB. Every read opens and hashes the
+current journal. Every admission still resolves the caller, policy, time,
+catalog, terms and row mask. Fetch rechecks the materialized rows. No
+decision, row bytes or access grant is cached by this optimization. Writers,
+explicit verification and historical replay decode a separate state.
+Use `Registry(root, reuse_snapshot=False)` for the full-replay baseline
+or to avoid retaining state. Larger logs take that path automatically.
+
+The [system trials](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#4-model-selection-and-the-next-handoff)
+compare these two changes independently. They leave dispatch, proof formats
+and the trained reader unchanged.
