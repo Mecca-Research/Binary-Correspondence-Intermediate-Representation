@@ -253,6 +253,12 @@ STEPS = (
         "BITS-TO-COMPOSITE-BITS UNIT nibble", "BITS-TO-BITS SOURCE-LIST { '0001'B, '0010'B } RESULT-LIST { '1000'B, '0100'B }",
         "COMPOSITE-BITS-TO-BITS"), (BitString(b"\x12", 0), BitString(b"\x21", 0), BitString(b"\x10", 1), BitString(b"\x10", 2)))
       for size in ("8", "6..8")),
+    *(_mapped(f"{what} by characters of other bits than they have", kind, "#CHARS", _by_steps(
+        first, f"BITS-TO-CHAR AS mapped BITS-LIST {{ {codes} }} CHAR-LIST {{ \"0\", \"1\", \"9\", \" \" }}", "COMPOSITE-CHAR-TO-CHARS"), values, _SIXES, encoded="six")
+      for what, kind, first, codes, values in (
+          ("bits", "BIT STRING (SIZE (4))", "BITS-TO-COMPOSITE-BITS UNIT 2", "'00'B, '01'B, '1'B, '111'B", (bits("0001"), bits("0100"), bits("1111"))),
+          ("octets", "OCTET STRING (SIZE (2))", "OCTETS-TO-COMPOSITE-BITS", "'00'H, '1B'H, '1111'B, '000011110000'B",
+           (b"\0\x1b", b"\x1b\0", b"\x0f\x0f")))),
     _mapped("bits by patterns", "BIT STRING (SIZE (3))", "#BITS (SIZE (6))", _by_steps(
         "BITS-TO-COMPOSITE-BITS", "BIT-TO-BITS ZERO-PATTERN bits:'01'B ONE-PATTERN bits:'10'B", "COMPOSITE-BITS-TO-BITS"),
         (BitString(bytes([i << 5]), 5) for i in range(8))),

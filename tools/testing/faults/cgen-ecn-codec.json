@@ -1372,6 +1372,13 @@
    "path": "runtime/c/bcir_ecn_codec.c",
    "old": "    is = !is_repeated(&m->run, at + before, at + before + size, &other->bits);\n",
    "new": "    is = !is_repeated(&m->run, at, at + size, &other->bits);\n"
+  },
+  {
+   "label": "CX-193 bits that are no octet taken for one, where transforms make octets of them (24.16)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size != 8u)\n",
+   "new": "    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size > 8u)\n"
   }
  ]
 }

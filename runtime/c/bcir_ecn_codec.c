@@ -2471,6 +2471,8 @@ static int mapped_back(machine *m, const op_t *op, value_t *value) {
     break;
   case BCIR_ECN_M_TRANSFORMS:
     if (!gathered(m, value, op->name) || !chain_back(m, p->chain, &m->one, op->name)) return 0;
+    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size != 8u)
+      return refuse(m, op->name, "what its elements stand for are no octets (X.692 24.16)");
     if (!scattered(m, p->limits.form, value)) return 0;
     break;
   case BCIR_ECN_M_SAME:
