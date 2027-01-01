@@ -196,3 +196,14 @@ Operation estimates are uncalibrated. Record setup, warm latency,
 throughput, plan disagreement and working set before attempting a native
 lowering. The companion study is in Modular AI under
 `BCIR Model Training/Unicode Language Processing/bcir-semantic-generalization`.
+
+## Intel Phase 1
+
+Keep the pre-fusion manifests and checkpoints frozen. The
+[opt-in driver](../database/tools/intel_driver/README.md) compares allowed
+two-worker placements and supports exact tiled Q15 execution. Use the
+same 24 profiles, late source invalidations, scores and canonical lookup
+proofs when comparing the execution plans. Measure full training separately
+on the original L1 shards. Require repeated placements and check serialized
+weight identity before considering any default change. Do not promote
+a quantized shortlist or an approximate activation based on a microbenchmark.

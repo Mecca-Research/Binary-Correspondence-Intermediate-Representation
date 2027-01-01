@@ -162,3 +162,10 @@ or to avoid retaining state. Larger logs take that path automatically.
 The [system trials](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#4-model-selection-and-the-next-handoff)
 compare these two changes independently. They leave dispatch, proof formats
 and the trained reader unchanged.
+
+## Intel Phase 1
+
+[Placement and exact scans](tools/intel_driver/README.md) are optional.
+The default reader and training pool are unchanged. The calibration
+hooks take trusted development samples only. No task needs to download
+weights to build or test the native code.
