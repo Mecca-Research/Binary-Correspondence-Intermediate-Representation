@@ -35,6 +35,7 @@
   "bcir.tests.test_cgen_ecn_frame:test_what_the_header_refuses_the_program_refuses",
   "bcir.tests.test_cgen_ecn_frame:test_what_stands_behind_the_header_is_not_read_as_part_of_it",
   "bcir.tests.test_cgen_ecn_frame:test_the_program_passes_over_the_bits_that_carry_nothing",
+  "bcir.tests.test_cgen_ecn_frame:test_the_scratch_memory_that_is_told_is_enough_for_every_value",
   "bcir.tests.test_asn1_ecn_user:test_a_range_is_the_upper_bound_less_the_lower_one"
  ],
  "faults": [
@@ -219,6 +220,13 @@
    "path": "bcir/tests/test_cgen_ecn_frame.py",
    "old": "    spec = link(module_source(text))\n",
    "new": "    spec = link(module_source(text).replace(\"TRUE-PATTERN bits:'0'B\", \"TRUE-PATTERN bits:'1'B\").replace(\"FALSE-PATTERN bits:'1'B\", \"FALSE-PATTERN bits:'0'B\"))\n"
+  },
+  {
+   "label": "EL-27 the scratch memory told for a decoder without what is at work at once",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_for_every_value",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  total = and_more(at_once(codec, levels), and_more(n->read, times(n->read_each, size)));\n",
+   "new": "  total = and_more(n->read, times(n->read_each, size));\n"
   }
  ]
 }

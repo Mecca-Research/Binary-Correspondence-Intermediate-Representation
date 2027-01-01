@@ -20,7 +20,7 @@ from bcir.asn1 import cgen_ecn_codec as cgen
 from bcir.asn1 import module_source
 from bcir.asn1.ecn_plan import FRAME_HEADER, frame_header_codec
 from bcir.asn1.ecn_spec import link
-from bcir.tests.ecn_codec_rail import RUNTIME, Question, Rail, differences, told
+from bcir.tests.ecn_codec_rail import RUNTIME, TOLD, Question, Rail, differences, told
 from bcir.toolchain import host_c_compiler
 
 _CC = host_c_compiler() if os.path.exists(os.path.join(RUNTIME, "bcir_ecn_codec.c")) else None
@@ -121,3 +121,28 @@ def test_the_program_passes_over_the_bits_that_carry_nothing():
     assert {
         one.body for one in rail.ask(questions) if one.status == "OK" and len(one.body) == 4
     } == {"aa00"}
+
+
+def test_the_scratch_memory_that_is_told_is_enough_for_every_value():
+    """`bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` tell from the tables alone how much scratch memory a call
+    takes. With that much neither way says that the memory is too small, for any value of the header; the amount is
+    one for each way, since nothing of a value or a message is looked at; and with far less both ways say so."""
+    if _CC is None:
+        return
+    oracle = frame_header_codec()
+    asked = []
+    for value in _values():
+        asked.append(Question(0, "e", value, None, 2, TOLD))
+        asked.append(Question(0, "d", told(oracle, "e", value)[1], None, 2, TOLD))
+    rail = Rail([_tables()], _CC)
+    answers = rail.ask(asked)
+    assert all(one.status == "OK" for one in answers), [
+        one for one in answers if one.status != "OK"
+    ][:2]
+    amounts = {(question.way, answer.told) for question, answer in zip(asked, answers)}
+    assert len(amounts) == 2 and all(0 < amount < 1 << 16 for _, amount in amounts), amounts
+    few = [
+        Question(0, "e", _WORKED, None, 2, 1024),
+        Question(0, "d", "1010101000000000", None, 2, 1024),
+    ]
+    assert [one.status for one in rail.ask(few)] == ["SCRATCH", "SCRATCH"]
