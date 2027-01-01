@@ -574,10 +574,11 @@ def test_actual_parameters_have_bounds():
         named = "#Same {< #X >} ::= #X #Deep ::= " + "#Same {< " * deep + "#INT" + " >}" * deep
         _held_to(named, refused)
     for times, refused in ((10, None), (15, "a value of more than 10000 items")):
-        text = f"a{times} {{< INTEGER:n >}} #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE 8 }} }} "
+        size = "#CONDITIONAL-INT.&encoding-space-size"  # the governor of a value (C.1 a, 17.2.4)
+        text = f"a{times} {{< {size}:n >}} #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE 8 }} }} "
         for i in range(times):
             text += (
-                f"a{i} {{< INTEGER:n >}} #INT ::= {{ USE #INT MAPPING ORDERED VALUES WITH "
+                f"a{i} {{< {size}:n >}} #INT ::= {{ USE #INT MAPPING ORDERED VALUES WITH "
                 f"a{i + 1} {{< {{ n, n }} >}} }} "
             )
         _held_to(text + "a #INT ::= a0 {< 1 >}", refused)

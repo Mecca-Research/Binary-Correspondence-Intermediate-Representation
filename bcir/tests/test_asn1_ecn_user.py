@@ -16,6 +16,7 @@ should say so.
 
 from __future__ import annotations
 
+from bcir.asn1 import ecn_defined
 from bcir.asn1.ecn import CONCATENATION
 from bcir.asn1.ecn_user import (
     UNIT_BIT,
@@ -59,6 +60,7 @@ from bcir.asn1.ecn_user import (
     legacy_frame_workload,
     refuted_by,
 )
+from bcir.asn1.ecn_props import SizeBounds, SizeRangeCondition
 from bcir.asn1.tags import Asn1Error
 
 
@@ -758,6 +760,41 @@ def test_a_missing_bound_fails_a_comparison_rather_than_standing_in_as_an_infini
     assert not unbounded.satisfies(RangeCondition.TEST_LOWER_BOUND, Comparison.LESS_THAN, 0)
     assert not unbounded.satisfies(RangeCondition.TEST_LOWER_BOUND, Comparison.GREATER_THAN, 0)
     assert unbounded.satisfies(RangeCondition.UNBOUNDED_OR_NO_LOWER_BOUND)
+
+
+def test_a_range_is_the_upper_bound_less_the_lower_one():
+    """`test-range` compares the range of the bounds, and X.692 has arithmetic for that word in one place,
+    E.12: "The range (upper bound minus lower bound)". So (0..256) has a range of 256, one that holds a
+    single value has a range of nought, and sizes of 2 to 5 have one of 3. X.692's codec answers every
+    such test alike (`ecn_defined._holds`), for integers and for sizes."""
+    le, eq = Comparison.LESS_THAN_OR_EQUAL_TO, Comparison.EQUAL_TO
+    assert IntegerBounds(0, 256).satisfies(RangeCondition.TEST_RANGE, le, 256)
+    assert not IntegerBounds(0, 257).satisfies(RangeCondition.TEST_RANGE, le, 256)
+    assert IntegerBounds(-3, 9).satisfies(RangeCondition.TEST_RANGE, eq, 12)
+    assert IntegerBounds(7, 7).satisfies(RangeCondition.TEST_RANGE, eq, 0)
+    assert SizeBounds(2, 5).satisfies(SizeRangeCondition.TEST_RANGE, eq, 3)
+    assert SizeBounds(3, 3).satisfies(SizeRangeCondition.TEST_RANGE, eq, 0)
+    assert not SizeBounds(2, None).satisfies(SizeRangeCondition.TEST_RANGE, eq, 0)
+    asked = 0
+    for low, high in ((0, 9), (4, 9), (-3, 9), (0, 256), (7, 7), (2, 5)):
+        for comparison in Comparison:
+            for number in (high - low - 1, high - low, high - low + 1):
+                codec = ecn_defined._holds("test-range", comparison.value, number, low, high)
+                ours = IntegerBounds(low, high).satisfies(
+                    RangeCondition.TEST_RANGE, comparison, number
+                )
+                assert ours == codec, (low, high, comparison, number)
+                if low >= 0:
+                    sized = SizeBounds(low, high).satisfies(
+                        SizeRangeCondition.TEST_RANGE, comparison, number
+                    )
+                    assert sized == codec, (low, high, comparison, number)
+                asked += 1
+    assert asked == 6 * 6 * 3
+    narrow = ConditionalIntSpec(IntSpec(width=8), ((RangeCondition.TEST_RANGE, le, 255),))
+    wide = ConditionalIntSpec(IntSpec(width=16), ())
+    assert IntSelector((narrow, wide), IntegerBounds(0, 255)).select().width == 8
+    assert IntSelector((narrow, wide), IntegerBounds(0, 256)).select().width == 16
 
 
 def test_the_comparison_is_required_and_forbidden_by_the_same_clause():

@@ -27,7 +27,7 @@ Python's stack; and a value of a Python type the clause does not name for it is 
 give it a meaning.
 
 `bcir/tests/test_cgen_ecn.py` holds the generated encoders to `encode_with_user`, octet for octet and refusal for
-refusal, over every encoding the oracle's own ECN suite pins, `BCIR-FrameHeader.ecn` among them, and values varied
+refusal, over every encoding the oracle's own ECN suite pins, `BCIR-FrameHeader-before.ecn` among them, and values varied
 from each.
 """
 

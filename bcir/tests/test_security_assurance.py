@@ -4351,10 +4351,11 @@ def test_packaged_asn1_modules_are_read_from_the_package() -> None:
     wheel that ships the file — so the packaged runner had excluded the
     whole module for it."""
     from bcir.asn1 import ARTIFACT_BUNDLE_MODULE, STREAMPACK_MODULE, module_source
+    from bcir.asn1.ecn_plan import FRAME_HEADER
     from bcir.asn1.ecn_syntax import FRAME_HEADER_MODULE, frame_header_source
     from bcir.tests.run_all import _REPO_ONLY_MODULES
 
-    for name in (STREAMPACK_MODULE, ARTIFACT_BUNDLE_MODULE, FRAME_HEADER_MODULE):
+    for name in (STREAMPACK_MODULE, ARTIFACT_BUNDLE_MODULE, FRAME_HEADER_MODULE, FRAME_HEADER[0]):
         text = module_source(name)
         assert text.strip(), name
     # The ECN reader is the same predicate, not a second copy of it.

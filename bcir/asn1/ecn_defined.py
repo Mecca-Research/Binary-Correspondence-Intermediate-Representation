@@ -359,6 +359,21 @@ class _Setting:
     words: tuple[str, ...] = ()
 
 
+def enumerated(syntax: str, name: str) -> tuple[str, ...]:
+    """The words of which the setting `name` of a syntax takes one, in the order of their clause."""
+
+    def within(items) -> tuple[str, ...]:
+        for item in items:
+            if isinstance(item, _Setting) and item.name == name and item.words:
+                return item.words
+            found = within(item) if isinstance(item, tuple) else ()
+            if found:
+                return found
+        return ()
+
+    return within(_READ[syntax])
+
+
 def _compiled(text: str) -> tuple:
     """A syntax as words, settings, and a tuple for what stands in brackets."""
     stack: list[list] = [[]]
@@ -384,6 +399,12 @@ _READ_TRANSFORM = {name: _compiled(text) for name, text in _TRANSFORMS.items()}
 #: The settings that begin with an item of their own, by what that item is.
 _BEGINS = {"compare": "name", "compares": "{"}
 
+#: What a padding is (21.9.1), and the kinds of the values of a handle (21.16.1), in the order of their clauses.
+PADDINGS = ("zero", "one", "pattern", "encoder-option")
+HANDLE_VALUES = ("bits", "octets", "number", "tag", "range", "ranges")
+#: What a replacement is of (22.1.1.7): COMPONENT says what ALL COMPONENTS says (22.1.1.8).
+REPLACED = ("structure", "components", "optionals", "others")
+
 _COMPARE = {
     "equal-to": lambda a, b: a == b,
     "not-equal-to": lambda a, b: a != b,
@@ -405,6 +426,9 @@ _RANGES = {
     "semi-bounded-without-negatives": (True, False),
     "bounded-without-negatives": (True, True),
 }
+#: The comparisons (21.12.1), and the conditions on the bounds of an integer (21.11.1), in the order of their clauses.
+COMPARISONS = tuple(_COMPARE)
+RANGE_CONDITIONS = (*_RANGES, *_COMPARED)
 _COUNTS = {
     "no-ub-with-zero-lb": (True, False),
     "ub-with-zero-lb": (True, True),
@@ -583,6 +607,8 @@ class _Reader:
     def _values(self, c: Cursor) -> tuple[str, object]:
         """21.16, with what 22.9.1 says of it: the kind of the value, and its bits or its ranges."""
         kind, c = _named_value(c, "a set of a handle's values")
+        if kind not in HANDLE_VALUES:
+            raise c.fail(f"{kind!r} is no kind of a handle's values (X.692 21.16.1)")
         if kind == "bits":
             return kind, _bitstring(c)
         if kind == "octets":
@@ -594,10 +620,8 @@ class _Reader:
             ranges = ((_natural(c),) * 2,)
         elif kind == "range":
             ranges = (self._range(c),)
-        elif kind == "ranges":
-            ranges = self._list(c, self._range)
         else:
-            raise c.fail(f"{kind!r} is no kind of a handle's values (X.692 21.16.1)")
+            ranges = self._list(c, self._range)
         if overlap(ranges):
             raise c.fail("two ranges of a handle's values overlap (X.692 21.16.7)")
         return kind, ranges
@@ -628,7 +652,7 @@ class _Reader:
     @staticmethod
     def _padding(c: Cursor) -> str:
         name = c.need("name", what="a padding").text
-        if name not in ("zero", "one", "pattern", "encoder-option"):
+        if name not in PADDINGS:
             raise c.fail(f"{name!r} is no padding (X.692 21.9.1)")
         return name
 
@@ -983,7 +1007,7 @@ class _Reader:
     def swap(self, second: bool = False) -> Swap:
         """22.1.2: what a replacement names."""
         got, last = self.got, "2" if second else ""
-        words = [w for w in ("structure", "components", "optionals", "others") if w in got]
+        words = [w for w in REPLACED if w in got]
         if len(words) != 1 or ("component" in got and "all" in got):
             raise self.fail("REPLACE says one thing that it replaces before WITH (X.692 22.1.2.1)")
         what = "optionals" if second else words[0]

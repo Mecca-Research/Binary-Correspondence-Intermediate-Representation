@@ -433,7 +433,9 @@ def test_the_ecn_checker_refuses_the_extension_unless_it_is_enabled():
         assert "no extension defines it" in str(exc), exc
     else:
         raise AssertionError("an unknown #BCIR- class was read")
-    with open(os.path.join(_ROOT, "bcir", "asn1", "BCIR-FrameHeader.ecn"), encoding="utf-8") as f:
+    with open(
+        os.path.join(_ROOT, "bcir", "asn1", "BCIR-FrameHeader-before.ecn"), encoding="utf-8"
+    ) as f:
         pure = parse_module(f.read())
     assert b"bcir-extensions" not in pure.serialize()
 

@@ -457,8 +457,9 @@ rather than the type, `INT-TO-INT` and `INT-TO-BITS` transforms with an inverse 
 reads clause 20's defined syntax — the bracket-optional keyword grammar that clause 23's
 `WITH SYNTAX` statements spell out — from an `ENCODING-DEFINITIONS` module, resolving clause
 11's class assignments and §16.5's `ConcatenationStructure`, and
-[`BCIR-FrameHeader.ecn`](../bcir/asn1/BCIR-FrameHeader.ecn) is this section's own workload
-written in that notation. It produces `aa00` byte-for-byte against the Python-assembled
+[`BCIR-FrameHeader-before.ecn`](../bcir/asn1/BCIR-FrameHeader-before.ecn) is this section's own workload
+as that reader takes it (the module in X.692's own notation, which X.692's codec reads, is
+[`BCIR-FrameHeader.ecn`](../bcir/asn1/BCIR-FrameHeader.ecn)). It produces `aa00` byte-for-byte against the Python-assembled
 objects, which makes it a second opinion rather than a second spelling. No ECN representation
 has been added to MLIR.
 

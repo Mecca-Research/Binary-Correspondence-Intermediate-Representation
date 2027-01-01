@@ -2,7 +2,7 @@
 
 `bcir/asn1/cgen_ecn.py` writes one C function per encoding object a PDU's class reaches, over the runtime
 `runtime/c/bcir_ecn.c` (the oracle's `BitWriter`, value model, clause 24's transforms and the leaf encoders). The
-native port audit's N3 row asks for octet parity with `ecn_user` over the ECN corpus, `BCIR-FrameHeader.ecn` among it;
+native port audit's N3 row asks for octet parity with `ecn_user` over the ECN corpus, `BCIR-FrameHeader-before.ecn` among it;
 this is that gate, refusal for refusal as well as octet for octet:
 
 - **The ECN suite's own encodings.** Every `encode_with_user` call the oracle's ECN tests make (they pin the octets
@@ -503,7 +503,7 @@ def test_the_generated_encoders_are_the_oracles_over_the_ecn_suite():
 
 
 def test_the_frame_header_module_compiles_to_its_octets():
-    """`BCIR-FrameHeader.ecn`, the section 6 gate's workload: {version 5, urgent TRUE, payloadOctets 40} is 0xAA 0x00,
+    """`BCIR-FrameHeader-before.ecn`, the section 6 gate's workload: {version 5, urgent TRUE, payloadOctets 40} is 0xAA 0x00,
     the length scaled to 4-octet units and sent first, the flag active low, two reserved bits, #OUTER's padding."""
     if not _usable():
         return

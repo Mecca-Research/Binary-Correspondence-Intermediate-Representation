@@ -578,6 +578,7 @@ _MODULES = [
     "bcir.tests.test_asn1_ecn_encode",
     "bcir.tests.test_asn1_ecn_checksum",
     "bcir.tests.test_asn1_ecn_law_parity",
+    "bcir.tests.test_asn1_ecn_frame",
     "bcir.tests.test_asn1_jer",
     "bcir.tests.test_asn1_selection",
     "bcir.tests.test_asn1_jer_bounded",

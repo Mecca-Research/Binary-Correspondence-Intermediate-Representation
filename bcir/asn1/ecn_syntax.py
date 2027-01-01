@@ -3912,11 +3912,12 @@ def _read_structure(
 #: The gate's workload as an encoding definition module, shipped as source next to the ASN.1
 #: modules for the same reason those are: it is what a test compiles, not documentation about
 #: one. See `pyproject.toml`'s package-data note.
-FRAME_HEADER_MODULE = "BCIR-FrameHeader.ecn"
+#: The frame header as this rail reads it. `BCIR-FrameHeader.ecn` is X.692's notation, for the codec (`ecn_plan`).
+FRAME_HEADER_MODULE = "BCIR-FrameHeader-before.ecn"
 
 
 def frame_header_source() -> str:
-    """The text of `BCIR-FrameHeader.ecn`.
+    """The text of `BCIR-FrameHeader-before.ecn`.
 
     Read through `importlib.resources` rather than by path arithmetic so it works from an
     installed wheel, where `__file__` may sit inside a zip and `Path(__file__).parent` is not
@@ -3929,7 +3930,7 @@ def frame_header_source() -> str:
 
 
 def frame_header_module() -> EcnModule:
-    """`BCIR-FrameHeader.ecn`, parsed."""
+    """`BCIR-FrameHeader-before.ecn`, parsed."""
     return parse_module(frame_header_source())
 
 

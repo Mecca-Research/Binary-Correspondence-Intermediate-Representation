@@ -289,6 +289,49 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-5: R25 and the frame header on X.692's codec, and five readings settled against the text**
+  (`bcir/asn1/ecn_defined.py`, `ecn_spec.py`, `ecn_plan.py`, `ecn_props.py`, `BCIR-FrameHeader.ecn`;
+  `mlir/include/BCIR/BCIREcnOps.td`, `mlir/lib/passes/BCIRVerifyPass.cpp`, `mlir/test/passes/verify_ecn.mlir`;
+  `test_asn1_ecn_law_parity.py`, `test_asn1_ecn_frame.py`; `asn1-ecn-law.json`).
+  - **What it is.** The slice that #838 left open and named at the head of the interface roadmap. Law R25 and the
+    frame header stood on the ECN rail before X.692's codec, a rail that writes only; both stand on the codec now.
+  - **What was wrong.**
+    - *A range.* `test-range` compares the range of a class's bounds. X.692 says what a range is once, in E.12: the
+      upper bound minus the lower bound. The rail before the codec compared that and one more, so `(0..256)` was no
+      range of 256 or less. Repaired in `IntegerBounds.satisfies` and `SizeBounds.satisfies`.
+    - *A replacement.* The law refused every other property group beside any replacement, and its fixture asserted
+      that of a replacement of components. The clauses of 23 say it where the whole structure is replaced (23.1.2.2,
+      23.5.2.2, 23.12.2.3 and their kin; 23.3.2.2 and 23.7.2.5 of their one REPLACE, which is that one).
+    - *A reversal.* 22.12.2.3 lets BIT-REVERSAL be set where MULTIPLE OF is `repetitions`. The law had a number of
+      bits and no way to say `repetitions`, so it refused that.
+    - *A governor.* C.1's production lists a type alone among the governors of a dummy parameter. Its rules a) to
+      d) give a value the type of a class's field, and 17.2.4 says that this notation "shall be used". The codec
+      read `INTEGER` as a governor; the law and the older rail did not.
+    - *The frame header's text.* The older reader took a text that is not X.692's notation in four places: a
+      structure assigned to a name without `#`, a concatenation's object without ENCODING-SPACE (23.5.1), #OUTER's
+      padding without PADDING (25.1.1), and a pad of two bits without a pattern (23.12.2.2).
+  - **What is built.**
+    - *The law.* `REPLACE STRUCTURE` alone excludes the other groups. `space_unit_repetitions` says that MULTIPLE OF
+      is `repetitions`: a reversal over repetitions passes, one by halves is refused (22.12.2.2), and so is an object
+      that gives both a number of bits and `repetitions`. A `bcir.ecn.module` is declared to be one encoding object
+      set as it is applied, which is the scope of 9.5.2 and 18.1.7.
+    - *The codec.* A type alone governs no dummy parameter (C.1 a, 17.2.4). The values of clause 21 that the law
+      numbers have names in `ecn_defined` (`PADDINGS`, `HANDLE_VALUES`, `REPLACED`, `COMPARISONS`,
+      `RANGE_CONDITIONS`, and `enumerated` for the words of a syntax), which its own readers use.
+    - *The parity.* `test_asn1_ecn_law_parity` reads the enumerations out of the ODS and out of the codec, and has
+      for each rule of R25 the words of the law's diagnostic, the fixture that trips it, and a text in the notation
+      that the codec refuses for the same reason. Two rules have no such text, since the IR has a list where the
+      notation has one place or a set; the test says so and shows the nearest text being read. What the law lets
+      through now, the codec reads.
+    - *The frame header.* `BCIR-FrameHeader.ecn` is X.692's notation, with the set that is applied.
+      `ecn_plan.frame_header_codec` writes and reads it: each of the 256 values gives the octets that the layout
+      gives by hand, and comes back. The older reader keeps its own text as `BCIR-FrameHeader-before.ecn`, which
+      lists the four places; the older rail gives the same octets from it for every value.
+  - **Known and not fixed.** The rail before the codec is still in the tree, with `cgen_ecn.py` over
+    `runtime/c/bcir_ecn.c`. Nothing but its own tests stands on it, and it is not removed here: the owner decides.
+    A decoder of the header passes over its reserved bits and over what fills its last octet, as 23.12.4.2 and
+    25.3.4 say, so several octet strings are read as one value.
+
 - **2027-01-01 — IF-1S: ITU-T's and ETSI's modules in the corpus, and one form of an earlier edition read where it is named**
   (`bcir/frontends/asn1/parser.py`, `lower.py`, `corpus.py`, `spec.py`, `bcir/frontends/threegpp.py`,
   `tools/asn1/corpus.py`, `tools/asn1/cli.py`, `runtime/cpp/bcir_asn1_parse.hpp`, `bcir_asn1_lower.cpp`;

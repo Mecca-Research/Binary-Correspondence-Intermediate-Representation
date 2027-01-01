@@ -1,0 +1,205 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_ecn_law_parity:test_padding_values_match_the_clause_order_on_both_rails",
+  "bcir.tests.test_asn1_ecn_law_parity:test_reversal_values_match_the_enumerations_own_order_not_the_prose",
+  "bcir.tests.test_asn1_ecn_law_parity:test_the_two_determination_enums_are_separate_because_their_third_values_differ",
+  "bcir.tests.test_asn1_ecn_law_parity:test_range_condition_values_match_and_the_first_five_still_partition",
+  "bcir.tests.test_asn1_ecn_law_parity:test_a_range_is_the_upper_bound_less_the_lower_one",
+  "bcir.tests.test_asn1_ecn_law_parity:test_comparison_values_match_and_the_type_has_no_default",
+  "bcir.tests.test_asn1_ecn_law_parity:test_replace_has_four_actions_because_component_is_a_synonym",
+  "bcir.tests.test_asn1_ecn_law_parity:test_the_constructor_determinations_are_five_and_three_for_the_same_reason",
+  "bcir.tests.test_asn1_ecn_law_parity:test_component_order_is_one_enum_whose_third_value_two_clauses_disagree_about",
+  "bcir.tests.test_asn1_ecn_law_parity:test_the_handle_value_set_alternatives_match_the_choice_they_come_from",
+  "bcir.tests.test_asn1_ecn_law_parity:test_law_rail_declares_every_op_the_oracle_module_needs",
+  "bcir.tests.test_asn1_ecn_law_parity:test_no_ods_attribute_is_named_class",
+  "bcir.tests.test_asn1_ecn_law_parity:test_every_r25_law_has_a_fixture_that_trips_it",
+  "bcir.tests.test_asn1_ecn_law_parity:test_the_oracle_refuses_what_each_r25_law_refuses",
+  "bcir.tests.test_asn1_ecn_law_parity:test_what_r25_no_longer_refuses_the_oracle_reads",
+  "bcir.tests.test_asn1_ecn_law_parity:test_every_attribute_and_enum_the_fixture_uses_is_declared_in_the_ods",
+  "bcir.tests.test_asn1_ecn_law_parity:test_the_fixture_carries_the_positive_cases_too",
+  "bcir.tests.test_asn1_ecn_law_parity:test_the_laws_first_fixture_is_this_module",
+  "bcir.tests.test_asn1_ecn_law_parity:test_both_rails_agree_that_r25_is_vacuous_without_ecn_operations",
+  "bcir.tests.test_asn1_ecn_law_parity:test_r25_governs_dummies_the_way_annex_c_does_in_the_oracle",
+  "bcir.tests.test_asn1_ecn_frame:test_the_worked_value_is_aa_00",
+  "bcir.tests.test_asn1_ecn_frame:test_every_value_gives_the_octets_of_the_layout_and_comes_back",
+  "bcir.tests.test_asn1_ecn_frame:test_a_value_that_a_field_has_no_room_for_is_refused",
+  "bcir.tests.test_asn1_ecn_frame:test_a_decoder_passes_over_the_bits_that_carry_nothing",
+  "bcir.tests.test_asn1_ecn_frame:test_an_encoding_that_is_short_or_long_is_refused",
+  "bcir.tests.test_asn1_ecn_frame:test_the_rail_before_the_codec_writes_the_same_octets",
+  "bcir.tests.test_asn1_ecn_frame:test_the_text_is_x692s_notation_where_the_earlier_text_is_not",
+  "bcir.tests.test_asn1_ecn_frame:test_a_set_without_an_object_that_the_header_needs_is_refused",
+  "bcir.tests.test_asn1_ecn_user:test_a_range_is_the_upper_bound_less_the_lower_one"
+ ],
+ "faults": [
+  {
+   "label": "EL-1 the law's paddings in another order than the clause's",
+   "expects": "test_padding_values_match_the_clause_order_on_both_rails",
+   "path": "mlir/include/BCIR/BCIRAttrs.td",
+   "old": "  I32EnumAttrCase<\"One\", 1, \"one\">,\n  I32EnumAttrCase<\"Pattern\", 2, \"pattern\">,\n",
+   "new": "  I32EnumAttrCase<\"One\", 2, \"one\">,\n  I32EnumAttrCase<\"Pattern\", 1, \"pattern\">,\n"
+  },
+  {
+   "label": "EL-2 the codec's paddings in another order than the clause's",
+   "expects": "test_padding_values_match_the_clause_order_on_both_rails",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "PADDINGS = (\"zero\", \"one\", \"pattern\", \"encoder-option\")\n",
+   "new": "PADDINGS = (\"one\", \"zero\", \"pattern\", \"encoder-option\")\n"
+  },
+  {
+   "label": "EL-3 the kinds of a handle's values in another order",
+   "expects": "test_the_handle_value_set_alternatives_match_the_choice_they_come_from",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "HANDLE_VALUES = (\"bits\", \"octets\", \"number\", \"tag\", \"range\", \"ranges\")\n",
+   "new": "HANDLE_VALUES = (\"octets\", \"bits\", \"number\", \"tag\", \"range\", \"ranges\")\n"
+  },
+  {
+   "label": "EL-4 a kind of a handle's values that 21.16.1 does not have, read as ranges",
+   "expects": "test_the_handle_value_set_alternatives_match_the_choice_they_come_from",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        if kind not in HANDLE_VALUES:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "EL-5 what is replaced, in another order",
+   "expects": "test_replace_has_four_actions_because_component_is_a_synonym",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "REPLACED = (\"structure\", \"components\", \"optionals\", \"others\")\n",
+   "new": "REPLACED = (\"components\", \"structure\", \"optionals\", \"others\")\n"
+  },
+  {
+   "label": "EL-6 the conditions that compare before the five shapes",
+   "expects": "test_range_condition_values_match_and_the_first_five_still_partition",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "RANGE_CONDITIONS = (*_RANGES, *_COMPARED)\n",
+   "new": "RANGE_CONDITIONS = (*_COMPARED, *_RANGES)\n"
+  },
+  {
+   "label": "EL-7 the law's comparisons in another order",
+   "expects": "test_comparison_values_match_and_the_type_has_no_default",
+   "path": "mlir/include/BCIR/BCIRAttrs.td",
+   "old": "  I32EnumAttrCase<\"GreaterThan\", 2, \"greater_than\">,\n  I32EnumAttrCase<\"LessThan\", 3, \"less_than\">,\n",
+   "new": "  I32EnumAttrCase<\"GreaterThan\", 3, \"greater_than\">,\n  I32EnumAttrCase<\"LessThan\", 2, \"less_than\">,\n"
+  },
+  {
+   "label": "EL-8 the codec's range counts the values (E.12)",
+   "expects": "test_a_range_is_the_upper_bound_less_the_lower_one",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "            found = None if low is None or high is None else high - low\n",
+   "new": "            found = None if low is None or high is None else high - low + 1\n"
+  },
+  {
+   "label": "EL-9 the rail before the codec counts the values of an integer's range again (E.12)",
+   "expects": "test_a_range_is_the_upper_bound_less_the_lower_one",
+   "path": "bcir/asn1/ecn_props.py",
+   "old": "            return comparison.holds(self.high - self.low, comparator)\n",
+   "new": "            return comparison.holds(self.high - self.low + 1, comparator)\n"
+  },
+  {
+   "label": "EL-10 the rail before the codec counts the sizes of a range again (E.12)",
+   "expects": "test_a_range_is_the_upper_bound_less_the_lower_one",
+   "path": "bcir/asn1/ecn_props.py",
+   "old": "            return comparison.holds(self.high - self.low, comparator)  # E.12, as for an integer\n",
+   "new": "            return comparison.holds(self.high - self.low + 1, comparator)  # E.12, as for an integer\n"
+  },
+  {
+   "label": "EL-11 a type alone governs a value dummy on the codec (C.1 a, 17.2.4)",
+   "expects": "test_r25_governs_dummies_the_way_annex_c_does_in_the_oracle",
+   "path": "bcir/asn1/ecn_spec.py",
+   "old": "        if not isinstance(governor, tuple):\n            raise EcnError(\n",
+   "new": "        if not isinstance(governor, tuple):\n            return\n            raise EcnError(\n"
+  },
+  {
+   "label": "EL-12 the codec refuses a reversal over repetitions (22.12.2.3)",
+   "expects": "test_what_r25_no_longer_refuses_the_oracle_reads",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "        if unit == 1:\n",
+   "new": "        if unit <= 1:\n"
+  },
+  {
+   "label": "EL-13 the codec lets nothing else be set beside any replacement (23.5.2.2)",
+   "expects": "test_what_r25_no_longer_refuses_the_oracle_reads",
+   "path": "bcir/asn1/ecn_defined.py",
+   "old": "    if \"structure\" in r.got:\n",
+   "new": "    if \"replace\" in r.got:\n"
+  },
+  {
+   "label": "EL-14 the law's message of a reversal by halves over repetitions is gone",
+   "expects": "test_every_r25_law_has_a_fixture_that_trips_it",
+   "path": "mlir/lib/passes/BCIRVerifyPass.cpp",
+   "old": "              << \" over repetitions; X.692 22.12.2.2 needs MULTIPLE OF an even number of \"\n",
+   "new": "              << \" over its repetitions; X.692 22.12.2.2 needs MULTIPLE OF an even number of \"\n"
+  },
+  {
+   "label": "EL-15 the law cannot say that MULTIPLE OF is repetitions",
+   "expects": "test_what_r25_no_longer_refuses_the_oracle_reads",
+   "path": "mlir/include/BCIR/BCIREcnOps.td",
+   "old": "                       UnitAttr:$space_unit_repetitions,\n",
+   "new": ""
+  },
+  {
+   "label": "EL-16 the fixture has no reversal over repetitions that the law lets through",
+   "expects": "test_what_r25_no_longer_refuses_the_oracle_reads",
+   "path": "mlir/test/passes/verify_ecn.mlir",
+   "old": "bcir.ecn.module @ReversalOverRepetitions {\n",
+   "new": "bcir.ecn.module @ReversalOverRepetitionz {\n"
+  },
+  {
+   "label": "EL-17 the fixture has no replacement of components beside another group",
+   "expects": "test_what_r25_no_longer_refuses_the_oracle_reads",
+   "path": "mlir/test/passes/verify_ecn.mlir",
+   "old": "bcir.ecn.module @ReplaceComponentsAndMore {\n",
+   "new": "bcir.ecn.module @ReplaceComponentsAndMor {\n"
+  },
+  {
+   "label": "EL-18 the frame header's flag is active high",
+   "expects": "test_the_worked_value_is_aa_00",
+   "path": "bcir/asn1/BCIR-FrameHeader.ecn",
+   "old": "      TRUE-PATTERN bits:'0'B\n      FALSE-PATTERN bits:'1'B\n",
+   "new": "      TRUE-PATTERN bits:'1'B\n      FALSE-PATTERN bits:'0'B\n"
+  },
+  {
+   "label": "EL-19 the frame header's length in units of two octets",
+   "expects": "test_the_worked_value_is_aa_00",
+   "path": "bcir/asn1/BCIR-FrameHeader.ecn",
+   "old": "  octetsToUnits #TRANSFORM ::= { INT-TO-INT divide:4 }\n",
+   "new": "  octetsToUnits #TRANSFORM ::= { INT-TO-INT divide:2 }\n"
+  },
+  {
+   "label": "EL-20 the frame header's version before its length",
+   "expects": "test_the_worked_value_is_aa_00",
+   "path": "bcir/asn1/BCIR-FrameHeader.ecn",
+   "old": "      payloadOctets  #Scaled-length,\n      version        #Version,\n",
+   "new": "      version        #Version,\n      payloadOctets  #Scaled-length,\n"
+  },
+  {
+   "label": "EL-21 the frame header's reserved bits are ones",
+   "expects": "test_every_value_gives_the_octets_of_the_layout_and_comes_back",
+   "path": "bcir/asn1/BCIR-FrameHeader.ecn",
+   "old": "PAD-PATTERN bits:'0'B }\n",
+   "new": "PAD-PATTERN bits:'1'B }\n"
+  },
+  {
+   "label": "EL-22 the frame header's last octet is filled with ones",
+   "expects": "test_every_value_gives_the_octets_of_the_layout_and_comes_back",
+   "path": "bcir/asn1/BCIR-FrameHeader.ecn",
+   "old": "  pduOuter #OUTER ::= { PADDING MULTIPLE OF octet POST-PADDING zero }\n",
+   "new": "  pduOuter #OUTER ::= { PADDING MULTIPLE OF octet POST-PADDING one }\n"
+  },
+  {
+   "label": "EL-23 the text of the rail before the codec has another length unit than the module",
+   "expects": "test_the_rail_before_the_codec_writes_the_same_octets",
+   "path": "bcir/asn1/BCIR-FrameHeader-before.ecn",
+   "old": "  octetsToUnits #TRANSFORM ::= { INT-TO-INT divide:4 }\n",
+   "new": "  octetsToUnits #TRANSFORM ::= { INT-TO-INT divide:2 }\n"
+  },
+  {
+   "label": "EL-24 the law's fixture has another size for the version than the module",
+   "expects": "test_the_laws_first_fixture_is_this_module",
+   "path": "mlir/test/passes/verify_ecn.mlir",
+   "old": "    encoding_class = @Version, space_size = 3 : i64, space_unit = 1 : i64\n  } { }\n  bcir.ecn.object @urgentFlag",
+   "new": "    encoding_class = @Version, space_size = 4 : i64, space_unit = 1 : i64\n  } { }\n  bcir.ecn.object @urgentFlag"
+  }
+ ]
+}

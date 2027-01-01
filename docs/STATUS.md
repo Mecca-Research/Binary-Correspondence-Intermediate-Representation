@@ -6,10 +6,10 @@
 
 | Metric | Value |
 |---|---|
-| Static Python `test_*` function inventory | **6653** across 476 files |
+| Static Python `test_*` function inventory | **6666** across 477 files |
 | Static MLIR ODS op-definition inventory (`mlir/include/BCIR/*.td`) | **134** |
 | Static registered-pass inventory | **37** |
-| Static MLIR fixture inventory (`mlir/test/`) | **135** files; 421 `expected-error` markers |
+| Static MLIR fixture inventory (`mlir/test/`) | **135** files; 423 `expected-error` markers |
 | Static runtime C source/header inventory (`runtime/c/`) | **518** files |
 | Verifier-law negative-fixture tag inventory | **R1–R25** (25/25 present) |
 | Registered hardware-channel inventory | **9** (cpu, fpga, gpu, memory, storage) |

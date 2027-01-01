@@ -381,10 +381,14 @@ The law has no operation for JER's encoding instructions yet, nor for the identi
 descriptor ([`BCIR_ASN1_JSON_ROADMAP.md`](BCIR_ASN1_JSON_ROADMAP.md) §5.3). The oracle holds the first to
 X.697 (§17.2), and hashes the second (§17.5).
 
-**X.692 ECN encoding-definition legality (R25).** Over the `bcir.ecn.*` operations, which
-mirror [`ecn_syntax.py`](../bcir/asn1/ecn_syntax.py)'s `EcnModule`: a module holds encoding
-classes assigned from built-in ones (clause 11), one §16.5 concatenation structure whose
-textual order is the transmission order, and the encoding objects that realize those classes.
+**X.692 ECN encoding-definition legality (R25).** Over the `bcir.ecn.*` operations. A
+`bcir.ecn.module` holds what an encoding definition module says of one encoding object set:
+encoding classes assigned from built-in ones (clause 16), one §16.5 concatenation structure
+whose textual order is the transmission order, and the encoding objects of the set. The oracle
+twin is X.692's codec ([`ecn_defined.py`](../bcir/asn1/ecn_defined.py) with `ecn_spec.py` and
+`ecn_plan.py`): for each rule `test_asn1_ecn_law_parity` has the fixture that trips the law and
+a text in the notation that the codec refuses for the same reason, or the reason why the
+notation cannot write what the IR can.
 
 R25 exists for a sharper version of R24's reason. An encoding definition module is written
 once and applied to *many* types, so a fault that only fires on the right value can sit in one
@@ -393,11 +397,15 @@ in hand: §9.5.2's one object per class in a set; §21.11.5's Comparison require
 three range conditions and forbidden to the first five; §22.2.2.2's `ALIGNED TO ANY` requiring
 a start pointer; §22.8.2.2's `USING` present **if and only if** the determination is not
 `not-needed`, with §22.8.2.3 and §22.8.2.5 confining each transform list to one determination;
-§22.12.2.3 and §21.14.5 on the unit a bit reversal divides; §23.7.2.4's one of `IF`/`IF-ALL`/
-`ELSE`; §23.7.2.7's `subtract:lower-bound` only under a condition that guarantees a lower
-bound; and §22.1.2.8's `REPLACE STRUCTURE` forbidding `INSERT AT HEAD` and requiring
-`ENCODED BY`. Negative fixtures are in `mlir/test/passes/verify_ecn.mlir`, one per rule, with
-two positive modules so an over-firing law is caught too.
+§22.12.2.3, §22.12.2.2 and §21.14.5 on the unit a bit reversal divides, which may be the
+repetitions of a repetition space but not for a reversal by halves; §23.7.2.4's one of
+`IF`/`IF-ALL`/`ELSE`; §23.7.2.7's `subtract:lower-bound` only under a condition that
+guarantees a lower bound; §22.1.2.8's `REPLACE STRUCTURE` forbidding `INSERT AT HEAD` and
+requiring `ENCODED BY`; `REPLACE STRUCTURE` excluding every other group (§23.1.2.2 and its kin
+in each category), which a replacement of components does not; and Annex C.1's governor for
+each kind of dummy parameter, for a value the type of a class's field (§17.2.4) and never a
+type alone. Negative fixtures are in `mlir/test/passes/verify_ecn.mlir`, one per rule, with
+positive modules, the frame header first, so an over-firing law is caught too.
 
 The bit-level *values* — patterns, widths, transform operands — stay in the oracle, for the
 same reason the ASN.1 ops carry a type's shape and not its values: "this pattern is 0101" is
@@ -2176,8 +2184,10 @@ the words before its code.
 **The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
 user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
 transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
-(`ecn_syntax.py`). It writes and does not read. The older generated C (`cgen_ecn.py`, an encoder alone) and R25 stand on
-it, and it stays until they stand on the other. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
+(`ecn_syntax.py`). It writes and does not read. The older generated C (`cgen_ecn.py`, an encoder alone) stands on it.
+R25 and the frame header stood on it until 2027-01-01 and stand on the codec now (`BCIR-FrameHeader.ecn`,
+`ecn_plan.frame_header_codec`): its reader takes a text of the frame header that is not X.692's in four places, which
+`BCIR-FrameHeader-before.ecn` lists, and its `test-range` compared one more than the range until then. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
 for `#BCIR-CHECKSUM`, which a reader has to allow.
 
 `_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*

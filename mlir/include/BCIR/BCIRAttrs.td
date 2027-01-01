@@ -261,8 +261,9 @@ def BCIR_Asn1TagAttr : BCIR_Attr<"Asn1Tag", "asn1_tag"> {
 // The clause 21 property types that a law can actually check. Each is an ENUMERATED in the
 // specification with a stated default, and the integer values here are ASSIGNED IN THE
 // CLAUSE'S OWN ORDER so that a reader comparing the two documents sees the same list. The
-// oracle twin is bcir/asn1/ecn_user.py, and bcir/tests/test_asn1_law_parity.py reads BOTH
-// this file and that module, so the two cannot drift apart silently.
+// oracle twin is X.692's codec, whose syntaxes hold the same words in the same order
+// (bcir/asn1/ecn_defined.py), and bcir/tests/test_asn1_ecn_law_parity.py reads BOTH this
+// file and that module, so the two cannot drift apart silently.
 
 // 21.9.1. 21.9.2 makes `zero` the default, which is why it takes 0 -- an attribute that is
 // absent and one that is present with the default then agree.
@@ -275,8 +276,8 @@ def BCIR_EcnPaddingAttr : BCIR_EnumAttr<BCIR_EcnPadding, "ecn_padding">;
 
 // 21.14.1, in the enumeration's own order. NOTE that 21.14.6 describes these four in a
 // DIFFERENT order while claiming to use this one; 22.12.3.2 agrees with the order below and
-// with what the names say, so 21.14.6's listing is the outlier. See the oracle's
-// ReversalSpecification docstring -- the discrepancy is recorded, not silently resolved.
+// with what the names say, so 21.14.6's listing is the outlier. The parity test records
+// the discrepancy beside the order both rails take -- recorded, not silently resolved.
 def BCIR_EcnReversal : BCIR_Enum<"EcnReversal", "ECN bit reversal (X.692 21.14)", [
   I32EnumAttrCase<"NoReversal", 0, "no_reversal">,
   I32EnumAttrCase<"ReverseBitsInUnits", 1, "reverse_bits_in_units">,

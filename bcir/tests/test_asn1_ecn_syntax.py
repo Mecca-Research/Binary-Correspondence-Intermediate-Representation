@@ -2,7 +2,7 @@
 
 Two things are checked here, and they are the same question from two sides.
 
-The first is that `bcir/asn1/BCIR-FrameHeader.ecn` — the §6 gate's workload written in the
+The first is that `bcir/asn1/BCIR-FrameHeader-before.ecn` — the §6 gate's workload written in the
 notation X.692 defines — produces the octets the Python-assembled objects produce. That is a
 second opinion rather than a second spelling: the parser walks clause 23's bracket grammar and
 resolves clause 11's class assignments, and if it and `legacy_frame_objects()` ever disagree,

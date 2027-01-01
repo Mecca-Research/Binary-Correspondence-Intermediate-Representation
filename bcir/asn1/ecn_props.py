@@ -345,11 +345,14 @@ class IntegerBounds:
                 return self.low is not None and comparison.holds(self.low, comparator)
             if condition is RangeCondition.TEST_UPPER_BOUND:
                 return self.high is not None and comparison.holds(self.high, comparator)
-            # test-range compares the WIDTH of the value set, which exists only when both
-            # bounds do. X.680 ranges are inclusive, so the width is high - low + 1.
+            # test-range compares the RANGE of the bounds, which exists only when both bounds
+            # do. §21.11 names the test and gives it no arithmetic; the one place where X.692
+            # does is E.12, "The range (upper bound minus lower bound)". So (0..255) has a range
+            # of 255, not of the 256 values that it holds, and X.692's codec reads it so too
+            # (`ecn_defined._holds`).
             if self.low is None or self.high is None:
                 return False
-            return comparison.holds(self.high - self.low + 1, comparator)
+            return comparison.holds(self.high - self.low, comparator)
         has_low = self.low is not None
         has_high = self.high is not None
         if condition is RangeCondition.UNBOUNDED_OR_NO_LOWER_BOUND:
@@ -599,7 +602,7 @@ class SizeBounds:
                 return self.high is not None and comparison.holds(self.high, comparator)
             if self.high is None:
                 return False
-            return comparison.holds(self.high - self.low + 1, comparator)
+            return comparison.holds(self.high - self.low, comparator)  # E.12, as for an integer
         has_high = self.high is not None
         if condition is SizeRangeCondition.NO_UB_WITH_ZERO_LB:
             return not has_high and self.low == 0
