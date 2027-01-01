@@ -243,6 +243,19 @@ def test_a_layer_that_contradicts_itself_is_not_written():
                     continue
                 changed = dataclasses.replace(layer, **{field.name: value})
                 assert _code(lambda w=write, c=changed: w(c)) == "malformed", (name, field.name)
+    # an address is as long as its layer has it, and is told so in the layer's own words
+    for name, change, told in (
+        ("ethernet", dict(dst=b"\x02" * 5), "dst has 6 octets, not 5"),
+        ("ipv4", dict(src=bytes(16)), "src has 4 octets, not 16"),
+        ("ipv6", dict(dst=bytes(4)), "dst has 16 octets, not 4"),
+    ):
+        layer, write = layers[name]
+        try:
+            write(dataclasses.replace(layer, **change))
+        except PacketError as refusal:
+            assert told in str(refusal), refusal
+        else:
+            raise AssertionError((name, change))
     for layer, changes in (
         (ethernet, (dict(ether_type=5), dict(ether_type=0x8100), dict(vlans=((0x0800, 1),)))),
         (four, (dict(version=6), dict(ihl=5), dict(ihl=7), dict(total_length=27), dict(total_length=29), dict(options=b"\x01" * 5), dict(options=b""))),

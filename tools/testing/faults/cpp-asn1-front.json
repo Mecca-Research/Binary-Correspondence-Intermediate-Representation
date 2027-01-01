@@ -242,13 +242,6 @@
    "new": ""
   },
   {
-   "label": "AP1 ANY a class",
-   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
-   "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (type_seen(name) || name == \"ANY\") return false;",
-   "new": "    if (type_seen(name)) return false;"
-  },
-  {
    "label": "AP2 a seen type a class",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",

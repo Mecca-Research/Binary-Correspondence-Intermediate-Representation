@@ -79,7 +79,7 @@
       "label": "IF5-C2 a grouped PER run read past the input unchecked",
       "old": "            f\"  if ({count} > (r->len - r->pos) / {w}u) return P_E_TRUNC;\\n\"\n",
       "new": "",
-      "expects": "test_cgens_grouped_runs_read_what_the_oracle_writes",
+      "expects": "test_cgen_groups_only_what_the_schema_proves",
       "path": "bcir/asn1/cgen.py"
     },
     {

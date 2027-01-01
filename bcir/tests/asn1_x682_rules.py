@@ -655,6 +655,8 @@ USER = (
             ("S : a", "has a type, or a class, before it (X.682 9.3)"),
             ("KLT : gone", "'gone' is not an information object"),
             ("KLT : {&id 7, &Type Gone}", "type 'Gone' is referenced but never assigned"),
+            # an object that is written there is read in all that it says, as one under a name is (X.681 11)
+            ("KLT : {&id 7, &Type SEQUENCE { a INTEGER, a BOOLEAN }}", "'a' names two components"),
             ("INTEGER : gone", "'gone' is neither an enumeration item of INTEGER nor a value"),
             ("Gone", "type 'Gone' is referenced but never assigned"),
             # an object set is by its name alone

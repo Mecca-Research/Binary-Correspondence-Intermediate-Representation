@@ -26,6 +26,8 @@ _ALIAS = "CLS ::= CLASS { &id INTEGER }\nALIAS ::= CLS\n"
 # Constructs by name: each line of a module below is one the front end reads, or refuses, in a way of its own.
 CONSTRUCTS = (
     ("repr escapes in a refusal", H + '"a\tb\nc\rd" END'),
+    # X.208's open type: a value and a value set of ANY, never an object or an object set of a class of that name
+    ("ANY where a class would be read", H + "x ANY ::= { a 1 }\nX ANY ::= { 1 | 2 }\nEND"),
     (
         "implicit enumeration numbers across negatives",
         H + "T ::= ENUMERATED { a(-5), b, c(-1), d }\nU ::= ENUMERATED { a(-1), b }\n"

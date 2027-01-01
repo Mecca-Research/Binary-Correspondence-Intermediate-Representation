@@ -198,13 +198,6 @@
    "new": "        if False:\n"
   },
   {
-   "label": "TK-27 an object's types in a user-defined constraint unread",
-   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "        obj = self._object_of(node, cls, f\"{cls.name} object\", label)\n        self._later(lambda: self._complete(obj))\n",
-   "new": "        self._object_of(node, cls, f\"{cls.name} object\", label)\n"
-  },
-  {
    "label": "TK-28 a dummy that is a class names none in a user-defined constraint",
    "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
    "path": "bcir/frontends/asn1/lower.py",

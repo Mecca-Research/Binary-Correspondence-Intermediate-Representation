@@ -1723,8 +1723,7 @@ class Lowerer:
             raise Asn1SemanticError(
                 f"{label}: an object of {cls.name} follows it in a user-defined constraint (X.682 9.3)"
             )
-        obj = self._object_of(node, cls, f"{cls.name} object", label)
-        self._later(lambda: self._complete(obj))
+        self._object_of(node, cls, f"{cls.name} object", label)
 
     def _names(self, node, scope: dict, label: str) -> tuple[_Class | None, Asn1Type | None]:
         """What a parameter of a user-defined constraint names, or the governor of one: a class, a type, or
@@ -1795,7 +1794,7 @@ class Lowerer:
         combined = self._combined(built, applied, label)
         if isinstance(built, (Primitive, SequenceOf, SetOf)):
             return derived(built, constraint=combined)
-        return _refusing(lambda: subtype(built, combined))
+        return subtype(built, combined)
 
     def _once_built(self, built: Asn1Type, made_of) -> Asn1Type:
         """What `made_of` makes of `built` by a constraint, if all that it needs is there. If something it needs is

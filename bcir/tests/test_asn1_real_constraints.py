@@ -105,6 +105,10 @@ def test_an_ieee_form_is_chosen_by_what_an_encoding_sees():
         ("", None),
         (f"({F32})", 4),
         (f"({F64})", 8),
+        # a range of bases holds those of them that a REAL has, 2 and 10 (X.680 21.5): one that leaves 2 alone says it
+        (f"({F32.replace('base (2)', 'base (2..<10)')})", 4),
+        (f"({F32.replace('base (2)', 'base (2<..10)')})", None),
+        (f"({F32.replace('base (2)', 'base (2..10)')})", None),
         # one past each bound of binary32, and of binary64
         (f"({F32.replace('-16777215..', '-16777216..')})", 8),
         (f"({F32.replace('..104', '..105')})", 8),

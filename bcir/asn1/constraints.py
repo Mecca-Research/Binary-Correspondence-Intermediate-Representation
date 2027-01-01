@@ -1972,15 +1972,15 @@ def _named(constraint) -> tuple[int, ...]:
 def outside_root(parent: Constraint | None, later: Constraint | None, added=lambda value: False):
     """The first value `later` names that the root of the type it is applied to does not have, as a
     one-element tuple, or None: X.680 §50.8, §50.10 and §50.11 forbid it. That type has the constraint
-    `parent`, None where there is none or where one value has several notations, which the caller knows and
-    this does not, and `added` says what it has only among its additions.
+    `parent`, which is what `serial` leaves of the constraints before this one and so has no additions; None where
+    there is none or where one value has several notations, which the caller knows and this does not. `added` says
+    what the type itself has only among its additions.
 
     X.691 B.3 works three of them -- `(1..32, ..., 33..128) (1..128)`, `(1..32) (MIN..63)`, where MIN is 1,
     and `(1..32, ..., B) (1..256)`, whatever B holds. The intersection the model computed for one is a
     value set the module's author did not write."""
-    root = None if parent is None else without_extension(parent)
     for value in written(later):
-        if added(value) or not (root is None or root.permits(value)):
+        if added(value) or not (parent is None or parent.permits(value)):
             return (value,)
     return None
 

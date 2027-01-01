@@ -2083,6 +2083,14 @@ NAMES = (
         None,
     ),
     ("X.683 9", _PO + "T ::= PO { '00'H }", None),
+    # X.208's ANY is a type wherever a class's name could stand: what follows it in braces is a value of it, or a set
+    # of them, and refused as one (X.681 7.1 has a class's name without a lower-case letter, as ANY is)
+    (
+        "X.208",
+        "x ANY ::= { a 1 }",
+        "a braced value needs a SEQUENCE OF / SET OF or OBJECT IDENTIFIER type, not ANY",
+    ),
+    ("X.208", "X ANY ::= { 1 | 2 }", "an open type takes a type as its constraint, and no value"),
 )
 
 #: Legal notation the front end refuses by name.

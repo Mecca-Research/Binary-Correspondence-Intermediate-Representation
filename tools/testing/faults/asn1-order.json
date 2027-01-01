@@ -72,13 +72,6 @@
    "new": "        absent = (_NotAtHand,)\n        while self._shared.later:\n"
   },
   {
-   "label": "OR-9 what a refused module left is gone for the one it is of",
-   "expects": "test_modules_that_are_none_are_refused_in_any_order",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "            whose, what = self._shared.later[0]\n            with contextlib.suppress(*absent), self._asking(whose):\n                what()\n            self._shared.later.popleft()\n",
-   "new": "            whose, what = self._shared.later.popleft()\n            with contextlib.suppress(*absent), self._asking(whose):\n                what()\n"
-  },
-  {
    "label": "OR-10 what is still being read is read once more",
    "expects": "test_no_order_of_the_assignments_shows_in_what_a_module_is",
    "path": "bcir/frontends/asn1/lower.py",
@@ -299,8 +292,8 @@
    "label": "OR-64 a DEFAULT is read inside of nothing",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                    explicit = self._explicit(mode, kind, inner)\n                    default, has_default = self._default(member, kind, where)\n",
-   "new": "                    explicit = self._explicit(mode, kind, inner)\n                default, has_default = self._default(member, kind, where)\n"
+   "old": "                    default, has_default = self._default(member, kind, where)\n                    called = self._name_given(inner)\n                    notation = self._notation(member.type, where)\n",
+   "new": "                    called = self._name_given(inner)\n                    notation = self._notation(member.type, where)\n                default, has_default = self._default(member, kind, where)\n"
   },
   {
    "label": "OR-70 a component's copy keeps what stands for its DEFAULT",
@@ -798,6 +791,13 @@
    "path": "bcir/asn1/schema.py",
    "old": "        if kind is self._mark:\n            return False\n",
    "new": "        if kind is self._mark or self._stretch > 64:\n            return False\n"
+  },
+  {
+   "label": "OR-9 what a refused module left is gone for the one it is of",
+   "expects": "test_modules_without_a_third_are_read_as_far_as_they_need_none",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            whose, what = self._shared.later[0]\n            with contextlib.suppress(*absent), self._asking(whose):\n                what()\n            self._shared.later.popleft()\n",
+   "new": "            whose, what = self._shared.later.popleft()\n            with contextlib.suppress(*absent), self._asking(whose):\n                what()\n"
   }
  ]
 }

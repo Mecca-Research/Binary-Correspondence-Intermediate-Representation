@@ -2760,6 +2760,13 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "at == sources_.end() ? -1 : at - sources_.begin(), key);\n",
    "new": "at == sources_.end() ? -1 : 0, key);\n"
+  },
+  {
+   "label": "AP1 ANY a class",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (type_seen(name) || name == \"ANY\") return false;",
+   "new": "    if (type_seen(name)) return false;"
   }
  ]
 }

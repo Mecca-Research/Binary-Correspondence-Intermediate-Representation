@@ -89,7 +89,7 @@
   },
   {
    "label": "RC-11 the bases joined past 2 and 10",
-   "expects": "test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
    "path": "bcir/asn1/constraints.py",
    "old": "            mantissa, _hull(_both(_BASES, _held(base))), exponent,",
    "new": "            mantissa, _hull(_held(base)), exponent,"

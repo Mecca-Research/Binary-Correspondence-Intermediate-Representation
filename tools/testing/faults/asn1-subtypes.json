@@ -256,18 +256,11 @@
    "new": "    if False:\n"
   },
   {
-   "label": "SB-39 a constraint may name the additions of the type it is on",
-   "expects": "test_a_constraint_names_only_values_that_the_ones_before_it_leave",
-   "path": "bcir/asn1/constraints.py",
-   "old": "    root = None if parent is None else without_extension(parent)\n    for value in written(later):\n",
-   "new": "    root = parent\n    for value in written(later):\n"
-  },
-  {
    "label": "SB-40 a constraint may name an addition of its type's own definition",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/asn1/constraints.py",
-   "old": "        if added(value) or not (root is None or root.permits(value)):\n",
-   "new": "        if not (root is None or root.permits(value)):\n"
+   "old": "        if added(value) or not (parent is None or parent.permits(value)):\n",
+   "new": "        if not (parent is None or parent.permits(value)):\n"
   },
   {
    "label": "SB-41 a quote in a string's text not doubled",
@@ -429,13 +422,6 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "                    unit.needs = waiting.unit, waiting.problem\n                    raise\n",
    "new": "                    unit.needs = waiting.unit, waiting.problem\n                    unit.refusal = SiblingRefused(unit.whose, Asn1SemanticError(waiting.problem))\n                    raise\n"
-  },
-  {
-   "label": "SB-82 a constrained CHOICE refused in the schema's own words",
-   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
-   "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return _refusing(lambda: subtype(built, combined))\n",
-   "new": "        return subtype(built, combined)\n"
   },
   {
    "label": "SB-84 an inner constraint that holds itself taken",

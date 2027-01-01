@@ -681,6 +681,19 @@ def test_cgen_groups_only_what_the_schema_proves():
     assert [r for r in ("A", "B", "C", "D", "E", "F") if grouped(r, APER)] == ["C", "E"]
     for root in ("X", "S"):
         assert not any(grouped(root, r) for r in (CGEN_COER, UPER, APER)), root
+    # and each run is held to the input once, before any of it is read: one that the input does not hold costs
+    # nothing of its length, and is a truncation
+    for root, rule in (("A", CGEN_COER), ("A", UPER), ("C", APER), ("E", CGEN_COER)):
+        lines = generate(types, [root], prefix="t_", rules=[rule]).source.splitlines()
+        runs = [at for at, line in enumerate(lines) if "the run's length checked once" in line]
+        assert runs, (root, rule)
+        for at in runs:
+            held = lines[at + 1].strip()
+            assert held.startswith("if (") and held.endswith(") return T_E_TRUNC;"), (
+                root,
+                rule,
+                held,
+            )
 
 
 def test_cgen_hoists_a_fixed_runs_test_and_no_further():

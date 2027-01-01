@@ -1878,6 +1878,17 @@ NO_SETS = (
         ),
         {"Their": "o.&T: 'a' names two components (X.680 25.14)", "Mine": "which is refused"},
     ),
+    # of every module that comes to it, and not of the first alone
+    (
+        "an object of a type that is none, and two that use it",
+        (
+            _module("Their", _OBJ % "SEQUENCE { a INTEGER, a INTEGER }"),
+            _module("Mine", "T ::= SEQUENCE { a KLT.&T ({S}) }", "KLT, S FROM Their"),
+            _module("Also", "U ::= SEQUENCE { b KLT.&T ({S}) }", "KLT, S FROM Their"),
+        ),
+        {"Their": "o.&T: 'a' names two components (X.680 25.14)", "Mine": "which is refused",
+         "Also": "which is refused"},
+    ),
     # which is as wrong when another module has asked for it before its own does
     (
         "a class of no finite object",
@@ -2210,6 +2221,21 @@ NOT_AT_HAND_BY_NAME = (
 
 #: Modules that need one another, read without a third that they import from: what each is refused with.
 NOT_AT_HAND_SETS = (
+    (  # in a circle each module comes to the table of the one that needs what is gone: that is told as that module's
+        # to each of them, whichever of them is read first
+        "a circle around a table that needs what is not at hand",
+        (
+            _module("Mine", "Int ::= INTEGER", "Seq FROM Third"),
+            _module(
+                "Their",
+                "KLT ::= CLASS { &id INTEGER UNIQUE, &T }\nS KLT ::= { { &id 1, &T Far } }\n"
+                "Msg ::= SEQUENCE { id KLT.&id ({S}), v KLT.&T ({S}{@id}) }",
+                "Int FROM Mine Far FROM Gone",
+            ),
+            _module("Third", "Seq ::= SEQUENCE { b BOOLEAN, m Msg OPTIONAL }", "Int FROM Mine Msg FROM Their"),
+        ),
+        dict.fromkeys(("Mine", "Their", "Third"), "module Their: 'Far' is imported from Gone, which is not available"),
+    ),
     (
         "a type that needs what is not at hand",
         (
