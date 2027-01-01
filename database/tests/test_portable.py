@@ -115,6 +115,20 @@ class SnapshotReuse(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "damaged snapshot"):
                 self.admit(self.reg)
 
+    def test_snapshot_read_checks_size_even_on_a_hit(self):
+        self.admit(self.reg)
+        size = (self.reg.root / self.head / "events.json").stat().st_size
+        with mock.patch.object(sources, "MAX_LOG_BYTES", size):
+            self.assertEqual(self.admit(self.reg).rows, (0,))
+        with mock.patch.object(sources, "MAX_LOG_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "exceeds registry limit"):
+                self.admit(self.reg)
+        # Also exercise both directions of a concurrent file size change.
+        for reported in (size - 1, size + 1):
+            with mock.patch.object(sources.os, "fstat", return_value=mock.Mock(st_size=reported)):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    self.admit(self.reg)
+
     def test_independent_writer_and_no_returned_aliases(self):
         saved = self.admit(self.reg)
         self.reg.describe(**self.item)["rows"].clear()

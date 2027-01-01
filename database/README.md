@@ -150,9 +150,11 @@ Vocabularies with additional learned merges use that ranked path by default.
 
 For repeated admissions a source registry can reuse one derived journal
 state per instance for logs up to 1 MiB. Every read opens and hashes the
-current journal. Every admission still resolves the caller, policy, time,
-catalog, terms and row mask. Fetch rechecks the materialized rows. No
-decision, row bytes or access grant is cached by this optimization. Writers,
+current journal. Both paths bound the read by the size of the opened file
+and reject size changes, excess length and digest drift. Every admission
+still resolves the caller, policy, time, catalog, terms and row mask.
+Fetch rechecks the materialized rows. This optimization caches no decisions,
+row bytes or access grants. Writers,
 explicit verification and historical replay decode a separate state.
 Use `Registry(root, reuse_snapshot=False)` for the full-replay baseline
 or to avoid retaining state. Larger logs take that path automatically.

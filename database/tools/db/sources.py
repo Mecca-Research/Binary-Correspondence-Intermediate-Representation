@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import tempfile
 from dataclasses import dataclass, field
@@ -335,7 +336,13 @@ class Registry:
         path = directory / "events.json"
         _require(not directory.is_symlink() and not path.is_symlink(), "unexpected snapshot link")
         with path.open("rb") as stream:
-            raw = stream.read(MAX_LOG_BYTES + 1)
+            # read(limit + 1) reserves the entire journal budget even for a
+            # tiny publication. Size the request from the opened file. One
+            # extra byte detects growth instead of accepting a valid prefix.
+            size = os.fstat(stream.fileno()).st_size
+            _require(0 <= size <= MAX_LOG_BYTES, "snapshot exceeds registry limit")
+            raw = stream.read(size + 1)
+            _require(len(raw) == size, "snapshot changed while reading")
         _require(_sha(raw) == head, "damaged snapshot")
         return raw
 
