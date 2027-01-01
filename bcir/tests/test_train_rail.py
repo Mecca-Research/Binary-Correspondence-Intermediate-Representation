@@ -2,7 +2,7 @@
 docs/research/BCIR_TRAINING_ACCELERATION_ROADMAP.md section 5).
 
 tools/models/train_rail.sh trains the BCIR-native decoder on the corpus recipe
-(tools/models/configs/bcir-corpus-860k.json: docs/ and training/) through
+(tools/models/configs/bcir-corpus-860k.json: docs/ and database/) through
 tools/models/build_lab_model.py, then reads the corpus witness, tools/models/train_rail.py: every
 tracked Markdown file of both trees is in what the model trained on -- `train.corpus.unselected`
 0, the rail's exact GEM+ row. CTest runs the script as `train-corpus` (label train), BCIR Make as
@@ -42,7 +42,7 @@ def _posix_bash() -> str | None:
 
 def test_the_corpus_recipe_selects_every_tracked_markdown_file_of_both_trees():
     """The law's row read from the recipe alone: the selection reaches every tracked `*.md` under
-    docs/ and training/ and nothing outside them; the recipe is the docs recipe's model, tokenizer
+    docs/ and database/ and nothing outside them; the recipe is the docs recipe's model, tokenizer
     and licence, so the two differ only in what they read."""
     rail = _tool("train_rail")
     selected = rail.selected_by_recipe(_ROOT, _RECIPE)
@@ -51,7 +51,7 @@ def test_the_corpus_recipe_selects_every_tracked_markdown_file_of_both_trees():
     assert set(selected) == set(tracked), sorted(set(selected) ^ set(tracked))[:10]
     for root in rail.ROOTS:
         assert any(path.startswith(root + "/") for path in tracked), f"no {root}/ file is tracked"
-    assert tuple(rail.ROOTS) == ("docs", "training")
+    assert tuple(rail.ROOTS) == ("docs", "database")
     corpus = json.loads(_RECIPE.read_text(encoding="utf-8"))
     docs = json.loads(_DOCS_RECIPE.read_text(encoding="utf-8"))
     assert corpus["train"] == docs["train"] and corpus["tokenizer"] == docs["tokenizer"]
@@ -59,22 +59,22 @@ def test_the_corpus_recipe_selects_every_tracked_markdown_file_of_both_trees():
     assert corpus["corpus"]["include"] == [
         "docs/*.md",
         "docs/**/*.md",
-        "training/*.md",
-        "training/**/*.md",
+        "database/*.md",
+        "database/**/*.md",
     ]
     assert corpus["corpus"]["split_salt"] != docs["corpus"]["split_salt"], "two corpora, two splits"
 
 
 def test_the_witness_fires_on_a_narrower_recipe_and_refuses_what_it_cannot_read():
-    """RED before GREEN: the docs recipe's selection leaves every training/ file unselected and the
+    """RED before GREEN: the docs recipe's selection leaves every database/ file unselected and the
     CLI says so with exit 1; a selection of nothing is refused before any count; a corpus.json that
     is not a file manifest, or is absent, is UNUSABLE (exit 2), never zero (L1, L2); the recipe's
     own selection and a built model's manifest of the same files read the same row."""
     rail = _tool("train_rail")
     tracked = rail.tracked_markdown(_ROOT)
     left = rail.unselected(_ROOT, rail.selected_by_recipe(_ROOT, _DOCS_RECIPE))
-    assert left and all(path.startswith("training/") for path in left), left[:5]
-    assert len(left) == sum(1 for path in tracked if path.startswith("training/"))
+    assert left and all(path.startswith("database/") for path in left), left[:5]
+    assert len(left) == sum(1 for path in tracked if path.startswith("database/"))
     with tempfile.TemporaryDirectory(prefix="bcir-train-rail-") as tmp:
         recipe = json.loads(_RECIPE.read_text(encoding="utf-8"))
         recipe["corpus"]["include"] = ["docs/no-such-tree/*.md"]
@@ -111,7 +111,7 @@ def test_the_witness_fires_on_a_narrower_recipe_and_refuses_what_it_cannot_read(
         narrow = cli("--recipe", str(_DOCS_RECIPE))
         assert narrow.returncode == 1, narrow
         assert f"unselected={len(left)}".encode() in narrow.stdout, narrow.stdout
-        assert b"unselected training/" in narrow.stdout
+        assert b"unselected database/" in narrow.stdout
         absent = cli("--corpus-json", str(Path(tmp) / "absent.json"))
         assert absent.returncode == 2 and b"UNUSABLE" in absent.stderr, absent
         card.write_text("[]", encoding="utf-8")
@@ -183,7 +183,7 @@ def test_the_rail_is_one_script_in_every_place_it_runs():
     assert bcirfile.TRAIN_RECIPE == "tools/models/configs/bcir-corpus-860k.json"
     assert bcirfile.TRAIN_SCRIPT == "tools/models/train_rail.sh"
     assert bcirfile.TRAIN_STEPS == int(steps.group(1)), "CTest and BCIR Make train the same smoke"
-    assert set(bcirfile.TRAIN_TREES) >= {"docs", "training"}
+    assert set(bcirfile.TRAIN_TREES) >= {"docs", "database"}
     assert {"runtime/c/bcir_tensor.c", "runtime/c/bcir_decoder_train.c"} <= set(
         bcirfile.TRAIN_READS
     )

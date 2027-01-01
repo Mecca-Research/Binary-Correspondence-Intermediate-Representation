@@ -5,7 +5,7 @@ Python's text mode translates ``"\\n"`` to the platform's line ending on write. 
 with no ``newline=`` argument produce LF on Linux and CRLF on Windows, from identical
 source and identical logic.
 
-This is not hypothetical here. ``training/tools/build_chunks.py`` wrote the retrieval
+This is not hypothetical here. ``database/tools/build_chunks.py`` wrote the retrieval
 corpus that way, so on Windows every chunk file was CRLF. The contents were logically
 the same; everything derived from their *bytes* was not. The corpus fingerprint moved,
 every per-file ``sha256`` the catalog manifest records moved, every part's content
@@ -58,7 +58,7 @@ _ROOT = pathlib.Path(__file__).resolve().parents[2]
 #: Every tree that carries tools which generate files. ``.claude`` is included because
 #: it holds tracked developer scripts, one of which regenerates a tracked digest --
 #: a policy that skipped it would audit less than it claims.
-_TREES = ("bcir", "tools", "training", ".claude")
+_TREES = ("bcir", "tools", "database", ".claude")
 
 #: Directory names that mean the same thing at any depth.
 _SKIP_PARTS = {".git", "__pycache__", "node_modules"}
@@ -66,7 +66,10 @@ _SKIP_PARTS = {".git", "__pycache__", "node_modules"}
 #: Generated trees, matched as a path PREFIX rather than as a name anywhere in the
 #: path, so a checkout that itself sits under a directory called "build" is not
 #: silently skipped entire.
-_SKIP_ROOTS = (("build",), ("bcir", "dataset"), ("training", "llvm", "dataset"))
+_SKIP_ROOTS = (
+    ("build",),
+    ("bcir", "dataset"),
+)
 
 #: Floors. A matcher that silently stops matching reports a clean tree, which is the
 #: failure mode this whole file exists to prevent (L2).

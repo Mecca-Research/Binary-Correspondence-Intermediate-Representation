@@ -1,7 +1,7 @@
 # Compiled UC-8b (Unicode 17) SLM Architecture vs BCIR-Optimized Architecture: Comparative Empirical Report (2026-12-20)
 
 > Dated 2026-12-20, non-normative empirical systems and model-architecture research report.
-> Evaluates BCIR's [`SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md) mechanisms wired directly to the
+> Evaluates BCIR's [`SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md) mechanisms wired directly to the
 > compiled native C11 UC-8b Unicode 17 engine landed in
 > [PR #846](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/846)
 > and [PR #850](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/850)
@@ -18,7 +18,7 @@
 > and [Modular-AI PR #244](https://github.com/Mecca-Research/Modular-AI/pull/244) and integrates the
 > combined lessons into Section 8's updated next-phase experiment sequence.
 >
-> **Scope & claim discipline ([`SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md) §0, §7.2, §9):**
+> **Scope & claim discipline ([`SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md) §0, §7.2, §9):**
 > - Every throughput, memory, accuracy, BPB, and verification number below is **measured** on the
 >   pinned host, UC-8b generation, and engine binary listed in §1 unless explicitly labeled **modeled**
 >   or **proposed**.
@@ -41,7 +41,7 @@
 >
 > Companion BCIR documents:
 > - Compiled UC-8b native port & receipts: [`BCIR_UNICODE_NATIVE_UC8.md`](BCIR_UNICODE_NATIVE_UC8.md)
-> - Unicode & SLM roadmaps: [`../../training/UNICODE_ROADMAP.md`](../../training/UNICODE_ROADMAP.md), [`../../training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md)
+> - Unicode & SLM roadmaps: [`../../training/UNICODE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_ROADMAP.md), [`../../training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md)
 > - Prior Haswell-EP assembly & 10-arm bake-off: [`BCIR_ASM_XEON_TRAINING_AND_ARCHITECTURE_REPORT_2026-12-14.md`](BCIR_ASM_XEON_TRAINING_AND_ARCHITECTURE_REPORT_2026-12-14.md)
 > - Independent B1 × UC-8b SLM-1 screen & cross-study audit: [BCIR PR #853](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/853), [Modular-AI PR #244](https://github.com/Mecca-Research/Modular-AI/pull/244)
 > - Runtime status & gate counts: [`../STATUS.md`](../STATUS.md)

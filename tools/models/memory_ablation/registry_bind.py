@@ -1,4 +1,4 @@
-"""Bind the struct arm's fact store to the offline source registry (training/tools/db/sources.py, #851).
+"""Bind the struct arm's fact store to the offline source registry (database/tools/db/sources.py, #851).
 
 Every fact becomes a catalog row owned by one registered source. A lookup asks the registry for an
 admission (the live source mask for org, user, purpose and time), intersects the rows the join needs with
@@ -46,7 +46,7 @@ from kb import (
 REPO = Path(
     os.environ.get("BCIR_REPO", Path(__file__).resolve().parents[3])
 )  # tools/models/memory_ablation -> repo root
-sys.path.insert(0, str(REPO / "training" / "tools"))
+sys.path.insert(0, str(REPO / "database" / "tools"))
 from db import sources as regsrc  # noqa: E402
 
 ORG, USER = "bcir-lab", "memab-eval"

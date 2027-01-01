@@ -9,17 +9,5 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# Reproducible LLVM training dataset exports (release snapshots are intentional exceptions)
-training/llvm/dataset/*.jsonl
-
-# LLVM training grader/evaluation run artifacts
-training/llvm/**/attempts/
-training/llvm/eval-output/
-training/llvm/evaluator-output/
-training/llvm/**/scores*.json
-training/llvm/**/grade-report*.json
-training/llvm/dataset/tmp*/
-training/llvm/dataset/*.tmp
-training/llvm/dataset/*.jsonl.tmp
-training/llvm/tests/Output/
-training/llvm/tests/.lit_test_times.txt
+# Optional local Modular AI laboratory
+/training/

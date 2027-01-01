@@ -766,8 +766,8 @@ them (thermal/power/clock optimization, adaptive unrolling, best-ISA selection).
   Unicode-substrate small-language-model program that extends F1 — a
   repository-owned Unicode 17.0 database consulted through the training rail's
   hybrid SQL/vector lookup — is planned in
-  [`training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md) on
-  [`training/UNICODE_ROADMAP.md`](../../training/UNICODE_ROADMAP.md); it stays
+  [`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md) on
+  [`training/UNICODE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_ROADMAP.md); it stays
   in the laboratory and changes no frozen ABI. The master roadmap's §3.1 (2026-11-08) puts its
   first part, UC-1–UC-8 and SLM-1–SLM-7, in the foundation phase before the driver order resumes.
 - **F2 — The file-creation backbone.** Keep object/file production on the resident

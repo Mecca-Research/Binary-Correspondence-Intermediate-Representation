@@ -113,7 +113,7 @@ Identity hashes canonical DER even after BER input. The detached
 certificate hashes the exact artifact bytes. See [AIS-1](BCIR_AI_SYSTEM_ROADMAP.md#31-one-identity-the-knowledge-epoch-ais-1).
 
 [BCIR-Unicode](../bcir/asn1/BCIR-Unicode.asn1) carries an ordered sequence of
-character records. The [wire contract](../training/UNICODE_LANGREF.md#12-der-character-records)
+character records. The [wire contract](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_LANGREF.md#12-der-character-records)
 defines its limits and checks. The [R24 fixture](../mlir/test/passes/unicode_records.mlir)
 declares an additive projection and distinguishes DER output from BER input.
 The C oracle compares X.690 structure and verdicts. Semantic character checks
@@ -127,10 +127,10 @@ SLM-4 adds `LookupInputs` and `LookupEnvelope` on that same arc (5).
 Existing tags and `UnicodeRecords` bytes stay fixed. The
 [lookup binding](../bcir/asn1/unicode_record.py) checks the schema limits
 and SHA-256 of canonical DER inputs. A typed BER read normalizes before
-replay. The [reviewable decisions](../training/tools/unicode/LOOKUP.md#replay)
+replay. The [reviewable decisions](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/LOOKUP.md#replay)
 remain outside that address. The service recomputes them with trusted
 inputs and fresh permissions. A valid address alone confers no authority.
-The [envelope checks](../training/tools/unicode/envelope_checks.py)
+The [envelope checks](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/envelope_checks.py)
 exercise A1–A5 with the compiled schema, C structure oracle and R24 projection.
 
 ## 3. The BCIR-StreamPack module

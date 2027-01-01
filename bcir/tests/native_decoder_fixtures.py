@@ -956,12 +956,12 @@ def norm_mismatch(path, bench=THREADS_BENCH, steps=3) -> int:
 
 def corpus_unselected() -> int | None:
     """TRAIN-RAIL's row, `train.corpus.unselected`: the tracked Markdown files of docs/ and
-    training/ that the train rail's recipe does not select, read by tools/models/train_rail.py
+    database/ that the train rail's recipe does not select, read by tools/models/train_rail.py
     without a training run; None outside a source checkout (the wheel ships neither tools/ nor
     the trees), where the row is not measured rather than read as zero."""
     root = Path(__file__).resolve().parents[2]
     tool = root / "tools" / "models" / "train_rail.py"
-    if not tool.is_file() or not (root / "training").is_dir() or not (root / "docs").is_dir():
+    if not tool.is_file() or not (root / "database").is_dir() or not (root / "docs").is_dir():
         return None
     spec = importlib.util.spec_from_file_location("bcir_tools_train_rail", tool)
     module = importlib.util.module_from_spec(spec)

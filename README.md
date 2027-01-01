@@ -21,10 +21,10 @@ Learned or measured data may rank and calibrate, but it never decides legality. 
 content-addressed and immutable within a generation. BCIR is a planning, verification, artifact
 and runtime layer *above* resident toolchains: LLVM, GCC and vendor stacks remain its backends.
 
-> **Two separate things live in this repository.** `bcir/`, `mlir/` and `runtime/` **are** the
-> BCIR IR and its runtime. [`training/`](training) is a corpus for humans, agents and model
-> training, and it is **not** part of the IR; neither depends on the other. See
-> [`AGENTS.md`](AGENTS.md) and [`docs/BCIR_Repo_Structure.md`](docs/BCIR_Repo_Structure.md).
+> **Database and data access** — [BCIR's database toolkit](database/README.md)
+> builds and queries local generations without a bundled corpus. Install a
+> verified generation or rebuild from sources on demand. [Modular AI](https://github.com/Mecca-Research/Modular-AI)
+> hosts the corpus, Unicode inputs, trained artifacts and training CI.
 
 Counts (tests, MLIR operations, passes, runtime sources, verifier-law fixtures) live only in the
 generated [`docs/STATUS.md`](docs/STATUS.md). This page says what exists and where; it does not
@@ -455,19 +455,19 @@ extra) and stay out of the verifier, the dependency-free oracle and the freestan
   reverse-mode AD forward/backward kernel with an SGD step, and a baked-weights end-to-end
   inference kernel, each checked against the oracle.
 
-### The training corpus (`training/`)
+### The training corpus in Modular AI
 
 The corpus serves three audiences: people learning, agents doing a task, and models being trained.
-It has its own normative reference, [`training/TRAINING_LANGREF.md`](training/TRAINING_LANGREF.md),
+It has its own normative reference, [`training/TRAINING_LANGREF.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/TRAINING_LANGREF.md),
 whose tools are its conformance oracle. Its tiers are hand-written prose, derived retrieval chunks
 and embeddings, and derived distillation records.
 
-`training/tools/export_training_examples.py` emits BCIR `SFTExample`s and preference pairs that
+`database/tools/export_training_examples.py` emits BCIR `SFTExample`s and preference pairs that
 the verifier decides. The retrieval rail became a database through the landed S1–S19 ladder: a
 query planner, generations, zone maps, constraints and transactions
-([`training/DATABASE_ROADMAP.md`](training/DATABASE_ROADMAP.md)).
+([`training/DATABASE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/DATABASE_ROADMAP.md)).
 
-The open subject is [`training/llvm/`](training/llvm), an agent context pack for LLVM IR grounded
+The open subject is [`training/llvm/`](https://github.com/Mecca-Research/Modular-AI/tree/main/coding/llvm), an agent context pack for LLVM IR grounded
 in the LLVM LangRef. Its chapters run from foundations through the MLIR bridge, the backend, the
 JIT and the new pass manager. Every standalone example assembles with a modern `llvm-as`, and a
 lit-gated aggregate checks them. The other subjects are scoped and planned.
@@ -628,7 +628,7 @@ kernel library (`bcir_arch_ops`), real-prefill MLA KV measurements and the BCIR-
    SLM-1 stays on the frozen UC-8b generation, independent of that work.
 6. The small language model's matched training ladder: H1, B1 and B0 screened at ~4.8M and
    ~11.5M, two finalists advanced to ~50M, decided per workload against predeclared margins
-   ([`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md#7-evaluation)).
+   ([`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md#7-evaluation)).
 
 ---
 
@@ -645,7 +645,7 @@ Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTOR
 | ML / AI integration | [`docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md`](docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md) | Phases A–F. Open: packed INT2–INT6 compute, activation quantization, measured hardware schedule evidence, general higher-order and control-flow AD, open-weight model ingestion (GLM, Gemma, Qwen) and serving. The qualification harness's next model is still BCIR-TinyStories-32M (specified and pinned, not trained); the architecture research is in [§5](#5-model-experiments--what-is-being-tested). |
 | ASN.1 and JSON | [`docs/BCIR_ASN1_BUILDOUT_ROADMAP.md`](docs/BCIR_ASN1_BUILDOUT_ROADMAP.md), [`docs/BCIR_ASN1_JSON_ROADMAP.md`](docs/BCIR_ASN1_JSON_ROADMAP.md) | The portfolio is complete on its documented subsets; J7 (hardware counters) is blocked on device access, not design. |
 | Build | [`docs/BCIR_BUILD_ROADMAP.md`](docs/BCIR_BUILD_ROADMAP.md) | BUILD-1–8 are landed: CMake/CTest over the manifest, section scripts, install and export, the dependency index, the MLIR rail under CMake, BCIR Make and its C twin. |
-| Training corpus | [`training/ROADMAP.md`](training/ROADMAP.md) | Phase 1 completes `llvm/`; Phases 2–8 open the hardware, systems, low-level, formats, languages, data and backends subjects. |
+| Training corpus | [`training/ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/ROADMAP.md) | Phase 1 completes `llvm/`; Phases 2–8 open the hardware, systems, low-level, formats, languages, data and backends subjects. |
 | Language and systems (proposed) | [`docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`](docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) | Proposed 2026-12-11; nothing landed. Program transformation (BCIR-PTS), reflection (BCIR-RFL), network layers NL0–NL8 with NET-0–17, federated memory, virtual environments and sandbox profiles, and the whole-workload benchmark program, all after the interface phase's backend (IF-4 to IF-6). |
 
 ### Future: databases, drivers and kernels
@@ -653,14 +653,14 @@ Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTOR
 - **Databases.**
   - The retrieval database (S1–S19 landed) states when it grows next, such as ANN indexing past
     about 50,000 rows, wire protocols and authentication, as reopening conditions in
-    [`training/DATABASE_ROADMAP.md`](training/DATABASE_ROADMAP.md).
+    [`training/DATABASE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/DATABASE_ROADMAP.md).
   - A repository-owned **Unicode 17.0 database**
-    ([`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md)): UC-1a through UC-8b landed
+    ([`training/UNICODE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_ROADMAP.md)): UC-1a through UC-8b landed
     in #846 and the native C11 and C++23 port in #850. That covers pinned UCD sources, 2,285
     Latin-stage character records in one replayable generation, normalization, default collation,
     identifier checks, IDNA and Punycode, packaged training tables, DER records, and grapheme and
     word boundaries over the full code space, each gated by the standard's own conformance data
-    ([source contract](training/UNICODE_LANGREF.md)). UC-9 to UC-11 add the other scripts one at
+    ([source contract](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_LANGREF.md)). UC-9 to UC-11 add the other scripts one at
     a time, then Han, then the full release. The
     [build-order decision record](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ties the Unicode,
     database and SLM roadmaps together.
@@ -670,7 +670,7 @@ Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTOR
     [delivery tracker](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker) names
     SLM-2 as the next slice.
   - A **small language model** that consults that database through a hybrid SQL/vector lookup is
-    planned in [`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md), whose evaluation plan #846
+    planned in [`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md), whose evaluation plan #846
     revised around the bake-off results. No SLM slice has landed on `main`; the SLM-1 studies and
     the SLM-2 to SLM-5 lookup report are in open PRs (§5).
 - **Drivers**

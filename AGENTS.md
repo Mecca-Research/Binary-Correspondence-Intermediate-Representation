@@ -20,21 +20,15 @@ validation scripts (tblgen / IRDL round-trip / build + check `bcir-opt`).
 > are subsumed by the `bcir/` oracle and the compiled `mlir/` dialect. The repo is
 > now a single tree (see `docs/BCIR_Repo_Structure.md`).
 
-## 2. `training/` — a training corpus (NOT the IR)
+## 2. Database engine and training corpus
 
-Agent-readable teaching material: chaptered lessons, checked `.ll`/`.mlir`
-examples, exercises, and verify scripts. It exists to train agents that work on
-the IR. **It is not part of the BCIR IR, and the IR never imports it.** The one
-dependency between the two runs one way and carries data only: the IR's `train`
-rail (TRAIN-RAIL) reads a pinned selection of the corpus as training text for the
-BCIR-native decoder, the way the lab recipes read `docs/` — the one-way corpus law,
-stated with its witnesses in
-[`docs/research/BCIR_TRAINING_ACCELERATION_ROADMAP.md`](docs/research/BCIR_TRAINING_ACCELERATION_ROADMAP.md) §5.
-Nothing under `bcir/`, `mlir/` or `runtime/` imports or compiles anything from
-`training/`; the corpus keeps its own gates and reaches the IR only through the
-lazy edges its standard names. A change to the IR's semantics must not require a
-corpus change; a change to the corpus changes what the rail trains on, never
-whether the IR builds or how it verifies. Its conventions live in `CONTRIBUTING.md`.
+BCIR owns the [database toolkit](database/README.md). Modular AI owns the
+[coding corpus](https://github.com/Mecca-Research/Modular-AI/tree/main/coding),
+its data-backed tests and the Unicode studies. BCIR's default training recipe
+reads tracked Markdown under docs and database. Modular AI CI assembles the
+complete historical training tree in a temporary checkout for full training.
+Keep these dependencies one-way. BCIR must build without downloading data.
+Interpret historical training paths relative to that assembled checkout.
 
 ## Where to work
 
@@ -110,20 +104,20 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   - Faults: `tools/testing/faults/gen.json` and `gen-c.json`.
   - GL1–GL16 are candidate laws, not R-laws.
   - A Unicode profile waits for UC-n (GL13).
-- Building the Unicode 17.0 database (UC-n) → [`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md)
+- Building the Unicode 17.0 database (UC-n) → [`training/UNICODE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_ROADMAP.md)
   §10. Its paths are fixed in §5.5:
-  - the rail under `training/tools/unicode/`;
-  - the vendored, SHA-256-pinned UCD under `training/formats/unicode/`;
+  - the rail under `database/tools/unicode/`;
+  - the vendored, SHA-256-pinned UCD under `Modular-AI/coding/formats/unicode/`;
   - the one UAX #15 implementation in `bcir/hosted/training/unicode_normalize.py`, which
-    `training/` imports and never the reverse;
+    `database/` imports and never the reverse;
   - the DER record in `bcir/asn1/` (UC-8).
 
   Gate: `verify_unicode.py` beside `verify_database.py`. Faults:
-  `tools/testing/faults/training-unicode.json`. `unicodedata` is a differential oracle, never a
-  source.
-- Building the small-language-model laboratory (SLM-n) → [`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md)
+  `Modular-AI/ci/faults/training-unicode.json`. `unicodedata` is restricted to an explicit version-checked import with exact source parity
+  and to the differential oracle in Modular AI.
+- Building the small-language-model laboratory (SLM-n) → [`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md)
   §6. Each slice names the UC-n it needs; nothing starts before UC-3. Its check groups are sections
-  of `verify_unicode.py`, and its faults go in `tools/testing/faults/training-slm.json`.
+  of `verify_unicode.py`, and its faults go in `Modular-AI/ci/faults/training-slm.json`.
 - Joining the database, Unicode and the laboratory into one system, or defining the AI workloads'
   OS processes and their IPC (AIS-n) → [`docs/BCIR_AI_SYSTEM_ROADMAP.md`](docs/BCIR_AI_SYSTEM_ROADMAP.md)
   §6. Its slices start after the foundation phase's exit. Each engine a service runs gets an IR-side
@@ -140,11 +134,11 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   recursion) and the fallback boundary for vector code stay as they are.
 - Changing the IR law (ops/types/attrs) → `mlir/` (validate with `tools/` and the `mlir` preset's
   `ctest -L mlir`, whose lit suite runs every fixture's RUN lines as written: `mlir/lit.cfg.py`).
-- Writing/curating training material → `training/<subject>/` (compiler material: `training/llvm/`).
+- Writing/curating training material → `Modular-AI/coding/<subject>/` (compiler material: `Modular-AI/coding/llvm/`).
 - Changing what the IR trains on → the corpus recipe `tools/models/configs/bcir-corpus-860k.json`
   and the rail `tools/models/train_rail.sh` (CTest `train-corpus`, label `train`, `BCIR_TRAIN_STEPS`;
   BCIR Make's task `train.corpus`; the qualification job), whose witness `tools/models/train_rail.py`
-  holds `train.corpus.unselected` at 0 -- the corpus itself stays `training/`'s, read as data (§2).
+  holds `train.corpus.unselected` at 0 -- the corpus itself stays in Modular AI, read as data (§2).
 - Adding or moving a C/C++ source → `runtime/manifest.json` (the one source list; CMake reads it,
   `tools/build/manifest.py --check` holds the gates and harnesses to it) → [`docs/BCIR_BUILD_ROADMAP.md`](docs/BCIR_BUILD_ROADMAP.md).
 - Changing a migrated runtime-gate section → its `tools/c/sections/<name>.sh` (BCIR Make runs that

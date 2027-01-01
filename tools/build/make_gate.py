@@ -50,7 +50,7 @@ from bcir.make.run import execute  # noqa: E402
 CHANGED_UNIT = "runtime/c/bcir_diag.c"
 # Every tree a target reads: the rails' sources and the train task's two corpus trees (TRAIN-RAIL),
 # so the scratch copy carries what every generation tag is computed from.
-COPIED = ("bcir", "channels", "docs", "runtime", "tools", "training", "pyproject.toml")
+COPIED = ("bcir", "channels", "docs", "runtime", "tools", "database", "pyproject.toml")
 
 
 def _load(name: str):

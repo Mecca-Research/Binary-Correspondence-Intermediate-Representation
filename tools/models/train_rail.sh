@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The train rail (TRAIN-RAIL; docs/research/BCIR_TRAINING_ACCELERATION_ROADMAP.md sections 3 and 5):
-# the IR's build trains the BCIR-native decoder on the corpus recipe -- `training/` beside `docs/`,
+# the IR's build trains the BCIR-native decoder on the corpus recipe -- `database/` beside `docs/`,
 # read as data under the one-way corpus law of AGENTS.md section 2, never imported -- through
 # tools/models/build_lab_model.py (the corpus standard's preparation, BCIR's BPE, the native C
 # trainer compiled with CC, the BCIRQ8 export and its sample), then reads the corpus witness: every
@@ -55,7 +55,7 @@ if [ "${rc}" -eq 2 ]; then
   exit 2
 fi
 if [ "${rc}" -ne 0 ]; then
-  echo "train-rail: FAIL: train.corpus.unselected is not 0 (the model did not see every tracked Markdown file of docs/ and training/)"
+  echo "train-rail: FAIL: train.corpus.unselected is not 0 (the model did not see every tracked Markdown file of docs/ and database/)"
   exit 1
 fi
 card="$("${PY}" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:16])' "${out}/model_card.json")" || exit 2

@@ -2,7 +2,7 @@
 
 The model reads token ids, so Unicode lives in the join: every person gets a written name, and a question's
 subject arrives as a string. The name index resolves it with UC-8b's functions from the vendored Unicode 17
-data (training/tools/unicode): UTS #39 skeleton and mixed-script test, and the UCA (UTS #10, DUCET) level-1
+data (database/tools/unicode): UTS #39 skeleton and mixed-script test, and the UCA (UTS #10, DUCET) level-1
 key. Policy, in order:
 
   1. exact match of the NFC string                         -> joined
@@ -68,7 +68,7 @@ def written_names(seed: int = 4242) -> tuple[list[str], list[str]]:
 
 
 def load_unicode():
-    sys.path.insert(0, str(REPO / "training" / "tools" / "unicode"))
+    sys.path.insert(0, str(REPO / "database" / "tools" / "unicode"))
     import fetch  # noqa: E402
 
     li = fetch.latin_input()

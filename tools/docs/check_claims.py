@@ -147,11 +147,11 @@ def _claim_learned_provider_unregistrable() -> tuple[bool, str]:
     sentence-transformers ids, and refuses everything else. So a set trained inside this
     repository cannot be evaluated by this repository without a patch that is deliberately
     not in it. The day someone adds a registry for locally trained providers, that obstacle
-    is gone and `training/LEARNED_EMBEDDING_GATE.md` must be re-read, not inherited.
+    is gone and `Modular-AI/coding/LEARNED_EMBEDDING_GATE.md` must be re-read, not inherited.
     """
     import importlib.util
 
-    path = os.path.join(ROOT, "training", "tools", "embed_chunks.py")
+    path = os.path.join(ROOT, "database", "tools", "embed_chunks.py")
     spec = importlib.util.spec_from_file_location("embed_chunks_claim", path)
     if spec is None or spec.loader is None:
         return False, f"{path} is not importable"
@@ -179,7 +179,7 @@ def _claim_learned_provider_unregistrable() -> tuple[bool, str]:
         return True, "build_provider resolves the lexical baseline and hub ids only"
     return False, (
         f"a locally trained name now resolves to {resolved!r}; the gate's second honesty "
-        "note in training/LEARNED_EMBEDDING_GATE.md no longer holds"
+        "note in Modular-AI/coding/LEARNED_EMBEDDING_GATE.md no longer holds"
     )
 
 
