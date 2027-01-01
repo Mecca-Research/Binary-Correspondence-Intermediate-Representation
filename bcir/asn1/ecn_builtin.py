@@ -157,6 +157,8 @@ class Corresponding:
 
     def __init__(self, found, tags: bool, numbered: bool):
         self.found, self.tags, self.numbered = found, tags, numbered
+        #: The types among them that a module of ASN.1 has, by their identity.
+        self.given: dict[int, object] = {}
         self._made: dict[int, object] = {}
         self._kept: list = []
 
@@ -172,6 +174,8 @@ class Corresponding:
         kind = at.kind if at.kind is not None else self._of(at, deep)
         if at.source is not None and own_tags(at) != kind.tags:
             kind = derived(kind, tags=own_tags(at))
+        if at.kind is not None:
+            self.given[id(kind)] = kind
         return kind, number
 
     def _of(self, at, deep: int):
@@ -270,6 +274,19 @@ class Corresponding:
 # --- operations -----------------------------------------------------------------------------------------------------------
 
 
+class _Bounds(_Walk):
+    """What holds a value to the bounds of classes, and passes over the types `given`: whether a value of one of them is
+    outside a constraint that its rules do not see is no more asked here than where the type is encoded by itself."""
+
+    def __init__(self, given: dict[int, object]):
+        super().__init__(DER)
+        self.given = given
+
+    def check(self, kind, value, path: str, around) -> None:
+        if id(kind) not in self.given:
+            super().check(kind, value, path, around)
+
+
 @dataclass(eq=False)
 class Leaf(Op):
     """All that a built-in set says of a place and of what is beneath it, `kind` being its type. `opened` is the same,
@@ -281,8 +298,9 @@ class Leaf(Op):
     opened: Op | None = None
     #: Whether its values have octets of others in them.
     holds: bool = False
-    #: Whether its bounds are those of classes, to which nothing but this holds a value where the rules do not see them.
-    bounded: bool = False
+    #: Where its bounds are those of classes, to which nothing but this holds a value where the rules do not see them, the
+    #: types in it that ASN.1 has given, by their identity.
+    bounded: dict[int, object] | None = None
 
     @property
     def carries(self) -> bool:
@@ -322,8 +340,8 @@ class Leaf(Op):
 
     def _hold(self, value) -> None:
         """A value to the bounds of its classes."""
-        if self.bounded:
-            walk = _Walk(DER)
+        if self.bounded is not None:
+            walk = _Bounds(self.bounded)
             walk.check(self.kind, value, "", None)
             if walk.out:
                 raise EcnError(f"{self.name}: {walk.out[0][0].removeprefix('<root>: ')}")
@@ -346,6 +364,8 @@ class Leaf(Op):
 
     def same(self, given, read) -> bool:
         """Two values are one exactly when their DER is one."""
+        if given is MISSING:
+            given = self._empty()
         if self.opened is not None:
             return self.opened.same(given, read)
         try:

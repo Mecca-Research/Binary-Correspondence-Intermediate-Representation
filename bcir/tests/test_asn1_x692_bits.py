@@ -322,9 +322,10 @@ def test_a_planner_that_has_refused_something_has_nothing_left_of_it():
 
 def test_a_damaged_encoding_is_that_of_another_value_or_refused():
     """Each bit turned over, each end cut off and a bit more: an error of the codec's own, or a value that comes back
-    from an encoding of it. Two things a decoder takes that no encoder writes: a pointer that leads further than it has
-    to (22.3.4.5), and a handle that is none of the object's values where nothing is told by it (22.9.4.1). And the
-    decoder of an ENCODE-DECODE may take what the encoder has nothing for (17.6)."""
+    from an encoding of it. Three things a decoder takes that no encoder writes: a pointer that leads further than it has
+    to (22.3.4.5), a handle that is none of the object's values where nothing is told by it (22.9.4.1), and a null with
+    other bits than its pattern (23.8.4.2), which may be all that tells it from something else. And the decoder of an
+    ENCODE-DECODE may take what the encoder has nothing for (17.6)."""
 
     def again(codec: Codec, value):
         return codec.read(codec.bits(value))[0]
@@ -343,6 +344,7 @@ def test_a_damaged_encoding_is_that_of_another_value_or_refused():
                         continue
                     said = _refusal(again, codec, value)
                     free = "and what it tells is" in said or "none of its values" in said
+                    free |= "NULL-PATTERN" in row.text and "from another one" in said
                     free |= "DECODE AS IF" in row.text and (
                         "no option of" in said or "in its order" in said
                     )
@@ -497,6 +499,21 @@ def test_what_a_pointer_can_say_is_looked_for_once():
             assert "outside the constrained range 0..15" in said, said
             costs.append(len(tried))
         assert costs[0] == costs[1] == costs[2], costs
+
+
+def test_a_field_asks_for_no_more_of_a_space_than_a_bound():
+    """22.4.3.4: a field that a decoder uses says to the encoder how many units its option is to have, and no clause says
+    how many are too many. What the value itself needs is taken, whatever that is."""
+    most = rows._MOST.replace("USING", "DETERMINED BY field-to-be-used USING")
+    syntax = f"ENCODING {{ ENCODING-SPACE {most} ENCODING positive-int }}"
+    codec = _codec(rows.after("#INT (0..99)", syntax, "#INT (0..255)"))
+    with _at_most(ecn_codec, "MAX_BITS", 40):
+        assert codec.bits({"n": 10, "v": 5}) == "00001010" + "101".rjust(40, "0")
+        for units in (11, 255):
+            said = _bound(codec.bits, {"n": units, "v": 5})
+            assert f"{units} units of its space" in said and "more than 40 bits" in said, said
+    with _at_most(ecn_codec, "MAX_BITS", 4):
+        assert codec.bits({"n": 2, "v": 99}) == "0000001001100011"
 
 
 def test_what_a_message_and_a_specification_cost_has_bounds():

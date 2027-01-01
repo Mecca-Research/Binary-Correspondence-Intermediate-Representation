@@ -15,6 +15,8 @@
 #define MAX_EMPTY ((uint32_t)1 << 20)  /* `schema.MAX_EMPTY_ELEMENTS` */
 #define MAX_ITEMS 64u                  /* the elements that a list of transforms works on: this runtime's own */
 #define MAX_POSITION ((uint64_t)1 << 62)
+#define MAX_LOOKED 4096u               /* `ecn_codec.MAX_LOOKED` */
+#define MAX_ASKED ((uint64_t)1 << 24)  /* `ecn_defined.MAX_BITS` */
 #define FRAGMENT 16384u                /* X.691 11.9.3.8: a block of elements */
 #define NO_PART 0xFFFFFFFFu
 #define NEVER 0xFFFFu
@@ -22,12 +24,13 @@
 typedef bcir_ecn_value value_t;
 typedef bcir_ecn_op op_t;
 
-/* The value of a field as a determinant has it: a number, a truth or up to 64 bits. */
+/* The value of a field as a determinant has it: a number, a truth, or up to 64 bits or characters. */
 typedef struct scalar {
   uint8_t form;
   uint8_t size;
-  uint8_t wide; /* of more than 64 bits */
+  uint8_t wide; /* of more than 64 */
   uint64_t number;
+  const uint32_t *text;
 } scalar;
 
 typedef struct node node;
@@ -35,10 +38,12 @@ typedef struct node node;
 /* An element in one encoding, which something may refer to: where it starts behind its alignment, and its value. Of a
  * container, `end` is where its value ends, `bounded` whether a reader knows that while it is inside, and `closed` that
  * its end has ended something, when so many elements had begun and at `closed_at`. One that is `done` contains nothing
- * that is still to come. */
+ * that is still to come. `cell` is where a decoder puts the value, if an encoder may be the one that sets it. */
 typedef struct spot {
   uint64_t start, end, closed_count, closed_at;
   node *node;
+  value_t *cell;
+  const op_t *op; /* what encodes it, for an encoder */
   uint8_t bounded, closed, done;
   scalar value;
 } spot;
@@ -77,16 +82,23 @@ struct sum { /* a checksum, and where it stands */
 };
 
 typedef struct closing closing;
-struct closing { /* what a container was before its end ended an element that may turn out to be none */
+struct closing { /* a container whose end ended an element that may turn out to be none */
   closing *next;
   spot *of;
-  uint64_t count;
-  uint8_t closed;
 };
 
 typedef struct note {
   const char *where, *what;
 } note;
+
+typedef struct standing standing;
+struct standing { /* what lasts of a determinant that has told a field something that this cannot say */
+  standing *next;
+  const bcir_ecn_told *told;
+  uint32_t lost_in; /* the time over the value in which its pointer could say no place */
+  uint8_t looked;   /* whether a value was looked for that the field can have, */
+  scalar value;     /* and which one that is, or nothing */
+};
 
 typedef struct frame frame;
 
@@ -111,6 +123,7 @@ typedef struct run {
   node *root;
   uint32_t turn;
   uint64_t said, said_before;
+  standing *standing;
   uint8_t changed, doubt;
   note wrong, unset, other;
   /* A reader: the bits at hand, and whether an encoder reads what it wrote itself (17.6). */
@@ -149,7 +162,7 @@ struct frame {
   const value_t **given;
   uint64_t *starts;
   uint8_t *there;
-  value_t *made, *cell;
+  value_t *made, *last_made, *cell; /* the values of its parts, the last one there is, and where the next one goes */
   value_t own;
   uint8_t octets[8];
   spot *here, spot;
@@ -182,6 +195,7 @@ typedef struct machine {
   frame *top;
   run run;
   uint64_t pos;     /* where the next bit is written or read */
+  uint64_t begun;   /* where the last element began, behind its alignment */
   value_t result;   /* what an operation has read */
   uint8_t there;    /* whether an element was there */
   uint32_t level;
@@ -191,6 +205,7 @@ typedef struct machine {
   const uint8_t *made;
   uint64_t made_bits;
   many one, two, three, four, five; /* what transforms are at, and what they hold it against */
+  uint32_t spelled[MAX_ITEMS];      /* the characters that a field was told last */
 } machine;
 
 /* --- what is wrong ------------------------------------------------------------------------------------------------ */
@@ -354,7 +369,10 @@ static void put_bits(run *r, uint64_t pos, const uint8_t *octets, uint64_t size)
     put(r, pos + i, octets[(size_t)(i / 8u)], 8u);
     i += 8u;
   }
-  if (i < size) put(r, pos + i, (uint64_t)octets[(size_t)(i / 8u)] >> (8u - (unsigned)(size - i)), (unsigned)(size - i));
+  if (i < size) {
+    unsigned left = (unsigned)(size - i);
+    put(r, pos + i, (uint64_t)octets[(size_t)(i / 8u)] >> (8u - left), left);
+  }
 }
 
 /* Whether a writer has all bits before a position at hand. */
@@ -487,18 +505,21 @@ static int read_number(const run *r, uint64_t from, uint64_t to, int is_signed, 
 }
 
 static int add_to(int64_t a, int64_t b, int64_t *out) {
-  if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) return 0;
+  if (b > 0 ? a > INT64_MAX - b : a < INT64_MIN - b) return 0;
   *out = a + b;
   return 1;
 }
 
-static int multiply(int64_t a, int64_t b, int64_t *out) {
-  if (a != 0 && b != 0) {
-    if (a > 0 ? (b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a)
-              : (b > 0 ? a < INT64_MIN / b : b < INT64_MAX / a))
-      return 0;
-  }
-  *out = a * b;
+static int take_from(int64_t a, int64_t b, int64_t *out) {
+  if (b > 0 ? a < INT64_MIN + b : a > INT64_MAX + b) return 0;
+  *out = a - b;
+  return 1;
+}
+
+/* `times` is 1 or more. */
+static int multiply(int64_t a, int64_t times, int64_t *out) {
+  if (a > INT64_MAX / times || a < INT64_MIN / times) return 0;
+  *out = a * times;
   return 1;
 }
 
@@ -525,6 +546,13 @@ static value_t octets_value(uint8_t form, const uint8_t *octets, size_t count) {
   return out;
 }
 
+static value_t text_value(const uint32_t *text, size_t count) {
+  value_t out = number_value(BCIR_ECN_TEXT, 0);
+  out.count = count;
+  out.of.text = text;
+  return out;
+}
+
 /* A value in a place of its own, which keeps what comes behind it. */
 static void store(value_t *at, const value_t *value) {
   at->form = value->form;
@@ -547,20 +575,38 @@ static scalar scalar_of(const value_t *value) {
   out.size = 0;
   out.wide = 0;
   out.number = 0;
+  out.text = NULL;
   if (out.form == BCIR_ECN_INTEGER || out.form == BCIR_ECN_BOOLEAN) {
     out.number = (uint64_t)value->of.number;
-  } else if (out.form == BCIR_ECN_BITS) {
+  } else if (out.form == BCIR_ECN_BITS || out.form == BCIR_ECN_TEXT) {
     out.wide = value->count > 64u;
-    if (!out.wide) {
-      out.size = (uint8_t)value->count;
+    if (out.wide) return out;
+    out.size = (uint8_t)value->count;
+    if (out.form == BCIR_ECN_TEXT) {
+      out.text = value->of.text;
+    } else {
       out.number = bits_at(value->of.octets, 0u, out.size);
     }
   }
   return out;
 }
 
+/* And the value that it is, whose bits stand in eight `octets`. */
+static value_t value_of(const scalar *what, uint8_t *octets) {
+  unsigned i;
+  if (what->form == BCIR_ECN_TEXT) return text_value(what->text, what->size);
+  if (what->form != BCIR_ECN_BITS) return number_value(what->form, (int64_t)what->number);
+  for (i = 0; i < 8u; i++) octets[i] = 0;
+  for (i = 0; i < what->size; i++) set_bit(octets, i, (unsigned)(what->number >> (what->size - 1u - i)) & 1u);
+  return octets_value(BCIR_ECN_BITS, octets, what->size);
+}
+
 static int same_scalar(const scalar *a, const scalar *b) {
-  return a->form == b->form && a->size == b->size && a->wide == b->wide && a->number == b->number;
+  unsigned i;
+  if (a->form != b->form || a->size != b->size || a->wide != b->wide || a->number != b->number) return 0;
+  for (i = 0; a->form == BCIR_ECN_TEXT && i < a->size; i++)
+    if (a->text[i] != b->text[i]) return 0;
+  return 1;
 }
 
 static scalar plain(uint8_t form, uint64_t number) {
@@ -569,6 +615,7 @@ static scalar plain(uint8_t form, uint64_t number) {
   out.size = 0;
   out.wide = 0;
   out.number = number;
+  out.text = NULL;
   return out;
 }
 
@@ -631,8 +678,8 @@ struct pair { /* two lists of values that are compared one by one, and how many 
 };
 
 /* Whether a value that somebody gives is one that a decoder read, or a DEFAULT: 1 or 0, and -1 where there is no memory
- * for the question. Where nobody gives one at all, a null is right, and a structure of nothing else; and in a structure
- * what the other one marks. */
+ * for the question. Where nobody gives one, a null is right, what the other one marks, and a structure of nothing else:
+ * within another one it has to be marked itself, as one that may be absent is not. */
 static int same_value(machine *m, const value_t *one, const value_t *other) {
   size_t high = m->high, i;
   pair *top = NULL;
@@ -640,7 +687,7 @@ static int same_value(machine *m, const value_t *one, const value_t *other) {
   for (;;) {
     size_t parts = 0;
     if (is_nothing(one)) {
-      if (top == NULL && other->form == BCIR_ECN_PARTS) {
+      if (other->form == BCIR_ECN_PARTS && (top == NULL || other->mark == BCIR_ECN_SET_BY_ENCODER)) {
         parts = other->count;
       } else if (other->form != BCIR_ECN_NOTHING && (top == NULL ? other->form != BCIR_ECN_NULL : !other->mark)) {
         same = 0;
@@ -677,10 +724,6 @@ static int same_value(machine *m, const value_t *one, const value_t *other) {
     other = top->other;
     top->left--;
     if (one != NULL) top->one = one->next;
-    if (other == NULL) {
-      same = 0;
-      break;
-    }
     top->other = other->next;
   }
   m->high = high;
@@ -744,7 +787,8 @@ static int from_digits(machine *m, const bcir_ecn_step *s, many *v, const char *
     int64_t digit;
     if (v->item[at] < '0' || v->item[at] > '9') return refuse(m, name, "it is no number that INT-TO-CHARS writes");
     digit = (int64_t)(v->item[at] - '0');
-    if (!multiply(number, 10, &number) || !add_to(number, minus ? -digit : digit, &number)) return out_of_range(m, name);
+    if (!multiply(number, 10, &number) || !add_to(number, minus ? -digit : digit, &number))
+      return out_of_range(m, name);
   }
   v->form = BCIR_ECN_INTEGER;
   v->count = 1;
@@ -756,14 +800,14 @@ static int is_in(const bcir_ecn_pair *pair, int64_t number) {
   return pair->low <= number && number <= pair->high;
 }
 
-/* One transform of one element, and `back` from its result to a source that gives it, which `chain_back` sees to. `size`
- * is the number of bits of the element, and of what is made of it. */
+/* One transform of one element, and `back` from its result to a source that gives it, which `chain_back` sees to.
+ * `size` is the number of bits of the element, and of what is made of it. */
 static int step_one(machine *m, const bcir_ecn_step *s, int back, uint64_t *item, uint32_t *size, const char *name) {
   int64_t number = (int64_t)*item, out = 0;
   uint32_t i, bits;
   switch (s->op) {
   case BCIR_ECN_T_ADD:
-    if (back ? (s->number == INT64_MIN || !add_to(number, -s->number, &out)) : !add_to(number, s->number, &out))
+    if (back ? !take_from(number, s->number, &out) : !add_to(number, s->number, &out))
       return out_of_range(m, name);
     break;
   case BCIR_ECN_T_MULTIPLY:
@@ -934,27 +978,13 @@ static int chain_apply(machine *m, const bcir_ecn_chain *c, many *v, const char 
   if (c->reversible) {
     copy_many(&m->five, v);
     if (!chain_back(m, c, &m->five, name)) return 0;
-    if (!same_many(&m->four, &m->five)) return refuse(m, name, "it does not come back from its transform (X.692 24.2.8)");
+    if (!same_many(&m->four, &m->five))
+      return refuse(m, name, "it does not come back from its transform (X.692 24.2.8)");
   }
   return 1;
 }
 
-/* A field's value as transforms have it, and what they make of it. */
-static int transformed(machine *m, const bcir_ecn_chain *c, int back, scalar *value, const char *name) {
-  if (c == NULL) return 1;
-  if (value->wide) return out_of_range(m, name);
-  m->one.form = value->form;
-  m->one.size = value->size;
-  m->one.count = 1;
-  m->one.item[0] = value->number;
-  if (!(back ? chain_back(m, c, &m->one, name) : chain_apply(m, c, &m->one, name))) return 0;
-  value->form = m->one.form;
-  value->size = (uint8_t)m->one.size;
-  value->number = m->one.item[0];
-  return 1;
-}
-
-/* The same of any value: octets and characters are elements, the bits of a bitstring one. */
+/* A value as transforms have it: octets and characters are elements, the bits of a bitstring one. */
 static int gathered(machine *m, const value_t *value, const char *name) {
   many *v = &m->one;
   size_t i;
@@ -974,7 +1004,32 @@ static int gathered(machine *m, const value_t *value, const char *name) {
   v->form = value->form == BCIR_ECN_OCTETS ? BCIR_ECN_BITS : value->form;
   v->size = value->form == BCIR_ECN_OCTETS ? 8u : 0u;
   v->count = (uint32_t)value->count;
-  for (i = 0; i < value->count; i++) v->item[i] = value->form == BCIR_ECN_OCTETS ? value->of.octets[i] : value->of.text[i];
+  for (i = 0; i < value->count; i++)
+    v->item[i] = value->form == BCIR_ECN_OCTETS ? value->of.octets[i] : value->of.text[i];
+  return 1;
+}
+
+/* What transforms make of a field's value. The characters of the result are there until the next one. */
+static int transformed(machine *m, const bcir_ecn_chain *c, int back, scalar *value, const char *name) {
+  many *v = &m->one;
+  uint8_t octets[8];
+  value_t whole;
+  uint32_t i;
+  if (c == NULL) return 1;
+  if (value->wide) return out_of_range(m, name);
+  whole = value_of(value, octets);
+  if (!gathered(m, &whole, name)) return 0;
+  if (!(back ? chain_back(m, c, v, name) : chain_apply(m, c, v, name))) return 0;
+  *value = plain(v->form, 0u);
+  if (v->form == BCIR_ECN_TEXT) {
+    for (i = 0; i < v->count; i++) m->spelled[i] = (uint32_t)v->item[i];
+    value->size = (uint8_t)v->count;
+    value->text = m->spelled;
+    return 1;
+  }
+  if (v->count != 1u) return refuse(m, name, "the transforms make no single value of it (X.692 24.2.8)");
+  value->size = (uint8_t)v->size;
+  value->number = v->item[0];
   return 1;
 }
 
@@ -990,9 +1045,7 @@ static int scattered(machine *m, uint8_t form, value_t *out) {
     uint32_t *text = (uint32_t *)several(m, v->count, sizeof *text);
     if (text == NULL) return 0;
     for (i = 0; i < v->count; i++) text[i] = (uint32_t)v->item[i];
-    *out = number_value(form, 0);
-    out->count = v->count;
-    out->of.text = text;
+    *out = text_value(text, v->count);
     return 1;
   } else {
     uint32_t octets = form == BCIR_ECN_OCTETS ? v->count : (v->size + 7u) / 8u;
@@ -1018,6 +1071,8 @@ static void begin_spot(spot *s, uint64_t pos) {
   s->closed_count = 0;
   s->closed_at = 0;
   s->node = NULL;
+  s->cell = NULL;
+  s->op = NULL;
   s->bounded = 0;
   s->closed = 0;
   s->done = 0;
@@ -1079,24 +1134,108 @@ static int asked(machine *m, const bcir_ecn_told *t, const char *name, scalar *o
   return complained(m) ? 0 : -1;
 }
 
-/* What `t` is to tell: the field gets it or, where the encoder uses the field, has to say it (21.3.4). */
+static int takes(machine *m, const op_t *op, const value_t *value);
+
+/* Whether a field can have a value, as far as that alone says so: 1, or 0 with what is wrong. */
+static int can_have(machine *m, const spot *s, const scalar *what) {
+  uint8_t octets[8];
+  value_t value = value_of(what, octets);
+  return takes(m, s->op, &value);
+}
+
+/* Whether a field can say a number, and the value that does so: 1 or 0, and -1 where this cannot go on. */
+static int can_say(machine *m, const bcir_ecn_told *t, const spot *s, uint64_t number, scalar *out, const char *name) {
+  *out = plain(BCIR_ECN_INTEGER, number);
+  if (transformed(m, t->chain, 0, out, name) && can_have(m, s, out)) return 1;
+  if (m->status != BCIR_ECN_REFUSED) return -1;
+  m->status = BCIR_ECN_OK;
+  return 0;
+}
+
+/* A value that a field can have: a number around this one, a small one, or the value that says such a number. */
+static int any_value(machine *m, const bcir_ecn_told *t, const spot *s, uint64_t near, scalar *out, const char *name) {
+  uint64_t less = near < MAX_LOOKED ? near : MAX_LOOKED - 1u, i;
+  for (i = 1u; i < 2u * MAX_LOOKED + less; i++) {
+    uint64_t one = near + i;
+    int can;
+    if (i >= MAX_LOOKED) one = i < MAX_LOOKED + less ? near - (i - MAX_LOOKED + 1u) : i - MAX_LOOKED - less;
+    if (t->form == BCIR_ECN_INTEGER) {
+      *out = plain(BCIR_ECN_INTEGER, one);
+      if (can_have(m, s, out)) return 1;
+      if (m->status != BCIR_ECN_REFUSED) return 0;
+      m->status = BCIR_ECN_OK;
+    }
+    can = can_say(m, t, s, one, out, name);
+    if (can) return can > 0;
+  }
+  *out = plain(BCIR_ECN_NOTHING, 0u);
+  return 1;
+}
+
+/* What a field is told, with its characters in memory that lasts. */
+static int keep(machine *m, scalar *what) {
+  uint32_t *text;
+  unsigned i;
+  if (what->form != BCIR_ECN_TEXT) return 1;
+  text = (uint32_t *)lasting(m, what->size * sizeof *text);
+  if (text == NULL) return 0;
+  for (i = 0; i < what->size; i++) text[i] = what->text[i];
+  what->text = text;
+  return 1;
+}
+
+/* What lasts of a determinant. */
+static standing *standing_of(machine *m, const bcir_ecn_told *t) {
+  standing *one;
+  for (one = m->run.standing; one != NULL; one = one->next)
+    if (one->told == t) return one;
+  one = (standing *)lasting(m, sizeof *one);
+  if (one == NULL) return NULL;
+  one->next = m->run.standing;
+  one->told = t;
+  one->lost_in = 0;
+  one->looked = 0;
+  one->value = plain(BCIR_ECN_NOTHING, 0u);
+  m->run.standing = one;
+  return one;
+}
+
+/* What `t` is to tell: the field gets it or, where the encoder uses the field, has to say it (21.3.4). A number may be
+ * another one once all fields have their bits. So a field that cannot say this one has to have its own bits: with what
+ * it said the time before, or with any value that it can have. */
 static int say(machine *m, const bcir_ecn_told *t, scalar what, const char *name) {
   run *r = &m->run;
+  const uint64_t near = what.number;
+  const uint8_t form = what.form;
   scalar got;
   node *n;
   spot *s;
-  int found;
   if (t->by == BCIR_ECN_BY_FIELD_USED) {
-    found = asked(m, t, name, &got);
+    int found = asked(m, t, name, &got);
     if (found < 0) return 0;
     if (found && !same_scalar(&got, &what)) complain(m, name, "what tells it says something else (X.692 21.3.5)");
     return 1;
   }
   s = spot_of(m, t, name);
   if (s == NULL) return 0;
-  if (!transformed(m, t->chain, 0, &what, name)) return complained(m);
   n = s->node;
   if (n == NULL) return fail(m, BCIR_ECN_ARG, name, "the tables keep nothing of a field that is set");
+  if (!transformed(m, t->chain, 0, &what, name) || !can_have(m, s, &what)) {
+    if (!complained(m)) return 0;
+    if (n->said_in == r->turn) return 1;
+    if (n->said_in != 0u && n->said_in + 1u == r->turn) {
+      what = n->said;
+    } else if (form == BCIR_ECN_BOOLEAN) {
+      return 1;
+    } else {
+      standing *one = standing_of(m, t);
+      if (one == NULL) return 0;
+      if (!one->looked && (!any_value(m, t, s, near, &one->value, name) || !keep(m, &one->value))) return 0;
+      one->looked = 1;
+      if (one->value.form == BCIR_ECN_NOTHING) return 1;
+      what = one->value;
+    }
+  }
   if (n->said_in == r->turn) {
     if (!same_scalar(&n->said, &what)) complain(m, name, "one field is set to two values (X.692 21.3.4)");
     return 1;
@@ -1106,7 +1245,10 @@ static int say(machine *m, const bcir_ecn_told *t, scalar what, const char *name
     r->other.where = name;
     r->other.what = "the value given is not what it tells (X.692 21.3.4)";
   }
-  n->said = what;
+  if (!same_scalar(&n->said, &what)) {
+    if (!keep(m, &what)) return 0;
+    n->said = what;
+  }
   n->said_in = r->turn;
   r->said++;
   return 1;
@@ -1120,12 +1262,19 @@ static int say_truth(machine *m, const bcir_ecn_told *t, int truth, const char *
   return say(m, t, plain(BCIR_ECN_BOOLEAN, truth ? 1u : 0u), name);
 }
 
-/* What a determinant tells a decoder. */
+/* Whether the field that tells something is there, and stands before what is at work. */
+static int is_before(const run *r, const bcir_ecn_told *t) {
+  const slot *there = t->key == 0u ? NULL : r->env[t->key - 1u];
+  return there != NULL && there[t->slot].at != NULL;
+}
+
+/* What a determinant tells a decoder. The value of a field that an encoder sets for it is marked. */
 static int heard(machine *m, const bcir_ecn_told *t, const char *name, scalar *out) {
   const spot *s = spot_of(m, t, name);
   if (s == NULL) return 0;
   *out = s->value;
   if (out->form == BCIR_ECN_NOTHING) return refuse(m, name, "what tells it does not stand before it (X.692 22.4.2.6)");
+  if (t->sets && s->cell != NULL) s->cell->mark = BCIR_ECN_SET_BY_ENCODER;
   return transformed(m, t->chain, t->by != BCIR_ECN_BY_FIELD_USED, out, name);
 }
 
@@ -1143,27 +1292,26 @@ static spot *container(machine *m, const bcir_ecn_told *t, const char *name) {
   spot *s = spot_of(m, t, name);
   if (s == NULL) return NULL;
   if (s->done || !s->bounded) {
-    refuse(m, name, "the container that ends it is not around it, or nothing tells its own end (X.692 21.3.6, 22.4.2.7)");
+    refuse(m, name, "the container that ends it is not around it, or nothing tells its own end "
+                    "(X.692 21.3.6, 22.4.2.7)");
     return NULL;
   }
   return s;
 }
 
-/* The end of the container ends an element here, or says that one is absent: nothing may follow, no bit that is written
- * and no element that is read (22.4.2.7, 22.5.2.10, 22.7.2.8). A reader has 0 for the position. */
+/* The end of the container ends an element at `pos`, or says that one is absent: nothing may follow, no bit and no
+ * element (22.4.2.7, 22.5.2.10, 22.7.2.8). */
 static int close_by(machine *m, const bcir_ecn_told *t, const char *name, uint64_t pos) {
   run *r = &m->run;
   spot *s = container(m, t, name);
   if (s == NULL) return 0;
   if (s->closed && (s->closed_count != r->count || s->closed_at != pos))
     return refuse(m, name, "it stands behind what the end of its container ends (X.692 22.4.2.7)");
-  if (r->trying != NULL) {
+  if (r->trying != NULL && !s->closed) {
     closing *one = (closing *)lasting(m, sizeof *one);
     if (one == NULL) return 0;
     one->next = r->closings;
     one->of = s;
-    one->closed = s->closed;
-    one->count = s->closed_count;
     r->closings = one;
   }
   s->closed = 1;
@@ -1172,7 +1320,7 @@ static int close_by(machine *m, const bcir_ecn_told *t, const char *name, uint64
   return 1;
 }
 
-/* The value of a container ends here. */
+/* The value of a container ends at `pos`. */
 static int ended(machine *m, const spot *s, const char *name, uint64_t pos) {
   if (s != NULL && s->closed && (s->closed_count != m->run.count || s->closed_at != pos))
     return refuse(m, name, "something stands behind what its end ends (X.692 22.4.2.7)");
@@ -1301,11 +1449,9 @@ static uint32_t sum_begun(uint8_t how) {
   return how == BCIR_ECN_SUM_CRC32 ? 0xFFFFFFFFu : 0u;
 }
 
+/* What stands in the message for a sum: the last octets of this, as many as it has. */
 static uint32_t sum_done(uint8_t how, uint32_t total) {
-  if (how == BCIR_ECN_SUM_ZERO) return (0u - total) & 0xFFu;
-  if (how == BCIR_ECN_SUM_CRC32) return ~total;
-  while (total >> 16) total = (total & 0xFFFFu) + (total >> 16);
-  return ~total & 0xFFFFu;
+  return how == BCIR_ECN_SUM_ZERO ? 0u - total : ~total;
 }
 
 /* The checksums of a complete encoding of `size` bits, one behind another: a writer sets them, a reader holds the
@@ -1323,7 +1469,8 @@ static int sums_of(machine *m, const uint8_t *octets, uint8_t *into, uint64_t si
     uint64_t first = one->at / 8u;
     uint32_t value;
     if (one->at % 8u) return refuse(m, one->op->name, "a checksum stands where no octet begins");
-    if (c->whole && size % 8u) return refuse(m, one->op->name, "a checksum covers whole octets, and the encoding has none");
+    if (c->whole && size % 8u)
+      return refuse(m, one->op->name, "a checksum covers whole octets, and the encoding has none");
     if (octets == NULL) continue;
     if (c->whole) {
       value = sum_begun(c->how);
@@ -1355,27 +1502,86 @@ static int none_turned(machine *m, const sum *last) {
   return 1;
 }
 
-/* --- an encoder: where an element stands, and its space ------------------------------------------------------------- */
+/* --- an encoder: where an element stands, and its space ----------------------------------------------------------- */
 
-/* 22.2.3, 22.3.3: where an element starts that would start at `pos`; its pointer says so. ALIGNED TO ANY takes the fewest
- * bits that the pointer can say. */
+/* What makes 1 of a number by multiplication, where numbers go on with 0 behind the one before `n`. The two have no
+ * common divisor. */
+static uint64_t inverse(uint64_t number, uint64_t n) {
+  uint64_t over = n, rest = number;
+  int64_t x = 0, next = 1;
+  while (rest) {
+    uint64_t times = over / rest, left = over % rest;
+    int64_t then = x - (int64_t)times * next;
+    over = rest;
+    rest = left;
+    x = next;
+    next = then;
+  }
+  return (uint64_t)(x < 0 ? x + (int64_t)n : x);
+}
+
+/* 22.2.3.2, for ALIGNED TO ANY: the first place from `*at` on, in steps of so many bits, that the pointer can say, and
+ * without one the first that is a whole number of its units behind it. */
+static int leap(machine *m, const bcir_ecn_pointer *start, const spot *from, uint32_t step, uint64_t *at,
+                const char *name) {
+  uint64_t away = *at - from->start, both = start->unit, rest = step % both, units, by, i;
+  standing *one;
+  while (rest) {
+    uint64_t over = both % rest;
+    both = rest;
+    rest = over;
+  }
+  if (away % both) return 1;
+  units = start->unit / both;
+  away += (units - away / both % units) % units * inverse(step / both % units, units) % units * step;
+  by = units * step;
+  one = standing_of(m, &start->told);
+  if (one == NULL) return 0;
+  *at = from->start + away;
+  if (one->lost_in == m->run.turn) return 1;
+  for (i = 0; i < MAX_LOOKED; i++) {
+    scalar what;
+    int can = can_say(m, &start->told, from, (away + i * by) / start->unit, &what, name);
+    if (can < 0) return 0;
+    if (can) {
+      *at += i * by;
+      return 1;
+    }
+  }
+  one->lost_in = m->run.turn;
+  return 1;
+}
+
+/* 22.2.3, 22.3.3: where an element starts that would start at `pos`; its pointer says so. ALIGNED TO ANY takes the
+ * fewest bits that the pointer can say. */
 static int put_start(machine *m, const bcir_ecn_align *align, const bcir_ecn_pointer *start, uint64_t pos,
                      const char *name, uint64_t *out) {
   uint64_t at = align == NULL ? pos : pos + lead(pos, align->unit);
   if (start != NULL) {
     const spot *from = spot_of(m, &start->told, name);
-    uint64_t origin;
-    uint32_t i;
-    if (from == NULL) return 0;
-    origin = from->start;
-    if (align != NULL && align->any)
-      for (i = 0; i < start->unit && (at - origin) % start->unit; i++) at += align->unit;
-    if ((at - origin) % start->unit || at == origin)
+    uint64_t units;
+    if (from == NULL || (align != NULL && align->any && !leap(m, start, from, align->unit, &at, name))) return 0;
+    units = (at - from->start) / start->unit;
+    if (units == 0u || (at - from->start) % start->unit)
       complain(m, name, "no number of units leads from its pointer to it (X.692 22.3.3.1, 22.3.4.2)");
-    if (!say_number(m, &start->told, (at - origin) / start->unit, name)) return 0;
+    if (!say_number(m, &start->told, units ? units : 1u, name)) return 0; /* 0 may take no bits in the field */
   }
   if (align != NULL) put_repeated(&m->run, pos, at, &align->fill);
   *out = at;
+  return 1;
+}
+
+/* 22.3.3.1: a component is absent, and what points to it, or would point to what encodes it, says so. */
+static int put_gone(machine *m, const bcir_ecn_member *one) {
+  const bcir_ecn_presence *how = one->optional;
+  uint32_t i;
+  if (how != NULL && how->start != NULL && !say_number(m, &how->start->told, 0u, how->name)) return 0;
+  for (i = 0; i < one->gones; i++) {
+    const bcir_ecn_gone *g = &one->gone[i];
+    if (g->side != BCIR_ECN_DECODERS && is_before(&m->run, &g->start->told) &&
+        !say_number(m, &g->start->told, 0u, g->name))
+      return 0;
+  }
   return 1;
 }
 
@@ -1398,18 +1604,6 @@ static void exhibits(machine *m, const op_t *op, uint64_t at, uint64_t end) {
   complain(m, op->name, "its handle is none of its values (X.692 22.9.3.1)");
 }
 
-/* So many units of a space, and no more than there are positions. */
-static int too_long(machine *m) {
-  m->pos = ~(uint64_t)0;
-  return fail(m, BCIR_ECN_CAPACITY, NULL, "a space of more bits than there can be");
-}
-
-static int in_units(machine *m, uint64_t units, uint32_t unit, uint64_t *total) {
-  if (units > MAX_POSITION / unit) return too_long(m);
-  *total = units * unit;
-  return 1;
-}
-
 /* The bits of the space for a value that has so many (22.4.3). */
 static int space(machine *m, const op_t *op, uint64_t needed, uint64_t at, uint64_t *total) {
   const bcir_ecn_box *box = op->box;
@@ -1430,24 +1624,26 @@ static int space(machine *m, const op_t *op, uint64_t needed, uint64_t at, uint6
     return 1;
   }
   units = units_of(needed, box->unit);
-  if (box->told == NULL) return in_units(m, units, box->unit, total);
+  *total = units * box->unit;
+  if (box->told == NULL) return 1;
   if (box->told->by == BCIR_ECN_BY_CONTAINER) {
-    uint32_t whole = m->run.whole->unit, more = 0;
-    /* A number that the whole encoding ends takes the bits that #OUTER would add behind it. */
-    if (op->kind == BCIR_ECN_OP_NUMBER && is_outer(box->told)) {
-      while (more < whole && (at + (units + more) * box->unit) % whole) more++;
-      if (more < whole) units += more;
-    }
-    if (!in_units(m, units, box->unit, total)) return 0;
+    /* A number that the whole encoding ends takes the units that #OUTER would fill as well, and so does what may have
+     * more of them than it needs: a reader takes as many. */
+    if ((op->kind == BCIR_ECN_OP_NUMBER || box->option) && is_outer(box->told))
+      *total += lead(at + *total, m->run.whole->unit) / box->unit * box->unit;
     return close_by(m, box->told, op->name, at + *total);
   }
-  if (box->option && box->told->by == BCIR_ECN_BY_FIELD_USED) { /* 22.4.3.4: the option is that of who fills the field */
+  if (box->option && box->told->by == BCIR_ECN_BY_FIELD_USED) { /* 22.4.3.4: that of who fills the field */
     scalar more;
     int found = asked(m, box->told, op->name, &more);
     if (found < 0) return 0;
-    if (found && (int64_t)more.number > 0 && more.number > units) units = more.number;
+    if (found && (int64_t)more.number > 0 && more.number > units) {
+      if (more.number > MAX_ASKED / box->unit)
+        return fail(m, BCIR_ECN_BOUND, op->name, "a field asks for more bits of its space than the bound on them");
+      units = more.number;
+      *total = units * box->unit;
+    }
   }
-  if (!in_units(m, units, box->unit, total)) return 0;
   return say_number(m, box->told, units, op->name);
 }
 
@@ -1489,15 +1685,14 @@ static void put_space(machine *m, const op_t *op, uint64_t at, uint64_t before, 
   run *r = &m->run;
   uint64_t behind = at + before + needed, end = at + total;
   if (end > MAX_POSITION) {
-    too_long(m);
+    m->pos = end;
+    fail(m, BCIR_ECN_CAPACITY, op->name, "it ends behind the last place that there can be");
     return;
   }
   if (box != NULL) {
     if (box->pads != NULL) {
       put_repeated(r, at, at + before, &box->pads->before);
       put_repeated(r, behind, end, &box->pads->behind);
-    } else {
-      put_zeros(r, behind, end);
     }
     if (box->reversal && at_hand(r, end)) turn_over(r->out, at, total, box->unit, box->reversal);
   }
@@ -1505,27 +1700,33 @@ static void put_space(machine *m, const op_t *op, uint64_t at, uint64_t before, 
   exhibits(m, op, at, end);
 }
 
-/* --- an encoder: numbers, blanks, truths and checksums -------------------------------------------------------------- */
+/* --- an encoder: numbers, blanks, truths and checksums ------------------------------------------------------------ */
+
+/* The number whose bits stand there for a value, and how many it has at least with those that JUSTIFIED sets aside. */
+static int sent(machine *m, const op_t *op, const value_t *value, int64_t *number, uint64_t *needed) {
+  const bcir_ecn_number *n = op->of.number;
+  *number = n->number;
+  if (!n->tag) {
+    if (!hold(m, &n->limits, value, op->name)) return 0;
+    *number = value->of.number;
+    if (n->chain != NULL) {
+      if (!gathered(m, value, op->name) || !chain_apply(m, n->chain, &m->one, op->name)) return 0;
+      *number = (int64_t)m->one.item[0];
+    }
+  }
+  if (*number < 0 && !n->is_signed)
+    return refuse(m, op->name, "it is negative, and a positive-int is to be made of it");
+  *needed = least_bits(*number, n->is_signed) + (op->box->pads == NULL ? 0u : (uint64_t)op->box->pads->aside);
+  return 1;
+}
 
 /* 23.7.3.7: every bit of the space is the number's but for those that JUSTIFIED sets aside. */
 static void write_number(machine *m, const op_t *op, const value_t *value, uint64_t at) {
   const bcir_ecn_number *n = op->of.number;
   const bcir_ecn_pads *pads = op->box->pads;
-  uint64_t aside = pads == NULL ? 0u : pads->aside, before = pads != NULL && pads->left ? aside : 0u, total;
-  int64_t number = n->number;
-  if (!n->tag) {
-    if (!hold(m, &n->limits, value, op->name)) return;
-    number = value->of.number;
-    if (n->chain != NULL) {
-      if (!gathered(m, value, op->name) || !chain_apply(m, n->chain, &m->one, op->name)) return;
-      number = (int64_t)m->one.item[0];
-    }
-  }
-  if (number < 0 && !n->is_signed) {
-    refuse(m, op->name, "it is negative, and a positive-int is to be made of it");
-    return;
-  }
-  if (!space(m, op, least_bits(number, n->is_signed) + aside, at, &total)) return;
+  uint64_t aside = pads == NULL ? 0u : pads->aside, before = pads != NULL && pads->left ? aside : 0u, needed, total;
+  int64_t number;
+  if (!sent(m, op, value, &number, &needed) || !space(m, op, needed, at, &total)) return;
   put_number(&m->run, at + before, number, total - aside, n->backwards);
   if (pads != NULL && pads->unused != NULL && !say_number(m, pads->unused, aside, op->name)) return;
   put_space(m, op, at, before, total - aside, total);
@@ -1566,11 +1767,7 @@ static void write_truth(machine *m, const op_t *op, const value_t *value, uint64
   }
   mine = value->of.number ? &op->of.truth->yes : &op->of.truth->no;
   if (!filled(m, op, at, mine->bits.size, &before, &total)) return;
-  if (mine->any) {
-    put_zeros(&m->run, at + before, at + before + mine->bits.size);
-  } else {
-    put_bits(&m->run, at + before, mine->bits.octets, mine->bits.size);
-  }
+  put_bits(&m->run, at + before, mine->bits.octets, mine->bits.size);
   put_space(m, op, at, before, mine->bits.size, total);
 }
 
@@ -1584,7 +1781,7 @@ static void write_checksum(machine *m, const op_t *op, const value_t *value, uin
   put_zeros(&m->run, pos, m->pos);
 }
 
-/* --- an encoder: strings ---------------------------------------------------------------------------------------------- */
+/* --- an encoder: strings ------------------------------------------------------------------------------------------ */
 
 static int hold_count(machine *m, const bcir_ecn_list *l, uint64_t count, const char *name) {
   if (count < l->low || (l->most && count > l->high))
@@ -1662,23 +1859,25 @@ static void no_beginning(machine *m, const op_t *op) {
   complain(m, op->name, "the pattern that ends it stands where an element begins (X.692 22.7.3.12)");
 }
 
+/* That a string is one of its class. */
+static int hold_string(machine *m, const op_t *op, const value_t *value) {
+  const bcir_ecn_string *s = op->of.string;
+  size_t i;
+  if (is_nothing(value) || value->form != s->form) return refuse(m, op->name, "a value of another kind is needed");
+  if (s->form == BCIR_ECN_TEXT)
+    for (i = 0; i < value->count; i++)
+      if (!is_letter(s->letters, value->of.text[i]))
+        return refuse(m, op->name, "it has a character that its class has not");
+  return hold_count(m, &s->list, value->count, op->name);
+}
+
 static void write_string(machine *m, const op_t *op, const value_t *value, uint64_t at) {
   const bcir_ecn_string *s = op->of.string;
   const bcir_ecn_told *told = op->box->told;
   const node *n = m->run.here == NULL ? NULL : m->run.here->node;
   uint64_t first = at, before, total, end;
   size_t i;
-  if (is_nothing(value) || value->form != s->form) {
-    refuse(m, op->name, "a value of another kind is needed");
-    return;
-  }
-  if (s->form == BCIR_ECN_TEXT)
-    for (i = 0; i < value->count; i++)
-      if (!is_letter(s->letters, value->of.text[i])) {
-        refuse(m, op->name, "it has a character that its class has not");
-        return;
-      }
-  if (!hold_count(m, &s->list, value->count, op->name)) return;
+  if (!hold_string(m, op, value)) return;
   if (op->box->unit == 0u && told != NULL && told->by != BCIR_ECN_BY_CONTAINER &&
       !say_number(m, told, value->count, op->name))
     return;
@@ -1702,7 +1901,7 @@ static void write_string(machine *m, const op_t *op, const value_t *value, uint6
   put_space(m, op, at, before, end - at - before, total);
 }
 
-/* --- an encoder: what PER writes itself ------------------------------------------------------------------------------ */
+/* --- an encoder: what PER writes itself --------------------------------------------------------------------------- */
 
 /* X.691 11.9: the length of what has `left` elements, by its bounds where there is a greatest one below 64K, and of how
  * many of them: of the blocks of a fragment, behind which another length follows. */
@@ -1789,8 +1988,8 @@ static uint64_t put_integer(run *r, const bcir_ecn_per *p, int64_t number, uint6
 }
 
 /* The bits, octets or characters of a string from the `from`th on, `count` of them. Those of UTF-8 are octets. */
-static int put_run(machine *m, const bcir_ecn_per *p, const value_t *value, uint64_t from, uint64_t count, uint64_t *pos,
-                   size_t *character, unsigned *octet, const char *name) {
+static int put_run(machine *m, const bcir_ecn_per *p, const value_t *value, uint64_t from, uint64_t count,
+                   uint64_t *pos, size_t *character, unsigned *octet, const char *name) {
   uint64_t i;
   if (p->form == BCIR_ECN_BITS) {
     for (i = 0; i < count; i += 8u) {
@@ -1881,7 +2080,7 @@ static void write_per(machine *m, const op_t *op, const value_t *value, uint64_t
   m->pos = pos;
 }
 
-/* --- values of one structure for those of another (17.4, 19, 22.1) --------------------------------------------------- */
+/* --- values of one structure for those of another (17.4, 19, 22.1) ------------------------------------------------ */
 
 /* The components of a structure, with what `others` have. */
 static value_t *new_parts(machine *m, const value_t *others, uint32_t parts) {
@@ -1919,7 +2118,8 @@ static int around_value(machine *m, const op_t *op, value_t *value) {
   if (is_nothing(value)) {
     value_t *made;
     if (rp->whole && rp->absent == NEVER)
-      return refuse(m, op->name, "it is absent, and the structure in its place always has it (X.692 22.1.3.3, 22.1.3.4)");
+      return refuse(m, op->name,
+                    "it is absent, and the structure in its place always has it (X.692 22.1.3.3, 22.1.3.4)");
     if (i == 0u) return 1;
     i = rp->whole ? rp->absent : i - 1u;
     made = new_parts(m, rp->layer[i].others, rp->layer[i].parts);
@@ -2039,7 +2239,8 @@ static int ranked(machine *m, const bcir_ecn_order *o, uint64_t rank, value_t *o
   }
 }
 
-static int reordered(machine *m, const bcir_ecn_order *from, const bcir_ecn_order *to, value_t *value, const char *name) {
+static int reordered(machine *m, const bcir_ecn_order *from, const bcir_ecn_order *to, value_t *value,
+                     const char *name) {
   uint64_t rank;
   if (!rank_of(m, from, value, &rank, name))
     return m->status == BCIR_ECN_OK ? refuse(m, name, "it is no value of the order (X.692 19.5.6)") : 0;
@@ -2065,14 +2266,72 @@ static int is_field(const bcir_ecn_mapping *p, size_t part) {
   return 0;
 }
 
-/* 19.3: the values of the source's components in those of the target, beside what the others have; those of each element
- * of a list in a structure of their own. */
+typedef struct within within;
+struct within { /* a structure or a list, whose parts are held to their limits */
+  within *below;
+  const bcir_ecn_held *held;
+  const value_t *value; /* the next part, */
+  size_t at, left;      /* the number that it has, and how many are left with it */
+  uint32_t i;
+  uint8_t each;
+};
+
+/* 17.4.7, 19.3.13: that a value of the source's class has what the source has in every place. */
+static int hold_within(machine *m, const bcir_ecn_held *held, const value_t *value, const char *name) {
+  size_t high = m->high;
+  within *top = NULL;
+  int fine = 1;
+  while (fine && held != NULL) {
+    if (held->limits != NULL && !hold(m, held->limits, value, name)) {
+      fine = 0;
+    } else if (held->parts) {
+      within *in = NULL;
+      if (is_nothing(value) || value->form < BCIR_ECN_LIST) {
+        refuse(m, name, "a value of another kind is needed");
+      } else {
+        in = (within *)passing(m, sizeof *in);
+      }
+      fine = in != NULL;
+      if (fine) {
+        in->below = top;
+        in->held = held;
+        in->value = value->of.first;
+        in->at = value->form == BCIR_ECN_CHOSEN ? value->count : 0u;
+        in->left = value->form == BCIR_ECN_CHOSEN ? 1u : value->count;
+        in->i = 0;
+        in->each = value->form == BCIR_ECN_LIST;
+        top = in;
+      }
+    }
+    held = NULL;
+    while (fine && held == NULL && top != NULL) {
+      const bcir_ecn_held *of = top->held;
+      if (top->left == 0u || top->value == NULL) {
+        top = top->below;
+        continue;
+      }
+      value = top->value;
+      while (!top->each && top->i < of->parts && of->part[top->i].at < top->at) top->i++;
+      if (!is_nothing(value) && top->i < of->parts && (top->each || of->part[top->i].at == top->at))
+        held = &of->part[top->i];
+      top->value = value->next;
+      top->at++;
+      top->left--;
+    }
+  }
+  m->high = high;
+  return fine;
+}
+
+/* 19.3: the values of the source's components in those of the target, beside what the others have; those of each
+ * element of a list in a structure of their own. */
 static int to_fields(machine *m, const bcir_ecn_mapping *p, value_t *value, const char *name) {
   const value_t *from;
   value_t *made;
   size_t i;
   if (value->form != (p->each ? BCIR_ECN_LIST : BCIR_ECN_PARTS) || (!p->each && value->count != p->given))
     return refuse(m, name, "a value of another kind is needed");
+  if (p->held != NULL && !hold_within(m, p->held, value, name)) return 0;
   from = value->of.first;
   if (!p->each) {
     made = new_parts(m, p->others, p->parts);
@@ -2109,7 +2368,7 @@ static int from_fields(machine *m, const bcir_ecn_mapping *p, value_t *value, co
     made[i].next = i + 1u < count ? &made[i + 1u] : NULL;
   }
   *value = group(p->each ? BCIR_ECN_LIST : BCIR_ECN_PARTS, count, made);
-  return 1;
+  return p->held == NULL || hold_within(m, p->held, value, name);
 }
 
 /* 19.7: a number for some bits. */
@@ -2117,9 +2376,7 @@ static int to_bits(machine *m, const bcir_ecn_mapping *p, value_t *value, const 
   uint32_t i;
   for (i = 0; i < p->count; i++)
     if (p->row[i].low <= value->of.number && value->of.number <= p->row[i].high) {
-      m->one.form = BCIR_ECN_BITS;
       m->one.size = p->row[i].size;
-      m->one.count = 1;
       m->one.item[0] = p->row[i].start + ((uint64_t)value->of.number - (uint64_t)p->row[i].low);
       return scattered(m, BCIR_ECN_BITS, value);
     }
@@ -2133,7 +2390,8 @@ static int from_bits(machine *m, const bcir_ecn_mapping *p, value_t *value, cons
     bits = bits_at(value->of.octets, 0u, (unsigned)value->count);
     for (i = 0; i < p->count; i++) {
       const bcir_ecn_row *row = &p->row[i];
-      if (row->size == value->count && bits >= row->start && bits - row->start <= (uint64_t)row->high - (uint64_t)row->low) {
+      if (row->size == value->count && bits >= row->start &&
+          bits - row->start <= (uint64_t)row->high - (uint64_t)row->low) {
         *value = number_value(BCIR_ECN_INTEGER, (int64_t)((uint64_t)row->low + (bits - row->start)));
         return 1;
       }
@@ -2143,7 +2401,8 @@ static int from_bits(machine *m, const bcir_ecn_mapping *p, value_t *value, cons
 }
 
 /* 19.2: the value that the text has for another one. */
-static int listed(machine *m, const value_t *from, const value_t *to, uint32_t count, value_t *value, const char *name) {
+static int listed(machine *m, const value_t *from, const value_t *to, uint32_t count, value_t *value,
+                  const char *name) {
   uint32_t i;
   for (i = 0; i < count; i++) {
     int same = same_value(m, value, &from[i]);
@@ -2212,6 +2471,8 @@ static int mapped_back(machine *m, const op_t *op, value_t *value) {
     break;
   case BCIR_ECN_M_TRANSFORMS:
     if (!gathered(m, value, op->name) || !chain_back(m, p->chain, &m->one, op->name)) return 0;
+    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size != 8u)
+      return refuse(m, op->name, "what its elements stand for are no octets (X.692 24.16)");
     if (!scattered(m, p->limits.form, value)) return 0;
     break;
   case BCIR_ECN_M_SAME:
@@ -2247,10 +2508,106 @@ static int mapped_back(machine *m, const op_t *op, value_t *value) {
   return hold(m, &p->limits, value, op->name);
 }
 
-/* --- an encoder: what is made of elements ----------------------------------------------------------------------------- */
+/* --- an encoder: the values that a field can have ----------------------------------------------------------------- */
+
+typedef struct inside inside;
+struct inside { /* a structure in the place of a field, whose parts are gone through */
+  inside *below;
+  const bcir_ecn_member *member; /* the next one, */
+  const value_t *value;          /* its value, */
+  uint32_t left;                 /* and how many are left with it */
+};
+
+/* The same of what PER writes itself, which nobody gets to see. */
+static int takes_per(machine *m, const op_t *op, const value_t *value) {
+  uint8_t *out = m->run.out;
+  uint64_t pos = m->pos;
+  m->run.out = NULL;
+  write_per(m, op, value, 0u);
+  m->run.out = out;
+  m->pos = pos;
+  return m->status == BCIR_ECN_OK;
+}
+
+/* Whether a field has an encoding for a value that something tells it, as far as the value alone says so: 1, or 0 with
+ * what is wrong with it. */
+static int takes(machine *m, const op_t *op, const value_t *value) {
+  size_t high = m->high;
+  inside *top = NULL;
+  int fine = 1;
+  while (op != NULL) {
+    const op_t *next = NULL;
+    inside *in;
+    value_t *made;
+    int64_t number;
+    uint64_t needed;
+    switch (op->kind) {
+    case BCIR_ECN_OP_NUMBER:
+      fine = sent(m, op, value, &number, &needed);
+      if (fine && op->box->fixed && needed > op->box->size)
+        fine = refuse(m, op->name, "it does not fit into its space (X.692 22.4.3.2)");
+      break;
+    case BCIR_ECN_OP_STRING:
+      fine = hold_string(m, op, value);
+      break;
+    case BCIR_ECN_OP_PER:
+      fine = takes_per(m, op, value);
+      break;
+    case BCIR_ECN_OP_PARTS:
+      if (is_nothing(value) || value->form != BCIR_ECN_PARTS) break;
+      in = (inside *)passing(m, sizeof *in);
+      fine = in != NULL;
+      if (!fine) break;
+      in->below = top;
+      in->member = op->of.parts->member;
+      in->value = value->of.first;
+      in->left = op->of.parts->members;
+      top = in;
+      break;
+    case BCIR_ECN_OP_TAGGED:
+    case BCIR_ECN_OP_HELD:
+    case BCIR_ECN_OP_BOTH:
+      next = op->op;
+      break;
+    case BCIR_ECN_OP_REPLACED:
+    case BCIR_ECN_OP_MAPPED:
+      made = (value_t *)passing(m, sizeof *made);
+      fine = made != NULL;
+      if (!fine) break;
+      *made = number_value(BCIR_ECN_NOTHING, 0);
+      if (value != NULL) store(made, value);
+      fine = op->kind == BCIR_ECN_OP_MAPPED ? mapped_there(m, op, made) : around_value(m, op, made);
+      value = made;
+      next = op->op;
+      break;
+    default: /* nothing is said of others before they have their bits */
+      break;
+    }
+    if (!fine) break;
+    while (next == NULL && top != NULL) {
+      if (top->left == 0u || top->value == NULL) {
+        top = top->below;
+        continue;
+      }
+      if (!is_nothing(top->value)) {
+        next = top->member->op;
+        value = top->value;
+      }
+      top->member++;
+      top->value = top->value->next;
+      top->left--;
+    }
+    op = next;
+  }
+  m->high = high;
+  return fine;
+}
+
+/* --- an encoder: what is made of elements ------------------------------------------------------------------------- */
 
 /* Whether a reader knows where the value in a space ends before it has read that. */
 static int is_bounded(const bcir_ecn_box *box) {
+  if (box != NULL && box->sure) return 1;
   if (box == NULL || (!box->fixed && box->told == NULL)) return 0;
   return box->pads == NULL || box->pads->unused != NULL;
 }
@@ -2313,8 +2670,8 @@ static int put_bitmap(machine *m, frame *f) {
   return 1;
 }
 
-/* 23.11.3: an optional component from `pos` on: 1 where it is there, and is to be written at `*start`, 0 where it is not,
- * and -1 where this cannot go on. */
+/* 23.11.3: an optional component from `pos` on: 1 where it is there, and is to be written at `*start`, 0 where it is
+ * not, and -1 where this cannot go on. */
 static int put_optional(machine *m, const bcir_ecn_parts *p, const bcir_ecn_member *one, const value_t **value,
                         uint64_t pos, uint64_t *start) {
   const bcir_ecn_presence *how = one->optional;
@@ -2337,7 +2694,7 @@ static int put_optional(machine *m, const bcir_ecn_parts *p, const bcir_ecn_memb
       *start += lead(pos, how->align->unit);
       put_repeated(&m->run, pos, *start, &how->align->fill);
     }
-    if (how->start != NULL && !say_number(m, &how->start->told, 0u, how->name)) return -1;
+    if (!put_gone(m, one)) return -1;
   }
   if (how->by.by == BCIR_ECN_BY_FIELD_SET || how->by.by == BCIR_ECN_BY_FIELD_USED) {
     if (!say_truth(m, &how->by, there, how->name)) return -1;
@@ -2393,7 +2750,10 @@ static void write_parts(machine *m, frame *f) {
       value = f->given[i];
     }
     f->index++;
-    if (p->bitmap && head == NULL && !f->there[i]) continue;
+    if (p->bitmap && !f->there[i]) {
+      if (!put_gone(m, one)) return;
+      continue;
+    }
     if (!is_nothing(value) && (one->optional != NULL || one->whole) && one->otherwise != NULL) {
       int same = same_value(m, value, one->otherwise);
       if (same < 0) {
@@ -2452,7 +2812,9 @@ static void write_chosen(machine *m, frame *f) {
     if (c->by.by == 0u) {
       put(&m->run, m->pos, c->parts.member[i].number, c->bits);
       m->pos += c->bits;
-    } else if (c->by.by != BCIR_ECN_BY_HANDLE && !say_number(m, &c->by, c->parts.member[i].number, op->name)) {
+    } else if (c->by.by == BCIR_ECN_BY_HANDLE) {
+      m->run.doubt |= c->led;
+    } else if (!say_number(m, &c->by, c->parts.member[i].number, op->name)) {
       return;
     }
     if (!enter_within(m, f, f->way)) return;
@@ -2534,10 +2896,10 @@ static void write_list(machine *m, frame *f) {
   finish_put(m, f);
 }
 
-/* --- an encoder: elements, and one operation around another ------------------------------------------------------------ */
+/* --- an encoder: elements, and one operation around another ------------------------------------------------------- */
 
-/* The value by an operation, for the element at work. What is made of elements, and what comes behind something else, is
- * left to frames. */
+/* The value by an operation, for the element at work, which begins where the last operation for it does. What is made
+ * of elements, and what comes behind something else, is left to frames. */
 static void write_op(machine *m, const op_t *op, const value_t *value, uint64_t pos, way *of) {
   for (;;) {
     spot *here = m->run.here;
@@ -2545,9 +2907,8 @@ static void write_op(machine *m, const op_t *op, const value_t *value, uint64_t 
     value_t *made;
     frame *f;
     if (op->place != NULL && !put_start(m, op->place->align, op->place->start, pos, op->name, &at)) return;
-    if (here != NULL && (op->kind <= BCIR_ECN_OP_LIST || op->kind == BCIR_ECN_OP_HELD) &&
-        op->kind != BCIR_ECN_OP_CHECKSUM && op->kind != BCIR_ECN_OP_PER)
-      here->start = at;
+    m->begun = at;
+    if (here != NULL) here->start = at;
     switch (op->kind) {
     case BCIR_ECN_OP_NUMBER:
       write_number(m, op, value, at);
@@ -2584,7 +2945,7 @@ static void write_op(machine *m, const op_t *op, const value_t *value, uint64_t 
       f->pos = pos;
       return;
     case BCIR_ECN_OP_HELD:
-      if (op->place->handle != NULL) {
+      if (op->place != NULL && op->place->handle != NULL) {
         f = push(m, W_HANDLE, op);
         if (f == NULL) return;
         f->at = at;
@@ -2624,19 +2985,6 @@ static void write_op(machine *m, const op_t *op, const value_t *value, uint64_t 
   }
 }
 
-/* The value of a field that a determinant sets, which the time before has said. */
-static const value_t *said_value(frame *f, const scalar *said) {
-  unsigned i;
-  if (said->form != BCIR_ECN_BITS) {
-    f->own = number_value(said->form, (int64_t)said->number);
-    return &f->own;
-  }
-  for (i = 0; i < 8u; i++) f->octets[i] = 0;
-  for (i = 0; i < said->size; i++) set_bit(f->octets, i, (unsigned)(said->number >> (said->size - 1u - i)) & 1u);
-  f->own = octets_value(BCIR_ECN_BITS, f->octets, said->size);
-  return &f->own;
-}
-
 static void write_element(machine *m, frame *f) {
   run *r = &m->run;
   const op_t *op = f->op;
@@ -2646,7 +2994,6 @@ static void write_element(machine *m, frame *f) {
   if (f->stage != 0u) {
     n = f->node;
     r->here = f->here;
-    r->link = f->link;
     if (n != NULL) {
       n->spot.done = 1;
       r->link = &n->next;
@@ -2676,6 +3023,7 @@ static void write_element(machine *m, frame *f) {
     }
     begin_spot(&n->spot, f->pos);
     n->spot.node = n;
+    n->spot.op = op;
     f->node = n;
     r->link = &n->child;
   }
@@ -2692,7 +3040,7 @@ static void write_element(machine *m, frame *f) {
     }
   if (!is_nothing(f->value) || !op->carries) {
     if (n != NULL) {
-      if (wanted && op->carries) n->given_in = r->turn;
+      n->given_in = r->turn;
       n->spot.value = scalar_of(f->value);
     }
     write_op(m, op, f->value, f->pos, f->way);
@@ -2711,27 +3059,33 @@ static void write_element(machine *m, frame *f) {
     return;
   }
   n->spot.value = n->said;
+  f->own = value_of(&n->said, f->octets);
   f->catches = 1;
-  write_op(m, op, said_value(f, &n->said), f->pos, f->way);
+  write_op(m, op, &f->own, f->pos, f->way);
 }
 
-/* A tag and what stands behind it. */
+/* A tag and what stands behind it. The two are the encoding of a component, so the units of a pointer that is one count
+ * from its tag on (17.5.16, 17.5.18, 22.3.3.1). */
 static void write_tagged(machine *m, frame *f) {
-  const op_t *op = f->op;
-  const value_t *value = f->value;
-  way *of = f->way;
   if (f->stage == 0u) {
     f->stage = 1;
-    to_write(m, op->with, NULL, f->pos);
+    to_write(m, f->op->with, NULL, f->pos);
     return;
   }
+  if (f->stage == 1u) {
+    f->stage = 2;
+    f->at = m->begun;
+    write_op(m, f->op->op, f->value, m->pos, f->way);
+    return;
+  }
+  if (m->run.here != NULL) m->run.here->start = f->at;
   pop(m);
-  write_op(m, op->op, value, m->pos, of);
 }
 
-/* --- an encoder: a complete encoding (25) ------------------------------------------------------------------------------- */
+/* --- an encoder: a complete encoding (25) ------------------------------------------------------------------------- */
 
-static frame *to_write_whole(machine *m, const bcir_ecn_whole *whole, const value_t *value, uint8_t *out, uint64_t room) {
+static frame *to_write_whole(machine *m, const bcir_ecn_whole *whole, const value_t *value, uint8_t *out,
+                             uint64_t room) {
   frame *f = push(m, W_WHOLE, whole->op);
   uint16_t i;
   if (f == NULL) return NULL;
@@ -2746,12 +3100,12 @@ static frame *to_write_whole(machine *m, const bcir_ecn_whole *whole, const valu
   if (m->run.env == NULL) return NULL;
   for (i = 0; i < m->keys; i++) m->run.env[i] = NULL;
   m->run.whole = whole;
-  m->run.sums = NULL;
   m->run.last = NULL;
   m->run.spare = NULL;
   m->run.out = out;
   m->run.room = room;
   m->run.root = NULL;
+  m->run.standing = NULL;
   m->run.turn = 0;
   m->run.said = 0;
   m->run.trying = NULL;
@@ -2762,7 +3116,6 @@ static frame *to_write_whole(machine *m, const bcir_ecn_whole *whole, const valu
 
 static void leave_run(machine *m, frame *f) {
   if (f->entered) m->run = *f->saved;
-  f->entered = 0;
 }
 
 /* One time more over the value. */
@@ -2795,10 +3148,11 @@ static uint64_t whole_size(const bcir_ecn_whole *whole, uint64_t bits) {
   return bits + lead(bits, whole->unit);
 }
 
-static frame *to_read_whole(machine *m, const bcir_ecn_whole *whole, const uint8_t *bits, uint64_t have, uint8_t mirror);
+static frame *to_read_whole(machine *m, const bcir_ecn_whole *whole, const uint8_t *bits, uint64_t have,
+                            uint8_t mirror);
 
-/* What counts in the last time (22.4.3): what is wrong still, fields without a value, and with another one than they were
- * to have. Then the encoding gets what #OUTER adds, and is read where it could be taken for something else. */
+/* What counts in the last time (22.4.3): what is wrong still, fields without a value, and with another one than they
+ * were to have. Then the encoding gets what #OUTER adds, and is read where it could be taken for something else. */
 static void complete(machine *m, frame *f) {
   run *r = &m->run;
   const bcir_ecn_whole *whole = f->whole;
@@ -2809,11 +3163,7 @@ static void complete(machine *m, frame *f) {
     return;
   }
   if (r->sums != NULL && !sums_of(m, at_hand(r, size) ? r->out : NULL, at_hand(r, size) ? r->out : NULL, size)) return;
-  if (whole->strict && size == 0u) {
-    put_zeros(r, 0u, total);
-  } else {
-    put_repeated(r, size, total, &whole->fill);
-  }
+  put_repeated(r, size, total, &whole->fill);
   if (whole->reversal && at_hand(r, total)) turn_over(r->out, 0u, total, whole->unit, whole->reversal);
   put_zeros(r, total, total + lead(total, 8u));
   f->count = total;
@@ -2922,11 +3272,11 @@ static void write_contents(machine *m, frame *f) {
   write_op(m, op->op, made, pos, of);
 }
 
-/* --- a decoder: where an element stands, and its space ------------------------------------------------------------------- */
+/* --- a decoder: where an element stands, and its space ------------------------------------------------------------ */
 
 /* 22.2.4, 22.3.4: where an element starts for a decoder that is at `pos`, whatever the bits before it are. */
-static int find_start(machine *m, const bcir_ecn_align *align, const bcir_ecn_pointer *start, uint64_t pos, uint64_t end,
-                      const char *name, uint64_t *out) {
+static int find_start(machine *m, const bcir_ecn_align *align, const bcir_ecn_pointer *start, uint64_t pos,
+                      uint64_t end, const char *name, uint64_t *out) {
   uint64_t at = align == NULL || align->any ? pos : pos + lead(pos, align->unit);
   if (start != NULL) {
     uint64_t units, to;
@@ -2945,35 +3295,48 @@ static int find_start(machine *m, const bcir_ecn_align *align, const bcir_ecn_po
   return 1;
 }
 
-/* Where the space ends that starts at `at`: 1, or 0 where only the value tells, and -1 where it has no end (22.4.4). */
-static int extent(machine *m, const op_t *op, uint64_t at, uint64_t end, uint64_t *stop) {
+/* The end of the container that ends an element (22.4.4.3). That is `end`, where what the element stands in ends, if
+ * nothing is behind it but what #OUTER added. */
+static int end_of(machine *m, const bcir_ecn_told *t, const char *name, uint64_t end, uint64_t *stop) {
+  const spot *around = container(m, t, name);
+  if (around == NULL) return 0;
+  *stop = is_padding(m, t, end, around->end) ? end : around->end;
+  return 1;
+}
+
+/* The bits of the smallest space that varies and holds a value of so many. */
+static uint64_t fewest(const bcir_ecn_box *box, uint64_t bits) {
+  return box->unit ? units_of(bits, box->unit) * box->unit : bits;
+}
+
+/* Where the space ends that starts at `at` (22.4.4): 1, or 0 where only the value tells, and -1 where it has no end. Of
+ * a value that is known to have `*size` bits, which is NULL for others, it is the smallest one where nothing else tells
+ * it, and where #OUTER has added what is behind. */
+static int extent(machine *m, const op_t *op, uint64_t at, uint64_t end, const uint64_t *size, uint64_t *stop) {
   const bcir_ecn_box *box = op->box;
-  const spot *around;
-  uint64_t total;
-  if (box == NULL || (!box->fixed && box->told == NULL)) return 0;
+  uint64_t total, need = 0;
+  if (box == NULL) return 0;
+  if (size != NULL) need = fewest(box, *size);
   if (box->fixed) {
     total = box->size;
-  } else if (box->told->by == BCIR_ECN_BY_CONTAINER) {
-    around = container(m, box->told, op->name);
-    if (around == NULL) return -1;
-    if (box->unit == 0u) {
-      *stop = around->end;
-      return 1;
-    }
-    if (around->end < at) {
-      refuse(m, op->name, "its space is longer than the encoding");
-      return -1;
-    }
-    total = (around->end - at) / box->unit * box->unit;
-    if (at + total != around->end && !is_padding(m, box->told, at + total, around->end)) {
+  } else if (box->told == NULL || (box->unit == 0u && box->told->by != BCIR_ECN_BY_CONTAINER)) {
+    if (size == NULL) return 0;
+    total = need;
+  } else if (box->told->by != BCIR_ECN_BY_CONTAINER) {
+    if (!number_of(m, box->told, op->name, &total)) return -1;
+    total = total > MAX_POSITION / box->unit ? MAX_POSITION : total * box->unit;
+  } else {
+    uint64_t rest;
+    if (!end_of(m, box->told, op->name, end, &total)) return -1;
+    total -= at;
+    rest = box->unit ? total % box->unit : 0u;
+    if (size != NULL && need <= total && !box->option && is_padding(m, box->told, at + need, at + total))
+      rest = total - need;
+    if (rest && !is_padding(m, box->told, at + total - rest, at + total)) {
       refuse(m, op->name, "its container ends within a unit of its space");
       return -1;
     }
-  } else {
-    uint64_t units;
-    if (box->unit == 0u) return 0;
-    if (!number_of(m, box->told, op->name, &units)) return -1;
-    total = units > MAX_POSITION / box->unit ? MAX_POSITION : units * box->unit;
+    total -= rest;
   }
   if (at > end || total > end - at) {
     refuse(m, op->name, "its space is longer than the encoding");
@@ -3011,30 +3374,33 @@ static int spare(machine *m, const op_t *op, uint64_t unused) {
   return how >= 0;
 }
 
-/* Whether an encoder makes this space for a value which has so many bits of it: one that varies has the fewest units that
- * hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds. */
-static int is_least(const machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t stop) {
+/* Whether an encoder makes this space for a value which has so many bits of it: one that varies has the fewest units
+ * that hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds. That is none of the
+ * space, whose end is `stop` then. */
+static int is_least(const machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t *stop) {
   const bcir_ecn_box *box = op->box;
   uint64_t last;
-  if (box == NULL || box->unit == 0u || box->told == NULL || box->option) return 1;
-  last = at + units_of(bits, box->unit) * box->unit;
-  return last == stop || is_padding(m, box->told, last, stop);
+  if (box == NULL || box->told == NULL || box->option) return 1;
+  last = at + fewest(box, bits);
+  if (last != *stop && !is_padding(m, box->told, last, *stop)) return 0;
+  *stop = last;
+  return 1;
 }
 
-static int least(machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t stop) {
+static int least(machine *m, const op_t *op, uint64_t bits, uint64_t at, uint64_t *stop) {
   if (!is_least(m, op, bits, at, stop)) return refuse(m, op->name, "its space has more units than hold its value");
   return 1;
 }
 
-/* An element is read whose space the end of a container ends. */
+/* An element is read up to where the reader is, whose space the end of a container may end. */
 static int close_space(machine *m, const op_t *op) {
   const bcir_ecn_told *told = op->box == NULL ? NULL : op->box->told;
   if (told == NULL || told->by != BCIR_ECN_BY_CONTAINER) return 1;
-  return close_by(m, told, op->name, 0u);
+  return close_by(m, told, op->name, m->pos);
 }
 
-/* The bits between two positions in the order that they had before their reversal (22.12.3), which are all that there is
- * until the caller puts back what it had. */
+/* The bits between two positions in the order that they had before their reversal (22.12.3), which are all that there
+ * is until the caller puts back what it had. */
 static int turn(machine *m, uint32_t unit, uint8_t how, uint64_t at, uint64_t stop) {
   run *r = &m->run;
   uint64_t size = stop - at, i;
@@ -3061,10 +3427,25 @@ static int is_plain(const bcir_ecn_string *s) {
 
 /* How many elements there are, where a field says so or their number is fixed. */
 static int counted(machine *m, const op_t *op, const bcir_ecn_list *l, uint64_t *count) {
+  const bcir_ecn_box *box = op->box;
   *count = l->count;
-  if (op->box != NULL && op->box->unit == 0u && op->box->told != NULL && !number_of(m, op->box->told, op->name, count))
+  if (box != NULL && box->unit == 0u && box->told != NULL && box->told->by != BCIR_ECN_BY_CONTAINER &&
+      !number_of(m, box->told, op->name, count))
     return 0;
   return hold_count(m, l, *count, op->name);
+}
+
+/* How many bits the value has that is made of elements: 1, 0 where nothing but the value tells, and -1 where it cannot
+ * be. */
+static int sure_of(machine *m, const op_t *op, uint64_t *size) {
+  const bcir_ecn_box *box = op->box;
+  uint64_t count = 1;
+  if (box == NULL || !box->sure) return 0;
+  if (op->kind != BCIR_ECN_OP_PARTS &&
+      !counted(m, op, op->kind == BCIR_ECN_OP_LIST ? op->of.list : &op->of.string->list, &count))
+    return -1;
+  *size = box->bits && count > MAX_POSITION / box->bits ? MAX_POSITION : count * box->bits;
+  return 1;
 }
 
 /* What is in a space: where the value begins and, if anything but itself tells that, where it ends. */
@@ -3073,24 +3454,18 @@ static int begin_take(machine *m, frame *f) {
   const bcir_ecn_box *box = op->box;
   const bcir_ecn_pads *pads = box == NULL ? NULL : box->pads;
   run *r = &m->run;
-  uint64_t unused = 0, before;
-  int told;
+  uint64_t unused = 0, before, size = 0;
+  int told, sure = sure_of(m, op, &size);
+  if (sure < 0) return 0;
   f->stop = f->end;
-  told = extent(m, op, f->at, f->end, &f->stop);
-  if (told == 0 && op->kind == BCIR_ECN_OP_STRING && is_plain(op->of.string)) {
-    uint64_t count;
-    if (!counted(m, op, &op->of.string->list, &count)) return 0;
-    if (count > (f->end - f->at) / op->of.string->width) return refuse(m, op->name, "the encoding ends within it");
-    f->stop = f->at + count * op->of.string->width;
-    told = 1;
-  }
+  told = extent(m, op, f->at, f->end, sure ? &size : NULL, &f->stop);
   if (told < 0) return 0;
   f->known = (uint8_t)told;
   f->bounded = (uint8_t)told;
   f->first = f->at;
   f->last = f->stop;
   if (told) f->end = f->stop;
-  if (told && box->reversal) {
+  if (told && box != NULL && box->reversal) {
     f->in = r->in;
     f->sums = r->last;
     if (!turn(m, box->unit, box->reversal, f->at, f->stop)) return 0;
@@ -3099,6 +3474,12 @@ static int begin_take(machine *m, frame *f) {
   if (pads != NULL) { /* where nothing tells how many are unused, a value that leans to the right has none before it */
     int says = told || !pads->left ? unused_of(m, op, &unused) : 0;
     if (says < 0) return 0;
+    if (told && !says && sure) {
+      if (size > f->stop - f->at) return refuse(m, op->name, "its space does not hold its value");
+      unused = f->stop - f->at - size;
+      if (!leaves(m, op, unused)) return 0;
+      says = 1;
+    }
     before = says && !pads->left ? unused - pads->aside : told || pads->left ? pads->aside : 0u;
     f->first = f->at + before;
     if (told && !says) f->bounded = 0;
@@ -3122,18 +3503,17 @@ static void finish_take(machine *m, frame *f) {
   const bcir_ecn_told *told = op->box == NULL ? NULL : op->box->told;
   uint64_t size = m->pos - f->first;
   leave_within(m, f);
-  if (!ended(m, m->run.here, op->name, 0u)) return;
+  if (!ended(m, m->run.here, op->name, m->pos)) return;
   if (f->bounded && m->pos != f->last && !is_padding(m, told, m->pos, f->last)) {
     refuse(m, op->name, "bits of its space belong to nothing in it");
     return;
   }
   if (f->turned) {
     m->run.in = f->in;
-    f->turned = 0;
     if (!none_turned(m, f->sums)) return;
   }
   if (f->known) {
-    if (!least(m, op, size, f->at, f->stop)) return;
+    if (!least(m, op, size, f->at, &f->stop)) return;
   } else {
     uint32_t unit = op->box == NULL || op->box->unit == 0u ? 1u : op->box->unit;
     f->stop = f->at + units_of(size, unit) * unit;
@@ -3147,16 +3527,17 @@ static void finish_take(machine *m, frame *f) {
   if (close_space(m, op)) pop(m);
 }
 
-/* --- a decoder: numbers, blanks, truths and checksums --------------------------------------------------------------------- */
+/* --- a decoder: numbers, blanks, truths and checksums ------------------------------------------------------------- */
 
 static void read_number_op(machine *m, const op_t *op, uint64_t at, uint64_t end) {
   const bcir_ecn_number *n = op->of.number;
   const bcir_ecn_pads *pads = op->box->pads;
-  uint64_t aside = pads == NULL ? 0u : pads->aside, before = pads != NULL && pads->left ? aside : 0u, stop, unused;
+  uint64_t aside = pads == NULL ? 0u : pads->aside, before = pads != NULL && pads->left ? aside : 0u;
+  uint64_t stop, last, unused;
   view held = m->run.in;
   size_t high = m->high;
   int64_t number;
-  int fits, told = extent(m, op, at, end, &stop);
+  int fits, told = extent(m, op, at, end, NULL, &stop);
   if (told < 0) return;
   if (told == 0) {
     refuse(m, op->name, "nothing tells where it ends");
@@ -3186,7 +3567,8 @@ static void read_number_op(machine *m, const op_t *op, uint64_t at, uint64_t end
     }
     return;
   }
-  if (!least(m, op, least_bits(number, n->is_signed) + aside, at, stop)) return;
+  last = stop; /* the number has all the bits up to there, also where fewer would hold it */
+  if (!least(m, op, least_bits(number, n->is_signed) + aside, at, &last)) return;
   if (n->tag) {
     if (number != n->number) {
       refuse(m, op->name, "another tag stands where it is");
@@ -3212,19 +3594,12 @@ static void read_number_op(machine *m, const op_t *op, uint64_t at, uint64_t end
 static void read_blank(machine *m, const op_t *op, uint64_t at, uint64_t end) {
   const bcir_ecn_blank *b = op->of.blank;
   uint64_t size = b->pattern.size, stop;
-  int told = extent(m, op, at, end, &stop);
-  if (told < 0) return;
-  if (told == 0) {
-    stop = at + units_of(size, op->box->unit) * op->box->unit;
-    if (stop > end) {
-      refuse(m, op->name, "the encoding ends within it");
-      return;
-    }
-  } else if (stop - at < size && !(b->filled && op->box->fixed)) {
+  if (extent(m, op, at, end, &size, &stop) < 0) return;
+  if (stop - at < size && !(b->filled && op->box->fixed)) {
     refuse(m, op->name, "its space does not hold its pattern");
     return;
   }
-  if (!least(m, op, size, at, stop)) return;
+  if (!least(m, op, size, at, &stop)) return;
   if (!b->filled && !spare(m, op, stop - at - size)) return;
   m->result = number_value(b->filled ? BCIR_ECN_NOTHING : BCIR_ECN_NULL, 0);
   m->pos = stop;
@@ -3264,17 +3639,16 @@ static int has_truth(machine *m, const op_t *op, int truth, uint64_t at, uint64_
 
 /* 23.3.4.2: the value whose pattern stands in a space that an encoder makes for it. */
 static void read_truth(machine *m, const op_t *op, uint64_t at, uint64_t end) {
-  uint64_t stop, last, behind = 0;
-  int told = extent(m, op, at, end, &stop), fits = 0, truth, found = 0;
-  if (told < 0) return;
+  uint64_t last, behind = 0;
+  int told = op->box->fixed || op->box->told != NULL, fits = 0, truth, found = 0;
   for (truth = 1; truth >= 0; truth--) {
-    const bcir_ecn_pattern *mine = truth ? &op->of.truth->yes : &op->of.truth->no;
+    uint64_t size = truth ? op->of.truth->yes.bits.size : op->of.truth->no.bits.size;
     int is;
-    last = told ? stop : at + units_of(mine->bits.size, op->box->unit) * op->box->unit;
-    if (last > end) continue;
+    if (!told && at + fewest(op->box, size) > end) continue;
+    if (extent(m, op, at, end, &size, &last) < 0) return;
     is = has_truth(m, op, truth, at, last);
     if (is < 0) return;
-    if (is && is_least(m, op, mine->bits.size, at, last)) {
+    if (is && is_least(m, op, size, at, &last)) {
       fits++;
       found = truth;
       behind = last;
@@ -3300,7 +3674,7 @@ static void read_checksum(machine *m, const op_t *op, uint64_t pos, uint64_t end
   m->pos = pos + size;
 }
 
-/* --- a decoder: strings ----------------------------------------------------------------------------------------------------- */
+/* --- a decoder: strings ------------------------------------------------------------------------------------------- */
 
 /* A string that grows at the lower end of the memory. */
 typedef struct growing {
@@ -3361,8 +3735,8 @@ static int grown(machine *m, const growing *g, int turned) {
   return 1;
 }
 
-/* The bits that stand for an element or a string from `pos` on, by the table that is in their order; none of them begins
- * another one. NULL where none does. */
+/* The bits that stand for an element or a string from `pos` on, by the table that is in their order; none of them
+ * begins another one. NULL where none does. */
 static const bcir_ecn_code *code_at(const run *r, const bcir_ecn_string *s, uint64_t pos, uint64_t end) {
   unsigned some = end - pos > 64u ? 64u : (unsigned)(end - pos), size;
   uint64_t here = some ? take(r, pos, some) << (64u - some) : 0u;
@@ -3385,7 +3759,9 @@ static const bcir_ecn_code *code_at(const run *r, const bcir_ecn_string *s, uint
 static int take_item(machine *m, const op_t *op, growing *g, uint64_t *pos, uint64_t end) {
   const bcir_ecn_string *s = op->of.string;
   uint64_t item;
-  if (s->width && s->width > end - *pos) return refuse(m, op->name, "the encoding ends within it");
+  if (s->list.most && g->count == s->list.high)
+    return refuse(m, op->name, "more elements than the bounds of its class have");
+  if (*pos > end || (s->width && s->width > end - *pos)) return refuse(m, op->name, "the encoding ends within it");
   if (s->code == NULL) {
     item = take(&m->run, *pos, s->width);
     *pos += s->width;
@@ -3428,57 +3804,47 @@ static void read_items(machine *m, frame *f) {
     if (grown(m, &g, 0)) finish_take(m, f);
     return;
   }
-  if (is_plain(s) && f->bounded) {
-    count = (f->last - pos) / s->width;
-    if (!hold_count(m, l, count, op->name)) return;
-    for (; count > 0u; count--)
-      if (!take_item(m, op, &g, &pos, f->last)) return;
-  } else {
-    if (l->ends == BCIR_ECN_ENDS_BY_COUNT && !counted(m, op, l, &count)) return;
-    while (l->ends != BCIR_ECN_ENDS_BY_COUNT || g.count < count) {
-      uint64_t at = pos, start = after(l->each, pos);
-      if (l->ends == BCIR_ECN_ENDS_BY_SPACE && at >= f->last) break;
-      if (l->pattern.size && l->pattern.size <= f->end - at && at <= f->end &&
-          is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
-        pos = at + l->pattern.size;
-        break;
-      }
-      if (l->most && g.count == l->high) {
-        refuse(m, op->name, "more elements than the bounds of its class have");
-        return;
-      }
-      if (start > f->end) {
-        refuse(m, op->name, "the encoding ends within it");
-        return;
-      }
-      if (is_padding(m, op->box->told, at, f->end) && m->run.outer.closed) break;
-      pos = start;
-      if (!take_item(m, op, &g, &pos, f->end)) {
-        /* What cannot be an element may be what #OUTER added behind the last one. */
-        if (m->status != BCIR_ECN_REFUSED || !is_padding(m, op->box->told, at, f->end)) return;
-        if (!is_repeated(&m->run, at, f->end, &m->run.whole->fill)) return;
-        m->status = BCIR_ECN_OK;
-        pos = at;
-        break;
-      }
-      if (pos == start && !count_empty(m, 1u, op->name)) return;
-      if (l->ends == BCIR_ECN_ENDS_BY_SPACE && pos == at) {
-        refuse(m, op->name, "the end of its space does not tell elements of no bits");
-        return;
-      }
-    }
-    if (!hold_count(m, l, g.count, op->name)) return;
+  if (l->ends == BCIR_ECN_ENDS_BY_COUNT && !counted(m, op, l, &count)) return;
+  if (is_plain(s) && (pos > f->end || count > (f->end - pos) / s->width)) {
+    refuse(m, op->name, "the encoding ends within it");
+    return;
   }
+  while (l->ends != BCIR_ECN_ENDS_BY_COUNT || g.count < count) {
+    uint64_t at = pos, start = after(l->each, pos);
+    int catches;
+    if (l->ends == BCIR_ECN_ENDS_BY_SPACE && (at >= f->last || (is_plain(s) && f->last - at < s->width))) break;
+    if (l->pattern.size && l->pattern.size <= f->end - at && at <= f->end &&
+        is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
+      pos = at + l->pattern.size;
+      break;
+    }
+    catches = is_padding(m, op->box->told, at, f->end);
+    if (catches && m->run.outer.closed) break;
+    pos = start;
+    if (!take_item(m, op, &g, &pos, f->end)) {
+      /* What cannot be an element may be what #OUTER added behind the last one. */
+      if (m->status != BCIR_ECN_REFUSED || !catches || !is_repeated(&m->run, at, f->end, &m->run.whole->fill)) return;
+      m->status = BCIR_ECN_OK;
+      pos = at;
+      break;
+    }
+    if (pos == start && !count_empty(m, 1u, op->name)) return;
+    if (l->ends == BCIR_ECN_ENDS_BY_SPACE && pos == at) {
+      refuse(m, op->name, "the end of its space does not tell elements of no bits");
+      return;
+    }
+  }
+  if (!hold_count(m, l, g.count, op->name)) return;
   m->pos = pos;
   if (grown(m, &g, s->turned)) finish_take(m, f);
 }
 
-/* --- a decoder: what PER writes itself --------------------------------------------------------------------------------------- */
+/* --- a decoder: what PER writes itself ---------------------------------------------------------------------------- */
 
 /* X.691 11.9: a length, and of how many elements it is. `small` says that the one before was of fewer blocks than there
  * can be, behind which no other fragment stands. */
-static int take_length(machine *m, uint64_t end, uint64_t low, uint64_t high, int bounded, uint64_t *some, uint8_t *more,
-                       uint8_t *few, const char *name) {
+static int take_length(machine *m, uint64_t end, uint64_t low, uint64_t high, int bounded, uint64_t *some,
+                       uint8_t *more, uint8_t *few, const char *name) {
   run *r = &m->run;
   uint64_t first;
   *more = 0;
@@ -3504,7 +3870,8 @@ static int take_length(machine *m, uint64_t end, uint64_t low, uint64_t high, in
   }
   first &= 0x3Fu;
   if (first < 1u || first > 4u || *few)
-    return refuse(m, name, "a fragment has one to four blocks, and none follows one of fewer than four (X.691 11.9.3.8)");
+    return refuse(m, name, "a fragment has one to four blocks, and none follows one of fewer than four "
+                           "(X.691 11.9.3.8)");
   *few = first < 4u;
   *more = 1;
   *some = first * FRAGMENT;
@@ -3614,11 +3981,11 @@ static void read_per_integer(machine *m, const op_t *op, uint64_t end) {
       return;
     }
   }
-  if (some > 8u + (p->least && number == 0u)) {
+  if (some > 8u) {
     out_of_range(m, name);
     return;
   }
-  number = take(r, m->pos + 8u * (some > 8u ? some - 8u : 0u), some > 8u ? 64u : (unsigned)(8u * some));
+  number = take(r, m->pos, (unsigned)(8u * some));
   m->pos += 8u * some;
   if (p->least) {
     if (number > (uint64_t)INT64_MAX - (uint64_t)p->low) {
@@ -3652,7 +4019,7 @@ static void read_per(machine *m, const op_t *op, uint64_t pos, uint64_t end) {
   if (m->status == BCIR_ECN_OK && p->limits != NULL) hold(m, p->limits, &m->result, op->name);
 }
 
-/* --- a decoder: what is made of elements --------------------------------------------------------------------------------------- */
+/* --- a decoder: what is made of elements -------------------------------------------------------------------------- */
 
 /* An element that is to be read at `pos`; the caller says by which way it is asked for. */
 static frame *to_read(machine *m, const op_t *op, uint64_t pos, uint64_t end) {
@@ -3661,16 +4028,36 @@ static frame *to_read(machine *m, const op_t *op, uint64_t pos, uint64_t end) {
   f->pos = pos;
   f->end = end;
   f->way = NULL;
+  f->cell = NULL;
   f->here = m->run.here;
   return f;
 }
 
-/* Whether an element that shows the handle may start at `pos` (22.9). */
-static int shows(const run *r, const bcir_ecn_handle *h, uint64_t pos, uint64_t end) {
+/* Whether an element that shows the handle is there for a reader at `pos`: behind its alignment, or where its pointer
+ * leads. The positions of the handle's bits count from there (22.9.1.5). 1 or 0, and -1 where nobody can say so. */
+static int shows(machine *m, const bcir_ecn_handle *h, uint64_t pos, uint64_t end, const char *name) {
+  const run *r = &m->run;
   uint64_t number = 0;
   uint32_t i;
   if (h == NULL) return 0;
+  if (r->mirror && h->own != NULL) h = h->own;
   pos += lead(pos, h->unit);
+  if (h->start != NULL) {
+    const spot *from;
+    uint64_t units, to;
+    if (!number_of(m, &h->start->told, name, &units)) {
+      /* Its field is not there, or says what no encoder of the element does. */
+      if (m->status != BCIR_ECN_REFUSED) return -1;
+      m->status = BCIR_ECN_OK;
+      return 0;
+    }
+    from = spot_of(m, &h->start->told, name);
+    if (from == NULL) return -1;
+    if (units == 0u || units > MAX_POSITION / h->start->unit) return 0;
+    to = from->start + units * h->start->unit;
+    if (to < pos) return 0;
+    pos = to;
+  }
   if (pos >= end || h->position[h->positions - 1u] >= end - pos) return 0;
   for (i = 0; i < h->positions; i++) number = (number << 1) | take(r, pos + h->position[i], 1u);
   for (i = 0; i < h->spans; i++)
@@ -3678,10 +4065,10 @@ static int shows(const run *r, const bcir_ecn_handle *h, uint64_t pos, uint64_t 
   return h->spans == 0u;
 }
 
-/* An element that is to be there, with `f->catches` one for which there may be too few bits: then it is none where these
- * are the ones that #OUTER adds, and any others are an element that is damaged. `f->index` is its number. */
-static frame *to_try(machine *m, const op_t *op, const bcir_ecn_member *member, uint64_t from, uint64_t pos, uint64_t end,
-                     int catches) {
+/* An element that is to be there, with `f->catches` one for which there may be too few bits: then it is none where
+ * these are the ones that #OUTER adds, and any others are an element that is damaged. `f->index` is its number. */
+static frame *to_try(machine *m, const op_t *op, const bcir_ecn_member *member, uint64_t from, uint64_t pos,
+                     uint64_t end, int catches) {
   run *r = &m->run;
   const frame *other;
   frame *f;
@@ -3697,7 +4084,6 @@ static frame *to_try(machine *m, const op_t *op, const bcir_ecn_member *member, 
   f->at = from;
   f->pos = pos;
   f->end = end;
-  f->way = NULL;
   f->low = m->low;
   f->closings = r->closings;
   f->sums = r->last;
@@ -3721,8 +4107,7 @@ static void read_present(machine *m, frame *f) {
     refuse(m, f->op->name, "no bits do not tell that it is there (X.692 22.5.2.11)");
     return;
   }
-  if (f->catches) m->run.trying = f->tried;
-  m->there = 1;
+  m->run.trying = f->tried;
   pop(m);
 }
 
@@ -3734,8 +4119,7 @@ static int is_none(machine *m, frame *f) {
   if (m->status != BCIR_ECN_REFUSED || !is_repeated(r, f->pos, f->end, &r->whole->fill)) return 0;
   while (r->closings != f->closings) {
     closing *one = r->closings;
-    one->of->closed = one->closed;
-    one->of->closed_count = one->count;
+    one->of->closed = 0;
     r->closings = one->next;
   }
   r->last = f->sums;
@@ -3753,7 +4137,6 @@ static int is_none(machine *m, frame *f) {
 /* 23.11.4: whether an optional component is there, and where decoding goes on if it is not: 1 or 0, -1 for neither. */
 static int is_there(machine *m, const bcir_ecn_presence *how, const bcir_ecn_align *each, uint64_t pos, uint64_t end,
                     uint64_t *absent) {
-  run *r = &m->run;
   uint64_t units = 1, at = pos;
   int there;
   *absent = pos;
@@ -3762,17 +4145,19 @@ static int is_there(machine *m, const bcir_ecn_presence *how, const bcir_ecn_ali
   if (how->by.by == BCIR_ECN_BY_POINTER) {
     there = units != 0u;
   } else if (how->by.by == BCIR_ECN_BY_CONTAINER) {
-    const spot *around = container(m, &how->by, how->name);
-    if (around == NULL) return -1;
-    there = *absent < around->end;
-    if (!there) *absent = around->end;
+    uint64_t stop;
+    if (!end_of(m, &how->by, how->name, end, &stop)) return -1;
+    there = *absent < stop;
+    if (!there) *absent = stop;
   } else if (how->by.by == BCIR_ECN_BY_HANDLE) {
     there = units != 0u;
     if (there) {
       at = after(each, pos);
       if (how->align != NULL && !how->align->any) at += lead(at, how->align->unit);
-      if (how->start != NULL && !find_start(m, how->align, how->start, after(each, pos), end, how->name, &at)) return -1;
-      there = shows(r, how->shown, at, end);
+      if (how->start != NULL && !find_start(m, how->align, how->start, after(each, pos), end, how->name, &at))
+        return -1;
+      there = shows(m, how->shown, at, end, how->name);
+      if (there < 0) return -1;
     }
   } else {
     scalar got;
@@ -3786,14 +4171,40 @@ static int is_there(machine *m, const bcir_ecn_presence *how, const bcir_ecn_ali
   return there;
 }
 
-/* A component is absent: what tells that ends what is around it, and leads nowhere. */
-static int is_absent(machine *m, const bcir_ecn_presence *how) {
+static int leads_nowhere(machine *m, const bcir_ecn_pointer *start, const char *name) {
   uint64_t units;
-  if (how->by.by == BCIR_ECN_BY_CONTAINER && !close_by(m, &how->by, how->name, 0u)) return 0;
-  if (how->start == NULL) return 1;
-  if (!number_of(m, &how->start->told, how->name, &units)) return 0;
-  if (units) return refuse(m, how->name, "it is absent, and its pointer leads somewhere (X.692 22.3.3.1)");
+  if (!number_of(m, &start->told, name, &units)) return 0;
+  if (units) return refuse(m, name, "it is absent, and its pointer leads somewhere (X.692 22.3.3.1)");
   return 1;
+}
+
+/* A component is absent, behind which the reader goes on at `pos`: the end of the container that tells it ends what is
+ * around it, and what points to it, or would point to what encodes it, leads nowhere. */
+static int is_absent(machine *m, const bcir_ecn_member *one, uint64_t pos) {
+  const bcir_ecn_presence *how = one->optional;
+  uint8_t others = m->run.mirror ? BCIR_ECN_DECODERS : BCIR_ECN_ENCODERS;
+  uint32_t i;
+  if (how != NULL) {
+    if (how->by.by == BCIR_ECN_BY_CONTAINER && !close_by(m, &how->by, how->name, pos)) return 0;
+    if (how->start != NULL && !leads_nowhere(m, how->start, how->name)) return 0;
+  }
+  for (i = 0; i < one->gones; i++) {
+    const bcir_ecn_gone *g = &one->gone[i];
+    if (g->side != others && is_before(&m->run, &g->start->told) && !leads_nowhere(m, g->start, g->name)) return 0;
+  }
+  return 1;
+}
+
+/* Whether an encoder may be the one that sets a component: one of a structure that ECN defines, which is always
+ * there. */
+static int is_auxiliary(const bcir_ecn_member *one) {
+  return !one->given && one->optional == NULL && !one->whole && !one->mapped;
+}
+
+/* The mark of a value, until a determinant is found that sets it. An encoder that reads back what it wrote compares it
+ * with what it was given, and asks no more than whether that `may` be nothing: it has refused what nothing sets. */
+static uint8_t first_mark(const machine *m, int may) {
+  return m->run.mirror && may ? BCIR_ECN_SET_BY_ENCODER : 0;
 }
 
 /* The value of a component, and what is to be said of it. */
@@ -3806,7 +4217,7 @@ static int put_part(machine *m, value_t *made, const bcir_ecn_member *one, int t
     return 1;
   }
   store(made, &m->result);
-  made->mark = !one->given && one->optional == NULL && !one->whole && !one->mapped ? BCIR_ECN_SET_BY_ENCODER : 0;
+  made->mark = first_mark(m, is_auxiliary(one));
   if (m->run.mirror && one->otherwise != NULL && !made->mark) {
     same = same_value(m, made, one->otherwise);
     if (same < 0) return fail(m, BCIR_ECN_SCRATCH, one->op->name, "the scratch memory is too small");
@@ -3845,7 +4256,7 @@ static void read_parts(machine *m, frame *f) {
     int there = m->there;
     if (!there) {
       forget(f->way, f->part);
-      if (!is_absent(m, f->member->optional)) return;
+      if (!is_absent(m, f->member, f->pos)) return;
       m->pos = f->pos;
     }
     if (f->part != NO_PART && !put_part(m, &f->made[f->part], f->member, there)) return;
@@ -3864,7 +4275,7 @@ static void read_parts(machine *m, frame *f) {
     f->member = one;
     f->index++;
     if (p->bitmap && head == NULL && !f->there[f->part]) {
-      if (!put_part(m, &f->made[f->part], one, 0)) return;
+      if (!is_absent(m, one, m->pos) || !put_part(m, &f->made[f->part], one, 0)) return;
       continue;
     }
     if (one->optional == NULL) {
@@ -3873,6 +4284,7 @@ static void read_parts(machine *m, frame *f) {
         return;
       }
       made = to_read(m, one->op, start, f->end);
+      if (made != NULL && head == NULL && is_auxiliary(one)) made->cell = &f->made[f->part];
     } else {
       int there = is_there(m, one->optional, p->each, m->pos, f->end, &f->pos), catches;
       if (there < 0) return;
@@ -3882,7 +4294,7 @@ static void read_parts(machine *m, frame *f) {
         forget(f->way, f->part);
       }
       if (!there) {
-        if (!is_absent(m, one->optional) || !put_part(m, &f->made[f->part], one, 0)) return;
+        if (!is_absent(m, one, f->pos) || !put_part(m, &f->made[f->part], one, 0)) return;
         m->pos = f->pos;
         continue;
       }
@@ -3908,15 +4320,23 @@ static void read_parts(machine *m, frame *f) {
 static void read_chosen(machine *m, frame *f) {
   const op_t *op = f->op;
   const bcir_ecn_chosen *c = op->of.chosen;
-  value_t *inner;
   if (f->stage == 0u) {
     uint64_t number = 0, pos = f->at;
     uint32_t i = 0;
     frame *made;
     if (c->by.by == BCIR_ECN_BY_HANDLE) {
-      while (i < c->parts.members && !shows(&m->run, c->parts.member[i].shown, pos, f->end)) i++;
-      if (i == c->parts.members) {
-        refuse(m, op->name, "no handle tells its alternative (X.692 21.6.7, 22.6.4.4)");
+      uint32_t here = 0, one;
+      for (one = 0; one < c->parts.members; one++) {
+        int is = shows(m, c->parts.member[one].shown, pos, f->end, op->name);
+        if (is < 0) return;
+        if (is) {
+          here++;
+          i = one;
+        }
+      }
+      if (here != 1u) {
+        refuse(m, op->name, here ? "more than one handle tells its alternative (X.692 21.6.7, 22.6.4.4)"
+                                 : "no handle tells its alternative (X.692 21.6.7, 22.6.4.4)");
         return;
       }
     } else {
@@ -3938,17 +4358,19 @@ static void read_chosen(machine *m, frame *f) {
     }
     f->part = i;
     f->stage = 1;
-    if (!enter_within(m, f, f->way)) return;
+    f->cell = (value_t *)several(m, 1u, sizeof *f->cell);
+    if (f->cell == NULL || !enter_within(m, f, f->way)) return;
     made = to_read(m, c->parts.member[i].op, pos, f->end);
-    if (made != NULL) further(m, f->way, i, &made->way);
+    if (made == NULL) return;
+    made->cell = f->cell;
+    further(m, f->way, i, &made->way);
     return;
   }
   leave_within(m, f);
-  inner = (value_t *)several(m, 1u, sizeof *inner);
-  if (inner == NULL) return;
-  *inner = m->result;
-  inner->next = NULL;
-  m->result = group(BCIR_ECN_CHOSEN, f->part, inner);
+  *f->cell = m->result;
+  f->cell->mark = first_mark(m, 1);
+  f->cell->next = NULL;
+  m->result = group(BCIR_ECN_CHOSEN, f->part, f->cell);
   pop(m);
 }
 
@@ -3970,21 +4392,19 @@ static void read_list(machine *m, frame *f) {
     m->pos = f->pos;
     more = 0;
   } else {
-    value_t *cell;
     if (l->ends == BCIR_ECN_ENDS_BY_SPACE && m->pos == f->pos) {
       refuse(m, op->name, "the end of its space does not tell elements of no bits");
       return;
     }
-    cell = (value_t *)several(m, 1u, sizeof *cell);
-    if (cell == NULL) return;
-    *cell = m->result;
-    cell->next = NULL;
+    *f->cell = m->result;
+    f->cell->mark = first_mark(m, 1);
+    f->cell->next = NULL;
     if (f->made == NULL) {
-      f->made = cell;
+      f->made = f->cell;
     } else {
-      f->cell->next = cell;
+      f->last_made->next = f->cell;
     }
-    f->cell = cell;
+    f->last_made = f->cell;
     f->index++;
     f->left--;
     if (l->flag != NULL) {
@@ -4000,30 +4420,34 @@ static void read_list(machine *m, frame *f) {
   if (l->ends != BCIR_ECN_ENDS_BY_COUNT && l->ends != BCIR_ECN_ENDS_BY_PER) f->left = 1;
   if (more && f->left > 0u) {
     uint64_t at = m->pos, start = after(l->each, at);
-    if (l->ends == BCIR_ECN_ENDS_BY_SPACE && at >= f->last) {
-      more = 0;
-    } else if (l->pattern.size && at <= f->end && l->pattern.size <= f->end - at &&
-               is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
+    int another = l->ends != BCIR_ECN_ENDS_BY_SPACE || at < f->last;
+    if (l->ends == BCIR_ECN_ENDS_BY_HANDLE) another = shows(m, l->shown, start, f->end, op->name);
+    if (another < 0) return;
+    if (l->pattern.size && at <= f->end && l->pattern.size <= f->end - at &&
+        is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {
       m->pos = at + l->pattern.size;
-      more = 0;
-    } else if (l->ends == BCIR_ECN_ENDS_BY_HANDLE && !shows(&m->run, l->shown, start, f->end)) {
-      more = 0;
-    } else {
-      int catches = is_padding(m, op->box == NULL ? NULL : op->box->told, at, f->end);
-      frame *made;
-      if (l->ends != BCIR_ECN_ENDS_BY_PER && l->most && f->index == l->high) {
-        refuse(m, op->name, "more elements than the bounds of its class have");
-        return;
-      }
-      if (start > f->end) {
-        refuse(m, op->name, "the encoding ends within it");
-        return;
-      }
+    } else if (another) {
+      int catches = is_padding(m, op->box == NULL ? NULL : op->box->told, at, f->end), none;
+      const char *wrong = NULL;
+      if (start > f->end) wrong = "the encoding ends within it";
+      if (l->ends != BCIR_ECN_ENDS_BY_PER && l->most && f->index == l->high)
+        wrong = "more elements than the bounds of its class have";
+      none = catches && (m->run.outer.closed ||
+                         (wrong != NULL && is_repeated(&m->run, at, f->end, &m->run.whole->fill)));
       forget(f->way, 0u);
       f->pos = at;
-      if (!catches || !m->run.outer.closed) {
+      if (!none) {
+        frame *made;
+        if (wrong != NULL) {
+          refuse(m, op->name, wrong);
+          return;
+        }
+        f->cell = (value_t *)several(m, 1u, sizeof *f->cell);
+        if (f->cell == NULL) return;
         made = catches ? to_try(m, op, NULL, start, at, f->end, 1) : to_read(m, op->op, start, f->end);
-        if (made != NULL) further(m, f->way, 0u, &made->way);
+        if (made == NULL) return;
+        made->cell = f->cell;
+        further(m, f->way, 0u, &made->way);
         return;
       }
     }
@@ -4033,17 +4457,17 @@ static void read_list(machine *m, frame *f) {
   finish_take(m, f);
 }
 
-/* --- a decoder: elements, and one operation around another ------------------------------------------------------------------------ */
+/* --- a decoder: elements, and one operation around another -------------------------------------------------------- */
 
-/* What an operation has for a value at `pos`, for the element at work. What is made of elements, and what is done with the
- * value afterwards, is left to frames. */
+/* What an operation has for a value at `pos`, for the element at work. What is made of elements, and what is done with
+ * the value afterwards, is left to frames. */
 static void read_op(machine *m, const op_t *op, uint64_t pos, uint64_t end, way *of) {
   for (;;) {
     uint64_t at = pos;
     uint8_t kind = 0;
     frame *f;
     if (op->place != NULL && !find_start(m, op->place->align, op->place->start, pos, end, op->name, &at)) return;
-    if (op->place != NULL) m->run.here->start = at;
+    m->run.here->start = at;
     switch (op->kind) {
     case BCIR_ECN_OP_NUMBER:
       read_number_op(m, op, at, end);
@@ -4113,6 +4537,7 @@ static void read_element(machine *m, frame *f) {
   if (f->stage != 0u) {
     r->here->value = scalar_of(&m->result);
     r->here->done = 1;
+    m->begun = r->here->start;
     r->here = f->here;
     if (m->pos == f->pos && !count_empty(m, 1u, f->op->name)) return;
     m->there = 1;
@@ -4125,6 +4550,7 @@ static void read_element(machine *m, frame *f) {
   for (w = f->way; w != NULL; w = w->next)
     if (w->want->used) here = &w->there[w->want->first].own;
   begin_spot(here, f->pos);
+  here->cell = f->cell;
   for (w = f->way; w != NULL; w = w->next)
     if (w->want->used) w->there[w->want->first].at = here;
   r->here = here;
@@ -4132,16 +4558,19 @@ static void read_element(machine *m, frame *f) {
 }
 
 static void read_tagged(machine *m, frame *f) {
-  const op_t *op = f->op;
-  uint64_t end = f->end;
-  way *of = f->way;
   if (f->stage == 0u) {
     f->stage = 1;
-    to_read(m, op->with, f->pos, end);
+    to_read(m, f->op->with, f->pos, f->end);
     return;
   }
+  if (f->stage == 1u) {
+    f->stage = 2;
+    f->at = m->begun;
+    read_op(m, f->op->op, m->pos, f->end, f->way);
+    return;
+  }
+  m->run.here->start = f->at;
   pop(m);
-  read_op(m, op->op, m->pos, end, of);
 }
 
 /* What stands in the place of an element, and then this. */
@@ -4164,9 +4593,10 @@ static void read_mapped(machine *m, frame *f) {
   if (mapped_back(m, f->op, &m->result)) pop(m);
 }
 
-/* --- a decoder: a complete encoding (25) ------------------------------------------------------------------------------------------- */
+/* --- a decoder: a complete encoding (25) -------------------------------------------------------------------------- */
 
-static frame *to_read_whole(machine *m, const bcir_ecn_whole *whole, const uint8_t *bits, uint64_t have, uint8_t mirror) {
+static frame *to_read_whole(machine *m, const bcir_ecn_whole *whole, const uint8_t *bits, uint64_t have,
+                            uint8_t mirror) {
   frame *f = push(m, R_WHOLE, whole->op);
   run *r = &m->run;
   uint16_t i;
@@ -4217,7 +4647,7 @@ static void read_whole(machine *m, frame *f) {
     return;
   }
   used = m->pos;
-  if (!ended(m, &r->outer, f->op->name, 0u)) return;
+  if (!ended(m, &r->outer, f->op->name, used)) return;
   if (r->sums != NULL && ((whole->reversal && !none_turned(m, NULL)) || !sums_of(m, r->in.bits, NULL, used))) return;
   filled = whole_size(whole, used);
   if (filled > r->in.have) {
@@ -4259,7 +4689,7 @@ static void read_contents(machine *m, frame *f) {
   pop(m);
 }
 
-/* --- one step after the other ------------------------------------------------------------------------------------------------------- */
+/* --- one step after the other ------------------------------------------------------------------------------------- */
 
 static void step(machine *m, frame *f) {
   switch (f->kind) {
@@ -4331,14 +4761,9 @@ static void undo(machine *m, frame *f) {
   if (f->turned) r->in = f->in;
   if (f->kind == W_WHOLE || f->kind == R_WHOLE) leave_run(m, f);
   if (f->kind == R_ELEMENT && f->stage) r->here = f->here;
-  if (f->kind == W_ELEMENT && f->stage) {
-    if (f->catches && complained(m)) { /* it takes no bits as yet */
-      m->pos = f->pos;
-      write_element(m, f);
-      return;
-    }
-    r->here = f->here;
-    r->link = f->link;
+  if (f->kind == W_ELEMENT && f->catches && complained(m)) { /* it takes no bits as yet */
+    m->pos = f->pos;
+    return;
   }
   if (f->kind == R_PRESENT) is_none(m, f);
   pop(m);
@@ -4355,7 +4780,7 @@ static int go(machine *m) {
   return m->status;
 }
 
-/* --- the two ways ---------------------------------------------------------------------------------------------------------------------- */
+/* --- the two ways ------------------------------------------------------------------------------------------------- */
 
 /* The machine stands at the beginning of the memory that it works in. */
 static machine *begin(const bcir_ecn_codec *codec, void *scratch, size_t size) {
@@ -4381,12 +4806,13 @@ static uint64_t bits_of(size_t octets) {
   return octets > (size_t)(MAX_POSITION / 8u) ? MAX_POSITION : 8u * (uint64_t)octets;
 }
 
+/* How it ended, the machine being NULL where the memory has no room for it. */
 static bcir_ecn_status say_why(const machine *m, bcir_ecn_why *why) {
-  if (why != NULL && m->status != BCIR_ECN_OK) {
-    why->where = m->where;
-    why->what = m->what;
+  if (why != NULL && (m == NULL || m->status != BCIR_ECN_OK)) {
+    why->where = m == NULL ? NULL : m->where;
+    why->what = m == NULL ? "the scratch memory is too small" : m->what;
   }
-  return (bcir_ecn_status)m->status;
+  return m == NULL ? BCIR_ECN_SCRATCH : (bcir_ecn_status)m->status;
 }
 
 bcir_ecn_status bcir_ecn_encode(const bcir_ecn_codec *codec, const bcir_ecn_value *value, uint8_t *out,
@@ -4400,7 +4826,7 @@ bcir_ecn_status bcir_ecn_encode(const bcir_ecn_codec *codec, const bcir_ecn_valu
   if (codec == NULL || value == NULL || bits == NULL || scratch == NULL || (out == NULL && capacity > 0u))
     return BCIR_ECN_ARG;
   m = begin(codec, scratch, size);
-  if (m == NULL) return BCIR_ECN_SCRATCH;
+  if (m == NULL) return say_why(m, why);
   to_write_whole(m, codec->whole, value, capacity > 0u ? out : NULL, bits_of(capacity));
   if (go(m) == BCIR_ECN_OK || m->status == BCIR_ECN_CAPACITY) *bits = m->pos;
   return say_why(m, why);
@@ -4420,7 +4846,7 @@ bcir_ecn_status bcir_ecn_decode(const bcir_ecn_codec *codec, const uint8_t *data
   if (codec == NULL || value == NULL || bits == NULL || scratch == NULL || (data == NULL && size > 0u))
     return BCIR_ECN_ARG;
   m = begin(codec, scratch, room);
-  if (m == NULL) return BCIR_ECN_SCRATCH;
+  if (m == NULL) return say_why(m, why);
   to_read_whole(m, codec->whole, data, bits_of(size), 0);
   if (go(m) == BCIR_ECN_OK) {
     made = (value_t *)lasting(m, sizeof *made);

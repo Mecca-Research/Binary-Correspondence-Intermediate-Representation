@@ -21,7 +21,8 @@ What a hostile encoding can cost. No size, count or pointer that an encoding say
 takes no bits is counted for the whole message (`schema.empty_element`), a component as well as an element of a list; a
 structure within itself is held to the nesting that every rail has (`schema.through`); and an element is read only to
 see whether it is there as often as elements stand within one another, since behind one that is not nothing stands
-(`Reader.tried`). A bound that is reached is an answer to nothing (`schema.BoundReached`).
+(`Reader.tried`). A value costs what it has, but for the units that a field in it asks of an encoder's option (22.4.3.4):
+no more than `MAX_BITS` bits. A bound that is reached is an answer to nothing (`schema.BoundReached`).
 
 Readings, where the text leaves something open or says two things:
 
@@ -72,7 +73,18 @@ from math import gcd
 from typing import NamedTuple
 
 from .ecn_bcir import Beginnings, ChecksumAlgorithm, ChecksumSpec, Coverage, checksum
-from .ecn_defined import CONTAINER, FLAG_USED, HANDLE, POINTER, USED, Align, Handle, Outer, Pattern
+from .ecn_defined import (
+    CONTAINER,
+    FLAG_USED,
+    HANDLE,
+    MAX_BITS,
+    POINTER,
+    USED,
+    Align,
+    Handle,
+    Outer,
+    Pattern,
+)
 from .ecn_notation import EcnError
 from .ecn_transforms import Chain, bits_of, from_bits, octets_of, sized_bits, to_bits, within
 from .schema import (
@@ -307,7 +319,7 @@ class _Run:
         self.count, self.outer, self.unit = 0, outer, unit
         #: What is at work in the message, with the level of nesting that it was entered at last, the runs around this one
         #: counted.
-        self._open: dict[Op, int] = {} if around is None else around._open
+        self._open: dict[Op | int, int] = {} if around is None else around._open
         #: The SEQUENCE or SET value at work, whose components may tell the types of others (X.682 10.7).
         self.enclosing: Enclosing | None = None if around is None else around.enclosing
         #: The checksums of this encoding and where they stand, one behind another (`ecn_bcir`).
@@ -326,21 +338,22 @@ class _Run:
     def deeper(self, op: Op, fn, *args):
         """`fn(*args)`, a part of the constructor `op`. Within itself it is one level of nesting deeper, unless one that
         stands between the two has counted that level already, as each `Reference` of the other rails counts one."""
-        level, last = _RECURSION_LEVEL.get(), self._open.get(op)
+        body = op if op.body is None else id(op.body)
+        level, last = _RECURSION_LEVEL.get(), self._open.get(body)
         again = last == level
         if again and level >= MAX_RECURSION:
             raise Exceeded(
                 f"{op.name} is within itself deeper than {MAX_RECURSION} levels, the bound every rail keeps on a "
                 f"recursive type"
             )
-        self._open[op] = level + 1 if again else level
+        self._open[body] = level + 1 if again else level
         try:
             return through("ECN", op, fn, *args) if again else fn(*args)
         finally:
             if last is None:
-                del self._open[op]
+                del self._open[body]
             else:
-                self._open[op] = last
+                self._open[body] = last
 
     def container(self, told: Told, name: str) -> Spot:
         """The container whose end is to tell something."""
@@ -350,9 +363,9 @@ class _Run:
         """22.3.3.1: the element that a pointer would lead to is absent, so it is zero."""
         raise NotImplementedError
 
-    def close(self, told: Told, name: str, pos: int | None = None) -> None:
-        """The end of the container ends an element here, or says that one is absent: nothing may follow (22.4.2.7,
-        22.5.2.10, 22.7.2.8), no bit that is written and no element that is read."""
+    def close(self, told: Told, name: str, pos: int) -> None:
+        """The end of the container ends an element at `pos`, or says that one is absent: nothing may follow (22.4.2.7,
+        22.5.2.10, 22.7.2.8), no bit and no element."""
         container, here = self.container(told, name), (self.count, pos)
         if container.closed not in (None, here):
             raise EcnError(
@@ -360,8 +373,8 @@ class _Run:
             )
         container.closed = here
 
-    def ended(self, spot: Spot, name: str, pos: int | None = None) -> None:
-        """The value of the container `spot` ends here."""
+    def ended(self, spot: Spot, name: str, pos: int) -> None:
+        """The value of the container `spot` ends at `pos`."""
         if spot.closed not in (None, (self.count, pos)):
             raise EcnError(f"{name}: something stands behind what its end ends (X.692 22.4.2.7)")
 
@@ -694,7 +707,7 @@ class Reader(_Run):
         """Whether the bits from `pos` on may be what #OUTER added to fill its last unit (25.3.4)."""
         return told is not None and told.outer and end - pos < self.unit
 
-    def close(self, told: Told, name: str, pos: int | None = None) -> None:
+    def close(self, told: Told, name: str, pos: int) -> None:
         if self._trying:
             container = self.container(told, name)
             self._closed.append((container, container.closed))
@@ -832,6 +845,9 @@ class Op:
     #: Whether X.691 11.1 says how it stands alone, being encoded by an object of PER's own whose set has none for #OUTER:
     #: how many bits it is filled up to a multiple of where a bit string contains it (11.1.3.2, 11.1.4), else 0.
     complete = 0
+    #: The components of a constructor's structure, the same ones wherever the class stands that has it (17.1.7), by which a
+    #: structure within itself is known.
+    body = None
 
     @property
     def target_name(self) -> str:
@@ -874,6 +890,12 @@ class Op:
 
     def takes(self, value) -> None:
         """Refuses a value that is told to a field and that it has no encoding for, as far as the value alone says so."""
+
+
+def _as_given(op: Op, given, read) -> bool:
+    """Whether an element that was read is the one that was given. One that has a value and was given none was set by the
+    encoder, which refuses it where nothing sets it (21.3)."""
+    return (given is MISSING and op.carries) or op.same(given, read)
 
 
 def _untaken(op: Op, value) -> Asn1Error | None:
@@ -1122,10 +1144,16 @@ class Box(Placed):
             total = self._to_the_end(run, units, at) * self.unit
             run.close(self.told, self.name, at + total)
             return total
-        if (
-            self.option and self.told.used
-        ):  # 22.4.3.4: the field that says more is the encoder's option
-            units = max(units, run.asked(self.told, self.name) or 0)
+        # 22.4.3.4: the field that says more is the encoder's option
+        if self.option and self.told.used:
+            more = run.asked(self.told, self.name) or 0
+            if more > units:
+                if more * self.unit > MAX_BITS:
+                    raise Exceeded(
+                        f"{self.name}: {value_shown(more)} units of its space are asked for, and more than {MAX_BITS} "
+                        "bits are not taken: a bound of BCIR's own"
+                    )
+                units = more
         run.say(self.told, units, self.name)
         return units * self.unit
 
@@ -1137,11 +1165,9 @@ class Box(Placed):
 
     def _to_the_end(self, run: Writer, units: int, at: int) -> int:
         """The units of a space that the end of the container ends: those that #OUTER would fill as well, where an encoder
-        may have more than the fewest."""
+        may have more than the fewest. A reader takes as many (`_extent`)."""
         if self.told.outer and self.longer:
-            for more in range(run.unit):
-                if (at + (units + more) * self.unit) % run.unit == 0:
-                    return units + more
+            units += -(at + units * self.unit) % run.unit // self.unit
         return units
 
     # Reading.
@@ -1151,7 +1177,7 @@ class Box(Placed):
     ) -> tuple[object, int]:
         found = super().decode(run, pos, end, way, spot)
         if self.told is not None and self.told.by == CONTAINER:
-            run.close(self.told, self.name)
+            run.close(self.told, self.name, found[1])
         return found
 
     def _extent(self, run: Reader, at: int, end: int, size: int | None = None) -> int | None:
@@ -1235,22 +1261,26 @@ class Box(Placed):
                 f"{self.name}: {unused} bits of its space are unused, and not as many as is told"
             )
 
-    def _made(self, run: Reader, bits: int, at: int, stop: int) -> bool:
-        """Whether an encoder makes this space for a value which has so many bits of it: one that varies has the fewest
-        units that hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them is only what #OUTER adds."""
-        if not self.unit or self.told is None or self.option:
-            return True
+    def _made(self, run: Reader, bits: int, at: int, stop: int) -> int | None:
+        """Where the space ends that an encoder makes for a value which has so many bits of it: one that varies has the
+        fewest units that hold it (23.3.3.2, 23.5.3.2, 23.7.3.9, 23.14.3.4), and behind them, up to `stop`, is only what
+        #OUTER adds. None where it makes another one."""
+        if self.told is None or self.option:
+            return stop
         last = at + self._least(bits)
-        return last == stop or run.is_padding(self.told, last, stop)
+        return last if last == stop or run.is_padding(self.told, last, stop) else None
 
     def _units(self, bits: int) -> int:
         return -(-(bits + self.more) // self.unit)
 
-    def _fits(self, run: Reader, bits: int, at: int, stop: int) -> None:
-        if not self._made(run, bits, at, stop):
+    def _fits(self, run: Reader, bits: int, at: int, stop: int) -> int:
+        """`_made`, for a value that has no other space."""
+        last = self._made(run, bits, at, stop)
+        if last is None:
             raise EcnError(
                 f"{self.name}: its space has {(stop - at) // self.unit} units, where {self._units(bits)} hold its value"
             )
+        return last
 
 
 @dataclass(eq=False)
@@ -1513,7 +1543,10 @@ class Truth(Box):
             if not told and at + self._least(size) > end:
                 continue
             last = self._extent(run, at, end, size)
-            if self._has(run, at, last, size, value) and self._made(run, size, at, last):
+            if (
+                self._has(run, at, last, size, value)
+                and self._made(run, size, at, last) is not None
+            ):
                 fits.append((value, last))
         if len(fits) != 1:
             said = "can be TRUE and FALSE" if fits else "are neither TRUE nor FALSE"
@@ -1595,7 +1628,7 @@ class Around(Box):
             spot.end = last
             most = last if last is not None else end if stop is None else stop
             out, after = _within(self, run, way, spot, self._parts_of, run, first, most, last)
-            run.ended(spot, self.name)
+            run.ended(spot, self.name, after)
             if last not in (None, after) and not run.is_padding(self.told, after, last):
                 raise EcnError(
                     f"{self.name}: {last - after} bits of its space belong to nothing in it"
@@ -1605,8 +1638,7 @@ class Around(Box):
 
         if stop is not None:
             out = self._inside(run, at, stop, value)
-            self._fits(run, size, at, stop)
-            return out, stop
+            return out, self._fits(run, size, at, stop)
         out, unit = value(at + self._lead(run), None), self.unit or 1
         stop = at + -(-size // unit) * unit
         if stop > end:
@@ -1889,7 +1921,7 @@ class Concatenation(Around):
                 return found
             forget(way)
         if how.by.by == CONTAINER:
-            run.close(how.by, how.name)
+            run.close(how.by, how.name, absent)
         self._gone(run, member)
         return MISSING, absent
 
@@ -1955,14 +1987,13 @@ class Concatenation(Around):
             given = placed(self.kind, given, TEXT)
         for member in self.members:
             one, other = given.get(member.name, MISSING), read.get(member.name, MISSING)
-            if one is MISSING:
-                # An auxiliary field is given by nobody. What may be absent is, or is at its DEFAULT.
-                auxiliary = member.component is None and not (
-                    member.optional or member.whole or member.mapped
-                )
-                if not (other is MISSING or auxiliary or member.is_default(other)):
-                    return False
-            elif other is MISSING or not member.op.same(one, other):
+            if one is not MISSING:
+                fine = other is not MISSING and member.op.same(one, other)
+            elif member.component is not None or member.optional or member.whole or member.mapped:
+                fine = other is MISSING or member.is_default(other)  # what may be absent is
+            else:
+                fine = other is MISSING or _as_given(member.op, one, other)
+            if not fine:
                 return False
         return True
 
@@ -2038,7 +2069,7 @@ class Alternatives(Placed):
         name, inner = choice_parts(self, given)
         if name != read[0]:
             return False
-        return next(m.op for m in self.members if m.name == name).same(inner, read[1])
+        return _as_given(next(m.op for m in self.members if m.name == name), inner, read[1])
 
 
 @dataclass(eq=False)
@@ -2194,20 +2225,15 @@ class Repetition(Around):
                 break
             if self.ends == "handle" and run.shows(self.shown, start, end) is None:
                 break
-            if len(out) == self.high:
-                raise EcnError(
-                    f"{self.name}: more than {self.high} elements are outside the bounds of its class"
-                )
-            if start > end:
-                raise EcnError(f"{self.name}: the encoding ends within it")
             forget(inside)
+            more = run, len(out), start, end, inside
             if run.is_padding(self.told, at, end):
-                found = run.tried(self, at, end, run.element, self.op, start, end, inside)
+                found = run.tried(self, at, end, self._one_more, *more)
                 if found is None:
                     break
                 value, after = found
             else:
-                value, after = run.element(self.op, start, end, inside)
+                value, after = self._one_more(*more)
             if self.ends == "space" and after == at:
                 raise EcnError(
                     f"{self.name}: the end of its space does not tell elements of no bits"
@@ -2219,20 +2245,35 @@ class Repetition(Around):
         self._hold(len(out))
         return self._value(out), at
 
+    def _one_more(
+        self, run: Reader, many: int, start: int, end: int, inside: Wanted
+    ) -> tuple[object, int]:
+        """The element behind so many others."""
+        if many == self.high:
+            raise EcnError(
+                f"{self.name}: more than {many} elements are outside the bounds of its class"
+            )
+        if start > end:
+            raise EcnError(f"{self.name}: the encoding ends within it")
+        return run.element(self.op, start, end, inside)
+
     def _value(self, items: list):
         return items
 
     def same(self, given, read) -> bool:
-        return len(given) == len(read) and all(map(self.op.same, given, read))
+        return len(given) == len(read) and all(
+            _as_given(self.op, one, other) for one, other in zip(given, read)
+        )
 
 
 @dataclass(eq=False)
 class Symbol(Op):
-    """One bit, octet or character of a string, as a str: by its `chain`, or as it is. `width` is the number of bits
-    that each has, 0 where they differ."""
+    """One bit, octet or character of a string, as a str of so many bits or characters (`size`): by its `chain`, or as it
+    is. `width` is the number of bits that each has, 0 where they differ."""
 
     chain: Chain | None = None
     width: int = 0
+    size: int = 1
 
     def sized(self, parts: list[Sized]) -> Sized:
         return Sized(self.width or None)
@@ -2257,18 +2298,26 @@ class Symbol(Op):
         raise EcnError(f"{self.name}: no bit, octet or character has the code that stands here")
 
     def of(self, code: str) -> str:
-        return code if self.chain is None else self.chain.back(code)
+        """What a code stands for. A list may have a source that is no octet, which no string has an element for."""
+        if self.chain is None:
+            return code
+        one = self.chain.back(code)
+        if len(one) != self.size:
+            raise EcnError(
+                f"{self.name}: {value_shown(code)} stands for {value_shown(one)}, which is no element of a string"
+            )
+        return one
 
 
 @dataclass(eq=False)
 class String(Repetition):
     """23.2, 23.4, 23.9: a string as the repetition of its bits, octets or characters (`category`). `turned` has them in
-    the opposite order, and `check` says what is wrong with a value of its type. Where `ends` is `values`, `codes` has
-    the bits of each value that the string can have, none of which begin those of another one (23.2.3.9)."""
+    the opposite order, and `characters` are those of its class (`ecn_mappings.Characters`). Where `ends` is `values`,
+    `codes` has the bits of each value that the string can have, none of which begin those of another one (23.2.3.9)."""
 
     category: str = "bitstring"
     turned: bool = False
-    check: object = None
+    characters: object = None
     codes: dict[str, object] | None = None
     sizes: tuple[int, ...] = ()
 
@@ -2308,7 +2357,7 @@ class String(Repetition):
         return self._checked("".join(items))
 
     def _checked(self, text: str) -> str:
-        problem = None if self.check is None else self.check(text)
+        problem = self.characters.problem(text)
         if problem:
             raise EcnError(f"{self.name}: {problem}")
         return text
@@ -2332,8 +2381,15 @@ class String(Repetition):
     ) -> tuple[object, int]:
         if self.codes is not None:
             return self._known(run, at, end)
-        if not self._plainly:
-            return super()._parts_of(way, run, at, end, last)
+        if self._plainly and run.outer.closed is None:
+            try:
+                return self._plain_parts(run, at, end, last)
+            except EcnError:  # the last of them may be what #OUTER adds, which is no element
+                if self.told is None or not self.told.outer:
+                    raise
+        return super()._parts_of(way, run, at, end, last)
+
+    def _plain_parts(self, run: Reader, at: int, end: int, last: int | None) -> tuple[object, int]:
         width = self.op.width
         if last is None:  # as many as a field says, or as there always are
             last = at + self._number(run) * width
@@ -2898,7 +2954,7 @@ class Whole:
             bits = turned_over(bits, unit, self.outer.reversal)
         run = Reader(bits, self.outer, mirror, around)
         value, used = run.element(self.op, 0, len(bits))
-        run.ended(run.outer, self.op.name)
+        run.ended(run.outer, self.op.name, used)
         if run.sums:
             self._hold(run, bits[:used])
         filled = unit if self.strict and not used else used + -used % unit

@@ -210,6 +210,12 @@ add_target oer "X.696 OER decoder" "-max_len=4096" \
 add_target perplan "X.691 plan-driven PER decoder" "-max_len=4096" \
   "${C}/fuzz_per_plan.c" "${C}/bcir_per.c" "${C}/bcir_per_plan.c"
 
+# The codecs of X.692 from tables: a message read by one of the fixtures' specifications, which together have all that
+# a table can have, by scratch memory of a size that the input chooses. What was read is written again without what the
+# decoder marks, and what the encoder writes has to be the same value, written the same way a second time.
+add_target ecn_codec "X.692 codecs from tables" "-max_len=4096" \
+  "${C}/fuzz_ecn_codec.c" "${C}/bcir_ecn_codec.c"
+
 # The plan-driven ENCODER (E2). Its descriptor is fuzzed alongside its value stream, for the
 # same reason the OER target fuzzes its plan: a descriptor and a value that came from
 # different places is the ordinary case, not the exotic one. Two hangs were found this way
@@ -442,6 +448,16 @@ then
   echo "  FAIL: BCAB seed corpus"
   exit 1
 fi
+
+# The ECN codecs: each encoding and each refused message of the fixtures, behind its codec's number.
+python3 - "${tmp}/corpus_ecn_codec" <<'PY' || { echo "  FAIL: ECN codec seed corpus"; exit 1; }
+import sys
+from pathlib import Path
+from bcir.tests.ecn_codec_fixtures import fuzz_seeds
+out = Path(sys.argv[1])
+for name, data in fuzz_seeds():
+    out.joinpath(f"{name}.bin").write_bytes(data)
+PY
 
 python3 - "${tmp}/corpus_tf" <<'PY' || { echo "  FAIL: telemetry frame seed"; exit 1; }
 import os, sys

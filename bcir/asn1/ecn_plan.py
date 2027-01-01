@@ -90,7 +90,7 @@ from .ecn_defined import (
     meets,
     read,
 )
-from .ecn_mappings import Mapping, checker, ended, mapped, numbers_of, others_of
+from .ecn_mappings import Characters, Mapping, ended, mapped, numbers_of, others_of
 from .ecn_notation import USE_SET, EcnError, NonEcn
 from .ecn_spec import (
     Applied,
@@ -473,8 +473,8 @@ class Planner:
 
     def _leaf(self, found: Standard, at: Node, encodings, name: str, component) -> Leaf:
         kind = self._kind(found, at, encodings)
-        holds = holds_octets(kind)
-        place, bounded = (found, at, encodings, component), at.kind is None
+        holds, place = holds_octets(kind), (found, at, encodings, component)
+        bounded = None if at.kind is not None else self._types_of(found, encodings).given
         if found.rule in PER:
             return PerLeaf(name, kind, place, None, holds, bounded, *PER[found.rule])
         leaf = CerLeaf if found.rule == "CER" else BerLeaf
@@ -520,7 +520,7 @@ class Planner:
                 raise EcnError(f"{name}: {cls} has not a single size (X.692 18.2.5.3)")
             named = {"#CHARS": "#UTF8String", "#OCTETS": "#OCTET-STRING", "#BITS": "#BIT-STRING"}
             kind = primitive_type(named[cls], size=size)
-        return PerLeaf(name, kind, bounded=True)
+        return PerLeaf(name, kind, bounded={})
 
     def _opened(self, found: Standard, at: Node, encodings, name: str, component, inside) -> Op:
         """What a built-in set says of a constructor whose parts another object encodes, or a reference names."""
@@ -562,9 +562,7 @@ class Planner:
         kind = at.kind
         place = found, at, encodings, None
         bare = derived(kind, contains=None, encoded_by=None)
-        op = Containing(
-            name, PerLeaf(name, bare, place, None, False, False, *PER[found.rule]), kind
-        )
+        op = Containing(name, PerLeaf(name, bare, place, None, False, None, *PER[found.rule]), kind)
         self._later(self._contents, op, at, None, encodings)
         return op
 
@@ -753,6 +751,7 @@ class Planner:
 
     def _frame(self, op: Op, at: Node, inside: Structured | None) -> None:
         """The structure `at` whose components references name, while the operation of its constructor is at work."""
+        op.body = at.parts
         if inside is not None:
             self._places.setdefault(inside.frame, []).append(at)
             want = self._wants.setdefault(inside.frame, Want())
@@ -1181,9 +1180,14 @@ class Planner:
             raise EcnError(
                 f"{name}: its bits, octets or characters have no handle that tells its end"
             )
-        symbol = Symbol(name, made, width)
+        symbol = Symbol(name, made, width, 8 if d.category == "octetstring" else 1)
         op = String(
-            name, **told, op=symbol, category=d.category, turned=d.turned, check=checker(end)
+            name,
+            **told,
+            op=symbol,
+            category=d.category,
+            turned=d.turned,
+            characters=Characters.of(end),
         )
         self._measured(op)
         if op.ends == "values":

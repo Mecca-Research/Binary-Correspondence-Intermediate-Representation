@@ -19,14 +19,16 @@
   "bcir.tests.test_asn1_x692_bits:test_what_a_pointer_can_say_is_looked_for_once",
   "bcir.tests.test_asn1_x692_bits:test_an_encoder_checks_what_it_wrote_by_its_own_side",
   "bcir.tests.test_asn1_x692_bits:test_what_a_plan_says_of_the_sizes_of_pers_constructors",
-  "bcir.tests.test_asn1_x692_bits:test_what_is_no_value_is_refused_whatever_it_is"
+  "bcir.tests.test_asn1_x692_bits:test_what_is_no_value_is_refused_whatever_it_is",
+  "bcir.tests.test_asn1_x692_bits:test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+  "bcir.tests.test_asn1_ecn_checksum:test_an_encoder_sets_a_checksum_and_a_decoder_checks_it"
  ],
  "faults": [
   {
    "label": "XE-366 a value outside the bounds of a class written (X.692 21.3)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_builtin.py",
-   "old": "        if self.bounded:\n            walk",
+   "old": "        if self.bounded is not None:\n            walk",
    "new": "        if False:\n            walk"
   },
   {
@@ -499,13 +501,6 @@
    "new": "            pass\n"
   },
   {
-   "label": "XE-440 no more units than the fewest for encoder-option-with-determinant (22.4.3.4)",
-   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "            units = max(units, run.asked(self.told, self.name) or 0)\n",
-   "new": "            pass\n"
-  },
-  {
    "label": "XE-443 bits read as they stand under BIT-REVERSAL (22.12.4)",
    "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
    "path": "bcir/asn1/ecn_codec.py",
@@ -538,13 +533,6 @@
    "expects": "test_bits_that_are_no_encoding_are_refused",
    "path": "bcir/asn1/ecn_codec.py",
    "old": "        if self._unused(run) not in (None, unused):\n",
-   "new": "        if False:\n"
-  },
-  {
-   "label": "XE-448 a space with a unit too many (23.7.3.9)",
-   "expects": "test_bits_that_are_no_encoding_are_refused",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "        if not self._made(run, bits, at, stop):\n",
    "new": "        if False:\n"
   },
   {
@@ -630,20 +618,6 @@
    "path": "bcir/asn1/ecn_codec.py",
    "old": "        if len(fits) != 1:\n",
    "new": "        if not fits:\n"
-  },
-  {
-   "label": "XE-464 a space that ends behind what the value needs, where #OUTER adds nothing (22.4.3.3, 25.2.3)",
-   "expects": "test_bits_that_are_no_encoding_are_refused",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "        return last == stop or run.is_padding(self.told, last, stop)\n",
-   "new": "        return last == stop or (last < stop and self.told.by == CONTAINER)\n"
-  },
-  {
-   "label": "XE-465 a space that ends behind what the value needs, and #OUTER adds that (25.2.3)",
-   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "        return last == stop or run.is_padding(self.told, last, stop)\n",
-   "new": "        return last == stop\n"
   },
   {
    "label": "XE-466 unused bits of a boolean that nothing says are there (23.3.2.7)",
@@ -1045,20 +1019,6 @@
    "new": "            if False:\n                raise EcnError(\n                    f\"the field {name} is there"
   },
   {
-   "label": "XE-530 something without bits read behind the end of its container (22.4.2.7)",
-   "expects": "test_bits_that_are_no_encoding_are_refused",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "            run.ended(spot, self.name)\n",
-   "new": "            pass\n"
-  },
-  {
-   "label": "XE-531 something without bits read behind the end of the whole encoding (22.7.2.8)",
-   "expects": "test_bits_that_are_no_encoding_are_refused",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "        run.ended(run.outer, self.op.name)\n",
-   "new": ""
-  },
-  {
    "label": "XE-532 the end of a container that is behind (21.3.6)",
    "expects": "test_bits_that_are_no_encoding_are_refused",
    "path": "bcir/asn1/ecn_codec.py",
@@ -1419,7 +1379,7 @@
    "label": "XE-585 a character that a class does not have (11.3.4.2)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_mappings.py",
-   "old": "        if problem is None and letters is not None and not letters.issuperset(text):\n",
+   "old": "        if problem is None and self.letters is not None and not self.letters.issuperset(text):\n",
    "new": "        if False:\n"
   },
   {
@@ -2865,13 +2825,6 @@
    "new": "        if False:\n"
   },
   {
-   "label": "XE-463 a boolean in a space with a unit too many (23.3.3.2)",
-   "expects": "test_bits_that_are_no_encoding_are_refused",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "            if self._has(run, at, last, size, value) and self._made(run, size, at, last):\n",
-   "new": "            if self._has(run, at, last, size, value):\n"
-  },
-  {
    "label": "XE-535 a space in units taken for a number of elements (22.7.3.5)",
    "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
    "path": "bcir/asn1/ecn_codec.py",
@@ -2961,13 +2914,6 @@
    "path": "bcir/asn1/ecn_codec.py",
    "old": "        self.say(start.told, 0, name)\n",
    "new": "        pass\n"
-  },
-  {
-   "label": "XE-479 something read behind a component that the end says is absent (22.5.2.10)",
-   "expects": "test_bits_that_are_no_encoding_are_refused",
-   "path": "bcir/asn1/ecn_codec.py",
-   "old": "            run.close(how.by, how.name)\n        self._gone",
-   "new": "            pass\n        self._gone"
   },
   {
    "label": "XE-482 an absent component whose pointer leads somewhere (22.3.3.1)",
@@ -3512,8 +3458,8 @@
    "label": "XE-990 the characters of a mapped field not held to the source (17.4.7, 19.3.13)",
    "expects": "test_a_value_without_an_encoding_is_refused",
    "path": "bcir/asn1/ecn_mappings.py",
-   "old": "        if self.category == \"characterstring\":\n            letters",
-   "new": "        if False:\n            letters"
+   "old": "        if self.category == \"characterstring\":\n            self.all += (self.characters,)",
+   "new": "        if False:\n            self.all += (self.characters,)"
   },
   {
    "label": "XE-991 the numbers of a mapped enumeration not held to the source (17.4.7, 19.3.13)",
@@ -3612,6 +3558,209 @@
    "path": "bcir/asn1/ecn_mappings.py",
    "old": "            items = require_items(self, value)\n            within",
    "new": "            items = value\n            within"
+  },
+  {
+   "label": "XE-1110 a type of ASN.1 held within a structure to what its rules do not see (X.692 18.2.3)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "        if id(kind) not in self.given:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "XE-1111 a structure within itself, whose outermost place counts for another structure (9.12)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_plan.py",
+   "old": "        op.body = at.parts\n",
+   "new": ""
+  },
+  {
+   "label": "XE-1112 an alternative that the encoder sets is held to the nothing that was given (21.3)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        return _as_given(next(m.op for m in self.members if m.name == name), inner, read[1])\n",
+   "new": "        return next(m.op for m in self.members if m.name == name).same(inner, read[1])\n"
+  },
+  {
+   "label": "XE-1113 an element that the encoder sets is held to the nothing that was given (21.3)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            _as_given(self.op, one, other) for one, other in zip(given, read)\n",
+   "new": "            self.op.same(one, other) for one, other in zip(given, read)\n"
+  },
+  {
+   "label": "XE-1114 a structure that nobody gives is not held to what is read back in it (21.5.7)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                fine = other is MISSING or _as_given(member.op, one, other)\n",
+   "new": "                fine = True\n"
+  },
+  {
+   "label": "XE-1115 a structure that nobody gives is what was read, whatever is in it (21.5.7)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "    return (given is MISSING and op.carries) or op.same(given, read)\n",
+   "new": "    return given is MISSING or op.same(given, read)\n"
+  },
+  {
+   "label": "XE-1116 a component that is there and that nobody gives counts as given (21.5.7)",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                fine = other is MISSING or member.is_default(other)  # what may be absent is\n",
+   "new": "                fine = True  # what may be absent is\n"
+  },
+  {
+   "label": "XE-1117 a type of no value but one has to be given to be the one that is read back (21.5.7)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_builtin.py",
+   "old": "        if given is MISSING:\n            given = self._empty()\n        if self.opened is not None:\n            return self.opened.same(given, read)\n",
+   "new": "        if self.opened is not None:\n            return self.opened.same(given, read)\n"
+  },
+  {
+   "label": "XE-440 no more units than the fewest for encoder-option-with-determinant (22.4.3.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                units = more\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "XE-1118 as many bits for an encoder's option as a field asks for (22.4.3.4)",
+   "expects": "test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                if more * self.unit > MAX_BITS:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "XE-1119 a bound on what a field asks for in units, however many bits these have (22.4.3.4)",
+   "expects": "test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                if more * self.unit > MAX_BITS:\n",
+   "new": "                if more > MAX_BITS:\n"
+  },
+  {
+   "label": "XE-1120 a bound on what the value itself needs (22.4.3.4)",
+   "expects": "test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            if more > units:\n",
+   "new": "            if more:\n"
+  },
+  {
+   "label": "XE-1121 an element beyond a list's greatest number of them that #OUTER's padding would be (25.3.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "found = run.tried(self, at, end, self._one_more, *more)\n",
+   "new": "found = run.tried(self, at, end, run.element, self.op, start, end, inside)\n"
+  },
+  {
+   "label": "XE-1122 bits of a string that #OUTER adds for elements beyond its size (25.3.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                if self.told is None or not self.told.outer:\n                    raise\n",
+   "new": "                raise\n"
+  },
+  {
+   "label": "XE-1123 a code that stands for no octet, in a string of octets (24.13.8)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if len(one) != self.size:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XE-1124 one bit for each element of a string of octets (24.13.8)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_plan.py",
+   "old": "symbol = Symbol(name, made, width, 8 if d.category == \"octetstring\" else 1)\n",
+   "new": "symbol = Symbol(name, made, width)\n"
+  },
+  {
+   "label": "XE-1125 an element that begins behind the end of what a list may have (22.7.3.6)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if start > end:\n            raise EcnError(f\"{self.name}: the encoding ends within it\")\n        return run.element(self.op, start, end, inside)\n",
+   "new": "        return run.element(self.op, start, end, inside)\n"
+  },
+  {
+   "label": "XE-448 a space with a unit too many (23.7.3.9)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if last is None:\n            raise EcnError(\n                f\"{self.name}: its space has ",
+   "new": "        if last is None:\n            return stop\n            raise EcnError(\n                f\"{self.name}: its space has "
+  },
+  {
+   "label": "XE-463 a boolean in a space with a unit too many (23.3.3.2)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                and self._made(run, size, at, last) is not None\n",
+   "new": ""
+  },
+  {
+   "label": "XE-464 a space that ends behind what the value needs, where #OUTER adds nothing (22.4.3.3, 25.2.3)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        return last if last == stop or run.is_padding(self.told, last, stop) else None\n",
+   "new": "        return last if last == stop or (last < stop and self.told.by == CONTAINER) else None\n"
+  },
+  {
+   "label": "XE-465 a space that ends behind what the value needs, and #OUTER adds that (25.2.3)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        return last if last == stop or run.is_padding(self.told, last, stop) else None\n",
+   "new": "        return last if last == stop else None\n"
+  },
+  {
+   "label": "XE-479 something read behind a component that the end says is absent (22.5.2.10)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            run.close(how.by, how.name, absent)\n        self._gone",
+   "new": "            pass\n        self._gone"
+  },
+  {
+   "label": "XE-530 something without bits read behind the end of its container (22.4.2.7)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            run.ended(spot, self.name, after)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-531 something without bits read behind the end of the whole encoding (22.7.2.8)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        run.ended(run.outer, self.op.name, used)\n",
+   "new": ""
+  },
+  {
+   "label": "XE-1126 bits read behind what the end of the whole ends (22.4.2.7)",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if spot.closed not in (None, (self.count, pos)):\n",
+   "new": "        if spot.closed is not None and spot.closed[0] != self.count:\n"
+  },
+  {
+   "label": "XE-1127 what #OUTER adds behind a tag that the end of the whole ends, read as the elements of a string (25.3.4)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if self._plainly and run.outer.closed is None:\n",
+   "new": "        if self._plainly:\n"
+  },
+  {
+   "label": "XE-1128 what #OUTER adds in the space of a value, as if a checksum of the whole covered it (25.2.3)",
+   "expects": "test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            return out, self._fits(run, size, at, stop)\n",
+   "new": "            self._fits(run, size, at, stop)\n            return out, stop\n"
+  },
+  {
+   "label": "XE-1129 a number up to the end of the whole without the units that #OUTER would add (22.4.3.6)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            units += -(at + units * self.unit) % run.unit // self.unit\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "XE-1130 a number up to the end of the whole with a unit that goes beyond what #OUTER would add (22.4.3.6)",
+   "expects": "test_each_object_gives_the_bits_of_its_clause_and_takes_them_back",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            units += -(at + units * self.unit) % run.unit // self.unit\n",
+   "new": "            units -= -(-(at + units * self.unit) % run.unit) // self.unit\n"
   },
   {
    "label": "XE-1033 a refusal of a built-in rule names no element",
