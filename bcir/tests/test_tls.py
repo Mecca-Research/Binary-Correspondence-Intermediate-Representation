@@ -2735,10 +2735,14 @@ def test_the_peers_close_within_the_handshake_ends_it():
         c, s = _client(p), engine.Server(_server_config(p))
         c.start()
         s.receive(c.data_to_send())
+        said = bye
         if after_hello:
             c.receive(_records(s.data_to_send())[0].encode())
             assert "c_hs" in kept(c)
-        assert c.receive(bye) == [engine.Closed()], after_hello
+            # the server has its keys by now and says its close under them: in the clear it is nobody's (§5.2)
+            key, iv = c.schedule.traffic_keys(c.secrets["s hs traffic"])
+            said = Protection(p, c.suite, key, iv).seal(wire.ALERT, b"\x01\x00")
+        assert c.receive(said) == [engine.Closed()], after_hello
         assert c.closed and c.error is None and not c.handshake_done and not kept(c), after_hello
         # what the server still sends is nothing to it, and it says its own close
         assert (

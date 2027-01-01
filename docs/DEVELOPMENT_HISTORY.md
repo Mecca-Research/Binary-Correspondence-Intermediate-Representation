@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-23: RFC 9846's requirements traced to lines and tests, two repaired, and a packet for an outside review**
+  (`bcir/tls/engine.py`; `test_tls_traced.py`, `test_tls.py`; `tls-traced.json`;
+  `docs/security/TLS13_REVIEW_PACKET.md`).
+  - **What it is.** The engine is research-grade because nobody outside has reviewed it, and no work here changes
+    that. What can be done here is a packet that a reviewer can work from, and one more pass by a method that had
+    not been used: a helper session took every sentence of RFC 9846 sections 4 to 9 and appendices C to E that has
+    a word of BCP 14, and traced it to the line that holds it and to the test that would fail without that line.
+    Where no fault row named a check, the check was taken out of a copy of the tree and the tests and the
+    interoperability gate were run. Each finding came with a program that shows it; I ran them before and after.
+  - **What was wrong.**
+    - *An alert in the clear under a read key.* Until the handshake was complete, an alert record without
+      protection was read whatever key was in use. A server that read accepted early data took a `close_notify` in
+      the clear and reported the peer's orderly close: whoever was on the path could cut early data short that way
+      (§6.1). A client that had read its ServerHello took any alert in the clear as its server's. An existing test
+      asserted the second case.
+    - *The server's groups.* `peer_groups` was set when EncryptedExtensions was read, before the server was
+      authenticated, and stayed after a handshake that failed (§4.3.7).
+  - **What is built.**
+    - A.1 gives one reason for an alert in the clear: a client that fails on what follows the ServerHello may have
+      no key yet. So a server that reads under the client's handshake key and has opened nothing under it reads
+      one, and nobody else does once a read key is in use (`Connection._alert_in_the_clear`).
+    - The server's groups are kept apart until the handshake is complete.
+    - `test_tls_traced` has a test for each repair and for each check that the trace found held without a witness:
+      messages out of their place, the form of a CertificateRequest and of a client's Certificate, what each ticket
+      hides, the versions on the records of the hellos, an octet behind an extension at each place where one is
+      read, the group of a retry, what is not known being passed over, the name of a resumption, and others.
+      `tls-traced.json` has each of those checks as a fault that its test catches.
+    - The packet says what is asked of a reviewer, how to run every gate, what the engine has been held to, what
+      has not been done, where each requirement is held and tested, and which choices need a reviewer's judgment.
+  - **Known and not fixed.** One check has no test: a second ClientHello that carries `early_data` gets none; the
+    client never writes such a hello. The bound on dummy change_cipher_spec records is against the letter of §5
+    and is declared. No side channel was analysed, no second implementation's test suite was run, and OpenSSL is
+    the one live peer: the packet's section 5 has the list.
+
 - **2027-01-01 — IF-5: the scratch memory of X.692's codec in C, told ahead of a call**
   (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`; `test_cgen_ecn_codec.py`,
   `runtime/c/test_ecn_codec.c`, `runtime/c/fuzz_ecn_codec.c`).

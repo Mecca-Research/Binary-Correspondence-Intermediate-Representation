@@ -1089,7 +1089,7 @@
   },
   {
    "label": "TL-149 the server's groups not kept",
-   "old": "                self.peer_groups = tuple(wire.named_groups(data))\n",
+   "old": "                self._groups_told = tuple(wire.named_groups(data))\n",
    "new": "                pass\n",
    "expects": "test_a_server_tells_its_groups_where_it_prefers_another",
    "path": "bcir/tls/engine.py"

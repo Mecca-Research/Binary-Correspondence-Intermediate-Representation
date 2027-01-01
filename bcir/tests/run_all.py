@@ -532,6 +532,7 @@ _MODULES = [
     "bcir.tests.test_cms_recipients",
     "bcir.tests.test_smime",
     "bcir.tests.test_tls",
+    "bcir.tests.test_tls_traced",
     "bcir.tests.test_net",
     "bcir.tests.test_http",
     "bcir.tests.test_transport",

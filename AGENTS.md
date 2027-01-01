@@ -48,7 +48,7 @@ landed in `bcir/formats/`, and IF-11 (the contract registry and native BCIR JSON
 validation, `bcir/pkix/`, gated by `tools/pkix/conformance.py` over x509-limbo and NIST PKITS), IF-21 (CMS and
 the PKCS formats, `bcir/cms/`, gated by `tools/cms/interop.py` against OpenSSL), IF-22 (S/MIME 4.0 over MIME,
 `bcir/smime/`, gated by `tools/smime/interop.py` over RFC 9216, RFC 4134 and OpenSSL) and IF-23 (TLS 1.3 as a
-sans-I/O engine, research-grade, `bcir/tls/`, gated by `tools/tls/interop.py` over RFC 8448 and OpenSSL); Stage F's
+sans-I/O engine, research-grade, `bcir/tls/`, gated by `tools/tls/interop.py` over RFC 8448 and OpenSSL; what an outside reviewer needs is `docs/security/TLS13_REVIEW_PACKET.md`); Stage F's
 IF-24 (packet and name codecs as ECN modules, `bcir/net/`, gated by `tools/net/captures.py` over tcpdump's
 captures, dpkt and dnspython) and IF-25 (HTTP/1.1 on IF-12's grammar, `bcir/net/http.py`, and the hosted
 transports and io_uring, `bcir/hosted/net/`, gated by `tools/net/transports.py` against curl and OpenSSL) have

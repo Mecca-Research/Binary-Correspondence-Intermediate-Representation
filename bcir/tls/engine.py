@@ -13,8 +13,11 @@ any other failure inside the engine is `internal_error`, never a half-open state
 
 **Research-grade.** This engine is held to RFC 8448's traces, OpenSSL in both roles and its own
 refusals, and has been read against RFC 9846 by five independent readers whose findings are
-repaired (the development history, 2027-01-01); it has had no external review, and until it has, a
-production path uses the hosted provider's TLS (the roadmap's IF-23 row).
+repaired (the development history, 2027-01-01). Every sentence of its sections 4 to 9 and appendices
+C to E that has a word of BCP 14 is traced to the line that holds it and to the test that would miss
+the line (`docs/security/TLS13_REVIEW_PACKET.md`, written for a reviewer from outside). It has had
+no external review, and until it has, a production path uses the hosted provider's TLS (the
+roadmap's IF-23 row).
 
 **Implemented:** the full handshake, HelloRetryRequest (with or without a cookie), PSK
 resumption with (EC)DHE (``psk_dhe_ke``), 0-RTT data both ways (accepted, or rejected and
@@ -663,8 +666,10 @@ class Connection:
         self.server_name: str | None = None
         self.peer_chain: tuple = ()
         self.established_ms = 0
-        #: the groups that the server says it supports (§4.3.7), for the shares of a next connection
+        #: the groups that the server says it supports (§4.3.7), for the shares of a next connection: there once the
+        #: handshake is complete, and not before ("MUST NOT act upon any information ... prior to")
         self.peer_groups: tuple = ()
+        self._groups_told: tuple = ()
         self.peer_record_limit = MAX_PLAINTEXT
         self.read_limit = MAX_PLAINTEXT + 1
         #: octets of rejected 0-RTT data that may still be skipped; None where none can come
@@ -919,6 +924,23 @@ class Connection:
         self.write_epoch = epoch
         self.write_secret = secret
 
+    def _alert_in_the_clear(self, kind: int) -> bool:
+        """Whether an alert that came without protection is read although a read key is in use.
+
+        A client that fails on what follows the ServerHello may have no key yet to send its alert under (RFC 9846
+        A.1: "in the clear or with the early data keys"). So a server that reads under the client's handshake key,
+        and has opened nothing under it, takes an alert in the clear. Nobody else does. A client has its server's
+        handshake key once it reads under one, and a client whose early data a server reads has the early key: an
+        unprotected record there is as unexpected as any other (§5, §5.2), or whoever is on the path could end
+        accepted early data with a close_notify that is reported as the peer's own (§6.1).
+        """
+        return (
+            kind == ALERT
+            and self.role == "server"
+            and self.read_epoch == "handshake"
+            and self.read.sequence == 0
+        )
+
     def _record(self, record: Record) -> None:
         kind = record.content_type
         if kind == CHANGE_CIPHER_SPEC:
@@ -934,7 +956,7 @@ class Connection:
                 raise TlsError("unexpected_message", "a change_cipher_spec record")
             self.ccs_seen += 1
             return
-        if self.read is None or (kind == ALERT and not self.handshake_done):
+        if self.read is None or self._alert_in_the_clear(kind):
             if kind == APPLICATION_DATA:
                 if self.skip_early is not None:
                     self._skip(record)
@@ -1116,6 +1138,8 @@ class Connection:
     def _complete(self) -> None:
         self.handshake_done = True
         self.state = "connected"
+        # §4.3.7: the server that said them is the one that was meant
+        self.peer_groups = self._groups_told
         self.c_hs = self.s_hs = b""  # §7.1: nothing is derived from them any more
         self.events.append(
             HandshakeComplete(
@@ -1500,7 +1524,7 @@ class Client(Connection):
                 if self.read.largest > self.read_limit:
                     raise TlsError("record_overflow", f"a record past {self.read_limit} octets")
             elif kind == wire.SUPPORTED_GROUPS:
-                self.peer_groups = tuple(wire.named_groups(data))
+                self._groups_told = tuple(wire.named_groups(data))
         if self.early_accepted and not (
             self.resumed and (self.suite.code, self.alpn) == (self.ticket.suite, self.ticket.alpn)
         ):

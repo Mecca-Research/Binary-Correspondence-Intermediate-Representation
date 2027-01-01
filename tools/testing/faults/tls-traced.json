@@ -1,0 +1,253 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_tls_traced:test_an_alert_in_the_clear_is_read_only_where_a_client_may_have_no_key",
+  "bcir.tests.test_tls_traced:test_the_servers_groups_are_there_once_the_handshake_is_complete",
+  "bcir.tests.test_tls_traced:test_a_message_out_of_its_place_is_unexpected",
+  "bcir.tests.test_tls_traced:test_a_certificate_request_and_a_clients_certificate_have_their_form",
+  "bcir.tests.test_tls_traced:test_the_tickets_of_a_connection_differ_in_what_they_hide",
+  "bcir.tests.test_tls_traced:test_records_say_the_version_that_their_place_asks_and_a_retry_is_followed_by_a_change_cipher_spec",
+  "bcir.tests.test_tls_traced:test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+  "bcir.tests.test_tls_traced:test_a_retry_names_a_group_that_the_client_listed",
+  "bcir.tests.test_tls_traced:test_what_is_not_known_is_passed_over",
+  "bcir.tests.test_tls_traced:test_a_resumption_is_told_under_the_name_of_its_own_hello",
+  "bcir.tests.test_tls_traced:test_a_record_that_does_not_open_among_accepted_early_data_is_refused",
+  "bcir.tests.test_tls_traced:test_a_server_draws_its_own_random",
+  "bcir.tests.test_tls_traced:test_the_exporter_waits_for_the_handshake",
+  "bcir.tests.test_tls_traced:test_a_share_that_is_no_point_of_its_curve_is_refused"
+ ],
+ "faults": [
+  {
+   "label": "TT-1 4.4.2 a handshake CertificateRequest with a context taken",
+   "expects": "test_a_certificate_request_and_a_clients_certificate_have_their_form",
+   "path": "bcir/tls/engine.py",
+   "old": "        if request.context:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TT-2 4.4.2 a CertificateRequest without signature_algorithms not told as missing_extension",
+   "expects": "test_a_certificate_request_and_a_clients_certificate_have_their_form",
+   "path": "bcir/tls/engine.py",
+   "old": "        if algs is None:\n            raise TlsError(\"missing_extension\", \"a CertificateRequest without signature_algorithms\")\n",
+   "new": "        if False:\n            raise TlsError(\"missing_extension\", \"a CertificateRequest without signature_algorithms\")\n"
+  },
+  {
+   "label": "TT-3 4.5.1 a client Certificate with a context taken",
+   "expects": "test_a_certificate_request_and_a_clients_certificate_have_their_form",
+   "path": "bcir/tls/engine.py",
+   "old": "        if cert.context:\n            raise TlsError(\"illegal_parameter\", \"a context the CertificateRequest did not carry\")\n",
+   "new": "        if False:\n            raise TlsError(\"illegal_parameter\", \"a context the CertificateRequest did not carry\")\n"
+  },
+  {
+   "label": "TT-4 5 a change_cipher_spec dropped after the peer's Finished",
+   "expects": "test_a_message_out_of_its_place_is_unexpected",
+   "path": "bcir/tls/engine.py",
+   "old": "                or self.handshake_done\n",
+   "new": ""
+  },
+  {
+   "label": "TT-5 4.7.1 ticket_age_add not fresh (always 0)",
+   "expects": "test_the_tickets_of_a_connection_differ_in_what_they_hide",
+   "path": "bcir/tls/engine.py",
+   "old": "        age_add = int.from_bytes(cfg.random(4), \"big\")\n",
+   "new": "        age_add = 0\n"
+  },
+  {
+   "label": "TT-6 4.7.1 the ticket_nonce not unique on a connection",
+   "expects": "test_the_tickets_of_a_connection_differ_in_what_they_hide",
+   "path": "bcir/tls/engine.py",
+   "old": "        self.ticket_nonce += 1\n",
+   "new": "        self.ticket_nonce += 0\n"
+  },
+  {
+   "label": "TT-7 E.4 no change_cipher_spec after the HelloRetryRequest to a client with a session id",
+   "expects": "test_records_say_the_version_that_their_place_asks_and_a_retry_is_followed_by_a_change_cipher_spec",
+   "path": "bcir/tls/engine.py",
+   "old": "        if ch.session_id:\n            self._send_ccs()\n",
+   "new": "        if False:\n            self._send_ccs()\n"
+  },
+  {
+   "label": "TT-8 5.1 the first ClientHello's record says 0x0303",
+   "expects": "test_records_say_the_version_that_their_place_asks_and_a_retry_is_followed_by_a_change_cipher_spec",
+   "path": "bcir/tls/engine.py",
+   "old": "        self._flight([hello], version=0x0301)\n",
+   "new": "        self._flight([hello])\n"
+  },
+  {
+   "label": "TT-9 4.3 octets after supported_versions in a ClientHello",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/engine.py",
+   "old": "        offered_versions = r.uints(2, 2, 254, \"versions\")\n        r.done()\n",
+   "new": "        offered_versions = r.uints(2, 2, 254, \"versions\")\n"
+  },
+  {
+   "label": "TT-10 4.3 octets after psk_key_exchange_modes",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/engine.py",
+   "old": "            self.modes = rm.opaque(1, 255, \"ke_modes\")\n            rm.done()\n",
+   "new": "            self.modes = rm.opaque(1, 255, \"ke_modes\")\n"
+  },
+  {
+   "label": "TT-11 4.3 octets after a cookie in a ClientHello",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/engine.py",
+   "old": "            echoed = rc.opaque(1, (1 << 16) - 1, \"cookie\")\n            rc.done()\n",
+   "new": "            echoed = rc.opaque(1, (1 << 16) - 1, \"cookie\")\n"
+  },
+  {
+   "label": "TT-12 4.3 octets after a cookie in a HelloRetryRequest",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/engine.py",
+   "old": "            self.cookie = r.opaque(1, (1 << 16) - 1, \"cookie\")\n            r.done()\n",
+   "new": "            self.cookie = r.opaque(1, (1 << 16) - 1, \"cookie\")\n"
+  },
+  {
+   "label": "TT-13 4.3 octets after early_data in a NewSessionTicket",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/engine.py",
+   "old": "                max_early = r.u32()\n                r.done()\n",
+   "new": "                max_early = r.u32()\n"
+  },
+  {
+   "label": "TT-14 4.3 octets after a one-number extension (selected version, selected group, selected identity, a limit)",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/wire.py",
+   "old": "    value = r.u16()\n    r.done()\n    return value\n",
+   "new": "    value = r.u16()\n    return value\n"
+  },
+  {
+   "label": "TT-15 4.3 octets after key_share in a ServerHello",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/wire.py",
+   "old": "    key = r.opaque(1, (1 << 16) - 1, \"key_exchange\")\n    r.done()\n",
+   "new": "    key = r.opaque(1, (1 << 16) - 1, \"key_exchange\")\n"
+  },
+  {
+   "label": "TT-16 4.3 octets after key_share in a ClientHello",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/wire.py",
+   "old": "    shares = r.vector(0, (1 << 16) - 1, \"client_shares\")\n    r.done()\n",
+   "new": "    shares = r.vector(0, (1 << 16) - 1, \"client_shares\")\n"
+  },
+  {
+   "label": "TT-17 4.3 octets after signature_algorithms or supported_groups' kin (_u16s)",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/engine.py",
+   "old": "    out = r.uints(2, lo, hi, what)\n    r.done()\n",
+   "new": "    out = r.uints(2, lo, hi, what)\n"
+  },
+  {
+   "label": "TT-18 4.3 an extension that has to be empty carries data (server_name, early_data in EE; EndOfEarlyData)",
+   "expects": "test_an_octet_behind_the_structure_of_an_extension_is_a_decode_error",
+   "path": "bcir/tls/wire.py",
+   "old": "    if data:\n        raise TlsError(\"decode_error\", f\"{what} carries data where it must be empty\")\n",
+   "new": "    if False:\n        raise TlsError(\"decode_error\", f\"{what} carries data where it must be empty\")\n"
+  },
+  {
+   "label": "TT-19 4.3.8 a retry for a group that the client did not list",
+   "expects": "test_a_retry_names_a_group_that_the_client_listed",
+   "path": "bcir/tls/engine.py",
+   "old": "            if group not in self.groups or group in self.shares:\n",
+   "new": "            if group in self.shares:\n"
+  },
+  {
+   "label": "TT-20 4.2.3 the ServerHello's random drawn as the client's (not independent)",
+   "expects": "test_a_server_draws_its_own_random",
+   "path": "bcir/tls/engine.py",
+   "old": "        server_random = cfg.random(32)\n",
+   "new": "        server_random = ch.random\n"
+  },
+  {
+   "label": "TT-21 4.3.1 a ClientHello with a version that is not known beside 0x0304 refused",
+   "expects": "test_what_is_not_known_is_passed_over",
+   "path": "bcir/tls/engine.py",
+   "old": "        if wire.TLS13 not in offered_versions:\n",
+   "new": "        if offered_versions != [wire.TLS13]:\n"
+  },
+  {
+   "label": "TT-22 4.2.2 a ClientHello with an extension that is not known refused (the server alone)",
+   "expects": "test_what_is_not_known_is_passed_over",
+   "path": "bcir/tls/engine.py",
+   "old": "        kinds = [k for k, _ in ch.extensions]\n",
+   "new": "        kinds = [k for k, _ in ch.extensions]\n        if any(k not in wire.WHERE for k in kinds):\n            raise TlsError(\"illegal_parameter\", \"x\")\n"
+  },
+  {
+   "label": "TT-23 4.4.2/9.3 a CertificateRequest with an extension that is not known refused (the client alone)",
+   "expects": "test_what_is_not_known_is_passed_over",
+   "path": "bcir/tls/engine.py",
+   "old": "        request = wire.read_certificate_request(body)\n",
+   "new": "        request = wire.read_certificate_request(body)\n        if any(k not in wire.WHERE for k, _ in request.extensions):\n            raise TlsError(\"illegal_parameter\", \"x\")\n"
+  },
+  {
+   "label": "TT-24 4.7.1/9.3 a NewSessionTicket with an extension that is not known refused (the client alone)",
+   "expects": "test_what_is_not_known_is_passed_over",
+   "path": "bcir/tls/engine.py",
+   "old": "        nst = wire.read_new_session_ticket(body)\n        max_early = 0\n",
+   "new": "        nst = wire.read_new_session_ticket(body)\n        max_early = 0\n        if any(k not in wire.WHERE for k, _ in nst.extensions):\n            raise TlsError(\"illegal_parameter\", \"x\")\n"
+  },
+  {
+   "label": "TT-25 7.5 the exporter before the handshake is complete",
+   "expects": "test_the_exporter_waits_for_the_handshake",
+   "path": "bcir/tls/engine.py",
+   "old": "        if not self.handshake_done or self.schedule is None:\n",
+   "new": "        if self.schedule is None:\n"
+  },
+  {
+   "label": "TT-26 5.1 the second ClientHello's record says 0x0301",
+   "expects": "test_records_say_the_version_that_their_place_asks_and_a_retry_is_followed_by_a_change_cipher_spec",
+   "path": "bcir/tls/engine.py",
+   "old": "            self._send_ccs()\n        self.transcript.add(hello)\n        self._flight([hello])\n",
+   "new": "            self._send_ccs()\n        self.transcript.add(hello)\n        self._flight([hello], version=0x0301)\n"
+  },
+  {
+   "label": "TT-27 5.1 the ServerHello's record says 0x0301",
+   "expects": "test_records_say_the_version_that_their_place_asks_and_a_retry_is_followed_by_a_change_cipher_spec",
+   "path": "bcir/tls/engine.py",
+   "old": "        ).encode()\n        self.transcript.add(hello)\n        self._flight([hello])\n",
+   "new": "        ).encode()\n        self.transcript.add(hello)\n        self._flight([hello], version=0x0301)\n"
+  },
+  {
+   "label": "TT-28 5, 5.2 an alert in the clear read by a client that has its server's handshake key",
+   "expects": "test_an_alert_in_the_clear_is_read_only_where_a_client_may_have_no_key",
+   "path": "bcir/tls/engine.py",
+   "old": "            and self.role == \"server\"\n            and self.read_epoch == \"handshake\"\n",
+   "new": "            and self.read_epoch == \"handshake\"\n"
+  },
+  {
+   "label": "TT-29 6.1 an alert in the clear read by a server among early data that it accepted",
+   "expects": "test_an_alert_in_the_clear_is_read_only_where_a_client_may_have_no_key",
+   "path": "bcir/tls/engine.py",
+   "old": "            and self.read_epoch == \"handshake\"\n            and self.read.sequence == 0\n",
+   "new": "            and self.read.sequence == 0\n"
+  },
+  {
+   "label": "TT-30 5.2 an alert in the clear read by a server that has opened a record under the client's handshake key",
+   "expects": "test_an_alert_in_the_clear_is_read_only_where_a_client_may_have_no_key",
+   "path": "bcir/tls/engine.py",
+   "old": "            and self.read_epoch == \"handshake\"\n            and self.read.sequence == 0\n",
+   "new": "            and self.read_epoch == \"handshake\"\n"
+  },
+  {
+   "label": "TT-31 A.1 no alert in the clear read by a server that a client may have no key for",
+   "expects": "test_an_alert_in_the_clear_is_read_only_where_a_client_may_have_no_key",
+   "path": "bcir/tls/engine.py",
+   "old": "            kind == ALERT\n            and self.role == \"server\"\n",
+   "new": "            kind != ALERT\n            and self.role == \"server\"\n"
+  },
+  {
+   "label": "TT-32 4.3.7 the server's groups there for the caller as soon as they are read",
+   "expects": "test_the_servers_groups_are_there_once_the_handshake_is_complete",
+   "path": "bcir/tls/engine.py",
+   "old": "                self._groups_told = tuple(wire.named_groups(data))\n",
+   "new": "                self.peer_groups = self._groups_told = tuple(wire.named_groups(data))\n"
+  },
+  {
+   "label": "TT-33 4.3.7 the server's groups never there for the caller",
+   "expects": "test_the_servers_groups_are_there_once_the_handshake_is_complete",
+   "path": "bcir/tls/engine.py",
+   "old": "        self.peer_groups = self._groups_told\n",
+   "new": "        pass\n"
+  }
+ ]
+}
